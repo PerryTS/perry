@@ -1,0 +1,1 @@
+- wpfacts: reading a member that `Date.prototype` does not own on a Date now gives `undefined` (ECMA-262 21.4.5, 10.1.8.1) instead of an opaque builtin function, as it already did for RegExp, URL and URLSearchParams.

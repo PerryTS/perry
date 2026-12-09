@@ -4,7 +4,7 @@ use super::*;
 /// declared key every add of which runs before any later key can be
 /// present? A declared key is born absent (its birth store writes the hole)
 /// and added by its post writers only. It is then in enumeration order (the
-/// runtime fills its slot in place, `later_late_key_present`) when every
+/// runtime fills its slot in place, `fill_out_of_order`) when every
 /// post writer of it runs before every writer of every later key
 /// ([`ordered_writer`], [`evaluated_before`]). A later key that construction
 /// defines or that an unordered writer adds is present at no order this

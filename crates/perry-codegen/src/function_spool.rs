@@ -1,6 +1,8 @@
 //! One append-only file owns completed function texts. Slices retain no body
 //! allocation; reads are explicit, bounded to one function or admitted unit.
 use std::fs::File;
+#[cfg(any(test, feature = "native-frontend-host"))]
+use std::fs::OpenOptions;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -45,7 +47,7 @@ impl FunctionSpool {
                 .as_nanos(),
             nonce
         ));
-        let file = std::fs::OpenOptions::new()
+        let file = OpenOptions::new()
             .create_new(true)
             .read(true)
             .write(true)

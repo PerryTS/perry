@@ -385,8 +385,7 @@ def run_case(ctx: dict, cid: str, path: Path) -> tuple[str, str]:
 def case_exists(root: Path, cid: str) -> bool:
     files = suite_dirs(root)[0]
     if cid.split("/")[0] in SUBJECT_ROOTS:
-        # A `.ts` case's id drops its extension; a `.cjs`/`.mjs` case's keeps it.
-        return any((root / "tests/parity" / f"{cid}{ext}").is_file() for ext in ("", ".ts"))
+        return (root / "tests/parity" / f"{cid}.ts").is_file()
     return any((files / f"{cid}{ext}").is_file() for ext in ("", ".ts", ".cts", ".mts"))
 
 

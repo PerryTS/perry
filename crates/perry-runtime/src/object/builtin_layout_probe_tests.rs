@@ -138,9 +138,28 @@ fn coloured_intrinsic_member_reads_the_current_data_slot() {
         assert_eq!(read(bit), Some(37.0));
         let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(holder));
         // A declared field can still hold the hole while the layout is filled.
-        // GC_STORE_AUDIT(POINTER_FREE): TAG_HOLE is a non-pointer immediate.
         *fields.add(slot as usize) = TAG_HOLE;
         assert!(read(bit).is_none());
+    });
+}
+
+#[test]
+fn function_receiver_record_reads_the_passed_directory() {
+    on_a_fresh_thread(|| unsafe {
+        let _ = realm();
+        let empty = std::ptr::addr_of!(crate::object::shapes::PERRY_EMPTY_SHAPE_DIR) as *const u8;
+        for row in 0..perry_abi::FUNCTION_FAMILY_ROWS {
+            let word = perry_abi::FUNCTION_LAYOUT_WORD + row;
+            // The empty directory names no row, a family row included.
+            assert!(crate::object::shapes::function_receiver_record_in(empty, word).is_none());
+            // The agent directory answers as the thread-local read does.
+            assert_eq!(
+                crate::object::shapes::function_receiver_record_in(test_dir(), word)
+                    .map(|r| r.proto_id()),
+                crate::object::shapes::shape_record_of_function_receiver(word)
+                    .map(|r| r.proto_id())
+            );
+        }
     });
 }
 

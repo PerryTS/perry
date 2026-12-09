@@ -46,6 +46,22 @@ pub extern "C" fn js_string_split(
     js_string_split_n(s, delimiter, -1)
 }
 
+/// The encoding proof every part of a non-empty-delimiter split of `s`
+/// carries: a well-formed UTF-8 delimiter begins with a lead or ASCII byte
+/// and ends a whole code point, and it cannot match inside a canonical WTF-8
+/// surrogate sequence, so in a proven source every cut is on a code point
+/// boundary and each part is a proven run. O(delimiter), once per split.
+///
+/// # Safety
+/// `s` must point at a live `StringHeader`.
+unsafe fn split_part_proof(s: *const StringHeader, delimiter: &[u8]) -> u32 {
+    if (*s).flags & STRING_FLAG_WTF8_VALIDATED != 0 && super::provenance::is_utf8(delimiter) {
+        STRING_FLAG_WTF8_VALIDATED
+    } else {
+        0
+    }
+}
+
 /// Locate one part of a non-empty byte-delimiter split without constructing
 /// `&str` slices. Perry payloads may contain malformed WTF-8, so the scan must
 /// not rely on Rust's UTF-8 validity invariant.
@@ -165,6 +181,7 @@ pub extern "C" fn js_string_split_part_value(
     let byte_len = (end - start) as u32;
     let source_all_ascii = source.iter().all(|&byte| byte < 0x80);
     let source_has_lone_surrogates = unsafe { (*s).flags & STRING_FLAG_HAS_LONE_SURROGATES != 0 };
+    let part_proof = unsafe { split_part_proof(s, delimiter_bytes) };
     let scope = crate::gc::RuntimeHandleScope::new();
     let source_handle = scope.root_string_ptr(s);
     let (result, result_data) = string_storage_alloc(byte_len);
@@ -172,7 +189,7 @@ pub extern "C" fn js_string_split_part_value(
         let source_now = source_handle.get_raw_const_ptr::<StringHeader>();
         let part_ptr = string_data(source_now).add(start);
         let (utf16_len, flags) = if source_all_ascii {
-            (byte_len, 0)
+            (byte_len, STRING_FLAG_WTF8_VALIDATED)
         } else {
             let part = slice::from_raw_parts(part_ptr, byte_len as usize);
             let flags =
@@ -181,7 +198,7 @@ pub extern "C" fn js_string_split_part_value(
                 } else {
                     0
                 };
-            (compute_utf16_len(part_ptr, byte_len), flags)
+            (compute_utf16_len(part_ptr, byte_len), flags | part_proof)
         };
         init_string_header(result, utf16_len, byte_len, byte_len, 0, flags);
         if byte_len != 0 {
@@ -561,6 +578,7 @@ fn split_by_delimiter(s: *const StringHeader, delimiter: &str, limit: i32) -> *m
     // all-ASCII source has all-ASCII parts, which IS sound per-part. Both are
     // plain `bool`s, so they stay valid if a later allocation moves the source.
     let mut ranges = PartRanges::new();
+    let part_proof = unsafe { split_part_proof(s, delimiter.as_bytes()) };
     let (src_all_ascii, src_has_lone_surrogates) = unsafe {
         // Perry payloads may hold malformed WTF-8. `str::split` only compares
         // bytes and hands back subslices at match boundaries, so it never
@@ -654,7 +672,7 @@ fn split_by_delimiter(s: *const StringHeader, delimiter: &str, limit: i32) -> *m
             // taken is the all-ASCII one, which was verified by scanning the
             // source payload (so it holds for every part).
             let (utf16_len, flags) = if src_all_ascii {
-                (byte_len, 0)
+                (byte_len, STRING_FLAG_WTF8_VALIDATED)
             } else {
                 let part_bytes = slice::from_raw_parts(part_ptr, byte_len as usize);
                 let flags = if src_has_lone_surrogates
@@ -664,7 +682,7 @@ fn split_by_delimiter(s: *const StringHeader, delimiter: &str, limit: i32) -> *m
                 } else {
                     0
                 };
-                (compute_utf16_len(part_ptr, byte_len), flags)
+                (compute_utf16_len(part_ptr, byte_len), flags | part_proof)
             };
             init_string_header(sh, utf16_len, byte_len, byte_len, 0, flags);
             if byte_len > 0 {

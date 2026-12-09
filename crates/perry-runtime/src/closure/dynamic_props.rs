@@ -72,6 +72,17 @@ pub fn closure_set_static_prototype(closure_ptr: usize, proto_bits: u64) {
         }
         return;
     }
+    // A sealed runtime holder (a typed-array constructor's own keys) answers
+    // for the whole function: `Get(C, @@species)` walks on through this link,
+    // so relinking the function marks its holder as written.
+    // SAFETY: a live closure cell (checked above); a null holder is a no-op.
+    unsafe {
+        crate::object::builtin_proto::note_write(
+            super::props::bag_of(closure_ptr),
+            crate::object::builtin_proto::Mutation::Relink,
+            "closure_set_static_prototype",
+        )
+    };
     // A described function names the link on its shape; a dictionary one
     // (or a link with no stable identity) keeps it in its own record.
     if unsafe { super::shape::closure_link_on_shape(closure_ptr, proto_bits) } {
@@ -89,6 +100,31 @@ pub fn closure_static_prototype(closure_ptr: usize) -> Option<u64> {
         return None;
     }
     closure_static_prototype_proven(closure_ptr)
+}
+
+/// Does function `closure_ptr`'s [[Prototype]] chain end in `null` through
+/// functions only? Each link is the function's own record (its shape's link,
+/// or a class constructor's parent capture), so a function relinked to `null`,
+/// or one whose parent function was, inherits nothing. A chain that reaches
+/// an object that is not a function answers `false`: that object's [[Get]]
+/// decides.
+pub(crate) fn closure_chain_ends_in_null(closure_ptr: usize) -> bool {
+    let mut cur = closure_ptr;
+    // Bounded like `closure_proto_chain_get`: guards an accidental cycle.
+    for _ in 0..8 {
+        match closure_static_prototype(cur) {
+            Some(crate::value::TAG_NULL) => return true,
+            Some(bits) if bits & !crate::value::POINTER_MASK == crate::value::POINTER_TAG => {
+                let next = (bits & crate::value::POINTER_MASK) as usize;
+                if next == cur || !is_closure_ptr(next) {
+                    return false;
+                }
+                cur = next;
+            }
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// [`closure_static_prototype`] of a proven, live closure cell.
@@ -342,7 +378,9 @@ pub(crate) fn closure_get_dynamic_prop_keyed(
     // more, so the read continues on the prototype — `Function.prototype`
     // itself has own `name` ("") and `length` (0).
     if matches!(prop, "name" | "length") && !on_base && closure_is_key_deleted(ptr, prop) {
-        let proto = super::shape::function_prototype_ptr_materialized();
+        let proto = crate::value::js_nanbox_get_pointer(
+            crate::object::class_value::base_function_prototype(Some(ptr)),
+        ) as usize;
         if proto != 0 && proto != ptr {
             let key_hdr = crate::string::js_string_from_bytes(prop.as_ptr(), prop.len() as u32);
             let v = crate::object::js_object_get_field_by_name(
@@ -613,7 +651,9 @@ pub(crate) fn function_prototype_inherited_get(
         && !matches!(
             prop,
             "prototype" | "name" | "length" | "caller" | "arguments"
-        ) {
+        )
+        && crate::object::class_value::host_function_prototype(self_ptr).is_none()
+    {
         cold_materialize_function_prototype(self_ptr, receiver)
     } else {
         (self_ptr, receiver)
@@ -688,7 +728,10 @@ pub(crate) fn function_prototype_fallback_target(ptr: usize, prop: &str) -> Opti
     // been built: %Function.prototype% does not exist yet, so no descriptor
     // can sit on it — and asking must not build the realm global (defining a
     // static on %Object% or a class function object would otherwise do so).
-    let proto_ptr = crate::array::function_prototype_addr();
+    let proto_ptr = match crate::object::class_value::host_function_prototype(ptr) {
+        Some(proto) => crate::value::js_nanbox_get_pointer(proto) as usize,
+        None => crate::array::function_prototype_addr(),
+    };
     if proto_ptr == 0 || proto_ptr == ptr || is_closure_ptr(proto_ptr) {
         return None;
     }

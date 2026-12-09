@@ -16,7 +16,6 @@ unsafe fn array_from_cells(values: &[std::cell::UnsafeCell<f64>], arguments: boo
         if run == values.len() as u32 && value.to_bits() == crate::value::TAG_HOLE {
             run = i as u32;
         }
-        crate::string::js_string_addref_if_heap_string(value);
         let slot = elements.add(i);
         // GC_STORE_AUDIT(BARRIERED): final array storage, published below as
         // js_array_from_values publishes its newborn; no per-element push.

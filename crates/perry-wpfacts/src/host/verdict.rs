@@ -105,6 +105,10 @@ pub(crate) fn site(
         if instance && !own_free(m, t, a) {
             return None;
         }
+        // HOSTINDEX: an indexed or named property may answer instead.
+        if instance && super::legacy::verdict_blocked(m, t, a, op == Op::Store) {
+            return None;
+        }
         let mut at = s;
         let (own, holder) = loop {
             let node = if std::ptr::eq(at, s) && !instance {

@@ -136,8 +136,10 @@ pub(crate) extern "C" fn global_this_url_pattern_call_thunk(
     crate::url_hooks::url_pattern_constructor_call(input, base)
 }
 
-fn error_constructor_call(kind: u32, message: f64) -> f64 {
-    let error = crate::error::js_error_new_kind_from_value(kind, message);
+/// `E(message, options)` called without `new` constructs as `new E(...)`
+/// does (ECMA-262 20.5.6.1.1), the `{ cause }` option included.
+fn error_constructor_call(kind: u32, message: f64, options: f64) -> f64 {
+    let error = crate::error::js_error_new_kind_with_options_from_value(kind, message, options);
     crate::value::js_nanbox_pointer(error as i64)
 }
 
@@ -145,56 +147,76 @@ pub(crate) extern "C" fn error_constructor_call_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     message: f64,
+    options: f64,
 ) -> f64 {
-    error_constructor_call(crate::error::ERROR_KIND_ERROR, message)
+    error_constructor_call(crate::error::ERROR_KIND_ERROR, message, options)
 }
 
 pub(crate) extern "C" fn type_error_constructor_call_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     message: f64,
+    options: f64,
 ) -> f64 {
-    error_constructor_call(crate::error::ERROR_KIND_TYPE_ERROR, message)
+    error_constructor_call(crate::error::ERROR_KIND_TYPE_ERROR, message, options)
 }
 
 pub(crate) extern "C" fn range_error_constructor_call_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     message: f64,
+    options: f64,
 ) -> f64 {
-    error_constructor_call(crate::error::ERROR_KIND_RANGE_ERROR, message)
+    error_constructor_call(crate::error::ERROR_KIND_RANGE_ERROR, message, options)
 }
 
 pub(crate) extern "C" fn reference_error_constructor_call_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     message: f64,
+    options: f64,
 ) -> f64 {
-    error_constructor_call(crate::error::ERROR_KIND_REFERENCE_ERROR, message)
+    error_constructor_call(crate::error::ERROR_KIND_REFERENCE_ERROR, message, options)
 }
 
 pub(crate) extern "C" fn syntax_error_constructor_call_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     message: f64,
+    options: f64,
 ) -> f64 {
-    error_constructor_call(crate::error::ERROR_KIND_SYNTAX_ERROR, message)
+    error_constructor_call(crate::error::ERROR_KIND_SYNTAX_ERROR, message, options)
 }
 
 pub(crate) extern "C" fn eval_error_constructor_call_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     message: f64,
+    options: f64,
 ) -> f64 {
-    error_constructor_call(crate::error::ERROR_KIND_EVAL_ERROR, message)
+    error_constructor_call(crate::error::ERROR_KIND_EVAL_ERROR, message, options)
 }
 
 pub(crate) extern "C" fn uri_error_constructor_call_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     message: f64,
+    options: f64,
 ) -> f64 {
-    error_constructor_call(crate::error::ERROR_KIND_URI_ERROR, message)
+    error_constructor_call(crate::error::ERROR_KIND_URI_ERROR, message, options)
+}
+
+/// `AggregateError(errors, message, options)` called without `new`
+/// constructs as `new AggregateError(...)` does (ECMA-262 20.5.7.1.1).
+pub(crate) extern "C" fn aggregate_error_constructor_call_thunk(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    errors: f64,
+    message: f64,
+    options: f64,
+) -> f64 {
+    let error = crate::error::js_aggregateerror_new_full(errors, message, options);
+    crate::value::js_nanbox_pointer(error as i64)
 }
 
 /// Whether `value` is the %Function.prototype% intrinsic object. It is the
@@ -221,8 +243,19 @@ pub(crate) fn is_function_prototype_object_value(value: f64) -> bool {
     if !jv.is_pointer() {
         return false;
     }
-    let addr = (value.to_bits() & crate::value::POINTER_MASK) as usize;
-    addr != 0 && addr == crate::array::function_prototype_addr()
+    is_function_prototype_addr((value.to_bits() & crate::value::POINTER_MASK) as usize)
+}
+
+/// Whether the object at `addr` is the %Function.prototype% of its own realm:
+/// the agent realm's memoized intrinsic, or the one a native host realm that
+/// owns `addr` names (the agent's slot is empty or another realm's there, so
+/// it alone would call a host realm's Function.prototype an ordinary object).
+#[inline]
+pub(crate) fn is_function_prototype_addr(addr: usize) -> bool {
+    addr != 0
+        && (addr == crate::array::function_prototype_addr()
+            || crate::object::class_value::host_function_prototype(addr)
+                .is_some_and(|proto| crate::value::js_nanbox_get_pointer(proto) as usize == addr))
 }
 
 /// This realm's intrinsic `%<name>.prototype%`, or `undefined` when `name`

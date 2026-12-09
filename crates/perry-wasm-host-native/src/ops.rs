@@ -16,7 +16,7 @@ unsafe extern "C" {
 macro_rules! host_ops {
     ($($name:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {
         WasmHostOps {
-            // Each entry point is this crate's `#[no_mangle]` function of the
+            // Each entry point is this crate's `#[unsafe(no_mangle)]` function of the
             // same name. Their handle parameters are typed pointers here and
             // `*mut c_void` in the table; the two are the same C ABI.
             $($name: unsafe {

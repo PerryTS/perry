@@ -101,14 +101,14 @@ pub(crate) fn set(map: f64, key: f64, value: f64, receiver: Receiver) -> f64 {
     // copies conditional pairs through a separate, non-shading store barrier.
     read_barrier::weak_read_barrier(key.to_bits());
     read_barrier::weak_read_barrier(value.to_bits());
-    // The entry is a second holder of a string value (ends its sole-owner state).
-    crate::string::addref_heap_string_bits(value.to_bits());
     unsafe {
         let bucket = if view.storage.is_null() {
             std::ptr::null_mut()
         } else {
             match (*view.storage).insertion_probe(key.to_bits()) {
                 storage::Probe::Hit(_, entry) => {
+                    // GCCONC slice 3 (SATB): the replaced value leaves the entry.
+                    crate::gc::satb_log_range(&(*entry).value as *const u64, 1);
                     (*entry).value = value.to_bits();
                     (*view.storage).remember(entry);
                     return map;
@@ -204,6 +204,9 @@ pub(crate) fn delete(map: f64, key: f64, receiver: Receiver) -> f64 {
     if is_valid_weak_target(key) {
         unsafe {
             if let Some((slot, _)) = view.find(key.to_bits()) {
+                // GCCONC slice 3 (SATB): the deleted entry's value leaves the table.
+                let entry = (*view.storage).entries().add(slot as usize);
+                crate::gc::satb_log_range(&(*entry).value as *const u64, 1);
                 (*view.storage).remove(slot);
                 return f64::from_bits(TAG_TRUE);
             }

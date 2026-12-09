@@ -1,4 +1,0 @@
-# Vendored upstream sources stay byte-identical to their crates.io archives
-# plus provenance/*.patch, so `cargo fmt --all` (which reaches them as path
-# dependencies) leaves them alone.
-disable_all_formatting = true

@@ -2,11 +2,6 @@
 
 use super::*;
 
-/// How many intrinsics handed to unknown code stay precise
-/// (`Model::escape_writes`). Ordinary programs hand a few; the ones that
-/// stall hand about a thousand.
-const PRECISE_HANDED_INTRINSICS: u32 = 64;
-
 impl Model {
     /// Unknown code calls `fi`: every argument is unknown (`args_all`), and
     /// its `arguments` object holds ⊤ at any index: an element store, which
@@ -63,11 +58,6 @@ impl Model {
             _ => false,
         }
     }
-    /// A builtin function or a builtin namespace or constructor object.
-    fn is_intrinsic(&self, t: Tok) -> bool {
-        builtins::builtin_function(self, t) || matches!(self.toks[t as usize], TokKind::Builtin(_))
-    }
-
     /// May the code `t` escapes to (`reason`) write `t` under any key?
     /// Code no builtin contract describes may (`writes_any`), and so may any
     /// code holding a value no contract covers (`contracted_tok`), except an
@@ -78,18 +68,14 @@ impl Model {
     /// (owner premise 2026-11-19), so its keys hold what the program stored
     /// there (`Model::field`), nothing else. Only foreign code (per unit, an
     /// unseen module, interpreted code) may write an intrinsic.
-    ///
-    /// The precision has a cost: the unknown-code model replays every
-    /// precise intrinsic it is handed against every other, so a program that
-    /// hands it about a thousand never finishes solving. Past
-    /// `PRECISE_HANDED_INTRINSICS` an intrinsic joins the escaped top
-    /// instead, which is coarser and equally sound.
     pub(crate) fn escape_writes(&self, t: Tok, reason: u32) -> bool {
         if self.literal_shape_proto(t) {
             return false;
         }
-        if self.is_intrinsic(t) {
-            return self.foreign_code() || self.handed_intrinsics > PRECISE_HANDED_INTRINSICS;
+        if builtins::builtin_function(self, t)
+            || matches!(self.toks[t as usize], TokKind::Builtin(_))
+        {
+            return self.foreign_code();
         }
         self.writes_any(reason) || !self.contracted_tok(t)
     }
@@ -115,6 +101,15 @@ impl Model {
     pub fn escape(&mut self, t: Tok, reason: u32) {
         if self.hands_no_one(reason) {
             return;
+        }
+        // Rule R-FAM: what holds a family summary holds the member it is,
+        // any of them (once, when the summary first escapes).
+        if matches!(self.toks[t as usize], TokKind::BuiltinFn(Native::Family(_)))
+            && !self.is_escaped(t)
+        {
+            for f in builtins::family_member_toks(self, t) {
+                self.escape(f, reason);
+            }
         }
         if self.ledger.is_none() {
             return self.escape_at(t, reason);
@@ -553,9 +548,6 @@ impl Model {
         }
         let fresh = self.esc_bits[w] & (1 << (t & 63)) == 0;
         self.esc_bits[w] |= 1 << (t & 63);
-        if fresh && self.is_intrinsic(t) {
-            self.handed_intrinsics += 1;
-        }
         if fresh
             && self.stop_top.is_some()
             && super::escaped_beside_top(&self.esc_bits, &self.param_marker, &self.arg_bits, t)
@@ -917,6 +909,7 @@ impl Model {
             native_parent: None,
             accessor_keys: Vec::new(),
             has_computed_members: false,
+            named_writes: false,
             field_init: None,
             proto_members: Vec::new(),
             parent_value: None,
@@ -1439,8 +1432,8 @@ impl Model {
                     ..
                 }
             ) {
-                let thrown = self.thrown;
-                self.sink_node(thrown, reason);
+                let caught = self.caught;
+                self.sink_node(caught, reason);
             }
         }
         // A module namespace object is not writable: [[Set]] and
@@ -1574,6 +1567,36 @@ impl Model {
             // Proxy (`proxy_escape`), once, at its first escape (`up`: a
             // contract escape upgraded to writer code adds nothing more).
             TokKind::Proxy(p) if !up => self.proxy_escape(p, reason),
+            // Rule EE-ONCE: unknown code may call a once wrapper with
+            // unknown arguments (its removal step and the listener's call,
+            // `builtins::once_wrapper_call`); what it returns escapes.
+            TokKind::BuiltinFn(Native::OnceWrapper(_)) if wr => {
+                let ret = self.node_l("top-once-ret");
+                let args_n = self.node_l("top-once-args");
+                self.add_top(args_n, |m| {
+                    format!(
+                        "once wrapper args from unknown code: {}",
+                        m.reasons[reason as usize]
+                    )
+                });
+                self.add_prim(args_n, prim::ALL);
+                let call = self.calls.len() as CallId;
+                self.calls.push(CallSite {
+                    ordered_spreads: Vec::new(),
+                    first_arg_fixed: false,
+                    spread_pos: None,
+                    this: ThisArg::Undef,
+                    args: vec![args_n; 8],
+                    spread: vec![],
+                    ret,
+                    site: 0,
+                    region: self.esc_raise,
+                    fwd_of: None,
+                });
+                self.why_mint(call, Some(t), reason);
+                self.call_tok(call, t, None);
+                self.sink_node(ret, reason);
+            }
             TokKind::Bound(b) => {
                 let (target, bthis, bargs) = self.bound[b as usize].clone();
                 let spread = self.bound_list_spread.get(&b).copied();
@@ -1612,6 +1635,13 @@ impl Model {
     /// object is written by unknown code. The object is HARD all the same
     /// (layout, escape and the runtime lock unchanged).
     pub fn mark_hard_as(&mut self, t: Tok, kind: Hard, reason: u32, seed: bool) {
+        self.mark_hard_walk(t, kind, reason, seed, true)
+    }
+
+    /// `mark_hard_as`; `walk_key` false for a delete under a Symbol key
+    /// (DEL-SYM-WALK, `Cons::DeleteSym`): it takes no String key, so no key
+    /// a for-in or `Object.keys` walk of `t` yields (B-del below).
+    pub fn mark_hard_walk(&mut self, t: Tok, kind: Hard, reason: u32, seed: bool, walk_key: bool) {
         // E7DEL2: a definition or `with` may add or redefine any key of
         // `t`: its walk is no longer the program's keys (`enum_lost_exact`).
         if t != TOP && !matches!(kind, Hard::E7Delete | Hard::B1Exposed) {
@@ -1629,7 +1659,7 @@ impl Model {
         // B-del: a delete (or `with`, whose `delete x` deletes a key of the
         // object) may take an own key of `t`: its enumerable reads go on to
         // the chain (`Model::enum_kept`).
-        if matches!(kind, Hard::E7Delete | Hard::E15With) {
+        if walk_key && matches!(kind, Hard::E7Delete | Hard::E15With) {
             if t == TOP {
                 self.enum_top_lose();
             } else {
@@ -1824,6 +1854,12 @@ impl Model {
         }
         self.hard.insert(t, (kind, reason));
         self.ta_len_open(t);
+        if matches!(
+            self.toks[t as usize],
+            TokKind::NativeProto(..) | TokKind::ObjectProto
+        ) {
+            crate::host::legacy::replay_hidden(self);
+        }
         if matches!(self.toks[t as usize], TokKind::ClassObj(_)) {
             self.flush_shadowed(Some(t));
         }

@@ -33,7 +33,7 @@ pub struct PerryRootWalkSourceV1 {
     pub distinct: u64,
 }
 
-thread_local! {
+crate::perry_thread_local! {
     static ENABLED: Cell<bool> = const { Cell::new(false) };
     static LAST_WALK: RefCell<Vec<RootWalkSource>> = const { RefCell::new(Vec::new()) };
 }

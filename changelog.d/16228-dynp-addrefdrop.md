@@ -1,0 +1,1 @@
+Heap strings stored into object fields, array elements, Map/Set entries, promises and other runtime holders are no longer marked held by the runtime: the compiled read of a sole-owned string already marks it. Smaller code and fewer instructions on string-store paths; fixes a captured local read through the i32 fast path that skipped the mark.

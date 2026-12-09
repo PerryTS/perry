@@ -179,7 +179,7 @@ fn public_result_property_and_fulfilment_reach_separate_methods() {
     assert_method_call(settled, Verdict::T0Mono, &["t.ts:T"], "t.ts:T::m#");
     assert_method_call(
         property,
-        Verdict::T0Set,
+        Verdict::T0Mono,
         &["t.ts:U", "primitive:undefined (TypeError)"],
         "t.ts:U::m#",
     );
@@ -201,7 +201,7 @@ fn an_explicitly_fulfilled_undefined_keeps_the_type_error_arm() {
     };
     assert_method_call(
         site,
-        Verdict::T0Set,
+        Verdict::T0Mono,
         &["t.ts:T", "primitive:undefined (TypeError)"],
         "t.ts:T::m#",
     );
@@ -266,7 +266,7 @@ fn an_inherited_result_spelling_is_only_an_ordinary_getter() {
     );
     assert_method_call(
         call("m"),
-        Verdict::T0Set,
+        Verdict::T0Mono,
         &["t.ts:U", "primitive:undefined (TypeError)"],
         "t.ts:U::m#",
     );

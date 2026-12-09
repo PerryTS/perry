@@ -12,8 +12,10 @@ pub(crate) struct HeapStats {
     pub(crate) malloc_bytes: u64,
     pub(crate) malloc_count: u64,
     /// Backing bytes, excluding header-only views and detached stores.
+    #[cfg(test)]
     pub(crate) array_buffer_bytes: u64,
     /// Malloc objects plus backing bytes; ArrayBuffers are included once.
+    #[cfg(test)]
     pub(crate) external_bytes: u64,
     pub(crate) object_count: u64,
     pub(crate) pinned_count: u64,
@@ -35,7 +37,9 @@ pub(crate) fn heap_stats() -> HeapStats {
     let mut pinned = [0u64; GC_TYPE_MAX as usize + 1];
     let mut malloc_bytes = 0u64;
     let mut malloc_count = 0u64;
+    #[cfg(test)]
     let mut array_buffer_bytes = crate::shared_sab::current_thread_backing_bytes();
+    #[cfg(test)]
     let mut external_bytes = array_buffer_bytes;
     let mut visit = |ptr: *mut u8, malloc: bool| unsafe {
         let header = &*ptr.cast::<GcHeader>();
@@ -56,23 +60,26 @@ pub(crate) fn heap_stats() -> HeapStats {
             malloc_count += 1;
             malloc_bytes = malloc_bytes.saturating_add(header.size as u64);
         }
-        let user = ptr.add(GC_HEADER_SIZE);
-        let (backing, array_buffer) = backing_bytes(header, user);
-        array_buffer_bytes = array_buffer_bytes.saturating_add(array_buffer);
-        // Malloc's size already includes inline backing. Foreign backing is
-        // outside the allocation and must be added separately.
-        let inline_backing = if is_buffer_family_type(header.obj_type)
-            && header._reserved & GC_BUFFER_FOREIGN_DATA != 0
+        #[cfg(test)]
         {
-            0
-        } else {
-            backing
-        };
-        external_bytes = external_bytes.saturating_add(if malloc {
-            (header.size as u64).saturating_sub(inline_backing) + backing
-        } else {
-            backing
-        });
+            let user = ptr.add(GC_HEADER_SIZE);
+            let (backing, array_buffer) = backing_bytes(header, user);
+            array_buffer_bytes = array_buffer_bytes.saturating_add(array_buffer);
+            // Malloc's size already includes inline backing. Foreign backing is
+            // outside the allocation and must be added separately.
+            let inline_backing = if is_buffer_family_type(header.obj_type)
+                && header._reserved & GC_BUFFER_FOREIGN_DATA != 0
+            {
+                0
+            } else {
+                backing
+            };
+            external_bytes = external_bytes.saturating_add(if malloc {
+                (header.size as u64).saturating_sub(inline_backing) + backing
+            } else {
+                backing
+            });
+        }
     };
     crate::arena::arena_walk_objects(|ptr| visit(ptr, false));
     MALLOC_STATE.with(|state| {
@@ -85,7 +92,9 @@ pub(crate) fn heap_stats() -> HeapStats {
         arena_reserved,
         malloc_bytes,
         malloc_count,
+        #[cfg(test)]
         array_buffer_bytes,
+        #[cfg(test)]
         external_bytes,
         object_count: counts.iter().sum(),
         pinned_count: pinned.iter().sum(),
@@ -98,8 +107,27 @@ pub(crate) fn heap_stats() -> HeapStats {
     }
 }
 
+/// `process.memoryUsage()`'s `external` and `arrayBuffers`, read from
+/// counters the runtime keeps at the birth and release of native storage, so
+/// the call costs no heap walk: `arrayBuffers` is the native backing owned by
+/// ArrayBuffer-family cells plus SharedArrayBuffer blocks created here;
+/// `external` is every external side allocation the collector accounts
+/// (Map/Set side buffers, native handles, owned byte backing) plus the shared
+/// blocks. Small byte cells whose bytes live inline in the arena are part of
+/// `heapUsed`, not of these two.
+pub(crate) fn memory_usage_external() -> (u64, u64) {
+    let shared = crate::shared_sab::current_thread_backing_bytes();
+    let array_buffers =
+        crate::buffer::store::layout::array_buffer_backing_bytes().saturating_add(shared);
+    let external = (policy::external_side_live_bytes() as u64)
+        .saturating_add(shared)
+        .max(array_buffers);
+    (external, array_buffers)
+}
+
 /// Inspect storage ownership, rather than the view's visible byteLength.
 /// No allocations or collection are allowed while these pointers are read.
+#[cfg(test)]
 unsafe fn backing_bytes(header: &GcHeader, user: *mut u8) -> (u64, u64) {
     if crate::gc::is_byte_family_type(header.obj_type)
         && !crate::gc::is_byte_view_type(header.obj_type)
@@ -124,6 +152,25 @@ unsafe fn backing_bytes(header: &GcHeader, user: *mut u8) -> (u64, u64) {
 #[cfg(test)]
 mod memory_accounting_tests {
     use super::*;
+
+    #[test]
+    fn memory_usage_counters_follow_backing_without_a_walk() {
+        let (external0, array0) = memory_usage_external();
+        let buf = crate::buffer::store::alloc_test(
+            crate::gc::GC_TYPE_BUFFER_ARRAY_BUFFER,
+            4 * 1024 * 1024,
+        );
+        let (external1, array1) = memory_usage_external();
+        assert!(array1 - array0 >= 4 * 1024 * 1024, "{array0} -> {array1}");
+        assert!(external1 - external0 >= 4 * 1024 * 1024);
+        assert!(external1 >= array1);
+        let _alias = crate::buffer::view::alloc_data_view(buf, 0, 32);
+        assert_eq!(memory_usage_external().1, array1);
+        crate::buffer::detach_array_buffer(buf as usize);
+        let (external2, array2) = memory_usage_external();
+        assert_eq!(array2, array0);
+        assert_eq!(external2, external0);
+    }
 
     #[test]
     fn backing_ownership_excludes_aliases_and_detached_buffers() {

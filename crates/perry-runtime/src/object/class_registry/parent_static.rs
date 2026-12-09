@@ -1654,8 +1654,15 @@ pub unsafe extern "C" fn js_class_static_method_call(
     // In particular, this is observable when code deliberately probes a class
     // with an unknown method inside `assert.throws`.
     // A class inherits `Object.prototype` through `Function.prototype`; with
-    // no static of that name on its chain, these two are the builtins.
-    if matches!(name, "hasOwnProperty" | "propertyIsEnumerable") {
+    // no static of that name on its chain, these two are the builtins. A
+    // class whose chain ends in null through functions (it, or a parent
+    // class, was relinked to null) inherits neither: the Get above was
+    // `undefined`, and the call throws below.
+    if matches!(name, "hasOwnProperty" | "propertyIsEnumerable")
+        && !crate::closure::closure_chain_ends_in_null(
+            (receiver.to_bits() & crate::value::POINTER_MASK) as usize,
+        )
+    {
         let key = if args_len >= 1 && !args_ptr.is_null() {
             *args_ptr
         } else {

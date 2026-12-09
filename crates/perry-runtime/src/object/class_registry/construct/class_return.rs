@@ -14,12 +14,11 @@ pub unsafe extern "C" fn js_builtin_subclass_construct(
     }
     let target = super::super::js_get_global_this_builtin_value(name_ptr, name_len);
     let current_target = crate::object::js_new_target_get();
-    let new_target =
-        if is_callable_function_value(current_target) || is_class_object_value(current_target) {
-            current_target
-        } else {
-            super::super::class_constructor_ref_value(class_id)
-        };
+    let new_target = if is_callable_function_value(current_target) || is_class_object_value(current_target) {
+        current_target
+    } else {
+        super::super::class_constructor_ref_value(class_id)
+    };
     js_new_function_construct_with_new_target(target, args_ptr, args_len, new_target)
 }
 
@@ -55,9 +54,7 @@ fn constructor_return_overrides_this(value: f64) -> bool {
     let bits = value.to_bits();
     // A raw word may be arbitrary bits (a top-16-clear number), so the
     // allocator must vouch for it before its header is read.
-    (bits >> 48) == 0
-        && bits != 0
-        && crate::buffer::buffer_family_type_owned(bits as usize).is_some()
+    (bits >> 48) == 0 && bits != 0 && crate::buffer::buffer_family_type_owned(bits as usize).is_some()
 }
 
 /// Apply ECMAScript constructor return-override semantics for an inlined

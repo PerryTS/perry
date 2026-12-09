@@ -120,6 +120,7 @@ impl Prov {
                     mints: Default::default(),
                     implicit_by: Default::default(),
                     arrive: env("PERRY_FACTS_WHY_ARRIVE").as_deref() == Some("1"),
+                    inst_orig: Default::default(),
                 }
             });
         if out.is_none() && why_rec.is_none() {
@@ -493,6 +494,8 @@ pub(crate) struct WhyRec {
     solve: u32,
     stop: u8,
     held: bool,
+    /// Instance slot -> its original node (diagnostic labels).
+    inst_orig: crate::pts::FxHashMap<NodeId, NodeId>,
     realm_done: bool,
     /// `STOP=realm-all`: the hold sources already printed (kind, node,
     /// reason), so each prints once; bounded by [`HOLDSRC_CAP`].
@@ -566,6 +569,7 @@ impl Prov {
         let Some(w) = self.why.as_mut() else {
             return;
         };
+        w.inst_orig.insert(copy, orig);
         if let Some(&i) = w.sel_nodes.get(&orig) {
             w.sel_nodes.insert(copy, i);
             w.sel_checked.insert(copy);
@@ -642,7 +646,7 @@ impl Model {
             self.prov_mode,
             self.prov_rule,
             self.prov_call,
-            self.work.get(),
+            self.work_total(),
         );
         let Some(p) = self.prov.as_mut() else {
             return;
@@ -680,10 +684,53 @@ impl Model {
         }
         if arrive {
             let solve = w.solve;
+            let lab = |m: &Self, x: NodeId| -> String {
+                if x == NO_NODE || x as usize >= m.nodes.len() {
+                    return "-".into();
+                }
+                let l = m.labels.get(x as usize).copied().unwrap_or("?");
+                format!("{}|{}", l.replace(char::is_whitespace, "_"), m.why_fn(x))
+            };
             eprintln!(
-                "WHY ARRIVE solve={solve} n{n} value={} src=n{src} work={work} at={loc}",
-                self.why_val(v)
+                "WHY ARRIVE solve={solve} n{n} value={} src=n{src} work={work} at={loc} node=[{}] srcnode=[{}] edge={}",
+                self.why_val(v),
+                lab(self, n),
+                lab(self, src),
+                self.prov_edge_text("e", src, n)
             );
+            // A Symbol arrival: the node's and the source's Symbol identities.
+            if let WVal::Prim(b) = v {
+                if b & crate::model::prim::SYMBOL != 0 {
+                    let sy = |m: &Self, x: NodeId| -> String {
+                        if x == NO_NODE || x as usize >= m.nodes.len() {
+                            return "-".into();
+                        }
+                        match m.nodes[x as usize].syms {
+                            crate::model::STRS_NONE => "none".into(),
+                            s if s < crate::model::STRS_SET0 => format!("TOP({s})"),
+                            s => m
+                                .str_atoms(s)
+                                .iter()
+                                .map(|&a| {
+                                    m.atoms
+                                        .get(a as usize)
+                                        .map_or("?".to_string(), |s| s.to_string())
+                                })
+                                .collect::<Vec<_>>()
+                                .join(","),
+                        }
+                    };
+                    eprintln!("WHY SYMS n{n}={} src n{src}={}", sy(self, n), sy(self, src));
+                }
+            }
+            // `PERRY_FACTS_WHY_CHAIN_TOK=<tok>` (diagnostic): the token's
+            // first-arrival chain into the selected node.
+            if let WVal::Tok(t) = v {
+                if env("PERRY_FACTS_WHY_CHAIN_TOK").and_then(|s| s.parse::<Tok>().ok()) == Some(t) {
+                    let header = format!("WHY solve={solve} CHAIN n{n} value={}", self.why_val(v));
+                    self.why_emit(header, n, vec![v], false);
+                }
+            }
         }
         if check {
             self.why_wide_check(n, v);
@@ -772,7 +819,7 @@ impl Model {
             self.why_fn(n),
             self.labels.get(n as usize).copied().unwrap_or("?"),
             self.why_val(v),
-            self.work.get()
+            self.work_total()
         );
         self.why_emit(header, n, vec![v], true);
     }
@@ -820,31 +867,55 @@ impl Model {
         }
     }
 
-    fn why_fn(&self, n: NodeId) -> String {
+    pub(crate) fn why_fn(&self, n: NodeId) -> String {
         let Some(w) = self.prov.as_ref().and_then(|p| p.why.as_ref()) else {
             return "-".into();
         };
-        let f = self
+        let mut f = self
             .node_fn
             .get(n as usize)
             .copied()
             .unwrap_or(crate::model::NO_FN);
+        // An instance slot: its function is its original's.
+        let mut pre = String::new();
         if f == crate::model::NO_FN {
-            return "-".into();
+            if let Some(&o) = w.inst_orig.get(&n) {
+                f = self
+                    .node_fn
+                    .get(o as usize)
+                    .copied()
+                    .unwrap_or(crate::model::NO_FN);
+                let l = self.labels.get(o as usize).copied().unwrap_or("?");
+                pre = format!("of-n{o}:{l}@");
+            }
         }
-        self.funcs.get(f as usize).map_or("-".into(), |fi| {
+        if f == crate::model::NO_FN {
+            return if pre.is_empty() { "-".into() } else { pre };
+        }
+        let pre2 = pre.clone();
+        self.funcs.get(f as usize).map_or("-".into(), move |fi| {
+            let pre = pre2;
             let m = w.mods.get(fi.module as usize).map_or("?", |s| s.as_str());
             let m = m.rsplit('/').next().unwrap_or(m);
             match fi.name.contains(':') {
-                true => fi.name.clone(),
-                false => format!("{m}:{}", fi.name),
+                true => format!("{pre}{}", fi.name),
+                false => format!("{pre}{m}:{}", fi.name),
             }
         })
     }
 
     fn why_val(&self, v: WVal) -> String {
         let s = match v {
-            WVal::Tok(t) => format!("t{t}:{:?}", self.toks[t as usize]),
+            WVal::Tok(t) => match self.toks[t as usize] {
+                crate::model::TokKind::Obj(tm, _) => format!(
+                    "t{t}:{:?}<{}>",
+                    self.toks[t as usize],
+                    self.tmpls
+                        .get(tm as usize)
+                        .map_or("?".into(), |x| x.display.replace(char::is_whitespace, "_"))
+                ),
+                _ => format!("t{t}:{:?}", self.toks[t as usize]),
+            },
             WVal::Prim(b) => format!("prim:{b:#x}"),
             WVal::Str(a) => format!(
                 "str:{:?}",
@@ -931,6 +1002,20 @@ impl Model {
                         via.push_str(&format!("|{}@n{rn}", c.kind_name()));
                         if cons_key_any(&c) {
                             via.push_str("|key=any");
+                        }
+                        match c {
+                            Cons::Store {
+                                key: Key::Named(a), ..
+                            }
+                            | Cons::Load {
+                                key: Key::Named(a), ..
+                            } => {
+                                via.push_str(&format!(
+                                    "|key={}",
+                                    self.atoms.get(a as usize).map_or("?", |s| s.as_str())
+                                ));
+                            }
+                            _ => {}
                         }
                     }
                     if e.tok != 0 {
@@ -1067,7 +1152,7 @@ impl Model {
         let mut callee: crate::pts::FxHashMap<u32, Vec<(NodeId, &'static str)>> =
             Default::default();
         for (n, node) in self.nodes.iter().enumerate() {
-            for c in &node.cons {
+            for c in node.cons.iter() {
                 if let Some(k) = cons_call(c) {
                     callee
                         .entry(k)
@@ -1312,7 +1397,7 @@ impl Model {
         reason: u32,
     ) {
         let start = self.prov_rule.map(|(n, _)| n).unwrap_or(self.cur_src);
-        let (rule0, work) = (self.prov_rule, self.work.get());
+        let (rule0, work) = (self.prov_rule, self.work_total());
         if self
             .prov
             .as_ref()
@@ -1430,7 +1515,7 @@ impl Model {
     /// node) and exit 86.
     pub(crate) fn why_realm(&mut self, flip: &'static str) {
         let here = self.prov_rule.map(|(n, _)| n).unwrap_or(self.cur_src);
-        let (rule0, work) = (self.prov_rule, self.work.get());
+        let (rule0, work) = (self.prov_rule, self.work_total());
         let Some(w) = self.prov.as_mut().and_then(|p| p.why.as_mut()) else {
             return;
         };

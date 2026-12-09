@@ -1852,8 +1852,6 @@ POLL_CAPABLE_RUNTIME = {
     "js_url_coerce_base", "js_url_coerce_string",
     "js_value_to_string_with_encoding",
     "js_value_to_string_with_encoding_or_radix",
-    # `new WebSocket(url)` coerces the URL (a user `toString` can run).
-    "js_web_socket_new",
     "js_writable_stream_new_from_sink_object",
     "js_writable_stream_new_with_sink_type",
     "js_ws_server_new",

@@ -65,12 +65,6 @@ pub struct LlFunction {
     /// policy. Numeric/index ABI adapters have their own admission contracts;
     /// the final guarded-growth gate may revoke only this policy's decisions.
     pub guarded_preinline: bool,
-    /// A specialized clone or its entry admitted to the early inliner by its
-    /// size alone. Inlining removes its physical frame, so
-    /// `closed_targets::apply` keeps the admission only when the body is
-    /// frame-silent (`gc_call_effects::frame_silent_functions`): an `Error`
-    /// created in or below it would otherwise lose this function's frame.
-    pub frame_gated_preinline: bool,
     /// This lowered method body fits the guarded-specialization inline budget.
     /// It joins the early inliner only when the facts prove a call site closed
     /// over it (`codegen/closed_targets.rs`).
@@ -349,7 +343,6 @@ impl LlFunction {
             pre_statepoint_inline: false,
             preinline_after_naming: None,
             guarded_preinline: false,
-            frame_gated_preinline: false,
             closed_target_preinline: false,
             closed_callees: Vec::new(),
             no_inline: false,
@@ -706,6 +699,12 @@ impl LlFunction {
         self.entry_allocas
             .push(format!("  {} = alloca [{} x {}]", r, count, elem_ty));
         r
+    }
+
+    /// FRAMECL S2: this function can hold a compiler-owned root record
+    /// published as native statepoint homes (`alloca_entry_root_record`).
+    pub(crate) fn root_records_admitted(&self) -> bool {
+        self.shadow_frame_requested && crate::codegen::helpers::native_stack_roots_enabled()
     }
 
     /// A compiler-owned stack record is a range of ordinary GC words.

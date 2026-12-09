@@ -1,9 +1,8 @@
 //! Compact storage for facts about one 4 KiB old-generation page.
 //!
 //! Addresses belong to the map key, not every value. Byte/object counters
-//! describe overlaps with this page, not whole multi-page allocations. Keep
-//! dirty-slot counts and epochs wide: unlike occupancy, scan work need not be
-//! bounded by the physical page size. Public snapshots retain their usize ABI.
+//! describe overlaps with this page, not whole multi-page allocations. Public
+//! snapshots retain their usize ABI.
 
 use super::{generation_page_base, OldPageMeta, GENERATION_PAGE_SIZE};
 
@@ -17,9 +16,6 @@ pub(super) struct StoredPageMeta {
     pub(super) dead_object_count: u32,
     pub(super) pinned_bytes: u32,
     pub(super) pinned_object_count: u32,
-    pub(super) dirty_slots: usize,
-    pub(super) dirty_slots_epoch: u64,
-    pub(super) dirty: bool,
     pub(super) evacuation_eligible: bool,
 }
 
@@ -30,15 +26,6 @@ pub(super) fn page_count(value: usize) -> u32 {
 }
 
 impl StoredPageMeta {
-    #[inline]
-    pub(super) fn effective_dirty_slots(&self, epoch: u64) -> usize {
-        if self.dirty_slots_epoch == epoch {
-            self.dirty_slots
-        } else {
-            0
-        }
-    }
-
     #[inline]
     pub(super) fn reset_cycle_sweep_accounting(&mut self) {
         self.live_bytes = 0;
@@ -58,7 +45,7 @@ impl StoredPageMeta {
             && self.pinned_bytes == 0;
     }
 
-    pub(super) fn snapshot(self, page: usize, epoch: u64) -> OldPageMeta {
+    pub(super) fn snapshot(self, page: usize) -> OldPageMeta {
         let page_base = generation_page_base(page);
         OldPageMeta {
             page_base,
@@ -71,9 +58,6 @@ impl StoredPageMeta {
             dead_object_count: self.dead_object_count as usize,
             pinned_bytes: self.pinned_bytes as usize,
             pinned_object_count: self.pinned_object_count as usize,
-            dirty_slots: self.effective_dirty_slots(epoch),
-            dirty_slots_epoch: epoch,
-            dirty: self.dirty,
             evacuation_eligible: self.evacuation_eligible,
         }
     }
@@ -215,6 +199,7 @@ impl PageObjects {
         offsets.iter().map(move |&offset| self.decode(page, offset))
     }
 
+    #[cfg(test)]
     pub(super) fn get(&self, page: usize, index: usize) -> Option<usize> {
         if let Some(&offset) = self.offsets.get(index) {
             return Some(self.decode(page, offset));

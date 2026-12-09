@@ -150,6 +150,7 @@ fn closure_call_ir(name: &str, arg: Expr) -> String {
                     args: vec![arg],
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             },
         ],

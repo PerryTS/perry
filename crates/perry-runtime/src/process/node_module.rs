@@ -271,7 +271,7 @@ fn module_parent_base_dir(parent: f64) -> std::path::PathBuf {
             return std::path::PathBuf::from(path);
         }
     }
-    std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+    crate::agent_state::cwd().unwrap_or_else(|_| std::path::PathBuf::from("."))
 }
 
 fn module_parent_lookup_paths(parent: f64) -> Option<Vec<String>> {
@@ -282,7 +282,7 @@ fn module_parent_lookup_paths(parent: f64) -> Option<Vec<String>> {
 fn module_node_module_paths_vec(from: &str) -> Vec<String> {
     let mut current = std::path::PathBuf::from(from);
     if !current.is_absolute() {
-        current = std::env::current_dir()
+        current = crate::agent_state::cwd()
             .unwrap_or_else(|_| std::path::PathBuf::from("."))
             .join(current);
     }
@@ -575,7 +575,7 @@ pub extern "C" fn js_module_find_package_json(specifier: f64, base: f64, arg_cou
     // current working directory (Node requires a base for relative specifiers,
     // but the observable test surface always passes one).
     let base_path = if base.to_bits() == crate::value::TAG_UNDEFINED {
-        std::env::current_dir()
+        crate::agent_state::cwd()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default()
     } else {
@@ -969,8 +969,6 @@ pub extern "C" fn js_module_register_hooks(hooks: f64) -> f64 {
             active: true,
         });
     });
-    crate::gc::runtime_write_barrier_root_nanbox(resolve.get_nanbox_u64());
-    crate::gc::runtime_write_barrier_root_nanbox(load.get_nanbox_u64());
 
     crate::object::runtime_layouts::runtime_record!(handle, RECORD_Q451_0);
     handle.set(0, JSValue::from_bits(resolve.get_nanbox_u64()));

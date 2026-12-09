@@ -136,7 +136,6 @@ fn generator_fixed_state_record_and_capture_follow_a_copying_minor() {
             state as *mut _,
             CHILD,
             crate::value::js_nanbox_pointer(young as i64).to_bits(),
-            0,
         );
     }
     let trace = collect_minor_trace(GcTriggerKind::MallocCount);

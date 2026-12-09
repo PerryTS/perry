@@ -145,12 +145,13 @@ pub(crate) use builtin_thunks::{
 pub use ctor_thunks::builtin_constructor_value;
 pub use ctor_thunks::js_webcrypto_illegal_constructor;
 pub(crate) use ctor_thunks::{
-    builtin_prototype_value, is_array_prototype_method_value, is_function_prototype_object_value,
-    normalize_eval_this_body, regexp_constructor_call_thunk, subtle_crypto_method_value,
-    typed_array_constructor_call_thunk, webcrypto_method_value,
+    builtin_prototype_value, is_array_prototype_method_value, is_function_prototype_addr,
+    is_function_prototype_object_value, normalize_eval_this_body, regexp_constructor_call_thunk,
+    subtle_crypto_method_value, typed_array_constructor_call_thunk, webcrypto_method_value,
 };
 #[cfg(test)]
 pub(crate) use fetch_globals::collect_before_global_this_alloc_for_test;
+pub(crate) use fetch_globals::forget_module_top_this;
 #[cfg(feature = "temporal")]
 pub(crate) use fetch_globals::temporal_subclass_super;
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
@@ -226,6 +227,7 @@ pub(crate) use typed_array::{
     validate_array_buffer_species_constructor,
 };
 
+pub(crate) use array_error::array_prototype_slice_thunk;
 pub(crate) use array_error::array_prototype_values_thunk;
 
 pub(crate) use install_static::install_proto_method_with_key;

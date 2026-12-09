@@ -390,16 +390,15 @@ pub extern "C" fn js_typed_array_set(ta: *mut TypedArrayHeader, index: i32, valu
                 let scope = crate::gc::RuntimeHandleScope::new();
                 let owner = scope.root_raw_mut_ptr(receiver_ta);
                 let number = crate::builtins::js_number_coerce(value);
-                owner.with_mut_ptr::<TypedArrayHeader, _>(|ta| {
-                    let raw = ta as usize;
-                    if index >= 0
-                        && !crate::buffer::is_detached_buffer(raw)
-                        && !unsafe { crate::buffer::store::out_of_bounds(raw) }
-                        && (index as usize) < unsafe { crate::buffer::store::length(raw) }
-                    {
-                        unsafe { store_at(ta, index as usize, number) }
-                    }
-                });
+                let ta = owner.get_raw_mut_ptr::<TypedArrayHeader>();
+                let raw = ta as usize;
+                if index >= 0
+                    && !crate::buffer::is_detached_buffer(raw)
+                    && !unsafe { crate::buffer::store::out_of_bounds(raw) }
+                    && (index as usize) < unsafe { crate::buffer::store::length(raw) }
+                {
+                    unsafe { store_at(ta, index as usize, number) }
+                }
                 return;
             }
             crate::value::js_dyn_index_set(receiver, f64::from(index), value);

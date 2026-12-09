@@ -30,7 +30,7 @@ impl HostPromiseTrackerV1 {
         }
     }
 }
-thread_local! {
+crate::perry_thread_local! {
     static HOST: Cell<Option<HostPromiseTrackerV1>> = const { Cell::new(None) };
     static CALLBACK_DEPTH: Cell<u32> = const { Cell::new(0) };
 }
@@ -108,17 +108,21 @@ fn notify_with_payload(event: u32, promise: *mut Promise, payload: Option<f64>) 
     let _callback = CallbackScope::enter();
     let scope = crate::gc::RuntimeHandleScope::new();
     let rooted = scope.root_raw_mut_ptr(promise);
+    let promise = rooted.get_raw_mut_ptr::<Promise>();
     let reason = payload.unwrap_or_else(|| {
         if event == 1 {
-            rooted.with_mut_ptr::<Promise, _>(|promise| unsafe { (*promise).reason })
+            unsafe { (*promise).reason }
         } else {
             f64::from_bits(0x7FFC_0000_0000_0001)
         }
     });
     let reason = scope.root_nanbox_f64(reason);
-    rooted.with_mut_ptr::<Promise, _>(|promise| {
-        (tracker.notify.unwrap())(tracker.data, event, promise, reason.get_nanbox_f64())
-    });
+    (tracker.notify.unwrap())(
+        tracker.data,
+        event,
+        rooted.get_raw_mut_ptr::<Promise>(),
+        reason.get_nanbox_f64(),
+    );
     true
 }
 pub(super) fn internally_handled(promise: *mut Promise) -> Option<bool> {
@@ -126,9 +130,10 @@ pub(super) fn internally_handled(promise: *mut Promise) -> Option<bool> {
     let _callback = CallbackScope::enter();
     let scope = crate::gc::RuntimeHandleScope::new();
     let rooted = scope.root_raw_mut_ptr(promise);
-    Some(rooted.with_mut_ptr::<Promise, _>(|promise| {
-        (tracker.internally_handled.unwrap())(tracker.data, promise)
-    }))
+    Some((tracker.internally_handled.unwrap())(
+        tracker.data,
+        rooted.get_raw_mut_ptr::<Promise>(),
+    ))
 }
 /// Rechecks direct-field reaction paths before a deferred HTML report runs.
 /// Caller must root the supplied live promise for this call.

@@ -194,6 +194,30 @@ fn c3_identity_cell_is_stable_across_directory_growth_and_gc_rewrite() {
 }
 
 #[test]
+fn a_dead_prototype_retires_the_shape_records_of_its_identity() {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let dead = js_object_alloc(0, 0);
+    let live = js_object_alloc(0, 0);
+    let receiver = js_object_alloc(0, 0);
+    let survivor = js_object_alloc(0, 0);
+    object_link_class_default_prototype(receiver as usize, bits(dead));
+    object_link_class_default_prototype(survivor as usize, bits(live));
+    let dead_stamp = unsafe { super::super::object_shape_stamp(receiver) };
+    let live_stamp = unsafe { super::super::object_shape_stamp(survivor) };
+    assert!(super::super::shape_descriptor_for_word(dead_stamp).is_some());
+    assert!(super::super::shape_descriptor_for_word(live_stamp).is_some());
+    let records = crate::state::state().shapes.slab().len();
+    prune_dead_shape_prototypes(&|addr| addr == dead as usize);
+    assert!(
+        super::super::shape_descriptor_for_word(dead_stamp).is_none(),
+        "a record of a dead prototype's identity stays held"
+    );
+    assert!(super::super::shape_descriptor_for_word(live_stamp).is_some());
+    assert!(crate::state::state().shapes.slab().len() < records);
+    assert_eq!(shape_prototype_word(live_stamp), bits(live));
+}
+
+#[test]
 fn c3_unrooted_prototype_collection_clears_the_stable_cell() {
     let _lock = crate::gc::global_side_table_test_lock();
     let cell = {
@@ -217,8 +241,9 @@ fn c3_unrooted_prototype_collection_clears_the_stable_cell() {
     );
 }
 
-/// A chain desc's string keys are atoms, and a minor moves a young one: the
-/// entry must name the atom where the holder's own list finds it.
+/// A chain desc's string keys are atoms, and atoms are minted old: a minor
+/// leaves the atom where it is, and the entry still names it where the
+/// holder's own list finds it.
 #[test]
 fn a_chain_desc_string_key_follows_its_atom_through_a_minor() {
     use crate::object::layout_probe::chain_glue as g;
@@ -249,7 +274,10 @@ fn a_chain_desc_string_key_follows_its_atom_through_a_minor() {
     let after = proto.with_mut_ptr(|p: *mut ObjectHeader| unsafe { g::test_fresh_own_keys(p) });
     assert_eq!((after.0, after.1.len()), (0, 1), "the node is still listed");
     let (new_key, _) = after.1[0];
-    assert_ne!(new_key, old_key, "the minor moved the atom");
+    assert_eq!(
+        new_key, old_key,
+        "a minor does not move an atom (minted old)"
+    );
     assert!(
         proto.with_mut_ptr(|p: *mut ObjectHeader| unsafe { g::test_desc_holds(p, new_key, hash) }),
         "the desc names the atom's old address"

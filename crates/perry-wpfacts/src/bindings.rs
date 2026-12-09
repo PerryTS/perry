@@ -461,6 +461,11 @@ pub struct BindingFacts {
     /// Number (a String's code-unit count, an Array's non-configurable
     /// `length`), whatever its declared type says.
     pub length_number: bool,
+    /// Every value it holds is an `arguments` object (`TmplKind::Args`
+    /// tokens only: no primitive, no ⊤, no bare marker, at least one
+    /// value). It picks the read arm that the object's birth word guards
+    /// (rule R-ARGS-REP); the guard, not this fact, carries correctness.
+    pub args_only: bool,
     /// It holds one program Array literal's tokens and nothing else, each
     /// with the same unmoved birth length (`solve::arr_len`): `x.length` is
     /// that constant.
@@ -473,10 +478,6 @@ pub struct BindingFacts {
     /// Numbers with the same elements (`const_arrays::collect`): index `i`
     /// reads the Number with bits `const_elems[i]`, for the whole program.
     pub const_elems: Option<Vec<u64>>,
-    /// It may hold a String, and every String it holds is the value of a
-    /// program string literal (`literal_strings`): born shared, never
-    /// appended to in place.
-    pub literal_strings: bool,
     /// Every value it holds is `true` or `false` (`booleans`): the slot's
     /// word is `TAG_TRUE` or `TAG_FALSE`.
     pub booleans: bool,
@@ -533,13 +534,7 @@ pub(crate) fn owner_metadata_written(m: &Model, tm: u32) -> bool {
     }) {
         return true;
     }
-    m.writers.keys().any(|(owner, key)| {
-        let key = &m.atoms[*key as usize];
-        *owner == tm
-            && key != crate::model::NUM_KEY
-            && key != crate::model::ELEM
-            && !crate::solve::numeric_key(key)
-    })
+    m.tmpls.get(tm as usize).is_some_and(|t| t.named_writes)
 }
 
 pub(crate) fn sealed_owner(m: &Model, t: u32) -> Option<(u32, u8)> {
@@ -738,7 +733,7 @@ pub struct ModuleBindings {
     /// codegen keys them and by the method name, with what the solve proves
     /// of the receiver's values at every copy (`method_sites::TYPED_ARRAY`).
     /// Sorted.
-    pub method_sites: Vec<(perry_hir::folded_call::Site, String, u8)>,
+    pub method_sites: Vec<(perry_hir::folded_call::Site, String, u16)>,
     pub quiet_elements: Vec<u32>,
     pub primitive_reads: Vec<(u32, String)>,
     pub primitive_elements: Vec<u32>,
@@ -940,9 +935,11 @@ fn facts_of(g: &Gen, nodes: &[NodeId]) -> BindingFacts {
         }
     }
     let mut values = out.prims != 0;
+    let mut args_only = true;
     for t in tokens_of(m, nodes) {
         if t == TOP {
             out.other = true;
+            args_only = false;
             continue;
         }
         // A marker beside its values (a closed function's described
@@ -958,9 +955,12 @@ fn facts_of(g: &Gen, nodes: &[NodeId]) -> BindingFacts {
         if m.bare_marker(t) {
             out.other = true;
             out.prims |= crate::model::prim::ALL;
+            args_only = false;
             continue;
         }
         values = true;
+        args_only &= matches!(&m.toks[t as usize],
+            TokKind::Obj(tm, _) if matches!(m.tmpls[*tm as usize].kind, TmplKind::Args { .. }));
         match &m.toks[t as usize] {
             TokKind::Obj(tm, _) => match m.tmpls[*tm as usize].kind {
                 TmplKind::Class { class_id, .. } => {
@@ -981,6 +981,7 @@ fn facts_of(g: &Gen, nodes: &[NodeId]) -> BindingFacts {
     }
     out.length_number =
         values && arrays_only && top_at.is_none() && out.prims & !crate::model::prim::STR == 0;
+    out.args_only = values && args_only && top_at.is_none() && out.prims == 0;
     out.class_ids.sort_unstable();
     out.class_ids.dedup();
     out.indexed_owner = indexed_owner(g, nodes);
@@ -990,7 +991,6 @@ fn facts_of(g: &Gen, nodes: &[NodeId]) -> BindingFacts {
     out.const_length = const_length(m, nodes);
     out.bodies = bodies_with_contracts(g, nodes);
     out.class_object = class_object_of(m, nodes);
-    out.literal_strings = crate::literal_strings::holds(m, nodes);
     out.booleans = crate::booleans::holds(m, nodes);
     out.nullish_booleans = crate::booleans::holds_or_nullish(m, nodes);
     out.rep = match arr_rep(m, nodes) {

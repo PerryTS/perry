@@ -10,6 +10,7 @@ pub(crate) fn runtime_store_gc_heap_word_slot(
     value_bits: u64,
 ) {
     unsafe {
+        super::satb::satb_pre_store(slot_addr as *const u64);
         std::ptr::write(slot_addr as *mut u64, value_bits);
     }
     runtime_write_barrier_gc_slot(parent_user, slot_addr, value_bits);
@@ -31,15 +32,13 @@ pub(crate) unsafe fn runtime_store_resolved_gc_heap_word_slot(
     slot_addr: usize,
     value_bits: u64,
 ) {
+    super::satb::satb_pre_store(slot_addr as *const u64);
     std::ptr::write(slot_addr as *mut u64, value_bits);
     runtime_write_barrier_resolved_slot(parent_user, slot_addr, value_bits);
 }
 
 #[inline]
 pub(crate) fn runtime_store_gc_jsvalue_slot(parent_user: usize, slot_addr: usize, value_bits: u64) {
-    // A JS value written into a heap slot is a second holder of a string: it
-    // ends the sole-owner state `js_string_append` mutates in place.
-    crate::string::addref_heap_string_bits(value_bits);
     runtime_store_gc_heap_word_slot(parent_user, slot_addr, value_bits);
 }
 
@@ -50,6 +49,7 @@ pub(crate) fn runtime_store_external_heap_word_slot(
     value_bits: u64,
 ) {
     unsafe {
+        super::satb::satb_pre_store(slot_addr as *const u64);
         std::ptr::write(slot_addr as *mut u64, value_bits);
     }
     runtime_write_barrier_external_slot(parent_user, slot_addr, value_bits);
@@ -61,17 +61,9 @@ pub(crate) fn runtime_store_external_jsvalue_slot(
     slot_addr: usize,
     value_bits: u64,
 ) {
-    // See `runtime_store_gc_jsvalue_slot`.
-    crate::string::addref_heap_string_bits(value_bits);
     runtime_store_external_heap_word_slot(parent_user, slot_addr, value_bits);
 }
 
 pub(crate) fn remembered_dirty_page_count() -> usize {
-    DIRTY_OLD_PAGES.with(|old| {
-        let old = old.borrow();
-        EXTERNAL_DIRTY_SLOT_PAGES.with(|external| {
-            let external = external.borrow();
-            old.len() + external.keys().filter(|page| !old.contains(page)).count()
-        })
-    })
+    EXTERNAL_DIRTY_SLOT_PAGES.with(|external| external.borrow().len())
 }

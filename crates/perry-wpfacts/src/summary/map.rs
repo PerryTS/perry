@@ -30,9 +30,16 @@ pub fn map_cons(
 ) -> Cons {
     use Cons::*;
     match *c {
-        Load { key, dst } => Load { key, dst: n(dst) },
+        Load { key, dst, region } => Load {
+            key,
+            dst: n(dst),
+            region: n(region),
+        },
         ProtoKey { key, dst } => ProtoKey { key, dst: n(dst) },
-        OwnValues { dst } => OwnValues { dst: n(dst) },
+        OwnValues { dst, region } => OwnValues {
+            dst: n(dst),
+            region: n(region),
+        },
         OwnKeys { dst } => OwnKeys { dst: n(dst) },
         OwnNames { dst } => OwnNames { dst: n(dst) },
         OwnDescriptor { key, fields } => OwnDescriptor {
@@ -43,6 +50,41 @@ pub fn map_cons(
         IndexHoleIn { key } => IndexHoleIn { key: n(key) },
         IndexKept => IndexKept,
         Identity { route } => Identity { route },
+        // A solve-time declaration never enters a body template (gen_kind).
+        // cons_fields still visits its narrowed result when indexing the graph.
+        SameObject {
+            left,
+            right,
+            dst,
+            same_binding,
+            primitives,
+        } => SameObject {
+            left: n(left),
+            right: n(right),
+            dst: n(dst),
+            same_binding,
+            primitives,
+        },
+        GreaterThan { left, right, dst } => GreaterThan {
+            left: n(left),
+            right: n(right),
+            dst: n(dst),
+        },
+        IntegerEqual { value, dst } => IntegerEqual { value, dst: n(dst) },
+        ProxyArmTarget {
+            owner,
+            index,
+            proxy,
+        } => ProxyArmTarget {
+            owner: n(owner),
+            index,
+            proxy,
+        },
+        DeclaredArm { index, kind, dst } => DeclaredArm {
+            index,
+            kind,
+            dst: n(dst),
+        },
         Detached => Detached,
         HasProp { key, idx, dst } => HasProp {
             key,
@@ -163,6 +205,7 @@ pub fn map_cons(
         ArrayRecordEntry { dst } => ArrayRecordEntry { dst: n(dst) },
         SpreadOther { dst } => SpreadOther { dst: n(dst) },
         SpreadPosSrc { dst } => SpreadPosSrc { dst: n(dst) },
+        EventsPart { part, dst } => EventsPart { part, dst: n(dst) },
         SpreadForeign { tm, dst } => SpreadForeign { tm, dst: n(dst) },
         TypeIs { mask, dst } => TypeIs { mask, dst: n(dst) },
         ProtoObjects { dst } => ProtoObjects { dst: n(dst) },
@@ -171,13 +214,19 @@ pub fn map_cons(
             shared,
             dst: n(dst),
         },
+        CallableValues { dst } => CallableValues { dst: n(dst) },
         StackOverride { dst } => StackOverride { dst: n(dst) },
         NotObjectProto { dst } => NotObjectProto { dst: n(dst) },
-        NotError { hook, dst } => NotError {
+        NotInstance { ns, hook, dst } => NotInstance {
+            ns,
             hook: n(hook),
             dst: n(dst),
         },
         Objects { dst } => Objects { dst: n(dst) },
+        TypeofObject { function, dst } => TypeofObject {
+            function,
+            dst: n(dst),
+        },
         Brand { proto, dst } => Brand { proto, dst: n(dst) },
         TopIfAny { dst, from, reason } => TopIfAny {
             dst: n(dst),
@@ -204,12 +253,16 @@ pub fn map_cons(
             value,
             site,
             reason,
+            got,
+            this,
         } => DefineAll {
             o: n(o),
             descs: n(descs),
             value: n(value),
             site,
             reason,
+            got: n(got),
+            this: n(this),
         },
         DefineDesc {
             o,
@@ -269,28 +322,20 @@ pub fn map_cons(
             origin,
             src: n(src),
         },
-        ChainSet {
-            origin,
-            key,
-            src,
-            region,
-        } => ChainSet {
-            origin,
-            key,
-            src: n(src),
-            region: n(region),
-        },
+        ChainSet { origin, key, of } => ChainSet { origin, key, of },
         ChainRecv { origin } => ChainRecv { origin },
         FwdLoad {
             key,
             idx,
             dst,
             recv,
+            region,
         } => FwdLoad {
             key,
             idx: if idx == NO_NODE { NO_NODE } else { n(idx) },
             dst: n(dst),
             recv,
+            region: n(region),
         },
         FwdStore {
             key,
@@ -314,6 +359,17 @@ pub fn map_cons(
             start,
             key,
             act: act_map(act, &mut n, &mut k),
+        },
+        ReflectRecv {
+            target,
+            idx,
+            dst,
+            region,
+        } => ReflectRecv {
+            target: n(target),
+            idx: n(idx),
+            dst: n(dst),
+            region: n(region),
         },
         SuperFrom { recv, key, act } => SuperFrom {
             recv: n(recv),
@@ -388,12 +444,14 @@ pub fn map_cons(
             shape,
             enumerable,
             kept,
+            region,
         } => IdxLoad {
             idx: n(idx),
             dst: n(dst),
             shape,
             enumerable,
             kept,
+            region: n(region),
         },
         EnumLoad { key, dst } => EnumLoad { key, dst: n(dst) },
         MapEntryAt { value, dst } => MapEntryAt { value, dst: n(dst) },
@@ -423,12 +481,14 @@ pub fn map_cons(
             prim,
             dst,
             shape,
+            region,
         } => IdxKey {
             obj,
             origin,
             prim,
             dst: n(dst),
             shape,
+            region: n(region),
         },
         ElemUndef { obj, key, dst } => ElemUndef {
             obj,
@@ -440,16 +500,24 @@ pub fn map_cons(
             dst,
             shape,
             enumerable,
+            region,
         } => IdxOwnLoad {
             idx: n(idx),
             dst: n(dst),
             shape,
             enumerable,
+            region: n(region),
         },
-        IdxOwnKey { obj, dst, shape } => IdxOwnKey {
+        IdxOwnKey {
+            obj,
+            dst,
+            shape,
+            region,
+        } => IdxOwnKey {
             obj,
             dst: n(dst),
             shape,
+            region: n(region),
         },
         OwnTest { dst, at } => OwnTest { dst: n(dst), at },
         OwnGate {
@@ -458,12 +526,14 @@ pub fn map_cons(
             dst,
             shape,
             enumerable,
+            region,
         } => OwnGate {
             obj: n(obj),
             idx: n(idx),
             dst: n(dst),
             shape,
             enumerable,
+            region: n(region),
         },
         IdxMCall { idx, call, shape } => IdxMCall {
             idx: n(idx),
@@ -510,6 +580,7 @@ pub fn map_cons(
             enum_subject,
         },
         DeleteEnum { reason } => DeleteEnum { reason },
+        DeleteSym { reason } => DeleteSym { reason },
         DeleteEnumWhen { t, key, reason } => DeleteEnumWhen { t, key, reason },
         StoreKeyed {
             o,
@@ -517,18 +588,27 @@ pub fn map_cons(
             site,
             subj,
             region,
+            copy,
         } => StoreKeyed {
             region: n(region),
             o: n(o),
             src: n(src),
             site,
             subj: if subj == NO_NODE { NO_NODE } else { n(subj) },
+            copy,
         },
-        EnumKeyStore { o, src, site, from } => EnumKeyStore {
+        EnumKeyStore {
+            o,
+            src,
+            site,
+            from,
+            copy,
+        } => EnumKeyStore {
             o: n(o),
             src: n(src),
             site,
             from,
+            copy: copy.map(|c| SameCopy { idx: n(c.idx), ..c }),
         },
         EnumKeyAny { o, src, site } => EnumKeyAny {
             o: n(o),
@@ -678,17 +758,19 @@ pub fn map_cons(
             site,
             from: if from == NO_NODE { NO_NODE } else { n(from) },
         },
-        OwnComputedKey { key, val } => OwnComputedKey {
-            key: n(key),
+        OwnComputedKey { key, val, this } => OwnComputedKey {
+            key: if key == NO_NODE { NO_NODE } else { n(key) },
             val: n(val),
+            this: if this == NO_NODE { NO_NODE } else { n(this) },
         },
-        ProtoKeySet { target, val, site } => ProtoKeySet {
-            target,
+        OwnProtoKey { obj, val, this } => OwnProtoKey {
+            obj,
             val: n(val),
-            site,
+            this: if this == NO_NODE { NO_NODE } else { n(this) },
         },
         ThisInst { call, ft } => ThisInst { call: k(call), ft },
         NativeThis { call, f } => NativeThis { call: k(call), f },
+        WalkLive => WalkLive,
         BuiltinCallee => BuiltinCallee,
         ProxyCallee { p } => ProxyCallee { p },
         HolderStep { key, pass, stop } => HolderStep {
@@ -813,9 +895,10 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | Fulfil { .. }
             | Falsy { .. }
             | NotBuffer { .. }
+            | CallableValues { .. }
             | StackOverride { .. }
             | NotObjectProto { .. }
-            | NotError { .. }
+            | NotInstance { .. }
             | NotRegExp { .. }
             | ProtoObjects { .. }
             | NotNull { .. }
@@ -823,9 +906,11 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | ArrayRecordEntry { .. }
             | SpreadOther { .. }
             | SpreadPosSrc { .. }
+            | EventsPart { .. }
             | SpreadForeign { .. }
             | TypeIs { .. }
             | Objects { .. }
+            | TypeofObject { .. }
             | Brand { .. }
             | NotUndefined { .. }
             | Hard { .. }
@@ -864,6 +949,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | StoreIndexed { .. }
             | AccessorKeyed { .. }
             | DefineAnyKey { .. }
+            | OwnComputedKey { .. }
             | Arith { .. }
             | Range { .. }
             | LenIndex { .. }
@@ -874,6 +960,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | ProtoOf { .. }
             | ThisFrom { .. }
             | SuperFrom { .. }
+            | ReflectRecv { .. }
             | BirthField { .. }
             | CreateProto { .. }
             | NewTargetHard { .. }
@@ -904,7 +991,7 @@ pub(super) fn read_dst(c: &Cons) -> Option<NodeId> {
     match *c {
         Load { dst, .. }
         | ProtoKey { dst, .. }
-        | OwnValues { dst }
+        | OwnValues { dst, .. }
         | OwnKeys { dst }
         | OwnNames { dst }
         | ClassBindingGet { dst }

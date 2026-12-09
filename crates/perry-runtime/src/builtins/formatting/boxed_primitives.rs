@@ -106,6 +106,7 @@ fn register_boxed_primitive_payload(obj: *mut crate::object::ObjectHeader, paylo
             crate::meta_obj_runtime_born!(obj),
             crate::object::MetaReason::BoxedPrimitive,
         );
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).boxed_primitive) as *const u64);
         // GC_STORE_AUDIT(BARRIERED): private metadata child slot + exact barrier.
         (*meta).boxed_primitive = payload.to_bits();
         crate::gc::runtime_write_barrier_slot(
@@ -305,14 +306,12 @@ pub(crate) fn native_number_object(number: f64, prototype: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let prototype = scope.root_nanbox_f64(prototype);
     let object = scope.root_raw_mut_ptr(crate::object::js_object_alloc(CLASS_ID_BOXED_NUMBER, 0));
-    object.with_mut_ptr(|p| register_boxed_primitive_payload(p, number));
-    object.with_mut_ptr::<crate::ObjectHeader, _>(|p| {
-        crate::object::prototype_chain::object_set_static_prototype(
-            p as usize,
-            prototype.get_nanbox_u64(),
-        )
-    });
-    object.with_mut_ptr::<crate::ObjectHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64))
+    register_boxed_primitive_payload(object.get_raw_mut_ptr(), number);
+    crate::object::prototype_chain::object_set_static_prototype(
+        object.get_raw_mut_ptr::<crate::ObjectHeader>() as usize,
+        prototype.get_nanbox_u64(),
+    );
+    crate::value::js_nanbox_pointer(object.get_raw_mut_ptr::<crate::ObjectHeader>() as i64)
 }
 
 /// Native Boolean birth (`new Boolean(x)` / `%Boolean.prototype%`) after
@@ -322,19 +321,15 @@ pub(crate) fn native_boolean_object(value: bool, prototype: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let prototype = scope.root_nanbox_f64(prototype);
     let object = scope.root_raw_mut_ptr(crate::object::js_object_alloc(CLASS_ID_BOXED_BOOLEAN, 0));
-    object.with_mut_ptr(|p| {
-        register_boxed_primitive_payload(
-            p,
-            f64::from_bits(crate::value::JSValue::bool(value).bits()),
-        )
-    });
-    object.with_mut_ptr::<crate::ObjectHeader, _>(|p| {
-        crate::object::prototype_chain::object_set_static_prototype(
-            p as usize,
-            prototype.get_nanbox_u64(),
-        )
-    });
-    object.with_mut_ptr::<crate::ObjectHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64))
+    register_boxed_primitive_payload(
+        object.get_raw_mut_ptr(),
+        f64::from_bits(crate::value::JSValue::bool(value).bits()),
+    );
+    crate::object::prototype_chain::object_set_static_prototype(
+        object.get_raw_mut_ptr::<crate::ObjectHeader>() as usize,
+        prototype.get_nanbox_u64(),
+    );
+    crate::value::js_nanbox_pointer(object.get_raw_mut_ptr::<crate::ObjectHeader>() as i64)
 }
 
 /// Native String birth after argument conversion and newTarget prototype Get.
@@ -345,16 +340,17 @@ pub(crate) fn native_string_object(payload: f64, prototype: f64) -> f64 {
     let prototype = scope.root_nanbox_f64(prototype);
     assert!(crate::value::JSValue::from_bits(payload.get_nanbox_u64()).is_any_string());
     let object = scope.root_raw_mut_ptr(crate::object::js_object_alloc(CLASS_ID_BOXED_STRING, 0));
-    object.with_mut_ptr(|p| register_boxed_primitive_payload(p, payload.get_nanbox_f64()));
+    register_boxed_primitive_payload(object.get_raw_mut_ptr(), payload.get_nanbox_f64());
     let string = crate::value::js_get_string_pointer_unified(payload.get_nanbox_f64());
-    object.with_mut_ptr(|p| install_string_wrapper_length(p, string as *const crate::StringHeader));
-    object.with_mut_ptr::<crate::ObjectHeader, _>(|p| {
-        crate::object::prototype_chain::object_set_static_prototype(
-            p as usize,
-            prototype.get_nanbox_u64(),
-        )
-    });
-    object.with_mut_ptr::<crate::ObjectHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64))
+    install_string_wrapper_length(
+        object.get_raw_mut_ptr(),
+        string as *const crate::StringHeader,
+    );
+    crate::object::prototype_chain::object_set_static_prototype(
+        object.get_raw_mut_ptr::<crate::ObjectHeader>() as usize,
+        prototype.get_nanbox_u64(),
+    );
+    crate::value::js_nanbox_pointer(object.get_raw_mut_ptr::<crate::ObjectHeader>() as i64)
 }
 
 /// `has_arg` is an explicit compile-time flag (codegen passes 0/1 based on

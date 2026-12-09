@@ -109,7 +109,7 @@ unsafe fn static_scan_body<const BASE: usize, const META: bool>(
     Some(scan)
 }
 
-impl CopyingNurseryCollector {
+impl<const PAR: bool> CopyingNurseryCollector<PAR> {
     /// The copying minor's walk of a [`StaticScan`].
     #[inline(always)]
     pub(super) unsafe fn visit_static_scan<const DIAGNOSTICS: bool>(

@@ -10,7 +10,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{lower_expr, FnCtx};
+use crate::expr::FnCtx;
 use crate::lower_array_method::lower_array_method;
 use crate::lower_string_method::{
     is_known_string_method_name, lower_string_method, lower_string_method_from_proven_box,
@@ -32,7 +32,7 @@ mod fetch_chain;
 mod helpers;
 mod imported_object;
 mod map_set;
-pub(crate) use map_set::try_lower_certified_map;
+pub(crate) use map_set::{emit_map_kind_entry, try_lower_certified_map};
 mod number_string;
 pub(crate) mod own_override_guard;
 pub(crate) mod patched_proto;
@@ -70,7 +70,7 @@ fn try_lower_tag_guarded_string_method(
         return Ok(None);
     }
 
-    let recv_box = lower_expr(ctx, object)?;
+    let recv_box = crate::lower_string_method::lower_string_receiver(ctx, object, property, args)?;
     let proof = crate::lower_string_method::string_proof_for(ctx, property, args);
     if proof != crate::lower_string_method::StringProof::Guard {
         return lower_tag_guarded_string_entry(

@@ -12,6 +12,7 @@ builtin_species_getter_thunk	f64	ptr,i64
 clearImmediate	void	i64
 clearInterval	void	i64
 clearTimeout	void	i64
+event_emitter_init	f64	f64,f64
 function_prototype_apply_thunk	f64	ptr,i64,f64,f64
 gc_check_trigger_export	void	
 getenv	ptr	ptr
@@ -489,114 +490,114 @@ js_blob_slice	f64	f64,f64,f64,ptr
 js_blob_stream	f64	f64
 js_blob_text	ptr	f64
 js_blob_type	ptr	f64
-js_bm_add1	f64	i64,f64,i64,i64,f64
-js_bm_apply0	f64	i64,f64,i64,i64
-js_bm_apply1	f64	i64,f64,i64,i64,f64
-js_bm_apply2	f64	i64,f64,i64,i64,f64,f64
-js_bm_at0	f64	i64,f64,i64,i64
-js_bm_at1	f64	i64,f64,i64,i64,f64
-js_bm_call0	f64	i64,f64,i64,i64
-js_bm_call1	f64	i64,f64,i64,i64,f64
-js_bm_call2	f64	i64,f64,i64,i64,f64,f64
-js_bm_call3	f64	i64,f64,i64,i64,f64,f64,f64
-js_bm_call4	f64	i64,f64,i64,i64,f64,f64,f64,f64
-js_bm_charAt0	f64	i64,f64,i64,i64
-js_bm_charAt1	f64	i64,f64,i64,i64,f64
-js_bm_charCodeAt0	f64	i64,f64,i64,i64
-js_bm_charCodeAt1	f64	i64,f64,i64,i64,f64
-js_bm_codePointAt0	f64	i64,f64,i64,i64
-js_bm_codePointAt1	f64	i64,f64,i64,i64,f64
-js_bm_concat0	f64	i64,f64,i64,i64
-js_bm_concat1	f64	i64,f64,i64,i64,f64
-js_bm_concat2	f64	i64,f64,i64,i64,f64,f64
-js_bm_copyWithin1	f64	i64,f64,i64,i64,f64
-js_bm_copyWithin2	f64	i64,f64,i64,i64,f64,f64
-js_bm_copyWithin3	f64	i64,f64,i64,i64,f64,f64,f64
-js_bm_delete1	f64	i64,f64,i64,i64,f64
-js_bm_endsWith0	f64	i64,f64,i64,i64
-js_bm_endsWith1	f64	i64,f64,i64,i64,f64
-js_bm_endsWith2	f64	i64,f64,i64,i64,f64,f64
-js_bm_entries0	f64	i64,f64,i64,i64
-js_bm_every1	f64	i64,f64,i64,i64,f64
-js_bm_filter1	f64	i64,f64,i64,i64,f64
-js_bm_find1	f64	i64,f64,i64,i64,f64
-js_bm_findIndex1	f64	i64,f64,i64,i64,f64
-js_bm_findLast1	f64	i64,f64,i64,i64,f64
-js_bm_findLastIndex1	f64	i64,f64,i64,i64,f64
-js_bm_flat0	f64	i64,f64,i64,i64
-js_bm_flatMap1	f64	i64,f64,i64,i64,f64
-js_bm_forEach1	f64	i64,f64,i64,i64,f64
-js_bm_get1	f64	i64,f64,i64,i64,f64
-js_bm_has1	f64	i64,f64,i64,i64,f64
-js_bm_includes0	f64	i64,f64,i64,i64
-js_bm_includes1	f64	i64,f64,i64,i64,f64
-js_bm_includes2	f64	i64,f64,i64,i64,f64,f64
-js_bm_indexOf0	f64	i64,f64,i64,i64
-js_bm_indexOf1	f64	i64,f64,i64,i64,f64
-js_bm_indexOf2	f64	i64,f64,i64,i64,f64,f64
-js_bm_join0	f64	i64,f64,i64,i64
-js_bm_join1	f64	i64,f64,i64,i64,f64
-js_bm_keys0	f64	i64,f64,i64,i64
-js_bm_lastIndexOf0	f64	i64,f64,i64,i64
-js_bm_lastIndexOf1	f64	i64,f64,i64,i64,f64
-js_bm_lastIndexOf2	f64	i64,f64,i64,i64,f64,f64
-js_bm_localeCompare0	f64	i64,f64,i64,i64
-js_bm_localeCompare1	f64	i64,f64,i64,i64,f64
+js_bm_add1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_apply0	f64	i64,f64,i64,i64,ptr
+js_bm_apply1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_apply2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_at0	f64	i64,f64,i64,i64,ptr
+js_bm_at1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_call0	f64	i64,f64,i64,i64,ptr
+js_bm_call1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_call2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_call3	f64	i64,f64,i64,i64,f64,f64,f64,ptr
+js_bm_call4	f64	i64,f64,i64,i64,f64,f64,f64,f64,ptr
+js_bm_charAt0	f64	i64,f64,i64,i64,ptr
+js_bm_charAt1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_charCodeAt0	f64	i64,f64,i64,i64,ptr
+js_bm_charCodeAt1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_codePointAt0	f64	i64,f64,i64,i64,ptr
+js_bm_codePointAt1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_concat0	f64	i64,f64,i64,i64,ptr
+js_bm_concat1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_concat2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_copyWithin1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_copyWithin2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_copyWithin3	f64	i64,f64,i64,i64,f64,f64,f64,ptr
+js_bm_delete1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_endsWith0	f64	i64,f64,i64,i64,ptr
+js_bm_endsWith1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_endsWith2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_entries0	f64	i64,f64,i64,i64,ptr
+js_bm_every1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_filter1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_find1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_findIndex1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_findLast1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_findLastIndex1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_flat0	f64	i64,f64,i64,i64,ptr
+js_bm_flatMap1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_forEach1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_get1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_has1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_includes0	f64	i64,f64,i64,i64,ptr
+js_bm_includes1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_includes2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_indexOf0	f64	i64,f64,i64,i64,ptr
+js_bm_indexOf1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_indexOf2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_join0	f64	i64,f64,i64,i64,ptr
+js_bm_join1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_keys0	f64	i64,f64,i64,i64,ptr
+js_bm_lastIndexOf0	f64	i64,f64,i64,i64,ptr
+js_bm_lastIndexOf1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_lastIndexOf2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_localeCompare0	f64	i64,f64,i64,i64,ptr
+js_bm_localeCompare1	f64	i64,f64,i64,i64,f64,ptr
 js_bm_lookup	f64	ptr,f64,i64,i64,i64,i64
-js_bm_map1	f64	i64,f64,i64,i64,f64
-js_bm_match0	f64	i64,f64,i64,i64
-js_bm_match1	f64	i64,f64,i64,i64,f64
-js_bm_matchAll0	f64	i64,f64,i64,i64
-js_bm_matchAll1	f64	i64,f64,i64,i64,f64
-js_bm_normalize0	f64	i64,f64,i64,i64
-js_bm_normalize1	f64	i64,f64,i64,i64,f64
-js_bm_padEnd1	f64	i64,f64,i64,i64,f64
-js_bm_padEnd2	f64	i64,f64,i64,i64,f64,f64
-js_bm_padStart1	f64	i64,f64,i64,i64,f64
-js_bm_padStart2	f64	i64,f64,i64,i64,f64,f64
-js_bm_pop0	f64	i64,f64,i64,i64
-js_bm_push1	f64	i64,f64,i64,i64,f64
-js_bm_reduce1	f64	i64,f64,i64,i64,f64
-js_bm_reduce2	f64	i64,f64,i64,i64,f64,f64
-js_bm_reduceRight1	f64	i64,f64,i64,i64,f64
-js_bm_reduceRight2	f64	i64,f64,i64,i64,f64,f64
-js_bm_repeat1	f64	i64,f64,i64,i64,f64
-js_bm_replace0	f64	i64,f64,i64,i64
-js_bm_replace1	f64	i64,f64,i64,i64,f64
-js_bm_replace2	f64	i64,f64,i64,i64,f64,f64
-js_bm_replaceAll0	f64	i64,f64,i64,i64
-js_bm_replaceAll1	f64	i64,f64,i64,i64,f64
-js_bm_replaceAll2	f64	i64,f64,i64,i64,f64,f64
-js_bm_search0	f64	i64,f64,i64,i64
-js_bm_search1	f64	i64,f64,i64,i64,f64
-js_bm_set2	f64	i64,f64,i64,i64,f64,f64
-js_bm_shift0	f64	i64,f64,i64,i64
-js_bm_slice0	f64	i64,f64,i64,i64
-js_bm_slice1	f64	i64,f64,i64,i64,f64
-js_bm_slice2	f64	i64,f64,i64,i64,f64,f64
-js_bm_some1	f64	i64,f64,i64,i64,f64
-js_bm_sort1	f64	i64,f64,i64,i64,f64
-js_bm_split0	f64	i64,f64,i64,i64
-js_bm_split1	f64	i64,f64,i64,i64,f64
-js_bm_split2	f64	i64,f64,i64,i64,f64,f64
-js_bm_startsWith0	f64	i64,f64,i64,i64
-js_bm_startsWith1	f64	i64,f64,i64,i64,f64
-js_bm_startsWith2	f64	i64,f64,i64,i64,f64,f64
-js_bm_substr1	f64	i64,f64,i64,i64,f64
-js_bm_substr2	f64	i64,f64,i64,i64,f64,f64
-js_bm_substring0	f64	i64,f64,i64,i64
-js_bm_substring1	f64	i64,f64,i64,i64,f64
-js_bm_substring2	f64	i64,f64,i64,i64,f64,f64
-js_bm_toLowerCase0	f64	i64,f64,i64,i64
-js_bm_toReversed0	f64	i64,f64,i64,i64
-js_bm_toSorted0	f64	i64,f64,i64,i64
-js_bm_toSorted1	f64	i64,f64,i64,i64,f64
-js_bm_toUpperCase0	f64	i64,f64,i64,i64
-js_bm_trim0	f64	i64,f64,i64,i64
-js_bm_trimEnd0	f64	i64,f64,i64,i64
-js_bm_trimStart0	f64	i64,f64,i64,i64
-js_bm_values0	f64	i64,f64,i64,i64
-js_bm_with2	f64	i64,f64,i64,i64,f64,f64
+js_bm_map1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_match0	f64	i64,f64,i64,i64,ptr
+js_bm_match1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_matchAll0	f64	i64,f64,i64,i64,ptr
+js_bm_matchAll1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_normalize0	f64	i64,f64,i64,i64,ptr
+js_bm_normalize1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_padEnd1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_padEnd2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_padStart1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_padStart2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_pop0	f64	i64,f64,i64,i64,ptr
+js_bm_push1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_reduce1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_reduce2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_reduceRight1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_reduceRight2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_repeat1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_replace0	f64	i64,f64,i64,i64,ptr
+js_bm_replace1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_replace2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_replaceAll0	f64	i64,f64,i64,i64,ptr
+js_bm_replaceAll1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_replaceAll2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_search0	f64	i64,f64,i64,i64,ptr
+js_bm_search1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_set2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_shift0	f64	i64,f64,i64,i64,ptr
+js_bm_slice0	f64	i64,f64,i64,i64,ptr
+js_bm_slice1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_slice2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_some1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_sort1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_split0	f64	i64,f64,i64,i64,ptr
+js_bm_split1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_split2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_startsWith0	f64	i64,f64,i64,i64,ptr
+js_bm_startsWith1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_startsWith2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_substr1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_substr2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_substring0	f64	i64,f64,i64,i64,ptr
+js_bm_substring1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_substring2	f64	i64,f64,i64,i64,f64,f64,ptr
+js_bm_toLowerCase0	f64	i64,f64,i64,i64,ptr
+js_bm_toReversed0	f64	i64,f64,i64,i64,ptr
+js_bm_toSorted0	f64	i64,f64,i64,i64,ptr
+js_bm_toSorted1	f64	i64,f64,i64,i64,f64,ptr
+js_bm_toUpperCase0	f64	i64,f64,i64,i64,ptr
+js_bm_trim0	f64	i64,f64,i64,i64,ptr
+js_bm_trimEnd0	f64	i64,f64,i64,i64,ptr
+js_bm_trimStart0	f64	i64,f64,i64,i64,ptr
+js_bm_values0	f64	i64,f64,i64,i64,ptr
+js_bm_with2	f64	i64,f64,i64,i64,f64,f64,ptr
 js_bool_box_alloc	ptr	i32s
 js_bool_box_get	i32s	ptr
 js_bool_box_release	void	ptr
@@ -651,19 +652,19 @@ js_buffer_from_arraybuffer_slice	ptr	i64,i32s,i32s
 js_buffer_from_string	ptr	ptr,i32s
 js_buffer_from_value	ptr	i64,i32s
 js_buffer_get	i32s	ptr,i32s
-js_buffer_includes	i32s	f64,f64,i32s
-js_buffer_includes_enc	i32s	f64,f64,i32s,i32s
+js_buffer_includes	i32s	f64,f64,i64
+js_buffer_includes_enc	i32s	f64,f64,i64,i32s
 js_buffer_index_get_value	f64	ptr,i32s
-js_buffer_index_of	i32s	f64,f64,i32s
-js_buffer_index_of_enc	i32s	f64,f64,i32s,i32s
+js_buffer_index_of	i64	f64,f64,i64
+js_buffer_index_of_enc	i64	f64,f64,i64,i32s
 js_buffer_is_ascii	f64	f64
 js_buffer_is_buffer	i32s	i64
 js_buffer_is_encoding	i32s	f64
 js_buffer_is_node_buffer	i32s	i64
 js_buffer_is_utf8	f64	f64
 js_buffer_keys	f64	f64
-js_buffer_last_index_of	i32s	f64,f64,i32s
-js_buffer_last_index_of_enc	i32s	f64,f64,i32s,i32s
+js_buffer_last_index_of	i64	f64,f64,i64
+js_buffer_last_index_of_enc	i64	f64,f64,i64,i32s
 js_buffer_length	i32s	ptr
 js_buffer_print	void	ptr
 js_buffer_read_bigint64_be	f64	f64,i32s
@@ -928,6 +929,7 @@ js_closure_set_capture_f64	void	ptr,i32u,f64
 js_closure_set_capture_ptr	void	ptr,i32u,i64
 js_closure_unbox_callee_checked	i64	f64
 js_closure_unbox_callee_checked_rebind	i64	f64,f64
+js_closure_unbox_callee_checked_rebind_text	i64	f64,f64,ptr
 js_closure_v8_callback	f64	i64,ptr,i64
 js_cluster_disconnect	f64	f64
 js_cluster_emit	f64	f64,ptr
@@ -1737,7 +1739,7 @@ js_function_apply_proxy	f64	f64,f64,f64
 js_function_apply_read	f64	f64,f64,f64
 js_function_bind	f64	f64,ptr,usize
 js_function_ctor_from_strings	f64	ptr,usize
-js_function_member_lookup	f64	ptr,f64,i64,i64,i64,i32u,i32u
+js_function_member_lookup	f64	ptr,f64,ptr,i64,i64,ptr
 js_function_order_first_call	void	ptr
 js_function_prototype_call_body	f64	ptr,i64,ptr,usize
 js_function_prototype_value_for_read	f64	f64
@@ -1752,7 +1754,6 @@ js_gc_memory_pressure	i32u	i32u
 js_gc_module_collect	f64	
 js_gc_module_idle_hint	f64	
 js_gc_module_minor	f64	
-js_gc_note_black_birth	void	ptr,ptr
 js_gc_note_slot_layout	void	i64,i32u,i64
 js_gc_note_slot_layout_aware	void	i64,i32u,i64,i64
 js_gc_pause_stats	void	ptr,ptr,ptr,ptr
@@ -1775,7 +1776,7 @@ js_generator_attach_prototype	f64	f64,i32s
 js_generator_create	f64	f64,ptr
 js_generator_result	f64	f64,i32s
 js_generator_resume_executing	f64	
-js_generator_set_slot	void	ptr,i32u,i64,i32s
+js_generator_set_slot	void	ptr,i32u,i64
 js_get_async_iterator	f64	f64
 js_get_cjs_main_module	f64	
 js_get_current_step_closure	ptr	
@@ -1793,6 +1794,7 @@ js_get_string_pointer_unified	i64	f64
 js_getenv	ptr	ptr
 js_getenv_value	f64	ptr
 js_global_assign_existing_or_throw	f64	f64,f64
+js_global_binding_probe	f64	i64,i64
 js_global_get_field_slow	f64	i64,ptr
 js_global_get_optional	f64	f64
 js_global_get_or_throw_unresolved	f64	f64
@@ -1810,6 +1812,7 @@ js_handle_property_dispatch	f64	i64,ptr,usize
 js_handle_property_set_dispatch	void	i64,ptr,usize,f64
 js_handle_prototype_dispatch	f64	i64
 js_has_exception	i32s	
+js_has_own_in	f64	ptr,f64,f64
 js_has_path_module	f64	f64
 js_headers_append	f64	f64,f64,f64
 js_headers_delete	f64	f64,f64
@@ -1854,6 +1857,7 @@ js_http_agent_set_max_total_sockets	void	i64,f64
 js_http_agent_set_protocol	void	i64,ptr
 js_http_agent_sockets	f64	i64
 js_http_agent_total_socket_count	f64	i64
+js_http_check_validation_mode	void	f64,bool
 js_http_client_request_abort	f64	i64
 js_http_client_request_aborted	f64	i64
 js_http_client_request_destroy	i64	i64,f64
@@ -1883,16 +1887,24 @@ js_http_client_request_writable_finished	f64	i64
 js_http_client_request_write	i64	i64,f64
 js_http_client_request_write_full	f64	i64,f64,i64,i64
 js_http_connection_listener_noop	f64	f64
+js_http_default_incoming_message	f64	
+js_http_default_server_response	f64	
+js_http_default_should_upgrade	f64	
 js_http_get	i64	f64,i64
 js_http_get_overload	i64	i64
 js_http_has_pending	i32s	
+js_http_headers_timeout_range	void	f64
 js_http_incoming_message_pipe	f64	i64,f64
 js_http_incoming_message_req	f64	i64
 js_http_incoming_message_set_encoding	i64	i64,ptr
 js_http_incoming_message_socket	f64	i64
+js_http_invalid_arg_type	void	f64,ptr,usize,ptr,usize
 js_http_is_incoming_message	i32s	i64
 js_http_on	i64	i64,ptr,i64
 js_http_once	i64	i64,ptr,i64
+js_http_option_incoming_message	f64	f64
+js_http_option_server_response	f64	f64
+js_http_option_should_upgrade	f64	f64
 js_http_process_pending	i32s	
 js_http_request	i64	f64,i64
 js_http_request_body	ptr	i64
@@ -1927,10 +1939,15 @@ js_http_response_raw_headers	f64	i64
 js_http_response_trailers	f64	i64
 js_http_server_accept	i64	i64
 js_http_server_accept_v2	i64	i64
+js_http_server_async_id_key	f64	
 js_http_server_close	f64	i64
 js_http_server_construct_with_this	f64	f64,f64,f64
 js_http_server_create	i64	f64
 js_http_server_handle_constructor	f64	i8u
+js_http_server_incoming_key	f64	
+js_http_server_optimize_key	f64	
+js_http_server_response_key	f64	
+js_http_server_unique_key	f64	
 js_http_set_header	i64	i64,ptr,ptr
 js_http_set_timeout	i64	i64,f64
 js_http_set_timeout_full	i64	i64,f64,i64
@@ -1960,6 +1977,7 @@ js_in_operator	f64	f64,f64
 js_inline_arena_slow_alloc	ptr	ptr,usize,usize
 js_inline_arena_state	ptr	
 js_install_global_value_surfaces	void	
+js_install_path_literal	f64	f64
 js_instanceof	f64	f64,i32u
 js_instanceof_dynamic	f64	f64,f64
 js_instanceof_noncallable_rhs	f64	
@@ -2046,6 +2064,7 @@ js_map_clear	void	ptr
 js_map_compaction_epoch	f64	f64
 js_map_cursor_next	f64	f64,f64,f64
 js_map_delete	i32s	ptr,f64
+js_map_delete__Map	i32s	ptr,f64
 js_map_delete_number_key	i32s	ptr,f64
 js_map_delete_string_key	i32s	ptr,ptr
 js_map_entries	ptr	ptr
@@ -2066,11 +2085,13 @@ js_map_get_number_key	f64	ptr,f64
 js_map_get_string_key	f64	ptr,ptr
 js_map_group_by	f64	f64,f64
 js_map_has	i32s	ptr,f64
+js_map_has__Map	i32s	ptr,f64
 js_map_has_number_key	i32s	ptr,f64
 js_map_has_string_key	i32s	ptr,ptr
 js_map_keys	ptr	ptr
 js_map_keys_iter_obj	i64	ptr
 js_map_set	ptr	ptr,f64,f64
+js_map_set__Map	ptr	ptr,f64,f64
 js_map_set_number_key	ptr	ptr,f64,f64
 js_map_set_string_bool	ptr	ptr,ptr,i32s
 js_map_set_string_f32	ptr	ptr,ptr,f32
@@ -2123,7 +2144,9 @@ js_math_trunc	f64	f64
 js_message_channel_new	f64	
 js_message_port_constructor_error	f64	
 js_method_call_slow	f64	i64,f64,i64,i64,ptr,usize
+js_method_call_slow_text	f64	i64,f64,i64,i64,ptr,usize,ptr
 js_method_call_split	f64	f64,i64,f64,i64,ptr,usize
+js_method_call_split_text	f64	f64,i64,f64,i64,ptr,usize,ptr
 js_method_call_value	f64	f64,f64,ptr,usize
 js_method_call_value_apply	f64	f64,f64,i64
 js_method_direct_shape_class	i32u	f64,ptr
@@ -2229,13 +2252,16 @@ js_native_buffer_data_ptr	ptr	f64
 js_native_call_method	f64	f64,ptr,usize,ptr,usize
 js_native_call_method_apply	f64	f64,ptr,usize,i64
 js_native_call_method_apply_by_id	f64	f64,i64,i64
+js_native_call_method_apply_by_id_text	f64	f64,i64,i64,ptr
 js_native_call_method_by_id	f64	f64,i64,ptr,usize
 js_native_call_method_nullsafe	f64	f64,ptr,usize,ptr,usize
 js_native_call_method_patched_proto	f64	f64,ptr,usize,ptr,usize
 js_native_call_method_patched_proto_apply	f64	f64,ptr,usize,i64
 js_native_call_method_str_key	f64	f64,i64,ptr,usize
+js_native_call_method_text	f64	f64,ptr,usize,ptr,usize,ptr
 js_native_call_method_value	f64	f64,f64,ptr,usize
 js_native_call_method_value_apply	f64	f64,f64,i64
+js_native_call_method_value_text	f64	f64,f64,ptr,usize,ptr
 js_native_call_value	f64	f64,i64,ptr,usize
 js_native_handle_dispose	i32s	f64
 js_native_handle_mark_main_thread	void	
@@ -2266,14 +2292,15 @@ js_net_block_list_new	i64
 js_net_block_list_rules	ptr	i64
 js_net_block_list_to_json	f64	i64
 js_net_callback_ptr	i64	f64
+js_net_classify_ip	i32s	ptr,usize
 js_net_create_server	i64	i64,i64
 js_net_create_server_handle_stub	f64	f64,f64,f64,f64,f64
 js_net_get_default_auto_select_family	f64	
 js_net_get_default_auto_select_family_attempt_timeout	f64	
 js_net_has_pending	i32s	
-js_net_is_ip	f64	i64
-js_net_is_ipv4	f64	i64
-js_net_is_ipv6	f64	i64
+js_net_is_ip	f64	f64
+js_net_is_ipv4	f64	f64
+js_net_is_ipv6	f64	f64
 js_net_normalize_args	f64	f64
 js_net_process_pending	i32s	
 js_net_server_address	ptr	i64
@@ -2447,7 +2474,7 @@ js_node_http2_server_close	void	i64,i64
 js_node_http2_server_listen	i64	i64,i64
 js_node_http2_server_on	f64	i64,ptr,i64
 js_node_http_create_server	i64	i64
-js_node_http_create_server_with_options	i64	f64,f64
+js_node_http_create_server_with_options	f64	f64,f64
 js_node_http_im_aborted	i32s	i64
 js_node_http_im_add_header_line	void	i64,f64,f64,f64
 js_node_http_im_complete	i32s	i64
@@ -2487,6 +2514,7 @@ js_node_http_incoming_message_parser_fields	f64	f64,f64,f64,f64,f64,f64,f64
 js_node_http_incoming_message_set_complete	void	f64
 js_node_http_incoming_message_set_dumped	void	f64
 js_node_http_incoming_message_standalone_new	i64	f64
+js_node_http_is_server_instance	f64	f64
 js_node_http_method_fallback	f64	ptr,i64,f64,f64,f64
 js_node_http_outgoing_message_init	void	f64
 js_node_http_outgoing_message_new	i64	
@@ -2533,6 +2561,7 @@ js_node_http_res_write_head	i64	i64,f64,i64,i64
 js_node_http_res_write_processing	void	i64
 js_node_http_res_write_with_cb	i32s	i64,f64,i64
 js_node_http_response_clear_send_date	void	f64
+js_node_http_response_copy_request_limit	void	f64,f64
 js_node_http_response_enter_shape_mode	void	f64
 js_node_http_response_layout_receiver	i32s	f64
 js_node_http_response_mark_destroyed	void	f64,bool
@@ -2546,6 +2575,7 @@ js_node_http_response_state_get	f64	f64
 js_node_http_response_state_set	void	f64,f64
 js_node_http_response_store_header	void	f64,f64
 js_node_http_server_address_json	ptr	i64
+js_node_http_server_birth	f64	
 js_node_http_server_close	void	i64,i64
 js_node_http_server_close_all_connections	void	i64
 js_node_http_server_close_idle_connections	void	i64
@@ -2559,6 +2589,7 @@ js_node_http_server_listening	i32s	i64
 js_node_http_server_listening_value	f64	i64
 js_node_http_server_max_headers_count	f64	i64
 js_node_http_server_max_requests_per_socket	f64	i64
+js_node_http_server_new	f64	f64,f64
 js_node_http_server_on	f64	i64,ptr,i64
 js_node_http_server_process_pending	i32s	
 js_node_http_server_ref	i64	i64
@@ -2576,6 +2607,8 @@ js_node_http_server_set_max_headers_count	f64	i64,f64
 js_node_http_server_set_max_requests_per_socket	f64	i64,f64
 js_node_http_server_set_request_timeout	f64	i64,f64
 js_node_http_server_set_timeout_method	i64	i64,f64,i64
+js_node_http_server_state_create	f64	f64
+js_node_http_server_state_get	f64	f64
 js_node_http_server_unref	i64	i64
 js_node_https_create_server	i64	f64,i64
 js_node_https_server_address_json	ptr	i64
@@ -2880,7 +2913,6 @@ js_object_lookup_setter	f64	f64,f64
 js_object_mark_class	void	i64
 js_object_prevent_extensions	f64	f64
 js_object_property_is_enumerable	f64	f64,f64
-js_object_prototype_has_own_property_call	f64	f64,f64
 js_object_record_get_by_bytes	i64	ptr,ptr,usize
 js_object_record_set_by_bytes	i32s	ptr,ptr,usize,i64
 js_object_rest	ptr	ptr,ptr
@@ -2975,9 +3007,7 @@ js_path_normalize	ptr	ptr
 js_path_parse	ptr	ptr
 js_path_relative	ptr	ptr,ptr
 js_path_relative_checked	ptr	f64,f64
-js_path_resolve	ptr	ptr
-js_path_resolve_join	ptr	ptr,ptr
-js_path_resolve_join_value	ptr	f64,f64
+js_path_resolve_values	ptr	ptr,i32u
 js_path_sep_get	ptr	
 js_path_to_namespaced_path	ptr	ptr
 js_path_to_namespaced_path_value	f64	f64
@@ -2996,9 +3026,7 @@ js_path_win32_normalize	ptr	ptr
 js_path_win32_parse	ptr	ptr
 js_path_win32_relative	ptr	ptr,ptr
 js_path_win32_relative_checked	ptr	f64,f64
-js_path_win32_resolve	ptr	ptr
-js_path_win32_resolve_join	ptr	ptr,ptr
-js_path_win32_resolve_join_value	ptr	f64,f64
+js_path_win32_resolve_values	ptr	ptr,i32u
 js_path_win32_sep_get	ptr	
 js_path_win32_to_namespaced_path	ptr	ptr
 js_path_win32_to_namespaced_path_value	f64	f64
@@ -3107,6 +3135,7 @@ js_perry_net_link_shutdown	i32s	ptr,usize,i64,ptr
 js_perry_net_link_snapshot_handle	i32s	ptr,usize,ptr
 js_perry_net_link_tcp_connect	i32s	ptr,usize,ptr,usize,i16u,i32s,ptr
 js_perry_net_link_tcp_connect_addrs	i32s	ptr,usize,ptr,usize,i32s,i32u,ptr
+js_perry_net_link_tcp_connect_pending	i32s	ptr,usize,ptr
 js_perry_net_link_tcp_listen	i32s	ptr,usize,ptr,usize,i16u,i32u,i32s,i32s,ptr
 js_perry_net_link_write	i32s	ptr,usize,ptr,usize,i64,ptr,ptr
 js_perry_net_live_handles	usize	
@@ -3132,6 +3161,7 @@ js_perry_object_class_id	i32u	f64
 js_perry_payload_abi_layout	i64	
 js_perry_payload_alloc	f64	ptr,ptr,f64,usize
 js_perry_payload_attach	i32s	f64,ptr,ptr,usize
+js_perry_payload_attach_http_transport	i32s	f64,ptr,ptr,usize
 js_perry_payload_buffer_abi	i64	
 js_perry_payload_buffer_alloc	ptr	ptr,usize,ptr
 js_perry_payload_buffer_grow	ptr	ptr,ptr,usize,usize,ptr
@@ -3981,7 +4011,6 @@ js_stream_web_text_decoder_stream_new	f64	f64,f64
 js_stream_web_text_encoder_stream_new	f64	
 js_streams_strategy_high_water_mark	f64	f64
 js_string_add_value	f64	f64,f64
-js_string_addref	void	ptr
 js_string_addref_if_heap_string	void	f64
 js_string_alloc_space	ptr	
 js_string_anchor	ptr	ptr,ptr
@@ -4275,8 +4304,7 @@ js_symbol_well_known_async_iterator	f64
 js_symbol_well_known_iterator	f64	
 js_syntaxerror_new	ptr	ptr
 js_ta_read_receiver_is_kind	i32s	f64,i32s
-js_tagged_template_get_or_init	ptr	i64,ptr,ptr
-js_tagged_template_register_raw	ptr	ptr,ptr
+js_tagged_template_get_or_init	ptr	ptr,ptr,ptr
 js_tdz_suppress_begin	void	
 js_tdz_suppress_end	void	
 js_template_raw	i64	ptr
@@ -4485,6 +4513,7 @@ js_typed_feedback_native_call_method	f64	i64,f64,ptr,usize,ptr,usize
 js_typed_feedback_native_call_method_apply	f64	i64,f64,ptr,usize,i64
 js_typed_feedback_native_call_method_apply_by_id	f64	i64,f64,i64,i64
 js_typed_feedback_native_call_method_by_id	f64	i64,f64,i64,ptr,usize
+js_typed_feedback_native_call_method_by_id_text	f64	i64,f64,i64,ptr,usize,ptr
 js_typed_feedback_numeric_array_index_get_guard	i32s	i64,f64,i32s,i32s
 js_typed_feedback_numeric_array_index_set_guard	i32s	i64,f64,i32s,f64,i32s
 js_typed_feedback_numeric_array_push_guard	i32s	i64,f64,f64
@@ -4894,9 +4923,8 @@ js_writable_stream_subclass_init	f64	f64,f64,f64,f64,f64
 js_writable_stream_throw_invalid_sink	f64	
 js_write_barrier	void	i64,i64
 js_write_barrier_birth_slots	void	i64,i64,i32u,i32u
-js_write_barrier_root_heap_word	void	i64
-js_write_barrier_root_nanbox	void	i64
 js_write_barrier_slot	void	i64,i64,i64
+js_write_barrier_slot_array_element	void	i64,i64,i64
 js_write_barrier_slot_validated_parent	void	i64,i64,i64
 js_writer_abort	ptr	f64,f64
 js_writer_close	ptr	f64
@@ -5208,7 +5236,9 @@ perry_array_read_cold_shared	f64	f64,f64,i64
 perry_bind_family_prototype	f64	ptr,f64,ptr,ptr,i32u
 perry_build_runtime_record	ptr	ptr,ptr
 perry_builtin_species_getter_info_v1	ptr	
+perry_class_registry_forget_range_v1	usize	i32u,i32u
 perry_class_value_dir_cell	ptr	
+perry_closure_forget_singletons_v1	usize	
 perry_cluster_compute_key_id	i32u	ptr,i32u,i32s,i32s
 perry_cluster_is_worker	i32s	
 perry_cluster_worker_listening	void	ptr,i32u,i32s,i32s
@@ -5269,6 +5299,9 @@ perry_debug_trace_init	void	i64,ptr,i64
 perry_debug_trace_init_done	void	i64
 perry_discard_pending_promise_jobs_v1	bool	
 perry_eh_personality	i32s	i32s,i32s,i64,ptr,ptr
+perry_embedded_agent_run_v1	i32s	ptr
+perry_embedded_agent_run_v2	i32s	ptr,ptr
+perry_embedded_agent_signal_v1	i32s	i32s
 perry_enqueue_host_microtask_v1	bool	usize,ptr,ptr
 perry_family_run_admits	i32s	ptr,i64,i64,i32u,i32u,i32u
 perry_family_slot_verify	void	i64,i64,i32u
@@ -5380,6 +5413,7 @@ perry_host_object_store_symbol_descriptor_v1	void	i64,i64,bool,i32u,i64,i64,i64
 perry_host_ordinary_prototype_allocator_install_v1	bool	ptr
 perry_host_promise_is_internal_callback_v1	bool	i64
 perry_host_promise_is_native_endpoint_v1	bool	i64,ptr,i32u
+perry_host_realm_end_v1	void	
 perry_host_realm_publish_pristine_v1	i32u	ptr,i32u
 perry_host_realm_withdraw_pristine_v1	void	
 perry_host_string_is_static_v1	i32s	i64
@@ -5423,6 +5457,7 @@ perry_i18n_plural_category	i32s	i32s,f64
 perry_i18n_set_currencies	void	ptr,i32u
 perry_i18n_set_locale_index	void	i32s
 perry_i18n_set_plural_locales	void	ptr,ptr,i32u
+perry_image_restart_v1	void	
 perry_init_guard_check_and_set	i32s	i64
 perry_install_host_job_exception_reporter_v1	bool	ptr
 perry_install_promise_tracker_v1	bool	ptr
@@ -5456,6 +5491,7 @@ perry_media_set_now_playing	void	f64,i64,i64,i64,i64
 perry_media_set_rate	void	f64,f64
 perry_media_set_volume	void	f64,f64
 perry_media_stop	void	f64
+perry_module_registry_forget_guarded_inits_v1	usize	usize,usize
 perry_next_wake_ms	f64	
 perry_object_header_abi_revision	i32u	
 perry_overflow_delete	bool	ptr,ptr

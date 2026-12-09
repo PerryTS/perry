@@ -192,16 +192,9 @@ fn store_generator_state_slot(
     capture_idx: u32,
     value: &str,
     pointer_free: bool,
-    string_alias: bool,
 ) -> Result<()> {
     if ctx.private_resume_frame {
-        return super::private_resume_frame::store_slot(
-            ctx,
-            capture_idx,
-            value,
-            pointer_free,
-            string_alias,
-        );
+        return super::private_resume_frame::store_slot(ctx, capture_idx, value, pointer_free);
     }
     let bits = ctx.block().bitcast_double_to_i64(value);
     if pointer_free {
@@ -221,47 +214,170 @@ fn store_generator_state_slot(
             (I64, closure_ptr),
             (I32, &capture_idx.to_string()),
             (I64, &bits),
-            (I32, if string_alias { "1" } else { "0" }),
         ],
     );
     Ok(())
 }
 
-fn demote_extracted_string_binding(ctx: &mut FnCtx<'_>, id: u32, value: &str) {
-    let persistent_binding = ctx.closure_captures.contains_key(&id)
-        || (ctx.boxed_vars.contains(&id) && !ctx.module_globals.contains_key(&id))
-        || ctx.module_globals.contains_key(&id);
-    if persistent_binding
-        && ctx.string_length_read_of != Some(id)
-        && (matches!(ctx.local_type_hint(&id), Some(HirType::String))
-            || ctx.string_accumulator_locals.contains(&id))
-    {
+/// The one funnel for the sole-owner state `js_string_append` grows in place
+/// (#16029): a sole-owned string is named by exactly one binding, the one the
+/// append writes, so every read of that binding that can hand the value on
+/// (a call argument or receiver, a return, a binding, a store, a capture, an
+/// operator that yields its operand) marks the string held here, before the
+/// value reaches any holder. Skipped: the append's own owner read
+/// (`StringAppendTarget::load`), and the reads that yield only a fact about
+/// the string (`FnCtx::non_escaping_read_of`): `.length`, an operand of a
+/// comparison, a test (`if (s)`, `!s`), and the receiver of a string method
+/// whose result is not a string and whose builtin never hands the receiver to
+/// user code ([`receiver_free_string_method`]).
+///
+/// Captured, boxed and module bindings take the demote on every read of a
+/// string binding; a plain slot can name a sole-owned string only when a
+/// self-append writes it (`StringAppendLocals::is_append_target`), so only
+/// those reads pay the inline tag test.
+pub(crate) fn demote_extracted_string_binding(ctx: &mut FnCtx<'_>, id: u32, value: &str) {
+    if ctx.non_escaping_read_of != Some(id) && string_read_marks_held(ctx, id) {
         super::helpers::emit_string_addref_if_heap_string(ctx, value);
     }
 }
 
-/// #1380: method names addressable on a `Set` instance, used by the
-/// `typeof set.<name>` fold to report "function" (Set method values are
-/// not materialized as real function objects). Includes the ES2024
-/// composition methods.
+/// The value of a self-append (`x += s`) is the string the binding now
+/// holds, possibly sole-owned: when the expression's value is used
+/// (`t = (x += s)`, `f(x += s)`), it is a second name for that string, so it
+/// is marked held exactly as a read of the binding would be. A statement
+/// append (the accumulator loop) hands its value to no one and marks nothing.
+fn mark_used_append_value(ctx: &mut FnCtx<'_>, value: &str, value_discarded: bool) {
+    if !value_discarded {
+        super::helpers::emit_string_addref_if_heap_string(ctx, value);
+    }
+}
+
+/// Lower `f` with the reads of `id` in it taken as non-escaping
+/// (`FnCtx::non_escaping_read_of`). The caller passes an expression whose
+/// every read of `id` yields only a fact about the string.
+pub(crate) fn with_non_escaping_read<T>(
+    ctx: &mut FnCtx<'_>,
+    id: u32,
+    f: impl FnOnce(&mut FnCtx<'_>) -> T,
+) -> T {
+    let saved = ctx.non_escaping_read_of.replace(id);
+    let result = f(ctx);
+    ctx.non_escaping_read_of = saved;
+    result
+}
+
+/// The binding a comparison reads only to compare: an operand that is
+/// exactly `LocalGet(id)` while the other operand reads `id` nowhere and
+/// leaves its string as it is ([`operand_keeps_string`]): a comparison yields
+/// a boolean, and no step of it hands an operand string to user code
+/// (`s === f(s)` keeps its argument read marking).
+pub(crate) fn compare_operand_read(ctx: &FnCtx<'_>, left: &Expr, right: &Expr) -> Option<u32> {
+    let direct = |direct: &Expr, other: &Expr| match direct {
+        Expr::LocalGet(id) if !expr_reads(other, *id) && operand_keeps_string(ctx, other, *id) => {
+            Some(*id)
+        }
+        _ => None,
+    };
+    direct(left, right).or_else(|| direct(right, left))
+}
+
+/// Does evaluating `operand` (and coercing its value) after an unmarked read
+/// of `id` leave the string that read took as it is? An append to a
+/// sole-owned string grows it in place, so the earlier read would see the
+/// grown string. A plain slot is written only by its own function's
+/// assignments, so an operand that assigns `id` nowhere keeps it. Any other
+/// binding (a capture, a box, a module binding) is written by whatever code
+/// the operand runs, a call or a coercion's `valueOf` / `toString`, so only an
+/// operand that runs no user code keeps it: a primitive literal, `id.length`,
+/// and a binary operation on those.
+pub(crate) fn operand_keeps_string(ctx: &FnCtx<'_>, operand: &Expr, id: u32) -> bool {
+    if persistent_binding(ctx, id) {
+        runs_no_user_code(operand, id)
+    } else {
+        !expr_assigns(operand, id)
+    }
+}
+
+fn runs_no_user_code(expr: &Expr, id: u32) -> bool {
+    match expr {
+        Expr::Undefined
+        | Expr::Null
+        | Expr::Bool(_)
+        | Expr::Number(_)
+        | Expr::Integer(_)
+        | Expr::String(_) => true,
+        Expr::PropertyGet {
+            object, property, ..
+        } => property == "length" && matches!(object.as_ref(), Expr::LocalGet(read) if *read == id),
+        Expr::Binary { left, right, .. } => {
+            runs_no_user_code(left, id) && runs_no_user_code(right, id)
+        }
+        _ => false,
+    }
+}
+
+fn expr_assigns(expr: &Expr, id: u32) -> bool {
+    if matches!(expr, Expr::LocalSet(set, _) | Expr::Update { id: set, .. } if *set == id) {
+        return true;
+    }
+    let mut found = false;
+    perry_hir::walker::walk_expr_children(expr, &mut |child| {
+        found = found || expr_assigns(child, id);
+    });
+    found
+}
+
+fn expr_reads(expr: &Expr, id: u32) -> bool {
+    if matches!(expr, Expr::LocalGet(read) if *read == id) {
+        return true;
+    }
+    let mut found = false;
+    perry_hir::walker::walk_expr_children(expr, &mut |child| {
+        found = found || expr_reads(child, id);
+    });
+    found
+}
+
+/// A string method whose result is a number or a boolean and whose builtin
+/// hands the receiver to no user code (an argument's coercion runs on the
+/// argument, and `String.prototype` members cannot be replaced in a compiled
+/// program): its receiver read yields only a fact about the string.
+pub(crate) fn receiver_free_string_method(property: &str) -> bool {
+    matches!(
+        property,
+        "indexOf"
+            | "lastIndexOf"
+            | "includes"
+            | "startsWith"
+            | "endsWith"
+            | "charCodeAt"
+            | "codePointAt"
+            | "localeCompare"
+    )
+}
+
+/// Does a read of `id` that hands the value on mark a sole-owned string held
+/// ([`demote_extracted_string_binding`])? A body made of such a read is more
+/// than its loads, so `codegen::closure::returned_capture` does not answer
+/// for it.
+pub(crate) fn string_read_marks_held(ctx: &FnCtx<'_>, id: u32) -> bool {
+    (persistent_binding(ctx, id) || ctx.string_accumulator_locals.is_append_target(&id))
+        && (matches!(ctx.local_type_hint(&id), Some(HirType::String))
+            || ctx.string_accumulator_locals.is_accumulator(&id))
+}
+
+/// A binding other code can write: a capture, a box or a module binding.
+fn persistent_binding(ctx: &FnCtx<'_>, id: u32) -> bool {
+    ctx.closure_captures.contains_key(&id)
+        || ctx.boxed_vars.contains(&id)
+        || ctx.module_globals.contains_key(&id)
+}
+
+/// Set operations still recognized by the legacy `typeof` fold.
 fn is_set_method_name(name: &str) -> bool {
     matches!(
         name,
-        "has"
-            | "add"
-            | "delete"
-            | "clear"
-            | "forEach"
-            | "entries"
-            | "values"
-            | "keys"
-            | "union"
-            | "intersection"
-            | "difference"
-            | "symmetricDifference"
-            | "isSubsetOf"
-            | "isSupersetOf"
-            | "isDisjointFrom"
+        "has" | "add" | "delete" | "clear" | "forEach" | "entries" | "values" | "keys"
     )
 }
 
@@ -356,7 +472,9 @@ mod target_os_tests {
     }
 }
 
-pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
+/// `value_discarded`: the expression is a statement's own expression
+/// (`FnCtx::discard_this_expr`), so its value reaches no one.
+pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Result<String> {
     match expr {
         Expr::Integer(i) => Ok(double_literal(*i as f64)),
         Expr::Number(f) => Ok(double_literal(*f)),
@@ -659,7 +777,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // the stable-only query would disable the optimization for every
             // self-append because this `LocalSet` is itself a reassignment.
             if (matches!(ctx.local_type_hint(id), Some(HirType::String))
-                || ctx.string_accumulator_locals.contains(id))
+                || ctx.string_accumulator_locals.is_accumulator(id))
                 && can_lower_string_self_append(ctx, *id)
             {
                 if let Expr::Binary {
@@ -674,6 +792,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             let v = lower_string_self_append(ctx, *id, right)?;
                             emit_shadow_slot_update_for_expr(ctx, *id, &v, value);
                             super::record_native_arena_owner_assignment(ctx, *id, value.as_ref());
+                            mark_used_append_value(ctx, &v, value_discarded);
                             return Ok(v);
                         }
                     }
@@ -699,6 +818,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         let v = lower_string_self_append_chain(ctx, *id, &parts[1..])?;
                         emit_shadow_slot_update_for_expr(ctx, *id, &v, value);
                         super::record_native_arena_owner_assignment(ctx, *id, value.as_ref());
+                        mark_used_append_value(ctx, &v, value_discarded);
                         return Ok(v);
                     }
                 }
@@ -1016,7 +1136,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     closure_ptr
                 };
                 if ctx.fixed_generator_state {
-                    store_generator_state_slot(ctx, &closure_ptr, capture_idx, &new, false, false)?;
+                    store_generator_state_slot(ctx, &closure_ptr, capture_idx, &new, false)?;
                 } else {
                     ctx.block().call_void(
                         "js_closure_set_capture_bits",
@@ -1417,26 +1537,6 @@ pub(crate) fn bind_lowered_value_to_local(
 ) -> Result<()> {
     let v = &crate::codegen::facts_number_locals::accept_let_value(ctx, id, value, v.to_string());
     crate::codegen::arguments::note_arguments_assignment(ctx, id);
-    // `target = source` creates the same string-buffer alias as a
-    // `let target = source` initializer. The declaration path has
-    // demoted this shape since #5552, but assignment aliases were
-    // previously missed. Async lowering expresses mid-body snapshot
-    // variables as LocalSet, making that gap observable as the saved
-    // string growing in place with its boxed accumulator (#8432).
-    let string_alias = matches!(value, Expr::LocalGet(source_id) if *source_id != id);
-    let fixed_slot = ctx.fixed_generator_state
-        && ctx.closure_captures.contains_key(&id)
-        && !ctx.boxed_vars.contains(&id);
-    // A guarded scalar lane or the all-writes numeric fixed point proves
-    // this alias cannot share a string buffer. An annotation alone never
-    // satisfies is_numeric_expr for a local read.
-    if string_alias
-        && !fixed_slot
-        && !crate::type_analysis::is_numeric_expr(ctx, value)
-        && !super::literal_strings::alias(ctx, id, value, v)
-    {
-        super::helpers::emit_string_addref_if_heap_string(ctx, v);
-    }
     if crate::array_record_stack::write_local(ctx, id, v, value) {
         return Ok(());
     }
@@ -1488,14 +1588,7 @@ pub(crate) fn bind_lowered_value_to_local(
             if ctx.fixed_generator_state {
                 let pointer_free =
                     super::helpers::expr_produces_non_pointer_bits_by_construction(ctx, value);
-                store_generator_state_slot(
-                    ctx,
-                    &closure_ptr,
-                    capture_idx,
-                    v,
-                    pointer_free,
-                    string_alias,
-                )?;
+                store_generator_state_slot(ctx, &closure_ptr, capture_idx, v, pointer_free)?;
             } else {
                 ctx.block().call_void(
                     "js_closure_set_capture_bits",

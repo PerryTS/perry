@@ -126,7 +126,7 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
 }
 
 fn node_debug_enabled(section_upper: &str) -> bool {
-    let Ok(value) = std::env::var("NODE_DEBUG") else {
+    let Ok(value) = crate::agent_state::env::std_var("NODE_DEBUG") else {
         return false;
     };
     value

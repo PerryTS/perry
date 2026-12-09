@@ -264,6 +264,55 @@ pub(crate) fn resolve_symbol_steps(
     }
 }
 
+/// A realm property spells a private runtime symbol by its description.
+/// Bind it to the same process-wide index as loads and stores through a layout.
+pub(crate) fn resolve_property_symbols(
+    declarations: &mut [Value],
+    atoms: &BTreeMap<String, Value>,
+) -> Result<(), String> {
+    let mut indices = BTreeMap::<&str, BTreeSet<&str>>::new();
+    for atom in atoms
+        .values()
+        .filter(|a| a.get("registered") == Some(&Value::Bool(false)))
+    {
+        let name = atom
+            .get("text")
+            .and_then(Value::string)
+            .ok_or("runtime symbol lacks text")?;
+        let Some(Value::Number(index)) = atom.get("index") else {
+            return Err(format!("runtime symbol {name} lacks an index"));
+        };
+        indices.entry(name).or_default().insert(index);
+    }
+    for declaration in declarations {
+        let Value::Object(d) = declaration else {
+            continue;
+        };
+        let Some(Value::Array(properties)) = d.get_mut("properties") else {
+            continue;
+        };
+        for property in properties {
+            let Value::Object(p) = property else { continue };
+            if p.get("symbol") != Some(&Value::Bool(true)) {
+                continue;
+            }
+            if let Some(name) = p
+                .get("key")
+                .and_then(Value::string)
+                .and_then(|k| k.strip_prefix("@runtime:"))
+            {
+                let index = indices
+                    .get(name)
+                    .filter(|ids| ids.len() == 1)
+                    .and_then(|ids| ids.first())
+                    .ok_or_else(|| format!("realm symbol {name} must identify one runtime atom"))?;
+                p.insert("unique_symbol".into(), Value::Number((*index).into()));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn insert_atom(atoms: &mut BTreeMap<String, Value>, name: &str, atom: Value) -> Result<(), String> {
     if let Some(old) = atoms.insert(name.into(), atom.clone()) {
         if old != atom {

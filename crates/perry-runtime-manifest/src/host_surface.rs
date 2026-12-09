@@ -22,6 +22,14 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "host_surface_legacy.rs"]
+mod legacy;
+// HostExoticOp is used through this path by perry-wpfacts; the realm-table build script
+// includes this file without that user.
+#[allow(unused_imports)]
+pub use legacy::HostExoticOp;
+pub use legacy::{HostIndexed, HostNamed};
+
 pub const HOST_SURFACE_FORMAT: &str = "host-surface-v1";
 /// The provider name of perry's own realm in a host-surface manifest.
 pub const REALM_PROVIDER: &str = "perry-realm";
@@ -199,6 +207,15 @@ pub struct HostObject {
     /// manifest says nothing about `new I(..)`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub construct: Option<HostConstruct>,
+    /// The indexed properties of every instance (WebIDL §3.9: the
+    /// interface declares an indexed property getter); `I.instance` only
+    /// (`legacy`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexed: Option<HostIndexed>,
+    /// The named properties of every instance (WebIDL §3.9: the interface
+    /// declares a named property getter); `I.instance` only (`legacy`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named: Option<HostNamed>,
 }
 
 /// What `new I(..)` and `super(..)` into interface object `I` do.
@@ -420,6 +437,7 @@ impl HostSurface {
                 qualify_effects(&mut c.effects, &q);
                 c.throws.iter_mut().for_each(|t| *t = q(t.as_str()));
             }
+            legacy::qualify(o, &q);
         }
         self.globals.iter_mut().for_each(|m| m.qualify(&q));
         if let Some(realm) = &mut self.realm {
@@ -475,9 +493,12 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
     }
     fn operand(o: &mut RealmOperand, q: &dyn Fn(&str) -> String) {
         match o {
-            RealmOperand::Prim(_)
+            RealmOperand::Integer(_)
+            | RealmOperand::Prim(_)
+            | RealmOperand::Str(_)
             | RealmOperand::Bound
             | RealmOperand::Json
+            | RealmOperand::RuntimeError
             | RealmOperand::Unknown
             | RealmOperand::Never => {}
             RealmOperand::Slot(s) | RealmOperand::Clone(RealmCloneOf::Slot(s)) => slot(s, q),
@@ -523,7 +544,9 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                 args.to_mut().iter_mut().for_each(|a| operand(a, q));
                 elems.to_mut().iter_mut().for_each(|s| slot(s, q));
             }
-            RealmOperand::Union(members) => members.to_mut().iter_mut().for_each(|m| operand(m, q)),
+            RealmOperand::Array { items: members, .. }
+            | RealmOperand::Union(members)
+            | RealmOperand::Or(members) => members.to_mut().iter_mut().for_each(|m| operand(m, q)),
             RealmOperand::Is { slot: s, interface } => {
                 slot(s, q);
                 name(interface, q);
@@ -539,8 +562,21 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
     }
     for e in effects {
         match e {
+            RealmEffect::Choose(block) => qualify_effects(block.to_mut(), q),
+            RealmEffect::Bind(o) | RealmEffect::Yield(o) => operand(o, q),
+            RealmEffect::SameObject { left, right }
+            | RealmEffect::StrictEqual { left, right }
+            | RealmEffect::GreaterThan { left, right } => {
+                slot(left, q);
+                slot(right, q);
+            }
+            RealmEffect::IsInteger { slot: s, .. } | RealmEffect::NumericStep { slot: s, .. } => {
+                slot(s, q)
+            }
+            RealmEffect::When { effects, .. } => qualify_effects(effects.to_mut(), q),
             RealmEffect::Reads(slots) => slots.to_mut().iter_mut().for_each(|s| slot(s, q)),
-            RealmEffect::Coerce { slot: s, .. }
+            RealmEffect::GetOnce(s)
+            | RealmEffect::Coerce { slot: s, .. }
             | RealmEffect::Escapes(s)
             | RealmEffect::AsyncResource(s)
             | RealmEffect::StoresBytes(s)
@@ -563,7 +599,11 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                     name(i, q);
                 }
             }
-            RealmEffect::Returns(o) => operand(o, q),
+            RealmEffect::SetsProto { obj, proto } => {
+                slot(obj, q);
+                slot(proto, q);
+            }
+            RealmEffect::Returns(o) | RealmEffect::Throws(o) => operand(o, q),
             RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh | RealmEffect::Open => {}
         }
     }
@@ -893,6 +933,7 @@ fn object(
     if let Some(c) = &o.construct {
         construct(s, o, c, base, objects, index, scope, err);
     }
+    legacy::validate(o, local, index, scope, err);
 }
 
 /// `construct` of object `o` (`HostConstruct`): on an interface object

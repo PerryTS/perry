@@ -119,6 +119,30 @@ pub(crate) fn emit_string_receiver_entry_test(
     char_code_at::emit_string_receiver_entry_test(ctx, pre, recv_box, fail_label)
 }
 
+/// Lower the receiver of the string method call `object.property(args)`.
+/// The receiver of a receiver-free method (`receiver_free_string_method`)
+/// is read only for the result, so a binding's read there does not mark its
+/// string held, as long as the arguments evaluated after it leave that
+/// string as it is (`operand_keeps_string`).
+pub(crate) fn lower_string_receiver(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    property: &str,
+    args: &[Expr],
+) -> Result<String> {
+    match object {
+        Expr::LocalGet(id)
+            if crate::expr::receiver_free_string_method(property)
+                && args
+                    .iter()
+                    .all(|arg| crate::expr::operand_keeps_string(ctx, arg, *id)) =>
+        {
+            crate::expr::with_non_escaping_read(ctx, *id, |ctx| lower_expr(ctx, object))
+        }
+        _ => lower_expr(ctx, object),
+    }
+}
+
 pub(crate) fn try_lower_loop_string_receiver(
     ctx: &mut FnCtx<'_>,
     callee: &Expr,
@@ -140,7 +164,7 @@ pub(crate) fn try_lower_loop_string_receiver(
     {
         return Ok(None);
     }
-    let recv_box = crate::expr::lower_expr(ctx, object)?;
+    let recv_box = lower_string_receiver(ctx, object, property, args)?;
     let idx_d = crate::expr::lower_expr(ctx, index)?;
     Ok(char_code_at::lower_char_code_at_proven(
         ctx, object, &recv_box, &idx_d,
@@ -214,7 +238,7 @@ fn lower_string_method_with_proof(
         }
     }
 
-    let recv_box = lower_expr(ctx, object)?;
+    let recv_box = lower_string_receiver(ctx, object, property, args)?;
     let proof = proof.unwrap_or_else(|| string_proof_for(ctx, property, args));
     lower_string_method_from_box(ctx, object, property, args, recv_box, proof)
 }
@@ -1477,11 +1501,22 @@ fn lower_string_method_dispatch(
             // into the string pool so we can pass byte ptr + length
             // to the runtime helper (same shape #462 uses for
             // `js_throw_type_error_property_access`).
-            let kind_idx = ctx.strings.intern("string");
-            let kind_entry = ctx.strings.entry(kind_idx);
-            let kind_bytes_global = format!("@{}", kind_entry.bytes_global);
-            let kind_len_str = kind_entry.byte_len.to_string();
-            let prop_idx = ctx.strings.intern(property);
+            // A call site's callee text (`s.lengt`) names the whole callee, so
+            // it replaces both the kind label and the property.
+            let (kind_bytes_global, kind_len_str, property) =
+                match ctx.strings.pending_callee_text() {
+                    Some(text) => ("null".to_string(), "0".to_string(), text.to_string()),
+                    None => {
+                        let kind_idx = ctx.strings.intern("string");
+                        let kind_entry = ctx.strings.entry(kind_idx);
+                        (
+                            format!("@{}", kind_entry.bytes_global),
+                            kind_entry.byte_len.to_string(),
+                            property.to_string(),
+                        )
+                    }
+                };
+            let prop_idx = ctx.strings.intern(&property);
             let prop_entry = ctx.strings.entry(prop_idx);
             let prop_bytes_global = format!("@{}", prop_entry.bytes_global);
             let prop_len_str = prop_entry.byte_len.to_string();

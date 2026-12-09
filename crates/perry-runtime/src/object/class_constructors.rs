@@ -402,6 +402,18 @@ pub fn scan_class_capture_value_roots_mut(visitor: &mut crate::gc::RuntimeRootVi
     });
 }
 
+/// Forget the decl-site capture snapshots of the class ids in `[begin, end)`
+/// (their values belong to a realm the embedder is done with). Returns how
+/// many were forgotten.
+pub(crate) fn forget_class_capture_values_in_range(begin: u32, end: u32) -> usize {
+    CLASS_CAPTURE_VALUES.with(|m| {
+        let mut m = m.borrow_mut();
+        let before = m.len();
+        m.retain(|&class_id, _| class_id < begin || class_id >= end);
+        before - m.len()
+    })
+}
+
 /// The decl-site capture snapshot for `class_id`, if one was registered.
 fn class_capture_values(class_id: u32) -> Option<Vec<u64>> {
     CLASS_CAPTURE_VALUES.with(|m| m.borrow().get(&class_id).cloned())
@@ -1074,10 +1086,6 @@ pub(crate) unsafe fn run_class_constructor_on_this_flat(
     ) {
         return value;
     }
-    // The constructor run here is the class value's own, not an evaluation's:
-    // a derived evaluation of the same template replaying above must not
-    // answer for its `super()`.
-    let _active_evaluation = super::class_registry::push_active_class_evaluation(undef);
     let mut cur = parent_cid;
     let mut depth = 0usize;
     while cur != 0 && depth < 64 {

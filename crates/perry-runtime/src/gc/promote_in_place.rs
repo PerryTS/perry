@@ -34,6 +34,13 @@
 //! workload that flips from live to garbage pays at most ONE nursery of
 //! retained garbage before the policy turns itself off.
 //!
+//! An untraced promotion (#7888) measures nothing, so an untraced run is
+//! bounded by a FIXED byte budget ([`UNTRACED_PROMOTION_BUDGET_BYTES`]); the
+//! cycle that ends it traces, and where it can roll back it keeps its own
+//! promotion only if its own trace agrees. Garbage promoted blind after a
+//! live-to-garbage flip is therefore at most the budget plus the nursery that
+//! crosses it, whatever the size of old-gen.
+//!
 //! Two further bounds:
 //!
 //! * [`PROMOTED_DEAD_BUDGET_BYTES`] caps the running total of dead bytes
@@ -89,18 +96,13 @@ pub(super) const PROMOTE_SURVIVAL_THRESHOLD_PERMILLE: u64 = 950;
 ///
 /// The exposure this widens is small and already bounded twice.
 /// [`note_untraced_promotion`] charges `promoted × (1000 − permille) / 1000`
-/// against [`PROMOTED_DEAD_BUDGET_BYTES`], so an untraced run capped at
-/// [`UNTRACED_PROMOTION_FLOOR_BYTES`] (128 MB) carries at most **1.28 MB** of
-/// assumed-live-but-dead bytes here against 0.128 MB at 999 — both far under
-/// the 32 MB cap, which means the binding bound is the untraced-bytes budget in
-/// either case, and that is unchanged.
+/// against [`PROMOTED_DEAD_BUDGET_BYTES`]; the binding bound is the fixed
+/// untraced budget ([`UNTRACED_PROMOTION_BUDGET_BYTES`]) whatever the threshold.
 ///
 /// #7902: that arithmetic is what the code does only because `permille` is now
 /// CLAMPED to this threshold (see [`implied_dead_bytes`]). Taken from the last
 /// measurement verbatim, a stationary 1000‰ reading charged zero and the
-/// paragraph above described a bound nothing enforced. The untraced-bytes
-/// budget remains the binding bound, and it is now itself capped — see
-/// [`untraced_promotion_budget_bytes`].
+/// paragraph above described a bound nothing enforced.
 ///
 /// # Why this is 980 and not 990 (#8122)
 ///
@@ -116,40 +118,29 @@ pub(super) const PROMOTE_SURVIVAL_THRESHOLD_PERMILLE: u64 = 950;
 /// The live mode is now 988–1000; the garbage mode is still 0–4. 980 keeps a
 /// wider margin under the live mode than 990 kept under 992, and the exposure
 /// arithmetic above becomes 2.56 MB against the same 32 MB cap — still an
-/// order of magnitude under it, and the untraced-bytes budget is still the
-/// binding bound.
+/// order of magnitude under it.
 pub(super) const UNTRACED_PROMOTION_SURVIVAL_PERMILLE: u64 = 980;
 
-/// Floor for the untraced-promotion budget on an UNCONSTRAINED heap — see
-/// [`untraced_promotion_budget_bytes`].
+/// Bytes an untraced run may promote before a cycle has to measure again, on an
+/// UNCONSTRAINED heap: the worst-case garbage the untraced path promotes on one
+/// stale reading (plus the nursery that crosses it).
 ///
 /// Two young-cap ceilings (2 × 64 MB). The traced path's own misprediction
 /// bound is "at most ONE nursery of retained garbage before the policy turns
 /// itself off" (see the module docs); this is that bound doubled, which is
-/// what buys a fully-live workload a whole run of free cycles instead of
-/// re-measuring every other one.
+/// what buys a fully-live workload a run of free cycles instead of re-measuring
+/// every other one (#7902: a process with a configured heap budget gets a
+/// quarter of it instead).
 ///
-/// #7902: this is a DEFAULT, not a minimum. A process with a configured heap
-/// budget gets a quarter of it instead — 128 MB of assumed-live retention is
-/// larger than some intended device heaps outright, and the floor was being
-/// applied unconditionally.
-pub(super) const UNTRACED_PROMOTION_FLOOR_BYTES: usize = 128 * 1024 * 1024;
-
-/// Hard ceiling on the untraced-promotion budget, i.e. on the worst-case
-/// retained-garbage exposure of the untraced path (#7902).
-///
-/// The budget's relative half (`old-gen at the last measurement`) exists so a
-/// program with a large genuinely-live old heap can keep running free cycles.
-/// But that half was uncapped, so on a multi-GB old generation an abrupt
-/// live→dead phase change could park an old-heap-sized cohort of assumed-live
-/// garbage before anything re-measured. The exposure is now bounded by
-/// `min(max(floor, old-gen-at-last-measurement), this)` — an explicit,
-/// statable worst case rather than "whatever the heap happens to be".
-///
-/// 4 × the unconstrained floor: it keeps the proportional behaviour across the
-/// range where it is cheap (old-gen up to 512 MB) and stops it exactly where a
-/// misprediction would cost more than one forced traced cycle is worth.
-pub(super) const UNTRACED_PROMOTION_CEILING_BYTES: usize = 512 * 1024 * 1024;
+/// GCFIX4: FIXED. It used to grow with old-gen at the last measurement, up to
+/// 512 MB, and the nursery cap grew with the promoted bytes, so after a
+/// live-to-churn flip the run promoted ever larger nurseries of garbage on the
+/// refill's reading (gcstress `fragment`: 522 MB promoted, 0 bytes live). A
+/// large live old heap is not evidence that the young generation is still
+/// live. Re-measuring after EVERY untraced cycle instead costs a trace of a
+/// fully-live nursery per cycle (+19% instructions on `string-build` and
+/// `pipeline`), which is what this budget exists to avoid.
+pub(super) const UNTRACED_PROMOTION_BUDGET_BYTES: usize = 128 * 1024 * 1024;
 
 /// Running cap on dead bytes promoted in place since the last full collection.
 ///
@@ -178,16 +169,13 @@ thread_local! {
     /// `arena::InPlacePromotion::reserved_bytes`.
     static YOUNG_CAPACITY_CREDIT: Cell<usize> = const { Cell::new(0) };
     /// Bytes promoted by cycles that did NOT trace, since the last cycle that
-    /// did (or the last full collection). This is the quantity the untraced
-    /// budget bounds: every one of these bytes is *assumed* live.
+    /// did (or the last full collection): assumed live, not yet measured. This
+    /// is the quantity the untraced budget bounds.
     static UNTRACED_PROMOTED_BYTES: Cell<usize> = const { Cell::new(0) };
     /// Live-subject counters for the untraced path (#7888). A benchmark that
     /// never entered it proves nothing about it.
     static UNTRACED_PROMOTION_CYCLES: Cell<u64> = const { Cell::new(0) };
     static UNTRACED_PROMOTED_OBJECTS: Cell<u64> = const { Cell::new(0) };
-    /// Old-gen occupancy when the last real measurement landed — the base the
-    /// untraced budget's relative half is taken against.
-    static OLD_GEN_AT_LAST_MEASUREMENT: Cell<usize> = const { Cell::new(0) };
     /// #7937 live-subject counters for the first-cycle attempt and its
     /// rollback.
     static FIRST_CYCLE_PROMOTION_ATTEMPTS: Cell<u64> = const { Cell::new(0) };
@@ -300,7 +288,56 @@ fn in_place_promotion_admissible() -> bool {
     if gc_force_evacuate_enabled() {
         return false;
     }
+    if old_holes_take_a_nursery() {
+        return false;
+    }
     PROMOTED_DEAD_BYTES.with(Cell::get) < PROMOTED_DEAD_BUDGET_BYTES
+}
+
+/// Can old-gen's reusable holes take a whole nursery? Then the minor evacuates
+/// into them instead of promoting in place (GCPROMO1 X2).
+///
+/// In-place promotion saves the copy of a live young generation, and its price
+/// is footprint: the nursery's blocks become old-gen and the arena maps a fresh
+/// nursery. While old-gen is full that is the same footprint a copy would add.
+/// Once a full has left holes (the old-gen free list) that can take a whole
+/// nursery, an evacuating minor puts the same live bytes into memory the heap
+/// already holds, and promoting in place leaves those holes empty while the
+/// arena grows by one nursery. gcstress `bursts_0ms`: after the full that freed
+/// the first burst, old-gen held 142 MB of holes and an untraced minor promoted
+/// the next 140 MB burst in place: arena 582 -> 838 MB, the phase's RSS peak.
+///
+/// The copies this costs are bounded by the holes the last full left: each one
+/// fills them, and once fewer than a nursery remain in-place promotion resumes.
+fn old_holes_take_a_nursery() -> bool {
+    old_holes_take_a_nursery_with(
+        old_holes_bytes(),
+        super::tenuring::scavenge_nursery_cap_effective_bytes(),
+    )
+}
+
+/// Pure form of [`old_holes_take_a_nursery`].
+pub(super) fn old_holes_take_a_nursery_with(holes: usize, nursery: usize) -> bool {
+    nursery != 0 && holes >= nursery
+}
+
+fn old_holes_bytes() -> usize {
+    #[cfg(test)]
+    if let Some(bytes) = TEST_OLD_HOLES_BYTES.with(Cell::get) {
+        return bytes;
+    }
+    super::old_free_bytes()
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_OLD_HOLES_BYTES: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// Test seam: the old-gen hole reading [`old_holes_take_a_nursery`] sees.
+#[cfg(test)]
+pub(super) fn test_set_old_holes_bytes(bytes: Option<usize>) -> Option<usize> {
+    TEST_OLD_HOLES_BYTES.with(|c| c.replace(bytes))
 }
 
 /// May the FIRST copying minor of this thread *attempt* a promotion? (#7937)
@@ -327,8 +364,9 @@ pub(super) fn should_attempt_parent_probe_promotion(policy: tenuring::PromotionP
     policy.parent_probe_active() && in_place_promotion_admissible()
 }
 
-/// Commit the parent-probe attempt only at the existing steady-state survival
-/// criterion. The running dead-byte budget remains the admission bound.
+/// Commit a probing attempt (the parent probe, or the measuring cycle after an
+/// untraced promotion) only at the steady-state survival criterion. The running
+/// dead-byte budget remains the admission bound.
 pub(super) fn parent_probe_promotion_holds_up(young_bytes: usize, live_bytes: usize) -> bool {
     young_bytes != 0
         && (live_bytes as u64).saturating_mul(1000) / young_bytes as u64
@@ -384,57 +422,6 @@ pub(super) fn should_promote_young_in_place() -> bool {
         .is_some_and(|permille| permille >= PROMOTE_SURVIVAL_THRESHOLD_PERMILLE)
 }
 
-/// The untraced-promotion budget, and therefore **the worst-case retained
-/// garbage of the untraced path**: every byte it admits is *assumed* live, so
-/// after an abrupt live→dead phase change every one of them can be garbage
-/// until the forced measuring cycle and a following full collection.
-///
-/// `min(max(floor, old-gen as it stood at the last MEASUREMENT), ceiling)`:
-///
-/// * the relative half lets a program with a large genuinely-live old heap keep
-///   running free cycles — its exposure is proportional to memory it already
-///   holds;
-/// * the floor keeps the rule from re-measuring constantly while old-gen is
-///   still small, and (#7902) scales to a configured heap budget rather than
-///   parking a flat 128 MB on a device heap smaller than that;
-/// * the ceiling (#7902) makes the worst case statable. Without it the bound
-///   grew with old-gen without limit, so a phase-changing server could park a
-///   whole old-heap's worth of dead-but-accounted-live memory.
-///
-/// It has to be the size at the last measurement, not the size now: the
-/// untraced bytes ARE old-gen bytes, so comparing against the current figure
-/// compares a quantity with itself and the relative half can never fire.
-pub(super) fn untraced_promotion_budget_bytes() -> usize {
-    untraced_promotion_budget_with(
-        super::gc_heap_budget_bytes(),
-        OLD_GEN_AT_LAST_MEASUREMENT.with(Cell::get),
-    )
-}
-
-/// Pure form of [`untraced_promotion_budget_bytes`], so both the constrained
-/// and unconstrained arms are asserted without poking the process environment.
-pub(super) fn untraced_promotion_budget_with(
-    heap_budget: Option<usize>,
-    old_gen_at_last_measurement: usize,
-) -> usize {
-    // A quarter of a constrained budget; the historical 128 MB otherwise. One
-    // young cap (4 MB) is the floor's own floor — below that the policy would
-    // re-measure on essentially every cycle and #7888 would not exist.
-    let floor = super::budget_scaled_with(
-        heap_budget,
-        UNTRACED_PROMOTION_FLOOR_BYTES,
-        1,
-        4,
-        4 * 1024 * 1024,
-    );
-    // The ceiling scales the same way, so a constrained process never admits
-    // more retained garbage than its own budget allows.
-    let ceiling =
-        super::budget_scaled_with(heap_budget, UNTRACED_PROMOTION_CEILING_BYTES, 1, 2, floor)
-            .max(floor);
-    floor.max(old_gen_at_last_measurement).min(ceiling)
-}
-
 /// Should this promoting cycle also skip the trace?
 ///
 /// Caller has already established that the cycle promotes the WHOLE young
@@ -454,12 +441,41 @@ pub(super) fn should_promote_young_untraced() -> bool {
     if !TEST_UNTRACED_OPT_IN.with(Cell::get) {
         return false;
     }
-    if UNTRACED_PROMOTED_BYTES.with(Cell::get) >= untraced_promotion_budget_bytes() {
+    // An untraced cycle measured nothing, so the ratio a run is admitted on
+    // still describes the cohort BEFORE it. The run is bounded in bytes by a
+    // fixed budget, not by old-gen: see `UNTRACED_PROMOTION_BUDGET_BYTES`.
+    if untraced_run_spent() {
         return false;
     }
     LAST_YOUNG_SURVIVAL_PERMILLE
         .with(Cell::get)
         .is_some_and(|permille| permille >= UNTRACED_PROMOTION_SURVIVAL_PERMILLE)
+}
+
+/// Has the untraced run since the last measurement (a traced copying minor or a
+/// full) spent its budget? Then the next copying minor traces, and where it can
+/// roll back it is a probe: it keeps its promotion only if its own trace
+/// measures the steady-state criterion ([`parent_probe_promotion_holds_up`]).
+pub(super) fn untraced_run_spent() -> bool {
+    let bytes = UNTRACED_PROMOTED_BYTES.with(Cell::get);
+    bytes > 0 && bytes >= untraced_promotion_budget_bytes()
+}
+
+/// [`UNTRACED_PROMOTION_BUDGET_BYTES`], or a quarter of a configured heap
+/// budget (one young cap, 4 MB, at the least).
+pub(super) fn untraced_promotion_budget_bytes() -> usize {
+    untraced_promotion_budget_with(super::gc_heap_budget_bytes())
+}
+
+/// Pure form of [`untraced_promotion_budget_bytes`].
+pub(super) fn untraced_promotion_budget_with(heap_budget: Option<usize>) -> usize {
+    super::budget_scaled_with(
+        heap_budget,
+        UNTRACED_PROMOTION_BUDGET_BYTES,
+        1,
+        4,
+        4 * 1024 * 1024,
+    )
 }
 
 /// Charge an untraced promotion against the budgets and count the subject.
@@ -526,10 +542,8 @@ pub fn untraced_promoted_objects() -> u64 {
 /// recording its assumption as a measurement would turn the feedback loop into
 /// a mirror.
 pub(super) fn note_young_survival(young_bytes: usize, live_bytes: usize) {
-    // A real measurement landed, so the untraced run it ends is settled and the
-    // next run's budget is taken against the heap this one leaves behind.
+    // A real measurement landed, so the untraced cycle it follows is settled.
     let untraced_run_bytes = UNTRACED_PROMOTED_BYTES.replace(0);
-    OLD_GEN_AT_LAST_MEASUREMENT.with(|c| c.set(crate::arena::old_gen_in_use_bytes()));
     if young_bytes == 0 {
         return;
     }
@@ -565,13 +579,11 @@ pub(super) fn note_in_place_promotion(
 }
 
 /// A full collection reclaimed old-gen, so the retained-garbage budget starts
-/// over — and with it the untraced budget, whose whole subject (assumed-live
-/// promoted bytes that were never checked) has just been checked by a full
-/// trace and either kept or freed.
+/// over — and the untraced cohort (assumed-live promoted bytes that were never
+/// checked) has just been checked by a full trace and either kept or freed.
 pub(super) fn note_full_collection_reclaimed_old_gen() {
     PROMOTED_DEAD_BYTES.with(|c| c.set(0));
     UNTRACED_PROMOTED_BYTES.with(|c| c.set(0));
-    OLD_GEN_AT_LAST_MEASUREMENT.with(|c| c.set(crate::arena::old_gen_in_use_bytes()));
 }
 
 /// A promoted-cohort full measured, with its own mark, that `live_bytes` of the
@@ -600,6 +612,41 @@ pub(super) fn note_full_measured_promotion_survival(
     let permille = super::promoted_cohort::survival::survival_permille(promoted_bytes, live_bytes)?;
     if permille < PROMOTE_SURVIVAL_THRESHOLD_PERMILLE {
         LAST_YOUNG_SURVIVAL_PERMILLE.with(|c| c.set(Some(permille)));
+    }
+    Some(permille)
+}
+
+/// A mark-sweep's Eden census measured the young generation (P2, GCPROMO1).
+///
+/// The sweep walk classifies every Eden byte live or dead from a mark that
+/// starts at the roots, so it measures the ratio this predictor describes, and
+/// later than the reading it holds. Below [`PROMOTE_SURVIVAL_THRESHOLD_PERMILLE`]
+/// it replaces that reading, as a copying minor's own measurement would: the
+/// next minor evacuates and measures instead of promoting a dying nursery on a
+/// fully-live reading taken before the full (the full also resets the untraced
+/// budget, so without this every full re-arms a blind promotion run). At or
+/// above the threshold it leaves the reading alone, as
+/// [`note_full_measured_promotion_survival`] does: it confirms the promotion.
+///
+/// Cost on a program whose young generation is live again after the full (the
+/// parse loop above): one traced minor per full, after which that minor's own
+/// measurement restores the reading.
+pub(super) fn note_sweep_measured_young_survival(
+    eden_live_bytes: usize,
+    eden_dead_bytes: usize,
+) -> Option<u64> {
+    let classified = eden_live_bytes.saturating_add(eden_dead_bytes);
+    if classified == 0 {
+        return None;
+    }
+    let permille = (eden_live_bytes as u64)
+        .saturating_mul(1000)
+        .checked_div(classified as u64)
+        .unwrap_or(0)
+        .min(1000);
+    if permille < PROMOTE_SURVIVAL_THRESHOLD_PERMILLE {
+        LAST_YOUNG_SURVIVAL_PERMILLE.with(|c| c.set(Some(permille)));
+        super::note_sweep_measured_young_survival_for_pacing(permille);
     }
     Some(permille)
 }
@@ -662,7 +709,6 @@ pub(super) struct InPlacePromotionTestGuard {
     previous_dead: usize,
     previous_untraced: usize,
     previous_untraced_opt_in: bool,
-    previous_old_gen_base: usize,
 }
 
 #[cfg(test)]
@@ -674,9 +720,7 @@ impl InPlacePromotionTestGuard {
             previous_dead: PROMOTED_DEAD_BYTES.get(),
             previous_untraced: UNTRACED_PROMOTED_BYTES.get(),
             previous_untraced_opt_in: TEST_UNTRACED_OPT_IN.get(),
-            previous_old_gen_base: OLD_GEN_AT_LAST_MEASUREMENT.get(),
         };
-        OLD_GEN_AT_LAST_MEASUREMENT.with(|c| c.set(0));
         LAST_YOUNG_SURVIVAL_PERMILLE.with(|c| c.set(Some(survival_permille)));
         PROMOTED_DEAD_BYTES.with(|c| c.set(0));
         guard
@@ -700,7 +744,6 @@ impl Drop for InPlacePromotionTestGuard {
         PROMOTED_DEAD_BYTES.with(|c| c.set(self.previous_dead));
         UNTRACED_PROMOTED_BYTES.with(|c| c.set(self.previous_untraced));
         TEST_UNTRACED_OPT_IN.with(|c| c.set(self.previous_untraced_opt_in));
-        OLD_GEN_AT_LAST_MEASUREMENT.with(|c| c.set(self.previous_old_gen_base));
     }
 }
 

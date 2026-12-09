@@ -229,7 +229,7 @@ fn young_payload(tag: &str) -> u64 {
 
 fn names_live_object(bits: u64) -> bool {
     let addr = (bits & POINTER_MASK) as usize;
-    build_valid_pointer_set().contains(&addr)
+    heap_objects().contains(&addr)
 }
 
 unsafe fn assert_string_slot(bits: u64, expected: &str) {
@@ -546,6 +546,8 @@ fn knockout_the_barrier_loses_the_child_in_a_copying_minor() {
     let _image = ImageFixture::take();
     let _quiet = quiet();
     let _knock = sabotage::Guard::arm(sabotage::BARRIER);
+    // The knockout loses the edge on purpose: its loss is the subject.
+    let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
     set("done", young_payload("unremembered"));
     assert!(!crate::gc::image_cells::image_cell_remembered(
         object_header()
@@ -563,6 +565,8 @@ fn store_before_arming_then_minor(knock: u8) -> bool {
     let _quiet = quiet();
     reset_barrier_arming_for_tests();
     let _knock = sabotage::Guard::arm(knock);
+    // The knockout loses the edge on purpose: its loss is the subject.
+    let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
     set("done", young_payload("before-arming"));
     assert!(
         !crate::gc::image_cells::image_cell_remembered(object_header()),
@@ -780,7 +784,7 @@ fn evacuating_the_image_forwards_every_pointer_into_the_copy() {
         .expect("the function cell was copied");
     assert!(!crate::value::addr_class::realm::is_image_object(copy));
     assert!(
-        build_valid_pointer_set().contains(&copy),
+        heap_objects().contains(&copy),
         "the copy is an ordinary heap cell"
     );
     let scope = RuntimeHandleScope::new();
@@ -1018,6 +1022,33 @@ mod under_a_host_heap {
         }
     }
 
+    /// `JSON.parse` of a top-level array used to birth a `GC_TYPE_LAZY_ARRAY`
+    /// cell, which the host foundation refuses ("unsupported allocation kind 9").
+    #[test]
+    fn json_parse_of_a_top_level_array_is_an_ordinary_array_under_a_host_heap() {
+        // The shared test host also publishes the Array-growth capability a
+        // materialized 2000-element array needs.
+        crate::gc::install_test_host();
+        assert!(crate::gc::host_active());
+        // Past the 1 KB floor under which JSON.parse skips the tape path.
+        let json = format!(
+            "[{}]",
+            (0..2000)
+                .map(|i| (i * 10).to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let text = crate::string::js_string_from_bytes(json.as_ptr(), json.len() as u32);
+        let value = unsafe { crate::json::js_json_parse(text) };
+        let user = value.as_pointer::<u8>() as usize;
+        let kind = unsafe { (*((user - GC_HEADER_SIZE) as *const GcHeader)).obj_type };
+        assert_eq!(kind, GC_TYPE_ARRAY);
+        assert!(crate::gc::host_owns_payload(user));
+        let arr = user as *const crate::array::ArrayHeader;
+        assert_eq!(unsafe { (*arr).length }, 2000);
+        assert_eq!(crate::array::js_array_get_f64(arr, 1), 10.0);
+    }
+
     #[test]
     fn rest_of_an_image_object_keeps_its_keys_with_a_host_heap_installed() {
         let _image = ImageFixture::take();
@@ -1193,6 +1224,144 @@ mod under_a_host_heap {
             proto.to_bits(),
             function,
             "a base class inherits the realm's Function.prototype"
+        );
+    }
+
+    /// Run `body` in a child process whose native host realm names a fresh
+    /// object as %Function.prototype%; `body` gets that object.
+    #[cfg(feature = "native-host-objects")]
+    fn in_host_realm(test: &str, body: fn(f64)) {
+        const CHILD: &str = "PERRY_FNPROTO_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    &format!("gc::tests::image_cells::under_a_host_heap::{test}"),
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success(), "child test failed");
+            return;
+        }
+        let _image = ImageFixture::take();
+        install_host_only();
+        assert!(crate::object::global_this::host_core_intrinsics::perry_host_default_prototype_install_v1(
+            realm_provider
+        ));
+        let object = crate::object::js_object_alloc(0, 0);
+        let function = crate::object::js_object_alloc(0, 0);
+        let object = crate::value::js_nanbox_pointer(object as i64);
+        let function = crate::value::js_nanbox_pointer(function as i64);
+        REALM.with(|r| r.set((object.to_bits(), function.to_bits())));
+        body(function);
+    }
+    #[cfg(feature = "native-host-objects")]
+    fn function_proto_set(function: f64, name: &str, value: f64) {
+        crate::object::js_object_set_field_by_name(
+            crate::value::js_nanbox_get_pointer(function) as *mut ObjectHeader,
+            key(name),
+            value,
+        );
+    }
+    #[cfg(feature = "native-host-objects")]
+    fn plain_function() -> (usize, f64) {
+        extern "C" fn body(_: *const ClosureHeader, _: crate::closure::JsThis, value: f64) -> f64 {
+            value
+        }
+        let closure = crate::closure::js_closure_alloc(crate::fn_info!(body, 1), 0) as usize;
+        (closure, crate::value::js_nanbox_pointer(closure as i64))
+    }
+
+    #[cfg(feature = "native-host-objects")]
+    #[test]
+    fn deleted_name_read_continues_on_the_host_function_prototype() {
+        in_host_realm(
+            "deleted_name_read_continues_on_the_host_function_prototype",
+            |function| {
+                function_proto_set(function, "name", 7.0);
+                let (closure, _) = plain_function();
+                crate::closure::closure_mark_key_deleted(closure, "name");
+                assert_eq!(
+                    crate::closure::closure_get_dynamic_prop(closure, "name"),
+                    7.0
+                );
+            },
+        );
+    }
+
+    #[cfg(feature = "native-host-objects")]
+    #[test]
+    fn expando_on_the_host_function_prototype_is_read_through_a_function() {
+        in_host_realm(
+            "expando_on_the_host_function_prototype_is_read_through_a_function",
+            |function| {
+                function_proto_set(function, "helper", 5.0);
+                let (closure, _) = plain_function();
+                assert_eq!(
+                    crate::closure::closure_get_dynamic_prop(closure, "helper"),
+                    5.0
+                );
+            },
+        );
+    }
+
+    #[cfg(feature = "native-host-objects")]
+    #[test]
+    fn symbol_read_through_a_function_reaches_the_host_function_prototype() {
+        in_host_realm(
+            "symbol_read_through_a_function_reaches_the_host_function_prototype",
+            |function| unsafe {
+                let sym = crate::symbol::js_symbol_new(f64::from_bits(crate::value::TAG_UNDEFINED));
+                crate::symbol::js_object_set_symbol_property(function, sym, 9.0);
+                let (_, closure) = plain_function();
+                assert_eq!(
+                    crate::symbol::js_object_get_symbol_property(closure, sym),
+                    9.0
+                );
+            },
+        );
+    }
+
+    #[cfg(feature = "native-host-objects")]
+    #[test]
+    fn the_host_function_prototype_is_the_function_prototype_object() {
+        in_host_realm(
+            "the_host_function_prototype_is_the_function_prototype_object",
+            |function| {
+                assert!(
+                    crate::object::is_function_prototype_object_value(function),
+                    "a host realm's Function.prototype is not the agent's slot"
+                );
+                let object = f64::from_bits(REALM.with(|r| r.get()).0);
+                assert!(!crate::object::is_function_prototype_object_value(object));
+                let (_, closure) = plain_function();
+                assert!(!crate::object::is_function_prototype_object_value(closure));
+            },
+        );
+    }
+
+    #[cfg(feature = "native-host-objects")]
+    #[test]
+    fn bound_function_keeps_the_host_function_prototype_as_its_default() {
+        in_host_realm(
+            "bound_function_keeps_the_host_function_prototype_as_its_default",
+            |function| unsafe {
+                let (_, target) = plain_function();
+                let this = f64::from_bits(crate::value::TAG_UNDEFINED);
+                let bound = crate::closure::js_function_bind(target, &this, 1);
+                let bound_ptr = crate::value::js_nanbox_get_pointer(bound) as usize;
+                assert_eq!(
+                    crate::object::js_object_get_prototype_of(bound).to_bits(),
+                    function.to_bits()
+                );
+                assert_eq!(
+                    crate::closure::closure_static_prototype(bound_ptr),
+                    None,
+                    "the host realm's Function.prototype is the default, not a recorded link"
+                );
+            },
         );
     }
 }

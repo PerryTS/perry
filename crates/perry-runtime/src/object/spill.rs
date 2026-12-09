@@ -66,8 +66,7 @@ unsafe fn spill_store_slot(spill: *mut crate::array::ArrayHeader, index: usize, 
         crate::value::TAG_HOLE
     };
     // GC_STORE_AUDIT(BARRIERED): layout note + slot barrier below.
-    // A second holder of a string ends its sole-owner (in-place append) state.
-    crate::string::addref_heap_string_bits(vbits);
+    crate::gc::satb_pre_store(slot as *const u64);
     *slot = vbits;
     // Spill elements are boxed JS values just like ordinary array slots. The
     // old value is already in hand, so preserve the same overwrite invariant
@@ -309,6 +308,7 @@ pub(crate) fn reserve_object_spill(obj_ptr: usize, field_count: u32) {
         });
         let meta = crate::meta_read!(crate::meta_obj_from_storage!(obj as *mut _, field_count));
         if (*meta).spill == 0 {
+            crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).spill) as *const u64);
             (*meta).spill = spill as u64;
             crate::gc::runtime_write_barrier_slot(
                 meta as usize,
@@ -494,6 +494,7 @@ fn spill_set_slow(obj_ptr: usize, field_index: usize, vbits: u64) {
                     }
                 }
             }
+            crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).spill) as *const u64);
             // GC_STORE_AUDIT(BARRIERED): meta-record slot store + barrier,
             // mirroring the `header.meta` edge install.
             (*meta).spill = new_spill as u64;

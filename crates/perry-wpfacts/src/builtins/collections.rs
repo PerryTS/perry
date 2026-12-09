@@ -13,7 +13,7 @@ pub(crate) use builtin_objects::name_fold_own;
 pub(in crate::builtins) use builtin_objects::{bobj_method, worker_post_message};
 pub(crate) use calls::to_prim;
 pub(in crate::builtins) use calls::{
-    cb_call, cb_call_in, cb_call_spread_in, getter_call, setter_call,
+    accessor_call, cb_call, cb_call_in, cb_call_spread_in, cb_construct_in,
 };
 pub(in crate::builtins) use function_proto::{bound_into_result, function_method};
 pub(crate) use iteration::ASYNC_FROM_SYNC_MEMBERS;

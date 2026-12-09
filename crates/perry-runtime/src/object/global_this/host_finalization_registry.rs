@@ -1,7 +1,7 @@
 //! `FinalizationRegistry` (ECMA-262 26.2) for a native host realm.
 //!
-//! A registry is an internal-slot object (reserved class id) whose fields hold
-//! [[CleanupCallback]] and the [[Cells]] list, and which owns an object-owned
+//! A registry is an internal-slot object (reserved class id) whose internal
+//! slots (private keys of its layout) hold [[CleanupCallback]] and the [[Cells]] list, and which owns an object-owned
 //! weak storage (the cppgc-ephemeron cell WeakMap uses) mapping each target to
 //! the indices of its cells. The target is never a strong edge: when the
 //! collector proves it dead it unlinks the storage entry, so the target's
@@ -33,6 +33,14 @@ const F_CLEANUP: u32 = 0;
 const F_CELLS: u32 = 1; // flat array: [holdings, state] per cell
 const F_TOKENS: u32 = 2; // the token table object (owns the token weak storage)
 const REGISTRY_FIELDS: u32 = 3;
+/// The registry's internal slots, in field order: private runtime-symbol keys
+/// of its own layout (never a property; a program property added to the
+/// registry takes a slot after them), read and written by storage slot.
+const REGISTRY_SLOTS: [&crate::object::layout_desc::StaticAtom; REGISTRY_FIELDS as usize] = [
+    &crate::object::runtime_layouts::NP_SYMBOL_CLEANUP_CALLBACK,
+    &crate::object::runtime_layouts::NP_SYMBOL_FINALIZATION_CELLS,
+    &crate::object::runtime_layouts::NP_SYMBOL_TOKEN_TABLE,
+];
 
 /// Cell states (the second word of each cell).
 const CELL_LIVE: f64 = 1.0;
@@ -113,16 +121,17 @@ fn storage_append(owner: f64, key: f64, index: f64) {
         if !storage.is_null() {
             if let Some((_, entry)) = (*storage).find(key.get_nanbox_u64()) {
                 let list = scope.root_raw_mut_ptr(array_raw(f64::from_bits((*entry).value)));
-                list.set_raw_mut_ptr(
-                    list.with_mut_ptr(|a| crate::array::js_array_push_f64(a, index)),
-                );
+                list.set_raw_mut_ptr(crate::array::js_array_push_f64(
+                    list.get_raw_mut_ptr(),
+                    index,
+                ));
                 // The push may have reallocated the list: store it back.
                 let object = (owner.get_nanbox_u64() & POINTER_MASK) as *mut ObjectHeader;
                 let storage = crate::weakref::storage::owned_storage(object);
                 let (_, entry) = (*storage)
                     .find(key.get_nanbox_u64())
                     .expect("entry survives push");
-                let bits = list.with_mut_ptr(array_value).to_bits();
+                let bits = array_value(list.get_raw_mut_ptr()).to_bits();
                 crate::weakref::read_barrier::weak_read_barrier(bits);
                 (*entry).value = bits;
                 (*storage).remember(entry);
@@ -130,14 +139,17 @@ fn storage_append(owner: f64, key: f64, index: f64) {
             }
         }
         let list = scope.root_raw_mut_ptr(crate::array::js_array_alloc(1));
-        list.set_raw_mut_ptr(list.with_mut_ptr(|a| crate::array::js_array_push_f64(a, index)));
+        list.set_raw_mut_ptr(crate::array::js_array_push_f64(
+            list.get_raw_mut_ptr(),
+            index,
+        ));
         let mut storage = crate::weakref::storage::owned_storage(
             (owner.get_nanbox_u64() & POINTER_MASK) as *mut ObjectHeader,
         );
         if storage.is_null() || (*storage).full() {
             storage = crate::weakref::storage::grow(owner);
         }
-        let bits = list.with_mut_ptr(array_value).to_bits();
+        let bits = array_value(list.get_raw_mut_ptr()).to_bits();
         crate::weakref::read_barrier::weak_read_barrier(bits);
         (*storage).insert(key.get_nanbox_u64(), bits);
     }
@@ -177,27 +189,23 @@ pub extern "C" fn perry_host_finalization_registry_new_v1(
             FINALIZATION_REGISTRY_CLASS_ID,
             REGISTRY_FIELDS,
         ));
-        for index in 0..REGISTRY_FIELDS {
-            registry.with_mut_ptr(|o| js_object_set_field(o, index, JSValue::undefined()));
-        }
-        registry.with_mut_ptr(|p: *mut ObjectHeader| {
-            crate::object::prototype_chain::object_set_static_prototype(
-                p as usize,
-                prototype.get_nanbox_u64(),
-            )
-        });
+        crate::object::shaped_symbols::define_internal_slots(&registry, &REGISTRY_SLOTS);
+        crate::object::prototype_chain::object_set_static_prototype(
+            registry.get_raw_mut_ptr::<ObjectHeader>() as usize,
+            prototype.get_nanbox_u64(),
+        );
         let cells = scope.root_raw_mut_ptr(crate::array::js_array_alloc(0));
         let tokens = scope.root_raw_mut_ptr(js_object_alloc(TOKEN_TABLE_CLASS_ID, 0));
         let value =
-            registry.with_mut_ptr(|p: *mut ObjectHeader| crate::value::js_nanbox_pointer(p as i64));
+            crate::value::js_nanbox_pointer(registry.get_raw_mut_ptr::<ObjectHeader>() as i64);
         set_field(value, F_CLEANUP, cleanup.get_nanbox_f64());
-        set_field(value, F_CELLS, cells.with_mut_ptr(array_value));
+        set_field(value, F_CELLS, array_value(cells.get_raw_mut_ptr()));
         set_field(
             value,
             F_TOKENS,
-            tokens.with_mut_ptr(|p: *mut ObjectHeader| crate::value::js_nanbox_pointer(p as i64)),
+            crate::value::js_nanbox_pointer(tokens.get_raw_mut_ptr::<ObjectHeader>() as i64),
         );
-        registry.with_mut_ptr(|p: *mut ObjectHeader| crate::value::js_nanbox_pointer(p as i64))
+        crate::value::js_nanbox_pointer(registry.get_raw_mut_ptr::<ObjectHeader>() as i64)
     }))
 }
 
@@ -233,15 +241,19 @@ fn finalization_registry_register(this: f64, target: f64, held: f64, token: f64)
     let held = scope.root_nanbox_f64(held);
     let token = scope.root_nanbox_f64(token);
     let cells = scope.root_raw_mut_ptr(array_raw(field(this.get_nanbox_f64(), F_CELLS)));
-    let index = cells.with_const_ptr(crate::array::js_array_length) as f64 / 2.0;
-    cells.set_raw_mut_ptr(
-        cells.with_mut_ptr(|a| crate::array::js_array_push_f64(a, held.get_nanbox_f64())),
-    );
-    cells.set_raw_mut_ptr(cells.with_mut_ptr(|a| crate::array::js_array_push_f64(a, CELL_LIVE)));
+    let index = crate::array::js_array_length(cells.get_raw_mut_ptr()) as f64 / 2.0;
+    cells.set_raw_mut_ptr(crate::array::js_array_push_f64(
+        cells.get_raw_mut_ptr(),
+        held.get_nanbox_f64(),
+    ));
+    cells.set_raw_mut_ptr(crate::array::js_array_push_f64(
+        cells.get_raw_mut_ptr(),
+        CELL_LIVE,
+    ));
     set_field(
         this.get_nanbox_f64(),
         F_CELLS,
-        cells.with_mut_ptr(array_value),
+        array_value(cells.get_raw_mut_ptr()),
     );
     storage_append(this.get_nanbox_f64(), target.get_nanbox_f64(), index);
     if has_token {
@@ -323,9 +335,9 @@ pub extern "C" fn perry_host_finalization_registry_take_cleared_v1(
             let held = crate::array::js_array_get_f64(cells, index * 2);
             crate::array::js_array_set_f64(cells, index * 2, undefined());
             crate::array::js_array_set_f64(cells, index * 2 + 1, CELL_DONE);
-            out.set_raw_mut_ptr(out.with_mut_ptr(|a| crate::array::js_array_push_f64(a, held)));
+            out.set_raw_mut_ptr(crate::array::js_array_push_f64(out.get_raw_mut_ptr(), held));
         }
-        out.with_mut_ptr(array_value)
+        array_value(out.get_raw_mut_ptr())
     }))
 }
 
@@ -391,9 +403,9 @@ pub extern "C" fn perry_host_finalization_registry_install_v1(
         }
         let tag = scope.root_nanbox_f64(text("FinalizationRegistry"));
         let descriptor = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-        let bits = descriptor
-            .with_mut_ptr(|p: *mut ObjectHeader| crate::value::js_nanbox_pointer(p as i64))
-            .to_bits();
+        let bits =
+            crate::value::js_nanbox_pointer(descriptor.get_raw_mut_ptr::<ObjectHeader>() as i64)
+                .to_bits();
         for (name, value) in [
             ("value", tag.get_nanbox_u64()),
             ("writable", TAG_FALSE),

@@ -294,6 +294,57 @@ pub(crate) fn seal_built_host_intrinsic(family: BuiltinProto, proto: *mut Object
     });
 }
 
+/// Seal an object the runtime builds and a built-in answers from without
+/// reading it (a typed-array constructor's own-key holder, its prototype):
+/// family [`RUNTIME_FAMILY`], so a program write, define, delete or relink of
+/// it marks only this object, its own shadow bit, and
+/// [`runtime_object_unwritten`] answers false from then on. Unlike
+/// [`seal_object_family`] it does not mark the object as a prototype. Called
+/// once the runtime's own definitions are in, before program code can reach
+/// the object.
+///
+/// # Safety
+/// `obj` is a live `ObjectHeader` (a GC_TYPE_OBJECT), or null.
+#[inline(never)]
+#[optimize(size)]
+pub(crate) unsafe fn seal_runtime_object(obj: *mut ObjectHeader) {
+    if obj.is_null() {
+        return;
+    }
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let meta = super::object_meta_ensure(
+        crate::meta_obj_runtime_born!(obj),
+        super::MetaReason::BuiltinSeal,
+    );
+    if meta.is_null() {
+        return;
+    }
+    // GC_STORE_AUDIT(POINTER_FREE): scalar flag bits, never a reference.
+    (*meta).flags |= super::meta_flags::OBJECT_META_FLAG_SEALED_INTRINSIC
+        | ((RUNTIME_FAMILY as u64) << super::meta_flags::OBJECT_META_SEALED_FAMILY_SHIFT);
+    crate::object::layout_probe::chain_glue::on_seal(obj as usize);
+}
+
+/// A sealed runtime object ([`seal_runtime_object`]) still holds exactly the
+/// runtime's definitions and [[Prototype]]: its record says sealed under
+/// [`RUNTIME_FAMILY`] and its layout word is an ordinary record word without
+/// the shadow bit (every program mutation sets that bit, and a shape
+/// publication keeps it). Null, unsealed or dictionary proves nothing.
+///
+/// # Safety
+/// `obj` is a live `ObjectHeader`, or null.
+#[inline]
+pub(crate) unsafe fn runtime_object_unwritten(obj: *const ObjectHeader) -> bool {
+    if obj.is_null() {
+        return false;
+    }
+    let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
+    !meta.is_null()
+        && (*meta).flags & super::meta_flags::OBJECT_META_FLAG_SEALED_INTRINSIC != 0
+        && sealed_family((*meta).flags) == RUNTIME_FAMILY
+        && crate::codegen_abi::is_ordinary_record_word((*obj).parent_class_id)
+}
+
 /// The meta family field of a sealed RUNTIME prototype (one the runtime
 /// builds, such as `%URL.prototype%` or a timer prototype; not a
 /// [`BuiltinProto`]; also the host family `Buffer`'s prototype,

@@ -26,7 +26,7 @@
 //! the object's own data and immutable layout facts.
 
 use crate::nanbox::TAG_HOLE_I64;
-use crate::types::{DOUBLE, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I16, I32, I64, I8, PTR};
 use perry_hir::Expr;
 
 use super::FnCtx;
@@ -541,6 +541,20 @@ pub(crate) struct LayoutRead {
     run: Option<RunOut>,
 }
 
+impl LayoutRead {
+    /// An arm whose hit is `hit_value`, produced in `hit_label`, which
+    /// branches to `merge_idx` (the native-host global binding probe,
+    /// `property_get/host_binding_read.rs`).
+    pub(crate) fn hit(hit_value: String, hit_label: String, merge_idx: usize) -> Self {
+        LayoutRead {
+            hit_value,
+            hit_label,
+            merge_idx,
+            run: None,
+        }
+    }
+}
+
 /// The (mask bit, slot) when `property` is read through the 2c arm.
 pub(crate) fn admitted(ctx: &FnCtx<'_>, property: &str) -> Option<(u32, u32)> {
     if property == "length" || property == "size" || property.bytes().all(|b| b.is_ascii_digit()) {
@@ -607,6 +621,58 @@ fn emit_record(ctx: &mut FnCtx<'_>, biased: &str, miss_label: &str) -> String {
     blk.gep(I8, &base, &[(I64, &offset)])
 }
 
+/// The object whose layout holds the named own keys of the receiver whose
+/// biased payload is `biased`, as a biased payload: a function's own store
+/// (its bag, `ClosureHeader::props`), else the receiver itself. A function
+/// answers a key its bag holds from the bag, before its intrinsic keys and
+/// its chain (the probe's `bag_first_get`), so the bag's colour bit and slot
+/// are the function's own data property. A forwarded cell (the kind word's
+/// flag) is no function here and reads its own record, which names no row; a
+/// function without a bag misses. Leaves the current block at the join.
+fn emit_own_store(ctx: &mut FnCtx<'_>, biased: &str, miss_label: &str) -> String {
+    use crate::expr::receiver_range::emit_field_ptr;
+    let fn_idx = ctx.new_block("l2c.fn");
+    let bag_idx = ctx.new_block("l2c.bag");
+    let join_idx = ctx.new_block("l2c.store");
+    let fn_label = ctx.block_label(fn_idx);
+    let bag_label = ctx.block_label(bag_idx);
+    let join_label = ctx.block_label(join_idx);
+    let kind_mask = (0xFFu16 | (u16::from(crate::runtime_abi::GC_FLAG_FORWARDED) << 8)).to_string();
+    let blk = ctx.block();
+    let kind_ptr = emit_field_ptr(blk, biased, -(crate::runtime_abi::GC_HEADER_SIZE as i64));
+    let kind = blk.load(I16, &kind_ptr);
+    let kind = blk.and(I16, &kind, &kind_mask);
+    let is_fn = blk.icmp_eq(I16, &kind, &crate::runtime_abi::GC_TYPE_CLOSURE.to_string());
+    let own_label = ctx.block_label(ctx.current_block);
+    ctx.block().cond_br(&is_fn, &fn_label, &join_label);
+
+    ctx.current_block = fn_idx;
+    let props = crate::target_layout::closure_props_offset_bytes(ctx.target_triple) as i64;
+    let blk = ctx.block();
+    let props_ptr = emit_field_ptr(blk, biased, props);
+    let bag = blk.load(I64, &props_ptr);
+    let has_bag = blk.icmp_ne(I64, &bag, "0");
+    blk.cond_br(&has_bag, &bag_label, miss_label);
+
+    ctx.current_block = bag_idx;
+    let blk = ctx.block();
+    let bag_biased = blk.sub(
+        I64,
+        &bag,
+        &crate::runtime_abi::RECEIVER_HANDLE_FLOOR.to_string(),
+    );
+    blk.br(&join_label);
+
+    ctx.current_block = join_idx;
+    ctx.block().phi(
+        I64,
+        &[
+            (biased, own_label.as_str()),
+            (bag_biased.as_str(), bag_label.as_str()),
+        ],
+    )
+}
+
 /// Emit the 2c arm for `receiver_bits.property` if the key is coloured.
 /// On `Some`, the caller lowers its ordinary site in the current block (the
 /// miss path) and passes its value to [`finish`]. A read of `receiver`'s run
@@ -618,6 +684,10 @@ pub(crate) fn begin(
     receiver: Option<RunReceiver>,
 ) -> Option<LayoutRead> {
     let (bit, slot) = admitted(ctx, property)?;
+    // A key the builtin constructors' bags declare (`prototype`) is read on a
+    // function through its bag; the bag is no run receiver.
+    let bag_key = perry_abi::realm_constructor_member_slot(property) == Some(slot);
+    let receiver = receiver.filter(|_| !bag_key);
     let header =
         crate::target_layout::object_slot_base_bytes(ctx.target_triple, ctx.program_layouts.form());
     let follow = receiver.and_then(|r| live_run(ctx, r));
@@ -664,13 +734,18 @@ pub(crate) fn begin(
                 .cond_br(&recv.is_object_pointer, &word_label, &miss_label);
             ctx.current_block = word_idx;
             let word_offset = mask_word_offset(crate::runtime_abi::SHAPE_RECORD_COLOUR_MASK, bit);
-            let rec = emit_record(ctx, &recv.biased, &miss_label);
+            let biased = if bag_key {
+                emit_own_store(ctx, &recv.biased, &miss_label)
+            } else {
+                recv.biased
+            };
+            let rec = emit_record(ctx, &biased, &miss_label);
             let (holds, proof) = emit_proof(ctx, &rec, word_offset, 1u64 << (bit % 64));
             ctx.block().cond_br(&holds, &load_label, &miss_label);
             let out = receiver.map(|receiver| RunOut {
                 receiver,
                 rec,
-                biased: recv.biased.clone(),
+                biased: biased.clone(),
                 test: MaskTest {
                     word_offset,
                     proofs: vec![proof],
@@ -678,7 +753,7 @@ pub(crate) fn begin(
                 head: true,
                 meta_ok: false,
             });
-            (recv.biased, out)
+            (biased, out)
         }
     };
 
@@ -731,6 +806,13 @@ pub(crate) fn begin(
 /// block. Only on the inline agent-pointer forms: a target that calls an
 /// accessor for the block keeps today's read.
 pub(crate) fn begin_global(ctx: &mut FnCtx<'_>, property: &str) -> Option<LayoutRead> {
+    // Under a native host the entered realm's global is the host's; the agent's
+    // realm-global slots name Perry's own realm, so a load from them would hand
+    // the program Perry's console / intrinsic. The read is the entry call and
+    // its site on the host global.
+    if cfg!(feature = "native-frontend-host") {
+        return None;
+    }
     let position = perry_abi::realm_data_global(property)?;
     let (bit, slot) = admitted(ctx, property)?;
     if slot != position
@@ -1058,20 +1140,21 @@ pub(crate) fn begin_store(
     blk.cond_br(&hole, &miss_label, &hit_label);
 
     ctx.current_block = hit_idx;
-    // GC_STORE_AUDIT(BARRIERED): the bookkeeping below classifies the stored
-    // bits exactly as the store site's hit does.
+    let handle = crate::expr::receiver_range::emit_handle(ctx.block(), &biased);
+    crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
+        ctx,
+        &handle,
+        &slot_ptr,
+        value_double,
+        value_bits,
+        "l2s",
+        value_is_scalar,
+        Some(&miss_label),
+        crate::expr::SlotStore::Overwrite,
+    );
+    // GC_STORE_AUDIT(BARRIERED): the bookkeeping above classified the stored
+    // bits exactly as the store site's hit does, before the store.
     ctx.block().store(DOUBLE, value_double, &slot_ptr);
-    if !value_is_scalar {
-        let handle = crate::expr::receiver_range::emit_handle(ctx.block(), &biased);
-        crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
-            ctx,
-            &handle,
-            &slot_ptr,
-            value_double,
-            value_bits,
-            "l2s",
-        );
-    }
     let hit_end = ctx.block_label(ctx.current_block);
     ctx.block().br(&merge_label);
     ctx.current_block = miss_idx;
@@ -1103,6 +1186,9 @@ pub(crate) struct RunArm {
     /// proved the receiver at the constructor's own birth layout, so the store
     /// tests no family word.
     pub function_off: Option<u64>,
+    /// R-FIELD-HOLE: the store writes a slot still holding its birth hole
+    /// ([`FamilyRun::from_birth`]): `SlotStore::Init`, no marking arm.
+    pub from_birth: bool,
 }
 
 /// A constructor run in flight in the innermost constructor body
@@ -1112,6 +1198,13 @@ pub(crate) struct RunArm {
 pub(crate) struct FamilyRun {
     pub ok: String,
     pub last_pos: u32,
+    /// R-FIELD-HOLE (/root/GCCONC3/DESIGN_p4_fieldhole.md): the run began at
+    /// the first field definition of a base class's own phase on the instance
+    /// its `new` site just allocated (`FieldInitMode::Birth`), and every store
+    /// since was a run store of a later key whose value runs no user code. No
+    /// code but the run's stores has written the instance, so every key past
+    /// `last_pos` still holds its birth hole.
+    pub from_birth: bool,
 }
 
 /// What evaluating a constructor store's value may do, given the run's check
@@ -1211,6 +1304,10 @@ pub(crate) struct RunPlan {
     pub value: RunValue,
     /// The run this store continues, taken from the body.
     pub run_in: Option<FamilyRun>,
+    /// R-FIELD-HOLE: the store is a field definition of the birth phase
+    /// (`FieldInitMode::Birth`) and no code but the phase's run stores has run
+    /// since the instance's allocation (`lower_call::field_init`).
+    pub birth: bool,
 }
 
 /// The run plan of `this.<property> = value` in the innermost constructor
@@ -1238,18 +1335,23 @@ pub(crate) fn family_run_plan(
 /// A base class's fields are defined at its constructor's entry, before the
 /// body exists: their run is the phase's own, kept in `local`, and ends with
 /// the phase. Inside a body (a derived class's fields, at its `super()`) it
-/// is the body's run.
+/// is the body's run. `birth`: the definition is of the birth phase and no
+/// code but the phase's run stores ran since the allocation ([`RunPlan::birth`]).
 pub(crate) fn field_run_plan(
     ctx: &mut FnCtx<'_>,
     property: &str,
     value: &Expr,
     local: &mut Option<FamilyRun>,
+    birth: bool,
 ) -> Option<RunPlan> {
-    if !ctx.inline_ctor_return.is_empty() {
-        return family_run_plan(ctx, property, value);
-    }
-    let mut plan = run_target(ctx, property, value)?;
-    plan.run_in = local.take();
+    let mut plan = if !ctx.inline_ctor_return.is_empty() {
+        family_run_plan(ctx, property, value)?
+    } else {
+        let mut plan = run_target(ctx, property, value)?;
+        plan.run_in = local.take();
+        plan
+    };
+    plan.birth = birth;
     Some(plan)
 }
 
@@ -1312,6 +1414,7 @@ fn run_target(ctx: &mut FnCtx<'_>, property: &str, value: &Expr) -> Option<RunPl
         slot,
         value,
         run_in: None,
+        birth: false,
     })
 }
 
@@ -1370,6 +1473,17 @@ fn run_arm(
         .and_then(|b| b.bind_watch.take())
         .flatten()
         .filter(|b| dominates(ctx, b));
+    // R-FIELD-HOLE: a fresh check of the birth phase opens a from-birth run
+    // at the phase's first store, or past every key the phase's from-birth
+    // run stored (a Free value whose own control flow hid the run's check:
+    // no code ran, so every later key is still a hole). A bind value opens
+    // none: unwatched, its `bind` may be user code.
+    let opens_birth = plan.birth
+        && plan.value == RunValue::Free
+        && plan
+            .run_in
+            .as_ref()
+            .is_none_or(|r| r.from_birth && plan.pos > r.last_pos);
     let run_in = plan
         .run_in
         .filter(|r| plan.value != RunValue::Runs && dominates(ctx, &r.ok));
@@ -1378,6 +1492,7 @@ fn run_arm(
         (RunValue::Bind, Some(r)) => watched.map(|b| FamilyRun {
             ok: ctx.block().and(crate::types::I1, &r.ok, &b),
             last_pos: r.last_pos,
+            from_birth: r.from_birth,
         }),
         _ => None,
     };
@@ -1385,14 +1500,18 @@ fn run_arm(
         // A key the run already passed: the site stores it (an overwrite,
         // or an out-of-order add the store probe orders), the run goes on.
         Some(r) if plan.pos <= r.last_pos => (r, false),
-        Some(r) => (
+        // R-HOLES-TRAIL: the run continues only to the next key position; a
+        // store past a gap takes a fresh check (the key before it may be a
+        // hole, and a fill past a hole is out of order).
+        Some(r) if plan.pos == r.last_pos + 1 => (
             FamilyRun {
                 ok: r.ok,
                 last_pos: plan.pos,
+                from_birth: r.from_birth && plan.birth,
             },
             true,
         ),
-        None => {
+        _ => {
             crate::expr::note_site("case2c-run-check");
             let (dir, _key_bits, hash) = crate::expr::method_site::emit_site_key(ctx, property);
             // PLAN 3c: the site proves the run from the receiver's class and
@@ -1475,6 +1594,7 @@ fn run_arm(
                 FamilyRun {
                     ok,
                     last_pos: plan.pos,
+                    from_birth: opens_birth,
                 },
                 true,
             )
@@ -1485,6 +1605,7 @@ fn run_arm(
         slot: plan.slot,
         key: property.to_owned(),
         function_off: None,
+        from_birth: run.from_birth,
     });
     (out, run)
 }
@@ -1604,20 +1725,27 @@ pub(crate) fn begin_family_init_store(
     blk.br(&hit_label);
 
     ctx.current_block = hit_idx;
-    // GC_STORE_AUDIT(BARRIERED): the bookkeeping below classifies the stored
-    // bits exactly as the store site's hit does.
+    let handle = crate::expr::receiver_range::emit_handle(ctx.block(), &recv.biased);
+    // R-FIELD-HOLE: a from-birth field definition overwrites its birth hole.
+    let (stem, store) = if arm.from_birth {
+        ("l2b", crate::expr::SlotStore::Init)
+    } else {
+        ("l2i", crate::expr::SlotStore::Overwrite)
+    };
+    crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
+        ctx,
+        &handle,
+        &slot_ptr,
+        value_double,
+        value_bits,
+        stem,
+        value_is_scalar,
+        Some(&miss_label),
+        store,
+    );
+    // GC_STORE_AUDIT(BARRIERED): the bookkeeping above classified the stored
+    // bits exactly as the store site's hit does, before the store.
     ctx.block().store(DOUBLE, value_double, &slot_ptr);
-    if !value_is_scalar {
-        let handle = crate::expr::receiver_range::emit_handle(ctx.block(), &recv.biased);
-        crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
-            ctx,
-            &handle,
-            &slot_ptr,
-            value_double,
-            value_bits,
-            "l2i",
-        );
-    }
     let hit_end = ctx.block_label(ctx.current_block);
     let merge_label = ctx.block_label(merge_idx);
     ctx.block().br(&merge_label);

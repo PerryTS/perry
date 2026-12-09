@@ -346,6 +346,12 @@ impl ShapeSlab {
             .map(|p| unsafe { (*p).layout_word })
     }
 
+    /// Is `word` a row of the static prefix (an image or intrinsic layout
+    /// that generated code names as an immediate)?
+    pub(in super::super) fn row_is_static(&self, word: LayoutWord) -> bool {
+        word.row().0 < self.static_rows
+    }
+
     /// Clear the record under `id`, returning it if it was present.
     pub(in super::super) fn remove(&mut self, id: ShapeId) -> Option<ShapeRecord> {
         let (band, index) = locate(id.0);
@@ -733,9 +739,34 @@ impl ShapeSlab {
         let p = Self::row_record_any_band(word, AGENT_SHAPE_DIR[0].flat_ids.get())?;
         unsafe { (*p).present() }.then_some(p)
     }
+    /// [`Self::agent_record_for_function_receiver_present`] through the
+    /// directory a compiled site passed, so the caller names no thread-local
+    /// (a leaf). A directory with no issued row (`PERRY_EMPTY_SHAPE_DIR`
+    /// before the agent exists) has no family rows either.
+    ///
+    /// # Safety
+    /// `dir` is this agent's ordinary directory or `PERRY_EMPTY_SHAPE_DIR`.
+    #[inline(always)]
+    pub(in super::super) unsafe fn function_receiver_record_in(
+        dir: *const u8,
+        word: u32,
+    ) -> Option<*mut ShapeRecord> {
+        let dir = unsafe { &*(dir as *const BandDir) };
+        let bound = dir.flat_ids.get();
+        if bound == 0 {
+            return None;
+        }
+        let p = Self::row_record_any_band_in(dir, word, bound)?;
+        unsafe { (*p).present() }.then_some(p)
+    }
     /// The row cell of a word in any band 0..=2, or `None`.
     #[inline(always)]
     fn row_record_any_band(word: u32, bound: usize) -> Option<*mut ShapeRecord> {
+        Self::row_record_any_band_in(&AGENT_SHAPE_DIR[0], word, bound)
+    }
+    /// [`Self::row_record_any_band`] in the band directory `dir`.
+    #[inline(always)]
+    fn row_record_any_band_in(dir: &BandDir, word: u32, bound: usize) -> Option<*mut ShapeRecord> {
         use crate::codegen_abi::{
             LAYOUT_BAND_SHIFT, LAYOUT_ROW_MASK, LAYOUT_SHADOW_BIT, LAYOUT_TAG,
         };
@@ -749,13 +780,7 @@ impl ShapeSlab {
             return None;
         }
         // `flat_base` is row FUNCTION_FAMILY_ROWS; this read names every row.
-        Some(
-            AGENT_SHAPE_DIR[0]
-                .flat_base
-                .get()
-                .wrapping_sub(family)
-                .wrapping_add(row),
-        )
+        Some(dir.flat_base.get().wrapping_sub(family).wrapping_add(row))
     }
     /// Requires an existing owner/carrier; never use for identity absence checks.
     pub(in super::super) fn handle_record_ptr(&self, word: LayoutWord) -> Option<*mut ShapeRecord> {
@@ -841,6 +866,11 @@ impl ShapeSlab {
             + pages * PAGE_LEN * std::mem::size_of::<Slot<ChunkCells>>()
             + chunks * CHUNK_LEN * std::mem::size_of::<*mut ShapeRecord>()
             + self.region.committed_bytes()
+    }
+
+    /// The record Region's held OS pages.
+    pub(in super::super) fn region_pages(&self) -> usize {
+        self.region.committed_bytes() / self.region.page
     }
 
     /// Allocated chunks (diagnostics).

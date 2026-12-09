@@ -39,8 +39,6 @@ pub(crate) fn flags(receiver: f64) -> Result<*mut StringHeader, EngineError> {
     {
         let text = unsafe { (*crate::regex::regexp_data_ptr(re)).flags_ptr } as *mut StringHeader;
         if !text.is_null() {
-            // Shared with the header: keep a later append from reusing it.
-            crate::string::js_string_addref(text);
             return Ok(text);
         }
     }
@@ -198,7 +196,6 @@ pub(crate) fn regexp_owned(
     let input = scope.root_string_ptr(dispatch::to_string(&argument)?);
     regexp_string_owned(operation, &receiver, &input, owner.as_ref())
 }
-
 fn regexp_string_owned(
     operation: Operation,
     receiver: &RuntimeHandle<'_>,

@@ -16,8 +16,11 @@ fn settled(src: &str, secs: u64) -> Option<ProgramFacts> {
         .spawn(move || {
             let pf = facts_with(
                 &src,
+                // BOUND1 R-WORK: every step is charged, so the first
+                // program's fixed point costs 8.9M work (4.4M under the old
+                // accounting); the bound keeps its ~2x headroom over it.
                 FactsConfig {
-                    max_work: Some(5_000_000),
+                    max_work: Some(20_000_000),
                     ..Default::default()
                 },
             );

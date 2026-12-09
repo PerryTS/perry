@@ -30,7 +30,7 @@ type Get = extern "C" fn(u64, u64, u64) -> HostObjectResult;
 type GetOwnDescriptor = extern "C" fn(u64, u64) -> HostObjectResult;
 type OwnKeys = extern "C" fn(u64) -> HostObjectResult;
 type DefineData = extern "C" fn(u64, u64, u64, u32) -> HostObjectResult;
-thread_local! {
+crate::perry_thread_local! {
     // A process-lifetime code pointer, never a managed value or retaining edge.
     static DEFINE: std::cell::Cell<Option<Define>> = const { std::cell::Cell::new(None) };
     static GET: std::cell::Cell<Option<Get>> = const { std::cell::Cell::new(None) };
@@ -257,15 +257,12 @@ pub(crate) fn own_keys_native(receiver: f64, mode: u32) -> f64 {
                 let string = crate::value::js_get_string_pointer_unified(key.get_nanbox_f64())
                     as *const crate::StringHeader;
                 let string_root = scope.root_raw_const_ptr(string);
-                let (length, units) =
-                    string_root.with_const_ptr::<crate::StringHeader, _>(|string| {
-                        let length = crate::string::js_string_length(string);
-                        assert!(length <= i32::MAX as u32);
-                        let units: Vec<u16> = (0..length)
-                            .map(|i| crate::string::js_string_char_code_at(string, i as i32) as u16)
-                            .collect();
-                        (length, units)
-                    });
+                let string = string_root.get_raw_const_ptr::<crate::StringHeader>();
+                let length = crate::string::js_string_length(string);
+                assert!(length <= i32::MAX as u32);
+                let units: Vec<u16> = (0..length)
+                    .map(|i| crate::string::js_string_char_code_at(string, i as i32) as u16)
+                    .collect();
                 if !strings.insert(units) {
                     break 'keys Some(b"Native [[OwnPropertyKeys]] returned a duplicate key");
                 }
@@ -544,8 +541,7 @@ fn native_object(receiver: *const ObjectHeader) -> Option<*const ObjectHeader> {
     }
     let object = raw as *const ObjectHeader;
     unsafe {
-        let header =
-            (raw as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
+        let header = crate::gc::header_from_trusted_user_ptr(raw as *const u8);
         if (*header).obj_type != crate::gc::GC_TYPE_OBJECT
             || ((*header).size as usize)
                 < crate::gc::GC_HEADER_SIZE + std::mem::size_of::<ObjectHeader>()
@@ -565,32 +561,24 @@ fn native_object(receiver: *const ObjectHeader) -> Option<*const ObjectHeader> {
 /// a registry handle, a class prototype or another allocation kind.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_host_object_is_ordinary_v1(receiver: u64) -> bool {
-    host_owned_regular_object(receiver).is_some_and(|object| unsafe { (*object).class_id == 0 })
-}
-
-/// A host-owned pointer whose allocation holds a whole regular object and is
-/// not a declared class prototype. The header is read only after the host
-/// confirms it owns that exact payload.
-pub(crate) fn host_owned_regular_object(receiver: u64) -> Option<*const ObjectHeader> {
     if receiver >> 48 != 0x7ffd {
-        return None;
+        return false;
     }
     let raw = (receiver & 0x0000ffffffffffff) as usize;
     if !crate::gc::host_owns_payload(raw) {
-        return None;
+        return false;
     }
     unsafe {
-        let header =
-            (raw as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
+        let header = crate::gc::header_from_trusted_user_ptr(raw as *const u8);
         if ((*header).size as usize)
             < crate::gc::GC_HEADER_SIZE + std::mem::size_of::<ObjectHeader>()
         {
-            return None;
+            return false;
         }
         let object = raw as *const ObjectHeader;
-        (super::object_is_regular(object)
-            && super::class_registry::class_id_for_decl_prototype_object(raw).is_none())
-        .then_some(object)
+        super::object_is_regular(object)
+            && (*object).class_id == 0
+            && super::class_registry::class_id_for_decl_prototype_object(raw).is_none()
     }
 }
 
@@ -697,8 +685,7 @@ unsafe fn native_function_metadata(
         return false;
     }
     unsafe {
-        let header =
-            (raw as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
+        let header = crate::gc::header_from_trusted_user_ptr(raw as *const u8);
         if (*header).obj_type != crate::gc::GC_TYPE_CLOSURE
             || ((*header).size as usize)
                 < crate::gc::GC_HEADER_SIZE + std::mem::size_of::<crate::closure::ClosureHeader>()

@@ -140,7 +140,7 @@ pub(crate) fn alias_handle_for_object(receiver: f64) -> Option<(f64, bool)> {
 /// handle. Kept narrow: the inherits pattern in the wild targets the server
 /// classes; widen deliberately, with tests, if more show up.
 fn is_aliasable_native_class(module: &str, method: &str) -> bool {
-    matches!(module, "http" | "https") && matches!(method, "Server" | "createServer")
+    module == "https" && matches!(method, "Server" | "createServer")
 }
 
 /// #10454: native classes whose explicit-`this` construction
@@ -210,6 +210,7 @@ pub(crate) fn register_this_to_handle_alias(this_arg: f64, result: f64, composit
         if word != 0 && !is_alias_word(word) {
             return false;
         }
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
         (*meta).native_state = alias;
         crate::gc::runtime_write_barrier_slot(
             meta as usize,
@@ -267,7 +268,9 @@ pub(crate) fn construct_aliased_native_class(
     args: &[f64],
 ) -> Option<f64> {
     let module = super::native_module::normalize_native_module_alias(module);
-    if !is_construct_before_call_native_class(module, method) {
+    if !(module == "http" && method == "Server")
+        && !is_construct_before_call_native_class(module, method)
+    {
         return None;
     }
     plain_object_addr_of(this_val)?;
@@ -293,6 +296,11 @@ pub(crate) unsafe fn maybe_construct_http_class_with_this(
     } else {
         std::slice::from_raw_parts(rest_ptr, rest_len)
     };
+    if (module.as_str(), method.as_str()) == ("http", "Server") {
+        return Some(construct_native_http_class_with_this(
+            "http", "Server", this_arg, args,
+        ));
+    }
     construct_aliased_native_class(&module, &method, this_arg, args)
         .map(|_| f64::from_bits(crate::value::TAG_UNDEFINED))
 }
@@ -561,6 +569,22 @@ unsafe fn construct_native_http_class_with_this(
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let this_root = scope.root_nanbox_f64(this_val);
+    if (module, method) == ("http", "Server") {
+        let with_this = [
+            this_root.get_nanbox_f64(),
+            args.first().copied().unwrap_or(undefined),
+            args.get(1).copied().unwrap_or(undefined),
+        ];
+        let op = b"#Server.call";
+        return dispatch(
+            module.as_ptr(),
+            module.len(),
+            op.as_ptr(),
+            op.len(),
+            with_this.as_ptr(),
+            with_this.len(),
+        );
+    }
     if matches!(
         method,
         "ServerResponse" | "OutgoingMessage" | "IncomingMessage"

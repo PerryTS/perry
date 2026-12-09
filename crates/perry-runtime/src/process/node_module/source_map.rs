@@ -787,6 +787,5 @@ pub extern "C" fn js_module_find_source_map(filename: f64) -> f64 {
     SOURCE_MAP_CACHE.with(|cache| {
         cache.borrow_mut().insert(filename, map.to_bits());
     });
-    crate::gc::runtime_write_barrier_root_nanbox(map.to_bits());
     map
 }

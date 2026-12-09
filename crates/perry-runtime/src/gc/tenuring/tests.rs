@@ -209,24 +209,6 @@ fn allocation_census_seed_is_gated_and_one_shot() {
     );
 }
 
-/// The tenured-proportional term is representation-invariant by
-/// cancellation (`tenured_bytes / 2` is `tenured_objects / 2` objects), so
-/// the object denomination must apply to the constant band ONLY. If it
-/// leaked into `scavenge_nursery_cap_from` the proportional arm would be
-/// scaled twice.
-#[test]
-fn only_the_constant_band_is_re_denominated() {
-    reset_for_test();
-    note_surviving_object_census(56 * 1000, 1000);
-    let tenured = 512 * MB;
-    assert_eq!(
-        scavenge_nursery_cap_from(ladder_nursery_cap_bytes(), tenured),
-        tenured / TENURED_EDEN_DIVISOR,
-        "the proportional arm must reach the max() unscaled"
-    );
-    reset_for_test();
-}
-
 #[test]
 fn target_formula_matches_projected_occupancy() {
     // Largest S with (S-1) * influx <= desired.
@@ -1050,70 +1032,28 @@ fn dying_survivor_cohorts_do_not_lock() {
     reset_for_test();
 }
 
-// ── #7596's tenured-proportional cap term ───────────────────────────
+// ── The cap does not grow with old-gen (MINORPAUSE1) ─────────────
 //
-// #7596 added `max(influx_driven, old_gen_reclaimable / 2)` to
-// `scavenge_nursery_cap_effective_bytes` with no test of its own. The
-// sibling `cap_scale_grows_on_heavy_influx_and_shrinks_when_quiet` looks
-// like coverage but is not: it asserts against the effective cap in a
-// unit-test thread whose old-gen is ~empty, so the proportional term
-// contributes 0 and the test stays green with that term deleted. These
-// two exercise the policy directly.
+// #7596 made the cap `max(influx_driven, tenured / 2)`. A minor copies or
+// promotes up to one cap of live young bytes, so that term made a fully live
+// minor cost half of old-gen (gcstress bursts: 310 ms at 410 MB old-gen).
+// The cap is the ladder alone; a large known-live old-gen must not move it.
 
 #[test]
-fn nursery_cap_keeps_the_influx_floor_below_the_crossover() {
-    // #7377's guarantee: a program whose tenured live set is small keeps
-    // the configured 16 MB base. If the `.max()` were dropped — leaving
-    // only `tenured / 2` — a small-live-set program would collect on a
-    // near-zero cap, which is the regression #7377 fixed.
+fn nursery_cap_does_not_grow_with_old_gen() {
+    reset_for_test();
     let base = gc_scavenge_nursery_cap_bytes();
-    assert_eq!(scavenge_nursery_cap_from(base, 0), base);
-    assert_eq!(scavenge_nursery_cap_from(base, 1), base);
-    // Just below the crossover the floor still decides.
+    let ladder = ladder_nursery_cap_bytes();
+    let previous =
+        crate::gc::policy::GC_LAST_FULL_OLD_IN_USE_BYTES.with(|bytes| bytes.replace(512 * MB));
+    let cap = scavenge_nursery_cap_effective_bytes();
+    crate::gc::policy::GC_LAST_FULL_OLD_IN_USE_BYTES.with(|bytes| bytes.set(previous));
     assert_eq!(
-        scavenge_nursery_cap_from(base, base * TENURED_EDEN_DIVISOR - 1),
-        base
+        cap, ladder,
+        "512 MB of known-live old-gen must not raise the cap"
     );
-    // Exactly at it the two terms coincide.
-    assert_eq!(
-        scavenge_nursery_cap_from(base, base * TENURED_EDEN_DIVISOR),
-        base
-    );
-    // The floor tracks the influx-driven scale, not the raw base: at the
-    // ×4 ceiling a 3×base tenured set is still below the crossover.
-    assert_eq!(scavenge_nursery_cap_from(base * 4, base * 3), base * 4);
-}
-
-#[test]
-fn nursery_cap_becomes_tenured_proportional_above_the_crossover() {
-    // The #7592 shape: `json_pipeline` at 500k promotes ~400 MB. With a
-    // constant cap the young collection count is linear in bytes
-    // allocated and each collection is O(live) — quadratic total. Above
-    // the crossover the cap must BE `tenured / 2`, so `old_{n+1} ≈
-    // old_n × 1.5` and the count is logarithmic instead.
-    //
-    // If the proportional term were deleted, every assertion here would
-    // read `base` and fail.
-    let base = gc_scavenge_nursery_cap_bytes();
-    let tenured = base * 50;
-    assert_eq!(
-        scavenge_nursery_cap_from(base, tenured),
-        tenured / TENURED_EDEN_DIVISOR
-    );
-    // Strictly above the floor, and exactly the divisor — not merely
-    // "bigger than base", which a wrong divisor would also satisfy.
-    assert!(scavenge_nursery_cap_from(base, tenured) > base);
-    assert_eq!(
-        scavenge_nursery_cap_from(base, 400 * 1024 * 1024),
-        200 * 1024 * 1024
-    );
-    // A larger influx-driven term still wins when it is the bigger of
-    // the two: the policy is a max, not a takeover.
-    assert_eq!(
-        scavenge_nursery_cap_from(tenured, tenured),
-        tenured,
-        "the proportional term must never LOWER the cap"
-    );
+    assert!(cap <= base * 4, "the ladder ceiling bounds a minor's work");
+    reset_for_test();
 }
 
 // ── #7598's mark-sweep seed ─────────────────────────────────────────
@@ -1192,9 +1132,8 @@ fn sweep_seed_refuses_a_small_fully_live_eden() {
 
 #[test]
 fn sweep_seed_rule_is_a_pure_function_of_the_census() {
-    // Table over the policy itself, with no heap state involved — the
-    // sibling `scavenge_nursery_cap_from` exists for the same reason
-    // (#7024: a test whose subject never ran).
+    // Table over the policy itself, with no heap state involved (#7024: a
+    // test whose subject never ran).
     let d = 1024 * 1024;
     // Both conditions met.
     assert!(full_seed_promotes_on_first_copy(4 * d, d / 10, d));
@@ -1235,23 +1174,89 @@ fn sweep_seed_hands_over_to_the_existing_unlock_path() {
     reset_for_test();
 }
 
+// P2 (GCPROMO1): the census above also measures the young generation for
+// the in-place promotion predictor. After a fully-live build (`redC`) a full
+// found the nursery 26% live, yet the predictor kept the build's 1000 permille
+// and the retaining latch, and the next minors promoted their dying nurseries
+// untraced (old-gen 90 -> 507 MB, nothing freed).
+
 #[test]
-fn effective_nursery_cap_is_the_two_term_policy() {
-    // Wiring pin: the effective accessor must be the composition, so a
-    // future edit that inlines one term and drops the other cannot pass
-    // the two policy tests above while shipping a different cap.
-    //
-    // Honest about its limits: on a quiescent test thread old-gen is
-    // ~empty, so this cannot distinguish the two terms by value — it only
-    // proves the accessor and the policy agree on the live inputs, and
-    // that the #7377 floor survives whatever old-gen happens to be.
+fn a_sweep_census_of_a_dying_young_generation_replaces_the_promotion_reading() {
+    use crate::gc::policy::{major_pacing_retaining, note_copying_minor_young_survival};
     reset_for_test();
-    let expected = scavenge_nursery_cap_from(
-        ladder_nursery_cap_bytes(),
-        old_gen_reclaimable_pressure_bytes(),
+    let _promotion = crate::gc::InPlacePromotionTestGuard::enabled(1000);
+    note_copying_minor_young_survival(1000);
+    assert!(crate::gc::young_generation_measured_retained());
+    assert!(
+        major_pacing_retaining(),
+        "precondition: a fully-live minor armed the latch"
     );
-    assert_eq!(scavenge_nursery_cap_effective_bytes(), expected);
-    assert!(scavenge_nursery_cap_effective_bytes() >= nursery_cap_floor_bytes() / 2);
+
+    let mb = 1024 * 1024;
+    seed_promote_lock_from_sweep(26 * mb, 74 * mb);
+
+    assert_eq!(crate::gc::last_young_survival_permille(), Some(260));
+    assert!(
+        crate::gc::young_generation_measured_dying(),
+        "a census that found the nursery dying must stop the next minor promoting it on the build's reading"
+    );
+    assert!(!crate::gc::should_promote_young_in_place());
+    assert!(
+        !major_pacing_retaining(),
+        "the retaining latch no longer describes the heap"
+    );
+    crate::gc::policy::test_reset_major_pacing_backoff();
+    reset_for_test();
+}
+
+#[test]
+fn a_sweep_census_at_or_above_the_threshold_leaves_the_promotion_reading() {
+    use crate::gc::policy::{major_pacing_retaining, note_copying_minor_young_survival};
+    reset_for_test();
+    let _promotion = crate::gc::InPlacePromotionTestGuard::enabled(1000);
+    note_copying_minor_young_survival(1000);
+    let mb = 1024 * 1024;
+    // 960 permille confirms the promotion: the reading stays the minor's own.
+    seed_promote_lock_from_sweep(96 * mb, 4 * mb);
+    assert_eq!(crate::gc::last_young_survival_permille(), Some(1000));
+    assert!(major_pacing_retaining());
+    // 920: under the promotion threshold, over the retaining survival. The
+    // predictor takes it; the latch stays with the copying minor.
+    seed_promote_lock_from_sweep(92 * mb, 8 * mb);
+    assert_eq!(crate::gc::last_young_survival_permille(), Some(920));
+    assert!(major_pacing_retaining());
+    // An empty census measures nothing.
+    seed_promote_lock_from_sweep(0, 0);
+    assert_eq!(crate::gc::last_young_survival_permille(), Some(920));
+    crate::gc::policy::test_reset_major_pacing_backoff();
+    reset_for_test();
+}
+
+#[test]
+fn a_parse_loop_pays_one_traced_minor_per_full_census() {
+    // The risk `note_full_measured_promotion_survival` names: a parse loop
+    // whose young generation is live again right after each full. The census
+    // turns promotion off for exactly the next minor; that minor traces, and
+    // its own measurement restores the reading, so the cost is one traced
+    // minor per full and never a run of them.
+    reset_for_test();
+    let _promotion = crate::gc::InPlacePromotionTestGuard::enabled(1000);
+    let mb = 1024 * 1024;
+    for _full in 0..3 {
+        assert!(crate::gc::should_promote_young_in_place());
+        seed_promote_lock_from_sweep(50 * mb, 50 * mb);
+        assert!(
+            !crate::gc::should_promote_young_in_place(),
+            "the minor after the full traces"
+        );
+        // That minor measures the tree being built: fully live.
+        crate::gc::note_young_survival(58 * mb, 58 * mb);
+        assert!(
+            crate::gc::should_promote_young_in_place(),
+            "one traced minor restores promotion"
+        );
+    }
+    crate::gc::policy::test_reset_major_pacing_backoff();
     reset_for_test();
 }
 

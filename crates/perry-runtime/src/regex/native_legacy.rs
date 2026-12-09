@@ -23,13 +23,11 @@ fn empty() -> f64 {
     crate::value::js_nanbox_string(crate::string::js_string_from_bytes(b"".as_ptr(), 0) as i64)
 }
 fn set(holder: &RuntimeHandle<'_>, slot: u32, value: f64) {
-    holder.with_mut_ptr::<ObjectHeader, _>(|holder| {
-        crate::object::js_object_set_field(
-            holder,
-            slot,
-            crate::value::JSValue::from_bits(value.to_bits()),
-        )
-    });
+    crate::object::js_object_set_field(
+        holder.get_raw_mut_ptr::<ObjectHeader>(),
+        slot,
+        crate::value::JSValue::from_bits(value.to_bits()),
+    );
 }
 fn constructor_ptr(constructor: &RuntimeHandle<'_>) -> *mut ClosureHeader {
     crate::value::js_nanbox_get_pointer(constructor.get_nanbox_f64()) as *mut ClosureHeader
@@ -46,13 +44,11 @@ pub(crate) fn initialize(constructor: &RuntimeHandle<'_>) {
     for i in 2..FIELDS {
         set(&holder, i, 0.0);
     }
-    holder.with_mut_ptr::<ObjectHeader, _>(|holder| {
-        crate::closure::js_closure_set_capture_f64(
-            constructor_ptr(constructor),
-            1,
-            crate::value::js_nanbox_pointer(holder as i64),
-        )
-    });
+    crate::closure::js_closure_set_capture_f64(
+        constructor_ptr(constructor),
+        1,
+        crate::value::js_nanbox_pointer(holder.get_raw_mut_ptr::<ObjectHeader>() as i64),
+    );
 }
 pub(crate) fn get(constructor: &RuntimeHandle<'_>, slot: u32) -> f64 {
     let scope = RuntimeHandleScope::new();
@@ -61,10 +57,7 @@ pub(crate) fn get(constructor: &RuntimeHandle<'_>, slot: u32) -> f64 {
     );
     let read = |i| {
         f64::from_bits(
-            holder
-                .with_const_ptr::<ObjectHeader, _>(|holder| {
-                    crate::object::js_object_get_field(holder, i)
-                })
+            crate::object::js_object_get_field(holder.get_raw_const_ptr::<ObjectHeader>(), i)
                 .bits(),
         )
     };
@@ -154,12 +147,10 @@ pub(crate) fn record(
     }
     // All fields are valid before changing the sole private edge. JavaScript
     // cannot observe an intermediate snapshot, nor mutate its copied captures.
-    holder.with_mut_ptr::<ObjectHeader, _>(|holder| {
-        crate::closure::js_closure_set_capture_f64(
-            constructor_ptr(constructor),
-            1,
-            crate::value::js_nanbox_pointer(holder as i64),
-        )
-    });
+    crate::closure::js_closure_set_capture_f64(
+        constructor_ptr(constructor),
+        1,
+        crate::value::js_nanbox_pointer(holder.get_raw_mut_ptr::<ObjectHeader>() as i64),
+    );
     Ok(())
 }

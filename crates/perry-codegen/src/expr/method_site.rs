@@ -374,18 +374,200 @@ const NOOP_BODY: &str = "global_this_builtin_noop_thunk";
 /// `array_error::object_prototype_has_own_property_thunk`).
 const HAS_OWN_BODY: &str = "object_prototype_has_own_property_thunk";
 
-/// Link name of `hasOwnProperty`'s semantics with `this` and the key as
-/// arguments (runtime `has_own::js_object_prototype_has_own_property_call`).
-const HAS_OWN_CALL: &str = "js_object_prototype_has_own_property_call";
+/// Link name of `hasOwnProperty`'s semantics with the agent's shape
+/// directory, `this` and the key as arguments (runtime
+/// `has_own::js_has_own_in`).
+const HAS_OWN_CALL: &str = "js_has_own_in";
+
+/// OHOP: `o.hasOwnProperty(a0, ..)` the facts prove reads the realm's
+/// `Object.prototype.hasOwnProperty` (`ElisionFacts::has_own_methods`):
+/// every receiver is an object whose chain gives that intrinsic, or nullish,
+/// at every copy of the site. `o` is evaluated first. Then the member read's
+/// own first step (13.3.2.1, GetValue 6.2.5.5, RequireObjectCoercible via
+/// ToObject 7.1.18): a nullish `o` takes the complete read of
+/// `hasOwnProperty`, which throws its TypeError before any argument runs
+/// (`wpfacts_access::emit_complete_read_throw`). That test is the
+/// operation's, not a guard: on an object the proof makes the member the
+/// fixed intrinsic, so the rest of the read is unobservable and gone. Then
+/// the arguments left to right, and hasOwnProperty with `this = o` and key
+/// `a0` (an absent one `undefined`, further arguments evaluated and
+/// ignored): `js_has_own_in`, which runs ToPropertyKey(a0) before
+/// ToObject(o) (20.1.3.2). No member lookup and no closure call.
+pub(crate) fn try_lower_proven_has_own_method(
+    ctx: &mut FnCtx<'_>,
+    callee: &perry_hir::Expr,
+    args: &[perry_hir::Expr],
+) -> anyhow::Result<Option<String>> {
+    let perry_hir::Expr::PropertyGet {
+        object,
+        property,
+        byte_offset,
+        ..
+    } = callee
+    else {
+        return Ok(None);
+    };
+    if ctx.wpfacts_off
+        || property != "hasOwnProperty"
+        || !ctx.wpfacts.has_own_methods.contains(byte_offset)
+    {
+        return Ok(None);
+    }
+    crate::facts_consumed::used();
+    let mut roots = crate::rooting::open_rooted_group(1 + args.len());
+    let recv_collects = crate::rooting::any_operand_may_collect(ctx, args.iter());
+    let recv_idx = roots.lower(ctx, object, recv_collects)?;
+    let recv_box = roots.reread(ctx, recv_idx)?;
+    emit_nullish_member_throw(ctx, &recv_box, property, *byte_offset);
+    let mut idxs = Vec::with_capacity(args.len());
+    for (i, a) in args.iter().enumerate() {
+        let collects = crate::rooting::any_operand_may_collect(ctx, args[i + 1..].iter());
+        idxs.push(roots.lower(ctx, a, collects)?);
+    }
+    let this_box = roots.reread(ctx, recv_idx)?;
+    let key = match idxs.first() {
+        Some(&idx) => roots.reread(ctx, idx)?,
+        None => crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
+    };
+    // The directory the site's probes read (`emit_site_key`).
+    let dir = crate::expr::agent_ptr::emit_agent_ptr_or(
+        ctx,
+        crate::runtime_abi::AGENT_PTR_SHAPE_DIR,
+        EMPTY_SHAPE_DIR,
+    );
+    ctx.pending_declares
+        .push((HAS_OWN_CALL.to_string(), DOUBLE, vec![PTR, DOUBLE, DOUBLE]));
+    let r = ctx.block().call(
+        DOUBLE,
+        HAS_OWN_CALL,
+        &[(PTR, &dir), (DOUBLE, &this_box), (DOUBLE, &key)],
+    );
+    roots.release(ctx);
+    Ok(Some(r))
+}
+
+/// OHOP: the member read's RequireObjectCoercible step on `recv_box`
+/// (`undefined` or `null` exactly: every other receiver of the site is a
+/// proven object): the nullish edge throws the complete read's TypeError
+/// and never returns; the current block is left on the other edge.
+fn emit_nullish_member_throw(ctx: &mut FnCtx<'_>, recv_box: &str, property: &str, offset: u32) {
+    crate::expr::calls::emit_call_location_at(ctx, offset);
+    let nullish_idx = ctx.new_block("ohop.nullish");
+    let obj_idx = ctx.new_block("ohop.obj");
+    let nullish_l = ctx.block_label(nullish_idx);
+    let obj_l = ctx.block_label(obj_idx);
+    let bits = {
+        let blk = ctx.block();
+        let bits = blk.bitcast_double_to_i64(recv_box);
+        let undef = blk.icmp_eq(I64, &bits, &crate::nanbox::TAG_UNDEFINED.to_string());
+        let null = blk.icmp_eq(I64, &bits, &crate::nanbox::TAG_NULL.to_string());
+        let nullish = blk.or(I1, &undef, &null);
+        blk.cond_br(&nullish, &nullish_l, &obj_l);
+        bits
+    };
+    ctx.current_block = nullish_idx;
+    crate::expr::wpfacts_access::emit_complete_read_throw(ctx, &bits, property);
+    ctx.current_block = obj_idx;
+}
+
+/// HASOWN6: `X.call(a0, a1, ..)` the facts prove calls the realm's
+/// `Object.prototype.hasOwnProperty` through the intrinsic
+/// `Function.prototype.call` (`ElisionFacts::has_own_calls`): X is exactly
+/// that function and `call` is the intrinsic member at every copy of the
+/// site. The call is hasOwnProperty with `this = a0` and key `a1` (an absent
+/// one `undefined`, further arguments evaluated and ignored), the entry
+/// [`emit_call_lane`] takes once it has compared both code identities. X is
+/// evaluated first (its value is proven, its effects are all it adds), then
+/// the arguments left to right (13.3.6.1: the member is read before them;
+/// the proof makes it the fixed intrinsic, so the read is unobservable).
+/// No member lookup and no lane test: the proof replaces both.
+/// HASOWN7: X is not evaluated at all when it is a path of pure reads
+/// ([`pure_member_path`]): its value is proven and evaluating it is
+/// unobservable.
+pub(crate) fn try_lower_proven_has_own_call(
+    ctx: &mut FnCtx<'_>,
+    callee: &perry_hir::Expr,
+    args: &[perry_hir::Expr],
+) -> anyhow::Result<Option<String>> {
+    let perry_hir::Expr::PropertyGet {
+        object,
+        property,
+        byte_offset,
+        ..
+    } = callee
+    else {
+        return Ok(None);
+    };
+    if ctx.wpfacts_off || property != "call" || !ctx.wpfacts.has_own_calls.contains(byte_offset) {
+        return Ok(None);
+    }
+    crate::facts_consumed::used();
+    if !pure_member_path(ctx, object) {
+        crate::expr::lower_expr(ctx, object)?;
+    }
+    let mut roots = crate::rooting::open_rooted_group(args.len());
+    let mut idxs = Vec::with_capacity(args.len());
+    for (i, a) in args.iter().enumerate() {
+        let collects = crate::rooting::any_operand_may_collect(ctx, args[i + 1..].iter());
+        idxs.push(roots.lower(ctx, a, collects)?);
+    }
+    let undefined = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+    let operand = |ctx: &mut FnCtx<'_>, i: usize| -> anyhow::Result<String> {
+        match idxs.get(i) {
+            Some(&idx) => roots.reread(ctx, idx),
+            None => Ok(undefined.clone()),
+        }
+    };
+    let this_box = operand(ctx, 0)?;
+    let key = operand(ctx, 1)?;
+    // The directory the site's probes read (`emit_site_key`).
+    let dir = crate::expr::agent_ptr::emit_agent_ptr_or(
+        ctx,
+        crate::runtime_abi::AGENT_PTR_SHAPE_DIR,
+        EMPTY_SHAPE_DIR,
+    );
+    ctx.pending_declares
+        .push((HAS_OWN_CALL.to_string(), DOUBLE, vec![PTR, DOUBLE, DOUBLE]));
+    let r = ctx.block().call(
+        DOUBLE,
+        HAS_OWN_CALL,
+        &[(PTR, &dir), (DOUBLE, &this_box), (DOUBLE, &key)],
+    );
+    roots.release(ctx);
+    Ok(Some(r))
+}
+
+/// HASOWN7: `e` is a chain of named reads over the global object
+/// (`GlobalGet(0)`: `Object.prototype.hasOwnProperty`), each a pure read
+/// (`ElisionFacts::pure_reads`: an own data property no store reaches, so
+/// no getter or Proxy trap runs and nothing throws). Evaluating it has no
+/// effect.
+fn pure_member_path(ctx: &FnCtx<'_>, e: &perry_hir::Expr) -> bool {
+    let perry_hir::Expr::PropertyGet {
+        object,
+        property,
+        byte_offset,
+        ..
+    } = e
+    else {
+        return false;
+    };
+    ctx.wpfacts
+        .pure_reads
+        .contains(&(*byte_offset, property.clone()))
+        && (matches!(object.as_ref(), perry_hir::Expr::GlobalGet(0))
+            || pure_member_path(ctx, object))
+}
 
 /// `f.call(a0, a1, ..)` where the value read, V, is `Function.prototype.call`'s
 /// own body: the call is that body's semantics with the arguments in place.
 /// The target is the receiver `f`, `this` is `a0`, the arguments `a1..`; `f` is
-/// called through its own function-value call. Dispatch on the value: any
-/// other V, a target that is not a direct-call body, or an `a0` the callee could
-/// box (a primitive, a Symbol) continues at the ordinary call of V, which is
-/// that body run in full. wasm32 keeps the ordinary call (code there is a
-/// table index).
+/// called through its own function-value call. Dispatch on the value, then
+/// on the target: the realm's `hasOwnProperty` is its entry with `this = a0`;
+/// any other V, a target that is not a direct-call body, or an `a0` a direct
+/// callee could box (a primitive, a Symbol) continues at the ordinary call of
+/// V, which is that body run in full. wasm32 keeps the ordinary call (code
+/// there is a table index).
 fn emit_call_lane(
     ctx: &mut FnCtx<'_>,
     value_bits: &str,
@@ -407,18 +589,10 @@ fn emit_call_lane(
     let info_offset = crate::target_layout::closure_info_offset_bytes(ctx.target_triple) as i64;
     let vkind_idx = ctx.new_block("msite.call_lane.kind");
     let vcode_idx = ctx.new_block("msite.call_lane.code");
-    let null_idx = ctx.new_block("msite.call_lane.this_null");
-    let heap_idx = ctx.new_block("msite.call_lane.this_heap");
-    let tkind_idx = ctx.new_block("msite.call_lane.this_kind");
-    let tclos_idx = ctx.new_block("msite.call_lane.this_closure");
     let target_idx = ctx.new_block("msite.call_lane.target");
     let ord_idx = ctx.new_block("msite.call_lane.ordinary");
     let vkind_l = ctx.block_label(vkind_idx);
     let vcode_l = ctx.block_label(vcode_idx);
-    let null_l = ctx.block_label(null_idx);
-    let heap_l = ctx.block_label(heap_idx);
-    let tkind_l = ctx.block_label(tkind_idx);
-    let tclos_l = ctx.block_label(tclos_idx);
     let target_l = ctx.block_label(target_idx);
     let ord_l = ctx.block_label(ord_idx);
     let u = {
@@ -437,6 +611,8 @@ fn emit_call_lane(
         let is_closure = blk.icmp_eq(I16, &kind, &closure_kind);
         blk.cond_br(&is_closure, &vcode_l, &ord_l);
     }
+    // V is the call body: the call is decided by the target `f` first; only
+    // a direct-call target asks what `a0` is.
     ctx.current_block = vcode_idx;
     ctx.pending_declares
         .push((CALL_BODY.to_string(), DOUBLE, vec![PTR, I64, PTR, I64]));
@@ -445,26 +621,6 @@ fn emit_call_lane(
         .first()
         .cloned()
         .unwrap_or_else(|| undefined.clone());
-    let this_bits = {
-        let blk = ctx.block();
-        let ip = emit_field_ptr(blk, &u, info_offset);
-        let info = blk.load(PTR, &ip);
-        let code = blk.load(I64, &info);
-        let call_body = blk.ptrtoint(&format!("@{CALL_BODY}"), I64);
-        let same = blk.icmp_eq(I64, &code, &call_body);
-        let this_bits = blk.bitcast_double_to_i64(&this_box);
-        let undef = blk.icmp_eq(
-            I64,
-            &this_bits,
-            &(crate::nanbox::TAG_UNDEFINED as i64).to_string(),
-        );
-        let lane = blk.and(I1, &same, &undef);
-        let not_undef_l = null_l.clone();
-        blk.cond_br(&lane, &target_l, &not_undef_l);
-        this_bits
-    };
-    // Not undefined: V must still be the body, and `a0` null or a heap object.
-    ctx.current_block = null_idx;
     {
         let blk = ctx.block();
         let ip = emit_field_ptr(blk, &u, info_offset);
@@ -472,41 +628,7 @@ fn emit_call_lane(
         let code = blk.load(I64, &info);
         let call_body = blk.ptrtoint(&format!("@{CALL_BODY}"), I64);
         let same = blk.icmp_eq(I64, &code, &call_body);
-        blk.cond_br(&same, &heap_l, &ord_l);
-    }
-    ctx.current_block = heap_idx;
-    let tu = {
-        let blk = ctx.block();
-        let null = blk.icmp_eq(
-            I64,
-            &this_bits,
-            &(crate::nanbox::TAG_NULL as i64).to_string(),
-        );
-        let tu = blk.sub(I64, &this_bits, &bias);
-        blk.cond_br(&null, &target_l, &tkind_l);
-        tu
-    };
-    ctx.current_block = tkind_idx;
-    {
-        let blk = ctx.block();
-        let heap = blk.icmp_ult(I64, &tu, &span);
-        let check_l = tclos_l.clone();
-        // Out of the heap range: a primitive, the ordinary call.
-        let kind_check_idx_l = check_l;
-        blk.cond_br(&heap, &kind_check_idx_l, &ord_l);
-    }
-    ctx.current_block = tclos_idx;
-    {
-        let blk = ctx.block();
-        let kp = emit_field_ptr(blk, &tu, kind_offset);
-        let kind = blk.load(I16, &kp);
-        let kind = blk.and(I16, &kind, &kind_mask);
-        let is_object = blk.icmp_eq(I16, &kind, &object_kind);
-        let is_closure = blk.icmp_eq(I16, &kind, &closure_kind);
-        let a = blk.icmp_eq(I1, &is_object, "0");
-        let b = blk.icmp_eq(I1, &is_closure, "0");
-        let neither = blk.and(I1, &a, &b);
-        blk.cond_br(&neither, &ord_l, &target_l);
+        blk.cond_br(&same, &target_l, &ord_l);
     }
     // The target `f` enters directly only when its own record names a
     // direct-call body, the body's own test (runtime
@@ -552,22 +674,26 @@ fn emit_call_lane(
     };
     // The target's body is the realm's `Object.prototype.hasOwnProperty`
     // (code identity, as V's is the call body's): the call is that body with
-    // `this = a0`, an object, a function or nullish here.
+    // `this = a0`, whatever `a0` is. hasOwnProperty is
+    // HasOwnProperty(ToObject(this), ToPropertyKey(key)): a nullish `a0`
+    // takes the entry's ToPropertyKey-then-TypeError path, and for any
+    // other `a0` ToObject runs no code and cannot fail, so whether the call
+    // body would have boxed a primitive is unobservable.
     let fown_idx = ctx.new_block("msite.call_lane.target_has_own");
-    let fdirect_idx = ctx.new_block("msite.call_lane.target_direct");
+    let this_idx = ctx.new_block("msite.call_lane.this_undefined");
     let fown_l = ctx.block_label(fown_idx);
-    let fdirect_l = ctx.block_label(fdirect_idx);
+    let this_l = ctx.block_label(this_idx);
     ctx.current_block = fbody_idx;
     ctx.pending_declares
         .push((HAS_OWN_BODY.to_string(), DOUBLE, vec![PTR, I64, DOUBLE]));
     ctx.pending_declares
-        .push((HAS_OWN_CALL.to_string(), DOUBLE, vec![DOUBLE, DOUBLE]));
+        .push((HAS_OWN_CALL.to_string(), DOUBLE, vec![PTR, DOUBLE, DOUBLE]));
     {
         let blk = ctx.block();
         let code = blk.load(I64, &finfo);
         let has_own = blk.ptrtoint(&format!("@{HAS_OWN_BODY}"), I64);
         let is_has_own = blk.icmp_eq(I64, &code, &has_own);
-        blk.cond_br(&is_has_own, &fown_l, &fdirect_l);
+        blk.cond_br(&is_has_own, &fown_l, &this_l);
     }
     ctx.current_block = fown_idx;
     {
@@ -575,11 +701,77 @@ fn emit_call_lane(
             .get(1)
             .cloned()
             .unwrap_or_else(|| undefined.clone());
+        // The directory the site's probes read (`emit_site_key`): the
+        // has-own leaf reads no thread-local of its own.
+        let dir = crate::expr::agent_ptr::emit_agent_ptr_or(
+            ctx,
+            crate::runtime_abi::AGENT_PTR_SHAPE_DIR,
+            EMPTY_SHAPE_DIR,
+        );
         let blk = ctx.block();
-        let r = blk.call(DOUBLE, HAS_OWN_CALL, &[(DOUBLE, &this_box), (DOUBLE, &key)]);
+        let r = blk.call(
+            DOUBLE,
+            HAS_OWN_CALL,
+            &[(PTR, &dir), (DOUBLE, &this_box), (DOUBLE, &key)],
+        );
         let end = blk.label.clone();
         blk.br(merge_l);
         results.push((r, end));
+    }
+    // A direct-call target: `a0` must be undefined, null or a heap object
+    // or function (one the callee could box, a primitive or a Symbol, runs
+    // the call body in full).
+    let null_idx = ctx.new_block("msite.call_lane.this_null");
+    let tkind_idx = ctx.new_block("msite.call_lane.this_kind");
+    let tclos_idx = ctx.new_block("msite.call_lane.this_closure");
+    let fdirect_idx = ctx.new_block("msite.call_lane.target_direct");
+    let null_l = ctx.block_label(null_idx);
+    let tkind_l = ctx.block_label(tkind_idx);
+    let tclos_l = ctx.block_label(tclos_idx);
+    let fdirect_l = ctx.block_label(fdirect_idx);
+    ctx.current_block = this_idx;
+    let this_bits = {
+        let blk = ctx.block();
+        let this_bits = blk.bitcast_double_to_i64(&this_box);
+        let undef = blk.icmp_eq(
+            I64,
+            &this_bits,
+            &(crate::nanbox::TAG_UNDEFINED as i64).to_string(),
+        );
+        blk.cond_br(&undef, &fdirect_l, &null_l);
+        this_bits
+    };
+    ctx.current_block = null_idx;
+    let tu = {
+        let blk = ctx.block();
+        let null = blk.icmp_eq(
+            I64,
+            &this_bits,
+            &(crate::nanbox::TAG_NULL as i64).to_string(),
+        );
+        let tu = blk.sub(I64, &this_bits, &bias);
+        blk.cond_br(&null, &fdirect_l, &tkind_l);
+        tu
+    };
+    ctx.current_block = tkind_idx;
+    {
+        let blk = ctx.block();
+        let heap = blk.icmp_ult(I64, &tu, &span);
+        // Out of the heap range: a primitive, the ordinary call.
+        blk.cond_br(&heap, &tclos_l, &ord_l);
+    }
+    ctx.current_block = tclos_idx;
+    {
+        let blk = ctx.block();
+        let kp = emit_field_ptr(blk, &tu, kind_offset);
+        let kind = blk.load(I16, &kp);
+        let kind = blk.and(I16, &kind, &kind_mask);
+        let is_object = blk.icmp_eq(I16, &kind, &object_kind);
+        let is_closure = blk.icmp_eq(I16, &kind, &closure_kind);
+        let a = blk.icmp_eq(I1, &is_object, "0");
+        let b = blk.icmp_eq(I1, &is_closure, "0");
+        let neither = blk.and(I1, &a, &b);
+        blk.cond_br(&neither, &ord_l, &fdirect_l);
     }
     ctx.current_block = fdirect_idx;
     ctx.pending_declares
@@ -771,6 +963,12 @@ pub(crate) fn emit_method_site(
     // walk would only find the same builtin.
     let builtin = crate::builtin_proto::builtin_method(property, lowered_args.len()).is_some();
     let kind_idx = builtin.then(|| ctx.new_block("msite.kind"));
+    // MAPMIXED R-KIND-ARM (`SITE_DIRECT_MAP_ARM`): a heap receiver whose cell
+    // kind is not an ordinary object is a realm-born Map whose member is the
+    // intrinsic one, so that edge of the kind test is the kind-typed entry;
+    // a primitive keeps the slow call.
+    let map_idx =
+        (std::mem::take(&mut ctx.map_kind_arm) && builtin).then(|| ctx.new_block("msite.map_arm"));
     let on_object = match kind_idx {
         Some(idx) => ctx.block_label(idx),
         None => first_l.clone(),
@@ -798,7 +996,21 @@ pub(crate) fn emit_method_site(
         let tp = emit_field_ptr(blk, &biased, -8);
         let ty = blk.load(crate::types::I8, &tp);
         let ordinary = crate::target_layout::emit_gc_type_is_object(blk, crate::types::I8, &ty);
-        blk.cond_br(&ordinary, &on_ordinary, &slow_l);
+        let other = match map_idx {
+            Some(m) => ctx.block_label(m),
+            None => slow_l.clone(),
+        };
+        ctx.block().cond_br(&ordinary, &on_ordinary, &other);
+    }
+    if let Some(idx) = map_idx {
+        ctx.current_block = idx;
+        let blk = ctx.block();
+        let map = crate::expr::unbox_to_i64(blk, recv_box);
+        let r =
+            crate::lower_call::property_get::emit_map_kind_entry(blk, property, &map, lowered_args);
+        let end = blk.label.clone();
+        blk.br(&merge_l);
+        results.push((r, end));
     }
     if let (Some(idx), Some((entry, births))) = (weak_idx, weak) {
         ctx.current_block = idx;
@@ -1013,7 +1225,8 @@ pub(crate) fn emit_method_site(
 /// builtin receiver's direct call, `builtin_proto::BUILTIN_METHODS`) when the
 /// key and argument count name a builtin method, which itself takes the
 /// universal dispatcher for any other receiver; else the dispatcher
-/// (`js_method_call_slow`) with the arguments in a buffer.
+/// (`js_method_call_slow`) with the arguments in a buffer. Both take the
+/// site's callee text for their not-a-function TypeError.
 fn emit_slow_call(
     ctx: &mut FnCtx<'_>,
     property: &str,
@@ -1029,6 +1242,7 @@ fn emit_slow_call(
         ctx.block().bitcast_double_to_i64(&key_box)
     };
     if let Some(entry) = crate::builtin_proto::builtin_method(property, lowered_args.len()) {
+        let text = ctx.strings.pending_callee_text_operand();
         let mut operands: Vec<(crate::types::LlvmType, &str)> = vec![
             (I64, feedback_site),
             (DOUBLE, recv_box),
@@ -1036,11 +1250,12 @@ fn emit_slow_call(
             (I64, method_id),
         ];
         operands.extend(lowered_args.iter().map(|a| (DOUBLE, a.as_str())));
+        operands.push((PTR, &text));
         return ctx.block().call(DOUBLE, &entry, &operands);
     }
     let (args_ptr, argc) = crate::lower_call::emit_method_args_buffer(ctx, lowered_args);
-    ctx.block().call(
-        DOUBLE,
+    crate::lower_call::call_naming_callee(
+        ctx,
         "js_method_call_slow",
         &[
             (I64, feedback_site),
@@ -1063,6 +1278,9 @@ pub(crate) struct SiteLookup {
     /// The site's key: a by-name answer for a builtin receiver calls its
     /// direct entry (`builtin_proto::builtin_method`).
     pub(crate) property: String,
+    /// MAPMIXED R-KIND-ARM: the `i1` that holds when the lookup took the
+    /// Map arm (`SITE_DIRECT_MAP_ARM`); `None` on a site without one.
+    pub(crate) on_map: Option<String>,
 }
 
 /// The site's lookup half, emitted BEFORE a call's arguments when they can
@@ -1079,6 +1297,8 @@ pub(crate) fn emit_method_site_lookup(
     method_id: &str,
     lanes: &[crate::codegen::static_constfn::StaticMethodLane],
 ) -> SiteLookup {
+    let map_arm = std::mem::take(&mut ctx.map_kind_arm);
+    let mut on_map = None;
     let (dir, key_bits, hash) = emit_site_key(ctx, property);
     // A key that names a builtin method: a builtin receiver whose family's
     // pristine prototype answers it reads nothing observable
@@ -1104,17 +1324,27 @@ pub(crate) fn emit_method_site_lookup(
         _ => None,
     };
     let value = if let Some((colour, slot)) = member {
+        // The lookup is a leaf: it reads the realm's `Function.prototype`
+        // from this slot, never from a thread-local of its own.
+        let proto = crate::expr::agent_ptr::emit_intrinsic_proto_object(
+            ctx,
+            crate::runtime_abi::BuiltinProto::Function as usize,
+        );
+        let packed = ((u64::from(colour) << 32) | u64::from(slot)) as i64;
+        // Only the decline needs the key: the address of its handle, a
+        // link-time constant (the runtime loads the atom and hashes it).
+        let key_idx = ctx.strings.intern(property);
+        let key_handle = format!("@{}", ctx.strings.entry(key_idx).handle_global);
         ctx.block().call(
             DOUBLE,
             "js_function_member_lookup",
             &[
                 (PTR, &dir),
                 (DOUBLE, recv_box),
-                (I64, &key_bits),
-                (I64, &hash),
+                (PTR, &key_handle),
                 (I64, method_id),
-                (I32, &colour.to_string()),
-                (I32, &slot.to_string()),
+                (I64, &packed.to_string()),
+                (PTR, &proto),
             ],
         )
     } else if families != 0 {
@@ -1140,6 +1370,20 @@ pub(crate) fn emit_method_site_lookup(
             let tp = emit_field_ptr(blk, &biased, -8);
             let ty = blk.load(crate::types::I8, &tp);
             let ordinary = crate::target_layout::emit_gc_type_is_object(blk, crate::types::I8, &ty);
+            if map_arm {
+                // MAPMIXED R-KIND-ARM: the cell kind's other edge is the Map
+                // arm; the ordinary edge tells a born weak collection apart.
+                let ord_idx = ctx.new_block("msite.lookup_ordinary");
+                let map_idx = ctx.new_block("msite.lookup_map");
+                let ord_l = ctx.block_label(ord_idx);
+                let map_l = ctx.block_label(map_idx);
+                ctx.block().cond_br(&ordinary, &ord_l, &map_l);
+                ctx.current_block = map_idx;
+                ctx.block().br(&join_l);
+                ctx.current_block = ord_idx;
+                on_map = Some(map_l);
+            }
+            let blk = ctx.block();
             let plain = if crate::builtin_proto::weak_families(families) {
                 let wp = emit_field_ptr(blk, &biased, 4);
                 let word = blk.load(I32, &wp);
@@ -1147,7 +1391,13 @@ pub(crate) fn emit_method_site_lookup(
                 let off = blk.sub(I32, &word, &base);
                 let born = blk.icmp_ult(I32, &off, "2");
                 let not_born = blk.xor(I1, &born, "true");
-                blk.and(I1, &ordinary, &not_born)
+                if map_arm {
+                    not_born
+                } else {
+                    blk.and(I1, &ordinary, &not_born)
+                }
+            } else if map_arm {
+                "true".to_string()
             } else {
                 ordinary
             };
@@ -1173,13 +1423,31 @@ pub(crate) fn emit_method_site_lookup(
         let builtin_end = ctx.block().label.clone();
         ctx.block().br(&join_l);
         ctx.current_block = join_idx;
-        ctx.block().phi(
-            DOUBLE,
-            &[
-                (plain_v.as_str(), plain_end.as_str()),
-                (builtin_v.as_str(), builtin_end.as_str()),
-            ],
-        )
+        let mut incoming = vec![
+            (plain_v.clone(), plain_end.clone()),
+            (builtin_v.clone(), builtin_end.clone()),
+        ];
+        if let Some(map_l) = on_map.take() {
+            // The Map arm reads nothing: the proof makes the member the
+            // intrinsic, so its answer is by name.
+            let by_name = crate::nanbox::double_literal(f64::from_bits(
+                crate::runtime_abi::METHOD_SITE_BY_NAME_DIRECT,
+            ));
+            incoming.push((by_name, map_l.clone()));
+            on_map = Some(ctx.block().phi(
+                I1,
+                &[
+                    ("false", plain_end.as_str()),
+                    ("false", builtin_end.as_str()),
+                    ("true", map_l.as_str()),
+                ],
+            ));
+        }
+        let incoming: Vec<(&str, &str)> = incoming
+            .iter()
+            .map(|(v, l)| (v.as_str(), l.as_str()))
+            .collect();
+        ctx.block().phi(DOUBLE, &incoming)
     } else {
         lookup(ctx)
     };
@@ -1187,6 +1455,7 @@ pub(crate) fn emit_method_site_lookup(
         value,
         lanes: lanes.to_vec(),
         property: property.to_string(),
+        on_map,
     }
 }
 
@@ -1209,6 +1478,7 @@ pub(crate) fn emit_method_site_lookup_unless(
     ctx.block().cond_br(skip, &join_l, &lookup_l);
     ctx.current_block = lookup_idx;
     let looked = emit_method_site_lookup(ctx, property, recv_box, method_id, &[]);
+    debug_assert!(looked.on_map.is_none(), "a guarded lookup has no Map arm");
     let looked_end = ctx.block().label.clone();
     ctx.block().br(&join_l);
     ctx.current_block = join_idx;
@@ -1327,6 +1597,26 @@ pub(crate) fn emit_method_site_call(
     // calls the read value. A by-name answer for a key that names a builtin
     // method calls the builtin receiver's direct entry.
     ctx.current_block = named_idx;
+    // MAPMIXED R-KIND-ARM: the lookup's Map arm is the kind-typed entry.
+    if let Some(on_map) = &lookup.on_map {
+        let map_idx = ctx.new_block("msite.split_map");
+        let rest_idx = ctx.new_block("msite.split_named_rest");
+        let map_l = ctx.block_label(map_idx);
+        let rest_l = ctx.block_label(rest_idx);
+        ctx.block().cond_br(on_map, &map_l, &rest_l);
+        ctx.current_block = map_idx;
+        let blk = ctx.block();
+        let map = crate::expr::unbox_to_i64(blk, recv_box);
+        let r = crate::lower_call::property_get::emit_map_kind_entry(
+            blk,
+            &lookup.property,
+            &map,
+            lowered_args,
+        );
+        results.push((r, blk.label.clone()));
+        blk.br(&merge_l);
+        ctx.current_block = rest_idx;
+    }
     if crate::builtin_proto::builtin_method(&lookup.property, lowered_args.len()).is_some() {
         let entry_idx = ctx.new_block("msite.split_builtin");
         let value_idx = ctx.new_block("msite.split_value");
@@ -1348,18 +1638,22 @@ pub(crate) fn emit_method_site_call(
         ctx.current_block = value_idx;
     }
     let (args_ptr, argc) = args_buffer(ctx);
-    let r = ctx.block().call(
-        DOUBLE,
-        "js_method_call_split",
-        &[
-            (DOUBLE, value),
-            (I64, feedback_site),
-            (DOUBLE, recv_box),
-            (I64, method_id),
-            (PTR, &args_ptr),
-            (I64, &argc),
-        ],
-    );
+    let text = ctx.strings.pending_callee_text_operand();
+    let mut operands = vec![
+        (DOUBLE, value),
+        (I64, feedback_site),
+        (DOUBLE, recv_box),
+        (I64, method_id),
+        (PTR, args_ptr.as_str()),
+        (I64, argc.as_str()),
+    ];
+    let entry = if text == "null" {
+        "js_method_call_split"
+    } else {
+        operands.push((PTR, text.as_str()));
+        "js_method_call_split_text"
+    };
+    let r = ctx.block().call(DOUBLE, entry, &operands);
     results.push((r, ctx.block().label.clone()));
     ctx.block().br(&merge_l);
     ctx.current_block = merge_idx;

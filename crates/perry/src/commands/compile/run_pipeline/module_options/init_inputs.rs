@@ -77,7 +77,7 @@ pub(super) fn collect(
             .iter()
             // A module is on this list by WHERE it is (a Next.js server
             // module, or a compilePackages module), never by how it is
-            // loaded: a non-empty list makes the entry seed
+            // loaded. A Next.js server module on it makes the entry seed
             // `globalThis.AsyncLocalStorage`, which node has only in a
             // Next.js process. A module reached only through `import()`
             // gets its path anchor from the lazy list below.

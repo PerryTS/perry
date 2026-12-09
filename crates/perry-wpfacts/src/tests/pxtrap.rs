@@ -126,7 +126,7 @@ const DEFINE_OUT: &str =
 /// `toString` the get trap of @@toStringTag, `__lookupGetter__` the
 /// getOwnPropertyDescriptor and getPrototypeOf traps (RED on base: PXESC of
 /// rule nativethis).
-const NT_OP: &str = "const s: string = String(Math.random());\nconst f: any = ({} as any)[s];\nconsole.log(f.call(px, \"a\"));";
+const NT_OP: &str = "const s: string = String(process.argv[2]);\nconst f: any = ({} as any)[s];\nconsole.log(f.call(px, \"a\"));";
 
 #[test]
 fn pxnt_object_proto_methods_run_the_gopd_trap() {

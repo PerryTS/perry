@@ -565,11 +565,6 @@ fn current_private_lexical_brand(declaring_class_id: u32) -> Option<u64> {
     PRIVATE_LEXICAL_BRAND_STACK.with(|stack| {
         let bits = *stack.borrow().last()?;
         let value = f64::from_bits(bits);
-        // The template's own class value is its first evaluation, which no
-        // pinned chain walk can name.
-        if super::super::class_ref_id(value) == Some(declaring_class_id) {
-            return Some(bits);
-        }
         // Ordinary inherited dispatch can publish the most-derived evaluation.
         // Resolve the declaring template on that pinned chain; an explicitly
         // bound ancestor method already starts at its exact lexical owner.
@@ -611,6 +606,7 @@ pub(crate) unsafe fn stamp_private_evaluation_brand(obj: *mut ObjectHeader, clas
         // A1_UNPROVEN: instance from a JS value, no type test (kind-A/B question for S0b-S0e).
         obj_handle.across_mut::<ObjectHeader, _>(|| crate::object::object_meta_ensure(crate::meta_obj_runtime_born!(obj), crate::object::MetaReason::EvalBrand));
     let brand = class_handle.get_nanbox_f64().to_bits();
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).private_evaluation_brand) as *const u64);
     (*meta).private_evaluation_brand = brand;
     crate::gc::runtime_write_barrier_slot(
         meta as usize,

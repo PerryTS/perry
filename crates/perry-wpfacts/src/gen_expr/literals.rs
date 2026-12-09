@@ -50,6 +50,7 @@ impl<'a> Gen<'a> {
             native_parent: None,
             accessor_keys: vec![],
             has_computed_members: false,
+            named_writes: false,
             field_init: None,
             proto_members: vec![],
             parent_value: None,
@@ -172,8 +173,40 @@ impl<'a> Gen<'a> {
                         let kn = self.expr(fx, key);
                         self.to_property_key(kn);
                         let vn = self.expr(fx, value);
-                        self.store(fx, obj, Key::any(), vn, "lit[]".into(), Some(tm), true);
-                        self.m.cons(obj, Cons::OwnComputedKey { key: kn, val: vn });
+                        if self.m.spread_key_sabotage {
+                            self.store(fx, obj, Key::any(), vn, "lit[]".into(), Some(tm), true);
+                        } else {
+                            // Rule SPREAD-KEY: the member is defined under the
+                            // key its value names (CreateDataPropertyOrThrow,
+                            // ECMA-262 13.2.5.5), as in a literal without a
+                            // spread (`js_object_literal_set_computed`): a
+                            // String constant or a Symbol of known identity
+                            // defines the one property it names, any other key
+                            // the Any key. A define, never a [[Set]]: under
+                            // `"__proto__"` it is an own property.
+                            let site =
+                                self.store_site(mi, fx.f, "define lit[]".into(), Some(tm), true);
+                            self.m.stores[site as usize].key_value = Some(kn);
+                            self.m.cons(
+                                kn,
+                                Cons::StoreIndexed {
+                                    o: obj,
+                                    src: vn,
+                                    site,
+                                    shape: 0,
+                                    region: self.region(),
+                                },
+                            );
+                        }
+                        let this = crate::model::NO_NODE;
+                        self.m.cons(
+                            obj,
+                            Cons::OwnComputedKey {
+                                key: kn,
+                                val: vn,
+                                this,
+                            },
+                        );
                         continue;
                     }
                     let vn = self.expr(fx, part.value());
@@ -251,9 +284,20 @@ impl<'a> Gen<'a> {
                 let t = self.m.tok(TokKind::Obj(tm, NO_CTX));
                 let fa = self.m.field_any(t);
                 let mut vs = Vec::with_capacity(elems.len());
-                for el in elems {
+                // Rule LIT-POS: ArrayAccumulation (ECMA-262 13.2.4.1)
+                // defines element i at index i, so a literal with no hole
+                // and no spread (`Expr::Array`) is born with its indices:
+                // element i is in slot i (`index_slot`), which flows into
+                // the elements. Every write that is not index-exact, a move
+                // of its elements or its escape merges the slots
+                // (`index_slots_merge`).
+                for (i, el) in elems.iter().enumerate() {
                     let v = self.expr_zs(fx, el);
                     self.m.edge(v, fa);
+                    if !self.m.litpos_off {
+                        let s = self.m.index_slot(t, i as u32);
+                        self.m.edge(v, s);
+                    }
                     vs.push(v);
                 }
                 let n = self.tok_node(t);

@@ -169,12 +169,12 @@ fn test_class_inheritance_side_table_roots_mark_and_rewrite() {
     scan_class_inheritance_roots_mut(&mut RuntimeRootVisitor::for_mark(&valid_ptrs));
     unsafe {
         assert_ne!(
-            (*proto_hdr).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(proto_hdr)),
             0,
             "CLASS_PROTOTYPE_OBJECTS parent must be marked as a root"
         );
         assert_ne!(
-            (*closure_hdr).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(closure_hdr)),
             0,
             "CLASS_PARENT_CLOSURES parent must be marked as a root"
         );
@@ -282,7 +282,7 @@ fn test_runtime_root_visitor_rewrites_metadata_without_marking() {
     RuntimeRootVisitor::for_mark(&valid_ptrs).visit_metadata_usize_slot(&mut metadata);
     unsafe {
         assert_eq!(
-            (*nursery_hdr).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(nursery_hdr)),
             0,
             "metadata-only slots must not become roots"
         );

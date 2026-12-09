@@ -355,6 +355,7 @@ pub(super) fn expand(
             Cons::Load {
                 key: elem,
                 dst: elems,
+                region: call.region,
             },
         ));
         if let Some((r, key, site, _)) = rest {
@@ -396,6 +397,7 @@ pub(super) fn expand(
             Cons::Load {
                 key: elem,
                 dst: other_elems,
+                region: call.region,
             },
         ));
         let (joined, src) = (sp_pos.args.joined, sp_pos.args.src);
@@ -418,6 +420,7 @@ pub(super) fn expand(
                             shape: 0,
                             enumerable: false,
                             kept: false,
+                            region: call.region,
                         },
                     ));
                 }

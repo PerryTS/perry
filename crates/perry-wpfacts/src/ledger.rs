@@ -193,6 +193,9 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || w.contains(" of a Proxy")
             || w.contains(" from a Proxy")
             || w.contains(" is a Proxy")
+            // `delete events[type]` on a Proxy events object runs its traps
+            // while the runtime's internal splice runs none (`program_events.rs`).
+            || starts("EventEmitter removeListener deletes")
         {
             // Rule PXINV: the meta operation runs a Proxy's traps.
             Route::Reflective
@@ -221,6 +224,9 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || w.contains("unknown code")
             || starts("passed to foreign code")
             || starts("unknown holder of the box")
+            // Rule EE-STORE: a program store puts an owned runtime `_events`
+            // map into another object's `_events`, so the map escapes.
+            || starts("EE-STORE: an emitter's runtime map stored as an `_events`")
             || w.contains("hands its resource to async_hooks init")
             || starts("unregistered function id")
             || starts("bind with spread arguments")
@@ -234,7 +240,9 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || w.strip_prefix("argument of ").is_some_and(|r| r.contains('.') && !r.contains(' '))
             || starts("argument of unmodeled runtime entry")
             || starts("argument of runtime glue")
-            || (starts("argument of host ") && w.ends_with(" (beside foreign code)"))
+            // A host stream's method (`process.stdout.write`, its TTY
+            // layout's own and chain methods): beside foreign code or not.
+            || starts("argument of host ")
             || starts("result of unmodeled runtime entry")
             || starts("result of runtime glue")
             || starts("Array.prototype method on an array-like")
@@ -267,7 +275,6 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || starts("message clone source")
             || starts("typed-array source")
             || starts("Symbol.hasInstance")
-            || starts("Reflect.get receiver")
             // A Worker's script name, its cloned options, argv/env values
             // and posted messages (HTML structured clone, ToString).
             || starts("Worker ")
@@ -305,6 +312,9 @@ pub(crate) fn head(what: &str) -> Option<Head> {
     Some(
         if what == "param of escaped function"
             || what.starts_with("constructor args from")
+            // Unknown code calls a once wrapper with arguments of its own
+            // (rule EE-ONCE): the cause is the escape reason.
+            || what == "once wrapper args from unknown code"
             || what == "argument of another unit's method"
             // Unknown code that holds a Proxy calls its traps with operands
             // of its own (`solve/proxy.rs`): the cause is the escape reason.
@@ -365,7 +375,7 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
     Some(
         if starts("member of a builtin prototype written through")
             || starts("property of a written builtin function value")
-            || starts("own descriptor value of a written global key")
+            || starts("own descriptor value of a written intrinsic key")
         {
             IntrinsicPrototypeTopStore
         } else if starts("argument from another unit") || starts("argument of another unit's") {

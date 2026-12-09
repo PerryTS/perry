@@ -543,7 +543,6 @@ fn emit_public_spec_function_trampoline(
     // An admitted small clone is the exception above.
     wf.no_inline = true;
     wf.pre_statepoint_inline = preinline;
-    wf.frame_gated_preinline = true;
     if admit && callable_worker {
         wf.defer_body_preinline(statements, spec_name.clone());
     }
@@ -1507,7 +1506,7 @@ pub(super) fn compile_function(
         contents_stable_bindings: &cross_module.contents_stable_bindings,
         loop_pushed_arrays: &cross_module.loop_pushed_arrays,
         pushed_array_birth: 0,
-        string_length_read_of: None,
+        non_escaping_read_of: None,
         closure_rest_params,
         local_closure_func_ids: HashMap::new(),
         guard_free_closure_bindings: std::collections::HashSet::new(),
@@ -1630,6 +1629,7 @@ pub(super) fn compile_function(
         typed_methods: &cross_module.typed_methods,
         typed_element_locals: HashSet::new(),
         create_families: Default::default(),
+        map_kind_arm: false,
         class_guard_window: None,
         map_entry_fusion: Default::default(),
         i1_local_slots: HashMap::new(),
@@ -2029,7 +2029,6 @@ pub(super) fn compile_function(
         let callable_worker = llmod.callable_worker;
         if let Some(lowered) = llmod.function_named_mut(&llvm_name) {
             if !lowered.is_preserve_none() {
-                lowered.frame_gated_preinline = true;
                 if callable_worker {
                     lowered.defer_self_preinline(f.body.len());
                 } else if super::helpers::guarded_specialization_admits_preinline(
@@ -2072,7 +2071,6 @@ pub(super) fn compile_function(
                         if let Some(lowered) = llmod.function_named_mut(name) {
                             if !lowered.is_preserve_none() {
                                 lowered.pre_statepoint_inline = true;
-                                lowered.frame_gated_preinline = true;
                             }
                         }
                     }
@@ -2124,7 +2122,6 @@ fn apply_boxed_entry_inline_attrs(
         MainPublic::GuardedSpec => {
             entry.no_inline = true;
             entry.pre_statepoint_inline = preinline;
-            entry.frame_gated_preinline = true;
             if admit && callable_worker {
                 entry.defer_body_preinline(statements, sig_name);
             }

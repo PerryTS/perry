@@ -137,9 +137,8 @@ pub use then::{
 #[cfg(test)]
 pub(crate) use scanners::{
     test_async_step_thunk_cache, test_clear_promise_scanner_roots, test_current_microtask_value,
-    test_promise_scanner_snapshot, test_seed_async_step_thunk_cache,
-    test_seed_many_promise_task_roots, test_seed_promise_context, test_seed_promise_scanner_roots,
-    test_store_with_resolvers_result_fields,
+    test_promise_scanner_snapshot, test_seed_async_step_thunk_cache, test_seed_promise_context,
+    test_seed_promise_scanner_roots, test_store_with_resolvers_result_fields,
 };
 
 // Cached `PERRY_MT_PROFILE` flag, populated once at process start.
@@ -926,6 +925,7 @@ pub(crate) fn set_promise_context_snapshot(promise: *mut Promise, snapshot: Asyn
         // an explicitly captured EMPTY context without allocating a holder.
         (*promise)._shape_word_pad[0] = 1;
         if !snapshot.is_empty() {
+            crate::gc::satb_pre_store(std::ptr::addr_of!((*promise).callback_context) as *const u64);
             (*promise).callback_context = crate::async_context::alloc_snapshot_holder(snapshot);
             crate::gc::runtime_write_barrier_resolved_slot(
                 promise as usize,

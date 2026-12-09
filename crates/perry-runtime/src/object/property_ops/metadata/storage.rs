@@ -46,6 +46,7 @@ pub(super) unsafe fn metadata_record(target: f64, create: bool) -> *mut ObjectHe
     if (*meta).reflect_metadata == 0 && create {
         let record = crate::object::js_object_alloc_null_proto(0, 0);
         let bits = crate::value::js_nanbox_pointer(record as i64).to_bits();
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).reflect_metadata) as *const u64);
         // GC_STORE_AUDIT(BARRIERED): private record edge and exact-slot barrier.
         (*meta).reflect_metadata = bits;
         crate::gc::runtime_write_barrier_slot(

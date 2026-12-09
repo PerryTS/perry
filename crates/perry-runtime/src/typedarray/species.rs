@@ -25,12 +25,105 @@ pub(crate) enum SpeciesChoice {
     Custom(f64),
 }
 
+/// `SpeciesConstructor(O, %Kind%)` for the typed array `addr` of element
+/// `kind` is the default, decided from shapes alone (no read, no call, no
+/// allocation): the cell owns neither `constructor` nor a recorded
+/// [[Prototype]] (both live in its bag), so `Get(O, "constructor")` reads
+/// `%Kind.prototype%`; that prototype and the own keys of `%Kind%` and
+/// `%TypedArray%` (where `Get(C, @@species)` resolves) are still the
+/// runtime's: sealed, and no program write marked them
+/// (`builtin_proto::runtime_object_unwritten`). `false` only means "run the
+/// specification steps" ([`species_constructor`]).
+///
+/// # Safety
+/// `addr` is a live typed-array cell (a `TypedArrayHeader` or a Uint8Array
+/// byte cell) of element `kind`.
+#[inline]
+pub(crate) unsafe fn default_certain(addr: usize, kind: u8) -> bool {
+    cell_plain(addr) && realm_default(kind)
+}
+
+/// The cell's half of [`default_certain`]: its bag (if any) holds neither
+/// `constructor` nor a recorded [[Prototype]].
+///
+/// # Safety
+/// `addr` is a live typed-array cell.
+#[inline]
+pub(crate) unsafe fn cell_plain(addr: usize) -> bool {
+    let bag = crate::buffer::store::bag(addr);
+    bag.is_null() || {
+        let [ctor, proto] = crate::buffer::store::bag_holds_each(
+            bag,
+            [
+                b"constructor",
+                crate::buffer::store::PROTOTYPE_KEY.as_bytes(),
+            ],
+        );
+        !ctor && !proto
+    }
+}
+
+/// The realm's half of [`default_certain`]: `%Kind.prototype%`, `%Kind%` and
+/// `%TypedArray%` are still the runtime's. The kind's pair is the realm's
+/// intrinsic entry for it: the objects its birth sealed.
+#[inline]
+pub(crate) unsafe fn realm_default(kind: u8) -> bool {
+    use crate::object::builtin_proto::runtime_object_unwritten;
+    let Some(identity) = kind_identity(kind) else {
+        return false;
+    };
+    let (ctor, proto) = crate::array::intrinsic_pair_addr_if_bound(identity);
+    if ctor == 0 && proto == 0 {
+        // The family is unborn: no program code has reached any of its
+        // objects, so none can have been written. Answering from here also
+        // keeps the first call from building the realm (a startup and
+        // `OWN_NAMED_PROP_EVER` cost the typed-array paths never paid).
+        return true;
+    }
+    let typed_array = crate::object::TYPED_ARRAY_INTRINSIC_PTR
+        .load(std::sync::atomic::Ordering::Acquire) as usize;
+    ctor != 0
+        && typed_array != 0
+        && runtime_object_unwritten(proto as *const _)
+        && runtime_object_unwritten(crate::closure::props::bag_of(ctor))
+        && runtime_object_unwritten(crate::closure::props::bag_of(typed_array))
+}
+
+/// The realm family of element `kind`: `%Int8Array%` ... `%BigUint64Array%`.
+#[inline]
+fn kind_identity(kind: u8) -> Option<crate::object::BuiltinConstructorIdentity> {
+    use super::{
+        KIND_BIGINT64, KIND_BIGUINT64, KIND_FLOAT16, KIND_FLOAT32, KIND_FLOAT64, KIND_INT16,
+        KIND_INT32, KIND_INT8, KIND_UINT16, KIND_UINT32, KIND_UINT8, KIND_UINT8_CLAMPED,
+    };
+    use crate::object::BuiltinConstructorIdentity as I;
+    Some(match kind {
+        KIND_INT8 => I::Int8Array,
+        KIND_UINT8 => I::Uint8Array,
+        KIND_UINT8_CLAMPED => I::Uint8ClampedArray,
+        KIND_INT16 => I::Int16Array,
+        KIND_UINT16 => I::Uint16Array,
+        KIND_INT32 => I::Int32Array,
+        KIND_UINT32 => I::Uint32Array,
+        KIND_FLOAT16 => I::Float16Array,
+        KIND_FLOAT32 => I::Float32Array,
+        KIND_FLOAT64 => I::Float64Array,
+        KIND_BIGINT64 => I::BigInt64Array,
+        KIND_BIGUINT64 => I::BigUint64Array,
+        _ => return None,
+    })
+}
+
 /// `SpeciesConstructor(O, defaultCtor)` for a typed array `owner` of element
-/// `kind`. Returns `Default` when the constructor is `undefined` or the
+/// `kind`. Returns `Default` when the shapes prove it ([`default_certain`]),
+/// when the constructor is `undefined` or the
 /// `@@species` is `undefined`/`null`; `Custom(S)` when a usable constructor is
 /// found. Throws (`!` via `js_throw`) on a non-object constructor or a
 /// non-constructor species, and propagates any user getter exception.
 pub(crate) unsafe fn species_constructor(owner: usize, kind: u8) -> SpeciesChoice {
+    if default_certain(owner, kind) {
+        return SpeciesChoice::Default;
+    }
     let c = read_constructor(owner, kind);
     let cv = JSValue::from_bits(c.to_bits());
     if cv.is_undefined() {
@@ -75,20 +168,15 @@ unsafe fn read_constructor(owner: usize, kind: u8) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let owner = scope.root_raw_const_ptr(owner as *const u8);
     let key = scope.root_raw_const_ptr(crate::string::static_key_atom(b"constructor"));
-    let proto = owner
-        .with_const_ptr::<u8, _>(|owner| {
-            crate::object::prototype_chain::object_static_prototype(owner as usize)
-        })
-        .unwrap_or_else(|| crate::object::builtin_prototype_value(name_for_kind(kind)).to_bits());
-    let inherited = owner.with_const_ptr::<u8, _>(|owner| {
-        key.with_const_ptr(|key| {
-            crate::object::prototype_chain::resolve_inherited_field_from_prototype(
-                owner as usize,
-                proto,
-                key,
-            )
-        })
-    });
+    let proto = crate::object::prototype_chain::object_static_prototype(
+        owner.get_raw_const_ptr::<u8>() as usize,
+    )
+    .unwrap_or_else(|| crate::object::builtin_prototype_value(name_for_kind(kind)).to_bits());
+    let inherited = crate::object::prototype_chain::resolve_inherited_field_from_prototype(
+        owner.get_raw_const_ptr::<u8>() as usize,
+        proto,
+        key.get_raw_const_ptr(),
+    );
     f64::from_bits(inherited.unwrap_or_else(JSValue::undefined).bits())
 }
 
@@ -167,7 +255,9 @@ fn is_constructor(value: f64) -> bool {
 
 /// `TypedArrayCreate(constructor, argumentList)` (23.2.4.2): `Construct` then
 /// `ValidateTypedArray`. When `single_len` is `Some(n)` (the single-Number
-/// argument form), additionally assert `result.[[ArrayLength]] >= n`.
+/// argument form), additionally assert `result.[[ArrayLength]] >= n`. The
+/// result's content type (BigInt or Number) is not compared with the source's:
+/// V8, the oracle, does not compare it on either form.
 unsafe fn typed_array_create(ctor: f64, args: &[f64], single_len: Option<usize>) -> f64 {
     let result = crate::object::js_new_function_construct(ctor, args.as_ptr(), args.len());
     let Some(addr) = crate::typedarray_props::typed_array_addr_from_value(result) else {

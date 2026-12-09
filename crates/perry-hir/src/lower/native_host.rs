@@ -115,6 +115,7 @@ pub(super) fn lower_typeof(
                 args: vec![Expr::String(name.to_string())],
                 type_args: Vec::new(),
                 byte_offset,
+                callee_text: None,
             };
             let with_envs = ctx.active_with_envs_for_ident(name);
             Ok(Some(Expr::TypeOf(Box::new(
@@ -286,14 +287,14 @@ pub(crate) fn native_language_global_root(ctx: &LoweringContext, expression: &as
     }
 }
 
-pub(super) fn lower_new(
-    ctx: &mut LoweringContext,
-    new_expr: &ast::NewExpr,
-) -> Result<Option<Expr>> {
-    use super::expr_new::{lower_new_spread_args, lower_optional_args, peel_new_callee};
-    let callee_expr = peel_new_callee(&new_expr.callee);
-    let new_byte_offset = new_expr.span.lo.0;
-    let browser_constructor = match callee_expr {
+/// `new <callee>` constructs with the host realm's constructor: a global
+/// reference, a browser constructor name, an alias of one, or a member read
+/// rooted at the global environment. Such a `new` is the [[Construct]] of
+/// whatever value the callee reads, so it proves no Perry Web-class brand of
+/// its result: the host decides what it builds (Feather's `URL` is Blink's
+/// DOMURL). `callee` is the peeled callee of the `new`.
+pub(crate) fn host_constructs(ctx: &LoweringContext, callee: &ast::Expr) -> bool {
+    match callee {
         ast::Expr::Ident(ident) => {
             constructor_name(ident.sym.as_ref())
                 || global_reference(ctx, ident.sym.as_ref())
@@ -310,8 +311,38 @@ pub(super) fn lower_new(
             _ => false,
         },
         _ => false,
-    };
-    if browser_constructor {
+    }
+}
+
+/// The ECMA-262 constructors. A native host's realm shares Perry's language
+/// intrinsics (Date, the typed arrays, Set, the Error family, ...), so a
+/// construction through one of these names keeps its brand.
+fn language_constructor(name: &str) -> bool {
+    crate::ir::is_error_builtin_name(name)
+        || (crate::ir::is_other_builtin_constructor_name(name) && name != "URL")
+        || crate::ir::typed_array_kind_for_name(name).is_some()
+        || matches!(name, "WeakRef" | "FinalizationRegistry" | "Proxy")
+}
+
+/// `new <callee>` builds a host object: the host realm constructs it
+/// ([`host_constructs`]) and the callee names no ECMA-262 constructor, so the
+/// result carries no Perry Web-class brand (NH-NEW-BRAND).
+pub(crate) fn host_builds_web_object(ctx: &LoweringContext, callee: &ast::Expr) -> bool {
+    host_constructs(ctx, callee)
+        && match callee {
+            ast::Expr::Ident(ident) => !language_constructor(ident.sym.as_ref()),
+            _ => true,
+        }
+}
+
+pub(super) fn lower_new(
+    ctx: &mut LoweringContext,
+    new_expr: &ast::NewExpr,
+) -> Result<Option<Expr>> {
+    use super::expr_new::{lower_new_spread_args, lower_optional_args, peel_new_callee};
+    let callee_expr = peel_new_callee(&new_expr.callee);
+    let new_byte_offset = new_expr.span.lo.0;
+    if host_constructs(ctx, callee_expr) {
         // Preserve the actual callee, including a shadowed identifier or
         // getter, and evaluate it exactly once before all arguments.
         let callee = Box::new(lower_expr(ctx, callee_expr)?);
@@ -425,6 +456,7 @@ pub(super) fn lower_call(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Res
                     type_args,
                     byte_offset: call.span.lo.0,
                     byte_end: call.span.hi.0,
+                    callee_text: None,
                 }));
             }
             return Ok(Some(Expr::Call {
@@ -433,6 +465,7 @@ pub(super) fn lower_call(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Res
                 type_args,
                 byte_offset: call.span.lo.0,
                 byte_end: call.span.hi.0,
+                callee_text: None,
             }));
         }
     }
@@ -860,6 +893,62 @@ mod tests {
                 "{callee}: {:?}",
                 returned(&module)
             );
+        }
+    }
+
+    fn go_body(module: &Module) -> String {
+        let go = module.functions.iter().find(|f| f.name == "go").unwrap();
+        format!("{:?}", go.body)
+    }
+
+    /// NH-NEW-BRAND: the host realm's ECMA-262 intrinsics are Perry's own.
+    #[test]
+    fn native_host_ecma_constructions_keep_their_types() {
+        let module = lowered(
+            "const s = new Set(); const a = new Uint8Array(first()); return s.size + a.length;",
+        );
+        let text = go_body(&module);
+        assert!(text.contains("Generic { base: \"Set\""), "{text}");
+        assert!(text.contains("Named(\"Uint8Array\")"), "{text}");
+    }
+
+    /// NH-NEW-BRAND: a `new` of a host Web constructor builds the host's
+    /// object (Feather's `URL` is Blink's DOMURL), so neither the bound local
+    /// nor the immediate receiver is Perry's URL / URLPattern / TextEncoder:
+    /// members are the ordinary Get/Set/Call, never a Perry Web intrinsic.
+    #[test]
+    fn native_host_web_constructions_carry_no_perry_brand() {
+        for body in [
+            "const u = new URL(first()); u.search = \"\"; u.searchParams.set(\"a\", second()); return u.toString();",
+            "const u = new URL(first()); return u.href + u.toJSON();",
+            "return new URL(first()).toString();",
+            "new URL(first()).search = second(); return 0;",
+            "const u = new globalThis.URL(first()); return u.toString();",
+            "const U = globalThis.URL; const u = new U(first()); u.hash = \"\"; return u.toString();",
+            "const p = new URLSearchParams(first()); return p.size + p.toString();",
+            "const e = new TextEncoder(); return e.encode(first());",
+            "const d = new TextDecoder(); return d.decode(first());",
+            "return new URLPattern(first()).test(second());",
+            "const ev = new CustomEvent(first()); return ev.detail;",
+            "const x = new DOMException(first()); return x.name;",
+        ] {
+            let module = lowered(body);
+            let text = go_body(&module);
+            assert!(text.contains("NewDynamic"), "{body}: {text}");
+            for perry_web in [
+                "Url",
+                "TextEncoderNew",
+                "TextEncoderEncode",
+                "TextDecoderNew",
+                "TextDecoderDecode",
+                "Named(\"URL",
+                "Named(\"TextEncoder",
+                "Named(\"TextDecoder",
+                "Named(\"CustomEvent",
+                "Named(\"DOMException",
+            ] {
+                assert!(!text.contains(perry_web), "{body}: {perry_web} in {text}");
+            }
         }
     }
 }

@@ -97,6 +97,8 @@ pub(super) fn species_owned(
     receiver: &RuntimeHandle<'_>,
     owner: Option<&RuntimeHandle<'_>>,
 ) -> Result<Option<f64>, EngineError> {
+    #[cfg(not(feature = "native-host-objects"))]
+    let _ = owner;
     let scope = RuntimeHandleScope::new();
     #[cfg(feature = "native-host-objects")]
     let native_default = if let Some(owner) = owner {
@@ -110,10 +112,7 @@ pub(super) fn species_owned(
         None
     };
     #[cfg(not(feature = "native-host-objects"))]
-    let native_default: Option<RuntimeHandle<'_>> = {
-        let _ = owner;
-        None
-    };
+    let native_default: Option<RuntimeHandle<'_>> = None;
     let default = || native_default.as_ref().map(RuntimeHandle::get_nanbox_f64);
     let constructor = scope.root_nanbox_f64(dispatch::get(receiver, b"constructor")?);
     if constructor.get_nanbox_f64().to_bits() == TAG_UNDEFINED {

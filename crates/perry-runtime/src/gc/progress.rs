@@ -163,11 +163,9 @@ pub struct GcStats {
     // Cumulative collector work, observed by diagnostics without hot-path hooks.
     pub(super) forwarded_stub_membership_recoveries: u64,
     pub(super) block_persist_force_marks: u64,
-    pub(super) adopted_blocks: u64,
     pub(super) hole_rebuild_blocks_skipped: u64,
-    pub(super) block_skip_reclaimed_blocks: u64,
-    pub(super) block_skip_reclaimed_objects: u64,
-    pub(super) block_skip_reclaimed_bytes: u64,
+    pub(super) dead_blocks_reclaimed: u64,
+    pub(super) dead_block_bytes_reclaimed: u64,
 
     pub collection_count: u64,
     pub total_freed_bytes: u64,
@@ -208,11 +206,9 @@ thread_local! {
     pub(super) static GC_STATS: RefCell<GcStats> = const { RefCell::new(GcStats {
         forwarded_stub_membership_recoveries: 0,
         block_persist_force_marks: 0,
-        adopted_blocks: 0,
         hole_rebuild_blocks_skipped: 0,
-        block_skip_reclaimed_blocks: 0,
-        block_skip_reclaimed_objects: 0,
-        block_skip_reclaimed_bytes: 0,
+        dead_blocks_reclaimed: 0,
+        dead_block_bytes_reclaimed: 0,
 
         collection_count: 0,
         total_freed_bytes: 0,

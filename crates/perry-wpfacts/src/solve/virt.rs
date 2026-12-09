@@ -479,6 +479,7 @@ impl Model {
                 Cons::Load {
                     key: Key::any(),
                     dst: q,
+                    region: self.read_region(),
                 },
             );
             self.cons(
@@ -486,6 +487,7 @@ impl Model {
                 Cons::Load {
                     key: Key::any(),
                     dst: q,
+                    region: self.read_region(),
                 },
             );
             if c.reach & MARK_ESCAPE != 0 {

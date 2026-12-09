@@ -16,6 +16,7 @@ fn call(name: &str, args: Vec<Expr>) -> Expr {
         args,
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }
 }
 fn assign(args: Vec<Expr>) -> Expr {

@@ -40,10 +40,10 @@ use super::*;
 mod builtin_alias_construct;
 mod class_meta;
 mod construct;
-pub(crate) use construct::construct_stream_family;
 #[cfg(feature = "regex-engine")]
 pub(crate) use construct::construct_two_rooted;
 pub(crate) use construct::{construct_rooted_arguments, scan_current_new_target_root_mut};
+pub(crate) use construct::{construct_stream_family, constructor_prototype_bits};
 pub(crate) use construct::{ordinary_compiled_function_has_instance, OrdinaryInstanceof};
 pub(in crate::object) use construct::{
     web_text_construct, web_url_construct, web_webcrypto_construct, web_webfetch_construct,
@@ -72,16 +72,18 @@ mod decl_method_slots_tests;
 #[cfg(test)]
 #[path = "class_registry/decl_prototype_birth_tests.rs"]
 mod decl_prototype_birth_tests;
-#[cfg(test)]
-#[path = "class_registry/evaluation_dispatch_tests.rs"]
-mod evaluation_dispatch_tests;
 mod function_prototype;
 mod gc_roots;
 pub(crate) mod parent_static;
 mod prototype_methods;
 pub(crate) mod prototype_objects;
+mod realm_forget;
+#[cfg(test)]
+#[path = "class_registry/realm_forget_tests.rs"]
+mod realm_forget_tests;
 mod registration;
 mod state;
+pub use realm_forget::perry_class_registry_forget_range_v1;
 mod vm_brand;
 
 // Static accessors are accessor properties of the class function object

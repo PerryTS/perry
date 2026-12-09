@@ -134,6 +134,9 @@ unsafe fn step_to(obj: *mut crate::object::ObjectHeader, p: u32, n: u32, to: Lay
     let fields =
         (obj as *mut u8).add(std::mem::size_of::<crate::object::ObjectHeader>()) as *mut u64;
     let moved = (n - 1 - p) as usize;
+    // GCCONC slice 3 (SATB): the deleted property's value leaves the object
+    // (the run moves down over it); the moved values stay in this object.
+    crate::gc::satb_log_range(fields.add(p as usize), 1);
     // GC_STORE_AUDIT(BARRIERED): the run moves values already held by this
     // object one slot down (no new referent); the remembered set and an
     // active mark are replayed for the moved run below.
@@ -188,28 +191,26 @@ unsafe fn mint_delete_target(
     let obj_h = scope.root_raw_mut_ptr(obj);
     let key_h = scope.root_string_ptr(key);
     let keys = crate::object::canonical_keys::rebuild_removing(&proof, d.keys_view(), p);
-    let ((to, obj), key) = key_h.across_const::<crate::StringHeader, _>(|| {
-        obj_h.across_mut::<crate::object::ObjectHeader, _>(|| {
-            publish_shape_result(shape_descriptor_intern_with_special(
-                keys.view(),
-                d.logical_key_count - 1,
-                d.live_inline_slot_count - 1,
-                d.semantic_generation,
-                d.object_kind,
-                0,
-                d.proto_id,
-                0,
-                rep,
-                &infos,
-                &[],
-                None,
-                0,
-            ))
-        })
-    });
+    let to = publish_shape_result(shape_descriptor_intern_with_special(
+        keys.view(),
+        d.logical_key_count - 1,
+        d.live_inline_slot_count - 1,
+        d.semantic_generation,
+        d.object_kind,
+        0,
+        d.proto_id,
+        0,
+        rep,
+        &infos,
+        &[],
+        None,
+        0,
+    ));
     if let Some(record) = ShapeSlab::agent_record_for_word_present(from) {
         (*record).note_delete_target(p, d.logical_key_count, to);
     }
+    let obj = obj_h.get_raw_mut_ptr::<crate::object::ObjectHeader>();
+    let key = key_h.with_const_ptr::<crate::StringHeader, _>(|k| k);
     (to, obj, key)
 }
 

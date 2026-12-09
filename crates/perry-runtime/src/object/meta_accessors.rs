@@ -168,6 +168,7 @@ pub(crate) unsafe fn object_meta_ensure_for_cell(
     // Young arena holders need only the active incremental-mark barrier.
     #[cfg(perry_gc_instruments)]
     crate::snap_census::meta_install(slot as usize);
+    crate::gc::satb_pre_store(slot as *const u64);
     *slot = meta;
     crate::gc::runtime_write_barrier_resolved_slot(user_ptr, slot as usize, meta as u64);
     #[cfg(perry_gc_instruments)]
@@ -228,6 +229,7 @@ pub(crate) unsafe fn object_meta_ensure(obj: MetaObj, reason: MetaReason) -> *mu
     // live header. No safepoint intervenes before the resolved-slot barrier.
     #[cfg(perry_gc_instruments)]
     crate::snap_census::meta_install(&(*obj).meta as *const _ as usize);
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*obj).meta) as *const u64);
     (*obj).meta = meta;
     crate::gc::runtime_write_barrier_resolved_slot(
         obj as usize,

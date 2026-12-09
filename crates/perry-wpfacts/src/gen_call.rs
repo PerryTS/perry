@@ -133,8 +133,20 @@ impl<'a> Gen<'a> {
             if self.is_runtime_extern(fx.module, name) {
                 let lits: Vec<Option<String>> = args
                     .iter()
-                    .map(|x| match x {
+                    .enumerate()
+                    .map(|(i, x)| match x {
                         Expr::String(s) => Some(s.clone()),
+                        // Rule LIT-ACC-KEY: an object literal's accessor under
+                        // a computed key that names one property key (a
+                        // well-known symbol, a constant) is that key's
+                        // accessor, as a class's is (`accessor_key`).
+                        _ if i == 1
+                            && name == "js_object_define_accessor"
+                            && crate::r#gen::lit_acc_key_rule() =>
+                        {
+                            self.accessor_key(fx.module, x)
+                                .map(|a| self.m.atoms[a as usize].to_string())
+                        }
                         _ if matches!(
                             name.as_str(),
                             "js_object_define_getter" | "js_object_define_setter"
@@ -370,7 +382,7 @@ impl<'a> Gen<'a> {
             }
             Expr::IndexGet { object, index, .. } => {
                 let o = self.expr(fx, object);
-                let i = self.expr(fx, index);
+                let i = self.index_key_node(fx, index);
                 self.to_property_key(i);
                 let key = self.read_key(fx.module, index);
                 let idx = self.for_in_key_of(fx.module, index).unwrap_or(i);
@@ -645,7 +657,16 @@ impl<'a> Gen<'a> {
             *is_generator,
             body,
         );
-        let f = self.register_fn(mi, *func_id, &name, params, *is_arrow, true, Some(kind));
+        let f = self.register_fn(
+            mi,
+            *func_id,
+            &name,
+            params,
+            body,
+            *is_arrow,
+            true,
+            Some(kind),
+        );
         self.m.funcs[f as usize].ret_param =
             crate::r#gen::ret_param::ret_param(params, body, *is_async || *is_generator);
         let info = self.m.funcs[f as usize].clone();
@@ -801,6 +822,8 @@ impl<'a> Gen<'a> {
         let packet_read_start = self.read_sites.len();
         #[cfg(test)]
         self.m.packet_declarations(body);
+        // Rule WEB: the body's webs before its parameters are walked.
+        self.webs_enter(cfx.module, params, body);
         self.params(cfx, params);
         self.step_register(cfx.module, params, body);
         if *is_generator {
@@ -816,6 +839,7 @@ impl<'a> Gen<'a> {
             self.m.add_prim(ret, prim::UNDEF);
         }
         self.narrow_exit_body(scope);
+        self.webs_exit();
         self.own_helper_finish(f, own);
         #[cfg(test)]
         {
@@ -1127,21 +1151,63 @@ impl<'a> Gen<'a> {
                     self.m.tmpls[tm as usize].definite.clear();
                     self.m.tmpls[tm as usize].has_computed_members = true;
                 }
-                self.store(
-                    fx,
-                    o,
-                    key,
-                    v,
-                    name.to_string(),
-                    birth_tm,
-                    birth_tm.is_some(),
-                );
+                // A computed member's key values decide the property (as
+                // `o[k] = v`, `Cons::StoreIndexed`): a String constant or a
+                // Symbol of known identity (rule SYM-ID) defines the one
+                // property it names, any other key the Any key.
+                let key_node = match key {
+                    Key::Named(_) => None,
+                    Key::Any(_) => arg(1).map(|k| self.prop_key_of.get(&k).copied().unwrap_or(k)),
+                };
+                if let Some(k) = key_node {
+                    // The member is defined (CreateDataPropertyOrThrow,
+                    // DefineMethodProperty: ECMA-262 13.2.5.5, 15.4.4), never
+                    // a [[Set]]: under `"__proto__"` it is an own property and
+                    // runs no setter (B.3.1 is the non-computed form only),
+                    // `Model::own_define_site`.
+                    let site = self.store_site(
+                        fx.module,
+                        fx.f,
+                        format!("define {name}"),
+                        birth_tm,
+                        birth_tm.is_some(),
+                    );
+                    self.m.stores[site as usize].key_value = Some(k);
+                    self.m.cons(
+                        k,
+                        Cons::StoreIndexed {
+                            o,
+                            src: v,
+                            site,
+                            shape: 0,
+                            region: self.region(),
+                        },
+                    );
+                } else {
+                    self.store(
+                        fx,
+                        o,
+                        key,
+                        v,
+                        name.to_string(),
+                        birth_tm,
+                        birth_tm.is_some(),
+                    );
+                }
                 // U8: the literal's own key of computed name: an
                 // `Object.assign` copy of it may be a `__proto__` Set.
                 if name == "js_object_literal_set_computed" {
                     if let Some(k) = arg(1) {
                         let k = self.prop_key_of.get(&k).copied().unwrap_or(k);
-                        self.m.cons(o, Cons::OwnComputedKey { key: k, val: v });
+                        let this = crate::model::NO_NODE;
+                        self.m.cons(
+                            o,
+                            Cons::OwnComputedKey {
+                                key: k,
+                                val: v,
+                                this,
+                            },
+                        );
                     }
                 }
                 // Method closures see the object as `this`.
@@ -1197,21 +1263,23 @@ impl<'a> Gen<'a> {
                 let (Some(o), Some(s)) = (arg(0), arg(1)) else {
                     return self.extern_fail(name, &args, &spread);
                 };
-                let vals = self.load(s, Key::any());
+                // CopyDataProperties (ECMA-262 7.3.25): the source's own
+                // enumerable keys, key by key (getters run), as the literal
+                // built in one expression copies them (`Cons::Spread`). The
+                // methods on the source's prototype chain are not copied.
                 if let Some(tm) = birth_tm {
                     self.m.tmpls[tm as usize].birth_keys.clear();
                     self.m.tmpls[tm as usize].definite.clear();
                     self.m.tmpls[tm as usize].has_computed_members = true;
                 }
-                self.store(
-                    fx,
-                    o,
-                    Key::any(),
-                    vals,
+                let site = self.store_site(
+                    fx.module,
+                    fx.f,
                     name.to_string(),
                     birth_tm,
                     birth_tm.is_some(),
                 );
+                self.m.cons(s, Cons::Spread { into: o, site });
                 self.prim_node(prim::UNDEF)
             }
             "js_object_literal_set_prototype" => {
@@ -1317,12 +1385,13 @@ impl<'a> Gen<'a> {
             | "js_set_compaction_epoch" => {
                 let r = self.m.reason("ToPrimitive in runtime helper");
                 for a in &args {
+                    let ext = self.sync_region();
                     self.m.cons(
                         *a,
                         Cons::Implicit {
                             reason: r,
                             proto: Protocol::ToPrimitive,
-                            region: self.m.thrown,
+                            region: ext,
                         },
                     );
                 }
@@ -1414,6 +1483,9 @@ impl<'a> Gen<'a> {
             }
             // A `yield*` re-yield returns its pull's kind: this step closure
             // may hand back an inner result object (kind 2).
+            // A baked module path of an `@entry` program, with the install
+            // root put in (`perry-runtime` `install_root.rs`): a fresh string.
+            "js_install_path_literal" => self.prim_node(prim::STR),
             "js_iterator_delegate_kind" => {
                 self.m.funcs[fx.f as usize].gen_reyields = true;
                 self.prim_node(prim::NUM)
@@ -1472,7 +1544,8 @@ impl<'a> Gen<'a> {
                 };
                 // Under a rule T5 test (`gen/narrow.rs`): the global object
                 // as the test narrowed it.
-                let narrowed = self.narrowed_read(fx.module, crate::r#gen::narrow::GLOBAL_LOCAL);
+                let narrowed =
+                    self.narrowed_read(fx.module, crate::r#gen::narrow::GLOBAL_LOCAL, None);
                 let recv = narrowed.unwrap_or_else(|| {
                     let t = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                     self.tok_node(t)

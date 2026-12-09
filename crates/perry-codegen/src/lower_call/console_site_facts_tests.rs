@@ -21,7 +21,7 @@ fn compile(body: Vec<Stmt>, proven: &[u32]) -> String {
     compile_with_site(body, proven, "", 0)
 }
 
-fn compile_with_site(body: Vec<Stmt>, proven: &[u32], key: &str, flags: u8) -> String {
+fn compile_with_site(body: Vec<Stmt>, proven: &[u32], key: &str, flags: u16) -> String {
     let mut hir = HirModule::new("console_site_facts");
     hir.functions.push(Function {
         byte_offset: 0,
@@ -79,6 +79,7 @@ fn console_call(method: &str) -> Vec<Stmt> {
         args: vec![Expr::String("hello".to_string())],
         type_args: Vec::new(),
         byte_offset: SITE,
+        callee_text: None,
     })]
 }
 
@@ -92,6 +93,7 @@ fn console_spread_call(method: &str) -> Vec<Stmt> {
         ))],
         type_args: Vec::new(),
         byte_offset: SITE,
+        callee_text: None,
     })]
 }
 
@@ -214,6 +216,7 @@ fn native_dispatch_namespace_selection_matches_the_shared_predicate() {
             type_args: vec![],
             byte_offset: SITE,
             byte_end: 0,
+            callee_text: None,
         };
         let pair = Expr::Conditional {
             byte_offset: 0,
@@ -262,6 +265,7 @@ fn member_call(object: Expr, method: &str, args: Vec<Expr>) -> Vec<Stmt> {
         type_args: vec![],
         byte_offset: SITE,
         byte_end: SITE + 10,
+        callee_text: None,
     })]
 }
 
@@ -355,4 +359,62 @@ fn native_dispatch_certificate_selects_direct_entries() {
         build_body(&ir)
     );
     assert!(!build_body(&ir).contains("ownoverride.own"));
+    // A receiver of any shape (here a binding read, not a field): the
+    // certificate is the receiver's values, so the kind-typed entry.
+    let ir = compile_with_site(
+        member_call(Expr::GlobalGet(0), "get", vec![Expr::Number(1.0)]),
+        &[SITE],
+        "get",
+        SITE_MAP | SITE_DIRECT_MAP,
+    );
+    let body = build_body(&ir);
+    assert!(calls(body, "js_map_get__Map"), "{body}");
+    assert!(!calls(body, "js_bm_get1"), "{body}");
+    for (key, entry) in [("has", "js_map_has__Map"), ("delete", "js_map_delete__Map")] {
+        let ir = compile_with_site(
+            member_call(Expr::GlobalGet(0), key, vec![Expr::Number(1.0)]),
+            &[SITE],
+            key,
+            SITE_MAP | SITE_DIRECT_MAP,
+        );
+        let body = build_body(&ir);
+        assert!(calls(body, entry), "{key}: {body}");
+        assert!(!calls(body, "js_bm_lookup"), "{key}: {body}");
+    }
+}
+
+/// MAPMIXED R-KIND-ARM: a site whose heap receivers of a non-ordinary cell
+/// kind are realm-born Maps (`SITE_DIRECT_MAP_ARM`) calls the kind-typed
+/// entry on that edge of the kind test; the primitive edge keeps the builtin
+/// call and an ordinary object the probe. Without the bit: no typed entry.
+#[test]
+fn a_map_arm_takes_the_kind_typed_entry_on_its_kind_edge() {
+    use perry_hir::folded_call::SITE_DIRECT_MAP_ARM;
+    let recv = || Expr::PropertyGet {
+        object: Box::new(Expr::GlobalGet(0)),
+        property: "table".into(),
+        byte_offset: 0,
+        byte_end: 0,
+    };
+    let ir = compile_with_site(
+        member_call(recv(), "get", vec![Expr::Number(1.0)]),
+        &[],
+        "get",
+        SITE_DIRECT_MAP_ARM,
+    );
+    let body = build_body(&ir);
+    assert!(calls(body, "js_map_get__Map"), "{body}");
+    assert!(body.contains("msite.map_arm"), "{body}");
+    assert!(calls(body, "js_bm_get1"), "{body}");
+    let ir = compile_with_site(
+        member_call(recv(), "get", vec![Expr::Number(1.0)]),
+        &[],
+        "get",
+        0,
+    );
+    assert!(
+        !calls(build_body(&ir), "js_map_get__Map"),
+        "{}",
+        build_body(&ir)
+    );
 }

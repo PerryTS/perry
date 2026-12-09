@@ -31,7 +31,7 @@ use perry_hir::{
 /// The block that exists only when the #7839 guard was emitted.
 const GUARD_BLOCK: &str = "apush.gc_bookkeeping";
 const NOTE_CALL: &str = "call void @js_gc_note_slot_layout(";
-const ADDREF_CALL: &str = "call void @js_string_addref_if_heap_string(";
+const HELD_MARK_CALL: &str = "call void @js_string_addref_if_heap_string(";
 const NUMERIC_NOTE_CALL: &str = "call void @js_array_note_numeric_write(";
 /// `ARRAY_PUSH_NUMERIC_CLEAN_I16` as it appears in the `nofwd` admission test.
 const WIDENED_ADMISSION_MASK: &str = "14343";
@@ -243,6 +243,7 @@ fn push_module(elem: Type, value: Expr, classes: Vec<Class>) -> Module {
         args: vec![Expr::Number(1.0)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     })];
     m.init_kind = ModuleInitKind::Eager;
     m
@@ -328,10 +329,6 @@ fn a_numeric_push_moves_its_gc_bookkeeping_behind_one_live_test() {
         !inbounds.contains(NOTE_CALL),
         "js_gc_note_slot_layout is still on the inline fast path:\n{inbounds}"
     );
-    assert!(
-        !inbounds.contains(ADDREF_CALL),
-        "js_string_addref_if_heap_string is still on the inline fast path:\n{inbounds}"
-    );
     // The array's half of the proof: the `nofwd` admission test must have
     // widened, or an element-shape-proven / all-pointer / typed-descriptor
     // array would reach the inline store and silently skip the note it needs.
@@ -356,10 +353,9 @@ fn the_guarded_arm_still_reaches_every_call_it_moved() {
         "the layout note was ELIDED rather than guarded — a pointer reaching \
          this push would strand a live child:\n{ir}"
     );
-    assert!(
-        ir.contains(ADDREF_CALL),
-        "the string addref was ELIDED rather than guarded:\n{ir}"
-    );
+    // A push never marks its value held (the compiled read of an append
+    // target does).
+    assert!(!ir.contains(HELD_MARK_CALL), "{ir}");
 }
 
 #[test]
@@ -402,7 +398,7 @@ fn a_dynamic_push_consumes_a_live_all_pointer_array_proof() {
         "the guard does not test the live value's exact POINTER_TAG:\n{inbounds}"
     );
     assert!(
-        ir.contains(NOTE_CALL) && ir.contains(ADDREF_CALL) && ir.contains(NUMERIC_NOTE_CALL),
+        ir.contains(NOTE_CALL) && ir.contains(NUMERIC_NOTE_CALL),
         "the proof-miss arm must retain every generic bookkeeping call:\n{ir}"
     );
 }

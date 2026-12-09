@@ -20,6 +20,10 @@ use perry_hir::{BinaryOp, Expr, Stmt};
 /// The spelling prefix of a `Symbol.for(s)` key (`KeyShape::symbol_for`).
 pub const SF_PREFIX: &str = "@@__perry_sf_";
 
+/// Rule SYM-ID (DECISIONS 243 (6)): the spelling prefix of the key of the
+/// Symbols one `Symbol(desc)` expression creates (`Gen::site_symbol`).
+pub const SY_PREFIX: &str = "@@__perry_sy_";
+
 /// Rule KEY-SYM: the spelling of the any-Symbol shape (`any_symbol_shape`),
 /// the key of a computed store whose key is a Symbol and nothing else.
 pub const SYM_ANY: &str = "@@__perry_sym_any";
@@ -27,7 +31,8 @@ pub const SYM_ANY: &str = "@@__perry_sym_any";
 fn symbol_glob(parts: &[String]) -> bool {
     matches!(parts, [name] if name == SYM_ANY
         || name.starts_with(crate::builtins::WK_PREFIX)
-        || name.starts_with(SF_PREFIX))
+        || name.starts_with(SF_PREFIX)
+        || name.starts_with(SY_PREFIX))
 }
 
 /// The key `Symbol.for("nodejs.util.inspect.custom")` (`SF_PREFIX` +
@@ -666,11 +671,15 @@ impl Model {
             Key::Any(s) => match name {
                 ELEM | NUM_KEY => self.key_shapes[s as usize].may_be_numeric(),
                 n if n.starts_with('#') || n.starts_with('\u{1}') => true,
-                n if n.starts_with(crate::builtins::WK_PREFIX) || n.starts_with(SF_PREFIX) => self
-                    .key_shapes[s as usize]
-                    .globs
-                    .iter()
-                    .any(|g| g.len() == 1 && (g[0] == n || g[0] == SYM_ANY)),
+                n if n.starts_with(crate::builtins::WK_PREFIX)
+                    || n.starts_with(SF_PREFIX)
+                    || n.starts_with(SY_PREFIX) =>
+                {
+                    self.key_shapes[s as usize]
+                        .globs
+                        .iter()
+                        .any(|g| g.len() == 1 && (g[0] == n || g[0] == SYM_ANY))
+                }
                 // The `[util.inspect.custom]` hook is a Symbol-keyed entry
                 // or a class method HIR names `INSPECT_CUSTOM_METHOD` (the
                 // class vtable slot perry-runtime formatting.rs reads); a

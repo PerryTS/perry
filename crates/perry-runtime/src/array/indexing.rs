@@ -300,6 +300,27 @@ pub extern "C" fn js_array_length_leaf(arr: *const ArrayHeader) -> i64 {
     }
 }
 
+/// R-LEN-FWD: `value.length` for an Array value, also one whose binding still
+/// names the stub its storage left when it grew (#233). An Array's `length`
+/// is an own data property (ECMA-262 10.4.2) that no accessor or prototype
+/// shadows, so it is the live head's header length. The head comes from the
+/// shared resolver (`clean_arr_ptr`, which follows the forwarding chain);
+/// `None` for any other value, or a head the plain lane cannot serve (a
+/// sparse length past its store), which keeps the generic `Get`.
+pub(crate) fn array_value_length(value: f64) -> Option<f64> {
+    let bits = value.to_bits();
+    let header = crate::value::addr_class::pointer_value_header(bits)?;
+    if crate::gc_type_is_not_array!(header.obj_type) {
+        return None;
+    }
+    let live = clean_arr_ptr(bits as *const ArrayHeader);
+    if live.is_null() {
+        return None;
+    }
+    let tagged = live as u64 | crate::value::POINTER_TAG;
+    array_length_fast_lane(tagged as *const ArrayHeader).map(f64::from)
+}
+
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_ARRAY_LENGTH_LEAF: extern "C" fn(*const ArrayHeader) -> i64 = js_array_length_leaf;
@@ -944,10 +965,6 @@ static KEEP_JS_ARRAY_NUMERIC_SET_F64_UNBOXED: extern "C" fn(*mut ArrayHeader, u3
 /// Note: This does NOT extend the array if index >= length
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_set_f64(arr: *mut ArrayHeader, index: u32, value: f64) {
-    // A uniquely-owned string assigned to an element (`arr[i] = s`) aliases this
-    // slot — demote it to shared so a later `s += x` doesn't mutate the stored
-    // element in place. No-op for SSO / non-string.
-    crate::string::js_string_addref_if_heap_string(value);
     let cleaned = clean_arr_ptr_mut(arr);
     if cleaned.is_null() {
         non_array_receiver_index_set(arr, index, value, false);
@@ -1416,7 +1433,6 @@ fn js_array_set_f64_extend_strict_impl(
     if strict {
         array_strict_index_write_guard_resolved(clean, index, flags);
     }
-    crate::string::js_string_addref_if_heap_string(value);
     unsafe { js_array_set_f64_extend_resolved(clean, index, value, flags) }
 }
 
@@ -1549,6 +1565,7 @@ pub(crate) fn try_strict_dense_index_set(
         {
             #[cfg(test)]
             STRICT_DENSE_POINTER_OVERWRITE_HITS.with(|hits| hits.set(hits.get().wrapping_add(1)));
+            crate::gc::satb_pre_store(slot as *const u64);
             // GC_STORE_AUDIT(BARRIERED): old and new are constructively
             // pointer-bearing, so the slot mask is unchanged. Maintain the
             // independent element proof and the mandatory generational/SATB
@@ -1564,10 +1581,8 @@ pub(crate) fn try_strict_dense_index_set(
             return Some(resolved);
         }
 
-        // A heap string assigned into an existing slot becomes shared before
-        // the store, exactly as in `js_array_set_f64_extend`. This call does
-        // not allocate or safepoint, so the resolved receiver remains live.
-        crate::string::js_string_addref_if_heap_string(value);
+        // This call does not allocate or safepoint, so the resolved receiver
+        // remains live.
         crate::array::note_array_slot_resolved_flags(resolved, index as usize, value, flags);
     }
     Some(resolved)
@@ -1589,8 +1604,6 @@ pub extern "C" fn js_array_set_f64_extend(
         crate::proxy::js_put_value_set(proxy, index as f64, value, proxy, 0);
         return arr;
     }
-    // Demote a uniquely-owned string source — see `js_array_set_f64`.
-    crate::string::js_string_addref_if_heap_string(value);
     let cleaned = clean_arr_ptr_mut(arr);
     if cleaned.is_null() {
         // An integer-indexed receiver (a typed array or a Uint8Array buffer)

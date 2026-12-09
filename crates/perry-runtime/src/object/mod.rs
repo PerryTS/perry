@@ -244,7 +244,8 @@ mod nm_namespace_hooks;
 pub(crate) use native_module::class_ref_id;
 #[cfg(feature = "native-host-objects")]
 pub use native_module::host_method::{
-    existing_class_method_body_code_v2, runtime_function_body_code_v1,
+    bound_method_authored_code_v1, existing_class_method_body_code_v2,
+    runtime_function_body_code_v1,
 };
 pub(crate) use native_module::install_native_module_vtable;
 pub(crate) use native_module::{class_instance_has_method, class_method_value_target};
@@ -273,6 +274,7 @@ mod literal_constructor;
 mod native_module_stream;
 pub(crate) mod native_this_alias;
 pub(crate) mod node_http_prototypes;
+mod node_http_server;
 mod object_literal_ops;
 pub(crate) mod object_ops;
 pub(crate) mod own_override;
@@ -938,7 +940,6 @@ fn shape_cache_insert(
         .shape_cache_overflow
         .borrow_mut()
         .insert(shape_id, (keys_array, runtime_shape_id.0, keys.count()));
-    crate::gc::runtime_write_barrier_root_raw_ptr(keys_array);
     shape_carriers::note_shape_id(runtime_shape_id);
     (live, keys)
 }
@@ -1694,7 +1695,6 @@ pub(crate) fn test_seed_shape_cache_root(shape_id: u32, keys_array: *mut ArrayHe
         let count = unsafe { ObjectKeys::owned(keys_array).count() };
         cache.insert(shape_id, (keys_array, 0, count));
     }
-    crate::gc::runtime_write_barrier_root_raw_ptr(keys_array);
 }
 
 // `is_valid_obj_ptr` moved to `value/addr_class.rs` (the centralized

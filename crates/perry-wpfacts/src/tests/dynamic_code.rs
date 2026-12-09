@@ -9,7 +9,7 @@ use super::*;
 const PRELUDE: &str = r#"
     class D { y = 2; }
     const d = new D();
-    const k = String(Math.random());
+    const k = String(process.argv[2]);
 "#;
 
 fn d_escape(body: &str) -> Option<String> {
@@ -116,7 +116,7 @@ fn object_prototype_method_value_runs_on_its_receiver() {
     let pf = facts(
         r#"
         class H { z = 1; }
-        const k = String(Math.random());
+        const k = String(process.argv[2]);
         const h = new H();
         const m: any = ({} as any)[k];
         (h as any).m = m;
@@ -207,7 +207,7 @@ fn a_store_through_a_literals_prototype_reaches_every_object() {
     let sees_e = |get: &str, key: &str| {
         let pf = facts(&format!(
             "class E {{ z = 3; }}
-            const k = String(Math.random());
+            const k = String(process.argv[2]);
             const o: any = {{ a: 1 }};
             const p: any = {get};
             try {{ p.{key} = new E(); }} catch (e) {{}}

@@ -51,12 +51,6 @@
       "why": "Keyed by $perryfs virtual path of a library embedded in the binary: one temp file per embedded library"
     },
     {
-      "file": "crates/perry-runtime/src/closure/alloc.rs",
-      "name": "SINGLETON_CLOSURES",
-      "verdict": "bounded_by_program",
-      "why": "Keyed by func_ptr of non-capturing closures: one cached closure per compiled function"
-    },
-    {
       "file": "crates/perry-runtime/src/dyn_eval/bridge.rs",
       "name": "MEMBER_KEY_CACHE",
       "verdict": "process_lifetime",
@@ -91,12 +85,6 @@
       "name": "PRIMITIVE_DISPATCH",
       "verdict": "diagnostic_only",
       "why": "Primitive-method fallback histogram, written only when gc_diag_enabled() (PERRY_GC_DIAG) and printed at exit"
-    },
-    {
-      "file": "crates/perry-runtime/src/module_require/path_registry.rs",
-      "name": "PATH_MODULE_INIT_ADDRS",
-      "verdict": "bounded_by_program",
-      "why": "Canonical module path -> compiled initializer address, set at perry_module_init once per compiled module"
     },
     {
       "file": "crates/perry-runtime/src/node_repl.rs",
@@ -248,36 +236,6 @@
       "name": "PRIVATE_NAME_INTERNER",
       "verdict": "bounded_by_program",
       "why": "Interns #private name spellings, which are compile-time literals per access site: one per distinct name"
-    },
-    {
-      "file": "crates/perry-runtime/src/object/native_module.rs",
-      "name": "NATIVE_CALLABLE_EXPORTS",
-      "verdict": "bounded_by_program",
-      "why": "\"module\\0export\" -> bound native closure, gated by is_native_module_callable_export: a fixed builtin set"
-    },
-    {
-      "file": "crates/perry-runtime/src/object/native_module.rs",
-      "name": "NATIVE_ESM_EXPORT_VALUES",
-      "verdict": "bounded_by_program",
-      "why": "Keyed by module\\0property of builtin exports the program imports; syncBuiltinESMExports refreshes existing keys only"
-    },
-    {
-      "file": "crates/perry-runtime/src/object/native_module.rs",
-      "name": "NATIVE_MODULE_ACCESSOR_EXPORTS",
-      "verdict": "bounded_by_constant",
-      "why": "Keys are fs\\0get|set\\0{ReadStream,WriteStream,...,promises} from nm_get_own_descriptor: about 11 fixed entries"
-    },
-    {
-      "file": "crates/perry-runtime/src/object/native_module.rs",
-      "name": "NATIVE_MODULE_NAMESPACES",
-      "verdict": "bounded_by_program",
-      "why": "Keyed by builtin module name (plus a few fixed entries): one cached namespace object per builtin"
-    },
-    {
-      "file": "crates/perry-runtime/src/object/native_module.rs",
-      "name": "NATIVE_NAMESPACE_PROP_OVERRIDES",
-      "verdict": "bounded_by_program",
-      "why": "Keyed by module\\0prop for user writes to builtin namespace members; repeat writes replace, so per distinct name"
     },
     {
       "file": "crates/perry-runtime/src/object/native_module/class_method_values.rs",

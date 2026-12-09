@@ -743,29 +743,19 @@ pub(super) fn set_env_pin_for_test(pin: u8) -> TenuringSurvivalsTestGuard {
 /// influx stays a heavy fraction of Eden, so the small-live-set workloads
 /// #7377 fixed never leave the 4 MB floor ([`NURSERY_CAP_SCALE_MIN`]).
 ///
-/// #7592: the influx-driven product is the floor, not the whole answer — it
-/// is bounded by `base × 4` (64 MB), and any *constant*
-/// cap sets collection cadence independently of how much is live while each
-/// collection's fixed cost is O(old-gen) (#6181: full-region sweep walk,
-/// whole-heap remembered-set rebuild). Total young-GC work is then
-/// `(alloc / cap) × O(live)` — quadratic in the live set. The effective cap
-/// is therefore also proportional to the TENURED live set, which keeps work
-/// per allocated byte bounded as the heap grows.
-///
-/// The proportional term deliberately keys on old-gen occupancy, NOT total
-/// arena in-use: the cap gates `young_scavenge_cap_due()` against from-space
-/// occupancy, and from-space is part of arena in-use — a cap defined by a
-/// total that includes the young generation is a fixed point from-space can
-/// never cross, and scavenging stops entirely (measured on #7592: 0 copying
-/// minors at 200k records, the nursery never evacuated). Old-gen is outside
-/// the young generation, so no self-reference. Reclaimable pressure (in-use
-/// minus free-list holes, #7437) rather than raw in-use, so dead-but-swept
-/// old bytes do not inflate Eden.
+/// The cap does not grow with old-gen (MINORPAUSE1). #7592 made it
+/// proportional to the tenured live set because a minor's fixed cost was then
+/// O(old-gen) (#6181: full-region sweep walk, whole-heap remembered-set
+/// rebuild), so a constant cap made young-GC work quadratic in the live set.
+/// Minors now find old->young edges through the slot remembered set and the
+/// barriers: a minor of a dead nursery costs the same at 0.1 MB and at 380 MB
+/// of old-gen. What the term still scaled was the variable cost. A minor
+/// copies or promotes up to one cap of live young bytes, so a cap of half the
+/// tenured set made a fully live minor cost half of old-gen in copying
+/// (gcstress bursts: 124 MB nursery, 310 ms minors at 410 MB old-gen). The
+/// ladder bounds a minor's work (at most `base x 4`), whatever old-gen holds.
 pub(super) fn scavenge_nursery_cap_effective_bytes() -> usize {
-    scavenge_nursery_cap_from(
-        ladder_nursery_cap_bytes(),
-        old_gen_reclaimable_pressure_bytes(),
-    )
+    ladder_nursery_cap_bytes()
 }
 
 /// The ladder half of the cap on its own: the configured base times the
@@ -965,26 +955,6 @@ pub(super) fn maybe_seed_object_census_from_allocation(from_space_in_use_bytes: 
         );
     }
 }
-
-/// The cap policy as a **pure function of its two inputs**, so it is testable
-/// without arranging a heap state.
-///
-/// Splitting this out is not cosmetic. `old_gen_reclaimable_pressure_bytes()`
-/// reads live arena state, and in a unit-test thread old-gen is ~empty — so
-/// every assertion made against `scavenge_nursery_cap_effective_bytes()`
-/// directly would pass with the proportional term deleted. That is the #7024
-/// shape: a green test whose subject never ran. The two terms are exercised
-/// here explicitly instead.
-pub(super) fn scavenge_nursery_cap_from(influx_driven: usize, tenured_reclaimable: usize) -> usize {
-    influx_driven.max(tenured_reclaimable / TENURED_EDEN_DIVISOR)
-}
-
-/// #7592: divisor for the tenured-proportional nursery cap — Eden may grow to
-/// half the tenured live set before a scavenge is forced. Peak young-gen RSS
-/// contribution is therefore bounded at `tenured / 2`; the young collection
-/// count is logarithmic in heap growth on promote-heavy workloads
-/// (`old_{n+1} ≈ old_n × (1 + 1/2)`) instead of linear in bytes allocated.
-const TENURED_EDEN_DIVISOR: usize = 2;
 
 /// Target steady-state survivor occupancy: 1/16 of the effective nursery
 /// cap, so the tenuring dials track both the configured base and the
@@ -1279,9 +1249,7 @@ pub(super) fn retune_after_scavenge(
 /// followed cohort, so its phase, and every startup move, is EK's.
 fn retune_nursery_cap_scale(eden_live_bytes: usize, first_round_live_bytes: usize) {
     let scale = NURSERY_CAP_SCALE.with(TriggerInput::get);
-    let old_reclaimable = old_gen_reclaimable_pressure_bytes();
-    let cap_at =
-        |scale: u8| scavenge_nursery_cap_from(ladder_nursery_cap_bytes_at(scale), old_reclaimable);
+    let cap_at = ladder_nursery_cap_bytes_at;
     let cap = cap_at(scale);
     // Called before `retune_after_scavenge` replaces it, so this is still the
     // cohort `first_round_live_bytes` follows.
@@ -1637,13 +1605,7 @@ pub(super) fn retune_fixed_cost_scale(
     }
     let floor = FIXED_COST_SCALE.with(TriggerInput::get);
     let influx = NURSERY_CAP_SCALE.with(TriggerInput::get);
-    let old_reclaimable = old_gen_reclaimable_pressure_bytes();
-    let cap_at = |scale: u8| {
-        scavenge_nursery_cap_from(
-            ladder_nursery_cap_bytes_at(scale.max(influx)),
-            old_reclaimable,
-        )
-    };
+    let cap_at = |scale: u8| ladder_nursery_cap_bytes_at(scale.max(influx));
     // This reading's share, in parts per million, predicted at the cap of
     // `scale`.
     let share_at = |scale: u8| {
@@ -1786,7 +1748,7 @@ const FULL_SEED_LIVE_TENTHS: usize = 9;
 ///
 /// Pure function of the census and the survivor target so the policy is
 /// testable without arranging a heap (the #7024 shape: a green test whose
-/// subject never ran — see the sibling `scavenge_nursery_cap_from`).
+/// subject never ran).
 ///
 /// Two independent conditions, both required, each answering a different
 /// question:
@@ -1844,6 +1806,9 @@ pub(super) fn seed_promote_lock_from_sweep(eden_live_bytes: usize, eden_dead_byt
             "[gc-tenuring] sweep-seed eden_live_bytes={eden_live_bytes} eden_dead_bytes={eden_dead_bytes} live_pct={pct} desired={desired} seeds={seeds} already_locked={already_locked}"
         );
     }
+    // P2 (GCPROMO1): the same census measures the young generation's
+    // survival for the in-place promotion predictor and the retaining latch.
+    super::note_sweep_measured_young_survival(eden_live_bytes, eden_dead_bytes);
     if already_locked || !seeds {
         return;
     }

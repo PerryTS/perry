@@ -131,7 +131,8 @@ pub(crate) mod normalize_hooked;
 mod pad;
 mod provenance;
 pub(crate) mod short_pair;
-use provenance::{combine_string_flags, raw_string_metadata};
+use provenance::combine_string_flags;
+pub(crate) use provenance::{header_proves_utf8, raw_string_metadata};
 pub(crate) mod literal_replace;
 #[cfg(test)]
 mod provenance_tests;
@@ -175,9 +176,11 @@ mod tests_wtf8_collation;
 // Explicit named re-exports — preserve the original `crate::string::*`
 // surface 1:1. NO glob re-exports.
 pub(crate) use alloc::addref_heap_string_bits;
+#[cfg(test)]
+pub(crate) use alloc::js_string_addref;
 pub(crate) use alloc::js_string_from_utf8_if_valid;
 pub use alloc::{
-    js_string_addref, js_string_addref_if_heap_string, js_string_builder_new, js_string_from_bytes,
+    js_string_addref_if_heap_string, js_string_builder_new, js_string_from_bytes,
     js_string_from_bytes_longlived, js_string_from_bytes_with_capacity, js_string_from_wtf8_bytes,
     js_string_length, js_string_materialize_to_heap, js_string_new_sso,
 };
@@ -198,8 +201,9 @@ pub use char_ops::{
 #[cfg(test)]
 pub(crate) use char_ops::test_utf16_index_entries;
 pub(crate) use char_ops::{
-    js_string_from_char_code_values, js_string_from_code_point_values, prune_dead_utf16_indexes,
-    scan_utf16_index_roots_mut, string_from_code_unit, string_property_get_canonical,
+    encode_3byte_wtf8, js_string_from_char_code_values, js_string_from_code_point_values,
+    prune_dead_utf16_indexes, scan_utf16_index_roots_mut, string_from_code_unit,
+    string_property_get_canonical,
 };
 pub use compare::{
     js_string_compare, js_string_ends_with, js_string_ends_with_at, js_string_equals,
@@ -549,8 +553,9 @@ pub(crate) fn intern_ascii_literal(bytes: &[u8]) -> *const StringHeader {
 /// The `refcount` field enables in-place append optimization in `js_string_append`:
 /// - refcount=0: shared/unknown ownership — never mutated in-place (safe default)
 /// - refcount=1: unique owner — `js_string_append` can append in-place if capacity allows
+///
 /// Only strings created by `js_string_append` get refcount=1. When a string pointer is
-/// copied to another variable, codegen calls `js_string_addref` to set refcount=0 (shared).
+/// copied to another variable, codegen calls `js_string_addref_if_heap_string` to set refcount=0 (shared).
 ///
 /// `flags`: STRING_FLAG_HAS_LONE_SURROGATES (=1) marks WTF-8 strings with lone surrogates.
 #[repr(C)]

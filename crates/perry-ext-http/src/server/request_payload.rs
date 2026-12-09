@@ -74,11 +74,15 @@ fn string_value(text: &str) -> f64 {
 /// the server's message state then replaces the standalone one, and the
 /// parser's fields are [[Set]]s. Returns the object word. Allocates and runs
 /// program code: the caller holds no borrow and roots what it keeps.
-pub(crate) unsafe fn alloc_parsed_request(im: IncomingMessage, socket: f64, class: f64) -> f64 {
+pub(crate) unsafe fn alloc_parsed_request(
+    im: IncomingMessage,
+    socket: f64,
+    class: Option<f64>,
+) -> f64 {
     unsafe {
         let roots = TransientRootScope::enter();
         let socket = roots.root_nanbox(socket);
-        let class = roots.root_nanbox(class);
+        let class = class.map(|v| roots.root_nanbox(v));
         let mut raw = roots.root_nanbox(f64::from_bits(
             JsValue::from_object_ptr(
                 perry_ffi::js_array_alloc((im.raw_headers.len() * 2) as u32).cast::<u8>(),
@@ -104,7 +108,7 @@ pub(crate) unsafe fn alloc_parsed_request(im: IncomingMessage, socket: f64, clas
         let version = roots.root_nanbox(string_value(&im.http_version));
         let url = roots.root_nanbox(string_value(&im.url));
         let method = roots.root_nanbox(string_value(&im.method));
-        if JsValue::from_bits(class.get().to_bits()).is_pointer() {
+        if let Some(class) = class {
             let args = [socket.get()];
             let custom = roots.root_nanbox(js_new_function_construct(
                 class.get(),

@@ -268,7 +268,7 @@ pub(crate) fn host_has_ptys() -> bool {
         }
         Err(err) => {
             assert!(
-                std::env::var_os("PERRY_REQUIRE_PTY").is_none(),
+                crate::agent_state::env::std_var_os("PERRY_REQUIRE_PTY").is_none(),
                 "PERRY_REQUIRE_PTY is set but this host cannot open a pty: {err}"
             );
             eprintln!(
@@ -287,7 +287,7 @@ mod tests {
     use std::os::unix::io::FromRawFd;
 
     fn base_env() -> Vec<(String, String)> {
-        let mut env: Vec<(String, String)> = std::env::vars().collect();
+        let mut env: Vec<(String, String)> = crate::agent_state::env::std_vars().collect();
         env.retain(|(k, _)| k != "TERM");
         env.push(("TERM".to_string(), "xterm-256color".to_string()));
         env

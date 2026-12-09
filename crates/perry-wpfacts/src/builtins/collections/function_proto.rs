@@ -154,6 +154,7 @@ impl Model {
                 shape: 0,
                 enumerable: false,
                 kept: false,
+                region: self.thrown,
             },
         );
         self.bound_spread_reads.insert((source, index), dst);
@@ -182,7 +183,16 @@ impl Model {
     /// The value at an argument position, or all values in the suffix
     /// starting there (rest). The relay survives loss of a width proof.
     pub(crate) fn argument_projection(&mut self, call: CallId, pos: usize, rest: bool) -> NodeId {
-        let key = (call, pos, rest);
+        let select = if rest {
+            ArgumentPosition::Rest(pos)
+        } else {
+            ArgumentPosition::At(pos)
+        };
+        self.project_argument(call, select)
+    }
+
+    pub(crate) fn project_argument(&mut self, call: CallId, select: ArgumentPosition) -> NodeId {
+        let key = (call, select);
         if let Some(&node) = self.argument_projections.get(&key) {
             return node;
         }
@@ -193,8 +203,8 @@ impl Model {
         node
     }
 
-    fn wire_projection(&mut self, key: (CallId, usize, bool), shape: SpreadShape) {
-        let (call, pos, rest) = key;
+    fn wire_projection(&mut self, key: (CallId, ArgumentPosition), shape: SpreadShape) {
+        let (call, select) = key;
         let dst = self.argument_projections[&key];
         match shape {
             SpreadShape::Pending => {
@@ -202,19 +212,51 @@ impl Model {
             }
             SpreadShape::Fixed(widths) => {
                 let args = self.expanded_arguments(call, &widths);
-                if rest {
-                    for &arg in args.iter().skip(pos) {
-                        self.edge(arg, dst);
+                let arg = match select {
+                    ArgumentPosition::Rest(pos) => {
+                        for &arg in args.iter().skip(pos) {
+                            self.edge(arg, dst);
+                        }
+                        None
                     }
-                } else if let Some(&arg) = args.get(pos) {
+                    ArgumentPosition::At(pos) => args.get(pos),
+                    ArgumentPosition::Last => args.last(),
+                };
+                if let Some(&arg) = arg {
                     self.edge(arg, dst);
-                } else {
+                } else if !matches!(select, ArgumentPosition::Rest(_)) {
                     self.add_prim(dst, prim::UNDEF);
                 }
                 self.argument_guards.insert(key, Some(widths));
             }
             SpreadShape::Variable => {
                 let c = self.calls[call as usize].clone();
+                let (pos, rest) = match select {
+                    ArgumentPosition::At(pos) => (pos, false),
+                    ArgumentPosition::Rest(pos) => (pos, true),
+                    ArgumentPosition::Last => {
+                        if let Some(&arg) = c.args.last() {
+                            self.edge(arg, dst);
+                        } else {
+                            self.add_prim(dst, prim::UNDEF);
+                        }
+                        // A spread before a later explicit argument cannot supply the last value.
+                        for (i, &source) in c.spread.iter().enumerate() {
+                            let trailing = c.ordered_spreads.get(i).map_or_else(
+                                || {
+                                    c.spread_pos
+                                        .map_or(true, |s| s.fixed as usize == c.args.len())
+                                },
+                                |s| s.before == c.args.len(),
+                            );
+                            if trailing {
+                                let elems = self.spread_elems_of(source);
+                                self.edge(elems, dst);
+                            }
+                        }
+                        return;
+                    }
+                };
                 let first = c
                     .ordered_spreads
                     .first()
@@ -462,6 +504,7 @@ pub(in crate::builtins) fn function_method(
                                 shape: 0,
                                 enumerable: false,
                                 kept: false,
+                                region: m.thrown,
                             },
                         );
                         p
@@ -574,6 +617,7 @@ pub(in crate::builtins) fn function_method(
                         Cons::Load {
                             key: Key::Named(k),
                             dst: cn,
+                            region: m.thrown,
                         },
                     );
                 }
@@ -599,7 +643,14 @@ pub(in crate::builtins) fn function_method(
             }
             for &spread in &c.spread {
                 let key = m.elem_key();
-                m.cons(spread, Cons::Load { key, dst: arg });
+                m.cons(
+                    spread,
+                    Cons::Load {
+                        key,
+                        dst: arg,
+                        region: m.thrown,
+                    },
+                );
             }
             let region = m.calls[call as usize].region;
             gen_throw_passes(m, name, region, &[arg], &[]);
@@ -675,6 +726,13 @@ fn gen_throw_passes(
     }
     for &s in spread {
         let key = m.elem_key();
-        m.cons(s, Cons::Load { key, dst: thrown });
+        m.cons(
+            s,
+            Cons::Load {
+                key,
+                dst: thrown,
+                region: m.thrown,
+            },
+        );
     }
 }

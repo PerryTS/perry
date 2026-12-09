@@ -44,30 +44,113 @@ pub(in crate::builtins) fn ns_method(
     ns_method_inner(m, ns, name, call, false)
 }
 
-/// R-HOSTREPORT: a call that may register a process listener (`process.on`
-/// and the other EventEmitter registrations on the one process object;
-/// any event, a computed key may name the method) hands the listener what
-/// the host reports and the process events.
+/// R-PROCLISTEN: a call that may register a process listener (`process.on`
+/// and the other EventEmitter registrations on the one process object; a
+/// computed key may name the method). The listener is program code (or
+/// whatever the listener argument holds: an unknown callee escapes its
+/// arguments by the call rule itself); the host calls it with exactly what
+/// the runtime passes when it emits the event (`process_host_args`), with
+/// `this` undefined (`emit_process_event`: `plain_call_receiver`). Its own
+/// throw is the host's to report. A registration hands nothing to unknown
+/// code.
 pub(crate) fn process_listener_registered(m: &mut Model, call: CallId) {
-    let (h, e) = (m.host_report, m.esc_raise);
-    m.edge(h, e);
-    // W-HOST: the listener is handed the process events too
-    // (`Model::process_event`).
-    let pe = m.process_event;
-    m.edge(pe, e);
-    // The listener itself runs with them (os_process_emitter.rs
-    // `emit_process_uncaught_exception`: listener(err, origin)); another
-    // event name, or a computed one, may be any of them. Every call of a
-    // process listener, the host's and `emit`'s, has `this` undefined
-    // (`emit_process_event` and the host events: `plain_call_receiver`). Its
-    // own throw is the host's to report.
     let c = m.calls[call as usize].clone();
-    if let Some(&cb) = c.arg(1) {
-        let arg = m.node_l("process-listener-arg");
-        m.edge(h, arg);
-        m.edge(pe, arg);
-        let _ = collections::cb_call_in(m, call, cb, ThisArg::Undef, vec![arg], h);
+    let Some(&cb) = c.arg(1) else {
+        return;
+    };
+    // The event name: a constant first argument (`Model::call_lit`, its
+    // ToString), else any event.
+    let event = match c.spread.is_empty() {
+        true => m
+            .call_lit
+            .get(&call)
+            .map(|&a| m.atoms[a as usize].to_string()),
+        false => None,
+    };
+    let args = process_host_args(m, call, event.as_deref());
+    let h = m.host_report;
+    let _ = collections::cb_call_in(m, call, cb, ThisArg::Undef, args, h);
+}
+
+/// The event names perry-runtime and perry-stdlib emit on the process
+/// object with arguments, each a case of `process_host_args`. Every other
+/// name (the signals and `disconnect`, emitted with no argument, and names
+/// the host never emits) gets nothing from the host.
+/// `tests::process_listeners` derives the emitted names from the runtime
+/// sources and checks them against this list.
+pub(crate) const PROCESS_EVENTS_WITH_ARGS: &[&str] = &[
+    "uncaughtException",
+    "unhandledRejection",
+    "rejectionHandled",
+    "exit",
+    "beforeExit",
+    "worker",
+    "warning",
+    "message",
+];
+
+/// What the host hands a process listener of `event` (`None`: any event)
+/// when it emits it, by position:
+/// - `uncaughtException`: (the reported value, the origin): os_process_emitter.rs
+///   `emit_process_uncaught_exception` [err], promise/rejection.rs
+///   `report_unhandled` [reason, "unhandledRejection"];
+/// - `unhandledRejection`: (reason, promise) (`report_unhandled`);
+/// - `rejectionHandled`: (promise) (`emit_rejection_handled`);
+/// - `exit`, `beforeExit`: (the exit code, a number);
+/// - `worker`: (the Worker) (worker_surface.rs `emit_process_worker_event`);
+/// - `warning`: (the warning: an Error the runtime makes) (env_misc.rs
+///   `process_warning_callback`);
+/// - `message`: (the IPC message, a JSON.parse tree) (ipc.rs
+///   `js_process_ipc_drain_impl`);
+/// - every other name: nothing.
+/// The reported value and the promises are `Model::host_report` and
+/// `Model::host_promises`; the Worker reaches `Model::process_event`.
+fn process_host_args(m: &mut Model, call: CallId, event: Option<&str>) -> Vec<NodeId> {
+    let is = |e: &str| event.is_none_or(|n| n == e);
+    let frame = m.call_run(call);
+    let a0 = m.node_l("process-listener-arg0");
+    let a1 = m.node_l("process-listener-arg1");
+    for n in [a0, a1] {
+        m.nodes[n as usize].frame = frame;
     }
+    let (h, hp, pe) = (m.host_report, m.host_promises, m.process_event);
+    let mut len = 0;
+    if is("uncaughtException") {
+        m.edge(h, a0);
+        m.add_prim(a1, prim::STR | prim::UNDEF);
+        len = 2;
+    }
+    if is("unhandledRejection") {
+        m.edge(h, a0);
+        m.edge(hp, a1);
+        len = 2;
+    }
+    if is("rejectionHandled") {
+        m.edge(hp, a0);
+        len = len.max(1);
+    }
+    if is("exit") || is("beforeExit") {
+        m.add_prim(a0, prim::NUM);
+        len = len.max(1);
+    }
+    if is("worker") {
+        m.edge(pe, a0);
+        len = len.max(1);
+    }
+    if is("warning") {
+        let w = m.runtime_error();
+        m.add_tok(a0, w);
+        len = len.max(1);
+    }
+    if is("message") {
+        let (j, ja) = json_value(m, call, false, false);
+        m.add_tok(a0, j);
+        m.add_tok(a0, ja);
+        m.add_prim(a0, prim::JSON);
+        len = len.max(1);
+    }
+    debug_assert!(event.is_none_or(|e| (len > 0) == PROCESS_EVENTS_WITH_ARGS.contains(&e)));
+    [a0, a1][..len].to_vec()
 }
 
 /// C5 on the one process object: the realm's `process` is an EventEmitter
@@ -110,7 +193,16 @@ fn process_emitter(m: &mut Model, name: &str, call: CallId, event_may_be_error: 
         }
     }
     let p = m.tok(TokKind::Builtin(BuiltinNs::Process));
-    native_protocol::event_emitter_method(m, p, ThisArg::Undef, event_may_be_error, name, call)
+    // Its listeners are the runtime's registry (`PROCESS_EMITTER`), no `_events`.
+    native_protocol::event_emitter_method(
+        m,
+        p,
+        ThisArg::Undef,
+        event_may_be_error,
+        false,
+        name,
+        call,
+    )
 }
 
 /// The declaration of what a call of the process object's own method `name`
@@ -190,12 +282,9 @@ pub(in crate::builtins) fn ns_method_inner(
         set_dyn_eval(m, "E14 node:vm");
     }
 
-    // R-HOSTREPORT: a process listener ("uncaughtException",
-    // "unhandledRejection": os_process_emitter.rs
-    // `emit_process_uncaught_exception`, promise/rejection.rs
-    // `report_unhandled`) is handed what the host reports. A call that may
-    // register one (any event; a computed key may name the method) gives
-    // the report to unknown code, as the listener is.
+    // R-PROCLISTEN: a call that may register a process listener (a
+    // computed key may name the method) hands the listener what the host
+    // passes for its event (`process_listener_registered`).
     if ns == BuiltinNs::Process
         && match name {
             None => true,
@@ -314,9 +403,44 @@ pub(in crate::builtins) fn ns_method_inner(
                 stream_write(m, ns, call)
             })
         }
-        (BuiltinNs::Stdout | BuiltinNs::Stderr | BuiltinNs::Stdin, n) => {
+        // STDOUT-CHAIN: `process.stdout` / `process.stderr` is one of two
+        // layouts (`members::stdio_layouts`). A key they do not hold alike
+        // calls each layout's value: none where the layout lacks the key or
+        // holds a primitive (TypeError, ECMA-262 7.3.13 Call), the declared
+        // effects of the realm function it holds, an unknown call where the
+        // realm declares none.
+        (BuiltinNs::Stdout | BuiltinNs::Stderr, n)
+            if !matches!(members::ns_member(ns, n), Some(Some(_)))
+                && members::stdio_layouts(ns, n).is_some() =>
+        {
+            let (_, layouts) = members::stdio_layouts(ns, n).expect("guarded");
             host_call(m, ns, n, n, call, |m| {
-                unknown_method_proto(m, call, &format!("argument of host {ns:?}.{n}"), None, true)
+                for has in layouts {
+                    stdio_layout_call(m, ns, n, has, call);
+                }
+            })
+        }
+        // A stream method whose effects the runtime declares at its body
+        // (`process.stdout.emit`: `process_stream_emit_stub` calls no listener,
+        // keeps no argument and returns true) runs that declaration.
+        (BuiltinNs::Stdout | BuiltinNs::Stderr | BuiltinNs::Stdin, n) => {
+            let stream = match ns {
+                BuiltinNs::Stdout => "stdout",
+                BuiltinNs::Stderr => "stderr",
+                _ => "stdin",
+            };
+            let declared = (!m.unit_mode)
+                .then(|| effects::declared_static(&format!("process.{stream}.{n}")))
+                .flatten();
+            host_call(m, ns, n, n, call, |m| match declared {
+                Some(e) => effects::run_function(m, e, call),
+                None => unknown_method_proto(
+                    m,
+                    call,
+                    &format!("argument of host {ns:?}.{n}"),
+                    None,
+                    true,
+                ),
             })
         }
         (BuiltinNs::Other, "setTimeout" | "setInterval" | "setImmediate" | "queueMicrotask") => {
@@ -334,8 +458,10 @@ pub(in crate::builtins) fn ns_method_inner(
         // Function constructor does. Without the interpreter it runs no
         // program code.
         (BuiltinNs::Other, "eval") if m.interp_linked => {
-            set_dyn_eval(m, "E14 indirect eval call");
-            unknown_method(m, call, "E14 dynamic code");
+            if !indirect_eval(m, call) {
+                set_dyn_eval(m, "E14 indirect eval call");
+                unknown_method(m, call, "E14 dynamic code");
+            }
         }
         // The runtime's `gc([force])`: the argument is ignored.
         (BuiltinNs::Other, "gc") => ret_prim(m, call, prim::UNDEF),
@@ -465,7 +591,13 @@ pub(in crate::builtins) fn ns_method_inner(
             // Own enumerable values only (EnumerableOwnProperties): no
             // inherited member is among them.
             if let Some(o) = arg(m, call, 0) {
-                m.cons(o, Cons::OwnValues { dst: fa });
+                m.cons(
+                    o,
+                    Cons::OwnValues {
+                        dst: fa,
+                        region: m.thrown,
+                    },
+                );
             }
             m.add_prim(fa, prim::STR);
             ret_tok(m, call, arr);
@@ -487,7 +619,13 @@ pub(in crate::builtins) fn ns_method_inner(
                 let k0 = m.index_slot(pair, 0);
                 m.edge(ks, k0);
                 let vs = m.node_l("ownvalues");
-                m.cons(o, Cons::OwnValues { dst: vs });
+                m.cons(
+                    o,
+                    Cons::OwnValues {
+                        dst: vs,
+                        region: m.thrown,
+                    },
+                );
                 let v1 = m.index_slot(pair, 1);
                 m.edge(vs, v1);
                 m.add_tok(fa, pair);
@@ -578,6 +716,7 @@ pub(in crate::builtins) fn ns_method_inner(
                         Cons::Load {
                             key: ek,
                             dst: inner,
+                            region: m.thrown,
                         },
                     );
                     m.cons(inner, Cons::Spread { into: t, site });
@@ -627,13 +766,21 @@ pub(in crate::builtins) fn ns_method_inner(
             }
             let ek = m.elem_key();
             for &s in &c.spread {
-                m.cons(s, Cons::Load { key: ek, dst: subs });
+                m.cons(
+                    s,
+                    Cons::Load {
+                        key: ek,
+                        dst: subs,
+                        region: m.thrown,
+                    },
+                );
                 if c.args.is_empty() {
                     m.cons(
                         s,
                         Cons::Load {
                             key: ek,
                             dst: cooked,
+                            region: m.thrown,
                         },
                     );
                 }
@@ -655,6 +802,33 @@ pub(in crate::builtins) fn ns_method_inner(
                 let pb = site_tmpl(m, call, "primbox");
                 ret_tok(m, call, pb);
             }
+        }
+        // Rule SYMFOR-CALL (ECMA-262 20.4.2.2, the GlobalSymbolRegistry):
+        // `Symbol.for(key)` is ToString(key), then the one registry Symbol
+        // for that String: a Symbol, never a String or `undefined`. A
+        // constant key (`Model::call_lit`, ToString of a primitive constant)
+        // names it (rule SYM-ID, `@@__perry_sf_<key>`, the identity the
+        // HIR's `Expr::SymbolFor` gets in `Gen::symbol_kids`): the same key
+        // gives the same Symbol, another key another one. A computed key
+        // gives a Symbol of unknown identity.
+        (BuiltinNs::Symbol, "for") if !m.symfor_sabotage => {
+            implicit_args(m, call, "ToString", Protocol::ToPrimitive);
+            let ret = m.calls[call as usize].ret;
+            match m.call_lit.get(&call).copied() {
+                Some(a) => {
+                    let name = format!("{}{}", crate::model::SF_PREFIX, &m.atoms[a as usize]);
+                    let sy = m.atom(&name);
+                    let syms = m.str_set(&[sy]);
+                    m.add_sy(ret, &[], prim::SYMBOL, STRS_NONE, syms);
+                }
+                None => m.add_prim(ret, prim::SYMBOL),
+            }
+        }
+        // `Symbol.keyFor(sym)` (20.4.2.6): the registry key of a registered
+        // Symbol, else `undefined`; a non-Symbol argument throws a TypeError
+        // with no conversion. It returns no Symbol.
+        (BuiltinNs::Symbol, "keyFor") if !m.symfor_sabotage => {
+            ret_prim(m, call, prim::STR | prim::UNDEF);
         }
         (BuiltinNs::Symbol, _) => {
             implicit_args(m, call, "ToString", Protocol::ToPrimitive);
@@ -694,8 +868,11 @@ pub(in crate::builtins) fn ns_method_inner(
         }
         // `Function.call(t, ...)` is the constructor's call on the rest.
         (BuiltinNs::Function, "call") if !function_ctor_runs_code(m, call, 1, false) => {}
+        // `Function.call(t, ...)`: the constructor runs on the rest (DYN-SRC).
+        (BuiltinNs::Function, "call")
+            if dynamic_function(m, call, 1, "E14 Function(...) value call") => {}
         (BuiltinNs::Function, "call" | "apply" | "bind") => {
-            // `Function.call(...)`: the Function constructor runs (E14).
+            // `Function.apply`/`bind`: the Function constructor runs (E14).
             set_dyn_eval(m, "E14 Function(...) value call");
             unknown_method(m, call, "E14 dynamic code");
         }
@@ -751,6 +928,22 @@ pub(in crate::builtins) fn ns_method_inner(
                 m,
                 call,
                 "argument of builtin node:async_hooks.createHook",
+                None,
+                true,
+            )
+        }
+        // A reached call of the native `executionAsyncResource`: inside a
+        // resource's scope it returns that resource (perry-runtime
+        // `swap_resource_value`, node's `executionAsyncResource()`), so every
+        // value declared `async_resource` may come back to the program
+        // through a call whose result is unknown: they escape as they do to
+        // an enabled hook's `init`.
+        (BuiltinNs::Module("node:async_hooks"), "executionAsyncResource") => {
+            async_hook_may_run(m, "a reached call of async_hooks.executionAsyncResource");
+            unknown_method_proto(
+                m,
+                call,
+                "argument of builtin node:async_hooks.executionAsyncResource",
                 None,
                 true,
             )
@@ -827,4 +1020,28 @@ fn statics_ignore_this(ns: BuiltinNs) -> bool {
         ns,
         BuiltinNs::Object | BuiltinNs::Reflect | BuiltinNs::Math | BuiltinNs::Json
     )
+}
+
+/// STDOUT-CHAIN: a call of what one layout of a stdio write stream holds
+/// under `n` (`members::stdio_layouts`).
+fn stdio_layout_call(m: &mut Model, ns: BuiltinNs, n: &str, has: members::StdioHas, call: CallId) {
+    use perry_hir::realm_manifest::RealmOwnValue as V;
+    let why = format!("argument of host {ns:?}.{n}");
+    match has {
+        members::StdioHas::Absent | members::StdioHas::TtyOwn(members::Mem::Prim(_)) => {}
+        members::StdioHas::Realm(p, _) => match p.value {
+            V::Undefined | V::Null | V::Boolean | V::Number | V::String | V::Symbol => {}
+            // A method of the TTY chain (`node:stream.Readable.prototype.pause`)
+            // runs its prototype declaration where the runtime makes one.
+            V::Reference(r) => match (!m.unit_mode)
+                .then(|| effects::declared_static(r).or_else(|| effects::declared_proto_method(r)))
+                .flatten()
+            {
+                Some(e) => effects::run_function(m, e, call),
+                None => unknown_method_proto(m, call, &why, None, true),
+            },
+            _ => unknown_method_proto(m, call, &why, None, true),
+        },
+        _ => unknown_method_proto(m, call, &why, None, true),
+    }
 }

@@ -81,26 +81,30 @@ fn a_shaped_key_keeps_the_own_guard_closed() {
     assert_eq!(esc(&pre, "extend({ a: { k: 1 } }, src).b"), None);
 }
 
-/// Control: a return of an unknown string keeps the any-key read.
+/// A return of an unknown string reads by name only (owner 2026-11-24 #1,
+/// the runtime reads protocol keys by name; DEC 250 locks the intrinsic
+/// prototypes): no `__proto__` store hazard, so nothing escapes (was E6).
 #[test]
 fn a_key_function_with_an_unknown_return_still_finds_inherited_members() {
     let f = key_fn(&["\"yieldType\"", "String(Math.random())"]);
     let e = esc(&f, READ);
-    assert!(e.as_deref().is_some_and(|e| e.contains("E6")), "{e:?}");
+    assert_eq!(e, None);
 }
 
-/// Control: a returned name of an Object.prototype member is read there.
+/// A returned name of an Object.prototype member is read there by name
+/// (owner 2026-11-24 #1; E20 dropped): nothing escapes (was E6).
 #[test]
 fn a_key_function_returning_constructor_finds_object() {
     let f = key_fn(&["\"yieldType\"", "\"constructor\""]);
     let e = esc(&f, READ);
-    assert!(e.as_deref().is_some_and(|e| e.contains("E6")), "{e:?}");
+    assert_eq!(e, None);
 }
 
-/// Control: an async function's call is a promise, no String.
+/// An async function's call is a promise, no String; the read is by name
+/// only (owner 2026-11-24 #1): nothing escapes (was E6).
 #[test]
 fn an_async_key_function_has_no_shape() {
     let f = "async function keyOf(k: number) { return \"yieldType\"; }";
     let e = esc(f, "it[keyOf(1) as any]");
-    assert!(e.as_deref().is_some_and(|e| e.contains("E6")), "{e:?}");
+    assert_eq!(e, None);
 }

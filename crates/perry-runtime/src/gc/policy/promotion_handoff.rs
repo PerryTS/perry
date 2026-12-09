@@ -228,3 +228,14 @@ pub(in crate::gc) fn note_copying_minor_young_survival(survival_permille: u64) {
     let survived = pacing_old_in_use_bytes();
     GC_LAST_FULL_OLD_IN_USE_BYTES.with(|bytes| bytes.set(bytes.get().max(survived)));
 }
+
+/// P2 (GCPROMO1): a mark-sweep's Eden census measured the young generation
+/// below the retaining survival, so the latch a fully-live minor armed no
+/// longer describes the heap and is cleared, as a copying minor measuring the
+/// same ratio would clear it. A census at or above it changes nothing: arming
+/// the latch and re-baselining stay with the copying minor.
+pub(in crate::gc) fn note_sweep_measured_young_survival_for_pacing(survival_permille: u64) {
+    if survival_permille < MAJOR_PACING_RETAINING_SURVIVAL_PERMILLE {
+        GC_MAJOR_PACING_RETAINING.with(|c| c.set(false));
+    }
+}

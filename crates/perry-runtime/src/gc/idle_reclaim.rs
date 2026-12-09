@@ -243,16 +243,17 @@ crate::perry_thread_local! {
     static TEST_WORK_CHARGE_MS: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
-/// Rotate the work window if a second has passed; report whether the cap is
-/// already spent for this one.
-fn work_capped(now: u64) -> bool {
+/// Rotate the work window if a second has passed; when the cap is already
+/// spent for this one, the time left until it rotates.
+fn work_capped(now: u64) -> Option<u64> {
     STATE.with(|s| {
         let mut st = s.borrow_mut();
         if now.saturating_sub(st.work_window_start_ms) >= 1_000 {
             st.work_window_start_ms = now;
             st.work_in_window_ms = 0;
         }
-        st.work_in_window_ms >= IDLE_RECLAIM_MAX_WORK_MS_PER_SECOND
+        (st.work_in_window_ms >= IDLE_RECLAIM_MAX_WORK_MS_PER_SECOND)
+            .then(|| (st.work_window_start_ms + 1_000).saturating_sub(now).max(1))
     })
 }
 
@@ -291,6 +292,14 @@ static POST_PURGES: AtomicU64 = AtomicU64::new(0);
 /// collected. Counted so a test can assert WHICH arm started a full — the
 /// attempt count alone cannot tell the two apart.
 static IDLE_ELAPSED_STARTS: AtomicU64 = AtomicU64::new(0);
+/// Owed old-reclaim fulls the park opened (R-PARK-OWED, IDLEFULL1). Not reducer
+/// attempts: the cycle is the pacer's (OldGenBytes), started early.
+static PARK_OWED_STARTS: AtomicU64 = AtomicU64::new(0);
+
+/// Owed old-reclaim fulls the park opened in this process.
+pub fn idle_reclaim_park_owed_starts() -> u64 {
+    PARK_OWED_STARTS.load(Ordering::Relaxed)
+}
 
 /// Reducer fulls started in this process.
 pub fn idle_reclaim_attempts() -> u64 {
@@ -564,9 +573,12 @@ fn drive_active_cycle(deadline_ms: u64) -> ParkVerdict {
         if before >= deadline_ms {
             return ParkVerdict::Resume;
         }
-        if work_capped(before) {
+        if let Some(window_left) = work_capped(before) {
+            // Park until the window rotates, not for the whole timer budget: a
+            // 2 s sleep then gets its half core of collector work in each of
+            // its seconds instead of only in the first (IDLEFULL1).
             WORK_CAPPED.fetch_add(1, Ordering::Relaxed);
-            return ParkVerdict::Park(deadline_ms - before);
+            return ParkVerdict::Park((deadline_ms - before).min(window_left));
         }
         #[cfg(test)]
         if let Some(left) = slices_left.as_mut() {
@@ -629,6 +641,21 @@ pub(crate) fn park_hook(budget_ms: u64) -> ParkVerdict {
     if super::idle_compact::maybe_compact(now) {
         return ParkVerdict::Resume;
     }
+    // R-PARK-OWED (IDLEFULL1): old reclaim owed now, or owed by the next
+    // activity period, is paid here in slices rather than by a synchronous full
+    // inside that period. Not a reducer attempt: none of the reducer's gates
+    // (quiet, rate, backoff) apply, and its completion is an external
+    // collection, which restarts the reducer's quiet window.
+    if let Some(why) = policy::gc_park_try_start_old_reclaim() {
+        PARK_OWED_STARTS.fetch_add(1, Ordering::Relaxed);
+        if diagnostic_hooks::enabled() {
+            eprintln!(
+                "[gc-idle-reclaim] park-owed start why={why} old_in_use={} budget_ms={budget_ms}",
+                old_gen_occupancy()
+            );
+        }
+        return drive_active_cycle(deadline);
+    }
     let Some(reason) = start_reason(now) else {
         return ParkVerdict::Park(budget_ms);
     };
@@ -645,7 +672,7 @@ pub(super) fn emit_diag() {
     eprintln!(
         "[gc-idle-reclaim] enabled={} attempts={} completions={} productive={} freed_bytes={} \
          old_reclaimed_bytes={} slices={} yields={} start_blocked={} work_capped={} post_purges={} \
-         backoff_shift={}",
+         backoff_shift={} park_owed_starts={}",
         idle_reclaim_enabled(),
         idle_reclaim_attempts(),
         idle_reclaim_completions(),
@@ -658,6 +685,7 @@ pub(super) fn emit_diag() {
         idle_reclaim_work_capped(),
         idle_reclaim_post_purges(),
         idle_reclaim_backoff_shift(),
+        idle_reclaim_park_owed_starts(),
     );
 }
 

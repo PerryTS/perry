@@ -41,6 +41,15 @@ impl Model {
                 }
                 // What the walk's accessors throw reaches each site's region.
                 let rn = self.node_l("walk-raise");
+                // FB-WALK-SITE: the sites wait for the walk's first value.
+                if self.fb_walk && !self.unit_mode {
+                    for w in [n, rn] {
+                        if w != n || kind != 1 {
+                            self.walk_live_pending.insert(w, Vec::new());
+                            self.cons(w, Cons::WalkLive);
+                        }
+                    }
+                }
                 self.walk_nodes.insert((origin, t, key, kind), (n, rn));
                 ((n, rn), true)
             }
@@ -51,7 +60,7 @@ impl Model {
             ChainAct::Lookup { .. } => NO_NODE,
         };
         if region != NO_NODE {
-            self.edge(rn, region);
+            self.walk_edge(rn, region);
         }
         match act {
             ChainAct::Load(dst, _) | ChainAct::Lookup { dst, .. } => {
@@ -60,7 +69,7 @@ impl Model {
                         d.acc_src.entry(n).or_insert(origin);
                     }
                 }
-                self.edge(n, dst)
+                self.walk_edge(n, dst)
             }
             ChainAct::Store(src, _) => match self.walk_store_pending.get_mut(&n) {
                 Some(v) => v.push(src),
@@ -131,6 +140,25 @@ impl Model {
         self.cons(s, Cons::VisitStop { origin, key, act });
     }
 
+    /// FB-WALK-SITE: walk node `n`'s edge to site node `dst`, made now if
+    /// `n` already holds a value, else when it first does (`walk_live`).
+    fn walk_edge(&mut self, n: NodeId, dst: NodeId) {
+        match self.walk_live_pending.get_mut(&n) {
+            Some(v) => v.push(dst),
+            None => self.edge(n, dst),
+        }
+    }
+
+    /// FB-WALK-SITE: walk node `n` holds its first value: the site edges
+    /// it waited with are made, and it feeds its sites from now on.
+    pub(crate) fn walk_live(&mut self, n: NodeId) {
+        if let Some(dsts) = self.walk_live_pending.remove(&n) {
+            for dst in dsts {
+                self.edge(n, dst);
+            }
+        }
+    }
+
     /// A store walk found a consumer: its sites' sources flow from now on.
     pub(super) fn store_live(&mut self, n: NodeId) {
         if let Some(srcs) = self.walk_store_pending.remove(&n) {
@@ -196,7 +224,7 @@ impl Model {
     pub(super) fn chain_from(&mut self, origin: Tok, t: Tok, key: Key, act: ChainAct) {
         // Own accessors of `t` itself (object-literal getters/setters).
         if !matches!(self.toks[t as usize], TokKind::ObjectProto) {
-            self.visits.entry(t).or_default().insert((origin, key, act));
+            self.visit_insert(t, (origin, key, act));
         }
         self.accessor_hit(origin, t, key, act);
         let pn = self.proto_node(t);
@@ -227,6 +255,18 @@ impl Model {
                 }
             }
             return;
+        }
+        // HOSTINDEX: a legacy platform object on the chain answers from its
+        // indexed and named properties first (OrdinaryGet calls its
+        // [[GetOwnProperty]], WebIDL §3.9.1); its own chain follows.
+        match act {
+            ChainAct::Load(dst, _) => crate::host::legacy::load(self, p, key, dst),
+            ChainAct::Call(call) => {
+                let n = self.node_l("host-legacy-chain");
+                crate::host::legacy::load(self, p, key, n);
+                self.bind_via(n, call, origin);
+            }
+            ChainAct::Store(..) | ChainAct::Lookup { .. } => {}
         }
         for x in self.class_id_holders(origin, p) {
             self.accessor_hit(origin, x, key, act);
@@ -345,10 +385,7 @@ impl Model {
             ChainAct::Store(_, _) => {}
         }
         if !self.needs_accessor_walk(key) {
-            self.visits
-                .entry(start)
-                .or_default()
-                .insert((origin, key, act));
+            self.visit_insert(start, (origin, key, act));
         }
         match key {
             Key::Named(_) if self.needs_accessor_walk(key) => {

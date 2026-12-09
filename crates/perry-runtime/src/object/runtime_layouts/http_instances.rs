@@ -175,7 +175,7 @@ runtime_layout!(SERVER_RESPONSE, 0x53490007, 0, &raw const SERVER_RESPONSE_PROTO
     HI_ATOM_REQ: (arg(0)) @ response_slot::REQ,
     HI_ATOM_U_SENT100: (prim(bool)) @ response_slot::SENT100,
     HI_ATOM_U_EXPECT_CONTINUE: (prim(bool)) @ response_slot::EXPECT_CONTINUE,
-    HI_ATOM_U_MAX_REQUESTS_PER_SOCKET: (prim(num)) @ response_slot::MAX_REQUESTS_PER_SOCKET => OPT,
+    HI_ATOM_U_MAX_REQUESTS_PER_SOCKET: (field(arg(0), maxRequestsPerSocket) | prim(num)) @ response_slot::MAX_REQUESTS_PER_SOCKET => OPT,
     NP_ATOM_U_EVENTS_COUNT: (prim(num)) @ emitter_slot::EVENTS_COUNT => OPT,
     NP_ATOM_STATUS_MESSAGE: (prim(str)) @ response_slot::STATUS_MESSAGE => OPT,
     NP_ATOM_STATUS_CODE: (prim(num)) @ response_slot::STATUS_CODE => OPT,
@@ -305,3 +305,154 @@ runtime_layout!(INCOMING_MESSAGE, 0x53490009, 0, &raw const INCOMING_MESSAGE_PRO
     // The first listener's (EventEmitter).
     NP_ATOM_U_EVENTS_COUNT: (prim(num)) @ emitter_slot::EVENTS_COUNT => OPT,
 ], realm = ["node:http.IncomingMessage", "node:http.IncomingMessage.prototype"]);
+
+// node:http.Server stores its HTTP options, calls net.Server, then installs
+// the request and transport listeners and its remaining fields.
+runtime_atom!(
+    HS_ATOM_MAX_HEADER_SIZE,
+    "maxHeaderSize",
+    "6d617848656164657253697a65"
+);
+runtime_atom!(
+    HS_ATOM_INSECURE_HTTP_PARSER,
+    "insecureHTTPParser",
+    "696e73656375726548545450506172736572"
+);
+runtime_atom!(
+    HS_ATOM_HTTP_VALIDATION,
+    "httpValidation",
+    "6874747056616c69646174696f6e"
+);
+runtime_atom!(
+    HS_ATOM_REQUEST_TIMEOUT,
+    "requestTimeout",
+    "7265717565737454696d656f7574"
+);
+runtime_atom!(
+    HS_ATOM_HEADERS_TIMEOUT,
+    "headersTimeout",
+    "6865616465727354696d656f7574"
+);
+runtime_atom!(
+    HS_ATOM_KEEP_ALIVE_TIMEOUT,
+    "keepAliveTimeout",
+    "6b656570416c69766554696d656f7574"
+);
+runtime_atom!(
+    HS_ATOM_KEEP_ALIVE_TIMEOUT_BUFFER,
+    "keepAliveTimeoutBuffer",
+    "6b656570416c69766554696d656f7574427566666572"
+);
+runtime_atom!(
+    HS_ATOM_CONNECTIONS_CHECKING_INTERVAL,
+    "connectionsCheckingInterval",
+    "636f6e6e656374696f6e73436865636b696e67496e74657276616c"
+);
+runtime_atom!(
+    HS_ATOM_REQUIRE_HOST_HEADER,
+    "requireHostHeader",
+    "72657175697265486f7374486561646572"
+);
+runtime_atom!(
+    HS_ATOM_REJECT_NON_STANDARD_BODY_WRITES,
+    "rejectNonStandardBodyWrites",
+    "72656a6563744e6f6e5374616e64617264426f6479577269746573"
+);
+runtime_atom!(
+    HS_ATOM_SHOULD_UPGRADE_CALLBACK,
+    "shouldUpgradeCallback",
+    "73686f756c645570677261646543616c6c6261636b"
+);
+runtime_atom!(
+    HS_ATOM_U_CONNECTIONS,
+    "_connections",
+    "5f636f6e6e656374696f6e73"
+);
+runtime_atom!(HS_ATOM_U_HANDLE, "_handle", "5f68616e646c65");
+runtime_atom!(
+    HS_ATOM_U_USING_WORKERS,
+    "_usingWorkers",
+    "5f7573696e67576f726b657273"
+);
+runtime_atom!(HS_ATOM_U_WORKERS, "_workers", "5f776f726b657273");
+runtime_atom!(HS_ATOM_U_UNREF, "_unref", "5f756e726566");
+runtime_atom!(
+    HS_ATOM_U_LISTENING_ID,
+    "_listeningId",
+    "5f6c697374656e696e674964"
+);
+runtime_atom!(
+    HS_ATOM_PAUSE_ON_CONNECT,
+    "pauseOnConnect",
+    "70617573654f6e436f6e6e656374"
+);
+runtime_atom!(HS_ATOM_NO_DELAY, "noDelay", "6e6f44656c6179");
+runtime_atom!(reuse HS_ATOM_HIGH_WATER_MARK, "highWaterMark", "6869676857617465724d61726b");
+runtime_atom!(
+    HS_ATOM_HTTP_ALLOW_HALF_OPEN,
+    "httpAllowHalfOpen",
+    "68747470416c6c6f7748616c664f70656e"
+);
+runtime_atom!(HS_ATOM_TIMEOUT, "timeout", "74696d656f7574");
+runtime_atom!(
+    HS_ATOM_MAX_HEADERS_COUNT,
+    "maxHeadersCount",
+    "6d617848656164657273436f756e74"
+);
+runtime_atom!(
+    HS_ATOM_MAX_REQUESTS_PER_SOCKET,
+    "maxRequestsPerSocket",
+    "6d61785265717565737473506572536f636b6574"
+);
+
+runtime_atom!(reuse HS_ATOM_KEEP_ALIVE, "keepAlive", "6b656570416c697665");
+runtime_atom!(reuse HS_ATOM_KEEP_ALIVE_INITIAL_DELAY, "keepAliveInitialDelay", "6b656570416c697665496e697469616c44656c6179");
+
+runtime_prototype_family!(HTTP_SERVER_PROTO_FAMILY = INTRINSIC_SERIAL_HTTP_SERVER_PROTOTYPE,);
+const PRIVATE_CHILD: u8 = crate::object::key_attrs::PRIVATE_FIELD_ENTRY | OPT;
+
+runtime_layout!(HTTP_SERVER, 0x5349000A, 0, &raw const HTTP_SERVER_PROTO_FAMILY, [
+    NP_SYMBOL_HTTP_TRANSPORT: (fresh(Object.prototype)) => PRIVATE_CHILD,
+    NP_SYMBOL_NATIVE_PAYLOAD => PAYLOAD_SLOT,
+    NP_SYMBOL_HTTP_SERVER_STATE: (fresh(Object.prototype)) => PRIVATE_CHILD,
+    // server/constructor.rs `with_options`: `options.IncomingMessage ||
+    // IncomingMessage` (node's `storeHTTPOptions`).
+    NP_SYMBOL_HTTP_INCOMING_MESSAGE: (or(field(arg(0), IncomingMessage), native("node:http.IncomingMessage"))) => OPT,
+    NP_SYMBOL_HTTP_SERVER_RESPONSE: (or(field(arg(0), ServerResponse), native("node:http.ServerResponse"))) => OPT,
+    HS_ATOM_MAX_HEADER_SIZE: (prim(num | undefined)) => OPT,
+    NP_SYMBOL_HTTP_OPTIMIZE_EMPTY_REQUESTS: (prim(bool)) => OPT,
+    HS_ATOM_INSECURE_HTTP_PARSER: (prim(bool | undefined)) => OPT,
+    HS_ATOM_HTTP_VALIDATION: (prim(str | undefined)) => OPT,
+    HS_ATOM_REQUEST_TIMEOUT: (prim(num)) => OPT,
+    HS_ATOM_HEADERS_TIMEOUT: (prim(num)) => OPT,
+    HS_ATOM_KEEP_ALIVE_TIMEOUT: (prim(num)) => OPT,
+    HS_ATOM_KEEP_ALIVE_TIMEOUT_BUFFER: (prim(num)) => OPT,
+    HS_ATOM_CONNECTIONS_CHECKING_INTERVAL: (prim(num)) => OPT,
+    HS_ATOM_REQUIRE_HOST_HEADER: (prim(bool)) => OPT,
+    HI_ATOM_JOIN_DUPLICATE_HEADERS: (prim(bool | undefined)) => OPT,
+    HS_ATOM_REJECT_NON_STANDARD_BODY_WRITES: (prim(bool)) => OPT,
+    HS_ATOM_SHOULD_UPGRADE_CALLBACK: (field(arg(0), shouldUpgradeCallback) | native("%HttpServerShouldUpgrade%")) => OPT,
+    NP_ATOM_U_EVENTS: (fresh(null)) => OPT,
+    NP_ATOM_U_EVENTS_COUNT: (prim(num)) => OPT,
+    NP_SYMBOL_SHAPE_MODE: (prim(bool)) => OPT,
+    NP_ATOM_U_MAX_LISTENERS: (prim(undefined | num)) => OPT,
+    NP_SYMBOL_K_CAPTURE: (prim(bool) | field(field(native("node:events.EventEmitter"), prototype), symbol(NP_SYMBOL_K_CAPTURE))) => OPT,
+    HS_ATOM_U_CONNECTIONS: (prim(num)) => OPT,
+    NP_SYMBOL_NET_ASYNC_ID: (prim(num)) => OPT,
+    HS_ATOM_U_HANDLE: (prim(null)) => OPT,
+    HS_ATOM_U_USING_WORKERS: (prim(bool)) => OPT,
+    HS_ATOM_U_WORKERS: (fresh(Array.prototype)) => OPT,
+    HS_ATOM_U_UNREF: (prim(bool)) => OPT,
+    HS_ATOM_U_LISTENING_ID: (prim(num)) => OPT,
+    SI_ATOM_ALLOW_HALF_OPEN: (prim(bool)) => OPT,
+    HS_ATOM_PAUSE_ON_CONNECT: (prim(bool)) => OPT,
+    HS_ATOM_NO_DELAY: (prim(bool)) => OPT,
+    HS_ATOM_KEEP_ALIVE: (prim(bool)) => OPT,
+    HS_ATOM_KEEP_ALIVE_INITIAL_DELAY: (prim(num)) => OPT,
+    HS_ATOM_HIGH_WATER_MARK: (prim(num)) => OPT,
+    HS_ATOM_HTTP_ALLOW_HALF_OPEN: (prim(bool)) => OPT,
+    HS_ATOM_TIMEOUT: (prim(num)) => OPT,
+    HS_ATOM_MAX_HEADERS_COUNT: (prim(null)) => OPT,
+    HS_ATOM_MAX_REQUESTS_PER_SOCKET: (prim(num)) => OPT,
+    NP_SYMBOL_HTTP_UNIQUE_HEADERS: (fresh(Set.prototype) | prim(null)) => OPT,
+], realm = ["node:http.Server", "node:http.createServer"]);

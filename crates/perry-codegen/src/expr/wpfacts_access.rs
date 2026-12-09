@@ -57,7 +57,6 @@ pub(crate) const WPF_MAYBE_ABSENT: u32 = 8;
 
 /// Kind-mask bits (`perry_wpfacts::KindFact::mask`).
 const K_NUM: u16 = 1;
-const K_STR: u16 = 2;
 const K_OBJ: u16 = 128;
 /// Kinds whose values can carry a heap pointer: string, bigint, symbol,
 /// object.
@@ -122,10 +121,6 @@ pub(crate) struct FieldProof {
     /// observes (`ElisionFacts::zero_tolerant_fields`); the field-rep
     /// witness admits it.
     pub num_zero_ok: bool,
-    /// Every class's field holds, as Strings, only program string
-    /// literals' values (`ElisionFacts::literal_string_fields`): what an
-    /// unguarded store writes there is one (`expr::literal_strings`).
-    pub literal_strings: bool,
     /// Every class's field holds only Booleans
     /// (`ElisionFacts::boolean_fields`): an unguarded read is `true` or
     /// `false` (`expr::booleans`).
@@ -145,10 +140,6 @@ impl FieldProof {
     /// The site tests the proof at run time and has a generic miss arm.
     pub(crate) fn guarded(&self) -> bool {
         self.checked || self.maybe_absent
-    }
-
-    pub(crate) fn may_hold_string(&self) -> bool {
-        self.kind_mask & K_STR != 0
     }
 
     pub(crate) fn may_hold_pointer(&self) -> bool {
@@ -548,6 +539,15 @@ pub(crate) fn facts_store(
     if recv.checked {
         return Err("guarded field proof is read-only; store/update needs checked semantics");
     }
+    // R-HOLES-TRAIL: an add of the key may come while an earlier key is
+    // absent; the checked route orders it (`FactsField::adds_past_hole`).
+    if recv
+        .class_ids
+        .iter()
+        .any(|&cid| facts.field(cid, property).is_some_and(|f| f.adds_past_hole))
+    {
+        return Err("an add of the key may pass an absent earlier key: checked route orders it");
+    }
     Ok(())
 }
 
@@ -915,13 +915,6 @@ pub(crate) fn prove(
                 .zero_tolerant_fields
                 .contains(&(c, property.to_string()))
         }),
-        literal_strings: !guarded
-            && !maybe_absent
-            && recv.class_ids.iter().all(|&c| {
-                ctx.wpfacts
-                    .literal_string_fields
-                    .contains(&(c, property.to_string()))
-            }),
         booleans: !guarded
             && !maybe_absent
             && !ctx.wpfacts.boolean_fields.is_empty()
@@ -1186,59 +1179,24 @@ pub(crate) fn emit_slot_ptr(
 /// `i32` `arm(slot)` of the receiver's class (§3.7 case 2): the header's
 /// class id against the proof's class ids, constants of the compile. The
 /// last class is the default arm: the proof says the receiver is one of
-/// them. A literal family's objects name class 0 and carry the family's
-/// layout word instead, so that class is also told by the word, as the
-/// guard admits it.
+/// them.
 fn select_by_class(
     ctx: &mut FnCtx<'_>,
     biased: &str,
     p: &FieldProof,
     arm: impl Fn(u32) -> String,
 ) -> String {
-    let n = p.class_ids.len();
-    let words: Vec<Option<String>> = (0..n)
-        .map(|i| {
-            let c = p.class_ids[i];
-            if i + 1 < n
-                && p.slots[i] != p.slots[n - 1]
-                && ctx.program_layouts.literal_families.contains(&c)
-            {
-                crate::lower_call::direct_method_guard::family_layout_id(ctx, c)
-            } else {
-                None
-            }
-        })
-        .collect();
-    select_arms(ctx.block(), biased, &p.class_ids, &p.slots, &words, arm)
-}
-
-fn select_arms(
-    blk: &mut crate::block::LlBlock,
-    biased: &str,
-    class_ids: &[u32],
-    slots: &[u32],
-    family_words: &[Option<String>],
-    arm: impl Fn(u32) -> String,
-) -> String {
+    let blk = ctx.block();
     let hdr = super::receiver_range::emit_field_ptr(blk, biased, 0);
     let cid = blk.load(I32, &hdr);
-    let n = class_ids.len();
-    let mut v = arm(slots[n - 1]);
+    let n = p.class_ids.len();
+    let mut v = arm(p.slots[n - 1]);
     for i in (0..n - 1).rev() {
-        if slots[i] == slots[n - 1] {
+        if p.slots[i] == p.slots[n - 1] {
             continue;
         }
-        let mut eq = blk.icmp_eq(I32, &cid, &class_ids[i].to_string());
-        if let Some(id) = &family_words[i] {
-            let word_ptr = super::receiver_range::emit_field_ptr(blk, biased, 4);
-            let word = blk.load(I32, &word_ptr);
-            let by_word = blk.icmp_eq(I32, &word, id);
-            // 0: the runtime could not register the layout.
-            let registered = blk.icmp_ne(I32, id, "0");
-            let by_word = blk.and(crate::types::I1, &by_word, &registered);
-            eq = blk.or(crate::types::I1, &eq, &by_word);
-        }
-        v = blk.select(crate::types::I1, &eq, I32, &arm(slots[i]), &v);
+        let eq = blk.icmp_eq(I32, &cid, &p.class_ids[i].to_string());
+        v = blk.select(crate::types::I1, &eq, I32, &arm(p.slots[i]), &v);
     }
     v
 }
@@ -1302,6 +1260,19 @@ pub(crate) fn emit_nullish_throw_test(
     if let Some((p, site)) = witness {
         emit_witness(ctx, recv_box, recv_box, property, p, 0, site);
     }
+    emit_complete_read_throw(ctx, &obj_bits, property);
+    ctx.current_block = hit_idx;
+    if let Some(b) = stable_binding(ctx, object) {
+        ctx.wpfacts_tested.push((b, hit_idx));
+    }
+}
+
+/// The nullish edge of a proven read of `property`: the complete read,
+/// which throws the TypeError for `undefined` / `null` (`Cannot read
+/// properties of undefined (reading 'm')`, 6.2.5.5 / 7.1.18) and never
+/// returns; the block ends in `unreachable`. `obj_bits`: the receiver's
+/// bits, nullish on this edge.
+pub(crate) fn emit_complete_read_throw(ctx: &mut FnCtx<'_>, obj_bits: &str, property: &str) {
     let feedback_site_id = super::emit_typed_feedback_register_site(
         ctx,
         super::TypedFeedbackKind::PropertyGet,
@@ -1319,16 +1290,12 @@ pub(crate) fn emit_nullish_throw_test(
         DOUBLE,
         "js_object_get_field_value",
         &[
-            (I64, &obj_bits),
+            (I64, obj_bits),
             (I64, &key_handle),
             (I64, &feedback_site_id),
         ],
     );
     blk.unreachable();
-    ctx.current_block = hit_idx;
-    if let Some(b) = stable_binding(ctx, object) {
-        ctx.wpfacts_tested.push((b, hit_idx));
-    }
 }
 
 /// `object.property` read through a zero-guard proof.
@@ -1356,59 +1323,6 @@ fn prove_absent(ctx: &FnCtx<'_>, object: &Expr, property: &str) -> Option<bool> 
     Some(recv.nullable && !tested_in_block(ctx, object))
 }
 
-/// The one test a nullable receiver keeps: null/undefined go to the
-/// complete site operation, which throws the TypeError and never returns
-/// (the arm ends in `unreachable`); the object arm continues.
-fn emit_nullish_arm(
-    ctx: &mut FnCtx<'_>,
-    object: &Expr,
-    recv_box: &str,
-    property: &str,
-    byte_offset: u32,
-    witness: Option<(&FieldProof, u64)>,
-) {
-    crate::expr::calls::emit_call_location_at(ctx, byte_offset);
-    let hit_idx = ctx.new_block("wpf.get.obj");
-    let miss_idx = ctx.new_block("wpf.get.nullish");
-    let hit_label = ctx.block_label(hit_idx);
-    let miss_label = ctx.block_label(miss_idx);
-    let obj_bits = ctx.block().bitcast_double_to_i64(recv_box);
-    let recv = super::receiver_range::emit_fused_receiver_test(ctx.block(), &obj_bits);
-    ctx.block()
-        .cond_br(&recv.is_object_pointer, &hit_label, &miss_label);
-    ctx.current_block = miss_idx;
-    if let Some((p, site)) = witness {
-        emit_witness(ctx, recv_box, recv_box, property, p, 0, site);
-    }
-    let feedback_site_id = super::emit_typed_feedback_register_site(
-        ctx,
-        super::TypedFeedbackKind::PropertyGet,
-        property,
-        super::TypedFeedbackContract::object_get_by_name(),
-    );
-    let key_idx = ctx.strings.intern(property);
-    let key_handle_global = format!("@{}", ctx.strings.entry(key_idx).handle_global);
-    let blk = ctx.block();
-    let key_box = blk.load(DOUBLE, &key_handle_global);
-    let key_bits = blk.bitcast_double_to_i64(&key_box);
-    let key_handle = blk.and(I64, &key_bits, POINTER_MASK_I64);
-    // A non-object receiver: the complete read throws for nullish.
-    let _ = blk.call(
-        DOUBLE,
-        "js_object_get_field_value",
-        &[
-            (I64, &obj_bits),
-            (I64, &key_handle),
-            (I64, &feedback_site_id),
-        ],
-    );
-    blk.unreachable();
-    ctx.current_block = hit_idx;
-    if let Some(b) = stable_binding(ctx, object) {
-        ctx.wpfacts_tested.push((b, hit_idx));
-    }
-}
-
 pub(crate) fn try_lower_get(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
@@ -1419,7 +1333,7 @@ pub(crate) fn try_lower_get(
         crate::expr::note_site("case1-wpfacts-absent");
         let recv_box = lower_expr(ctx, object)?;
         if nullable {
-            emit_nullish_arm(ctx, object, &recv_box, property, byte_offset, None);
+            emit_nullish_throw_test(ctx, object, &recv_box, property, byte_offset, None);
         }
         return Ok(Some(crate::nanbox::double_literal(f64::from_bits(
             crate::nanbox::TAG_UNDEFINED,

@@ -1429,6 +1429,7 @@ unsafe fn note_lazy_raw_slot(hdr: *mut LazyArrayHeader, slot_addr: usize, child_
 unsafe fn store_lazy_slot(hdr: *mut LazyArrayHeader, i: usize, value_bits: u64) {
     let slot = lazy_slot(hdr, i);
     debug_assert_eq!(*slot, crate::value::TAG_HOLE);
+    crate::gc::satb_pre_store(slot as *const u64);
     // GC_STORE_AUDIT(BARRIERED): owner slot barrier below.
     slot.write(value_bits);
     (*hdr).cached_count += 1;

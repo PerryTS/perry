@@ -415,8 +415,20 @@ impl<'a> Gen<'a> {
                             .m
                             .node_named("reach", || format!("reach-from{j}({})", c.name));
                         self.m.own(q);
-                        self.m.cons(a, Cons::OwnValues { dst: q });
-                        self.m.cons(q, Cons::OwnValues { dst: q });
+                        self.m.cons(
+                            a,
+                            Cons::OwnValues {
+                                dst: q,
+                                region: self.thrown,
+                            },
+                        );
+                        self.m.cons(
+                            q,
+                            Cons::OwnValues {
+                                dst: q,
+                                region: self.thrown,
+                            },
+                        );
                         self.m.edge(q, n);
                     }
                 }
@@ -545,6 +557,7 @@ impl<'a> Gen<'a> {
             Cons::Load {
                 key: crate::model::Key::any(),
                 dst: q,
+                region: self.thrown,
             },
         );
         self.m.cons(
@@ -552,6 +565,7 @@ impl<'a> Gen<'a> {
             Cons::Load {
                 key: crate::model::Key::any(),
                 dst: q,
+                region: self.thrown,
             },
         );
         self.m.edge(q, out);
@@ -581,6 +595,7 @@ impl<'a> Gen<'a> {
             Cons::Load {
                 key: crate::model::Key::Named(a),
                 dst: q,
+                region: self.thrown,
             },
         );
         if !steps.is_empty() {
@@ -603,7 +618,14 @@ impl<'a> Gen<'a> {
                             Some(s) => crate::model::Key::Named(self.m.atom(s)),
                             None => crate::model::Key::any(),
                         };
-                        self.m.cons(cur, Cons::Load { key, dst: n });
+                        self.m.cons(
+                            cur,
+                            Cons::Load {
+                                key,
+                                dst: n,
+                                region: self.thrown,
+                            },
+                        );
                         n
                     }
                 };
@@ -615,7 +637,14 @@ impl<'a> Gen<'a> {
                         .collect(),
                 };
                 for key in keys {
-                    self.m.cons(n, Cons::Load { key, dst: n });
+                    self.m.cons(
+                        n,
+                        Cons::Load {
+                            key,
+                            dst: n,
+                            region: self.thrown,
+                        },
+                    );
                 }
                 cur = n;
             }
@@ -635,8 +664,22 @@ impl<'a> Gen<'a> {
         self.m.own(r);
         self.m.nodes[r as usize].frame = run;
         for key in keys {
-            self.m.cons(q, Cons::Load { key, dst: r });
-            self.m.cons(r, Cons::Load { key, dst: r });
+            self.m.cons(
+                q,
+                Cons::Load {
+                    key,
+                    dst: r,
+                    region: self.thrown,
+                },
+            );
+            self.m.cons(
+                r,
+                Cons::Load {
+                    key,
+                    dst: r,
+                    region: self.thrown,
+                },
+            );
         }
         self.m.edge(r, ret);
     }
@@ -952,12 +995,13 @@ impl<'a> Gen<'a> {
             }
             // The protocols the callee runs on it, each with its own keys.
             for proto in Protocol::of_touches(u) {
+                let ext = self.sync_region();
                 self.m.cons(
                     p,
                     Cons::Implicit {
                         reason: r,
                         proto,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
             }
@@ -1073,7 +1117,14 @@ impl<'a> Gen<'a> {
                             q
                         }
                     };
-                    self.m.cons(p, Cons::Load { key, dst: q });
+                    self.m.cons(
+                        p,
+                        Cons::Load {
+                            key,
+                            dst: q,
+                            region: self.thrown,
+                        },
+                    );
                 } else if ru & MARK_TOUCHES != 0 {
                     let touches = ru & MARK_TOUCHES;
                     let q = match self.reach_touch.iter().find(|&&(b, _)| b == touches) {
@@ -1088,15 +1139,17 @@ impl<'a> Gen<'a> {
                                 Cons::Load {
                                     key: crate::model::Key::any(),
                                     dst: q,
+                                    region: self.thrown,
                                 },
                             );
                             for proto in Protocol::of_touches(touches) {
+                                let ext = self.sync_region();
                                 self.m.cons(
                                     q,
                                     Cons::Implicit {
                                         reason: r,
                                         proto,
-                                        region: self.m.thrown,
+                                        region: ext,
                                     },
                                 );
                             }
@@ -1104,7 +1157,14 @@ impl<'a> Gen<'a> {
                             q
                         }
                     };
-                    self.m.cons(p, Cons::Load { key, dst: q });
+                    self.m.cons(
+                        p,
+                        Cons::Load {
+                            key,
+                            dst: q,
+                            region: self.thrown,
+                        },
+                    );
                 }
             }
         }
@@ -1132,11 +1192,30 @@ impl<'a> Gen<'a> {
             match &fl.via {
                 Some(v) => {
                     let key = crate::model::Key::Named(self.m.atom(v));
-                    self.m.cons(p, Cons::Load { key, dst: q });
+                    self.m.cons(
+                        p,
+                        Cons::Load {
+                            key,
+                            dst: q,
+                            region: self.thrown,
+                        },
+                    );
                 }
                 None => {
-                    self.m.cons(p, Cons::OwnValues { dst: q });
-                    self.m.cons(q, Cons::OwnValues { dst: q });
+                    self.m.cons(
+                        p,
+                        Cons::OwnValues {
+                            dst: q,
+                            region: self.thrown,
+                        },
+                    );
+                    self.m.cons(
+                        q,
+                        Cons::OwnValues {
+                            dst: q,
+                            region: self.thrown,
+                        },
+                    );
                 }
             }
             let src = self.stored_value(

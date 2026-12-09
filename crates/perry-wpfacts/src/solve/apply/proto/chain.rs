@@ -157,6 +157,28 @@ impl Model {
                     self.cons(recv, Cons::Super { start, key, act });
                 }
             }
+            // 28.1.5 step 3: target.[[Get]]( key, Receiver ), one forward
+            // per receiver token (a Proxy target runs its own [[Get]] with
+            // that Receiver, `proxy_get_r`).
+            Cons::ReflectRecv {
+                target,
+                idx,
+                dst,
+                region,
+            } => {
+                for &recv in toks {
+                    self.cons(
+                        target,
+                        Cons::FwdLoad {
+                            key: Key::any(),
+                            idx,
+                            dst,
+                            recv,
+                            region,
+                        },
+                    );
+                }
+            }
             Cons::HolderStep { key, pass, stop } => {
                 for &q in toks {
                     if q == TOP {
@@ -181,13 +203,21 @@ impl Model {
                         continue;
                     }
                     if !matches!(self.toks[h as usize], TokKind::ObjectProto) {
-                        self.visits.entry(h).or_default().insert((origin, key, act));
+                        self.visit_insert(h, (origin, key, act));
                     }
+                    // Rule SYM-ID: a Symbol of known identity is a named
+                    // key; on a holder whose Symbol-keyed accessors were
+                    // defined under a key of unknown identity (the
+                    // any-Symbol descriptor, `install_symbol_accessors`) it
+                    // meets them as a computed Symbol key does
+                    // (`accessor_walk`, `chain_step`).
+                    self.symbol_access(origin, h, key, act);
                     self.accessor_hit(origin, h, key, act);
                 }
             }
             Cons::VisitStop { origin, key, act } => {
                 for &h in toks {
+                    self.symbol_access(origin, h, key, act);
                     self.accessor_hit(origin, h, key, act);
                 }
             }

@@ -100,13 +100,45 @@ pub(crate) fn enum_free_seed(m: &Model, from: Tok) -> bool {
     }
 }
 
+/// GIVEN-OP: the prototypes on the chain of `from` are values: what the
+/// program gave it (`new f()`'s `f.prototype`, `Object.create(p)`, a class
+/// or `extends <value>` parent, a receiver of its classes), or, for an
+/// `Object.create` object, the `Object.prototype` seed. An `ObjectProto`
+/// there is such a value or that seed, and a value holding `ObjectProto` is
+/// %Object.prototype% only (rule OPROTO: every other intrinsic prototype
+/// value carries its own token, `Model::proto_value`'s OPROTO-V included),
+/// none of whose built-in properties is enumerable (ECMA-262 clause 18), so
+/// EnumerateObjectProperties (14.7.5.9) visits there only what the program
+/// wrote. `PERRY_FACTS_GIVENOP=0`: off (a given `ObjectProto` reads in full).
+pub(crate) fn given_chain(m: &Model, from: Tok) -> bool {
+    if std::env::var("PERRY_FACTS_GIVENOP").as_deref() == Ok("0") {
+        return false;
+    }
+    match &m.toks[from as usize] {
+        TokKind::Obj(_, _) if m.virt_protos.contains_key(&from) => true,
+        TokKind::Obj(tm, _) => matches!(
+            m.tmpls[*tm as usize].kind,
+            TmplKind::Class { .. } | TmplKind::FnInst { .. } | TmplKind::ObjCreate { .. }
+        ),
+        TokKind::Proto(tm) => {
+            let tm = &m.tmpls[*tm as usize];
+            tm.parent.is_some() || tm.native_parent.is_some() || tm.parent_value.is_some()
+        }
+        TokKind::ClassObj(tm) => {
+            let tm = &m.tmpls[*tm as usize];
+            tm.parent.is_some() || tm.parent_value.is_some()
+        }
+        _ => false,
+    }
+}
+
 /// ENUM2: what a store into ⊤ may have written under any key onto a
 /// built-in link of an enumerable-key read of the chain of `of`: what a
 /// computed read of that chain finds (`family_any`'s `any_written`).
 pub(crate) fn enum_top_written_any(m: &mut Model, of: Tok, dst: NodeId) {
     let star = m.atom(crate::STAR_KEY);
     if !locked_chain_read(m, of, star) {
-        any_written(m, dst);
+        super::super::native_protocol::enumerable_native_read(m, star, dst);
     }
 }
 
@@ -114,9 +146,7 @@ pub(crate) fn enum_top_written_any(m: &mut Model, of: Tok, dst: NodeId) {
 /// built-in object an enumerable-key read reads (`Model::enum_read_tok`):
 /// the opaque answer once the key is written there, a replay before.
 pub(crate) fn enum_top_written(m: &mut Model, a: Atom, dst: NodeId) {
-    if !intrinsic_miss(m, a, NativeMiss::Load(dst)) {
-        opaque_member(m, dst);
-    }
+    super::super::native_protocol::enumerable_native_read(m, a, dst);
 }
 
 pub(crate) fn builtin_proto_value(m: &mut Model, ns: Option<BuiltinNs>, dst: NodeId) {
@@ -162,15 +192,61 @@ pub(crate) fn ordinary_box(m: &Model, t: Tok) -> bool {
 /// ENUM1: an instance of a language builtin none of whose properties is
 /// enumerable: a `Map`, `Set`, `WeakMap`, `WeakSet` or `Promise` (ECMA-262
 /// 24.1.1.1, 24.2.2.1, 24.3.1.1, 24.4.1.1, 27.2.3.1: OrdinaryCreateFromConstructor
-/// with internal slots only, no own property; the properties of its
-/// prototype are non-enumerable, clause 18). A for-in over it visits only
-/// keys the program wrote on it or its chain, so `o[k]` of that for-in
-/// reads no builtin member. Not an iterator, an Error (the V8 `stack` own
-/// property), a typed array (its indices are enumerable) or a host object.
+/// with internal slots only, no own property), a `Date` (21.4.2.1: the same,
+/// slot [[DateValue]]) or a `RegExp` (22.2.3.1 RegExpAlloc: its one own
+/// property `lastIndex` is defined {[[Enumerable]]: false}); the properties
+/// of its prototype are non-enumerable, accessors included (clause 18). A
+/// for-in over it visits only keys the program wrote on it or its chain
+/// (perry-runtime `js_for_in_keys_value`: a Date's or RegExp's enumerable
+/// expandos), so `o[k]` of that for-in reads no builtin member. Not an
+/// iterator, an Error (except under ENUM-ERROR below), a typed array (its
+/// indices are enumerable) or a host object.
+///
+/// Rule ENUM-ERROR: an Error born at a site the model owns (not a
+/// stand-in, `site: u32::MAX`) too. Its built-in own properties are not
+/// enumerable: `message`, `cause` and an AggregateError's `errors` are made
+/// by CreateNonEnumerableDataPropertyOrThrow (ECMA-262 20.5.1.1 step 3.c,
+/// 20.5.8.1, 20.5.7.1.1), Node's `stack` is a non-enumerable own data
+/// property, a `[[Set]]` of an existing one keeps its attributes
+/// (10.1.9.2), and the members of `Error.prototype` and the NativeError
+/// prototypes are non-enumerable (20.5.3, 20.5.6.3, clause 18). Its
+/// enumerable own keys are those the program created, and for the core
+/// error (`Model::runtime_error`) the host keys the runtime writes
+/// (`code`, `errno`, `syscall`, `path`: its any-key field; `requireStack`:
+/// R-CEOWN), all fields the enumerable read sees. Not the `Error`
+/// constructor (`Error.stackTraceLimit` is enumerable in Node).
+/// `PERRY_FACTS_ENUM_ERROR=0` turns it off.
 pub(crate) fn enum_free_instance(m: &Model, t: Tok) -> bool {
     matches!(m.toks[t as usize], TokKind::Obj(tm, _)
-        if matches!(m.tmpls[tm as usize].kind, TmplKind::BObj { what, .. }
-            if matches!(members::bobj_family(what), Family::Collection | Family::Promise)))
+    if matches!(m.tmpls[tm as usize].kind, TmplKind::BObj { what, site, .. }
+        if match members::bobj_family(what) {
+            Family::Collection | Family::Promise => true,
+            _ if matches!(what, "RegExp" | "Date") => true,
+            Family::Error => site != u32::MAX && enum_error(),
+            _ => false,
+        }))
+}
+
+/// ENUM1: the intrinsic prototype of namespace `ns` holds no enumerable
+/// built-in property: that of an `enum_free_ns` namespace, and under rule
+/// ENUM-ERROR `Error.prototype`, the NativeError prototypes and
+/// `AggregateError.prototype` (ECMA-262 20.5.3, 20.5.6.3, 20.5.7.3: their
+/// `constructor`, `name`, `message` and `toString` are non-enumerable,
+/// clause 18; Node adds none). Not their constructors (`enum_free_ns`):
+/// `Error.stackTraceLimit` is enumerable in Node.
+pub(crate) fn enum_free_proto_ns(ns: BuiltinNs) -> bool {
+    enum_free_ns(ns)
+        || matches!(
+            ns,
+            BuiltinNs::Error | BuiltinNs::NativeError(_) | BuiltinNs::AggregateError
+        ) && enum_error()
+}
+
+/// Rule ENUM-ERROR is on (`enum_free_instance`): an Error's built-in own
+/// properties are born non-enumerable (`Model::error_birth_field`).
+pub(crate) fn enum_error() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PERRY_FACTS_ENUM_ERROR").is_none_or(|v| v != "0"))
 }
 
 /// SKINROOT7: a built-in instance on a chain an enumerable-key read walks
@@ -185,10 +261,10 @@ pub(crate) fn enum_free_instance(m: &Model, t: Tok) -> bool {
 /// - `TypedArray`: own properties are the integer-indexed elements
 ///   (10.4.5.1 [[GetOwnProperty]]: {[[Enumerable]]: true}, a Number or
 ///   BigInt, 10.4.5.15 TypedArrayGetElement), nothing else (23.2.5.1);
-/// - the `enum_free_instance` kinds (Map, Set, WeakMap, WeakSet, Promise).
+/// - the `enum_free_instance` kinds (Map, Set, WeakMap, WeakSet, Promise,
+///   Date, RegExp, an Error under ENUM-ERROR).
 /// Not a host `Buffer` (Node's `Buffer.prototype` members are enumerable),
-/// not an Error, not a Date or RegExp (their prototype link is a
-/// `NativeProto` that `enum_free_ns` does not name), not a marker (it stands for a caller's value). A prototype
+/// not a marker (it stands for a caller's value). A prototype
 /// the program gave the instance is the next link (`proto_node`); a
 /// program-made member of the built-in prototype is `enum_top_written`.
 pub(crate) fn enum_free_link_obj(m: &Model, t: Tok) -> bool {

@@ -48,6 +48,23 @@ fn with_env<R>(cid: u32, f: impl FnOnce(&mut ClassEnv) -> R) -> R {
     })
 }
 
+/// Forget the owning first evaluation of the guarded class environments of
+/// the class ids in `[begin, end)`: their next evaluation owns the slots
+/// again, as on first use. The registered state and slot globals stay (they
+/// are static storage of the image). Returns how many owners were forgotten.
+pub(crate) fn forget_class_env_owners_in_range(begin: u32, end: u32) -> usize {
+    CLASS_ENVS.with(|envs| {
+        let mut forgotten = 0;
+        for (&cid, env) in envs.borrow_mut().iter_mut() {
+            if cid >= begin && cid < end && env.owner != 0 {
+                env.owner = 0;
+                forgotten += 1;
+            }
+        }
+        forgotten
+    })
+}
+
 /// GC root scan for the owner class objects.
 pub fn scan_class_env_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     CLASS_ENVS.with(|envs| {
@@ -84,7 +101,6 @@ unsafe fn store_slot(slot: *mut f64, value: f64) {
         return;
     }
     *slot = value;
-    crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
 }
 
 /// Copy a capture array into the owner's slots.
@@ -148,18 +164,8 @@ pub unsafe extern "C" fn js_class_env_refresh(cid: u32, class_value: f64, caps: 
 /// inherited static runs in its defining evaluation; an instance answers with
 /// its recorded brand's ancestor for `cid`.
 fn member_evaluation(receiver: f64, cid: u32) -> Option<u64> {
-    let lexical = super::field_get_set::current_private_lexical_brand_value(cid);
-    // A frame entered at the template's own class value names its first
-    // evaluation: the owner. Only the frame says so; a static dispatch or a
-    // receiver naming the template still walks to its own evaluation.
-    if lexical.is_some_and(|brand| super::class_ref_id(brand) == Some(cid)) {
-        let owner = with_env(cid, |env| env.owner);
-        if owner != 0 {
-            return Some(owner);
-        }
-    }
     let candidates = [
-        lexical,
+        super::field_get_set::current_private_lexical_brand_value(cid),
         super::static_private_owner_current(),
         Some(receiver),
     ];

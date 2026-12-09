@@ -41,17 +41,6 @@ impl ShadowStackState {
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
 
-    /// The live entries as a mutable slice.
-    #[cfg(test)]
-    #[inline(always)]
-    pub(crate) fn slots_mut(&mut self) -> &mut [ShadowEntry] {
-        if self.ptr.is_null() {
-            return &mut [];
-        }
-        // SAFETY: as [`ShadowStackState::slots`].
-        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
-    }
-
     /// Drop every frame, keeping the buffer. Test/reset helper.
     #[cfg(test)]
     #[inline(always)]
@@ -353,50 +342,6 @@ pub(crate) fn bound_slot_meta(raw: usize) -> usize {
     bound | SLOT_ACTIVE
 }
 
-/// Shade a value that was just stored into a shadow-stack root slot, if any
-/// incremental mark cycle is in flight.
-///
-/// # Why the gate is not a narrowing
-///
-/// [`crate::gc::runtime_write_barrier_root_nanbox`] is an incremental-marking
-/// (root shading) barrier, **not** the generational remembered-set barrier —
-/// old→young edges are logged by the heap-slot barriers
-/// (`runtime_write_barrier_slot` and friends), which this change does not
-/// touch. Its whole body is `incremental_mark_barrier_value`, which reads the
-/// thread-local `INCREMENTAL_MARK_BARRIER_VALID_PTRS` and returns immediately
-/// when it is null.
-///
-/// `PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT` counts the threads whose
-/// thread-local pointer is currently non-null. `incremental_mark_barrier_enable`
-/// increments the count *before* installing the thread-local; disable clears
-/// the thread-local *before* decrementing the count. Thus, on any thread:
-///
-/// > this thread's `VALID_PTRS` is non-null  ⟹  the count is ≥ 1
-///
-/// Therefore a zero count proves this thread's pointer is null, i.e. proves
-/// the call would have returned `false` without doing anything. Skipping it is
-/// observationally identical, not a weaker barrier. A non-zero count is
-/// conservative in the harmless direction: another thread's cycle makes us
-/// take the call, which then observes its own null pointer and returns.
-///
-/// This is the same gate codegen already emits inline around
-/// `js_write_barrier_root_nanbox` for persistent shadow slots
-/// (`perry-codegen/src/expr/shadow_slot.rs::emit_persistent_shadow_root_barrier`);
-/// this makes the runtime entry points agree with it.
-#[inline(always)]
-fn root_shading_barrier(value_bits: u64) {
-    if !crate::gc::incremental_mark_barrier_globally_idle() {
-        shade_root_slot_value(value_bits);
-    }
-}
-
-#[cold]
-#[optimize(size)]
-#[inline(never)]
-fn shade_root_slot_value(value_bits: u64) {
-    crate::gc::runtime_write_barrier_root_nanbox(value_bits);
-}
-
 /// Push a new shadow-stack frame with `slot_count` live-pointer
 /// slots. Slots start zero-initialized (codegen fills them with
 /// NaN-boxed pointer values via `js_shadow_slot_set` /
@@ -609,7 +554,6 @@ pub extern "C" fn js_shadow_slot_set(idx: u32, value: u64) {
             return;
         }
         (*entry).bound = meta | SLOT_ACTIVE;
-        root_shading_barrier(value);
         let bound = (meta & SLOT_PTR_MASK) as *mut u64;
         if !bound.is_null() {
             *bound = value;
@@ -652,7 +596,6 @@ pub extern "C" fn js_shadow_slot_bind(idx: u32, value_slot: *mut u64) {
                 bound: bound_slot_meta(raw),
             },
         );
-        root_shading_barrier(value);
     });
 }
 

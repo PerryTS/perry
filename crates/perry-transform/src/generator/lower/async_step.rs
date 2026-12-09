@@ -77,6 +77,7 @@ pub fn build_async_step_driver_direct(
         args: vec![arg],
         type_args: vec![],
         byte_offset: fn_offset,
+        callee_text: None,
     };
     let promise_reject = |arg: Expr| Expr::Call {
         byte_end: 0,
@@ -89,6 +90,7 @@ pub fn build_async_step_driver_direct(
         args: vec![arg],
         type_args: vec![],
         byte_offset: fn_offset,
+        callee_text: None,
     };
 
     // Rewrite every Return inside next_body to LabeledBreak(__step_done)
@@ -302,6 +304,7 @@ pub fn build_async_step_driver_direct(
                             args: vec![Expr::LocalGet(catch_e_id), Expr::Bool(true)],
                             type_args: vec![],
                             byte_offset: fn_offset,
+                            callee_text: None,
                         }),
                         fn_offset,
                     ),

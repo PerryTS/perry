@@ -332,7 +332,14 @@ impl Model {
     fn json_rt_get(&mut self, t: Tok, key: Key) -> NodeId {
         let recv = self.node_l("json-rt-recv");
         let dst = self.node_l("json-rt-get");
-        self.cons(recv, Cons::Load { key, dst });
+        self.cons(
+            recv,
+            Cons::Load {
+                key,
+                dst,
+                region: self.read_region(),
+            },
+        );
         self.add_tok(recv, t);
         dst
     }

@@ -12,38 +12,20 @@ use super::*;
 pub struct InlineArenaState {
     pub data: *mut u8, // offset  0  — current block's data pointer
     pub offset: usize, // offset  8  — bump pointer (mutated inline)
-    pub size: usize,   // offset 16 — permitted inline bump bound (0 during black births)
-    /// Stable address of THIS thread's live birth flags, never a cached value.
-    /// Generated code reads the byte again after every raw allocation merge.
-    pub birth_flags: *const u8, // offset 24 on the 64-bit inline-allocation ABI
-    /// Existing per-thread mark-seed queue, not its reallocating backing buffer.
-    /// Resolving TLS here keeps the unpublished birth's seeding call GC-leaf.
-    pub birth_seeds: *mut std::ffi::c_void, // offset 32 on LP64
+    pub size: usize,   // offset 16 — permitted inline bump bound (open during a cycle: TAMS)
 }
 
 /// The same cell on 32-bit pointers (wasm32): codegen's
 /// `target_layout::inline_arena_layout` reads these words as i32.
 pub const INLINE_OFFSET_OFFSET_ILP32: usize = 4;
 pub const INLINE_SIZE_OFFSET_ILP32: usize = 8;
-pub const INLINE_FLAGS_OFFSET_ILP32: usize = 12;
-pub const INLINE_SEEDS_OFFSET_ILP32: usize = 16;
 // Evaluated on every host, so the four constants are referenced at every
 // pointer width; the comparison binds only where pointers are 32 bits.
 const _: () = assert!(
     cfg!(not(target_pointer_width = "32"))
         || (std::mem::offset_of!(InlineArenaState, offset) == INLINE_OFFSET_OFFSET_ILP32
-            && std::mem::offset_of!(InlineArenaState, size) == INLINE_SIZE_OFFSET_ILP32
-            && std::mem::offset_of!(InlineArenaState, birth_flags) == INLINE_FLAGS_OFFSET_ILP32
-            && std::mem::offset_of!(InlineArenaState, birth_seeds) == INLINE_SEEDS_OFFSET_ILP32)
+            && std::mem::offset_of!(InlineArenaState, size) == INLINE_SIZE_OFFSET_ILP32)
 );
-pub const INLINE_BIRTH_FLAGS_OFFSET_LP64: usize = 24;
-pub const INLINE_BIRTH_SEEDS_OFFSET_LP64: usize = 32;
-#[cfg(target_pointer_width = "64")]
-const _: () =
-    assert!(std::mem::offset_of!(InlineArenaState, birth_flags) == INLINE_BIRTH_FLAGS_OFFSET_LP64);
-#[cfg(target_pointer_width = "64")]
-const _: () =
-    assert!(std::mem::offset_of!(InlineArenaState, birth_seeds) == INLINE_BIRTH_SEEDS_OFFSET_LP64);
 
 /// Generic ThreadHeap entry: resolve this thread's cursor, proving and
 /// initializing it when necessary. Runtime callers can use it before gc_init.
@@ -66,17 +48,13 @@ pub extern "C" fn js_inline_arena_state() -> *mut InlineArenaState {
             return ptr;
         }
         let state = &mut *ptr;
-        if state.birth_flags.is_null() {
-            state.birth_seeds = crate::gc::mark_seed_queue_address();
-            state.birth_flags = crate::gc::gc_birth_flags_address();
-        }
         if state.data.is_null() {
             // Lazy init: copy from underlying ARENA's current block.
             let arena = &*super::block::hot_arena();
             let block = &arena.blocks[arena.current];
             state.data = block.data;
             state.offset = block.offset;
-            state.size = super::inline::allocation_limit(block.offset, block.size);
+            state.size = super::inline::allocation_limit(block.data, block.offset, block.bump_end);
         }
         state as *mut InlineArenaState
     }
@@ -86,7 +64,7 @@ pub extern "C" fn js_inline_arena_state() -> *mut InlineArenaState {
 /// Compiled ELF entries use the same TLS storage after gc_init has established
 /// this fact on each thread; they cache its address, never its mutable contents.
 pub(crate) unsafe fn prove_inline_arena_state(state: *const InlineArenaState) -> bool {
-    !(*state).data.is_null() && !(*state).birth_flags.is_null() && !(*state).birth_seeds.is_null()
+    !(*state).data.is_null()
 }
 
 /// Slow path for inline bump alloc. Called from emitted IR when the
@@ -180,15 +158,15 @@ fn js_inline_arena_slow_alloc_body(
         #[cfg(perry_gc_instruments)]
         super::alloc_sample::inline_slow_alloc(ptr, size);
         // Resync inline state to the (possibly new) current block.
-        let (data, block_offset, block_size) = {
+        let (data, block_offset, bump_end) = {
             let arena = &*arena_ptr;
             let block = &arena.blocks[arena.current];
-            (block.data, block.offset, block.size)
+            (block.data, block.offset, block.bump_end)
         };
         let state_ref = &mut *state;
         state_ref.data = data;
         state_ref.offset = block_offset;
-        state_ref.size = super::inline::allocation_limit(block_offset, block_size);
+        state_ref.size = super::inline::allocation_limit(data, block_offset, bump_end);
         ptr
     }
 }
@@ -250,7 +228,8 @@ pub fn arena_start_fresh_general_block() {
                 let block = &arena.blocks[arena.current];
                 inline.data = block.data;
                 inline.offset = block.offset;
-                inline.size = super::inline::allocation_limit(block.offset, block.size);
+                inline.size =
+                    super::inline::allocation_limit(block.data, block.offset, block.bump_end);
             }
         });
     });
@@ -261,12 +240,17 @@ pub fn arena_start_fresh_general_block() {
 /// fits during allocate-black. Runtime refills retain the physical ArenaBlock
 /// extent and the existing coloring/seeding path.
 #[inline(always)]
-pub(crate) fn allocation_limit(offset: usize, block_size: usize) -> usize {
-    if crate::gc::gc_birth_extra_flags() != 0 || crate::snap_census::inline_bump_closed() {
-        0
-    } else {
-        super::alloc_sample::inline_limit(offset, block_size)
+pub(crate) fn allocation_limit(data: *mut u8, offset: usize, bump_end: usize) -> usize {
+    if crate::snap_census::inline_bump_closed() {
+        return 0;
     }
+    // GCCONC slice 3: while a cycle marks, the first time the inline bump
+    // enters a block records its TAMS there; everything bumped from here up is
+    // live with no bit and no per-birth work.
+    if crate::gc::gc_birth_extra_flags() != 0 && !data.is_null() {
+        unsafe { super::MarkBits::of(data as usize).note_tams(data as usize + offset) };
+    }
+    super::alloc_sample::inline_limit(offset, bump_end)
 }
 
 /// Update the existing bump bound at a birth-color transition. Never
@@ -279,7 +263,11 @@ pub(crate) fn refresh_inline_allocation_limit() {
         if !state.data.is_null() {
             let _ = ARENA.try_with(|a| {
                 let arena = &*(*a).get();
-                state.size = allocation_limit(state.offset, arena.blocks[arena.current].size);
+                state.size = allocation_limit(
+                    state.data,
+                    state.offset,
+                    arena.blocks[arena.current].bump_end,
+                );
             });
         }
     });

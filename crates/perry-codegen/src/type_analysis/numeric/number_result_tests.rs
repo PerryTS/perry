@@ -41,6 +41,7 @@ fn body(with_facts: bool, checked: bool, kind: u16) -> String {
                     ta_kind: None,
                     declared: false,
                     reserved: false,
+                    adds_past_hole: false,
                     fns: Vec::new(),
                     rep: crate::codegen::FactsRep::Boxed,
                     rest: false,

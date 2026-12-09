@@ -1020,8 +1020,13 @@ pub(crate) fn host_keeps_thread_after_main() -> bool {
 /// Exit like Node does when top-level module evaluation is still pending but
 /// the event loop has no refed work left to drive it.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_unsettled_top_level_await_exit() {
+pub extern "C-unwind" fn js_unsettled_top_level_await_exit() {
     const MESSAGE: &[u8] = b"Warning: Detected unsettled top-level await\n";
+    // An embedded agent ends with Node's status 13; its host lives on.
+    if crate::agent_state::active() {
+        crate::agent_state::stdio::write_stderr_line("Warning: Detected unsettled top-level await");
+        crate::agent_state::end_agent_here(13);
+    }
     shutdown_wait_driver();
 
     #[cfg(unix)]

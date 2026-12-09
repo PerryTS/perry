@@ -69,10 +69,17 @@ pub(crate) fn validate_max_listeners(value: f64) -> f64 {
 
 pub(super) fn stream_max_listeners(stream: f64) -> f64 {
     // node: `_maxListeners === undefined ? defaultMaxListeners : _maxListeners`.
-    let max = state_get(stream, crate::runtime_state_key!(MAX_LISTENERS_KEY));
-    if is_undefined(max) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let read = || {
+        state_get(
+            stream.get_nanbox_f64(),
+            crate::runtime_state_key!(MAX_LISTENERS_KEY),
+        )
+    };
+    if is_undefined(read()) {
         default_max_listeners()
     } else {
-        max
+        read()
     }
 }

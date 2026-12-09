@@ -9,6 +9,11 @@
 //!   `typeof x` is "undefined" exactly when `x` is `undefined` (13.5.3
 //!   table; the runtime has no [[IsHTMLDDA]] object), so the compare is
 //!   decided by the `undefined` test of `x`.
+//! - `typeof x` compared with the String "symbol": "symbol" exactly when
+//!   `x` is a Symbol (13.5.3 table), so the compare is decided by the
+//!   Symbol test of `x` (`guard::IS_SYMBOL`). A get trap's
+//!   `if (typeof key === "symbol") return v;` then returns `v` only from
+//!   the runs whose key may be a Symbol (rule PXGET runs the trap per key).
 //!
 //! Both are `Cons::Guard`s on `x` (a value only adds the Boolean it
 //! selects), so the DEADARM gate of an `if (!x)` arm and the falsy half of
@@ -53,32 +58,37 @@ impl<'a> Gen<'a> {
     }
 
     /// `left op right` where one side is `typeof o` (its operand's node
-    /// `operand`) and the other the String "undefined": the compare's
-    /// Boolean. `None` for any other compare.
-    pub(crate) fn typeof_undefined_value(
+    /// `operand`) and the other the String "undefined" or "symbol": the
+    /// compare's Boolean. `None` for any other compare.
+    pub(crate) fn typeof_decided_value(
         &mut self,
         op: &CompareOp,
         left: &Expr,
         right: &Expr,
         operand: Option<NodeId>,
     ) -> Option<NodeId> {
-        use crate::model::guard::{NOT_UNDEF, UNDEF};
         let operand = operand?;
-        if !typeof_vs_undefined(left, right) {
-            return None;
-        }
+        let (is, not) = typeof_decided(left, right)?;
         Some(match op {
-            CompareOp::Eq | CompareOp::LooseEq => self.bool_by_test(operand, UNDEF, NOT_UNDEF),
-            CompareOp::Ne | CompareOp::LooseNe => self.bool_by_test(operand, NOT_UNDEF, UNDEF),
+            CompareOp::Eq | CompareOp::LooseEq => self.bool_by_test(operand, is, not),
+            CompareOp::Ne | CompareOp::LooseNe => self.bool_by_test(operand, not, is),
             _ => return None,
         })
     }
 }
 
-/// One side `typeof o`, the other the String "undefined" (either order).
-pub(crate) fn typeof_vs_undefined(left: &Expr, right: &Expr) -> bool {
-    matches!(
-        (left, right),
-        (Expr::TypeOf(_), Expr::String(s)) | (Expr::String(s), Expr::TypeOf(_)) if s == "undefined"
-    )
+/// One side `typeof o`, the other a String whose `typeof` result one
+/// guard test decides (either order): its (equal, not equal) tests.
+/// "undefined": `undefined` only; "symbol": a Symbol only.
+pub(crate) fn typeof_decided(left: &Expr, right: &Expr) -> Option<(u8, u8)> {
+    use crate::model::guard::{IS_SYMBOL, NOT_SYMBOL, NOT_UNDEF, UNDEF};
+    let ((Expr::TypeOf(_), Expr::String(s)) | (Expr::String(s), Expr::TypeOf(_))) = (left, right)
+    else {
+        return None;
+    };
+    match s.as_str() {
+        "undefined" => Some((UNDEF, NOT_UNDEF)),
+        "symbol" => Some((IS_SYMBOL, NOT_SYMBOL)),
+        _ => None,
+    }
 }

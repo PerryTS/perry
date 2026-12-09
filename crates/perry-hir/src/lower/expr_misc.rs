@@ -226,6 +226,7 @@ pub(super) fn lower_update(ctx: &mut LoweringContext, update: &ast::UpdateExpr) 
                     ],
                     type_args: vec![],
                     byte_offset: update.span.lo.0,
+                    callee_text: None,
                 });
             };
             if ctx.is_local_immutable(id) {
@@ -255,6 +256,7 @@ pub(super) fn lower_update(ctx: &mut LoweringContext, update: &ast::UpdateExpr) 
                         args: vec![Expr::LocalGet(id)],
                         type_args: vec![],
                         byte_offset: update.span.lo.0,
+                        callee_text: None,
                     },
                     throw_type_error_const_assignment(&name, update.span.lo.0),
                 ]));

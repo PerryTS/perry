@@ -129,9 +129,6 @@ fn note_full_cycle_started() {
     GC_FULL_CYCLE_PRE_OLD_IN_USE_BYTES.with(|bytes| bytes.set(pacing_old_in_use_bytes()));
 }
 
-/// One old-generation basis for the escalation predicate, its post-full
-/// baseline and its yield. Nursery occupancy and block capacity are not old
-/// growth. Swept holes are already reusable and do not count as pressure.
 pub(super) fn pacing_old_in_use_bytes() -> usize {
     #[cfg(test)]
     if let Some(bytes) = TEST_PACING_ARENA_IN_USE.with(|cell| cell.get()) {

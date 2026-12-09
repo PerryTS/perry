@@ -12,6 +12,8 @@
 pub(crate) mod construct;
 pub(crate) mod effects;
 pub(crate) mod format;
+pub(crate) mod instance_own;
+pub(crate) mod legacy;
 pub(crate) mod member_store;
 pub mod table;
 pub(crate) mod verdict;

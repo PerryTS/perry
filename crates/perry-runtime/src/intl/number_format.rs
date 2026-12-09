@@ -646,49 +646,55 @@ pub(crate) fn compact_suffix(power: u32, long: bool) -> &'static str {
     }
 }
 
-/// Append the leading sign segment per `signDisplay`. `negative` already folds in
-/// the `-0` case; `is_zero` covers both signed zeros.
+/// Append the leading sign segment per `signDisplay`, in the locale's sign
+/// glyphs. `negative` already folds in the `-0` case; `is_zero` covers both
+/// signed zeros.
 pub(crate) fn push_sign(
     parts: &mut Vec<(&'static str, String)>,
-    sign_display: &str,
+    r: &NfResolved,
     negative: bool,
     is_zero: bool,
 ) {
-    let seg = match sign_display {
-        "never" => None,
-        "always" => Some(if negative {
-            ("minusSign", "-")
-        } else {
-            ("plusSign", "+")
-        }),
-        "exceptZero" => {
-            if is_zero {
-                None
-            } else if negative {
-                Some(("minusSign", "-"))
-            } else {
-                Some(("plusSign", "+"))
-            }
-        }
-        "negative" => {
-            if negative && !is_zero {
-                Some(("minusSign", "-"))
-            } else {
-                None
-            }
-        }
-        // auto
-        _ => {
-            if negative {
-                Some(("minusSign", "-"))
-            } else {
-                None
-            }
-        }
+    let show = match r.sign_display.as_str() {
+        "never" => false,
+        "always" => true,
+        "exceptZero" => !is_zero,
+        "negative" => negative && !is_zero,
+        _ => negative,
     };
-    if let Some((ty, v)) = seg {
-        parts.push((ty, v.to_string()));
+    if !show {
+        return;
     }
+    let (minus, plus) = locale_signs(&r.locale, &r.numbering_system);
+    let (ty, sign) = if negative {
+        ("minusSign", minus)
+    } else {
+        ("plusSign", plus)
+    };
+    // Bidi marks around the sign (`ar` U+200E, `ckb` U+200F) are literal
+    // parts in V8, not part of the sign.
+    for c in sign.chars() {
+        let part_ty = if matches!(c, '\u{200e}' | '\u{200f}' | '\u{61c}') {
+            "literal"
+        } else {
+            ty
+        };
+        match parts.last_mut() {
+            Some((last, value)) if *last == part_ty && part_ty == ty => value.push(c),
+            _ => parts.push((part_ty, c.to_string())),
+        }
+    }
+}
+
+/// The `(minus, plus)` sign glyphs of a locale in a numbering system (`fi`
+/// U+2212, `ar` in `latn` U+200E then `-`).
+fn locale_signs(locale: &str, numbering_system: &str) -> (String, String) {
+    #[cfg(feature = "intl-namespace")]
+    if let Some(symbols) = super::number_symbols::symbols(locale, numbering_system) {
+        return (symbols.minus, symbols.plus);
+    }
+    let _ = (locale, numbering_system);
+    ("-".to_string(), "+".to_string())
 }
 
 /// Build the typed `formatToParts` segment list for a NumberFormat instance.
@@ -771,7 +777,7 @@ fn number_parts_builtin(r: &NfResolved, value: f64) -> Vec<(&'static str, String
         // NaN is non-negative and non-zero for sign purposes: only `always`
         // prepends a (plus) sign — `+NaN` — every other mode shows bare `NaN`.
         push_unit_prefix(&mut parts, r);
-        push_sign(&mut parts, &r.sign_display, false, true);
+        push_sign(&mut parts, r, false, true);
         parts.push(("nan", nan_string(&r.locale).to_string()));
         push_style_suffix(&mut parts, r, decimal_sep);
         return parts;
@@ -785,7 +791,7 @@ fn number_parts_builtin(r: &NfResolved, value: f64) -> Vec<(&'static str, String
     if abs.is_infinite() {
         let mut out: Vec<(&'static str, String)> = Vec::new();
         push_unit_prefix(&mut out, r);
-        push_sign(&mut out, &r.sign_display, negative, false);
+        push_sign(&mut out, r, negative, false);
         out.push(("infinity", "∞".to_string()));
         push_style_suffix(&mut out, r, decimal_sep);
         return out;
@@ -940,7 +946,7 @@ fn number_parts_builtin(r: &NfResolved, value: f64) -> Vec<(&'static str, String
         .all(|(_, v)| v.bytes().all(|b| b == b'0'));
     let mut out: Vec<(&'static str, String)> = Vec::with_capacity(parts.len() + 2);
     push_unit_prefix(&mut out, r);
-    push_sign(&mut out, &r.sign_display, negative, rounded_is_zero);
+    push_sign(&mut out, r, negative, rounded_is_zero);
     out.append(&mut parts);
     push_style_suffix(&mut out, r, decimal_sep);
     out
@@ -981,7 +987,7 @@ fn locale_lang(locale: &str) -> &str {
 /// `.`/`,`, `pt-PT` U+00A0). Builds without that data use the language table
 /// below.
 fn locale_separators(locale: &str, numbering_system: &str) -> (char, char) {
-    #[cfg(feature = "intl-full-data")]
+    #[cfg(feature = "intl-namespace")]
     if let Some(symbols) = super::number_symbols::symbols(locale, numbering_system) {
         let single = |s: &str| {
             let mut chars = s.chars();
@@ -1212,12 +1218,7 @@ pub(crate) fn currency_instance_parts(r: &NfResolved, value: f64) -> Vec<(&'stat
     // is zero (e.g. -0.0001 → no sign), while `auto`/`always` follow the
     // original mathematical sign (-0 still counts as negative).
     let mut sign_parts: Vec<(&'static str, String)> = Vec::new();
-    push_sign(
-        &mut sign_parts,
-        &r.sign_display,
-        is_negative,
-        rounded_is_zero,
-    );
+    push_sign(&mut sign_parts, r, is_negative, rounded_is_zero);
     if accounting && sign_parts.iter().any(|(t, _)| *t == "minusSign") {
         // Accounting negatives are wrapped in parentheses instead of a minus sign.
         parts.insert(0, ("literal", "(".to_string()));
@@ -1286,7 +1287,7 @@ fn bigint_number_parts_exact(
         .filter(|(t, _)| *t == "integer" || *t == "fraction")
         .all(|(_, v)| v.bytes().all(|b| b == b'0'));
     let mut out: Vec<(&'static str, String)> = Vec::with_capacity(parts.len() + 2);
-    push_sign(&mut out, &r.sign_display, negative, rounded_is_zero);
+    push_sign(&mut out, r, negative, rounded_is_zero);
     out.append(&mut parts);
     push_style_suffix(&mut out, r, decimal_sep);
     out

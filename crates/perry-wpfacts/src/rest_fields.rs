@@ -88,7 +88,7 @@ fn named_store(m: &Model, site: crate::model::SiteId) -> bool {
 /// (module docs): its kind.
 fn use_of(m: &Model, c: &Cons, reads: &FxHashSet<NodeId>) -> Option<String> {
     let ok = match *c {
-        Cons::Load { key, dst } => matches!(key, Key::Named(_)) && reads.contains(&dst),
+        Cons::Load { key, dst, .. } => matches!(key, Key::Named(_)) && reads.contains(&dst),
         Cons::Store { key, site, .. } => matches!(key, Key::Named(_)) && named_store(m, site),
         Cons::MCall { .. }
         | Cons::Identity { .. }
@@ -98,20 +98,23 @@ fn use_of(m: &Model, c: &Cons, reads: &FxHashSet<NodeId>) -> Option<String> {
         | Cons::Defined { .. }
         | Cons::NotNullish { .. }
         | Cons::NotBuffer { .. }
+        | Cons::CallableValues { .. }
         | Cons::StackOverride { .. }
         | Cons::NotObjectProto { .. }
-        | Cons::NotError { .. }
+        | Cons::NotInstance { .. }
         | Cons::NotRegExp { .. }
         | Cons::NotNull { .. }
         | Cons::RecordEntry { .. }
         | Cons::ArrayRecordEntry { .. }
         | Cons::SpreadOther { .. }
         | Cons::SpreadPosSrc { .. }
+        | Cons::EventsPart { .. }
         | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
         | Cons::NotUndefined { .. }
         | Cons::Falsy { .. }
         | Cons::Objects { .. }
+        | Cons::TypeofObject { .. }
         | Cons::Brand { .. }
         | Cons::RetInto { .. }
         | Cons::ArgInto { .. }
@@ -305,6 +308,10 @@ fn field_refusal(f: &crate::derive::FieldFacts) -> Option<&'static str> {
     if !f.definite || f.declared || f.reserved || !f.data_field {
         return Some("not a definite data field");
     }
+    // Its stores keep the checked route (`FieldFacts::adds_past_hole`).
+    if f.adds_past_hole {
+        return Some("an add may pass an absent earlier key");
+    }
     match f.slot {
         Some(s) if s < 32 => None,
         Some(_) => Some("slot past the lane word"),
@@ -363,7 +370,7 @@ pub(crate) fn admit(g: &Gen<'_>, templates: &mut [TemplateFacts]) -> Vec<String>
             if cand.is_empty() {
                 break;
             }
-            for c in &node.cons {
+            for c in node.cons.iter() {
                 if let Some(o) = object_use(c) {
                     let hit = held(m, o, &cand, &mut buf);
                     if !hit.is_empty() {

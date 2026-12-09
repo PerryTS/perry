@@ -302,6 +302,7 @@ fn async_closure_await_in_every_position_is_rewritten() {
                 args: vec![await_(Expr::Integer(1))],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             })],
         ),
         (

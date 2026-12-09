@@ -46,11 +46,11 @@ fn rooted_old_parent() -> (usize, *mut u64) {
 fn verify_live_parent(parent: usize) -> OldYoungEdgeVerifyStats {
     let header = unsafe { header_from_user_ptr(parent as *const u8) };
     unsafe {
-        (*header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(header);
     }
     let stats = verify_old_to_young_edges_collect();
     unsafe {
-        (*header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(header);
     }
     stats
 }
@@ -226,8 +226,10 @@ fn old_only_rebuild_matches_whole_heap(require_marked: bool) {
         *slots.add(1) = crate::value::TAG_UNDEFINED;
         layout_note_slot(malloc_parent as usize, 0, string_bits(child));
         if require_marked {
-            (*header_from_user_ptr(parent as *const u8)).gc_flags |= GC_FLAG_MARKED;
-            (*header_from_user_ptr(malloc_parent)).gc_flags |= GC_FLAG_MARKED;
+            crate::gc::mark_state::set_marked(
+                header_from_user_ptr(parent as *const u8) as *mut GcHeader
+            );
+            crate::gc::mark_state::set_marked(header_from_user_ptr(malloc_parent) as *mut GcHeader);
         }
     }
     assert!(malloc_user_ptr_tracked(malloc_parent));
@@ -246,10 +248,7 @@ fn old_only_rebuild_matches_whole_heap(require_marked: bool) {
         reference_scanned >= fast_scanned + 40_000,
         "the old-only walk must really omit young objects: {fast_scanned} vs {reference_scanned}"
     );
-    assert!(
-        !fast.old_pages.is_empty(),
-        "the old arena edge must be exercised"
-    );
+    assert!(fast.old_slots != 0, "the old arena edge must be exercised");
     assert!(
         !fast.external_pages.is_empty(),
         "the malloc-owned edge must be exercised"
@@ -258,7 +257,7 @@ fn old_only_rebuild_matches_whole_heap(require_marked: bool) {
     fast.external_pages.dedup();
     reference.external_pages.sort_unstable();
     reference.external_pages.dedup();
-    assert_eq!(fast.old_pages, reference.old_pages);
+    assert_eq!(fast.old_slots, reference.old_slots);
     assert_eq!(fast.external_pages, reference.external_pages);
 }
 
@@ -291,10 +290,10 @@ fn remembered_rebuild_keeps_parents_during_in_place_promotion() {
         let reference =
             OldToYoungRememberedRebuildState::whole_heap_for_test(false).finish_unbounded();
         assert!(
-            !reference.old_pages.is_empty(),
+            reference.old_slots != 0,
             "the promotion-window edge must be live"
         );
-        assert_eq!(fast.old_pages, reference.old_pages);
+        assert_eq!(fast.old_slots, reference.old_slots);
         assert_eq!(fast.external_pages, reference.external_pages);
         let finished = crate::arena::finish_in_place_promotion(
             promotion,
@@ -321,38 +320,70 @@ fn an_old_edge_is_already_buffered_when_full_mark_propagation_finishes() {
         let mut state =
             GcCycleState::new_full(GcTriggerSnapshot::capture(GcTriggerKind::ArenaBytes));
         step_to(&mut state, GcCyclePhase::BlockPersistence);
-        let sticky = state.full_mark_remembered_for_tests().unwrap();
+        state.full_mark_remembered_for_tests().unwrap();
         assert!(
-            sticky
-                .old_pages
-                .contains(&crate::arena::generation_page_for_addr(fields as usize)),
+            crate::arena::remembered_slot_is_set(fields as usize),
             "the mark pass must buffer the old edge before finalization starts"
         );
         step_to(&mut state, GcCyclePhase::Complete);
     });
 }
 
-#[test]
-fn a_born_black_old_parent_contributes_its_unbarriered_young_edge() {
-    run_isolated(|| {
-        let mut state =
-            GcCycleState::new_full(GcTriggerSnapshot::capture(GcTriggerKind::ArenaBytes));
-        state.set_progress_kind(GcProgressKind::NormalIncremental);
-        state.step(GcWorkBudget::bounded(1));
-        assert_eq!(state.phase(), GcCyclePhase::BuildValidPointerSet);
+/// GCCONC slice 3: an old parent born while the cycle marks is live by its
+/// birth bit and never traced, so the full's mark fold never visits it. Its
+/// young edge is owed by the store barrier, as for every old parent (all
+/// stores are barriered; a birth's initializing stores by the birth replay),
+/// and the full keeps a live object's bits: only a dead object's bits are
+/// cleared, and the birth bit makes this one live. A minor after the full
+/// must find the edge and keep the child. Returns whether the child moved
+/// with its marker (survived the copying minor).
+fn cycle_born_old_parent_keeps_its_young_child(sabotaged: bool) -> bool {
+    const MARKER: u64 = 0x4045_0000_0000_0000; // 42.0
+    let mut state = GcCycleState::new_full(GcTriggerSnapshot::capture(GcTriggerKind::ArenaBytes));
+    state.set_progress_kind(GcProgressKind::NormalIncremental);
+    state.step(GcWorkBudget::bounded(1));
+    // The snapshot (pointer set + root scan) is the first step's one pause.
+    assert_eq!(state.phase(), GcCyclePhase::MarkPropagation);
 
-        let (parent, _fields, _child) = plant_unbarriered_young_edge();
-        assert_ne!(
-            unsafe { (*header_from_user_ptr(parent as *const u8)).gc_flags } & GC_FLAG_MARKED,
-            0,
-            "premise: this old parent is born marked during the build window"
+    let (parent, fields) = rooted_old_parent();
+    assert!(
+        unsafe { crate::gc::mark_state::is_marked(header_from_user_ptr(parent as *const u8)) },
+        "premise: an old birth during the cycle is live by its birth bit"
+    );
+    let child = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
+    assert!(crate::arena::pointer_in_nursery(child));
+    unsafe { *((child + 16) as *mut u64) = MARKER };
+    {
+        let _off =
+            sabotaged.then(|| crate::arena::sabotage::Guard::arm(crate::arena::sabotage::BARRIER));
+        raw_store(parent, fields, ptr_bits(child));
+        js_write_barrier_slot(ptr_bits(parent), fields as u64, ptr_bits(child));
+    }
+    step_to(&mut state, GcCyclePhase::Complete);
+    // The sabotaged twin loses the edge; the minor's own verifier would stop
+    // it first, so the check here is the child's fate.
+    let _verify_off = sabotaged.then(super::super::verify::PostCollectionVerifyOff::new);
+    let _ = collect_minor_trace(GcTriggerKind::Direct);
+    let slot_child = (unsafe { *fields } & POINTER_MASK) as usize;
+    slot_child != child && unsafe { *((slot_child + 16) as *const u64) } == MARKER
+}
+
+#[test]
+fn a_cycle_born_old_parent_keeps_its_young_child_through_the_next_minor() {
+    run_isolated(|| {
+        assert!(
+            cycle_born_old_parent_keeps_its_young_child(false),
+            "the young child of an old parent born during the cycle was dropped by the minor after the full"
         );
-        step_to(&mut state, GcCyclePhase::Complete);
-        let verify = verify_live_parent(parent);
-        assert!(verify.checked_old_to_young_edges > 0, "premise: {verify:?}");
-        assert_eq!(
-            verify.missing_edges, 0,
-            "the birth seed's mark visit must remember the edge: {verify:?}"
+    });
+}
+
+#[test]
+fn sabotaged_barrier_record_loses_the_cycle_born_parent_young_child() {
+    run_isolated(|| {
+        assert!(
+            !cycle_born_old_parent_keeps_its_young_child(true),
+            "sabotage: with the barrier's remembered record off the minor must lose the child"
         );
     });
 }
@@ -367,13 +398,8 @@ fn a_later_store_into_a_traced_old_parent_keeps_dirty_snapshot_coverage() {
             GcCycleState::new_full(GcTriggerSnapshot::capture(GcTriggerKind::ArenaBytes));
         state.set_progress_kind(GcProgressKind::NormalIncremental);
         step_to(&mut state, GcCyclePhase::BlockPersistence);
-        let page = crate::arena::generation_page_for_addr(fields as usize);
         assert!(
-            !state
-                .full_mark_remembered_for_tests()
-                .unwrap()
-                .old_pages
-                .contains(&page),
+            !crate::arena::remembered_slot_is_set(fields as usize),
             "premise: the mark visit recorded no young edge on this page"
         );
         let child = young_leaf();
@@ -390,32 +416,6 @@ fn a_later_store_into_a_traced_old_parent_keeps_dirty_snapshot_coverage() {
     });
 }
 
-#[test]
-fn synchronous_full_uses_the_mark_fold_even_for_a_previously_dirty_page() {
-    run_isolated(|| {
-        let (parent, fields, child) = plant_unbarriered_young_edge();
-        js_write_barrier_slot(ptr_bits(parent), fields as u64, ptr_bits(child));
-        assert!(remembered_set_size() > 0, "premise: the page starts dirty");
-        let _ = synchronous_full();
-        assert_eq!(verify_live_parent(parent).missing_edges, 0);
-
-        // Dropping the fold must fail independently of the pre-clear page:
-        // a second visit used to repair this deliberate missing entry.
-        {
-            let _control = remembered_mark_sabotage::Guard::arm();
-            let _ = synchronous_full();
-        }
-        let verify = verify_live_parent(parent);
-        assert!(verify.checked_old_to_young_edges > 0, "premise: {verify:?}");
-        assert!(
-            verify.missing_edges > 0,
-            "the dropped fold must be visible: {verify:?}"
-        );
-    });
-}
-
-/// Compare the folded trace with the retained reference rebuild, including
-/// inline old-arena slots and the external slots of a malloc-backed owner.
 #[test]
 fn folded_full_mark_matches_the_reference_for_arena_and_malloc_parents() {
     run_isolated(|| {
@@ -436,8 +436,10 @@ fn folded_full_mark_matches_the_reference_for_arena_and_malloc_parents() {
             *slots = string_bits(child);
             *slots.add(1) = crate::value::TAG_UNDEFINED;
             layout_note_slot(malloc_parent as usize, 0, string_bits(child));
-            (*header_from_user_ptr(parent as *const u8)).gc_flags |= GC_FLAG_MARKED;
-            (*header_from_user_ptr(malloc_parent)).gc_flags |= GC_FLAG_MARKED;
+            crate::gc::mark_state::set_marked(
+                header_from_user_ptr(parent as *const u8) as *mut GcHeader
+            );
+            crate::gc::mark_state::set_marked(header_from_user_ptr(malloc_parent) as *mut GcHeader);
         }
         let valid = build_valid_pointer_set();
         let mut worklist = vec![
@@ -459,15 +461,12 @@ fn folded_full_mark_matches_the_reference_for_arena_and_malloc_parents() {
         folded.external_pages.dedup();
         reference.external_pages.sort_unstable();
         reference.external_pages.dedup();
-        assert!(
-            !folded.old_pages.is_empty(),
-            "old arena edge must be exercised"
-        );
+        assert!(folded.old_slots != 0, "old arena edge must be exercised");
         assert!(
             !folded.external_pages.is_empty(),
             "malloc owner must be exercised"
         );
-        assert_eq!(folded.old_pages, reference.old_pages);
+        assert_eq!(folded.old_slots, reference.old_slots);
         assert_eq!(folded.external_pages, reference.external_pages);
         clear_marks();
         clear_mark_seeds();
@@ -484,7 +483,7 @@ fn the_fold_neither_marks_nor_remembers_an_old_weak_holders_target() {
         unsafe {
             (*(parent as *mut crate::object::ObjectHeader)).class_id =
                 crate::weakref::CLASS_ID_WEAKREF;
-            (*header).gc_flags |= GC_FLAG_MARKED;
+            crate::gc::mark_state::set_marked(header);
             assert!(crate::weakref::is_weak_holder_header(header));
             assert!(crate::weakref::is_weak_target_trace_slot(header, fields));
         }
@@ -500,10 +499,11 @@ fn the_fold_neither_marks_nor_remembers_an_old_weak_holders_target() {
             1,
             Some(&mut sticky),
         ) {}
-        assert!(sticky.old_pages.is_empty());
+        assert!(sticky.old_slots == 0);
         assert!(sticky.external_pages.is_empty());
         assert_eq!(
-            unsafe { (*header_from_user_ptr(child as *const u8)).gc_flags } & GC_FLAG_MARKED,
+            unsafe { crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) }
+                & GC_FLAG_MARKED,
             0
         );
         clear_marks();

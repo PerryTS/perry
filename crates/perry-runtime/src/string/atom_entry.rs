@@ -27,7 +27,6 @@ impl AtomEntry {
 
     #[inline]
     pub(super) fn set_atom(&mut self, atom: *const StringHeader) {
-        // GC_STORE_AUDIT(ROOT): weak metadata custody, not a retention edge: ATOMS is agent TLS, its addresses are repaired in the metadata rewrite phase and dead owners are pruned before sweep (see string/intern.rs).
         self.string_ptr = atom as usize;
         #[cfg(feature = "external-gc")]
         {

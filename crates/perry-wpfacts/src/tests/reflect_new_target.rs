@@ -11,7 +11,9 @@
 //! A built-in target with a program function or class as new target is no
 //! ⊤ any more (rule NEWTB, `reflect_construct`): its object has the new
 //! target's prototype as its own [[Prototype]], so the members run without
-//! the rule too (`EXACT`).
+//! the rule too (`EXACT`). A program target with a program function new
+//! target is no ⊤ either (rule NEWTFN, `reflect_construct`): it allocates
+//! the `new N` object, whose [[Prototype]] is read from `N.prototype`.
 
 use super::*;
 
@@ -46,6 +48,8 @@ const HEAD: &str = "function hit(...a: any[]): any { return 1; }\n";
 
 /// A built-in target, a program function or class new target: rule NEWTB
 /// gives the object the new target's prototype, with or without the rule.
+/// A program target and a function new target: rule NEWTFN allocates the
+/// `new NT` object (it was a hole of the unknown-object rule's control).
 const EXACT: &[(&str, &str)] = &[
     (
         "a built-in target, a function new target with a replaced prototype",
@@ -67,9 +71,6 @@ const EXACT: &[(&str, &str)] = &[
         "a getter on the new target's prototype",
         "function NT() {} NT.prototype = { get extra() { return hit(); } }; const o: any = Reflect.construct(WeakSet, [], NT); console.log(o.extra);",
     ),
-];
-
-const HOLES: &[(&str, &str)] = &[
     (
         "a program function target, a function new target",
         "function T(this: any) { this.x = 1; } function NT() {} NT.prototype = { extra: () => hit() }; const o: any = Reflect.construct(T, [], NT); console.log(o.extra());",
@@ -105,29 +106,8 @@ fn table(list: &[(&str, &str)]) -> Vec<(String, bool, bool)> {
         .collect()
 }
 
-#[test]
-fn the_new_targets_prototype_members_run() {
-    let mut t = table(HOLES);
-    t.extend(table(EXACT));
-    let bad: Vec<_> = t.iter().filter(|(_, on, _)| !on).collect();
-    assert!(
-        bad.is_empty(),
-        "not reached with the rule: {bad:?}\nall: {t:?}"
-    );
-}
-
-#[test]
-fn without_the_rule_the_new_target_was_dropped() {
-    let t = table(HOLES);
-    let bad: Vec<_> = t.iter().filter(|(_, _, off)| *off).collect();
-    assert!(
-        bad.is_empty(),
-        "reached without the rule (no control): {bad:?}\nall: {t:?}"
-    );
-}
-
-/// Rule NEWTB: a built-in target's object has the new target's prototype
-/// on its chain, the unknown-object rule aside.
+/// Rules NEWTB and NEWTFN: the object has the new target's prototype on its
+/// chain, the unknown-object rule aside.
 #[test]
 fn a_builtin_target_with_a_program_new_target_needs_no_unknown_rule() {
     let t = table(EXACT);

@@ -13,6 +13,12 @@ fn main() {
     let methods = perry_runtime_manifest::realm_source::stack_frame_table(&source)
         .expect("derive structured stack method values");
     std::fs::write(out.join("stack_frame_methods.rs"), methods).expect("write stack method table");
+    let core_error_own = perry_runtime_manifest::realm_source::core_error_own_table(
+        &manifest_dir.join("../perry-runtime/src"),
+    )
+    .expect("derive the own properties core-error producers declare");
+    std::fs::write(out.join("core_error_own.rs"), core_error_own)
+        .expect("write core error own table");
     realm_codegen::generate(&manifest_dir.join("../perry-runtime/src"), &out)
         .expect("generate compiler realm table from runtime declarations");
 }

@@ -41,7 +41,7 @@ macro_rules! println {
 #[cfg(not(feature = "ohos-napi"))]
 pub(crate) fn console_write_line(args: std::fmt::Arguments<'_>) {
     use std::io::Write;
-    let stdout = std::io::stdout();
+    let stdout = crate::agent_state::stdio::stdout();
     let mut handle = stdout.lock();
     let _ = handle.write_fmt(args);
     let _ = handle.write_all(b"\n");
@@ -50,7 +50,7 @@ pub(crate) fn console_write_line(args: std::fmt::Arguments<'_>) {
 #[cfg(not(feature = "ohos-napi"))]
 pub(crate) fn console_write_fragment(args: std::fmt::Arguments<'_>) {
     use std::io::Write;
-    let stdout = std::io::stdout();
+    let stdout = crate::agent_state::stdio::stdout();
     let mut handle = stdout.lock();
     let _ = handle.write_fmt(args);
 }
@@ -58,7 +58,7 @@ pub(crate) fn console_write_fragment(args: std::fmt::Arguments<'_>) {
 #[cfg(not(feature = "ohos-napi"))]
 pub(crate) fn console_write_err_line(args: std::fmt::Arguments<'_>) {
     use std::io::Write;
-    let stderr = std::io::stderr();
+    let stderr = crate::agent_state::stdio::stderr();
     let mut handle = stderr.lock();
     let _ = handle.write_fmt(args);
     let _ = handle.write_all(b"\n");

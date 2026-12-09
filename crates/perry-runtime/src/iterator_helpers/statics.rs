@@ -179,7 +179,7 @@ extern "C" fn iterator_dispose_thunk(_closure: *const ClosureHeader, this: JsThi
 pub(crate) fn install_dispose(proto: *mut ObjectHeader) {
     let sym = crate::symbol::well_known_symbol("dispose");
     let closure = crate::closure::js_closure_alloc(
-        crate::fn_info!(iterator_dispose_thunk, 0; with_flags(crate::closure::FN_BUILTIN)),
+        crate::fn_info!(#[realm("%IteratorPrototype%[\"@@dispose\"]")] export crate::iterator_helpers::statics::iterator_dispose_thunk, 0; with_flags(crate::closure::FN_BUILTIN)),
         0,
     );
     if sym.is_null() || closure.is_null() {

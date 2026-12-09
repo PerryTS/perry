@@ -93,7 +93,19 @@ impl Drop for ArraySubclassRepresentationGuard {
 pub(crate) unsafe fn elements_of(obj: *const ObjectHeader) -> *mut ArrayHeader {
     // A1_UNPROVEN: record-first: layout word of the Array-subclass instance (kind-A/B question for S0f).
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
-    if meta.is_null() || (*meta).flags & crate::object::OBJECT_META_FLAG_PLAIN_ELEMENTS != 0 {
+    if meta.is_null() {
+        return std::ptr::null_mut();
+    }
+    elements_in_meta(meta)
+}
+
+/// [`elements_of`] from the object's meta record `meta` (not null).
+///
+/// # Safety
+/// `meta` is a live meta record.
+#[inline(always)]
+pub(crate) unsafe fn elements_in_meta(meta: *const crate::object::ObjectMeta) -> *mut ArrayHeader {
+    if (*meta).flags & crate::object::OBJECT_META_FLAG_PLAIN_ELEMENTS != 0 {
         return std::ptr::null_mut();
     }
     (*meta).elements as *mut ArrayHeader
@@ -109,6 +121,7 @@ pub(crate) unsafe fn set_elements_head(obj: *mut ObjectHeader, elements: *mut Ar
     // A1_UNPROVEN: record-first: layout word of the Array-subclass instance (kind-A/B question for S0f).
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
     debug_assert!(!meta.is_null());
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).elements) as *const u64);
     // GC_STORE_AUDIT(BARRIERED): meta-record child edge, stored exactly as
     // `reserve_object_spill` stores `spill`.
     (*meta).elements = elements as u64;
@@ -264,7 +277,8 @@ impl ElementsView {
 
 /// Byte offset of an arguments object's first element from its user pointer:
 /// object header (16) plus the three named slots (length, callee, @@iterator).
-pub(crate) const ARGUMENTS_ELEMENTS_OFFSET: usize = 16 + 3 * 8;
+/// One definition, shared with the codegen read arm (`perry-abi`).
+pub(crate) use crate::codegen_abi::ARGUMENTS_ELEMENTS_OFFSET;
 
 /// Is `obj` (an object whose header carries `OBJ_FLAG_ARGUMENTS`) laid out
 /// with inline elements, i.e. on one of the two arguments kinds?
@@ -872,7 +886,6 @@ unsafe fn elements_push_in_capacity(elements: *mut ArrayHeader, value: f64) -> O
     if length >= capacity {
         return None;
     }
-    crate::string::js_string_addref_if_heap_string(value);
     crate::array::store_array_slot_resolved(elements, length as usize, value, flags);
     (*elements).length = length + 1;
     crate::array::ek_note_published(elements, length as usize);

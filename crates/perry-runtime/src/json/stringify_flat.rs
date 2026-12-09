@@ -78,6 +78,12 @@ pub(crate) fn note_completed_malloc_json_output(bytes: u32) {
     });
 }
 
+/// One planned JSON output piece. Every piece is well-formed UTF-8 by
+/// construction: `Inline` is ASCII, `Escaped` validated its source, and a
+/// verbatim `String` comes only from an SSO ASCII value or a header that
+/// proves its encoding (`header_proves_utf8`). Planned outputs therefore carry
+/// `STRING_FLAG_WTF8_VALIDATED`, like every other constructor at the byte
+/// boundary; without it each ASCII-fast-path read rescans the payload.
 #[derive(Clone, Copy)]
 pub(super) enum Piece {
     String { bytes: u32, units: u32 },
@@ -141,7 +147,8 @@ unsafe fn string_piece_for<const KEY: bool>(bits: u64) -> Option<Piece> {
         }
     }
     let escaped = super::simd::short_string_needs_escape(bytes);
-    let units = if bits & crate::value::TAG_MASK == STRING_TAG {
+    let heap = bits & crate::value::TAG_MASK == STRING_TAG;
+    let units = if heap {
         (*((bits & POINTER_MASK) as *const StringHeader)).utf16_len
     } else {
         // The inline representation's length is a byte count. Non-ASCII
@@ -153,6 +160,10 @@ unsafe fn string_piece_for<const KEY: bool>(bits: u64) -> Option<Piece> {
     };
     if escaped {
         return super::stringify_escaped_output::Plan::new(bytes, units).map(Piece::Escaped);
+    }
+    // A verbatim piece needs the header's encoding proof (see `Piece`).
+    if heap && !crate::string::header_proves_utf8((bits & POINTER_MASK) as *const StringHeader) {
+        return None;
     }
     if super::stringify_string::has_incomplete_tail(bytes) {
         return None;
@@ -332,7 +343,14 @@ unsafe fn emit_one_field_object(obj: *const crate::ObjectHeader) -> Option<JSVal
             return None;
         }
         let keys = keys_view.arr();
-        init_string_header(result, units, bytes, bytes, 0, 0);
+        init_string_header(
+            result,
+            units,
+            bytes,
+            bytes,
+            0,
+            crate::string::STRING_FLAG_WTF8_VALIDATED,
+        );
         // GC_STORE_AUDIT(POINTER_FREE): JSON byte-buffer payload.
         output.write(b'{');
         let at = 1 + emit_piece(
@@ -375,7 +393,9 @@ unsafe fn parsed_plain_string_piece(bits: u64) -> Option<Piece> {
         return None;
     }
     let header = (bits & POINTER_MASK) as *const StringHeader;
-    if (*header).flags & STRING_FLAG_JSON_ESCAPE_FREE == 0 {
+    if (*header).flags & STRING_FLAG_JSON_ESCAPE_FREE == 0
+        || !crate::string::header_proves_utf8(header)
+    {
         return None;
     }
     (*header).utf16_len.checked_add(2)?;
@@ -447,7 +467,14 @@ unsafe fn emit_two_field_parsed_string_object(
             return None;
         }
         let keys = keys_view.arr();
-        init_string_header(result, units, bytes, bytes, 0, 0);
+        init_string_header(
+            result,
+            units,
+            bytes,
+            bytes,
+            0,
+            crate::string::STRING_FLAG_WTF8_VALIDATED,
+        );
         // GC_STORE_AUDIT(POINTER_FREE): JSON byte-buffer payload.
         output.write(b'{');
         let mut at = 1usize;
@@ -557,7 +584,14 @@ unsafe fn emit_object(obj: *const crate::ObjectHeader, fields: usize) -> Option<
             return None;
         }
         let keys = keys_view.arr();
-        init_string_header(result, units, bytes, bytes, 0, 0);
+        init_string_header(
+            result,
+            units,
+            bytes,
+            bytes,
+            0,
+            crate::string::STRING_FLAG_WTF8_VALIDATED,
+        );
         // GC_STORE_AUDIT(POINTER_FREE): JSON byte-buffer payload.
         output.write(b'{');
         let mut at = 1;

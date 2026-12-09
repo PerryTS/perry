@@ -367,6 +367,7 @@ pub(crate) fn console_log(args: Vec<Expr>) -> Stmt {
         args,
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     })
 }
 

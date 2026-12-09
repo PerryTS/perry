@@ -48,6 +48,7 @@ mod byte_length;
 pub(crate) mod generic_dispatch;
 pub(crate) mod globalget;
 mod helpers;
+mod host_binding_read;
 
 mod composed_ics;
 pub(crate) mod typed_named;

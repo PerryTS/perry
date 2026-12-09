@@ -24,10 +24,20 @@ pub(crate) fn site_tmpl_result(m: &mut Model, call: CallId, what: &'static str, 
     site_tmpl_in(m, call, what, Some(need))
 }
 
+/// `site_tmpl` for an object whose contents come from the call operands
+/// `need` alone, not necessarily its result's only holder: born in
+/// `Model::birth_ctx_image`'s context (rule R-RUN-IMAGE).
+pub(crate) fn site_tmpl_image(m: &mut Model, call: CallId, what: &'static str, need: u32) -> Tok {
+    let site = m.calls[call as usize].site;
+    let tm = site_template(m, site, what, false, false, None);
+    let ctx = m.birth_ctx_image(call, need);
+    m.site_tok(tm, ctx)
+}
+
 fn site_tmpl_in(m: &mut Model, call: CallId, what: &'static str, result: Option<u32>) -> Tok {
     let born = |m: &mut Model, what: &'static str| {
         let site = m.calls[call as usize].site;
-        let tm = site_template(m, site, what, false, false);
+        let tm = site_template(m, site, what, false, false, None);
         let ctx = match result {
             Some(need) => m.birth_ctx_result(call, need),
             None => m.birth_ctx(call),
@@ -53,7 +63,7 @@ fn site_tmpl_in(m: &mut Model, call: CallId, what: &'static str, result: Option<
 /// `writable`, `enumerable`, `configurable` (step 2.e; 2.d passes `value`
 /// alone) and no `get` / `set`.
 pub(crate) fn trap_descriptor(m: &mut Model, call: CallId, value: NodeId) -> Tok {
-    let tm = site_template(m, call, "descriptor", false, false);
+    let tm = site_template(m, call, "descriptor", false, false, None);
     let ctx = m.birth_ctx(call);
     let t = m.site_tok(tm, ctx);
     let va = m.atom("value");
@@ -97,7 +107,7 @@ pub(crate) fn viewed_buffer(m: &mut Model, t: Tok) -> NodeId {
 /// `Buffer.concat` and `fs.readFileSync` may all view the same pool, so
 /// one token stands for it and for the buffer a larger such birth makes.
 pub(crate) fn buffer_pool(m: &mut Model) -> Tok {
-    let tm = site_template(m, CallId::MAX, "ArrayBuffer", false, false);
+    let tm = site_template(m, CallId::MAX, "ArrayBuffer", false, false, None);
     m.tok(TokKind::Obj(tm, NO_CTX))
 }
 
@@ -116,7 +126,7 @@ pub(in crate::builtins) fn site_dense_arr(m: &mut Model, call: CallId) -> Tok {
 /// over.
 pub(crate) fn site_dense_arr_result(m: &mut Model, call: CallId, need: u32) -> Tok {
     let site = m.calls[call as usize].site;
-    let tm = site_template(m, site, "DenseArray", true, false);
+    let tm = site_template(m, site, "DenseArray", true, false, None);
     let ctx = m.birth_ctx_result(call, need);
     m.site_tok(tm, ctx)
 }
@@ -176,7 +186,24 @@ pub(crate) fn site_tmpl_born(
     // Keyed by the SOURCE call site: calls derived while solving (bindings
     // through relays, protocol touches) share their origin's template.
     let site = m.calls[call as usize].site;
-    let tm = site_template(m, site, what, hole_free, plain);
+    let tm = site_template(m, site, what, hole_free, plain, None);
+    let ctx = m.birth_ctx(call);
+    m.site_tok(tm, ctx)
+}
+
+/// Array literal allocated by a realm declaration. Several literal expressions
+/// in one native call have distinct source locations and allocation templates.
+pub(in crate::builtins) fn declared_array(
+    m: &mut Model,
+    call: CallId,
+    entry: &'static str,
+    offset: usize,
+    len: usize,
+) -> Tok {
+    let site = m.calls[call as usize].site;
+    let tm = site_template(m, site, "Array", true, false, Some((entry, offset)));
+    m.ordinary_arrays.insert(tm);
+    m.arr_birth_len.insert(tm, len as i64);
     let ctx = m.birth_ctx(call);
     m.site_tok(tm, ctx)
 }
@@ -188,13 +215,14 @@ fn site_template(
     what: &'static str,
     hole_free: bool,
     plain: bool,
+    literal: Option<(&'static str, usize)>,
 ) -> TmplId {
     let site = if m.finite_fallback {
         m.fallback_origin(site)
     } else {
         site
     };
-    let key = (site, what, plain);
+    let key = (site, what, plain, literal);
     if let Some(&t) = m.site_tmpls.get(&key) {
         return m.tmpl_of(t).expect("site template");
     }
@@ -227,6 +255,7 @@ fn site_template(
         native_parent: None,
         accessor_keys: vec![],
         has_computed_members: false,
+        named_writes: false,
         field_init: None,
         proto_members: vec![],
         parent_value: None,
@@ -240,7 +269,7 @@ fn site_template(
     });
     // The birth length is the `new Array(k)` birth's: with array reps on,
     // only the plain template's (`site_new_array`).
-    if what == "Array" && plain == m.array_reps {
+    if literal.is_none() && what == "Array" && plain == m.array_reps {
         if let Some(k) = m.arr_len_at_site.get(&site).and_then(|b| b.len) {
             m.arr_birth_len.insert(tm, k);
         }

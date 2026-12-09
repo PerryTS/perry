@@ -380,11 +380,7 @@ unsafe fn stringify_object_walk(
     // member's user code that deletes a sibling cannot take them away.
     let snapshot = scope.root_raw_const_ptr(keys_view.arr() as *const crate::ArrayHeader);
     let snapshot_slots = || -> crate::object::KeySlots {
-        snapshot
-            .with_const_ptr::<crate::ArrayHeader, _>(|snapshot| {
-                crate::object::keys_array_dense_slots(snapshot)
-            })
-            .0
+        crate::object::keys_array_dense_slots(snapshot.get_raw_const_ptr::<crate::ArrayHeader>()).0
     };
     // Closes #307: iterate up to keys_len, not min(num_fields, keys_len).
     // Parser-built objects with ≥9 fields cap field_count at the inline

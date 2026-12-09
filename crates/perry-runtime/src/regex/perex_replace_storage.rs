@@ -72,7 +72,8 @@ impl<'a> List<'a> {
         let value = scope.root_nanbox_f64(value);
         if self
             .root
-            .with_const_ptr::<crate::array::ArrayHeader, _>(|array| array.is_null())
+            .get_raw_const_ptr::<crate::array::ArrayHeader>()
+            .is_null()
         {
             let array = api::caught(|| crate::array::js_array_alloc(0))?;
             self.root.set_raw_mut_ptr(array);
@@ -281,7 +282,6 @@ impl NativeArgs {
         unsafe {
             *self.slots[index].get() = value;
         }
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     }
 
     pub(super) fn cells(&self) -> &[std::cell::UnsafeCell<f64>] {

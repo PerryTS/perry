@@ -151,7 +151,9 @@ pub fn natives(manifest: &str) -> Result<Vec<Native>> {
 fn species(o: &RealmOperand) -> bool {
     match o {
         RealmOperand::Species { .. } => true,
-        RealmOperand::Union(members) => members.iter().any(species),
+        RealmOperand::Array { items: members, .. }
+        | RealmOperand::Union(members)
+        | RealmOperand::Or(members) => members.iter().any(species),
         _ => false,
     }
 }
@@ -160,41 +162,67 @@ fn fresh(o: &RealmOperand) -> bool {
     match o {
         // A promise is an object the call makes, as is a host object
         // whose interface a tag relation picks.
-        RealmOperand::Fresh { .. }
+        RealmOperand::Array { .. }
+        | RealmOperand::Fresh { .. }
         | RealmOperand::Promise { .. }
         | RealmOperand::FreshByTag { .. } => true,
-        RealmOperand::Union(members) => members.iter().any(fresh),
+        RealmOperand::Union(members) | RealmOperand::Or(members) => members.iter().any(fresh),
         _ => false,
     }
 }
 
 fn runs_code(e: &RealmEffect) -> bool {
     match e {
+        RealmEffect::Choose(block) => block.iter().any(runs_code),
+        RealmEffect::Bind(o) | RealmEffect::Yield(o) => {
+            species(o) || matches!(o, RealmOperand::Slot(s) if !s.steps.is_empty())
+        }
+        RealmEffect::SameObject { left, right } | RealmEffect::StrictEqual { left, right } => {
+            !left.steps.is_empty() || !right.steps.is_empty()
+        }
+        RealmEffect::IsInteger { slot, .. } => !slot.steps.is_empty(),
+        RealmEffect::NumericStep { .. } | RealmEffect::GreaterThan { .. } => true,
+        RealmEffect::When { effects, .. } => effects.iter().any(runs_code),
         RealmEffect::Calls { .. }
         | RealmEffect::UtilFormat(_)
         | RealmEffect::Coerce { .. }
+        | RealmEffect::GetOnce(_)
         | RealmEffect::Reads(_)
         | RealmEffect::Stores { .. }
         | RealmEffect::Escapes(_)
         | RealmEffect::AsyncResource(_)
         | RealmEffect::Open => true,
-        RealmEffect::Returns(o) => species(o),
+        RealmEffect::Returns(o) | RealmEffect::Throws(o) => species(o),
         // A comparison runs no program code.
-        RealmEffect::StoresFresh | RealmEffect::Identity(_) | RealmEffect::StoresBytes(_) => false,
+        // [[SetPrototypeOf]] of an ordinary object reads and calls nothing.
+        RealmEffect::StoresFresh
+        | RealmEffect::Identity(_)
+        | RealmEffect::StoresBytes(_)
+        | RealmEffect::SetsProto { .. } => false,
     }
 }
 
 fn keeps(e: &RealmEffect) -> bool {
     match e {
+        RealmEffect::Choose(block) => block.iter().any(keeps),
+        RealmEffect::Bind(o) | RealmEffect::Yield(o) => fresh(o) || species(o),
+        RealmEffect::SameObject { .. }
+        | RealmEffect::StrictEqual { .. }
+        | RealmEffect::GreaterThan { .. }
+        | RealmEffect::IsInteger { .. }
+        | RealmEffect::NumericStep { .. } => false,
+        RealmEffect::When { effects, .. } => effects.iter().any(keeps),
         RealmEffect::Stores { .. }
+        | RealmEffect::SetsProto { .. }
         | RealmEffect::StoresFresh
         | RealmEffect::Escapes(_)
         | RealmEffect::AsyncResource(_)
         | RealmEffect::Open => true,
 
-        RealmEffect::Returns(o) => fresh(o) || species(o),
+        RealmEffect::Returns(o) | RealmEffect::Throws(o) => fresh(o) || species(o),
         RealmEffect::Calls { args, this, .. } => species(this) || args.iter().any(species),
-        RealmEffect::Reads(_)
+        RealmEffect::GetOnce(_)
+        | RealmEffect::Reads(_)
         | RealmEffect::UtilFormat(_)
         | RealmEffect::Coerce { .. }
         | RealmEffect::Identity(_)
@@ -361,6 +389,8 @@ mod tests {
                 }),
                 args: Cow::Borrowed(&[]),
                 host: false,
+                if_callable: None,
+                construct: false,
             },
             wrong[0].clone(),
         ];
@@ -405,6 +435,8 @@ mod tests {
             this: RealmOperand::Prim(Cow::Borrowed(&[RealmPrim::Undefined])),
             args: Cow::Borrowed(&[]),
             host: false,
+            if_callable: None,
+            construct: false,
         };
         let returns =
             |n| RealmEffect::Returns(RealmOperand::Slot(slot(RealmSlotRoot::Returned(n))));

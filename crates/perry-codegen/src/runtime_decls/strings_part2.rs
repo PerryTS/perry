@@ -518,7 +518,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_generator_attach_prototype", DOUBLE, &[DOUBLE, I32]);
     module.declare_function("js_generator_create", DOUBLE, &[DOUBLE, I64]);
     module.declare_function("js_async_generator_create", DOUBLE, &[DOUBLE, I64]);
-    module.declare_function("js_generator_set_slot", VOID, &[I64, I32, I64, I32]);
+    module.declare_function("js_generator_set_slot", VOID, &[I64, I32, I64]);
     module.declare_function("js_generator_result", DOUBLE, &[DOUBLE, I32]);
     module.declare_function(
         "js_generator_attach_closure_prototype",
@@ -1008,6 +1008,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         DOUBLE,
         &[DOUBLE, PTR, I64, PTR, I64],
     );
+    module.declare_function(
+        "js_native_call_method_text",
+        DOUBLE,
+        &[DOUBLE, PTR, I64, PTR, I64, PTR],
+    );
     // #11394: same ABI; looks the method up first because the program writes
     // this name onto a builtin prototype.
     module.declare_function(
@@ -1046,6 +1051,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         DOUBLE,
         &[DOUBLE, I64, I64],
     );
+    module.declare_function(
+        "js_native_call_method_apply_by_id_text",
+        DOUBLE,
+        &[DOUBLE, I64, I64, PTR],
+    );
     // v0.5.754: dispatch obj[strKey](args) — computed-key method call.
     // Takes a StringHeader pointer (already-unboxed) for the method name.
     module.declare_function(
@@ -1061,6 +1071,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         "js_native_call_method_value",
         DOUBLE,
         &[DOUBLE, DOUBLE, PTR, I64],
+    );
+    module.declare_function(
+        "js_native_call_method_value_text",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, PTR, I64, PTR],
     );
     // Apply form of obj[key](...args): runtime-value key + args as a JS array
     // handle. Materialises the array and forwards to js_native_call_method_value

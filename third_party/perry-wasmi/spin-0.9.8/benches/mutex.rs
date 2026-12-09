@@ -1,34 +1,54 @@
 #[macro_use]
 extern crate criterion;
 
-use criterion::{Criterion, Bencher, black_box};
-use std::{
-    ops::DerefMut,
-    sync::Arc,
-};
+use criterion::{black_box, Bencher, Criterion};
+use std::{ops::DerefMut, sync::Arc};
 
 trait Mutex<T>: Send + Sync + 'static {
-    type Guard<'a>: DerefMut<Target = T> where Self: 'a;
+    type Guard<'a>: DerefMut<Target = T>
+    where
+        Self: 'a;
     fn new(x: T) -> Self;
     fn lock(&self) -> Self::Guard<'_>;
 }
 
 impl<T: Send + 'static> Mutex<T> for spin::mutex::SpinMutex<T> {
-    type Guard<'a> = spin::mutex::SpinMutexGuard<'a, T> where Self: 'a;
-    fn new(x: T) -> Self { spin::mutex::SpinMutex::new(x) }
-    fn lock(&self) -> Self::Guard<'_> { self.lock() }
+    type Guard<'a>
+        = spin::mutex::SpinMutexGuard<'a, T>
+    where
+        Self: 'a;
+    fn new(x: T) -> Self {
+        spin::mutex::SpinMutex::new(x)
+    }
+    fn lock(&self) -> Self::Guard<'_> {
+        self.lock()
+    }
 }
 
 impl<T: Send + 'static> Mutex<T> for spin::mutex::TicketMutex<T> {
-    type Guard<'a> = spin::mutex::TicketMutexGuard<'a, T> where Self: 'a;
-    fn new(x: T) -> Self { spin::mutex::TicketMutex::new(x) }
-    fn lock(&self) -> Self::Guard<'_> { self.lock() }
+    type Guard<'a>
+        = spin::mutex::TicketMutexGuard<'a, T>
+    where
+        Self: 'a;
+    fn new(x: T) -> Self {
+        spin::mutex::TicketMutex::new(x)
+    }
+    fn lock(&self) -> Self::Guard<'_> {
+        self.lock()
+    }
 }
 
 impl<T: Send + 'static> Mutex<T> for std::sync::Mutex<T> {
-    type Guard<'a> = std::sync::MutexGuard<'a, T> where Self: 'a;
-    fn new(x: T) -> Self { std::sync::Mutex::new(x) }
-    fn lock(&self) -> Self::Guard<'_> { self.lock().unwrap() }
+    type Guard<'a>
+        = std::sync::MutexGuard<'a, T>
+    where
+        Self: 'a;
+    fn new(x: T) -> Self {
+        std::sync::Mutex::new(x)
+    }
+    fn lock(&self) -> Self::Guard<'_> {
+        self.lock().unwrap()
+    }
 }
 
 fn gen_create<M: Mutex<u32>>(b: &mut Bencher) {
@@ -92,27 +112,49 @@ fn gen_lock_unlock_write_contention<M: Mutex<u32>>(b: &mut Bencher) {
 }
 
 fn create(b: &mut Criterion) {
-    b.bench_function("create-spin-spinmutex", |b| gen_create::<spin::mutex::SpinMutex<u32>>(b));
-    b.bench_function("create-spin-ticketmutex", |b| gen_create::<spin::mutex::TicketMutex<u32>>(b));
+    b.bench_function("create-spin-spinmutex", |b| {
+        gen_create::<spin::mutex::SpinMutex<u32>>(b)
+    });
+    b.bench_function("create-spin-ticketmutex", |b| {
+        gen_create::<spin::mutex::TicketMutex<u32>>(b)
+    });
     b.bench_function("create-std", |b| gen_create::<std::sync::Mutex<u32>>(b));
 }
 
 fn lock_unlock(b: &mut Criterion) {
-    b.bench_function("lock_unlock-spin-spinmutex", |b| gen_lock_unlock::<spin::mutex::SpinMutex<u32>>(b));
-    b.bench_function("lock_unlock-spin-ticketmutex", |b| gen_lock_unlock::<spin::mutex::TicketMutex<u32>>(b));
-    b.bench_function("lock_unlock-std", |b| gen_lock_unlock::<std::sync::Mutex<u32>>(b));
+    b.bench_function("lock_unlock-spin-spinmutex", |b| {
+        gen_lock_unlock::<spin::mutex::SpinMutex<u32>>(b)
+    });
+    b.bench_function("lock_unlock-spin-ticketmutex", |b| {
+        gen_lock_unlock::<spin::mutex::TicketMutex<u32>>(b)
+    });
+    b.bench_function("lock_unlock-std", |b| {
+        gen_lock_unlock::<std::sync::Mutex<u32>>(b)
+    });
 }
 
 fn lock_unlock_read_contention(b: &mut Criterion) {
-    b.bench_function("lock_unlock_read_contention-spin-spinmutex", |b| gen_lock_unlock_read_contention::<spin::mutex::SpinMutex<u32>>(b));
-    b.bench_function("lock_unlock_read_contention-spin-ticketmutex", |b| gen_lock_unlock_read_contention::<spin::mutex::TicketMutex<u32>>(b));
-    b.bench_function("lock_unlock_read_contention-std", |b| gen_lock_unlock_read_contention::<std::sync::Mutex<u32>>(b));
+    b.bench_function("lock_unlock_read_contention-spin-spinmutex", |b| {
+        gen_lock_unlock_read_contention::<spin::mutex::SpinMutex<u32>>(b)
+    });
+    b.bench_function("lock_unlock_read_contention-spin-ticketmutex", |b| {
+        gen_lock_unlock_read_contention::<spin::mutex::TicketMutex<u32>>(b)
+    });
+    b.bench_function("lock_unlock_read_contention-std", |b| {
+        gen_lock_unlock_read_contention::<std::sync::Mutex<u32>>(b)
+    });
 }
 
 fn lock_unlock_write_contention(b: &mut Criterion) {
-    b.bench_function("lock_unlock_write_contention-spin-spinmutex", |b| gen_lock_unlock_write_contention::<spin::mutex::SpinMutex<u32>>(b));
-    b.bench_function("lock_unlock_write_contention-spin-ticketmutex", |b| gen_lock_unlock_write_contention::<spin::mutex::TicketMutex<u32>>(b));
-    b.bench_function("lock_unlock_write_contention-std", |b| gen_lock_unlock_write_contention::<std::sync::Mutex<u32>>(b));
+    b.bench_function("lock_unlock_write_contention-spin-spinmutex", |b| {
+        gen_lock_unlock_write_contention::<spin::mutex::SpinMutex<u32>>(b)
+    });
+    b.bench_function("lock_unlock_write_contention-spin-ticketmutex", |b| {
+        gen_lock_unlock_write_contention::<spin::mutex::TicketMutex<u32>>(b)
+    });
+    b.bench_function("lock_unlock_write_contention-std", |b| {
+        gen_lock_unlock_write_contention::<std::sync::Mutex<u32>>(b)
+    });
 }
 
 criterion_group!(

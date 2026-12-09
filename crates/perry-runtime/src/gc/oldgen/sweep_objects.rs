@@ -52,18 +52,21 @@ pub(super) struct ArenaSweepObjectsState {
     pub(super) eden_live_bytes: u64,
     pub(super) eden_dead_bytes: u64,
     pub(super) arena_live_bytes: u64,
+    /// See `SweepTraceStats::arena_large_live_bytes`.
+    pub(super) arena_large_live_bytes: u64,
     /// #7901: see `SweepTraceStats::arena_live_from_space_bytes`.
     pub(super) arena_live_from_space_bytes: u64,
     active_survivor_blocks: std::ops::Range<usize>,
-    /// #10182: blocks this sweep reclaims without entering, and what they held.
-    block_skip_blocks: u64,
-    block_skip_objects: u64,
-    block_skip_bytes: u64,
-    /// #10182: per block, the census parsed every header and none of them was
-    /// invalidated, and the block has not changed since. Empty unless the
-    /// block skip ran against an armed census.
-    /// Cleared for a block as soon as this sweep invalidates a header in it.
-    census_hole_free: Vec<bool>,
+    /// Blocks this sweep reclaims without entering (`skip_dead_blocks`), and
+    /// their bump bytes.
+    dead_blocks: u64,
+    dead_block_bytes: u64,
+    /// Per block: this sweep parsed every header of it, found no hole and
+    /// freed nothing in it, so the hole-list rebuild need not parse it.
+    hole_free: Vec<bool>,
+    /// The full's dead-owner prune already dropped the side-table entries of
+    /// every dead object, so a dead payload skips its own table removals.
+    full_dead_owners_pruned: bool,
     /// #10241: a promoted-cohort full armed `promoted_cohort`'s survival
     /// probe, and this is the synchronous full sweep that answers it.
     survival_probe: bool,
@@ -103,138 +106,109 @@ impl ArenaSweepObjectsState {
             eden_live_bytes: 0,
             eden_dead_bytes: 0,
             arena_live_bytes: 0,
+            arena_large_live_bytes: 0,
             arena_live_from_space_bytes: 0,
             active_survivor_blocks: crate::arena::active_survivor_block_index_range(),
-            block_skip_blocks: 0,
-            block_skip_objects: 0,
-            block_skip_bytes: 0,
-            census_hole_free: Vec::new(),
-            survival_probe: false,
+            dead_blocks: 0,
+            dead_block_bytes: 0,
+            hole_free: vec![false; n_blocks],
+            full_dead_owners_pruned: false,
+            // The probe reads the whole-block walk of a full's sweep, whose
+            // marks are final; a minor's sweep never feeds it.
+            survival_probe: !minor_sweep
+                && super::super::promoted_cohort::survival::survival_probe_armed(),
         }
     }
 
-    /// #10182: reclaim every dead, obligation-free block without visiting its
-    /// objects. See `gc::mark::block_skip` for the soundness argument; this
-    /// is the half that decides, per block of THIS sweep's snapshot:
-    ///
-    /// * the sweep follows a full trace that reclaims dead old blocks (a
-    ///   minor's marks say nothing about old-gen, and a targeted defrag sweep
-    ///   keeps its own per-object accounting);
-    /// * the census walked the same block (`data`) up to the same bump offset,
-    ///   so nothing was born into it after the census;
-    /// * no census hit landed in it and no header in it owed per-object work;
-    /// * the cleanup that follows resets or releases the block when it has no
-    ///   live object: general blocks outside the recent window, survivor
-    ///   blocks, and old blocks. The recent general window keeps its dead
-    ///   blocks across a sweep and the longlived arena has no dead-block
-    ///   cleanup, so both keep the per-object path.
-    ///
-    /// A skipped block contributes nothing to `block_has_live`, which is the
-    /// only liveness the cleanup reads.
-    pub(super) fn apply_block_skip(&mut self, census: &super::super::mark::BlockCensus) {
-        // Reached only from a synchronous full sweep, which is the one whose
-        // marks are final and whose whole-block walk the probe reads.
-        self.survival_probe =
-            !self.minor_sweep && super::super::promoted_cohort::survival::survival_probe_armed();
-        if self.minor_sweep
-            || crate::arena::old_sweep_quarantine_enabled()
-            || !self.reclaim_dead_old_blocks
-            || self.targeted_old_blocks.is_some()
-            || !census.is_armed()
-        {
-            return;
+    /// The synchronous full's dead-owner prune ran before this sweep. Its
+    /// entries are gone only for a sweep that reclaims every unmarked object
+    /// of the heap: not a minor's, a targeted one or a quarantining one. That
+    /// sweep also reclaims its wholly dead blocks without visiting them.
+    pub(super) fn note_full_dead_owners_pruned(&mut self, synchronous_full_trace: bool) {
+        self.full_dead_owners_pruned = synchronous_full_trace
+            && !self.minor_sweep
+            && !crate::arena::old_sweep_quarantine_enabled()
+            && self.reclaim_dead_old_blocks
+            && self.targeted_old_blocks.is_none();
+        if self.full_dead_owners_pruned {
+            self.skip_dead_blocks();
         }
+    }
+
+    /// Reclaim every wholly dead block of this synchronous full's snapshot
+    /// without visiting its objects. A block qualifies when
+    ///
+    /// * its mark bitmap is clear: the trace, whose marks are final, reached
+    ///   none of its objects, and nothing is born while a synchronous full
+    ///   runs;
+    /// * no object of it owes per-object work when it dies
+    ///   (`MarkBits::sweeps_per_object`): no type with a finalize hook was born
+    ///   into it, and nothing in it was pinned (a pinned object is kept
+    ///   unmarked) or became a forwarding stub. What any other dead object
+    ///   owes, its element-shape and layout records, the dead-owner prune has
+    ///   already removed;
+    /// * the cleanup that follows resets or releases a block with no live
+    ///   object: general blocks outside the recent window, survivor blocks and
+    ///   old blocks. The recent general window keeps its dead blocks across a
+    ///   sweep and the longlived arena has no dead-block cleanup, so both keep
+    ///   the per-object path.
+    ///
+    /// A reclaimed block contributes nothing to `block_has_live`, which is the
+    /// only liveness the cleanup reads.
+    fn skip_dead_blocks(&mut self) {
         let survivors = crate::arena::survivor_block_index_range();
-        #[cfg(not(test))]
-        let forget_holes = false;
         #[cfg(test)]
-        let forget_holes = super::super::mark::block_skip::sabotage::get()
-            & super::super::mark::block_skip::sabotage::FORGET_HOLES
+        let forget = super::dead_blocks::sabotage::get()
+            & super::dead_blocks::sabotage::FORGET_PER_OBJECT_SWEEP
             != 0;
-        self.census_hole_free = self
-            .block_snapshots
-            .iter()
-            .enumerate()
-            .map(|(block_idx, snapshot)| {
-                census.block(block_idx).is_some_and(|block| {
-                    block.whole_walk
-                        && (!block.non_walkable || forget_holes)
-                        && block.data == snapshot.data
-                        && block.end == snapshot.data.saturating_add(snapshot.offset)
-                })
-            })
-            .collect();
+        #[cfg(not(test))]
+        let forget = false;
         let mut skip = vec![false; self.block_snapshots.len()];
         let mut any = false;
         for (block_idx, snapshot) in self.block_snapshots.iter().enumerate() {
             if snapshot.data == 0 || snapshot.offset == 0 {
                 continue;
             }
-            let cleanup_reclaims_dead_block =
-                if block_idx < self.resettable_general_n && !snapshot.large_storage {
-                    !crate::arena::general_block_in_recent_window(block_idx)
-                } else {
-                    survivors.contains(&block_idx) || block_idx >= self.old_block_start
-                };
+            let general = block_idx < self.resettable_general_n && !snapshot.large_storage;
+            let cleanup_reclaims_dead_block = if general {
+                !crate::arena::general_block_in_recent_window(block_idx)
+            } else {
+                survivors.contains(&block_idx) || block_idx >= self.old_block_start
+            };
             if !cleanup_reclaims_dead_block {
                 continue;
             }
-            let Some(block) = census.block(block_idx) else {
-                continue;
-            };
-            #[cfg(not(test))]
-            let (obligation, reached) = (block.obligation, census.reached(block_idx));
-            #[cfg(test)]
-            let (obligation, reached) = {
-                use super::super::mark::block_skip::sabotage;
-                let bits = sabotage::get();
-                (
-                    block.obligation && bits & sabotage::FORGET_OBLIGATIONS == 0,
-                    census.reached(block_idx) && bits & sabotage::FORGET_REACHED == 0,
-                )
-            };
-            if obligation
-                || reached
-                || block.data != snapshot.data
-                || block.end != snapshot.data.saturating_add(snapshot.offset)
-            {
+            let marks = crate::arena::MarkBits::of(snapshot.data);
+            // SAFETY: a snapshotted block stays allocated until this sweep's
+            // cleanup.
+            if unsafe { (marks.sweeps_per_object() && !forget) || marks.any_marked() } {
                 continue;
             }
             skip[block_idx] = true;
             any = true;
+            let bytes = snapshot.offset as u64;
             if self.survival_probe {
-                super::super::promoted_cohort::survival::note_probe_block_skipped(
+                super::super::promoted_cohort::survival::note_probe_block_swept(
                     snapshot.data,
                     snapshot.offset,
+                    0,
                 );
             }
-            self.freed_bytes = self.freed_bytes.saturating_add(block.bytes);
-            if block_idx < self.resettable_general_n && !snapshot.large_storage {
-                self.eden_dead_bytes = self.eden_dead_bytes.saturating_add(block.bytes);
+            self.freed_bytes = self.freed_bytes.saturating_add(bytes);
+            if general {
+                self.eden_dead_bytes = self.eden_dead_bytes.saturating_add(bytes);
             }
-            self.block_skip_blocks += 1;
-            self.block_skip_objects = self.block_skip_objects.saturating_add(block.objects);
-            self.block_skip_bytes = self.block_skip_bytes.saturating_add(block.bytes);
+            self.dead_blocks += 1;
+            self.dead_block_bytes = self.dead_block_bytes.saturating_add(bytes);
         }
         #[cfg(test)]
-        super::super::mark::block_skip::sabotage::record_skipped_block_bases(
-            skip.iter()
-                .enumerate()
-                .filter(|&(_, &skipped)| skipped)
-                .map(|(block_idx, _)| self.block_snapshots[block_idx].data)
-                .collect(),
-        );
+        // SAFETY: as above.
+        unsafe {
+            super::dead_blocks::check_reclaimed_blocks(&self.block_snapshots, &skip, forget)
+        };
         if any {
-            #[cfg(test)]
-            if super::super::mark::block_skip::sabotage::get() == 0 {
-                verify_skipped_blocks_hold_no_live_object(&skip);
-            }
             self.cursor.set_skip_blocks(skip);
-            super::super::mark::block_skip::note_block_skip_reclaimed(
-                self.block_skip_blocks,
-                self.block_skip_objects,
-                self.block_skip_bytes,
-            );
+            super::dead_blocks::note_dead_blocks_reclaimed(self.dead_blocks, self.dead_block_bytes);
         }
     }
 
@@ -243,20 +217,17 @@ impl ArenaSweepObjectsState {
     /// cleanup that follows only touches blocks with NO live object, which
     /// the rebuild's filter already skips.
     ///
-    /// #10182: the rebuild also skips a live block that provably holds no
-    /// hole, i.e. no header with `obj_type == 0`. Those headers are produced
-    /// only by invalidating a dead old object, and consumed only by reuse.
-    /// A block qualifies when this cycle's census parsed all of its headers
-    /// and found none that does not parse as an object, the block has not
-    /// grown since, and this sweep invalidated nothing in it. Nothing else in a
-    /// synchronous full writes a header between the census and here. On a
-    /// pacing full that keeps one promoted JSON tree, the rebuild otherwise
-    /// re-parses the whole tree to find no hole.
+    /// The rebuild also skips a live block that provably holds no hole, i.e.
+    /// no header with `obj_type == 0`: this sweep parsed every header of it
+    /// itself (`sweep_whole_block`), found none that does not parse as an
+    /// object and freed nothing in it (`hole_free`). On a pacing full that
+    /// keeps one promoted JSON tree, the rebuild otherwise re-parses the whole
+    /// tree to find no hole.
     pub(super) fn push_live_block_holes(&mut self) {
         if self.reclaim_dead_old_blocks {
             let old_block_start = self.old_block_start;
             let block_has_live = &self.block_has_live;
-            let hole_free = &self.census_hole_free;
+            let hole_free = &self.hole_free;
             let mut skipped = 0u64;
             super::old_free_rebuild_from_old_blocks(|block_idx| {
                 if block_idx < old_block_start
@@ -270,7 +241,7 @@ impl ArenaSweepObjectsState {
                 }
                 true
             });
-            super::super::mark::block_skip::note_hole_rebuild_blocks_skipped(skipped);
+            super::dead_blocks::note_hole_rebuild_blocks_skipped(skipped);
             if crate::gc::diagnostic_hooks::enabled() {
                 eprintln!(
                     "[gc-old-free] reusable_bytes={} rebuild_skipped_blocks={skipped}",
@@ -320,6 +291,20 @@ impl ArenaSweepObjectsState {
         done
     }
 
+    /// What the sweep's walk did not reach: see [`SweepBirthWindow`].
+    pub(super) fn birth_window(&self) -> SweepBirthWindow {
+        // Quarantine releases no block, so no snapshotted extent is reused.
+        let released_live = if crate::arena::old_sweep_quarantine_enabled() {
+            vec![true; self.block_has_live.len()]
+        } else {
+            self.block_has_live.clone()
+        };
+        SweepBirthWindow {
+            snapshots: self.block_snapshots.clone(),
+            released_live,
+        }
+    }
+
     /// Sweep one whole block in a single pass (#10182). It visits exactly the
     /// headers `ArenaObjectCursor::next_budgeted` yields for the block and
     /// handles each exactly as `process_object` would. The common case — a
@@ -348,12 +333,16 @@ impl ArenaSweepObjectsState {
                 &self.active_survivor_blocks,
             );
         #[cfg(test)]
-        let record_live = super::super::mark::block_skip::sabotage::get()
-            & super::super::mark::block_skip::sabotage::FORGET_WHOLE_BLOCK_LIVE
+        let record_live = super::dead_blocks::sabotage::get()
+            & super::dead_blocks::sabotage::FORGET_WHOLE_BLOCK_LIVE
             == 0;
         #[cfg(not(test))]
         let record_live = true;
         let mut kept_live = false;
+        let freed_before = self.freed_bytes;
+        let mut clean = true;
+        // Every header of the walk is in this block: its mark bits once.
+        let marks = Some(crate::arena::MarkBits::of(data));
         let mut cursor = 0usize;
         while cursor < offset {
             let aligned = (cursor + 7) & !7;
@@ -367,13 +356,14 @@ impl ArenaSweepObjectsState {
             }
             cursor = aligned + total_size;
             if !crate::gc::gc_type_is_arena_walkable((*header).obj_type) {
+                clean = false;
                 continue;
             }
-            let flags = (*header).gc_flags;
+            let flags = crate::gc::mark_state::flags_in(marks, header);
             if age_bump
                 || flags & (GC_FLAG_MARKED | GC_FLAG_PINNED | GC_FLAG_FORWARDED) != GC_FLAG_MARKED
             {
-                self.process_object(header, block_idx);
+                self.process_object_in(marks, header, block_idx);
                 continue;
             }
             if is_old {
@@ -389,16 +379,26 @@ impl ArenaSweepObjectsState {
                 self.eden_live_bytes = self.eden_live_bytes.saturating_add(total_size as u64);
             }
             self.arena_live_bytes = self.arena_live_bytes.saturating_add(total_size as u64);
+            if total_size as u64 >= super::LARGE_LIVE_MIN_BYTES {
+                self.arena_large_live_bytes += total_size as u64;
+            }
             if from_space {
                 self.arena_live_from_space_bytes = self
                     .arena_live_from_space_bytes
                     .saturating_add(total_size as u64);
             }
             (*header).gc_flags = flags & !GC_FLAG_MARKED;
+            crate::gc::mark_state::clear_marked_in(marks, header);
         }
         if kept_live && record_live {
             if let Some(slot) = self.block_has_live.get_mut(block_idx) {
                 *slot = true;
+            }
+        }
+        if is_old {
+            let whole = (cursor + 7) & !7 >= offset;
+            if let Some(slot) = self.hole_free.get_mut(block_idx) {
+                *slot = clean && whole && self.freed_bytes == freed_before;
             }
         }
     }
@@ -450,7 +450,7 @@ impl ArenaSweepObjectsState {
     fn page_tally_order_kept(&self) -> bool {
         #[cfg(test)]
         {
-            use super::super::mark::block_skip::sabotage;
+            use super::dead_blocks::sabotage;
             sabotage::get() & sabotage::FORGET_PAGE_TALLY_ORDER == 0
         }
         #[cfg(not(test))]
@@ -485,7 +485,7 @@ impl ArenaSweepObjectsState {
             .filter(|&i| self.block_has_live[i])
             .count();
         eprintln!(
-            "[gc] blocks: general={} ({} live), non_general={} ({} live, survivors+longlived+old), freed_bytes={} retained_forwarded_stub_bytes={} retained_forwarded_stub_objects={} block_skip_reclaimed_blocks={} block_skip_reclaimed_objects={} block_skip_reclaimed_bytes={}",
+            "[gc] blocks: general={} ({} live), non_general={} ({} live, survivors+longlived+old), freed_bytes={} retained_forwarded_stub_bytes={} retained_forwarded_stub_objects={} dead_blocks_reclaimed={} dead_block_bytes_reclaimed={}",
             self.resettable_general_n,
             live_general,
             self.block_has_live.len() - self.resettable_general_n,
@@ -493,32 +493,42 @@ impl ArenaSweepObjectsState {
             self.freed_bytes,
             self.retained_forwarded_stub_bytes,
             self.retained_forwarded_stub_objects,
-            self.block_skip_blocks,
-            self.block_skip_objects,
-            self.block_skip_bytes,
+            self.dead_blocks,
+            self.dead_block_bytes,
         );
     }
 
     fn process_object(&mut self, header: *mut GcHeader, block_idx: usize) {
+        unsafe { self.process_object_in(crate::gc::mark_state::bits_of(header), header, block_idx) }
+    }
+
+    /// [`Self::process_object`] with the mark bits of the header's block
+    /// already resolved.
+    fn process_object_in(
+        &mut self,
+        marks: Option<crate::arena::MarkBits>,
+        header: *mut GcHeader,
+        block_idx: usize,
+    ) {
         unsafe {
             let age_bump_this = self.do_age_bump && block_idx < self.resettable_general_n;
-            let flags = (*header).gc_flags;
+            let flags = crate::gc::mark_state::flags_in(marks, header);
             if flags == 0 {
                 self.reclaim_dead_object(header, block_idx);
                 return;
             }
             if flags & GC_FLAG_PINNED != 0 {
-                self.keep_live_object(header, block_idx, flags, age_bump_this, true, true);
+                self.keep_live_object(marks, header, block_idx, flags, age_bump_this, true, true);
                 return;
             }
             if flags & GC_FLAG_FORWARDED != 0 {
-                self.process_forwarded_object(header, block_idx, flags);
+                self.process_forwarded_object(marks, header, block_idx, flags);
                 return;
             }
             if flags & GC_FLAG_MARKED == 0 && self.unmarked_is_provably_dead(block_idx) {
                 self.reclaim_dead_object(header, block_idx);
             } else {
-                self.keep_live_object(header, block_idx, flags, age_bump_this, false, true);
+                self.keep_live_object(marks, header, block_idx, flags, age_bump_this, false, true);
             }
         }
     }
@@ -557,6 +567,7 @@ impl ArenaSweepObjectsState {
 
     unsafe fn keep_live_object(
         &mut self,
+        marks: Option<crate::arena::MarkBits>,
         header: *mut GcHeader,
         block_idx: usize,
         flags: u8,
@@ -581,6 +592,9 @@ impl ArenaSweepObjectsState {
         if count_in_live_census {
             let size = (*header).size as u64;
             self.arena_live_bytes = self.arena_live_bytes.saturating_add(size);
+            if size >= super::LARGE_LIVE_MIN_BYTES {
+                self.arena_large_live_bytes += size;
+            }
             // #7901: the from-space share of the census, so a following copied
             // minor can remove exactly what it replaces.
             // The cheap block-index test first: only a from-space block can
@@ -602,16 +616,20 @@ impl ArenaSweepObjectsState {
             {
                 (*header).gc_flags =
                     (flags | GC_FLAG_TENURED) & !GC_FLAG_HAS_SURVIVED & !GC_FLAG_MARKED;
+                crate::gc::mark_state::clear_marked_in(marks, header);
             } else {
                 (*header).gc_flags = (flags | GC_FLAG_HAS_SURVIVED) & !GC_FLAG_MARKED;
+                crate::gc::mark_state::clear_marked_in(marks, header);
             }
         } else {
             (*header).gc_flags = flags & !GC_FLAG_MARKED;
+            crate::gc::mark_state::clear_marked_in(marks, header);
         }
     }
 
     unsafe fn process_forwarded_object(
         &mut self,
+        marks: Option<crate::arena::MarkBits>,
         header: *mut GcHeader,
         block_idx: usize,
         flags: u8,
@@ -628,7 +646,15 @@ impl ArenaSweepObjectsState {
             // safety window. It still pins the block, but it is proven dead and
             // therefore excluded from live-allocation accounting.
             let count_in_live_census = self.minor_sweep || flags & GC_FLAG_MARKED != 0;
-            self.keep_live_object(header, block_idx, flags, false, false, count_in_live_census);
+            self.keep_live_object(
+                marks,
+                header,
+                block_idx,
+                flags,
+                false,
+                false,
+                count_in_live_census,
+            );
             if block_idx < self.resettable_general_n && !self.large_block(block_idx) {
                 self.retained_forwarded_stub_objects =
                     self.retained_forwarded_stub_objects.saturating_add(1);
@@ -654,6 +680,7 @@ impl ArenaSweepObjectsState {
             invalidate_dead_young_arena_header(header);
         } else {
             (*header).gc_flags = flags & !(GC_FLAG_FORWARDED | GC_FLAG_MARKED);
+            crate::gc::mark_state::clear_marked_in(marks, header);
         }
     }
 
@@ -668,10 +695,8 @@ impl ArenaSweepObjectsState {
         if block_idx < self.resettable_general_n && !self.large_block(block_idx) {
             self.eden_dead_bytes = self.eden_dead_bytes.saturating_add(total_size as u64);
         }
-        // This existing census vector is armed only by apply_block_skip in
-        // the synchronous full sweep, after the dead-owner fan-out. Sliced
-        // fulls and minors retain per-object table removal.
-        finalize_dead_arena_payload(header, user_ptr, !self.census_hole_free.is_empty());
+        // Sliced fulls and minors keep per-object table removal.
+        finalize_dead_arena_payload(header, user_ptr, self.full_dead_owners_pruned);
         if crate::arena::old_sweep_quarantine_enabled() {
             self.quarantine_dead_object(header, total_size, block_idx, dead_old);
         }
@@ -711,7 +736,7 @@ impl ArenaSweepObjectsState {
 
     #[inline]
     fn note_invalidated(&mut self, block_idx: usize) {
-        if let Some(slot) = self.census_hole_free.get_mut(block_idx) {
+        if let Some(slot) = self.hole_free.get_mut(block_idx) {
             *slot = false;
         }
     }
@@ -740,20 +765,37 @@ unsafe fn invalidate_dead_young_arena_header(header: *mut GcHeader) {
     (*header)._reserved = 0;
 }
 
-/// Test builds re-check every skip against the headers themselves: a block the
-/// census recorded as unreached must hold no marked or pinned object. This is
-/// what turns a missed mark path into a failing unit test instead of a freed
-/// live object.
-#[cfg(test)]
-fn verify_skipped_blocks_hold_no_live_object(skip: &[bool]) {
-    crate::arena::arena_walk_objects_filtered(
-        |block_idx| skip.get(block_idx).copied().unwrap_or(false),
-        |header_ptr, block_idx| unsafe {
-            let flags = (*(header_ptr as *const GcHeader)).gc_flags;
-            assert!(
-                flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) == 0,
-                "block-granular sweep skipped block {block_idx}, which holds a live header {header_ptr:p} (flags {flags:#x})"
-            );
-        },
-    );
+/// The last leg of a sweep's walk. A budgeted cycle's sweep and reclaim
+/// slices interleave with the mutator, so headers are born after the sweep's
+/// block snapshot until the cycle completes; the snapshotted cursor never
+/// reaches them. They are live by construction and never reclaimed by this
+/// cycle. The cycle walks them at its completion, against the sweep's own
+/// snapshot and the blocks it released (`released_live`), so the live census
+/// it publishes (`record_arena_live_census`, `allocation_pacing::finish_full`)
+/// holds everything that survived it.
+pub(in crate::gc) struct SweepBirthWindow {
+    snapshots: Vec<crate::arena::ArenaBlockSnapshot>,
+    released_live: Vec<bool>,
+}
+
+impl SweepBirthWindow {
+    /// `(live bytes, large live bytes)` born after the sweep's snapshot.
+    pub(in crate::gc) fn walk_births(&self) -> (u64, u64) {
+        let (mut live, mut large) = (0u64, 0u64);
+        crate::arena::for_each_header_born_after(
+            &self.snapshots,
+            &self.released_live,
+            |header| unsafe {
+                if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
+                    return;
+                }
+                let size = (*header).size as u64;
+                live += size;
+                if size >= super::LARGE_LIVE_MIN_BYTES {
+                    large += size;
+                }
+            },
+        );
+        (live, large)
+    }
 }

@@ -87,6 +87,7 @@ fn tm1_facts(m: &Module) -> crate::codegen::ProgramFactsView {
         ta_kind: None,
         declared: false,
         reserved: false,
+        adds_past_hole: false,
         fns: Vec::new(),
         classes: Vec::new(),
         nullable: false,

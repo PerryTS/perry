@@ -56,6 +56,22 @@ impl Model {
     }
 
     pub fn call_tok(&mut self, call: CallId, t: Tok, this_tok: Option<Tok>) {
+        // Rule R-FAM: a call of a family summary is the call of each member
+        // it denotes, on the same receiver and arguments (ECMA-262 7.3.14:
+        // the [[Call]] of the one member the key named), each through its
+        // own model: the union of their effects and results. The summary
+        // itself is no unknown callee.
+        if let TokKind::BuiltinFn(Native::Family(_)) = self.toks[t as usize] {
+            if self
+                .bind_done
+                .insert((call, t, this_tok.unwrap_or(u32::MAX)))
+            {
+                for f in crate::builtins::family_member_toks(self, t) {
+                    self.call_tok(call, f, this_tok);
+                }
+            }
+            return;
+        }
         // MATHB1B: the generic-arm call of a namespace pair does not bind
         // the original member: the pair's intrinsic arm is that call
         // (`Gen::namespace_pair`).
@@ -615,6 +631,7 @@ impl Model {
                 Cons::Load {
                     key: ek,
                     dst: elems,
+                    region: self.read_region(),
                 },
             );
             let pos: Vec<(usize, NodeId)> = (0..nparams)
@@ -911,7 +928,14 @@ impl Model {
         if packet || self.gen_inert(self.cur_fn) {
             let e = self.node_l("spread-elems");
             let key = self.elem_key();
-            self.cons(s, Cons::Load { key, dst: e });
+            self.cons(
+                s,
+                Cons::Load {
+                    key,
+                    dst: e,
+                    region: self.read_region(),
+                },
+            );
             return e;
         }
         if let Some(&e) = self.spread_elems.get(&s) {
@@ -919,7 +943,14 @@ impl Model {
         }
         let e = self.node_l("spread-elems");
         let key = self.elem_key();
-        self.cons(s, Cons::Load { key, dst: e });
+        self.cons(
+            s,
+            Cons::Load {
+                key,
+                dst: e,
+                region: self.read_region(),
+            },
+        );
         self.spread_elems.insert(s, e);
         e
     }
@@ -955,6 +986,7 @@ impl Model {
             Cons::Load {
                 key: ek,
                 dst: elems,
+                region: self.read_region(),
             },
         );
         for &(_, p) in params {
@@ -974,6 +1006,7 @@ impl Model {
                     shape: 0,
                     enumerable: false,
                     kept: false,
+                    region: self.read_region(),
                 },
             );
         }
@@ -1160,6 +1193,12 @@ impl Model {
             }
         }
         match self.toks[t as usize].clone() {
+            // Rule R-FAM: `new` of a family summary is `new` of each member.
+            TokKind::BuiltinFn(Native::Family(_)) => {
+                for f in crate::builtins::family_member_toks(self, t) {
+                    self.construct(call, f);
+                }
+            }
             TokKind::ClassObj(tm) => {
                 let ctx = self.birth_ctx(call);
                 let inst = self.site_tok(tm, ctx);
@@ -1217,6 +1256,21 @@ impl Model {
             // (TypeError): nothing flows.
             TokKind::BuiltinFn(Native::Member { .. })
                 if !builtins::native_constructible(self, t) => {}
+            TokKind::BuiltinFn(Native::Member {
+                identity,
+                holder: None,
+            }) if !self.unit_mode && builtins::declared_initializer(identity).is_some() => {
+                let body = builtins::declared_initializer(identity).expect("guarded");
+                let inst = builtins::native_new_instance(self, call);
+                let held = self.node_l("native-constructor-receiver");
+                self.add_tok(held, inst);
+                let proto = self.new_target_proto(call, t);
+                self.cons(held, Cons::ProtoFrom { src: proto });
+                self.with_native(call, |m, call| {
+                    builtins::run_initializer(m, body, call, inst)
+                });
+                self.add_tok(c.ret, inst);
+            }
             // A realm constructor whose declaration says what `new` does
             // (declared at the body its dispatch arm calls): the declaration
             // runs, as for a global constructor by name. Any value of it
@@ -1268,6 +1322,17 @@ impl Model {
                     self.with_native(call2, |m, call2| builtins::run_function(m, e, call2));
                     self.cons(made, Cons::Objects { dst: c.ret });
                 }
+            }
+            // Rule W-VAL: the node:worker_threads Worker constructor as a
+            // value (`const { Worker } = require("worker_threads")`,
+            // `wt.Worker`): perry-runtime constructs it with the host Worker
+            // construct `new Worker(..)` compiles to (class_registry/
+            // construct.rs `worker_threads_construct`), the W-HOST model.
+            TokKind::BuiltinFn(Native::Member { identity, .. })
+                if builtins::is_worker_constructor(identity) && builtins::worker_value_on() =>
+            {
+                self.diagnostic_callee(call, t);
+                self.with_native(call, builtins::worker_construct);
             }
             TokKind::Top | TokKind::BuiltinFn(_) => {
                 // The realm's own global constructor as a value
@@ -1382,6 +1447,9 @@ impl Model {
             // before.
             TokKind::Obj(..) if crate::host::construct::entry(self, t).is_some() => {
                 let e = crate::host::construct::entry(self, t).expect("guarded");
+                if crate::host::construct::open(e) {
+                    return self.construct(call, TOP);
+                }
                 self.diagnostic_callee(call, t);
                 self.with_native(call, |m, call| {
                     crate::host::construct::construct(m, e, call)
@@ -1476,6 +1544,7 @@ impl Model {
             Cons::Load {
                 key: Key::Named(wk),
                 dst: inherited,
+                region: self.read_region(),
             },
         );
         let like = self.node_l("from-array-like");
@@ -1498,6 +1567,7 @@ impl Model {
             Cons::Load {
                 key: Key::Named(la),
                 dst: len,
+                region: self.read_region(),
             },
         );
         let r = self.reason("ToLength of an Array.from array-like length");
@@ -1510,7 +1580,14 @@ impl Model {
             },
         );
         let ek = self.elem_key();
-        self.cons(like, Cons::Load { key: ek, dst });
+        self.cons(
+            like,
+            Cons::Load {
+                key: ek,
+                dst,
+                region: self.read_region(),
+            },
+        );
     }
 
     /// `super(...)` from a subclass constructor: the parent chain runs on
@@ -1698,6 +1775,7 @@ impl Model {
             native_parent: None,
             accessor_keys: Vec::new(),
             has_computed_members: false,
+            named_writes: false,
             field_init: None,
             proto_members: vec![],
             parent_value: None,

@@ -47,6 +47,7 @@ pub(super) fn async_iterator_method_call(iterable: Expr, byte_offset: u32) -> Ex
         args: vec![],
         type_args: vec![],
         byte_offset,
+        callee_text: None,
     }
 }
 

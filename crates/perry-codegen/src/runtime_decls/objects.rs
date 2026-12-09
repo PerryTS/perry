@@ -61,10 +61,8 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     module.add_external_global("PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED", I8);
     // #7760: set when `Array.prototype[Symbol.iterator]` is replaced.
 
-    // Process-wide count of threads with an active incremental marking
-    // barrier. Persistent shadow-slot updates use zero as an authoritative
-    // fast skip before calling the TLS-backed root barrier.
-    module.add_external_global("PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT", I32);
+    // GCCONC slice 3: non-zero while a cycle marks (the SATB pre-store gate).
+    module.add_external_global("PERRY_GC_SATB_MARKING", I8);
     // Object model step 3: the accessor of a builtin family's intrinsic
     // prototype slot, for targets that cannot read the agent block inline.
     module.declare_function("perry_intrinsic_proto", PTR, &[I32]);
@@ -251,6 +249,11 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
         "js_typed_feedback_native_call_method_by_id",
         DOUBLE,
         &[I64, DOUBLE, I64, PTR, I64],
+    );
+    module.declare_function(
+        "js_typed_feedback_native_call_method_by_id_text",
+        DOUBLE,
+        &[I64, DOUBLE, I64, PTR, I64, PTR],
     );
     module.declare_function(
         "js_typed_feedback_native_call_method_apply",
@@ -701,11 +704,16 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
         DOUBLE,
         &[I64, DOUBLE, I64, I64, PTR, I64],
     );
+    module.declare_function(
+        "js_method_call_slow_text",
+        DOUBLE,
+        &[I64, DOUBLE, I64, I64, PTR, I64, PTR],
+    );
     module.declare_function("js_method_lookup", DOUBLE, &[PTR, DOUBLE, I64, I64, I64]);
     module.declare_function(
         "js_function_member_lookup",
         DOUBLE,
-        &[PTR, DOUBLE, I64, I64, I64, I32, I32],
+        &[PTR, DOUBLE, PTR, I64, I64, PTR],
     );
     module.declare_function("js_bm_lookup", DOUBLE, &[PTR, DOUBLE, I64, I64, I64, I64]);
     // A class method site's own-override check by the site's key atom
@@ -735,6 +743,11 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
         "js_method_call_split",
         DOUBLE,
         &[DOUBLE, I64, DOUBLE, I64, PTR, I64],
+    );
+    module.declare_function(
+        "js_method_call_split_text",
+        DOUBLE,
+        &[DOUBLE, I64, DOUBLE, I64, PTR, I64, PTR],
     );
     module.declare_function("js_method_call_value", DOUBLE, &[DOUBLE, DOUBLE, PTR, I64]);
     module.declare_function("js_method_call_value_apply", DOUBLE, &[DOUBLE, DOUBLE, I64]);
@@ -766,6 +779,8 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     );
     #[cfg(feature = "native-frontend-host")]
     module.declare_function("js_native_import_meta", DOUBLE, &[PTR]);
+    #[cfg(feature = "native-frontend-host")]
+    module.declare_function("js_global_binding_probe", DOUBLE, &[I64, I64]);
     module.declare_function(
         "js_reflect_define_property",
         DOUBLE,

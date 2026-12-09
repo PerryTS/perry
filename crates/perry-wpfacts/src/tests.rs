@@ -15,7 +15,11 @@ mod annexb_own_accessor;
 mod any_key_builtin_read;
 mod anykey_writes;
 mod apply_positions;
+mod arg_alias;
 mod args_beside_rest;
+mod args_birth;
+mod args_rep;
+mod args_run;
 mod args_spread_positions;
 mod arguments_instances;
 mod arguments_object;
@@ -33,10 +37,14 @@ mod array_numeric;
 mod array_record;
 mod array_reps;
 mod array_search;
+mod assert_call;
 mod assign_inherited_setter;
+mod assign_pairs;
 mod assign_source_kinds;
 mod assign_to_object;
+mod async_resource_effects;
 mod at_rest;
+mod atomics_rw_decl;
 mod audit1;
 mod audit2;
 mod binding_write_gap;
@@ -76,6 +84,7 @@ mod captured;
 mod chw2_date_statics;
 mod chw4_has_instance;
 mod cjs_require;
+mod cjs_require_switch;
 mod class_call_throws;
 mod class_capture_forwarding;
 mod class_lexical_binding;
@@ -87,6 +96,7 @@ mod closure_context;
 mod clsanon1;
 mod clsenv1;
 mod code_unit_lanes;
+mod collection_read;
 mod collection_this;
 mod computed_delete_absent;
 pub(crate) mod computed_key_members;
@@ -97,6 +107,9 @@ mod const_key_read;
 mod const_key_set_store;
 mod const_numbers;
 mod copy_len;
+mod core_error_own;
+mod create_exact;
+mod create_props;
 mod creq1;
 mod cryptornd1;
 mod ctor_observed;
@@ -126,6 +139,9 @@ mod dynimp_fallback;
 mod e20g2_self_store;
 mod e20g_global_name;
 mod edgeget1;
+mod ee_init;
+mod eefacts1;
+mod eefacts2;
 mod eeproto1;
 mod elem_undef;
 mod element_reads;
@@ -143,7 +159,9 @@ mod escaped_fn_own_return;
 mod escaped_method_this;
 mod export_star;
 mod family_reach;
+pub(crate) mod family_summary;
 mod fetch_headers;
+mod fetchbody;
 mod fetchstop;
 mod field_array_push;
 mod field_test_narrowing;
@@ -153,11 +171,15 @@ mod finreg1;
 mod first_store_order;
 mod fn_inst_default_proto;
 mod fn_intrinsic_proto;
+mod fn_ohop;
 mod fn_proto_members;
+mod fnproto_absent;
 mod folded_call_own;
+mod for_assign_counter;
 mod for_await_values;
 mod for_guard_narrow;
 mod for_in_enumerable_keys;
+mod for_in_json_revive;
 mod for_in_key_read_enumerable;
 mod for_in_key_store;
 mod for_in_keys;
@@ -166,6 +188,7 @@ mod for_in_runs_per_key;
 mod for_of_array_arm;
 mod for_of_next_argument;
 mod for_of_yield;
+mod forin_array_keys;
 mod forin_key_string;
 mod fresh_static_blocks;
 mod function_call_value;
@@ -180,6 +203,7 @@ mod globesc1;
 mod gopd_key;
 mod guards1;
 mod guards3;
+mod hard_keeps_chain;
 mod held_lengths;
 mod hold_once;
 mod host_member_store;
@@ -196,6 +220,7 @@ mod index_key_read;
 mod indexed_callees;
 mod indexed_owner;
 mod indirect_eval_call;
+mod inherits1;
 mod inspdepth;
 mod inspect1;
 mod instance_nodes;
@@ -210,8 +235,10 @@ mod iter_close;
 mod iter_realm_value;
 mod iterator_join_includes;
 mod iterator_result_validate;
+mod iterproto_absent;
 mod json_callbacks;
 mod json_object_proto_members;
+mod json_own_keys;
 mod json_positions;
 mod json_protocol;
 mod json_replacer_operand;
@@ -222,7 +249,7 @@ mod layout_key;
 mod ledger;
 mod list_caps;
 mod lit_accessor;
-mod literal_strings;
+mod lit_pos;
 mod locked_builtins;
 mod locked_delete;
 mod locked_store;
@@ -236,6 +263,7 @@ mod map_identity_ops;
 mod map_values;
 mod mathb1;
 mod member_heritage;
+mod memo_apply;
 mod memo_context;
 mod message_port_model;
 mod method_sites;
@@ -245,7 +273,6 @@ mod named_lengths;
 mod named_method_on_class_value;
 mod namespace_own_members;
 mod namespace_own_static;
-mod namespace_patched_by_interp;
 mod native_accessor_get;
 mod native_array_proto;
 mod native_coercion;
@@ -262,7 +289,9 @@ mod nested_site_fold;
 mod new_namespace_object;
 mod new_target_value;
 mod nexttick1;
+mod node_rule_set;
 mod not_error;
+mod not_instance;
 mod null_proto_box_key;
 mod num_key;
 mod numeric_key_names;
@@ -273,6 +302,7 @@ mod objproto_protocol;
 mod one_arm_assign;
 mod opaque_models;
 mod option_name_merge;
+mod order_independence;
 mod outlined_body_narrowing;
 mod own_data_stops_chain;
 mod own_guarded_read;
@@ -297,6 +327,7 @@ mod private_method_flow;
 mod private_method_read;
 mod procchdir;
 mod process_argv;
+mod process_listeners;
 mod procon1;
 mod procon10;
 mod procon2;
@@ -320,6 +351,9 @@ mod protocol_touch_births;
 mod proxy_get_key_instance;
 mod proxy_late_site;
 mod proxy_new_value;
+mod proxy_receiver;
+mod psym_absent;
+mod pure_reads;
 mod px1;
 mod pxtrap;
 mod quiet_sites;
@@ -361,7 +395,9 @@ mod rest_shift;
 mod root4162;
 mod runtime_errors;
 mod runtime_helpers;
+mod rx_match_all;
 mod set_proto_result;
+mod setproto_noseed;
 mod shaped_key_accessors;
 mod shared_run_site;
 mod sitew_literal_iife;
@@ -370,20 +406,26 @@ mod sloppy_this_wrapper;
 mod solve_singletons;
 mod specialized_prototype;
 mod spread_arguments;
+mod spread_builder_own;
 mod spread_builtin_own;
 mod spread_callbacks;
 mod spread_compose_elems;
 mod spread_elements;
 mod spread_enumerable;
+mod spread_fn_elems;
 mod spread_global;
 mod spread_iterable_args;
 mod spread_root;
 mod st2;
 mod static_call_value;
+mod stdout_chain;
+mod stdout_emit_decl;
 mod step_done;
 mod stop_dump_names;
 mod stop_native_report;
 mod storestab1;
+mod str_regexp_create;
+mod string_call_key;
 mod string_own_keys;
 mod string_prefix_keys;
 mod summary;
@@ -394,6 +436,7 @@ mod super_key;
 mod switch_const_runs;
 mod switch_mask_union;
 mod switch_param_runs;
+mod sym_key_chain;
 mod sync_require;
 mod tdz_seed;
 mod text_site_runs;
@@ -414,10 +457,20 @@ mod typed_array_this_throws;
 mod typed_elem;
 mod unheld_key;
 mod unknown_accessor_key;
+mod url_fresh;
 mod usound2;
 mod uuid_infix_keys;
 mod value_run_context;
+mod weakref1;
+mod weakref_deref;
+mod weakref_new;
+mod weakref_ownless;
+mod webs;
+mod webs_solver;
 mod work_bound_widen;
+mod work_charge;
+mod worker_value;
+mod wrapper_proto_of;
 mod wrapper_realm_chain;
 mod written_global_ctor;
 mod written_prim_method_receiver;
@@ -459,7 +512,7 @@ fn facts_with(src: &str, mut cfg: FactsConfig) -> ProgramFacts {
 }
 
 /// A module a fixture imports but does not include stands for code outside
-/// the compiled program that runs at load: a native module, unknown code.
+/// the compiled program that runs at load: its resolved body is unseen.
 /// (A specifier no file and no native module backs is an unresolved import,
 /// which runs nothing and binds `true`: UNRES-IMPORT.) Builtin and realm
 /// modules keep their kind.
@@ -488,21 +541,51 @@ fn mark_foreign(hir: &mut perry_hir::Module, relative: bool) {
         {
             continue;
         }
-        imp.is_native = true;
-        imp.module_kind = perry_hir::ModuleKind::NativeRust;
+        imp.resolved_path = Some(fixture_source_path(s));
     }
 }
 
-/// The object receivers of a read: `recv` tokens without the
-/// `undefined (TypeError)` arm. A read under a key the model cannot show
-/// present may read `undefined` (ECMA-262 10.1.8.1 OrdinaryGet: an absent
-/// key reads `undefined`; the model is flow-insensitive), and the member
-/// read on it throws: tests that pin the objects a read sees allow that arm.
+/// The receivers of a read that are program values: `recv` tokens without
+/// the TypeError arm (`undefined (TypeError)`, `null (TypeError)`, with or
+/// without the `primitive:` prefix). A member read on `undefined` or `null`
+/// throws (ECMA-262 13.3.2.1 / 7.1.18 RequireObjectCoercible), so the model
+/// adds that arm wherever the receiver may be nullish (a read under a key the
+/// model cannot show present may read `undefined`: 10.1.8.1 OrdinaryGet).
+/// Tests that pin the program values a read sees drop it here; the arm
+/// itself is pinned by `member_read_keeps_the_typeerror_arm`.
 fn objects_of(v: &[String]) -> Vec<String> {
     v.iter()
-        .filter(|r| r.as_str() != "undefined (TypeError)")
+        .filter(|r| !r.ends_with("(TypeError)"))
         .cloned()
         .collect()
+}
+
+/// The TypeError arm stays in the result set where the receiver may be
+/// `undefined` or `null`: the read throws there (ECMA-262 13.3.2.1).
+#[test]
+fn member_read_keeps_the_typeerror_arm() {
+    let pf = facts(
+        r#"
+        class A { p = 1; }
+        function get(o: any) { return o.p; }
+        console.log(get(new A()), get(undefined), get(null));
+        "#,
+    );
+    let all: Vec<String> = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == "p" && !s.is_call)
+        .flat_map(|s| s.receivers.clone())
+        .collect();
+    assert!(
+        all.iter().any(|r| r.ends_with("undefined (TypeError)")),
+        "{all:?}"
+    );
+    assert!(
+        all.iter().any(|r| r.ends_with("null (TypeError)")),
+        "{all:?}"
+    );
+    assert_eq!(objects_of(&all), vec!["t.ts:A".to_string()], "{all:?}");
 }
 
 fn tmpl<'a>(pf: &'a ProgramFacts, name: &str) -> &'a crate::TemplateFacts {
@@ -1418,7 +1501,15 @@ fn cjs_dynamic_lookup_keeps_all_publications() {
     "#,
     );
     let site = pf.sites.iter().find(|s| s.key == "x").expect("site");
-    assert_eq!(site.receivers.len(), 2, "{}", pf.dump_text());
+    // Two object receivers, plus the nullish TypeError arm of a registry miss
+    // (`requirePathModule` may return undefined): the arm is named, not counted.
+    assert_eq!(
+        site.receivers,
+        ["t.ts:Left", "t.ts:Right", "primitive:undefined (TypeError)"],
+        "{}",
+        pf.dump_text()
+    );
+    assert_eq!(site.verdict, Verdict::T0Set, "{}", pf.dump_text());
 }
 
 #[test]
@@ -1504,10 +1595,12 @@ fn a_computed_read_of_a_null_prototype_record_stops_at_the_record() {
         null_proto_read("__perry_declared_keys_object", "name"),
         None
     );
-    let escape = null_proto_read("__perry_declared_keys_object", "__proto__");
-    assert!(
-        escape.as_deref().is_some_and(|e| e.contains("E6")),
-        "{escape:?}"
+    // The runtime reads by name only (owner 2026-11-24 #1, E20 dropped; DEC
+    // 250): a `__proto__` store into an Object-prototype record escapes
+    // nothing (was E6).
+    assert_eq!(
+        null_proto_read("__perry_declared_keys_object", "__proto__"),
+        None
     );
     assert_eq!(
         null_proto_read("__perry_declared_keys_object", "parent"),
@@ -1685,6 +1778,7 @@ mod realm_read_static;
 mod regexp_results;
 mod regexp_species_keyed;
 mod signatures;
+mod sink_result;
 mod static_native_parent;
 mod stepout;
 mod string_iter_lock;
@@ -1757,6 +1851,8 @@ mod accessor_lookup_values;
 mod buffer_iterator_absent;
 mod buffer_namespaces;
 mod builtin_load_identity;
+mod ee_store;
+mod ee_store_init;
 mod error_namespaces;
 mod event_listener_keys;
 mod fresh_proto_chain;
@@ -1768,17 +1864,20 @@ mod host_inspector_effects;
 mod host_performance_intl;
 mod host_stream_effects;
 mod http_layout_birth;
+mod http_server_object;
 mod native_fs_effects;
 mod native_fs_watch;
 mod native_module_ref;
 mod native_process;
 mod native_util_types_effects;
+mod net_is_ip_effects;
 mod number_bigint_ns;
 mod proxy_full;
 mod proxy_recv;
 mod proxy_self_target;
 mod realm_object_proto_member;
 
+mod acc_key_bfn;
 mod accessor_from_census;
 mod accessor_mix_per_kind;
 mod accown1;
@@ -1794,6 +1893,7 @@ mod an6;
 mod an8;
 mod animoom5;
 mod arr_absent;
+mod atomics_wait_decl;
 mod birth1;
 mod birth_field_own;
 mod birthdef1;
@@ -1802,14 +1902,20 @@ mod bool_value;
 mod buffer_callee;
 mod builtin_ctor_number_key;
 mod callregion;
+mod case_typeof;
+mod cjs_fresh_key;
 mod cliffd;
+mod computed_realm_proto;
+mod const_src;
 mod cover3;
 mod create_require_members;
 mod d1;
 mod d3accessor;
 mod date_then;
 mod deferred_class_parent;
+mod delsym_walk;
 mod diag_channel_model;
+mod dyn_src;
 mod elems1;
 mod env1;
 mod et1;
@@ -1818,9 +1924,14 @@ mod evteff;
 mod f3native;
 mod f4native;
 mod f5fpcall;
+pub(crate) mod fb_rules;
 mod fetch_body_readers;
 mod fn_number_key;
 mod forin1;
+mod forin_narrow;
+mod fresh_root;
+mod fs_callbacks;
+mod fs_sync_fd_decl;
 mod generator_proto_of;
 mod getter_forms;
 mod getter_producer_slots;
@@ -1833,22 +1944,28 @@ mod global_define_accessor;
 mod global_define_navigator;
 mod global_define_value_call;
 mod global_self_store;
+mod groups_arg;
 mod gs1;
 mod gs2;
 mod guardsound1;
 mod held_realm_flow;
 mod held_realm_verdicts;
+mod host_report_listener;
 mod hostchain;
 mod hostval3;
 mod in1;
 mod key2;
 mod key_inherit;
+mod key_sym_ns;
+mod key_sym_read;
 mod keysym;
+mod lazy_dst;
 mod ledg1;
 mod ledg2;
 mod ledg3;
 mod lit_fact;
 mod local_versions;
+mod mixed_key_read;
 mod multi_run;
 mod namespace_any_read;
 mod native_dispatch;
@@ -1871,6 +1988,7 @@ mod onchange1;
 mod onchg2;
 mod oproto_red;
 mod optimistic_json_key;
+mod path_posix_decl;
 mod peelk18;
 mod peelk19;
 mod peelk20;
@@ -1922,7 +2040,9 @@ mod realm_ctor_value_new;
 mod realmval;
 mod refold1;
 mod regexp_statics;
+mod require_resolve_decl;
 mod rootkey;
+mod run_births;
 mod scope_a;
 mod siteb1;
 mod siteb4;
@@ -1947,15 +2067,22 @@ mod skinroot6;
 mod skinroot9;
 mod sound1;
 mod spread_from_census;
+mod spread_key;
 mod static_field_self_new;
 mod static_species_accessor;
 mod super_ctor;
+mod sym_id;
+mod symfor_call;
 mod symkey1;
 mod synth1;
 mod thisbind1;
+mod throw_extent;
 mod topc;
+mod typeof_call;
+mod typeof_object;
 mod unres_import;
 mod url_setter_decls;
+mod util_call_sites;
 mod w10_idx;
 mod w3h;
 mod w3j;
@@ -1967,3 +2094,4 @@ mod widened_births;
 mod widened_finite_keys;
 mod worker_msg;
 mod worker_then;
+mod wrap_getter;

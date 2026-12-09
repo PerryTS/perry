@@ -266,6 +266,7 @@ fn module_with_tail(tail: Param) -> Module {
             args: vec![Expr::Number(1.0), Expr::Number(2.0), Expr::Number(3.0)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ];
     m.init_kind = ModuleInitKind::Eager;

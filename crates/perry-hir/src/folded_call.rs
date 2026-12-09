@@ -50,30 +50,49 @@ pub enum Site {
 
 /// A method site's receiver holds only typed arrays the realm bore, at
 /// every copy of the site (wpfacts `method_sites`).
-pub const SITE_TYPED_ARRAY: u8 = 1;
+pub const SITE_TYPED_ARRAY: u16 = 1;
 
 /// A method site's receiver holds only Array exotic objects and the member
 /// it names is the realm's `Array.prototype` built-in on each of them, at
 /// every copy of the site: the solver's `NativeMember` verdict over the
 /// Array family (wpfacts `method_sites`).
-pub const SITE_ARRAY_MEMBER: u8 = 2;
+pub const SITE_ARRAY_MEMBER: u16 = 2;
+
+/// [`SITE_ARRAY_MEMBER`] over the receiver values that are not `null` or
+/// `undefined`: a call through the site runs the realm's `Array.prototype`
+/// built-in, or throws a TypeError at the member read (GetValue on a
+/// nullish base, ECMA-262 13.3.2.1), before its argument list is evaluated
+/// (13.3.6.1). It runs no other code with its arguments. The receiver may be
+/// nullish, so no dispatch may rely on it (wpfacts `method_sites`).
+pub const SITE_ARRAY_MEMBER_OR_NULLISH: u16 = 128;
 
 /// Every value reaching the receiver is a `Map` the realm bore (`new Map`),
 /// at every copy of the site (wpfacts `method_sites`). Nothing about the
 /// member: an own or prototype `get` is the own-override guard's question.
-pub const SITE_MAP: u8 = 4;
+pub const SITE_MAP: u16 = 4;
 
 /// [`SITE_MAP`] for `Set` (`new Set`).
-pub const SITE_SET: u8 = 8;
+pub const SITE_SET: u16 = 8;
 
 /// A named call whose receiver, member lookup and call form admit the direct Map entry.
-pub const SITE_DIRECT_MAP: u8 = 16;
+pub const SITE_DIRECT_MAP: u16 = 16;
 
 /// A named primitive String operation whose operand protocols have been discharged.
-pub const SITE_DIRECT_STRING: u8 = 32;
+pub const SITE_DIRECT_STRING: u16 = 32;
 
 /// The builtin lookup and indexed element accesses are both quiet.
-pub const SITE_DIRECT_ARRAY: u8 = 64;
+pub const SITE_DIRECT_ARRAY: u16 = 64;
+
+/// MAPMIXED R-KIND-ARM: a named Map call (`direct_map_call`) whose receiver
+/// holds, at every copy, realm-born Maps whose member is the intrinsic
+/// `Map.prototype` method (no own key, no relinked chain) and, beside them,
+/// only primitives and program objects the runtime allocates as ordinary
+/// cells (object literals, `Object.create`, instances of classes with no
+/// builtin parent): of the receiver kinds the method site already tells
+/// apart, a heap object whose cell kind is not an ordinary object is one of
+/// those Maps. That arm calls the kind-typed entry; the ordinary and the
+/// primitive arms keep the generic call (wpfacts `certify`).
+pub const SITE_DIRECT_MAP_ARM: u16 = 256;
 
 pub fn direct_array_call(callee: &Expr, arity: usize) -> bool {
     matches!(callee, Expr::PropertyGet { byte_offset, byte_end, property, .. }
@@ -87,11 +106,15 @@ pub fn direct_string_call(callee: &Expr, arity: usize) -> bool {
             ("charAt" | "charCodeAt" | "indexOf", 1) | ("trim" | "toUpperCase" | "toLowerCase", 0)))
 }
 
+/// A named Map call the facts may certify direct (`SITE_DIRECT_MAP`). The
+/// receiver may be any expression: the proof is the receiver's values
+/// (`SITE_MAP`) and the member (`NativeMember`), and both lowerings
+/// evaluate the receiver once, before the arguments.
 pub fn direct_map_call(callee: &Expr, arity: usize) -> bool {
-    matches!(callee, Expr::PropertyGet { object, property, byte_offset, byte_end, .. }
+    matches!(callee, Expr::PropertyGet { property, byte_offset, byte_end, .. }
         if *byte_offset != 0 && byte_end > byte_offset
-            && matches!(object.as_ref(), Expr::PropertyGet { .. })
-            && matches!((property.as_str(), arity), ("clear", 0) | ("get", 1) | ("set", 2)))
+            && matches!((property.as_str(), arity),
+                ("clear", 0) | ("get" | "has" | "delete", 1) | ("set", 2)))
 }
 
 /// The fill operand when this call can realize the published allocation length.

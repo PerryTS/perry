@@ -365,6 +365,7 @@ fn concat_accumulator_is_rooted_and_written_back() {
             ],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         })],
     );
 
@@ -423,6 +424,7 @@ fn string_method_with_non_allocating_args_emits_no_rooting_calls() {
             args: vec![Expr::Number(1.0)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         })],
     );
 

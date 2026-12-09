@@ -431,3 +431,39 @@ fn namespace_iteration_call_callee_set() {
         assert!(c.is_empty(), "{ns}: {c:?}");
     }
 }
+
+#[test]
+fn an_own_function_under_an_absent_collection_member_runs() {
+    check(
+        "const s: any = new Set(); s.get = g; const f = s.get; f(o);",
+        false,
+    );
+}
+
+/// A Date owns no property (21.4.5): a member `Date.prototype` does not own
+/// and no prototype of its chain declares reads `undefined` (10.1.8.1), never
+/// the opaque builtin function, so calling it calls nothing that
+/// gets the argument (workbench: `uri.scheme.toLowerCase()` on a Date).
+#[test]
+fn date_absent_member_reads_undefined() {
+    check(
+        "const d: any = new Date(); const s: any = d.zzScheme; s(o);",
+        true,
+    );
+}
+
+#[test]
+fn date_own_store_is_called() {
+    check(
+        "const d: any = new Date(); d.zzScheme = g; d.zzScheme(o);",
+        false,
+    );
+}
+
+#[test]
+fn date_prototype_store_is_called() {
+    check(
+        "const d: any = new Date(); (Date.prototype as any).zap = g; d.zap(o);",
+        false,
+    );
+}

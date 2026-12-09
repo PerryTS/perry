@@ -4,6 +4,17 @@ use crate::closure::ClosureHeader;
 
 use super::*;
 
+// The callback forms declare what their bodies do (realm_decl): the argument
+// checks (a type error formats the received value: ShallowInspect), the
+// option reads, and the callback at every position the body takes it from
+// (`extract_closure_ptr` picks it; one declaration covers every dispatch arm
+// of the name). The callback runs from a later event-loop task
+// (`defer_fs_callback`, FSREQCALLBACK: `this` undefined, a throw is the
+// host's) with `(err)` / `(err, undefined)` or `(null[, value])`; `err` is
+// the runtime-made fs Error (`runtime_error`: errno, code, syscall, path,
+// dest are own primitives).
+
+crate::realm_decl! { "node:fs.readFile", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); reads(field(arg(1), encoding)); reads(field(arg(1), flag)); reads(field(arg(1), flags)); coerce(arg(2), ShallowInspect); calls(arg(1), this = prim(undefined), args = [prim(null), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(1), this = prim(undefined), args = [runtime_error], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_read_file_callback(path_value: f64, encoding: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -20,13 +31,22 @@ pub extern "C" fn js_fs_read_file_callback(path_value: f64, encoding: f64, callb
     // missing path, so a directory reached the reader, whose failure became
     // `(null, undefined)` for a Buffer and a synchronous throw for a string
     // (#10452); Node reports `EISDIR ... read` through the callback.
-    let args =
+    // A failed read calls back with the error alone, as node does.
+    let ok;
+    let err;
+    let args: &[f64] =
         match unsafe { read_file_value_result(path_value, encoding, text_encoding.as_deref()) } {
-            Ok(data_val) => [f64::from_bits(TAG_NULL), data_val],
-            Err(err_val) => [err_val.value(), f64::from_bits(TAG_UNDEFINED)],
+            Ok(data_val) => {
+                ok = [f64::from_bits(TAG_NULL), data_val];
+                &ok
+            }
+            Err(err_val) => {
+                err = [err_val.value()];
+                &err
+            }
         };
     if !cb_ptr.is_null() {
-        defer_fs_callback_chain(cb_ptr, &args, 4);
+        defer_fs_callback_chain(cb_ptr, args, 4);
     }
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -130,12 +150,12 @@ pub(crate) fn call_cb0(callback: *const ClosureHeader) {
     defer_fs_callback(callback, &[f64::from_bits(0x7FFC_0000_0000_0002)]);
 }
 
-/// Invoke a 2-arg callback with (err, undefined). Used by read-style ops
-/// when the pre-flight probe detected an io::Error.
+/// Invoke a value op's callback with its error alone, as node does (an
+/// fs request that fails calls back `(err)`, never `(err, undefined)`).
+/// Used by read-style ops when the pre-flight probe detected an io::Error.
 pub(crate) unsafe fn call_cb_err2(callback: *const ClosureHeader, err_val: f64) {
-    const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     if !callback.is_null() {
-        defer_fs_callback(callback, &[err_val, f64::from_bits(TAG_UNDEFINED)]);
+        defer_fs_callback(callback, &[err_val]);
     }
 }
 
@@ -203,7 +223,8 @@ pub extern "C" fn js_fs_append_file_callback(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.mkdir(path[, options], callback)` — sync mkdir + immediate callback.
+// `fs.mkdir(path[, options], callback)` — sync mkdir + immediate callback.
+crate::realm_decl! { "node:fs.mkdir", effects = { path(arg(0)); reads(field(arg(1), recursive)); reads(field(arg(1), mode)); coerce(field(arg(1), recursive), ShallowInspect); coerce(arg(2), ShallowInspect); calls(arg(1), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); calls(arg(1), this = prim(undefined), args = [prim(null), prim(str)], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null), prim(str)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_mkdir_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -232,9 +253,10 @@ pub extern "C" fn js_fs_mkdir_callback(path_value: f64, arg1: f64, arg2: f64) ->
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.unlink(path, callback)` — normally sync unlink + immediate callback.
-/// If a write to the same path is parked, the unlink joins its timer queue so
-/// it cannot overtake that write (#9574).
+// `fs.unlink(path, callback)` — normally sync unlink + immediate callback.
+// If a write to the same path is parked, the unlink joins its timer queue so
+// it cannot overtake that write (#9574).
+crate::realm_decl! { "node:fs.unlink", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); calls(arg(1), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_unlink_callback(path_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -255,7 +277,8 @@ pub extern "C" fn js_fs_unlink_callback(path_value: f64, callback: f64) -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.rm(path[, options], callback)` — recursive sync removal + immediate callback.
+// `fs.rm(path[, options], callback)` — recursive sync removal + immediate callback.
+crate::realm_decl! { "node:fs.rm", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); reads(field(arg(1), force)); reads(field(arg(1), recursive)); coerce(arg(2), ShallowInspect); calls(arg(1), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_rm_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -274,7 +297,8 @@ pub extern "C" fn js_fs_rm_callback(path_value: f64, arg1: f64, arg2: f64) -> f6
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.access(path[, mode], callback)` — sync access + immediate callback.
+// `fs.access(path[, mode], callback)` — sync access + immediate callback.
+crate::realm_decl! { "node:fs.access", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); calls(arg(1), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_access_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -295,8 +319,9 @@ pub extern "C" fn js_fs_access_callback(path_value: f64, arg1: f64, arg2: f64) -
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.exists(path, callback)` — deprecated Node callback shape:
-/// invokes the callback with a single boolean, not `(err, value)`.
+// `fs.exists(path, callback)` — deprecated Node callback shape:
+// invokes the callback with a single boolean, not `(err, value)`.
+crate::realm_decl! { "node:fs.exists", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); calls(arg(1), this = prim(undefined), args = [prim(bool)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_exists_callback(path_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -358,7 +383,8 @@ pub extern "C" fn js_fs_readdir_callback(path_value: f64, arg1: f64, arg2: f64) 
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.stat(path[, options], callback)` — sync stat + immediate callback.
+// `fs.stat(path[, options], callback)` — sync stat + immediate callback.
+crate::realm_decl! { "node:fs.stat", effects = { path(arg(0)); reads(field(arg(1), bigint)); reads(field(arg(1), throwIfNoEntry)); coerce(arg(2), ShallowInspect); calls(arg(1), this = prim(undefined), args = [prim(null), prim(undefined) | fresh(Object.prototype, fields = {isFile: native("%FsStatsPredicate%"), isDirectory: native("%FsStatsPredicate%"), isSymbolicLink: native("%FsStatsPredicate%"), isBlockDevice: native("%FsStatsPredicate%"), isCharacterDevice: native("%FsStatsPredicate%"), isFIFO: native("%FsStatsPredicate%"), isSocket: native("%FsStatsPredicate%"), size: prim(num | bigint), atimeMs: prim(num | bigint), mtimeMs: prim(num | bigint), ctimeMs: prim(num | bigint), birthtimeMs: prim(num | bigint), mode: prim(num | bigint), uid: prim(num | bigint), gid: prim(num | bigint), nlink: prim(num | bigint), dev: prim(num | bigint), rdev: prim(num | bigint), blksize: prim(num | bigint), ino: prim(num | bigint), blocks: prim(num | bigint), atimeNs: prim(bigint | undefined), mtimeNs: prim(bigint | undefined), ctimeNs: prim(bigint | undefined), birthtimeNs: prim(bigint | undefined), atime: fresh(Date.prototype), mtime: fresh(Date.prototype), ctime: fresh(Date.prototype), birthtime: fresh(Date.prototype)})], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null), prim(undefined) | fresh(Object.prototype, fields = {isFile: native("%FsStatsPredicate%"), isDirectory: native("%FsStatsPredicate%"), isSymbolicLink: native("%FsStatsPredicate%"), isBlockDevice: native("%FsStatsPredicate%"), isCharacterDevice: native("%FsStatsPredicate%"), isFIFO: native("%FsStatsPredicate%"), isSocket: native("%FsStatsPredicate%"), size: prim(num | bigint), atimeMs: prim(num | bigint), mtimeMs: prim(num | bigint), ctimeMs: prim(num | bigint), birthtimeMs: prim(num | bigint), mode: prim(num | bigint), uid: prim(num | bigint), gid: prim(num | bigint), nlink: prim(num | bigint), dev: prim(num | bigint), rdev: prim(num | bigint), blksize: prim(num | bigint), ino: prim(num | bigint), blocks: prim(num | bigint), atimeNs: prim(bigint | undefined), mtimeNs: prim(bigint | undefined), ctimeNs: prim(bigint | undefined), birthtimeNs: prim(bigint | undefined), atime: fresh(Date.prototype), mtime: fresh(Date.prototype), ctime: fresh(Date.prototype), birthtime: fresh(Date.prototype)})], throws = host); calls(arg(1), this = prim(undefined), args = [runtime_error], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_stat_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -382,7 +408,8 @@ pub extern "C" fn js_fs_stat_callback(path_value: f64, arg1: f64, arg2: f64) -> 
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.lstat(path[, options], callback)` — sync lstat + immediate callback.
+// `fs.lstat(path[, options], callback)` — sync lstat + immediate callback.
+crate::realm_decl! { "node:fs.lstat", effects = { path(arg(0)); reads(field(arg(1), bigint)); reads(field(arg(1), throwIfNoEntry)); coerce(arg(2), ShallowInspect); calls(arg(1), this = prim(undefined), args = [prim(null), prim(undefined) | fresh(Object.prototype, fields = {isFile: native("%FsStatsPredicate%"), isDirectory: native("%FsStatsPredicate%"), isSymbolicLink: native("%FsStatsPredicate%"), isBlockDevice: native("%FsStatsPredicate%"), isCharacterDevice: native("%FsStatsPredicate%"), isFIFO: native("%FsStatsPredicate%"), isSocket: native("%FsStatsPredicate%"), size: prim(num | bigint), atimeMs: prim(num | bigint), mtimeMs: prim(num | bigint), ctimeMs: prim(num | bigint), birthtimeMs: prim(num | bigint), mode: prim(num | bigint), uid: prim(num | bigint), gid: prim(num | bigint), nlink: prim(num | bigint), dev: prim(num | bigint), rdev: prim(num | bigint), blksize: prim(num | bigint), ino: prim(num | bigint), blocks: prim(num | bigint), atimeNs: prim(bigint | undefined), mtimeNs: prim(bigint | undefined), ctimeNs: prim(bigint | undefined), birthtimeNs: prim(bigint | undefined), atime: fresh(Date.prototype), mtime: fresh(Date.prototype), ctime: fresh(Date.prototype), birthtime: fresh(Date.prototype)})], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null), prim(undefined) | fresh(Object.prototype, fields = {isFile: native("%FsStatsPredicate%"), isDirectory: native("%FsStatsPredicate%"), isSymbolicLink: native("%FsStatsPredicate%"), isBlockDevice: native("%FsStatsPredicate%"), isCharacterDevice: native("%FsStatsPredicate%"), isFIFO: native("%FsStatsPredicate%"), isSocket: native("%FsStatsPredicate%"), size: prim(num | bigint), atimeMs: prim(num | bigint), mtimeMs: prim(num | bigint), ctimeMs: prim(num | bigint), birthtimeMs: prim(num | bigint), mode: prim(num | bigint), uid: prim(num | bigint), gid: prim(num | bigint), nlink: prim(num | bigint), dev: prim(num | bigint), rdev: prim(num | bigint), blksize: prim(num | bigint), ino: prim(num | bigint), blocks: prim(num | bigint), atimeNs: prim(bigint | undefined), mtimeNs: prim(bigint | undefined), ctimeNs: prim(bigint | undefined), birthtimeNs: prim(bigint | undefined), atime: fresh(Date.prototype), mtime: fresh(Date.prototype), ctime: fresh(Date.prototype), birthtime: fresh(Date.prototype)})], throws = host); calls(arg(1), this = prim(undefined), args = [runtime_error], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_lstat_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -406,7 +433,8 @@ pub extern "C" fn js_fs_lstat_callback(path_value: f64, arg1: f64, arg2: f64) ->
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.statfs(path[, options], callback)` — sync statfs + immediate callback.
+// `fs.statfs(path[, options], callback)` — sync statfs + immediate callback.
+crate::realm_decl! { "node:fs.statfs", effects = { path(arg(0)); reads(field(arg(1), bigint)); coerce(arg(2), ShallowInspect); calls(arg(1), this = prim(undefined), args = [prim(null), fresh(Object.prototype, fields = {type: prim(num | bigint), bsize: prim(num | bigint), frsize: prim(num | bigint), blocks: prim(num | bigint), bfree: prim(num | bigint), bavail: prim(num | bigint), files: prim(num | bigint), ffree: prim(num | bigint)})], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null), fresh(Object.prototype, fields = {type: prim(num | bigint), bsize: prim(num | bigint), frsize: prim(num | bigint), blocks: prim(num | bigint), bfree: prim(num | bigint), bavail: prim(num | bigint), files: prim(num | bigint), ffree: prim(num | bigint)})], throws = host); calls(arg(1), this = prim(undefined), args = [runtime_error], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_statfs_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -474,7 +502,8 @@ pub extern "C" fn js_fs_glob_callback(pattern_value: f64, arg1: f64, arg2: f64) 
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.fstat(fd, callback)` — sync fstat + immediate callback.
+// `fs.fstat(fd, callback)` — sync fstat + immediate callback.
+crate::realm_decl! { "node:fs.fstat", effects = { coerce(arg(0), ShallowInspect); reads(field(arg(1), bigint)); coerce(arg(2), ShallowInspect); calls(arg(1), this = prim(undefined), args = [prim(null), fresh(Object.prototype, fields = {isFile: native("%FsStatsPredicate%"), isDirectory: native("%FsStatsPredicate%"), isSymbolicLink: native("%FsStatsPredicate%"), isBlockDevice: native("%FsStatsPredicate%"), isCharacterDevice: native("%FsStatsPredicate%"), isFIFO: native("%FsStatsPredicate%"), isSocket: native("%FsStatsPredicate%"), size: prim(num | bigint), atimeMs: prim(num | bigint), mtimeMs: prim(num | bigint), ctimeMs: prim(num | bigint), birthtimeMs: prim(num | bigint), mode: prim(num | bigint), uid: prim(num | bigint), gid: prim(num | bigint), nlink: prim(num | bigint), dev: prim(num | bigint), rdev: prim(num | bigint), blksize: prim(num | bigint), ino: prim(num | bigint), blocks: prim(num | bigint), atimeNs: prim(bigint | undefined), mtimeNs: prim(bigint | undefined), ctimeNs: prim(bigint | undefined), birthtimeNs: prim(bigint | undefined), atime: fresh(Date.prototype), mtime: fresh(Date.prototype), ctime: fresh(Date.prototype), birthtime: fresh(Date.prototype)})], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null), fresh(Object.prototype, fields = {isFile: native("%FsStatsPredicate%"), isDirectory: native("%FsStatsPredicate%"), isSymbolicLink: native("%FsStatsPredicate%"), isBlockDevice: native("%FsStatsPredicate%"), isCharacterDevice: native("%FsStatsPredicate%"), isFIFO: native("%FsStatsPredicate%"), isSocket: native("%FsStatsPredicate%"), size: prim(num | bigint), atimeMs: prim(num | bigint), mtimeMs: prim(num | bigint), ctimeMs: prim(num | bigint), birthtimeMs: prim(num | bigint), mode: prim(num | bigint), uid: prim(num | bigint), gid: prim(num | bigint), nlink: prim(num | bigint), dev: prim(num | bigint), rdev: prim(num | bigint), blksize: prim(num | bigint), ino: prim(num | bigint), blocks: prim(num | bigint), atimeNs: prim(bigint | undefined), mtimeNs: prim(bigint | undefined), ctimeNs: prim(bigint | undefined), birthtimeNs: prim(bigint | undefined), atime: fresh(Date.prototype), mtime: fresh(Date.prototype), ctime: fresh(Date.prototype), birthtime: fresh(Date.prototype)})], throws = host); calls(arg(1), this = prim(undefined), args = [runtime_error], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fstat_callback(fd_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -500,7 +529,8 @@ pub extern "C" fn js_fs_fstat_callback(fd_value: f64, arg1: f64, arg2: f64) -> f
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.chmod(path, mode, callback)`.
+// `fs.chmod(path, mode, callback)`.
+crate::realm_decl! { "node:fs.chmod", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_chmod_callback(path_value: f64, mode_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -514,7 +544,8 @@ pub extern "C" fn js_fs_chmod_callback(path_value: f64, mode_value: f64, callbac
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.chown(path, uid, gid, callback)`.
+// `fs.chown(path, uid, gid, callback)`.
+crate::realm_decl! { "node:fs.chown", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); coerce(arg(3), ShallowInspect); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_chown_callback(
     path_value: f64,
@@ -533,7 +564,8 @@ pub extern "C" fn js_fs_chown_callback(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.lchown(path, uid, gid, callback)`.
+// `fs.lchown(path, uid, gid, callback)`.
+crate::realm_decl! { "node:fs.lchown", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); coerce(arg(3), ShallowInspect); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_lchown_callback(
     path_value: f64,
@@ -578,7 +610,8 @@ pub extern "C" fn js_fs_lchmod_callback(path_value: f64, mode_value: f64, callba
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.truncate(path, len, callback)`.
+// `fs.truncate(path, len, callback)`.
+crate::realm_decl! { "node:fs.truncate", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); calls(arg(1), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_truncate_callback(path_value: f64, len_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -601,7 +634,8 @@ pub extern "C" fn js_fs_truncate_callback(path_value: f64, len_value: f64, callb
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.link(existingPath, newPath, callback)` — sync hard link + immediate callback.
+// `fs.link(existingPath, newPath, callback)` — sync hard link + immediate callback.
+crate::realm_decl! { "node:fs.link", effects = { path(arg(0)); path(arg(1)); coerce(arg(2), ShallowInspect); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_link_callback(from_value: f64, to_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -615,7 +649,8 @@ pub extern "C" fn js_fs_link_callback(from_value: f64, to_value: f64, callback: 
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.symlink(target, path[, type], callback)` — sync symlink + immediate callback.
+// `fs.symlink(target, path[, type], callback)` — sync symlink + immediate callback.
+crate::realm_decl! { "node:fs.symlink", effects = { path(arg(0)); path(arg(1)); coerce(arg(2), ShallowInspect); coerce(arg(3), ShallowInspect); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_symlink_callback(
     from_value: f64,
@@ -634,7 +669,8 @@ pub extern "C" fn js_fs_symlink_callback(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.readlink(path[, options], callback)`.
+// `fs.readlink(path[, options], callback)`.
+crate::realm_decl! { "node:fs.readlink", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); reads(field(arg(1), encoding)); coerce(arg(2), ShallowInspect); calls(arg(1), this = prim(undefined), args = [prim(null), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(1), this = prim(undefined), args = [runtime_error], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_readlink_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -658,7 +694,8 @@ pub extern "C" fn js_fs_readlink_callback(path_value: f64, arg1: f64, arg2: f64)
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.realpath(path[, options], callback)`.
+// `fs.realpath(path[, options], callback)`.
+crate::realm_decl! { "node:fs.realpath", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); reads(field(arg(1), encoding)); coerce(arg(2), ShallowInspect); calls(arg(1), this = prim(undefined), args = [prim(null), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(1), this = prim(undefined), args = [runtime_error], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_realpath_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -682,7 +719,8 @@ pub extern "C" fn js_fs_realpath_callback(path_value: f64, arg1: f64, arg2: f64)
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.mkdtemp(prefix[, options], callback)`.
+// `fs.mkdtemp(prefix[, options], callback)`.
+crate::realm_decl! { "node:fs.mkdtemp", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); reads(field(arg(1), encoding)); coerce(arg(2), ShallowInspect); calls(arg(1), this = prim(undefined), args = [runtime_error], throws = host); calls(arg(1), this = prim(undefined), args = [prim(null), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null), prim(str) | fresh(Buffer.prototype)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_mkdtemp_callback(prefix_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -716,7 +754,8 @@ pub extern "C" fn js_fs_mkdtemp_callback(prefix_value: f64, arg1: f64, arg2: f64
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.open(path, flags, callback)`.
+// `fs.open(path, flags, callback)`.
+crate::realm_decl! { "node:fs.open", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); coerce(arg(3), ShallowInspect); calls(arg(1), this = prim(undefined), args = [prim(null), prim(num)], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null), prim(num)], throws = host); calls(arg(3), this = prim(undefined), args = [prim(null), prim(num)], throws = host); calls(arg(1), this = prim(undefined), args = [runtime_error], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error], throws = host); calls(arg(3), this = prim(undefined), args = [runtime_error], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_open_callback(path_value: f64, arg1: f64, arg2: f64, arg3: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -775,7 +814,8 @@ pub(crate) unsafe fn decode_flags_string(value: f64) -> Option<String> {
         .map(|s| s.to_string())
 }
 
-/// `fs.close(fd, callback)`.
+// `fs.close(fd, callback)`.
+crate::realm_decl! { "node:fs.close", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); calls(arg(1), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_close_callback(fd_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -812,7 +852,8 @@ pub extern "C" fn js_fs_cp_callback(from_value: f64, to_value: f64, arg2: f64, a
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.rmdir(path[, options], callback)`.
+// `fs.rmdir(path[, options], callback)`.
+crate::realm_decl! { "node:fs.rmdir", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); reads(field(arg(1), recursive)); coerce(field(arg(1), recursive), ToPrimitive); coerce(arg(2), ShallowInspect); calls(arg(1), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_rmdir_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -834,7 +875,8 @@ pub extern "C" fn js_fs_rmdir_callback(path_value: f64, arg1: f64, arg2: f64) ->
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.ftruncate(fd, len, callback)` — sync ftruncate + immediate callback.
+// `fs.ftruncate(fd, len, callback)` — sync ftruncate + immediate callback.
+crate::realm_decl! { "node:fs.ftruncate", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_ftruncate_callback(fd_value: f64, len_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -852,7 +894,8 @@ pub extern "C" fn js_fs_ftruncate_callback(fd_value: f64, len_value: f64, callba
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.fsync(fd, callback)` — sync fsync + immediate callback.
+// `fs.fsync(fd, callback)` — sync fsync + immediate callback.
+crate::realm_decl! { "node:fs.fsync", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); calls(arg(1), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fsync_callback(fd_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -867,7 +910,8 @@ pub extern "C" fn js_fs_fsync_callback(fd_value: f64, callback: f64) -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.fdatasync(fd, callback)`.
+// `fs.fdatasync(fd, callback)`.
+crate::realm_decl! { "node:fs.fdatasync", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); calls(arg(1), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fdatasync_callback(fd_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -882,7 +926,8 @@ pub extern "C" fn js_fs_fdatasync_callback(fd_value: f64, callback: f64) -> f64 
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.fchmod(fd, mode, callback)`.
+// `fs.fchmod(fd, mode, callback)`.
+crate::realm_decl! { "node:fs.fchmod", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fchmod_callback(fd_value: f64, mode_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -897,7 +942,8 @@ pub extern "C" fn js_fs_fchmod_callback(fd_value: f64, mode_value: f64, callback
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.fchown(fd, uid, gid, callback)`.
+// `fs.fchown(fd, uid, gid, callback)`.
+crate::realm_decl! { "node:fs.fchown", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); coerce(arg(3), ShallowInspect); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fchown_callback(
     fd_value: f64,
@@ -922,7 +968,8 @@ pub extern "C" fn js_fs_fchown_callback(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.utimes(path, atime, mtime, callback)`.
+// `fs.utimes(path, atime, mtime, callback)`.
+crate::realm_decl! { "node:fs.utimes", effects = { path(arg(0)); coerce(arg(3), ShallowInspect); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_utimes_callback(
     path_value: f64,
@@ -941,7 +988,8 @@ pub extern "C" fn js_fs_utimes_callback(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.lutimes(path, atime, mtime, callback)`.
+// `fs.lutimes(path, atime, mtime, callback)`.
+crate::realm_decl! { "node:fs.lutimes", effects = { path(arg(0)); coerce(arg(3), ShallowInspect); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_lutimes_callback(
     path_value: f64,
@@ -960,7 +1008,8 @@ pub extern "C" fn js_fs_lutimes_callback(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.futimes(fd, atime, mtime, callback)`.
+// `fs.futimes(fd, atime, mtime, callback)`.
+crate::realm_decl! { "node:fs.futimes", effects = { coerce(arg(0), ShallowInspect); coerce(arg(3), ShallowInspect); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_futimes_callback(
     fd_value: f64,
@@ -983,7 +1032,8 @@ pub extern "C" fn js_fs_futimes_callback(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.read(fd, buffer, offset, length, position, callback)`.
+// `fs.read(fd, buffer, offset, length, position, callback)`.
+crate::realm_decl! { "node:fs.read", effects = { coerce(arg(0), ShallowInspect); reads(field(arg(1), buffer)); reads(field(arg(1), offset)); reads(field(arg(1), length)); reads(field(arg(1), position)); reads(field(arg(2), offset)); reads(field(arg(2), length)); reads(field(arg(2), position)); stores_bytes(arg(1)); stores_bytes(field(arg(1), buffer)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); coerce(arg(3), ShallowInspect); coerce(arg(5), ShallowInspect); calls(arg(1), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1) | field(arg(1), buffer) | fresh(Buffer.prototype)], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1) | field(arg(1), buffer) | fresh(Buffer.prototype)], throws = host); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1) | field(arg(1), buffer) | fresh(Buffer.prototype)], throws = host); calls(arg(5), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1) | field(arg(1), buffer) | fresh(Buffer.prototype)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_read_callback(
     fd_value: f64,
@@ -1085,7 +1135,8 @@ pub extern "C" fn js_fs_read_callback_short(fd_value: f64, second: f64, callback
     js_fs_read_callback_options(fd_value, buffer, options, callback)
 }
 
-/// `fs.write(fd, string, callback)` / deterministic string subset.
+// `fs.write(fd, string, callback)` / deterministic string subset.
+crate::realm_decl! { "node:fs.write", effects = { coerce(arg(0), ShallowInspect); reads(field(arg(2), offset)); reads(field(arg(2), length)); reads(field(arg(2), position)); coerce(arg(2), ShallowInspect); coerce(arg(3), ShallowInspect); coerce(arg(5), ShallowInspect); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); calls(arg(5), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_write_callback(fd_value: f64, data_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -1128,6 +1179,23 @@ pub extern "C" fn js_fs_write_buffer_callback_options(
     let cb = required_callback(callback);
     if let Some(err_val) = crate::fs::validate::fd_open_callback_error(fd_value, "write") {
         defer_fs_callback(cb, &[err_val, 0.0, buffer_value]);
+        return f64::from_bits(TAG_UNDEFINED);
+    }
+    // `fs.write(fd, string, position, callback)`: node writes the string
+    // (utf8) at `position`, the current position unless it is a number
+    // (`fs.write(fd, s, "utf8", cb)`, sonic-boom). It is no options object.
+    if crate::value::JSValue::from_bits(buffer_value.to_bits()).is_any_string() {
+        let bytes =
+            match crate::fs::write_string_sync_result(fd_value as i32, buffer_value, options_value)
+            {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    let err_val = unsafe { build_fs_error_value_no_path(&err, "write") };
+                    defer_fs_callback(cb, &[err_val, 0.0, buffer_value]);
+                    return f64::from_bits(TAG_UNDEFINED);
+                }
+            };
+        defer_fs_callback(cb, &[f64::from_bits(TAG_NULL), bytes, buffer_value]);
         return f64::from_bits(TAG_UNDEFINED);
     }
     let buffer_len = buffer_len_from_value(buffer_value) as f64;
@@ -1194,7 +1262,8 @@ pub extern "C" fn js_fs_write_buffer_callback(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.readv(fd, buffers[, position], callback)`.
+// `fs.readv(fd, buffers[, position], callback)`.
+crate::realm_decl! { "node:fs.readv", effects = { coerce(arg(0), ShallowInspect); coerce(arg(3), ShallowInspect); stores_bytes(elems(arg(1))); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_readv_callback(
     fd_value: f64,
@@ -1217,7 +1286,8 @@ pub extern "C" fn js_fs_readv_callback(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.writev(fd, buffers[, position], callback)`.
+// `fs.writev(fd, buffers[, position], callback)`.
+crate::realm_decl! { "node:fs.writev", effects = { coerce(arg(0), ShallowInspect); coerce(arg(3), ShallowInspect); reads(elems(arg(1))); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_writev_callback(
     fd_value: f64,
@@ -1240,7 +1310,8 @@ pub extern "C" fn js_fs_writev_callback(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.rename(oldPath, newPath, callback)` — sync rename + immediate callback.
+// `fs.rename(oldPath, newPath, callback)` — sync rename + immediate callback.
+crate::realm_decl! { "node:fs.rename", effects = { path(arg(0)); path(arg(1)); coerce(arg(2), ShallowInspect); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_rename_callback(from_value: f64, to_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -1254,7 +1325,8 @@ pub extern "C" fn js_fs_rename_callback(from_value: f64, to_value: f64, callback
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `fs.copyFile(src, dest, callback)` — sync copy + immediate callback.
+// `fs.copyFile(src, dest, callback)` — sync copy + immediate callback.
+crate::realm_decl! { "node:fs.copyFile", effects = { path(arg(0)); path(arg(1)); coerce(arg(2), ShallowInspect); coerce(arg(3), ShallowInspect); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_copy_file_callback(
     from_value: f64,

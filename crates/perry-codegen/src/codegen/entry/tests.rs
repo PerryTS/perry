@@ -626,6 +626,39 @@ fn dylib_entry_registers_nextjs_runtime_paths() {
     );
 }
 
+/// A program whose path-init list holds only `perry.compilePackages` modules
+/// (the auto default compiles every installed package) and whose `import()`
+/// targets are lazy path anchors has no Next.js server module: it keeps its
+/// path registrations but gets no `globalThis.AsyncLocalStorage` seed, which
+/// would diverge from node and build the whole realm at startup.
+#[test]
+fn compile_package_and_dynamic_import_paths_do_not_seed_async_local_storage() {
+    for output_type in ["executable", "dylib"] {
+        let mut opts = entry_opts(output_type);
+        opts.non_entry_module_prefixes = vec!["pkg_index_js".to_string(), "ui_ts".to_string()];
+        std::sync::Arc::make_mut(&mut opts.deferred_module_prefixes).insert("ui_ts".to_string());
+        opts.nextjs_path_init_modules = vec![(
+            "/fixture/node_modules/tui/dist/index.js".to_string(),
+            "pkg_index_js".to_string(),
+        )];
+        opts.lazy_path_init_modules = vec![("/fixture/src/ui.ts".to_string(), "ui_ts".to_string())];
+        let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap())
+            .expect("LLVM IR should be UTF-8");
+        assert!(
+            !ir.contains("call void @js_globalthis_seed_async_local_storage()"),
+            "{output_type}: a program without a .next/server module must not seed AsyncLocalStorage\n{ir}"
+        );
+        assert!(
+            ir.contains("ptrtoint (ptr @pkg_index_js__init to i64)"),
+            "{output_type}: the compile-package module keeps its path registration\n{ir}"
+        );
+        assert!(
+            ir.contains("call void @js_register_path_inits_lazily("),
+            "{output_type}: the dynamic-import target keeps its lazy path anchor\n{ir}"
+        );
+    }
+}
+
 #[test]
 fn unknown_function_fallback_is_module_scoped() {
     let ir = emitted_ir("dylib");
@@ -888,4 +921,44 @@ fn tla_program_emits_record_owned_dependency_visitor_in_source_order() {
     assert!(first < second);
     assert!(ir.contains("call void @js_async_module_entry"));
     assert!(ir.contains("internal global [16 x i64] zeroinitializer"));
+}
+
+/// `--native-worker-image`: a browser Script compiled with the Worker program
+/// lowering keeps the host's `perry_module_eval_v2` entry ABI, while its
+/// module state (literal guard, string pools) is per agent, so several
+/// instances run on several host threads at once. Any other browser image
+/// with Worker lowering is still refused.
+#[cfg(feature = "native-frontend-host")]
+#[test]
+fn native_worker_image_is_a_browser_script_with_agent_local_state() {
+    let mut module = empty_module();
+    module.name = "perry_worker_0123456789abcdef.js".to_string();
+    module.browser_code_type = Some(perry_hir::BrowserCodeType::Script);
+    let mut opts = entry_opts("staticlib");
+    opts.program_has_worker = true;
+    let ir = String::from_utf8(compile_module(&module, opts).expect("worker image compiles"))
+        .expect("LLVM IR should be UTF-8");
+    assert!(ir.contains("define double @perry_module_eval_v2("), "{ir}");
+    assert!(
+        ir.lines()
+            .any(|line| line.starts_with("@__perry_literals_ready_")
+                && line.contains("thread_local global")),
+        "literal preparation must be agent-local:\n{ir}"
+    );
+    assert!(!ir.contains("call void @js_worker_threads_register_entry"));
+    // The application image owns the link's one feature-installs anchor.
+    assert!(
+        !ir.contains(crate::stubs::FEATURE_INSTALLS_LINK_ANCHOR),
+        "{ir}"
+    );
+
+    let mut module_goal = empty_module();
+    module_goal.browser_code_type = Some(perry_hir::BrowserCodeType::Module);
+    let mut opts = entry_opts("staticlib");
+    opts.program_has_worker = true;
+    let error = compile_module(&module_goal, opts).expect_err("a worker browser Module is refused");
+    assert!(
+        format!("{error:#}").contains("worker/top-level-await/dynamic-import"),
+        "{error:#}"
+    );
 }

@@ -103,6 +103,19 @@ pub(crate) fn publish_patched_intrinsic(family: usize) {
         .set(std::ptr::addr_of!(PERRY_PATCHED_INTRINSIC) as *const u8);
 }
 
+/// The host realm the slots named has ended: every intrinsic slot names the
+/// pristine stand-in again (as before the realm was sealed) and the global
+/// binding slots are cleared. The next realm publishes its own.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn forget_realm_slots() {
+    for family in 0..crate::codegen_abi::INTRINSIC_FAMILIES {
+        PERRY_AGENT_PTRS.0[AGENT_PTR_INTRINSIC_PROTO + family]
+            .set(std::ptr::addr_of!(PERRY_PRISTINE_PROTO) as *const u8);
+    }
+    PERRY_AGENT_PTRS.0[AGENT_PTR_GLOBAL_CORE].set(std::ptr::null());
+    PERRY_AGENT_PTRS.0[AGENT_PTR_GLOBAL_WHOLE].set(std::ptr::null());
+}
+
 /// This agent's intrinsic prototype of `family` (the stand-in until sealed).
 #[inline(always)]
 pub(crate) fn intrinsic_proto(family: usize) -> *const crate::object::ObjectHeader {

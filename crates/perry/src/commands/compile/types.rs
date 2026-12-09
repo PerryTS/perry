@@ -109,7 +109,9 @@ pub struct CompileArgs {
     pub source_root: Option<PathBuf>,
 
     /// Absolute path that `--source-root` is mapped onto (also via
-    /// `PERRY_SOURCE_ROOT_TARGET`; default `/`).
+    /// `PERRY_SOURCE_ROOT_TARGET`; default `/`). `@entry` maps it onto the
+    /// directory of the program's image at run time (an executable's
+    /// directory, an agent dylib's), so no absolute path is baked.
     #[arg(long, value_name = "PATH")]
     pub source_root_target: Option<String>,
 
@@ -220,6 +222,39 @@ pub struct CompileArgs {
     /// Publish successful allocation and emitted-artifact SHA-256 receipt.
     #[arg(long)]
     pub native_class_id_receipt: Option<PathBuf>,
+    /// Native host libraries only: assign no static shape identities, so this
+    /// image owns no program layout rows and bakes only runtime-catalog words.
+    /// Several separately compiled images share one agent's dense layout rows;
+    /// at most one of them (the application module) may own program rows.
+    #[arg(long)]
+    pub native_dynamic_layouts: bool,
+    /// Application image: reserve this many static layout rows in its own row
+    /// space for `--native-dynamic-layouts` images compiled later against it
+    /// (default 0: the image's header is the ordinary one). Needs
+    /// `--native-layout-bands`.
+    #[arg(long, default_value_t = 0)]
+    pub native_layout_worker_rows: u32,
+    /// Of `--native-layout-worker-rows`, how many end the application's class
+    /// family block (the rest end its row space); a worker's class layouts
+    /// need family rows.
+    #[arg(long, default_value_t = 0)]
+    pub native_layout_worker_families: u32,
+    /// The application image's row-space receipt. An image with
+    /// `--native-layout-worker-rows` writes it; a `--native-dynamic-layouts`
+    /// image reads it and takes its static layout rows from the reserved
+    /// worker bands (a band it overflows is a compile error). Recompile the
+    /// worker images after the application image.
+    #[arg(long)]
+    pub native_layout_bands: Option<PathBuf>,
+    /// Native host libraries only: a precompiled Web Worker script. Every
+    /// agent (thread) that evaluates this image gets its own module state
+    /// (init guards, module globals, string pools), the lowering Perry uses
+    /// for programs with Workers; several instances of one worker script run
+    /// at once on different threads. Requires a browser Script with
+    /// `--native-dynamic-layouts` (the worker shares its agent's layout plan
+    /// with the page's application image).
+    #[arg(long)]
+    pub native_worker_image: bool,
 
     /// Bundle TypeScript extensions from directory.
     /// Scans subdirectories for package.json with openclaw.extensions entries

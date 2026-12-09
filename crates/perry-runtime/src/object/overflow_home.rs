@@ -411,6 +411,7 @@ pub(crate) unsafe fn install_in<const META: bool>(
     meta: *mut ObjectMeta,
     t: *mut Table,
 ) {
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).overflow) as *const u64);
     (*meta).overflow = t as usize as u64;
     // The slot owner is the live metadata record, whose generation can
     // differ from the receiver's after a collection. Its header decides
@@ -493,7 +494,7 @@ pub(crate) unsafe fn reserve_in<const META: bool>(owner: usize) -> *mut Table {
     (*next).length = (*t).length;
     (*next).fixed_prefix = (*t).fixed_prefix;
     (*next).deleted = (*t).deleted;
-    (*next).summary = (*t).summary;
+    (*next).summary = (*t).summary & !crate::object::key_attrs::TABLE_KEYS_LENT;
     for i in 0..(*next).length {
         place(next, i);
     }
@@ -518,8 +519,6 @@ pub(crate) unsafe fn insert_key_bits_in<const META: bool>(
     value: u64,
     attrs: u8,
 ) -> u32 {
-    // See `store_index_in`.
-    crate::string::addref_heap_string_bits(value);
     let scope = crate::gc::RuntimeHandleScope::new();
     let home = scope.root_raw_mut_ptr(owner as *mut u8);
     let val = scope.root_nanbox_f64(f64::from_bits(value));
@@ -535,14 +534,7 @@ pub(crate) unsafe fn insert_key_bits_in<const META: bool>(
         crate::object::key_attrs::TABLE_KEY_HIDDEN,
     );
     let key = key.get_nanbox_u64();
-    let hit = if crate::object::key_attrs::entry_is_private(attrs) {
-        (0..(*t).length).find(|&i| {
-            *key_at(t, i) == key
-                && crate::object::key_attrs::entry_is_private(*attrs_at(t, i) as u8)
-        })
-    } else {
-        find(t, key)
-    };
+    let hit = super::find_entry(t, key, attrs);
     let slot = hit.unwrap_or((*t).length);
     if slot == (*t).length {
         // DEC 250: an appended entry is a key add (also the re-add of a
@@ -569,6 +561,7 @@ pub(crate) unsafe fn insert_key_bits_in<const META: bool>(
             attrs,
         );
     } else {
+        crate::gc::satb_pre_store(value_at(t, slot) as *const u64);
         *value_at(t, slot) = val.get_nanbox_f64().to_bits();
         *attrs_at(t, slot) = attrs as u64;
     }
@@ -610,12 +603,54 @@ pub(crate) unsafe fn delete_present_key_bits_in<const META: bool>(
             TAG_HOLE,
         );
     }
-    tombstone(
-        Home::<META>::table(home.with_mut_ptr::<u8, _>(|home| home as usize)),
-        slot,
-    );
+    // FORINSNAP R1: the first tombstone of a table whose key column a for-in
+    // loop took in place lands on a copy (`keys_lent`).
+    let t = Home::<META>::table(home.with_mut_ptr::<u8, _>(|home| home as usize));
+    let t = if !META && keys_lent(t) {
+        copy_before_first_tombstone(home.with_mut_ptr::<u8, _>(|home| home as usize))
+    } else {
+        t
+    };
+    tombstone(t, slot);
     Home::<META>::note_keys_changed(home.with_mut_ptr::<u8, _>(|home| home as usize));
     Some(true)
+}
+
+/// FORINSNAP R1: replace the table of the ordinary object `owner` by a copy
+/// of the same capacity (columns `[0, length)` and the index verbatim, so
+/// every entry keeps its position) and return the copy, installed. The old
+/// table is never written again: a for-in loop that took its key column in
+/// place (`ordinary_keys::keys_in_place_table`) keeps reading the keys it
+/// began with. May allocate; roots `owner` itself.
+#[cold]
+#[inline(never)]
+unsafe fn copy_before_first_tombstone(owner: usize) -> *mut Table {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let home = scope.root_raw_mut_ptr(owner as *mut u8);
+    let capacity = (*Home::<false>::table(owner)).capacity;
+    let next = allocate(capacity);
+    // Read after the allocation, which can move the owner and its table.
+    let t = Home::<false>::table(home.with_mut_ptr::<u8, _>(|home| home as usize));
+    let n = (*t).length as usize;
+    std::ptr::copy_nonoverlapping(key_at(t, 0), key_at(next, 0), n);
+    std::ptr::copy_nonoverlapping(value_at(t, 0), value_at(next, 0), n);
+    std::ptr::copy_nonoverlapping(attrs_at(t, 0), attrs_at(next, 0), n);
+    // GC_STORE_AUDIT(POINTER_FREE): the scalar u32 slot-index column, copied whole (same capacity, same positions).
+    std::ptr::copy_nonoverlapping(index(t), index(next), 2 * capacity as usize);
+    (*next).length = (*t).length;
+    (*next).fixed_prefix = (*t).fixed_prefix;
+    (*next).deleted = (*t).deleted;
+    (*next).summary = (*t).summary & !crate::object::key_attrs::TABLE_KEYS_LENT;
+    // As the growth in `reserve_in`: a fresh table with no safepoint since its
+    // allocation owes its copied words a barrier only as
+    // `newborn_parent_needs_barrier` says.
+    if crate::gc::newborn_parent_needs_barrier(next as usize) {
+        visit_slots(next, |slot| {
+            crate::gc::runtime_write_barrier_slot(next as usize, slot as usize, *slot)
+        });
+    }
+    Home::<false>::install(home.with_mut_ptr::<u8, _>(|home| home as usize), next);
+    next
 }
 
 /// Delete by key bytes. A spelling that was never interned names no entry;
@@ -655,6 +690,7 @@ pub(crate) unsafe fn set_entry_attrs_in<const META: bool>(
     if *word & SLOT_REF != 0 && attrs & crate::object::key_attrs::ENTRY_ACCESSOR != 0 {
         let value = Home::<META>::take_fixed(owner, *value_at(t, i) as u32);
         *word &= !SLOT_REF;
+        crate::gc::satb_pre_store(value_at(t, i) as *const u64);
         *value_at(t, i) = value;
         crate::gc::runtime_write_barrier_slot(t as usize, value_at(t, i) as usize, value);
     }
@@ -748,9 +784,6 @@ pub(crate) unsafe fn own_get_key_in<const META: bool>(
 /// owner's fixed slot, an owned value the entry. `false` past the end.
 #[inline(always)]
 pub(crate) unsafe fn store_index_in<const META: bool>(owner: usize, slot: u32, value: u64) -> bool {
-    // A Table entry is a second holder of a string: it ends the sole-owner
-    // state `js_string_append` mutates in place.
-    crate::string::addref_heap_string_bits(value);
     let t = Home::<META>::table(owner);
     if t.is_null() || slot >= (*t).length {
         return false;
@@ -758,6 +791,7 @@ pub(crate) unsafe fn store_index_in<const META: bool>(owner: usize, slot: u32, v
     if *attrs_at(t, slot) & SLOT_REF != 0 {
         Home::<META>::write_fixed(owner, *value_at(t, slot) as u32, value);
     } else {
+        crate::gc::satb_pre_store(value_at(t, slot) as *const u64);
         *value_at(t, slot) = value;
         crate::gc::runtime_write_barrier_slot(t as usize, value_at(t, slot) as usize, value);
     }

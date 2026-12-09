@@ -88,6 +88,19 @@ const fn image_bytes<const N: usize>(bytes: &[u8]) -> ImageString<N> {
 // Atom, hash, attribute byte, storage slot (`None`: the key's position).
 pub(crate) type LayoutAtom = (*const StaticAtom, u64, u8, Option<u32>);
 
+/// Does a declared key of `atoms` make its layout carry descriptors
+/// (`layout_desc::layout_key_declares_descriptor`)?
+pub(crate) const fn atoms_declare_descriptor(atoms: &[LayoutAtom]) -> bool {
+    let mut i = 0;
+    while i < atoms.len() {
+        if crate::object::layout_desc::layout_key_declares_descriptor(atoms[i].2) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 #[cfg(any(test, feature = "test-layout-descriptors"))]
 const fn layout_keys<const N: usize>(atoms: [LayoutAtom; N]) -> [PerryLayoutKey; N] {
     let mut keys = [const {
@@ -186,8 +199,6 @@ macro_rules! runtime_layout {
     // named after its atom (a type: the atom's static keeps its value
     // name); its writers take the declared type (`slot_value`).
     (@key $atom:ident, $slot:expr_2021, $ty:ty) => {
-        // The realm reads the declared type from source, so a key no Rust
-        // writer names still carries one.
         #[allow(non_camel_case_types, dead_code)]
         pub struct $atom {}
         impl $crate::object::runtime_layouts::key_seal::Sealed for $atom {}
@@ -205,6 +216,30 @@ macro_rules! runtime_layout {
     };
     (@keys $mode:ident, $atom:ident $(@ $slot:expr_2021)? => PAYLOAD_SLOT, $($rest:tt)*) => {
         runtime_layout!(@key $atom, runtime_layout!(@storage_slot $atom $(@ $slot)?), $crate::native_payload::PayloadCell);
+        runtime_layout!(@keys $mode, $($rest)*);
+    };
+    (@keys $mode:ident, $atom:ident : (field(arg($n:literal), $name:ident) | $($other:tt)+) $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?, $($rest:tt)*) => {
+        runtime_layout!(@key $atom, runtime_layout!(@storage_slot $atom $(@ $slot)?),
+            $crate::object::slot_value::Or<
+                $crate::object::slot_value::ArgumentProperty<$n, $atom>,
+                $crate::object::slot_value::slot_ty!($($other)+)
+            >);
+        impl $crate::object::slot_value::ArgumentKey for $atom {
+            const NAME: &'static [u8] = stringify!($name).as_bytes();
+        }
+        runtime_layout!(@keys $mode, $($rest)*);
+    };
+    // `or(field(arg(N), name), default)`: the argument's property when it
+    // is truthy, else the default (ECMAScript `||`): the same writer type.
+    (@keys $mode:ident, $atom:ident : (or(field(arg($n:literal), $name:ident), $($other:tt)+)) $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?, $($rest:tt)*) => {
+        runtime_layout!(@key $atom, runtime_layout!(@storage_slot $atom $(@ $slot)?),
+            $crate::object::slot_value::Or<
+                $crate::object::slot_value::ArgumentProperty<$n, $atom>,
+                $crate::object::slot_value::slot_ty!($($other)+)
+            >);
+        impl $crate::object::slot_value::ArgumentKey for $atom {
+            const NAME: &'static [u8] = stringify!($name).as_bytes();
+        }
         runtime_layout!(@keys $mode, $($rest)*);
     };
     (@keys $mode:ident, $atom:ident : (accessor($($side:ident = $path:literal),+)) $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?, $($rest:tt)*) => {
@@ -230,7 +265,7 @@ macro_rules! runtime_layout {
                     bits: $crate::object::key_attrs::entry_to_attr_bits(runtime_layout!(@attrs $($attrs)?)),
                 };
                 install(descriptor, attrs, &|object| {
-                    runtime_layout!(@install_scoped object; $($side),+;);
+                    Self::install_pair(object, $($side.get_raw_mut_ptr()),+);
                 });
             }
             /// Initialize this accessor on a fresh instance of its layout.
@@ -245,15 +280,6 @@ macro_rules! runtime_layout {
             }
         }
         runtime_layout!(@keys $mode, $($rest)*);
-    };
-    // Each rooted half is handed to `install_pair` as a scoped pointer.
-    (@install_scoped $object:ident; ; $($ptr:ident),*) => {
-        Self::install_pair($object, $($ptr),*)
-    };
-    (@install_scoped $object:ident; $half:ident $(, $rest:ident)*; $($ptr:ident),*) => {
-        $half.with_mut_ptr::<$crate::closure::ClosureHeader, _>(|$half| {
-            runtime_layout!(@install_scoped $object; $($rest),*; $($ptr,)* $half)
-        })
     };
     (@pair $get:ident, $set:ident) => {
         runtime_layout!(@ordered_pair [$get, $set] $get, $set)
@@ -341,6 +367,15 @@ macro_rules! runtime_layout {
             /// The layout's fixed native word (`perry_abi::native_layout_word`):
             /// sites compare against it as a constant, defined or not.
             pub const WORD: u32 = crate::object::runtime_layouts::runtime_layout_word(stringify!($name));
+            /// The `GcHeader._reserved` facts a birth on this layout carries
+            /// (`layout_birth_facts`), a constant of this declaration: its
+            /// kind, integrity 0 and its keys' attributes.
+            #[allow(dead_code)]
+            pub(crate) const BIRTH_FACTS: u16 = crate::object::layout_desc::layout_birth_facts_of(
+                $kind,
+                0,
+                crate::object::runtime_layouts::atoms_declare_descriptor(ATOMS),
+            );
             #[cfg(any(test, feature = "test-layout-descriptors"))]
             pub(super) static KEYS: [PerryLayoutKey; SLOT_COUNT] =
                 layout_keys([$((std::ptr::addr_of!($atom), $atom.hash, runtime_layout!(@entry_attrs [$($ty)?] $($attrs)?), runtime_layout!(@slot $($slot)?))),*]);
@@ -727,7 +762,6 @@ impl<'a> RuntimeRecordBuilder<'a> {
         unsafe {
             *self.fields[slot as usize].get() = f64::from_bits(value.bits());
         }
-        crate::gc::runtime_write_barrier_root_nanbox(value.bits());
     }
 
     #[inline(never)]
@@ -1295,6 +1329,9 @@ const fn runtime_layout_word(name: &str) -> u32 {
     }
     if same(name, "FUNCTION_PROTOTYPE") {
         return crate::codegen_abi::native_layout_word("FUNCTION_PROTOTYPE", 0);
+    }
+    if same(name, "HTTP_SERVER") {
+        return crate::codegen_abi::native_layout_word("HTTP_SERVER", 1);
     }
     if same(name, "IMMEDIATE") {
         return crate::codegen_abi::native_layout_word("IMMEDIATE", 1);

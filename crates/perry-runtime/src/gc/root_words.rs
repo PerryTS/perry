@@ -241,10 +241,12 @@ pub(super) fn admit_precise_root_addr(addr: usize) -> Option<*mut GcHeader> {
     };
     unsafe {
         let header = header_from_user_ptr(addr as *const u8);
-        let flags = (*header).gc_flags;
-        if outside && flags & GC_FLAG_ARENA != 0 {
+        // Before any mark read: an arena header's mark is in-band in its
+        // region, which must exist.
+        if outside && (*header).gc_flags & GC_FLAG_ARENA != 0 {
             return invalid_precise_root(addr, "arena header outside this heap's regions");
         }
+        let flags = crate::gc::mark_state::flags(header);
         if precise_root_verification() {
             if !(gc_type_info((*header).obj_type).is_some()
                 && (*header).size as usize >= GC_HEADER_SIZE)
@@ -331,14 +333,14 @@ fn observe_handle_root(bits: u64, valid_ptrs: &ValidPointerSet) {
 /// Shade an admitted header. A root write never re-shades a forwarding alias.
 #[inline]
 pub(super) unsafe fn mark_admitted_root_header(header: *mut GcHeader, root_write: bool) -> bool {
-    let flags = (*header).gc_flags;
+    let flags = crate::gc::mark_state::flags(header);
     if root_write && flags & GC_FLAG_FORWARDED != 0 {
         return false;
     }
     if flags & GC_FLAG_MARKED != 0 || super::pin::pinned_counts_as_marked(flags) {
         return false;
     }
-    (*header).gc_flags = flags | GC_FLAG_MARKED;
+    crate::gc::mark_state::set_marked(header);
     push_mark_seed(header);
     true
 }

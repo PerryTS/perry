@@ -270,3 +270,47 @@ fn a_construct_is_validated() {
     let e = err(ILLEGAL, "Text.prototype");
     assert!(has_err(&e, "only an interface object"), "{e:#?}");
 }
+
+/// An `open` construct (`new Blob(parts)`): unknown code makes the object.
+/// `new I(..)` (by name and by value) is the unknown constructor (its
+/// result is unknown), and `super(..)` into it is a super call of an
+/// unknown parent (the instance escapes); the declaration is never
+/// interpreted (it panicked before: "interpretable() refused open").
+const OPEN: &str =
+    r#"{"entry":{"operation":"kNew_Text"},"effects":["open"],"throws":["perry-realm:TypeError"]}"#;
+const OPEN_PROGRAM: &str = r#"
+const parts = ["x"];
+const t: any = new Text(parts as any);
+console.log(t.tprobe);
+const T: any = Text;
+const u: any = new T(parts);
+console.log(u.uprobe);
+class Widget extends Text {
+    constructor() { super(parts as any); }
+    m() { return (this as any).mprobe; }
+}
+const w: any = new Widget();
+w.m();
+"#;
+
+#[test]
+fn an_open_construct_is_the_unknown_constructor() {
+    let pf = facts(&manifest(&[("Text", OPEN)]), OPEN_PROGRAM);
+    for k in ["tprobe", "uprobe"] {
+        let s = pf.sites.iter().find(|s| s.key == k).expect("the read");
+        assert!(s.top, "{k}: {:?}\n{}", s.receivers, pf.dump_text());
+        assert!(
+            !has(&s.receivers, "Text.prototype"),
+            "{k}: {:?}",
+            s.receivers
+        );
+    }
+    // `super(..)`: the instance under construction is handed to unknown
+    // code, as with an unknown parent class.
+    let s = pf
+        .sites
+        .iter()
+        .find(|s| s.key == "mprobe")
+        .expect("the read");
+    assert!(s.top, "{:?}\n{}", s.receivers, pf.dump_text());
+}

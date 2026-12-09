@@ -163,6 +163,7 @@ pub(super) fn own_get(target: f64, key_bits: u64, bytes: &[u8]) -> Option<f64> {
 /// The storage position of the state key `name` on `target`, from the
 /// shape's own key list. `None` when `target`'s shape does not hold the key
 /// as own plain data.
+#[cfg(test)]
 pub(super) fn state_slot(
     target: f64,
     name: &[u8],
@@ -171,7 +172,7 @@ pub(super) fn state_slot(
     state_slot_in(target, obj, name).map(|slot| (obj, slot, flags))
 }
 
-/// [`state_slot`] for `target`, already validated as the ordinary object
+/// `state_slot` for `target`, already validated as the ordinary object
 /// `obj` with nothing allocated since.
 pub(super) fn state_slot_in(
     target: f64,
@@ -577,9 +578,11 @@ pub(super) fn add_listener_fast(target: f64, event: f64, listener: f64, prepend:
     }
 }
 
-/// [`add_listener_fast`] when `type` already has a listener (`existing`, at
-/// `_events`' own slot `slot`): node's pair, or the list's push / unshift,
-/// then its leak check. Allocates; nothing but the new list is stored.
+/// [`add_listener_fast`] when `type`'s one listener is a function
+/// (`existing`, at `_events`' own slot `slot`): node's pair
+/// (`[existing, listener]`, `pair[kEmitting] = 0`) into that slot, then the
+/// leak check. Any other `existing` is a list to node (its `kEmitting` read,
+/// its own `push`): `false`, nothing changed, for the full path.
 fn add_more_listener(
     target: f64,
     view: &EmitterView,
@@ -589,34 +592,22 @@ fn add_more_listener(
     event: f64,
     prepend: bool,
 ) -> bool {
+    if !is_callable_value(existing) {
+        return false;
+    }
     let max = view.max_listeners(target);
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     let events = scope.root_nanbox_f64(view.events);
     let existing = scope.root_nanbox_f64(existing);
-    let listener = scope.root_nanbox_f64(listener);
     let event = scope.root_nanbox_f64(event);
-    let list = if is_array_value(existing.get_nanbox_f64()) {
-        let arr = super::super::raw_ptr_from_value(existing.get_nanbox_f64())
-            as *mut crate::array::ArrayHeader;
-        let grown = if prepend {
-            crate::array::js_array_unshift_f64(arr, listener.get_nanbox_f64())
-        } else {
-            crate::array::js_array_push_f64(arr, listener.get_nanbox_f64())
-        };
-        scope.root_nanbox_f64(super::super::box_pointer(grown as *const u8))
+    let (first, second) = if prepend {
+        (listener, existing.get_nanbox_f64())
     } else {
-        let (first, second) = if prepend {
-            (listener.get_nanbox_f64(), existing.get_nanbox_f64())
-        } else {
-            (existing.get_nanbox_f64(), listener.get_nanbox_f64())
-        };
-        let mut pair = crate::array::js_array_alloc(2);
-        pair = crate::array::js_array_push_f64(pair, first);
-        pair = crate::array::js_array_push_f64(pair, second);
-        scope.root_nanbox_f64(super::super::box_pointer(pair as *const u8))
+        (existing.get_nanbox_f64(), listener)
     };
-    if list.get_nanbox_u64() != existing.get_nanbox_u64() {
+    let list = scope.root_nanbox_f64(new_listener_pair(first, second));
+    {
         // The map moved at most (a collection keeps its shape): the same own
         // slot names `type`.
         let Some((events_obj, _)) = ordinary_object(events.get_nanbox_f64()) else {
@@ -631,10 +622,9 @@ fn add_more_listener(
             )
         };
     }
-    let len = crate::array::js_array_length(
-        super::super::raw_ptr_from_value(list.get_nanbox_f64()) as *const _
-    ) as f64;
-    if max > 0.0 && len > max {
+    // The pair's length is 2; a `_maxListeners` that is not a Number takes
+    // node's comparisons in the full check.
+    if !crate::value::JSValue::from_bits(max.to_bits()).is_number() || (max > 0.0 && 2.0 > max) {
         check_listener_limit(
             target.get_nanbox_f64(),
             event.get_nanbox_f64(),
@@ -944,38 +934,56 @@ mod method_body_tests {
         );
         assert_eq!(count(r), 0.0);
         let end = name_key(b"end");
-        assert!(add_listener_fast(r, end, 1.0, false));
+        let listener = || {
+            crate::value::js_nanbox_pointer(crate::closure::js_closure_alloc(
+                crate::fn_info!(native_args super::super::ns_once_wrapper, 0),
+                4,
+            ) as i64)
+        };
+        let (l1, l2, l3) = (listener(), listener(), listener());
+        assert!(add_listener_fast(r, end, l1, false));
         assert_eq!(
             unsafe { slot_bits(obj, emitter_slot::EVENTS_COUNT) },
             1f64.to_bits()
         );
         assert_eq!(count(r), 1.0);
-        assert_eq!(get_key(events(r), end), 1.0);
-        assert_eq!(listeners_of_fast(r, end), Some(1.0));
-        // The second and third listener: the pair, then a prepend; the count
-        // stays.
-        assert!(add_listener_fast(r, end, 2.0, false));
-        assert!(add_listener_fast(r, end, 3.0, true));
+        assert_eq!(get_key(events(r), end).to_bits(), l1.to_bits());
+        assert_eq!(
+            listeners_of_fast(r, end).map(f64::to_bits),
+            Some(l1.to_bits())
+        );
+        // The second listener makes node's pair in the layout slot; the third,
+        // a prepend onto that list, is node's list path: the full algorithm.
+        // The count stays.
+        assert!(add_listener_fast(r, end, l2, false));
+        assert!(!add_listener_fast(r, end, l3, true));
+        super::super::register_listener(r, end, l3, true);
         let list = get_key(events(r), end);
         assert!(is_array_value(list));
         let arr = crate::value::js_nanbox_get_pointer(list) as *const crate::array::ArrayHeader;
         assert_eq!(crate::array::js_array_length(arr), 3);
-        assert_eq!(crate::array::js_array_get_f64(arr, 0), 3.0);
-        assert_eq!(crate::array::js_array_get_f64(arr, 2), 2.0);
+        assert_eq!(
+            crate::array::js_array_get_f64(arr, 0).to_bits(),
+            l3.to_bits()
+        );
+        assert_eq!(
+            crate::array::js_array_get_f64(arr, 2).to_bits(),
+            l2.to_bits()
+        );
         assert_eq!(count(r), 1.0);
         // A key the preset lacks, on an Object.prototype map: the full path.
         let foo = name_key(b"foo");
-        assert!(!add_listener_fast(r, foo, 4.0, false));
+        assert!(!add_listener_fast(r, foo, l1, false));
         assert!(listeners_of_fast(r, foo).is_none());
         assert_eq!(count(r), 1.0);
         // Shape mode (the preset map): removing the only listener keeps the
         // key, holding undefined.
         let finish = name_key(b"finish");
         assert!(keeps_removed_keys(w));
-        assert!(add_listener_fast(w, finish, 5.0, false));
+        assert!(add_listener_fast(w, finish, l1, false));
         assert_eq!(count(w), 1.0);
-        assert!(!remove_only_listener_fast(w, finish, 6.0));
-        assert!(remove_only_listener_fast(w, finish, 5.0));
+        assert!(!remove_only_listener_fast(w, finish, l2));
+        assert!(remove_only_listener_fast(w, finish, l1));
         assert_eq!(count(w), 0.0);
         assert_eq!(
             listeners_of_fast(w, finish).map(f64::to_bits),
@@ -987,8 +995,8 @@ mod method_body_tests {
         );
         // A `newListener` listener on the map: every add takes node's full
         // algorithm (it announces the listener first).
-        set_key(events(w), name_key(b"newListener"), 7.0);
-        assert!(!add_listener_fast(w, name_key(b"drain"), 8.0, false));
+        set_key(events(w), name_key(b"newListener"), l2);
+        assert!(!add_listener_fast(w, name_key(b"drain"), l3, false));
         assert_eq!(count(w), 0.0);
     }
 

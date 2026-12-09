@@ -176,16 +176,44 @@ fn subclass_exec_split_capture_member_is_unknown() {
     );
 }
 
-/// A capture a written `exec` returned may be a program function: a call of
-/// it runs that function.
+/// A program store onto `RegExp.prototype.exec` throws (DEC 250: `exec` is
+/// an image member of the sealed `%RegExp.prototype%`), so `@@split` runs
+/// the intrinsic `exec` and its captures are Strings or undefined, as in
+/// `written_exec_split_capture_member_is_unknown`. TYPEOF-OBJECT: `typeof x
+/// === "function"` narrows `x` to objects; a String|undefined capture holds
+/// none, so the call under the test is dead. (perry: the store throws a
+/// TypeError, `parts` is `["a", "c"]`, `f` returns 0. Node, which has no
+/// lock, calls the program `h`.)
 #[test]
-fn written_exec_split_capture_call_is_unknown() {
+fn written_exec_split_capture_call_is_dead() {
     let src = "function h(): string { return \"h\"; }\n\
          (RegExp.prototype as any).exec = function (this: RegExp, s: string): any {\n\
          if (this.lastIndex !== 1) return null; this.lastIndex = 2; const r: any = [\"b\", h]; r.index = 1; return r; };\n\
          function f(s: string, re: RegExp) { const parts: any[] = s.split(re); const x = parts[1]; if (typeof x === \"function\") return x(); return 0; }\n\
          console.log(f(\"abc\", /b/));\n";
-    unproven(src, "return x()", "()");
+    for per_unit in [false, true] {
+        let v = verdict_at(&facts_of(src, per_unit), src, "return x()", "()");
+        assert!(
+            matches!(v, Verdict::Dead),
+            "per_unit={per_unit} return x() .(): {v:?}"
+        );
+    }
+}
+
+/// The control: a subclass `exec` runs, and the capture it returns is the
+/// program function `h`; the call under `typeof x === "function"` runs it
+/// and stays unknown.
+#[test]
+fn subclass_exec_split_capture_call_is_unknown() {
+    unproven(
+        "function h(): string { return \"h\"; }\n\
+         class R extends RegExp { exec(s: string): any {\n\
+         if (this.lastIndex !== 1) return null; this.lastIndex = 2; const r: any = [\"b\", h]; r.index = 1; return r; } }\n\
+         function f(s: string, re: RegExp) { const parts: any[] = s.split(re); const x = parts[1]; if (typeof x === \"function\") return x(); return 0; }\n\
+         console.log(f(\"abc\", new R(\"b\")));\n",
+        "return x()",
+        "()",
+    );
 }
 
 /// CHB13/CHB14: a RegExp object holds `lastIndex` as an own non-configurable

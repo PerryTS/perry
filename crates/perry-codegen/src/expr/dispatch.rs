@@ -33,9 +33,14 @@ pub(crate) fn lower_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     // SNAP census frame: `expr` is the current node for the extent of its
     // own lowering, restored on every return (`expr/snap_env_site.rs`).
     let snap_frame = super::snap_env_site::enter(ctx, expr);
+    // FRAMECL check mode: frame-fated closure arguments die after the call.
+    let frame_watch = crate::verify_facts::life::watch_frame_args(ctx, expr);
+    let enclosing_callee_text = ctx.strings.replace_pending_callee_text(None);
     let value = lower_expr_inner(ctx, expr);
+    ctx.strings
+        .replace_pending_callee_text(enclosing_callee_text);
     ctx.snap_lowering = snap_frame;
-    let value = value?;
+    let value = crate::verify_facts::life::end_call(ctx, frame_watch, value?)?;
     crate::verify_facts::life::birth_lowered(ctx, expr, &value);
     crate::verify_facts::life_measure::birth(ctx, expr, &value);
     crate::expr::layout_read::run_exit(ctx, &run);
@@ -122,10 +127,17 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::LocalSet(..)
         | Expr::Update { .. }
         | Expr::DateNow
-        | Expr::ArrayIterationPatched => super::literals_vars::lower(ctx, expr),
+        | Expr::ArrayIterationPatched => super::literals_vars::lower(ctx, expr, value_discarded),
         Expr::Binary { .. } => super::binary::lower(ctx, expr),
         Expr::Unary { .. } => super::unary::lower(ctx, expr),
-        Expr::Compare { .. } => super::compare::lower(ctx, expr),
+        Expr::Compare { left, right, .. } => {
+            match super::literals_vars::compare_operand_read(ctx, left, right) {
+                Some(id) => super::literals_vars::with_non_escaping_read(ctx, id, |ctx| {
+                    super::compare::lower(ctx, expr)
+                }),
+                None => super::compare::lower(ctx, expr),
+            }
+        }
         Expr::Object(..) | Expr::Array(..) | Expr::ArraySpread(..) => {
             super::objects_arrays_lit::lower(ctx, expr)
         }
@@ -174,9 +186,9 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     let n = ctx.block().load(crate::types::I64, &len);
                     return Ok(ctx.block().sitofp(crate::types::I64, &n, DOUBLE));
                 }
-                let saved = ctx.string_length_read_of.replace(*id);
+                let saved = ctx.non_escaping_read_of.replace(*id);
                 let result = super::property_get::lower(ctx, expr);
-                ctx.string_length_read_of = saved;
+                ctx.non_escaping_read_of = saved;
                 result
             }
             _ => {
@@ -320,6 +332,8 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::ObjectEntries(..)
         | Expr::PathJoin(..)
         | Expr::PathWin32Join(..)
+        | Expr::PathResolve(..)
+        | Expr::PathResolveJoin(..)
         | Expr::PathWin32 { .. }
         | Expr::QueueMicrotask(..)
         | Expr::ProcessNextTick { .. }
@@ -370,7 +384,6 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::PathFormat(..)
         | Expr::PathToNamespacedPath(..)
         | Expr::PathMatchesGlob(..)
-        | Expr::PathResolveJoin(..)
         | Expr::ProcessVersion
         | Expr::ObjectHasOwn(..)
         | Expr::NumberIsNaN(..)
@@ -616,7 +629,6 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::BufferIsEncoding(..)
         | Expr::StaticPluginResolve(..)
         | Expr::PathNormalize(..)
-        | Expr::PathResolve(..)
         | Expr::ObjectCreate(..)
         | Expr::MathClz32(..)
         | Expr::FsReadFileSync(..)

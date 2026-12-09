@@ -25,7 +25,6 @@ pub(crate) use env_misc::{
     exit_after_current_thread_collection_teardown, format_out_of_range_number,
     process_env_delete_field, process_env_get_field, process_env_has_field, process_env_set_field,
     refresh_process_env, run_process_exit_sequence, scan_process_env_cache_roots_mut,
-    schedule_warning,
 };
 mod finalization;
 pub(crate) mod ipc;
@@ -55,6 +54,24 @@ pub(crate) fn private_environment_snapshot() -> Option<Vec<(String, String)>> {
 
 pub(crate) fn effective_environment_var(name: &str) -> Option<String> {
     environment::get(name)
+}
+
+pub(crate) fn effective_environment_vars() -> Vec<(String, String)> {
+    environment::current().entries()
+}
+
+pub(crate) fn set_effective_environment_var(name: &str, value: &str) {
+    environment::set(name, value);
+}
+
+pub(crate) fn remove_effective_environment_var(name: &str) {
+    environment::remove(name);
+}
+
+/// An embedded program's environment block (`agent_state`), or `None` to
+/// return the image to the OS block.
+pub(crate) fn install_image_environment(entries: Option<Vec<(String, String)>>) {
+    environment::install_image(entries);
 }
 
 // ── env_misc re-exports (preserve `crate::process::*` paths) ────────────────
@@ -460,7 +477,15 @@ pub(crate) fn module_set_value(items: &[&str]) -> f64 {
 /// runtime goes through here so one bad byte cannot resurrect the abort in a
 /// path nobody thought to check.
 pub(crate) fn process_args_lossy() -> impl Iterator<Item = String> {
-    std::env::args_os().map(|arg| arg.to_string_lossy().into_owned())
+    // An embedded agent's command line is its configuration's.
+    let configured = crate::agent_state::argv();
+    let os = configured
+        .is_none()
+        .then(|| std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()));
+    configured
+        .into_iter()
+        .flatten()
+        .chain(os.into_iter().flatten())
 }
 
 pub(crate) fn process_argv0_string() -> String {
@@ -473,6 +498,9 @@ pub(crate) fn process_argv0_string() -> String {
 /// absolute path, and canonicalize would introduce a verbatim-path prefix.
 pub(crate) fn process_exec_path_string() -> String {
     crate::snap_funnel!(ExecPath);
+    if let Some(path) = crate::agent_state::exec_path() {
+        return path;
+    }
     std::env::current_exe()
         .map(|exe| {
             #[cfg(unix)]

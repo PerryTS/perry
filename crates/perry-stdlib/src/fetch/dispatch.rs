@@ -40,6 +40,12 @@ pub extern "C" fn js_response_body_init_reset() -> f64 {
 /// A binary body (Buffer / typed array / ArrayBuffer / Blob / IncomingMessage)
 /// returns null and leaves its bytes in `PENDING_FETCH_BODY_BYTES` for the
 /// constructor, so a body over the maximum string length is still accepted.
+///
+/// The realm declarations of `fetch`, `Request` and `Response` state what
+/// this runs on a body: `coerce(body, ToPrimitive)` (the ToString arm) and
+/// `coerce(body, AsyncIterate)` (the async-iterable arm); a byte view, Blob,
+/// IncomingMessage or ReadableStream runs no protocol (a stream's source
+/// callbacks are declared on its constructor). Change them together.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
     let _fetch_roots = lifecycle::pin_handles(&[value]);
@@ -279,10 +285,6 @@ fn form_data_bound_method_value(form_id: usize, method_name: &'static str) -> f6
         return f64::from_bits(bits);
     }
 
-    unsafe extern "C" {
-        fn js_write_barrier_root_nanbox(value_bits: u64);
-    }
-
     // Register before allocating: the collection that allocation can run
     // scans the cache.
     super::gc::ensure_gc_registered();
@@ -292,7 +294,6 @@ fn form_data_bound_method_value(form_id: usize, method_name: &'static str) -> f6
     perry_runtime::closure::closure_set_capture_word(closure, 1, method_name.as_ptr() as i64);
     perry_runtime::closure::closure_set_capture_word(closure, 2, method_name.len() as i64);
     let value = perry_runtime::value::js_nanbox_pointer(closure as i64);
-    unsafe { js_write_barrier_root_nanbox(value.to_bits()) };
     if let Some(record) = super::body_metadata::FORM_DATA_REGISTRY
         .lock()
         .unwrap()

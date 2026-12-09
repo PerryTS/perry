@@ -144,11 +144,7 @@ pub(crate) fn to_rust_string(v: f64) -> String {
 
 fn throw_error_kind(kind: u32, message: &str) -> ! {
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
-    let err = crate::error::CoreError::kind_with_options(
-        kind,
-        msg,
-        f64::from_bits(crate::value::TAG_UNDEFINED),
-    );
+    let err = crate::error::CoreError::kind(kind, msg);
     crate::exception::throw_core(err)
 }
 

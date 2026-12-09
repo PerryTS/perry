@@ -68,6 +68,20 @@ impl Model {
         }
     }
 
+    /// The throw region of the read being applied (`Model::load_region`),
+    /// THROWN outside a read: a getter the read runs throws into it
+    /// (ECMA-262 10.1.8.1 step 7). `PERRY_FACTS_LOADREGION=0` (sabotage):
+    /// THROWN always.
+    pub(crate) fn read_region(&self) -> NodeId {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let on =
+            *ON.get_or_init(|| std::env::var("PERRY_FACTS_LOADREGION").map_or(true, |v| v != "0"));
+        match self.load_region {
+            Some(r) if on => r,
+            _ => self.thrown,
+        }
+    }
+
     /// dst ⊇ value of `key` read on object `t` (receiver `origin`).
     pub fn load_from(&mut self, origin: Tok, t: Tok, key: Key, dst: NodeId) {
         #[cfg(test)]
@@ -87,7 +101,7 @@ impl Model {
             }
             return;
         }
-        self.symbol_access(origin, t, key, ChainAct::Load(dst, self.thrown));
+        self.symbol_access(origin, t, key, ChainAct::Load(dst, self.read_region()));
         self.mark_use(t, crate::model::MARK_READ);
         // A class private field on an object this unit does not own: what
         // the class's code stored (`private_field`).
@@ -98,6 +112,9 @@ impl Model {
                 return;
             }
         }
+        // HOSTINDEX: a legacy platform object's indexed and named
+        // properties (WebIDL §3.9.1), beside the ordinary lookup below.
+        crate::host::legacy::load(self, t, key, dst);
         if self.is_yield_key(key) {
             let builtin_result = self.tmpl_of(t).is_some_and(|tm| {
                 matches!(
@@ -136,7 +153,7 @@ impl Model {
                 self.edge(all, dst);
                 let h = self.hole(t);
                 self.edge(h, dst);
-                self.index_accessors(origin, t, ChainAct::Load(dst, self.thrown));
+                self.index_accessors(origin, t, ChainAct::Load(dst, self.read_region()));
                 return;
             }
             // A Map's iteration yields a fresh `[key, value]` array per entry
@@ -169,13 +186,16 @@ impl Model {
                 let all = self.all_fields(t);
                 self.edge(all, dst);
                 self.add_prim(dst, prim::UNDEF);
-                self.index_accessors(origin, t, ChainAct::Load(dst, self.thrown));
+                self.index_accessors(origin, t, ChainAct::Load(dst, self.read_region()));
                 return;
             }
+            // A builtin function value: its own number-named fields and,
+            // along its chain, only number-named members and accessors
+            // (rule SPREAD-FN-ELEMS below), never `caller`/`arguments`.
             if builtins::builtin_function(self, t) {
-                self.builtin_field_use(t, key, ChainAct::Load(dst, self.thrown));
+                self.builtin_field_use(t, key, ChainAct::Load(dst, self.read_region()));
                 self.add_prim(dst, prim::UNDEF);
-                self.accessor_walk(t, t, Key::any(), ChainAct::Load(dst, self.thrown));
+                self.plain_key(t, ChainAct::Load(dst, self.read_region()));
                 return;
             }
             // An element of ⊤ is ⊤. Its key is an index, never
@@ -191,16 +211,26 @@ impl Model {
             // chain, only number-named members and accessors (`plain_key`),
             // never an identifier-named method. A marker's fields are its
             // reach markers, and another value (the global object, a
-            // namespace, a function) keeps the computed read.
+            // namespace) keeps the computed read.
+            // Rule SPREAD-FN-ELEMS: so does a function value. The element
+            // read of a spread or an array-like argument list (7.3.18
+            // CreateListFromArrayLike; a bound function's list, which holds
+            // the bound value itself for the arguments routed through it,
+            // `bound_merged`) reads its index keys, and no index names a
+            // member of `%Function.prototype%` or `%Object.prototype%`
+            // (20.2.3, 20.1.3): no `Object.prototype` method.
             if origin == t
-                && matches!(self.toks[t as usize], TokKind::Obj(..))
-                && !self.is_marker(t)
+                && (matches!(self.toks[t as usize], TokKind::Obj(..)) && !self.is_marker(t)
+                    || matches!(
+                        self.toks[t as usize],
+                        TokKind::Func(..) | TokKind::Bound(_) | TokKind::ClassObj(_)
+                    ))
             {
-                self.builtin_field_use(t, key, ChainAct::Load(dst, self.thrown));
+                self.builtin_field_use(t, key, ChainAct::Load(dst, self.read_region()));
                 let f = self.num_fields(t);
                 self.edge(f, dst);
                 self.add_prim(dst, prim::UNDEF);
-                self.plain_key(t, ChainAct::Load(dst, self.thrown));
+                self.plain_key(t, ChainAct::Load(dst, self.read_region()));
                 return;
             }
             return self.load_from(origin, t, Key::any(), dst);
@@ -223,7 +253,7 @@ impl Model {
             }
             return;
         }
-        self.builtin_field_use(t, key, ChainAct::Load(dst, self.thrown));
+        self.builtin_field_use(t, key, ChainAct::Load(dst, self.read_region()));
         if self.is_array_length(t, key) {
             self.arr_len_into(t, dst);
             return;
@@ -312,7 +342,7 @@ impl Model {
             Key::Named(a) if stop => {
                 let f = self.field_r(t, a);
                 own(self, f);
-                self.note_own_stopped(origin, t, a, ChainAct::Load(dst, self.thrown));
+                self.note_own_stopped(origin, t, a, ChainAct::Load(dst, self.read_region()));
                 return;
             }
             // A method key on a published receiver finds the class chain's
@@ -390,7 +420,7 @@ impl Model {
             }
         }
         if let Some(a) = shadow_key {
-            self.note_shadowed(t, a, ChainAct::Load(dst, self.thrown), own_members);
+            self.note_shadowed(t, a, ChainAct::Load(dst, self.read_region()), own_members);
         }
         if matches!(self.toks[t as usize], TokKind::ObjectProto) && !self.is_proto_key(key) {
             self.with_b(|m| builtins::intrinsic_proto_own(m, key, dst));
@@ -403,7 +433,7 @@ impl Model {
         // `JSON.parse` record) runs with the receiver as `this`, now or
         // when it is defined later in the solve (as in `own_values_of`).
         if key == Key::any() && self.is_array_like(t) && !self.is_args(t) {
-            let act = ChainAct::Load(dst, self.thrown);
+            let act = ChainAct::Load(dst, self.read_region());
             self.any_walk_holders
                 .entry(t)
                 .or_default()
@@ -443,8 +473,8 @@ impl Model {
                 // the solve (`accessor_installed` replays `visits`).
                 // `tok_load` no longer counts it as an unmodeled write
                 // (`global_value_stored`).
-                let act = ChainAct::Load(dst, self.thrown);
-                self.visits.entry(t).or_default().insert((origin, key, act));
+                let act = ChainAct::Load(dst, self.read_region());
+                self.visit_insert(t, (origin, key, act));
                 self.accessor_hit(origin, t, key, act);
             }
             if builtins::namespace_owns(self, t, a) || realm {
@@ -463,7 +493,7 @@ impl Model {
         }
         // Accessors run with the receiver as `this`: walk per receiver, only
         // for keys an accessor may be defined under.
-        self.accessor_walk(origin, t, key, ChainAct::Load(dst, self.thrown));
+        self.accessor_walk(origin, t, key, ChainAct::Load(dst, self.read_region()));
     }
 
     pub fn is_proto_key(&self, key: Key) -> bool {
@@ -482,7 +512,7 @@ impl Model {
         let r = builtins::bound_root(self, t);
         if !self.unit_mode && builtins::builtin_function(self, r) {
             let key = Key::Named(self.atom("__proto__"));
-            self.builtin_field_use(r, key, ChainAct::Load(dst, self.thrown));
+            self.builtin_field_use(r, key, ChainAct::Load(dst, self.read_region()));
         }
         self.proto_value_at(t, dst);
         if let TokKind::Func(f, _) = self.toks[r as usize] {
@@ -506,8 +536,9 @@ impl Model {
                 return;
             }
         }
-        if let Some(ns) = builtins::chain_ns(self, t) {
-            self.with_b(|m| builtins::builtin_proto_value(m, Some(ns), dst));
+        match builtins::chain_ns(self, t) {
+            Some(ns) => self.with_b(|m| builtins::builtin_proto_value(m, Some(ns), dst)),
+            None => self.with_b(|m| builtins::stand_in_proto_value(m, t, dst)),
         }
     }
 
@@ -566,10 +597,7 @@ impl Model {
                 self.accessor_walk(origin, t, nk, act);
             } else {
                 let num = self.atom(NUM_KEY);
-                self.visits
-                    .entry(t)
-                    .or_default()
-                    .insert((origin, Key::Named(num), act));
+                self.visit_insert(t, (origin, Key::Named(num), act));
             }
         }
     }
@@ -603,10 +631,7 @@ impl Model {
             self.accessor_walk(origin, t, nk, act);
         } else {
             let num = self.atom(NUM_KEY);
-            self.visits
-                .entry(t)
-                .or_default()
-                .insert((origin, Key::Named(num), act));
+            self.visit_insert(t, (origin, Key::Named(num), act));
         }
     }
 
@@ -629,7 +654,12 @@ impl Model {
         self.edge(f, dst);
         let cv = self.cv_recv(origin, t, Key::Named(a), true);
         self.edge(cv, dst);
-        self.accessor_walk(origin, t, Key::Named(a), ChainAct::Load(dst, self.thrown));
+        self.accessor_walk(
+            origin,
+            t,
+            Key::Named(a),
+            ChainAct::Load(dst, self.read_region()),
+        );
     }
 
     /// Accessors run with the receiver as `this`. Named keys an accessor
@@ -659,7 +689,7 @@ impl Model {
             // An Annex B call may install this key later. Remember the
             // lookup in the existing visit relation, without creating a
             // walk or charging solver work before an install exists.
-            self.visits.entry(t).or_default().insert((origin, key, act));
+            self.visit_insert(t, (origin, key, act));
             return;
         }
         let Some(act) = self.shared_act(origin, t, key, act) else {
@@ -704,7 +734,7 @@ impl Model {
     pub(crate) fn enum_free(&self, t: Tok) -> bool {
         match &self.toks[t as usize] {
             TokKind::Builtin(ns) => builtins::enum_free_ns(*ns),
-            TokKind::NativeProto(_, ns) => ns.is_some_and(builtins::enum_free_ns),
+            TokKind::NativeProto(_, ns) => ns.is_some_and(builtins::enum_free_proto_ns),
             TokKind::BuiltinFn(crate::model::Native::Member { identity, .. }) => {
                 builtins::enum_free_fn(identity)
             }
@@ -748,12 +778,16 @@ impl Model {
     /// `from` makes it such an intrinsic prototype
     /// (`builtins::enum_free_seed`), or a built-in instance whose own
     /// enumerable properties are its program-written fields and, for a
-    /// typed array, its elements (`builtins::enum_free_link_obj`).
+    /// typed array, its elements (`builtins::enum_free_link_obj`). GIVEN-OP:
+    /// `ObjectProto` on a chain whose prototypes are values
+    /// (`builtins::given_chain`) is %Object.prototype%.
     pub(crate) fn enum_link(&self, from: Tok, q: Tok) -> bool {
         self.enum_free(q)
             || self.enum_obj(q)
             || builtins::enum_free_link_obj(self, q)
             || self.collapsed_end(from, q) && builtins::enum_free_seed(self, from)
+            || matches!(self.toks[q as usize], TokKind::ObjectProto)
+                && builtins::given_chain(self, from)
     }
 
     /// A builtin prototype on a chain (`ObjectProto` stands for each of

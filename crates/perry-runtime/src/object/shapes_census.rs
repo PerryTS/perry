@@ -47,6 +47,13 @@ pub(crate) fn shape_table_census() -> Vec<crate::gc::census::SideTableRow> {
     let slab = table.slab();
     let mut rows = Vec::new();
     rows.push(("shapes.descriptors", slab.len(), slab.estimated_bytes()));
+    // The record Region's held OS pages; their bytes are already part of
+    // `shapes.descriptors`.
+    rows.push((
+        "shapes.region_pages(in descriptors)",
+        slab.region_pages(),
+        0,
+    ));
     let index_inner: usize = inner
         .owned_indices
         .values()

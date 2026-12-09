@@ -186,9 +186,10 @@ mod tests {
         hash: crate::object::runtime_layouts::atom_hash(TEXT),
     };
 
-    /// The literal's key record (`string_pool/image.rs` `key_record`); only
-    /// the linker section reads it.
-    struct KeyRecord(#[allow(dead_code)] *const StringHeader);
+    /// The literal's key record (`string_pool/image.rs` `key_record`); the
+    /// pointer is read through the `perry_keys` section, never by name.
+    #[allow(dead_code)]
+    struct KeyRecord(*const StringHeader);
     // SAFETY: an immutable pointer to an immutable image string.
     unsafe impl Sync for KeyRecord {}
     #[used]

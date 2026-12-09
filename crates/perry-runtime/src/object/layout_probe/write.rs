@@ -20,7 +20,8 @@ pub(super) const ADD_GROW: i32 = 3;
 /// (`layout_desc::family_add`'s in-order case): the object takes new keys
 /// (extensible, no overflow or stable-tombstone record ordering it, no
 /// object inherits from it), no key after `pos` in the list is present (the
-/// key position is then the insertion order), and nothing on the prototype
+/// key position is then the insertion order; on a trailing list the slot
+/// before `pos` answers it, `layout_desc::fill_out_of_order`), and nothing on the prototype
 /// chain intercepts the add ([`chain_add_verdict`]). Any other fill is
 /// `[[Set]]`'s (`layout_desc::family_store`). The verdict is an
 /// [`ADD_ADMITTED`]-family code. GC leaf.
@@ -65,8 +66,9 @@ pub(super) unsafe fn hole_fill_verdict(
             | SUMMARY_NON_ENUMERABLE
             | SUMMARY_NON_CONFIGURABLE)
         != 0
-        || crate::object::layout_desc::later_late_key_present(
+        || crate::object::layout_desc::fill_out_of_order(
             obj,
+            (*r).enum_facts(),
             keys,
             (*r).logical_key_count,
             pos,
@@ -341,6 +343,10 @@ unsafe fn hop_admits_add(
 /// [`ADD_INTERCEPTED`] when the desc names the nearest holder as an accessor
 /// or non-writable data; [`ADD_DECLINED`] whenever the layouts cannot prove
 /// it. GC leaf.
+///
+/// The realm-default answer is in line at each caller (no frame of its own);
+/// every other chain is [`chain_add_walk`]'s.
+#[inline(always)]
 pub(super) unsafe fn chain_add_verdict(
     dir: *const u8,
     obj: *const ObjectHeader,
@@ -359,6 +365,19 @@ pub(super) unsafe fn chain_add_verdict(
     {
         return ADD_ADMITTED;
     }
+    chain_add_walk(dir, obj, r, key_bits, hash)
+}
+
+/// [`chain_add_verdict`] past its realm-default answer: the receiver's
+/// prototype chain, from its desc or hop by hop. GC leaf.
+#[inline(never)]
+unsafe fn chain_add_walk(
+    dir: *const u8,
+    obj: *const ObjectHeader,
+    r: *const ShapeRecord,
+    key_bits: u64,
+    hash: u64,
+) -> i32 {
     if !walks_from(obj, r) {
         return ADD_DECLINED;
     }

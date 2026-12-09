@@ -26,22 +26,6 @@ unsafe fn three_pages(elements: *mut u64) -> [usize; 3] {
     panic!("fixture: the array spans at least four pages");
 }
 
-fn old_pages() -> Vec<usize> {
-    let mut pages: Vec<usize> =
-        barrier::DIRTY_OLD_PAGES.with(|s| s.borrow().iter().copied().collect());
-    pages.sort_unstable();
-    pages
-}
-
-fn snapshot_of(pages: &[usize]) -> RememberedDirtySnapshot {
-    RememberedDirtySnapshot {
-        dirty_old_pages: pages.iter().copied().collect(),
-        external_dirty_entries: Vec::new(),
-        dirty_pages: pages.iter().copied().collect(),
-        fallback_headers: Vec::new(),
-    }
-}
-
 #[test]
 fn the_knob_parses_every_state() {
     assert_eq!(parse_restore_walk(None), RestoreWalk::DirtyPages);
@@ -110,115 +94,6 @@ fn the_bounded_walk_visits_only_slots_on_dirty_pages() {
 /// Barriered young edges on three pages of an old array: the bounded restore
 /// rebuilds exactly the pages the whole-owner restore rebuilds.
 #[test]
-fn the_bounded_restore_rebuilds_the_pages_the_whole_owner_restore_rebuilds() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    unsafe {
-        let (arr, elements) = alloc_old_test_array(SLOTS);
-        let young = [young_leaf(), young_leaf(), young_leaf()];
-        for (&index, &child) in three_pages(elements).iter().zip(&young) {
-            let slot = elements.add(index);
-            *slot = string_bits(child);
-            runtime_write_barrier_slot(arr as usize, slot as usize, *slot);
-        }
-        let barriered = old_pages();
-        assert_eq!(barriered.len(), 3, "one dirty page per stored child");
-        let snapshot = snapshot_of(&barriered);
-
-        let mut rebuilt = Vec::new();
-        for walk in [
-            RestoreWalk::WholeOwner,
-            RestoreWalk::DirtyPages,
-            RestoreWalk::Verify,
-        ] {
-            let _walk = RestoreWalkTestGuard::pin(walk);
-            remembered_set_clear();
-            restore_surviving_dirty_coverage::<{ cfg!(test) }>(
-                &snapshot,
-                &Default::default(),
-                "restore_walk_test",
-            );
-            rebuilt.push(old_pages());
-        }
-        assert_eq!(rebuilt[0], barriered, "whole-owner walk");
-        assert_eq!(rebuilt[1], barriered, "bounded walk");
-        assert_eq!(rebuilt[2], barriered, "bounded walk with its witness");
-    }
-    remembered_set_clear();
-}
-
-/// Plant a young edge on a page the snapshot does not name: a store that
-/// skipped the barrier. Returns (snapshot, the unbarriered slot's page).
-unsafe fn unbarriered_edge_fixture() -> (RememberedDirtySnapshot, usize) {
-    let (arr, elements) = alloc_old_test_array(SLOTS);
-    let [a, b, _] = three_pages(elements);
-    let barriered = elements.add(a);
-    *barriered = string_bits(young_leaf());
-    runtime_write_barrier_slot(arr as usize, barriered as usize, *barriered);
-    // No barrier call for this one.
-    *elements.add(b) = string_bits(young_leaf());
-    let lost_page = crate::arena::generation_page_for_addr(elements.add(b) as usize);
-    let pages = old_pages();
-    assert!(!pages.contains(&lost_page));
-    (snapshot_of(&pages), lost_page)
-}
-
-/// Negative control for the custody rule: the bounded walk does not look at a
-/// clean page, so an edge whose store skipped the barrier stays unremembered.
-/// The whole-owner walk finds it, but only because the same object happens to
-/// have another dirty page: the dirty scan before it never visited that slot.
-#[test]
-fn negative_control_an_unbarriered_edge_is_found_only_by_the_whole_owner_walk() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    unsafe {
-        let (snapshot, lost_page) = unbarriered_edge_fixture();
-        {
-            let _walk = RestoreWalkTestGuard::pin(RestoreWalk::DirtyPages);
-            remembered_set_clear();
-            restore_surviving_dirty_coverage::<{ cfg!(test) }>(
-                &snapshot,
-                &Default::default(),
-                "restore_walk_test",
-            );
-            assert!(!old_pages().contains(&lost_page));
-        }
-        {
-            let _walk = RestoreWalkTestGuard::pin(RestoreWalk::WholeOwner);
-            remembered_set_clear();
-            restore_surviving_dirty_coverage::<{ cfg!(test) }>(
-                &snapshot,
-                &Default::default(),
-                "restore_walk_test",
-            );
-            assert!(old_pages().contains(&lost_page));
-        }
-    }
-    remembered_set_clear();
-}
-
-/// The witness is live: under `verify` the same unbarriered edge aborts the
-/// restore instead of being skipped silently.
-#[test]
-#[should_panic(expected = "skipped the write barrier")]
-fn the_witness_reports_an_unbarriered_edge() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    unsafe {
-        let (snapshot, _) = unbarriered_edge_fixture();
-        let _walk = RestoreWalkTestGuard::pin(RestoreWalk::Verify);
-        remembered_set_clear();
-        restore_surviving_dirty_coverage::<{ cfg!(test) }>(
-            &snapshot,
-            &Default::default(),
-            "restore_walk_test",
-        );
-    }
-}
-
-/// A malloc parent keeps the whole-owner walk: its entries are owner
-/// qualified, and an owner entry does not say which of its pages are dirty.
-#[test]
 fn a_malloc_parent_keeps_the_whole_owner_walk() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -240,7 +115,6 @@ fn a_malloc_parent_keeps_the_whole_owner_walk() {
         activate_malloc_registry_for_tests();
         // The snapshot names two other pages of the owner, not the edge's.
         let snapshot = RememberedDirtySnapshot {
-            dirty_old_pages: Default::default(),
             external_dirty_entries: vec![(page + 1, header), (page + 2, header)],
             dirty_pages: [page + 1, page + 2].into_iter().collect(),
             fallback_headers: Vec::new(),

@@ -169,13 +169,24 @@ pub(crate) fn try_lower_proven_value_call(
 /// `o.k(args)` where `o`'s proven classes hold `k` in a definite data field
 /// holding only bodies (`FactsField::fns`): the read rule's one load of the
 /// slot, then the call of those bodies with `this` = `o`.
+///
+/// LITMETHOD: a receiver that may also be `undefined` / `null` (never another
+/// primitive, `FieldProof::nullable`) is tested once right after it is
+/// evaluated, as a proven class method call tests it (NULLCALL1): that is the
+/// tag test the complete call performs first, and its nullish edge is the
+/// complete member read, which throws before the method is read or any
+/// argument is evaluated (13.3.6.1: GetValue of the member reference precedes
+/// ArgumentListEvaluation).
 pub(crate) fn try_lower_proven_field_call(
     ctx: &mut FnCtx<'_>,
     callee: &Expr,
     args: &[Expr],
 ) -> Result<Option<String>> {
     let Expr::PropertyGet {
-        object, property, ..
+        object,
+        property,
+        byte_offset,
+        ..
     } = callee
     else {
         return Ok(None);
@@ -191,8 +202,8 @@ pub(crate) fn try_lower_proven_field_call(
     ) else {
         return Ok(None);
     };
-    // A guarded or nullish receiver keeps its test, and so the generic call.
-    if p.guarded() || p.nullable {
+    // A guarded receiver keeps its class test, and so the generic call.
+    if p.guarded() {
         return Ok(None);
     }
     let Some(bodies) = field_call_bodies(&ctx.wpfacts, &p.class_ids, property) else {
@@ -213,6 +224,16 @@ pub(crate) fn try_lower_proven_field_call(
     let collects = crate::rooting::any_operand_may_collect(ctx, args.iter());
     let recv_root = group.lower(ctx, object, collects)?;
     let recv_box = group.reread(ctx, recv_root)?;
+    if p.nullable {
+        crate::expr::wpfacts_access::emit_nullish_throw_test(
+            ctx,
+            object,
+            &recv_box,
+            property,
+            *byte_offset,
+            None,
+        );
+    }
     let slot = crate::expr::wpfacts_access::emit_proof_slot_ptr(ctx, &recv_box, &p);
     let callee_box = ctx.block().load(DOUBLE, &slot);
     let callee_root = group.adopt_emitted(ctx, crate::rooting::Repr::Boxed, &callee_box, collects);

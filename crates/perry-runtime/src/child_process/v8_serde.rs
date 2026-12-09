@@ -1195,18 +1195,17 @@ fn scan_v8_serde_transfer_roots(visitor: &mut crate::gc::RuntimeRootVisitor<'_>)
     });
 }
 
-fn note_transfer_root(buffer: f64) {
+fn note_transfer_root() {
     crate::gc::gc_register_mutable_root_scanner_named_once(
         "v8_serde_transfers",
         scan_v8_serde_transfer_roots,
     );
-    crate::gc::runtime_write_barrier_root_nanbox(buffer.to_bits());
 }
 
 /// `serializer.transferArrayBuffer(id, buffer)`: later writes of `buffer`
 /// emit `id` instead of its contents.
 pub(crate) fn v8_class_serializer_transfer_array_buffer(id: usize, transfer_id: u32, buffer: f64) {
-    note_transfer_root(buffer);
+    note_transfer_root();
     SERIALIZERS.with(|s| {
         if let Some(ser) = s.borrow_mut().get_mut(id) {
             let bits = buffer.to_bits();
@@ -1225,7 +1224,7 @@ pub(crate) fn v8_class_deserializer_transfer_array_buffer(
     transfer_id: u32,
     buffer: f64,
 ) {
-    note_transfer_root(buffer);
+    note_transfer_root();
     DESERIALIZERS.with(|d| {
         if let Some(de) = d.borrow_mut().get_mut(id) {
             match de.transfers.iter_mut().find(|(t, _)| *t == transfer_id) {

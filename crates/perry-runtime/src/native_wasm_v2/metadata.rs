@@ -36,9 +36,7 @@ fn descriptor(fields: &[(&'static str, &[u8])]) -> f64 {
         define(
             object.get_nanbox_f64(),
             key,
-            value.with_const_ptr::<crate::StringHeader, _>(|value| {
-                crate::value::js_nanbox_string(value as i64)
-            }),
+            crate::value::js_nanbox_string(value.get_raw_const_ptr::<crate::StringHeader>() as i64),
             true,
             true,
             true,
@@ -151,9 +149,11 @@ pub(super) unsafe fn run(id: u8, module: f64, name: f64) -> f64 {
             _ => unreachable!(),
         };
         let value = scope.root_nanbox_f64(value);
-        array.with_mut_ptr(|array| {
-            crate::array::js_array_set_f64(array, index as u32, value.get_nanbox_f64())
-        });
+        crate::array::js_array_set_f64(
+            array.get_raw_mut_ptr(),
+            index as u32,
+            value.get_nanbox_f64(),
+        );
     }
-    array.with_mut_ptr::<crate::array::ArrayHeader, _>(|array| boxed(array))
+    boxed(array.get_raw_mut_ptr::<crate::array::ArrayHeader>())
 }

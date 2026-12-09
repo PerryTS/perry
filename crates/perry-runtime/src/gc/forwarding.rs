@@ -138,7 +138,7 @@ fn note_refused_forwarding_target() {
 /// `array::push_pop`'s growth stub, which requires `GC_FLAG_ARENA` at install
 /// time) all operate on arena objects.
 ///
-/// This is NOT the `self.ptrs.classify()` gate that
+/// This is NOT the `self.heap.ptrs.classify()` gate that
 /// `CopyingNurseryCollector::rewrite_raw_addr` documents as having broken
 /// `shapes.entries`. That one additionally narrows on SPACE and resolves the
 /// active/inactive survivor thread-locals, which is what rejected legitimate
@@ -148,7 +148,7 @@ pub(super) fn forwarding_walk_header(user_addr: usize) -> Option<*mut GcHeader> 
     if super::host_active() {
         return super::host_header(user_addr)
             .filter(|header| unsafe {
-                crate::gc_type_is_array!(header.as_ref().obj_type)
+                header.as_ref().obj_type == GC_TYPE_ARRAY
                     && header.as_ref().size as usize
                         >= GC_HEADER_SIZE + std::mem::size_of::<crate::array::ArrayHeader>()
             })
@@ -201,7 +201,7 @@ pub(super) fn forwarding_target_is_object_start(user_addr: usize) -> bool {
     #[cfg(feature = "external-gc")]
     if super::host_active() {
         return super::host_header(user_addr).is_some_and(|header| unsafe {
-            crate::gc_type_is_array!(header.as_ref().obj_type)
+            header.as_ref().obj_type == GC_TYPE_ARRAY
                 && header.as_ref().size as usize
                     >= GC_HEADER_SIZE + std::mem::size_of::<crate::array::ArrayHeader>()
         });

@@ -11,11 +11,11 @@ impl Model {
             Cons::OwnProp { key, idx } => format!("ownprop {n} {key:?} {idx}"),
             Cons::DeleteIdx { idx, .. } => format!("deleteidx {n} {idx}"),
             Cons::Meta { op, .. } => format!("meta {n} {op:?}"),
-            Cons::Load { key, dst } => format!("load {n} {} {dst}", self.key_name(*key)),
+            Cons::Load { key, dst, .. } => format!("load {n} {} {dst}", self.key_name(*key)),
             Cons::ProtoKey { key, dst } => {
                 format!("protokey {n} {} {dst}", self.key_name(Key::Named(*key)))
             }
-            Cons::OwnValues { dst } => format!("ownvalues {n} {dst}"),
+            Cons::OwnValues { dst, .. } => format!("ownvalues {n} {dst}"),
             Cons::MapEntryAt { value, dst } => format!("mapentryat {n} {value} {dst}"),
             Cons::OwnKeys { dst } => format!("ownkeys {n} {dst}"),
             Cons::OwnNames { dst } => format!("ownnames {n} {dst}"),
@@ -85,6 +85,23 @@ impl Model {
                 "overridethis {n} {tmpl} {} {reason}",
                 self.key_name(Key::Named(*key))
             ),
+            Cons::SameObject {
+                left,
+                right,
+                dst,
+                same_binding,
+                primitives,
+            } => format!("sameobject {left} {right} {dst} {same_binding} {primitives}"),
+            Cons::GreaterThan { left, right, dst } => format!("greaterthan {left} {right} {dst}"),
+            Cons::IntegerEqual { value, dst } => format!("integerequal {n} {value} {dst}"),
+            Cons::ProxyArmTarget {
+                owner,
+                index,
+                proxy,
+            } => format!("proxyarmtarget {n} {owner} {index} {proxy}"),
+            Cons::DeclaredArm { index, kind, dst } => {
+                format!("declaredarm {n} {index} {kind:?} {dst}")
+            }
             Cons::Guard { test, from, dst } => format!("guard {n} {test} {from} {dst}"),
             Cons::Defined { dst } => format!("defined {n} {dst}"),
             Cons::NotNullish { dst } => format!("notnullish {n} {dst}"),
@@ -99,15 +116,18 @@ impl Model {
             Cons::ArrayRecordEntry { dst } => format!("arrayrecordentry {n} {dst}"),
             Cons::SpreadOther { dst } => format!("spreadother {n} {dst}"),
             Cons::SpreadPosSrc { dst } => format!("spreadpossrc {n} {dst}"),
+            Cons::EventsPart { part, dst } => format!("eventspart {n} {part} {dst}"),
             Cons::SpreadForeign { tm, dst } => format!("spreadforeign {n} {dst} tm={tm}"),
             Cons::TypeIs { mask, dst } => format!("typeis {n} {mask:#x} {dst}"),
             Cons::NotBuffer { shared, dst } => format!("notbuffer {n} {dst} shared={shared}"),
             Cons::NotRegExp { dst } => format!("notregexp {n} {dst}"),
+            Cons::CallableValues { dst } => format!("callablevalues {n} {dst}"),
             Cons::StackOverride { dst } => format!("stackoverride {n} {dst}"),
             Cons::NotObjectProto { dst } => format!("notobjectproto {n} {dst}"),
-            Cons::NotError { hook, dst } => format!("noterror {n} {hook} {dst}"),
+            Cons::NotInstance { ns, hook, dst } => format!("notinstance {n} {ns:?} {hook} {dst}"),
             Cons::ProtoObjects { dst } => format!("protoobjects {n} {dst}"),
             Cons::Objects { dst } => format!("objects {n} {dst}"),
+            Cons::TypeofObject { function, dst } => format!("typeofobject {n} {function} {dst}"),
             Cons::Brand { proto, dst } => format!("brand {n} {dst} proto={proto}"),
             Cons::TopIfAny { dst, from, reason } => format!(
                 "topifany {n} {dst} {from} {}",
@@ -140,6 +160,7 @@ impl Model {
                 value,
                 site,
                 reason,
+                ..
             } => format!("defineall {n} {o} {descs} {value} {site} {reason}"),
             Cons::DefineDesc {
                 o,
@@ -181,18 +202,14 @@ impl Model {
             }
             Cons::UnnamedSet { target, site } => format!("unnamedset {n} {target} {site}"),
             Cons::StoreTopProto { origin, src } => format!("storetopproto {n} {origin} {src}"),
-            Cons::ChainSet {
-                origin,
-                key,
-                src,
-                region,
-            } => format!("chainset {n} {origin} {key:?} {src} {region}"),
+            Cons::ChainSet { origin, key, of } => format!("chainset {n} {origin} {key:?} {of}"),
             Cons::ChainRecv { origin } => format!("chainrecv {n} {origin}"),
             Cons::FwdLoad {
                 key,
                 idx,
                 dst,
                 recv,
+                ..
             } => format!("fwdload {n} {key:?} {idx} {dst} {recv}"),
             Cons::FwdStore {
                 key,
@@ -210,6 +227,9 @@ impl Model {
             Cons::SuperFrom { recv, key, act } => {
                 format!("superfrom {n} {recv} {} {act:?}", self.key_name(*key))
             }
+            Cons::ReflectRecv {
+                target, idx, dst, ..
+            } => format!("reflectrecv {n} {target} {idx} {dst}"),
             Cons::SuperCtor { class, call } => format!("superctor {n} {class} {call}"),
             Cons::SuperCtorParent {
                 class,
@@ -313,6 +333,7 @@ impl Model {
                 enum_subject,
             } => format!("deletekeyed {n} {o} {reason} {}", *enum_subject as u8),
             Cons::DeleteEnum { reason } => format!("deleteenum {n} {reason}"),
+            Cons::DeleteSym { reason } => format!("deletesym {n} {reason}"),
             Cons::DeleteEnumWhen { t, key, reason } => {
                 format!("deleteenumwhen {n} {t} {key:?} {reason}")
             }
@@ -352,12 +373,13 @@ impl Model {
                 format!("jsoncopy {n} {dst} {site} {arr} {at}")
             }
             Cons::SpreadFrom { src, site, .. } => format!("spreadfrom {n} {src} {site}"),
-            Cons::OwnComputedKey { key, val } => format!("owncomputedkey {n} {key} {val}"),
-            Cons::ProtoKeySet { target, val, site } => {
-                format!("protokeyset {n} {target} {val} {site}")
+            Cons::OwnComputedKey { key, val, this } => {
+                format!("owncomputedkey {n} {key} {val} {this}")
             }
+            Cons::OwnProtoKey { obj, val, this } => format!("ownprotokey {n} {obj} {val} {this}"),
             Cons::ThisInst { call, ft } => format!("thisinst {n} {call} {ft}"),
             Cons::NativeThis { call, f } => format!("nativethis {n} {call} {f}"),
+            Cons::WalkLive => format!("walklive {n}"),
             Cons::BuiltinCallee => format!("builtincallee {n}"),
             Cons::ProxyCallee { p } => format!("proxycallee {n} {p}"),
             Cons::HolderStep { key, pass, stop } => {

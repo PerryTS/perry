@@ -6,7 +6,14 @@ pub(crate) fn spread_elems(m: &mut Model, c: &CallSite) -> Vec<NodeId> {
     let mut elems = Vec::new();
     for &s in &c.spread {
         let dst = m.node_l("console-spread-elems");
-        m.cons(s, Cons::Load { key: ek, dst });
+        m.cons(
+            s,
+            Cons::Load {
+                key: ek,
+                dst,
+                region: m.thrown,
+            },
+        );
         elems.push(dst);
     }
     elems

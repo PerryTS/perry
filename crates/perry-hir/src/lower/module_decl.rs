@@ -849,14 +849,6 @@ pub(crate) fn lower_module_decl(
                                                             Some("Socket")
                                                         }
                                                         ("dgram", "createSocket") => Some("Socket"),
-                                                        // node:http server (issue #577) — `http.createServer(...)`
-                                                        // returns an HttpServer handle whose `.listen(...)` /
-                                                        // `.close()` / `.address()` / `.on(...)` dispatches via
-                                                        // the ("http", true, *) class_filter=Some("HttpServer")
-                                                        // entries in NATIVE_MODULE_TABLE.
-                                                        ("http", "createServer") => {
-                                                            Some("HttpServer")
-                                                        }
                                                         ("https", "createServer") => {
                                                             Some("HttpsServer")
                                                         }
@@ -938,9 +930,6 @@ pub(crate) fn lower_module_decl(
                                         let factory_class: Option<&'static str> = ctx
                                             .lookup_native_module(func_name)
                                             .and_then(|(m, method)| match (m, method) {
-                                                ("http", Some("createServer")) => {
-                                                    Some("HttpServer")
-                                                }
                                                 ("https", Some("createServer")) => {
                                                     Some("HttpsServer")
                                                 }

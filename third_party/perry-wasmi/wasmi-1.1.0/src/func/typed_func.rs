@@ -2,10 +2,7 @@ use super::{into_func::WasmTyList, Func};
 use crate::{
     core::UntypedVal,
     engine::{CallParams, CallResults},
-    AsContext,
-    AsContextMut,
-    Error,
-    TypedResumableCall,
+    AsContext, AsContextMut, Error, TypedResumableCall,
 };
 use core::{fmt, fmt::Debug, marker::PhantomData};
 

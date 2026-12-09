@@ -1,7 +1,7 @@
 use super::*;
 use crate::gc::{
-    GcHeader, GC_FLAG_MARKED, GC_FLAG_TENURED, GC_HEADER_SIZE, GC_TYPE_ARRAY, GC_TYPE_BUFFER,
-    GC_TYPE_MAP, GC_TYPE_STRING, GC_TYPE_TYPED_ARRAY, LARGE_OBJECT_THRESHOLD_BYTES,
+    GcHeader, GC_FLAG_TENURED, GC_HEADER_SIZE, GC_TYPE_ARRAY, GC_TYPE_BUFFER, GC_TYPE_MAP,
+    GC_TYPE_STRING, GC_TYPE_TYPED_ARRAY, LARGE_OBJECT_THRESHOLD_BYTES,
 };
 
 fn general_block_index_for(addr: usize) -> Option<usize> {
@@ -170,8 +170,6 @@ fn old_page_metadata_registers_old_block_pages() {
                 assert_eq!(meta.dead_object_count, 0);
                 assert_eq!(meta.pinned_bytes, 0);
                 assert_eq!(meta.pinned_object_count, 0);
-                assert_eq!(meta.dirty_slots, 0);
-                assert!(!meta.dirty);
                 assert!(!meta.evacuation_eligible);
             }
         });
@@ -197,7 +195,6 @@ fn old_page_metadata_tracks_old_object_allocation() {
             assert_eq!(meta.dead_object_count, 0);
             assert_eq!(meta.pinned_bytes, 0);
             assert_eq!(meta.pinned_object_count, 0);
-            assert!(!meta.dirty);
             assert!(!meta.evacuation_eligible);
         }
         assert_eq!(total_overlap, total_size);
@@ -790,7 +787,7 @@ fn test_arena_reset_reuses_dead_general_block_without_touching_live_block() {
 
     unsafe {
         let header = (live_header_addr as *mut u8) as *mut GcHeader;
-        (*header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(header);
         *(live_ptr as *mut u64) = 0xCAFE_BABE_DEAD_BEEF;
         *(live_ptr.add(8) as *mut u64) = 0x1234_5678_9ABC_DEF0;
     }
@@ -834,7 +831,7 @@ fn test_arena_reset_reuses_dead_general_block_without_touching_live_block() {
             live_header_size,
             "live header size should not change during reset"
         );
-        (*header).gc_flags &= !GC_FLAG_MARKED;
+        crate::gc::mark_state::clear_marked(header);
     }
 }
 
@@ -1216,7 +1213,11 @@ fn recycled_block_pool_reuses_released_blocks() {
         block_pool_put(raw, BLOCK_SIZE),
         "pool must accept a block under its cap"
     );
-    assert_eq!(block_pool_bytes_for_test(), before + BLOCK_SIZE);
+    // The pool is charged the whole extent, in-band metadata included.
+    assert_eq!(
+        block_pool_bytes_for_test(),
+        before + crate::arena::region::backing_len(BLOCK_SIZE)
+    );
 
     // The reservation funnel must serve the pooled block back (LIFO) rather
     // than minting a fresh mapping.
@@ -1258,7 +1259,10 @@ fn block_pool_is_per_thread_and_drops_with_its_thread() {
             block_pool_put(raw, BLOCK_SIZE),
             "pool should accept the block"
         );
-        assert_eq!(block_pool_bytes_for_test(), BLOCK_SIZE);
+        assert_eq!(
+            block_pool_bytes_for_test(),
+            crate::arena::region::backing_len(BLOCK_SIZE)
+        );
         // Thread exits here with a non-empty pool: BlockPool::drop must run.
     });
     handle
@@ -1337,6 +1341,46 @@ fn allocation_failure_recovery_drains_mismatched_pooled_blocks() {
     unsafe { crate::arena::region::unmap(block.data, block.size) };
 }
 
+/// GCCONC2: a header past the first region of its extent would find its
+/// in-band marks (`MarkBits::of`) inside the large object's payload. An
+/// oversized block takes its large object and nothing that starts past
+/// `BLOCK_SIZE`, on the block bump and on the inline bound alike.
+#[test]
+fn oversized_block_starts_nothing_past_its_first_region() {
+    let mut block = crate::arena::block::reserve_arena_block(BLOCK_SIZE + 1);
+    assert!(block.size > BLOCK_SIZE);
+    let large = block
+        .alloc(BLOCK_SIZE + 8, 8)
+        .expect("the large object fits");
+    assert_eq!(large, block.data);
+    assert!(block.offset > BLOCK_SIZE && block.offset < block.size);
+    assert!(
+        block.alloc(64, 8).is_none(),
+        "a second header would sit past the extent's in-band bitmap"
+    );
+    assert!(
+        crate::arena::inline::allocation_limit(block.data, block.offset, block.bump_end)
+            <= BLOCK_SIZE
+    );
+    unsafe { crate::arena::region::unmap(block.data, block.size) };
+}
+
+/// Sabotage twin of the test above: an oversized block whose bump bound is its
+/// whole extent (the geometry before `bump_end`) bumps a header past its first
+/// region, and the bump's debug assertion is what catches it.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "aligned_offset < BLOCK_SIZE")]
+fn oversized_block_sabotaged_bump_end_trips_the_first_region_assertion() {
+    let mut block = crate::arena::block::reserve_arena_block(BLOCK_SIZE + 1);
+    block.bump_end = block.size;
+    block
+        .alloc(BLOCK_SIZE + 8, 8)
+        .expect("the large object fits");
+    // Leaks the extent: the panic is the point.
+    let _ = block.alloc(64, 8);
+}
+
 // ---------------------------------------------------------------------------
 // #7624: deferred old-object page registration.
 //
@@ -1398,28 +1442,6 @@ fn deferred_registration_flush_sites() {
             "old_page_account_swept_tally",
             "the batched equivalent of old_page_account_swept_object; same \
              flush-free sweep writer obligation and reader-side flush",
-        ),
-        (
-            "old_page_account_dirty_slots",
-            "touches only dirty_slots/epoch, which no registration contributes to. \
-             The batched form of the above: the dirty scan walks ascending \
-             contiguous slots, so ~512 of them share one page and one probe",
-        ),
-        (
-            "old_page_mark_dirty",
-            "per-store barrier path; asks only whether a META entry exists, and \
-             entries are created per page at BLOCK registration, not per object",
-        ),
-        (
-            "old_page_clear_dirty",
-            "as old_page_mark_dirty — the dirty bit only",
-        ),
-        (
-            "next",
-            "OldArenaPageObjectCursor::next. `new` flushes and the budgeted \
-             stepping window marks without allocating into old-gen, so the \
-             buffer cannot re-fill mid-walk; `next` debug-asserts exactly that \
-             rather than paying a thread-local read per object",
         ),
         (
             "old_arena_page_index_clear_for_tests",
@@ -1679,21 +1701,7 @@ fn every_index_reader_flushes_before_reading() {
         assert_seen_headers("old_arena_walk_objects_on_pages", &visited, &[headers[0]]);
         assert_eq!(deferred_old_page_registrations_len(), 0);
 
-        // 2. OldArenaPageObjectCursor — same index, incremental reader.
-        defer_old_object_page_registration(headers[1], 64);
-        let mut cursor = OldArenaPageObjectCursor::new(&pages);
-        assert_eq!(
-            deferred_old_page_registrations_len(),
-            0,
-            "OldArenaPageObjectCursor::new must flush before it starts stepping"
-        );
-        let mut seen = Vec::new();
-        while let Some(h) = cursor.next() {
-            seen.push(h);
-        }
-        assert_seen_headers("OldArenaPageObjectCursor", &seen, &headers[..2]);
-
-        // 3. old_page_summary (OLD_GEN_PAGE_META)
+        // 2. old_page_summary (OLD_GEN_PAGE_META)
         let before = old_page_summary().object_count;
         defer_old_object_page_registration(headers[2], 64);
         assert_eq!(
@@ -1703,7 +1711,7 @@ fn every_index_reader_flushes_before_reading() {
              otherwise be missing from allocated_bytes/object_count"
         );
 
-        // 4. old_page_meta_snapshot — drives defrag page selection.
+        // 3. old_page_meta_snapshot — drives defrag page selection.
         defer_old_object_page_registration(headers[3], 64);
         let snapshot = old_page_meta_snapshot();
         assert_eq!(deferred_old_page_registrations_len(), 0);
@@ -1712,7 +1720,8 @@ fn every_index_reader_flushes_before_reading() {
             .iter()
             .find(|m| m.page_base == page_base)
             .expect("snapshot should carry the page");
-        assert_eq!(meta.object_count, 4);
+        // headers[1] is never registered (the incremental cursor reader is gone).
+        assert_eq!(meta.object_count, 3);
     });
 }
 

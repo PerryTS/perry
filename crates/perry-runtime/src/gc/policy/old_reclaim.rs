@@ -242,7 +242,26 @@ pub(in crate::gc) fn old_reclaim_pressure_due_inner(old_in_use: usize, baseline:
 /// both sides (`pacing_arena_in_use_bytes`) so the two cannot disagree about
 /// whether the full helped.
 fn note_old_reclaim_cycle_started() {
-    GC_OLD_RECLAIM_PRE_IN_USE_BYTES.with(|bytes| bytes.set(pacing_arena_in_use_bytes()));
+    GC_OLD_RECLAIM_PRE_IN_USE_BYTES.with(|bytes| bytes.set(old_reclaim_priced_in_use_bytes()));
+}
+
+/// What an old-reclaim full is priced in, read the same way before and after
+/// it: the whole-arena live census plus the external term of the band's own
+/// reading (`old_reclaim_in_use_bytes`).
+///
+/// The band this backoff widens counts external side bytes (#6010), and only a
+/// full's old-gen sweep runs the finalizers that release them. Priced in arena
+/// bytes alone, a full that released only external memory read as futile and
+/// doubled the band: gcstress `bigarrays_over` -> `buffers`, a full that freed
+/// 99 MB of dead Buffer stores and no arena bytes set the shift, and every
+/// band after it, through the `bursts` phases, was twice as wide (GCPROMO1).
+fn old_reclaim_priced_in_use_bytes() -> usize {
+    pacing_arena_in_use_bytes().saturating_add(external_side_old_reclaim_pressure_bytes())
+}
+
+/// Price the full that just finished against the band that scheduled it.
+fn price_finished_old_reclaim_full() {
+    update_old_reclaim_backoff(old_reclaim_priced_in_use_bytes());
 }
 
 /// Cap on the old-reclaim backoff, deliberately tighter than
@@ -326,6 +345,11 @@ pub(in crate::gc) fn test_clear_old_reclaim_pre_in_use_bytes() {
 }
 
 #[cfg(test)]
+pub(in crate::gc) fn test_price_finished_old_reclaim_full() {
+    price_finished_old_reclaim_full();
+}
+
+#[cfg(test)]
 pub(in crate::gc) fn test_price_old_reclaim_full(pre_in_use: usize, post_in_use: usize) {
     GC_OLD_RECLAIM_PRE_IN_USE_BYTES.with(|b| b.set(pre_in_use));
     update_old_reclaim_backoff(post_in_use);
@@ -374,13 +398,11 @@ pub(in crate::gc) fn finish_full_old_reclaim_baseline() {
     // #10182: this full verified everything old; the promoted cohort starts over.
     super::promoted_cohort::note_full_finished(old_in_use);
     // Price escalation against old objects on both sides of the full.
-    // Keep the whole-arena census only for the existing old-reclaim yield.
-    let post_in_use = crate::arena::arena_live_allocated_bytes();
     let post_old = pacing_old_in_use_bytes();
     GC_LAST_FULL_OLD_IN_USE_BYTES.with(|bytes| bytes.set(post_old));
     update_major_pacing_backoff(post_old);
     // #10928: and price THIS full against the old-reclaim band that scheduled it.
-    update_old_reclaim_backoff(post_in_use);
+    price_finished_old_reclaim_full();
     GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
     GC_OLD_RECLAIM_DEFER_BASE.with(|base| base.set(None));
     // #7742: the dead bytes that whole-block promotion parked in old-gen are

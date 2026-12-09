@@ -146,7 +146,7 @@ crate::perry_thread_local! {
 /// A copying minor took its remembered-set snapshot. Kept only while the
 /// promotion census is recording for a cohort full at this safepoint.
 pub(in crate::gc) fn note_minor_remembered_parents(snapshot: &RememberedDirtySnapshot) {
-    if !super::super::mark::adopt_census::recording() {
+    if !super::super::mark::promotion_record::recording() {
         return;
     }
     // Parents named by header are not re-derivable from page keys: leave the
@@ -154,7 +154,22 @@ pub(in crate::gc) fn note_minor_remembered_parents(snapshot: &RememberedDirtySna
     let parents = (snapshot.external_dirty_entries.is_empty()
         && snapshot.fallback_headers.is_empty())
     .then(|| RememberedParents {
-        dirty_old_pages: snapshot.dirty_old_pages.clone(),
+        // The pages of the recorded slots, before the minor consumes them:
+        // one remembered word lies inside one page, so a page is asked once
+        // per recorded word (once per run of words on the same page), never
+        // once per slot.
+        dirty_old_pages: {
+            let mut pages = crate::fast_hash::new_ptr_hash_set();
+            let mut last = usize::MAX;
+            crate::gc::barrier::for_each_remembered_word(|addr| {
+                let page = crate::arena::generation_page_for_addr(addr);
+                if page != last {
+                    pages.insert(page);
+                    last = page;
+                }
+            });
+            pages
+        },
     });
     MINOR_REMEMBERED_PARENTS.with(|p| *p.borrow_mut() = parents);
 }
@@ -256,7 +271,7 @@ unsafe fn dead_parent_refers_into(
     dirty_pages: &crate::fast_hash::PtrHashSet<usize>,
     ranges: &[(usize, usize)],
 ) -> bool {
-    if !plausible_gc_header(header, true) || (*header).gc_flags & GC_FLAG_MARKED != 0 {
+    if !plausible_gc_header(header, true) || crate::gc::mark_state::is_marked(header) {
         return false;
     }
     let user = (header as *mut u8).add(GC_HEADER_SIZE) as usize;
@@ -323,12 +338,6 @@ fn bits_refer_into(bits: u64, ranges: &[(usize, usize)]) -> bool {
 /// bytes of it.
 pub(in crate::gc) fn note_probe_block_swept(data: usize, extent: usize, live: u64) {
     account_probe_block(data, extent, live);
-}
-
-/// The sweep reclaimed the block at `data` without walking it: nothing in it
-/// was reached.
-pub(in crate::gc) fn note_probe_block_skipped(data: usize, extent: usize) {
-    account_probe_block(data, extent, 0);
 }
 
 fn account_probe_block(data: usize, extent: usize, live: u64) {

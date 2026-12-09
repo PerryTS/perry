@@ -492,6 +492,7 @@ fn escaping_array_callback_element_denies_the_whole_group() {
                 args: vec![Expr::LocalGet(6)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             })],
         ),
     ];
@@ -678,6 +679,7 @@ fn array_escaping_as_a_call_argument_denies_the_push() {
             args: vec![Expr::LocalGet(1)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ];
     assert!(
@@ -1160,6 +1162,7 @@ fn an_element_passed_to_a_callee_denies_the_array() {
                     }],
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             ],
         ),
@@ -1599,6 +1602,7 @@ fn an_empty_region_answers_no_query() {
             args: vec![Expr::LocalGet(1)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ];
     let facts = elements(&denied, &classes);

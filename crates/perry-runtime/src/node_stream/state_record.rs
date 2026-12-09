@@ -371,8 +371,6 @@ fn store(record: *mut ArrayHeader, slot: usize, value: f64) {
         unsafe { *crate::array::array_elements_ptr(record).add(slot) = value.to_bits() };
         return;
     }
-    // The array store: string aliasing, layout note and write barrier.
-    crate::string::js_string_addref_if_heap_string(value);
     // SAFETY: record_of/ensure_record proved this caller-owned plain array,
     // and Slot indexes its exact fixed span. Keep the canonical slot store,
     // numeric-layout note, string aliasing and complete write barrier. The
@@ -438,7 +436,6 @@ pub(crate) fn initialize_slots(stream: f64, slots: &[(Slot, f64)], data: &[(Stat
             store(record, slot, value);
             continue;
         }
-        crate::string::js_string_addref_if_heap_string(value);
         // The canonical bulk-fill protocol keeps the layout note and every
         // born-old remembered edge. The receiver's owned record is resolved
         // once, and the scope prevents any safepoint across this fill.
@@ -512,6 +509,7 @@ pub(crate) fn ensure_record(stream: f64) -> bool {
     obj.with_mut_ptr::<ObjectHeader, _>(|o| unsafe {
         // A1_UNPROVEN: record-first: stream object layout word (kind-A/B question for S0f).
         let meta = crate::meta_read!(crate::meta_obj_runtime_born!(o as *mut _));
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
         (*meta).native_state = record_word;
         crate::gc::runtime_write_barrier_slot(
             meta as usize,

@@ -241,9 +241,16 @@ fn q1_undeclared_accessor_reads_its_result_not_a_function() {
     "#,
     );
     show(&pf, &["locked", "body"], &[]);
+    // HOSTSURF1 (owner 2026-11-27): `Response.body` is in the host manifest,
+    // typed `ReadableStream | null`: the read is the stream object or null
+    // (TypeError arm), no longer ⊤, and never a builtin function.
     let l = site(&pf, "locked");
     assert!(
-        l.top && !l.receivers.iter().any(|r| r.contains("builtin-fn")),
+        !l.top
+            && l.receivers.len() == 3
+            && l.receivers[0].starts_with("obj:ReadableStream.prototype")
+            && l.receivers[1] == "primitive:undefined (TypeError)"
+            && l.receivers[2] == "primitive:null (TypeError)",
         "{} {:?}\n{}",
         l.top,
         l.receivers,

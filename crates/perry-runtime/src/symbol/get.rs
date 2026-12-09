@@ -265,8 +265,8 @@ unsafe fn symbol_prototype_word(owner: usize) -> Option<u64> {
         if let Some(proto) = crate::object::global_this::generator_function_proto_of(owner) {
             return Some(proto.to_bits());
         }
-        let proto = crate::closure::shape::function_prototype_ptr_materialized();
-        return (proto != 0).then(|| crate::value::js_nanbox_pointer(proto as i64).to_bits());
+        let proto = crate::object::class_value::base_function_prototype(Some(owner)).to_bits();
+        return (proto & crate::value::POINTER_MASK != 0).then_some(proto);
     }
     crate::object::prototype_chain::object_static_prototype(owner).or_else(|| {
         crate::object::is_class_object_ptr(owner as *const u8)
@@ -1166,12 +1166,6 @@ unsafe fn declared_prototype_symbol_holder(receiver: f64, sym: f64, class_id: u3
     let receiver_addr = (receiver.to_bits() & crate::value::POINTER_MASK) as usize;
     // An explicit receiver prototype is handled by the ordinary recorded walk.
     if crate::object::prototype_chain::object_prototype_is_foreign(receiver_addr) {
-        return None;
-    }
-    // A class object is a constructor, not an instance of its template: its
-    // own symbol members are static, and the declared prototype belongs to
-    // the template's instances.
-    if crate::object::is_class_object_ptr(receiver_addr as *const u8) {
         return None;
     }
     let mut declared = crate::object::class_decl_prototype_object(class_id);

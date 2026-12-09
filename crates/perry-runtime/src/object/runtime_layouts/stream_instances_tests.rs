@@ -423,3 +423,31 @@ fn http_constructors_copy_the_live_capture_symbol() {
         }
     }
 }
+
+#[test]
+fn emitter_layout_before_initialization_preserves_program_key_order() {
+    crate::gc::initialize_runtime_fixture();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let _ctor = scope.root_nanbox_f64(crate::node_stream::js_event_emitter_object_new(undefined()));
+    unsafe {
+        let obj = scope.root_raw_mut_ptr(crate::object::layout_desc::perry_alloc_layout(
+            EVENT_EMITTER::desc(),
+        ));
+        let boxed =
+            || crate::value::js_nanbox_pointer(obj.get_raw_mut_ptr::<ObjectHeader>() as i64);
+        assert!(own_names(boxed()).is_empty(), "{:?}", own_names(boxed()));
+        for name in [
+            b"first".as_slice(),
+            b"_maxListeners",
+            b"_events",
+            b"_eventsCount",
+        ] {
+            let key = crate::string::intern_ascii_literal(name);
+            js_object_set_field_by_name(obj.get_raw_mut_ptr::<ObjectHeader>(), key, 7.0);
+        }
+        assert_eq!(
+            own_names(boxed()),
+            ["first", "_maxListeners", "_events", "_eventsCount"]
+        );
+    }
+}

@@ -7,7 +7,7 @@ use super::perex_memory::{MemoryBudget, StorageError};
 use super::perex_replace_storage::List;
 use super::perex_runtime::{self as host, EngineError};
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
-use crate::string::{StringHeader, STRING_FLAG_HAS_LONE_SURROGATES};
+use crate::string::{StringHeader, STRING_FLAG_HAS_LONE_SURROGATES, STRING_FLAG_WTF8_VALIDATED};
 use crate::value::js_nanbox_string;
 use perex::Budget;
 
@@ -108,7 +108,6 @@ pub(crate) fn copy_bytes(
     if count > max_bytes {
         return Err(StorageError::Limit.into());
     }
-    input.with_mut_ptr(|input| crate::string::js_string_addref(input));
     poll()?;
     let mut measured = Metadata::default();
     let mut offset = 0;
@@ -161,6 +160,17 @@ pub(crate) fn copy_bytes(
     if written != measured {
         return Err(EngineError::InvalidSpan);
     }
+    // This byte-preserving domain serves inputs that are not proven, but a
+    // piece of one is often well-formed. The path already scans every byte
+    // twice; one validation of the finished piece (no allocation, no
+    // collection) derives the proof its bytes earn.
+    output.with_mut_ptr::<StringHeader, _>(|out| unsafe {
+        let (units, flags) =
+            crate::string::raw_string_metadata(crate::string::string_data(out), count as u32);
+        if units as usize == written.units && flags & STRING_FLAG_WTF8_VALIDATED != 0 {
+            (*out).flags = flags;
+        }
+    });
     Ok(output.with_mut_ptr(|output| output))
 }
 
@@ -172,8 +182,6 @@ pub(super) fn split(
     budget: &mut Budget,
     memory: &MemoryBudget,
 ) -> Result<(), EngineError> {
-    input.with_mut_ptr(|input| crate::string::js_string_addref(input));
-    needle.with_mut_ptr(|needle| crate::string::js_string_addref(needle));
     let (n, m) = (byte_len(input), byte_len(needle));
     if m == 0 {
         // Preserve the same bounded WTF-8-shape walk as Perry's scalar

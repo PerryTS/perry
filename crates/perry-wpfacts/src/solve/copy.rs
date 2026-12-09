@@ -56,9 +56,17 @@ impl Model {
 
     #[track_caller]
     fn edge_impl(&mut self, a: NodeId, b: NodeId, log: bool) {
+        // R-WORK: the probe is the work, a duplicate edge included.
+        self.charge_step(1);
         if a == b {
             return;
         }
+        #[cfg(any(test, debug_assertions))]
+        assert!(
+            !self.nodes[b as usize].const_src,
+            "R-CONST-SRC: an edge into constant source node {b} ({})",
+            self.labels[b as usize]
+        );
         debug_assert!(!self.nodes[a as usize].sink, "an edge out of a sink node");
         // An observation node feeds only observation nodes.
         if self.nodes[a as usize].obs && !self.nodes[b as usize].obs {
@@ -186,6 +194,7 @@ impl Model {
         }
         let prim = self.nodes[a as usize].prim;
         let strs = self.nodes[a as usize].strs;
+        let syms = self.nodes[a as usize].syms;
         let mut toks = self.bufs.pop().unwrap_or_default();
         toks.clear();
         if self.nodes[a as usize]
@@ -200,7 +209,7 @@ impl Model {
         // `a`'s interval.
         let saved_range = self.cur_range.replace(self.rg(a));
         if covered {
-            self.add_s(b, &[], prim, strs);
+            self.add_sy(b, &[], prim, strs, syms);
             self.cur_range = saved_range;
             return;
         }
@@ -218,7 +227,7 @@ impl Model {
         self.cur_why = u32::MAX;
         let pm = self.prov_mode;
         self.prov_mode = crate::provenance::PM_COPY;
-        self.copy_to(a, b, Tokens::Slice(&toks), prim, strs);
+        self.copy_to(a, b, Tokens::Slice(&toks), prim, strs, syms);
         self.prov_mode = pm;
         (self.cur_src, self.cur_why) = saved;
         self.cur_range = saved_range;
@@ -234,8 +243,9 @@ impl Model {
         toks: Tokens<'_>,
         prim: u16,
         strs: StrSet,
+        syms: StrSet,
     ) -> u64 {
-        self.add_tokens_s(dst, toks, prim, strs);
+        self.add_tokens_v(dst, toks, prim, strs, syms);
         0
     }
     /// Points-to storage: (logical entries summed over nodes, entries
@@ -280,6 +290,7 @@ impl Model {
         delta: &Delta,
         prim: u16,
         strs: StrSet,
+        syms: StrSet,
     ) -> bool {
         let count = delta.delivery_len(successor);
         let source = &self.nodes[src as usize];
@@ -306,7 +317,7 @@ impl Model {
         }
         let batch = delta.batch_for(successor);
         let pts = self.nodes[src as usize].pts.clone();
-        self.adopt_delivery(src, dst, pts, &batch, prim, strs);
+        self.adopt_delivery(src, dst, pts, &batch, prim, strs, syms);
         true
     }
     fn adopt_delivery(
@@ -317,6 +328,7 @@ impl Model {
         batch: &Batch,
         prim: u16,
         strs: StrSet,
+        syms: StrSet,
     ) {
         let top = (self.explain || self.diagnostic.is_some())
             && self.nodes[src as usize].pts.contains_tok(TOP)
@@ -374,7 +386,7 @@ impl Model {
                 self.aborted = true;
             }
         }
-        self.add_s(dst, &[], prim, strs);
+        self.add_sy(dst, &[], prim, strs, syms);
         let node = &mut self.nodes[dst as usize];
         if !node.in_wl {
             node.in_wl = true;

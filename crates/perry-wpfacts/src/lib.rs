@@ -36,6 +36,7 @@ mod element_keys;
 pub mod family_reach;
 pub mod field_read_calls;
 mod fill_births;
+pub mod frame_closures;
 mod r#gen;
 mod gen_call;
 mod gen_cjs;
@@ -50,7 +51,6 @@ pub mod host;
 mod k3_census;
 mod ledger;
 pub mod list_caps;
-mod literal_strings;
 mod member_ops;
 mod method_sites;
 pub mod model;
@@ -82,7 +82,10 @@ pub use bindings::{
     ArrRep, BindingFacts, BodyRef, ElemRep, ElementRead, Enc, ModuleBindings, RecRep, Rep,
 };
 pub use derive::dispatch::{elide_enabled, MethodCallCertificate};
-pub use derive::native_calls::{native_member_calls_of, url_getter_reads_of};
+pub use derive::native_calls::{
+    has_own_calls_of, has_own_methods_of, native_member_calls_of, pure_reads_of,
+    url_getter_reads_of,
+};
 pub use derive::{
     Access, DispatchObligation, ElementFacts, ElementKey, ElementOp, FieldFacts, KindFact,
     ReceiverValue, SiteFacts, TemplateFacts, Verdict,
@@ -215,6 +218,9 @@ pub struct FactsConfig {
     /// (`readonly:T.f`, `prefix_stable:T`, `fixed_layout:T`,
     /// `kind:T.f=num|str|bool|obj`, `definite:T.f`).
     pub sabotage: Option<String>,
+    /// The worklist order (test-only, `tests::order_independence`); `None`:
+    /// `PERRY_FACTS_ORDER` (`fifo` when unset).
+    pub wl_order: Option<crate::model::WlOrder>,
     /// Wall-clock budget (seconds) on generation and solve; past it the
     /// program gets no facts.
     pub budget_secs: Option<u64>,
@@ -274,6 +280,10 @@ pub struct FactsConfig {
     /// HOSTSURF: the host-surface manifests the link includes for the
     /// compile target, loaded (`host::load`). `None`: perry's realm alone.
     pub host: Option<&'static host::HostTable>,
+    /// Module path -> (the WRAPPED source text perry parsed, the newlines of
+    /// the wrapper prefix) for CJS modules. Only the STOP diagnostics read it,
+    /// to name a position's line in the file (`topstop::pos_text`).
+    pub wrap_sources: std::collections::HashMap<String, (String, u32)>,
 }
 
 impl FactsConfig {
@@ -498,6 +508,9 @@ pub struct ProgramFacts {
     /// reads. Empty when the solve aborted.
     pub shadow_writes: std::collections::BTreeMap<u32, ShadowWrites>,
     module_digests: Vec<u64>,
+    /// FRAMECL S0: the closure literals passed as arguments, judged by the
+    /// whole-program parameter fates (`frame_closures`). Census only.
+    pub frame_closures: frame_closures::FrameClosures,
 }
 
 /// Run the analysis over every module (paths must be the keys the caller
@@ -514,6 +527,7 @@ pub fn compute_with(
     given: Option<Activation>,
 ) -> ProgramFacts {
     let mut pf = compute_act(modules, cfg, None, None, Some(given));
+    pf.frame_closures = frame_closures::solve(&pf, modules);
     if cfg.diagnostics {
         let mut sorted: Vec<(&str, &Module)> =
             modules.iter().map(|(p, m)| (p.as_str(), *m)).collect();
@@ -601,11 +615,42 @@ fn generate<'a>(
     g.export_sources = cfg.export_sources.clone();
     g.roots = cfg.roots.clone();
     g.dynimport_sabotage = cfg.sabotage.as_deref() == Some("dynimport");
+    if let Some(s) = g.m.stop_top.as_mut() {
+        for (i, p) in s.paths.iter().enumerate() {
+            if let Some(w) = cfg.wrap_sources.get(p) {
+                s.wrapped.insert(i as u32, w.clone());
+            }
+        }
+    }
     g.m.range_sabotage = cfg.sabotage.as_deref() == Some("range");
+    g.m.rerun_sabotage = cfg.sabotage.as_deref() == Some("rerunlists");
+    g.m.wl_order = cfg.wl_order.unwrap_or_else(crate::model::WlOrder::from_env);
     g.m.arr_len_sabotage = cfg.sabotage.as_deref() == Some("arrlen");
+    g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
+    g.m.assign_pairs_sabotage = cfg.sabotage.as_deref() == Some("assignpairs");
     g.m.elem_undef = !cfg.no_elem_undef;
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
+    g.m.symfor_sabotage = cfg.sabotage.as_deref() == Some("symfor");
+    g.m.spread_key_sabotage = cfg.sabotage.as_deref() == Some("spreadkey");
+    g.m.rfam_off = cfg.sabotage.as_deref() == Some("fam")
+        || std::env::var("PERRY_FACTS_RFAM").is_ok_and(|v| v == "0");
+    g.m.forin_arr_sabotage = cfg.sabotage.as_deref() == Some("forinarr");
+    g.m.freshroot_off = matches!(cfg.sabotage.as_deref(), Some("freshroot" | "births"));
+    g.m.runimage_off = matches!(cfg.sabotage.as_deref(), Some("runimage" | "births"));
+    g.m.argsbirth_off = cfg.sabotage.as_deref() == Some("argsbirth")
+        || std::env::var("PERRY_FACTS_ARGSBIRTH").is_ok_and(|v| v == "0");
+    g.m.argsrun_off = cfg.sabotage.as_deref() == Some("argsrun")
+        || std::env::var("PERRY_FACTS_ARGSRUN").is_ok_and(|v| v == "0");
+    g.m.constsrc_off = cfg.sabotage.as_deref() == Some("constsrc")
+        || std::env::var("PERRY_FACTS_CONSTSRC").is_ok_and(|v| v == "0");
+    g.m.lazydst_off = cfg.sabotage.as_deref() == Some("lazydst")
+        || std::env::var("PERRY_FACTS_LAZYDST").is_ok_and(|v| v == "0");
+    g.m.litpos_off = cfg.sabotage.as_deref() == Some("litpos")
+        || std::env::var("PERRY_FACTS_LITPOS").is_ok_and(|v| v == "0");
+    g.m.mixed_key_sabotage = cfg.sabotage.as_deref() == Some("mixedkey");
+    g.m.acc_bfn_sabotage = cfg.sabotage.as_deref() == Some("accbfn");
+    g.m.groups_arg_sabotage = cfg.sabotage.as_deref() == Some("groupsarg");
     g.m.copy_holes_sabotage = cfg.sabotage.as_deref() == Some("copyholes");
     g.m.number_call_sabotage = cfg.sabotage.as_deref() == Some("numbercall");
     g.m.const_numbers = !cfg.no_const_numbers;
@@ -644,6 +689,7 @@ fn generate<'a>(
     g.m.inbounds_sabotage = cfg.sabotage.as_deref() == Some("inbounds");
     r#gen::in_bounds::configure_read(&mut g.m, cfg.sabotage.as_deref());
     g.m.no_hole_sabotage = cfg.sabotage.as_deref() == Some("nohole");
+    g.m.feed_core_error_own(cfg.sabotage.as_deref() == Some("ceown"));
     g.m.chan_sabotage = cfg.sabotage.as_deref() == Some("nochan");
     g.m.slice_birth_sabotage = cfg.sabotage.as_deref() == Some("slicebirth");
     g.m.wide_key_sabotage = cfg.sabotage.as_deref() == Some("widekey");
@@ -653,8 +699,6 @@ fn generate<'a>(
     g.m.named_lengths = named_lengths::enabled() && !cfg.unit;
     g.m.map_values = solve::map_vals::enabled();
     g.m.map_values_sabotage = cfg.sabotage.as_deref() == Some("mapvals");
-    g.m.literal_strings = literal_strings::enabled();
-    g.m.literal_strings_sabotage = cfg.sabotage.as_deref() == Some("litstr");
     booleans::configure(&mut g.m, cfg.sabotage.as_deref());
     g.m.rest_lane_sabotage = cfg.sabotage.as_deref() == Some("restlane");
     g.m.exact_rules = !cfg.no_exact_rules && !finite_fallback;
@@ -719,8 +763,25 @@ fn generate<'a>(
     // interpreted at no site: from the start. Per unit another unit's solve
     // can be any of those, so the link decision stands for it.
     g.m.interp_linked = cfg.dynamic_code.is_some() || cfg.dynamic_code_reach.globals;
+    g.m.dyn_src = dyn_src_on() && cfg.sabotage.as_deref() != Some("dynsrc");
     if cfg.data_url_import || (cfg.unit && cfg.dynamic_code.is_some()) {
         g.m.interp_linked = true;
+    }
+    // Rule THROW-EXTENT (`Model::extent_region`): with the interpreter
+    // linked, the program's catches read CAUGHT, which `thrown` feeds; the
+    // throws attributed to a region stay out of `thrown`. Per unit another
+    // unit's catch reads the published `thrown` cell: off.
+    if g.m.interp_linked
+        && !cfg.unit
+        && throw_extent_on()
+        && cfg.sabotage.as_deref() != Some("throwext")
+    {
+        let c = g.m.node_l("CAUGHT");
+        let t = g.m.thrown;
+        g.m.edge(t, c);
+        g.m.caught = c;
+    }
+    if cfg.data_url_import || (cfg.unit && cfg.dynamic_code.is_some()) {
         builtins::interpreted_code_runs(&mut g.m);
     }
     g.register_all();
@@ -981,6 +1042,11 @@ fn activation_pass<'a>(
         }
     }
     if g.m.work_exceeded() {
+        eprintln!(
+            "perry: wpfacts activation pass past its bound: {} ({:.0} ms); regenerating in the finite fallback",
+            g.m.bound_reason(),
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
         drop(g);
         *finite_fallback = true;
         return activation_pass(sorted, cfg, t0, finite_fallback);
@@ -1090,6 +1156,17 @@ fn compute_act<'a>(
         let checks_ms = t1.elapsed().as_secs_f64() * 1000.0 - first_solve_ms;
         if !g.m.work_exceeded() {
             break (g, gen_ms, t1, activation, checks, first_solve_ms, checks_ms);
+        }
+        eprintln!(
+            "perry: wpfacts precise solve past its bound: {} ({:.0} ms); regenerating in the finite fallback",
+            g.m.bound_reason(),
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
+        if cfg.profile {
+            // What the stopped pass spent its work on (the profile of a
+            // finished solve prints after it; this pass does not finish).
+            g.m.prof_mark(crate::model::NO_NODE, "past the bound");
+            g.m.prof_report();
         }
         // Regenerate every slot and every pending notification. Activation
         // is recomputed from roots, even if an earlier pass fixed its set.
@@ -1214,6 +1291,7 @@ fn compute_act<'a>(
         }
     }
     g.m.dump_meta();
+    g.webs_report();
     // Whether the analysis runs beside code it does not see
     // (`Model::foreign_code`): every rule that keeps a whole-program premise
     // reads it.
@@ -1237,6 +1315,10 @@ fn compute_act<'a>(
     tests::box_computed_read::record(&g.m);
     #[cfg(test)]
     tests::described_holder_computed_read::record(&g.m);
+    #[cfg(test)]
+    tests::family_summary::record(&g.m);
+    #[cfg(test)]
+    tests::fb_rules::record(&g.m);
     if g.m.explain && !g.m.bf_mints.is_empty() {
         let mut v: Vec<(&str, u32)> = g.m.bf_mints.iter().map(|(k, n)| (*k, *n)).collect();
         v.sort_unstable_by(|a, b| b.1.cmp(&a.1));
@@ -1358,7 +1440,6 @@ fn compute_act<'a>(
         let mut p = bindings::rep_probe(&g);
         p.extend(rest_lanes);
         p.extend(std::mem::take(&mut trunc_probe));
-        p.extend(literal_strings::probe(&g, &templates));
         p.extend(booleans::probe(&g, &templates));
         if g.m.zero_sign {
             p.push(format!("# zero-sign tolerated={zero_sign_tolerated}"));
@@ -1492,7 +1573,7 @@ fn compute_act<'a>(
             .iter()
             .filter(|i| g.m.num_run_of(i.f, i.val).is_some())
             .count() as u64,
-        work: g.m.work.get(),
+        work: g.m.work_total(),
         aborted: g.m.aborted,
         widened: g.m.widened,
         widened_stop: g.m.widened_stop,
@@ -1723,6 +1804,7 @@ fn compute_act<'a>(
         bindings,
         indexed_metadata_unwritten: !g.m.aborted && g.m.native_writes.is_empty(),
         module_digests: Vec::new(),
+        frame_closures: Default::default(),
     };
     derive::dispatch::certify(&mut pf, &g, cfg);
     pf.module_digests = dump::module_digests(&pf);
@@ -1789,4 +1871,16 @@ pub(crate) fn fn_contract_name(g: &r#gen::Gen, f: model::FnIdx) -> (String, Opti
         _ => fi.name.clone(),
     };
     (name, closed)
+}
+
+/// Rule DYN-SRC is on unless `PERRY_FACTS_DYNSRC=0` (its A/B arm).
+fn dyn_src_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_DYNSRC").map_or(true, |v| v != "0"))
+}
+
+/// Rule THROW-EXTENT is on unless `PERRY_FACTS_THROWEXT=0` (its A/B arm).
+fn throw_extent_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_THROWEXT").map_or(true, |v| v != "0"))
 }

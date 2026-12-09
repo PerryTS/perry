@@ -34,7 +34,12 @@ fn two_vector_objects_of_one_layout_keep_their_appends() {
             .iter()
             .find(|s| s.key == key && !s.is_call)
             .expect("site");
-        assert_eq!(site.receivers, vec![want.to_string()], "{}", pf.dump_text());
+        assert_eq!(
+            objects_of(&site.receivers),
+            vec![want.to_string()],
+            "{}",
+            pf.dump_text()
+        );
     }
     let t = tmpl(&pf, "Vec");
     assert!(t.escape.is_none() && t.hard.is_none(), "{}", pf.dump_text());
@@ -110,6 +115,11 @@ fn subclass_objects_of_one_layout_keep_their_appends() {
             .iter()
             .find(|s| s.key == key && !s.is_call)
             .expect("site");
-        assert_eq!(site.receivers, vec![want.to_string()], "{}", pf.dump_text());
+        assert_eq!(
+            objects_of(&site.receivers),
+            vec![want.to_string()],
+            "{}",
+            pf.dump_text()
+        );
     }
 }

@@ -199,7 +199,6 @@ pub fn bound_native_callable_export_value(module_name: &str, property_name: &str
     // recursive materialization must reuse this exact constructor shape.
     NATIVE_CALLABLE_EXPORTS.with(|c| {
         c.borrow_mut().insert(key, value.get_nanbox_u64());
-        crate::gc::runtime_write_barrier_root_nanbox(value.get_nanbox_u64());
     });
 
     // Per-module prototype/statics decoration, routed through the attach
@@ -352,7 +351,6 @@ pub(crate) fn fs_namespace_descriptor_getter_value(property_name: &str) -> f64 {
 
     NATIVE_MODULE_ACCESSOR_EXPORTS.with(|c| {
         c.borrow_mut().insert(key, value.to_bits());
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     });
     value
 }
@@ -371,7 +369,6 @@ pub(crate) fn fs_namespace_descriptor_setter_value(property_name: &str) -> f64 {
 
     NATIVE_MODULE_ACCESSOR_EXPORTS.with(|c| {
         c.borrow_mut().insert(key, value.to_bits());
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     });
     value
 }
@@ -512,7 +509,7 @@ extern "C" fn buffer_prototype_method_thunk(
     argc: usize,
 ) -> f64 {
     let index = crate::closure::js_closure_get_capture_f64(closure, 0) as usize;
-    let Some(method) = BUFFER_PROTOTYPE_METHODS.get(index) else {
+    let Some((method, _)) = BUFFER_PROTOTYPE_METHODS.get(index) else {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     };
     let this_bits = this.bits();
@@ -524,6 +521,16 @@ extern "C" fn buffer_prototype_method_thunk(
         crate::collection_iter::throw_type_error(
             "The \"this\" argument must be an instance of Buffer or Uint8Array.",
         );
+    }
+    // The search methods keep `Buffer.prototype`'s arguments on a plain
+    // `Uint8Array` receiver too.
+    if matches!(*method, "indexOf" | "lastIndexOf" | "includes") {
+        let args = if args.is_null() || argc == 0 {
+            &[][..]
+        } else {
+            unsafe { std::slice::from_raw_parts(args, argc) }
+        };
+        return unsafe { crate::object::buffer_dispatch::node_buffer_search(addr, method, args) };
     }
     unsafe {
         crate::object::buffer_dispatch::dispatch_builtin_buffer_method(addr, method, args, argc)
@@ -655,106 +662,111 @@ const BUFFER_STATIC_METHODS: &[&str] = &[
 /// list from that one copied 36 names Node never puts here (plus two bare
 /// string literals, `"function"` and `"undefined"`, that had drifted in from
 /// nearby prose/JS-idiom comments and were never real method names at all).
-const BUFFER_PROTOTYPE_METHODS: &[&str] = &[
-    "toString",
-    "inspect",
-    "slice",
-    "subarray",
-    "copy",
-    "write",
-    "toJSON",
-    "fill",
-    "equals",
-    "compare",
-    "indexOf",
-    "lastIndexOf",
-    "includes",
-    "swap16",
-    "swap32",
-    "swap64",
-    "toLocaleString",
-    "readUInt8",
-    "readUint8",
-    "readInt8",
-    "readUInt16BE",
-    "readUint16BE",
-    "readUInt16LE",
-    "readUint16LE",
-    "readInt16BE",
-    "readInt16LE",
-    "readUInt32BE",
-    "readUint32BE",
-    "readUInt32LE",
-    "readUint32LE",
-    "readInt32BE",
-    "readInt32LE",
-    "readFloatBE",
-    "readFloatLE",
-    "readDoubleBE",
-    "readDoubleLE",
-    "readBigInt64BE",
-    "readBigInt64LE",
-    "readBigUInt64BE",
-    "readBigUint64BE",
-    "readBigUInt64LE",
-    "readBigUint64LE",
-    "readUIntBE",
-    "readUintBE",
-    "readUIntLE",
-    "readUintLE",
-    "readIntBE",
-    "readIntLE",
-    "writeUInt8",
-    "writeUint8",
-    "writeInt8",
-    "writeUInt16BE",
-    "writeUint16BE",
-    "writeUInt16LE",
-    "writeUint16LE",
-    "writeInt16BE",
-    "writeInt16LE",
-    "writeUInt32BE",
-    "writeUint32BE",
-    "writeUInt32LE",
-    "writeUint32LE",
-    "writeInt32BE",
-    "writeInt32LE",
-    "writeFloatBE",
-    "writeFloatLE",
-    "writeDoubleBE",
-    "writeDoubleLE",
-    "writeBigInt64BE",
-    "writeBigInt64LE",
-    "writeBigUInt64BE",
-    "writeBigUint64BE",
-    "writeBigUInt64LE",
-    "writeBigUint64LE",
-    "writeUIntBE",
-    "writeUintBE",
-    "writeUIntLE",
-    "writeUintLE",
-    "writeIntBE",
-    "writeIntLE",
-    "asciiSlice",
-    "asciiWrite",
-    "base64Slice",
-    "base64Write",
-    "base64urlSlice",
-    "base64urlWrite",
-    "hexSlice",
-    "hexWrite",
-    "latin1Slice",
-    "latin1Write",
-    "ucs2Slice",
-    "ucs2Write",
-    "utf8Slice",
-    "utf8Write",
+///
+/// Each name carries the `length` Node reports for it: the members share one
+/// native body, whose arity cannot supply it.
+const BUFFER_PROTOTYPE_METHODS: &[(&str, u32)] = &[
+    ("toString", 3),
+    ("inspect", 2),
+    ("slice", 2),
+    ("subarray", 2),
+    ("copy", 4),
+    ("write", 4),
+    ("toJSON", 0),
+    ("fill", 4),
+    ("equals", 1),
+    ("compare", 5),
+    ("indexOf", 4),
+    ("lastIndexOf", 4),
+    ("includes", 4),
+    ("swap16", 0),
+    ("swap32", 0),
+    ("swap64", 0),
+    ("toLocaleString", 3),
+    ("readUInt8", 1),
+    ("readUint8", 1),
+    ("readInt8", 1),
+    ("readUInt16BE", 1),
+    ("readUint16BE", 1),
+    ("readUInt16LE", 1),
+    ("readUint16LE", 1),
+    ("readInt16BE", 1),
+    ("readInt16LE", 1),
+    ("readUInt32BE", 1),
+    ("readUint32BE", 1),
+    ("readUInt32LE", 1),
+    ("readUint32LE", 1),
+    ("readInt32BE", 1),
+    ("readInt32LE", 1),
+    ("readFloatBE", 0),
+    ("readFloatLE", 0),
+    ("readDoubleBE", 0),
+    ("readDoubleLE", 0),
+    ("readBigInt64BE", 0),
+    ("readBigInt64LE", 0),
+    ("readBigUInt64BE", 0),
+    ("readBigUint64BE", 0),
+    ("readBigUInt64LE", 0),
+    ("readBigUint64LE", 0),
+    ("readUIntBE", 2),
+    ("readUintBE", 2),
+    ("readUIntLE", 2),
+    ("readUintLE", 2),
+    ("readIntBE", 2),
+    ("readIntLE", 2),
+    ("writeUInt8", 1),
+    ("writeUint8", 1),
+    ("writeInt8", 1),
+    ("writeUInt16BE", 1),
+    ("writeUint16BE", 1),
+    ("writeUInt16LE", 1),
+    ("writeUint16LE", 1),
+    ("writeInt16BE", 1),
+    ("writeInt16LE", 1),
+    ("writeUInt32BE", 1),
+    ("writeUint32BE", 1),
+    ("writeUInt32LE", 1),
+    ("writeUint32LE", 1),
+    ("writeInt32BE", 1),
+    ("writeInt32LE", 1),
+    ("writeFloatBE", 1),
+    ("writeFloatLE", 1),
+    ("writeDoubleBE", 1),
+    ("writeDoubleLE", 1),
+    ("writeBigInt64BE", 1),
+    ("writeBigInt64LE", 1),
+    ("writeBigUInt64BE", 1),
+    ("writeBigUint64BE", 1),
+    ("writeBigUInt64LE", 1),
+    ("writeBigUint64LE", 1),
+    ("writeUIntBE", 3),
+    ("writeUintBE", 3),
+    ("writeUIntLE", 3),
+    ("writeUintLE", 3),
+    ("writeIntBE", 3),
+    ("writeIntLE", 3),
+    ("asciiSlice", 2),
+    ("asciiWrite", 3),
+    ("base64Slice", 2),
+    ("base64Write", 3),
+    ("base64urlSlice", 2),
+    ("base64urlWrite", 3),
+    ("hexSlice", 2),
+    ("hexWrite", 3),
+    ("latin1Slice", 2),
+    ("latin1Write", 3),
+    ("ucs2Slice", 2),
+    ("ucs2Write", 3),
+    ("utf8Slice", 2),
+    ("utf8Write", 3),
 ];
 
 /// Is `name` an own builtin member of `Buffer.prototype`
 /// (`BUFFER_PROTOTYPE_METHODS`)?
 pub(crate) fn is_buffer_prototype_member(name: &str) -> bool {
-    BUFFER_PROTOTYPE_METHODS.contains(&name)
+    BUFFER_PROTOTYPE_METHODS
+        .iter()
+        .any(|&(member, _)| member == name)
 }
 
 /// Is `value` a builtin method member of `Buffer.prototype` that shares
@@ -1109,7 +1121,6 @@ pub(crate) fn util_inspect_default_options_value() -> f64 {
 
         let value = native_object_value(obj);
         slot.set(value.to_bits());
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
         value
     })
 }
@@ -1136,7 +1147,6 @@ fn util_inspect_styles() -> f64 {
 
         let value = native_object_value(obj);
         slot.set(value.to_bits());
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
         value
     })
 }
@@ -1155,7 +1165,6 @@ fn util_inspect_colors() -> f64 {
 
         let value = native_object_value(obj);
         slot.set(value.to_bits());
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
         value
     })
 }
@@ -1213,7 +1222,6 @@ pub(crate) fn zlib_codes_object() -> f64 {
         super::super::js_object_freeze(obj.get_nanbox_f64());
         let value = obj.get_nanbox_f64();
         slot.set(value.to_bits());
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
         value
     })
 }
@@ -1227,7 +1235,6 @@ pub(crate) fn timers_promises_parent_namespace() -> f64 {
 
         let value = crate::node_submodules::commonjs_value("timers_promises");
         slot.set(value.to_bits());
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
         value
     })
 }
@@ -1407,7 +1414,6 @@ fn attach_tls_constructor_prototype(constructor_value: f64, constructor_name: &s
                 crate::value::js_nanbox_pointer(prototype_handle_ptr as i64)
             })
             .to_bits();
-        crate::gc::runtime_write_barrier_root_nanbox(bits);
         TLS_DERIVED_PROTOTYPES.with(|prototypes| {
             let mut prototypes = prototypes.borrow_mut();
             if !prototypes.iter().any(|(existing, _)| *existing == bits) {

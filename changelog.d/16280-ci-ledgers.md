@@ -1,0 +1,1 @@
+- ci: format the tree with the pinned rustfmt, wrap the libz-rs-sys calls in perry-ext-zlib in unsafe blocks (wasm builds), allow the unused HostExoticOp re-export in the realm-table build script, and refresh the lint ledgers that went stale as merged code moved or removed entries (no budget raised).

@@ -56,6 +56,43 @@ pub struct ProgramLayoutOrdinals {
     /// layout's facts: they name the native row and get no static row, so no
     /// image record with those facts is published in front of the seed.
     pub empty_ordinary: Vec<u32>,
+    /// `--native-dynamic-layouts`: a catalog-only image (a native host's
+    /// classic Script or worker image, run on an agent whose program image is
+    /// the application's) whose class layouts are published dynamically; not
+    /// an image build for [`image_plan_active`].
+    pub dynamic_layouts: bool,
+    /// Rows an application image reserves for separately compiled
+    /// `--native-dynamic-layouts` images (`--native-layout-worker-rows`), and
+    /// how many of them lie in its family block. Zero for every other plan.
+    pub reserved: WorkerReservation,
+}
+
+/// What an application image sets aside, in its own row space, for the images
+/// compiled against it later. `families <= rows`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct WorkerReservation {
+    pub rows: u32,
+    pub families: u32,
+}
+
+/// The application image's row space as a dynamic-layout image needs it
+/// (the `--native-layout-bands` receipt): the application's whole family
+/// block, and the two disjoint absolute row ranges its worker images own.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LayoutBands {
+    /// The application header's family block (its own families plus the
+    /// reserved worker families).
+    pub family_first: u32,
+    pub family_count: u32,
+    /// Worker class-family rows: the tail of the family block.
+    pub worker_family_first: u32,
+    pub worker_family_count: u32,
+    /// Worker other static rows: the tail of the application's row space.
+    pub worker_other_first: u32,
+    pub worker_other_count: u32,
 }
 
 impl ProgramLayoutOrdinals {
@@ -146,7 +183,95 @@ impl ProgramLayoutOrdinals {
             family_count,
             prototype_serial_end: perry_abi::intrinsic_serials::FIRST_DYNAMIC_PROTOTYPE_SERIAL,
             empty_ordinary,
+            dynamic_layouts: false,
+            reserved: WorkerReservation::default(),
         })
+    }
+
+    /// [`Self::assign`] for an application image that reserves `reserved` rows
+    /// for worker images: `families` of them end its family block, the rest end
+    /// its row space. The application's own rows keep their order; only the
+    /// rows after the family block move up by `families`.
+    pub fn assign_reserved(
+        native: impl IntoIterator<Item = OrdinalInput>,
+        program: impl IntoIterator<Item = OrdinalInput>,
+        reserved: WorkerReservation,
+    ) -> Result<Self, String> {
+        let mut plan = Self::assign(native, program)?;
+        if reserved.families > reserved.rows {
+            return Err("worker layout families exceed the worker layout rows".into());
+        }
+        if reserved == WorkerReservation::default() {
+            return Ok(plan);
+        }
+        let family_end = plan.family_first + plan.family_count;
+        for entry in plan.entries.iter_mut().filter(|e| e.ordinal >= family_end) {
+            entry.ordinal += reserved.families;
+            encode_layout_word(entry.ordinal, entry.band, entry.proto_kind)?;
+        }
+        plan.family_count += reserved.families;
+        plan.reserved = reserved;
+        // The whole space, reservation included, must stay encodable.
+        encode_layout_word(plan.static_rows() - 1, 0, 0)?;
+        Ok(plan)
+    }
+
+    /// The bands a worker image compiled against this application plan owns.
+    pub fn bands(&self) -> LayoutBands {
+        let app_end = self.entries.len() as u32 + self.reserved.families;
+        LayoutBands {
+            family_first: self.family_first,
+            family_count: self.family_count,
+            worker_family_first: self.family_first + self.family_count - self.reserved.families,
+            worker_family_count: self.reserved.families,
+            worker_other_first: app_end,
+            worker_other_count: self.reserved.rows - self.reserved.families,
+        }
+    }
+
+    /// The plan of a `--native-dynamic-layouts` image whose static layouts
+    /// live in the worker bands of the application image `bands` describes:
+    /// its class families take the family band, its other rows the other band,
+    /// each in the order [`Self::assign`] gives. Rows stay static words; the
+    /// image's family tests are the application's. A band it overflows is an
+    /// error at compile time.
+    pub fn assign_in_bands(
+        native: impl IntoIterator<Item = OrdinalInput>,
+        program: impl IntoIterator<Item = OrdinalInput>,
+        bands: LayoutBands,
+    ) -> Result<Self, String> {
+        let mut plan = Self::assign(native, program)?;
+        if plan.lazy_count != 0 {
+            return Err("a dynamic-layout image cannot own lazy image rows".into());
+        }
+        let own_end = plan.family_first + plan.family_count;
+        let families = plan.family_count;
+        let others = plan.entries.len() as u32 - own_end;
+        if families > bands.worker_family_count {
+            return Err(format!(
+                "this image needs {families} static class-family layout row(s) but the application image reserved {} (--native-layout-worker-families)",
+                bands.worker_family_count
+            ));
+        }
+        if others > bands.worker_other_count {
+            return Err(format!(
+                "this image needs {others} other static layout row(s) but the application image reserved {} (--native-layout-worker-rows minus families)",
+                bands.worker_other_count
+            ));
+        }
+        let first = plan.family_first;
+        for entry in plan.entries.iter_mut().filter(|e| e.ordinal >= first) {
+            entry.ordinal = if entry.ordinal < own_end {
+                bands.worker_family_first + (entry.ordinal - first)
+            } else {
+                bands.worker_other_first + (entry.ordinal - own_end)
+            };
+            encode_layout_word(entry.ordinal, entry.band, entry.proto_kind)?;
+        }
+        plan.family_first = bands.family_first;
+        plan.family_count = bands.family_count;
+        plan.dynamic_layouts = true;
+        Ok(plan)
     }
 
     fn append(entries: &mut Vec<OrdinalEntry>, input: OrdinalInput) -> Result<(), String> {
@@ -165,7 +290,7 @@ impl ProgramLayoutOrdinals {
     }
 
     pub fn static_rows(&self) -> u32 {
-        self.entries.len() as u32
+        self.entries.len() as u32 + self.reserved.rows
     }
 
     pub fn entry(&self, key: &LayoutKey) -> Option<&OrdinalEntry> {
@@ -213,16 +338,36 @@ impl ProgramLayoutOrdinals {
         )
     }
 
-    /// The `PerryLayoutImageV1` initializer; `@perry_static_seeds` is the
-    /// program table of the static seed unit (`stubs::static_shape_seed_ll_with_plan`).
+    /// The `PerryLayoutImageV1` initializer; [`Self::seed_table`] is its
+    /// program table.
     pub fn image_initializer(&self) -> String {
+        // A dynamic-layout image is catalog-only: its header is the runtime's,
+        // whatever rows its words name in the application image's space.
+        let (rows, first, count) = if self.dynamic_layouts {
+            let r = perry_abi::PerryLayoutImageV1::RUNTIME;
+            (r.static_rows, r.family_first, r.family_count)
+        } else {
+            (self.static_rows(), self.family_first, self.family_count)
+        };
         format!(
-            "{{ i32 {}, i32 {}, i32 {}, i32 {}, ptr @perry_static_seeds }}",
+            "{{ i32 {}, i32 {}, i32 {}, i32 {}, ptr {} }}",
             perry_abi::LAYOUT_WORD_ABI_VERSION,
-            self.static_rows(),
-            self.family_first,
-            self.family_count,
+            rows,
+            first,
+            count,
+            self.seed_table(),
         )
+    }
+
+    /// What the image's `program` word names: the seed unit's table, or the
+    /// runtime's empty program table (`perry_abi::EMPTY_PROGRAM_TABLE_SYMBOL`)
+    /// for a dynamic-layout image, which emits no seed unit.
+    pub fn seed_table(&self) -> &'static str {
+        if self.dynamic_layouts {
+            "@perry_empty_program_table"
+        } else {
+            "@perry_static_seeds"
+        }
     }
 
     /// The program table's lazy span fields after `count`
@@ -279,6 +424,24 @@ mod tests {
         }
     }
 
+    /// A dynamic-layout image (a native host's classic script or worker image)
+    /// names no seed table, so it neither references nor defines the one
+    /// `perry_static_seeds` of the image that owns the program rows.
+    #[test]
+    fn only_a_row_owning_image_names_the_seed_table() {
+        let mut plan = ProgramLayoutOrdinals::assign(native_inputs(), Vec::new()).unwrap();
+        assert!(plan
+            .image_initializer()
+            .ends_with(", ptr @perry_static_seeds }"));
+        plan.dynamic_layouts = true;
+        let image = plan.image_initializer();
+        assert!(
+            image.ends_with(", ptr @perry_empty_program_table }"),
+            "{image}"
+        );
+        assert!(!image.contains("perry_static_seeds"));
+    }
+
     #[test]
     fn exact_raw_word_fixtures_and_checked_limits() {
         for (row, band, kind, expected) in [
@@ -308,6 +471,156 @@ mod tests {
         assert!(encode_layout_word(1 << 26, 0, 0).is_err());
         assert!(encode_layout_word(0, 3, 0).is_err());
         assert!(encode_layout_word(0, 0, 4).is_err());
+    }
+
+    fn row_of(plan: &ProgramLayoutOrdinals, symbol: &str) -> u32 {
+        let word = plan
+            .entries
+            .iter()
+            .find(|e| matches!(&e.key, LayoutKey::Descriptor { symbol: s, .. } if s == symbol))
+            .unwrap()
+            .word();
+        perry_abi::LayoutWord(word).row().0
+    }
+
+    fn app_inputs() -> Vec<OrdinalInput> {
+        vec![
+            input("app_a", LayoutRole::ClassFamily, 0),
+            input("app_b", LayoutRole::ClassFamily, 0),
+            input("app_c", LayoutRole::OtherStatic, 0),
+        ]
+    }
+
+    /// An application image and a worker image share one agent: the worker's
+    /// rows are static words in the application's reserved bands, disjoint
+    /// from the application's rows, and the worker's families lie in the
+    /// application header's family block, so one family test covers both.
+    #[test]
+    fn app_and_worker_images_own_disjoint_rows_and_one_family_block() {
+        let reserved = WorkerReservation {
+            rows: 6,
+            families: 4,
+        };
+        let app = ProgramLayoutOrdinals::assign_reserved(native_inputs(), app_inputs(), reserved)
+            .unwrap();
+        let plain = ProgramLayoutOrdinals::assign(native_inputs(), app_inputs()).unwrap();
+        // The application's own families keep their rows; its other rows move
+        // up by the reserved families.
+        assert_eq!(row_of(&app, "app_a"), row_of(&plain, "app_a"));
+        assert_eq!(row_of(&app, "app_c"), row_of(&plain, "app_c") + 4);
+        assert_eq!(app.static_rows(), plain.static_rows() + 6);
+        assert_eq!(app.family_count, plain.family_count + 4);
+        let bands = app.bands();
+        let worker = ProgramLayoutOrdinals::assign_in_bands(
+            native_inputs(),
+            [
+                input("w_a", LayoutRole::ClassFamily, 0),
+                input("w_b", LayoutRole::ClassFamily, 0),
+                input("w_c", LayoutRole::ClassFamily, 0),
+                input("w_d", LayoutRole::OtherStatic, 0),
+            ],
+            bands,
+        )
+        .unwrap();
+        let in_family = |row: u32| row.wrapping_sub(app.family_first) < app.family_count;
+        let app_rows: Vec<u32> = ["app_a", "app_b", "app_c"]
+            .iter()
+            .map(|s| row_of(&app, s))
+            .collect();
+        let worker_rows: Vec<u32> = ["w_a", "w_b", "w_c", "w_d"]
+            .iter()
+            .map(|s| row_of(&worker, s))
+            .collect();
+        for r in &worker_rows {
+            assert!(!app_rows.contains(r) && *r < app.static_rows());
+        }
+        for family in &worker_rows[..3] {
+            assert!(
+                in_family(*family),
+                "worker family row {family} outside the family block"
+            );
+        }
+        assert!(!in_family(worker_rows[3]) && worker_rows[3] >= bands.worker_other_first);
+        assert!(app_rows[..2].iter().all(|r| in_family(*r)) && !in_family(app_rows[2]));
+        // The worker tests the application's family block in generated code.
+        assert_eq!(
+            (worker.family_first, worker.family_count),
+            (app.family_first, app.family_count)
+        );
+        // Header: a worker image is catalog-only; the application's names the
+        // whole reserved space.
+        assert!(worker.image_initializer().contains(&format!(
+            "i32 {}, i32 {}, i32 0, ptr @perry_empty_program_table",
+            perry_abi::NATIVE_LAYOUT_ROWS,
+            perry_abi::NATIVE_LAYOUT_ROWS
+        )));
+        let header = perry_abi::PerryLayoutImageV1 {
+            abi_version: perry_abi::LAYOUT_WORD_ABI_VERSION,
+            static_rows: app.static_rows(),
+            family_first: app.family_first,
+            family_count: app.family_count,
+            program: &perry_abi::PerryProgramTableV1::EMPTY,
+        };
+        assert!(unsafe { header.valid() });
+    }
+
+    #[test]
+    fn a_worker_image_over_its_band_fails_at_compile_time() {
+        let app = ProgramLayoutOrdinals::assign_reserved(
+            native_inputs(),
+            app_inputs(),
+            WorkerReservation {
+                rows: 3,
+                families: 1,
+            },
+        )
+        .unwrap();
+        let two_families = [
+            input("w_a", LayoutRole::ClassFamily, 0),
+            input("w_b", LayoutRole::ClassFamily, 0),
+        ];
+        let err =
+            ProgramLayoutOrdinals::assign_in_bands(native_inputs(), two_families, app.bands())
+                .unwrap_err();
+        assert!(
+            err.contains("needs 2 static class-family") && err.contains("reserved 1"),
+            "{err}"
+        );
+        let three_other = (0..3).map(|i| input(&format!("o{i}"), LayoutRole::OtherStatic, 0));
+        let err = ProgramLayoutOrdinals::assign_in_bands(native_inputs(), three_other, app.bands())
+            .unwrap_err();
+        assert!(
+            err.contains("needs 3 other static") && err.contains("reserved 2"),
+            "{err}"
+        );
+        assert!(ProgramLayoutOrdinals::assign_reserved(
+            native_inputs(),
+            app_inputs(),
+            WorkerReservation {
+                rows: 1,
+                families: 2
+            },
+        )
+        .is_err());
+    }
+
+    /// Without a worker band the plan, its rows and its image header are the
+    /// ones every ordinary program has.
+    #[test]
+    fn no_worker_band_leaves_the_plan_and_header_unchanged() {
+        let plain = ProgramLayoutOrdinals::assign(native_inputs(), app_inputs()).unwrap();
+        let none = ProgramLayoutOrdinals::assign_reserved(
+            native_inputs(),
+            app_inputs(),
+            WorkerReservation::default(),
+        )
+        .unwrap();
+        assert_eq!(plain, none);
+        assert_eq!(plain.image_initializer(), none.image_initializer());
+        assert_eq!(
+            plain.bands().worker_family_count + plain.bands().worker_other_count,
+            0
+        );
     }
 
     #[test]
@@ -520,11 +833,13 @@ pub(crate) fn collecting() -> bool {
 }
 /// An image build of this module: the whole-program ordinal plan is installed
 /// and this is not the births pre-pass. Compiled state of such a build that
-/// agents share may hold only static words.
+/// agents share may hold only static words. A `--native-dynamic-layouts`
+/// image is not one: its class layouts are published dynamically, as in a
+/// compile without a program plan.
 pub(crate) fn image_plan_active() -> bool {
     MODULE.with(|m| {
         let m = m.borrow();
-        !m.collecting && !m.plan.entries.is_empty()
+        !m.collecting && !m.plan.entries.is_empty() && !m.plan.dynamic_layouts
     })
 }
 pub(crate) fn current_plan() -> std::sync::Arc<ProgramLayoutOrdinals> {

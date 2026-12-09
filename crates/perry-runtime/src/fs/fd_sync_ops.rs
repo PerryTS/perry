@@ -1,6 +1,6 @@
 use super::*;
 
-use std::fs;
+use crate::agent_state::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
@@ -24,7 +24,10 @@ pub(crate) unsafe fn js_fs_truncate_result(
     } else {
         0
     };
-    match fs::OpenOptions::new().write(true).open(&path_str) {
+    match fs::OpenOptions::new()
+        .write(true)
+        .open(crate::agent_state::os_path_str(&path_str))
+    {
         Ok(file) => match file.set_len(len) {
             Ok(()) => Ok(()),
             Err(err) => Err(fs_error(&err, "ftruncate", &path_str)),
@@ -83,6 +86,10 @@ pub extern "C" fn js_fs_ftruncate_sync(fd_value: f64, len_value: f64) -> i32 {
     }
 }
 
+// The fd is a number (a non-number throws after a shallow inspection, as
+// the callback form); an fd that is not open throws EBADF; the result is
+// undefined.
+crate::realm_decl! { "node:fs.fsyncSync", effects = { coerce(arg(0), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// `fs.fsyncSync(fd)` — flush an open registry fd.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fsync_sync(fd_value: f64) -> i32 {
@@ -107,6 +114,10 @@ pub(crate) fn fsync_sync_inner(fd: i32) -> i32 {
     })
 }
 
+// The fd is a number (a non-number throws after a shallow inspection, as
+// the callback form); an fd that is not open throws EBADF; the result is
+// undefined.
+crate::realm_decl! { "node:fs.fdatasyncSync", effects = { coerce(arg(0), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// `fs.fdatasyncSync(fd)` — flush file data for an open registry fd.
 /// Perry maps this to `sync_data`, falling back to fsync-like semantics.
 #[unsafe(no_mangle)]

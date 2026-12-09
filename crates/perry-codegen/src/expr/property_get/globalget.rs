@@ -16,10 +16,14 @@ use anyhow::Result;
 /// matching installer first. Idempotent and cheap (a few relaxed stores).
 ///
 /// Under a native host the global values are the host realm's (it installs its
-/// own `console` and timers): no global read hands out a Perry namespace
-/// object, so none of its surface is installed.
+/// own `console` and timers), so none of the other surfaces is installed. The
+/// runtime's own `console` namespace still exists in every realm, and a world
+/// where the host has not replaced it (an Electron preload's worker image)
+/// hands exactly that object to the program: its dispatch bucket is installed
+/// where `console` is read, or its first member call throws
+/// "console.log is not supported".
 pub(crate) fn emit_global_value_installs(ctx: &mut FnCtx<'_>, name: &str) {
-    if cfg!(feature = "native-frontend-host") {
+    if cfg!(feature = "native-frontend-host") && name != "console" {
         return;
     }
     let sym = match name {
@@ -58,6 +62,7 @@ fn global_object_expr(name: &str) -> Expr {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -75,6 +80,7 @@ pub(crate) fn global_object_value() -> Expr {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -156,6 +162,7 @@ fn checked_global_read(ctx: &mut FnCtx<'_>, value: String) -> String {
 }
 
 pub(crate) fn lower_global_builtin_read(ctx: &mut FnCtx<'_>, name: &str) -> Result<String> {
+    emit_global_value_installs(ctx, name);
     let value = super::generic_dispatch::lower_global_property_get(
         ctx,
         &global_object_expr(name),
@@ -167,6 +174,7 @@ pub(crate) fn lower_global_builtin_read(ctx: &mut FnCtx<'_>, name: &str) -> Resu
 
 /// `typeof` of a global reference permits an absent binding.
 pub(crate) fn lower_optional_global_read(ctx: &mut FnCtx<'_>, name: &str) -> Result<String> {
+    emit_global_value_installs(ctx, name);
     let value = super::generic_dispatch::lower_global_property_get(
         ctx,
         &global_object_expr(name),

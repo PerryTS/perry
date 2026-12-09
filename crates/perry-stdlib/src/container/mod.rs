@@ -87,7 +87,7 @@ pub(crate) async fn get_global_backend(
         Ok(backend) => Arc::from(backend) as Arc<dyn ContainerBackend>,
         Err(e) => {
             use std::io::IsTerminal;
-            let interactive = std::io::stderr().is_terminal();
+            let interactive = perry_runtime::agent_state::stdio::stderr().is_terminal();
             let prompt_disabled = std::env::var("PERRY_NO_INSTALL_PROMPT").is_ok();
             if interactive && !prompt_disabled {
                 let installer = perry_container_compose::BackendInstaller::new();

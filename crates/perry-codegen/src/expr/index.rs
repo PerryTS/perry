@@ -5,7 +5,7 @@ use anyhow::{anyhow, Result};
 
 use super::write_barrier::emit_append_layout_note_gated;
 use super::{
-    emit_jsvalue_slot_store_with_flags_on_block, emit_scalar_aware_store_gated_on_pointerness,
+    emit_jsvalue_slot_store_on_block, emit_scalar_aware_store_gated_on_pointerness,
     emit_write_barrier_slot_on_block, emit_write_barrier_slot_value_and_generation_tested,
     nanbox_pointer_inline, raw_f64_layout_fact, FnCtx,
 };
@@ -81,12 +81,6 @@ pub(crate) fn lower_index_set_fast(
     val_double: &str,
     local_id: u32,
     layout_note_needed: bool,
-    // #9186: whether the stored value can be a heap string, decided by the
-    // caller with `store_needs_string_addref`. The plain slot-store emitters
-    // tie the addref demote to `layout_note_needed`, so a boolean or `null`
-    // written into an array that needs a layout note paid an
-    // `js_string_addref_if_heap_string` call it can never use.
-    string_addref_needed: bool,
     write_barrier_needed: bool,
     // Unused since every store settles the element kind first
     // (`emit_array_store_kind_value`); kept for the callers.
@@ -482,43 +476,49 @@ pub(crate) fn lower_index_set_fast(
     // is what DOWNGRADES a raw-f64 array on its first non-numeric store and so
     // is gated on the header's raw-f64 bits instead (the test
     // `expr/index_set_guarded.rs` already applies).
-    let gated_barrier = if let Some((element_addr, element_ptr)) = inbounds_overwrite {
+    // GCCONC slice 3: the overwrite's barrier runs BEFORE the store so the
+    // SATB log reads the word the store drops. `arr_handle` reached this block
+    // through the guard (the inline tier's own `obj_type`/`!FORWARDED` header
+    // reads, or the out-of-line `js_typed_feedback_plain_array_index_set_guard`),
+    // so reading its header byte at `arr_handle - 7` is safe. A value with
+    // non-pointer bits by construction still drops the old word: the
+    // numeric-only arm.
+    if let Some((element_addr, _)) = &inbounds_overwrite {
+        let bits = ctx.block().bitcast_double_to_i64(&stored_value);
+        if write_barrier_needed {
+            emit_write_barrier_slot_value_and_generation_tested(
+                ctx,
+                &arr_handle,
+                &arr_handle,
+                element_addr,
+                &bits,
+                "idxset.inbounds",
+                crate::expr::SlotStore::Overwrite,
+            );
+        } else {
+            crate::expr::write_barrier::emit_satb_numeric_overwrite_barrier(
+                ctx,
+                &arr_handle,
+                element_addr,
+                &bits,
+                "idxset.inbounds.num",
+            );
+        }
+    }
+    if let Some((element_addr, element_ptr)) = inbounds_overwrite {
         let value_bits = emit_scalar_aware_store_gated_on_pointerness(
             ctx,
             &element_ptr,
             &stored_value,
             &arr_handle,
             &idx_i32,
-            string_addref_needed,
             layout_note_needed,
             &arr_handle,
             &element_addr,
             false,
             "idxset.inbounds",
         );
-        if write_barrier_needed {
-            Some((element_addr, value_bits))
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-    if let Some((element_addr, child_bits)) = gated_barrier {
-        // `arr_handle` reached this block through the guard — the inline tier's
-        // own `obj_type`/`!FORWARDED` header reads, or the out-of-line
-        // `js_typed_feedback_plain_array_index_set_guard` — and the arm above
-        // has already stored raw into `arr_handle + 8 + i*8`, so reading the
-        // header byte at `arr_handle - 7` is strictly weaker than what this
-        // block already does.
-        emit_write_barrier_slot_value_and_generation_tested(
-            ctx,
-            &arr_handle,
-            &arr_handle,
-            &element_addr,
-            &child_bits,
-            "idxset.inbounds",
-        );
+        let _ = (element_addr, value_bits);
     }
     {
         // Both guard tiers decline descriptor-bearing arrays, and the slot is
@@ -704,14 +704,13 @@ pub(crate) fn lower_index_set_fast(
         let (element_addr, element_ptr) = element_slot(ctx.block(), &arr_handle, &idx_i32);
         // The kind was settled above. The layout note is emitted separately,
         // behind its inline gate, and the barrier after it, keeping the
-        // store / addref / note / barrier order.
-        let _ = emit_jsvalue_slot_store_with_flags_on_block(
+        // store / note / barrier order.
+        let _ = emit_jsvalue_slot_store_on_block(
             ctx.block(),
             &element_ptr,
             &ext_value,
             &arr_handle,
             &idx_i32,
-            string_addref_needed,
             false,
             &arr_handle,
             &element_addr,

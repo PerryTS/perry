@@ -169,6 +169,48 @@ pub(crate) fn export_sources(ctx: &super::CompilationContext) -> perry_wpfacts::
     out
 }
 
+/// The precise solve's bounds (work, points-to entries). Every precise
+/// solve of the compile has them: the facts' and the activation pass's.
+/// Points-to entries bound memory: 256M entries (32M nodes) is what fits a
+/// 40 GB build host; past either bound the finite fallback takes over
+/// (WIDEN24).
+fn precise_bounds() -> (u64, u64) {
+    (
+        env_count("PERRY_FACTS_MAX_WORK").unwrap_or(DEFAULT_MAX_WORK),
+        env_count("PERRY_FACTS_MAX_PTS").unwrap_or(perry_wpfacts::DEFAULT_MAX_PTS),
+    )
+}
+
+/// The activation pass's bounds: the precise solve's (`precise_bounds`).
+/// It is a precise solve of the same program on the same host, and past
+/// them it finishes in the finite fallback like the facts do, its live
+/// `import()` sites included. With R-WORK charging every solver step, the
+/// old 100x work bound and 1e9 entries outran the host's memory first
+/// (Skelpo: 4.2e9 work, 75M nodes, out of memory at 35 GB inside this pass,
+/// which then dropped no module). `PERRY_DYNAMIC_REACH_MAX_WORK` still sets
+/// its work bound alone. `PERRY_ACTIVATION_BOUND_SABOTAGE=1` restores the
+/// old bounds (negative control).
+fn activation_bounds() -> (u64, u64) {
+    if std::env::var("PERRY_ACTIVATION_BOUND_SABOTAGE").as_deref() == Ok("1") {
+        return (DEFAULT_MAX_WORK * 100, 1_000_000_000);
+    }
+    let (work, pts) = precise_bounds();
+    (
+        env_count("PERRY_DYNAMIC_REACH_MAX_WORK").unwrap_or(work),
+        pts,
+    )
+}
+
+#[cfg(test)]
+mod activation_bound_tests {
+    /// The activation pass switches to the finite fallback at the precise
+    /// solve's bounds, not past them (`activation_bounds`).
+    #[test]
+    fn activation_pass_stops_at_the_precise_bounds() {
+        assert_eq!(super::activation_bounds(), super::precise_bounds());
+    }
+}
+
 /// The count a bound variable sets (`PERRY_FACTS_MAX_WORK` ...): `None`
 /// when unset or empty. A value that is no count stops the compile with an
 /// error: a bound that silently falls back to its default measures
@@ -315,17 +357,28 @@ pub(crate) fn run(
         json_positions: std::env::var("PERRY_FACTS_JSON_POSITIONS").as_deref() == Ok("1"),
         node_addons,
         host,
+        // The STOP diagnostics name a CJS module's position by the file's
+        // line: they need the wrapped text and its prefix (see
+        // `collect_modules::source_prep::capture_wrap_offsets`).
+        wrap_sources: wrapped
+            .iter()
+            .map(|(p, w)| {
+                (
+                    p.to_string_lossy().into_owned(),
+                    (w.wrapped_source.clone(), w.prefix_line_count),
+                )
+            })
+            .collect(),
         sabotage: std::env::var("PERRY_FACTS_SABOTAGE")
             .ok()
             .filter(|s| !s.is_empty()),
+        // The worklist order: `PERRY_FACTS_ORDER` (test-only, FIFO unset).
+        wl_order: None,
         // Past the wall budget the program gets no facts (sound).
         budget_secs: env_count("PERRY_FACTS_BUDGET_SECS").filter(|&s| s != 0),
-        max_work: Some(env_count("PERRY_FACTS_MAX_WORK").unwrap_or(DEFAULT_MAX_WORK)),
+        max_work: Some(precise_bounds().0),
         profile: std::env::var("PERRY_FACTS_PROFILE").is_ok_and(|v| v == "1"),
-        // Points-to entries bound (memory) of the precise solve.
-        // 256M entries (32M nodes): past it the precise solve does not fit a
-        // 40 GB build host; the finite fallback takes over (WIDEN24).
-        max_pts: Some(env_count("PERRY_FACTS_MAX_PTS").unwrap_or(perry_wpfacts::DEFAULT_MAX_PTS)),
+        max_pts: Some(precise_bounds().1),
         export_sources,
         explain: std::env::var("PERRY_FACTS_EXPLAIN").is_ok_and(|v| v == "1")
             || perry_codegen::fallback_diag::enabled(),
@@ -370,6 +423,20 @@ pub(crate) fn run(
         std::process::exit(0);
     }
     let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+    if std::env::var_os("PERRY_LIFE_CENSUS").is_some_and(|v| !v.is_empty()) {
+        let frame = pf
+            .frame_closures
+            .sites
+            .iter()
+            .filter(|s| s.verdict == "frame")
+            .count();
+        eprintln!(
+            "perry: wpfacts: frame fates: {} argument closures, {} frame, {:.1} ms",
+            pf.frame_closures.sites.len(),
+            frame,
+            pf.frame_closures.ms
+        );
+    }
     if perry_codegen::verify_facts::enabled() {
         perry_codegen::verify_facts::register_site_claims(verification_sites(&pf, None));
     }
@@ -706,6 +773,17 @@ fn elision_for(
         contracts: contracts_requested(),
         ..Default::default()
     };
+    if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
+        for s in pf
+            .frame_closures
+            .sites
+            .iter()
+            .filter(|s| s.module as usize == module)
+        {
+            out.frame_closures
+                .insert(s.func_id, (s.verdict.clone(), s.targets.clone()));
+        }
+    }
     // The certificate is the decision; the driver only names its entry.
     // Keep this before early returns so disabled worlds are asserted too.
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
@@ -793,6 +871,11 @@ fn elision_for(
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
         out.native_member_calls =
             perry_wpfacts::native_member_calls_of(pf, module, namespace_pairs_on());
+        // HASOWN6: the `.call` sites proven to call `hasOwnProperty`.
+        out.has_own_calls = perry_wpfacts::has_own_calls_of(pf, module);
+        // OHOP: the `o.hasOwnProperty(k)` sites proven to call the intrinsic.
+        out.has_own_methods = perry_wpfacts::has_own_methods_of(pf, module);
+        out.pure_reads = perry_wpfacts::pure_reads_of(pf, module);
         debug_assert!(
             pf.sites
                 .iter()
@@ -1137,14 +1220,16 @@ fn elision_for(
         if b.length_number {
             out.length_number_inputs.insert(*id);
         }
+        // R-ARGS-REP: the facts pick the birth-word read arm. The negative
+        // control `argsrep` drops the pick (the code is the generic site).
+        if b.args_only && std::env::var("PERRY_FACTS_SABOTAGE").as_deref() != Ok("argsrep") {
+            out.arguments_locals.insert(*id);
+        }
         if let Some(n) = b.const_length {
             out.const_length_inputs.insert(*id, n);
         }
         if b.immutable_array {
             out.immutable_arrays.insert(*id);
-        }
-        if b.literal_strings {
-            out.literal_string_locals.insert(*id);
         }
         if b.booleans {
             out.boolean_locals.insert(*id);
@@ -1296,10 +1381,6 @@ fn elision_for(
                 if f.rest {
                     out.rest_keys.insert(f.key.clone());
                 }
-                // Interpreted code can store any string.
-                if f.literal_strings {
-                    out.literal_string_fields.insert((cid, f.key.clone()));
-                }
                 // Interpreted code can store anything.
                 if f.booleans {
                     out.boolean_fields.insert((cid, f.key.clone()));
@@ -1319,6 +1400,7 @@ fn elision_for(
                     ta_kind: f.ta_kind,
                     declared: f.declared,
                     reserved: f.reserved,
+                    adds_past_hole: f.adds_past_hole,
                     rep: facts_rep(f.rep),
                     rest: f.rest,
                 })
@@ -1719,22 +1801,8 @@ pub(crate) fn activation(
             .filter(|s| !s.is_empty()),
         profile: std::env::var("PERRY_FACTS_PROFILE").is_ok_and(|v| v == "1"),
         budget_secs: env_count("PERRY_FACTS_BUDGET_SECS").filter(|&s| s != 0),
-        // The activation pass alone, over the whole program: a larger bound
-        // than the per-unit facts' (the Supabase CLI needs ~20x the default).
-        max_work: Some(
-            std::env::var("PERRY_DYNAMIC_REACH_MAX_WORK")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(DEFAULT_MAX_WORK * 100),
-        ),
-        // Its points-to bound too: with every re-export source walked, the
-        // Supabase CLI converges at ~790M entries.
-        max_pts: Some(
-            std::env::var("PERRY_FACTS_MAX_PTS")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(1_000_000_000),
-        ),
+        max_work: Some(activation_bounds().0),
+        max_pts: Some(activation_bounds().1),
         export_sources,
         dynamic_code_reach: dynamic_code_reach.clone(),
         data_url_import,

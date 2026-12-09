@@ -359,11 +359,10 @@ pub extern "C" fn perry_host_atomics_namespace_new_v1(
     let function = scope.root_nanbox_u64(function_proto);
     completion(protected(|| {
         let namespace = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-        let bits = namespace
-            .with_mut_ptr(|p: *mut crate::object::ObjectHeader| {
-                crate::value::js_nanbox_pointer(p as i64)
-            })
-            .to_bits();
+        let bits = crate::value::js_nanbox_pointer(
+            namespace.get_raw_mut_ptr::<crate::object::ObjectHeader>() as i64,
+        )
+        .to_bits();
         crate::object::prototype_chain::object_set_static_prototype(
             (bits & crate::value::POINTER_MASK) as usize,
             object.get_nanbox_u64(),
@@ -385,17 +384,16 @@ pub extern "C" fn perry_host_atomics_namespace_new_v1(
         ));
         let descriptor = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
         for (name, value) in [
-            ("value", tag.with_mut_ptr(JSValue::string_ptr).bits()),
+            ("value", JSValue::string_ptr(tag.get_raw_mut_ptr()).bits()),
             ("writable", crate::value::TAG_FALSE),
             ("enumerable", crate::value::TAG_FALSE),
             ("configurable", crate::value::TAG_TRUE),
         ] {
             define_data(
-                descriptor
-                    .with_mut_ptr(|p: *mut crate::object::ObjectHeader| {
-                        crate::value::js_nanbox_pointer(p as i64)
-                    })
-                    .to_bits(),
+                crate::value::js_nanbox_pointer(
+                    descriptor.get_raw_mut_ptr::<crate::object::ObjectHeader>() as i64,
+                )
+                .to_bits(),
                 name,
                 value,
                 true,
@@ -406,9 +404,9 @@ pub extern "C" fn perry_host_atomics_namespace_new_v1(
         crate::object::js_object_define_property(
             f64::from_bits(bits),
             symbol.get_nanbox_f64(),
-            descriptor.with_mut_ptr(|p: *mut crate::object::ObjectHeader| {
-                crate::value::js_nanbox_pointer(p as i64)
-            }),
+            crate::value::js_nanbox_pointer(
+                descriptor.get_raw_mut_ptr::<crate::object::ObjectHeader>() as i64,
+            ),
         );
         f64::from_bits(bits)
     }))

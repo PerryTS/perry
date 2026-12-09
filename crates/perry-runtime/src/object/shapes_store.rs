@@ -386,6 +386,14 @@ pub(crate) const EF_NO_HOLES: u8 = 0x04;
 /// its own storage slot in the attribute words) and `n` is at most the
 /// record's live inline slot count.
 pub(crate) const EF_SLOTS: u8 = 0x08;
+/// With [`EF_KEYS`] and [`EF_SLOTS`]: the list is TRAILING (R-HOLES-TRAIL,
+/// object model §3.2): it has optional keys, every required key precedes
+/// every optional one, no key is an accessor and no position is a
+/// tombstone. Every object on such a record keeps its present optional keys
+/// a prefix of the optional positions, so the fill of absent position `p` is
+/// in order iff `p` is 0 or slot `p - 1` is not the hole
+/// (`layout_desc::fill_out_of_order`).
+pub(crate) const EF_TRAIL: u8 = 0x10;
 /// `K0[0..n]` is the own enumerable key sequence verbatim.
 pub(crate) const EF_PLAIN: u8 = EF_KEYS | EF_ALL_ENUM | EF_NO_HOLES;
 impl super::ShapeRecordRef {

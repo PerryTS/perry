@@ -36,10 +36,8 @@ impl<'a> Gen<'a> {
             Expr::LocalGet(id) => match self.for_binding {
                 Some((m, l, n)) if m == mi && l == *id => n,
                 _ => {
-                    let n = match self.narrowed_read(mi, *id) {
-                        Some(n) => n,
-                        None => self.local(mi, *id),
-                    };
+                    // Rule WEB: the read's def-use web (`gen/webs.rs`).
+                    let n = self.local_read(mi, crate::r#gen::webs::Site::expr(e), *id);
                     self.region_read(fx, n)
                 }
             },
@@ -70,26 +68,29 @@ impl<'a> Gen<'a> {
                 let vn = self.expr_zs(fx, v);
                 self.direct_arr = None;
                 let vn = self.live_gate(fx, vn);
-                let l = self.local_write(mi, *id);
-                match fx.guard {
-                    Some((t, test)) => self.m.cons(
-                        t,
-                        Cons::Guard {
-                            test,
-                            from: vn,
-                            dst: l,
-                        },
-                    ),
-                    None => self.m.edge(vn, l),
+                for l in self.local_def(mi, crate::r#gen::webs::Site::expr(e), *id) {
+                    match fx.guard {
+                        Some((t, test)) => self.m.cons(
+                            t,
+                            Cons::Guard {
+                                test,
+                                from: vn,
+                                dst: l,
+                            },
+                        ),
+                        None => self.m.edge(vn, l),
+                    }
                 }
                 self.narrowed_write(mi, *id, vn);
                 self.last_local_set = Some((mi, *id, vn, fx.guard));
+                self.last_local_set_web = self.def_web(mi, crate::r#gen::webs::Site::expr(e), *id);
                 vn
             }
             Expr::ScopedTemp { id, value, body } => {
                 let vn = self.expr_zs(fx, value);
-                let l = self.local(mi, *id);
-                self.m.edge(vn, l);
+                for l in self.local_decl_def(mi, crate::r#gen::webs::Site::expr(e), *id) {
+                    self.m.edge(vn, l);
+                }
                 self.narrowed_write(mi, *id, vn);
                 self.expr_zs(fx, body)
             }

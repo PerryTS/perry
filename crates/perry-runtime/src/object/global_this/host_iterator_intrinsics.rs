@@ -10,8 +10,11 @@
 //! and helper objects follow the generator state machine of
 //! CreateIteratorFromClosure (running / completed, GeneratorValidate).
 //!
-//! Helper and wrapper objects carry their internal slots in key-less fields of
-//! an object with a reserved class id, so no program can read or forge them.
+//! Helper and wrapper objects carry their internal slots as private
+//! runtime-symbol keys of their own layout (their first keys, read and written
+//! by storage slot) on an object with a reserved class id: no program can read,
+//! forge or overwrite them, and a program property added to a helper takes a
+//! slot after them.
 use super::host_core_intrinsics::{
     completion, define_data, factory_function, intrinsic_default_prototype, protected,
 };
@@ -20,7 +23,7 @@ use crate::{
     gc::RuntimeHandleScope,
     object::{
         host_objects::HostObjectResult, js_object_alloc, js_object_get_field, js_object_set_field,
-        ObjectHeader,
+        layout_desc::StaticAtom, runtime_layouts, ObjectHeader,
     },
     value::{JSValue, POINTER_MASK, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED},
 };
@@ -47,6 +50,23 @@ const F_INNER: u32 = 6; // flatMap / concat inner iterator (or undefined)
 const F_INNER_NEXT: u32 = 7;
 const F_INDEX: u32 = 8; // concat: next item index
 const HELPER_FIELDS: u32 = 9;
+/// The private keys of the helper slots, in field order.
+const HELPER_SLOTS: [&StaticAtom; HELPER_FIELDS as usize] = [
+    &runtime_layouts::NP_SYMBOL_UNDERLYING_ITERATOR,
+    &runtime_layouts::NP_SYMBOL_UNDERLYING_NEXT_METHOD,
+    &runtime_layouts::NP_SYMBOL_HELPER_OPERATION,
+    &runtime_layouts::NP_SYMBOL_HELPER_ARGUMENT,
+    &runtime_layouts::NP_SYMBOL_HELPER_COUNTER,
+    &runtime_layouts::NP_SYMBOL_GENERATOR_STATE,
+    &runtime_layouts::NP_SYMBOL_INNER_ITERATOR,
+    &runtime_layouts::NP_SYMBOL_INNER_NEXT_METHOD,
+    &runtime_layouts::NP_SYMBOL_CONCAT_INDEX,
+];
+/// The wrapper's [[Iterated]] record: `F_ITERATOR`, `F_NEXT`.
+const WRAP_SLOTS: [&StaticAtom; 2] = [
+    &runtime_layouts::NP_SYMBOL_UNDERLYING_ITERATOR,
+    &runtime_layouts::NP_SYMBOL_UNDERLYING_NEXT_METHOD,
+];
 
 const OP_MAP: f64 = 0.0;
 const OP_FILTER: f64 = 1.0;
@@ -176,23 +196,21 @@ fn has_class(value: f64, class_id: u32) -> bool {
 }
 
 /// An internal-slot object of `class_id` whose [[Prototype]] is `family` of
-/// the realm owning `owner`.
-fn alloc_internal(owner: f64, class_id: u32, fields: u32, family: u32) -> f64 {
+/// the realm owning `owner`, its internal slots `slots` (field `i` is
+/// `slots[i]`) holding `undefined`.
+fn alloc_internal(owner: f64, class_id: u32, slots: &[&'static StaticAtom], family: u32) -> f64 {
     let scope = RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(owner);
-    let object = scope.root_raw_mut_ptr(js_object_alloc(class_id, fields));
-    for index in 0..fields {
-        object.with_mut_ptr(|o| js_object_set_field(o, index, JSValue::undefined()));
-    }
-    let value =
-        object.with_mut_ptr(|p: *mut ObjectHeader| crate::value::js_nanbox_pointer(p as i64));
+    let object = scope.root_raw_mut_ptr(js_object_alloc(class_id, slots.len() as u32));
+    crate::object::shaped_symbols::define_internal_slots(&object, slots);
+    let value = crate::value::js_nanbox_pointer(object.get_raw_mut_ptr::<ObjectHeader>() as i64);
     let prototype = intrinsic_default_prototype(owner.get_nanbox_f64(), family)
         .unwrap_or_else(|| type_error("Iterator helper lacks its realm prototype"));
     crate::object::prototype_chain::object_set_static_prototype(
         (value.to_bits() & POINTER_MASK) as usize,
         prototype.to_bits(),
     );
-    object.with_mut_ptr(|p: *mut ObjectHeader| crate::value::js_nanbox_pointer(p as i64))
+    crate::value::js_nanbox_pointer(object.get_raw_mut_ptr::<ObjectHeader>() as i64)
 }
 
 fn iter_result(value: f64, done: bool) -> f64 {
@@ -332,7 +350,7 @@ fn helper(owner: f64, iterator: f64, next: f64, op: f64, arg: f64) -> f64 {
     let object = scope.root_nanbox_f64(alloc_internal(
         owner,
         HOST_ITERATOR_HELPER_CLASS_ID,
-        HELPER_FIELDS,
+        &HELPER_SLOTS,
         FAMILY_HELPER_PROTOTYPE,
     ));
     let o = object.get_nanbox_f64();
@@ -687,11 +705,12 @@ fn prototype_method(kind: u32, this: f64, arguments: f64, owner: f64) -> f64 {
             let next = scope.root_nanbox_f64(direct_next(o()));
             let items = scope.root_raw_mut_ptr(crate::array::js_array_alloc(0));
             while let Some(value) = step_value(o(), next.get_nanbox_f64()) {
-                items.set_raw_mut_ptr(
-                    items.with_mut_ptr(|a| crate::array::js_array_push_f64(a, value)),
-                );
+                items.set_raw_mut_ptr(crate::array::js_array_push_f64(
+                    items.get_raw_mut_ptr(),
+                    value,
+                ));
             }
-            f64::from_bits(items.with_mut_ptr(JSValue::array_ptr).bits())
+            f64::from_bits(JSValue::array_ptr(items.get_raw_mut_ptr()).bits())
         }
         _ => {
             // forEach / some / every / find
@@ -755,7 +774,7 @@ fn iterator_from(value: f64, owner: f64) -> f64 {
     let wrapper = alloc_internal(
         owner,
         HOST_WRAP_FOR_VALID_ITERATOR_CLASS_ID,
-        2,
+        &WRAP_SLOTS,
         FAMILY_WRAP_PROTOTYPE,
     );
     set_field(wrapper, F_ITERATOR, iterator.get_nanbox_f64());
@@ -783,14 +802,16 @@ fn iterator_concat(arguments: f64, owner: f64) -> f64 {
                 describe(item.get_nanbox_f64())
             ));
         }
-        list.set_raw_mut_ptr(
-            list.with_mut_ptr(|a| crate::array::js_array_push_f64(a, item.get_nanbox_f64())),
-        );
-        list.set_raw_mut_ptr(
-            list.with_mut_ptr(|a| crate::array::js_array_push_f64(a, method.get_nanbox_f64())),
-        );
+        list.set_raw_mut_ptr(crate::array::js_array_push_f64(
+            list.get_raw_mut_ptr(),
+            item.get_nanbox_f64(),
+        ));
+        list.set_raw_mut_ptr(crate::array::js_array_push_f64(
+            list.get_raw_mut_ptr(),
+            method.get_nanbox_f64(),
+        ));
     }
-    let items = f64::from_bits(list.with_mut_ptr(JSValue::array_ptr).bits());
+    let items = f64::from_bits(JSValue::array_ptr(list.get_raw_mut_ptr()).bits());
     helper(owner, items, undefined(), OP_CONCAT, undefined())
 }
 
@@ -832,9 +853,9 @@ fn ignoring_setter(this: f64, home_family: u32, owner: f64, key: f64, value: f64
     );
     if is_undefined(own) {
         let descriptor = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-        let bits = descriptor
-            .with_mut_ptr(|p: *mut ObjectHeader| crate::value::js_nanbox_pointer(p as i64))
-            .to_bits();
+        let bits =
+            crate::value::js_nanbox_pointer(descriptor.get_raw_mut_ptr::<ObjectHeader>() as i64)
+                .to_bits();
         for (name, field) in [
             ("value", value.get_nanbox_u64()),
             ("writable", TAG_TRUE),
@@ -978,8 +999,7 @@ fn define_accessor(target: f64, key: f64, getter: f64, setter: f64) {
     let getter = scope.root_nanbox_f64(getter);
     let setter = scope.root_nanbox_f64(setter);
     let descriptor = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-    let bits = descriptor
-        .with_mut_ptr(|p: *mut ObjectHeader| crate::value::js_nanbox_pointer(p as i64))
+    let bits = crate::value::js_nanbox_pointer(descriptor.get_raw_mut_ptr::<ObjectHeader>() as i64)
         .to_bits();
     for (name, value) in [
         ("get", getter.get_nanbox_u64()),
@@ -1000,8 +1020,7 @@ fn define_tag(target: u64, tag: &str) {
     let scope = RuntimeHandleScope::new();
     let tag = scope.root_nanbox_f64(text(tag));
     let descriptor = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-    let bits = descriptor
-        .with_mut_ptr(|p: *mut ObjectHeader| crate::value::js_nanbox_pointer(p as i64))
+    let bits = crate::value::js_nanbox_pointer(descriptor.get_raw_mut_ptr::<ObjectHeader>() as i64)
         .to_bits();
     for (name, value) in [
         ("value", tag.get_nanbox_u64()),

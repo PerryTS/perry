@@ -53,12 +53,10 @@ unsafe fn alloc_iterator(cp_array: *mut ArrayHeader, prototype: Option<f64>) -> 
     // Field 1: cursor index, starts at 0.
     obj_h.with_mut_ptr(|obj| js_object_set_field(obj, 1, JSValue::number(0.0)));
     if let Some(prototype) = prototype {
-        obj_h.with_mut_ptr::<ObjectHeader, _>(|p| {
-            crate::object::prototype_chain::object_set_static_prototype(
-                p as usize,
-                prototype.get_nanbox_u64(),
-            )
-        });
+        crate::object::prototype_chain::object_set_static_prototype(
+            obj_h.get_raw_mut_ptr::<ObjectHeader>() as usize,
+            prototype.get_nanbox_u64(),
+        );
     } else {
         obj_h.with_mut_ptr(|obj| {
             crate::object::attach_iterator_prototype(obj, STRING_ITERATOR_CLASS_ID)
@@ -90,9 +88,9 @@ pub(crate) fn string_values_iter_with_prototype(s: *const StringHeader, prototyp
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = scope.root_string_ptr(s);
     let prototype = scope.root_nanbox_f64(prototype);
-    let array = source
-        .with_const_ptr::<StringHeader, _>(|p| crate::string::js_string_to_char_array(p as i64))
-        as *mut ArrayHeader;
+    let array =
+        crate::string::js_string_to_char_array(source.get_raw_const_ptr::<StringHeader>() as i64)
+            as *mut ArrayHeader;
     unsafe { alloc_iterator(array, Some(prototype.get_nanbox_f64())) }
 }
 

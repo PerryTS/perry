@@ -29,9 +29,9 @@ const JSON_MAP: &str = r#"
     class D { yy = 2; }
     const d = new D();
     const json: any = { meshes: [d], nodes: [d] };
-    const type = String(Math.random());
-    const a = String(Math.random());
-    const b = String(Math.random());
+    const type = String(process.argv[2]);
+    const a = String(process.argv[2]);
+    const b = String(process.argv[2]);
     PRE
     json[KEY].map((x: any) => console.log(x.yy));
 "#;
@@ -42,9 +42,9 @@ const REGISTRY: &str = r#"
     const d = new D();
     const reg: any = {};
     reg["mesh:0"] = [d];
-    const type = String(Math.random());
+    const type = String(process.argv[2]);
     const i = Math.floor(Math.random() * 3);
-    const a = String(Math.random());
+    const a = String(process.argv[2]);
     PRE
     reg[KEY].forEach((x: any) => console.log(x.yy));
 "#;
@@ -54,9 +54,9 @@ const STORE: &str = r#"
     class D { yy = 2; }
     const d = new D();
     const o: any = { name: d };
-    const prefix = String(Math.random());
-    const a = String(Math.random());
-    const v = JSON.parse(String(Math.random()));
+    const prefix = String(process.argv[2]);
+    const a = String(process.argv[2]);
+    const v = JSON.parse(String(process.argv[2]));
     PRE
     o[KEY] = v;
     console.log(o.name.yy);

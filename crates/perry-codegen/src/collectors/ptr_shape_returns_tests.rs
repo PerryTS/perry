@@ -286,6 +286,7 @@ fn call_to_a_return_shape_producer_is_provenance() {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
         },
         store_x(20),
@@ -334,6 +335,7 @@ fn method_call_result(receiver_id: u32, result_id: u32) -> Stmt {
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     }
 }
@@ -636,6 +638,7 @@ fn imported_return_shape_is_provenance_by_exact_local_binding() {
                     args: Vec::new(),
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             },
             store_x(local_id),
@@ -1066,6 +1069,7 @@ fn producer_whose_local_also_escapes_gets_no_fact() {
                 args: vec![Expr::LocalGet(1)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
             Stmt::Return(Some(Expr::LocalGet(1)), 0),
         ],
@@ -1197,6 +1201,7 @@ fn indirect_callee_is_not_seeded() {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
         },
         store_x(30),
@@ -1231,6 +1236,7 @@ fn call_seeded_candidate_still_obeys_containment() {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
         },
         // `r.nope` is not a declared field of `C`.
@@ -1399,6 +1405,7 @@ fn call_and_store(bind: u32, callee: Expr) -> Vec<Stmt> {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
         },
         store_x(bind),
@@ -1426,6 +1433,7 @@ fn iife_module(extra_iife_stmts: Vec<Stmt>) -> Module {
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
         0,
     ));
@@ -1448,6 +1456,7 @@ fn iife_module(extra_iife_stmts: Vec<Stmt>) -> Module {
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     }];
     hir

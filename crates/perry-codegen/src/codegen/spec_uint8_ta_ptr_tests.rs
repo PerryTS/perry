@@ -169,6 +169,7 @@ fn specialized_clone_ir(
                 .collect(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ]);
     let opts = CompileOptions {

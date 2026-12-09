@@ -419,6 +419,7 @@ fn a_call_in_the_body_keeps_the_back_edge_poll() {
                 args: vec![Expr::Number(1.0)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             })],
         ),
     );

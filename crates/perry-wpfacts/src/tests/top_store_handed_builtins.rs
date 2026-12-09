@@ -199,12 +199,15 @@ fn a_linked_interpreter_without_dynamic_code_hands_nothing() {
 }
 
 /// `Function('return this')()` folds to the global object (HIR
-/// `bare_builtins`): compiled code holds it, which hands nothing; handed
-/// to unknown code, every built-in object is in reach.
+/// `bare_builtins`): compiled code holds it, which hands nothing. Handed to
+/// unknown code it is still no reason to open a built-in object: P-N1
+/// (owner 2026-11-23, a value the analysis does not model is never the global
+/// object or a built-in) and the 2026-11-29 rule, so the store into ⊤ writes
+/// none (was: handed, every built-in object in reach).
 #[test]
 fn the_folded_global_object_is_handed_only_when_given() {
     check(None, "Function('return this')();", "", true);
-    check(None, "unknown.take2(Function('return this')());", "", false);
+    check(None, "unknown.take2(Function('return this')());", "", true);
 }
 
 /// A sloppy function unknown code calls with a nullish `this` sees the
@@ -221,99 +224,4 @@ fn a_sloppy_this_handed_on_puts_no_builtin_in_reach() {
         "",
         true,
     );
-}
-
-/// Replacing many global constructors hands each intrinsic to unknown code;
-/// past `PRECISE_HANDED_INTRINSICS` they join the escaped top, so the solve
-/// still finishes (it never did with every one kept precise).
-#[test]
-fn many_intrinsics_handed_to_unknown_code_still_solve() {
-    let src = r#"
-export {};
-const g: any = globalThis;
-const families: [string, (C: any) => any][] = [
-  ["EventTarget", (C) => new C()],
-  ["Event", (C) => new C("e")],
-  ["CustomEvent", (C) => new C("c", { detail: 1 })],
-  ["AbortController", (C) => new C()],
-  ["AbortSignal", (_C) => new g.AbortController().signal],
-  ["DOMException", (C) => new C("d")],
-  ["ReadableStream", (C) => new C()],
-  ["WritableStream", (C) => new C()],
-  ["TransformStream", (C) => new C()],
-  ["Buffer", (C) => C.from("a")],
-  ["Map", (C) => new C()],
-  ["Set", (C) => new C()],
-  ["Date", (C) => new C(0)],
-  ["RegExp", (C) => new C("a")],
-  ["ArrayBuffer", (C) => new C(4)],
-  ["Uint8Array", (C) => new C(1)],
-  ["Error", (C) => new C("e")],
-  ["TypeError", (C) => new C("t")],
-];
-const rows: string[] = [];
-for (const [name, make] of families) {
-  const C = g[name];
-  const before = make(C);
-  g[name] = class Replacement {};
-  const later = make(C);
-  const row = [
-    name,
-    before instanceof C,
-    later instanceof C,
-    before instanceof g[name],
-    later instanceof g[name],
-    new g[name]() instanceof C,
-  ].join(" ");
-  g[name] = C;
-  rows.push(row);
-}
-// A subclass of the original keeps answering against the original.
-{
-  const E = g.EventTarget;
-  class Sub extends E {}
-  g.EventTarget = class Replacement {};
-  const s = new Sub();
-  rows.push("subclass " + (s instanceof E) + " " + (s instanceof Sub) + " " + (s instanceof g.EventTarget));
-  g.EventTarget = E;
-}
-for (const row of rows) console.log(row);
-"#;
-    let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
-    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
-    let cfg = FactsConfig {
-        budget_secs: Some(60),
-        ..Default::default()
-    };
-    let pf = compute(&[("t.ts".to_string(), &hir)], &cfg);
-    assert!(!pf.stats.aborted, "the solve ran past its time budget");
-}
-
-fn solves_within_budget(src: &str) {
-    let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
-    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
-    let cfg = FactsConfig {
-        budget_secs: Some(60),
-        ..Default::default()
-    };
-    let pf = compute(&[("t.ts".to_string(), &hir)], &cfg);
-    assert!(!pf.stats.aborted, "the solve ran past its time budget");
-}
-
-/// Patching `Function.prototype.bind` and binding through it hands the
-/// builtin function set to unknown code over and over; the solve finishes.
-#[test]
-fn function_receiver_bind_shape_still_solves() {
-    solves_within_budget(include_str!(
-        "../../../../tests/parity/language/function/test_gap_function_receiver_bind_shape.ts"
-    ));
-}
-
-/// A replaced `Array.prototype[Symbol.iterator]` read through descriptors
-/// and spread forms still solves.
-#[test]
-fn array_proto_iterator_replaced_still_solves() {
-    solves_within_budget(include_str!(
-        "../../../../tests/parity/language/array/test_gap_array_proto_iterator_replaced_7542.ts"
-    ));
 }

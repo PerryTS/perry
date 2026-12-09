@@ -388,3 +388,53 @@ impl SetTable {
         self.more = Default::default();
     }
 }
+
+/// A rule's "done" set whose every probe is solve work (BOUND1 R-WORK, I4): a
+/// duplicate probe costs a hash lookup, so it is counted like a delivery. The
+/// count is read by `Model::work_total`; the members are the plain set.
+#[derive(Debug)]
+pub struct ProbeSet<T> {
+    set: FxHashSet<T>,
+    probes: Cell<u64>,
+}
+
+impl<T> Default for ProbeSet<T> {
+    fn default() -> Self {
+        ProbeSet {
+            set: FxHashSet::default(),
+            probes: Cell::new(0),
+        }
+    }
+}
+
+impl<T: std::hash::Hash + Eq> ProbeSet<T> {
+    /// `FxHashSet::insert`, one probe.
+    pub fn insert(&mut self, k: T) -> bool {
+        self.probes.set(self.probes.get() + 1);
+        self.set.insert(k)
+    }
+    /// `FxHashSet::contains`, one probe.
+    pub fn contains(&self, k: &T) -> bool {
+        self.probes.set(self.probes.get() + 1);
+        self.set.contains(k)
+    }
+    /// Probes made so far.
+    pub fn probes(&self) -> u64 {
+        self.probes.get()
+    }
+}
+
+impl<T> std::ops::Deref for ProbeSet<T> {
+    type Target = FxHashSet<T>;
+    fn deref(&self) -> &FxHashSet<T> {
+        &self.set
+    }
+}
+
+impl<'a, T> IntoIterator for &'a ProbeSet<T> {
+    type Item = &'a T;
+    type IntoIter = std::collections::hash_set::Iter<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.set.iter()
+    }
+}

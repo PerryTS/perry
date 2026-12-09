@@ -6,9 +6,8 @@ crate::perry_thread_local! {
 }
 /// A field of the per-thread record of frame-marked stacks
 /// ([`crate::exception::marks::CatchStacks`]).
-static PRIVATE_MEMBER_ACCESS_HINTS: crate::exception::marks::CatchStackKey<
-    PrivateMemberAccessHint,
-> = crate::exception::marks::CatchStackKey::new(|stacks| &stacks.private_member_access_hints);
+static PRIVATE_MEMBER_ACCESS_HINTS: crate::exception::marks::CatchStackKey<PrivateMemberAccessHint> =
+    crate::exception::marks::CatchStackKey::new(|stacks| &stacks.private_member_access_hints);
 
 #[derive(Clone)]
 pub(crate) struct PrivateMemberAccessHint {

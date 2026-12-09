@@ -115,11 +115,14 @@ impl Lex {
 /// unsummarizable function captured.
 ///
 /// A DEADARM guard (one an arm's `live` node holds or fills,
-/// `Model::arm_live`) is control, not data: it adds only `from -> dst`
-/// (its `dst` once its `from` is derived), never its holder's or its
-/// `dst`'s other fields, and the `live` nodes themselves never join. A
-/// parameter-tested arm then derives nothing it would not derive without
-/// the gate; its gated reads of shared sources stay shared.
+/// `Model::arm_live`) is control, not data: it adds only its `dst`, once
+/// its `from` or its holder is derived, never its holder's or `from`'s
+/// other fields. An arm whose test (or enclosing arm) is derived then has
+/// a `live` node per run, and its gated reads of shared sources are per
+/// run too (`from` stays shared): a run whose own test never selects the
+/// arm reads nothing there (ECMA-262 14.6.2, per call). A get trap's
+/// `if (typeof key === "symbol") return v;` returns `v` only from the runs
+/// of a key that may be a Symbol (rule PXGET).
 fn slice(
     m: &Model,
     ix: &Index,
@@ -130,11 +133,7 @@ fn slice(
 ) -> Vec<NodeId> {
     let fi = &m.funcs[f as usize];
     let ok = |y: NodeId| {
-        y != NO_NODE
-            && m.node_fn[y as usize] == f
-            && y != fi.args_all
-            && !pinned.contains(&y)
-            && !m.arm_live.contains(&y)
+        y != NO_NODE && m.node_fn[y as usize] == f && y != fi.args_all && !pinned.contains(&y)
     };
     let dead_arm = |h: NodeId, c: &Cons| match c {
         Cons::Guard { from, dst, .. } => {
@@ -172,8 +171,9 @@ fn slice(
         for &y in node.succ.iter() {
             add(y, &mut d, &mut work);
         }
-        for c in &node.cons {
-            if dead_arm(x, c).is_some() {
+        for c in node.cons.iter() {
+            if let Some((_, dst)) = dead_arm(x, c) {
+                add(dst, &mut d, &mut work);
                 continue;
             }
             let (ns, ks) = cons_fields(c);

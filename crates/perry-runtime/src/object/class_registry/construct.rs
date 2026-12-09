@@ -263,7 +263,8 @@ unsafe fn construct_function_impl(
         if (module == "http"
             && matches!(
                 method.as_str(),
-                "OutgoingMessage"
+                "Server"
+                    | "OutgoingMessage"
                     | "Agent"
                     | "ClientRequest"
                     | "IncomingMessage"
@@ -728,13 +729,11 @@ unsafe fn construct_registered_class_ref_entry(
     // newTarget that is no class (`Reflect.construct(C, [], function F() {})`):
     // the instance's [[Prototype]] is `F.prototype`, read before the birth
     // (the read may allocate) and installed before the constructor body runs.
-    // A class evaluation's `prototype` is its own, never the one its shared
-    // template id names, so its newTarget is read like any other object.
-    let custom_proto = (new_target_class_id(new_target).is_none()
-        || is_class_object_value(new_target))
-    .then(|| constructor_prototype_bits(new_target))
-    .flatten()
-    .map(|bits| scope.root_nanbox_u64(bits));
+    let custom_proto = new_target_class_id(new_target)
+        .is_none()
+        .then(|| constructor_prototype_bits(new_target))
+        .flatten()
+        .map(|bits| scope.root_nanbox_u64(bits));
     let inst = allocate_class_instance(instance_cid, birth_args).0;
     // #2768: a registered-class constructor reached through this path — static
     // `new ClassName()`, a first-class ClassRef `new`, or `Reflect.construct`
@@ -856,7 +855,7 @@ fn new_target_prototype_get(new_target: f64) -> Option<f64> {
     ))
 }
 
-fn constructor_prototype_bits(new_target: f64) -> Option<u64> {
+pub(crate) fn constructor_prototype_bits(new_target: f64) -> Option<u64> {
     let Some(proto) = new_target_prototype_get(new_target) else {
         return global_object_prototype_bits();
     };

@@ -25,7 +25,7 @@
 //! independent of this file.
 
 use std::cell::RefCell;
-use std::io::{self, Write};
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -835,7 +835,7 @@ fn call_write_value(output: f64, text: &str) {
         }
         return;
     }
-    let stdout = io::stdout();
+    let stdout = perry_runtime::agent_state::stdio::stdout();
     let mut h = stdout.lock();
     let _ = h.write_all(text.as_bytes());
     let _ = h.flush();
@@ -1405,7 +1405,7 @@ pub extern "C" fn js_readline_question(
         return undefined();
     }
     if !prompt.is_empty() {
-        let stdout = io::stdout();
+        let stdout = perry_runtime::agent_state::stdio::stdout();
         let mut h = stdout.lock();
         let _ = h.write_all(prompt.as_bytes());
         let _ = h.flush();

@@ -41,18 +41,20 @@ fn object_values_as_a_value_call_holds_no_inherited_member() {
     assert_eq!(inner_escape("(0, Object.values)({ a: { k: 1 } })[0]"), None);
 }
 
-/// Control: an own value that is `Object` itself is still a value, and the
-/// store into it may set `Object.__proto__`.
+/// An own value that is `Object` itself is still a value; a store into it
+/// reads by name only (owner 2026-11-24 #1, E20 dropped; DEC 250): nothing
+/// escapes (was E6).
 #[test]
 fn an_own_value_that_is_a_builtin_still_gives_a_prototype() {
     let e = inner_escape("Object.values({ a: Object })[0]");
-    assert!(e.as_deref().is_some_and(|e| e.contains("E6")), "{e:?}");
+    assert_eq!(e, None);
 }
 
-/// Control: a computed read is a [[Get]] that walks the chain; it may find
-/// Object.prototype's members, and the store into one gives it a prototype.
+/// A computed read is a [[Get]] that walks the chain and may find
+/// Object.prototype's members; the runtime reads those by name only
+/// (owner 2026-11-24 #1, E20 dropped): nothing escapes (was E6).
 #[test]
 fn a_computed_read_still_finds_inherited_members() {
     let e = inner_escape("({ a: { k: 1 } } as any)[String(Math.random())]");
-    assert!(e.as_deref().is_some_and(|e| e.contains("E6")), "{e:?}");
+    assert_eq!(e, None);
 }

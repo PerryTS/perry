@@ -68,11 +68,11 @@ fn regexp_source_replace_beside_typed_array_constructors() {
     assert!(ok, "globalThis.g.m(): {v}");
 }
 
-/// Named control: a computed-key store onto the constructor may define
-/// `replace`; the call of what it reads gives `o` to the stored function,
-/// which the analysis must not prove.
+/// The stored arrow is the identity: it calls nothing and writes nothing, so
+/// the call of the static it reads hands `o` to no one and the proof holds
+/// (the solver reads the written value, which is exact).
 #[test]
-fn a_written_static_is_read_as_written() {
+fn a_written_identity_static_keeps_the_proof() {
     let src = "class K { m(): number { return 1; } }
         const o: any = { k: new K() };
         const T: any = { Int16Array: Int16Array };
@@ -83,5 +83,28 @@ fn a_written_static_is_read_as_written() {
         console.log(r, s.length);
         console.log(/*A*/ o.k.m());";
     let (ok, v) = proven(src, "m", true);
-    assert!(!ok, "o.k.m() must stay unproven: {v}");
+    assert!(ok, "o.k.m() stays proven: {v}");
+}
+
+/// Named control: a computed-key store onto the constructor may define
+/// `replace`; the call of what it reads gives `o` to the stored function.
+/// The solver uses the written value (TESTRULE1 B4): this function rewrites
+/// `o.k`, so `o.k.m()` is a two-target site (T0Set: K::m or the literal's
+/// m), not the monomorphic call the identity arrow keeps.
+#[test]
+fn a_written_static_is_read_as_written() {
+    let src = "class K { m(): number { return 1; } }
+        const o: any = { k: new K() };
+        const T: any = { Int16Array: Int16Array };
+        const key: any = process.argv[2];
+        (T.Int16Array as any)[key] = (x: any) => { x.k = { m() { return 2; } }; return x; };
+        const s = /a(b)/.source.replace(\"b\", \"c\");
+        const r = (T.Int16Array as any).replace(o);
+        console.log(r, s.length);
+        console.log(/*A*/ o.k.m());";
+    let (ok, v) = proven(src, "m", true);
+    assert!(
+        ok && v.contains("T0Set"),
+        "o.k.m() is K::m or the stored literal's m: {v}"
+    );
 }

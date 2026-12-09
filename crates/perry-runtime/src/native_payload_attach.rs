@@ -91,6 +91,23 @@ pub(crate) fn attach_external_rooted(
     link_cell(obj, cell.get(), external_bytes);
 }
 
+/// Attach HTTP's net transport. The cell lives on a private record when
+/// the receiver already has a primary family. Completions always name the
+/// constructor receiver. Both the record and receiver stay live across GC.
+pub(crate) fn attach_transport_rooted(
+    owner: &crate::gc::RuntimeHandle<'_>,
+    holder: &crate::gc::RuntimeHandle<'_>,
+    resource: *mut c_void,
+    type_id: u64,
+    vtable: &'static PayloadVTable,
+    bytes: usize,
+) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cell = new_external_cell(resource, type_id, vtable, "Server", true).root(&scope);
+    store_payload_word(holder, cell.get());
+    link_cell_with_callbacks(owner, cell.get(), bytes, false);
+}
+
 /// The encoded native handle stored under a layout's private payload key.
 #[derive(Clone, Copy)]
 pub struct PayloadCell(u64);
@@ -195,16 +212,28 @@ pub(super) fn link_cell(
     payload: PayloadCell,
     external_bytes: usize,
 ) {
+    link_cell_with_callbacks(obj, payload, external_bytes, true);
+}
+
+fn link_cell_with_callbacks(
+    obj: &crate::gc::RuntimeHandle<'_>,
+    payload: PayloadCell,
+    external_bytes: usize,
+    owner_callbacks: bool,
+) {
     let cell =
         (payload.0 & crate::value::POINTER_MASK) as *mut crate::native_handle::NativeHandleHeader;
     let links_owner = unsafe { (*cell).flags } & crate::native_payload::CALLBACK_STORAGE != 0;
     if links_owner {
         obj.with_mut_ptr::<ObjectHeader, _>(|obj| unsafe {
             let owner = crate::value::js_nanbox_pointer(obj as i64).to_bits();
+            crate::gc::satb_pre_store(std::ptr::addr_of!((*cell).owner) as *const u64);
             // GC_STORE_AUDIT(BARRIERED): malloc cell -> nursery owner.
             (*cell).owner = owner;
-            if let Some(state) = raw_js_state(obj) {
-                store_callbacks(cell, raw_field(state, b"callbacks"));
+            if owner_callbacks {
+                if let Some(state) = raw_js_state(obj) {
+                    store_callbacks(cell, raw_field(state, b"callbacks"));
+                }
             }
             #[cfg(test)]
             if callback_sabotage("barrier") {

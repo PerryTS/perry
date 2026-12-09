@@ -49,8 +49,8 @@ mod closure_call_arity_tests;
 mod console_promise;
 pub(crate) mod field_read_call;
 pub(crate) use console_promise::{
-    emit_method_args_buffer, emit_native_method_str_dispatch, lower_split_method_call,
-    try_lower_optional_method_call,
+    call_naming_callee, emit_method_args_buffer, emit_native_method_str_dispatch,
+    lower_split_method_call, try_lower_optional_method_call,
 };
 /// Rooting and evaluation-order coverage for the `console.*` arms slice 6
 /// repaired (#7649) — see the module header for why these assert on IR.
@@ -694,6 +694,18 @@ pub(crate) fn lower_call(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> R
     // P2: a typed method call enters `M$sig`.
     if let Some(value) =
         crate::codegen::signature_entry::try_lower_typed_method_call(ctx, callee, args)?
+    {
+        return Ok(value);
+    }
+    // HASOWN6: a call the facts prove is `hasOwnProperty.call(a0, a1)`.
+    if let Some(value) = crate::expr::method_site::try_lower_proven_has_own_call(ctx, callee, args)?
+    {
+        return Ok(value);
+    }
+    // OHOP: a call the facts prove is `Object.prototype.hasOwnProperty` on
+    // its receiver.
+    if let Some(value) =
+        crate::expr::method_site::try_lower_proven_has_own_method(ctx, callee, args)?
     {
         return Ok(value);
     }

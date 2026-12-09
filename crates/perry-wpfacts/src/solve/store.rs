@@ -318,6 +318,16 @@ impl Model {
                     }
                 }
             }
+            // DEL-SYM-WALK: a key that holds Symbols only (no object, whose
+            // ToPrimitive may give a String, no other primitive) deletes a
+            // Symbol-keyed property alone (`Cons::DeleteSym`). A key that
+            // grows past Symbols takes the rules below as well (their own
+            // done-tags). `PERRY_FACTS_DELSYM=0`: off.
+            None if del_sym_walk_on() && kn.pts.is_empty() && kn.prim == prim::SYMBOL => {
+                if self.keyed_done.insert((n, o, 6)) {
+                    self.cons(o, Cons::DeleteSym { reason });
+                }
+            }
             None if enum_subject => {
                 if self.keyed_done.insert((n, o, 5)) {
                     self.cons(o, Cons::DeleteEnum { reason });
@@ -664,6 +674,9 @@ impl Model {
             let region = self.thrown;
             return self.proxy_store(p, key, src, site, region);
         }
+        // Rule EE-STORE: a write into an emitter's runtime map reaches its
+        // listener cells.
+        builtins::ee_store(self, t, key, src, site);
         // A host object of strings (`process.env`): the runtime's [[Set]]
         // hook (`process_env_set_field` -> `js_setenv`) runs before any
         // other step and stores ToString(v), never `v` (a program
@@ -699,6 +712,7 @@ impl Model {
         // (`Model::rest_elem_node`), or a store under one constant index
         // (`Cons::StoreIndexed`): an element store, into index slot `i` of
         // a rest array.
+        let given = key;
         let slot = match key {
             Key::Named(a) => self.index_slot_atom(a),
             _ => None,
@@ -726,6 +740,14 @@ impl Model {
             (None, None) => key,
         };
         let slot = slot.filter(|_| self.is_index_exact(t));
+        // HOSTINDEX: [[Set]] on a legacy platform object that is the
+        // receiver runs its indexed or named setter (WebIDL §3.9.3).
+        if self.store_recv.is_none_or(|r| r == t)
+            && !self.own_define_site(site)
+            && crate::host::legacy::store(self, t, given, src)
+        {
+            return;
+        }
         // A class private field: what its class's code stores (`private_field`);
         // on an object of this unit, its own field too.
         if let Key::Named(a) = key {
@@ -912,7 +934,7 @@ impl Model {
             if builtins::global_object(self, t)
                 && (builtins::global_user_key(self, &self.atoms[a as usize])
                     || builtins::program_global_fn(self, &self.atoms[a as usize]))
-                && !builtins::native_written(self, t, a)
+                && !builtins::native_written_but_program_accessor(self, t, a)
             {
                 let g = self.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                 let f = builtins::global_field(self, g, a);
@@ -1062,13 +1084,12 @@ impl Model {
         if !theirs {
             self.census_store_ctx(Some((site, self.store_at)));
             if !builtins::builtin_function(self, t) {
-                builtins::note_native_data_write(
-                    self,
-                    t,
-                    Some(wkey),
-                    &what,
-                    builtins::WriteValue::Value(src),
-                );
+                let value = if self.non_enumerable_define(site) {
+                    builtins::WriteValue::NonEnumerable(src)
+                } else {
+                    builtins::WriteValue::Value(src)
+                };
+                builtins::note_native_data_write(self, t, Some(wkey), &what, value);
             }
             self.census_store_ctx(None);
         }
@@ -1082,8 +1103,9 @@ impl Model {
         // OPTIMISTIC (owner 2026-11-16): an unknown string key of a store is
         // never "__proto__" (DECISIONS 217, as for computed reads). Only a
         // key whose KNOWN strings include it runs the setter.
-        if key.is_any() && !num_only && !json_key && self.key_names_known_str(key, "__proto__")
-            || matches!(key, Key::Named(a) if self.atoms[a as usize] == "__proto__")
+        if (key.is_any() && !num_only && !json_key && self.key_names_known_str(key, "__proto__")
+            || matches!(key, Key::Named(a) if self.is_proto_key(Key::Named(a))))
+            && !self.own_define_site(site)
         {
             self.super_relink.insert(t);
             // SKINROOT11: a same-key copy's `__proto__` case is its own
@@ -1466,11 +1488,7 @@ impl Model {
             Key::Named(a) => {
                 // A BD-A define of a non-enumerable key makes no for-in key
                 // (`field_r`, as a method definition).
-                let hidden = self
-                    .stores
-                    .get(site as usize)
-                    .and_then(|s| s.define_attrs)
-                    .is_some_and(|attrs| attrs & perry_abi::LAYOUT_KEY_NON_ENUMERABLE != 0);
+                let hidden = self.non_enumerable_define(site);
                 let f = match slot {
                     Some(i) => self.index_slot(t, i),
                     None if hidden => self.field_r(t, a),
@@ -1487,15 +1505,34 @@ impl Model {
                     let w = match self.toks[t as usize] {
                         TokKind::ClassObj(_) => self.class_writers.entry((tm, a)),
                         TokKind::Proto(_) => self.proto_writers.entry((tm, a)),
-                        _ => self.writers.entry((tm, a)),
+                        _ => {
+                            let key = &self.atoms[a as usize];
+                            if key != crate::model::NUM_KEY
+                                && key != crate::model::ELEM
+                                && !crate::solve::numeric_key(key)
+                            {
+                                if let Some(tpl) = self.tmpls.get_mut(tm as usize) {
+                                    tpl.named_writes = true;
+                                }
+                            }
+                            self.writers.entry((tm, a))
+                        }
                     }
                     .or_default();
                     if ctor {
+                        // The birth sites stay a short list: its scan is work.
+                        if !self.work_sabotage {
+                            self.work.set(self.work.get() + 1 + w.ctor.len() as u64);
+                        }
                         if !w.ctor.contains(&site) {
                             w.ctor.push(site);
                         }
-                    } else if !w.post.contains(&site) {
-                        w.post.push(site);
+                    } else {
+                        // One set probe.
+                        if !self.work_sabotage {
+                            self.work.set(self.work.get() + 1);
+                        }
+                        w.post.insert(site);
                     }
                     // A store effect's key exists in the defining unit's layout.
                     // A rule 3 store (`gen::proto_first`) makes its key on the
@@ -1550,9 +1587,11 @@ impl Model {
                     if birth {
                         w.ctor.push(site);
                     } else {
-                        if !w.post.contains(&(site, key)) {
-                            w.post.push((site, key));
+                        // One set probe.
+                        if !self.work_sabotage {
+                            self.work.set(self.work.get() + 1);
                         }
+                        w.post.insert((site, key));
                         // A store effect (DECISIONS 188): its defining unit
                         // opens the key set, performing it.
                         if !effect {
@@ -1688,9 +1727,24 @@ impl Model {
         !self.wl.is_empty()
     }
 
+    fn non_enumerable_define(&self, site: SiteId) -> bool {
+        self.hidden_data_defines.contains(&site)
+            || self
+                .stores
+                .get(site as usize)
+                .and_then(|s| s.define_attrs)
+                .is_some_and(|attrs| attrs & perry_abi::LAYOUT_KEY_NON_ENUMERABLE != 0)
+    }
+
     pub(super) fn define_site(&self, site: SiteId) -> bool {
         self.stores
             .get(site as usize)
             .is_some_and(|s| s.desc.starts_with("defineProperty"))
     }
+}
+
+/// DEL-SYM-WALK (`Model::delete_keyed`): `PERRY_FACTS_DELSYM=0` turns it off.
+fn del_sym_walk_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_DELSYM").as_deref() != Ok("0"))
 }

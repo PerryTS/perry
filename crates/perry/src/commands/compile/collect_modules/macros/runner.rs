@@ -85,6 +85,9 @@ pub(super) fn execute(
         .env_remove("PERRY_SOURCE_ROOT_TARGET")
         .env_remove("PERRY_FACTS_ONLY")
         .env_remove("PERRY_FACTS_DUMP")
+        // The runner is a program the parent executes: a parent that stops
+        // after collection still needs it linked.
+        .env_remove("PERRY_COLLECT_ONLY")
         .env_remove("PERRY_LINK_PAD")
         .env_remove("PERRY_EXTRA_LINK_ARGS")
         .stdout(logs.try_clone()?)

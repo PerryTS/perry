@@ -1,0 +1,1 @@
+- wpfacts: `new I(..)` of a host interface whose manifest declares its construct `open` (`new Blob(parts)`) no longer panics ("interpretable() refused open"). Unknown code makes the object, so it is the unknown constructor's construct; `super(..)` into it is a super call of an unknown parent. The declaration is never interpreted, as for an `open` host method.

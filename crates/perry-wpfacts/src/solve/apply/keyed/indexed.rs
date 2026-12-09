@@ -193,23 +193,22 @@ impl Model {
                 // OrdinarySet (10.1.9) writes the one property: each name
                 // as above, the Symbol-keyed one, which no String name
                 // spells, under the any-Symbol shape (`any_symbol_shape`).
-                let sym_part = shape == 0
-                    && !obj_key
-                    && toks.is_empty()
-                    && prim & prim::SYMBOL != 0
-                    && prim & (prim::NUM | prim::BIGINT) == 0
-                    && (prim & prim::STR == 0 || strs != STRS_TOP)
-                    && !any_prefix;
-                let not_str =
-                    obj_key || prim & prim::BIGINT != 0 || (prim & prim::SYMBOL != 0 && !sym_part);
-                // ECMA-262 7.1.19: a key that is a Number or a BigInt and
-                // nothing else (no String, no Symbol, no object, not ⊤) is
-                // ToString of one: decimal digits, never a non-digit name.
-                // Its store is the `DIGITS` key's (`store_into`); a key
-                // that later holds more stores the Any key as well.
-                let digits = (toks.is_empty() || ret_node)
-                    && prim & prim::BIGINT != 0
-                    && prim & !(prim::NUM | prim::BIGINT) == 0;
+                // ORDERFIX3: OrdinarySet (10.1.9) writes the one property
+                // ToPropertyKey (7.1.19) gives, so a key of several kinds
+                // writes, kind by kind, what a key of each kind alone writes:
+                // the Symbol part, the BigInt part (digits), the String part
+                // (names, entries, the any-String shape) are separate stores,
+                // never one any-key store for their union. A delta that
+                // brings Symbol and String together then stores what two
+                // deltas bringing them one by one store (worklist order).
+                // Only an object key without a known ToPrimitive result (⊤,
+                // a marker) keeps the any-key store.
+                let sym_part = shape == 0 && !obj_key && prim & prim::SYMBOL != 0;
+                let not_str = obj_key || (shape != 0 && prim & prim::SYMBOL != 0);
+                // ECMA-262 7.1.19: a BigInt key is ToString of one: decimal
+                // digits, never a non-digit name. Its store is the `DIGITS`
+                // key's (`store_into`), whatever else the key holds.
+                let digits = prim & prim::BIGINT != 0;
                 let any =
                     not_str || (prim & prim::STR != 0 && strs_unrestricted(strs)) || any_prefix;
                 // An Any store under no shape or the any-String shape (this
@@ -252,8 +251,41 @@ impl Model {
                     true => (2, self.any_string_shape()),
                     false => (0, shape),
                 };
-                if sym_part {
+                // Rule SYM-ID (DECISIONS 243 (6)): Symbols of known identity
+                // (`Model::known_syms`) write the properties those keys name
+                // (10.1.9 OrdinarySet: property P only), one named store
+                // each; one of unknown identity, the any-Symbol shape.
+                let sym_ids = match sym_part {
+                    true => self.known_syms(n),
+                    false => None,
+                };
+                if let Some(atoms) = sym_ids {
+                    for a in atoms {
+                        if self.str_store_done.insert((n, o, src, site, a)) {
+                            self.cons(
+                                o,
+                                Cons::Store {
+                                    key: Key::Named(a),
+                                    src,
+                                    site,
+                                    region,
+                                },
+                            );
+                        }
+                    }
+                } else if sym_part {
                     if self.index_store_done.insert((n, o, src, site, 6)) {
+                        if self.prov.is_some()
+                            && crate::provenance::env("PERRY_FACTS_WHY_SYMREAD").is_some()
+                        {
+                            eprintln!(
+                                "WHY SYMSTORE n{n} [{}|{}] obj=t{o} src=n{src} syms={} work={}",
+                                self.labels.get(n as usize).copied().unwrap_or("?"),
+                                self.why_fn(n),
+                                self.nodes[n as usize].syms,
+                                self.work.get()
+                            );
+                        }
                         let key = Key::Any(self.any_symbol_shape());
                         self.cons(
                             o,
@@ -265,7 +297,8 @@ impl Model {
                             },
                         );
                     }
-                } else if digits {
+                }
+                if digits {
                     if self.index_store_done.insert((n, o, src, site, 5)) {
                         let key = self.digits_key();
                         self.cons(
@@ -278,7 +311,8 @@ impl Model {
                             },
                         );
                     }
-                } else if any && self.index_store_done.insert((n, o, src, site, kind)) {
+                }
+                if any && self.index_store_done.insert((n, o, src, site, kind)) {
                     // Diagnostic (off: one flag read): why a store keeps the any key.
                     if shape == 0 && crate::derive::why_indexed() {
                         let f = self

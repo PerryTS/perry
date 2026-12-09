@@ -45,9 +45,8 @@ fn accessor(
     let getter = scope.root_nanbox_f64(get.map_or_else(undefined, |id| method(id, function_proto)));
     let setter = scope.root_nanbox_f64(set.map_or_else(undefined, |id| method(id, function_proto)));
     let descriptor = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-    let descriptor = scope.root_nanbox_f64(
-        descriptor.with_mut_ptr::<crate::ObjectHeader, _>(|descriptor| boxed(descriptor)),
-    );
+    let descriptor =
+        scope.root_nanbox_f64(boxed(descriptor.get_raw_mut_ptr::<crate::ObjectHeader>()));
     define(
         descriptor.get_nanbox_f64(),
         "get",
@@ -119,16 +118,9 @@ pub extern "C" fn perry_host_wasm_intrinsic_new_v2(
         let constructor = scope.root_raw_mut_ptr(crate::object::alloc_builtin_constructor(
             constructors::identity(kind as u8),
         ));
-        constructor.with_mut_ptr::<crate::closure::ClosureHeader, _>(|constructor| {
-            crate::closure::closure_set_static_prototype(
-                constructor as usize,
-                parent.get_nanbox_u64(),
-            )
-        });
-        let constructor = scope.root_nanbox_f64(
-            constructor
-                .with_mut_ptr::<crate::closure::ClosureHeader, _>(|constructor| boxed(constructor)),
-        );
+        let raw = constructor.get_raw_mut_ptr::<crate::closure::ClosureHeader>();
+        crate::closure::closure_set_static_prototype(raw as usize, parent.get_nanbox_u64());
+        let constructor = scope.root_nanbox_f64(boxed(raw));
         define(
             constructor.get_nanbox_f64(),
             "name",
@@ -273,9 +265,8 @@ pub extern "C" fn perry_host_wasm_namespace_new_v2(
             .map(|bits| scope.root_nanbox_u64(*bits))
             .collect();
         let namespace = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-        let namespace = scope.root_nanbox_f64(
-            namespace.with_mut_ptr::<crate::ObjectHeader, _>(|namespace| boxed(namespace)),
-        );
+        let namespace =
+            scope.root_nanbox_f64(boxed(namespace.get_raw_mut_ptr::<crate::ObjectHeader>()));
         crate::object::js_object_set_prototype_of(
             namespace.get_nanbox_f64(),
             object_proto.get_nanbox_f64(),
@@ -330,7 +321,7 @@ pub extern "C" fn perry_host_wasm_native_install_v2() -> bool {
     true
 }
 
-thread_local! {static INSTALLED:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+crate::perry_thread_local! {static INSTALLED:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
 pub(super) fn installed() -> bool {
     INSTALLED.with(std::cell::Cell::get)
 }

@@ -60,6 +60,7 @@ fn tdz_finally_allocates_on_normal_and_exception_paths() {
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         })],
         catch: None,
         finally: Some(vec![

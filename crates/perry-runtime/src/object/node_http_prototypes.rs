@@ -370,6 +370,7 @@ fn method_info(name: &str) -> *const crate::closure::JsFunctionInfo {
                 crate::object::MetaReason::HttpPrototypes,
             );
             if !meta.is_null() {
+                crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
                 (*meta).native_state = nop.get_nanbox_u64();
                 crate::gc::runtime_write_barrier_slot(
                     meta as usize,
@@ -612,7 +613,7 @@ extern "C" fn http_getter_thunk(
 }
 
 #[rustfmt::skip] crate::realm_decl! { info crate::fn_info!(export static IM_CONNECTION_GET_INFO = crate::object::node_http_prototypes::im_connection_get, 0; with_flags(crate::closure::FN_NON_CONSTRUCTOR)); realm { "node:http.IncomingMessage.prototype.connection.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_connection_get_name_metadata); } }
-#[rustfmt::skip] crate::realm_decl! { info crate::fn_info!(export static IM_HEADERS_GET_INFO = crate::object::node_http_prototypes::im_headers_get, 0; with_flags(crate::closure::FN_NON_CONSTRUCTOR)); realm { "node:http.IncomingMessage.prototype.headers.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_headers_get_name_metadata); } }
+#[rustfmt::skip] crate::realm_decl! { info crate::fn_info!(export static IM_HEADERS_GET_INFO = crate::object::node_http_prototypes::im_headers_get, 0; with_flags(crate::closure::FN_NON_CONSTRUCTOR)); realm { "node:http.IncomingMessage.prototype.headers.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_headers_get_name_metadata), effects = { stores(fresh(Object.prototype) -> field(this, symbol(NP_SYMBOL_K_HEADERS))); reads(field(this, symbol(NP_SYMBOL_K_HEADERS_COUNT))); calls(field(this, _addHeaderLine), this = this, args = [elems(field(this, rawHeaders)), elems(field(this, rawHeaders)), field(this, symbol(NP_SYMBOL_K_HEADERS))]); returns(or(field(this, symbol(NP_SYMBOL_K_HEADERS)), never)) }; } }
 #[rustfmt::skip] crate::realm_decl! { info crate::fn_info!(export static IM_SIGNAL_GET_INFO = crate::object::node_http_prototypes::im_signal_get, 0; with_flags(crate::closure::FN_NON_CONSTRUCTOR)); realm { "node:http.IncomingMessage.prototype.signal.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_signal_get_name_metadata); } }
 #[rustfmt::skip] crate::realm_decl! { info crate::fn_info!(export static IM_TRAILERS_GET_INFO = crate::object::node_http_prototypes::im_trailers_get, 0; with_flags(crate::closure::FN_NON_CONSTRUCTOR)); realm { "node:http.IncomingMessage.prototype.trailers.<get>", capture = property_key, spec = {name = property_key}, emit = metadata(realm_node_http_incomingmessage_prototype_trailers_get_name_metadata); } }
 
@@ -1344,23 +1345,35 @@ pub unsafe extern "C" fn js_node_http_response_clear_send_date(response: f64) {
     response_set::<sr::HI_ATOM_SEND_DATE>(response, b"sendDate", Bool(false));
 }
 
-/// `res._maxRequestsPerSocket = server.maxRequestsPerSocket` (node's
-/// `parserOnIncoming`). The key holds a number: a server value that is not
-/// one (only a program's own odd store makes it so) is not copied.
-///
+/// Copy the live server's property after the response constructor returns.
 /// # Safety
-/// FFI entry: `response` is a live response object.
+/// Both arguments are live values on the same agent.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_node_http_response_copy_request_limit(server: f64, response: f64) {
+    use crate::object::{runtime_layouts::SERVER_RESPONSE as sr, slot_value::ArgumentProperty};
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let response = scope.root_nanbox_f64(response);
+    let limit = ArgumentProperty::<0, sr::HI_ATOM_U_MAX_REQUESTS_PER_SOCKET>::read(&scope, server);
+    response_set::<sr::HI_ATOM_U_MAX_REQUESTS_PER_SOCKET>(
+        response.get_nanbox_f64(),
+        b"_maxRequestsPerSocket",
+        Or::A(limit),
+    );
+}
+
+/// Write the numeric limit supplied by a native transport.
+/// # Safety
+/// The response is a live object.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_response_set_max_requests_per_socket(response: f64, n: f64) {
     use crate::object::runtime_layouts::SERVER_RESPONSE as sr;
-    if !JSValue::from_bits(n.to_bits()).is_number() {
-        return;
+    if JSValue::from_bits(n.to_bits()).is_number() {
+        response_set::<sr::HI_ATOM_U_MAX_REQUESTS_PER_SOCKET>(
+            response,
+            b"_maxRequestsPerSocket",
+            Or::B(Num(n)),
+        );
     }
-    response_set::<sr::HI_ATOM_U_MAX_REQUESTS_PER_SOCKET>(
-        response,
-        b"_maxRequestsPerSocket",
-        Num(n),
-    );
 }
 
 /// [`js_node_http_server_response_init`] with `req`, and its

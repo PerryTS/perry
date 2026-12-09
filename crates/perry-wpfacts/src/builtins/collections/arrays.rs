@@ -95,6 +95,7 @@ fn non_array_this(m: &mut Model, t: Tok, name: &str, call: CallId) {
                     Cons::Load {
                         key: Key::Named(ja),
                         dst: f,
+                        region: m.thrown,
                     },
                 );
                 m.tostring_join_calls.insert(jc);
@@ -130,6 +131,7 @@ fn array_like_model(m: &mut Model, t: Tok, name: &str) -> NodeId {
         Cons::Load {
             key: length,
             dst: len,
+            region: m.thrown,
         },
     );
     to_prim(m, len, "array-like length (ToLength)");
@@ -179,7 +181,14 @@ fn array_like_model(m: &mut Model, t: Tok, name: &str) -> NodeId {
     if name == "concat" {
         let k = Key::Named(m.atom(&format!("{WK_PREFIX}isConcatSpreadable")));
         let v = m.node_l("array-like-spreadable");
-        m.cons(recv, Cons::Load { key: k, dst: v });
+        m.cons(
+            recv,
+            Cons::Load {
+                key: k,
+                dst: v,
+                region: m.thrown,
+            },
+        );
     }
     recv
 }
@@ -344,8 +353,7 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
     // [[Get]] and [[Set]] (ECMA-262 23.1.3), hand-modeled or declared: the
     // program's accessors under those keys run.
     m.native_index_access(t, elems);
-    let num = m.node_l("num");
-    m.add_prim(num, prim::NUM);
+    let num = m.prim_src(prim::NUM, "num");
     let recv = m.node_l("arr-recv");
     m.add_tok(recv, t);
     if crate::rest_elems::fused_fill(m, call) {
@@ -417,7 +425,14 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
             }
             let key = m.elem_key();
             for &s in &c.spread {
-                m.cons(s, Cons::Load { key, dst: put });
+                m.cons(
+                    s,
+                    Cons::Load {
+                        key,
+                        dst: put,
+                        region: m.thrown,
+                    },
+                );
             }
             ret_prim(m, call, prim::NUM);
         }
@@ -505,7 +520,14 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                     // An array operand gives its elements (`Get(E, ToString(k))`),
                     // never a method an any-key read could name.
                     let key = m.elem_key();
-                    m.cons(a, Cons::Load { key, dst: ofa });
+                    m.cons(
+                        a,
+                        Cons::Load {
+                            key,
+                            dst: ofa,
+                            region: m.thrown,
+                        },
+                    );
                 }
             }
             if name == Some("flat") {
@@ -513,7 +535,14 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                 // IsArray gives `Get(element, ToString(k))` for its indices,
                 // never a member of its chain; another element is itself.
                 let key = m.elem_key();
-                m.cons(elems, Cons::Load { key, dst: ofa });
+                m.cons(
+                    elems,
+                    Cons::Load {
+                        key,
+                        dst: ofa,
+                        region: m.thrown,
+                    },
+                );
             }
             ret_tok(m, call, out);
         }
@@ -556,7 +585,14 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                     // FlattenIntoArray at depth 1 (23.1.3.12 step 3): the
                     // indices of a returned array, as for `flat`.
                     let key = m.elem_key();
-                    m.cons(r, Cons::Load { key, dst: ofa });
+                    m.cons(
+                        r,
+                        Cons::Load {
+                            key,
+                            dst: ofa,
+                            region: m.thrown,
+                        },
+                    );
                     ret_tok(m, call, out);
                 }
                 Some("findLast") => {

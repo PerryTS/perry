@@ -521,9 +521,15 @@ pub unsafe extern "C" fn js_error_value_with_code(
 /// above, wrapped. These (and the io error builders in `crate::io_error`)
 /// are the only places a `CoreError` is made.
 impl CoreError {
-    /// The existing kind/options constructor, retaining its native-error origin.
-    pub fn kind_with_options(kind: u32, message: *mut StringHeader, options: f64) -> Self {
-        Self::of(js_error_new_kind_with_options(kind, message, options))
+    /// An error of `kind` (an `ERROR_KIND_*`) with no options: no `cause`.
+    /// A core error owns no value the program handed in (see
+    /// [`CoreError::with_own_string_array`]).
+    pub fn kind(kind: u32, message: *mut StringHeader) -> Self {
+        Self::of(js_error_new_kind_with_options(
+            kind,
+            message,
+            f64::from_bits(crate::value::TAG_UNDEFINED),
+        ))
     }
     #[inline]
     fn of(err: *mut ErrorHeader) -> Self {
@@ -589,6 +595,44 @@ impl CoreError {
     #[inline]
     pub(crate) fn header_addr(&self) -> usize {
         crate::value::js_nanbox_get_pointer(self.value()) as usize
+    }
+
+    /// Give the error an enumerable own data property `key` holding a fresh
+    /// Array of the strings `items`, before it is thrown (Node's
+    /// `requireStack`). The one runtime writer of a non-primitive own value
+    /// of a core error: every other own property the runtime writes on one
+    /// (`code`, `errno`, `syscall`, `path`, ...) holds a primitive. The
+    /// compiler's realm table lists each call's literal `key`
+    /// (perry-runtime-manifest `realm_core_error.rs`, read from this source;
+    /// a non-literal key, or an `ExoticKind::Error` write outside this
+    /// function, fails the table build), and the facts solver gives the
+    /// shared core-error token that own property (`CORE_ERROR_OWN`).
+    pub(crate) fn with_own_string_array(self, key: &'static str, items: &[&str]) -> Self {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let error = self.root(&scope);
+        let array =
+            scope.root_raw_mut_ptr(crate::array::js_array_alloc_with_length(items.len() as u32));
+        for (i, item) in items.iter().enumerate() {
+            let text = js_string_from_bytes(item.as_ptr(), item.len() as u32);
+            let text = crate::value::js_nanbox_string(text as i64);
+            array.with_mut_ptr(|array: *mut crate::array::ArrayHeader| {
+                crate::array::js_array_set_f64(array, i as u32, text);
+            });
+        }
+        let array = array.with_mut_ptr(|array: *mut crate::array::ArrayHeader| {
+            f64::from_bits(crate::value::JSValue::array_ptr(array).bits())
+        });
+        let value = error.value();
+        unsafe {
+            crate::object::exotic_expando::exotic_set_property(
+                crate::value::js_nanbox_get_pointer(value) as usize,
+                crate::object::exotic_expando::ExoticKind::Error,
+                key,
+                array,
+                value,
+            );
+        }
+        error.error()
     }
 
     /// `TypeError(message)` with an own enumerable `code` (Node's internal
@@ -840,30 +884,33 @@ pub extern "C" fn js_aggregateerror_new(
 
 const TAG_UNDEFINED_BITS: u64 = 0x7FFC_0000_0000_0001;
 
-/// #2836: extract the ES2022 `cause` option from a runtime options *value*
-/// and apply it to an already-allocated error. Node sets `.cause` whenever
-/// the options argument is an object that has a `cause` property (own or
-/// inherited); the value can be anything, including `undefined`. Perry reads
-/// the property via the generic dynamic index getter so it works for plain
-/// object literals AND options held in a variable / produced dynamically.
-///
-/// Non-object option values (`undefined`, a number, a string, …) leave the
-/// cause untouched — matching Node, which simply ignores them.
+/// ECMA-262 InstallErrorCause: Get(options, "cause") runs only after
+/// HasProperty says it is present, and a present cause is installed even when
+/// it is `undefined`.
 unsafe fn apply_cause_from_options(error: *mut ErrorHeader, options: f64) {
-    let opts = crate::value::JSValue::from_bits(options.to_bits());
-    if !opts.is_pointer() {
+    if !crate::object::value_is_object_like(options) {
         return;
     }
-    // Only honor a real `cause` slot. `js_dyn_index_get` returns
-    // TAG_UNDEFINED both for "no such key" and for `{ cause: undefined }`;
-    // either way Node would store `undefined`, but storing undefined is the
-    // already-initialized default, so a missing key is a harmless no-op.
-    let key = js_string_from_bytes(b"cause".as_ptr(), 5);
-    let key_f64 = crate::value::js_nanbox_string(key as i64);
-    let cause = crate::value::js_dyn_index_get(options, key_f64);
-    if cause.to_bits() != TAG_UNDEFINED_BITS {
-        error_set_cause(error, cause);
+    // The traps and the key allocation can collect: root the error and the
+    // options across them.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let error_h = scope.root_raw_mut_ptr(error);
+    let options_h = scope.root_nanbox_f64(options);
+    let key_h = scope
+        .root_nanbox_f64(crate::value::js_nanbox_string(
+            js_string_from_bytes(b"cause".as_ptr(), 5) as i64,
+        ));
+    if crate::proxy::js_reflect_has(options_h.get_nanbox_f64(), key_h.get_nanbox_f64()).to_bits()
+        != crate::value::TAG_TRUE
+    {
+        return;
     }
+    let cause = crate::proxy::js_reflect_get(
+        options_h.get_nanbox_f64(),
+        key_h.get_nanbox_f64(),
+        options_h.get_nanbox_f64(),
+    );
+    error_h.with_mut_ptr(|error| error_set_cause(error, cause));
 }
 
 /// #5127: apply the ES2022 `cause` option to a user `Error` *subclass*
@@ -1022,28 +1069,28 @@ pub extern "C" fn js_aggregateerror_new_full(
     message: f64,
     options: f64,
 ) -> *mut ErrorHeader {
-    // Every operand is rooted: the iterable walk, the error allocation and the
-    // `cause` read can each collect.
+    // Every operand is rooted: the error allocation, the `cause` read and the
+    // iterable walk can each collect. The order is the spec's (20.5.7.1.1):
+    // message, then InstallErrorCause, then IterableToList.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let message_h = scope.root_nanbox_f64(message);
+    let errors_h = scope.root_nanbox_f64(errors);
     let options_h = scope.root_nanbox_f64(options);
-    // #2838: reuse the spec-shaped iterable→array converter that backs the
-    // Promise combinators (`Promise.any`/`all`/…). It accepts arrays, strings,
-    // Set/Map, buffers, generators, and any object exposing `[Symbol.iterator]`
-    // or a bare `.next` field, and returns `Err(_)` for non-iterables
-    // (`undefined`, numbers, plain objects) — exactly the AggregateError
-    // contract.
+    let err = js_error_new_kind_from_value(ERROR_KIND_AGGREGATE_ERROR, message);
+    let err_h = scope.root_raw_mut_ptr(err);
+    unsafe {
+        let options = options_h.get_nanbox_f64();
+        err_h.with_mut_ptr(|err| apply_cause_from_options(err, options));
+    }
+    // #2838: the Promise combinators' iterable converter accepts exactly the
+    // iterables AggregateError does and fails on the rest.
+    let errors = errors_h.get_nanbox_f64();
     let arr = match crate::promise::combinators::combinator_iterable_to_array(errors) {
         Ok(arr) => arr,
         Err(_) => throw_not_iterable_type_error(),
     };
     let arr_h = scope.root_raw_mut_ptr(arr);
-    let err = js_error_new_kind_from_value(ERROR_KIND_AGGREGATE_ERROR, message_h.get_nanbox_f64());
-    let err_h = scope.root_raw_mut_ptr(err);
     unsafe {
         err_h.with_mut_ptr(|err| arr_h.with_mut_ptr(|arr| error_set_errors(err, arr)));
-        let options = options_h.get_nanbox_f64();
-        err_h.with_mut_ptr(|err| apply_cause_from_options(err, options));
     }
     err_h.with_mut_ptr(|err| err)
 }

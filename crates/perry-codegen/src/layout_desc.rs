@@ -927,6 +927,7 @@ pub(crate) fn emit_module_layouts(
             let _ = atom(llmod, strings, &mut atoms, key);
             if perry_abi::realm_global_position(key).is_some()
                 || perry_abi::realm_own_member_slot(key).is_some()
+                || perry_abi::realm_constructor_member_slot(key).is_some()
             {
                 colour_record(llmod, strings, key);
             }

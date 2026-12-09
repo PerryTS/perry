@@ -28,12 +28,29 @@ pub(crate) unsafe fn coloured_intrinsic_member(
     slot: u32,
 ) -> Option<f64> {
     let record = ShapeSlab::ordinary_record_in(dir, LayoutWord((*holder).parent_class_id))?;
-    if record.colour_mask[(bit / 64) as usize] & (1 << (bit % 64)) == 0 {
+    // A colour past the mask's words is no colour this record carries: the
+    // read declines (no bounds panic, so a caller stays a frameless leaf).
+    let word = *record.colour_mask.get((bit / 64) as usize)?;
+    if word & (1 << (bit % 64)) == 0 {
         return None;
     }
     let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(holder.cast_mut()));
     let value = *fields.add(slot as usize);
     (value != crate::value::TAG_HOLE).then(|| f64::from_bits(value))
+}
+
+/// [`super::shape_record_of_function_receiver`] through the directory a
+/// compiled site passed, so the caller reads no thread-local.
+///
+/// # Safety
+/// `dir` is this agent's ordinary directory or `PERRY_EMPTY_SHAPE_DIR`.
+#[inline(always)]
+pub(crate) unsafe fn function_receiver_record_in(
+    dir: *const u8,
+    shape_id: u32,
+) -> Option<super::ShapeRecordRef> {
+    let record = unsafe { ShapeSlab::function_receiver_record_in(dir, shape_id) }?;
+    std::ptr::NonNull::new(record).map(super::ShapeRecordRef)
 }
 
 /// The property-atom index (`string::intern`) the directory at `dir` names:

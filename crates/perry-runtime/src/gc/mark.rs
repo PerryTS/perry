@@ -12,24 +12,8 @@ pub(crate) use mark_slots::{
 };
 pub(super) use mark_slots::{trace_heap_rewrite_slots, trace_heap_rewrite_slots_remembering};
 
-#[path = "mark/block_skip.rs"]
-pub(super) mod block_skip;
-pub(super) use block_skip::BlockCensus;
-
-#[path = "mark/adopt_census.rs"]
-pub(crate) mod adopt_census;
-pub(crate) use adopt_census::AdoptableBlockBuilder;
-
-crate::perry_thread_local! {
-    /// Set by test-only helpers that wipe page metadata for isolation
-    /// (`old_arena_page_index_clear_for_tests`): real objects become
-    /// unclassifiable in that synthetic state, so the differential verifier
-    /// must stand down for the rest of the thread's test. Read only by the
-    /// verifier, which `gc-instruments` serves.
-    #[cfg(any(test, debug_assertions))]
-    pub(crate) static CLASSIFIER_VERIFY_SUPPRESSED: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
-}
+#[path = "mark/promotion_record.rs"]
+pub(crate) mod promotion_record;
 
 #[cold]
 fn note_forwarded_stub_membership_recovery() {
@@ -103,1150 +87,222 @@ pub(super) fn classifier_valid_object_start(addr: usize) -> bool {
     false
 }
 
-/// #6179: differential-verification mode for the page-metadata classifier.
-/// A `gc-instruments` knob (#10572): constant `false` without the feature.
-#[cfg(any(test, debug_assertions))]
-pub(super) fn classifier_verify_enabled() -> bool {
-    #[cfg(not(perry_gc_instruments))]
-    return false;
-    // The cached process-wide switch first: this runs on every census hit, and
-    // the suppression flag is a thread-local (#10182).
-    #[cfg(perry_gc_instruments)]
-    {
-        static CACHED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *crate::once_init::get_or_init(&CACHED, || {
-            super::env_flag_enabled("PERRY_GC_VERIFY_CLASSIFIER")
-        }) && !CLASSIFIER_VERIFY_SUPPRESSED.with(|c| c.get())
-    }
-}
-
 crate::perry_thread_local! {
     pub(super) static MARK_SEEDS: std::cell::UnsafeCell<Vec<*mut GcHeader>> =
         const { std::cell::UnsafeCell::new(Vec::new()) };
 }
 
-/// Census blocks whose walked extent exceeds this keep a sorted start list
-/// instead of a start bitmap: an oversized block (one large allocation rounded
-/// up to a `BLOCK_SIZE` multiple) holds a handful of objects, and a bitmap over
-/// its whole extent would be mostly zero words.
-const CENSUS_BITMAP_MAX_EXTENT: usize = crate::arena::BLOCK_SIZE;
-
-/// Start bitmaps are allocated in chunks of this many words (8 KiB). A bitmap
-/// kept in one contiguous vector grew past the allocator's
-/// small and medium size classes and made it commit a fresh large page:
-/// `records_array_1m:sparse` read +4.8 MiB peak RSS for a ~100 KB index. The
-/// start runs this replaces were 8 KiB vectors too.
-const CENSUS_BITMAP_CHUNK_WORDS: usize = 1024;
-const CENSUS_BITMAP_CHUNK_WORD_SHIFT: u32 = 10;
-/// Chunks a bitmap block can need: `CENSUS_BITMAP_MAX_EXTENT` bytes at one bit
-/// per 8 bytes, with 64 bits per word and chunked word storage.
-const CENSUS_BITMAP_MAX_CHUNKS: usize =
-    CENSUS_BITMAP_MAX_EXTENT.div_ceil(8 * 64 * CENSUS_BITMAP_CHUNK_WORDS);
-
-/// Arena object starts sit on 8-byte boundaries relative to their block's
-/// `data` pointer: `ArenaObjectCursor::next_budgeted` rounds every header
-/// offset up to a multiple of 8 before reading it, and the census consumes
-/// exactly the headers that cursor yields.
-const CENSUS_START_ALIGN_SHIFT: u32 = 3;
-
-/// Window of the direct-mapped block index (#10182): one arena block (1 MiB).
-/// Distinct arena blocks are at least this large and never overlap, so no two
-/// census block bases fall into one window.
-const CENSUS_BLOCK_WINDOW_SHIFT: u32 = 20;
-/// Largest direct-mapped block index built: 16 GiB of address span, 128 KiB of
-/// table. A census spread wider keeps the binary search.
-const CENSUS_BLOCK_WINDOW_MAX: usize = 1 << 14;
-
-/// One censused arena block, in address order (#10182).
-#[derive(Clone, Copy, Debug)]
-pub(super) struct CensusStartBlock {
-    /// The block's `data` address as the census cursor snapshotted it.
-    pub(super) base: usize,
-    /// Bytes the census walked (`offset` in the snapshot). No censused header
-    /// starts at or past `base + extent`.
-    pub(super) extent: usize,
-    /// Global arena block index (`u32::MAX` when unknown).
-    pub(super) block_idx: u32,
-    /// Bitmap blocks: the block's bitmap chunks (owned by
-    /// `ValidPointerSet::start_bitmap_chunks`); word `w` is word
-    /// `w & (CENSUS_BITMAP_CHUNK_WORDS - 1)` of chunk `w >> 10`. Null past the
-    /// block's word count.
-    pub(super) chunks: [*mut u64; CENSUS_BITMAP_MAX_CHUNKS],
-    /// Sorted blocks: index of the block's first start in `large_starts`.
-    pub(super) first: usize,
-    /// Bitmap blocks: word count. Sorted blocks: start count.
-    pub(super) len: usize,
-    pub(super) sorted: bool,
-}
-
-impl CensusStartBlock {
-    /// Word `word_idx` of this bitmap block's start bitmap.
-    ///
-    /// # Safety
-    /// `self` is a bitmap block of a live `ValidPointerSet` and
-    /// `word_idx < self.len`.
-    #[inline(always)]
-    unsafe fn word_ptr(&self, word_idx: usize) -> *mut u64 {
-        debug_assert!(!self.sorted && word_idx < self.len);
-        self.chunks[word_idx >> CENSUS_BITMAP_CHUNK_WORD_SHIFT]
-            .add(word_idx & (CENSUS_BITMAP_CHUNK_WORDS - 1))
-    }
-}
-
+/// The membership oracle a cycle traces through.
+///
+/// Every precise edge (a traced field, a precise root, a rewrite) asks
+/// [`classifier_valid_object_start`]: the page map names the generation and
+/// the header itself proves the start. There is no heap census: the exact
+/// set the synchronous cycles used to build first (a whole-arena header walk
+/// into per-block start bitmaps, a malloc B-tree, block fences) is gone, and
+/// with it the O(heap) phase in front of every synchronous full. The
+/// classifier was proven a census superset across the whole suite (#6179) and
+/// has carried every budgeted cycle since.
+///
+/// Conservative words (native stack, registers) are the one place where a
+/// plausible header is not proof enough: a traced false positive would trace
+/// garbage. They are resolved exactly by [`mark_conservative_words`], which
+/// walks only the blocks the words land in.
 pub(crate) struct ValidPointerSet {
-    /// **The exact arena membership set**, one entry per censused arena block
-    /// in ascending address order. `ArenaObjectCursorBuilder::new(
-    /// ArenaWalkOrder::Address)` hands the census the blocks in address order
-    /// and each block's headers in address order, so the table is sorted by
-    /// construction and a block never appears twice.
-    ///
-    /// Membership used to answer from address-ordered runs of user pointers
-    /// (1024 per run, sealed at block boundaries): a binary search over every
-    /// run's first key, then a second binary search inside the run — about 21
-    /// cache-missing probes per traced pointer field, which was ~46 % of a full
-    /// mark on a live 20 MB JSON tree. The runs replaced a shadow `BTreeSet`
-    /// (#7592) and cost 8 bytes per censused object.
-    ///
-    /// Now each block carries an **object-start bitmap** (1 bit per 8-byte
-    /// alignment unit of its walked extent, 16 KB for a full 1 MB block) and a
-    /// query is a search over the block fences (`arena_block_bases`, one entry
-    /// per block) plus one bit test. Oversized blocks keep a sorted start list
-    /// (`large_starts`), since they hold a few objects over many megabytes.
-    pub(super) arena_blocks: Vec<CensusStartBlock>,
-    /// `arena_blocks[i].base`, mirrored into one contiguous vector so the
-    /// block-level binary search reads 8-byte fences only.
-    pub(super) arena_block_bases: Vec<usize>,
-    /// Storage of the bitmap blocks' start bitmaps, in 8 KiB chunks (see
-    /// `CENSUS_BITMAP_CHUNK_WORDS`). Bit `k` of a block's bitmap is set iff a
-    /// censused header starts at `base + (k << 3)`. A chunk's heap buffer never
-    /// moves, so `CensusStartBlock::chunks` may point into it.
-    pub(super) start_bitmap_chunks: Vec<Vec<u64>>,
-    /// Concatenated ascending start lists (user pointers) of the sorted blocks.
-    pub(super) large_starts: Vec<usize>,
-    /// Per-block census facts and trace reachability (#10182). Disarmed
-    /// unless this set was built by the production census walk.
-    pub(super) block_census: BlockCensus,
-    /// Direct-mapped block index (#10182): one entry per 1 MiB window from
-    /// `block_windows_lo`, holding the index of the greatest census block whose
-    /// base is at or below the window start and the index of the census block,
-    /// at most one, whose base lies inside the window (`u32::MAX` for none).
-    /// Empty means `census_block_at` binary-searches `arena_block_bases`.
-    pub(super) block_windows: Vec<(u32, u32)>,
-    pub(super) block_windows_lo: usize,
-    /// Live count of pushed arena starts, kept so `lookup_count` stays O(1).
-    pub(super) arena_count: usize,
-    /// Exact membership for **malloc-tracked** objects only, which have no
-    /// address order to exploit. A B-tree avoids hash-table rebuilds in tiny
-    /// budget steps; insertion may split one fixed-size node but never
-    /// rehashes all previously discovered pointers.
-    pub(super) malloc_lookup: std::collections::BTreeSet<usize>,
-    // Min/max heap-pointer range across the valid set. Updated as entries
-    // are inserted. The conservative stack scan calls `contains` once per
-    // 8-byte stack word (~1024 calls per scanned KB of stack) and
-    // `try_mark_value` calls it once per scanned root and once per
-    // traced reference field. Most candidates that pass the NaN-tag
-    // check are real heap pointers and DO fall inside the range,
-    // so the prefilter mostly helps for the raw-pointer fallback path
-    // where stack words may be return addresses / plain ints / spilled
-    // function pointers. Cheap to maintain regardless.
-    pub(super) range_min: usize,
-    pub(super) range_max: usize,
-    /// Bytes of logically tenured objects that are still physically
-    /// resident in nursery blocks at collection entry. Populated while
-    /// building the pointer set so evacuation policy Stage 1 doesn't
-    /// need a second full arena walk on low-pressure cycles.
-    pub(super) tenured_nursery_bytes: usize,
-    /// True only for sets produced by the production census walk
-    /// (`ValidPointerSetBuilder::finish`). The #6179 differential verifier
-    /// runs only on census-built sets: tests fabricate sets with synthetic
-    /// addresses, and classifying those dereferences headers that don't
-    /// exist (panics inside no-unwind scanner contexts → poisoned globals).
-    pub(super) built_by_census: bool,
-    /// #6179: budgeted (precise, non-moving, no-conservative-scan) cycles
-    /// skip the O(heap) exact census entirely; membership routes through the
-    /// page-metadata classifier (differentially verified as a superset of
-    /// the census across the whole suite). Classifier-mode cycles must NEVER
-    /// run a conservative stack scan: conservative words are traced, and a
-    /// heuristic false positive would trace garbage.
-    pub(super) classifier_mode: bool,
+    _membership_is_the_classifier: (),
 }
 
 impl ValidPointerSet {
     pub(super) fn new() -> Self {
         Self {
-            arena_blocks: Vec::new(),
-            arena_block_bases: Vec::new(),
-            start_bitmap_chunks: Vec::new(),
-            large_starts: Vec::new(),
-            block_census: BlockCensus::disarmed(),
-            block_windows: Vec::new(),
-            block_windows_lo: 0,
-            arena_count: 0,
-            malloc_lookup: std::collections::BTreeSet::new(),
-            range_min: usize::MAX,
-            range_max: 0,
-            tenured_nursery_bytes: 0,
-            built_by_census: false,
-            classifier_mode: false,
-        }
-    }
-
-    /// Open census block `block_idx`: `data`/`offset` exactly as the census
-    /// cursor snapshotted it. Every start pushed until the next call belongs to
-    /// this block. Blocks must be opened in ascending address order.
-    pub(super) fn begin_arena_block(&mut self, block_idx: u32, data: usize, offset: usize) {
-        if self.classifier_mode {
-            return; // #6179: no exact census in classifier mode
-        }
-        if let Some(previous) = self.arena_blocks.last() {
-            assert!(
-                previous.base.saturating_add(previous.extent) <= data,
-                "census blocks must arrive in ascending, non-overlapping address order: \
-                 {:#x}+{:#x} then {data:#x}",
-                previous.base,
-                previous.extent
-            );
-        }
-        let sorted = offset > CENSUS_BITMAP_MAX_EXTENT;
-        let mut chunks = [std::ptr::null_mut(); CENSUS_BITMAP_MAX_CHUNKS];
-        let (first, len) = if sorted {
-            (self.large_starts.len(), 0)
-        } else {
-            let bits = offset.div_ceil(1 << CENSUS_START_ALIGN_SHIFT);
-            let words = bits.div_ceil(64);
-            for (index, chunk) in chunks.iter_mut().enumerate() {
-                let start = index * CENSUS_BITMAP_CHUNK_WORDS;
-                if start >= words {
-                    break;
-                }
-                let mut storage = vec![0u64; (words - start).min(CENSUS_BITMAP_CHUNK_WORDS)];
-                *chunk = storage.as_mut_ptr();
-                self.start_bitmap_chunks.push(storage);
-            }
-            (0, words)
-        };
-        self.arena_block_bases.push(data);
-        self.arena_blocks.push(CensusStartBlock {
-            base: data,
-            extent: offset,
-            block_idx,
-            chunks,
-            first,
-            len,
-            sorted,
-        });
-    }
-
-    /// Open census block `block_idx` with start-bitmap storage built by someone
-    /// else (`adopt_census`): `chunks` hold `words` words in the census layout
-    /// for a block whose walked extent is `offset`.
-    pub(super) fn begin_arena_block_with_chunks(
-        &mut self,
-        block_idx: u32,
-        data: usize,
-        offset: usize,
-        words: usize,
-        mut chunks: Vec<Vec<u64>>,
-    ) {
-        debug_assert!(!self.classifier_mode && offset <= CENSUS_BITMAP_MAX_EXTENT);
-        if let Some(previous) = self.arena_blocks.last() {
-            assert!(
-                previous.base.saturating_add(previous.extent) <= data,
-                "census blocks must arrive in ascending, non-overlapping address order: \
-                 {:#x}+{:#x} then {data:#x}",
-                previous.base,
-                previous.extent
-            );
-        }
-        assert_eq!(
-            words,
-            offset.div_ceil(1 << CENSUS_START_ALIGN_SHIFT).div_ceil(64),
-            "adopted bitmap must cover exactly the block's walked extent"
-        );
-        let mut pointers = [std::ptr::null_mut(); CENSUS_BITMAP_MAX_CHUNKS];
-        for (index, chunk) in chunks.iter_mut().enumerate().take(CENSUS_BITMAP_MAX_CHUNKS) {
-            pointers[index] = chunk.as_mut_ptr();
-        }
-        self.start_bitmap_chunks.extend(chunks);
-        self.arena_block_bases.push(data);
-        self.arena_blocks.push(CensusStartBlock {
-            base: data,
-            extent: offset,
-            block_idx,
-            chunks: pointers,
-            first: 0,
-            len: words,
-            sorted: false,
-        });
-    }
-
-    /// Record a censused arena start (user pointer) in the block opened by the
-    /// last `begin_arena_block`. Starts arrive in ascending address order —
-    /// `ValidPointerSetBuilder` feeds them from `ArenaObjectCursor` in address
-    /// order.
-    pub(super) fn push_arena(&mut self, ptr: usize) {
-        if self.classifier_mode {
-            return; // #6179: no exact census in classifier mode
-        }
-        let block = self
-            .arena_blocks
-            .last_mut()
-            .expect("an arena start is pushed only inside an opened census block");
-        let header_offset = ptr.wrapping_sub(block.base).wrapping_sub(GC_HEADER_SIZE);
-        // A start the bitmap cannot represent would be a silent false negative
-        // (swept live), so the cursor's alignment contract is checked, not
-        // assumed. One predictable compare per censused object.
-        assert!(
-            header_offset < block.extent
-                && header_offset & ((1 << CENSUS_START_ALIGN_SHIFT) - 1) == 0,
-            "census start {ptr:#x} is outside or misaligned in its block \
-             {:#x}+{:#x}",
-            block.base,
-            block.extent
-        );
-        if block.sorted {
-            debug_assert!(self.large_starts.last().is_none_or(|&last| last < ptr));
-            self.large_starts.push(ptr);
-            block.len += 1;
-        } else {
-            let bit = header_offset >> CENSUS_START_ALIGN_SHIFT;
-            // SAFETY: `header_offset < extent` (asserted above), so the word
-            // index is below the block's word count.
-            unsafe {
-                *block.word_ptr(bit >> 6) |= 1u64 << (bit & 63);
-            }
-        }
-        self.arena_count += 1;
-        self.record_pointer_range(ptr);
-    }
-
-    /// Build the direct-mapped block index once the census is complete. It is
-    /// left empty — `census_block_at` keeps the binary search — when two block
-    /// bases share a window (only fabricated test sets do) or the blocks span
-    /// more than `CENSUS_BLOCK_WINDOW_MAX` windows.
-    pub(super) fn build_block_windows(&mut self) {
-        self.block_windows.clear();
-        let (Some(first), Some(last)) = (self.arena_blocks.first(), self.arena_blocks.last())
-        else {
-            return;
-        };
-        let lo = first.base >> CENSUS_BLOCK_WINDOW_SHIFT;
-        let hi = last.base.saturating_add(last.extent.max(1) - 1) >> CENSUS_BLOCK_WINDOW_SHIFT;
-        let windows = hi - lo + 1;
-        if windows > CENSUS_BLOCK_WINDOW_MAX || self.arena_blocks.len() >= u32::MAX as usize {
-            return;
-        }
-        let mut table = vec![(u32::MAX, u32::MAX); windows];
-        let mut previous = usize::MAX;
-        for (idx, block) in self.arena_blocks.iter().enumerate() {
-            let window = (block.base >> CENSUS_BLOCK_WINDOW_SHIFT) - lo;
-            if window == previous {
-                return;
-            }
-            table[window].1 = idx as u32;
-            previous = window;
-        }
-        let mut greatest = u32::MAX;
-        let mut next = 0usize;
-        for (window, entry) in table.iter_mut().enumerate() {
-            let window_start = (lo + window) << CENSUS_BLOCK_WINDOW_SHIFT;
-            while next < self.arena_blocks.len() && self.arena_blocks[next].base <= window_start {
-                greatest = next as u32;
-                next += 1;
-            }
-            entry.0 = greatest;
-        }
-        self.block_windows = table;
-        self.block_windows_lo = lo;
-    }
-
-    pub(super) fn push_malloc(&mut self, ptr: usize) {
-        if self.classifier_mode {
-            return; // #6179: no exact census in classifier mode
-        }
-        self.malloc_lookup.insert(ptr);
-        self.record_pointer_range(ptr);
-    }
-
-    /// Total censused entries (arena starts + malloc starts).
-    #[cfg(test)]
-    pub(super) fn lookup_count(&self) -> usize {
-        self.arena_count + self.malloc_lookup.len()
-    }
-
-    pub(super) fn record_tenured_nursery_bytes(&mut self, bytes: usize) {
-        self.tenured_nursery_bytes += bytes;
-    }
-    pub(super) fn tenured_nursery_bytes(&self) -> usize {
-        self.tenured_nursery_bytes
-    }
-    /// Transient heap bytes the arena membership index holds (fences, block
-    /// table, bitmaps, oversized-block start lists).
-    #[cfg(test)]
-    pub(super) fn arena_index_bytes(&self) -> usize {
-        self.arena_blocks.capacity() * std::mem::size_of::<CensusStartBlock>()
-            + self.arena_block_bases.capacity() * std::mem::size_of::<usize>()
-            + self
-                .start_bitmap_chunks
-                .iter()
-                .map(|chunk| chunk.capacity() * std::mem::size_of::<u64>())
-                .sum::<usize>()
-            + self.start_bitmap_chunks.capacity() * std::mem::size_of::<Vec<u64>>()
-            + self.large_starts.capacity() * std::mem::size_of::<usize>()
-    }
-
-    #[inline(always)]
-    pub(super) fn record_pointer_range(&mut self, ptr: usize) {
-        if ptr < self.range_min {
-            self.range_min = ptr;
-        }
-        if ptr > self.range_max {
-            self.range_max = ptr;
-        }
-    }
-
-    /// Cheap O(1) range-rejection prefilter. Most stack words and
-    /// register spills are not heap pointers; if the candidate falls
-    /// outside `[range_min, range_max]` it cannot match either region
-    /// and we skip the binary search.
-    #[inline(always)]
-    pub(crate) fn maybe_contains(&self, ptr: usize) -> bool {
-        // #6179 classifier mode: no census, so no address range — the
-        // prefilter must pass everything through to `contains()` (call sites
-        // check maybe_contains SEPARATELY before contains and would
-        // otherwise reject every root).
-        if self.classifier_mode {
-            return true;
-        }
-        ptr >= self.range_min && ptr <= self.range_max
-    }
-    /// A traced header proves reachability without asking whether a root was
-    /// valid. The census uses this only to account for reached blocks before
-    /// deciding whether an entire block may be reclaimed.
-    #[inline]
-    fn note_known_object_reached(&self, user: usize) {
-        if let Some(block) = self.census_block_at(user) {
-            let header_offset = user.wrapping_sub(block.base).wrapping_sub(GC_HEADER_SIZE);
-            if header_offset < block.extent {
-                self.block_census.note_reached(block.block_idx);
-            }
+            _membership_is_the_classifier: (),
         }
     }
 
     #[inline]
     pub(crate) fn contains(&self, ptr: &usize) -> bool {
-        if self.classifier_mode {
-            // No census was built: classify live. FORWARDED rejects are
-            // correct here (budgeted cycles are non-moving; a forwarded
-            // header can only be pre-existing stale state).
-            return classifier_valid_object_start(*ptr);
-        }
-        if !self.maybe_contains(*ptr) {
-            // Range-rejected candidates skip the differential check: the
-            // classifier legitimately accepts objects born after the census
-            // (allocate-black keeps them safe), which can lie outside the
-            // censused address range.
-            return false;
-        }
-        // Exact lookup. Arena starts answer from the per-block start bitmaps;
-        // only malloc-tracked starts, which have no usable order, need the
-        // B-tree. Arena first because arena hits dominate every workload that
-        // reaches here — a malloc pointer pays one extra fence search.
-        let exact = self.arena_start_censused(*ptr)
-            || (!self.malloc_lookup.is_empty() && self.malloc_lookup.contains(ptr));
-        // #6179 differential verification (PERRY_GC_VERIFY_CLASSIFIER=1):
-        // before the exact set can be replaced by page-metadata
-        // classification on precise cycles, the classifier must be proven a
-        // SUPERSET of the census on every query — a censused object the
-        // classifier rejects would be un-markable, i.e. swept live. The
-        // other direction (classifier accepts, census lacks) is expected:
-        // objects allocated after the census walk; over-approximation is
-        // safe (bounded floating garbage under allocate-black).
-        #[cfg(any(test, debug_assertions))]
-        if exact && self.built_by_census && classifier_verify_enabled() {
-            let heur = classifier_valid_object_start(*ptr);
-            // Censused-then-MOVED is a legitimate divergence: the plausible-
-            // header check rejects FORWARDED headers by design (the object
-            // lives at its new address; the copying machinery owns the
-            // redirect).
-            let forwarded = !heur
-                && unsafe {
-                    let header = header_from_user_ptr(*ptr as *const u8);
-                    (*header).gc_flags & GC_FLAG_FORWARDED != 0
-                };
-            assert!(
-                heur || forwarded,
-                "classifier rejected censused object {ptr:#x} — page metadata / header heuristic disagrees with the exact valid-pointer set"
-            );
-        }
-        exact
-    }
-
-    /// Issue #73: interior-pointer lookup. Given a scanned word, find
-    /// the heap object that encloses it (if any) and return its user
-    /// pointer. This matters for runtime functions that derive
-    /// `elements_ptr = arr + 8` or `data = buf + 8` and hold only the
-    /// interior pointer while calling into user code. The conservative
-    /// scan would otherwise see `arr + 8`, miss it (it's not at an
-    /// object start), and let the GC sweep the backing object mid-
-    /// iteration. Find the largest entry `<= query`, then validate via
-    /// the GcHeader's size field.
-    pub(crate) fn enclosing_object(&self, ptr: usize) -> Option<usize> {
-        let block = self.census_block_at(ptr)?;
-        let candidate = self.floor_start_in_block(block, ptr)?;
-        unsafe {
-            let header = (candidate as *const u8).sub(GC_HEADER_SIZE) as *const GcHeader;
-            let total = (*header).size as usize;
-            let payload_end = candidate + total.saturating_sub(GC_HEADER_SIZE);
-            if ptr >= candidate && ptr < payload_end {
-                self.block_census.note_reached(block.block_idx);
-                Some(candidate)
-            } else {
-                None
-            }
-        }
-    }
-
-    /// The census block whose base is the greatest one `<= ptr`, if any.
-    /// `ptr` may still lie past that block's walked extent.
-    ///
-    /// #10182: answered from the direct-mapped block index when one was built.
-    /// The window holding `ptr` names the greatest base at or below the window
-    /// start and the one base, if any, inside the window, so the greatest base
-    /// at or below `ptr` is the inside one when `ptr` has reached it. Past the
-    /// last window every base is below `ptr`; before the first none is.
-    #[inline(always)]
-    fn census_block_at(&self, ptr: usize) -> Option<&CensusStartBlock> {
-        if !self.block_windows.is_empty() {
-            let window = ptr >> CENSUS_BLOCK_WINDOW_SHIFT;
-            let idx = match self
-                .block_windows
-                .get(window.wrapping_sub(self.block_windows_lo))
-            {
-                Some(&(below, inside)) => {
-                    #[cfg(test)]
-                    if block_window_sabotage::ignoring_inside() {
-                        return self.arena_blocks.get(below as usize);
-                    }
-                    if inside != u32::MAX && ptr >= self.arena_block_bases[inside as usize] {
-                        inside
-                    } else {
-                        below
-                    }
-                }
-                None if window < self.block_windows_lo => return None,
-                None => return self.arena_blocks.last(),
-            };
-            return self.arena_blocks.get(idx as usize);
-        }
-        self.census_block_at_by_search(ptr)
-    }
-
-    #[inline(always)]
-    fn census_block_at_by_search(&self, ptr: usize) -> Option<&CensusStartBlock> {
-        let idx = self.arena_block_bases.partition_point(|&base| base <= ptr);
-        if idx == 0 {
-            return None;
-        }
-        self.arena_blocks.get(idx - 1)
-    }
-
-    /// `(direct-mapped answer, binary-search answer)` as block bases, for the
-    /// block-index test.
-    #[cfg(test)]
-    pub(super) fn census_block_base_both_ways(&self, ptr: usize) -> (Option<usize>, Option<usize>) {
-        (
-            self.census_block_at(ptr).map(|b| b.base),
-            self.census_block_at_by_search(ptr).map(|b| b.base),
-        )
-    }
-
-    /// Exact arena membership: a census hit also records that the trace
-    /// reached the hit's block (#10182; see `block_skip`'s module doc for why
-    /// every mark passes through here).
-    #[inline]
-    fn arena_start_censused(&self, ptr: usize) -> bool {
-        let Some(block) = self.census_block_at(ptr) else {
-            return false;
-        };
-        let hit = if block.sorted {
-            self.large_starts[block.first..block.first + block.len]
-                .binary_search(&ptr)
-                .is_ok()
-        } else {
-            // Below `base + GC_HEADER_SIZE` the subtraction wraps past every
-            // extent, so one compare rejects both ends of the block.
-            let header_offset = ptr.wrapping_sub(block.base).wrapping_sub(GC_HEADER_SIZE);
-            if header_offset >= block.extent
-                || header_offset & ((1 << CENSUS_START_ALIGN_SHIFT) - 1) != 0
-            {
-                false
-            } else {
-                let bit = header_offset >> CENSUS_START_ALIGN_SHIFT;
-                #[cfg(test)]
-                let bit = start_bitmap_sabotage::shift_probe(bit);
-                // SAFETY: `header_offset < extent`, so the word index is below
-                // the block's word count (the sabotaged probe in test builds
-                // may step one bit past it, still inside the last word).
-                let word_idx = bit >> 6;
-                word_idx < block.len
-                    && unsafe { (*block.word_ptr(word_idx) >> (bit & 63)) & 1 != 0 }
-            }
-        };
-        if hit {
-            self.block_census.note_reached(block.block_idx);
-        }
-        hit
-    }
-
-    /// Greatest censused start (user pointer) in `block` that is `<= ptr`.
-    fn floor_start_in_block(&self, block: &CensusStartBlock, ptr: usize) -> Option<usize> {
-        if block.sorted {
-            let starts = &self.large_starts[block.first..block.first + block.len];
-            return Self::find_floor(starts, ptr);
-        }
-        if block.extent == 0 {
-            return None;
-        }
-        // A start `s <= ptr` has its header at `s - GC_HEADER_SIZE`, so the
-        // highest candidate header offset is `ptr - base - GC_HEADER_SIZE`,
-        // clamped to the last walked byte.
-        let header_offset = ptr.checked_sub(block.base)?.checked_sub(GC_HEADER_SIZE)?;
-        let bit = header_offset.min(block.extent - 1) >> CENSUS_START_ALIGN_SHIFT;
-        let mut word_idx = bit >> 6;
-        let top = bit & 63;
-        let keep = if top == 63 {
-            u64::MAX
-        } else {
-            (1u64 << (top + 1)) - 1
-        };
-        // SAFETY: `bit` derives from an offset below `extent`, and every
-        // later index is smaller.
-        let mut word = unsafe { *block.word_ptr(word_idx) } & keep;
-        loop {
-            if word != 0 {
-                let floor_bit = word_idx * 64 + (63 - word.leading_zeros() as usize);
-                return Some(block.base + (floor_bit << CENSUS_START_ALIGN_SHIFT) + GC_HEADER_SIZE);
-            }
-            if word_idx == 0 {
-                return None;
-            }
-            word_idx -= 1;
-            word = unsafe { *block.word_ptr(word_idx) };
-        }
-    }
-
-    pub(super) fn find_floor(sorted: &[usize], ptr: usize) -> Option<usize> {
-        if sorted.is_empty() {
-            return None;
-        }
-        let idx = sorted.partition_point(|&p| p <= ptr);
-        if idx == 0 {
-            return None;
-        }
-        Some(sorted[idx - 1])
+        classifier_valid_object_start(*ptr)
     }
 }
 
-/// Sabotage switch for the block-index test: a lookup ignores the base inside
-/// the window and answers with the block below it. Test builds only.
-#[cfg(test)]
-pub(crate) mod block_window_sabotage {
-    use std::cell::Cell;
-
-    thread_local! {
-        static IGNORE_INSIDE: Cell<bool> = const { Cell::new(false) };
-    }
-
-    #[inline]
-    pub(crate) fn ignoring_inside() -> bool {
-        IGNORE_INSIDE.with(Cell::get)
-    }
-
-    pub(crate) struct Guard(bool);
-
-    impl Guard {
-        pub(crate) fn arm() -> Self {
-            Self(IGNORE_INSIDE.with(|s| s.replace(true)))
-        }
-    }
-
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            IGNORE_INSIDE.with(|s| s.set(self.0));
-        }
-    }
-}
-
-/// Sabotage switch for the whole-block census test: the one-pass walk skips
-/// recording every start bit. Test builds only.
-#[cfg(test)]
-pub(crate) mod whole_block_census_sabotage {
-    use std::cell::Cell;
-
-    thread_local! {
-        static DROP_STARTS: Cell<bool> = const { Cell::new(false) };
-    }
-
-    #[inline]
-    pub(crate) fn dropping_starts() -> bool {
-        DROP_STARTS.with(Cell::get)
-    }
-
-    /// Arms the dropped starts until the guard drops.
-    pub(crate) struct Guard(bool);
-
-    impl Guard {
-        pub(crate) fn arm() -> Self {
-            Self(DROP_STARTS.with(|s| s.replace(true)))
-        }
-    }
-
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            DROP_STARTS.with(|s| s.set(self.0));
-        }
-    }
-}
-
-/// Sabotage switch for the start-bitmap tests: shifts every bitmap probe by
-/// one alignment unit, so a test can show its membership oracle notices a
-/// bitmap that answers for the wrong address. Test builds only.
-#[cfg(test)]
-pub(crate) mod start_bitmap_sabotage {
-    use std::cell::Cell;
-
-    thread_local! {
-        static SHIFT_PROBE: Cell<bool> = const { Cell::new(false) };
-    }
-
-    #[inline]
-    pub(crate) fn shift_probe(bit: usize) -> usize {
-        if SHIFT_PROBE.with(Cell::get) {
-            bit + 1
-        } else {
-            bit
-        }
-    }
-
-    /// Arms the shifted probe until the guard drops.
-    pub(crate) struct Guard(bool);
-
-    impl Guard {
-        pub(crate) fn arm() -> Self {
-            Self(SHIFT_PROBE.with(|s| s.replace(true)))
-        }
-    }
-
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            SHIFT_PROBE.with(|s| s.set(self.0));
-        }
-    }
-}
-
-/// Build a set of all valid user-space pointers (pointers returned to callers).
-/// Used to validate candidates found during conservative stack scanning.
 pub(crate) fn build_valid_pointer_set() -> ValidPointerSet {
-    let mut builder = ValidPointerSetBuilder::new();
-    while !builder.step(usize::MAX) {}
-    builder.finish()
+    ValidPointerSet::new()
 }
 
-pub(super) struct ValidPointerSetBuilder {
-    set: ValidPointerSet,
-    /// #10182: census the per-block facts `block_skip` needs (exact census
-    /// only), and the block the walk is currently inside.
-    census_armed: bool,
-    census_block_idx: usize,
-    phase: ValidPointerSetBuildPhase,
-    arena_cursor_builder: Option<crate::arena::ArenaObjectCursorBuilder>,
-    arena_cursor: Option<crate::arena::ArenaObjectCursor>,
-    malloc_index: usize,
-}
+/// Test oracle: which addresses are objects the heap holds now.
+///
+/// [`ValidPointerSet`] is the classifier, which accepts any plausible header
+/// (a swept or evacuated object can still look like one), so a test asking
+/// "was it reclaimed" reads this instead: an arena object start found by the
+/// exact block parse [`enclosing_arena_objects`] uses for conservative words,
+/// or a tracked malloc object.
+#[cfg(test)]
+pub(crate) struct HeapObjects(());
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ValidPointerSetBuildPhase {
-    ArenaCursorSetup,
-    ArenaWalk,
-    MallocWalk,
-    Finalize,
-    Done,
+#[cfg(test)]
+impl HeapObjects {
+    pub(crate) fn contains(&self, addr: &usize) -> bool {
+        let addr = *addr;
+        if addr < GC_HEADER_SIZE + 0x1000 {
+            return false;
+        }
+        let mut out = [0usize];
+        enclosing_arena_objects(&[addr], &mut out);
+        out[0] == addr
+            || super::gc_malloc_header_is_tracked(unsafe {
+                header_from_user_ptr(addr as *const u8)
+            })
+    }
 }
 
 #[cfg(test)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct ValidPointerSetBuilderSnapshot {
-    pub(super) phase: ValidPointerSetBuildPhase,
-    pub(super) arena_setup_blocks: usize,
-    pub(super) arena_block_count: usize,
-    pub(super) lookup_count: usize,
-    pub(super) malloc_index: usize,
+pub(crate) fn heap_objects() -> HeapObjects {
+    HeapObjects(())
 }
 
-impl ValidPointerSetBuilder {
-    /// #6179: budgeted-cycle flavor — the census walk still runs (it feeds
-    /// tenured_nursery_bytes for evacuation policy) but nothing is inserted
-    /// into the exact set; membership resolves via the classifier. Saves the
-    /// O(heap) BTreeSet held across the whole sliced cycle.
-    pub(super) fn new_classifier() -> Self {
-        let mut b = Self::new();
-        b.set.classifier_mode = true;
-        b.set.block_census = BlockCensus::disarmed();
-        b.census_armed = false;
-        b
+/// Exact enclosing arena objects for conservative candidate addresses.
+///
+/// `addrs` is ascending and duplicate-free; `out[i]` becomes the user pointer
+/// of the arena object whose user range `[user, header + size)` holds
+/// `addrs[i]`, or stays 0. One pass over the arena's blocks in address order;
+/// only a block that holds a candidate is entered, and it is parsed from its
+/// first header exactly as the allocator laid it out (8-aligned headers, a
+/// size of 0 or past the block ends the block, non-walkable cells are skipped
+/// but still advance), so a word that points into a payload, a free cell or
+/// past the bump offset resolves to no object, or to the object it is inside.
+pub(super) fn enclosing_arena_objects(addrs: &[usize], out: &mut [usize]) {
+    debug_assert_eq!(addrs.len(), out.len());
+    debug_assert!(addrs.windows(2).all(|pair| pair[0] < pair[1]));
+    if addrs.is_empty() {
+        return;
     }
-
-    pub(super) fn new() -> Self {
-        let mut set = ValidPointerSet::new();
-        set.block_census = BlockCensus::armed();
-        Self {
-            set,
-            census_armed: true,
-            census_block_idx: usize::MAX,
-            phase: ValidPointerSetBuildPhase::ArenaCursorSetup,
-            arena_cursor_builder: Some(crate::arena::ArenaObjectCursorBuilder::new(
-                crate::arena::ArenaWalkOrder::Address,
-            )),
-            arena_cursor: None,
-            malloc_index: 0,
-        }
-    }
-
-    pub(super) fn step(&mut self, budget: usize) -> bool {
-        if self.phase == ValidPointerSetBuildPhase::Done {
-            return true;
-        }
-
-        let mut remaining = budget;
-        let unbounded = budget == usize::MAX;
-
-        loop {
-            match self.phase {
-                ValidPointerSetBuildPhase::ArenaCursorSetup => {
-                    if remaining == 0 {
-                        return false;
-                    }
-                    let cursor = self
-                        .arena_cursor_builder
-                        .as_mut()
-                        .and_then(|builder| builder.step(&mut remaining));
-                    let Some(cursor) = cursor else {
-                        return false;
-                    };
-                    self.arena_cursor_builder = None;
-                    self.arena_cursor = Some(cursor);
-                    self.phase = ValidPointerSetBuildPhase::ArenaWalk;
-                    if !unbounded {
-                        return false;
-                    }
-                }
-                ValidPointerSetBuildPhase::ArenaWalk => {
-                    if unbounded && self.walk_whole_blocks() {
-                        self.phase = ValidPointerSetBuildPhase::MallocWalk;
-                        continue;
-                    }
-                    if !self.step_arena_walk(&mut remaining) {
-                        return false;
-                    }
-                    self.phase = ValidPointerSetBuildPhase::MallocWalk;
-                    if !unbounded {
-                        return false;
-                    }
-                }
-                ValidPointerSetBuildPhase::MallocWalk => {
-                    if !self.step_malloc_walk(&mut remaining) {
-                        return false;
-                    }
-                    self.phase = ValidPointerSetBuildPhase::Finalize;
-                    if !unbounded {
-                        return false;
-                    }
-                }
-                ValidPointerSetBuildPhase::Finalize => {
-                    if remaining == 0 {
-                        return false;
-                    }
-                    self.set.block_census.flush_block();
-                    self.set.build_block_windows();
-                    self.phase = ValidPointerSetBuildPhase::Done;
-                    return true;
-                }
-                ValidPointerSetBuildPhase::Done => return true,
-            }
-        }
-    }
-
-    pub(super) fn finish(mut self) -> ValidPointerSet {
-        self.set.built_by_census = true;
-        if self.phase != ValidPointerSetBuildPhase::Done {
-            while !self.step(usize::MAX) {}
-        }
-        self.set
-    }
-
-    fn step_arena_walk(&mut self, remaining: &mut usize) -> bool {
-        while *remaining > 0 {
-            let next = {
-                let cursor = self
-                    .arena_cursor
-                    .as_mut()
-                    .expect("arena cursor exists during arena walk");
-                cursor.next_budgeted(remaining)
-            };
-            let Some((header_ptr, block_idx)) = next else {
-                let finished = self
-                    .arena_cursor
-                    .as_ref()
-                    .expect("arena cursor exists during arena walk")
-                    .is_finished();
-                if finished {
-                    self.arena_cursor = None;
-                    return true;
-                }
-                return false;
-            };
-            if block_idx != self.census_block_idx {
-                self.census_block_idx = block_idx;
-                if let Some((_, data, offset)) = self
-                    .arena_cursor
-                    .as_ref()
-                    .and_then(crate::arena::ArenaObjectCursor::current_block_extent)
-                {
-                    self.set.begin_arena_block(
-                        u32::try_from(block_idx).unwrap_or(u32::MAX),
-                        data,
-                        offset,
-                    );
-                    if self.census_armed {
-                        self.set.block_census.begin_block(block_idx, data, offset);
-                    }
-                }
-            }
-            if self.census_armed {
-                unsafe {
-                    self.set
-                        .block_census
-                        .note_header(header_ptr as *const GcHeader);
-                }
-            }
-            self.record_arena_header(header_ptr);
-        }
-        false
-    }
-
-    /// An unbudgeted census walks each block in one pass
-    /// ([`Self::census_whole_block`]) instead of one cursor call per object:
-    /// the census reads every header of the arena, and on a pacing full over
-    /// two promoted 20 MB JSON trees its per-object overhead, not the memory
-    /// traffic, was three quarters of the phase (#10182). Returns false, and
-    /// walks nothing, when the per-object path must be kept: classifier mode
-    /// records no starts, and a cursor a budgeted step left inside a block
-    /// resumes mid-block.
-    fn walk_whole_blocks(&mut self) -> bool {
-        if self.set.classifier_mode
-            || !self
-                .arena_cursor
-                .as_ref()
-                .is_some_and(crate::arena::ArenaObjectCursor::at_block_boundary)
-        {
-            return false;
-        }
-        loop {
-            let next = self
-                .arena_cursor
-                .as_mut()
-                .expect("arena cursor exists during arena walk")
-                .next_whole_block();
-            let Some((block_idx, data, offset, size)) = next else {
-                self.arena_cursor = None;
-                return true;
-            };
-            // SAFETY: the cursor snapshotted this block for this census, and
-            // nothing runs between that snapshot and this walk.
-            unsafe { self.census_whole_block(block_idx, data, offset, size) };
-        }
-    }
-
-    /// Census one whole arena block in a single pass. It yields exactly the
-    /// headers `ArenaObjectCursor::next_budgeted` yields for the block (same
-    /// alignment, stop conditions and walkability filter) and records exactly
-    /// what `step_arena_walk` records for each of them; the per-block constants
-    /// (the bitmap chunks, the nursery classification, the pointer range) are
-    /// hoisted out of the per-object loop.
-    ///
-    /// # Safety
-    /// `data`/`offset`/`size` are an arena block as the census cursor
-    /// snapshotted it.
-    unsafe fn census_whole_block(
-        &mut self,
-        block_idx: usize,
-        data: usize,
-        offset: usize,
-        size: usize,
-    ) {
-        // #10182: a block the in-place promotion walk of this very safepoint
-        // recorded is adopted instead of walked (see `adopt_census`).
-        if self.adopt_promoted_block(block_idx, data, offset, size) {
-            return;
-        }
-        self.walk_census_block(block_idx, data, offset, size);
-    }
-
-    /// The census walk of one whole block (see [`Self::census_whole_block`]).
-    ///
-    /// # Safety
-    /// As `census_whole_block`.
-    pub(super) unsafe fn walk_census_block(
-        &mut self,
-        block_idx: usize,
-        data: usize,
-        offset: usize,
-        size: usize,
-    ) {
-        let mut cursor = 0usize;
-        let mut begun = false;
-        let mut bitmap: Option<[*mut u64; CENSUS_BITMAP_MAX_CHUNKS]> = None;
-        let mut nursery = false;
-        let mut first_start = 0usize;
-        let mut last_start = 0usize;
-        let mut bitmap_starts = 0usize;
-        let mut tenured_bytes = 0usize;
-        let mut non_walkable_before_first_object = false;
-        while cursor < offset {
-            let aligned = (cursor + 7) & !7;
+    let mut cursor = crate::arena::ArenaObjectCursor::new(crate::arena::ArenaWalkOrder::Address);
+    while let Some((_block_idx, data, offset, size)) = cursor.next_whole_block() {
+        let lo = addrs.partition_point(|&addr| addr < data);
+        let hi = addrs.partition_point(|&addr| addr < data + offset);
+        let mut i = lo;
+        let mut at = 0usize;
+        while i < hi && at < offset {
+            let aligned = (at + 7) & !7;
             if aligned >= offset {
                 break;
             }
             let header = (data + aligned) as *const GcHeader;
-            let total_size = (*header).size as usize;
-            if total_size == 0 || total_size > size {
+            let (total, obj_type) = unsafe { ((*header).size as usize, (*header).obj_type) };
+            if total == 0 || total > size {
                 break;
             }
-            cursor = aligned + total_size;
-            if !crate::gc::gc_type_is_arena_walkable((*header).obj_type) {
-                if begun {
-                    self.set.block_census.note_non_walkable();
-                } else {
-                    non_walkable_before_first_object = true;
+            at = aligned + total;
+            let user = data + aligned + GC_HEADER_SIZE;
+            let end = data + at;
+            while i < hi && addrs[i] < user {
+                i += 1;
+            }
+            let walkable = crate::gc::gc_type_is_arena_walkable(obj_type);
+            while i < hi && addrs[i] < end {
+                if walkable {
+                    out[i] = user;
                 }
-                continue;
+                i += 1;
             }
-            let user_ptr = data + aligned + GC_HEADER_SIZE;
-            if !begun {
-                begun = true;
-                self.census_block_idx = block_idx;
-                self.set.begin_arena_block(
-                    u32::try_from(block_idx).unwrap_or(u32::MAX),
-                    data,
-                    offset,
-                );
-                if self.census_armed {
-                    self.set.block_census.begin_block(block_idx, data, offset);
-                    self.set.block_census.note_whole_block_walk();
-                    if non_walkable_before_first_object {
-                        self.set.block_census.note_non_walkable();
-                    }
-                }
-                let block = self
-                    .set
-                    .arena_blocks
-                    .last()
-                    .expect("census block just opened");
-                if !block.sorted {
-                    bitmap = Some(block.chunks);
-                }
-                // Every object of the block has the block's classification.
-                nursery = crate::arena::pointer_in_nursery(user_ptr);
-                first_start = user_ptr;
-            }
-            if self.census_armed {
-                self.set.block_census.note_header(header);
-            }
-            match bitmap {
-                Some(chunks) => {
-                    #[cfg(test)]
-                    if whole_block_census_sabotage::dropping_starts() {
-                        last_start = user_ptr;
-                        continue;
-                    }
-                    // `aligned` is a multiple of 8 below `offset`, the block's
-                    // extent: the bit and its word are inside the bitmap.
-                    let bit = aligned >> CENSUS_START_ALIGN_SHIFT;
-                    let word = bit >> 6;
-                    *chunks[word >> CENSUS_BITMAP_CHUNK_WORD_SHIFT]
-                        .add(word & (CENSUS_BITMAP_CHUNK_WORDS - 1)) |= 1u64 << (bit & 63);
-                    bitmap_starts += 1;
-                }
-                None => self.set.push_arena(user_ptr),
-            }
-            last_start = user_ptr;
-            let flags = (*header).gc_flags;
-            if nursery && flags & GC_FLAG_TENURED != 0 && flags & GC_FLAG_FORWARDED == 0 {
-                tenured_bytes += total_size;
-            }
-        }
-        if begun {
-            if bitmap.is_some() {
-                self.set.arena_count += bitmap_starts;
-                self.set.record_pointer_range(first_start);
-                self.set.record_pointer_range(last_start);
-            }
-            self.set.record_tenured_nursery_bytes(tenured_bytes);
-        }
-    }
-
-    fn record_arena_header(&mut self, header_ptr: *mut u8) {
-        let user_ptr = unsafe { header_ptr.add(GC_HEADER_SIZE) };
-        self.set.push_arena(user_ptr as usize);
-        unsafe {
-            let header = header_ptr as *const GcHeader;
-            let flags = (*header).gc_flags;
-            if flags & GC_FLAG_TENURED != 0
-                && flags & GC_FLAG_FORWARDED == 0
-                && crate::arena::pointer_in_nursery(user_ptr as usize)
-            {
-                self.set
-                    .record_tenured_nursery_bytes((*header).size as usize);
-            }
-        }
-    }
-
-    fn step_malloc_walk(&mut self, remaining: &mut usize) -> bool {
-        while *remaining > 0 {
-            let maybe_header = MALLOC_STATE.with(|s| {
-                let s = s.borrow();
-                s.objects.get(self.malloc_index).copied()
-            });
-            let Some(header) = maybe_header else {
-                return true;
-            };
-            let user_ptr = unsafe { (header as *mut u8).add(GC_HEADER_SIZE) };
-            self.set.push_malloc(user_ptr as usize);
-            self.malloc_index += 1;
-            *remaining -= 1;
-        }
-        false
-    }
-
-    #[cfg(test)]
-    pub(super) fn snapshot_for_tests(&self) -> ValidPointerSetBuilderSnapshot {
-        ValidPointerSetBuilderSnapshot {
-            phase: self.phase,
-            arena_setup_blocks: self
-                .arena_cursor_builder
-                .as_ref()
-                .map_or(0, crate::arena::ArenaObjectCursorBuilder::inspected_blocks),
-            arena_block_count: self.set.arena_blocks.len(),
-            lookup_count: self.set.lookup_count(),
-            malloc_index: self.malloc_index,
         }
     }
 }
 
-/// Stable address of the existing thread-local queue, including across `take`.
-pub(crate) fn mark_seed_queue_address() -> *mut std::ffi::c_void {
-    MARK_SEEDS.with(|cell| cell.get().cast())
+/// The object a conservative word names, if any: a NaN-boxed heap word names
+/// an object start; a raw word in the user address space may also point
+/// inside an object (#73: runtime helpers hold `arr + 8` across callbacks).
+#[inline]
+fn conservative_candidate(word: u64) -> Option<(usize, bool)> {
+    let tag = word & TAG_MASK;
+    if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
+        let ptr = (word & POINTER_MASK) as usize;
+        return (ptr != 0).then_some((ptr, false));
+    }
+    (0x1000..=0x0000_FFFF_FFFF_FFFF)
+        .contains(&word)
+        .then_some((word as usize, true))
+}
+
+/// Mark (or, for a minor's old-generation hits, pin) what the conservative
+/// words `words` name, exactly. Returns how many objects this newly retained.
+///
+/// The candidates are resolved together: sorted, then
+/// [`enclosing_arena_objects`] parses each arena block holding one once.
+/// Malloc-backed objects are accepted only at a tracked start. Handle words
+/// keep their observation (`full_trace::observe_handle`) on a full.
+pub(super) fn mark_conservative_words(
+    words: &[u64],
+    pin_only_old: bool,
+    valid_ptrs: &ValidPointerSet,
+) -> usize {
+    let mut addrs: Vec<usize> = words
+        .iter()
+        .filter_map(|&word| conservative_candidate(word).map(|(addr, _)| addr))
+        .collect();
+    addrs.sort_unstable();
+    addrs.dedup();
+    let mut starts = vec![0usize; addrs.len()];
+    enclosing_arena_objects(&addrs, &mut starts);
+    let resolve = |addr: usize, interior: bool| -> Option<usize> {
+        let start = starts[addrs.binary_search(&addr).ok()?];
+        if start != 0 && (interior || start == addr) {
+            return Some(start);
+        }
+        if addr >= GC_HEADER_SIZE + 0x1000
+            && super::gc_malloc_header_is_tracked(unsafe {
+                header_from_user_ptr(addr as *const u8)
+            })
+        {
+            return Some(addr);
+        }
+        None
+    };
+    let mut retained = 0usize;
+    for &word in words {
+        let Some((addr, interior)) = conservative_candidate(word) else {
+            if !pin_only_old
+                && word & TAG_MASK == crate::value::HANDLE_TAG
+                && super::full_trace::handle_trace_active()
+            {
+                super::full_trace::observe_handle(word, valid_ptrs);
+            }
+            continue;
+        };
+        if !pin_only_old
+            && super::full_trace::handle_trace_active()
+            && super::full_trace::observe_handle(word, valid_ptrs)
+        {
+            continue;
+        }
+        let Some(target) = resolve(addr, interior) else {
+            continue;
+        };
+        unsafe {
+            let header = header_from_user_ptr(target as *const u8);
+            if crate::gc::mark_state::is_marked(header)
+                || super::pin::pinned_counts_as_marked((*header).gc_flags)
+            {
+                continue;
+            }
+            // #5029: a minor retains an old-generation conservative hit
+            // pin-only: not moved, not traced, not marked.
+            if pin_only_old
+                && matches!(
+                    crate::arena::classify_heap_generation(target),
+                    crate::arena::HeapGeneration::Old
+                )
+            {
+                if super::roots::pin_conservative_root_header(header) {
+                    retained += 1;
+                }
+                continue;
+            }
+            crate::gc::mark_state::set_marked(header);
+            push_mark_seed(header);
+        }
+        retained += 1;
+    }
+    retained
 }
 
 pub(super) fn push_mark_seed(header: *mut GcHeader) {
@@ -1303,15 +359,6 @@ pub(crate) fn try_mark_value(value_bits: u64, valid_ptrs: &ValidPointerSet) -> b
         return false;
     }
 
-    // Range short-circuit before paying for the binary search. Most
-    // calls reject here on miss-prone inputs (e.g. NaN-boxed pointers
-    // from objects allocated by previous test runs in the same process,
-    // dead-store stack words pointing at freed regions). Saves ~2×
-    // O(log n) per non-matching candidate.
-    if !valid_ptrs.maybe_contains(ptr_val) {
-        return false;
-    }
-
     // Validate against known heap pointers. NaN-boxed pointers always
     // point at object starts (POINTER_TAG is stamped at box time on
     // the user pointer, never at an interior offset), so a direct
@@ -1325,12 +372,12 @@ pub(crate) fn try_mark_value(value_bits: u64, valid_ptrs: &ValidPointerSet) -> b
     // Mark it
     unsafe {
         let header = header_from_user_ptr(ptr_val as *const u8);
-        if (*header).gc_flags & GC_FLAG_MARKED != 0
-            || super::pin::pinned_counts_as_marked((*header).gc_flags)
-        {
+        let bits = crate::gc::mark_state::bits_of(header);
+        let flags = crate::gc::mark_state::flags_in(bits, header);
+        if flags & GC_FLAG_MARKED != 0 || super::pin::pinned_counts_as_marked(flags) {
             return false; // Already marked
         }
-        (*header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked_in(bits, header);
         push_mark_seed(header);
         true
     }
@@ -1348,12 +395,12 @@ pub(super) fn try_mark_raw_root_addr(addr: usize, valid_ptrs: &ValidPointerSet) 
     }
     unsafe {
         let header = header_from_user_ptr(addr as *const u8);
-        if (*header).gc_flags & GC_FLAG_MARKED != 0
-            || super::pin::pinned_counts_as_marked((*header).gc_flags)
-        {
+        let bits = crate::gc::mark_state::bits_of(header);
+        let flags = crate::gc::mark_state::flags_in(bits, header);
+        if flags & GC_FLAG_MARKED != 0 || super::pin::pinned_counts_as_marked(flags) {
             return false;
         }
-        (*header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked_in(bits, header);
         push_mark_seed(header);
         true
     }
@@ -1400,11 +447,12 @@ pub(super) unsafe fn mark_decoded_field_into_worklist(
     }
 
     let header = header_from_user_ptr(ptr_val as *const u8);
-    let flags = (*header).gc_flags;
+    let bits = crate::gc::mark_state::bits_of(header);
+    let flags = crate::gc::mark_state::flags_in(bits, header);
     if flags & GC_FLAG_MARKED != 0 || super::pin::pinned_counts_as_marked(flags) {
         return false;
     }
-    (*header).gc_flags = flags | GC_FLAG_MARKED;
+    crate::gc::mark_state::set_marked_in(bits, header);
     #[cfg(perry_gc_instruments)]
     super::life_why::marked(header as usize);
     // #10182: tracing a pointer-free object that is not a forwarding stub does
@@ -1536,11 +584,12 @@ pub(super) fn try_mark_young_user_ptr_as_seed(
     }
     unsafe {
         let header = header_from_user_ptr(ptr_val as *const u8);
-        let flags = (*header).gc_flags;
+        let bits = crate::gc::mark_state::bits_of(header);
+        let flags = crate::gc::mark_state::flags_in(bits, header);
         if flags & GC_FLAG_MARKED != 0 || super::pin::pinned_counts_as_marked(flags) {
             return false;
         }
-        (*header).gc_flags = flags | GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked_in(bits, header);
         push_mark_seed(header);
     }
     true
@@ -1664,7 +713,6 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
 ) {
     unsafe {
         let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);
-        valid_ptrs.note_known_object_reached(user_ptr as usize);
         // #6228: a FORWARDED header (array growth installs PERMANENT
         // forwarding stubs — types.rs set_forwarding_address — so stale
         // pre-growth pointers keep resolving for reads) must propagate
@@ -1679,8 +727,8 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
             let new_user = forwarding_address(header) as usize;
             if new_user >= 0x1000 && valid_ptrs.contains(&new_user) {
                 let new_header = header_from_user_ptr(new_user as *const u8);
-                if (*new_header).gc_flags & GC_FLAG_MARKED == 0 {
-                    (*new_header).gc_flags |= GC_FLAG_MARKED;
+                if !crate::gc::mark_state::is_marked(new_header) {
+                    crate::gc::mark_state::set_marked(new_header);
                     #[cfg(perry_gc_instruments)]
                     super::life_why::marked(new_header as usize);
                     worklist.push(new_header);
@@ -1834,7 +882,7 @@ pub(super) fn mark_block_persisting_arena_objects_remembering<const DIAGNOSTICS:
             |header_ptr, block_idx| {
                 let header = header_ptr as *mut GcHeader;
                 unsafe {
-                    if (*header).gc_flags & GC_FLAG_MARKED != 0 && block_idx < block_has_live.len()
+                    if crate::gc::mark_state::is_marked(header) && block_idx < block_has_live.len()
                     {
                         block_has_live[block_idx] = true;
                     }
@@ -1870,8 +918,8 @@ pub(super) fn mark_block_persisting_arena_objects_remembering<const DIAGNOSTICS:
             |header_ptr, _block_idx| {
                 let header = header_ptr as *mut GcHeader;
                 unsafe {
-                    if (*header).gc_flags & GC_FLAG_MARKED == 0 {
-                        (*header).gc_flags |= GC_FLAG_MARKED;
+                    if !crate::gc::mark_state::is_marked(header) {
+                        crate::gc::mark_state::set_marked(header);
                         worklist.push(header);
                         newly_marked += 1;
                     }
@@ -1968,7 +1016,7 @@ pub(super) fn clear_marks() {
     crate::arena::arena_walk_objects(|header_ptr| {
         let header = header_ptr as *mut GcHeader;
         unsafe {
-            (*header).gc_flags &= !GC_FLAG_MARKED;
+            crate::gc::mark_state::clear_marked(header);
         }
     });
 
@@ -1977,7 +1025,7 @@ pub(super) fn clear_marks() {
         let s = s.borrow();
         for &header in s.objects.iter() {
             unsafe {
-                (*header).gc_flags &= !GC_FLAG_MARKED;
+                crate::gc::mark_state::clear_marked(header);
             }
         }
     });

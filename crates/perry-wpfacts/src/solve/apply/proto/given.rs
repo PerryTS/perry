@@ -174,6 +174,7 @@ impl Model {
                     Cons::Load {
                         key: Key::Any(0),
                         dst: members,
+                        region: self.read_region(),
                     },
                 );
                 let r = self.reason("E6 member of a prototype given to a runtime object");

@@ -38,7 +38,6 @@ pub unsafe extern "C" fn perry_function_definition_copy_v2(
     if output.is_null() {
         return 4;
     }
-    // GC_STORE_AUDIT(POINTER_FREE): `output` is a caller-owned plain-integer struct; it holds no JSValue.
     unsafe { output.write(PerryFunctionDefinitionV1::default()) };
     let closure = crate::closure::clean_closure_ptr(function as *const ClosureHeader);
     let info = crate::closure::closure_info(closure);
@@ -49,7 +48,6 @@ pub unsafe extern "C" fn perry_function_definition_copy_v2(
         return 1;
     };
     let (module_len, name_len) = (definition.module.len() as u32, definition.name.len() as u32);
-    // GC_STORE_AUDIT(POINTER_FREE): `output` is a caller-owned plain-integer struct; it holds no JSValue.
     unsafe {
         output.write(PerryFunctionDefinitionV1 {
             line: definition.line,
@@ -63,7 +61,6 @@ pub unsafe extern "C" fn perry_function_definition_copy_v2(
         return 3;
     }
     if module.is_null() || (name_len != 0 && name.is_null()) {
-        // GC_STORE_AUDIT(POINTER_FREE): `output` is a caller-owned plain-integer struct; it holds no JSValue.
         unsafe { output.write(PerryFunctionDefinitionV1::default()) };
         return 4;
     }

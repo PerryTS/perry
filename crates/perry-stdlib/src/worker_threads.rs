@@ -7,7 +7,7 @@
 //! - parentPort.on('message', callback): Async stdin reader, dispatch on main thread
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{self, BufRead, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -120,10 +120,16 @@ thread_local! {
     static STDIN_READER_STARTED: RefCell<bool> = const { RefCell::new(false) };
     /// Whether stdin has reached EOF
     static STDIN_EOF: RefCell<bool> = const { RefCell::new(false) };
-    /// Same-process MessageChannel ports keyed by port id (#3157).
-    static MESSAGE_PORTS: RefCell<HashMap<u64, MessagePortState>> = RefCell::new(HashMap::new());
-    /// Same-process BroadcastChannel instances keyed by channel id.
-    static BROADCAST_CHANNELS: RefCell<HashMap<u64, BroadcastChannelState>> = RefCell::new(HashMap::new());
+    /// Same-process MessageChannel ports keyed by port id (#3157). Ids grow, so
+    /// the map iterates in creation order: the order the pump visits ports in.
+    static MESSAGE_PORTS: RefCell<BTreeMap<u64, MessagePortState>> = const { RefCell::new(BTreeMap::new()) };
+    /// Ports whose `close` event is due, in the order they began closing. The
+    /// lease travels with the id so the endpoint closes even if the port's
+    /// state left `MESSAGE_PORTS` first.
+    static CLOSING_PORTS: RefCell<Vec<(u64, Lease)>> = const { RefCell::new(Vec::new()) };
+    /// Same-process BroadcastChannel instances keyed by channel id, which the
+    /// pump visits in creation order.
+    static BROADCAST_CHANNELS: RefCell<BTreeMap<u64, BroadcastChannelState>> = const { RefCell::new(BTreeMap::new()) };
     /// Monotonic counter handing out BroadcastChannel ids.
     static NEXT_BROADCAST_ID: RefCell<u64> = const { RefCell::new(10_000) };
     /// Non-zero while running inside an in-process Worker thread.
@@ -188,6 +194,11 @@ impl MessagePortState {
     }
     fn pending(&self) -> bool {
         port_transport::pending(self.lease)
+    }
+    /// The peer closed, every queued message was read, and this port's own
+    /// `close` event is not queued yet.
+    fn peer_closed(&self) -> bool {
+        !self.close_seen && port_transport::closed(self.lease)
     }
 }
 static NEXT_PORT_ID: AtomicU64 = AtomicU64::new(100);
@@ -1694,8 +1705,9 @@ pub extern "C" fn js_worker_threads_post_message(data: f64, transfer: f64) -> f6
         return message_port::port_post_message(parent_port::id(), data, transfer);
     }
     let str_ptr = unsafe { js_json_stringify(data, 0) };
+    let mut out = perry_runtime::agent_state::stdio::stdout().lock();
     if str_ptr.is_null() {
-        let _ = writeln!(io::stdout(), "undefined");
+        let _ = writeln!(out, "undefined");
     } else {
         let content = unsafe {
             let len = (*str_ptr).byte_len as usize;
@@ -1703,8 +1715,8 @@ pub extern "C" fn js_worker_threads_post_message(data: f64, transfer: f64) -> f6
             let slice = std::slice::from_raw_parts(data_ptr, len);
             String::from_utf8_lossy(slice).into_owned()
         };
-        let _ = writeln!(io::stdout(), "{}", content);
-        let _ = io::stdout().flush();
+        let _ = writeln!(out, "{}", content);
+        let _ = out.flush();
     }
     js_undefined()
 }

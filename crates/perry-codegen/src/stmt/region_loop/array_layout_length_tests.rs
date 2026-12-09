@@ -115,6 +115,7 @@ fn ir(op: CompareOp, offset: Expr, other: bool, exposure: u8, recheck: bool) -> 
                 args: vec![],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             })],
             else_branch: None,
         });

@@ -17,8 +17,8 @@ pub(crate) use budgeted::{
     gc_boundary_safepoint_poll, gc_budgeted_cycle_active, gc_runtime_safepoint_poll,
 };
 pub(in crate::gc) use budgeted::{
-    gc_drain_active_budgeted_cycle, gc_idle_reclaim_step, gc_idle_reclaim_try_start,
-    BudgetedGcTrigger,
+    gc_budgeted_full_cycle_active, gc_drain_active_budgeted_cycle, gc_idle_reclaim_step,
+    gc_idle_reclaim_try_start, gc_park_try_start_old_reclaim, BudgetedGcTrigger,
 };
 pub use budgeted::{
     js_gc_safepoint, js_gc_step_status, js_gc_step_us, js_gc_step_work_units, JsGcStepResult,
@@ -41,6 +41,8 @@ mod external_side;
 #[cfg(test)]
 pub(in crate::gc) use external_side::external_side_parse_pressure_due_with;
 #[cfg(test)]
+pub(in crate::gc) use external_side::test_set_external_side_live_bytes;
+#[cfg(test)]
 use external_side::GC_EXTERNAL_SIDE_LIVE_BYTES;
 pub(in crate::gc) use external_side::{
     external_side_live_bytes, external_side_old_reclaim_pressure_bytes,
@@ -50,17 +52,17 @@ pub(in crate::gc) use external_side::{
 pub(crate) use external_side::{gc_note_external_side_alloc, gc_note_external_side_free};
 
 mod knobs;
-pub(in crate::gc) use knobs::gc_trace_enabled;
 #[cfg(test)]
 pub(crate) use knobs::moving_loop_polls_enabled_from_env;
 #[cfg(test)]
 pub(in crate::gc) use knobs::{
     force_alloc_point_minor_pacing, force_legacy_gc_pacing, force_moving_gc_pacing,
-    MovingLoopPollsGuard, TestGcTraceCaptureGuard,
+    LegacyGcPacingGuard, MovingLoopPollsGuard, TestGcTraceCaptureGuard,
 };
 pub(crate) use knobs::{
     gc_incremental_enabled, gc_moving_loop_polls_enabled, gc_moving_safepoint_enabled,
 };
+pub(in crate::gc) use knobs::{gc_trace_enabled, gc_trace_known_off};
 
 mod leaf_window;
 use leaf_window::leaf_memory_due_at_cap;
@@ -145,8 +147,9 @@ pub(in crate::gc) use old_reclaim::{
 #[cfg(test)]
 pub(in crate::gc) use old_reclaim::{
     test_clear_old_reclaim_pre_in_use_bytes, test_old_reclaim_backoff_shift,
-    test_old_reclaim_pre_in_use_bytes, test_price_old_reclaim_full,
-    test_set_old_reclaim_backoff_shift, test_set_old_reclaim_last_post_in_use,
+    test_old_reclaim_pre_in_use_bytes, test_price_finished_old_reclaim_full,
+    test_price_old_reclaim_full, test_set_old_reclaim_backoff_shift,
+    test_set_old_reclaim_last_post_in_use,
 };
 
 mod parse_pressure;
@@ -180,7 +183,8 @@ pub(in crate::gc) use promotion_handoff::{
 pub(in crate::gc) use promotion_handoff::{
     copied_minor_promotion_handoff_due, credit_promoted_bytes_to_old_baseline,
     note_copying_minor_completed, note_copying_minor_young_survival,
-    note_survivor_promotion_handoff_full, GC_COPY_PROMOTION_HANDOFF_MIN_BYTES,
+    note_survivor_promotion_handoff_full, note_sweep_measured_young_survival_for_pacing,
+    GC_COPY_PROMOTION_HANDOFF_MIN_BYTES,
 };
 
 mod rebaseline;
@@ -191,11 +195,12 @@ use rebaseline::{gc_finish_arena_trigger_collection, gc_finish_malloc_trigger_co
 
 mod safepoint;
 pub use safepoint::js_gc_loop_safepoint;
+pub(crate) use safepoint::{
+    arm_precise_safepoint, gc_safepoint_moving_minor, gc_safepoint_moving_minor_nothing_due,
+    set_safepoint_pending,
+};
 pub(in crate::gc) use safepoint::{
     contract_scan_heal_guard, moving_defer_within_slack, GC_MOVING_DEFER_SLACK_BYTES,
-};
-pub(crate) use safepoint::{
-    gc_safepoint_moving_minor, gc_safepoint_moving_minor_nothing_due, set_safepoint_pending,
 };
 #[cfg(test)]
 pub(in crate::gc) use safepoint::{
@@ -1041,7 +1046,7 @@ fn gc_check_trigger_evaluate() {
         return;
     }
 
-    let units = gc_mutator_assist_scaled_work_units();
+    let units = gc_mutator_assist_work_units();
     let probe = super::diagnostic_hooks::CollectionCharge::begin();
     let _ =
         gc_mutator_assist_step_work_units_inner_with_progress(units, GcProgressKind::MutatorAssist);
@@ -1080,6 +1085,31 @@ pub(super) fn gc_mutator_assist_scaled_work_units() -> usize {
     GC_MUTATOR_ASSIST_WORK_UNITS
         .saturating_add(arena_units)
         .saturating_add(malloc_units)
+}
+
+/// The work one allocation assist does (GCCONC slice 3, phase 4 (x)): one
+/// slice, so at most the automatic slice ceiling
+/// (`budgeted::GC_AUTOMATIC_WORK_UNITS_CEILING`) of the debt-scaled request.
+/// The pacer's headroom is one trigger step: the cycle opened when the heap
+/// crossed its trigger, and capped assists have until the heap grows by one
+/// more step (`GC_STEP_BYTES`; malloc: `GC_MALLOC_COUNT_STEP`) to finish it.
+/// Past that the assist is a synchronous drain of the current phase
+/// (`usize::MAX`), which the stepper reports as a drain, never as a long
+/// sliced step; RSS stays bounded as before.
+pub(super) fn gc_mutator_assist_work_units() -> usize {
+    let scaled = gc_mutator_assist_scaled_work_units();
+    let ceiling = budgeted::GC_AUTOMATIC_WORK_UNITS_CEILING;
+    if scaled <= ceiling {
+        return scaled;
+    }
+    let debt = GcDebtSnapshot::current();
+    let arena_headroom = GC_STEP_BYTES.with(|c| c.get()) as u64;
+    let malloc_headroom = malloc_trigger::GC_MALLOC_COUNT_STEP.with(|c| c.get()) as u64;
+    if debt.arena_debt_bytes > arena_headroom || debt.malloc_debt_objects > malloc_headroom {
+        usize::MAX
+    } else {
+        ceiling
+    }
 }
 
 /// Threshold-based GC trigger (safe for use from the event loop).

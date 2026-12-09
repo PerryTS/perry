@@ -47,6 +47,7 @@ fn extern_call(name: &str, args: Vec<Expr>, byte_offset: u32) -> Expr {
         args,
         type_args: Vec::new(),
         byte_offset,
+        callee_text: None,
     }
 }
 

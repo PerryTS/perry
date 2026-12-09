@@ -62,16 +62,14 @@ impl Drop for ActiveClassEvaluation {
 
 /// Record `class_value` as the evaluation whose constructor is about to run.
 ///
-/// A value that is not a per-evaluation class object (a class DECLARATION, or
-/// a template's first evaluation, replayed by class id) pushes an empty frame:
-/// it has no evaluation to distinguish, and an outer evaluation of the same
-/// template must not answer for its constructor.
+/// A value that is not a per-evaluation class object records nothing (a class
+/// DECLARATION replayed by class id has no evaluation to distinguish), and the
+/// returned guard is then inert.
 pub(crate) fn push_active_class_evaluation(class_value: f64) -> ActiveClassEvaluation {
-    let bits = if is_class_object_value(class_value) {
-        class_value.to_bits()
-    } else {
-        crate::value::TAG_UNDEFINED
-    };
+    if !is_class_object_value(class_value) {
+        return ActiveClassEvaluation { pushed: false };
+    }
+    let bits = class_value.to_bits();
     let pushed = ACTIVE_CLASS_EVALUATIONS
         .with(|stack| {
             stack.write().ok().map(|mut guard| {
@@ -237,6 +235,9 @@ pub(crate) fn pin_instance_constructing_class(inst: *mut ObjectHeader, classobj_
             let (meta, _) =
                 // A1_UNPROVEN: tested by the layout word (is_family_object), not the type byte (kind-A/B question for S0b-S0e).
                 object.across_mut::<ObjectHeader, _>(|| crate::object::object_meta_ensure(crate::meta_obj_runtime_born!(inst), crate::object::MetaReason::EvalBrand));
+            crate::gc::satb_pre_store(
+                std::ptr::addr_of!((*meta).private_evaluation_brand) as *const u64
+            );
             (*meta).private_evaluation_brand = value.get_nanbox_f64().to_bits();
             crate::gc::runtime_write_barrier_slot(
                 meta as usize,

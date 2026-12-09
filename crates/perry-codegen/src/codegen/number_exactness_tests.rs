@@ -219,6 +219,7 @@ fn fib_fn() -> Function {
         }],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     };
     number_fn(
         1,
@@ -291,6 +292,7 @@ fn grow_fn() -> Function {
                     ],
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             }),
             0,
@@ -408,6 +410,7 @@ fn fractional_literal_body_stays_on_the_double_path() {
                     }],
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             }),
             0,

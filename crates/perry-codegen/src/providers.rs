@@ -443,6 +443,7 @@ mod tests {
                 type_args: vec![],
                 byte_offset: 0,
                 byte_end: 0,
+                callee_text: None,
             };
             let construct = Expr::NewDynamic {
                 callee: Box::new(read()),
