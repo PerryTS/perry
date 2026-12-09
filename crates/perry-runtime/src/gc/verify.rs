@@ -443,7 +443,7 @@ pub(super) fn verify_remembered_bits_on_live_slots() -> StrayRememberedBits {
         }
         visit_gc_rewrite_slots::<false>(header, |slot| {
             let at = slot.slot as usize;
-            if super::barrier::slot_takes_remembered_bit(header, at) {
+            if super::barrier::mutable_slot_takes_remembered_bit(header, slot) {
                 slots.insert(at, hp as usize);
             }
         });

@@ -494,8 +494,7 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
             // CopyingPointerKind::Malloc) but the NEXT minor's malloc sweep
             // needs the edge again.
             if crate::gc::barrier::remembered_child_needs_tracking(child_addr) {
-                self.sticky
-                    .remember_slot(parent_header, slot.slot, external());
+                self.sticky.remember_slot(parent_header, slot, external());
             }
         }
     }
