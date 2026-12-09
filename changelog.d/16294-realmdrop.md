@@ -1,0 +1,1 @@
+- fix(runtime): a document realm ended by a host restore stays unreachable (realm-less shared metadata, realm end unbinds cells, per-site template words, perry_image_restart_v1 with one post-trace purge)
