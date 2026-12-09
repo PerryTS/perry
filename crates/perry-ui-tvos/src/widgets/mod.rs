@@ -3,6 +3,7 @@ pub mod attributed_text;
 pub mod bloomview;
 pub mod bottom_nav;
 pub mod button;
+#[path = "../../../perry-ui-ios/src/widgets/canvas.rs"]
 pub mod canvas;
 pub mod divider;
 pub mod form;
@@ -26,6 +27,7 @@ pub mod textfield;
 pub mod toast;
 pub mod toggle;
 pub mod vstack;
+#[path = "../../../perry-ui-ios/src/widgets/zstack.rs"]
 pub mod zstack;
 
 use objc2::rc::Retained;
