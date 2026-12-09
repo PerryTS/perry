@@ -646,6 +646,8 @@ fn generate<'a>(
         || std::env::var("PERRY_FACTS_FNBIRTH").is_ok_and(|v| v == "0");
     g.m.argsrun_off = cfg.sabotage.as_deref() == Some("argsrun")
         || std::env::var("PERRY_FACTS_ARGSRUN").is_ok_and(|v| v == "0");
+    g.m.argskey_off = cfg.sabotage.as_deref() == Some("argskey")
+        || std::env::var("PERRY_FACTS_ARGSKEY").is_ok_and(|v| v == "0");
     g.m.constsrc_off = cfg.sabotage.as_deref() == Some("constsrc")
         || std::env::var("PERRY_FACTS_CONSTSRC").is_ok_and(|v| v == "0");
     g.m.lazydst_off = cfg.sabotage.as_deref() == Some("lazydst")
