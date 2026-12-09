@@ -836,6 +836,9 @@ pub fn run_with_parse_cache(
         })
         .collect();
     drop(owned_modules);
+    // The program's facts, layouts and HIR are gone; give their pages back
+    // before the codegen workers allocate the compile's peak.
+    release_freed_heap();
     let module_job_env = module_job::ModuleJobEnv {
         args: &args,
         cache_target_dir,
@@ -933,4 +936,21 @@ pub fn run_with_parse_cache(
         verbose,
         wasm_host_lib_resolved,
     })
+}
+
+/// Return the memory freed by the program-wide phases to the OS.
+///
+/// The compiler runs on the system allocator. glibc keeps freed blocks below
+/// the top of its main arena mapped, and the whole-program facts, layouts and HIR
+/// are built there by the main thread: on a large program 1.5-2.5 GB that
+/// the codegen workers never reuse (each takes its own arena), so it sat
+/// under the codegen peak. `malloc_trim(0)` hands those pages back (one
+/// pass over the arenas, 20-200 ms). The retention was measured on glibc,
+/// the only C library here with this call; others are left as they are.
+fn release_freed_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim takes no pointers; it only releases free heap pages.
+    unsafe {
+        libc::malloc_trim(0);
+    }
 }
