@@ -184,6 +184,8 @@ impl WasmModuleEmitter {
             "closure_call_n",
             "new_dynamic",
             "closure_call_spread",
+            "method_ref_at",
+            "method_ref_at_call",
             "method_call_spread",
             "console_call_spread",
             "array_map",

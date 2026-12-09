@@ -2,7 +2,7 @@
 //!
 //! Split out of `regex.rs` to keep that file under the 2000-line size gate.
 
-use super::{js_string_from_str, string_as_str};
+use super::js_string_from_str;
 use crate::string::StringHeader;
 use crate::value::js_nanbox_string;
 
@@ -40,9 +40,11 @@ fn regexp_escape_unicode(out: &mut String, unit: u16) {
 }
 
 /// `RegExp.escape(str)` — escape `str` so it can be embedded literally in a
-/// regular expression pattern without changing match semantics. Operates on
-/// UTF-16 code units to match JS string semantics. The argument MUST be a
-/// string (TypeError otherwise). Returns a NaN-boxed string.
+/// regular expression pattern without changing match semantics. Walks the
+/// string's code points (`StringToCodePoints`) straight off its WTF-8 bytes:
+/// a surrogate pair is one code point, and a lone surrogate is its own code
+/// point, escaped as `\uXXXX` (`EncodeForRegExpEscape` step 5). The argument
+/// MUST be a string (TypeError otherwise). Returns a NaN-boxed string.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_regexp_escape(input: f64) -> f64 {
     let jsv = crate::value::JSValue::from_bits(input.to_bits());
@@ -52,87 +54,72 @@ pub extern "C" fn js_regexp_escape(input: f64) -> f64 {
     }
 
     let str_ptr = crate::value::js_get_string_pointer_unified(input) as *const StringHeader;
-    let s = string_as_str(str_ptr);
-
-    // Encode to UTF-16 code units: JS escaping is defined per code unit.
-    let units: Vec<u16> = s.encode_utf16().collect();
-    let mut out = String::with_capacity(units.len() * 2);
-
-    for (i, &unit) in units.iter().enumerate() {
-        let c = char::from_u32(unit as u32);
-
-        // First code unit: if ASCII alphanumeric, force a unicode escape so a
-        // leading letter/digit can't combine with a preceding backslash when
-        // concatenated (e.g. avoid forming `\c`, `\1`, etc.).
-        if i == 0 {
-            if let Some(ch) = c {
-                if ch.is_ascii_alphanumeric() {
-                    regexp_escape_unicode(&mut out, unit);
-                    continue;
-                }
+    // Nothing allocates on the heap until the result below, so the borrowed
+    // payload stays valid for the whole walk.
+    let bytes = if str_ptr.is_null() {
+        &[][..]
+    } else {
+        unsafe {
+            std::slice::from_raw_parts(
+                crate::string::string_data(str_ptr),
+                (*str_ptr).byte_len as usize,
+            )
+        }
+    };
+    let mut out = String::with_capacity(bytes.len() * 2);
+    let mut i = 0;
+    while i < bytes.len() {
+        let (advance, _, mut cp) = crate::string::wtf8_step(bytes, i);
+        i = (i + advance).min(bytes.len());
+        // Two 3-byte surrogate sequences that form a pair are one code point.
+        if (0xD800..=0xDBFF).contains(&cp) && i < bytes.len() {
+            let (next_advance, _, next) = crate::string::wtf8_step(bytes, i);
+            if (0xDC00..=0xDFFF).contains(&next) {
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (next - 0xDC00);
+                i = (i + next_advance).min(bytes.len());
             }
         }
-
-        match c {
-            // Syntax characters and `/` → backslash escape.
-            Some('^') | Some('$') | Some('\\') | Some('.') | Some('*') | Some('+') | Some('?')
-            | Some('(') | Some(')') | Some('[') | Some(']') | Some('{') | Some('}') | Some('|')
-            | Some('/') => {
-                out.push('\\');
-                out.push(c.unwrap());
-            }
-            // Named control escapes.
-            Some('\t') => out.push_str("\\t"),
-            Some('\n') => out.push_str("\\n"),
-            Some('\u{000B}') => out.push_str("\\v"),
-            Some('\u{000C}') => out.push_str("\\f"),
-            Some('\r') => out.push_str("\\r"),
-            _ => {
-                let cp = unit as u32;
-                let is_other_punctuator = matches!(
-                    c,
-                    Some(',')
-                        | Some('-')
-                        | Some('=')
-                        | Some('<')
-                        | Some('>')
-                        | Some('#')
-                        | Some('&')
-                        | Some('!')
-                        | Some('%')
-                        | Some(':')
-                        | Some(';')
-                        | Some('@')
-                        | Some('~')
-                        | Some('\'')
-                        | Some('`')
-                        | Some('"')
-                );
-                if is_other_punctuator
-                    || regexp_escape_is_whitespace(cp)
-                    || regexp_escape_is_line_terminator(cp)
-                {
-                    regexp_escape_unicode(&mut out, unit);
-                } else {
-                    // Pass through. Use the original code unit so lone
-                    // surrogates round-trip (char::from_u32 returns None for
-                    // surrogate halves; push the decoded char when valid).
-                    match c {
-                        Some(ch) => out.push(ch),
-                        None => {
-                            // Lone surrogate: re-encode the single code unit.
-                            let mut buf = [0u16; 1];
-                            buf[0] = unit;
-                            out.push_str(&String::from_utf16_lossy(&buf));
-                        }
-                    }
-                }
-            }
+        // A leading ASCII letter or digit is escaped so it cannot extend a
+        // preceding escape when concatenated (`\c`, `\1`, ...).
+        if out.is_empty() && char::from_u32(cp).is_some_and(|c| c.is_ascii_alphanumeric()) {
+            regexp_escape_unicode(&mut out, cp as u16);
+            continue;
         }
+        encode_for_regexp_escape(&mut out, cp);
     }
 
     let result = js_string_from_str(&out);
     js_nanbox_string(result as i64)
+}
+
+/// `EncodeForRegExpEscape(c)` for one code point.
+fn encode_for_regexp_escape(out: &mut String, cp: u32) {
+    let Some(c) = char::from_u32(cp) else {
+        // A lone surrogate: not a scalar value, always `\uXXXX`.
+        regexp_escape_unicode(out, cp as u16);
+        return;
+    };
+    match c {
+        // Syntax characters and `/` → backslash escape.
+        '^' | '$' | '\\' | '.' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|'
+        | '/' => {
+            out.push('\\');
+            out.push(c);
+        }
+        // Named control escapes.
+        '\t' => out.push_str("\\t"),
+        '\n' => out.push_str("\\n"),
+        '\u{000B}' => out.push_str("\\v"),
+        '\u{000C}' => out.push_str("\\f"),
+        '\r' => out.push_str("\\r"),
+        ',' | '-' | '=' | '<' | '>' | '#' | '&' | '!' | '%' | ':' | ';' | '@' | '~' | '\''
+        | '`' | '"' => regexp_escape_unicode(out, cp as u16),
+        // WhiteSpace and LineTerminator are all BMP code points.
+        _ if regexp_escape_is_whitespace(cp) || regexp_escape_is_line_terminator(cp) => {
+            regexp_escape_unicode(out, cp as u16)
+        }
+        _ => out.push(c),
+    }
 }
 
 /// Keepalive anchor: `js_regexp_escape` is only called from codegen-emitted

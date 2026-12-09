@@ -414,6 +414,11 @@ pub extern "C" fn js_realm_complete() -> f64 {
 #[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn js_get_global_this() -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(global) = crate::object::host_global::current() {
+        return global;
+    }
+
     let mine = THREAD_GLOBAL_THIS.with(|c| c.whole.get());
     if mine != 0 {
         return f64::from_bits(mine);
@@ -452,6 +457,11 @@ fn global_this_first_touch() -> f64 {
 /// other program, it is the full entry.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_get_global_core() -> f64 {
+    // The core entry answers the same object as the full entry.
+    #[cfg(feature = "native-host-objects")]
+    if let Some(global) = crate::object::host_global::current() {
+        return global;
+    }
     let mine = THREAD_GLOBAL_THIS.with(|c| c.core.get());
     if mine > CORE_ONE_PASS {
         return f64::from_bits(mine);

@@ -190,6 +190,11 @@ unsafe fn boxed_string_own_property_names(obj_value: f64, str_value: f64) -> f64
 /// TAG_UNDEFINED if the property doesn't exist.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_own_property_descriptor(obj_value: f64, key_value: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::get_own_descriptor(obj_value, key_value) {
+        return value;
+    }
+
     // A Number has no own property, whichever Number it is. The decodes
     // below read the low 48 bits of some Numbers as an address (clear top 16
     // bits; a negative denormal), so every Number takes one placeholder.
@@ -565,6 +570,21 @@ unsafe fn own_property_ordinary(obj_value: f64, key_value: f64) -> Option<OwnPro
             // non-config) and Error `message`/`stack` (writable, non-enum,
             // configurable).
 
+            #[cfg(feature = "native-host-objects")]
+            if kind == ExoticKind::Error && crate::gc::host_active() {
+                let value = super::global_this::host_error_intrinsics::builtin_own(
+                    addr as *mut crate::error::ErrorHeader,
+                    &name,
+                )?;
+                let attrs = super::get_property_attrs(addr, &name)
+                    .unwrap_or(PropertyAttrs::new(true, false, true));
+                return OwnProperty::data(
+                    value,
+                    attrs.writable(),
+                    attrs.enumerable(),
+                    attrs.configurable(),
+                );
+            }
             if kind == ExoticKind::Error && matches!(name.as_str(), "message" | "stack") {
                 let attrs = super::get_property_attrs(addr, &name)
                     .unwrap_or(PropertyAttrs::new(true, false, true));
@@ -722,14 +742,20 @@ unsafe fn own_property_ordinary(obj_value: f64, key_value: f64) -> Option<OwnPro
                             crate::object::birth_unborn_family_of(ptr);
                         });
                     }
-                    // A bag-less plain function whose family record lists
-                    // `prototype`: own from birth. The materialize point
-                    // creates it (allocates) in the bag, its one home, which
-                    // answers its value and attributes below.
+                    // A function that owns `prototype` from birth but has not
+                    // materialized it yet (a bag-less plain function whose
+                    // family record lists it, or one whose bag holds only
+                    // later keys such as `fn.extra = 1`). The materialize
+                    // point creates it (allocates) in the bag, its one home,
+                    // which answers its value and attributes below. A generator's
+                    // `prototype` has its own materialize point, just below.
                     let ptr = ptr_handle.with_mut_ptr::<u8, _>(|ptr| ptr as usize);
                     if name == "prototype"
-                        && crate::object::has_own_helpers::family_key_present(ptr, "prototype")
-                            == Some(true)
+                        && !crate::closure::closure_has_own_dynamic_prop(ptr, "prototype")
+                        && !crate::closure::props::closure_has_generator_body(
+                            ptr as *const crate::closure::ClosureHeader,
+                        )
+                        && crate::object::has_own_helpers::closure_own_key_present(ptr, "prototype")
                     {
                         ptr_handle.across_mut::<u8, _>(|| {
                             crate::object::ordinary_function_prototype_value_for_read(
@@ -1128,6 +1154,11 @@ pub(crate) use builders::{
 /// Takes a NaN-boxed f64 object pointer, returns a NaN-boxed f64 array pointer.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_own_property_names(obj_value: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::own_keys(obj_value, 1) {
+        return value;
+    }
+
     let obj_value = crate::process::refresh_process_env(obj_value);
     if let Some(result) = super::deferred_namespace::with_keys_target(obj_value, |target| {
         js_object_get_own_property_names(target)

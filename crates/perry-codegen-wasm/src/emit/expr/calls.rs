@@ -143,6 +143,41 @@ impl<'a> FuncEmitCtx<'a> {
                     }
                 }
 
+                // `obj[key](args)`: read the method before evaluating arguments so side effects
+                // in arguments cannot replace the callee, and keep `obj` as its receiver. The
+                // runtime holds the method between the two calls under the address of the
+                // outer frame's slot 0 (passed as a number), not as a handle.
+                if let Expr::IndexGet { object, index, .. } = callee.as_ref() {
+                    let mem = wasm_encoder::MemArg {
+                        offset: 0,
+                        align: 3,
+                        memory_index: 0,
+                    };
+                    let sp = self.emitter.nan_temp_global;
+                    self.emit_frame_begin(func, 2);
+                    self.emit_frame_begin(func, 3);
+                    // Inner slot 0 = the outer frame's slot 0 address, as an f64 number.
+                    self.emit_slot_addr(func, 0);
+                    func.instruction(&Instruction::GlobalGet(sp));
+                    func.instruction(&Instruction::I32Const((3 + 2) * 8));
+                    func.instruction(&Instruction::I32Sub);
+                    func.instruction(&Instruction::F64ConvertI32U);
+                    func.instruction(&Instruction::I64ReinterpretF64);
+                    func.instruction(&Instruction::I64Store(mem));
+                    self.emit_store_arg(func, 1, object);
+                    self.emit_store_arg(func, 2, index);
+                    self.emit_memcall(func, "method_ref_at", 3);
+                    func.instruction(&Instruction::Drop);
+                    self.emit_slot_addr(func, 0);
+                    self.emit_slot_addr(func, 0);
+                    func.instruction(&Instruction::F64ConvertI32U);
+                    func.instruction(&Instruction::I64ReinterpretF64);
+                    func.instruction(&Instruction::I64Store(mem));
+                    self.emit_store_arg(func, 1, &Expr::Array(args.to_vec(), None));
+                    self.emit_memcall(func, "method_ref_at_call", 2);
+                    return true;
+                }
+
                 // Built-in timer globals (setTimeout/setInterval/clearTimeout/
                 // clearInterval). These resolve to `Expr::ExternFuncRef` with no
                 // entry in `func_name_map`, so without this intercept they fall

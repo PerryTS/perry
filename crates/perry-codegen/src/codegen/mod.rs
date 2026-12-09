@@ -373,6 +373,7 @@ fn lower_module(
     let triple = opts.target.clone().unwrap_or_else(default_target_triple);
     // ConstFn lanes are one decision for the whole compile, from its options.
     let constfn_enabled = static_constfn::enabled(&opts);
+    let permanent_image = opts.permanent_image();
     if let Some(refusal) = crate::target_layout::ilp32_codegen_refusal(&triple) {
         anyhow::bail!(refusal);
     }
@@ -2030,6 +2031,7 @@ fn lower_module(
             is_entry_module: opts.is_entry_module,
             non_entry_module_prefixes: &opts.non_entry_module_prefixes,
             output_type: &opts.output_type,
+            permanent_image,
             realm_reach: opts.program_facts.realm_reach.as_deref(),
             module_prefix: &module_prefix,
             class_table: &class_table,

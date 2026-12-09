@@ -202,6 +202,10 @@ pub enum Cons {
     /// wrapper's record literal carries `__perry_cjs_record` at birth), or
     /// the published value itself for a raw publication.
     CjsPublish { dst: NodeId },
+    /// Values stored in the outer binding of each class object flow to the getter.
+    ClassBindingGet { dst: NodeId },
+    /// The setter writes to the class object's private own binding field.
+    ClassBindingSet { src: NodeId },
     /// write(t, key) ⊇ src for every t in the node.
     Store {
         key: Key,
@@ -1305,6 +1309,8 @@ impl Cons {
             Cons::IndexHole => "indexhole",
             Cons::IndexHoleIn { .. } => "indexholein",
             Cons::IndexKept => "indexkept",
+            Cons::ClassBindingGet { .. } => "classbindingget",
+            Cons::ClassBindingSet { .. } => "classbindingset",
             Cons::CjsPublish { .. } => "cjspublish",
             Cons::Store { .. } => "store",
             Cons::Call { .. } => "call",
@@ -1538,6 +1544,8 @@ impl Cons {
             | Cons::ProtoMethods { .. }
             | Cons::AnyAccessors { .. }
             | Cons::StoreTopProto { .. }
+            | Cons::ClassBindingGet { .. }
+            | Cons::ClassBindingSet { .. }
             | Cons::BirthField { .. }
             | Cons::EnumKeyAny { .. } => ProxyOperand::Value,
             // Rule PX-VIEW: the argument of a TypedArray / DataView / Buffer.from

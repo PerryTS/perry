@@ -137,6 +137,7 @@ fn concat_probe_ir(property: &str) -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         type_aliases: std::sync::Arc::new(rec_alias()),
         ..Default::default()
     };

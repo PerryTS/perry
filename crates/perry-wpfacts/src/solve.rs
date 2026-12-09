@@ -617,9 +617,14 @@ impl Model {
         }
         self.add_top_inner(n, why);
     }
+    /// Under `PERRY_FACTS_STOP_ON_TOP` the origin's name is `StopTop::why`
+    /// while ⊤ is added, as in `add_top`'s stop-only branch, and the solver
+    /// line is the caller's: a dump (`diagnostic`) names the seed too.
+    #[track_caller]
     fn add_top_inner(&mut self, n: NodeId, why: impl FnOnce(&Self) -> String) {
         if self.explain || self.diagnostic.is_some() {
             let w = why(self);
+            let named = self.stop_top.as_mut().map(|s| s.why.replace(w.clone()));
             if !self.nodes[n as usize].pts.contains_tok(TOP) {
                 if let Some(d) = &mut self.diagnostic {
                     d.seeds.entry(n).or_insert(w.clone());
@@ -642,6 +647,9 @@ impl Model {
                 (self.cur_src, self.cur_why) = saved;
             } else {
                 self.add_tok(n, TOP);
+            }
+            if let (Some(s), Some(old)) = (self.stop_top.as_mut(), named) {
+                s.why = old;
             }
         } else {
             self.add_tok(n, TOP);
@@ -960,6 +968,15 @@ impl Model {
     /// prototypes `t` is born with (`builtins::intrinsic_proto_seeds`), or
     /// at `Object.prototype` where it has none of its own.
     fn seed_chain(&mut self, n: NodeId, t: Tok, objproto: Tok) {
+        // A host singleton whose declaration names a null parent.
+        if let TokKind::Obj(tm, _) = self.toks[t as usize] {
+            if let crate::model::TmplKind::BObj { what, .. } = self.tmpls[tm as usize].kind {
+                if crate::host::effects::singleton_parent(self, what) == Some(None) {
+                    self.add_prim(n, crate::model::prim::NULL);
+                    return;
+                }
+            }
+        }
         let seeds = crate::builtins::intrinsic_proto_seeds(self, t);
         if seeds.is_empty() {
             self.add_tok(n, objproto);

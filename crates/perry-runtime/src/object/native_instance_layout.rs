@@ -245,23 +245,33 @@ pub(crate) unsafe fn alloc_on_layout(
 /// `obj` is live and born on a stream instance layout holding `slot`.
 #[inline]
 pub(crate) unsafe fn birth_store(obj: *mut ObjectHeader, slot: u32, value: f64) {
-    // Still exactly on its instance layout (no shadow bit: no overflow, no
-    // attribute variant): the layout's keys name each slot, so one load per
-    // later key decides whether node's order puts the key here.
-    if let Some(layout) = instance_layout(obj) {
-        let keys = std::slice::from_raw_parts((*layout).keys, (*layout).key_count as usize);
-        if let Some(position) = keys.iter().position(|k| k.slot == slot) {
-            let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
-            if !keys[position + 1..]
-                .iter()
-                .any(|k| *fields.add(k.slot as usize) != crate::value::TAG_HOLE)
-            {
-                crate::object::store_object_field_slot(obj, slot as usize, value.to_bits());
-                return;
-            }
-        }
+    if hole_fills_in_place(obj, slot) {
+        crate::object::store_object_field_slot(obj, slot as usize, value.to_bits());
+        return;
     }
     crate::object::key_view::fill_hole(obj, slot, value.to_bits());
+}
+
+/// Does creating the own key of layout slot `slot` (a hole) put it at the end
+/// of node's order with no reordering: `obj` still exactly on its instance
+/// layout (no shadow bit: no overflow, no attribute variant), so the layout's
+/// keys name each slot, and every later key of the layout a hole? Then the
+/// store is the slot's alone ([`birth_store`]). One load per later key.
+///
+/// # Safety
+/// `obj` is a live object header.
+pub(crate) unsafe fn hole_fills_in_place(obj: *const ObjectHeader, slot: u32) -> bool {
+    let Some(layout) = instance_layout(obj) else {
+        return false;
+    };
+    let keys = std::slice::from_raw_parts((*layout).keys, (*layout).key_count as usize);
+    let Some(position) = keys.iter().position(|k| k.slot == slot) else {
+        return false;
+    };
+    let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
+    !keys[position + 1..]
+        .iter()
+        .any(|k| *fields.add(k.slot as usize) != crate::value::TAG_HOLE)
 }
 
 /// Every runtime instance layout of a node constructor: its fixed word, and

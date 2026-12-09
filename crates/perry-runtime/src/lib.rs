@@ -150,6 +150,8 @@ pub mod color_parse;
 #[cfg(perry_contract_checks)]
 pub(crate) mod contracts;
 pub mod date;
+#[cfg(feature = "native-host-objects")]
+pub mod host_timezone;
 #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 pub mod dgram;
 #[cfg(not(target_arch = "wasm32"))]
@@ -171,6 +173,9 @@ pub mod eh;
 pub(crate) mod eh_lsda;
 #[cfg(not(windows))]
 pub(crate) mod eh_walker;
+/// Mach-O `__unwind_info` searched in place (the walker's Apple index).
+#[cfg(not(windows))]
+pub(crate) mod eh_unwind_info;
 pub mod embedded;
 pub mod entry_contracts;
 pub mod error;

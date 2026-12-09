@@ -151,6 +151,7 @@ fn module_ir(quiet: bool) -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         program_facts: if quiet {
             quiet_facts()
         } else {

@@ -2446,6 +2446,16 @@ const __missingWellKnownSymbols = Object.create(null);
 // typed array, whose own method then runs with the typed array's semantics.
 const __arrayOrTyped = (v) => Array.isArray(v) || (ArrayBuffer.isView(v) && !(v instanceof DataView));
 
+// `obj[key](args)` between reading its method and calling it, keyed by the address of the
+// call's frame slot. No reference becomes a handle: `handleStore` is strong and is never
+// swept, so a handle per call would keep every receiver and method alive. Frames are a
+// stack, so a key at or above a new call's slot belongs to a call that can no longer
+// complete (an argument threw); dropping those bounds what an abandoned call keeps alive.
+const __pendingMethodRefs = new Map();
+function __dropMethodRefsFrom(slot) {
+  for (const key of __pendingMethodRefs.keys()) if (key >= slot) __pendingMethodRefs.delete(key);
+}
+
 const __memDispatch = {
   __proto__: null,
   // `()` asks only whether array iteration is patched; `(value[, packed])` whether
@@ -3062,6 +3072,17 @@ const __memDispatch = {
   // The two steps of a method call, for one that reads the member before its arguments.
   method_ref: (obj, name) => __jsMethodGet(obj, name),
   method_ref_call: (ref, args) => __jsMethodInvoke(ref, args),
+  // The same two steps for a computed-key call: the reference waits in
+  // __pendingMethodRefs under the frame slot instead of being returned as a value.
+  method_ref_at: (slot, obj, name) => {
+    __dropMethodRefsFrom(slot);
+    __pendingMethodRefs.set(slot, __jsMethodGet(obj, name));
+  },
+  method_ref_at_call: (slot, args) => {
+    const ref = __pendingMethodRefs.get(slot);
+    __dropMethodRefsFrom(slot);
+    return __jsMethodInvoke(ref, args);
+  },
   // `obj.name(...xs)` / `obj[key](...xs)`: the member is read and invoked as the async
   // path does, so an own property wins and a non-callable one throws.
   method_call_spread: (obj, name, args) => __jsMethodInvoke(__jsMethodGet(obj, name), args),

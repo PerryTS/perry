@@ -44,6 +44,9 @@ pub(super) struct CallbackLoop<'s> {
     /// value of the loop unrooted so its witness can tell the difference.
     callback: Option<crate::gc::RuntimeHandle<'s>>,
     unrooted_callback: *const ClosureHeader,
+    /// A host heap reports abrupt completions as values: chosen once per loop.
+    #[cfg(feature = "native-host-objects")]
+    host_callbacks: bool,
 }
 
 #[cfg(test)]
@@ -87,6 +90,8 @@ impl<'s> CallbackLoop<'s> {
             this_arg: scope.root_nanbox_f64(this_arg),
             callback: rooted.then(|| scope.root_raw_const_ptr(callback)),
             unrooted_callback: callback,
+            #[cfg(feature = "native-host-objects")]
+            host_callbacks: crate::gc::host_active(),
         }
     }
 
@@ -107,6 +112,17 @@ impl<'s> CallbackLoop<'s> {
 
     /// `cb(v, i, receiver)` with the callback's CURRENT address.
     pub(super) fn call3(&self, site: &crate::closure::DirectCall3, v: f64, i: usize) -> f64 {
+        #[cfg(feature = "native-host-objects")]
+        if self.host_callbacks {
+            return match crate::object::global_this::host_collection_intrinsics::invoke_callback(
+                crate::value::js_nanbox_pointer(self.current() as i64),
+                self.this_arg.get_nanbox_f64(),
+                &[v, i as f64, self.recv],
+            ) {
+                Ok(v) => v,
+                Err(e) => crate::exception::throw_open(e),
+            };
+        }
         site.call(
             self.current(),
             crate::closure::JsThis::from_f64(self.this_arg.get_nanbox_f64()),
@@ -124,6 +140,17 @@ impl<'s> CallbackLoop<'s> {
         v: f64,
         i: usize,
     ) -> f64 {
+        #[cfg(feature = "native-host-objects")]
+        if self.host_callbacks {
+            return match crate::object::global_this::host_collection_intrinsics::invoke_callback(
+                crate::value::js_nanbox_pointer(self.current() as i64),
+                self.this_arg.get_nanbox_f64(),
+                &[acc, v, i as f64, self.recv],
+            ) {
+                Ok(v) => v,
+                Err(e) => crate::exception::throw_open(e),
+            };
+        }
         site.call(
             self.current(),
             crate::closure::JsThis::from_f64(self.this_arg.get_nanbox_f64()),

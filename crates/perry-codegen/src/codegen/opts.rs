@@ -359,6 +359,9 @@ pub struct CompileOptions {
     /// Output type. "executable" emits a `main`, "dylib" emits a shared
     /// library plugin with no entrypoint.
     pub output_type: String,
+    /// A staticlib its host may unload (`--unloadable-image`); see
+    /// [`CompileOptions::permanent_image`].
+    pub unloadable_image: bool,
     /// `PERRY_CONSTFN_SHAPE=0` (A/B knob): build no ConstFn lanes and mark no
     /// body permanent, even in an executable. The driver reads the variable
     /// once; codegen reads only this field, so one compile decides from its
@@ -565,6 +568,18 @@ pub struct CompileOptions {
     /// table that proves nothing ([`crate::GcEffects::all_unsafe`]); the
     /// compiler installs the verified sidecar table of the archive it links.
     pub gc_effects: std::sync::Arc<crate::GcEffects>,
+}
+
+impl CompileOptions {
+    /// Whether the emitted image stays mapped for the life of the process, so
+    /// the runtime reads its function names and retained sources in place.
+    /// An executable does. A staticlib does too: its host links it into the
+    /// host's own image, unless that image can be unloaded
+    /// (`--unloadable-image`). A dylib plugin can be `dlclose`d
+    /// (`perry_plugin_unload`), so its metadata is copied at registration.
+    pub fn permanent_image(&self) -> bool {
+        self.output_type != "dylib" && !self.unloadable_image
+    }
 }
 
 /// Issue #100: one entry in a module's namespace-population list.

@@ -125,8 +125,9 @@ enum RegisteredClassSource {
 /// Register the original source text of a class. The registry COPIES the
 /// bytes. Idempotent — last write wins, matching `js_register_class_name`.
 ///
-/// Codegen calls this only for an image that can be unloaded (`dylib` /
-/// `staticlib`); executables use [`js_register_class_source_static`].
+/// Codegen calls this only for an image that can be unloaded (a `dylib`, or a
+/// staticlib built with `--unloadable-image`); permanent images use
+/// [`js_register_class_source_static`].
 ///
 /// # Safety
 ///

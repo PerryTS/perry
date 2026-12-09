@@ -14,7 +14,7 @@ use perry_hir::tdz_check::{
     for_each_class_expr, for_each_expr_in, for_each_expr_stmt_deep, for_each_function_expr,
     for_each_stmt_deep, for_each_stmt_shallow, for_each_stmts_expr, for_each_stmts_expr_shallow,
 };
-use perry_hir::{Class, Expr, Function, Stmt};
+use perry_hir::{BinaryOp, Class, Expr, Function, Stmt};
 
 /// A for-in loop as HIR lowers it.
 pub(crate) struct ForIn<'s> {
@@ -247,6 +247,23 @@ fn stmt_lists<'s>(body: &'s [Stmt], out: &mut Vec<&'s [Stmt]>) {
     }
 }
 
+/// `__n = __keys.length & 0x7fffffff`: the bound HIR gives a for-in over the
+/// keys Array `keys` (lower_decl/body_stmt/for_in.rs, DYNP E13/E18).
+fn bounds_by(e: &Expr, keys: u32) -> bool {
+    let Expr::Binary {
+        op: BinaryOp::BitAnd,
+        left,
+        right,
+        ..
+    } = e
+    else {
+        return false;
+    };
+    matches!(right.as_ref(), Expr::Integer(0x7fff_ffff))
+        && matches!(left.as_ref(), Expr::PropertyGet { object, property, .. }
+            if property == "length" && matches!(object.as_ref(), Expr::LocalGet(k) if *k == keys))
+}
+
 /// The for-in loops of `body` whose body defines a property under its key:
 /// (what `__obj` is initialized from, the loop).
 fn defining_loops<'s>(body: &'s [Stmt]) -> Vec<(&'s Expr, ForIn<'s>)> {
@@ -264,18 +281,13 @@ fn defining_loops<'s>(body: &'s [Stmt]) -> Vec<(&'s Expr, ForIn<'s>)> {
                 init: Some(Expr::ForInKeys(of)),
                 ..
             }, Stmt::Let {
-                init:
-                    Some(Expr::PropertyGet {
-                        object: bound_of, ..
-                    }),
+                init: Some(bound),
                 ..
             }, Stmt::For { body: fb, .. }] = w
             else {
                 continue;
             };
-            if !matches!(of.as_ref(), Expr::LocalGet(o) if o == obj)
-                || !matches!(bound_of.as_ref(), Expr::LocalGet(k) if k == keys)
-            {
+            if !matches!(of.as_ref(), Expr::LocalGet(o) if o == obj) || !bounds_by(bound, *keys) {
                 continue;
             }
             let Some(f) = for_in_shape(fb, |k| (k == *keys).then_some((*obj, KeyList::ForIn))) else {

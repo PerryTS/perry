@@ -40,6 +40,7 @@ members = [
     "crates/perry-component-host",
     "crates/perry-component-io",
     "crates/perry-wasi",
+    "crates/perry-wasm-host-native",
 
     "crates/perry-container-compose",
     "crates/perry-container-e2e",
@@ -87,6 +88,7 @@ members = [
 # `exclude` entry could remove them. Keeping them out of `crates/` also keeps
 # them out of the `crates/perry-ui*` globs used by the GC/lint census gates.
 exclude = [
+    "third_party/perry-wasmi/*",
     "third_party/windows-winui",
     "third_party/wac-graph",
     "third_party/url",

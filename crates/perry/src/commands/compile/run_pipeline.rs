@@ -32,8 +32,8 @@ use codegen_helpers::{configured_module_codegen_threads, namespace_local_functio
 mod dylib_target;
 mod dynamic_imports;
 mod explicit_target;
-mod host_surface_guard;
 mod export_tables;
+mod host_surface_guard;
 mod imported_classes;
 mod link_stage;
 mod module_job;
@@ -93,13 +93,6 @@ pub fn run_with_parse_cache(
     // #13717: fail an unrecognized explicit `--target` up-front, before any
     // object is emitted for the host triple.
     validate_explicit_target(args.target.as_deref())?;
-    // HOSTSURF finding 2: whole-program facts on the native-browser target
-    // need the host surface; the driver collects no manifest yet (H2).
-    host_surface_guard::require_host_surface(
-        args.native_browser_code_type.is_some(),
-        perry_wpfacts::enabled_from_env(),
-        &[],
-    )?;
     #[cfg(feature = "target-wasi")]
     if args.target.as_deref() == Some("wasi") {
         perry_codegen::wasi_toolchain::check()?;

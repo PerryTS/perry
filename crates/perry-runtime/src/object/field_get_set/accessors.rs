@@ -716,6 +716,19 @@ pub(crate) unsafe fn invoke_accessor_getter(get_bits: u64, receiver: f64) -> JSV
     let scope = crate::gc::RuntimeHandleScope::new();
     let get_h = scope.root_nanbox_u64(get_bits);
     let recv_h = scope.root_nanbox_f64(eff_receiver);
+    // A host heap calls the getter through its creation realm.
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
+        return match crate::object::host_global::invoke_function(
+            get_h.get_nanbox_f64(),
+            recv_h.get_nanbox_f64(),
+            &[],
+        ) {
+            Ok(value) => JSValue::from_bits(value.to_bits()),
+            Err(error) => crate::exception::throw_open(error),
+        };
+    }
     let coerced = crate::closure::coerce_call_this(
         f64::from_bits(get_h.get_nanbox_u64()),
         recv_h.get_nanbox_f64(),
@@ -754,6 +767,19 @@ pub(crate) unsafe fn invoke_accessor_setter(set_bits: u64, receiver: f64, value:
     let set_h = scope.root_nanbox_u64(set_bits);
     let recv_h = scope.root_nanbox_f64(receiver);
     let value_h = scope.root_nanbox_f64(value);
+    // A host heap calls the setter through its creation realm.
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
+        if let Err(error) = crate::object::host_global::invoke_function(
+            set_h.get_nanbox_f64(),
+            recv_h.get_nanbox_f64(),
+            &[value_h.get_nanbox_f64()],
+        ) {
+            crate::exception::throw_open(error);
+        }
+        return;
+    }
     let coerced = crate::closure::coerce_call_this(
         f64::from_bits(set_h.get_nanbox_u64()),
         recv_h.get_nanbox_f64(),

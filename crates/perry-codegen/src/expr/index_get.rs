@@ -959,6 +959,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     if let Some(v) = lower_for_in_key(ctx, expr)? {
         return Ok(v);
     }
+    if let Some(v) = super::logical_collections::for_in_slot::lower_slot_read(ctx, expr)? {
+        return Ok(v);
+    }
     if let Some(floor) = super::rest_elems::read_floor(ctx, expr) {
         let value = super::rest_elems::Want::Value;
         return super::rest_elems::lower_read(ctx, expr, floor, value);

@@ -25,6 +25,8 @@ impl Model {
             Cons::IndexKept => format!("indexkept {n}"),
             Cons::LenIndex { lo, hi } => format!("lenindex {n} {lo} {hi}"),
             Cons::LenPermuted { t } => format!("lenpermuted {n} {t}"),
+            Cons::ClassBindingGet { dst } => format!("classbindingget {n} {dst}"),
+            Cons::ClassBindingSet { src } => format!("classbindingset {n} {src}"),
             Cons::CjsPublish { dst } => format!("cjspublish {n} {dst}"),
             Cons::Store { key, src, site, .. } => {
                 format!("store {n} {} {src} {site}", self.key_name(*key))

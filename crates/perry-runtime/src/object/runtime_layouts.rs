@@ -86,7 +86,7 @@ const fn image_bytes<const N: usize>(bytes: &[u8]) -> ImageString<N> {
 }
 
 // Atom, hash, attribute byte, storage slot (`None`: the key's position).
-type LayoutAtom = (*const StaticAtom, u64, u8, Option<u32>);
+pub(crate) type LayoutAtom = (*const StaticAtom, u64, u8, Option<u32>);
 
 #[cfg(any(test, feature = "test-layout-descriptors"))]
 const fn layout_keys<const N: usize>(atoms: [LayoutAtom; N]) -> [PerryLayoutKey; N] {
@@ -178,7 +178,7 @@ macro_rules! runtime_layout {
         #[allow(non_snake_case)]
         pub mod $name {
             use super::*;
-            const ATOMS: &[LayoutAtom] = &[$((std::ptr::addr_of!($atom), $atom.hash, runtime_layout!(@attrs $($attrs)?), runtime_layout!(@slot $($slot)?))),*];
+            pub(crate) const ATOMS: &[LayoutAtom] = &[$((std::ptr::addr_of!($atom), $atom.hash, runtime_layout!(@attrs $($attrs)?), runtime_layout!(@slot $($slot)?))),*];
             pub const SLOT_COUNT: usize = ATOMS.len();
             /// The layout's fixed native word (`perry_abi::native_layout_word`):
             /// sites compare against it as a constant, defined or not.
@@ -1421,6 +1421,21 @@ const fn runtime_layout_word(name: &str) -> u32 {
     }
     if same(name, "SQLITE_COLUMN_METADATA") {
         return crate::codegen_abi::native_layout_word("SQLITE_COLUMN_METADATA", 0);
+    }
+    if same(name, "STREAM_EVENTS_DUPLEX") {
+        return crate::codegen_abi::native_layout_word("STREAM_EVENTS_DUPLEX", 0);
+    }
+    if same(name, "STREAM_EVENTS_OUTGOING") {
+        return crate::codegen_abi::native_layout_word("STREAM_EVENTS_OUTGOING", 0);
+    }
+    if same(name, "STREAM_EVENTS_READABLE") {
+        return crate::codegen_abi::native_layout_word("STREAM_EVENTS_READABLE", 0);
+    }
+    if same(name, "STREAM_EVENTS_WRITABLE") {
+        return crate::codegen_abi::native_layout_word("STREAM_EVENTS_WRITABLE", 0);
+    }
+    if same(name, "STREAM_ONCE_WRAPPER") {
+        return crate::codegen_abi::native_layout_word("STREAM_ONCE_WRAPPER", 2);
     }
     if same(name, "STREAM_PROTOTYPE") {
         return crate::codegen_abi::native_layout_word("STREAM_PROTOTYPE", 1);
