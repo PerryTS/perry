@@ -1873,12 +1873,6 @@
       "why": "VisibilityBinding contains only numeric widget handles to show or hide."
     },
     {
-      "file": "crates/perry-ui-tvos/src/widgets/bottom_nav.rs",
-      "name": "DELEGATE_TO_HANDLE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-tvos/src/widgets/navstack.rs",
       "name": "NAV_STACKS",
       "verdict": "not_a_gc_pointer",
@@ -1895,12 +1889,6 @@
       "name": "DELEGATE_MAP",
       "verdict": "not_a_gc_pointer",
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/widgets/text_registry.rs",
-      "name": "TEXT_IDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Text registry maps Rust string ids to numeric native widget handles; it contains no JavaScript value."
     },
     {
       "file": "crates/perry-ui-visionos/src/app.rs",

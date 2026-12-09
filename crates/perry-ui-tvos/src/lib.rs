@@ -7,6 +7,7 @@ pub mod audio_playback;
 #[path = "../../perry-ui-ios/src/background.rs"]
 pub mod background;
 pub mod clipboard;
+#[path = "../../perry-ui-ios/src/crash_log.rs"]
 pub mod crash_log;
 pub mod deeplinks_stub;
 pub mod drag_drop;
@@ -15,12 +16,14 @@ pub mod file_dialog;
 mod gc;
 pub mod issue_552_stub;
 pub mod keyboard;
+#[path = "../../perry-ui-ios/src/location.rs"]
 pub mod location;
 pub mod media_playback;
 pub mod menu;
 pub mod network_stub;
 #[path = "../../perry-ui-ios/src/pointer.rs"]
 pub mod pointer;
+#[path = "../../perry-ui-ios/src/screenshot.rs"]
 pub mod screenshot;
 pub mod state;
 #[path = "../../perry-ui-ios/src/websocket.rs"]
