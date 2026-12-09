@@ -717,9 +717,13 @@ pub(crate) fn lower_pattern_binding_into(
             // Collect statically-known keys for rest exclusion tracking.
             let mut static_keys: Vec<String> = Vec::new();
             // Temps holding the once-evaluated value of each COMPUTED destructured
-            // key (`{ [expr]: t }`), excluded from the `...rest` copy below
-            // (#6153, #15122).
+            // key (`{ [expr]: t }`). With a `...rest` the temp holds the property
+            // key, so the rest excludes it without running ToPropertyKey again.
             let mut computed_key_temps: Vec<LocalId> = Vec::new();
+            let has_rest = obj_pat
+                .props
+                .iter()
+                .any(|p| matches!(p, ast::ObjectPatProp::Rest(_)));
 
             for prop in &obj_pat.props {
                 match prop {
@@ -791,7 +795,10 @@ pub(crate) fn lower_pattern_binding_into(
                                 // value drives both this property read and the
                                 // `...rest` exclusion below (#6153) — computed keys
                                 // are spec'd to evaluate once.
-                                let index_expr = lower_expr(ctx, &computed.expr)?;
+                                let mut index_expr = lower_expr(ctx, &computed.expr)?;
+                                if has_rest {
+                                    index_expr = super::helpers::to_property_key(index_expr);
+                                }
                                 let (key_id, key_name) = fresh_destruct_local(ctx, Type::Any);
                                 result.push(Stmt::Let {
                                     lexical: false,
@@ -945,14 +952,14 @@ pub(crate) fn lower_pattern_binding_into(
                     }
                     ast::ObjectPatProp::Rest(rest) => {
                         // { ...rest } — clone the object without the destructured
-                        // keys. A computed key is excluded from the copy itself:
-                        // copying then deleting it ran its getter twice (#15122).
+                        // keys. Computed keys are excluded from the copy, not
+                        // deleted after it, so their getters run once (#15122).
                         let rest_source = Expr::ObjectRest {
                             object: Box::new(Expr::LocalGet(tmp_id)),
                             exclude_keys: static_keys.clone(),
                             computed_keys: computed_key_temps
                                 .iter()
-                                .map(|id| super::helpers::rest_exclusion_key(Expr::LocalGet(*id)))
+                                .map(|id| Expr::LocalGet(*id))
                                 .collect(),
                         };
                         lower_pattern_binding_into(

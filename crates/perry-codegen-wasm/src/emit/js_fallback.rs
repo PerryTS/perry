@@ -537,6 +537,20 @@ impl WasmModuleEmitter {
                             .cloned()
                             .unwrap_or_else(|| "u64ToF64(TAG_UNDEFINED)".to_string())
                     }
+                    Expr::ExternFuncRef { name, .. }
+                        if matches!(
+                            name.as_str(),
+                            "js_to_property_key" | "js_object_literal_to_property_key"
+                        ) =>
+                    {
+                        format!(
+                            "fromJsValue(__memDispatch.to_property_key(toJsValue({})))",
+                            args_js
+                                .first()
+                                .cloned()
+                                .unwrap_or_else(|| "u64ToF64(TAG_UNDEFINED)".to_string())
+                        )
+                    }
                     // The Set/Map `for...of` cursor calls the bridges the WASM arm calls.
                     Expr::ExternFuncRef { name, .. }
                         if matches!(
@@ -1014,24 +1028,11 @@ impl WasmModuleEmitter {
                 let keys: Vec<String> = exclude_keys
                     .iter()
                     .map(|k| js_string_literal(k))
-                    .chain(computed_keys.iter().map(|k| {
-                        // ToPropertyKey runs host-side here (`js_to_property_key`
-                        // has no JS-fallback arm of its own).
-                        let key = match k {
-                            Expr::Call { callee, args, .. }
-                                if args.len() == 1
-                                    && matches!(callee.as_ref(), Expr::ExternFuncRef { name, .. }
-                                        if name == "js_to_property_key") =>
-                            {
-                                &args[0]
-                            }
-                            _ => k,
-                        };
-                        format!(
-                            "__memDispatch.to_property_key(toJsValue({}))",
-                            self.emit_js_expr(key, locals)
-                        )
-                    }))
+                    .chain(
+                        computed_keys
+                            .iter()
+                            .map(|k| format!("toJsValue({})", self.emit_js_expr(k, locals))),
+                    )
                     .collect();
                 format!(
                     "fromJsValue(__memDispatch.object_rest(toJsValue({}), [{}]))",

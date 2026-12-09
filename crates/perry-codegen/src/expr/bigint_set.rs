@@ -441,10 +441,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             exclude_keys,
             computed_keys,
         } => {
-            // `exclude_keys` is ALWAYS statically-named property strings;
-            // a `{ [k]: v, ...rest }` computed key is in `computed_keys`
-            // (#15122), already converted to a property key. Without one,
-            // every element built below is a literal `Expr::String`.
+            // `exclude_keys` holds the statically named keys, each built as a
+            // literal `Expr::String`. `computed_keys` holds a `{ [k]: v, ...rest }`
+            // pattern's computed keys, each a local already holding its
+            // property key (string or symbol), which `js_object_rest` matches.
             //
             // Build the excluded-key array FIRST, the same way a literal
             // array of the same keys (`[k1, k2, ...]`) is already built:

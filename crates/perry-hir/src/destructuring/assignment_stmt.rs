@@ -439,14 +439,14 @@ fn lower_object_assignment_from_expr(
                 // rest binding undefined and collapsing spread-through props.
                 let exclude_keys =
                     super::helpers::collect_static_object_pattern_keys(&obj_pat.props);
-                // A computed key is excluded from the copy itself: copying then
-                // deleting it ran its getter twice (#15122).
+                // Computed keys (temps already holding the property key) are
+                // excluded from the copy, so their getters run once (#15122).
                 let rest_expr = Expr::ObjectRest {
                     object: Box::new(source.clone()),
                     exclude_keys,
                     computed_keys: computed_key_temps
                         .iter()
-                        .map(|id| super::helpers::rest_exclusion_key(Expr::LocalGet(*id)))
+                        .map(|id| Expr::LocalGet(*id))
                         .collect(),
                 };
                 // Bind through the general target machinery so both an identifier

@@ -23,13 +23,13 @@ pub(crate) fn collect_static_object_pattern_keys(props: &[ast::ObjectPatProp]) -
         .collect()
 }
 
-/// `ToPropertyKey(key)` for an object rest's computed exclusion: the rest
-/// compares keys by their string (or symbol) identity (#15122).
-pub(crate) fn rest_exclusion_key(key: Expr) -> Expr {
+/// `ToPropertyKey(key)`. A computed key an object rest excludes is converted
+/// once, so the property read and the rest compare the same string or symbol.
+pub(crate) fn to_property_key(key: Expr) -> Expr {
     Expr::Call {
         byte_end: 0,
         callee: Box::new(Expr::ExternFuncRef {
-            name: "js_to_property_key".to_string(),
+            name: "js_object_literal_to_property_key".to_string(),
             param_types: Vec::new(),
             return_type: Type::Any,
         }),
