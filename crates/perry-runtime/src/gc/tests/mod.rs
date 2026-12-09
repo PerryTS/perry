@@ -68,6 +68,7 @@ mod inline_pointer_bearing_contract;
 mod json_parse_scalar;
 mod json_stringify_output;
 mod keys_attrs;
+mod large_extent_not_bump_target;
 mod layout_inline_mask;
 mod layout_pointer_free_hazard;
 mod layout_trace;
