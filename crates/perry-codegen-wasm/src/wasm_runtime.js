@@ -2092,8 +2092,13 @@ function __classEvaluationOf(receiver, className) {
   if (call && call.receiver === receiver && __evaluationOf(call.evaluation).template === className) {
     return call.evaluation;
   }
-  const own = __instanceEvaluationOf(receiver);
-  if (own && __evaluationOf(own).template === className) return own;
+  // The receiver's own evaluation or, for a member it inherits, the evaluation of
+  // `className` its prototype chain passes through.
+  if (receiver !== null && typeof receiver === 'object') {
+    for (let p = Object.getPrototypeOf(receiver); p !== null; p = Object.getPrototypeOf(p)) {
+      if (__hasOwn(p, __evaluationTag) && p[__classTag] === className) return p[__evaluationTag];
+    }
+  }
   return __classTemplate(className).first;
 }
 // `obj instanceof` `ctor`, an evaluation of `className`: true when `ctor.prototype` is

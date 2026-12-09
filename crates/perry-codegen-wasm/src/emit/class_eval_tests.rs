@@ -235,3 +235,28 @@ console.log([e instanceof EE, (3 as any) instanceof EE].join(" "));
         "D>base true true true 1\ntrue false true E: x [object Error]\ntrue true false true D>base\nfalse true"
     );
 }
+
+// A method a subclass inherits runs in the evaluation of the class that declares it: its
+// captures and its `super` are that evaluation's, not the first one's. Expected output is
+// Node's.
+#[test]
+fn an_inherited_method_runs_in_its_home_evaluation() {
+    assert_eq!(
+        run_web_source(
+            r#"
+function factory(tag: string) {
+  class A { k() { return "A" + tag; } }
+  class P extends A { k() { return "P" + tag + super.k(); } }
+  class C extends P {}
+  return { A, C };
+}
+const f1 = factory("1"), f2 = factory("2");
+const c1: any = new f1.C(), c2: any = new f2.C();
+console.log(c1.k(), c2.k());
+(f2.A.prototype as any).k = function () { return "replaced"; };
+console.log(c1.k(), c2.k());
+"#
+        ),
+        "P1A1 P2A2\nP1A1 P2replaced"
+    );
+}
