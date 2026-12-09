@@ -47,3 +47,23 @@ const aggUndef = new AggregateError([], "m", { cause: undefined });
 console.log("cause" in undefCause, "cause" in newUndef, "cause" in aggUndef, Reflect.has(newUndef, "cause"));
 console.log("cause" in new TypeError("u", { cause: 1 }), "cause" in new TypeError("u"), "cause" in new TypeError("u", {}));
 console.log("errors" in aggUndef, "message" in newUndef, "message" in new TypeError(), "stack" in newUndef);
+// An inherited `cause` is found by HasProperty through the prototype chain.
+const heir = Object.create(newUndef);
+console.log("cause" in heir, Reflect.has(heir, "cause"), "cause" in Object.create(new TypeError("u")));
+// Non-object options are ignored; a `cause` getter runs once, after HasProperty.
+console.log("cause" in Error("m", 5 as any), "cause" in TypeError("m", "s" as any), "cause" in RangeError("m", null as any));
+let getterRuns = 0;
+const viaGetter = TypeError("g", { get cause() { getterRuns++; return "got"; } });
+console.log(viaGetter.cause, getterRuns);
+// AggregateError: message ToString, then InstallErrorCause, then IterableToList (20.5.7.1.1).
+for (const make of [(e: any, m: any, o: any) => new AggregateError(e, m, o), (e: any, m: any, o: any) => AE(e, m, o)]) {
+  const order: string[] = [];
+  const errs = { [Symbol.iterator]() { order.push("iterate"); return [1][Symbol.iterator](); } };
+  const msg = { toString() { order.push("message"); return "ordered"; } };
+  const opts = new Proxy({ cause: 1 }, {
+    has(t, k) { order.push("has " + String(k)); return Reflect.has(t, k); },
+    get(t, k) { order.push("get " + String(k)); return Reflect.get(t, k); },
+  });
+  const agg = make(errs, msg, opts);
+  console.log(order.join(","), agg.message, agg.cause, agg.errors);
+}

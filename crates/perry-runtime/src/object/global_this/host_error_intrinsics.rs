@@ -221,23 +221,31 @@ extern "C" fn call(
     let identity = global_this_tables::constructor_identity(function.get_nanbox_f64())
         .expect("Error call requires its immutable constructor declaration");
     let kind = identity_kind(identity).expect("Error call declaration kind");
-    let message = arguments
-        .first()
-        .map_or_else(undefined, |arg| arg.get_nanbox_f64());
-    let options = arguments
-        .get(1)
-        .map_or_else(undefined, |arg| arg.get_nanbox_f64());
-    if !crate::gc::host_active() {
-        // Standalone declaration calls mirror `ctor_thunks::error_constructor_call`.
-        return boxed(crate::error::js_error_new_kind_with_options_from_value(
-            kind, message, options,
-        ));
-    }
+    let arg = |index: usize| {
+        arguments
+            .get(index)
+            .map_or_else(undefined, |arg| arg.get_nanbox_f64())
+    };
+    let standalone = !crate::gc::host_active();
     if kind == crate::error::ERROR_KIND_AGGREGATE_ERROR {
+        if standalone {
+            return boxed(crate::error::js_aggregateerror_new_full(
+                arg(0),
+                arg(1),
+                arg(2),
+            ));
+        }
         let arguments: Vec<f64> = arguments.iter().map(|arg| arg.get_nanbox_f64()).collect();
         return extras::construct_aggregate_args(function.get_nanbox_f64(), &arguments);
     }
-    construct(kind, function.get_nanbox_f64(), message, options)
+    if standalone {
+        return boxed(crate::error::js_error_new_kind_with_options_from_value(
+            kind,
+            arg(0),
+            arg(1),
+        ));
+    }
+    construct(kind, function.get_nanbox_f64(), arg(0), arg(1))
 }
 
 pub(crate) const fn call_info() -> *const JsFunctionInfo {

@@ -646,9 +646,8 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
             return nanbox_true;
         }
         let builtin_own = match kind {
-            // The cell's flags say which builtin slots are own: an own
-            // `cause` (or `errors`) holding `undefined` is still present
-            // (HasProperty checks the key, not the value; #16247).
+            // HasProperty checks the key, not the value: the cell's flags say
+            // which builtin slots are own, `undefined`-valued ones included.
             ExoticKind::Error => unsafe {
                 crate::error::js_error_has_builtin_own_property(
                     obj_addr as *mut crate::error::ErrorHeader,
@@ -1258,6 +1257,17 @@ unsafe fn ordinary_has_property(
                 crate::value::js_nanbox_pointer(cur as i64),
                 crate::value::js_nanbox_string(key as i64),
             );
+        }
+        // An exotic cell on the chain (`Object.create(error)`) is no
+        // `ObjectHeader`: its own arm answers for it and its prototypes.
+        if cur_type
+            .is_some_and(|t| super::super::exotic_expando::exotic_kind_of_gc_type(t).is_some())
+            && crate::value::addr_class::try_read_tracked_gc_header(cur as usize).is_some()
+        {
+            return crate::value::js_is_truthy(js_object_has_property(
+                crate::value::js_nanbox_pointer(cur as i64),
+                crate::value::js_nanbox_string(key as i64),
+            )) != 0;
         }
         let cur_is_array = cur_type == Some(crate::gc_array_type_pat!());
         if cur_is_array {

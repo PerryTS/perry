@@ -884,13 +884,9 @@ pub extern "C" fn js_aggregateerror_new(
 
 const TAG_UNDEFINED_BITS: u64 = 0x7FFC_0000_0000_0001;
 
-/// #2836: ECMA-262 InstallErrorCause for an already-allocated error. When
-/// `options` is an object, HasProperty(options, "cause") runs first and
-/// Get runs only when it is true; a present cause is installed whatever its
-/// value, `undefined` and inherited ones included. HasProperty and Get are
-/// separate observable operations (a Proxy's `has` and `get` traps), so
-/// `cause` is never read from an options object that does not have it.
-/// Non-object option values leave the error without a cause.
+/// ECMA-262 InstallErrorCause: Get(options, "cause") runs only after
+/// HasProperty says it is present, and a present cause is installed even when
+/// it is `undefined`.
 unsafe fn apply_cause_from_options(error: *mut ErrorHeader, options: f64) {
     if !crate::object::value_is_object_like(options) {
         return;
@@ -1073,28 +1069,28 @@ pub extern "C" fn js_aggregateerror_new_full(
     message: f64,
     options: f64,
 ) -> *mut ErrorHeader {
-    // Every operand is rooted: the iterable walk, the error allocation and the
-    // `cause` read can each collect.
+    // Every operand is rooted: the error allocation, the `cause` read and the
+    // iterable walk can each collect. The order is the spec's (20.5.7.1.1):
+    // message, then InstallErrorCause, then IterableToList.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let message_h = scope.root_nanbox_f64(message);
+    let errors_h = scope.root_nanbox_f64(errors);
     let options_h = scope.root_nanbox_f64(options);
-    // #2838: reuse the spec-shaped iterable→array converter that backs the
-    // Promise combinators (`Promise.any`/`all`/…). It accepts arrays, strings,
-    // Set/Map, buffers, generators, and any object exposing `[Symbol.iterator]`
-    // or a bare `.next` field, and returns `Err(_)` for non-iterables
-    // (`undefined`, numbers, plain objects) — exactly the AggregateError
-    // contract.
+    let err = js_error_new_kind_from_value(ERROR_KIND_AGGREGATE_ERROR, message);
+    let err_h = scope.root_raw_mut_ptr(err);
+    unsafe {
+        let options = options_h.get_nanbox_f64();
+        err_h.with_mut_ptr(|err| apply_cause_from_options(err, options));
+    }
+    // #2838: the Promise combinators' iterable converter accepts exactly the
+    // iterables AggregateError does and fails on the rest.
+    let errors = errors_h.get_nanbox_f64();
     let arr = match crate::promise::combinators::combinator_iterable_to_array(errors) {
         Ok(arr) => arr,
         Err(_) => throw_not_iterable_type_error(),
     };
     let arr_h = scope.root_raw_mut_ptr(arr);
-    let err = js_error_new_kind_from_value(ERROR_KIND_AGGREGATE_ERROR, message_h.get_nanbox_f64());
-    let err_h = scope.root_raw_mut_ptr(err);
     unsafe {
         err_h.with_mut_ptr(|err| arr_h.with_mut_ptr(|arr| error_set_errors(err, arr)));
-        let options = options_h.get_nanbox_f64();
-        err_h.with_mut_ptr(|err| apply_cause_from_options(err, options));
     }
     err_h.with_mut_ptr(|err| err)
 }
