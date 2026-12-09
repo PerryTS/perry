@@ -120,7 +120,7 @@ fn win32_cwd(device: &[u8]) -> Vec<u8> {
     }
     let drive_cwd = std::str::from_utf8(device)
         .ok()
-        .and_then(|drive| std::env::var(format!("={drive}")).ok())
+        .and_then(|drive| crate::agent_state::env::std_var(format!("={drive}")).ok())
         .filter(|cwd| !cwd.is_empty());
     let cwd = drive_cwd.map_or_else(process_cwd, String::into_bytes);
     let on_drive = cwd

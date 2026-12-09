@@ -265,6 +265,28 @@ fn win32_resolve_reads_the_agent_directory() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+extern "C-unwind" fn win32_resolve_drive_relative() -> i32 {
+    let leaf = crate::string::js_string_from_bytes(b"D:leaf".as_ptr(), 6);
+    let arg = f64::from_bits(crate::value::JSValue::string_ptr(leaf).bits());
+    let out = crate::path::path_resolve_args(&[arg], true);
+    let len = unsafe { (*out).byte_len as usize };
+    let bytes = unsafe { std::slice::from_raw_parts(crate::string::string_data(out), len) };
+    seen(String::from_utf8_lossy(bytes).into_owned());
+    0
+}
+
+/// `path.win32.resolve("D:leaf")` reads the drive's directory from the
+/// agent's `=D:` variable, not the host's environment block.
+#[test]
+fn win32_resolve_reads_the_agent_drive_variable() {
+    let mut config = Config {
+        env: vec![c(r"=D:=D:\agent")],
+        ..Config::default()
+    };
+    assert_eq!(run(&mut config, win32_resolve_drive_relative), 0);
+    assert_eq!(take_seen(), [r"D:\agent\leaf"]);
+}
+
 // ─── argv / execPath / title ─────────────────────────────────────────────────
 
 extern "C-unwind" fn report_identity() -> i32 {
