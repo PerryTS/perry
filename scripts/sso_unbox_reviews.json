@@ -337,7 +337,7 @@
       "path": "crates/perry-runtime/src/object/layout_probe/write.rs",
       "function": "probe_add",
       "body_sha256": "a87f4551448dec73349447d37913c2c4fa45bb53a7ac8a2cb8e8496a796dd0bc",
-      "claim": "Reviewed 2026-11-15 (moved here from object/layout_probe.rs); re-reviewed after e2e4737e98, f827ae5df9 and 81da24ee08 turned the bool into an add verdict: returns ADD_DECLINED for every key not tagged exactly STRING_TAG before any cast; the decline changes nothing and [[Set]] performs the add.",
+      "claim": "Reviewed 2026-12-09 (add verdict from 81da24ee08): returns ADD_DECLINED for every key not tagged exactly STRING_TAG before any cast; the decline changes nothing and [[Set]] performs the add.",
       "rule": "mask-cast",
       "support_files": []
     },
@@ -345,7 +345,7 @@
       "path": "crates/perry-runtime/src/object/layout_probe/write.rs",
       "function": "probe_add",
       "body_sha256": "a87f4551448dec73349447d37913c2c4fa45bb53a7ac8a2cb8e8496a796dd0bc",
-      "claim": "Reviewed 2026-11-15 (moved here from object/layout_probe.rs); re-reviewed after e2e4737e98, f827ae5df9 and 81da24ee08 turned the bool into an add verdict: returns ADD_DECLINED for every key not tagged exactly STRING_TAG before any cast; the decline changes nothing and [[Set]] performs the add.",
+      "claim": "Reviewed 2026-12-09 (add verdict from 81da24ee08): returns ADD_DECLINED for every key not tagged exactly STRING_TAG before any cast; the decline changes nothing and [[Set]] performs the add.",
       "rule": "heap-tag-only",
       "support_files": []
     },
@@ -452,7 +452,7 @@
       "path": "crates/perry-runtime/src/object/layout_probe.rs",
       "function": "store_grown",
       "body_sha256": "48036ce8642c7bacc79b75a60263129807d50fe1b0ee8ce8420e5018de368611",
-      "claim": "Reviewed 2026-12-02 (introduced by f827ae5df9): perry_store_or_put calls store_grown only on write::ADD_GROW, which only probe_add in layout_probe/write.rs returns, after it returned ADD_DECLINED for every key not tagged exactly STRING_TAG; perry_probe_set's other arms return 0 or 1.",
+      "claim": "Reviewed 2026-12-02 (introduced by f827ae5df9): perry_store_or_put calls store_grown only on write::ADD_GROW, which only probe_add in layout_probe/write.rs returns, after it returned ADD_DECLINED for every key not tagged exactly STRING_TAG; its other arms (1, write::ADD_INTERCEPTED and the [[Set]] fallback) do not call it.",
       "rule": "mask-cast",
       "support_files": [
         "crates/perry-runtime/src/object/layout_probe.rs",
