@@ -1853,8 +1853,10 @@ pub(crate) fn write_through_stream_override(fd: u8, text: impl FnOnce() -> Strin
     let chunk = scope.root_nanbox_f64(f64::from_bits(
         crate::value::JSValue::string_ptr(chunk).bits(),
     ));
-    let on_error =
-        crate::closure::js_closure_alloc(crate::fn_info!(process_stream_on_once_stub, 1), 0);
+    let on_error = crate::closure::js_closure_alloc(
+        crate::fn_info!(process_stream_on_once_stub, 1; with_declared(1)),
+        0,
+    );
     let on_error = scope.root_nanbox_f64(f64::from_bits(
         crate::value::JSValue::pointer(on_error as *const u8).bits(),
     ));
