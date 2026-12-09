@@ -14,7 +14,7 @@ function churn(n: number): void {
 }
 function key(name: string): string { return name; }
 
-const Decl = class { static r() { return "static"; } };
+const Expr = class { static r() { return "static"; } };
 const computed: any = {};
 const fn: any = function () { return 1; };
 const map = new Map<number, any>();
@@ -27,7 +27,7 @@ fn.extra = { label: "closure" };
 for (let i = 0; i < 64; i++) map.set(i, { label: "map" + i });
 churn(600000);
 
-console.log(typeof Decl.r, Decl.r());
+console.log(typeof Expr.r, Expr.r());
 console.log(computed.late.label, fn.extra.label, fn());
 console.log((globalThis as any).marker.label, (globalThis as any).count);
 console.log(map.size, map.get(0).label, map.get(63).label, keep.length);

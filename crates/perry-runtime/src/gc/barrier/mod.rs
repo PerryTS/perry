@@ -1662,16 +1662,23 @@ pub(super) unsafe fn slot_takes_remembered_bit(header: *mut GcHeader, slot: usiz
         && !crate::weakref::is_weak_target_trace_slot(header, slot as *mut u64)
 }
 
-/// May the store of `child` have been into a four-byte machine-pointer field
-/// rather than an eight-byte JS value word? A remembered bit names an
-/// eight-byte word (see [`slot_takes_remembered_bit`]). On a 32-bit target
-/// the pointer fields of a GC header (`ObjectHeader::meta`,
-/// `ClosureHeader::props`, a Map's `store`, …) are four bytes: a bit there
-/// reads a neighbouring field as the word's other half, and the minor neither
-/// forwards the child nor keeps it reachable. Those stores carry an untagged
-/// address, and a NaN-boxed value never fits the field, so an untagged child
-/// takes the owner form there, whose descriptor walk reads each field at its
-/// own width. On a 64-bit target both kinds of slot are eight bytes.
+/// [`slot_takes_remembered_bit`] for a slot whose descriptor is known. A bit
+/// is read back as an eight-byte JS value, so a four-byte wasm32 pointer field
+/// (`ObjectHeader::meta`, `ClosureHeader::props`, a Map's `store`, …) never
+/// takes one: it takes the owner form, whose descriptor walk reads each field
+/// at its own width.
+#[inline(always)]
+pub(in crate::gc) unsafe fn mutable_slot_takes_remembered_bit(
+    header: *mut GcHeader,
+    slot: GcMutableSlot,
+) -> bool {
+    slot.is_word() && slot_takes_remembered_bit(header, slot.slot as usize)
+}
+
+/// [`mutable_slot_takes_remembered_bit`] for a barrier that sees only the slot
+/// address: a pointer field holds a raw address, so on a 32-bit target an
+/// untagged child may name one and takes the owner form. A value-slot store of
+/// an untagged word takes it too, which costs speed, never correctness.
 #[inline(always)]
 pub(in crate::gc) fn child_may_name_pointer_field(child: u64) -> bool {
     cfg!(target_pointer_width = "32") && child & crate::value::TAG_MASK == 0

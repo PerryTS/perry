@@ -382,18 +382,13 @@ extern "C" fn validated_parent_store_general(parent_user: u64, slot_addr: u64, c
         bump_write_barrier_trace_counter(BarrierTraceCounter::NonPointerParentSkips);
         return;
     }
-    // An owned old arena parent: its block descriptor gives the bitmap, and a
-    // repeated store into one old slot answers from the slot's own bit.
-    if let Some(bits) = crate::arena::remembered_bits_for_old(parent_user as usize) {
-        super::barrier::old_arena_parent_store(
-            bits,
-            parent_user as usize,
-            slot_addr as usize,
-            child_addr,
-        );
-        return;
-    }
-    write_barrier_decoded_parent(parent_user as usize, slot_addr as usize, child_addr, false);
+    let external_slot = super::barrier::child_may_name_pointer_field(child);
+    write_barrier_decoded_parent(
+        parent_user as usize,
+        slot_addr as usize,
+        child_addr,
+        external_slot,
+    );
 }
 
 /// The GC obligations of a slot store that compiled code made inline, for a
@@ -485,6 +480,7 @@ pub(super) fn write_barrier_slot_inner(
         bump_write_barrier_trace_counter(BarrierTraceCounter::NonPointerParentSkips);
         return;
     }
+    let external_slot = external_slot || super::barrier::child_may_name_pointer_field(child);
     write_barrier_decoded_parent(parent_addr, slot_addr, child_addr, external_slot);
 }
 
