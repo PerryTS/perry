@@ -1115,7 +1115,6 @@ pub extern "C" fn js_closure_alloc_singleton(
     SINGLETON_CLOSURES.with(|s| {
         s.borrow_mut().insert(info as usize, allocated);
     });
-    crate::gc::runtime_write_barrier_root_raw_ptr(allocated as *const u8);
     allocated
 }
 
@@ -1369,10 +1368,6 @@ pub extern "C" fn js_closure_alloc_with_captures_singleton(
             rebuild_closure_layout_and_barriers(allocated, n);
         }
     }
-    crate::gc::runtime_write_barrier_root_raw_ptr(allocated as *const u8);
-    for &bits in &rewritten_captures {
-        crate::gc::runtime_write_barrier_root_nanbox(bits);
-    }
     SINGLETON_CAPTURED_CLOSURES.with(|s| {
         let mut s = s.borrow_mut();
         s.entry(info as usize)
@@ -1497,6 +1492,7 @@ pub extern "C" fn js_closure_set_capture_bits(
     }
     unsafe {
         let captures_ptr = closure_capture_slots_mut(closure);
+        crate::gc::satb_pre_store(captures_ptr.add(index as usize) as *const u64);
         // GC_STORE_AUDIT(BARRIERED): closure bits capture write is immediately recorded via note_closure_capture_slot.
         *captures_ptr.add(index as usize) = value_bits;
         note_closure_capture_slot(closure, index as usize, value_bits);

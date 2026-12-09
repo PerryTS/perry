@@ -274,8 +274,17 @@ impl Model {
                 || self.elems_apart(t) && !self.is_num_atom(a);
             let any = match named {
                 true => self.named_any(t),
-                false => self.field_any(t),
+                // Rule LIT-POS: a read under a canonical array index name
+                // (the `Get(entry, "1")` of a Map constructor or of
+                // `Object.fromEntries`) of an object with that index slot
+                // reads the slot (`exact_index_slot`); a merged slot holds
+                // the elements.
+                false => match self.named_index_slot(t, a) {
+                    Some(s) => s,
+                    None => self.field_any(t),
+                },
             };
+            let exact = !named && any != self.field_any(t);
             if !self.final_class_proto(t, a) {
                 self.edge(any, n);
             }
@@ -294,7 +303,12 @@ impl Model {
             // A Number-valued key can name this field, including NaN,
             // Infinity and exponent forms. Other named fields never read
             // numeric-only writes. The range is a value fact, not a type.
-            if self.is_num_atom(a) && self.atoms[a as usize] != NUM_KEY {
+            // Rule LIT-POS: an element array's exact slot already holds
+            // what its numeric field adds: the elements once the slots
+            // merge, and every numeric write merges them
+            // (`index_slots_merge`).
+            let exact = exact && self.is_elem_array(t);
+            if !exact && self.is_num_atom(a) && self.atoms[a as usize] != NUM_KEY {
                 let numeric = self.numeric_field(t);
                 self.edge(numeric, n);
             }
@@ -1211,6 +1225,20 @@ impl Model {
         s
     }
 
+    /// Rule LIT-POS: the index slot of `t` that a read under the named key
+    /// `a` reads, when `a` is a canonical array index `i` (ECMA-262 7.1.21
+    /// CanonicalNumericIndexString, an integer below 2^32 - 1) and `t` has
+    /// slot `i`.
+    pub(crate) fn named_index_slot(&self, t: Tok, a: Atom) -> Option<NodeId> {
+        if self.litpos_off {
+            return None;
+        }
+        let s = &self.atoms[a as usize];
+        let i = s.parse::<u32>().ok().filter(|i| *i != u32::MAX && i.to_string() == *s)?;
+        let slot = *self.internal_atoms.get(&format!("[[Index{i}]]"))?;
+        self.fields.get(&(t, slot)).copied()
+    }
+
     /// The index of slot atom `a` (`[[Index i]]`).
     /// Rule REQLIT: the one Number a key node of a run of one Number holds
     /// (`key_nodes` of a Number-only node: a for-in run's key is a String).
@@ -1295,6 +1323,18 @@ impl Model {
     /// fixed index (`index_slots_merge`).
     pub(crate) fn is_rest_arr(&self, t: Tok) -> bool {
         matches!(self.toks[t as usize], TokKind::Obj(tm, _) if self.rest_param_tmpls.contains(&tm))
+    }
+
+    /// A template whose contents the call's binding writes, not its birth:
+    /// a rest parameter's array (10.2.11 step 26, CreateArrayFromList 8.6.3)
+    /// and a function's `arguments` object (rule R-ARGS-BIRTH: 10.2.11 step
+    /// 22 creates it per call; 10.4.4.6 step 6 / 10.4.4.7 step 17 put every
+    /// element of the call's argumentsList at its index). Each run of the
+    /// function has its own, so R-RUN-IMAGE never images it.
+    pub(crate) fn call_filled(&self, tm: crate::model::TmplId) -> bool {
+        self.rest_param_tmpls.contains(&tm)
+            || (!self.argsbirth_off
+                && matches!(self.tmpls[tm as usize].kind, crate::model::TmplKind::Args { .. }))
     }
 
     /// Rule ARGS-POS: an `arguments` object born index-exact

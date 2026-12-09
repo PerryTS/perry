@@ -3,18 +3,7 @@
 //! Snapshot cloning, activation retains, queue growth and enqueue preparation
 //! allocate native Vec/Arc storage only. They neither enter JS nor collect.
 //! The brand probe is Leaf. No raw heap address crosses a collection point.
-//! Keep precise root insertion barriers even without transient handle slots:
-//! the incremental root walk may have passed the queue before this publication.
 use super::*;
-
-#[inline]
-fn owner_bits<T>(owner: *const T) -> u64 {
-    if owner.is_null() {
-        crate::value::TAG_UNDEFINED
-    } else {
-        crate::value::JSValue::pointer(owner.cast()).bits()
-    }
-}
 
 /// The result promise belongs to the currently running step. An initial or
 /// different activation cannot borrow it, even when the code pointer matches.
@@ -186,9 +175,6 @@ pub(super) fn publish(
     async_id: u64,
     trigger_id: u64,
 ) {
-    crate::gc::runtime_write_barrier_root_nanbox(owner_bits(step));
-    crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
-    crate::gc::runtime_write_barrier_root_nanbox(owner_bits(next));
     crate::r#box::retain_async_box_activation(activation);
     // GC_STORE_AUDIT(ROOT): existing Task scanner owns step/value/next;
     // precise insertion barriers precede the native-only queue publication.

@@ -6,11 +6,14 @@
 
 use super::*;
 
+/// The READ sites of `_backing`: the setter's `this._backing = v` is a store
+/// site, and the store of a data key is a known-object store (the key is a
+/// data key; the accessor is on `value`; probe ac = node, TESTRULE1 B7).
 fn backing(src: &str) -> Vec<Verdict> {
     let pf = facts(src);
     pf.sites
         .iter()
-        .filter(|s| s.key == "_backing")
+        .filter(|s| s.key == "_backing" && !s.access.is_store())
         .map(|s| s.verdict.clone())
         .collect()
 }

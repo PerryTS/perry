@@ -457,9 +457,16 @@ pub(super) fn incremental_mark_barrier_enable(valid_ptrs: &ValidPointerSet, mino
         PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT.fetch_add(1, Ordering::SeqCst);
     }
     INCREMENTAL_MARK_BARRIER_VALID_PTRS.with(|cell| cell.set(valid_ptrs as *const ValidPointerSet));
+    // A full cycle's mark owes the SATB log; a minor's trace stops at the
+    // old generation and owes none. Armed after the shading pointer, so a
+    // logged word always finds a shade to drain into.
+    if !minor_only {
+        satb::satb_arm();
+    }
 }
 
 pub(super) fn incremental_mark_barrier_disable() {
+    satb::satb_disarm();
     let was_active = INCREMENTAL_MARK_BARRIER_VALID_PTRS.with(|cell| {
         let was_active = !cell.get().is_null();
         cell.set(std::ptr::null());
@@ -481,6 +488,55 @@ pub(super) fn incremental_mark_barrier_disable() {
     // into the next cycle as "already traced" (post-snapshot objects are
     // exactly the ones this sweep never visits and never unmarks).
     set_birth_extra_flags(0);
+}
+
+/// R-YOUNG-ROOT (GCCONC slice 3, phase 4): the young space is a root region of
+/// the snapshot. Called in the snapshot pause of a budgeted full cycle, right
+/// after the barrier and the SATB log are armed and before any mutator store
+/// (a synchronous full has no mutator window, so no store to cover).
+///
+/// The inline store gate skips every untenured arena parent, also while a
+/// cycle marks, so a store into such a parent logs nothing. That is sound only
+/// because their snapshot contents are covered here, once: every untenured
+/// object of the young space and of the longlived arena has its slots traced
+/// one level with the mark's own visitor (heap words shaded and pushed as mark
+/// seeds, handle words offered, weak storage discovered, weak slots left
+/// weak). The objects themselves are not marked: each stays live only if the
+/// mark reaches it, so a full keeps reclaiming young garbage and weak-only
+/// young targets. Any object reachable at the snapshot has its last edge in a
+/// root (root scan), an old parent (the SATB log) or an untenured parent
+/// (shaded here), so nothing a young-parent store drops is owed to the cycle.
+pub(super) fn shade_young_root_region(valid_ptrs: &ValidPointerSet) {
+    #[cfg(test)]
+    if YOUNG_ROOT_REGION_SABOTAGED.with(std::cell::Cell::get) {
+        return;
+    }
+    let mut seeds: Vec<*mut GcHeader> = Vec::new();
+    crate::arena::for_each_young_region_header(|header, _| unsafe {
+        let flags = (*header).gc_flags;
+        if super::barrier_store::parent_flags_may_need_remembering(flags) {
+            return;
+        }
+        if flags & GC_FLAG_FORWARDED != 0 {
+            let target = forwarding_address(header) as u64;
+            incremental_mark_barrier_value_with_valid_ptrs(
+                crate::value::POINTER_TAG | target,
+                valid_ptrs,
+            );
+            return;
+        }
+        super::mark::trace_heap_rewrite_slots::<false>(header, valid_ptrs, &mut seeds);
+    });
+    for seed in seeds {
+        push_mark_seed(seed);
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Sabotage switch for the R-YOUNG-ROOT fixture: the region is not scanned.
+    pub(in crate::gc) static YOUNG_ROOT_REGION_SABOTAGED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 /// True when no thread anywhere has an incremental mark barrier installed.
@@ -526,102 +582,39 @@ pub fn gc_birth_extra_flags() -> u8 {
     hot_birth_extra_flags().get()
 }
 
-/// The thread-local cell's address is stable; its VALUE changes at GC steps.
-/// InlineArenaState caches only this address, never the flags across a poll.
-#[inline(always)]
-pub(crate) fn gc_birth_flags_address() -> *const u8 {
-    hot_birth_extra_flags().as_ptr()
-}
-
-/// A born-black object must also be TRACED: marking treats MARKED as
-/// "already visited", so without a seed the object's children are reachable
-/// through it only via the store-time shade — and the insertion barrier is
-/// not active during the budgeted BuildValidPointerSet phase's mutator
-/// windows. A child linked into a build-window birth before barrier-enable
-/// and reachable through nothing else was never marked and got swept live
-/// (the compiled-TUI lost-fiber-field bug: a React WIP fiber born in a
-/// build window, its `alternate` back-edge holding the only path to the
-/// old fiber tree). Seeding every black birth closes this for all phases;
-/// the trace drains absorb seeds continuously, so the cost is one worklist
-/// visit per mid-cycle runtime allocation.
-/// GC leaf: queues work, never runs a collector or user code. Generated
-/// callers initialize all slots before this call and before publication.
+/// A birth while a cycle marks (GCCONC slice 3). It is not traced: under the
+/// snapshot rule every value it can hold was reachable at the snapshot or born
+/// after it. An arena birth at or above its block's TAMS is live with no bit;
+/// one below (a hole, a block the inline bump never entered) takes its bit. A
+/// malloc birth keeps the header colour its allocator wrote. GC leaf.
 #[inline]
-pub(crate) fn gc_note_black_birth(header: *mut GcHeader) {
-    gc_note_black_birth_of(header, hot_birth_extra_flags().get());
+pub(crate) fn gc_note_cycle_birth(header: *mut GcHeader) {
+    gc_note_cycle_birth_of(header, hot_birth_extra_flags().get());
 }
 
-/// [`gc_note_black_birth`] for a birth that already read the live birth
+/// [`gc_note_cycle_birth`] for a birth that already read the live birth
 /// colour `birth_flags` (`gc_birth_extra_flags`) into its header image: the
-/// same byte decides, in line, whether the birth is black; only a black
-/// birth calls out.
+/// same byte decides, in line, whether a cycle marks; only a birth during a
+/// cycle calls out.
 #[inline(always)]
-pub(crate) fn gc_note_black_birth_of(header: *mut GcHeader, birth_flags: u8) {
+pub(crate) fn gc_note_cycle_birth_of(header: *mut GcHeader, birth_flags: u8) {
     if birth_flags & GC_FLAG_MARKED != 0 {
-        gc_seed_black_birth(header);
+        gc_cycle_birth_to_block_bits(header);
     }
 }
 
-/// The black half of [`gc_note_black_birth`]: the mark moves to the block
-/// bits and a pointer-bearing birth is seeded.
+/// The marking half of [`gc_note_cycle_birth`]: an arena birth's colour moves
+/// from its header to its block's mark bits. No seed: the snapshot rule needs
+/// no trace of a birth.
 #[cold]
 #[inline(never)]
-fn gc_seed_black_birth(header: *mut GcHeader) {
-    unsafe { birth_mark_to_block_bits(header) };
-    // Leaf types (strings, pointer-free payloads) carry no child edges — the
-    // birth mark alone protects them, and seeding them would turn a lazy
-    // init burst (e.g. the globalThis builtins table populating mid-cycle:
-    // thousands of interned strings) into pure drain traffic.
-    if unsafe { gc_type_is_pointer_free((*header).obj_type) } {
-        return;
-    }
-    note_black_birth_to_queue(header, mark_seed_queue_address());
-}
-
-/// Shared runtime/generated seed operation. The caller resolves this thread's
-/// queue BEFORE entering an unpublished birth's no-safepoint window. No TLS
-/// resolver, collector, or user callback is reachable from this leaf operation.
-/// Runtime callers retain their live-flags gate above; inline callers read the
-/// same live cell for the header and gate. The header is the birth's own color.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_gc_note_black_birth(header: *mut GcHeader, seeds: *mut std::ffi::c_void) {
+fn gc_cycle_birth_to_block_bits(header: *mut GcHeader) {
     unsafe {
-        // The header holds the birth colour here: it has not moved to the
-        // block's mark bits yet.
-        if (*header).gc_flags & GC_FLAG_MARKED == 0 {
-            return;
+        let flags = (*header).gc_flags;
+        if flags & GC_FLAG_ARENA != 0 {
+            (*header).gc_flags = flags & !GC_FLAG_MARKED;
+            let _ = crate::arena::MarkBits::of(header as usize).set(header as usize);
         }
-        birth_mark_to_block_bits(header);
-        if !gc_type_is_pointer_free((*header).obj_type) {
-            note_black_birth_to_queue(header, seeds);
-        }
-    }
-}
-
-/// An allocate-black birth wrote the live birth colour (`GC_FLAG_MARKED`) into
-/// its header with its other flags, in one store. An arena object's mark is
-/// its block's mark bit (`gc::mark_state`): move it there. Malloc births keep
-/// the header bit.
-///
-/// # Safety
-/// `header` is a birth's initialized header, before publication.
-#[inline(always)]
-unsafe fn birth_mark_to_block_bits(header: *mut GcHeader) {
-    let flags = (*header).gc_flags;
-    if flags & GC_FLAG_ARENA != 0 {
-        crate::arena::MarkBits::of(header as usize).set(header as usize);
-        (*header).gc_flags = flags & !GC_FLAG_MARKED;
-    }
-}
-
-/// The identical queue operation for runtime and generated births. Each caller
-/// has already checked its live birth color and pointer-free type. Keeping
-/// those gates outside this kernel avoids repeating them in runtime allocators;
-/// inlining the existing push also avoids an extra exported-call relocation.
-#[inline(always)]
-fn note_black_birth_to_queue(header: *mut GcHeader, seeds: *mut std::ffi::c_void) {
-    unsafe {
-        (*seeds.cast::<Vec<*mut GcHeader>>()).push(header);
     }
 }
 
@@ -1263,14 +1256,6 @@ pub(super) fn replay_old_parent_slot_range(parent_addr: usize, slots: *mut u64, 
     if slots.is_null() || count == 0 {
         return;
     }
-    // SATB / insertion shading is never skippable while a cycle is live: a
-    // page already dirty says nothing about whether an in-progress mark has
-    // seen this value. Only the "no cycle anywhere" proof lets it be hoisted.
-    if !incremental_mark_barrier_globally_idle() {
-        for i in 0..count {
-            incremental_mark_barrier_value(unsafe { *slots.add(i) });
-        }
-    }
     if !write_barriers_enabled() || !barrier_remembering_active() {
         return;
     }
@@ -1784,60 +1769,24 @@ pub(super) fn invalidate_external_dirty_slot_cache() {
     hot.last_external_dirty_header.set(usize::MAX);
 }
 
-#[inline]
-pub(crate) fn runtime_write_barrier_root_heap_word(value_bits: u64) {
-    // Kept as an exported ABI alias; generated/root-owned words are JSValues.
-    runtime_write_barrier_root_nanbox(value_bits);
-}
-
-#[inline]
-pub(crate) fn runtime_write_barrier_root_nanbox(value_bits: u64) {
-    precise_root_write_barrier(super::PreciseRoot::JSValue(value_bits));
-}
-
-#[inline]
-fn precise_root_write_barrier(root: super::PreciseRoot) {
-    if incremental_mark_barrier_globally_idle() {
-        return;
-    }
-    precise_root_write_barrier_active(root);
-}
-
-#[cold]
-#[optimize(size)]
-#[inline(never)]
-fn precise_root_write_barrier_active(root: super::PreciseRoot) {
-    let ptr = hot_incremental_mark_valid_ptrs().get();
-    if !ptr.is_null() {
-        super::mark_precise_root_in_scope(
-            root,
-            unsafe { &*ptr },
-            Some(hot_incremental_mark_minor_only().get()),
-        );
-    }
-}
-
-#[inline]
-pub(crate) fn runtime_write_barrier_root_raw_ptr<T>(ptr: *const T) {
-    precise_root_write_barrier(super::PreciseRoot::GcPointer(ptr as usize));
-}
-
+/// GCCONC slice 3: a root store owes nothing. The cycle shades every root in
+/// its starting pause (and again at the final remark), and under the snapshot
+/// rule a value that reaches a root later was reachable at the snapshot or was
+/// born after it. The `runtime_store_root_*` helpers below are plain stores
+/// into root-owned slots.
 #[inline]
 pub(crate) unsafe fn runtime_store_root_nanbox_f64_raw_slot(slot: *mut f64, value: f64) {
     std::ptr::write(slot, value);
-    runtime_write_barrier_root_nanbox(value.to_bits());
 }
 
 #[inline]
 pub(crate) unsafe fn runtime_store_root_raw_mut_ptr_slot<T>(slot: *mut *mut T, value: *mut T) {
     std::ptr::write(slot, value);
-    runtime_write_barrier_root_raw_ptr(value);
 }
 
 #[inline]
 pub(crate) unsafe fn runtime_store_root_usize_slot(slot: *mut usize, value: usize) {
     std::ptr::write(slot, value);
-    runtime_write_barrier_root_raw_ptr(value as usize as *const u8);
 }
 
 #[inline]
@@ -1847,7 +1796,6 @@ pub(crate) fn runtime_store_root_atomic_nanbox_u64(
     ordering: std::sync::atomic::Ordering,
 ) {
     slot.store(value_bits, ordering);
-    runtime_write_barrier_root_nanbox(value_bits);
 }
 
 #[inline]
@@ -1857,7 +1805,6 @@ pub(crate) fn runtime_store_root_atomic_raw_i64(
     ordering: std::sync::atomic::Ordering,
 ) {
     slot.store(value, ordering);
-    runtime_write_barrier_root_raw_ptr(value as usize as *const u8);
 }
 
 #[inline]
@@ -1868,43 +1815,17 @@ pub(crate) fn runtime_compare_exchange_root_atomic_raw_i64(
     success: std::sync::atomic::Ordering,
     failure: std::sync::atomic::Ordering,
 ) -> Result<i64, i64> {
-    let result = slot.compare_exchange(current, new, success, failure);
-    if result.is_ok() {
-        runtime_write_barrier_root_raw_ptr(new as usize as *const u8);
-    }
-    result
+    slot.compare_exchange(current, new, success, failure)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn js_write_barrier_root_heap_word(value_bits: u64) {
-    runtime_write_barrier_root_heap_word(value_bits);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_write_barrier_root_nanbox(value_bits: u64) {
-    runtime_write_barrier_root_nanbox(value_bits);
-}
-
-// #2345 symbol retention. Codegen emits calls to these two root write-barrier
-// entry points from `__perry_init_strings` (module-level string roots), but no
-// Rust caller in the crate graph references them. The default `.a` staticlib
-// keeps them via staticlib-export semantics; the auto-optimize build round-trips
-// the runtime through whole-program LLVM bitcode and is free to internalize and
-// dead-strip an unreferenced `#[unsafe(no_mangle)]` symbol — which broke the default
-// `perry file.ts -o out` link with `undefined _js_write_barrier_root_*`. The
-// `#[used]` statics pin retained reference edges so both survive every link mode.
-// Same pattern as `node_stream_keepalive.rs` / `typedarray.rs`.
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_WRITE_BARRIER_ROOT_HEAP_WORD: extern "C" fn(u64) = js_write_barrier_root_heap_word;
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_WRITE_BARRIER_ROOT_NANBOX: extern "C" fn(u64) = js_write_barrier_root_nanbox;
 
 mod runtime_stores;
 pub(crate) use runtime_stores::*;
 
 mod leaf;
+// GCCONC slice 3: the SATB log (flag, per-thread chunk, drain).
+pub(crate) mod satb;
+pub(crate) use satb::{satb_log_range, satb_marking, satb_pre_store};
 /// Gen-GC Phase C: read the current remembered set size — used
 /// by tests and `PERRY_GC_DIAG=1` output to confirm barrier
 /// activity. Returns 0 in Phase C1 since no codegen-emitted

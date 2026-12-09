@@ -70,6 +70,13 @@ pub(crate) unsafe fn array_truncate_length(arr: *mut ArrayHeader, new_length: u3
     let end = (*arr).length.min((*arr).capacity);
     if new_length < end {
         let elements = array_elements_ptr(arr);
+        // GCCONC slice 3 (SATB): the truncated words leave the object (pop,
+        // `length = n`, splice's vacated top): log them first while a cycle
+        // marks (one byte load otherwise).
+        crate::gc::satb_log_range(
+            elements.add(new_length as usize) as *const u64,
+            (end - new_length) as usize,
+        );
         for i in new_length..end {
             // GC_STORE_AUDIT(POINTER_FREE): the slot leaves the live range when
             // `length` is lowered below; TAG_HOLE is not a heap pointer, so no
@@ -89,6 +96,8 @@ pub(super) unsafe fn shift_dense(arr: *mut ArrayHeader) -> f64 {
     let front = array_front_offset(arr);
     let first = array_elements_ptr(arr);
     let bits = *first;
+    // GCCONC slice 3 (SATB): the shifted-out word leaves the object.
+    crate::gc::satb_log_range(first as *const u64, 1);
     // GC_STORE_AUDIT(BARRIERED): clearing a removed slot introduces no edge;
     // the live range and logical layout are updated below without a safepoint.
     first.write(crate::value::TAG_HOLE);

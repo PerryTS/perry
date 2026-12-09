@@ -356,6 +356,7 @@ impl Model {
             }
             Cons::ThisInst { call, ft } => format!("thisinst {n} {call} {ft}"),
             Cons::NativeThis { call, f } => format!("nativethis {n} {call} {f}"),
+            Cons::WalkLive => format!("walklive {n}"),
             Cons::BuiltinCallee => format!("builtincallee {n}"),
             Cons::ProxyCallee { p } => format!("proxycallee {n} {p}"),
             Cons::HolderStep { key, pass, stop } => {

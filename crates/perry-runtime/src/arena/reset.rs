@@ -44,7 +44,7 @@ pub fn arena_reset_all_blocks_to_zero() {
                 let block = &arena.blocks[arena.current];
                 inline.data = block.data;
                 inline.offset = 0;
-                inline.size = super::inline::allocation_limit(0, block.bump_end);
+                inline.size = super::inline::allocation_limit(block.data, 0, block.bump_end);
             }
         });
     });
@@ -259,7 +259,7 @@ pub(crate) fn copying_reset_from_spaces_and_flip() -> ArenaResetStats {
                 let block = &arena.blocks[arena.current];
                 inline.data = block.data;
                 inline.offset = block.offset;
-                inline.size = super::inline::allocation_limit(block.offset, block.bump_end);
+                inline.size = super::inline::allocation_limit(block.data, block.offset, block.bump_end);
             }
         });
     });
@@ -649,7 +649,7 @@ pub fn arena_reset_empty_blocks(block_has_live: &[bool]) -> ArenaResetStats {
                     if !block.data.is_null() {
                         inline.data = block.data;
                         inline.offset = block.offset;
-                        inline.size = super::inline::allocation_limit(block.offset, block.bump_end);
+                        inline.size = super::inline::allocation_limit(block.data, block.offset, block.bump_end);
                     }
                 }
             });
@@ -970,7 +970,7 @@ impl ArenaResetEmptyBlocksState {
                         if !block.data.is_null() {
                             inline.data = block.data;
                             inline.offset = block.offset;
-                            inline.size = super::inline::allocation_limit(block.offset, block.bump_end);
+                            inline.size = super::inline::allocation_limit(block.data, block.offset, block.bump_end);
                         }
                     }
                 }

@@ -1671,6 +1671,7 @@ pub(crate) unsafe fn adopt_family_layout(obj: *mut ObjectHeader) -> *mut ObjectH
                 super::MetaReason::AdoptFamilyLayout,
             )
         });
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).private_evaluation_brand) as *const u64);
         (*meta).private_evaluation_brand = brand.get_nanbox_u64();
         crate::gc::runtime_write_barrier_slot(
             meta as usize,
@@ -1940,7 +1941,7 @@ pub(crate) use store::family_own_key_hashed;
 pub(crate) use store::family_store;
 pub(crate) use store::family_store_str;
 pub(crate) use store::family_store_value;
-pub(crate) use store::later_late_key_present;
+pub(crate) use store::fill_out_of_order;
 
 /// `[[DefineOwnProperty]]` of `key` (a property key) on `receiver`, before the
 /// definition runs: when the key is a layout's optional key whose slot holds

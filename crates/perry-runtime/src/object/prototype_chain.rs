@@ -127,7 +127,6 @@ impl PrototypeResolutionGuard {
                 return None;
             }
             let depth_before = stack.len();
-            crate::gc::runtime_write_barrier_root_nanbox(owner_bits);
             stack.push(mark, owner_bits);
             Some(Self {
                 depth_before,
@@ -566,6 +565,7 @@ fn object_set_static_prototype_link(
                 });
                 obj = moved;
                 let word = proto_handle.get_nanbox_u64();
+                crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).prototype) as *const u64);
                 (*meta).prototype = word;
                 // GC_STORE_AUDIT(BARRIERED): meta-record prototype slot store —
                 // the record is an arena allocation, so the ordinary
@@ -605,6 +605,7 @@ fn object_set_static_prototype_link(
         let meta = crate::object::descriptor_state::owner_key_target(obj_ptr)
             .meta(crate::object::MetaReason::PrototypeHolder, true);
         if !meta.is_null() {
+            crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).prototype) as *const u64);
             // GC_STORE_AUDIT(BARRIERED): the bag owns this NaN-boxed prototype
             // edge; the exact metadata-slot barrier follows the store.
             (*meta).prototype = proto_bits;

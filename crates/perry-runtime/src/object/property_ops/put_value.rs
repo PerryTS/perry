@@ -439,7 +439,7 @@ fn getter_only_accessor_owner_name(receiver: f64, key: &str) -> Option<String> {
 /// The `name` of the function a receiver's chain holds as its data
 /// `constructor`, as node names a built-in instance (`#<Collator>`). Never runs
 /// an accessor.
-fn inherited_constructor_name(receiver: f64) -> Option<String> {
+pub(crate) fn inherited_constructor_name(receiver: f64) -> Option<String> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
     if chain_may_run_user_code(receiver.get_nanbox_f64(), "constructor") {
@@ -573,6 +573,7 @@ fn set_dynamic_table_barrier(
     value: f64,
 ) -> f64 {
     let bits = crate::object::layout_probe::store_bits(value);
+    unsafe { crate::gc::satb_pre_store(address) };
     // GC_STORE_AUDIT(BARRIERED): the table owns this value word.
     unsafe { *address = bits };
     crate::gc::runtime_write_barrier_slot(t as usize, address as usize, bits);

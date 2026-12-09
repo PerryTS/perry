@@ -196,7 +196,13 @@ impl Model {
                         continue;
                     }
                     let f = match key {
-                        Key::Named(a) => self.field(t, a),
+                        // An index slot of the literal (rule LIT-POS) is
+                        // born as one: it flows into the elements and
+                        // merges with them if the token is merged.
+                        Key::Named(a) => match self.index_slot_atom(a) {
+                            Some(i) => self.index_slot(t, i),
+                            None => self.field(t, a),
+                        },
                         // A birth's `Key::Any` is the literal's elements
                         // (summary/build.rs): the element slot, never an
                         // array's named-key node.

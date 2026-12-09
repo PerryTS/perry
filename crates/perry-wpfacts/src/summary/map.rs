@@ -708,6 +708,7 @@ pub fn map_cons(
         },
         ThisInst { call, ft } => ThisInst { call: k(call), ft },
         NativeThis { call, f } => NativeThis { call: k(call), f },
+        WalkLive => WalkLive,
         BuiltinCallee => BuiltinCallee,
         ProxyCallee { p } => ProxyCallee { p },
         HolderStep { key, pass, stop } => HolderStep {

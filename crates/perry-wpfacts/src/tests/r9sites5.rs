@@ -49,19 +49,33 @@ fn r9sites5_rp1_identity_helper_keeps_each_rest_array() {
     assert!(r.is_empty(), "RP1 toJSON runs: {r:?}");
 }
 
+// RP2 positive (TESTC1 C3): `p` only ever holds a rest array, so `! p` is
+// false and `p = [ a ]` is dead (a rest array is an object, 10.2.11): the
+// helper returns its argument, each shift reads its own front, and no message
+// holds `%j`: toJSON is never reached (node: it never runs).
+#[test]
+fn r9sites5_rp2_dead_reassignment_is_identity() {
+    let pf = facts(&loggers(
+        "function enh( p: any ) { if ( ! p ) p = [ a ]; return p; }",
+    ));
+    let r = recv(&pf, "tj");
+    assert!(r.is_empty(), "RP2 dead reassignment reaches toJSON: {r:?}");
+}
+
 // RP2 guard: the same loggers with a helper that reassigns its parameter
-// (`if ( ! p ) p = [ a ]`): its result is the shared return, each shift
-// may read the other array's object, `%j` is possible: toJSON stays reached.
+// where the reassignment CAN run (`process.argv.length > 5`): its result is
+// then the literal or the argument, each shift may read the literal's
+// object, `%j` is possible: toJSON stays reached.
 #[test]
 fn r9sites5_rp2_keep_reassigned_param() {
     let pf = facts(&loggers(
-        "function enh( p: any ) { if ( ! p ) p = [ a ]; return p; }",
+        "function enh( p: any ) { if ( process.argv.length > 5 ) p = [ a ]; return p; }",
     ));
     let r = recv(&pf, "tj");
     eprintln!("R9SITES5 RP2 tj recv={r:?}");
     assert!(
         r.contains(&"A".to_string()),
-        "RP2 lost the shared return: {r:?}"
+        "RP2 lost the reassigned return: {r:?}"
     );
 }
 

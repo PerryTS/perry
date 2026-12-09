@@ -466,6 +466,7 @@ fn field_ir(rep: FactsRep, in_floor: bool) -> String {
                 ta_kind: None,
                 declared: false,
                 reserved: false,
+                adds_past_hole: false,
                 fns: Vec::new(),
                 classes: Vec::new(),
                 nullable: false,

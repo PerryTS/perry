@@ -247,8 +247,36 @@ impl ShapeRecord {
         }
         if n <= self.live_inline_slot_count && !unsafe { self.keys_have_slots() } {
             facts |= super::EF_SLOTS;
+            if self.trailing_by_facts() {
+                facts |= super::EF_TRAIL;
+            }
         }
         facts
+    }
+
+    /// [`super::EF_TRAIL`]'s list half, for a record already proved
+    /// [`super::EF_KEYS`] and [`super::EF_SLOTS`]: optional keys, none an
+    /// accessor, no tombstone, and no required key after an optional one.
+    fn trailing_by_facts(&self) -> bool {
+        use crate::object::key_attrs as ka;
+        let summary = self.summary();
+        if summary & ka::SUMMARY_HOLES == 0
+            || summary & ka::SUMMARY_ACCESSOR != 0
+            || self.hole_count != 0
+        {
+            return false;
+        }
+        let keys = self.keys as usize as *const crate::ArrayHeader;
+        let mut optional = false;
+        for i in 0..self.logical_key_count {
+            // SAFETY: the caller proved an immutable prefix of the record's keys.
+            let entry_optional = unsafe { ka::keys_entry(keys, i) } & ka::ENTRY_OPTIONAL != 0;
+            if optional && !entry_optional {
+                return false;
+            }
+            optional |= entry_optional;
+        }
+        optional
     }
 
     /// The E2 enumeration bits, in `key_attrs::ENUM_*` positions.

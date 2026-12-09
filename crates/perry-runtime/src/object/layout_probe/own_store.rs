@@ -639,9 +639,9 @@ unsafe fn async_or_generator_store_body(c: *const crate::closure::ClosureHeader)
 }
 
 /// Can `obj`, a receiver with no ordinary record off a family word, be a
-/// store closure ([`described_store_closure`])? A closure whose info names
-/// a compiled body that is no class: the presence walk's only test before
-/// its out-of-line arm, so a class or builtin body declines at once.
+/// store closure ([`described_store_closure`], [`builtin_store_closure`])?
+/// A closure with a body that is no class: the presence walk's only test
+/// before its out-of-line arm, so a class declines at once.
 ///
 /// # Safety
 /// `obj` is a live heap payload above the handle floor.
@@ -652,9 +652,7 @@ pub(super) unsafe fn maybe_store_closure(obj: *const ObjectHeader) -> bool {
         return false;
     }
     let info = (*(obj as *const crate::closure::ClosureHeader)).info;
-    !info.is_null()
-        && !crate::closure::shape::is_class_info(info)
-        && (*info).flags & crate::codegen_abi::FN_COMPILED_BODY != 0
+    !info.is_null() && !crate::closure::shape::is_class_info(info)
 }
 
 /// `obj` as a compiled body's function object on a described Function shape
@@ -755,6 +753,85 @@ pub(super) unsafe fn store_next(
     hash: u64,
 ) -> Option<unborn::Past> {
     let serial = crate::object::shapes::shape_proto_id((*c).shape_id)?;
+    match intrinsic_prototype(dir, serial) {
+        Some(p) => Some(unborn::Past::At(p)),
+        None => unborn::past_function_prototype(dir, serial, key_bits, hash),
+    }
+}
+
+/// `obj` as a built-in function object whose store is its whole own shape,
+/// its cell not forwarded: the receiver of the built-in store presence arm.
+/// A built-in function object (ECMA-262 clause 18, 10.3
+/// CreateBuiltinFunction) is a runtime body: not compiled, bound or a class.
+/// Its birth puts `length`, `name`, a constructor's `prototype` and its
+/// statics in its store. On a described Function shape that shape names its
+/// [[Prototype]]; on FunctionDictionary (an accessor or a symbol key in its
+/// store, such as `[Symbol.species]`) without a state record it has no
+/// recorded [[Prototype]] or delete marker, and its [[Prototype]] is its
+/// base identity ([`builtin_next`]).
+///
+/// # Safety
+/// `obj` is a live heap payload above the handle floor.
+#[inline(always)]
+pub(super) unsafe fn builtin_store_closure(
+    obj: *const ObjectHeader,
+) -> Option<*const crate::closure::ClosureHeader> {
+    let header = crate::gc::header_from_trusted_user_ptr(obj.cast());
+    if (*header).obj_type != crate::gc::GC_TYPE_CLOSURE
+        || (*header).gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
+    {
+        return None;
+    }
+    let c = obj as *const crate::closure::ClosureHeader;
+    let info = (*c).info;
+    (!info.is_null()
+        && (*info).flags & crate::codegen_abi::FN_COMPILED_BODY == 0
+        && (*info).code != crate::closure::BOUND_FUNCTION_FUNC_PTR
+        && (*info).code != crate::closure::BOUND_METHOD_FUNC_PTR
+        && !crate::closure::shape::is_class_info(info)
+        && !crate::closure::props::own_store_in(c as usize).0.is_null()
+        && ((*c).shape_id != crate::closure::shape::function_dictionary_shape()
+            || !crate::closure::props::has_state(c as usize)))
+    .then_some(c)
+}
+
+/// After [`store_has_own`] found key `hash` absent from built-in `c`'s
+/// store ([`builtin_store_closure`]): is that key a `prototype` its store
+/// alone cannot rule out? A built-in whose declaration cannot construct
+/// (its base family lists no `prototype`) has none, and a built-in
+/// constructor holds its `prototype` in its store; one born on a family
+/// that lists it but whose store lacks it (the Proxy constructor, ECMA-262
+/// 28.2; a host function the realm does not mark) is left to the complete
+/// operation.
+///
+/// # Safety
+/// `c` is a built-in store closure.
+#[inline(always)]
+pub(super) unsafe fn builtin_prototype_undecided(
+    c: *const crate::closure::ClosureHeader,
+    hash: u64,
+) -> bool {
+    hash == crate::object::runtime_layouts::atom_hash(b"prototype") && base_lists_prototype(c)
+}
+
+/// [`store_next`] for built-in store closure `c` ([`builtin_store_closure`]):
+/// on FunctionDictionary its base identity (`%Function.prototype%`), else
+/// its shape's.
+///
+/// # Safety
+/// `c` is a built-in store closure.
+#[inline(always)]
+pub(super) unsafe fn builtin_next(
+    dir: *const u8,
+    c: *const crate::closure::ClosureHeader,
+    key_bits: u64,
+    hash: u64,
+) -> Option<unborn::Past> {
+    let serial = if (*c).shape_id == crate::closure::shape::function_dictionary_shape() {
+        crate::closure::shape::base_identity(c)
+    } else {
+        crate::object::shapes::shape_proto_id((*c).shape_id)?
+    };
     match intrinsic_prototype(dir, serial) {
         Some(p) => Some(unborn::Past::At(p)),
         None => unborn::past_function_prototype(dir, serial, key_bits, hash),

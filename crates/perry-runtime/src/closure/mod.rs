@@ -99,8 +99,9 @@ pub(crate) use dynamic_props::{
     function_prototype_inherited_get,
 };
 pub(crate) use dynamic_props::{
-    closure_define_data_with_attrs, closure_define_data_with_attrs_bytes,
-    closure_define_first_props_with_attrs, closure_install_born_bag,
+    closure_chain_ends_in_null, closure_define_data_with_attrs,
+    closure_define_data_with_attrs_bytes, closure_define_first_props_with_attrs,
+    closure_install_born_bag,
 };
 pub use dynamic_props::{
     closure_define_dynamic_prop, closure_define_first_props, closure_delete_own_dynamic_prop,

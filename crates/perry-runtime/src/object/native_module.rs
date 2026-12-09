@@ -183,7 +183,6 @@ pub(crate) fn native_namespace_prop_override_store(module: &str, prop: &str, val
                 *slot = value.to_bits();
             }
         });
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     }
     NATIVE_NAMESPACE_PROP_OVERRIDES.with(|m| {
         m.borrow_mut().insert(key, value.to_bits());
@@ -375,7 +374,6 @@ pub(crate) fn publish_worker_messaging_constructor(
     NATIVE_CALLABLE_EXPORTS.with(|cache| {
         cache.borrow_mut().insert(key, value.to_bits());
     });
-    crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
 }
 
 pub(crate) fn worker_messaging_constructor_value(module: &str, property: &str) -> Option<f64> {
@@ -651,7 +649,6 @@ pub(crate) fn buffer_pool_size() -> f64 {
 
 pub(crate) fn set_buffer_pool_size(value: f64) {
     BUFFER_POOL_SIZE_BITS.with(|slot| slot.set(value.to_bits()));
-    crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     let constructor = BUFFER_CONSTRUCTOR_VALUE.with(Cell::get);
     if constructor != 0 {
         crate::closure::closure_set_dynamic_prop(
@@ -1220,7 +1217,6 @@ fn native_module_export_value(module: f64, property: f64, observe_namespace_writ
     NATIVE_ESM_EXPORT_VALUES.with(|values| {
         values.borrow_mut().insert(key, value.to_bits());
     });
-    crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     value
 }
 
@@ -1325,7 +1321,6 @@ pub extern "C" fn js_module_sync_builtin_esm_exports() -> f64 {
         NATIVE_ESM_EXPORT_VALUES.with(|values| {
             values.borrow_mut().insert(key.clone(), value.to_bits());
         });
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     }
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
@@ -1493,9 +1488,6 @@ pub(crate) fn build_symbol_bound_method_closure(
     };
     closure_handle.with_mut_ptr::<crate::closure::ClosureHeader, _>(|closure| {
         set_bound_native_closure_metadata(closure, display_name, spec_length)
-    });
-    closure_handle.with_mut_ptr::<crate::closure::ClosureHeader, _>(|closure| {
-        crate::gc::runtime_write_barrier_root_raw_ptr(closure as *const u8)
     });
     closure_handle.with_mut_ptr::<crate::closure::ClosureHeader, _>(|closure| {
         crate::value::js_nanbox_pointer(closure as i64)

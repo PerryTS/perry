@@ -34,6 +34,26 @@ pub(crate) fn is_realm_accessor(identity: &str) -> bool {
 /// (`__proto__`), a string (`flags`), or a host value no receiver decides
 /// (the lazy global getters return a host module object): ⊤.
 pub(crate) fn realm_accessor_call(m: &mut Model, r: Option<Tok>, call: CallId) {
+    let n = realm_accessor_run(m, call, r.is_some());
+    if let (Some(n), Some(r)) = (n, r) {
+        realm_accessor_recv(m, n, r, call);
+    }
+}
+
+/// Receiver `r` of a realm accessor's run at `call` whose `this` node is
+/// `n` (`realm_accessor_run`): `this` is read, its prototype read and
+/// replaced, and @@species returns it.
+pub(crate) fn realm_accessor_recv(m: &mut Model, n: NodeId, r: Tok, call: CallId) {
+    let ret = m.calls[call as usize].ret;
+    m.add_tok(n, r);
+    m.add_tok(ret, r);
+}
+
+/// The steps of a realm accessor's call (`realm_accessor_call`), with its
+/// `this` node when the call has a receiver (`this`). No step branches on
+/// which receiver: every receiver of the call can share one `this` node
+/// (rule FB-ONE-RUN, `Model::fb_one_run`).
+pub(crate) fn realm_accessor_run(m: &mut Model, call: CallId, this: bool) -> Option<NodeId> {
     let c = m.calls[call as usize].clone();
     m.add_prim(c.ret, prim::ALL);
     m.add_top(c.ret, |_| "result of a realm accessor: a host value".into());
@@ -57,12 +77,10 @@ pub(crate) fn realm_accessor_call(m: &mut Model, r: Option<Tok>, call: CallId) {
             },
         );
     }
-    let Some(r) = r else {
-        return;
-    };
+    if !this {
+        return None;
+    }
     let n = m.node_l("realm-accessor-this");
-    m.add_tok(n, r);
-    m.add_tok(c.ret, r);
     // `RegExp.prototype.flags` [[Get]]s the flag keys of `this` (program
     // getters run on it) and only applies ToBoolean to them (22.2.6.4): the
     // values reach no result.
@@ -98,6 +116,7 @@ pub(crate) fn realm_accessor_call(m: &mut Model, r: Option<Tok>, call: CallId) {
             },
         );
     }
+    Some(n)
 }
 
 /// B.2.2.4/5 with a primitive `this` (ECMA-262 7.1.18 ToObject): the

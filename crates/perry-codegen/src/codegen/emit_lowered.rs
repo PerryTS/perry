@@ -96,6 +96,7 @@ pub(super) fn emit_lowered_module(lowered: LoweredModule) -> Result<Vec<u8>> {
     // own output kind before any emission path renders it.
     if crate::expr::agent_ptr::program_tls_is_local_exec(&triple, &opts.output_type) {
         llmod.use_local_exec_tls();
+        llmod.bind_gc_marking_flag_here();
         // The same fact: the runtime archive is linked into this image, so
         // its NaN-box operand table binds here (`inprocess/nanbox_operands.rs`).
         if triple.starts_with("x86_64") {

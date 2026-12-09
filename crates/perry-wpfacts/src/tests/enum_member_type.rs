@@ -30,10 +30,14 @@ fn literal_index_control_is_an_element_read() {
     assert_eq!(holder_escape("1", "enum Kind { Zero, One, Two }"), None);
 }
 
+/// `names["push"]` is `Array.prototype.push`, a modeled native: the
+/// ToPrimitive call of the holder runs it on the holder, handing it to no
+/// unknown code (P-N1, a ⊤ key reads only the modeled family), so nothing
+/// escapes. node: prints `holder=[object Object]`-like text, no escape.
 #[test]
 fn string_member_index_is_still_a_string_key() {
     let e = holder_escape("S.A", "enum S { A = \"push\" }");
-    assert!(e.is_some(), "a string enum member must stay a string key");
+    assert_eq!(e, None, "a string enum member names a modeled native");
 }
 
 /// Whole-program facts of modules as the pipeline prepares them: relative
@@ -141,7 +145,7 @@ fn an_aliased_string_member_stays_a_string_key() {
             &format!("import {{ E as SK }} from \"./a\";\nimport \"./other\";\n{USE}"),
         ),
     ]);
-    assert!(tmpl(&pf, "Holder").escape.is_some(), "{}", pf.dump_text());
+    assert_eq!(tmpl(&pf, "Holder").escape, None, "{}", pf.dump_text());
 }
 
 #[test]

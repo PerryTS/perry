@@ -17,6 +17,7 @@ mod any_key_builtin_read;
 mod anykey_writes;
 mod args_beside_rest;
 mod arg_alias;
+mod args_birth;
 mod arguments_instances;
 mod arguments_object;
 mod arr_floor;
@@ -274,6 +275,7 @@ mod layout_key;
 mod ledger;
 mod list_caps;
 mod lit_accessor;
+mod lit_pos;
 mod locked_builtins;
 mod locked_delete;
 mod locked_store;
@@ -1498,7 +1500,15 @@ fn cjs_dynamic_lookup_keeps_all_publications() {
     "#,
     );
     let site = pf.sites.iter().find(|s| s.key == "x").expect("site");
-    assert_eq!(site.receivers.len(), 2, "{}", pf.dump_text());
+    // Two object receivers, plus the nullish TypeError arm of a registry miss
+    // (`requirePathModule` may return undefined): the arm is named, not counted.
+    assert_eq!(
+        site.receivers,
+        ["t.ts:Left", "t.ts:Right", "primitive:undefined (TypeError)"],
+        "{}",
+        pf.dump_text()
+    );
+    assert_eq!(site.verdict, Verdict::T0Set, "{}", pf.dump_text());
 }
 
 #[test]
@@ -1584,10 +1594,12 @@ fn a_computed_read_of_a_null_prototype_record_stops_at_the_record() {
         null_proto_read("__perry_declared_keys_object", "name"),
         None
     );
-    let escape = null_proto_read("__perry_declared_keys_object", "__proto__");
-    assert!(
-        escape.as_deref().is_some_and(|e| e.contains("E6")),
-        "{escape:?}"
+    // The runtime reads by name only (owner 2026-11-24 #1, E20 dropped; DEC
+    // 250): a `__proto__` store into an Object-prototype record escapes
+    // nothing (was E6).
+    assert_eq!(
+        null_proto_read("__perry_declared_keys_object", "__proto__"),
+        None
     );
     assert_eq!(
         null_proto_read("__perry_declared_keys_object", "parent"),
@@ -2080,3 +2092,4 @@ mod run_births;
 mod fresh_root;
 mod const_src;
 mod lazy_dst;
+pub(crate) mod fb_rules;

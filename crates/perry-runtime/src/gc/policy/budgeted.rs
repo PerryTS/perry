@@ -61,6 +61,20 @@ pub(crate) fn gc_budgeted_cycle_active() -> bool {
     GC_BUDGETED_CYCLE_ACTIVE.with(TriggerInput::get)
 }
 
+/// Whether the open budgeted cycle is a full (it pays old reclaim). Read only
+/// at a burst boundary, never on an allocation path.
+pub(in crate::gc) fn gc_budgeted_full_cycle_active() -> bool {
+    gc_budgeted_cycle_active()
+        && GC_BUDGETED_CYCLE.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .is_some_and(|cycle| matches!(cycle.collection_kind, GcCollectionKind::Full))
+        })
+}
+
+/// GCCONC slice 3 P4: the most an automatic slice grows to (64 assist slices).
+pub(super) const GC_AUTOMATIC_WORK_UNITS_CEILING: usize = GC_MUTATOR_ASSIST_WORK_UNITS << 6;
+
 fn gc_budgeted_start_blocked() -> bool {
     GC_FLAGS.with(|f| f.get()) & (GC_FLAG_IN_ALLOC | GC_FLAG_SUPPRESSED) != 0
         || gc_blocked_by_unsafe_zone()
@@ -109,6 +123,27 @@ fn gc_start_budgeted_full_cycle(
     // with an owed index and aborts.
     crate::arena::sync_inline_arena_state();
     super::roots::ensure_stack_maps_built();
+    // GCCONC slice 3: the cycle opens on a minor. The copy empties Eden, so
+    // the snapshot taken next (roots, TAMS, SATB arm: one pause) starts with
+    // every survivor already out of the nursery. Opening without it is sound
+    // (R-YOUNG-ROOT's region scan walks Eden too) but measured dearer: the
+    // snapshot then seeds every Eden object's young referents, and the cycle
+    // marks the populated Eden the copy would have emptied (gcs800 +1%
+    // instructions and a longer pause, agent 11). It is a pause of this
+    // low-pause cycle: a fallback (non-copying) minor takes the low-pause
+    // veto and moves nothing (no old-page defrag, no heap rewrite).
+    if super::super::gen_gc_enabled() {
+        let minor_started = std::time::Instant::now();
+        let _ = super::super::gc_collect_minor_with_trigger_inner(
+            GcTriggerSnapshot::capture(trigger_kind),
+            super::super::FullEscalation::Refused,
+            super::super::CopyingFastPath::Allowed,
+            super::super::FallbackMoves::LowPause,
+        );
+        super::instruments::note_start_minor_duration(
+            minor_started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64,
+        );
+    }
     super::diagnostic_hooks::before_collection();
     let mut state = GcCycleState::new_full(GcTriggerSnapshot::capture(trigger_kind));
     state.set_progress_kind(progress_kind);
@@ -422,10 +457,22 @@ enum BudgetedStepOutcome {
 /// eventual sweep frees whatever the interloper didn't re-mark (measured as
 /// the manual-`gc()` SIGSEGV escalation of the #6224 stress). One unbounded
 /// step drives the parked cycle to completion via the normal finisher.
-pub(in crate::gc) fn gc_drain_active_budgeted_cycle() {
+pub(in crate::gc) fn gc_drain_active_budgeted_cycle(cause: &'static str) {
     if !gc_budgeted_cycle_active() {
         return;
     }
+    // PERRY_GC_LOG: a drain is a pause of its own, ahead of the collection
+    // (or birth) that asked for it; name it and its asker.
+    let started = super::super::telemetry::gc_log_enabled().then(Instant::now);
+    let mut steps = 0u32;
+    let log = |steps: u32| {
+        if let Some(started) = started {
+            eprintln!(
+                "[gc-log] kind=drain by={cause} pause_us={} steps={steps}",
+                started.elapsed().as_micros()
+            );
+        }
+    };
     // One `step()` call advances only the CURRENT phase (even with an
     // unbounded budget) — completing the whole cycle takes one call per
     // remaining phase, exactly like `run_to_completion`'s loop. Bound the
@@ -434,13 +481,16 @@ pub(in crate::gc) fn gc_drain_active_budgeted_cycle() {
     // rather than spin.
     for _ in 0..64 {
         let result = gc_budgeted_step_work_units_inner(usize::MAX);
+        steps += 1;
         if !gc_budgeted_cycle_active() {
+            log(steps);
             return;
         }
         if result.status == JS_GC_STEP_STATUS_SKIPPED {
             break;
         }
     }
+    log(steps);
     if crate::gc::diagnostic_hooks::enabled() {
         eprintln!("[gc-drain] WARNING: parked budgeted cycle could not be drained before synchronous collection");
     }
@@ -481,6 +531,62 @@ pub(in crate::gc) fn gc_idle_reclaim_try_start() -> bool {
     GC_BUDGETED_CYCLE_ACTIVE.with(|active| active.set(true));
     super::instruments::note_incremental_cycle_start();
     true
+}
+
+/// IDLEFULL1, rule R-PARK-OWED: at the park, open the pacer's own budgeted
+/// full (OldGenBytes, rebaselined as an old reclaim) when old reclaim is owed
+/// now (the pending flag, a byte-pacing arm, the growth band) or would be owed
+/// by the next activity period if it adds what the last one did
+/// (`allocation_pacing::owed_at_park`). The idle hook then drives it in
+/// wake-checked slices, so the full that pays a dropped burst runs while the
+/// program sleeps instead of synchronously inside its next burst. The park is
+/// the outermost boundary: the cycle begins inside a `BurstBoundaryGuard`, so
+/// it pays the whole burst it finds dead. Returns the reason, when it opened.
+pub(in crate::gc) fn gc_park_try_start_old_reclaim() -> Option<&'static str> {
+    if gc_budgeted_cycle_active()
+        || gc_budgeted_start_blocked()
+        || GC_OLD_RECLAIM_IN_PROGRESS.with(Cell::get)
+        || super::schedule::budgeted_old_reclaim_forced()
+    {
+        return None;
+    }
+    // Asked at every park: it also records the park as the start of the next
+    // activity period.
+    let arm = super::allocation_pacing::owed_at_park();
+    let why = if GC_OLD_RECLAIM_PENDING.with(TriggerInput::get) {
+        "pending"
+    } else if let Some(arm) = arm {
+        arm
+    } else if old_reclaim_pressure_due(
+        old_gen_reclaimable_pressure_bytes()
+            .saturating_add(external_side_old_reclaim_pressure_bytes()),
+        GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.get()),
+    ) {
+        "growth_band"
+    } else {
+        return None;
+    };
+    let _guard = BudgetedGcStepGuard::enter()?;
+    let _boundary = super::allocation_pacing::BurstBoundaryGuard::enter();
+    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
+    GC_TRIGGER_BUMPED.with(|c| c.set(false));
+    super::diagnostic_hooks::note_reclaim_reason(why);
+    let cycle = gc_start_budgeted_full_cycle(
+        GcTriggerKind::OldGenBytes,
+        BudgetedGcRebaseline::OldReclaim,
+        GcProgressKind::NormalIncremental,
+    );
+    super::diagnostic_hooks::site_budgeted_started(
+        cycle.trigger_kind,
+        cycle.collection_kind,
+        GcProgressKind::NormalIncremental,
+    );
+    GC_BUDGETED_CYCLE.with(|slot| {
+        *slot.borrow_mut() = Some(cycle);
+    });
+    GC_BUDGETED_CYCLE_ACTIVE.with(|active| active.set(true));
+    super::instruments::note_incremental_cycle_start();
+    Some(why)
 }
 
 /// One time slice of the active budgeted cycle for the idle-time reclaim:
@@ -698,15 +804,24 @@ fn gc_budgeted_start_or_step(
         }
         if automatic {
             // A fixed slice lets a large heap keep the mark barrier active for
-            // thousands of polls. Grow the existing slice until it pays the
-            // work: after at most usize::BITS successful automatic polls it is
-            // unbounded, then each remaining phase finishes in one poll. The
-            // allocation assist's debt-scaled request can advance it sooner.
-            // Explicit step APIs retain exactly the budget their caller asked.
-            cycle.automatic_work_units = work_units.saturating_mul(2);
+            // thousands of polls, so the slice grows, but only up to a fixed
+            // ceiling (GCCONC slice 3 P4): unbounded doubling made the last
+            // automatic step of a 1 GB idle cycle a 0.8 s pause. An assist is
+            // capped at the same ceiling, or is a reported synchronous drain
+            // (`policy::gc_mutator_assist_work_units`). Explicit step APIs
+            // retain exactly the budget their caller asked.
+            cycle.automatic_work_units =
+                work_units.saturating_mul(2).min(GC_AUTOMATIC_WORK_UNITS_CEILING);
         }
         let step_us = step_started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
-        super::instruments::note_budgeted_step_duration(step_us);
+        super::instruments::note_budgeted_step_duration(
+            step_us,
+            phase_code,
+            work_units == usize::MAX,
+        );
+        if phase_code == GcCyclePhase::BuildValidPointerSet.ffi_code() {
+            super::instruments::note_snapshot_duration(step_us);
+        }
         super::diagnostic_hooks::site_budgeted_step_done(phase_code, step_us, work_units);
         super::instruments::note_incremental_step();
         if step.completed {

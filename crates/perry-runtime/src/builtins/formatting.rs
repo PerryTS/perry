@@ -34,6 +34,7 @@ mod identity_equality;
 mod prototype_equality;
 mod strip_vt;
 mod typed_array_equality;
+mod url_search_params;
 mod util_format;
 pub(crate) use util_format::install_json_format;
 mod value_repr;
@@ -1186,6 +1187,12 @@ unsafe fn format_object_as_json(
         if let Some(hook) = inspect_custom_hook(obj_ptr) {
             return run_inspect_custom_hook(hook, None, obj_ptr, depth);
         }
+        // Node's own `[util.inspect.custom]` on URLSearchParams and its
+        // iterator: a user-defined hook above still wins, and with
+        // `customInspect` off the generic rendering below applies.
+        if let Some(body) = url_search_params::format_url_search_params(obj_ptr, depth) {
+            return body;
+        }
     }
 
     let boxed_base = boxed_primitives::boxed_primitive_base_for_object(obj_ptr);
@@ -1667,9 +1674,13 @@ fn format_jsvalue_for_json(value: f64, depth: usize) -> String {
                         }
                         let keys_array_view = crate::object::object_keys(obj_ptr);
                         let keys_array = keys_array_view.arr();
-                        let body_str = if !keys_array.is_null()
+                        // A URLSearchParams iterator holds only reserved
+                        // fields, so it has no keys array to vet.
+                        let body_str = if (!keys_array.is_null()
                             && (keys_array as usize) > 0x10000
-                            && ((keys_array as u64) >> 48) == 0
+                            && ((keys_array as u64) >> 48) == 0)
+                            || (*obj_ptr).class_id
+                                == crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID
                         {
                             format_object_as_json(obj_ptr, depth)
                         } else {

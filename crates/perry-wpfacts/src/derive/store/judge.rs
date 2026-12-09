@@ -250,7 +250,7 @@ pub(in crate::derive) fn judge_store(
         None if kinds > 1 => Verdict::No("store: receivers mix store kinds".into()),
         None if !slots.is_empty() => {
             if slots.iter().all(|&x| x == slots[0]) {
-                if receivers.len() == 1 {
+                if super::super::site::judge::one_object_receiver(&receivers) {
                     Verdict::T0Mono
                 } else {
                     Verdict::T0Set

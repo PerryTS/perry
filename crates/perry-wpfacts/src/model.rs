@@ -2500,6 +2500,11 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=runimage`, or `births`):
     /// rule R-RUN-IMAGE off, every birth of a per-site run is per site.
     pub runimage_off: bool,
+    /// Negative control (`PERRY_FACTS_ARGSBIRTH=0`, or
+    /// `PERRY_FACTS_SABOTAGE=argsbirth`): rule R-ARGS-BIRTH off, a per-site
+    /// run images its `arguments` object under R-RUN-IMAGE again (one object
+    /// for every run of the birth site).
+    pub argsbirth_off: bool,
     /// Negative control (`PERRY_FACTS_CONSTSRC=0`, or
     /// `PERRY_FACTS_SABOTAGE=constsrc`): rule R-CONST-SRC off, a builtin
     /// model's constant operand is a new node at every run again.
@@ -2511,6 +2516,11 @@ pub struct Model {
     /// nodes) is made up front again, whether or not a value ever reaches
     /// it.
     pub lazydst_off: bool,
+    /// Rule LIT-POS off (`PERRY_FACTS_LITPOS=0`,
+    /// `PERRY_FACTS_SABOTAGE=litpos`): an array literal is born without
+    /// its index slots, and a read under a canonical index name reads the
+    /// object's elements (`field_any`), not its slot.
+    pub litpos_off: bool,
     /// R-LAZY-DST: the one program-wide constant source that holds no
     /// value (`Model::no_value`), made at first use.
     pub no_value: Option<NodeId>,
@@ -2807,6 +2817,12 @@ pub struct Model {
     /// target's instance for the call takes exactly the receivers whose
     /// lookup found it.
     pub via_calls: FxHashMap<(NodeId, Tok), Vec<CallId>>,
+    /// FB-RECV-BIND: the receivers the method lookups found each function
+    /// value on (`Model::fb_bind`).
+    pub fb_lookup_this: FxHashMap<Tok, NodeId>,
+    /// FB-RECV-BIND: the lookup node that feeds the `this` term of the run
+    /// `bind_instance` binds now (`Model::fb_bind_run`).
+    pub fb_run_this: Option<NodeId>,
     pub builtin_callee: crate::pts::FxHashSet<NodeId>,
     /// Shared accessor walks: (receiver, start, key, load/store/call) → the
     /// node the walk's accessors feed (load/call) or read from (store).
@@ -3970,6 +3986,33 @@ pub struct Model {
     /// which method it is runs once per (call, receiver)
     /// (`solve::native_value::FB_RECV`).
     pub fb_recv: bool,
+    /// Rule FB-RECV-BIND (finite fallback only; `PERRY_FACTS_FBBIND=0`
+    /// turns it off): the receivers a method lookup finds a summarized
+    /// function on are inputs of the function's runs, never a part of a
+    /// binding. Each joins the function value's one lookup node
+    /// (`fb_lookup_this`) once; a method call binds the run once per
+    /// (call, function), its `this` term fed by that node
+    /// (`Model::fb_bind_run`): Σ (function, receiver) + Σ (call,
+    /// function), never calls × functions × receivers.
+    pub fb_bind: bool,
+    /// Rule FB-ONE-RUN, builtin half (finite fallback only;
+    /// `PERRY_FACTS_FBONERUN=0` turns it off): a builtin model whose steps
+    /// do not branch on its receiver runs once per (call, native,
+    /// receiver class) on a receiver node (`fb_class_recv`) each receiver
+    /// token joins, never once per (call, native, receiver).
+    pub fb_one_run: bool,
+    /// FB-ONE-RUN: the receiver node of each (call, native, receiver
+    /// class) run.
+    pub fb_class_recv: FxHashMap<(CallId, Tok, u8), NodeId>,
+    /// Rule FB-WALK-SITE, step 1 (finite fallback only;
+    /// `PERRY_FACTS_FBWALK=0` turns it off): a load, call or lookup walk
+    /// node (`Model::shared_act`) and its raise node make their site edges
+    /// when they first hold a value (`Cons::WalkLive`); until then the
+    /// sites wait here, as a store walk's sources wait for a consumer
+    /// (`walk_store_pending`). An empty walk costs no edges.
+    pub fb_walk: bool,
+    /// FB-WALK-SITE: the site nodes each empty walk node waits to feed.
+    pub walk_live_pending: FxHashMap<NodeId, Vec<NodeId>>,
     /// Finite fallback: the longest explicit argument list of a program
     /// call (`Model::finite_call_list`), computed at the first made call.
     pub finite_arity: Option<usize>,

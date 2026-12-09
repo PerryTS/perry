@@ -218,3 +218,73 @@ fn no_entered_realm_falls_back_to_global_this_exactly() {
     ENTERED.with(|e| e.set(true));
     assert_eq!(crate::error::js_global_get_optional(name("pcl2Inner")), 1.0);
 }
+
+/// A compiled static global read site's key: the property atom and its hash.
+fn site_key(text: &str) -> (u64, u64) {
+    let hash = crate::object::key_bytes_hash(text.as_ptr(), text.len());
+    let atom = crate::string::js_string_pool_atom(text.as_ptr(), text.len() as u32, hash, 0);
+    (JSValue::string_ptr(atom).bits(), hash)
+}
+
+fn probe(text: &str) -> u64 {
+    let (key, hash) = site_key(text);
+    unsafe { super::js_global_binding_probe(key, hash) }.to_bits()
+}
+
+#[test]
+fn a_static_read_probes_the_binding_objects_own_layout() {
+    install_fake_realm();
+    set(binding(), "pcl2Math", 3.0);
+    set(global(), "pcl2OuterOnly", 4.0);
+    assert_eq!(f64::from_bits(probe("pcl2Math")), 3.0);
+    // A name only the outer value owns, and an absent name: not decided here.
+    assert_eq!(probe("pcl2OuterOnly"), crate::value::TAG_HOLE);
+    assert_eq!(probe("pcl2Nowhere"), crate::value::TAG_HOLE);
+    // A binding present with value `undefined` is found, not absent.
+    set(binding(), "pcl2Undefined", f64::from_bits(TAG_UNDEFINED));
+    assert_eq!(probe("pcl2Undefined"), TAG_UNDEFINED);
+}
+
+#[test]
+fn a_host_that_replaces_a_global_is_read_after_each_replacement() {
+    install_fake_realm();
+    let first = crate::object::js_object_alloc(0, 0);
+    let second = crate::object::js_object_alloc(0, 0);
+    let first = crate::value::js_nanbox_pointer(first as i64);
+    let second = crate::value::js_nanbox_pointer(second as i64);
+    set(binding(), "console", first);
+    assert_eq!(probe("console"), first.to_bits());
+    set(binding(), "console", second);
+    assert_eq!(probe("console"), second.to_bits());
+    // Another key added after the read changes the layout; the read still holds.
+    set(binding(), "pcl2Later", 1.0);
+    assert_eq!(probe("console"), second.to_bits());
+}
+
+#[test]
+fn an_accessor_with_a_getter_is_left_to_the_outer_read() {
+    extern "C" fn getter(
+        _c: *const crate::closure::ClosureHeader,
+        _this: crate::closure::JsThis,
+    ) -> f64 {
+        11.0
+    }
+    install_fake_realm();
+    let closure = crate::closure::js_closure_alloc(crate::fn_info!(getter, 0), 0);
+    crate::object::js_object_define_getter(
+        binding(),
+        name("pcl2Document"),
+        crate::value::js_nanbox_pointer(closure as i64),
+    );
+    assert_eq!(probe("pcl2Document"), crate::value::TAG_HOLE);
+}
+
+#[test]
+fn without_an_entered_realm_the_probe_decides_nothing() {
+    install_fake_realm();
+    set(binding(), "pcl2Entered", 2.0);
+    ENTERED.with(|e| e.set(false));
+    assert_eq!(probe("pcl2Entered"), crate::value::TAG_HOLE);
+    ENTERED.with(|e| e.set(true));
+    assert_eq!(f64::from_bits(probe("pcl2Entered")), 2.0);
+}

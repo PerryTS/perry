@@ -633,10 +633,14 @@ fn generate<'a>(
     g.m.forin_arr_sabotage = cfg.sabotage.as_deref() == Some("forinarr");
     g.m.freshroot_off = matches!(cfg.sabotage.as_deref(), Some("freshroot" | "births"));
     g.m.runimage_off = matches!(cfg.sabotage.as_deref(), Some("runimage" | "births"));
+    g.m.argsbirth_off = cfg.sabotage.as_deref() == Some("argsbirth")
+        || std::env::var("PERRY_FACTS_ARGSBIRTH").is_ok_and(|v| v == "0");
     g.m.constsrc_off = cfg.sabotage.as_deref() == Some("constsrc")
         || std::env::var("PERRY_FACTS_CONSTSRC").is_ok_and(|v| v == "0");
     g.m.lazydst_off = cfg.sabotage.as_deref() == Some("lazydst")
         || std::env::var("PERRY_FACTS_LAZYDST").is_ok_and(|v| v == "0");
+    g.m.litpos_off = cfg.sabotage.as_deref() == Some("litpos")
+        || std::env::var("PERRY_FACTS_LITPOS").is_ok_and(|v| v == "0");
     g.m.mixed_key_sabotage = cfg.sabotage.as_deref() == Some("mixedkey");
     g.m.acc_bfn_sabotage = cfg.sabotage.as_deref() == Some("accbfn");
     g.m.groups_arg_sabotage = cfg.sabotage.as_deref() == Some("groupsarg");
@@ -1267,6 +1271,8 @@ fn compute_act<'a>(
     tests::described_holder_computed_read::record(&g.m);
     #[cfg(test)]
     tests::family_summary::record(&g.m);
+    #[cfg(test)]
+    tests::fb_rules::record(&g.m);
     if g.m.explain && !g.m.bf_mints.is_empty() {
         let mut v: Vec<(&str, u32)> = g.m.bf_mints.iter().map(|(k, n)| (*k, *n)).collect();
         v.sort_unstable_by(|a, b| b.1.cmp(&a.1));

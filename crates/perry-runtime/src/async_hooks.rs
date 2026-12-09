@@ -395,7 +395,6 @@ pub extern "C" fn js_async_hooks_execution_async_resource() -> f64 {
     let obj = crate::object::js_object_alloc(0, 0);
     let value = crate::value::js_nanbox_pointer(obj as i64);
     TOP_LEVEL_RESOURCE.store(value.to_bits(), Ordering::Release);
-    crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     value
 }
 
@@ -485,7 +484,6 @@ pub fn js_async_hooks_async_wrap_providers() -> f64 {
     let value = crate::value::js_nanbox_pointer(obj as i64);
     let value = crate::object::js_object_freeze(value);
     ASYNC_WRAP_PROVIDERS.store(value.to_bits(), Ordering::Release);
-    crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     value
 }
 
@@ -1155,13 +1153,7 @@ fn before_with_kind(async_id: u64, trigger_async_id: u64, is_promise: bool, reso
         ));
     });
     CURRENT_EXECUTION_ID.with(|c| c.set(async_id));
-    if resource_state::get(async_id).is_some() {
-        crate::gc::runtime_write_barrier_root_nanbox(POINTER_TAG | async_id);
-    }
     CURRENT_EXECUTION_RESOURCE.with(|c| c.set(resource));
-    if JSValue::from_bits(resource).is_pointer() {
-        crate::gc::runtime_write_barrier_root_nanbox(resource);
-    }
     CURRENT_TRIGGER_ID.with(|c| c.set(trigger_async_id));
     // The public id is fixed now: a hook may collect, and the id it reports
     // must not be re-derived from the token afterwards.

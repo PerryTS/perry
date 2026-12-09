@@ -72,10 +72,11 @@ fn r9sites6_s2_keep_unknown_format() {
     assert!(on, "S2 lost the reached toJSON");
 }
 
-// S3 KEEP: a helper that reassigns its parameter is no RP function: its
-// return is shared, each shift may read the other array's object.
+// S3 positive (TESTC1 C3): `params` is always the rest array, so the
+// `! params` reassignment is dead: the helper is the identity, each shift
+// reads its own front and toJSON never runs (node: same).
 #[test]
-fn r9sites6_s3_keep_reassigned_helper() {
+fn r9sites6_s3_dead_reassignment_is_identity() {
     let on = runs(
         &program(
             "'x'",
@@ -83,6 +84,21 @@ fn r9sites6_s3_keep_reassigned_helper() {
         ),
         "hit",
     );
+    assert!(!on, "S3 dead reassignment reached toJSON");
+}
+
+// S3 KEEP: a helper that reassigns its parameter where the reassignment CAN
+// run is no RP function: the literal may be returned, each shift may read
+// its object.
+#[test]
+fn r9sites6_s3_keep_reassigned_helper() {
+    let on = runs(
+        &program(
+            "'x'",
+            "function enh( params: any ) { if ( process.argv.length > 5 ) params = [ a ]; return params; }",
+        ),
+        "hit",
+    );
     eprintln!("R9SITES6 S3 hit runs={on}");
-    assert!(on, "S3 lost the shared return");
+    assert!(on, "S3 lost the reassigned return");
 }

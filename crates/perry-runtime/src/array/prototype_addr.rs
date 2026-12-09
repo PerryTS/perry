@@ -221,7 +221,6 @@ pub(crate) fn note_realm_namespace(name: &str, addr: usize) {
     };
     if addr != 0 && cell.get() == 0 {
         cell.set(addr);
-        crate::gc::runtime_write_barrier_root_raw_ptr(addr as *const u8);
     }
 }
 
@@ -277,9 +276,6 @@ pub(crate) fn note_realm_array_values(addr: usize) {
         .realm_intrinsics
         .array_values
         .set(addr);
-    if addr != 0 {
-        crate::gc::runtime_write_barrier_root_raw_ptr(addr as *const u8);
-    }
 }
 
 /// This realm's restricted-`callee` accessor pair, 0 before the first strict
@@ -300,9 +296,6 @@ pub(crate) fn note_realm_restricted_callee_pair(addr: usize) {
         .realm_intrinsics
         .restricted_callee_pair
         .set(addr);
-    if addr != 0 {
-        crate::gc::runtime_write_barrier_root_raw_ptr(addr as *const u8);
-    }
 }
 
 /// One builtin's realm intrinsics: its constructor, its prototype and, for

@@ -1544,6 +1544,7 @@ pub(crate) fn try_strict_dense_index_set(
         {
             #[cfg(test)]
             STRICT_DENSE_POINTER_OVERWRITE_HITS.with(|hits| hits.set(hits.get().wrapping_add(1)));
+            crate::gc::satb_pre_store(slot as *const u64);
             // GC_STORE_AUDIT(BARRIERED): old and new are constructively
             // pointer-bearing, so the slot mask is unchanged. Maintain the
             // independent element proof and the mandatory generational/SATB

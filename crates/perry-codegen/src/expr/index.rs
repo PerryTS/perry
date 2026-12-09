@@ -476,7 +476,36 @@ pub(crate) fn lower_index_set_fast(
     // is what DOWNGRADES a raw-f64 array on its first non-numeric store and so
     // is gated on the header's raw-f64 bits instead (the test
     // `expr/index_set_guarded.rs` already applies).
-    let gated_barrier = if let Some((element_addr, element_ptr)) = inbounds_overwrite {
+    // GCCONC slice 3: the overwrite's barrier runs BEFORE the store so the
+    // SATB log reads the word the store drops. `arr_handle` reached this block
+    // through the guard (the inline tier's own `obj_type`/`!FORWARDED` header
+    // reads, or the out-of-line `js_typed_feedback_plain_array_index_set_guard`),
+    // so reading its header byte at `arr_handle - 7` is safe. A value with
+    // non-pointer bits by construction still drops the old word: the
+    // numeric-only arm.
+    if let Some((element_addr, _)) = &inbounds_overwrite {
+        let bits = ctx.block().bitcast_double_to_i64(&stored_value);
+        if write_barrier_needed {
+            emit_write_barrier_slot_value_and_generation_tested(
+                ctx,
+                &arr_handle,
+                &arr_handle,
+                element_addr,
+                &bits,
+                "idxset.inbounds",
+                crate::expr::SlotStore::Overwrite,
+            );
+        } else {
+            crate::expr::write_barrier::emit_satb_numeric_overwrite_barrier(
+                ctx,
+                &arr_handle,
+                element_addr,
+                &bits,
+                "idxset.inbounds.num",
+            );
+        }
+    }
+    if let Some((element_addr, element_ptr)) = inbounds_overwrite {
         let value_bits = emit_scalar_aware_store_gated_on_pointerness(
             ctx,
             &element_ptr,
@@ -489,29 +518,7 @@ pub(crate) fn lower_index_set_fast(
             false,
             "idxset.inbounds",
         );
-        if write_barrier_needed {
-            Some((element_addr, value_bits))
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-    if let Some((element_addr, child_bits)) = gated_barrier {
-        // `arr_handle` reached this block through the guard — the inline tier's
-        // own `obj_type`/`!FORWARDED` header reads, or the out-of-line
-        // `js_typed_feedback_plain_array_index_set_guard` — and the arm above
-        // has already stored raw into `arr_handle + 8 + i*8`, so reading the
-        // header byte at `arr_handle - 7` is strictly weaker than what this
-        // block already does.
-        emit_write_barrier_slot_value_and_generation_tested(
-            ctx,
-            &arr_handle,
-            &arr_handle,
-            &element_addr,
-            &child_bits,
-            "idxset.inbounds",
-        );
+        let _ = (element_addr, value_bits);
     }
     {
         // Both guard tiers decline descriptor-bearing arrays, and the slot is

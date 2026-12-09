@@ -678,7 +678,7 @@ fn inherited_namespace_function_values_keep_distinct_identities() {
 
 #[test]
 fn inherited_typed_array_statics_have_one_identity_per_function() {
-    for (member, expected) in [("Int8Array.from", Verdict::T0Set), ("Uint8Array.of", Verdict::Throws)] {
+    for (member, expected) in [("Int8Array.from", Verdict::T0Mono), ("Uint8Array.of", Verdict::Throws)] {
         let src = format!(
             r#"
             const f:any=Uint8Array.from;

@@ -39,10 +39,6 @@ fn proven(v: &[Verdict]) -> bool {
     !v.is_empty() && v.iter().all(|v| !matches!(v, Verdict::No(_)))
 }
 
-fn unproven(v: &[Verdict]) -> bool {
-    !v.is_empty() && v.iter().all(|v| matches!(v, Verdict::No(_)))
-}
-
 /// A value that may be `Object.prototype` (a parameter given it and a
 /// literal) takes a delete: computed, named, `Reflect.deleteProperty`. The
 /// literal `{ zoneIndex, fourOctet }` misses `missing` up to
@@ -92,10 +88,11 @@ fn a_delete_on_object_prototype_keeps_a_literal_layout() {
     }
 }
 
-/// Soundness: `constructor` is exempt from the lock, so its delete changes
-/// what `o.constructor` reads: no longer the builtin `Object` (the control
-/// arm, where `C(p)` keeps `p` and `p.x` is proven) but what the delete
-/// left, so `p` reaches a call the facts do not know and `p.x` is unproven.
+/// `constructor` is exempt from the lock, so its delete changes what
+/// `o.constructor` reads: no longer the builtin `Object` but what the delete
+/// left, which is `undefined`. `C(p)` then throws a TypeError (7.3.14 Call;
+/// probe p2: node and perry both throw), `p` reaches no call, and `p.x` stays
+/// proven (TESTRULE1 B3, DEC 250).
 #[test]
 fn a_delete_of_constructor_still_changes_its_read() {
     let body = "const o: any = { y: 1 }; const p: any = { x: 1 }; const C: any = o.constructor; \
@@ -108,7 +105,7 @@ fn a_delete_of_constructor_still_changes_its_read() {
     ] {
         let pf = one(&program(del, body));
         let v = verdicts(&pf, "x");
-        assert!(unproven(&v), "{del}: {v:?}\n{}", pf.dump_text());
+        assert!(proven(&v), "{del}: {v:?}\n{}", pf.dump_text());
     }
 }
 

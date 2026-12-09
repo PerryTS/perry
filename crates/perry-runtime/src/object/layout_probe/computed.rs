@@ -107,6 +107,18 @@ pub unsafe extern "C" fn perry_probe_get_value(
             // constructors' inert prologue) knows it.
             if order_known == 0 {
                 let keys = std::slice::from_raw_parts(d.keys, d.key_count as usize);
+                // R-HOLES-TRAIL: the property key before `pos` is present (a
+                // fill past a hole is out of order).
+                if pos != 0
+                    && !crate::object::key_attrs::entry_is_private(keys[pos as usize - 1].attrs)
+                    && *crate::object::header::object_slot_at(
+                        obj,
+                        u32::from(keys[pos as usize - 1].off),
+                    ) == TAG_HOLE
+                {
+                    note_run(5);
+                    return 0;
+                }
                 let mut hole = false;
                 if keys[pos as usize..].iter().any(|k| {
                     let present = *crate::object::header::object_slot_at(
@@ -207,6 +219,15 @@ pub unsafe extern "C" fn perry_probe_get_value(
                 return 0;
             }
             let keys = std::slice::from_raw_parts(d.keys, d.key_count as usize);
+            // R-HOLES-TRAIL: the key before `pos` is present.
+            if pos != 0
+                && *crate::object::header::object_slot_at(
+                    obj,
+                    u32::from(keys[pos as usize - 1].off),
+                ) == TAG_HOLE
+            {
+                return 0;
+            }
             let mut hole = false;
             for (i, k) in keys.iter().enumerate().skip(pos as usize) {
                 if k.attrs != crate::codegen_abi::LAYOUT_KEY_OPTIONAL

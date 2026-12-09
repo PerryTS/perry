@@ -1390,6 +1390,7 @@ fn elision_for(
                     ta_kind: f.ta_kind,
                     declared: f.declared,
                     reserved: f.reserved,
+                    adds_past_hole: f.adds_past_hole,
                     rep: facts_rep(f.rep),
                     rest: f.rest,
                 })

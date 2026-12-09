@@ -133,7 +133,7 @@ fn a_computed_store_on_an_add_open_prototype_reaches_its_reads() {
 fn an_unknown_own_static_shadows_a_locked_global_chain_member() {
     let src = |holder: &str, store: &str| {
         format!(
-            "declare const unknown: any;\nconst receiver: any = {holder};\n{store}\n\
+            "const unknown: any = ((globalThis as any)[process.argv[2]])(1);\nconst receiver: any = {holder};\n{store}\n\
          function main() {{\n\
            const q: any = {{ x: 1 }};\n\
            const f: any = receiver.__defineGetter__;\n\

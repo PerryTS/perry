@@ -564,7 +564,6 @@ pub(super) fn register_global_root(root: *mut u64) {
         let _bookkeeping = crate::snap_census::bookkeeping();
         unsafe {
             super::root_words::verify_jsvalue_root_word(*root, "global");
-            runtime_write_barrier_root_nanbox(*root);
         }
     }
     GLOBAL_ROOTS.with(|roots| {

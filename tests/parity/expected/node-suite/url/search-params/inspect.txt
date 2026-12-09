@@ -1,0 +1,55 @@
+URLSearchParams { 'a' => '1', 'b' => 'two', 'a' => '3' }
+URLSearchParams { 'a' => '1', 'b' => 'two', 'a' => '3' }
+URLSearchParams { 'a' => '1', 'b' => 'two', 'a' => '3' }
+URLSearchParams {}
+URLSearchParams { 'q' => '1' }
+URLSearchParams Iterator { 'a', 'b', 'a' } URLSearchParams Iterator { [ 'a', '1' ], [ 'b', 'two' ], [ 'a', '3' ] }
+URLSearchParams Iterator { '1', 'two', '3' }
+{ nested: URLSearchParams { 'a' => '1', 'b' => 'two', 'a' => '3' } }
+{
+  it: URLSearchParams Iterator { 'a', 'b', 'a' },
+  e: URLSearchParams Iterator { [ 'a', '1' ], [ 'b', 'two' ], [ 'a', '3' ] }
+}
+[ URLSearchParams { 'a' => '1', 'b' => 'two', 'a' => '3' } ]
+A { 'a' => '1' }
+B { 'x' => '1', 'y' => '2' }
+URLSearchParams Iterator { [ 'x', '1' ] }
+URLSearchParams Iterator { 'two', '3' }
+URLSearchParams Iterator {  }
+URLSearchParams Iterator {  }
+URLSearchParams { 'q' => "it's", 'r' => '"x"', 's' => `a'b"c` }
+URLSearchParams {
+  'key0' => 'value0',
+  'key1' => 'value1',
+  'key2' => 'value2',
+  'key3' => 'value3',
+  'key4' => 'value4' }
+URLSearchParams Iterator {
+  [ 'key0', 'value0' ],
+  [ 'key1', 'value1' ],
+  [ 'key2', 'value2' ],
+  [ 'key3', 'value3' ],
+  [ 'key4', 'value4' ] }
+{
+  long: URLSearchParams {
+    'key0' => 'value0',
+    'key1' => 'value1',
+    'key2' => 'value2',
+    'key3' => 'value3',
+    'key4' => 'value4' }
+}
+URLSearchParams Iterator {
+  'key0',
+  'key1',
+  'key2',
+  'key3',
+  'key4',
+  'key5',
+  'key6' }
+{ a: { b: { c: [Object] } } } { a: { b: URLSearchParams { 'a' => '1', 'b' => 'two', 'a' => '3' } } }
+{ a: { b: URLSearchParams Iterator { [Array], [Array], [Array] } } }
+URLSearchParams Iterator {
+  [ 'a', '1', [length]: 2 ],
+  [ 'b', 'two', [length]: 2 ],
+  [ 'a', '3', [length]: 2 ] }
+a=1&b=two&a=3 a=1&b=two&a=3

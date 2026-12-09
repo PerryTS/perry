@@ -437,8 +437,9 @@ pub(crate) const RUN_FREE_OUTER: u8 = 2;
 
 /// Per literal birth of `s`: `RUN_FREE`, `RUN_FREE_OUTER` or 0 (a value of
 /// the run's own frame). Decided from the summary alone, so the same for
-/// every run of it. A rest array is written by the call's binding, not at
-/// its birth: `fill_instance` never takes it for run-free (8.6.3).
+/// every run of it. A rest array or an `arguments` object is written by the
+/// call's binding, not at its birth: `fill_instance` never takes it for
+/// run-free (8.6.3, 10.4.4.6/10.4.4.7; `call_filled`).
 pub(crate) fn free_births(s: &Summary) -> Vec<u8> {
     let n = s.nslots as usize;
     let ix = |x: NodeId| (x != NO_NODE && x & SLOT != 0).then(|| (x & !SLOT) as usize);

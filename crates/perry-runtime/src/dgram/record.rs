@@ -178,6 +178,7 @@ pub(crate) fn ensure(socket: f64) -> bool {
     obj.with_mut_ptr::<ObjectHeader, _>(|o| unsafe {
         // The allocation above may have moved the object: re-read its meta.
         let meta = crate::meta_read!(crate::meta_obj_from_type!(o, crate::gc::GC_TYPE_OBJECT));
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
         (*meta).native_state = record_word;
         crate::gc::runtime_write_barrier_slot(
             meta as usize,

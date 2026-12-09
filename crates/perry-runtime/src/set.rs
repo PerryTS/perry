@@ -1605,6 +1605,8 @@ pub extern "C" fn js_set_clear(set: *mut SetHeader) {
             // cursor must restart at 0 to see what is appended next (spec:
             // [[SetData]] is emptied in place, later adds are visited), so
             // record it as a squeeze of the whole extent.
+            // GCCONC slice 3 (SATB): the whole extent leaves the set.
+            crate::gc::satb_log_range(elements_ptr_mut(set) as *const u64, extent as usize);
             (*set).used = 0;
             if !(*set).store.is_null() {
                 (*(*set).store).used = (*set).used as usize;

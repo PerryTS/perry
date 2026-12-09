@@ -15,6 +15,23 @@ fn calls(pf: &ProgramFacts, key: &str) -> Vec<Verdict> {
         .collect()
 }
 
+/// The sites of `key` (calls when `call`) all keep a proof AND carry the
+/// nullish receiver as a `(TypeError)` arm: the member access throws on it
+/// (ECMA-262 13.3.2 / 7.3.14), so the verdict is the claim plus that arm
+/// (TESTRULE1 B5, probes n1-n5).
+fn type_error_arm(pf: &ProgramFacts, key: &str, call: bool) -> bool {
+    let s: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == key && s.is_call == call)
+        .collect();
+    !s.is_empty()
+        && s.iter().all(|s| {
+            !matches!(s.verdict, Verdict::No(_))
+                && s.receivers.iter().any(|r| r.contains("(TypeError)"))
+        })
+}
+
 fn native(pf: &ProgramFacts, key: &str) -> bool {
     let v = calls(pf, key);
     !v.is_empty() && v.iter().all(|v| *v == Verdict::NativeMember)
@@ -69,8 +86,8 @@ fn a_write_to_argv_reaches_its_reads() {
         // A store of another array.
         "(process as any).argv = [5];",
         // `process`, or the global object, handed to unknown code.
-        "const h: any = (globalThis as any)[\"hook\" + process.argv.length]; if (h) h(process);",
-        "const h: any = (globalThis as any)[\"hook\" + process.argv.length]; if (h) h(globalThis);",
+        "const h: any = (globalThis as any)[process.argv[2]]; if (h) h(process);",
+        "const h: any = (globalThis as any)[process.argv[2]]; if (h) h(globalThis);",
     ] {
         let pf = facts(&format!("{write}\n{use_}"));
         assert!(
@@ -83,7 +100,7 @@ fn a_write_to_argv_reaches_its_reads() {
 }
 
 /// An object pushed onto `process.argv`: the field read from an element is
-/// not a number receiver.
+/// the object's, and the call on it keeps its claim plus the TypeError arm.
 #[test]
 fn an_object_pushed_onto_argv_is_an_element() {
     let pf = facts(
@@ -92,8 +109,18 @@ fn an_object_pushed_onto_argv_is_an_element() {
         console.log((process.argv[process.argv.length - 1] as any).x.toFixed());
     "#,
     );
+    // The `x` read keeps the pushed object as a receiver; the call on its
+    // value is a number or `undefined` (a TypeError arm).
     assert!(
-        unproven(&pf, "toFixed"),
+        pf.sites
+            .iter()
+            .filter(|s| s.key == "x")
+            .all(|s| s.receivers.iter().any(|r| r.contains("AnonShape"))),
+        "{}",
+        pf.dump_text()
+    );
+    assert!(
+        type_error_arm(&pf, "toFixed", true),
         "{:?}\n{}",
         calls(&pf, "toFixed"),
         pf.dump_text()
