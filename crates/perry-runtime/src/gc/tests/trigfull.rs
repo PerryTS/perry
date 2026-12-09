@@ -1022,6 +1022,8 @@ struct ArmOwns {
     /// The arm the safepoint opened the full for, and its headroom H.
     arm: &'static str,
     headroom: usize,
+    /// The open was the drain (the arm at its threshold, or a pending reclaim).
+    drained_at_open: bool,
     /// `goal - R_open` of the open full.
     goal_over_open: usize,
     /// The limit equals the goal.
@@ -1069,9 +1071,29 @@ fn arm_owns(burst: bool, goal_from_band: bool) -> ArmOwns {
                 .saturating_add(policy::gc_old_reclaim_growth_band_bytes(band_reading))
                 .saturating_sub(band_reading),
         ));
-        policy::GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+        // The burst arm is due by itself at the boundary; the band below its
+        // threshold is owed only through the pending flag.
+        policy::GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(!burst));
+        let drains_before_open = limit_drains();
         let handled =
             policy::test_safepoint_moving_minor_with(Some(policy::BudgetedGcTrigger::OldReclaim));
+        if handled && !gc_budgeted_cycle_active() {
+            // R-LIMIT-ASKED (step 1b): an arm at its threshold (H = 0), or a
+            // pending reclaim (owed where it was deferred, so H = 0), is at its
+            // limit (goal = R_open): the open is the `by=limit` drain.
+            let limit_drained = limit_drains() == drains_before_open + 1;
+            sw::GOAL_FROM_BAND_SABOTAGED.with(|s| s.set(false));
+            policy::GC_STEP_BYTES.with(|c| c.set(step));
+            return ArmOwns {
+                arm,
+                headroom,
+                drained_at_open: true,
+                goal_over_open: 0,
+                limit_is_goal: true,
+                limit_drained,
+                at_pace: (0, 0, false, limit_drains() - drains_before_open),
+            };
+        }
         assert!(handled && gc_budgeted_cycle_active(), "premise: the safepoint opened the full");
         let (open, goal, limit) = policy::test_open_full_goal().expect("premise: open");
         let drains = limit_drains();
@@ -1098,6 +1120,7 @@ fn arm_owns(burst: bool, goal_from_band: bool) -> ArmOwns {
         ArmOwns {
             arm,
             headroom,
+            drained_at_open: false,
             goal_over_open: goal.saturating_sub(open),
             limit_is_goal: limit == goal,
             limit_drained,
@@ -1114,11 +1137,13 @@ fn each_arm_owns_its_goal_and_growth_past_it_is_the_limit_drain() {
     assert!(burst.arm.starts_with("burst"), "premise: the burst arm owes it: {burst:?}");
     assert_eq!(burst.goal_over_open, burst.headroom, "the burst full's goal is R_open + its H: {burst:?}");
     assert!(burst.limit_is_goal && burst.limit_drained, "past the goal, `by=limit`: {burst:?}");
+    // The band below its threshold opens here only through the pending flag:
+    // a reclaim owed where it was deferred, so its H is 0 and the open is the
+    // drain (R-LIMIT-ASKED). A band full opened ahead is the park's.
     let band = arm_owns(false, false);
     assert_eq!(band.arm, "band", "premise: the band owes it: {band:?}");
-    assert!(band.headroom > 0, "premise: the band opened below its threshold: {band:?}");
-    assert_eq!(band.goal_over_open, band.headroom, "the band full's goal is R_open + its H: {band:?}");
-    assert!(band.limit_is_goal && band.limit_drained, "past the goal, `by=limit`: {band:?}");
+    assert!(band.headroom > 0, "premise: the band reading is below its threshold: {band:?}");
+    assert!(band.drained_at_open && band.limit_drained, "pending: owed now, drained at the open: {band:?}");
 }
 
 #[test]
@@ -1127,5 +1152,152 @@ fn sabotaged_goal_from_the_band_puts_the_burst_full_far_past_its_threshold() {
     assert!(
         burst.goal_over_open > burst.headroom + (16 << 20) && !burst.limit_drained,
         "the band's goal for the burst arm: the fixture must bite: {burst:?}"
+    );
+}
+
+// ---- R-LIMIT-ASKED (v2 step 1b): the limit is asked wherever R can pass it ----
+
+const MIB: usize = 1024 * 1024;
+
+#[derive(Debug)]
+struct LimitAsked {
+    /// (1) H = 0: the open was drained in the same safepoint.
+    drained_at_open: bool,
+    /// (1) Old bytes born after the H = 0 open.
+    born_after_open: usize,
+    /// (1) What the full that was open at the open kept of growth: its reading
+    /// at completion minus the baseline it left (births inside it count).
+    kept_growth: usize,
+    /// (2) H > 0: the large birth past the goal left the full open and armed
+    /// the precise safepoint (an allocation point is not precise).
+    birth_deferred_to_safepoint: bool,
+    /// (2) The next precise safepoint was the `by=limit` drain.
+    safepoint_drained: bool,
+    /// Reading, goal, active, pending, drains at the birth (diagnostic).
+    at_birth: (usize, usize, bool, bool, u64),
+    limit_drains: u64,
+}
+
+fn growth_over_baseline() -> usize {
+    policy::old_gen_reclaimable_pressure_bytes()
+        .saturating_add(policy::external_side_old_reclaim_pressure_bytes())
+        .saturating_sub(policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|b| b.get()))
+}
+
+/// A rooted old chain (the full has work), then (1) the safepoint arm opens at
+/// its threshold (H = 0) and old objects are born; (2) it opens ahead
+/// (H > 0) and one large birth passes the goal, then a precise safepoint.
+fn limit_asked(sabotaged: bool) -> LimitAsked {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        let _polls = policy::MovingLoopPollsGuard::on();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+        let mut next = NUMBER;
+        for _ in 0..CHAIN {
+            let (c, c_fields) = alloc_old_test_object(1);
+            c_fields.write(next);
+            next = ptr_bits(c as usize);
+        }
+        let root = Box::into_raw(Box::new(next));
+        js_gc_register_global_root(root as i64);
+        use policy::budgeted_test as sw;
+        sw::LIMIT_ASKED_SABOTAGED.with(|s| s.set(sabotaged));
+        let step = policy::GC_STEP_BYTES.with(|c| c.replace(usize::MAX / 4));
+
+        // (1) H = 0.
+        let drains = limit_drains();
+        assert!(policy::test_open_old_full_at_safepoint(0), "premise: the safepoint arm opens");
+        let drained_at_open = !gc_budgeted_cycle_active() && limit_drains() == drains + 1;
+        let mut kept_growth = if gc_budgeted_cycle_active() { None } else { Some(growth_over_baseline()) };
+        let mut born_objs = Vec::new();
+        let mut born_after_open = 0usize;
+        for _ in 0..256 {
+            let (o, _) = alloc_old_test_object(1024);
+            born_after_open += (*header_from_user_ptr(o as *const u8)).size as usize;
+            born_objs.push(o as usize);
+        }
+        // The next precise safepoint, with nursery pressure: its minor runs
+        // beside a full still open and asks its limit after it (step 1).
+        policy::test_safepoint_moving_minor_with(Some(policy::BudgetedGcTrigger::ArenaBytes));
+        if kept_growth.is_none() && !gc_budgeted_cycle_active() {
+            kept_growth = Some(growth_over_baseline());
+        }
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        let kept_growth = kept_growth.unwrap_or_else(growth_over_baseline);
+        drop(born_objs);
+
+        // (2) H > 0, then one large birth past the goal.
+        assert!(policy::test_open_old_full_at_safepoint(64 * MIB), "premise: the safepoint arm opens");
+        assert!(gc_budgeted_cycle_active(), "premise: opened ahead, the full is paced");
+        let (_, goal, _) = policy::test_open_full_goal().expect("premise: open");
+        let drains = limit_drains();
+        let past = goal.saturating_sub(policy::test_mature_reading()) + 2 * MIB;
+        let born = crate::buffer::js_buffer_alloc(past as i32, 1) as usize;
+        let pending = GC_SAFEPOINT_PENDING.with(std::cell::Cell::get);
+        let at_birth = (
+            policy::test_mature_reading(),
+            goal,
+            gc_budgeted_cycle_active(),
+            pending,
+            limit_drains() - drains,
+        );
+        let birth_deferred_to_safepoint =
+            gc_budgeted_cycle_active() && pending && limit_drains() == drains;
+        policy::test_safepoint_moving_minor_with(None);
+        let safepoint_drained = !gc_budgeted_cycle_active() && limit_drains() == drains + 1;
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        let _ = born;
+        sw::LIMIT_ASKED_SABOTAGED.with(|s| s.set(false));
+        policy::GC_STEP_BYTES.with(|c| c.set(step));
+        LimitAsked {
+            drained_at_open,
+            born_after_open,
+            kept_growth,
+            birth_deferred_to_safepoint,
+            safepoint_drained,
+            at_birth,
+            limit_drains: limit_drains(),
+        }
+    })
+    .join()
+    .expect("limit-asked fixture thread must not panic")
+}
+
+#[test]
+fn the_limit_is_asked_at_the_open_and_at_the_birth_that_passes_it() {
+    let l = limit_asked(false);
+    assert!(l.drained_at_open, "H = 0: the sync full runs at the open: {l:?}");
+    assert!(
+        l.kept_growth < l.born_after_open,
+        "births after the open are not kept by that full: {l:?}"
+    );
+    assert!(
+        l.birth_deferred_to_safepoint,
+        "the allocation point defers the limit to the precise safepoint: {l:?}"
+    );
+    assert!(l.safepoint_drained, "the next precise safepoint is the `by=limit` drain: {l:?}");
+    assert_eq!(l.limit_drains, 2, "exactly two drains: {l:?}");
+}
+
+#[test]
+fn sabotaged_limit_asked_only_after_minors_keeps_the_births_past_the_goal() {
+    let l = limit_asked(true);
+    assert!(
+        !l.drained_at_open && l.kept_growth >= l.born_after_open && !l.safepoint_drained,
+        "asked only after minors: the H = 0 full keeps what was born past its goal: {l:?}"
     );
 }

@@ -203,7 +203,10 @@ fn check_trigger_drives_old_reclaim_to_completion_without_host_stepping() {
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     reset_old_reclaim_pressure();
 
-    let live = young_leaf();
+    // Known content: the budgeted full's opening minor may move the young
+    // root (the slot follows it), so the check below compares the string.
+    const LIVE: &[u8] = b"check_trigger_live_root";
+    let live = crate::string::js_string_from_bytes(LIVE.as_ptr(), LIVE.len() as u32) as usize;
     js_shadow_slot_set(0, ptr_bits(live));
     let dead_old_size = allocate_unreachable_old_for_reclaim();
     let freed_before = GC_STATS.with(|stats| stats.borrow().total_freed_bytes);
@@ -229,9 +232,11 @@ fn check_trigger_drives_old_reclaim_to_completion_without_host_stepping() {
         freed_after.saturating_sub(freed_before) >= dead_old_size,
         "gc_check_trigger must reclaim unreachable old-arena bytes under reclaim pressure"
     );
+    let survivor = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
+    let expected = crate::string::js_string_from_bytes(LIVE.as_ptr(), LIVE.len() as u32);
     assert_eq!(
-        js_shadow_slot_get(0) & POINTER_MASK,
-        live as u64,
+        crate::string::js_string_equals(survivor as *const _, expected),
+        1,
         "live root must survive the reclaim"
     );
 }
