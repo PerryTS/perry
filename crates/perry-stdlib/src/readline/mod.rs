@@ -1684,12 +1684,14 @@ pub extern "C" fn js_readline_stdin_on(event_ptr: *const StringHeader, callback:
     perry_runtime::os::note_process_stdin_listener(&event);
     match event.as_str() {
         "data" => {
+            // Install the provider first: it migrates listeners registered
+            // earlier through the runtime, which must stay ahead of this one.
+            try_register_pump();
             perry_runtime::os::add_stdin_listener_entry(&DATA_CALLBACKS, callback, 0);
             // A 'data' listener switches stdin into flowing mode (Node
             // auto-resumes on the first data listener). Tell the reader to
             // deliver cooked input as 'data' chunks even without raw mode.
             STDIN_DATA_FLOWING.store(true, Ordering::Release);
-            try_register_pump();
             ensure_reader_started();
         }
         "keypress" => {
@@ -1704,17 +1706,17 @@ pub extern "C" fn js_readline_stdin_on(event_ptr: *const StringHeader, callback:
         // set STDIN_DATA_FLOWING: in paused mode the bytes are not pushed to a
         // listener, they are buffered until the consumer pulls them.
         "readable" => {
+            try_register_pump();
             perry_runtime::os::add_stdin_listener_entry(&READABLE_CALLBACKS, callback, 0);
             STDIN_PULL_MODE.store(true, Ordering::Release);
-            try_register_pump();
             ensure_reader_started();
         }
         "end" | "close" => {
             // Node supports many `end` listeners; keep them all (see
             // STDIN_END_CALLBACKS). Registering one does not start reading:
             // `end` fires once another consumer drives stdin to EOF.
-            perry_runtime::os::add_stdin_listener_entry(&STDIN_END_CALLBACKS, callback, 0);
             try_register_pump();
+            perry_runtime::os::add_stdin_listener_entry(&STDIN_END_CALLBACKS, callback, 0);
         }
         _ => {}
     }

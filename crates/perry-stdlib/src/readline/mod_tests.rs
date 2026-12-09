@@ -454,6 +454,28 @@ fn once_data_listener_fires_for_the_first_chunk_only() {
     assert_eq!(left, [persistent]);
 }
 
+/// The last `once` data listener leaves flowing mode when it fires, as
+/// `off()` does, and a later chunk of the same drain reaches no listener.
+#[test]
+fn last_once_data_listener_leaves_flowing_mode() {
+    use perry_runtime::os::STDIN_LISTENER_ONCE;
+    let _g = reset();
+    stdin_on_op(
+        b"data".as_ptr(),
+        4,
+        data_counter_callback(),
+        STDIN_LISTENER_ONCE,
+    );
+    assert!(STDIN_DATA_FLOWING.load(Ordering::Acquire));
+
+    test_inject_chunk(b"first");
+    test_inject_chunk(b"second");
+    assert_eq!(js_readline_process_pending(), 1);
+    DATA_COUNT.with(|count| assert_eq!(*count.borrow(), 1));
+    assert!(!STDIN_DATA_FLOWING.load(Ordering::Acquire));
+    assert!(DATA_CALLBACKS.lock().unwrap().is_empty());
+}
+
 #[test]
 fn prepended_listener_goes_first() {
     use perry_runtime::os::{STDIN_LISTENER_ONCE, STDIN_LISTENER_PREPEND};

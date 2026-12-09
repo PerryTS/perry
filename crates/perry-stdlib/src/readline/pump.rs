@@ -441,7 +441,7 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
             for (callback, once) in callback_handles {
                 let closure = callback.get_raw_const_ptr::<ClosureHeader>();
                 if once {
-                    remove_fired_once(&READABLE_CALLBACKS, closure as i64);
+                    remove_fired_once_settling(&READABLE_CALLBACKS, &STDIN_PULL_MODE, closure);
                 }
                 js_closure_call0(closure, perry_runtime::closure::plain_call_receiver());
                 fired += 1;
@@ -450,10 +450,9 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
     }
 
     // 'data' receives the raw bytes as a string; 'keypress' receives
-    // (sequence_string, key_object). Listener lists are cloned once per
-    // drain (not once per chunk) and each chunk is parsed once, not once
-    // per callback.
-    let data_callbacks = DATA_CALLBACKS.lock().map(|v| v.clone()).unwrap_or_default();
+    // (sequence_string, key_object). Each chunk is parsed once, not once per
+    // callback. The keypress list is cloned once per drain; the data list is
+    // read per chunk, because a listener can remove or re-arm itself.
     let keypress_callbacks = if cfg!(test) || perry_runtime::os::stdin_keypress_events_enabled() {
         KEYPRESS_CALLBACKS
             .lock()
@@ -472,7 +471,6 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
         let handle = callback_scope.root_raw_const_ptr(l.cb as *const ClosureHeader);
         (handle, l.once)
     };
-    let mut data_callback_handles: Vec<_> = data_callbacks.iter().map(&root).collect();
     let mut keypress_callback_handles: Vec<_> = keypress_callbacks.iter().map(&root).collect();
     for chunk in chunks {
         // #9490: decode ONCE per chunk, above the listener loop. The UTF-8
@@ -480,6 +478,28 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
         // through it once per registered callback. `None` = the chunk was
         // absorbed whole into a held partial (a code point split across this
         // read boundary), for which Node emits no `'data'` event.
+        let chunk_scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let data_callback_handles: Vec<_> = if data_flowing {
+            DATA_CALLBACKS
+                .lock()
+                .map(|v| {
+                    v.iter()
+                        .map(|l| {
+                            let ptr = l.cb as *const ClosureHeader;
+                            (chunk_scope.root_raw_const_ptr(ptr), l.once)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        // Every `once` data listener fired on an earlier chunk: stdin left
+        // flowing mode, so this chunk is buffered for `read()` like the
+        // chunks of a tick that started without a data listener.
+        if data_flowing && data_callback_handles.is_empty() {
+            perry_runtime::os::stdin_push_bytes(&chunk);
+        }
         let data_arg = if data_callback_handles.is_empty() {
             None
         } else {
@@ -493,7 +513,7 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
             for (callback, once) in &data_callback_handles {
                 let closure = callback.get_raw_const_ptr::<ClosureHeader>();
                 if *once {
-                    remove_fired_once(&DATA_CALLBACKS, closure as i64);
+                    remove_fired_once_settling(&DATA_CALLBACKS, &STDIN_DATA_FLOWING, closure);
                 }
                 js_closure_call1(
                     closure,
@@ -502,7 +522,6 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
                 );
                 fired += 1;
             }
-            data_callback_handles.retain(|(_, once)| !once);
         }
         for key_chunk in perry_runtime::readline_helpers::split_keypress_chunks(&chunk) {
             let Some((name, ctrl, shift, meta, seq)) = parse_keypress(&key_chunk) else {
@@ -601,7 +620,7 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
                 for (callback, once) in &flush_handles {
                     let closure = callback.get_raw_const_ptr::<ClosureHeader>();
                     if *once {
-                        remove_fired_once(&DATA_CALLBACKS, closure as i64);
+                        remove_fired_once_settling(&DATA_CALLBACKS, &STDIN_DATA_FLOWING, closure);
                     }
                     js_closure_call1(
                         closure,
@@ -713,6 +732,19 @@ pub extern "C" fn js_readline_has_active() -> i32 {
         1
     } else {
         0
+    }
+}
+
+/// Remove the `once` entry `closure` before it runs, and leave the stream
+/// mode `flag` (flowing or pull) when that empties `list`, as `off()` does.
+fn remove_fired_once_settling(
+    list: &StdinListeners,
+    flag: &std::sync::atomic::AtomicBool,
+    closure: *const ClosureHeader,
+) {
+    remove_fired_once(list, closure as i64);
+    if list.lock().map(|v| v.is_empty()).unwrap_or(false) {
+        flag.store(false, Ordering::Release);
     }
 }
 

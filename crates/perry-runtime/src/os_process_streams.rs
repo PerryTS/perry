@@ -991,8 +991,10 @@ fn add_stdin_listener(this: crate::closure::JsThis, event: f64, callback: f64, f
     if !process_stdin_is_owned_here() {
         return stdin_this_value();
     }
-    if let Some((on, _, _)) = stdin_ops_provider() {
-        let name = stdin_event_name(event).unwrap_or_default();
+    // `keypress` stays on node:stream's emitter, which the keypress parser
+    // emits to, so every registration method orders on the same registry.
+    let name = stdin_event_name(event).unwrap_or_default();
+    if let Some((on, _, _)) = stdin_ops_provider().filter(|_| name != "keypress") {
         let cb = stdin_callback_ptr(callback);
         if cb != 0 {
             note_process_stdin_listener(&name);
@@ -1372,11 +1374,7 @@ extern "C" fn process_stdin_on(
 ) -> f64 {
     // Once readline owns the listener registry, the runtime lists are no
     // longer drained, so `on` registers there like `addListener` (#15621).
-    if stdin_ops_provider().is_some() && stdin_event_name(event).as_deref() != Some("keypress") {
-        return add_stdin_listener(this, event, callback, 0);
-    }
-    register_on_runtime_lists(event, callback, 0);
-    this.as_f64()
+    add_stdin_listener(this, event, callback, 0)
 }
 
 /// Register on the runtime's own lists, used while readline does not own

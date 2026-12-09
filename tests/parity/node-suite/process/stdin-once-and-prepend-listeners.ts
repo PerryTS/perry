@@ -5,7 +5,8 @@
 // that leave the listeners to the runtime.
 //
 // The parity runner gives a case no stdin, so this re-spawns itself with a
-// pipe on the child's stdin and writes two chunks with a pause between them.
+// pipe on the child's stdin and writes two chunks, the second after the child
+// reported the first.
 import { spawn } from "node:child_process";
 
 const ROLE_ENV = "PERRY_STDIN_ONCE_PREPEND_ROLE";
@@ -30,24 +31,33 @@ if (role === "alias-once") {
   stream.on("data", (c) => console.log("ON " + text(c)));
 } else {
   const childArgs = [...process.execArgv, ...process.argv.slice(1)];
-  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  // The child's own output is the acknowledgement: the next chunk is written
+  // only after the previous one was delivered, so two writes never coalesce
+  // into one `data` event.
   const runRole = (name: string) =>
     new Promise<void>((resolve) => {
       const child = spawn(process.execPath, childArgs, {
         env: { ...process.env, [ROLE_ENV]: name },
-        stdio: ["pipe", "inherit", "inherit"],
+        stdio: ["pipe", "pipe", "inherit"],
       });
-      child.on("exit", (code) => {
+      let seen = "";
+      let sent = 1;
+      child.stdout!.on("data", (c) => {
+        process.stdout.write(c);
+        seen += String(c);
+        if (sent === 1 && seen.includes("first")) {
+          sent = 2;
+          child.stdin!.write("second\n");
+        } else if (sent === 2 && seen.includes("second")) {
+          sent = 3;
+          child.stdin!.end();
+        }
+      });
+      child.on("close", (code) => {
         console.log(name + " exit:", code);
         resolve();
       });
-      (async () => {
-        child.stdin!.write("first\n");
-        await pause(300);
-        child.stdin!.write("second\n");
-        await pause(300);
-        child.stdin!.end();
-      })();
+      child.stdin!.write("first\n");
     });
 
   (async () => {
