@@ -20,7 +20,8 @@ fn lower(src: &str) -> perry_hir::Module {
 }
 
 fn config() -> FactsConfig {
-    let host = crate::host::load(&[("t-dom.json", T_DOM)], "macos").expect("the test provider loads");
+    let host =
+        crate::host::load(&[("t-dom.json", T_DOM)], "macos").expect("the test provider loads");
     let mut cfg = FactsConfig {
         host: Some(host),
         ..FactsConfig::default()

@@ -168,10 +168,7 @@ fn process_report_object(trigger: &str, filename: Option<&str>) -> f64 {
         8,
         JSValue::from_bits(
             (module_object_value(unsafe {
-                crate::object::runtime_layouts::perry_build_runtime_record(
-                    crate::object::runtime_layouts::RECORD_PCHECKED031::desc(),
-                    std::ptr::NonNull::<f64>::dangling().as_ptr(),
-                )
+                crate::object::runtime_layouts::RECORD_PCHECKED031::build_record(&mut [])
             }))
             .to_bits(),
         ),
@@ -217,7 +214,7 @@ fn process_report_header_object(trigger: &str, filename: Option<&str>) -> f64 {
     obj.set(
         8,
         JSValue::from_bits(
-            (module_string_value(&std::env::current_dir().map_or_else(
+            (module_string_value(&crate::agent_state::cwd().map_or_else(
                 |_| String::new(),
                 |path| path.to_string_lossy().into_owned(),
             )))
@@ -366,10 +363,7 @@ fn process_report_javascript_stack_object() -> f64 {
         2,
         JSValue::from_bits(
             (module_object_value(unsafe {
-                crate::object::runtime_layouts::perry_build_runtime_record(
-                    crate::object::runtime_layouts::RECORD_PCHECKED031::desc(),
-                    std::ptr::NonNull::<f64>::dangling().as_ptr(),
-                )
+                crate::object::runtime_layouts::RECORD_PCHECKED031::build_record(&mut [])
             }))
             .to_bits(),
         ),
@@ -397,10 +391,7 @@ fn process_report_javascript_heap_object() -> f64 {
         7,
         JSValue::from_bits(
             (module_object_value(unsafe {
-                crate::object::runtime_layouts::perry_build_runtime_record(
-                    crate::object::runtime_layouts::RECORD_PCHECKED031::desc(),
-                    std::ptr::NonNull::<f64>::dangling().as_ptr(),
-                )
+                crate::object::runtime_layouts::RECORD_PCHECKED031::build_record(&mut [])
             }))
             .to_bits(),
         ),
@@ -420,10 +411,7 @@ fn process_report_resource_usage_object() -> f64 {
         5,
         JSValue::from_bits(
             (module_object_value(unsafe {
-                crate::object::runtime_layouts::perry_build_runtime_record(
-                    crate::object::runtime_layouts::RECORD_PCHECKED031::desc(),
-                    std::ptr::NonNull::<f64>::dangling().as_ptr(),
-                )
+                crate::object::runtime_layouts::RECORD_PCHECKED031::build_record(&mut [])
             }))
             .to_bits(),
         ),
@@ -525,7 +513,7 @@ pub(crate) fn process_report_json_string(trigger: &str, filename: Option<&str>) 
             "dumpEventTimeStamp": now_ms,
             "processId": crate::os::current_process_id(),
             "threadId": 0,
-            "cwd": std::env::current_dir().map_or_else(
+            "cwd": crate::agent_state::cwd().map_or_else(
                 |_| String::new(),
                 |path| path.to_string_lossy().into_owned(),
             ),

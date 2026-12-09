@@ -120,7 +120,7 @@ pub(super) fn call_host(
     arguments: &[f64],
 ) -> Result<f64, EngineError> {
     let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
-    crate::object::host_global::invoke_function(
+    crate::object::host_global::try_call_function(
         method.get_nanbox_f64(),
         receiver.get_nanbox_f64(),
         arguments,
@@ -189,7 +189,6 @@ pub(crate) fn execute_owned(
         );
     }
     require_object(receiver.get_nanbox_f64())?;
-    input.with_mut_ptr::<StringHeader, _>(|input| crate::string::js_string_addref(input));
     let scope = RuntimeHandleScope::new();
     #[cfg(test)]
     EXEC_LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
@@ -298,7 +297,6 @@ pub(crate) fn primitive_string(value: f64) -> Option<*mut StringHeader> {
         return None;
     }
     let string = crate::value::js_get_string_pointer_unified(value) as *mut StringHeader;
-    crate::string::js_string_addref(string);
     Some(string)
 }
 
@@ -321,7 +319,6 @@ pub(crate) fn to_string(value: &RuntimeHandle<'_>) -> Result<*mut StringHeader, 
     }
     let string =
         api::caught(|| crate::value::js_jsvalue_to_string_coerce(primitive.get_nanbox_f64()))?;
-    crate::string::js_string_addref(string);
     Ok(string)
 }
 
@@ -360,10 +357,9 @@ pub(crate) fn to_number(value: &RuntimeHandle<'_>) -> Result<f64, EngineError> {
 
 fn to_primitive(value: &RuntimeHandle<'_>, string_hint: bool) -> Result<f64, EngineError> {
     use super::perex_replace::callable;
-    use super::perex_replace_storage::{call, List};
+    use super::perex_replace_storage::call_values;
     let scope = RuntimeHandleScope::new();
     let method = scope.root_nanbox_f64(get_symbol(value, "toPrimitive")?);
-    let mut budget = Budget::new(api::WORK);
     let memory = MemoryBudget::new(api::SCRATCH_BYTES);
     if !matches!(
         method.get_nanbox_f64().to_bits(),
@@ -372,11 +368,9 @@ fn to_primitive(value: &RuntimeHandle<'_>, string_hint: bool) -> Result<f64, Eng
         if !callable(&method)? {
             return Err(EngineError::Type("Symbol.toPrimitive is not callable"));
         }
-        let mut args = List::new(&scope)?;
         let name = if string_hint { b"string" } else { b"number" };
         let hint = api::caught(|| crate::string::js_string_from_bytes(name.as_ptr(), 6))?;
-        args.push(js_nanbox_string(hint as i64), &mut budget)?;
-        let result = call(&method, value, &args, &memory)?;
+        let result = call_values(&method, value, &[js_nanbox_string(hint as i64)], &memory)?;
         if semantic_object(result) {
             return Err(EngineError::Type(
                 "Cannot convert object to primitive value",
@@ -384,7 +378,6 @@ fn to_primitive(value: &RuntimeHandle<'_>, string_hint: bool) -> Result<f64, Eng
         }
         return Ok(result);
     }
-    let args = List::new(&scope)?;
     let order = if string_hint {
         [b"toString".as_slice(), b"valueOf"]
     } else {
@@ -394,7 +387,7 @@ fn to_primitive(value: &RuntimeHandle<'_>, string_hint: bool) -> Result<f64, Eng
         let local = RuntimeHandleScope::new();
         let method = local.root_nanbox_f64(get(value, name)?);
         if callable(&method)? {
-            let result = call(&method, value, &args, &memory)?;
+            let result = call_values(&method, value, &[], &memory)?;
             if !semantic_object(result) {
                 return Ok(result);
             }

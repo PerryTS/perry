@@ -149,7 +149,8 @@ pub(crate) unsafe fn root_native_property_key<'scope>(
         let header = (bits & crate::value::POINTER_MASK) as *const crate::StringHeader;
         if !header.is_null() && crate::string::is_property_atom(header) {
             let len = (*header).byte_len as usize;
-            let bytes = std::slice::from_raw_parts(crate::string::string_data(header), len).to_vec();
+            let bytes =
+                std::slice::from_raw_parts(crate::string::string_data(header), len).to_vec();
             let owned = crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
             return scope.root_nanbox_f64(crate::value::js_nanbox_string(owned as i64));
         }
@@ -229,7 +230,8 @@ pub(crate) fn own_keys_native(receiver: f64, mode: u32) -> f64 {
         let count = crate::array::js_array_length(
             (source.get_nanbox_u64() & crate::value::POINTER_MASK) as *const crate::ArrayHeader,
         );
-        output.set_nanbox_u64(crate::value::POINTER_TAG | crate::array::js_array_alloc(count) as u64);
+        output
+            .set_nanbox_u64(crate::value::POINTER_TAG | crate::array::js_array_alloc(count) as u64);
         let key = scope.root_nanbox_u64(crate::value::TAG_UNDEFINED);
         let mut strings = std::collections::HashSet::new();
         let mut symbols = std::collections::HashSet::new();
@@ -610,7 +612,9 @@ pub(crate) fn get_key(target: f64, key: f64, receiver: f64) -> Option<f64> {
     let target = scope.root_nanbox_f64(target);
     let receiver = scope.root_nanbox_f64(receiver);
     let key = scope.root_nanbox_f64(key);
-    let key = unsafe { root_native_property_key(&scope, super::js_to_property_key(key.get_nanbox_f64())) };
+    let key = unsafe {
+        root_native_property_key(&scope, super::js_to_property_key(key.get_nanbox_f64()))
+    };
     let result = callback(
         target.get_nanbox_u64(),
         key.get_nanbox_u64(),
@@ -707,7 +711,7 @@ unsafe fn native_function_metadata(
     let root = scope.root_nanbox_u64(value);
     let closure = (root.get_nanbox_f64().to_bits() & 0x0000ffffffffffff)
         as *mut crate::closure::ClosureHeader;
-    super::native_module::set_bound_native_closure_metadata(closure, name, length);
+    unsafe { super::host_global::initialize_native_binding(closure, name, length) };
     if !constructable {
         super::native_module::set_builtin_closure_non_constructable(
             (root.get_nanbox_u64() & crate::value::POINTER_MASK) as usize,

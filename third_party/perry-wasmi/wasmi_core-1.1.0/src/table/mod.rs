@@ -59,7 +59,9 @@ impl Table {
     /// Release unreachable native storage at a quiescent embedding boundary.
     /// The embedding must prove no typed resource or active VM can reach it.
     #[cfg(feature = "perry-native-memory")]
-    pub unsafe fn native_reclaim_unreachable(&mut self) { self.elements = Vec::new(); }
+    pub unsafe fn native_reclaim_unreachable(&mut self) {
+        self.elements = Vec::new();
+    }
 
     /// Returns the resizable limits of the table.
     pub fn ty(&self) -> TableType {

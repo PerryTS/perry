@@ -1,0 +1,2 @@
+- perf: Map and Set string keys share one word-wise content hash (`perry_abi::string_content_hash`, mixed by `set_index_mix` for the Set index), so Set string add and has no longer hash byte by byte. set_rw: -20% Ir against main.
+- fix: Set compares BigInt elements by value, so `new Set([1n]).has(1n)` is true.

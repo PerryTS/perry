@@ -184,3 +184,17 @@ console.log(s);
     );
     assert!(pf.bindings.iter().any(|b| !b.field_read_calls.is_empty()));
 }
+
+/// A primitive receiver beside the program object keeps the call: (5).xs is
+/// undefined, not the program Array the rewritten element read assumes.
+#[test]
+fn a_primitive_receiver_keeps_the_call() {
+    for bad in ["5", "\"s\"", "true"] {
+        assert_no_fact(
+            bad,
+            &format!(
+                "class A {{ xs: number[] = [1, 2, 3]; get(i: number) {{ return this.xs[i]; }} }}\nfunction pick(b: boolean): A {{ return (b ? new A() : {bad}) as any; }}\nconst r = pick(process.argv.length > 99);\ntry {{ console.log(r.get(0)); }} catch (e) {{ console.log(e instanceof TypeError); }}\n"
+            ),
+        );
+    }
+}

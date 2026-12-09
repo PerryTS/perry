@@ -137,10 +137,9 @@ impl Model {
             self.cur_range = (self.cur_src != NO_NODE).then(|| self.rg(self.cur_src));
             // Its Strings likewise: that node's constants cover them
             // (`Node::strs` only grows). A seed without an original node (a
-            // birth field's) is any string, as before, and so is every
-            // seed with literal strings off (`literal_strings`).
+            // birth field's) is any string.
             let strs = match self.cur_src {
-                src if src != NO_NODE && self.literal_strings => self.nodes[src as usize].strs,
+                src if src != NO_NODE => self.nodes[src as usize].strs,
                 _ => crate::model::STRS_TOP,
             };
             let pm = self.prov_mode;
@@ -164,7 +163,8 @@ impl Model {
         // Rule SINKBIRTH: the copies whose result reaches only nodes every
         // run shares, with their shared operands; an outer slot is one only
         // without a closure context (it is then the template's own node).
-        for sc in self.sink_calls_of(f, &s).iter() {
+        let (sinks, free) = self.sink_calls_of(f, &s);
+        for sc in sinks.iter() {
             if !sc.via_outer || ctx == NO_CTX {
                 let ok = sc.abs | if ctx == NO_CTX { sc.outer } else { 0 };
                 self.sum.sink_calls.insert(kmap[sc.k as usize], ok);
@@ -182,19 +182,47 @@ impl Model {
         }
         // Literals born here: one token per (literal, maker object), or one
         // per literal in an instance no object is the context of.
-        // A run's rest array is its own birth too (8.6.3: each call makes a
-        // fresh array), except in a run no site or object is the context
-        // of (the escaped, widened or unknown callers' run): that one is
-        // the template token, which every run's arguments reach (the any
-        // context, `rest_template_any`).
-        for &(slot, tm) in &s.births {
-            let ctx = self.made_ctx(BORN, lay, vc);
+        // A run's rest array or arguments object is its own birth too (8.6.3,
+        // 10.4.4.6/10.4.4.7: each call makes a fresh one, `call_filled`).
+        // Rule R-ARGS-RUN: in the run no site, object or value keys (the
+        // escaped, widened or unknown callers' run) it is born per
+        // (template, the run's function value) (`Maker::Run`): a real token
+        // the run reads and whose escape sinks what it holds. Calls of
+        // different function values never share it (10.2.11 steps 22/26).
+        // It is never the template token `Obj(tm, NO_CTX)`: that one is the
+        // body's observation of every call's arguments (build.rs
+        // `obs_toks`), which no run reads or escapes through.
+        // Rule R-RUN-IMAGE: a literal of a per-site run whose contents at
+        // birth are run-free (`free_births`) is born in the run's site-free
+        // context: one object per birth site, as in a run no site keys.
+        let site_run = lay & !LAY_MASK == LAY_SITE && !self.runimage_off;
+        for (i, &(slot, tm)) in s.births.iter().enumerate() {
+            let image = site_run
+                && !self.call_filled(tm)
+                && match free[i] {
+                    RUN_FREE => true,
+                    RUN_FREE_OUTER => ctx == NO_CTX,
+                    _ => false,
+                };
+            let ctx = self.made_ctx(BORN, if image { LAY_NONE } else { lay }, vc);
             let tt = self.tok_index.get(&TokKind::Obj(tm, NO_CTX)).copied();
             let t = match tt {
-                Some(tt) if ctx == BORN && self.rest_param_tmpls.contains(&tm) => tt,
+                Some(_) if ctx == BORN && self.call_filled(tm) && !self.argsrun_off => {
+                    let ft = self.sum.insts[inst as usize].tok;
+                    let c = self.made_at(BORN, Maker::Run(ft), vc);
+                    self.site_tok(tm, c)
+                }
+                // Negative control (`argsrun_off`): the template again.
+                Some(tt) if ctx == BORN && self.call_filled(tm) => tt,
                 _ => self.site_tok(tm, ctx),
             };
             self.add_tok(base[slot as usize], t);
+            // With R-ARGS-RUN off: R-ARGS-BIRTH's own born token beside the
+            // template for `arguments` (as before the rule).
+            if Some(t) == tt && !self.rest_param_tmpls.contains(&tm) {
+                let own = self.site_tok(tm, ctx);
+                self.add_tok(base[slot as usize], own);
+            }
         }
         for &(a, b) in &s.edges {
             if bit != REACH_ALL && s.edge_reach.get(&(a, b)).is_some_and(|&m| m & bit == 0) {
@@ -258,6 +286,19 @@ impl Model {
         vc: u32,
         nodes: &[NodeId],
     ) -> Tok {
+        // A lexical maker named by a program call has finitely many
+        // environments: one per (closure definition, maker site). An
+        // outer-only capture inherits the maker's lexical layout. Keep
+        // synthetic layouts and value chains out of the finite key.
+        let (key, lay, vc) = if self.finite_fallback {
+            if lay & !LAY_MASK == LAY_SITE && self.call_place.contains_key(&(lay & LAY_MASK)) {
+                (lay, lay, NO_VC)
+            } else {
+                (0, LAY_NONE, NO_VC)
+            }
+        } else {
+            (key, lay, vc)
+        };
         let ctx = match self.sum.ctx_of.get(&(g, key, vc)) {
             Some(&c) => c,
             None => {
@@ -295,10 +336,11 @@ impl Model {
     /// A function with a `this` term binds per receiver (`this_into`), the
     /// others their one instance.
     /// The any-element node of `f`'s rest template token (gen: the rest
-    /// local's `TokKind::Obj(rest, NO_CTX)`): the rest array of the run no
-    /// site is the context of. Every run's arguments are its elements, so
-    /// what an escaped, widened or unknown caller's run reads holds what
-    /// any call passes (the merged array, as before runs had their own).
+    /// local's `TokKind::Obj(rest, NO_CTX)`, or its `arguments` object's,
+    /// `call_filled`): the body's observation of every call's arguments
+    /// (the `merged` edges of the call binding), an observation token
+    /// (build.rs `obs_toks`). No run holds it under rule R-ARGS-RUN: the
+    /// no-context run's object is its own birth per function value.
     pub(super) fn rest_template_any(&mut self, f: FnIdx) -> Option<NodeId> {
         let t = self.rest_template_tok(f)?;
         Some(self.field_any(t))
@@ -309,7 +351,8 @@ impl Model {
         let r = self.funcs[f as usize].rest?;
         let mut ts = Vec::new();
         self.nodes[r as usize].pts.sorted_into(&mut ts);
-        ts.into_iter()
-            .find(|&t| matches!(self.toks[t as usize], TokKind::Obj(tm, NO_CTX) if self.rest_param_tmpls.contains(&tm)))
+        ts.into_iter().find(
+            |&t| matches!(self.toks[t as usize], TokKind::Obj(tm, NO_CTX) if self.call_filled(tm)),
+        )
     }
 }

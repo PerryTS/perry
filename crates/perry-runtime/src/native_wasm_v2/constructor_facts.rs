@@ -180,6 +180,13 @@ const fn make_declaration(
         sealed_serial: None,
         named_serial: None,
         instance_identity: None,
+        lazy: false,
+        external: false,
+        no_prototype: false,
+        statics: &[],
+        phase_b: false,
+        realm_seals_prototype: false,
+        realm_seals_namespace: false,
     }
 }
 const DECLARATIONS: [BuiltinConstructorDeclaration; 8] = [
@@ -200,15 +207,12 @@ const DECLARATIONS: [BuiltinConstructorDeclaration; 8] = [
         runtimeerror_info(),
     ),
 ];
+pub(crate) fn identity_from_id(id: u32) -> Option<Identity> {
+    let index = id.checked_sub(Identity::WasmModule as u32)?;
+    DECLARATIONS.get(index as usize).map(|facts| facts.identity)
+}
 pub(crate) fn declaration(identity: Identity) -> Option<&'static BuiltinConstructorDeclaration> {
     family(identity).map(|kind| &DECLARATIONS[kind as usize])
-}
-pub(crate) const fn constructor_info(kind: u8) -> Option<&'static JsFunctionInfo> {
-    if kind < 8 {
-        Some(DECLARATIONS[kind as usize].info)
-    } else {
-        None
-    }
 }
 /// Authenticate an actual current host-owned declared constructor. Matching a
 /// code address alone never grants native intrinsic invocation privileges.
@@ -240,7 +244,7 @@ pub(crate) fn is_intrinsic_code(closure: *const ClosureHeader) -> bool {
             if encoded == fact.identity as u32
                 && std::ptr::eq((*closure).info, fact.info)
                 && crate::closure::js_closure_get_capture_bits(closure, 0)
-                    == crate::JSValue::int32(fact.identity as i32).bits()
+                    == crate::object::builtin_constructor_identity_word(fact.identity as u32)
             {
                 return true;
             }
@@ -259,10 +263,7 @@ mod tests {
             let word = (fact.identity as u32) << crate::codegen_abi::CLOSURE_CONSTRUCT_SHIFT;
             assert_eq!(Identity::from_header(word), Some(fact.identity));
             assert!(std::ptr::eq(fact.identity.declaration().info, fact.info));
-            assert!(std::ptr::eq(
-                constructor_info(kind as u8).unwrap(),
-                fact.info
-            ));
+            assert_eq!(identity_from_id(112 + kind as u32), Some(fact.identity));
             assert_eq!(fact.info.declared, declared[kind]);
             assert_eq!(crate::closure::info_length(fact.info), Some(1));
             assert_ne!(fact.info.flags & crate::codegen_abi::FN_REST_NATIVE_ARGS, 0);
@@ -273,7 +274,8 @@ mod tests {
                 .iter()
                 .any(|public| public.identity == fact.identity));
         }
-        assert!(constructor_info(8).is_none());
+        assert_eq!(identity_from_id(111), None);
+        assert_eq!(identity_from_id(120), None);
         assert_eq!(family(Identity::TypedArray), None);
         assert!(declaration(Identity::TypedArray).is_none());
     }

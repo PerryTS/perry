@@ -157,8 +157,7 @@ pub(crate) fn arm_fs(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Resul
             Ok(result)
         }
         name @ ("openAsBlob" | "openAsBlobSync") => {
-            let (arg_values, arg_group) =
-                crate::lower_call::lower_call_args_rooted(ctx, args)?;
+            let (arg_values, arg_group) = crate::lower_call::lower_call_args_rooted(ctx, args)?;
             let p = arg_values
                 .first()
                 .cloned()

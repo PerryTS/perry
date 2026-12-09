@@ -179,7 +179,9 @@ fn cp_exec_launch(
     cp_set_field(cp, b"stdio", cp_box_ptr(stdio as *const u8));
 
     #[cfg(not(windows))]
-    let launch = command.spawn();
+    let launch =
+        crate::agent_state::spawn::refuse_unclaimed_self(&command.get_program().to_string_lossy())
+            .and_then(|()| command.spawn());
     #[cfg(windows)]
     let launch = super::super::windows_child::spawn(
         &mut command,

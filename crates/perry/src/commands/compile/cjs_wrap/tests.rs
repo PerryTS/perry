@@ -298,7 +298,7 @@ fn wrap_hoists_require_as_import() {
         wrapped
     );
     assert!(
-        wrapped.contains("if (specifier === './dep') return dep;"),
+        wrapped.contains("case './dep': return dep;"),
         "expected require dispatch through aliased import, got:\n{}",
         wrapped
     );
@@ -322,7 +322,7 @@ fn wrap_keeps_reassigned_require_alias_as_mutable_local() {
     );
     // ...the require dispatches through it...
     assert!(
-        wrapped.contains("if (specifier === './data.js') return _req_0;"),
+        wrapped.contains("case './data.js': return _req_0;"),
         "expected require dispatch through _req_0, got:\n{}",
         wrapped
     );
@@ -369,7 +369,7 @@ fn wrap_does_not_adopt_alias_that_collides_with_named_export() {
     );
     // ...the require dispatches through it...
     assert!(
-        wrapped.contains("if (specifier === './lib/symbols') return _req_0;"),
+        wrapped.contains("case './lib/symbols': return _req_0;"),
         "expected require dispatch through _req_0, got:\n{}",
         wrapped
     );
@@ -555,7 +555,7 @@ exports.spawn = function spawn() { return terminalCtor; };
         wrapped
     );
     assert!(
-        !wrapped.contains("if (specifier === './unixTerminal')"),
+        !wrapped.contains("case './unixTerminal':"),
         "dead Unix require must not be dispatchable on Windows, got:\n{}",
         wrapped
     );
@@ -1755,9 +1755,7 @@ fn cjs_wrap_builtin_require_uses_static_import() {
     // is reached only where `require` is one: a program that is not closed.
     assert!(wrapped.contains("let node_process = _req_0;"), "{wrapped}");
     assert!(
-        wrapped.contains(
-            "if (__perry_cjs_open()) { if (specifier === 'process') { return _req_0; } }"
-        ),
+        wrapped.contains("case 'process': if (__perry_cjs_open()) { return _req_0; } throw"),
         "{wrapped}"
     );
     assert!(

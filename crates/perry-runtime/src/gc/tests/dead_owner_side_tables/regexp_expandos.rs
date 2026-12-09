@@ -55,7 +55,7 @@ fn test_unrooted_regexp_instance_and_data_reclaimed_by_copying_collection() {
     gc_collect_minor();
     assert!(copying_minor_cycles() > cycles);
 
-    let live = build_valid_pointer_set();
+    let live = heap_objects();
     assert!(
         !live.contains(&addr),
         "dead ordinary RegExp must be reclaimed"

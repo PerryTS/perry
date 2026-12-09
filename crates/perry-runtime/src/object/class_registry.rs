@@ -43,6 +43,7 @@ mod construct;
 #[cfg(feature = "regex-engine")]
 pub(crate) use construct::construct_two_rooted;
 pub(crate) use construct::{construct_rooted_arguments, scan_current_new_target_root_mut};
+pub(crate) use construct::{construct_stream_family, constructor_prototype_bits};
 pub(crate) use construct::{ordinary_compiled_function_has_instance, OrdinaryInstanceof};
 pub(in crate::object) use construct::{
     web_text_construct, web_url_construct, web_webcrypto_construct, web_webfetch_construct,
@@ -76,8 +77,13 @@ mod gc_roots;
 pub(crate) mod parent_static;
 mod prototype_methods;
 pub(crate) mod prototype_objects;
+mod realm_forget;
+#[cfg(test)]
+#[path = "class_registry/realm_forget_tests.rs"]
+mod realm_forget_tests;
 mod registration;
 mod state;
+pub use realm_forget::perry_class_registry_forget_range_v1;
 mod vm_brand;
 
 // Static accessors are accessor properties of the class function object
@@ -110,7 +116,7 @@ pub(crate) use state::{
     class_static_key_deleted, class_static_key_deleted_bytes, class_static_prototype,
     class_static_prototype_root_clear, class_static_prototype_root_store,
     class_static_set_defined_attrs, class_static_set_defined_attrs_bytes,
-    decl_prototype_identity_id, global_object_prototype_bits,
+    creation_realm_object_prototype_bits, decl_prototype_identity_id, global_object_prototype_bits,
     is_bound_native_constructor_closure_value, is_non_constructable_builtin_function_value,
     parent_closure_in_chain, proto_member_has_no_string_key_bytes, template_has_class_objects,
     throw_non_constructable_builtin_function, ClassDeclarationValueKind, CLASS_OBJECT_EVER,
@@ -164,7 +170,7 @@ pub(crate) use construct::{
     extends_target_must_throw, is_callable_function_value, js_value_is_constructor,
     nm_ctor_child_process, nm_ctor_cluster, nm_ctor_events, nm_ctor_fs, nm_ctor_readline,
     nm_ctor_repl, nm_ctor_stream, nm_ctor_tls, nm_ctor_tty, nm_ctor_vm, nm_ctor_wasi,
-    promise_parent_in_chain,
+    promise_parent_in_chain, unwrap_bound_construct_chain,
 };
 pub use construct::{
     js_class_value_super_construct_site, js_ctor_return_override, js_new_function_construct,

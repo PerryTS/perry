@@ -144,6 +144,10 @@ fn promoted_receiver_notes_its_shape(sabotaged: bool) -> (bool, bool) {
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
         let _promote = InPlacePromotionTestGuard::enabled(1000);
         let _scan = ConservativeScanDisabledGuard::new();
+        // The post-collection verifier walks every old parent through the
+        // generic slot walk, which makes the note itself (like the skipped
+        // rebuild above); the note under test is the drain's own.
+        let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
         let (parent, fields) = unsafe { alloc_nursery_test_object(2) };
         unsafe { *fields = string_bits(young_leaf()) };
         js_shadow_slot_set(0, ptr_bits(parent as usize));

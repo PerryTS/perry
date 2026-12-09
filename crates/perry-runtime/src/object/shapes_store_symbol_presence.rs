@@ -147,7 +147,8 @@ const RECORD_KEY_FACTS_MASK: u32 = 0xFF;
 const RECORD_ENUM_SHIFT: u32 = 2;
 const RECORD_ENUM_MASK: u32 = 0x7 << RECORD_ENUM_SHIFT;
 /// Bits 5-6: the runtime base of this record (`shapes_runtime_base`), a
-/// code: 0 none, 1 `INCOMING_MESSAGE`, 2 `SERVER_RESPONSE`. Derived when the
+/// code: 0 none, 1 `INCOMING_MESSAGE`, 2 `SERVER_RESPONSE`, 3 a native
+/// payload birth (`[[NativePayload]]` first, in slot 0). Derived when the
 /// record is published, like the bits beside it, so a reader loads it.
 const RECORD_RUNTIME_BASE_SHIFT: u32 = 5;
 const RECORD_RUNTIME_BASE_MASK: u32 = 0x3 << RECORD_RUNTIME_BASE_SHIFT;
@@ -169,7 +170,7 @@ impl ShapeRecord {
     /// record's own layout word.
     pub(in crate::object) fn refresh_runtime_base(&mut self, word: crate::codegen_abi::LayoutWord) {
         let code = super::super::shapes_runtime_base::runtime_base_code_of(self, word.0);
-        debug_assert!(code <= 2);
+        debug_assert!(code <= 3);
         self.keys_node_and_element_kind = (self.keys_node_and_element_kind
             & !RECORD_RUNTIME_BASE_MASK)
             | (code << RECORD_RUNTIME_BASE_SHIFT);
@@ -246,8 +247,36 @@ impl ShapeRecord {
         }
         if n <= self.live_inline_slot_count && !unsafe { self.keys_have_slots() } {
             facts |= super::EF_SLOTS;
+            if self.trailing_by_facts() {
+                facts |= super::EF_TRAIL;
+            }
         }
         facts
+    }
+
+    /// [`super::EF_TRAIL`]'s list half, for a record already proved
+    /// [`super::EF_KEYS`] and [`super::EF_SLOTS`]: optional keys, none an
+    /// accessor, no tombstone, and no required key after an optional one.
+    fn trailing_by_facts(&self) -> bool {
+        use crate::object::key_attrs as ka;
+        let summary = self.summary();
+        if summary & ka::SUMMARY_HOLES == 0
+            || summary & ka::SUMMARY_ACCESSOR != 0
+            || self.hole_count != 0
+        {
+            return false;
+        }
+        let keys = self.keys as usize as *const crate::ArrayHeader;
+        let mut optional = false;
+        for i in 0..self.logical_key_count {
+            // SAFETY: the caller proved an immutable prefix of the record's keys.
+            let entry_optional = unsafe { ka::keys_entry(keys, i) } & ka::ENTRY_OPTIONAL != 0;
+            if optional && !entry_optional {
+                return false;
+            }
+            optional |= entry_optional;
+        }
+        optional
     }
 
     /// The E2 enumeration bits, in `key_attrs::ENUM_*` positions.

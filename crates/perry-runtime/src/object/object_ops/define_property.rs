@@ -258,11 +258,7 @@ unsafe fn define_own_property_decoded_ordinary(
     // data definition with exactly the attributes the layout carries the key
     // with fills the slot (a constructor's `Object.defineProperty(this, k,
     // {...})`), and is then complete.
-    if crate::object::layout_desc::prepare_hole_define(
-        receiver.get_nanbox_u64(),
-        key.get_nanbox_u64(),
-        descriptor,
-    ) {
+    if crate::object::layout_desc::prepare_hole_define(receiver, key.get_nanbox_u64(), descriptor) {
         return true;
     }
     let current = f64::from_bits(receiver.get_nanbox_u64());

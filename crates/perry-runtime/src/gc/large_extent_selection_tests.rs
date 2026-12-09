@@ -22,8 +22,6 @@ fn old_defrag_and_idle_compaction_never_select_large_or_byte_extents() {
             assert!(crate::arena::pointer_in_old_gen(big));
             extents.push(big);
             live.push(big);
-            live.push(crate::arena::arena_alloc_gc_old(56, 8, GC_TYPE_STRING) as usize);
-            dead.push(crate::arena::arena_alloc_gc_old(56, 8, GC_TYPE_STRING) as usize);
         }
         crate::arena::old_pages_reset_sweep_accounting();
         for (objects, is_live) in [(&live, true), (&dead, false)] {
@@ -32,6 +30,14 @@ fn old_defrag_and_idle_compaction_never_select_large_or_byte_extents() {
                 let total = (*(header as *const GcHeader)).size as usize;
                 crate::arena::old_page_account_swept_object(header, total, is_live, false);
             }
+        }
+        // An oversized extent holds its one object: no header may start past
+        // its first region, where the in-band marks are. Account a dead range
+        // on its last page, past the object, so the extent is fragmented.
+        for &user in &extents {
+            let header = user - GC_HEADER_SIZE;
+            let end = (header + (*(header as *const GcHeader)).size as usize + 7) & !7;
+            crate::arena::old_page_account_swept_object(end, 56, false, false);
         }
         let snapshot = crate::arena::old_page_meta_snapshot();
         let ranges = crate::arena::old_arena_block_ranges();

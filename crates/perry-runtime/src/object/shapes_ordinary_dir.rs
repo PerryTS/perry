@@ -12,6 +12,47 @@ pub(crate) fn ordinary_dir_addr() -> *const u8 {
     ShapeSlab::ordinary_dir_addr()
 }
 
+/// Read an inline data member whose program colour is `bit` and whose slot
+/// is `slot`. The prototype's shape proves the key and representation. A
+/// deleted field can still occupy that slot with the hole value.
+///
+/// # Safety
+/// `dir` names the agent's ordinary directory. `holder` names a live
+/// intrinsic or its unpublished stand-in. The compiler supplies the bit
+/// and slot of the same key.
+#[inline(always)]
+pub(crate) unsafe fn coloured_intrinsic_member(
+    dir: *const u8,
+    holder: *const crate::ObjectHeader,
+    bit: u32,
+    slot: u32,
+) -> Option<f64> {
+    let record = ShapeSlab::ordinary_record_in(dir, LayoutWord((*holder).parent_class_id))?;
+    // A colour past the mask's words is no colour this record carries: the
+    // read declines (no bounds panic, so a caller stays a frameless leaf).
+    let word = *record.colour_mask.get((bit / 64) as usize)?;
+    if word & (1 << (bit % 64)) == 0 {
+        return None;
+    }
+    let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(holder.cast_mut()));
+    let value = *fields.add(slot as usize);
+    (value != crate::value::TAG_HOLE).then(|| f64::from_bits(value))
+}
+
+/// [`super::shape_record_of_function_receiver`] through the directory a
+/// compiled site passed, so the caller reads no thread-local.
+///
+/// # Safety
+/// `dir` is this agent's ordinary directory or `PERRY_EMPTY_SHAPE_DIR`.
+#[inline(always)]
+pub(crate) unsafe fn function_receiver_record_in(
+    dir: *const u8,
+    shape_id: u32,
+) -> Option<super::ShapeRecordRef> {
+    let record = unsafe { ShapeSlab::function_receiver_record_in(dir, shape_id) }?;
+    std::ptr::NonNull::new(record).map(super::ShapeRecordRef)
+}
+
 /// The property-atom index (`string::intern`) the directory at `dir` names:
 /// null until the agent's first atom, and for `PERRY_EMPTY_SHAPE_DIR`. One
 /// load from the directory in hand; no thread-local is named, so the

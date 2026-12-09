@@ -48,7 +48,7 @@ fn old_string(payload: usize) -> usize {
 fn mark(users: &[usize]) {
     for &user in users {
         let (header, _) = old_test_header_and_size(user);
-        unsafe { (*header).gc_flags |= GC_FLAG_MARKED };
+        unsafe { crate::gc::mark_state::set_marked(header as *mut GcHeader) };
     }
 }
 
@@ -188,16 +188,18 @@ fn swept_holes_are_reused_and_the_chains_stay_exact_across_sweeps() {
             .map(|(user, _)| user)
             .collect()
     };
-    let small_listed = listed_of(small_total).len();
+    // A take uses the exact-size chain before splitting a larger hole.
+    let small_chain: std::collections::HashSet<usize> =
+        listed_of(small_total).into_iter().collect();
     let large_listed = listed_of(large_total);
     let mut drained = std::collections::HashSet::new();
-    while let Some(user) = old_free_take_exact(small_total, None) {
+    for _ in 0..small_chain.len() {
+        let user = old_free_take(small_total, None).expect("a listed exact-size hole");
         assert!(
-            drained.insert(user),
-            "a drained chain must not repeat a hole"
+            small_chain.contains(&user) && drained.insert(user),
+            "a drained chain must hand out each of its own holes once"
         );
     }
-    assert_eq!(drained.len(), small_listed);
     assert!(listed_of(small_total).is_empty());
     assert_eq!(listed_of(large_total), large_listed);
     listed_consistent();
@@ -326,7 +328,7 @@ fn reset_block_is_unlinked(how: Reclaim) {
         );
     }
     let mut drained = Vec::new();
-    while let Some(user) = old_free_take_exact(total, None) {
+    while let Some(user) = old_free_take(total, None) {
         assert!(
             !in_dying.contains(&user),
             "a recycled block's hole was handed out"
@@ -386,7 +388,7 @@ fn an_excluding_take_skips_and_keeps_holes_on_excluded_pages() {
     assert!(!skipped.is_empty() && !usable.is_empty());
 
     let mut taken = Vec::new();
-    while let Some(user) = old_free_take_exact(total, Some(&excluded)) {
+    while let Some(user) = old_free_take(total, Some(&excluded)) {
         assert!(
             !on_excluded(user),
             "an excluding take must never hand out a hole on an excluded page"
@@ -403,7 +405,7 @@ fn an_excluding_take_skips_and_keeps_holes_on_excluded_pages() {
         "a skipped hole must stay listed"
     );
     let mut rest = Vec::new();
-    while let Some(user) = old_free_take_exact(total, None) {
+    while let Some(user) = old_free_take(total, None) {
         rest.push(user);
     }
     assert!(

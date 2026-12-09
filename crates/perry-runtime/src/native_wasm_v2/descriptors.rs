@@ -98,7 +98,7 @@ fn range(message: &[u8]) -> ! {
         b"RangeError",
         text.get_raw_mut_ptr(),
     ));
-    crate::exception::js_throw(crate::value::js_nanbox_pointer(
+    crate::exception::throw_open(crate::value::js_nanbox_pointer(
         error.get_raw_mut_ptr::<u8>() as i64,
     ))
 }

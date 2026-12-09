@@ -1,0 +1,1 @@
+- perf: an `o.hasOwnProperty(k)` site the whole-program facts prove reads the realm's intrinsic (no own key, chain to an unwritten Object.prototype; nullish receivers keep the member read's TypeError before the arguments) calls the has-own entry directly instead of looking up the member and calling it (s_ohop -62%, now at Object.hasOwn's cost).

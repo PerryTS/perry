@@ -167,7 +167,7 @@ impl Model {
         eprintln!(
             "KS progress pops={} work={} escaped={} nodes={}",
             self.pops,
-            self.work.get(),
+            self.work_total(),
             self.escaped.len(),
             self.nodes.len()
         );
@@ -178,6 +178,7 @@ impl Model {
             let strs = match nd.strs {
                 0 => "-".to_string(),
                 STRS_TOP => "ANY".to_string(),
+                crate::model::STRS_ALL => "ANY (including prototype)".to_string(),
                 s => self
                     .str_atoms(s)
                     .iter()
@@ -248,6 +249,7 @@ impl Model {
         match self.nodes[n as usize].strs {
             0 => "-".to_string(),
             STRS_TOP => "ANY".to_string(),
+            crate::model::STRS_ALL => "ANY (including prototype)".to_string(),
             s => self
                 .str_atoms(s)
                 .iter()
@@ -263,7 +265,7 @@ impl Model {
     fn ks2_verdict(&self, n: NodeId) -> &'static str {
         match self.nodes[n as usize].strs {
             0 => "-",
-            STRS_TOP => "OPEN",
+            STRS_TOP | crate::model::STRS_ALL => "OPEN",
             s => {
                 let ok = self.str_atoms(s).iter().all(|&a| {
                     let t = &self.atoms[a as usize];
@@ -474,7 +476,7 @@ impl Model {
             let mut k = 0;
             for (n, nd) in self.nodes.iter().enumerate() {
                 for c in nd.cons.iter() {
-                    if let Cons::Load { key, dst } = c {
+                    if let Cons::Load { key, dst, .. } = c {
                         if cn.contains(dst) && k < 8 {
                             k += 1;
                             let kk = match key {

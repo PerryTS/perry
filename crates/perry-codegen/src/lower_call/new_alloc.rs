@@ -296,7 +296,7 @@ pub(crate) fn class_born_on_family(ctx: &FnCtx<'_>, _class: &Class, cid: u32) ->
     // has ONE layout, decided at compile time, for a birth in any module: no
     // birth tests the parent at run time.
     ctx.program_layouts.families.contains_key(&cid)
-        && crate::layout_desc::layouts_enabled("executable", ctx.target_triple)
+        && crate::layout_desc::layouts_enabled(true, ctx.target_triple)
 }
 
 fn emit_instance_alloc_inner(

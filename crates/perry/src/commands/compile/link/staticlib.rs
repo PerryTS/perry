@@ -12,6 +12,7 @@ pub(in crate::commands::compile) fn staticlib_link_args(
     ctx: &CompilationContext,
     target: Option<&str>,
     well_known_libs: &[PathBuf],
+    compiled_features: &[String],
 ) -> Vec<String> {
     let mut cmd = Command::new("cc");
     let os = target.map_or(Some(std::env::consts::OS), target_os_of);
@@ -22,14 +23,31 @@ pub(in crate::commands::compile) fn staticlib_link_args(
         cmd.arg("-Wl,-dead_strip");
     }
     if os != Some("windows") {
-        super::runtime_layouts::add_link_args(&mut cmd, apple, false, false);
         super::wrapper_hooks::add_link_args(&mut cmd, apple, false, false, well_known_libs);
     }
-    if os == Some("macos") {
-        super::macos_libs::add_system_libs(&mut cmd, ctx);
-        if ctx.needs_ui {
-            super::macos_libs::add_ui_frameworks(&mut cmd);
+    match os {
+        Some("linux") => {
+            cmd.args(super::linux_dylib_libs::LINUX_DYLIB_SYSTEM_LIBS);
+            if ctx.needs_ui {
+                super::linux_ui_libs::add_linux_ui_system_libs(&mut cmd);
+            }
         }
+        Some("windows") => super::windows_link::add_system_libs(&mut cmd, target),
+        Some("ios") => super::mobile_system_libs::ios(&mut cmd, ctx),
+        Some("tvos") => super::mobile_system_libs::tvos(&mut cmd),
+        Some("visionos") => super::mobile_system_libs::visionos(&mut cmd),
+        Some("watchos") => {
+            super::watchos_frameworks::append_watchos_frameworks(&mut cmd, compiled_features)
+        }
+        Some("android") => super::mobile_system_libs::android(&mut cmd),
+        Some("ohos") => super::mobile_system_libs::harmonyos(&mut cmd),
+        Some("macos") => {
+            super::macos_libs::add_system_libs(&mut cmd, ctx);
+            if ctx.needs_ui {
+                super::macos_libs::add_ui_frameworks(&mut cmd);
+            }
+        }
+        _ => {}
     }
     cmd.get_args()
         .map(|arg| arg.to_string_lossy().into_owned())
@@ -45,7 +63,7 @@ mod tests {
         ctx.needs_stdlib = needs_stdlib;
         ctx.needs_ui = needs_ui;
         let libs: Vec<PathBuf> = libs.iter().map(PathBuf::from).collect();
-        staticlib_link_args(&ctx, Some(target), &libs)
+        staticlib_link_args(&ctx, Some(target), &libs, &[])
     }
 
     fn has(args: &[String], arg: &str) -> bool {
@@ -53,19 +71,19 @@ mod tests {
     }
 
     #[test]
-    fn apple_hosts_admit_every_weak_runtime_reference() {
+    fn apple_hosts_admit_no_weak_reference_by_name() {
         for target in ["macos", "macos-x86_64", "ios", "tvos-simulator"] {
             let args = args(target, false, false, &[]);
             assert!(has(&args, "-Wl,-dead_strip"), "{target}");
-            assert!(has(&args, "-Wl,-U,_js_ext_net_nm_install"), "{target}");
+            assert!(!args.iter().any(|arg| arg.contains("-U")), "{target}");
             assert!(!has(&args, "-Wl,-u,_js_ext_net_nm_install"), "{target}");
-            for name in perry_abi::NATIVE_LAYOUT_DESCRIPTORS {
-                assert_eq!(
-                    has(&args, &format!("-Wl,-U,_perry_runtime_layout_{name}")),
-                    !perry_abi::NATIVE_LAYOUT_RESERVED.contains(name),
-                    "{target} {name}"
-                );
-            }
+            // The program image defines every runtime layout it does not
+            // reach (perry-codegen `realm_image/layouts/absent.rs`): no
+            // layout symbol is left to a load-time lookup.
+            assert!(
+                !args.iter().any(|arg| arg.contains("perry_runtime_layout_")),
+                "{target}: {args:?}"
+            );
         }
     }
 
@@ -78,9 +96,12 @@ mod tests {
         ));
         assert_eq!(
             args("linux", true, false, &libs),
-            ["-Wl,-u,js_ext_net_nm_install"]
+            ["-Wl,-u,js_ext_net_nm_install", "-lm", "-lpthread", "-ldl"]
         );
-        assert!(args("windows", true, false, &libs).is_empty());
+        assert!(!has(
+            &args("windows", true, false, &libs),
+            "-Wl,-u,js_ext_net_nm_install"
+        ));
     }
 
     #[test]
@@ -92,6 +113,21 @@ mod tests {
         assert_eq!(args("macos-x86_64", true, false, &[]), stdlib);
         assert!(!has(&stdlib, "AppKit"));
         assert!(has(&args("macos", false, true, &[]), "AppKit"));
-        assert!(!has(&args("ios", true, true, &[]), "-framework"));
+    }
+
+    #[test]
+    fn host_libraries_follow_the_archive_target() {
+        for (target, library) in [
+            ("linux-aarch64-musl", "-lm"),
+            ("windows-aarch64", "libvcruntime.lib"),
+            ("ios-simulator", "UIKit"),
+            ("tvos", "Metal"),
+            ("visionos", "SwiftUI"),
+            ("watchos", "WatchKit"),
+            ("android", "-llog"),
+            ("harmonyos", "-lace_napi.z"),
+        ] {
+            assert!(has(&args(target, false, false, &[]), library), "{target}");
+        }
     }
 }

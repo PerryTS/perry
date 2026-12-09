@@ -655,6 +655,7 @@ pub(crate) const GENERIC_MINTS: &[&str] = &[
     "primitive computed key",
     "primitive member",
     "require.<x>",
+    "TTY stdio stream own method",
     "undescribed member",
 ];
 
@@ -748,6 +749,23 @@ fn observe_tokens(m: &Model, v: &mut Verdicts) {
                 let set = families::entry_families(n).unwrap_or(0);
                 v.mark(set, || format!("L2:{n}.prototype is held as a value"));
             }
+            // Rule R-FAM: a family summary is read as each member it denotes.
+            TokKind::BuiltinFn(Native::Family(_)) => {
+                for n in crate::builtins::summary_natives(m, t as Tok) {
+                    let &Native::Member { identity, .. } = n else {
+                        continue;
+                    };
+                    if let Some(e) = ix.entries.get(identity) {
+                        v.mark(e.own, || format!("L2:{identity} is read (family summary)"));
+                        v.mark(e.births & !e.own, || {
+                            format!(
+                                "L4:{identity} declares the birth of a {} entry",
+                                first_name(e.births & !e.own)
+                            )
+                        });
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -755,7 +773,10 @@ fn observe_tokens(m: &Model, v: &mut Verdicts) {
         // A birth in a body the program never runs is no birth: generation
         // made the template, the solve never activated its maker (that body
         // is live by its text, L3).
-        if m.tmpl_fn.get(&(i as crate::model::TmplId)).is_some_and(|&f| m.fn_inert(f)) {
+        if m.tmpl_fn
+            .get(&(i as crate::model::TmplId))
+            .is_some_and(|&f| m.fn_inert(f))
+        {
             continue;
         }
         if let TmplKind::BObj { what, .. } = tm.kind {

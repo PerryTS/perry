@@ -28,7 +28,7 @@ fn a_literal_require_in_the_body_is_the_edge_not_a_call_of_require() {
     );
     // The `require` function's arm is the same edge, for `require` as a value.
     assert!(
-        source.contains("if (specifier === \"./x.cjs\") return __perry_require_static_0();"),
+        source.contains("case \"./x.cjs\": return __perry_require_static_0();"),
         "{source}"
     );
 }
@@ -167,7 +167,7 @@ fn two_specifiers_of_one_target_are_one_edge() {
     assert!(source.contains("let __perry_cjs_lk_0 = false;"), "{source}");
     assert!(!source.contains("__perry_cjs_lk_1"), "{source}");
     assert!(
-        source.contains("if (specifier === \"./y.js\") return __perry_require_static_0();"),
+        source.contains("case \"./y.js\": return __perry_require_static_0();"),
         "{source}"
     );
 }
@@ -183,7 +183,7 @@ fn a_literal_builtin_require_in_the_body_reads_its_binding() {
     );
     assert!(source.contains("return fs.readFileSync(p); }"), "{source}");
     assert!(
-        source.contains("if (__perry_cjs_open()) { if (specifier === 'fs') { return fs; } }"),
+        source.contains("case 'fs': if (__perry_cjs_open()) { return fs; } throw"),
         "{source}"
     );
     // A call inside a scope that binds the local again keeps the function
@@ -196,7 +196,7 @@ fn a_literal_builtin_require_in_the_body_reads_its_binding() {
         "{source}"
     );
     assert!(
-        source.contains("        if (specifier === 'fs') { return fs; }\n"),
+        source.contains("        case 'fs': { return fs; }\n"),
         "{source}"
     );
     // A destructuring pattern keeps the call and the arm: the native value
@@ -209,7 +209,43 @@ fn a_literal_builtin_require_in_the_body_reads_its_binding() {
         "{source}"
     );
     assert!(
-        source.contains("        if (specifier === 'node:events') { return _req_0; }\n"),
+        source.contains("        case 'node:events': { return _req_0; }\n"),
         "{source}"
+    );
+}
+
+/// The `require` function is one switch on the specifier, each case leaving and
+/// the computed loader its default: a call with one literal specifier then runs
+/// its own case alone (wpfacts rule M1, ECMA-262 14.12.4), not every arm and
+/// the computed fallback (an `if` chain is live in every run).
+#[test]
+fn the_require_function_switches_on_the_specifier() {
+    let source = wrapped(
+        "const { EventEmitter } = require('node:events');\nconst x = require('./x.cjs');\nmodule.exports = [EventEmitter, x];\n",
+    );
+    let start = source
+        .find("function require(specifier) {")
+        .expect("require function");
+    let end = start
+        + source[start..]
+            .find("const __perry_cjs_resolve")
+            .expect("resolve after require");
+    let body = &source[start..end];
+    assert!(body.contains("switch (specifier) {"), "{body}");
+    assert!(
+        body.contains("case 'node:events': { return _req_0; }"),
+        "{body}"
+    );
+    assert!(
+        body.contains("case \"./x.cjs\": return __perry_require_static_"),
+        "{body}"
+    );
+    assert!(body.contains("default:"), "{body}");
+    // Only the empty-specifier check tests it outside the switch.
+    assert_eq!(body.matches("if (specifier ===").count(), 1, "{body}");
+    let after_default = &body[body.find("default:").unwrap()..];
+    assert!(
+        after_default.contains("__perry_cjs_require_computed(specifier"),
+        "{body}"
     );
 }

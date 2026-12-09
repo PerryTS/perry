@@ -41,8 +41,9 @@ impl Model {
             match self.made_entry(c) {
                 Some((s, _)) if s == site => return c,
                 Some((_, Maker::Obj(m, _))) => x = m,
-                // A per-site run made `x`: no maker object behind it.
-                Some((_, Maker::Site(_) | Maker::Val)) => break,
+                // A per-site, value-keyed or no-context run made `x`: no
+                // maker object behind it.
+                Some((_, Maker::Site(_) | Maker::Val | Maker::Run(_))) => break,
                 None if c == site => return c,
                 None => break,
             }
@@ -53,7 +54,7 @@ impl Model {
 
     /// The maker context of (birth site, maker, value chain), made on
     /// first use.
-    fn made_at(&mut self, site: CallId, maker: Maker, vc: u32) -> CallId {
+    pub(super) fn made_at(&mut self, site: CallId, maker: Maker, vc: u32) -> CallId {
         let key = (site, maker, vc);
         if let Some(&c) = self.sum.made_of.get(&key) {
             return c;
@@ -90,7 +91,7 @@ impl Model {
     }
 
     /// The (birth site, maker) of maker context `c`, if it is one.
-    fn made_entry(&self, c: CallId) -> Option<(CallId, Maker)> {
+    pub(super) fn made_entry(&self, c: CallId) -> Option<(CallId, Maker)> {
         if c >= BORN {
             return None;
         }

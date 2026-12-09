@@ -94,14 +94,16 @@ fn hostchain_console_conversions_make_no_top() {
     assert!(v.is_empty(), "⊤ made:\n{}", v.join("\n"));
 }
 
-/// Control: a host object whose chain the realm does not declare keeps its
-/// undescribed chain. `process.stdout` has two births chosen at run time
-/// (`build_stream_object_with_write`, `tty::is_tty_fd`); the TTY one (its
-/// tty class, chain `node:tty.WriteStream.prototype`) is undeclared, so
-/// `@@toPrimitive` on it may be on that chain: the conversion still calls
-/// an unknown method.
+/// STDOUT-CHAIN: `process.stdout` has two births chosen at run time
+/// (`build_stream_object_with_write`, `tty::is_tty_fd`): the realm's
+/// `process.stdout` (chain `Object.prototype`) and the TTY write stream,
+/// whose chain the realm declares (`node:tty.WriteStream.prototype` ->
+/// `node:net.Socket.prototype` -> ... -> `Object.prototype`). Neither has
+/// `@@toPrimitive`, so the conversion runs `OrdinaryToPrimitive` on
+/// declared members and makes no ⊤ (with `PERRY_FACTS_STDOUTCHAIN=0` the
+/// chain is undescribed and the conversion calls an unknown method).
 #[test]
-fn hostchain_undeclared_stream_chain_keeps_unknown() {
+fn hostchain_stream_chain_of_both_layouts_makes_no_top() {
     let src = "const o: any = process.stdout;\nconst x = +o;\nconsole.log(x);\n";
     let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
     let hir = perry_hir::lower_module(&ast, "t", "t.ts").expect("lowers");
@@ -110,9 +112,5 @@ fn hostchain_undeclared_stream_chain_keeps_unknown() {
     crate::topstop::capture_on();
     let _ = compute(&[("t.ts".to_string(), &hir)], &cfg);
     let v = crate::topstop::take_captured();
-    assert!(
-        v.iter().any(|l| l.contains("[computed]")),
-        "expected the undescribed-chain conversion, got:\n{}",
-        v.join("\n")
-    );
+    assert!(v.is_empty(), "⊤ made:\n{}", v.join("\n"));
 }

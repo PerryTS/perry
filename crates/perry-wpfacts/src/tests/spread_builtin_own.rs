@@ -12,7 +12,9 @@ fn field_proven(src: &str) -> bool {
     let sites: Vec<_> = pf
         .sites
         .iter()
-        .filter(|s| !s.is_call && s.key == "field" && (start as u32..end as u32).contains(&s.byte_offset))
+        .filter(|s| {
+            !s.is_call && s.key == "field" && (start as u32..end as u32).contains(&s.byte_offset)
+        })
         .collect();
     assert_eq!(sites.len(), 1, "{src}\n{}", pf.dump_text());
     !matches!(sites[0].verdict, Verdict::No(_))
@@ -39,12 +41,26 @@ fn copy_of_builtin_function_takes_no_inherited_member() {
     assert!(field_proven(&src(proto, "{ ...Math.max }", "")));
     // inherited: `{ ...Math.max }` has no own `zap`
     for copy in ["{ ...Math.max }", "Object.assign({}, Math.max)"] {
-        assert!(field_proven(&src(proto, copy, "if (typeof c.zap === \"function\") c.zap(o);")), "{copy}");
+        assert!(
+            field_proven(&src(
+                proto,
+                copy,
+                "if (typeof c.zap === \"function\") c.zap(o);"
+            )),
+            "{copy}"
+        );
     }
     // own (a program store onto the function value is enumerable): copied
     let own = "(Math.max as any).zap = g;";
     for copy in ["{ ...Math.max }", "Object.assign({}, Math.max)"] {
-        assert!(!field_proven(&src(own, copy, "if (typeof c.zap === \"function\") c.zap(o);")), "{copy}");
+        assert!(
+            !field_proven(&src(
+                own,
+                copy,
+                "if (typeof c.zap === \"function\") c.zap(o);"
+            )),
+            "{copy}"
+        );
     }
 }
 
@@ -72,7 +88,8 @@ fn copy_of_builtin_takes_no_realm_static_any_key() {
 #[test]
 fn copy_of_builtin_takes_no_function_prototype_member() {
     for copy in ["{ ...parseFloat }", "Object.assign({}, parseFloat)"] {
-        let call = "const k: any = c.call;\nif (typeof k === \"function\") k.call(external, null, o);";
+        let call =
+            "const k: any = c.call;\nif (typeof k === \"function\") k.call(external, null, o);";
         assert!(field_proven(&src("", copy, call)), "{copy}");
     }
 }
@@ -84,9 +101,17 @@ fn copy_of_builtin_takes_no_function_prototype_member() {
 // values of every builtin the source may denote (Function.prototype's).
 fn witness_receivers(src: &str) -> Vec<String> {
     let pf = facts(src);
-    let sites: Vec<_> = pf.sites.iter().filter(|s| !s.is_call && s.key == "witness").collect();
+    let sites: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| !s.is_call && s.key == "witness")
+        .collect();
     assert_eq!(sites.len(), 1, "{src}\n{}", pf.dump_text());
-    let mut r: Vec<String> = sites[0].receiver_values.iter().map(|v| v.display.clone()).collect();
+    let mut r: Vec<String> = sites[0]
+        .receiver_values
+        .iter()
+        .map(|v| v.display.clone())
+        .collect();
     r.extend(sites[0].receivers.iter().cloned());
     if sites[0].top {
         r.push("TOP".into());
@@ -110,10 +135,16 @@ fn copy_of_builtin_holds_no_realm_value() {
         "(Reflect as any)[kk]",
         "(Promise.resolve(1) as any)[kk]",
     ] {
-        let ctl = format!("{pre}const c: any = {src};\nconst v: any = c;\nconsole.log(v.witness);\n");
+        let ctl =
+            format!("{pre}const c: any = {src};\nconst v: any = c;\nconsole.log(v.witness);\n");
         assert!(!witness_receivers(&ctl).is_empty(), "control {src}");
-        for copy in [format!("{{ ...{src} }}"), format!("Object.assign({{}}, {src})")] {
-            let s = format!("{pre}const c: any = {copy};\nconst v: any = c.call;\nconsole.log(v.witness);\n");
+        for copy in [
+            format!("{{ ...{src} }}"),
+            format!("Object.assign({{}}, {src})"),
+        ] {
+            let s = format!(
+                "{pre}const c: any = {copy};\nconst v: any = c.call;\nconsole.log(v.witness);\n"
+            );
             if !witness_receivers(&s).is_empty() {
                 bad.push(copy);
             }

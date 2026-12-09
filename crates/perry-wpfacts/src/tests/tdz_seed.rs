@@ -71,9 +71,15 @@ fn class_capture_snapshot_keeps_the_dead_zone_undefined() {
            return c.n() + C.s(); }
         run();",
     );
+    // Both reads run after `x` is initialised (the methods are called after
+    // the `let`, node prints 6): a String, plus the dead-zone `undefined` as
+    // a TypeError arm (TESTRULE1 B5).
     for s in sites_of(&pf, "length") {
         assert!(
-            matches!(s.verdict, Verdict::No(_)) || s.top,
+            s.verdict == Verdict::OwnLength
+                && s.receivers
+                    .iter()
+                    .any(|r| r == "primitive:undefined (TypeError)"),
             "{:?}\n{}",
             s.verdict,
             pf.dump_text()

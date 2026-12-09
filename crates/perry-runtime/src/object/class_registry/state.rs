@@ -807,7 +807,6 @@ pub(crate) fn class_object_value_root_store(class_id: u32, obj_ptr: *mut ObjectH
         }
         guard.as_mut().unwrap().insert(class_id, bits);
     });
-    crate::gc::runtime_write_barrier_root_raw_ptr(obj_ptr);
 }
 
 /// Has a class object of template `class_id` been created? The answer is the
@@ -842,11 +841,10 @@ pub(crate) fn class_object_value_for_cid(class_id: u32) -> Option<f64> {
 /// pointer
 ///
 /// This function holds `proto_ptr` as a bare pointer and re-uses it AFTER the
-/// registry insert, for `class_prototype_object_addr_index_rekey` and for
-/// `runtime_write_barrier_root_raw_ptr`. Anything inserted here that can
-/// allocate — a mark, a hook, a counter that ensures a side record — can
-/// trigger a collection that MOVES the object, and both of those later uses
-/// then run on a stale address.
+/// registry insert, for `class_prototype_object_addr_index_rekey`. Anything
+/// inserted here that can allocate — a mark, a hook, a counter that ensures a
+/// side record — can trigger a collection that MOVES the object, and that
+/// later use then runs on a stale address.
 ///
 /// #10842 learned this by adding one line: marking the registered prototype
 /// with `proto_validity::mark_object_as_prototype`, which calls
@@ -877,7 +875,6 @@ pub(crate) fn class_prototype_object_root_store(class_id: u32, proto_ptr: *mut O
         retire_displaced_decl_prototype(old as *mut ObjectHeader);
     }
     class_prototype_object_addr_index_rekey(old.unwrap_or(0), proto_ptr as usize);
-    crate::gc::runtime_write_barrier_root_raw_ptr(proto_ptr);
     // The effective holder is the CLASS identity's word. A declared
     // holder has precedence over the synthetic input, as on ordinary Get.
     if class_decl_prototype_object(class_id).is_null()
@@ -1014,7 +1011,6 @@ pub(crate) fn class_parent_closure_root_store(class_id: u32, closure_addr: usize
         }
         guard.as_mut().unwrap().insert(class_id, closure_addr);
     });
-    crate::gc::runtime_write_barrier_root_raw_ptr(closure_addr as *const u8);
 }
 
 /// Look up the parent-closure address recorded for a child class_id, if any.
@@ -1326,25 +1322,49 @@ pub(super) fn install_class_decl_prototype_method_field_at(
     let method_handle = scope.root_nanbox_f64(
         crate::object::native_module::class_prototype_method_value_at(class_id, name, at),
     );
-    let key_handle = scope.root_string_ptr(crate::string::js_string_from_bytes(
-        name.as_ptr(),
-        name.len() as u32,
-    ));
+    // A literal member name is program text in the image: its key is the
+    // name's atom, which the key-add would intern anyway. A computed name is
+    // a runtime string and stays one.
+    let literal_name = at.and_then(|index| {
+        super::declarations::class_declaration(class_id)?
+            .members()
+            .get(index as usize)?
+            .name_bytes()
+    });
+    let key_handle = scope.root_string_ptr(match literal_name {
+        Some(literal) => crate::string::static_key_atom(literal),
+        None => crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32),
+    });
     let method = method_handle.get_nanbox_f64();
+    let attrs = PropertyAttrs::new(true, false, true);
     proto_handle.with_mut_ptr::<ObjectHeader, _>(|proto| {
         key_handle.with_const_ptr::<crate::StringHeader, _>(|key| {
             // A ClassBody member defines an own property. It must not run an
             // inherited setter while this prototype is being initialized.
+            // The key is claimed carrying its ClassBody attributes before the
+            // value is stored: one key-add per method, where adding it
+            // default and then editing its entry copied the prototype's key
+            // list once per method.
             unsafe {
+                if crate::object::key_attrs::attrs_live_in_keys_for_install(proto as usize) {
+                    let _no_move = crate::gc::GcSuppressScope::new();
+                    crate::object::object_ops::ensure_key_in_keys_array_with_entry(
+                        proto,
+                        key,
+                        crate::object::key_attrs::attr_bits_to_entry(attrs.bits),
+                    );
+                }
                 crate::object::object_ops::define_property_force_store_value(proto, key, method)
             }
         })
     });
+    // The entry already says so on a claimed key (no rewrite); a key that was
+    // own before keeps its position and takes the attributes here.
     proto_handle.with_mut_ptr::<ObjectHeader, _>(|proto| {
         crate::object::descriptor_state::set_builtin_property_attrs_bytes(
             proto as usize,
             name,
-            PropertyAttrs::new(true, false, true),
+            attrs,
         )
     });
 }
@@ -1662,18 +1682,15 @@ pub(crate) fn class_decl_prototype_value_selected(class_id: u32) -> f64 {
     // probes on `gc-handoff/apps/shapes.ts` failed here).
     proto.with_mut_ptr::<ObjectHeader, _>(|p| link_decl_prototype_object(class_id, p));
 
-    let constructor_key = scope.root_string_ptr(crate::string::js_string_from_bytes(
-        b"constructor".as_ptr(),
-        "constructor".len() as u32,
-    ));
+    let constructor_key = scope.root_string_ptr(crate::string::static_key_atom(b"constructor"));
     let constructor = class_constructor_ref_value(class_id);
     proto.with_mut_ptr::<ObjectHeader, _>(|p| {
         constructor_key.with_const_ptr::<crate::StringHeader, _>(|key| {
-            define_builtin_data_property(
+            crate::object::descriptor_state::define_builtin_data_property_bytes(
                 p,
                 key,
                 constructor,
-                "constructor".to_string(),
+                b"constructor",
                 PropertyAttrs::new(true, false, true),
             );
         });
@@ -1819,7 +1836,7 @@ pub(crate) fn static_parent_prototype_bits(class_id: u32) -> Option<u64> {
             // `EventEmitter.prototype`.
             reserved_native_parent_prototype_bits(parent_id)
         });
-    parent_proto.or_else(global_object_prototype_bits)
+    parent_proto.or_else(|| creation_realm_object_prototype_bits(class_realm_owner(class_id)))
 }
 
 pub(crate) fn class_decl_prototype_value_for_instance_class(class_id: u32) -> Option<f64> {
@@ -1832,6 +1849,28 @@ pub(crate) fn class_decl_prototype_value_for_instance_class(class_id: u32) -> Op
 
 pub(crate) fn global_object_prototype_bits() -> Option<u64> {
     crate::object::object_prototype_intrinsic_bits()
+}
+
+/// `%Object.prototype%` of `owner`'s creation realm, as NaN-boxed bits: the
+/// default parent of a class prototype `owner` (or of class `owner`'s
+/// prototype). The thread realm's (`global_object_prototype_bits`) off host
+/// and while one host realm is published; otherwise the host's allocation
+/// metadata names the realm, as for a `PROTO_ID_DEFAULT` link.
+pub(crate) fn creation_realm_object_prototype_bits(owner: usize) -> Option<u64> {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(addr) =
+        crate::object::global_this::host_core_intrinsics::creation_realm_object_prototype(owner)
+    {
+        return Some(crate::value::js_nanbox_pointer(addr as i64).to_bits());
+    }
+    let _ = owner;
+    global_object_prototype_bits()
+}
+
+/// The creation-realm owner of class `class_id`'s prototype: its minted class
+/// function (0 while none is minted: the thread realm answers).
+pub(crate) fn class_realm_owner(class_id: u32) -> usize {
+    crate::object::class_value::class_value_if_minted(class_id).map_or(0, |p| p as usize)
 }
 
 #[cfg(test)]

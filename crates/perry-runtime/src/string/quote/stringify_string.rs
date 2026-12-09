@@ -47,7 +47,13 @@ unsafe fn quote_heap_string(source: *const StringHeader) -> Option<*mut StringHe
     // Only scalar lengths survive the allocation. Re-read the source through
     // its handle so a moving collection cannot invalidate the copy address.
     input.with_const_ptr(|source: *const StringHeader| {
-        init_string_header(result, output_units, output_len, output_len, 0, 0);
+        // The verbatim copy keeps the source's encoding proof.
+        let flags = if crate::string::header_proves_utf8(source) {
+            crate::string::STRING_FLAG_WTF8_VALIDATED
+        } else {
+            0
+        };
+        init_string_header(result, output_units, output_len, output_len, 0, flags);
         output.write(b'"');
         std::ptr::copy_nonoverlapping(string_data(source), output.add(1), len as usize);
         // GC_STORE_AUDIT(POINTER_FREE): JSON output payload byte.

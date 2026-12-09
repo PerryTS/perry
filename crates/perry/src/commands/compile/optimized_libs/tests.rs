@@ -536,6 +536,27 @@ fn non_wasm_usage_does_not_enable_wasm_host_cross_feature() {
 }
 
 #[test]
+fn intl_namespace_usage_installs_the_locale_canonicalizer() {
+    if ran_in_isolated_child("intl_namespace_usage_installs_the_locale_canonicalizer") {
+        return;
+    }
+    let workspace_root = find_perry_workspace_root().expect("workspace root");
+    let empty_features = std::collections::BTreeSet::new();
+    let has_locale = |ctx: &CompilationContext| {
+        auto_optimized_cross_features(ctx, &empty_features, &[])
+            .iter()
+            .any(|f| f == "perry-runtime/intl-locale")
+    };
+    let mut intl = CompilationContext::new(workspace_root.clone());
+    intl.uses_intl_namespace = true;
+    assert!(
+        has_locale(&intl),
+        "an Intl constructor canonicalizes its locales"
+    );
+    assert!(!has_locale(&CompilationContext::new(workspace_root)));
+}
+
+#[test]
 fn gc_instrument_knobs_match_the_runtime() {
     // The compiler decides whether to link the instruments; the runtime aborts
     // when a knob it cannot serve is set. Both must name the same knobs.

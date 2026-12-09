@@ -245,6 +245,51 @@ pub(crate) unsafe fn keys_find_slot_by_bytes_resolved(
     keys_find_slot_by_bytes_dense_resolved(keys, key_count, 0, key_bytes)
 }
 
+/// [`keys_find_slot_by_bytes_resolved`] for several keys at once: one walk of
+/// the dense key list answers every probe, each with its most-derived slot
+/// (back to front, as the one-key scan). An overflow table or an indexed list
+/// answers each probe through the one-key lookup.
+///
+/// # Safety
+/// As [`keys_find_slot_by_bytes_resolved`].
+pub(crate) unsafe fn keys_find_slots_by_bytes_resolved<const N: usize>(
+    view: super::ObjectKeys,
+    key_count: u32,
+    probes: [&[u8]; N],
+) -> [Option<u32>; N] {
+    let mut found = [None; N];
+    let list: super::shapes::ShapeKeys = view.into();
+    let keys = list.arr();
+    if super::overflow::is_table(keys) || key_count >= KEYS_INDEX_THRESHOLD {
+        for (slot, probe) in found.iter_mut().zip(probes) {
+            *slot = keys_find_slot_by_bytes_resolved(view, key_count, probe);
+        }
+        return found;
+    }
+    let (slots, slot_len) = keys_array_dense_slots_resolved(keys);
+    if slots.is_null() {
+        return found;
+    }
+    let mut open = N;
+    let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    for i in (0..(key_count as usize).min(slot_len)).rev() {
+        let v = crate::JSValue::from_bits((*slots.add(i)).to_bits());
+        let Some(stored) = crate::string::js_string_key_bytes(v, &mut sso) else {
+            continue;
+        };
+        for (slot, probe) in found.iter_mut().zip(probes) {
+            if slot.is_none() && crate::string::key_bytes_equal(stored, probe) {
+                *slot = Some(i as u32);
+                open -= 1;
+            }
+        }
+        if open == 0 {
+            break;
+        }
+    }
+    found
+}
+
 /// The same descriptor-owned lookup when its caller has already computed
 /// the byte hash (for example, for an accessor Bloom check).
 ///

@@ -577,6 +577,15 @@ pub(crate) fn wasi_stdin_ready() {
     }
 }
 
+/// The program's stdin as a reader (`agent_state::stdio::read_stdin`).
+struct AgentStdin;
+
+impl std::io::Read for AgentStdin {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        crate::agent_state::stdio::read_stdin(buf)
+    }
+}
+
 fn ensure_stdin_reader() {
     if cfg!(target_os = "wasi") {
         #[cfg(target_os = "wasi")]
@@ -606,8 +615,9 @@ fn ensure_stdin_reader() {
                 }
             }
             let mut guard = ReaderGuard { armed: true };
-            let stdin = std::io::stdin();
-            let mut handle = stdin.lock();
+            // fd 0: the process's stdin, or an embedded agent's host-given
+            // handle (the null device by default: EOF at once).
+            let mut handle = AgentStdin;
             // Read in chunks, not one byte at a time. A paste or a fast-typed
             // burst arrives as many bytes; the old `[0u8; 1]` read did one
             // `read` syscall + one STDIN_BUFFER lock + one main-thread notify

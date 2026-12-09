@@ -69,7 +69,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use perry_hir::types::FuncId;
 use perry_hir::{CompareOp, Expr, Stmt};
-use perry_transform::effects::{direct_target, Fate, FateProof, Fates, ParamFate, Proof};
+use perry_transform::effects::{direct_target, Fate, FateProof, Fates, FnKey, ParamFate, Proof};
 
 use super::life_claims::{ClaimBirth, LifeClaims};
 use crate::codegen::ElisionFacts;
@@ -107,10 +107,10 @@ pub(crate) struct CodegenProof<'a> {
 }
 
 impl FateProof for CodegenProof<'_> {
-    fn read(&self, func: FuncId, object: &Expr, property: &str, site: u32) -> Option<Proof> {
+    fn read(&self, func: FnKey, object: &Expr, property: &str, site: u32) -> Option<Proof> {
         let recv = match object {
             Expr::LocalGet(id) => self.facts.locals.get(id)?,
-            Expr::This => self.facts.this_of.get(&func)?,
+            Expr::This => self.facts.this_of.get(&(func as FuncId))?,
             _ => return None,
         };
         match crate::expr::wpfacts_access::facts_read(self.facts, recv, property) {
@@ -121,19 +121,19 @@ impl FateProof for CodegenProof<'_> {
     }
     /// `this.property = v` in `func`: `facts_store` on `func`'s `this`
     /// fact, the predicate `prove` gates the store on. Never a bet.
-    fn store(&self, func: FuncId, property: &str) -> Option<Proof> {
-        let recv = self.facts.this_of.get(&func)?;
+    fn store(&self, func: FnKey, property: &str) -> Option<Proof> {
+        let recv = self.facts.this_of.get(&(func as FuncId))?;
         crate::expr::wpfacts_access::facts_store(self.facts, recv, property)
             .ok()
             .map(|()| Proof::Proven)
     }
-    fn targets(&self, callee: &Expr) -> Option<(Vec<FuncId>, Proof)> {
-        direct_target(callee)
+    fn targets(&self, func: FnKey, callee: &Expr) -> Option<(Vec<FnKey>, Proof)> {
+        direct_target(func, callee)
     }
     /// `ElisionFacts::number_inputs`: the binding holds only Numbers, the
     /// predicate codegen's Number lowering takes unguarded (the driver
     /// fills it only for bindings no interpreted code reaches).
-    fn primitive(&self, _: FuncId, local: perry_hir::types::LocalId) -> Option<Proof> {
+    fn primitive(&self, _: FnKey, local: perry_hir::types::LocalId) -> Option<Proof> {
         self.facts
             .number_inputs
             .contains(&local)
@@ -160,6 +160,9 @@ struct ModuleCensus {
     /// Rows of the module, written when its codegen ends.
     pending: Mutex<Vec<(String, Row)>>,
     seen: Mutex<HashSet<(String, String, String)>>,
+    /// GCFACTS3 (FRAMECL S0): the closure-birth rows of the module
+    /// (`<path>.frame`): key, whole-program verdict, slice, captures, targets.
+    frame: Mutex<String>,
 }
 
 /// One body the census can name.
@@ -314,6 +317,7 @@ impl ModuleCensus {
             uses: Mutex::new(HashMap::new()),
             pending: Mutex::new(Vec::new()),
             seen: Mutex::new(HashSet::new()),
+            frame: Mutex::new(String::new()),
         }
     }
 
@@ -335,6 +339,18 @@ impl ModuleCensus {
         let Some(out) = path() else { return };
         let pending = std::mem::take(&mut *self.pending.lock().expect("census rows"));
         let (labels, rows): (Vec<String>, Vec<Row>) = pending.into_iter().unzip();
+        let frame = std::mem::take(&mut *self.frame.lock().expect("census frame"));
+        if !frame.is_empty() {
+            static WRITE_FRAME: Mutex<()> = Mutex::new(());
+            let _w = WRITE_FRAME.lock().expect("census frame write");
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(format!("{out}.frame"))
+            {
+                let _ = f.write_all(frame.as_bytes());
+            }
+        }
         let mut text = String::new();
         for (label, (kind, class, offset, slots, verdict, detail, side, outer)) in
             labels.into_iter().zip(self.finish(rows))
@@ -817,7 +833,7 @@ fn params_text(
     }
     let mut text = String::new();
     for (label, f, this) in bodies {
-        let Some(ff) = fates.of_fn(f.id) else {
+        let Some(ff) = fates.of_fn(u64::from(f.id)) else {
             continue;
         };
         let use_ = match (
@@ -1139,7 +1155,9 @@ impl Census<'_> {
     /// LIFE I1: the measurement's record of birth `e` (`kind`, `class`, at
     /// `offset`: a `new`'s byte offset, else its ordinal), keyed as the row.
     fn measured(&mut self, e: &Expr, kind: Kind, class: &str, offset: u32) {
-        if !super::life_claims::measured() {
+        let census = path().is_some();
+        let measured = super::life_claims::measured();
+        if !measured && !(census && matches!(e, Expr::Closure { .. })) {
             return;
         }
         let label = self.body.map_or("<init>", |b| b.label.as_str());
@@ -1152,12 +1170,65 @@ impl Census<'_> {
             self.m.name,
             kind.word()
         );
+        if let Expr::Closure {
+            func_id,
+            captures,
+            captures_this,
+            captures_new_target,
+            ..
+        } = e
+        {
+            if census {
+                self.frame_row(
+                    &key,
+                    *func_id,
+                    captures,
+                    *captures_this || *captures_new_target,
+                );
+            }
+        }
+        if !measured {
+            return;
+        }
         self.claims
             .births
             .insert(e as *const Expr as usize, (key, self.loop_body));
         if self.loop_body != 0 {
             self.note_loop(self.loop_body);
         }
+    }
+
+    /// GCFACTS3: one closure birth's whole-program frame verdict
+    /// (`ElisionFacts::frame_closures`) and its slice: S1 when no capture
+    /// may hold a pointer (each captured binding holds only Numbers or
+    /// booleans, and no `this` / `new.target`), else S2.
+    fn frame_row(&self, key: &str, func: FuncId, captures: &[u32], captures_this: bool) {
+        let facts = &self.m.facts;
+        let (verdict, targets) = facts
+            .frame_closures
+            .get(&func)
+            .cloned()
+            .unwrap_or_else(|| ("heap:no-argument-site".to_string(), "-".to_string()));
+        let pointer_free = !captures_this
+            && captures.iter().all(|c| {
+                facts.number_inputs.contains(c)
+                    || facts.undef_number_inputs.contains(c)
+                    || facts.boolean_locals.contains(c)
+                    || facts.nullish_boolean_locals.contains(c)
+            });
+        let slice = match (verdict.as_str(), pointer_free) {
+            ("frame", true) => "S1",
+            ("frame", false) => "S2",
+            _ => "-",
+        };
+        self.m
+            .frame
+            .lock()
+            .expect("census frame")
+            .push_str(&format!(
+                "{key}\t{verdict}\t{slice}\t{}\t{targets}\n",
+                captures.len()
+            ));
     }
 
     fn next_ordinal(&mut self) -> u32 {
@@ -1452,7 +1523,11 @@ impl Census<'_> {
                 for (i, a) in args.iter().enumerate() {
                     let fate = fn_id.map(|f| {
                         let name = self.m.names.get(&f).map(String::as_str);
-                        super::life_claims::planted(name, i, self.m.fates.call_arg(&[f], i))
+                        super::life_claims::planted(
+                            name,
+                            i,
+                            self.m.fates.call_arg(&[u64::from(f)], i),
+                        )
                     });
                     let side = sides::call_side(self.m, this_fn, callee, i);
                     let saved = self.call_site.take();

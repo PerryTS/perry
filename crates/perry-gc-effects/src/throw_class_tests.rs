@@ -367,3 +367,21 @@ fn an_indirect_all_exemption_without_a_caller_is_reported_unused() {
     assert!(unused(1).is_empty());
     assert_eq!(unused(0), [rules[0].description()]);
 }
+
+#[test]
+fn a_program_rule_fails_only_when_its_module_is_linked() {
+    let rules = crate::load_rules(
+        "program exact perry_runtime::dyn_eval::interp::exec_stmt -- fixture evaluator runs interpreted program text\n",
+    )
+    .unwrap();
+    // A runtime set built without the evaluator: nothing to cut, reported unused.
+    let g = graph(&["runtime_entry"], &[]);
+    let result = classify(&g, &rules, None).unwrap();
+    assert_eq!(result.stats.unused_exemptions, [rules[0].description()]);
+    assert!(result.stats.dead_rules.is_empty());
+    // The evaluator is linked but the rule's function is gone (renamed, inlined): dead.
+    let g = graph(&["perry_runtime::dyn_eval::interp::exec_expr"], &[]);
+    let result = classify(&g, &rules, None).unwrap();
+    assert_eq!(result.stats.dead_rules, [rules[0].description()]);
+    assert!(result.stats.unused_exemptions.is_empty());
+}

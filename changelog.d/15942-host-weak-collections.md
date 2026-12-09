@@ -1,0 +1,1 @@
+- perry-runtime: WeakMap/WeakSet/WeakRef/FinalizationRegistry on the host heap use main's stable-hash weak storage, cleared by the host's weak processing; host-object identity stays stable across collection.

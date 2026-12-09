@@ -189,6 +189,14 @@ fn flush_completely(handle: &mut impl std::io::Write, fd: i32) -> bool {
 /// that handle's buffer first so the two funnels stay in program order.
 pub(super) fn write_stdout(bytes: &[u8]) {
     crate::effect!(host_write, stdio);
+    // An embedded agent's descriptor is its host-given handle.
+    if crate::agent_state::stdio::is_agent() {
+        use std::io::Write;
+        let mut handle = crate::agent_state::stdio::stdout().lock();
+        let _ = handle.write_all(bytes);
+        let _ = handle.flush();
+        return;
+    }
     let stdout = std::io::stdout();
     let mut handle = stdout.lock();
     #[cfg(unix)]
@@ -208,6 +216,14 @@ pub(super) fn write_stdout(bytes: &[u8]) {
 /// Put `bytes` on fd 2. Same contract as [`write_stdout`].
 pub(super) fn write_stderr(bytes: &[u8]) {
     crate::effect!(host_write, stdio);
+    // An embedded agent's descriptor is its host-given handle.
+    if crate::agent_state::stdio::is_agent() {
+        use std::io::Write;
+        let mut handle = crate::agent_state::stdio::stderr().lock();
+        let _ = handle.write_all(bytes);
+        let _ = handle.flush();
+        return;
+    }
     let stderr = std::io::stderr();
     let mut handle = stderr.lock();
     #[cfg(unix)]

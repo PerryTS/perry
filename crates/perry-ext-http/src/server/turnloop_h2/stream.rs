@@ -383,6 +383,7 @@ fn dispatch_request(conn: &mut H2Conn, i: usize) {
     stream.response_handle = response_handle;
 
     super::queue_pending(crate::server::server::HttpPendingRequest {
+        exchange_slot: None,
         server_handle,
         request: crate::server::request::handle_to_pointer_f64(request_handle),
         response: crate::server::request::handle_to_pointer_f64(response_handle),

@@ -100,7 +100,8 @@ unsafe fn accessor_holder(recv: *const ObjectHeader) -> Option<(*const ObjectHea
     let holder = match pid {
         PROTO_ID_NULL => return None,
         PROTO_ID_DEFAULT => {
-            crate::array::object_prototype_addr_if_resolved() as *const ObjectHeader
+            crate::object::prototype_chain::realm_default_prototype_addr(recv as usize)
+                as *const ObjectHeader
         }
         _ => next_from_word(recv, word),
     };

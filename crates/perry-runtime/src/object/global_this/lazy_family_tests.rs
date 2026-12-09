@@ -324,10 +324,13 @@ const B2_LAZY: &[&str] = &[
     "ReadableByteStreamController",
     "ReadableStreamBYOBReader",
     "ReadableStreamBYOBRequest",
+    "WritableStreamDefaultController",
+    "WritableStreamDefaultWriter",
+    "TransformStreamDefaultController",
 ];
 
-/// RSTREAM A2: every Web Streams readable family, the byte-stream ones
-/// included, is an external family: its members are the streams provider's,
+/// RSTREAM A2: every Web Streams family, the byte-stream, writable and
+/// transform ones included, is an external family: its members are the streams provider's,
 /// so no stream code is linked into a program that never reaches one.
 #[test]
 fn readable_stream_families_are_external() {
@@ -338,6 +341,11 @@ fn readable_stream_families_are_external() {
         "ReadableByteStreamController",
         "ReadableStreamBYOBReader",
         "ReadableStreamBYOBRequest",
+        "WritableStream",
+        "WritableStreamDefaultController",
+        "WritableStreamDefaultWriter",
+        "TransformStream",
+        "TransformStreamDefaultController",
     ] {
         let declaration = crate::object::BuiltinConstructorIdentity::for_name(name)
             .unwrap_or_else(|| panic!("{name} is not a builtin constructor"))

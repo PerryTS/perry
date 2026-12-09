@@ -233,8 +233,8 @@ fn parse_blob(b: &[u8], at: &mut usize, out: &mut HashMap<u32, Claim>) -> Option
     Some(*at)
 }
 
-/// Every loaded `.perry_facts` section of the executable.
-fn facts_sections() -> Vec<&'static [u8]> {
+/// The `.perry_facts` section of the program this runtime is linked into.
+pub(crate) fn facts_sections() -> Vec<&'static [u8]> {
     #[cfg(target_os = "linux")]
     {
         linux_section(b".perry_facts").into_iter().collect()
@@ -249,29 +249,14 @@ fn facts_sections() -> Vec<&'static [u8]> {
     }
 }
 
+/// `__DATA,__perry_facts` of the image this runtime is linked into: the
+/// executable for a Perry program, the dylib for a Perry image that carries
+/// its own runtime (dyld's image 0 is then another program's executable).
 #[cfg(target_vendor = "apple")]
 fn apple_section() -> Option<&'static [u8]> {
-    unsafe extern "C" {
-        fn _dyld_get_image_header(idx: u32) -> *const libc::c_void;
-        fn getsectiondata(
-            mhp: *const libc::c_void,
-            segname: *const std::os::raw::c_char,
-            sectname: *const std::os::raw::c_char,
-            size: *mut std::os::raw::c_ulong,
-        ) -> *mut u8;
-    }
-    unsafe {
-        let mh = _dyld_get_image_header(0);
-        if mh.is_null() {
-            return None;
-        }
-        let mut size: std::os::raw::c_ulong = 0;
-        let p = getsectiondata(mh, c"__DATA".as_ptr(), c"__perry_facts".as_ptr(), &mut size);
-        if p.is_null() || size == 0 {
-            return None;
-        }
-        Some(std::slice::from_raw_parts(p, size as usize))
-    }
+    use crate::own_image::{image_section, own_image_header};
+    // SAFETY: the runtime's own image stays loaded while the runtime runs.
+    unsafe { image_section(own_image_header(), c"__DATA", c"__perry_facts") }
 }
 
 /// The main executable's section `name`: section headers from

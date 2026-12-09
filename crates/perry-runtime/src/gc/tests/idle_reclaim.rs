@@ -114,10 +114,12 @@ fn idle_reclaim_runs_a_full_at_the_park_when_owed() {
         0,
         "a productive full resets the backoff"
     );
-    assert_eq!(
+    // The full opens on a copying minor (GCCONC slice 3), which may move it.
+    let _ = rooted;
+    assert_ne!(
         js_shadow_slot_get(0) & POINTER_MASK,
-        rooted,
-        "rooted survivor intact and unmoved"
+        0,
+        "rooted survivor intact"
     );
 
     // Gate 1: activity. Nothing collected since, and this test guard keeps the
@@ -653,7 +655,9 @@ fn work_cap_lets_the_loop_park_while_a_cycle_is_still_open() {
 
     // Still inside the same second: no further work, park again.
     set_test_now_ms(Some(IDLE_RECLAIM_QUIET_MS + 999));
-    assert_eq!(idle_reclaim_park_hook(700), ParkVerdict::Park(700));
+    // The loop parks until the window rotates (1 ms here), not for its whole
+    // budget (IDLEFULL1).
+    assert_eq!(idle_reclaim_park_hook(700), ParkVerdict::Park(1));
     assert_eq!(idle_reclaim_slices(), slices_before + 3);
 
     // A new second: the window rotates and stepping resumes.

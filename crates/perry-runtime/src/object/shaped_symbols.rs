@@ -82,7 +82,7 @@ pub(crate) unsafe fn own_private(obj: *const ObjectHeader, symbol: usize) -> Opt
 /// listed optional with `entry` (so the hole is its absence), its slot is
 /// inline and still the hole, and no later symbol key is present (filling it
 /// keeps the key order OrdinaryOwnPropertyKeys states:
-/// `layout_desc::later_late_key_present`). One slot store; the object stays
+/// `layout_desc::fill_out_of_order`). One slot store; the object stays
 /// on its layout. `false`, having changed nothing, otherwise.
 ///
 /// # Safety
@@ -107,8 +107,9 @@ pub(crate) unsafe fn fill_listed_hole(
     if slot >= object_inline_capacity(obj)
         || object_key_field_at_with_keys(obj, keys.arr(), index, live).bits()
             != crate::value::TAG_HOLE
-        || super::layout_desc::later_late_key_present(
+        || super::layout_desc::fill_out_of_order(
             obj,
+            super::shapes::object_shape_record(obj).map_or(0, |r| r.enum_facts()),
             keys.arr(),
             keys.count(),
             index,
@@ -156,7 +157,7 @@ pub(crate) unsafe fn define_on(
         // A symbol the layout names keeps meeting its fixed slot (§3.3), also
         // when it is defined again after a delete.
         if super::overflow::has_overflow(current) {
-            super::overflow::reattach_fixed(current, symbol.get_nanbox_u64());
+            super::overflow::reattach_fixed(current, symbol.get_nanbox_u64(), entry);
             super::overflow::insert_key_bits(
                 current,
                 symbol.get_nanbox_u64(),
@@ -189,8 +190,9 @@ pub(crate) unsafe fn define_on(
                 )
                 .bits();
                 let later = word == crate::value::TAG_HOLE
-                    && super::layout_desc::later_late_key_present(
+                    && super::layout_desc::fill_out_of_order(
                         current,
+                        super::shapes::object_shape_record(current).map_or(0, |r| r.enum_facts()),
                         keys.arr(),
                         keys.count(),
                         index,
@@ -198,7 +200,7 @@ pub(crate) unsafe fn define_on(
                     );
                 if later {
                     super::overflow::ensure(current);
-                    super::overflow::reattach_fixed(current, symbol.get_nanbox_u64());
+                    super::overflow::reattach_fixed(current, symbol.get_nanbox_u64(), entry);
                     super::overflow::insert_key_bits(
                         current,
                         symbol.get_nanbox_u64(),
@@ -707,3 +709,63 @@ unsafe fn store(obj: *mut ObjectHeader, index: u32, bits: u64) {
         overflow_set(obj as usize, index as usize, bits);
     }
 }
+
+/// The entry of a runtime internal slot (an ECMA-262 internal slot of a
+/// builtin instance): a private entry, never a property, so no property
+/// operation (keys, for-in, JSON, [[Get]], [[Set]], getOwnPropertyNames /
+/// Symbols, copy, clone) sees or replaces it, and non-enumerable.
+pub(crate) const INTERNAL_SLOT_ENTRY: u8 = PRIVATE_ENTRY | key_attrs::ENTRY_NON_ENUMERABLE;
+
+/// Define the internal slot `atom` (a runtime symbol atom) on `obj` with the
+/// value `bits`: a private key of the object's own layout, as
+/// `[[NativePayload]]` is. The layout keeps the slot's storage, so a program
+/// property added later takes a slot after it and never replaces it. The
+/// define roots its operands while it publishes the layout; `obj` is rooted
+/// by the caller and re-read from its handle afterwards.
+///
+/// # Safety
+/// `obj` is a live ordinary object.
+pub(crate) unsafe fn define_internal_slot(
+    obj: *mut ObjectHeader,
+    atom: &'static super::layout_desc::StaticAtom,
+    bits: u64,
+) {
+    let symbol = super::runtime_layouts::runtime_symbol_of_atom(atom)
+        .expect("an internal slot key is a runtime symbol") as usize;
+    assert!(
+        define(obj as usize, symbol, bits, INTERNAL_SLOT_ENTRY),
+        "a newborn takes its internal slot"
+    );
+}
+
+/// Give the keyless newborn behind `obj` the internal slots `atoms`, in
+/// order, each holding `undefined`. They are its first keys, so internal slot
+/// `i` is storage slot `i`: the owner reads and writes it by index (one load,
+/// no key lookup), and the layout is what reserves it. Can collect while a
+/// define publishes the layout; `obj` is re-read from its handle.
+pub(crate) fn define_internal_slots(
+    obj: &crate::gc::RuntimeHandle<'_>,
+    atoms: &[&'static super::layout_desc::StaticAtom],
+) {
+    for (index, &atom) in atoms.iter().enumerate() {
+        obj.with_mut_ptr::<ObjectHeader, _>(|ptr| unsafe {
+            define_internal_slot(ptr, atom, crate::value::TAG_UNDEFINED);
+        });
+        obj.with_mut_ptr::<ObjectHeader, _>(|ptr| unsafe {
+            let keys = object_keys(ptr);
+            debug_assert_eq!(
+                keys.count(),
+                index as u32 + 1,
+                "internal slots are the first keys"
+            );
+            debug_assert_eq!(keys.storage_slot(index as u32), index as u32);
+            debug_assert!(
+                (index as u32) < object_inline_capacity(ptr),
+                "an inline slot"
+            );
+        });
+    }
+}
+
+#[cfg(test)]
+mod internal_slot_tests;

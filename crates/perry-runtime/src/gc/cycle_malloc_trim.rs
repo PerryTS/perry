@@ -268,19 +268,25 @@ pub(crate) const fn mimalloc_purge_available() -> bool {
     cfg!(all(target_pointer_width = "64", feature = "alloc-mimalloc"))
 }
 
-/// Apple and Windows GC blocks are their own regions (`arena/region/apple.rs`,
-/// `arena/region/windows.rs`), so block allocation no longer passes through
+/// GC blocks are their own regions (`arena/region/apple.rs`,
+/// `arena/region/windows.rs`, the Linux reservation in
+/// `arena/region/reservation.rs`), so block allocation does not pass through
 /// mimalloc. mimalloc runs its deferred
 /// purges on its own allocation traffic, and GC block churn used to be much of
 /// it: freed collector and runtime memory then stayed dirty until the next
 /// full collection's [`run_allocator_purge`] (+5 MiB peak footprint on an
 /// Effect workload, where block allocations had been reusing that memory).
+/// On Linux the same holds: the Uint8Array stores and mark-stack pages a
+/// growth-paced full frees stayed resident until the next full whenever the
+/// minors between them did no large malloc traffic of their own (gcstress
+/// bursts: +50-110 MB peak RSS, all of it gone under
+/// `MIMALLOC_PURGE_DELAY=0`).
 ///
 /// Drain those purges when the GC heap grows by a fresh region, at most once
 /// per mimalloc's default purge delay on each thread, so memory freed since
 /// the last drain leaves the footprint before the heap takes new pages.
 /// `PERRY_GC_MALLOC_PURGE=0` disables this along with the cycle purge.
-#[cfg(any(target_vendor = "apple", windows))]
+#[cfg(any(target_vendor = "apple", windows, target_os = "linux"))]
 pub(crate) fn purge_allocator_on_region_growth() {
     thread_local! {
         static LAST_REGION_GROWTH_PURGE: Cell<Option<Instant>> = const { Cell::new(None) };
@@ -302,10 +308,10 @@ pub(crate) fn purge_allocator_on_region_growth() {
 }
 
 /// mimalloc's default `purge_delay`.
-#[cfg(any(target_vendor = "apple", windows))]
+#[cfg(any(target_vendor = "apple", windows, target_os = "linux"))]
 const REGION_GROWTH_PURGE_INTERVAL: Duration = Duration::from_millis(10);
 
-#[cfg(any(target_vendor = "apple", windows))]
+#[cfg(any(target_vendor = "apple", windows, target_os = "linux"))]
 fn region_growth_purge_due(last: &Cell<Option<Instant>>, now: Instant) -> bool {
     if last
         .get()
@@ -317,17 +323,17 @@ fn region_growth_purge_due(last: &Cell<Option<Instant>>, now: Instant) -> bool {
     true
 }
 
-#[cfg(all(test, any(target_vendor = "apple", windows)))]
+#[cfg(all(test, any(target_vendor = "apple", windows, target_os = "linux")))]
 thread_local! {
     static TEST_REGION_GROWTH_PURGE_CHECKS: Cell<usize> = const { Cell::new(0) };
 }
 
-#[cfg(all(test, any(target_vendor = "apple", windows)))]
+#[cfg(all(test, any(target_vendor = "apple", windows, target_os = "linux")))]
 pub(crate) fn test_region_growth_purge_checks() -> usize {
     TEST_REGION_GROWTH_PURGE_CHECKS.with(Cell::get)
 }
 
-#[cfg(all(test, any(target_vendor = "apple", windows)))]
+#[cfg(all(test, any(target_vendor = "apple", windows, target_os = "linux")))]
 mod region_growth_purge_tests {
     use super::*;
 

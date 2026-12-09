@@ -150,6 +150,7 @@ mod native_class_image;
 pub(crate) mod native_compiled_module;
 pub(crate) mod native_module_token;
 mod native_namespace_exports;
+pub(crate) mod new_target;
 #[cfg(test)]
 mod number_exactness_tests;
 mod opts;
@@ -498,7 +499,7 @@ fn lower_module(
         .unwrap_or(&module_prefix);
     let mut strings = StringPool::with_prefix(module_prefix.clone());
     strings.set_thread_literal_callback_prefix(thread_literal_callback_prefix.clone());
-    strings.set_image_literals(opts.output_type != "dylib" && opts.output_type != "staticlib");
+    strings.set_image_literals(permanent_image);
     strings.tdz_binding_names = tdz_names::collect(hir);
     // #5247: install per-module source-location context for the dynamic
     // call-dispatch throw path, but only under `--debug-symbols` (which sets
@@ -1121,6 +1122,7 @@ fn lower_module(
         namespace_v8_specifiers: opts.namespace_v8_specifiers.clone(),
         imported_func_has_rest: opts.imported_func_has_rest,
         imported_func_synthetic_arguments: opts.imported_func_synthetic_arguments,
+        imported_func_rest_and_arguments: opts.imported_func_rest_and_arguments,
         imported_func_return_types: opts.imported_func_return_types,
         func_returns_class: func_returns_class_map,
         method_param_counts,
@@ -1582,7 +1584,7 @@ fn lower_module(
         &closures,
         &module_boxed_vars,
         &cross_module.scope_map,
-        crate::layout_desc::layouts_enabled(&opts.output_type, &triple)
+        crate::layout_desc::layouts_enabled(permanent_image, &triple)
             && crate::target_layout::inline_births_admitted(&triple),
     );
     if collect_births {
@@ -1591,7 +1593,7 @@ fn lower_module(
             &mut strings,
             hir,
             &module_prefix,
-            &opts.output_type,
+            permanent_image,
             &opts.program_layouts,
             opts.is_entry_module,
             &opts.namespace_entries,

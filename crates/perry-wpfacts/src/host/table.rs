@@ -12,7 +12,9 @@
 use perry_hir::realm_manifest::host_surface::{
     self as hs, HostMember, HostMemberKind, HostPrim, HostSurface, StaticRealm,
 };
-use perry_hir::realm_manifest::{RealmEffect, RealmEntry, RealmKind, RealmOwn, RealmOwnValue};
+use perry_hir::realm_manifest::{
+    RealmEffect, RealmEntry, RealmKind, RealmOperand, RealmOwn, RealmOwnValue,
+};
 use std::cell::Cell;
 
 thread_local! {
@@ -29,6 +31,13 @@ pub struct HostTable {
     global_keys: Vec<&'static str>,
     pub(crate) births: Vec<Birth>,
     pub(crate) relations: Vec<Relation>,
+    /// Some interface object declares its [[Construct]] (`HostConstruct`):
+    /// a `super()` can make a program class instance a platform object.
+    pub(crate) constructs: bool,
+    /// The legacy platform objects' indexed and named properties
+    /// (`host::legacy`), by the `I.prototype` of the `I.instance` that
+    /// declares them, sorted.
+    pub(crate) legacy: Vec<super::legacy::Legacy>,
 }
 
 /// Instances a provider creates without a program call (§1.4.3): one
@@ -52,7 +61,7 @@ impl std::fmt::Debug for HostTable {
     }
 }
 
-fn leak(s: String) -> &'static str {
+pub(super) fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
 
@@ -93,6 +102,8 @@ impl HostTable {
         let mut global_proto = None;
         let mut births = Vec::new();
         let mut relations = Vec::new();
+        let mut constructs = false;
+        let mut legacy = Vec::new();
         for s in surfaces {
             for o in &s.objects {
                 let name = leak(o.name.clone());
@@ -112,6 +123,11 @@ impl HostTable {
                     proto: o.parent.as_deref().map(|p| leak(realm_name(p).to_string())),
                     value: None,
                 });
+                if let Some(c) = &o.construct {
+                    entries.push(construct_entry(name, c));
+                    constructs = true;
+                }
+                legacy.extend(super::legacy::Legacy::build(o, &mut entries));
             }
             let holder = leak(format!("{}:%Global%", s.provider));
             for g in &s.globals {
@@ -184,12 +200,15 @@ impl HostTable {
             }
         });
         entries.sort_by(|a, b| a.name.cmp(b.name));
+        legacy.sort_by(|a, b| a.proto.cmp(b.proto));
         HostTable {
             entries,
             global,
             global_keys,
             births,
             relations,
+            constructs,
+            legacy,
         }
     }
 
@@ -216,6 +235,15 @@ impl HostTable {
     pub(crate) fn relation(&self, name: &str) -> Option<&Relation> {
         self.relations.iter().find(|r| r.name == name)
     }
+
+    /// The indexed and named properties the `I.instance` of prototype
+    /// `proto` (`I.prototype`) declares.
+    pub(crate) fn legacy(&'static self, proto: &str) -> Option<&'static super::legacy::Legacy> {
+        self.legacy
+            .binary_search_by_key(&proto, |l| l.proto)
+            .ok()
+            .map(|i| &self.legacy[i])
+    }
 }
 
 /// Installs `t` as this thread's host table until the guard drops.
@@ -230,6 +258,32 @@ impl Drop for Installed {
         CURRENT.with(|c| c.set(self.0));
     }
 }
+
+/// The [[Construct]] of interface object `name` (`HostConstruct`): the
+/// entry `<name>.<construct>`, as an accessor's `P.k.<get>`. Its effects
+/// are the declared ones (the object made is implicit,
+/// `host::effects::construct`); the illegal constructor's are
+/// `returns(never)`.
+fn construct_entry(name: &'static str, c: &hs::HostConstruct) -> RealmEntry {
+    let effects = match c.entry {
+        Some(_) => c.effects.clone(),
+        None => vec![RealmEffect::Returns(RealmOperand::Never)],
+    };
+    RealmEntry {
+        name: leak(format!("{name}.{CONSTRUCT}")),
+        kind: RealmKind::Constructor,
+        births: &[],
+        module: None,
+        facts: "",
+        effects: Box::leak(effects.into_boxed_slice()),
+        own: &[],
+        proto: Some("Function.prototype"),
+        value: None,
+    }
+}
+
+/// The suffix of an interface object's [[Construct]] entry.
+pub(crate) const CONSTRUCT: &str = "<construct>";
 
 /// Own key `m` of `holder`, adding the entries its value references.
 fn own_member(holder: &str, m: &HostMember, out: &mut Vec<RealmEntry>) -> RealmOwn {
@@ -289,7 +343,9 @@ fn own_member(holder: &str, m: &HostMember, out: &mut Vec<RealmEntry>) -> RealmO
     RealmOwn {
         key: leak(m.key.clone()),
         symbol: m.key.starts_with("@@"),
+        unique_symbol: None,
         enumerable: m.attributes & 2 != 0,
+        writable: m.kind != HostMemberKind::Accessor && m.attributes & 1 != 0,
         value,
     }
 }

@@ -55,15 +55,34 @@ fn gs2_shape_skips_fields_it_cannot_spell() {
 }
 
 /// KEEP: a program global the shape spells holds the global object: the
-/// read takes it, and `h.call` runs the global `call`.
+/// read takes it, and `h.call` runs the global `call`. The guard is
+/// `h !== undefined`: the global object is an ordinary object (ECMA-262
+/// 19), `typeof` gives "object" (13.5.1.1), so a `typeof h === "function"`
+/// guard never lets it through (Node: `q.m()` stays 1); rule TYPEOF-CALL
+/// drops it there, rightly.
 #[test]
 fn gs2_spelled_global_holding_the_global_is_kept() {
     let src = format!(
         "{HEAD}g.onwin = g;\n\
          const h = g[\"on\" + ty];\n\
-         if (typeof h === \"function\") h.call(g, q);\nq.m();\n"
+         if (h !== undefined) h.call(g, q);\nq.m();\n"
     );
     assert!(!mono(&calls(&src, "m")), "g.onwin.call is g.call");
+}
+
+/// RED (rule TYPEOF-CALL): the same read behind `typeof h === "function"`:
+/// the global object is no callable, so `h.call` never runs (Node: 1).
+#[test]
+fn gs2_spelled_global_behind_typeof_function_is_dropped() {
+    let src = format!(
+        "{HEAD}g.onwin = g;\n\
+         const h = g[\"on\" + ty];\n\
+         if (typeof h === \"function\") h.call(g, q);\nq.m();\n"
+    );
+    assert!(
+        mono(&calls(&src, "m")),
+        "the global object is not \"function\""
+    );
 }
 
 /// KEEP: a fully unknown key reads every own field of the global object.

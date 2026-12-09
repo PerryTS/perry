@@ -16,19 +16,26 @@ pub(super) fn array_from(m: &mut Model, call: CallId, name: &str) {
         let it = iterate(m, call, vals);
         m.edge(it, fa);
         let ek = m.elem_key();
-        m.cons(vals, Cons::Load { key: ek, dst: fa });
+        m.cons(
+            vals,
+            Cons::Load {
+                key: ek,
+                dst: fa,
+                region: m.thrown,
+            },
+        );
     }
     // A map function is called with each element.
     if let Some(f) = arg(m, call, 1) {
         let ret = m.node_l("from-map");
-        let num = m.node_l("num");
-        m.add_prim(num, prim::NUM);
+        let num = m.prim_src(prim::NUM, "num");
         let call2 = m.calls.len() as CallId;
         if m.solver_call_keyed(
             call,
             (crate::summary::MK_FROM_MAP, 0, 0),
             Some(f),
             CallSite {
+                ordered_spreads: Vec::new(),
                 first_arg_fixed: false,
                 spread_pos: None,
                 this: ThisArg::Undef,
@@ -69,6 +76,7 @@ pub(super) fn array_from(m: &mut Model, call: CallId, name: &str) {
             (crate::summary::MK_FROM_CONSTRUCT, 0, 0),
             Some(this),
             CallSite {
+                ordered_spreads: Vec::new(),
                 first_arg_fixed: false,
                 spread_pos: None,
                 this: ThisArg::Undef,

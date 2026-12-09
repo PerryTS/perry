@@ -70,9 +70,6 @@ pub fn realm_reads_store(m: &Model, t: Tok, key: Key) -> bool {
 /// stdio streams: node's console calls a replaced `process.stdout.write`).
 /// A computed key may name any member.
 pub fn plain_namespace_own_store(m: &Model, t: Tok, key: Key) -> bool {
-    let Key::Named(a) = key else {
-        return false;
-    };
     let TokKind::Builtin(ns) = m.toks[t as usize] else {
         return false;
     };
@@ -91,8 +88,23 @@ pub fn plain_namespace_own_store(m: &Model, t: Tok, key: Key) -> bool {
     {
         return false;
     }
-    let name = &m.atoms[a as usize];
-    !members::realm_read_statics(ns).iter().any(|n| n == name)
+    // A computed key may spell `__proto__` ([[SetPrototypeOf]], not an own
+    // property), or a member the runtime reads by name.
+    if matches!(key, Key::Any(_)) && m.key_may_name_str(key, "__proto__") {
+        return false;
+    }
+    // A builtin module's namespace object: the members perry-runtime reads
+    // by name at run time (`RUNTIME_NAMESPACE_READS`, derived from its code,
+    // `*` for a key the extraction cannot name). A symbol, or any other key
+    // that can spell none of them, is read only by program code.
+    let module_reads = match ns {
+        BuiltinNs::Module(module) => members::namespace_runtime_reads(module),
+        _ => Vec::new(),
+    };
+    !members::realm_read_statics(ns)
+        .iter()
+        .chain(module_reads.iter())
+        .any(|n| *n == "*" || m.key_may_name_str(key, n))
 }
 
 /// R-GLOBAL-NAME: may a store under `key` on the global object `t` write a
@@ -240,6 +252,28 @@ pub fn native_may_be(m: &Model, a: Tok, b: Tok) -> bool {
                 TokKind::BuiltinFn(Native::Member { identity, .. }),
                 TokKind::Builtin(BuiltinNs::ObjectProtoMethod),
             ) => identity.starts_with("Object.prototype."),
+            // Rule R-FAM: a family summary may be each member it denotes,
+            // a summary sharing one, and `ObjectProtoMethod` where one of
+            // its members is `Object.prototype`'s.
+            (TokKind::BuiltinFn(Native::Family(_)), other)
+            | (other, TokKind::BuiltinFn(Native::Family(_))) => {
+                let (fam, oth) =
+                    if matches!(m.toks[a as usize], TokKind::BuiltinFn(Native::Family(_))) {
+                        (a, b)
+                    } else {
+                        (b, a)
+                    };
+                match other {
+                    TokKind::BuiltinFn(Native::Member { identity, .. }) => summary_has(m, fam, identity),
+                    TokKind::BuiltinFn(Native::Family(_)) => summary_natives(m, fam).iter().any(|n| {
+                        matches!(n, Native::Member { identity, .. } if summary_has(m, oth, identity))
+                    }),
+                    TokKind::Builtin(BuiltinNs::ObjectProtoMethod) => summary_natives(m, fam).iter().any(|n| {
+                        matches!(n, Native::Member { identity, .. } if identity.starts_with("Object.prototype."))
+                    }),
+                    _ => false,
+                }
+            }
             _ => false,
         }
 }

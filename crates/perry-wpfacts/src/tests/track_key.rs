@@ -229,11 +229,16 @@ fn builtin_function_text_has_no_way() {
 // the concatenation used the form (the widening, not the gate, decides).
 #[test]
 fn unknown_code_widens_the_native_form() {
+    // No longer: the native form is `Function.prototype.toString`'s, a
+    // final read (DEC 250: the runtime refuses every write that would
+    // change it), and foreign code whole program writes no builtin
+    // prototype (P-N1). So unknown code run beside the key leaves it one of
+    // `.position` / `[native code] }`: never a field of `h`.
     let tail = format!(
         "const g: any = {{ position: () => external( 1 ) }}; g[ p.propertyName ](); {SUFKEY}"
     );
     let v = recv(&prog(SAN, OBJ, "", &tail), "q");
-    assert!(v.iter().any(|x| x == "B"), "{v:?}");
+    assert!(!v.iter().any(|x| x == "B"), "{v:?}");
 }
 
 // A program `Object.prototype.toString` returning a text with `.`: the

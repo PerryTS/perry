@@ -76,6 +76,11 @@ impl Model {
                     }
                 }
             }
+            Cons::DeleteSym { reason } => {
+                for &t in toks {
+                    self.mark_hard_walk(t, Hard::E7Delete, reason, true, false);
+                }
+            }
             Cons::DeleteEnumWhen { t, key, reason } => {
                 if !toks.is_empty() || prim != 0 {
                     match key {
@@ -92,6 +97,7 @@ impl Model {
                 site,
                 subj,
                 region,
+                copy,
             } => {
                 // FORIN1: a key that holds String constants only (a shared
                 // for-in run over the keys `for_in_keys` lists,
@@ -140,15 +146,31 @@ impl Model {
                                 src,
                                 site,
                                 from: None,
+                                copy: copy.map(|key| SameCopy {
+                                    idx: n,
+                                    key,
+                                    origin: None,
+                                }),
                             },
                         ),
                         None => self.enum_key_any(o, src, site),
                     }
                 }
             }
-            Cons::EnumKeyStore { o, src, site, from } => {
-                self.enum_key_store(n, o, src, site, from, toks, prim)
-            }
+            Cons::EnumKeyStore {
+                o,
+                src: _,
+                site,
+                from,
+                copy: Some(c),
+            } => self.forin_copy_store(o, site, from, c, toks, prim),
+            Cons::EnumKeyStore {
+                o,
+                src,
+                site,
+                from,
+                copy: None,
+            } => self.enum_key_store(o, src, site, from, toks, prim),
             Cons::EnumKeyAny { o, src, site } => {
                 if !toks.is_empty() || prim != 0 {
                     if super::own_read::enum_diag() {

@@ -152,7 +152,7 @@ pub extern "C" fn js_with_implicit_read(value: f64, name: f64) -> f64 {
         // present and must read back `undefined` rather than mis-throw. Only a
         // name that exists nowhere on the global is the spec ReferenceError
         // (`var o = {foo:1}; with (o) { foo = 42; } foo` — with/12.10-0-7).
-        let g = crate::object::js_get_global_this();
+        let g = crate::object::js_get_global_binding_object();
         if js_is_truthy(crate::object::js_object_has_property(g, name)) != 0 {
             // #6943: `js_string_coerce` allocates for every non-heap-string
             // name, so it can trigger a GC that **evacuates**. `gptr` — the

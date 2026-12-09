@@ -157,6 +157,12 @@ fn call_site_object(index: i32) -> *mut crate::object::ObjectHeader {
     obj
 }
 
+// node:util.getCallSites (node:sys is the same module object): the options
+// object, in either position, is read for `sourceMap` (an ordinary [[Get]];
+// frameCount is only type-checked, never coerced), and nothing of the
+// program's is kept or called. The result is a fresh array of fresh ordinary
+// records, each with the six data fields `call_site_object` defines.
+crate::realm_decl! { "node:sys.getCallSites", effects = { reads(field(arg(0), sourceMap)); reads(field(arg(1), sourceMap)); stores(fresh); returns(fresh(Array.prototype, elems = [fresh(Object.prototype, fields = {functionName: prim(str), scriptId: prim(str), scriptName: prim(str), lineNumber: prim(num), columnNumber: prim(num), column: prim(num)})])) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_util_get_call_sites(frame_count_or_options: f64, options: f64) -> f64 {
     let (frame_count, _options) = resolve_args(frame_count_or_options, options);

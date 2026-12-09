@@ -221,8 +221,19 @@ pub(crate) fn is_function_prototype_object_value(value: f64) -> bool {
     if !jv.is_pointer() {
         return false;
     }
-    let addr = (value.to_bits() & crate::value::POINTER_MASK) as usize;
-    addr != 0 && addr == crate::array::function_prototype_addr()
+    is_function_prototype_addr((value.to_bits() & crate::value::POINTER_MASK) as usize)
+}
+
+/// Whether the object at `addr` is the %Function.prototype% of its own realm:
+/// the agent realm's memoized intrinsic, or the one a native host realm that
+/// owns `addr` names (the agent's slot is empty or another realm's there, so
+/// it alone would call a host realm's Function.prototype an ordinary object).
+#[inline]
+pub(crate) fn is_function_prototype_addr(addr: usize) -> bool {
+    addr != 0
+        && (addr == crate::array::function_prototype_addr()
+            || crate::object::class_value::host_function_prototype(addr)
+                .is_some_and(|proto| crate::value::js_nanbox_get_pointer(proto) as usize == addr))
 }
 
 /// This realm's intrinsic `%<name>.prototype%`, or `undefined` when `name`
@@ -313,7 +324,17 @@ pub(crate) fn is_array_prototype_method_value(value: f64, method: &str) -> bool 
     if proto_ptr.is_null() {
         return false;
     }
-    let key = crate::string::js_string_from_bytes(method.as_ptr(), method.len() as u32);
+    // The name's atom when it has one, else a string: the name is a call
+    // site's text, which may be runtime data, so no atom is minted for it.
+    let name = method.as_bytes();
+    let hash = crate::object::key_bytes_hash(name.as_ptr(), name.len());
+    let key = match crate::string::atom_lookup(name, hash) {
+        // SAFETY: the table answers with a live string.
+        Some(atom) if unsafe { crate::string::is_property_atom(atom) } => {
+            atom as *mut crate::StringHeader
+        }
+        _ => crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32),
+    };
     let canonical = super::super::js_object_get_field_by_name_f64(proto_ptr, key);
     let canonical_jv = crate::value::JSValue::from_bits(canonical.to_bits());
     if !canonical_jv.is_pointer() {

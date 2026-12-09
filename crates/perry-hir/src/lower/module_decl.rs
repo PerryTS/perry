@@ -125,7 +125,8 @@ pub(crate) fn lower_module_decl(
                         continue;
                     }
                     let id = ctx.define_local(local.clone(), Type::Any);
-                    module.init.push(Stmt::Let { lexical: false,
+                    module.init.push(Stmt::Let {
+                        lexical: false,
                         byte_offset: import_decl.span.lo.0,
                         id,
                         name: local,
@@ -848,14 +849,6 @@ pub(crate) fn lower_module_decl(
                                                             Some("Socket")
                                                         }
                                                         ("dgram", "createSocket") => Some("Socket"),
-                                                        // node:http server (issue #577) — `http.createServer(...)`
-                                                        // returns an HttpServer handle whose `.listen(...)` /
-                                                        // `.close()` / `.address()` / `.on(...)` dispatches via
-                                                        // the ("http", true, *) class_filter=Some("HttpServer")
-                                                        // entries in NATIVE_MODULE_TABLE.
-                                                        ("http", "createServer") => {
-                                                            Some("HttpServer")
-                                                        }
                                                         ("https", "createServer") => {
                                                             Some("HttpsServer")
                                                         }
@@ -937,9 +930,6 @@ pub(crate) fn lower_module_decl(
                                         let factory_class: Option<&'static str> = ctx
                                             .lookup_native_module(func_name)
                                             .and_then(|(m, method)| match (m, method) {
-                                                ("http", Some("createServer")) => {
-                                                    Some("HttpServer")
-                                                }
                                                 ("https", Some("createServer")) => {
                                                     Some("HttpsServer")
                                                 }
@@ -1239,7 +1229,8 @@ pub(crate) fn lower_module_decl(
                                 ctx.define_local(name.clone(), ty.clone())
                             };
                             ctx.record_local_source_span(id, decl.name.span());
-                            module.init.push(Stmt::Let { lexical: false,
+                            module.init.push(Stmt::Let {
+                                lexical: false,
                                 byte_offset: decl.span.lo.0,
                                 id,
                                 name: name.clone(),
@@ -1326,7 +1317,8 @@ pub(crate) fn lower_module_decl(
                                 ctx.define_local(name.clone(), ty.clone())
                             };
                             ctx.record_local_source_span(id, decl.name.span());
-                            module.init.push(Stmt::Let { lexical: false,
+                            module.init.push(Stmt::Let {
+                                lexical: false,
                                 byte_offset: decl.span.lo.0,
                                 id,
                                 name: name.clone(),
@@ -2011,7 +2003,8 @@ pub(crate) fn lower_module_decl(
             } else {
                 // For other expressions (closures, calls, etc.), create a synthetic "default" variable
                 let id = ctx.define_local("default".to_string(), Type::Any);
-                module.init.push(Stmt::Let { lexical: false,
+                module.init.push(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id,
                     name: "default".to_string(),

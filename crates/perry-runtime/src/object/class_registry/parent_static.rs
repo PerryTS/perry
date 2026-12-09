@@ -135,8 +135,7 @@ pub(crate) fn register_class_parent_dynamic(
     // own class object (`js_class_evaluation_object_with_parent`) and records
     // nothing template-keyed, so the template's heritage stays the first
     // evaluation's however many evaluations follow.
-    let first_evaluation =
-        super::super::class_value::class_value_is_first_evaluation(class_id);
+    let first_evaluation = super::super::class_value::class_value_is_first_evaluation(class_id);
     let template_heritage = publish_shared || !first_evaluation;
     // The definition that records the template's own heritage: the template
     // of a class that is not a first evaluation, or the first evaluation's
@@ -171,8 +170,7 @@ pub(crate) fn register_class_parent_dynamic(
             });
         }
     }
-    if publish_template && parent_value.to_bits() != crate::value::TAG_UNDEFINED
-    {
+    if publish_template && parent_value.to_bits() != crate::value::TAG_UNDEFINED {
         super::super::class_value::definition_parent_if_minted(class_id, parent_value);
     }
     // A globalThis builtin constructor closure is a valid superclass
@@ -1656,8 +1654,15 @@ pub unsafe extern "C" fn js_class_static_method_call(
     // In particular, this is observable when code deliberately probes a class
     // with an unknown method inside `assert.throws`.
     // A class inherits `Object.prototype` through `Function.prototype`; with
-    // no static of that name on its chain, these two are the builtins.
-    if matches!(name, "hasOwnProperty" | "propertyIsEnumerable") {
+    // no static of that name on its chain, these two are the builtins. A
+    // class whose chain ends in null through functions (it, or a parent
+    // class, was relinked to null) inherits neither: the Get above was
+    // `undefined`, and the call throws below.
+    if matches!(name, "hasOwnProperty" | "propertyIsEnumerable")
+        && !crate::closure::closure_chain_ends_in_null(
+            (receiver.to_bits() & crate::value::POINTER_MASK) as usize,
+        )
+    {
         let key = if args_len >= 1 && !args_ptr.is_null() {
             *args_ptr
         } else {

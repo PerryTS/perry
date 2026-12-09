@@ -913,7 +913,10 @@ pub(super) fn callable(
         .and_then(|family| family.get("no_prototype"))
             == Some(&Value::Bool(true));
     if no_prototype && facts.instance.is_some() {
-        return Err(format!("{}: a no_prototype family has no instance", facts.name));
+        return Err(format!(
+            "{}: a no_prototype family has no instance",
+            facts.name
+        ));
     }
     if facts.births.contains(&prototype)
         || (kind == "constructor" && facts.births.contains(&instance))
@@ -949,8 +952,7 @@ pub(super) fn callable(
     // A built-in getter or setter is not a constructor (ECMA-262 10.3, 10.4.1):
     // it has no [[Construct]] and no own `prototype`. Its body says so
     // (FN_NON_CONSTRUCTOR), so the runtime and this declaration agree.
-    if matches!(kind, "getter" | "setter") && keys.iter().any(|k| k.string() == Some("prototype"))
-    {
+    if matches!(kind, "getter" | "setter") && keys.iter().any(|k| k.string() == Some("prototype")) {
         return Err(format!(
             "{}: a built-in getter/setter is not a constructor; give its body FN_NON_CONSTRUCTOR \
              and drop constructible",

@@ -1090,6 +1090,7 @@ pub(crate) unsafe fn array_has_raw_f64_layout_or_holes(arr: *const ArrayHeader) 
 /// apply (TAG_HOLE is a non-pointer sentinel).
 #[inline]
 pub(crate) unsafe fn note_array_hole_fill_slot(arr: *mut ArrayHeader, index: usize) {
+    crate::gc::satb_pre_store(array_elements_ptr(arr).add(index) as *const u64);
     // GC_STORE_AUDIT(BARRIERED): TAG_HOLE sentinel store, layout-noted and barriered below.
     std::ptr::write(array_elements_ptr(arr).add(index), crate::value::TAG_HOLE);
     super::ek_note_slot(arr, index, crate::value::TAG_HOLE);

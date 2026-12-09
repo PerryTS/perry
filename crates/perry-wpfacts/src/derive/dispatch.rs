@@ -197,10 +197,7 @@ pub(crate) fn agree(sites: &mut [SiteFacts]) {
 }
 
 pub(crate) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConfig) {
-    if cfg.unit
-        || pf.stats.aborted
-        || !elide_enabled()
-    {
+    if cfg.unit || pf.stats.aborted || !elide_enabled() {
         return;
     }
     // Witness routes and sabotage can still use lookup elisions, but cannot

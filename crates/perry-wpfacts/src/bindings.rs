@@ -473,10 +473,6 @@ pub struct BindingFacts {
     /// Numbers with the same elements (`const_arrays::collect`): index `i`
     /// reads the Number with bits `const_elems[i]`, for the whole program.
     pub const_elems: Option<Vec<u64>>,
-    /// It may hold a String, and every String it holds is the value of a
-    /// program string literal (`literal_strings`): born shared, never
-    /// appended to in place.
-    pub literal_strings: bool,
     /// Every value it holds is `true` or `false` (`booleans`): the slot's
     /// word is `TAG_TRUE` or `TAG_FALSE`.
     pub booleans: bool,
@@ -533,13 +529,7 @@ pub(crate) fn owner_metadata_written(m: &Model, tm: u32) -> bool {
     }) {
         return true;
     }
-    m.writers.keys().any(|(owner, key)| {
-        let key = &m.atoms[*key as usize];
-        *owner == tm
-            && key != crate::model::NUM_KEY
-            && key != crate::model::ELEM
-            && !crate::solve::numeric_key(key)
-    })
+    m.tmpls.get(tm as usize).is_some_and(|t| t.named_writes)
 }
 
 pub(crate) fn sealed_owner(m: &Model, t: u32) -> Option<(u32, u8)> {
@@ -738,7 +728,7 @@ pub struct ModuleBindings {
     /// codegen keys them and by the method name, with what the solve proves
     /// of the receiver's values at every copy (`method_sites::TYPED_ARRAY`).
     /// Sorted.
-    pub method_sites: Vec<(perry_hir::folded_call::Site, String, u8)>,
+    pub method_sites: Vec<(perry_hir::folded_call::Site, String, u16)>,
     pub quiet_elements: Vec<u32>,
     pub primitive_reads: Vec<(u32, String)>,
     pub primitive_elements: Vec<u32>,
@@ -990,7 +980,6 @@ fn facts_of(g: &Gen, nodes: &[NodeId]) -> BindingFacts {
     out.const_length = const_length(m, nodes);
     out.bodies = bodies_with_contracts(g, nodes);
     out.class_object = class_object_of(m, nodes);
-    out.literal_strings = crate::literal_strings::holds(m, nodes);
     out.booleans = crate::booleans::holds(m, nodes);
     out.nullish_booleans = crate::booleans::holds_or_nullish(m, nodes);
     out.rep = match arr_rep(m, nodes) {

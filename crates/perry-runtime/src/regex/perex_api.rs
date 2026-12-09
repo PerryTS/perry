@@ -637,7 +637,9 @@ pub(crate) fn execute_rooted_observed(
     reuse: Option<&Reuse<'_, '_>>,
     legacy: Option<&RuntimeHandle<'_>>,
 ) -> Result<Option<ExecMatch>, EngineError> {
-    execute_rooted_output(receiver, input, output, FullOutput, budget, memory, poll, reuse, legacy)
+    execute_rooted_output(
+        receiver, input, output, FullOutput, budget, memory, poll, reuse, legacy,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

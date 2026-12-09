@@ -36,10 +36,8 @@ impl<'a> Gen<'a> {
             Expr::LocalGet(id) => match self.for_binding {
                 Some((m, l, n)) if m == mi && l == *id => n,
                 _ => {
-                    let n = match self.narrowed_read(mi, *id) {
-                        Some(n) => n,
-                        None => self.local(mi, *id),
-                    };
+                    // Rule WEB: the read's def-use web (`gen/webs.rs`).
+                    let n = self.local_read(mi, crate::r#gen::webs::Site::expr(e), *id);
                     self.region_read(fx, n)
                 }
             },
@@ -55,32 +53,44 @@ impl<'a> Gen<'a> {
                 self.prim_node(prim::UNDEF)
             }
             Expr::LocalSet(id, v) => {
+                // A method's home binding written apart from its declaration
+                // (the generator transform splits `let __perry_method_home =
+                // ClassMethodHome` of an async or generator method into a
+                // hoisted box and this write): `super` in the step closure
+                // names the same home as in the method (ECMA-262 10.2.5
+                // MakeMethod, 13.3.7.1).
+                if let (Expr::ClassMethodHome { .. }, Some(tm)) = (v.as_ref(), fx.class) {
+                    self.class_homes.insert((mi, *id), tm);
+                }
                 if matches!(v.as_ref(), Expr::Array(x, _) if x.is_empty()) {
                     self.direct_arr = Some(crate::records::ArrBirth::Local(mi, *id));
                 }
                 let vn = self.expr_zs(fx, v);
                 self.direct_arr = None;
                 let vn = self.live_gate(fx, vn);
-                let l = self.local_write(mi, *id);
-                match fx.guard {
-                    Some((t, test)) => self.m.cons(
-                        t,
-                        Cons::Guard {
-                            test,
-                            from: vn,
-                            dst: l,
-                        },
-                    ),
-                    None => self.m.edge(vn, l),
+                for l in self.local_def(mi, crate::r#gen::webs::Site::expr(e), *id) {
+                    match fx.guard {
+                        Some((t, test)) => self.m.cons(
+                            t,
+                            Cons::Guard {
+                                test,
+                                from: vn,
+                                dst: l,
+                            },
+                        ),
+                        None => self.m.edge(vn, l),
+                    }
                 }
                 self.narrowed_write(mi, *id, vn);
                 self.last_local_set = Some((mi, *id, vn, fx.guard));
+                self.last_local_set_web = self.def_web(mi, crate::r#gen::webs::Site::expr(e), *id);
                 vn
             }
             Expr::ScopedTemp { id, value, body } => {
                 let vn = self.expr_zs(fx, value);
-                let l = self.local(mi, *id);
-                self.m.edge(vn, l);
+                for l in self.local_decl_def(mi, crate::r#gen::webs::Site::expr(e), *id) {
+                    self.m.edge(vn, l);
+                }
                 self.narrowed_write(mi, *id, vn);
                 self.expr_zs(fx, body)
             }

@@ -22,11 +22,7 @@ use crate::builtins::*;
 /// (owner rule 2026-11-29, `PROGRAM_GLOBAL_KEY`). Whole-program solves only.
 pub(crate) fn global_declared_unwritten(m: &Model, t: Tok, a: Atom) -> bool {
     use perry_hir::realm_manifest::RealmOwnValue;
-    if m.unit_mode
-        || m.unseen_module_runs
-        || m.is_private_atom(a)
-        || !global_object(m, t)
-    {
+    if m.unit_mode || m.unseen_module_runs || m.is_private_atom(a) || !global_object(m, t) {
         return false;
     }
     let name = m.atoms[a as usize].as_str();
@@ -203,6 +199,114 @@ pub(crate) fn program_fn_chain_member(m: &Model, t: Tok, a: Atom) -> Option<bool
         None => Some(false),
         Some(_) => None,
     }
+}
+
+/// FLOOR5A: does the [[Get]] of key `a` on the function value `t` read the
+/// realm method `%Object.prototype%` holds, with nothing on the way able to
+/// hold `a`? A function object (a program function of any body kind, a
+/// bound function, a class object, a builtin method value) is an ordinary
+/// object whose own keys are `length`, `name`, `prototype` and what the
+/// program stores (10.2.9, 10.2.8, 10.2.5; 10.3.4 for a builtin, 10.4.1.3
+/// for a bound one). Its [[Prototype]] is the intrinsic prototype of its
+/// kind (10.2.3 OrdinaryFunctionCreate step 1: %Function.prototype%,
+/// %AsyncFunction.prototype%, %GeneratorFunction.prototype%,
+/// %AsyncGeneratorFunction.prototype%); a bound function's is its root
+/// target's (10.4.1.3 step 2), a class's is its parent class or
+/// %Function.prototype% (15.7.14 ClassDefinitionEvaluation step 8). The
+/// realm's declared chain from that intrinsic prototype finds `a` first on
+/// `Object.prototype` (`realm_chain_find`), which holds it as a method
+/// (`object_proto_method`). No store, accessor, escape, hard operation or
+/// relink reached `a` on `t` or on a class of its parent chain
+/// (`builtin_value_untouched`; no static method `a`, no per-evaluation
+/// class). OrdinaryGet (10.1.8.1) then climbs to `%Object.prototype%` and
+/// reads the realm's method. The caller adds that no builtin prototype is
+/// written under `a` (`object_proto_unwritten`, `builtin_protos_unwritten`).
+/// Unknown code holding the realm and interpreted code refuse.
+pub(crate) fn fn_object_proto_member(m: &Model, t: Tok, a: Atom) -> bool {
+    if m.unit_mode || m.unseen_builtin_writer() || m.is_private_atom(a) {
+        return false;
+    }
+    let name = m.atoms[a as usize].as_str();
+    if !members::object_proto_method(name) || matches!(name, "length" | "name" | "prototype") {
+        return false;
+    }
+    fn_chain_lacks(m, t, a, name, &mut Vec::new())
+}
+
+/// [`fn_object_proto_member`] on the function value `t` and the class
+/// objects of its parent chain (`seen`: the classes already walked).
+fn fn_chain_lacks(m: &Model, t: Tok, a: Atom, name: &str, seen: &mut Vec<Tok>) -> bool {
+    use perry_hir::fn_proto::FnProtoKind as K;
+    if !builtin_value_untouched(m, t, a) {
+        return false;
+    }
+    let kind = match &m.toks[t as usize] {
+        TokKind::Func(..) | TokKind::Bound(_) => {
+            let root = bound_root(m, t);
+            let TokKind::Func(f, _) = m.toks[root as usize] else {
+                return false;
+            };
+            let fi = &m.funcs[f as usize];
+            let root_chain_kept = root == t
+                || (!m.super_relink.contains(&root)
+                    && !m.is_escaped(root)
+                    && !m.hard.contains_key(&root));
+            match fi.proto {
+                Some(kind) if !fi.gen_step() && root_chain_kept => kind,
+                _ => return false,
+            }
+        }
+        TokKind::BuiltinFn(Native::Member { .. }) if m.native_property(t, name).is_none() => {
+            K::Function
+        }
+        TokKind::ClassObj(tm) => {
+            let tmpl = &m.tmpls[*tm as usize];
+            if tmpl.per_evaluation || tmpl.static_methods.contains(&a) {
+                return false;
+            }
+            // Its [[Prototype]]: the parent class, or %Function.prototype%
+            // for a class without heritage (`proto_node` seeds its token).
+            let Some(protos) = m.proto_node.get(&t).map(|&pn| &m.nodes[pn as usize]) else {
+                return false;
+            };
+            if protos.prim != 0 || protos.pts.is_empty() {
+                return false;
+            }
+            for p in protos.pts.to_sorted() {
+                let lacks = match &m.toks[p as usize] {
+                    TokKind::NativeProto(n, _) => n == "Function",
+                    TokKind::ClassObj(_) if seen.contains(&p) => true,
+                    TokKind::ClassObj(_) => {
+                        seen.push(p);
+                        fn_chain_lacks(m, p, a, name, seen)
+                    }
+                    // A built-in constructor parent (`extends Array`): its
+                    // described statics and constructor chain end at
+                    // %Function.prototype% without the key, and the program
+                    // never touched the key on it.
+                    TokKind::Builtin(ns) => {
+                        members::ns_ctor_lacks(*ns, name) && builtin_value_untouched(m, p, a)
+                    }
+                    _ => false,
+                };
+                if !lacks {
+                    return false;
+                }
+            }
+            K::Function
+        }
+        _ => return false,
+    };
+    let start = match kind {
+        K::Function => "Function.prototype",
+        K::Async => "%AsyncFunctionPrototype%",
+        K::Generator => "%GeneratorFunctionPrototype%",
+        K::AsyncGenerator => "%AsyncGeneratorFunctionPrototype%",
+    };
+    members::realm_entry(start).is_some_and(|e| {
+        matches!(members::realm_chain_find(e, name),
+            members::RealmFind::Own(_, holder) if holder.name == "Object.prototype")
+    })
 }
 
 /// No store, accessor, `__proto__` store, escape or hard operation reaches

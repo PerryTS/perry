@@ -23,3 +23,5 @@ pub const HTTP_CLIENT_PARSER: u32 = 0xFFFF_2431;
 /// node:http's server-side `IncomingMessage`: an ordinary Readable carrying
 /// the parsed request as its payload (HTTP/1 server requests).
 pub const HTTP_SERVER_INCOMING_MESSAGE: u32 = 0xFFFF_2437;
+/// Native scalar state of the private child of a node:http.Server.
+pub const HTTP_SERVER_STATE: u32 = 0xFFFF_243F;

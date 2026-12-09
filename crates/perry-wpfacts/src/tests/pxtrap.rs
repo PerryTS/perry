@@ -117,7 +117,8 @@ fn pxtrap_proxy_getter_is_called_by_the_read() {
 const GOPD_OUT: &str =
     "getOwnPropertyDescriptor(t: any, k: any) { external(payload); return undefined; }";
 const PROTO_OUT: &str = "getPrototypeOf(t: any) { external(payload); return null; }";
-const DEFINE_OUT: &str = "defineProperty(t: any, k: any, d: any) { external(payload); return true; }";
+const DEFINE_OUT: &str =
+    "defineProperty(t: any, k: any, d: any) { external(payload); return true; }";
 
 /// Rule PXNT: `Object.prototype`'s methods read under a computed key
 /// (`BuiltinNs::ObjectProtoMethod`) called with a Proxy `this` are each
@@ -125,7 +126,7 @@ const DEFINE_OUT: &str = "defineProperty(t: any, k: any, d: any) { external(payl
 /// `toString` the get trap of @@toStringTag, `__lookupGetter__` the
 /// getOwnPropertyDescriptor and getPrototypeOf traps (RED on base: PXESC of
 /// rule nativethis).
-const NT_OP: &str = "const s: string = String(Math.random());\nconst f: any = ({} as any)[s];\nconsole.log(f.call(px, \"a\"));";
+const NT_OP: &str = "const s: string = String(process.argv[2]);\nconst f: any = ({} as any)[s];\nconsole.log(f.call(px, \"a\"));";
 
 #[test]
 fn pxnt_object_proto_methods_run_the_gopd_trap() {
@@ -150,13 +151,16 @@ const XDECL: &str = "declare function js_object_define_getter(o: any, k: any, f:
 
 #[test]
 fn pxannexb_define_runs_the_define_property_trap() {
-    let op = format!("{XDECL}js_object_define_getter(px, \"g\", function (this: any) {{ return 1; }});");
+    let op =
+        format!("{XDECL}js_object_define_getter(px, \"g\", function (this: any) {{ return 1; }});");
     pxtrap("{ a: payload }", "{ a: 1 }", DEFINE_OUT, &op);
 }
 
 #[test]
 fn pxannexb_define_passes_the_getter_in_the_descriptor() {
-    let op = format!("{XDECL}js_object_define_getter(px, \"g\", function (this: any) {{ return payload; }});");
+    let op = format!(
+        "{XDECL}js_object_define_getter(px, \"g\", function (this: any) {{ return payload; }});"
+    );
     expect("{ a: 1 }", "const h: any = {};", &op, true);
     let trap = "const h: any = { defineProperty(t: any, k: any, d: any) { external(d.get); return true; } };";
     expect("{ a: 1 }", trap, &op, false);

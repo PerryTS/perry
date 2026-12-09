@@ -99,16 +99,11 @@ pub(crate) unsafe fn try_call_key(
     }
     let args = RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
     let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
-    Some(
-        match crate::object::host_global::invoke_function(
-            method.get_nanbox_f64(),
-            receiver.get_nanbox_f64(),
-            &args,
-        ) {
-            Ok(value) => value,
-            Err(reason) => crate::exception::throw_open(reason),
-        },
-    )
+    Some(crate::object::host_global::call_function(
+        method.get_nanbox_f64(),
+        receiver.get_nanbox_f64(),
+        &args,
+    ))
 }
 pub(crate) fn is_constructor_identity(identity: Identity) -> bool {
     identity == Identity::RegExp

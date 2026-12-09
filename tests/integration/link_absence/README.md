@@ -21,7 +21,8 @@ absent: fixed-record ABI anchors preserve compiler emission, not final-link
 liveness. `scripts/check_runtime_symbols.sh` separately requires those ABI
 exports in the runtime archive, so native callers can still link them.
 `without_regex.ts` checks literal replacement, callbacks, custom
-symbol methods and UTF-16 splitting with no regex install. Deserializers that can
+symbol methods, proxies and UTF-16 splitting with neither the regex engine nor
+its Unicode membership install. Deserializers that can
 receive a RegExp from another program (V8, IPC and workers) select that install. Every runtime hook in `stdlib_installs.rs::RUNTIME_INSTALLS` must
 have a positive fixture. Each fixture declares its hook and symbol prefixes;
 explicit unhooked fixtures say `none (no hook yet)`. Prefixes match demangled

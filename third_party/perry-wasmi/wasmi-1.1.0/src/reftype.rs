@@ -2,9 +2,7 @@ use crate::{
     collections::arena::ArenaIndex,
     core::{ReadAs, UntypedVal, WriteAs},
     store::Stored,
-    AsContextMut,
-    Func,
-    StoreContext,
+    AsContextMut, Func, StoreContext,
 };
 use alloc::boxed::Box;
 use core::{any::Any, mem, num::NonZeroU32};
@@ -89,7 +87,9 @@ impl ExternRefEntity {
 
     /// Drops a proven-unreachable native payload, without recycling its index.
     #[cfg(feature = "perry-native-memory")]
-    pub(crate) fn perry_reclaim_unreachable(&mut self) { self.inner = Box::new(()); }
+    pub(crate) fn perry_reclaim_unreachable(&mut self) {
+        self.inner = Box::new(());
+    }
 
     /// Returns a shared reference to the external object.
     pub fn data(&self) -> &dyn Any {

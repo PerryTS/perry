@@ -1388,12 +1388,29 @@ pub(crate) fn handle_to_pointer_f64(handle: i64) -> f64 {
 // #4904: standalone `new http.IncomingMessage(socket)` support
 // ============================================================================
 
-/// `new http.IncomingMessage(socket)` — construct a standalone message not
-/// attached to any live connection. Node keeps the constructor argument
-/// verbatim on `req.socket` / `req.connection` and leaves the parse-state
-/// fields empty.
+// `new http.IncomingMessage(socket)`: a message attached to no connection,
+// born on the request layout under `IncomingMessage.prototype`; node's
+// constructor fills its slots (`socket` / `connection` = the argument
+// verbatim, the parse-state fields empty). After Readable initialization it
+// compares the socket's highWaterMark with the one on the new stream state.
+perry_ffi::realm_decl! {
+    "node:http.IncomingMessage", effects = {
+        reads(field(arg(0), readableHighWaterMark));
+        identity(field(arg(0), readableHighWaterMark));
+        identity(field(field(result, _readableState), highWaterMark));
+        returns(born(INCOMING_MESSAGE, proto = "node:http.IncomingMessage.prototype"))
+    }
+}
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_incoming_message_standalone_new(socket: f64) -> i64 {
+    let im = standalone_message();
+    let message = unsafe { super::request_payload::standalone(im, socket) };
+    (message.to_bits() & super::types::PTR_MASK) as i64
+}
+
+/// The message state of a request no connection made
+/// (`new IncomingMessage(socket)`, `super(socket)`).
+pub(crate) fn standalone_message() -> IncomingMessage {
     crate::server::ensure_gc_scanner_registered();
     let mut im = IncomingMessage::new(
         String::new(),
@@ -1405,8 +1422,7 @@ pub extern "C" fn js_node_http_incoming_message_standalone_new(socket: f64) -> i
         0,
     );
     im.standalone = true;
-    im.socket_value = socket;
-    register_handle(im)
+    im
 }
 
 /// `req.socket` / `req.connection` read override. `None` means the request
@@ -1677,30 +1693,41 @@ mod add_header_line_tests {
         assert_eq!(parsed[":path"], "/probe?x=1");
     }
 
-    #[test]
-    fn standalone_socket_assignment_aliases() {
-        // `new http.IncomingMessage()` then `req.connection = v` must read
-        // back through both `socket` and `connection` (#4904).
-        let handle = js_node_http_incoming_message_standalone_new(f64::from_bits(
-            crate::server::types::TAG_UNDEFINED,
-        ));
-        assert!(incoming_socket_override(handle).is_some());
-        let marker = 1234.5_f64;
-        assert!(incoming_socket_assign(handle, marker));
-        assert_eq!(incoming_socket_override(handle), Some(marker));
-        perry_ffi::drop_handle(handle);
+    /// The runtime and the http module as a program that imports it has
+    /// them: the constructor bag the birth reads is installed.
+    fn standalone_fixture() {
+        perry_ffi::initialize_runtime_fixture();
+        unsafe { crate::server::native_dispatch::js_ext_http_nm_install() };
     }
 
     #[test]
-    fn standalone_destroy_keeps_immediate_message_close() {
+    fn standalone_socket_assignment_aliases() {
+        // `new http.IncomingMessage(s)` is born with the argument verbatim
+        // on `socket`; `req.connection = v` then reads back through both
+        // `socket` and `connection` (#4904).
+        standalone_fixture();
+        let handle = js_node_http_incoming_message_standalone_new(1.5);
+        let req = super::super::request_payload::value(handle);
+        unsafe {
+            assert_eq!(perry_ffi::runtime_get(req, b"socket"), 1.5);
+            perry_ffi::runtime_set(req, b"connection", 1234.5);
+            assert_eq!(perry_ffi::runtime_get(req, b"socket"), 1234.5);
+            assert_eq!(perry_ffi::runtime_get(req, b"connection"), 1234.5);
+        }
+    }
+
+    #[test]
+    fn standalone_destroy_is_the_streams_destroy() {
+        // The standalone request is a Readable on its layout: `destroy()`
+        // is the stream's (its `close` comes on the next tick, as in node)
+        // and a second call changes nothing.
+        standalone_fixture();
         let handle = js_node_http_incoming_message_standalone_new(f64::from_bits(
             crate::server::types::TAG_UNDEFINED,
         ));
         js_node_http_im_destroy(handle);
         assert_eq!(js_node_http_im_destroyed(handle), 1);
-        assert!(message(handle).unwrap().close_emitted);
         js_node_http_im_destroy(handle);
-        assert!(message(handle).unwrap().close_emitted);
-        perry_ffi::drop_handle(handle);
+        assert_eq!(js_node_http_im_destroyed(handle), 1);
     }
 }

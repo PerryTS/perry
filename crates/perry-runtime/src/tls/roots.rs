@@ -94,7 +94,7 @@ fn load_system_certificates() -> Vec<String> {
 pub(crate) fn extra_certificates() -> &'static [String] {
     EXTRA_CERTS
         .get_or_init(|| {
-            std::env::var_os("NODE_EXTRA_CA_CERTS")
+            crate::agent_state::env::std_var_os("NODE_EXTRA_CA_CERTS")
                 .and_then(|path| load_pem_file(Path::new(&path)))
                 .unwrap_or_default()
         })
@@ -102,7 +102,7 @@ pub(crate) fn extra_certificates() -> &'static [String] {
 }
 
 fn load_first_existing_bundle() -> Vec<String> {
-    std::env::var_os("SSL_CERT_FILE")
+    crate::agent_state::env::std_var_os("SSL_CERT_FILE")
         .and_then(|path| load_pem_file(Path::new(&path)))
         .filter(|certs| certs.len() > 1)
         .or_else(|| {

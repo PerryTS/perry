@@ -90,6 +90,6 @@ fn r9birth8_tk2_stores_keep_length() {
 // TK3: the view handed to unknown code may be redefined there.
 #[test]
 fn r9birth8_tk3_view_to_unknown() {
-    let pf = ta("const b = ta.buffer; const u: any = (globalThis as any)[String(Math.random())]; if (u) u(ta); console.log(b.byteLength);");
+    let pf = ta("const b = ta.buffer; const u: any = (globalThis as any)[String(process.argv[2])]; if (u) u(ta); console.log(b.byteLength);");
     assert!(none(&pf, "length", "NativeMember"), "TK3");
 }

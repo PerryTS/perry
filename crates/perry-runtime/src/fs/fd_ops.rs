@@ -2,7 +2,7 @@
 //! readlink, link/symlink, rename, truncate, fchmod/fchown/fstat/fsync/
 //! fdatasync/ftruncate/futimes/utimes/lutimes/rmdir + statfs builder.
 
-use std::fs;
+use crate::agent_state::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 
 use crate::closure::ClosureHeader;
@@ -163,7 +163,7 @@ pub(crate) unsafe fn fs_open_sync_result(
         }
     }
     let (opts, append_mode) = open_options_from_flags(flags_value);
-    match opts.open(&path_str) {
+    match opts.open(crate::agent_state::os_path_str(&path_str)) {
         Ok(file) => Ok(register_opened_file(file, &path_str, append_mode)),
         Err(err) => Err((err, path_str)),
     }
@@ -207,7 +207,7 @@ fn register_opened_file(file: impl Into<FdEntry>, path_str: &str, append_mode: b
 /// throws; the caller turns an `Err` into the stream's `'error'` event.
 pub(crate) fn fs_open_path_str_result(path_str: &str, flags: &str) -> Result<i32, std::io::Error> {
     let (opts, append_mode) = open_options_from_flag_str(flags);
-    let file = opts.open(path_str)?;
+    let file = opts.open(crate::agent_state::os_path_str(path_str))?;
     Ok(register_opened_file(file, path_str, append_mode))
 }
 
@@ -952,7 +952,11 @@ pub extern "C" fn js_fs_statfs_sync_options(path_value: f64, options_value: f64)
         };
         #[cfg(unix)]
         {
-            let c_path = match std::ffi::CString::new(path.as_bytes()) {
+            let c_path = match std::ffi::CString::new(
+                crate::agent_state::os_path_str(&path)
+                    .to_string_lossy()
+                    .into_owned(),
+            ) {
                 Ok(s) => s,
                 Err(_) => {
                     let err = std::io::Error::new(

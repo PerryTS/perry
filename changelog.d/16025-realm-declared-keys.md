@@ -1,0 +1,1 @@
+- Whole-program facts: the list of keys the runtime realm declares (realm_declared_keys.tsv) is current again: TransformStreamDefaultController, WritableStreamDefaultController and WritableStreamDefaultWriter are realm globals, and the TransformStream and WritableStream prototype members are known. CI now fails when the list differs from the realm the runtime build emits.

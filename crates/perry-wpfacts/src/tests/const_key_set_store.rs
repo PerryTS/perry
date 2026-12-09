@@ -9,6 +9,11 @@ use super::*;
 /// `Array.prototype`). `a[0]` is an element read on an array, which
 /// consults the builtin prototypes under its index.
 fn verdict(store: &str, read: &str) -> Verdict {
+    verdict_with(store, read, false)
+}
+
+/// `verdict`, the program loaded beside an unseen module (`unseen`).
+fn verdict_with(store: &str, read: &str, beside_unseen: bool) -> Verdict {
     let src = format!(
         r#"
         declare function external(x?: unknown): any;
@@ -22,6 +27,7 @@ fn verdict(store: &str, read: &str) -> Verdict {
         console.log(a.forWriting === undefined ? 0 : 1);
         "#
     );
+    let src = if beside_unseen { unseen(&src) } else { src };
     site(&facts(&src), read).verdict.clone()
 }
 
@@ -40,7 +46,10 @@ fn a_constant_key_set_store_writes_only_its_keys() {
 #[test]
 fn a_key_of_the_constant_set_is_written() {
     // node: `[].forWriting` is 1 once the store went to `Array.prototype`.
-    let v = verdict(SET, "forWriting");
+    // A store through ⊤ writes a builtin prototype only where code beside
+    // the program runs (P-N1, owner 2026-11-23): `external` is the unseen
+    // module's.
+    let v = verdict_with(SET, "forWriting", true);
     assert!(!proven(&v), "{v:?}");
 }
 

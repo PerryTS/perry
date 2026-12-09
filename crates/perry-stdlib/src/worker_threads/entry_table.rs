@@ -49,10 +49,11 @@ pub unsafe extern "C" fn js_worker_threads_register_entry(
     let Ok(path) = std::str::from_utf8(bytes) else {
         return;
     };
+    let path = perry_runtime::install_root::resolve(path, path_ptr);
     WORKER_ENTRIES
         .write()
         .unwrap()
-        .insert(normalize(Path::new(path)), init as usize);
+        .insert(normalize(Path::new(path.as_ref())), init as usize);
 }
 
 /// `new Worker(filename, options)` when the compiler could not pick the entry
@@ -161,7 +162,7 @@ fn worker_path(filename: f64) -> PathBuf {
             return normalize(path);
         }
         if text.starts_with("./") || text.starts_with("../") {
-            let cwd = std::env::current_dir().unwrap_or_default();
+            let cwd = perry_runtime::agent_state::cwd().unwrap_or_default();
             return normalize(&cwd.join(path));
         }
         throw_with_code(

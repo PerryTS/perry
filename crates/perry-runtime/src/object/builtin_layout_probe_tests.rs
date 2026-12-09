@@ -121,6 +121,49 @@ fn builtin_prototypes_are_born_on_their_static_layouts() {
 }
 
 #[test]
+fn coloured_intrinsic_member_reads_the_current_data_slot() {
+    on_a_fresh_thread(|| unsafe {
+        let bit = 70;
+        let slot = perry_abi::FUNCTION_PROTO_CALL_SLOT;
+        let key = &crate::object::runtime_layouts::BP_ATOM_CALL;
+        seed_flagless_colour(key.string, key.hash, bit, slot);
+        let (_, fp, _) = realm();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let holder = fp as *mut ObjectHeader;
+        let read =
+            |bit| crate::object::shapes::coloured_intrinsic_member(test_dir(), holder, bit, slot);
+        assert_eq!(read(bit).map(f64::to_bits), Some(get(fp, "call")));
+        assert!(read(bit - 1).is_none());
+        crate::object::own_override::as_builtin_definition(|| set(fp, "call", 37.0));
+        assert_eq!(read(bit), Some(37.0));
+        let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(holder));
+        // A declared field can still hold the hole while the layout is filled.
+        *fields.add(slot as usize) = TAG_HOLE;
+        assert!(read(bit).is_none());
+    });
+}
+
+#[test]
+fn function_receiver_record_reads_the_passed_directory() {
+    on_a_fresh_thread(|| unsafe {
+        let _ = realm();
+        let empty = std::ptr::addr_of!(crate::object::shapes::PERRY_EMPTY_SHAPE_DIR) as *const u8;
+        for row in 0..perry_abi::FUNCTION_FAMILY_ROWS {
+            let word = perry_abi::FUNCTION_LAYOUT_WORD + row;
+            // The empty directory names no row, a family row included.
+            assert!(crate::object::shapes::function_receiver_record_in(empty, word).is_none());
+            // The agent directory answers as the thread-local read does.
+            assert_eq!(
+                crate::object::shapes::function_receiver_record_in(test_dir(), word)
+                    .map(|r| r.proto_id()),
+                crate::object::shapes::shape_record_of_function_receiver(word)
+                    .map(|r| r.proto_id())
+            );
+        }
+    });
+}
+
+#[test]
 fn closure_and_array_reads_continue_through_the_builtin_prototypes() {
     on_a_fresh_thread(|| unsafe {
         let (op, _fp, ap) = realm();

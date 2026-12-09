@@ -207,15 +207,19 @@ fn a_named_define_through_top_after_the_call_keeps_the_literal_key() {
     );
 }
 
-/// A key added after birth is no definite own key: the call still finds
-/// the unknown member the store into ⊤ may have put on `Object.prototype`.
+/// A key added after birth is no definite own key, but where the literal
+/// lacks it the lookup finds no unknown member either: `Object.prototype`
+/// is sealed (DEC 250: the runtime refuses an add, so the store into ⊤
+/// cannot put `createIdentifier` there; whole program a store into ⊤ is
+/// no store onto a builtin prototype at all, P-N1). The call runs the
+/// added method or throws: proven.
 #[test]
 fn a_key_added_after_birth_does_not_shadow_for_a_call() {
     let src = format!(
         "{CST} const factory: any = {{ flags: 4 }}; \
          factory.createIdentifier = (text: string) => ({{ kind: 80, text }}); {USE}"
     );
-    assert!(!whole(&src).0);
+    assert!(whole(&src).0);
 }
 
 /// node: `hostFn(factory)` hands the literal out and `hostGet()` returns

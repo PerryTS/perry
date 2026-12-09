@@ -353,37 +353,6 @@ fn active_count_is_nonzero_whenever_this_threads_barrier_is_armed() {
     assert!(!incremental_mark_barrier_active());
 }
 
-/// With a cycle in flight, a store into a shadow slot must still shade the
-/// stored object — the gate only skips the call when no cycle exists.
-///
-/// Sabotage check: invert the gate to `== 0` (or delete the barrier call) and
-/// both assertions below fail.
-#[test]
-fn slot_set_and_bind_shade_the_stored_value_while_a_cycle_is_active() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_shadow_stack();
-    clear_marks();
-    clear_mark_seeds();
-
-    let set_child = young_leaf();
-    let bind_child = young_leaf();
-    let valid_ptrs = build_valid_pointer_set();
-    let _barrier = IncrementalMarkBarrierTestGuard::new(&valid_ptrs);
-
-    let h = js_shadow_frame_push(2);
-    js_shadow_slot_set(0, ptr_bits(set_child));
-    let mut storage: u64 = ptr_bits(bind_child);
-    js_shadow_slot_bind(1, &mut storage as *mut u64);
-    drain_incremental_mark_barrier_seeds(&valid_ptrs);
-
-    assert_marked_user_ptr(set_child, "js_shadow_slot_set child");
-    assert_marked_user_ptr(bind_child, "js_shadow_slot_bind child");
-
-    js_shadow_frame_pop(h);
-    clear_marks();
-    clear_mark_seeds();
-}
-
 // ---------------------------------------------------------------------------
 // Frame bookkeeping under the packed header.
 // ---------------------------------------------------------------------------

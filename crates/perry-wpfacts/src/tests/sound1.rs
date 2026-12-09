@@ -10,9 +10,23 @@
 //! `V::probe` reads `this.zz`: proven iff V.prototype never escapes.
 use super::*;
 
+/// `external` is code outside the program: a function of a module the
+/// program imports but does not contain (a native module, unknown code). A
+/// bare `external` no module binds is an undeclared global: the call throws
+/// its ReferenceError and hands nothing to anyone (rule G).
+fn with_host(host: &str, body: String) -> String {
+    if host.contains("external(") {
+        format!("import {{ external }} from \"unseen-host\";\n{body}")
+    } else {
+        body
+    }
+}
+
 fn v_escapes(host: &str) -> bool {
-    let src = format!(
-        r#"
+    let src = with_host(
+        host,
+        format!(
+            r#"
         class V {{ zz = 1; probe() {{ return this.zz; }} }}
         const json: any = JSON.parse(process.argv[2] ?? "{{}}");
         const cache: any = {{}};
@@ -22,6 +36,7 @@ fn v_escapes(host: &str) -> bool {
         {host}
         console.log(new V().probe());
         "#
+        ),
     );
     let v = site(&facts(&src), "zz").verdict.clone();
     matches!(v, Verdict::No(_))
@@ -64,8 +79,10 @@ fn control_store_on_host_held_object() {
 ///   `const f = Object.getPrototypeOf(o).toString; f.userData = { pivot: 1 };`
 /// then later `f.pivot.zz = "s"; f.pivot.probe();`: `this.zz` is a string.
 fn v_escapes_argv(host: &str) -> bool {
-    let src = format!(
-        r#"
+    let src = with_host(
+        host,
+        format!(
+            r#"
         class V {{ zz = 1; probe() {{ return this.zz; }} }}
         {host}
         const cache: any = {{}};
@@ -73,6 +90,7 @@ fn v_escapes_argv(host: &str) -> bool {
         if (node !== undefined && node.userData !== undefined && node.userData.pivot !== undefined) {{ node.pivot = new V(); }}
         console.log(new V().probe());
         "#
+        ),
     );
     matches!(site(&facts(&src), "zz").verdict, Verdict::No(_))
 }
@@ -86,9 +104,7 @@ fn red_sound1_plain_object_chain_members_held() {
 /// RED: Object.prototype itself handed to unknown code.
 #[test]
 fn red_sound1_object_prototype_members_held() {
-    assert!(v_escapes_argv(
-        "external(Object.prototype);"
-    ));
+    assert!(v_escapes_argv("external(Object.prototype);"));
 }
 
 /// RED: a program function handed to unknown code; its chain is
@@ -102,9 +118,7 @@ fn red_sound1_function_chain_members_held() {
 /// guarded store is modeled; only the reach from its holder is missing.
 #[test]
 fn control_sound1_member_handed() {
-    assert!(v_escapes_argv(
-        "external(Object.prototype.toString);"
-    ));
+    assert!(v_escapes_argv("external(Object.prototype.toString);"));
 }
 
 /// Control (green): no unknown code holds anything: V stays proven.
@@ -116,14 +130,17 @@ fn control_sound1_no_unknown_code() {
 /// HELDMEM: `v_escapes_argv` with the member read off `read` (an expression
 /// of the intrinsic whose member the program may store a V on).
 fn v_escapes_from(host: &str, read: &str) -> bool {
-    let src = format!(
-        r#"
+    let src = with_host(
+        host,
+        format!(
+            r#"
         class V {{ zz = 1; probe() {{ return this.zz; }} }}
         {host}
         const node: any = ({read})[process.argv[2] ?? "x"];
         if (node !== undefined && node.userData !== undefined && node.userData.pivot !== undefined) {{ node.pivot = new V(); }}
         console.log(new V().probe());
         "#
+        ),
     );
     matches!(site(&facts(&src), "zz").verdict, Verdict::No(_))
 }
@@ -136,9 +153,13 @@ fn v_escapes_from(host: &str, read: &str) -> bool {
 /// PREMISE (owner-approved 2026-11-19): unknown code handed a value never
 /// writes members of intrinsics it reaches along that value's chain, so
 /// Array's members are not held: the host write above is outside the model.
+/// With real unknown code (a module the program imports but does not
+/// contain) the realm is held whatever it is handed (HELDMEM2,
+/// `red_realm_held_primitive_only`): it may write a field of a member of
+/// `Array` or `Array.prototype` itself, so V escapes. The premise above adds no holder beyond that one.
 #[test]
 fn red_heldmem_extends_array_ctor_members_held() {
-    assert!(!v_escapes_from(
+    assert!(v_escapes_from(
         "class A extends Array {} external(new A());",
         "Array as any"
     ));
@@ -162,9 +183,13 @@ fn red_heldmem_extends_array_class_ctor_members_held() {
 /// PREMISE (owner-approved 2026-11-19): unknown code never writes members of
 /// intrinsics it reaches along the value's chain: Array.prototype's members
 /// are not held.
+/// With real unknown code (a module the program imports but does not
+/// contain) the realm is held whatever it is handed (HELDMEM2,
+/// `red_realm_held_primitive_only`): it may write a field of a member of
+/// `Array` or `Array.prototype` itself, so V escapes. The premise above adds no holder beyond that one.
 #[test]
 fn red_heldmem_extends_array_proto_members_held() {
-    assert!(!v_escapes_from(
+    assert!(v_escapes_from(
         "class A extends Array {} external(new A());",
         "Array.prototype as any"
     ));
@@ -254,8 +279,10 @@ fn red_realm_held_primitive_only() {
 /// method or undefined), then a read of that method`s `userData`: ⊤ iff
 /// unknown code holds the realm. `true` = the `ww` read is not proven.
 fn builtin_member_field_top(host: &str) -> bool {
-    let src = format!(
-        r#"
+    let src = with_host(
+        host,
+        format!(
+            r#"
         class W {{ ww = 1; }}
         {host}
         const o: any = {{}};
@@ -263,6 +290,7 @@ fn builtin_member_field_top(host: &str) -> bool {
         const u: any = (f !== undefined && f.userData !== undefined) ? f.userData : new W();
         console.log(u.ww);
         "#
+        ),
     );
     matches!(site(&facts(&src), "ww").verdict, Verdict::No(_))
 }

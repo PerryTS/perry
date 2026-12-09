@@ -77,8 +77,12 @@ case!(
     true,
     "const ta: any = new Float32Array(6); const key: any = external(); const o: any = new Svc(); ta[key] = o; external(ta.foo); console.log(g(o));"
 );
+// The index read sees the any-key store as an element: ToNumber(o)
+// (10.4.5.5 [[Set]] -> TypedArraySetElement 10.4.5.16 step 1: a Number),
+// never `o` itself; a non-numeric key stores `o` as an ordinary property,
+// which an index never reads (10.4.5.4). `o` does not leave by `ta[0]`.
 case!(
     typed_array_any_key_is_read_by_index,
-    true,
+    false,
     "const ta: any = new Float32Array(6); const key: any = external(); const o: any = new Svc(); ta[key] = o; external(ta[0]); console.log(g(o));"
 );

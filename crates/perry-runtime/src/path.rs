@@ -79,10 +79,105 @@ fn parse_posix_components(path_str: &str) -> (String, String, String, String, St
 }
 
 pub(crate) fn throw_invalid_path_arg_type() -> ! {
-    let msg = b"The \"path\" argument must be of type string.";
+    throw_invalid_arg_type(b"The \"path\" argument must be of type string.")
+}
+
+fn throw_invalid_arg_type(msg: &[u8]) -> ! {
     let s = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
     crate::node_submodules::register_error_code_pub(s, "ERR_INVALID_ARG_TYPE");
     crate::exception::throw_core(crate::error::CoreError::type_error(s))
+}
+
+/// `path.resolve`'s rejection of operand `index`: Node's
+/// `validateString(paths[i], \`paths[${i}]\`)` names the operand. The message
+/// is built on the stack, so nothing is left allocated across the throw.
+pub(crate) fn throw_invalid_paths_arg_type(index: usize) -> ! {
+    use std::io::Write;
+    let mut buf = [0u8; 80];
+    let mut cursor = std::io::Cursor::new(&mut buf[..]);
+    let _ = write!(
+        cursor,
+        "The \"paths[{index}]\" argument must be of type string."
+    );
+    let len = cursor.position() as usize;
+    throw_invalid_arg_type(&buf[..len])
+}
+
+// The operands of a `path` method call (the dispatch arms of
+// native_module_dispatch/dispatch_m_p.rs). A string operand is read as its
+// text only (`js_string_materialize_to_heap`, `join::with_string_value_bytes`);
+// another value throws a fresh TypeError ERR_INVALID_ARG_TYPE that names the
+// operand only by position (`"path"`, or `"paths[i]"` for `resolve`), because
+// no property of an operand is read and none is coerced. Nothing is kept,
+// nothing else is called and `this` is not read; `resolve` also reads the
+// host's working directory.
+
+/// Operand `n` as a string header; a missing or non-string one throws.
+pub(crate) fn path_arg_str(args: &[f64], n: usize) -> *const StringHeader {
+    if let Some(&v) = args.get(n) {
+        let ptr = js_string_materialize_to_heap(v);
+        if !ptr.is_null() {
+            return ptr;
+        }
+    }
+    throw_invalid_path_arg_type()
+}
+
+crate::realm_decl! { "node:path/posix.join", effects = { stores(fresh); returns(prim(str)) } }
+/// `path.posix.join(...segments)`: string segments (else a TypeError, no
+/// program code runs), a string.
+pub(crate) fn path_posix_join_args(args: &[f64]) -> *mut StringHeader {
+    path_join_args(args, false)
+}
+
+crate::realm_decl! { "node:path/win32.join", effects = { stores(fresh); returns(prim(str)) } }
+/// `path.win32.join(...segments)`: as `path_posix_join_args`, win32 rules.
+pub(crate) fn path_win32_join_args(args: &[f64]) -> *mut StringHeader {
+    path_join_args(args, true)
+}
+
+crate::realm_decl! { "node:path.join", effects = { stores(fresh); returns(prim(str)) } }
+/// `path.join(...segments)` of the posix or win32 family.
+pub(crate) fn path_join_args(args: &[f64], win32: bool) -> *mut StringHeader {
+    if win32 {
+        join::win32_join_values(args)
+    } else {
+        join::posix_join_values(args)
+    }
+}
+
+crate::realm_decl! { "node:path.resolve", effects = { stores(fresh); returns(prim(str)) } }
+/// `path.resolve(...segments)`: the operands from the last to the first, then
+/// the working directory, stopping once the path is resolved; an operand before
+/// that point is not read. POSIX stops at the first rooted operand
+/// (`resolve::posix_resolve_values`). Win32 stops only once it has both an
+/// absolute path and a device (`resolve::win32_resolve_values`), so
+/// `win32.resolve(undefined, "\\leaf")` reads, and rejects, `undefined`.
+pub(crate) fn path_resolve_args(args: &[f64], win32: bool) -> *mut StringHeader {
+    if win32 {
+        resolve::win32_resolve_values(args)
+    } else {
+        resolve::posix_resolve_values(args)
+    }
+}
+
+crate::realm_decl! { "node:path.basename", effects = { stores(fresh); returns(prim(str)) } }
+/// `path.basename(path[, suffix])`: an undefined or missing suffix is none.
+pub(crate) fn path_basename_args(args: &[f64], win32: bool) -> *mut StringHeader {
+    let path = path_arg_str(args, 0);
+    let ext = match args.get(1) {
+        None => std::ptr::null(),
+        Some(&v) if crate::value::JSValue::from_bits(v.to_bits()).is_undefined() => {
+            std::ptr::null()
+        }
+        Some(_) => path_arg_str(args, 1),
+    };
+    match (win32, ext.is_null()) {
+        (true, true) => js_path_win32_basename(path),
+        (true, false) => js_path_win32_basename_ext(path, ext),
+        (false, true) => js_path_posix_basename(path),
+        (false, false) => js_path_posix_basename_ext(path, ext),
+    }
 }
 
 fn string_from_header_or_throw(ptr: *const StringHeader) -> String {
@@ -99,7 +194,7 @@ fn optional_suffix_from_header_or_throw(ptr: *const StringHeader) -> String {
 }
 
 pub(crate) fn posix_cwd() -> String {
-    let cwd = std::env::current_dir()
+    let cwd = crate::agent_state::cwd()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
     #[cfg(windows)]
@@ -234,11 +329,6 @@ fn split_win32(input: &str) -> Win32Split<'_> {
     }
 }
 
-fn is_win32_drive_prefix(prefix: &str) -> bool {
-    let bytes = prefix.as_bytes();
-    bytes.len() == 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic()
-}
-
 /// Win32 normalization. Treats both `/` and `\` as separators (matching
 /// Node), preserves a leading drive letter (`C:`), collapses repeated
 /// separators, resolves `.` and `..`, and emits backslash separators.
@@ -333,7 +423,7 @@ fn normalize_win32_str(input: &str) -> String {
 }
 
 fn posix_cwd_as_win32_path() -> String {
-    std::env::current_dir()
+    crate::agent_state::cwd()
         .map(|cwd| cwd.to_string_lossy().replace('/', "\\"))
         .unwrap_or_else(|_| "\\".to_string())
 }
@@ -389,6 +479,7 @@ fn win32_resolve_inner(path_str: &str) -> String {
     normalize_win32_str(&path)
 }
 
+crate::realm_decl! { "node:path.dirname", effects = { stores(fresh); returns(prim(str)) } }
 /// Get directory name from path — Node's `path.posix.dirname`, which is purely
 /// lexical. The previous implementation delegated to Rust's `Path::parent()`,
 /// whose OS path semantics normalize components away and disagree with Node
@@ -427,6 +518,7 @@ pub(crate) fn js_path_posix_basename(path_ptr: *const StringHeader) -> *mut Stri
     string_to_js(posix_basename_inner(&path_str))
 }
 
+crate::realm_decl! { "node:path.extname", effects = { stores(fresh); returns(prim(str)) } }
 /// Get file extension from path (including the dot)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_extname(path_ptr: *const StringHeader) -> *mut StringHeader {
@@ -453,6 +545,7 @@ pub(crate) fn js_path_posix_extname(path_ptr: *const StringHeader) -> *mut Strin
     }
 }
 
+crate::realm_decl! { "node:path.isAbsolute", effects = { stores(fresh); returns(prim(bool)) } }
 /// Check if path is absolute
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_is_absolute(path_ptr: *const StringHeader) -> i32 {
@@ -467,6 +560,9 @@ pub extern "C" fn js_path_is_absolute(path_ptr: *const StringHeader) -> i32 {
     js_path_posix_is_absolute(path_ptr)
 }
 
+// `node:path`'s own `isAbsolute` on a POSIX host (path === path.posix): a
+// string argument (else a TypeError, no program code runs), a boolean.
+crate::realm_decl! { "node:path/posix.isAbsolute", effects = { stores(fresh); returns(prim(bool)) } }
 /// Pinned `path.posix.isAbsolute(path)` — lexical `/` prefix check.
 /// (`Path::is_absolute()` is byte-identical on Unix hosts but would apply
 /// win32 rules when the runtime is built for Windows.)
@@ -477,22 +573,6 @@ pub(crate) fn js_path_posix_is_absolute(path_ptr: *const StringHeader) -> i32 {
     } else {
         0
     }
-}
-
-/// Resolve path to absolute path
-#[unsafe(no_mangle)]
-pub extern "C" fn js_path_resolve(path_ptr: *const StringHeader) -> *mut StringHeader {
-    if cfg!(windows) {
-        let path_str = string_from_header_or_throw(path_ptr);
-        return string_to_js(&win32_resolve_inner(&path_str));
-    }
-    js_path_posix_resolve(path_ptr)
-}
-
-/// Pinned `path.posix.resolve(path)`.
-pub(crate) fn js_path_posix_resolve(path_ptr: *const StringHeader) -> *mut StringHeader {
-    let path_str = string_from_header_or_throw(path_ptr);
-    string_to_js(&resolve_posix_str(&path_str))
 }
 
 /// Normalize a path: collapse `.` segments, resolve `..`, dedupe separators.
@@ -659,6 +739,7 @@ fn posix_dirname_inner(path: &str) -> String {
     }
 }
 
+crate::realm_decl! { "node:path.normalize", effects = { stores(fresh); returns(prim(str)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_normalize(path_ptr: *const StringHeader) -> *mut StringHeader {
     if cfg!(windows) {
@@ -726,6 +807,7 @@ static KEEP_PATH_RELATIVE_CHECKED: extern "C" fn(f64, f64) -> *mut StringHeader 
 static KEEP_PATH_WIN32_RELATIVE_CHECKED: extern "C" fn(f64, f64) -> *mut StringHeader =
     js_path_win32_relative_checked;
 
+crate::realm_decl! { "node:path.relative", effects = { stores(fresh); returns(prim(str)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_relative(
     from_ptr: *const StringHeader,
@@ -784,6 +866,7 @@ pub(crate) fn js_path_posix_basename_ext(
     string_to_js(&posix_basename_ext_inner(&path_str, &ext_str))
 }
 
+crate::realm_decl! { "node:path.parse", effects = { stores(fresh); returns(fresh(Object.prototype, fields = {root: prim(str), dir: prim(str), base: prim(str), ext: prim(str), name: prim(str)})) } }
 /// Returns a `{ root, dir, base, ext, name }` object describing the path.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_parse(path_ptr: *const StringHeader) -> *mut crate::object::ObjectHeader {
@@ -918,6 +1001,7 @@ fn format_descriptor(obj_f64: f64, sep: char) -> String {
     }
 }
 
+crate::realm_decl! { "node:path.format", effects = { coerce(arg(0), ShallowInspect); reads(field(arg(0), dir), field(arg(0), root), field(arg(0), base), field(arg(0), name), field(arg(0), ext)); coerce(field(arg(0), dir), ToPrimitive); coerce(field(arg(0), root), ToPrimitive); coerce(field(arg(0), base), ToPrimitive); coerce(field(arg(0), name), ToPrimitive); coerce(field(arg(0), ext), ToPrimitive); stores(fresh); returns(prim(str)) } }
 /// Build a path from a `{ dir, base, root, name, ext }` descriptor.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_format(obj_f64: f64) -> *mut StringHeader {
@@ -940,41 +1024,6 @@ pub extern "C" fn js_path_sep_get() -> *mut StringHeader {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_delimiter_get() -> *mut StringHeader {
     string_to_js(if cfg!(windows) { ";" } else { ":" })
-}
-
-/// Internal helper for `path.resolve(a, b)` — like `js_path_join` but with
-/// reset-on-absolute semantics (Node's `path.resolve` rule: when a later
-/// segment is absolute, prior segments are discarded). Normalizes the
-/// result. Used by the multi-arg `path.resolve` lowering to chain pairs.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_path_resolve_join(
-    a_ptr: *const StringHeader,
-    b_ptr: *const StringHeader,
-) -> *mut StringHeader {
-    if cfg!(windows) {
-        return js_path_win32_resolve_join(a_ptr, b_ptr);
-    }
-    js_path_posix_resolve_join(a_ptr, b_ptr)
-}
-
-/// Pinned POSIX `resolve`-join step — see [`js_path_resolve_join`].
-pub(crate) fn js_path_posix_resolve_join(
-    a_ptr: *const StringHeader,
-    b_ptr: *const StringHeader,
-) -> *mut StringHeader {
-    let a = string_from_header_or_throw(a_ptr);
-    let b = string_from_header_or_throw(b_ptr);
-
-    let joined = if b.starts_with('/') {
-        b
-    } else if a.is_empty() {
-        b
-    } else if b.is_empty() {
-        a
-    } else {
-        format!("{}/{}", a, b)
-    };
-    string_to_js(&normalize_str(&joined))
 }
 
 /// `path.toNamespacedPath(path)` — Windows-only effect on Node: on win32 it
@@ -1010,6 +1059,7 @@ fn string_value_to_namespaced_path(value: f64, win32: bool) -> f64 {
     f64::from_bits(crate::value::JSValue::string_ptr(string_to_js(&result)).bits())
 }
 
+crate::realm_decl! { "node:path._makeLong", effects = { stores(fresh); returns(arg(0) | prim(str)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_to_namespaced_path_value(value: f64) -> f64 {
     string_value_to_namespaced_path(value, cfg!(windows))
@@ -1020,231 +1070,81 @@ pub(crate) fn js_path_posix_to_namespaced_path_value(value: f64) -> f64 {
     string_value_to_namespaced_path(value, false)
 }
 
+/// The texts of the `matchesGlob` operands, `""` for a non-string. A lone surrogate
+/// (WTF-8 `ED A0..BF xx`) is spelled as a private-use character at the same offset in
+/// the first 2048-character block of U+E000..U+F7FF that neither operand uses: also one
+/// UTF-16 unit and in the same POSIX classes, and distinct from the operands' own text.
 #[cfg(feature = "regex-engine")]
-fn brace_alternation(pattern: &str, open: usize) -> Option<(usize, Vec<&str>)> {
-    let bytes = pattern.as_bytes();
-    let mut depth = 0usize;
-    let mut arm_start = open + 1;
-    let mut arms = Vec::new();
-    let mut saw_comma = false;
-    let mut i = open + 1;
-    while i < bytes.len() {
-        match bytes[i] as char {
-            '{' => depth += 1,
-            '}' if depth == 0 => {
-                if !saw_comma {
-                    return None;
-                }
-                arms.push(&pattern[arm_start..i]);
-                return Some((i, arms));
-            }
-            '}' => depth -= 1,
-            ',' if depth == 0 => {
-                saw_comma = true;
-                arms.push(&pattern[arm_start..i]);
-                arm_start = i + 1;
-            }
-            _ => {}
+unsafe fn glob_texts(path: *const StringHeader, pattern: *const StringHeader) -> (String, String) {
+    let bytes = |ptr: *const StringHeader| {
+        if crate::value::addr_class::try_read_string_header(ptr).is_none() {
+            Vec::new()
+        } else {
+            crate::regex::string_as_bytes(ptr).to_vec()
         }
-        i += 1;
-    }
-    None
-}
-
-#[cfg(feature = "regex-engine")]
-fn extglob_alternation(pattern: &str, open: usize) -> Option<(usize, char, Vec<&str>)> {
-    let bytes = pattern.as_bytes();
-    if open + 1 >= bytes.len() || bytes[open + 1] != b'(' {
-        return None;
-    }
-    let op = bytes[open] as char;
-    if !matches!(op, '@' | '+' | '?' | '*') {
-        return None;
-    }
-
-    let mut depth = 0usize;
-    let mut arm_start = open + 2;
-    let mut arms = Vec::new();
-    let mut i = open + 2;
-    while i < bytes.len() {
-        match bytes[i] as char {
-            '[' => {
-                i += 1;
-                while i < bytes.len() && bytes[i] as char != ']' {
-                    i += 1;
-                }
-            }
-            '(' => depth += 1,
-            ')' if depth == 0 => {
-                arms.push(&pattern[arm_start..i]);
-                return Some((i, op, arms));
-            }
-            ')' => depth -= 1,
-            '|' if depth == 0 => {
-                arms.push(&pattern[arm_start..i]);
-                arm_start = i + 1;
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    None
-}
-
-#[cfg(feature = "regex-engine")]
-fn push_regex_literal(c: char, out: &mut String) {
-    match c {
-        '.' | '+' | '(' | ')' | '|' | '^' | '$' | '}' | ']' | '\\' => {
-            out.push('\\');
-            out.push(c);
-        }
-        _ => out.push(c),
-    }
-}
-
-#[cfg(feature = "regex-engine")]
-fn push_glob_regex(pattern: &str, out: &mut String, win32: bool) {
-    let bytes = pattern.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let c = pattern[i..].chars().next().unwrap();
-        if matches!(c, '@' | '+' | '?' | '*') && i + 1 < bytes.len() && bytes[i + 1] == b'(' {
-            if let Some((close, op, arms)) = extglob_alternation(pattern, i) {
-                out.push_str("(?:");
-                for (idx, arm) in arms.iter().enumerate() {
-                    if idx > 0 {
-                        out.push('|');
-                    }
-                    push_glob_regex(arm, out, win32);
-                }
-                out.push(')');
-                match op {
-                    '+' => out.push('+'),
-                    '?' => out.push('?'),
-                    '*' => out.push('*'),
-                    _ => {}
-                }
-                i = close + 1;
-                continue;
+    };
+    let mut texts = [bytes(path), bytes(pattern)];
+    let used = |lead: u8, low: u8| {
+        texts.iter().any(|t| {
+            t.windows(2)
+                .any(|w| w[0] == lead && (low..low + 0x20).contains(&w[1]))
+        })
+    };
+    // shortcut: when the operands use all three blocks, a surrogate may equal their text.
+    let (lead, low) = [(0xEE, 0x80), (0xEE, 0xA0), (0xEF, 0x80)]
+        .into_iter()
+        .find(|&(lead, low)| !used(lead, low))
+        .unwrap_or((0xEE, 0x80));
+    let [path, pattern] = texts.each_mut().map(|t| {
+        for i in 1..t.len() {
+            if t[i - 1] == 0xED && t[i] >= 0xA0 {
+                t[i - 1] = lead;
+                t[i] = t[i] - 0xA0 + low;
             }
         }
-
-        match c {
-            '*' => {
-                if i + 1 < bytes.len() && bytes[i + 1] as char == '*' {
-                    let after = i + 2;
-                    let segment_start = i == 0 || bytes[i - 1] == b'/';
-                    let segment_end = after == bytes.len() || bytes[after] == b'/';
-                    if segment_start && segment_end {
-                        if after < bytes.len() && bytes[after] == b'/' {
-                            out.push_str(if win32 {
-                                r"(?:[^/\\]+[/\\])*"
-                            } else {
-                                "(?:[^/]+/)*"
-                            });
-                            i = after + 1;
-                        } else {
-                            out.push_str(".*");
-                            i = after;
-                        }
-                    } else {
-                        out.push_str(if win32 { r"[^/\\]*" } else { "[^/]*" });
-                        i += 2;
-                    }
-                    continue;
-                } else {
-                    out.push_str(if win32 { r"[^/\\]*" } else { "[^/]*" });
-                }
-            }
-            '?' => out.push_str(if win32 { r"[^/\\]" } else { "[^/]" }),
-            '/' if win32 => out.push_str(r"[/\\]"),
-            '[' => {
-                out.push('[');
-                i += 1;
-                while i < bytes.len() && bytes[i] as char != ']' {
-                    let ch = pattern[i..].chars().next().unwrap();
-                    if ch == '!' && out.ends_with('[') {
-                        out.push('^');
-                    } else {
-                        if ch == '/' && win32 {
-                            out.push_str(r"/\\");
-                        } else {
-                            out.push(ch);
-                        }
-                    }
-                    i += ch.len_utf8();
-                }
-                out.push(']');
-            }
-            '{' => {
-                if let Some((close, arms)) = brace_alternation(pattern, i) {
-                    out.push_str("(?:");
-                    for (idx, arm) in arms.iter().enumerate() {
-                        if idx > 0 {
-                            out.push('|');
-                        }
-                        push_glob_regex(arm, out, win32);
-                    }
-                    out.push(')');
-                    i = close;
-                } else {
-                    out.push('\\');
-                    out.push(c);
-                }
-            }
-            '.' | '+' | '(' | ')' | '|' | '^' | '$' | '}' | '\\' => push_regex_literal(c, out),
-            _ => push_regex_literal(c, out),
-        }
-        i += c.len_utf8();
-    }
+        String::from_utf8(std::mem::take(t)).unwrap_or_default()
+    });
+    (path, pattern)
 }
 
-/// Convert a glob pattern (`*`, `?`, `[abc]`, `{a,b}`, `**`, positive
-/// extglobs) into a regex anchored at both ends. Node's path matcher uses
-/// minimatch with `windowsPathsNoEscape`, so backslashes in the pattern are
-/// path separators, not escapes. `**` is a globstar only as a whole path
-/// segment; embedded `**` has ordinary `*` segment-wildcard behavior.
-#[cfg(feature = "regex-engine")]
-fn glob_to_regex(pattern: &str, win32: bool) -> String {
-    let mut out = String::from("^");
-    let normalized = pattern.replace('\\', "/");
-    push_glob_regex(&normalized, &mut out, win32);
-    // Keep an explicit subject-end condition for the complete path.
-    out.push_str(r"(?![\s\S])");
-    out
-}
-
+/// `matchesGlob` with each segment pattern compiled to a Perex program
+/// (`path/glob.rs` owns the algorithm). A non-string subject matches as `""`.
 #[cfg(feature = "regex-engine")]
 fn perex_path_matches_glob(
     path: *const StringHeader,
     pattern: *const StringHeader,
     win32: bool,
 ) -> Result<i32, crate::regex::perex_runtime::EngineError> {
-    use crate::regex::{perex_api as api, perex_glob::GlobProgram, perex_runtime::EngineError};
+    use crate::regex::{perex_glob::GlobProgram, perex_runtime::EngineError};
+    use perex::compiler::CompileError;
+    let (path, pattern) = unsafe { glob_texts(path, pattern) };
     let scope = crate::gc::RuntimeHandleScope::new();
-    let path = scope.root_string_ptr(path);
-    let pattern = scope.root_string_ptr(pattern);
-    if !path.with_const_ptr(|p| {
-        unsafe { crate::value::addr_class::try_read_string_header(p) }.is_some()
-    }) {
-        path.set_raw_const_ptr(api::caught(|| {
-            crate::string::js_string_from_bytes(b"".as_ptr(), 0)
-        })?);
-    }
-    let pattern = pattern
-        .with_const_ptr(|pattern| unsafe { string_from_header(pattern) })
-        .unwrap_or_default();
-    let source = glob_to_regex(&pattern, win32);
-    let program = match GlobProgram::new(&scope, &source) {
-        Ok(program) => program,
-        Err(EngineError::Compile(perex::compiler::CompileError::Syntax { .. })) => return Ok(0),
-        Err(error) => return Err(error),
+    // A segment that does not compile matches nothing, as minimatch's `$.` does.
+    let mut compile = |source: &str, unicode: bool| match GlobProgram::new_with_flags(
+        &scope,
+        source,
+        if unicode { "u" } else { "" },
+    ) {
+        Ok(program) => Ok(Some(program)),
+        Err(EngineError::Compile(CompileError::Syntax { .. })) => Ok(None),
+        Err(error) => Err(error),
     };
-    // Win32 separator equivalence lives in the generated character classes,
-    // so the original path remains rooted and is never slash-normalized/copied.
-    program.test_heap(path).map(i32::from)
+    let mut test = |program: &Option<GlobProgram<'_>>, segment: &str| match program {
+        Some(program) => program.is_match(segment),
+        None => Ok(false),
+    };
+    match glob::matches(&path, &pattern, win32, &mut compile, &mut test) {
+        Ok(answer) => Ok(i32::from(answer)),
+        Err(glob::GlobError::Engine(error)) => Err(error),
+        Err(glob::GlobError::PatternTooLong) => Err(EngineError::Type("pattern is too long")),
+        Err(glob::GlobError::TooLarge) => Err(EngineError::Compile(CompileError::Unsupported {
+            feature: "Invalid regular expression: Regular expression too large",
+            utf16_offset: 0,
+        })),
+    }
 }
 
+crate::realm_decl! { "node:path.matchesGlob", effects = { stores(fresh); returns(prim(bool)) } }
 /// `path.matchesGlob(path, pattern)` — Node 22.5+ API. Returns whether the
 /// given path matches the given glob pattern.
 #[unsafe(no_mangle)]
@@ -1432,6 +1332,9 @@ pub extern "C" fn js_path_win32_extname(path_ptr: *const StringHeader) -> *mut S
     }
 }
 
+// `path.win32.isAbsolute`: a string argument (the dispatch arm's
+// `require_path_str_ptr`: else a TypeError, no program code runs), a boolean.
+crate::realm_decl! { "node:path/win32.isAbsolute", effects = { stores(fresh); returns(prim(bool)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_is_absolute(path_ptr: *const StringHeader) -> i32 {
     unsafe {
@@ -1485,7 +1388,7 @@ pub extern "C" fn js_path_win32_format(obj_f64: f64) -> *mut StringHeader {
 }
 
 fn current_dir_as_win32() -> Option<String> {
-    std::env::current_dir()
+    crate::agent_state::cwd()
         .ok()
         .map(|cwd| normalize_win32_str(&cwd.to_string_lossy()))
 }
@@ -1592,86 +1495,6 @@ pub extern "C" fn js_path_win32_delimiter_get() -> *mut StringHeader {
     string_to_js(";")
 }
 
-/// `path.win32.resolve(...)` chains via this binary helper, mirroring the
-/// POSIX `js_path_resolve_join` rule: if `b` is absolute, reset the directory;
-/// retain `a`'s device when `b` has none. Else concatenate with `\` and normalize.
-/// Drive-relative segments (`C:foo`)
-/// inherit the prior absolute prefix only if the drives match Node's rule
-/// (we treat them as restart-of-drive for simplicity — see test fixtures).
-#[unsafe(no_mangle)]
-pub extern "C" fn js_path_win32_resolve_join(
-    a_ptr: *const StringHeader,
-    b_ptr: *const StringHeader,
-) -> *mut StringHeader {
-    let a = string_from_header_or_throw(a_ptr);
-    let b = string_from_header_or_throw(b_ptr);
-    let b_split = split_win32(&b);
-    let joined = if b_split.is_absolute {
-        // A rooted RHS resets the directory, but keeps an earlier device.
-        // `resolve('D:\\base', '\\leaf')` must remain on D:, even if cwd is C:.
-        let a_split = split_win32(&a);
-        if b_split.prefix.is_empty() && !a_split.prefix.is_empty() {
-            format!("{}{}", a_split.prefix, b)
-        } else {
-            b.clone()
-        }
-    } else if b.is_empty() {
-        a.clone()
-    } else if is_win32_drive_prefix(b_split.prefix) {
-        let a_split = split_win32(&a);
-        let same_drive = a_split.prefix.eq_ignore_ascii_case(b_split.prefix);
-        if a.is_empty() {
-            b.clone()
-        } else if a_split.is_absolute && (a_split.prefix.is_empty() || same_drive) {
-            let base = if a_split.prefix.is_empty() {
-                format!("{}{}", b_split.prefix, a_split.rest)
-            } else {
-                a.clone()
-            };
-            if b_split.rest.is_empty() || b_split.rest == "." {
-                base
-            } else {
-                join_win32_paths(&base, b_split.rest)
-            }
-        } else if !a_split.is_absolute && (a_split.prefix.is_empty() || same_drive) {
-            let base = if a_split.prefix.is_empty() {
-                format!("{}{}", b_split.prefix, a)
-            } else {
-                a.clone()
-            };
-            if b_split.rest.is_empty() || b_split.rest == "." {
-                base
-            } else {
-                join_win32_paths(&base, b_split.rest)
-            }
-        } else {
-            b.clone()
-        }
-    } else if a.is_empty() {
-        b.clone()
-    } else if a.ends_with('\\') || a.ends_with('/') {
-        format!("{}{}", a, b)
-    } else {
-        format!("{}\\{}", a, b)
-    };
-    string_to_js(&normalize_win32_str(&joined))
-}
-
-/// Resolve a win32 path to an absolute form. Non-absolute inputs resolve
-/// against the host cwd (`win32_resolve_inner`) — drive-aware on Windows
-/// hosts, drive-grafting on POSIX hosts. The parity fixtures only exercise
-/// inputs whose first arg is already drive-absolute.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_path_win32_resolve(path_ptr: *const StringHeader) -> *mut StringHeader {
-    unsafe {
-        let path_str = match string_from_header(path_ptr) {
-            Some(s) => s,
-            None => return string_to_js(""),
-        };
-        string_to_js(&win32_resolve_inner(&path_str))
-    }
-}
-
 /// `path.win32.relative(from, to)` — both arguments are first resolved to
 /// absolute win32 paths; result is the relative path from `from` to `to`
 /// using `..` as needed and `\` separators.
@@ -1715,6 +1538,9 @@ pub extern "C" fn js_path_win32_relative(
 /// `path.join` over all of its arguments in one pass.
 pub(crate) mod join;
 
+#[cfg(feature = "regex-engine")]
+mod glob;
+
 /// NaN-boxed operand entry points (#7621) — see the child module's docs.
 pub mod value_args;
 
@@ -1722,3 +1548,6 @@ pub mod value_args;
 mod tests;
 
 mod win32_parse;
+
+/// `path.resolve` over all of its arguments in one pass.
+pub(crate) mod resolve;

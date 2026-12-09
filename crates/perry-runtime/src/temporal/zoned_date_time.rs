@@ -75,8 +75,8 @@ fn calendar_arg(v: f64) -> Calendar {
 }
 
 /// `new Temporal.ZonedDateTime(epochNanoseconds: bigint, timeZone, calendar?)`.
-pub fn construct(args: &[f64]) -> f64 {
-    dispatch::require_construct(TYPE_NAME);
+pub fn construct(closure: *const crate::closure::ClosureHeader, args: &[f64]) -> f64 {
+    dispatch::require_construct(closure, TYPE_NAME);
     let ns = require_ns(raw_arg(args, 0));
     let tz = timezone_arg(raw_arg(args, 1));
     // Constructor calendar arg is a strict identifier (an ISO date string is a

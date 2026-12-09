@@ -188,6 +188,9 @@ pub(in crate::derive) fn judge(
     // (`native_arm`), and call receivers whose chain lacks the key (the
     // TypeError arm of calling `undefined`).
     let (mut native_arms, mut throw_arms) = (0usize, 0usize);
+    // OHOP: call receivers that read `%Object.prototype%`'s intrinsic
+    // method (`object_proto_member`), counted in `native_arms` too.
+    let mut objproto_arms = 0usize;
     // PROXY3: receivers that are modeled Proxy objects (`Verdict::ProxyTrap`).
     let mut traps = 0usize;
     for &t in toks {
@@ -327,6 +330,14 @@ pub(in crate::derive) fn judge(
                         // appear (the `absent_key` walk: own field node, computed stores,
                         // accessors, the chain): GetValue gives `undefined`, Call
                         // throws (7.3.14): the receiver's TypeError arm.
+                        // OHOP: no program holder on the chain, which ends
+                        // at `%Object.prototype%` holding the key as its
+                        // intrinsic method (`object_proto_member`): GetValue
+                        // reads the realm's method (10.1.8.1).
+                        Err(_) if object_proto_member(m, tf, t, key, s.key) => {
+                            native_arms += 1;
+                            objproto_arms += 1;
+                        }
                         Err(_) if instance_absent(m, tf, t, key, s.key) => throw_arms += 1,
                         // R9READ11: a key the instance gains by a store that
                         // may not run (a conditional store in a method, a
@@ -486,6 +497,26 @@ pub(in crate::derive) fn judge(
             // A class object: the key is one of its constant statics (3.4).
             // A static it inherits is not proven (the class objects' chain is
             // not modeled).
+            // FLOOR5A: a call on a function value (a program function of
+            // any body kind, a bound function, a class object, a builtin
+            // method value) of a key only `%Object.prototype%` holds on its
+            // chain (`builtins::fn_object_proto_member`), with no write of
+            // the key onto a builtin prototype (where the model's builtin
+            // prototypes collapse) or through ⊤: GetValue reads the realm's
+            // method (10.1.8.1), an Object.prototype arm as OHOP's.
+            TokKind::Func(..)
+            | TokKind::Bound(_)
+            | TokKind::ClassObj(_)
+            | TokKind::BuiltinFn(_)
+                if s.is_call
+                    && crate::builtins::fn_object_proto_member(m, t, s.key)
+                    && object_proto_unwritten(m, s.key)
+                    && builtin_protos_unwritten(m, None, s.key).is_ok() =>
+            {
+                receivers.push(m.tok_name(t));
+                native_arms += 1;
+                objproto_arms += 1;
+            }
             TokKind::ClassObj(tm) => {
                 receivers.push(m.tok_name(t));
                 // Rule C: each evaluation is its own class object.
@@ -739,6 +770,21 @@ pub(in crate::derive) fn judge(
     let mut targets = FxHashMap::default();
     let verdict = match verdict {
         Some(v) => v,
+        // OHOP: every object receiver is a program object whose [[Get]]
+        // reads `%Object.prototype%`'s intrinsic method, and nothing else
+        // flows (no throw arm, no other callee, no primitive but a nullish
+        // one, whose RequireObjectCoercible TypeError is the read's own
+        // first step, 13.3.2.1 / 7.1.18, as `nullish_arms` beside a
+        // family): the intrinsic member of the Object family.
+        None if s.is_call
+            && objproto_arms > 0
+            && objproto_arms == native_arms
+            && throw_arms == 0
+            && callee.is_empty()
+            && prim & !(crate::model::prim::NULL | crate::model::prim::UNDEF) == 0 =>
+        {
+            Verdict::NativeMember
+        }
         // R9READ6: a call where some receiver runs its family's intrinsic
         // or throws: the bodies the others reach must still be a closed
         // set; the site stays generic (no `method_calls` target).
@@ -790,7 +836,7 @@ pub(in crate::derive) fn judge(
                 .unwrap_or(top_recv);
             match callee_set(m, runtime, &ts, p, top_node) {
                 Ok(t) => {
-                    let one = t.len() == 1 && receivers.len() == 1;
+                    let one = t.len() == 1 && one_object_receiver(&receivers);
                     targets = t;
                     if one {
                         Verdict::T0Mono
@@ -816,7 +862,7 @@ pub(in crate::derive) fn judge(
         None if own_or_absent > 0 => Verdict::OwnDataOrAbsent,
         None if statics > 0 && !slots.is_empty() => Verdict::PerKind,
         None if statics > 0 => {
-            if receivers.len() == 1 {
+            if one_object_receiver(&receivers) {
                 Verdict::T0Mono
             } else {
                 Verdict::T0Set
@@ -825,7 +871,7 @@ pub(in crate::derive) fn judge(
         None => {
             let first = slots.first().copied().flatten();
             if slots.iter().all(|s| *s == first) {
-                if receivers.len() == 1 {
+                if one_object_receiver(&receivers) {
                     Verdict::T0Mono
                 } else {
                     Verdict::T0Set
@@ -848,4 +894,15 @@ pub(in crate::derive) fn judge(
         (v, _) => v,
     };
     (receivers, top, verdict, fixed_shape, targets)
+}
+
+/// The nullish TypeError arm (13.3.2.1, 7.3.2 GetV) stays in the receiver
+/// list but is not an object receiver: T0Mono vs T0Set is decided by the
+/// object receivers alone (the same suffix test as lengths.rs).
+pub(in crate::derive) fn one_object_receiver(receivers: &[String]) -> bool {
+    receivers
+        .iter()
+        .filter(|r| !r.ends_with("(TypeError)"))
+        .count()
+        == 1
 }

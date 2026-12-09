@@ -273,7 +273,10 @@ pub unsafe extern "C" fn perry_wasm_host_snapshot_v2(
             let Some(instance) = (handle as *const WasmInstanceHandle).as_ref() else {
                 return 0;
             };
-            (instance.inner.generation, Resource::Instance(instance.inner.instance))
+            (
+                instance.inner.generation,
+                Resource::Instance(instance.inner.instance),
+            )
         }
         2 => {
             let Some(external) = extern_from_handle(handle) else {
@@ -283,12 +286,14 @@ pub unsafe extern "C" fn perry_wasm_host_snapshot_v2(
         }
         _ => return 0,
     };
-    host_runtime::with_generation(generation, |runtime| match native_gc::snapshot(&runtime.store, root) {
-        Ok(words) => {
-            visit(ctx, words.as_ptr(), words.len());
-            1
+    host_runtime::with_generation(generation, |runtime| {
+        match native_gc::snapshot(&runtime.store, root) {
+            Ok(words) => {
+                visit(ctx, words.as_ptr(), words.len());
+                1
+            }
+            Err(_) => 0,
         }
-        Err(_) => 0,
     })
     .unwrap_or(0)
 }
@@ -394,66 +399,68 @@ unsafe fn call(
         std::slice::from_raw_parts(bits, count)
     };
     let generation = extern_generation(handle);
-    let result = host_runtime::with_generation(generation, |runtime| -> Result<(), WasmHostError> {
-        let mut roots = if snapshot_callee {
-            native_gc::snapshot(&runtime.store, Resource::Func(function))?
-        } else {
-            Vec::new()
-        };
-        for (&kind, &bits) in kinds.iter().zip(bits) {
-            if kind == WASM_VAL_KIND_EXTERNREF {
-                roots.push(RootWord {
-                    kind: 1,
-                    reserved: 0,
-                    bits,
-                })
-            } else if kind == NATIVE_FUNCREF && bits != 0 {
-                let Some(Extern::Func(function)) = extern_in(bits as *mut c_void, generation) else {
-                    return Err(WasmHostError::Runtime(
-                        "invalid funcref argument ticket".into(),
-                    ));
-                };
-                roots.extend(native_gc::snapshot(
-                    &runtime.store,
-                    Resource::Func(function),
-                )?);
+    let result =
+        host_runtime::with_generation(generation, |runtime| -> Result<(), WasmHostError> {
+            let mut roots = if snapshot_callee {
+                native_gc::snapshot(&runtime.store, Resource::Func(function))?
+            } else {
+                Vec::new()
+            };
+            for (&kind, &bits) in kinds.iter().zip(bits) {
+                if kind == WASM_VAL_KIND_EXTERNREF {
+                    roots.push(RootWord {
+                        kind: 1,
+                        reserved: 0,
+                        bits,
+                    })
+                } else if kind == NATIVE_FUNCREF && bits != 0 {
+                    let Some(Extern::Func(function)) = extern_in(bits as *mut c_void, generation)
+                    else {
+                        return Err(WasmHostError::Runtime(
+                            "invalid funcref argument ticket".into(),
+                        ));
+                    };
+                    roots.extend(native_gc::snapshot(
+                        &runtime.store,
+                        Resource::Func(function),
+                    )?);
+                }
             }
-        }
-        let _custody = CallGuard::enter(&roots)
-            .ok_or_else(|| WasmHostError::Runtime("native custody absent".into()))?;
-        let ty = function.ty(&runtime.store);
-        if count != ty.params().len() || ty.results().len() > out_capacity {
-            return Err(WasmHostError::Runtime(
-                "typed call arity/capacity mismatch".into(),
-            ));
-        }
-        let args = kinds
-            .iter()
-            .zip(bits)
-            .map(|(&kind, &bits)| decode(kind, bits, &mut runtime.store))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| WasmHostError::Runtime(e.to_string()))?;
-        let mut output: Vec<_> = ty.results().iter().copied().map(Val::default).collect();
-        let call = function.call(&mut runtime.store, &args, &mut output);
-        native_gc::account(generation, &runtime.store);
-        call.map_err(|e| WasmHostError::Runtime(e.to_string()))?;
-        let mut tickets = Tickets::default();
-        for (index, value) in output.iter().enumerate() {
-            let (kind, bits) = encode(value, &runtime.store, &mut tickets)
+            let _custody = CallGuard::enter(&roots)
+                .ok_or_else(|| WasmHostError::Runtime("native custody absent".into()))?;
+            let ty = function.ty(&runtime.store);
+            if count != ty.params().len() || ty.results().len() > out_capacity {
+                return Err(WasmHostError::Runtime(
+                    "typed call arity/capacity mismatch".into(),
+                ));
+            }
+            let args = kinds
+                .iter()
+                .zip(bits)
+                .map(|(&kind, &bits)| decode(kind, bits, &mut runtime.store))
+                .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| WasmHostError::Runtime(e.to_string()))?;
-            *out_kinds.add(index) = kind;
-            *out_bits.add(index) = bits;
-        }
-        *out_count = output.len();
-        // Every output is valid and all tickets now belong to the runtime.
-        tickets.0.clear();
-        Ok(())
-    })
-    .unwrap_or_else(|| {
-        Err(WasmHostError::Runtime(
-            "native Store already borrowed".into(),
-        ))
-    });
+            let mut output: Vec<_> = ty.results().iter().copied().map(Val::default).collect();
+            let call = function.call(&mut runtime.store, &args, &mut output);
+            native_gc::account(generation, &runtime.store);
+            call.map_err(|e| WasmHostError::Runtime(e.to_string()))?;
+            let mut tickets = Tickets::default();
+            for (index, value) in output.iter().enumerate() {
+                let (kind, bits) = encode(value, &runtime.store, &mut tickets)
+                    .map_err(|e| WasmHostError::Runtime(e.to_string()))?;
+                *out_kinds.add(index) = kind;
+                *out_bits.add(index) = bits;
+            }
+            *out_count = output.len();
+            // Every output is valid and all tickets now belong to the runtime.
+            tickets.0.clear();
+            Ok(())
+        })
+        .unwrap_or_else(|| {
+            Err(WasmHostError::Runtime(
+                "native Store already borrowed".into(),
+            ))
+        });
     match result {
         Ok(()) => 1,
         Err(error) => {

@@ -125,7 +125,7 @@ pub(super) unsafe fn remember_evacuated_old_copy_young_slots<const DIAGNOSTICS: 
     if header.is_null() {
         return;
     }
-    let flags = (*header).gc_flags;
+    let flags = crate::gc::mark_state::flags(header);
     if flags & GC_FLAG_FORWARDED != 0 || flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) == 0 {
         return;
     }
@@ -278,18 +278,6 @@ fn restore_surviving_dirty_coverage_impl<const DIAGNOSTICS: bool>(
             visit_gc_rewrite_slots_shared::<DIAGNOSTICS>(header, remember);
         }
     };
-    if !snapshot.dirty_old_pages.is_empty() {
-        crate::arena::old_arena_walk_objects_on_pages(&snapshot.dirty_old_pages, |hp| {
-            if covered.contains(&(hp as usize)) {
-                skipped += 1;
-                #[cfg(any(test, debug_assertions))]
-                cross_check_covered_parent(hp as *mut GcHeader, &mut skipped_sticky);
-                return;
-            }
-            walked += 1;
-            visit_parent(hp as *mut GcHeader);
-        });
-    }
     let mut seen_external = crate::fast_hash::new_ptr_hash_set();
     for &(_, header_addr) in &snapshot.external_dirty_entries {
         if !seen_external.insert(header_addr) {
@@ -340,12 +328,11 @@ fn restore_surviving_dirty_coverage_impl<const DIAGNOSTICS: bool>(
         // old-arena walk iterates. Candidate counts precede validity guards;
         // parent visits and slot counts describe the admitted traversal.
         eprintln!(
-            "[gc-restore-coverage] {cycle_label} dirty_old_pages={} external_entries={} \
+            "[gc-restore-coverage] {cycle_label} external_entries={} \
              covered={} objects_walked={walked} objects_skipped={skipped} \
              parents_visited={parents_visited} slots_visited={slots_visited} \
              slots_tracking={slots_tracking} pages_added={added} \
              clean_slots_skipped={clean_slots_skipped} walk={walk:?}",
-            snapshot.dirty_old_pages.len(),
             snapshot.external_dirty_entries.len(),
             covered.len(),
         );
@@ -402,6 +389,24 @@ pub(super) fn rebuild_evacuated_old_to_young_remembered_set<const DIAGNOSTICS: b
     sticky
 }
 
+/// The debug/test twin of the rebuild over every moved object: looks the bits
+/// up instead of setting them (`StickyRememberedSet::probe`).
+#[cfg(any(test, debug_assertions))]
+pub(super) fn probe_evacuated_old_to_young_remembered_set<const DIAGNOSTICS: bool>(
+    evacuated_headers: &[*mut GcHeader],
+) -> StickyRememberedSet {
+    let mut sticky = StickyRememberedSet {
+        probe: true,
+        ..StickyRememberedSet::default()
+    };
+    for &header in evacuated_headers {
+        unsafe {
+            remember_evacuated_old_copy_young_slots::<DIAGNOSTICS>(&mut sticky, header);
+        }
+    }
+    sticky
+}
+
 // Out of line: inlined, it changes its caller's code (see `repair_promoted_leaf_edges`).
 #[inline(never)]
 unsafe fn remember_retained_old_to_young_slots<const DIAGNOSTICS: bool>(
@@ -412,7 +417,7 @@ unsafe fn remember_retained_old_to_young_slots<const DIAGNOSTICS: bool>(
     if header.is_null() || (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
         return;
     }
-    if require_marked && (*header).gc_flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) == 0 {
+    if require_marked && !crate::gc::mark_state::is_marked_or_pinned(header) {
         return;
     }
     let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);

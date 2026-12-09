@@ -591,7 +591,10 @@ mod same_crate_cgu_tests {
                 .iter()
                 .map(|s| s.to_string())
                 .collect();
-        assert!(!is_same_crate_cgu_as_evidence("perry_ffi-0123456789abcdef.perry_ffi.1a2b3c-cgu.0.rcgu.o", &ffi));
+        assert!(!is_same_crate_cgu_as_evidence(
+            "perry_ffi-0123456789abcdef.perry_ffi.1a2b3c-cgu.0.rcgu.o",
+            &ffi
+        ));
     }
 }
 

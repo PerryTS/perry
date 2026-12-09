@@ -25,7 +25,7 @@ unsafe fn copy_bytes(data: *const u8, len: usize) -> Vec<u8> {
 
 /// All bytes are valid Wasm UTF-8, including embedded NUL. They never pass
 /// through CStr or a lossy string conversion.
-fn descriptor(fields: &[(&str, &[u8])]) -> f64 {
+fn descriptor(fields: &[(&'static str, &[u8])]) -> f64 {
     let scope = RuntimeHandleScope::new();
     let object = scope.root_nanbox_f64(boxed(crate::object::js_object_alloc(0, 0)));
     for (key, bytes) in fields {

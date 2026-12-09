@@ -13,9 +13,19 @@ const DECL: &str = "declare function sink(x: any): void;\ndeclare function get()
 const OBJ: &str = "const o = { m() { return 1; } };\n";
 
 fn one(src: &str) -> ProgramFacts {
+    compile(src, false)
+}
+
+/// `foreign`: the program's bare and relative imports outside it load
+/// unseen code (`tests::foreign_code`); else such an import is unresolved
+/// and runs no code (UNRES-IMPORT, owner 2026-11-29).
+fn compile(src: &str, foreign: bool) -> ProgramFacts {
     let path = "t.ts".to_string();
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
-    let hir = perry_hir::lower_module(&module, "t", &path).expect("lowers");
+    let mut hir = perry_hir::lower_module(&module, "t", &path).expect("lowers");
+    if foreign {
+        hir = foreign_code(hir);
+    }
     let mut cfg = FactsConfig::default();
     cfg.max_work.get_or_insert(50_000_000);
     crate::compute(&[(path, &hir)], &cfg)
@@ -163,7 +173,10 @@ fn k2_keep_store_through_top_beside_contract_escape() {
 
 /// The verdict of the first site of `key` (a call when `call`) after `marker`.
 fn site_after(src: &str, marker: &str, key: &str, call: bool) -> String {
-    let pf = one(src);
+    site_in(&one(src), src, marker, key, call)
+}
+
+fn site_in(pf: &ProgramFacts, src: &str, marker: &str, key: &str, call: bool) -> String {
     let at = src.find(marker).expect("marker") as u32;
     let s = pf
         .sites
@@ -272,13 +285,14 @@ fn k2d_keep_a_prototype_given_to_a_top_callee_may_gain_the_key() {
 }
 
 /// K2 derive keep (`accessor_one`): beside an unseen module (foreign code)
-/// every hand-off may write any key, `Object.prototype`'s too.
+/// every hand-off may write any key, `Object.prototype`'s too. The module
+/// is foreign (`compile(.., true)`): an unresolved import runs no code.
 #[test]
 fn k2d_keep_foreign_code_writes_a_contract_hand_off() {
     let src = format!(
         "import {{ sink }} from \"./unseen\";\nsink(0);\nconst o: any = {{ m() {{ return 1; }} }};\nif (Math.random() > 0.5) /*A*/ o.f = () => 2;\n{STREAM}console.log(o.f);\n"
     );
-    let v = site_after(&src, "/*A*/", "f", false);
+    let v = site_in(&compile(&src, true), &src, "/*A*/", "f", false);
     assert!(
         v.starts_with("No("),
         "foreign code left the hand-off unwritten: {v}"

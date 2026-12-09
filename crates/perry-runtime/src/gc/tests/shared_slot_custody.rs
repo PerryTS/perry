@@ -79,7 +79,7 @@ fn full_mark_does_not_remember_one_shared_keys_word_for_every_carrier() {
             "every receiver reaches exactly the same word"
         );
         assert_ne!(
-            (*header_from_user_ptr(keys as *const u8)).gc_flags & GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(header_from_user_ptr(keys as *const u8)) & GC_FLAG_MARKED,
             0,
             "custody must not suppress tracing the shared edge"
         );
@@ -88,10 +88,7 @@ fn full_mark_does_not_remember_one_shared_keys_word_for_every_carrier() {
             "the shared keys word acquired {} redundant parent entries",
             sticky.external_pages.len()
         );
-        assert!(
-            sticky.old_pages.is_empty(),
-            "numeric fields need no remembering"
-        );
+        assert!(sticky.old_slots == 0, "numeric fields need no remembering");
         clear_marks();
         clear_mark_seeds();
     }

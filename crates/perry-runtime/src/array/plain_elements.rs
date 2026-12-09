@@ -275,6 +275,7 @@ unsafe fn install(obj: *mut ObjectHeader) {
 /// `obj` is a live `GC_TYPE_OBJECT` with a meta record.
 unsafe fn set_head(obj: *mut ObjectHeader, store: *mut ArrayHeader) {
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj));
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).elements) as *const u64);
     // GC_STORE_AUDIT(BARRIERED): meta-record child edge, as `set_elements_head`.
     (*meta).elements = store as u64;
     crate::gc::runtime_write_barrier_slot(

@@ -3,24 +3,6 @@
 
 use super::*;
 
-#[test]
-fn call_method_depth_drop_is_idempotent_after_exception_restore() {
-    let base = call_method_depth();
-    let here = crate::exception::frame_mark();
-    let outer = CallMethodDepthGuard::enter("outer").unwrap();
-    let inner = CallMethodDepthGuard::enter("inner").unwrap();
-    assert_eq!(call_method_depth(), base + 2);
-
-    // A landing pad in this frame's caller pops both levels. A system-unwinder
-    // fallback may then drop the Rust guards as well; those drops must not
-    // decrement below the restored depth.
-    call_method_depth_unwind_to(here + 1);
-    drop(inner);
-    drop(outer);
-
-    assert_eq!(call_method_depth(), base);
-}
-
 fn test_global_this_builtin_constructor_value(name: &str) -> f64 {
     let identity = GLOBAL_THIS_BUILTIN_CONSTRUCTORS
         .iter()

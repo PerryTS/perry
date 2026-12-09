@@ -46,6 +46,7 @@ pub(super) fn configure(args: &mut CompileArgs, format: OutputFormat) -> Result<
     // downstream code reads `args.target`) so the rest of the pipeline only
     // ever sees the concrete `linux-musl` triple family.
     super::super::native_class_ids::request(args)?;
+    super::super::layout_bands::request(args)?;
     if args.native_browser_code_type.is_some() {
         anyhow::ensure!(
             cfg!(feature = "native-frontend-host"),
@@ -54,6 +55,19 @@ pub(super) fn configure(args: &mut CompileArgs, format: OutputFormat) -> Result<
         anyhow::ensure!(
             matches!(args.output_type.as_str(), "staticlib" | "dylib"),
             "Browser eval V2 requires library output"
+        );
+    }
+    if args.native_worker_image {
+        anyhow::ensure!(
+            matches!(
+                args.native_browser_code_type,
+                Some(NativeBrowserCodeType::Script)
+            ),
+            "--native-worker-image requires --native-browser-code-type script"
+        );
+        anyhow::ensure!(
+            args.native_dynamic_layouts,
+            "--native-worker-image requires --native-dynamic-layouts (a worker shares its agent's layout plan)"
         );
     }
     args.target = apply_libc_to_target(args.target.take(), args.libc.as_deref())?;
@@ -81,8 +95,12 @@ pub(super) fn configure(args: &mut CompileArgs, format: OutputFormat) -> Result<
                 bail!("--source-root: {} is not a directory", root.display());
             }
             let target = args.source_root_target.as_deref().unwrap_or("/");
-            if !target.starts_with('/') {
-                bail!("--source-root-target must be an absolute '/' path, got {target:?}");
+            if !target.starts_with('/') && target != perry_hir::source_remap::ENTRY_TARGET {
+                bail!(
+                    "--source-root-target must be an absolute '/' path or {:?} (the \
+                     run-time directory of the program's image), got {target:?}",
+                    perry_hir::source_remap::ENTRY_TARGET
+                );
             }
             Some(perry_hir::source_remap::install(
                 perry_hir::source_remap::SourceRemap::new(canonical_root, target),

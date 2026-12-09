@@ -80,7 +80,7 @@ fn a_named_store_into_a_maybe_native_leaves_other_keys() {
 }
 
 /// Twin: the store into what may be an anonymous native names `cache`
-/// itself: the value went to the runtime, the read is ⊤.
+/// itself: the read sees the stored value (or is unproven).
 #[test]
 fn twin_the_stored_key_is_read() {
     let src = format!(
@@ -89,7 +89,7 @@ fn twin_the_stored_key_is_read() {
     );
     let pf = facts(&src);
     assert!(
-        unproven(&pf, &src, "// SITE-C", "n"),
+        stored_or_unproven(&pf, &src, "// SITE-C"),
         "{}",
         verdicts(&pf, &src, "// SITE-C", "n")
     );
@@ -104,7 +104,7 @@ fn twin_a_computed_key_store_may_name_every_key() {
     );
     let pf = facts(&src);
     assert!(
-        unproven(&pf, &src, "// SITE-D", "n"),
+        stored_or_unproven(&pf, &src, "// SITE-D"),
         "{}",
         verdicts(&pf, &src, "// SITE-D", "n")
     );
@@ -124,7 +124,7 @@ fn twin_a_later_store_reaches_an_earlier_read() {
     );
     let pf = facts(&src);
     assert!(
-        unproven(&pf, &src, "// SITE-E", "n"),
+        stored_or_unproven(&pf, &src, "// SITE-E"),
         "{}",
         verdicts(&pf, &src, "// SITE-E", "n")
     );
@@ -156,15 +156,23 @@ fn proven_wrong(pf: &ProgramFacts, src: &str, marker: &str, key: &str, class: &s
     })
 }
 
+/// A twin's read: unproven, or proven with the stored array literal `[1]`
+/// among its receivers. A store into a builtin function value is an own
+/// data key of that value (OrdinarySet, 10.1.9.2), so the solver may follow
+/// the stored value to the read instead of giving it to the runtime.
+fn stored_or_unproven(pf: &ProgramFacts, src: &str, marker: &str) -> bool {
+    unproven(pf, src, marker, "n") || !proven_wrong(pf, src, marker, "n", "[lit#")
+}
+
 /// STR2J twins: writes into what may be an anonymous native that are not
 /// plain assignments, or reach the read late. Each names `cache` (or the
-/// key read), so the read must stay unproven.
+/// key read), so the read stays unproven or names the stored value.
 fn twin(case: &str, write: &str, read: &str) {
     let src = format!("{BOX}{NODES}{write}{read} // SITE-{case}\n");
     let pf = facts(&src);
     let m = format!("// SITE-{case}");
     assert!(
-        unproven(&pf, &src, &m, "n"),
+        stored_or_unproven(&pf, &src, &m),
         "{case}: {}",
         verdicts(&pf, &src, &m, "n")
     );
@@ -275,7 +283,7 @@ fn twin_a_late_store_from_a_callback() {
     );
     let pf = facts(&src);
     assert!(
-        unproven(&pf, &src, "// SITE-G13", "n"),
+        stored_or_unproven(&pf, &src, "// SITE-G13"),
         "{}",
         verdicts(&pf, &src, "// SITE-G13", "n")
     );
@@ -301,6 +309,23 @@ fn twin_a_late_store_into_an_unknown_holder_from_a_callback() {
     );
 }
 
+/// The read of `.n` on the line holding `marker` is proven and its
+/// receivers name the array literal `[1]` the given prototype holds (the
+/// one array literal reaching the read: `[lit#`), never that prototype
+/// object itself (`{lit#`). A prototype change is OrdinarySetPrototypeOf
+/// (ECMA-262 10.1.2): it writes no own property of the builtin function,
+/// so the read is that function's own fields, the given prototype's member
+/// (10.1.8.1 OrdinaryGet) and `Function.prototype`'s chain, exactly
+/// (SETPROTO-NOSEED; `PERRY_FACTS_E6NOSEED=0` seeds every field and leaves
+/// the read unproven).
+fn reads_the_given_member(pf: &ProgramFacts, src: &str, marker: &str) -> bool {
+    (at(pf, src, marker, "n").iter()).all(|s| {
+        !matches!(s.verdict, Verdict::No(_))
+            && s.receivers.iter().any(|r| r.contains("[lit#"))
+            && !s.receivers.iter().any(|r| r.contains("{lit#"))
+    })
+}
+
 /// The prototype of what may be `f` replaced: an inherited read of `f`
 /// yields the new prototype's member.
 #[test]
@@ -311,9 +336,26 @@ fn set_prototype_of_reaches_inherited_reads() {
     );
     let pf = facts(&src);
     assert!(
-        !proven_wrong(&pf, &src, "// SITE-G7", "n", "Array"),
+        reads_the_given_member(&pf, &src, "// SITE-G7"),
         "{}",
         verdicts(&pf, &src, "// SITE-G7", "n")
+    );
+}
+
+/// Control for the two tests around it: without the prototype change no
+/// array reaches `f.other`.
+#[test]
+fn without_a_prototype_change_no_member_is_inherited() {
+    let src = format!(
+        "{BOX}{NODES}const p: any = {{ other: [1] }};\n\
+         console.log(p.other, (f as any).other.n); // SITE-G7c\n"
+    );
+    let pf = facts(&src);
+    assert!(
+        (at(&pf, &src, "// SITE-G7c", "n").iter())
+            .all(|s| !s.receivers.iter().any(|r| r.contains("[lit#"))),
+        "{}",
+        verdicts(&pf, &src, "// SITE-G7c", "n")
     );
 }
 
@@ -327,7 +369,7 @@ fn delete_of_a_declared_member_falls_to_the_chain() {
     );
     let pf = facts(&src);
     assert!(
-        !proven_wrong(&pf, &src, "// SITE-G6", "n", "Array"),
+        reads_the_given_member(&pf, &src, "// SITE-G6"),
         "{}",
         verdicts(&pf, &src, "// SITE-G6", "n")
     );
@@ -405,7 +447,7 @@ fn a_proto_store_reaches_inherited_reads() {
     );
     let pf = facts(&src);
     assert!(
-        !proven_wrong(&pf, &src, "// SITE-G7b", "n", "Array"),
+        !proven_wrong(&pf, &src, "// SITE-G7b", "n", "[lit#"),
         "{}",
         verdicts(&pf, &src, "// SITE-G7b", "n")
     );

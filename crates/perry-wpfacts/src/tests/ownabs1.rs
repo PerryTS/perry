@@ -86,7 +86,10 @@ fn ownabs1_an_accessor_define_after_the_deletes_keeps_refusing() {
     let pf = one(&src);
     for k in ["__version", "__webglFramebuffer"] {
         let v = reads(&pf, k);
-        assert!(!v.is_empty() && !own_or_absent(&v), "{k}: an accessor may run: {v:?}");
+        assert!(
+            !v.is_empty() && !own_or_absent(&v),
+            "{k}: an accessor may run: {v:?}"
+        );
     }
 }
 
@@ -98,16 +101,20 @@ fn ownabs1_a_computed_define_after_the_deletes_keeps_refusing() {
         "{MAP}const n: string = String(Date.now());\nObject.defineProperty(p, n, {{ get(): any {{ return 7; }} }});\nconsole.log(p.__webglFramebuffer);\n"
     );
     let v = reads(&one(&src), "__webglFramebuffer");
-    assert!(!v.is_empty() && !own_or_absent(&v), "an accessor may run: {v:?}");
+    assert!(
+        !v.is_empty() && !own_or_absent(&v),
+        "an accessor may run: {v:?}"
+    );
 }
 
 /// Soundness: a key the chain holds is not "own data or absent"
 /// (absent, the read finds the prototype's member).
 #[test]
 fn ownabs1_a_deleted_key_the_chain_holds_keeps_refusing() {
-    let src = format!(
-        "{MAP}p.toString = 5;\ndelete p.toString;\nconsole.log(p.toString);\n"
-    );
+    let src = format!("{MAP}p.toString = 5;\ndelete p.toString;\nconsole.log(p.toString);\n");
     let v = reads(&one(&src), "toString");
-    assert!(!v.is_empty() && !own_or_absent(&v), "the chain holds toString: {v:?}");
+    assert!(
+        !v.is_empty() && !own_or_absent(&v),
+        "the chain holds toString: {v:?}"
+    );
 }

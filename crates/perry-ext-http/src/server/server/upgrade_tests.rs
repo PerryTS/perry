@@ -45,7 +45,7 @@ fn queue(server_handle: i64, request_handle: i64, raw_socket_value: f64) {
         .lock()
         .unwrap()
         .push_back(HttpPendingUpgrade {
-            server_handle,
+            server: super::object::value(server_handle),
             request_handle,
             raw_socket_value,
             owner_agent: perry_ffi::agent_post::current_agent(),

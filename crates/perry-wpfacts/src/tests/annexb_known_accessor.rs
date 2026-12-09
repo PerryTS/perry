@@ -110,11 +110,13 @@ fn unknown_getter_on_the_debug_namespace_runs_only_where_its_key_is_read() {
 /// what its receiver holds to unknown code.
 #[test]
 fn program_getter_on_the_debug_namespace_runs_its_body() {
+    // `external` is the unseen module's: a declared function alone runs no
+    // code (owner 2026-11-29).
     check(
-        &debug_cache(
+        &unseen(&debug_cache(
             "declare function external(x: any): void;",
             "function (this: any) { external(this.keep); }",
-        ),
+        )),
         false,
     );
 }

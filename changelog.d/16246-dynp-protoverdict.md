@@ -1,0 +1,1 @@
+- perf: an add onto a receiver linked to the realm default answers `%Object.prototype%` from its slot word (no memo call while the intrinsic is unbuilt), and the verdict for that link is in line at each caller (addkey_helper 1923.2 -> 1731.2 Ir/iter, -9.98%; hello unchanged; AWFY Ir within +0.08%; .text +1.5 KB).

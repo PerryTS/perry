@@ -9,13 +9,11 @@ fn static_layout_records_are_present_without_an_inline_floor() {
     let descriptors = [
         RECORD_V026::desc(),
         RECORD_F0_0::desc(),
-        RECORD_F3_0::desc(),
         RECORD_F6_0::desc(),
         RECORD_F7_0::desc(),
         RECORD_F13_0::desc(),
         RECORD_F17_0::desc(),
         RECORD_F20_0::desc(),
-        RECORD_F28_0::desc(),
         RECORD_F29_0::desc(),
         RECORD_F30_0::desc(),
         RECORD_F31_0::desc(),

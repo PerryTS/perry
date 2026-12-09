@@ -9,16 +9,15 @@
 //! route did, and that the filtering the round-trip was silently providing is
 //! now explicit — `malloc_gc_parent_addr` DEREFERENCES its argument.
 
-use super::super::barrier::{malloc_gc_parent_addr, remembered_dirty_page_count};
+use super::super::barrier::malloc_gc_parent_addr;
 use super::super::*;
 use super::support::*;
 
 fn remembered_maintenance_entry_count() -> usize {
-    let dirty_old = DIRTY_OLD_PAGES.with(|s| s.borrow().len());
     let external_dirty =
         EXTERNAL_DIRTY_SLOT_PAGES.with(|s| s.borrow().values().map(Vec::len).sum::<usize>());
     let fallback = REMEMBERED_SET.with(|s| s.borrow().len());
-    dirty_old + external_dirty + fallback
+    external_dirty + fallback
 }
 
 /// The remembered-set state a barrier call produced, as the collector will
@@ -28,7 +27,7 @@ fn remembered_maintenance_entry_count() -> usize {
 fn remembered_state_fingerprint() -> (usize, usize, usize) {
     (
         remembered_set_size(),
-        remembered_dirty_page_count(),
+        remembered_coverage_page_count(),
         remembered_maintenance_entry_count(),
     )
 }
@@ -45,19 +44,19 @@ fn runtime_write_barrier_slot_remembers_old_to_young_edge() {
         *fields = child_bits;
     }
     let dirty_page = crate::arena::generation_page_for_addr(fields as usize);
-    assert!(!old_page_dirty_for(dirty_page));
+    assert!(!old_page_has_recorded_slot(dirty_page));
 
     // The `note_array_slot` / `runtime_store_jsvalue_slot` entry point — the
     // one every born-old array element store goes through.
     runtime_write_barrier_slot(old_obj as usize, fields as usize, child_bits);
 
     assert_eq!(
-        remembered_dirty_page_count(),
+        remembered_coverage_page_count(),
         1,
         "old→young store through the decoded entry point must dirty the slot page"
     );
     assert!(
-        old_page_dirty_for(dirty_page),
+        old_page_has_recorded_slot(dirty_page),
         "old-page metadata should mirror the remembered dirty page"
     );
 
@@ -71,13 +70,13 @@ fn resolved_array_store_remembers_an_old_to_young_edge() {
     let child = unsafe { alloc_nursery_test_object(0).0 as usize };
     let (arr, elements) = unsafe { alloc_old_test_array(1) };
     let page = crate::arena::generation_page_for_addr(elements as usize);
-    assert!(!old_page_dirty_for(page));
+    assert!(!old_page_has_recorded_slot(page));
     unsafe {
         crate::array::store_array_slot_resolved(arr, 0, f64::from_bits(ptr_bits(child)), 0);
     }
     assert_eq!(unsafe { *elements }, ptr_bits(child));
     assert!(
-        old_page_dirty_for(page),
+        old_page_has_recorded_slot(page),
         "resolved stores must retain old edges"
     );
     reset_remembered_set();
@@ -100,11 +99,11 @@ fn inline_slot_store_onto_the_cached_dirty_page_is_a_cache_hit() {
         *fields.add(1) = child_bits;
     }
     let page = crate::arena::generation_page_for_addr(fields as usize);
-    assert!(!old_page_dirty_for(page));
+    assert!(!old_page_has_recorded_slot(page));
 
     runtime_write_barrier_slot(old_obj as usize, fields as usize, child_bits);
-    assert_eq!(remembered_dirty_page_count(), 1);
-    assert!(old_page_dirty_for(page));
+    assert_eq!(remembered_coverage_page_count(), 1);
+    assert!(old_page_has_recorded_slot(page));
 
     // Same page, next slot: the cache hit must leave the record untouched and
     // must not require the child to be young — a value the classifier would
@@ -112,11 +111,11 @@ fn inline_slot_store_onto_the_cached_dirty_page_is_a_cache_hit() {
     let old_child = crate::arena::arena_alloc_gc_old(40, 8, GC_TYPE_OBJECT) as usize;
     runtime_write_barrier_slot(old_obj as usize, fields as usize + 8, ptr_bits(old_child));
     assert_eq!(
-        remembered_dirty_page_count(),
+        remembered_coverage_page_count(),
         1,
         "a store onto the cached dirty page adds no record"
     );
-    assert!(old_page_dirty_for(page));
+    assert!(old_page_has_recorded_slot(page));
 
     reset_remembered_set();
 }
@@ -138,15 +137,15 @@ fn validated_parent_entry_answers_a_cached_dirty_page_store_before_the_body() {
         *fields.add(1) = child_bits;
     }
     let page = crate::arena::generation_page_for_addr(fields as usize);
-    assert!(!old_page_dirty_for(page));
+    assert!(!old_page_has_recorded_slot(page));
 
     crate::gc::barrier_store::js_write_barrier_slot_validated_parent(
         old_obj as u64,
         fields as u64,
         child_bits,
     );
-    assert_eq!(remembered_dirty_page_count(), 1);
-    assert!(old_page_dirty_for(page));
+    assert_eq!(remembered_coverage_page_count(), 1);
+    assert!(old_page_has_recorded_slot(page));
 
     let old_child = crate::arena::arena_alloc_gc_old(40, 8, GC_TYPE_OBJECT) as usize;
     crate::gc::barrier_store::js_write_barrier_slot_validated_parent(
@@ -155,11 +154,11 @@ fn validated_parent_entry_answers_a_cached_dirty_page_store_before_the_body() {
         ptr_bits(old_child),
     );
     assert_eq!(
-        remembered_dirty_page_count(),
+        remembered_coverage_page_count(),
         1,
         "a store onto the cached dirty page through the validated-parent entry adds no record"
     );
-    assert!(old_page_dirty_for(page));
+    assert!(old_page_has_recorded_slot(page));
 
     reset_remembered_set();
 }
@@ -178,7 +177,7 @@ fn validated_parent_entry_matches_js_write_barrier_slot() {
         *fields = child_bits;
     }
     let dirty_page = crate::arena::generation_page_for_addr(fields as usize);
-    assert!(!old_page_dirty_for(dirty_page));
+    assert!(!old_page_has_recorded_slot(dirty_page));
 
     crate::gc::barrier_store::js_write_barrier_slot_validated_parent(
         old_obj as u64,
@@ -187,11 +186,11 @@ fn validated_parent_entry_matches_js_write_barrier_slot() {
     );
 
     assert_eq!(
-        remembered_dirty_page_count(),
+        remembered_coverage_page_count(),
         1,
         "old→young store through the validated-parent entry must dirty the slot page"
     );
-    assert!(old_page_dirty_for(dirty_page));
+    assert!(old_page_has_recorded_slot(dirty_page));
 
     // A young parent is not remembered by either entry.
     reset_remembered_set();
@@ -202,7 +201,7 @@ fn validated_parent_entry_matches_js_write_barrier_slot() {
         child_bits,
     );
     assert_eq!(
-        remembered_dirty_page_count(),
+        remembered_coverage_page_count(),
         0,
         "a young parent is fully traced by every minor and needs no record"
     );
@@ -423,7 +422,7 @@ fn birth_slots_barrier_remembers_value_slots_and_skips_raw_lanes() {
     unsafe { *fields = child_bits };
     js_write_barrier_birth_slots(old_obj as u64, fields as u64, 1, 1);
     assert_eq!(
-        remembered_dirty_page_count(),
+        remembered_coverage_page_count(),
         0,
         "a raw lane owes no barrier"
     );
@@ -432,7 +431,7 @@ fn birth_slots_barrier_remembers_value_slots_and_skips_raw_lanes() {
     js_write_barrier_birth_slots(old_obj as u64, fields as u64, 1, 0);
     let page = crate::arena::generation_page_for_addr(fields as usize);
     assert!(
-        old_page_dirty_for(page),
+        old_page_has_recorded_slot(page),
         "a value slot's young child is remembered"
     );
     reset_remembered_set();
@@ -448,7 +447,7 @@ fn birth_slots_barrier_remembers_value_slots_and_skips_raw_lanes() {
     js_write_barrier_birth_slots(old_obj as u64, fields as u64, 40, u32::MAX);
     let page = crate::arena::generation_page_for_addr(fields as usize + 37 * 8);
     assert!(
-        old_page_dirty_for(page),
+        old_page_has_recorded_slot(page),
         "a tail slot's young child is remembered"
     );
     reset_remembered_set();
@@ -460,7 +459,7 @@ fn birth_slots_barrier_remembers_value_slots_and_skips_raw_lanes() {
 /// the site used to emit inline), and a heap string aliased into the slot is
 /// demoted to shared whatever the parent's generation.
 #[test]
-fn slot_store_obligations_remember_old_parents_and_demote_heap_strings() {
+fn slot_store_obligations_remember_old_parents() {
     let _guard = GcTestIsolationGuard::new();
     reset_remembered_set();
 
@@ -471,7 +470,7 @@ fn slot_store_obligations_remember_old_parents_and_demote_heap_strings() {
         *fields = child_bits;
     }
     let dirty_page = crate::arena::generation_page_for_addr(fields as usize);
-    assert!(!old_page_dirty_for(dirty_page));
+    assert!(!old_page_has_recorded_slot(dirty_page));
     unsafe {
         crate::gc::barrier_store::js_slot_store_obligations(
             old_obj as u64,
@@ -480,11 +479,11 @@ fn slot_store_obligations_remember_old_parents_and_demote_heap_strings() {
         );
     }
     assert_eq!(
-        remembered_dirty_page_count(),
+        remembered_coverage_page_count(),
         1,
         "old->young store through the obligations entry must dirty the slot page"
     );
-    assert!(old_page_dirty_for(dirty_page));
+    assert!(old_page_has_recorded_slot(dirty_page));
 
     reset_remembered_set();
     let young_parent = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
@@ -499,7 +498,7 @@ fn slot_store_obligations_remember_old_parents_and_demote_heap_strings() {
         assert_eq!((*s).refcount, 1, "a non-string value leaves strings alone");
     }
     assert_eq!(
-        remembered_dirty_page_count(),
+        remembered_coverage_page_count(),
         0,
         "a young arena parent is fully traced by every minor and needs no record"
     );
@@ -508,11 +507,6 @@ fn slot_store_obligations_remember_old_parents_and_demote_heap_strings() {
             young_parent as u64,
             (young_parent + 8) as u64,
             string_bits(s as usize),
-        );
-        assert_eq!(
-            (*s).refcount,
-            0,
-            "a heap string aliased into a slot is shared"
         );
     }
     reset_remembered_set();

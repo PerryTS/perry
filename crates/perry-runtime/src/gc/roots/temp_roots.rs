@@ -138,9 +138,6 @@ pub(crate) fn temp_root_push_at(value: u64, mark: usize) -> u32 {
             return (idx - 1) as u32;
         }
         s.push(TempRoot { value, mark });
-        if value != 0 {
-            crate::gc::runtime_write_barrier_root_nanbox(value);
-        }
         idx as u32
     }
 }
@@ -163,9 +160,6 @@ pub extern "C" fn js_gc_temp_root_set(idx: u32, value: u64) {
         let s = &mut *hot_temp_roots();
         if let Some(slot) = s.get_mut(idx as usize) {
             slot.value = value;
-            if value != 0 {
-                crate::gc::runtime_write_barrier_root_nanbox(value);
-            }
         }
     }
 }

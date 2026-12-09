@@ -58,7 +58,10 @@ fn all_proven(src: &str, keys: &[&str]) {
     let from = src.find("function use").expect("use");
     for key in keys {
         let v = verdicts(&pf, key, from);
-        assert!(!v.is_empty() && v.iter().all(|(_, v, _)| proven(v)), ".{key}: {v:?}");
+        assert!(
+            !v.is_empty() && v.iter().all(|(_, v, _)| proven(v)),
+            ".{key}: {v:?}"
+        );
     }
 }
 
@@ -66,12 +69,20 @@ fn some_unproven(src: &str, key: &str) {
     let (pf, _) = facts(src);
     let from = src.find("function use").expect("use");
     let v = verdicts(&pf, key, from);
-    assert!(v.iter().any(|(_, v, _)| !proven(v)), ".{key} must stay unproven: {v:?}");
+    assert!(
+        v.iter().any(|(_, v, _)| !proven(v)),
+        ".{key} must stay unproven: {v:?}"
+    );
 }
 
 fn runs(src: &str, name: &str) -> bool {
     let (pf, hir) = facts(src);
-    let id = hir.functions.iter().find(|f| f.name == name).expect("fn").id;
+    let id = hir
+        .functions
+        .iter()
+        .find(|f| f.name == name)
+        .expect("fn")
+        .id;
     pf.body_reach.bodies.iter().any(|(_, i, _)| *i == id)
 }
 
@@ -94,7 +105,9 @@ use(o);
 
 #[test]
 fn d3_red_named_accessor_define_writes_no_other_field() {
-    let p = prog("Object.defineProperty(o, 'k', { enumerable: true, get: function () { return 2; } });");
+    let p = prog(
+        "Object.defineProperty(o, 'k', { enumerable: true, get: function () { return 2; } });",
+    );
     all_proven(&p, &["length", "x"]);
 }
 
@@ -109,15 +122,20 @@ fn d3_keep_getter_runs_on_read() {
     let p = prog(
         "function kget() { return new V(); }\nObject.defineProperty(o, 'k', { configurable: true, get: kget });\nconsole.log(o.k.x);",
     );
-    assert!(runs(&p, "kget"), "the installed getter runs on a read of its key");
+    assert!(
+        runs(&p, "kget"),
+        "the installed getter runs on a read of its key"
+    );
 }
 
 #[test]
 fn d3_keep_export_getter_runs_on_read() {
-    let p = prog(
-        "function kget() { return new V(); }\n_export(o, { k: kget });\nconsole.log(o.k.x);",
+    let p =
+        prog("function kget() { return new V(); }\n_export(o, { k: kget });\nconsole.log(o.k.x);");
+    assert!(
+        runs(&p, "kget"),
+        "the getter _export installs runs on a read of its key"
     );
-    assert!(runs(&p, "kget"), "the getter _export installs runs on a read of its key");
 }
 
 #[test]
@@ -133,7 +151,9 @@ fn d3_keep_computed_key_writes_every_field() {
 /// key the loop lists): the E5 HARD tokens a define marks, and whether each
 /// is marked without the unknown write of every field (`hard_unseeded`).
 fn e5_unsummarized(src: &str) -> Vec<bool> {
-    let ast = Box::leak(Box::new(perry_parser::parse_typescript(src, "a.ts").unwrap()));
+    let ast = Box::leak(Box::new(
+        perry_parser::parse_typescript(src, "a.ts").unwrap(),
+    ));
     let hir = Box::leak(Box::new(perry_hir::lower_module(ast, "a", "a.ts").unwrap()));
     let mut g = crate::r#gen::Gen::new(vec![("a.ts", &*hir)], false, false);
     g.m.max_work = 50_000_000;
@@ -159,7 +179,10 @@ fn e5_unsummarized(src: &str) -> Vec<bool> {
 #[test]
 fn defkey_red_shared_run_constant_keys_define_by_name() {
     let v = e5_unsummarized(&prog("_export(o, { k: function () { return 2; } });"));
-    assert!(!v.is_empty() && v.iter().all(|u| *u), "E5 marks (unseeded?): {v:?}");
+    assert!(
+        !v.is_empty() && v.iter().all(|u| *u),
+        "E5 marks (unseeded?): {v:?}"
+    );
 }
 
 /// DEF-KEY KEEP: a key that is not finitely many constants still writes

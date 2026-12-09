@@ -2,6 +2,9 @@
 #[cfg(test)]
 #[path = "super_constructor_no_heritage_tests.rs"]
 mod no_heritage_tests;
+#[cfg(test)]
+#[path = "super_constructor_scalar_tests.rs"]
+mod scalar_tests;
 
 use super::{lower_expr, FnCtx};
 use crate::types::{DOUBLE, I32, I64, PTR};
@@ -133,6 +136,31 @@ pub(crate) fn requires_live(ctx: &FnCtx<'_>, class: &Class) -> bool {
         owner = parent;
     }
     true
+}
+
+/// A construction that inlines `class`'s whole chain (scalar replacement
+/// stores every ancestor's fields and runs every ancestor body in place)
+/// performs each `super()` through the named parent. GetSuperConstructor
+/// (ECMA-262 13.3.7.2) reads the active function's [[GetPrototypeOf]] at call
+/// time, so that is the construction only while every edge from `class` to
+/// its root is proven unrelinked and is the class it names
+/// ([`static_heritage`]); otherwise the construction follows the live edges.
+pub(crate) fn chain_is_static(ctx: &FnCtx<'_>, class: &Class) -> bool {
+    let mut owner = class;
+    for _ in 0..64 {
+        let derived = owner.extends_name.is_some()
+            || owner.extends_expr.is_some()
+            || owner.extends.is_some()
+            || owner.native_extends.is_some();
+        if !derived {
+            return true;
+        }
+        match static_heritage(ctx, owner) {
+            Some(Some(parent)) => owner = parent,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// `class X extends ReadableStream / WritableStream / TransformStream`.

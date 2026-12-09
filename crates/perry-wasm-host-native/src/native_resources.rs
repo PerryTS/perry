@@ -266,52 +266,55 @@ pub unsafe extern "C" fn perry_wasm_host_resource_op_v2(
     let Some(external) = extern_from_handle(handle) else {
         return 0;
     };
-    let result = host_runtime::with_generation(extern_generation(handle), |runtime| -> Result<(), WasmHostError> {
-        let mut tickets = super::native_v2::Tickets::default();
-        let result = match (external, op) {
-            (Extern::Global(global), 0) => global.get(&runtime.store),
-            (Extern::Global(global), 1) => {
-                if value.reserved != 0 {
-                    return Err(err("invalid value"));
-                }
-                let input =
-                    super::native_v2::decode(value.kind as u8, value.bits, &mut runtime.store)
-                        .map_err(err)?;
-                global.set(&mut runtime.store, input).map_err(err)?;
-                Val::I32(0)
-            }
-            (Extern::Table(table), 2) => table
-                .get(&runtime.store, index)
-                .ok_or_else(|| err("table index out of bounds"))?,
-            (Extern::Table(table), 3 | 4) => {
-                if value.reserved != 0 {
-                    return Err(err("invalid value"));
-                }
-                let input =
-                    super::native_v2::decode(value.kind as u8, value.bits, &mut runtime.store)
-                        .map_err(err)?;
-                if op == 3 {
-                    table.set(&mut runtime.store, index, input).map_err(err)?;
+    let result = host_runtime::with_generation(
+        extern_generation(handle),
+        |runtime| -> Result<(), WasmHostError> {
+            let mut tickets = super::native_v2::Tickets::default();
+            let result = match (external, op) {
+                (Extern::Global(global), 0) => global.get(&runtime.store),
+                (Extern::Global(global), 1) => {
+                    if value.reserved != 0 {
+                        return Err(err("invalid value"));
+                    }
+                    let input =
+                        super::native_v2::decode(value.kind as u8, value.bits, &mut runtime.store)
+                            .map_err(err)?;
+                    global.set(&mut runtime.store, input).map_err(err)?;
                     Val::I32(0)
-                } else {
-                    Val::I64(table.grow(&mut runtime.store, index, input).map_err(err)? as i64)
                 }
-            }
-            (Extern::Memory(memory), 5) => {
-                Val::I64(memory.grow(&mut runtime.store, index).map_err(err)? as i64)
-            }
-            _ => return Err(err("incompatible resource operation")),
-        };
-        let (kind, bits) =
-            super::native_v2::encode(&result, &runtime.store, &mut tickets).map_err(err)?;
-        *out = ValueV2 {
-            kind: kind as u32,
-            reserved: 0,
-            bits,
-        };
-        tickets.0.clear();
-        Ok(())
-    })
+                (Extern::Table(table), 2) => table
+                    .get(&runtime.store, index)
+                    .ok_or_else(|| err("table index out of bounds"))?,
+                (Extern::Table(table), 3 | 4) => {
+                    if value.reserved != 0 {
+                        return Err(err("invalid value"));
+                    }
+                    let input =
+                        super::native_v2::decode(value.kind as u8, value.bits, &mut runtime.store)
+                            .map_err(err)?;
+                    if op == 3 {
+                        table.set(&mut runtime.store, index, input).map_err(err)?;
+                        Val::I32(0)
+                    } else {
+                        Val::I64(table.grow(&mut runtime.store, index, input).map_err(err)? as i64)
+                    }
+                }
+                (Extern::Memory(memory), 5) => {
+                    Val::I64(memory.grow(&mut runtime.store, index).map_err(err)? as i64)
+                }
+                _ => return Err(err("incompatible resource operation")),
+            };
+            let (kind, bits) =
+                super::native_v2::encode(&result, &runtime.store, &mut tickets).map_err(err)?;
+            *out = ValueV2 {
+                kind: kind as u32,
+                reserved: 0,
+                bits,
+            };
+            tickets.0.clear();
+            Ok(())
+        },
+    )
     .unwrap_or_else(|| Err(err("native Store already borrowed")));
     match result {
         Ok(()) => 1,
@@ -359,7 +362,11 @@ pub unsafe extern "C" fn perry_wasm_host_memory_lease_v2(
             length: lease.data_size() as u64,
             capacity: lease.allocation_capacity() as u64,
             generation,
-            lease: Box::into_raw(Box::new(Lease { _lease: lease, generation: store_generation })).cast(),
+            lease: Box::into_raw(Box::new(Lease {
+                _lease: lease,
+                generation: store_generation,
+            }))
+            .cast(),
         };
         store_generation.lease_created();
         1

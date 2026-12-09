@@ -58,7 +58,8 @@ fn looped(body: Vec<Stmt>) -> Module {
         ],
         return_type: Type::Void,
         body: vec![Stmt::For {
-            init: Some(Box::new(Stmt::Let { lexical: false,
+            init: Some(Box::new(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: I,
                 name: "i".to_string(),

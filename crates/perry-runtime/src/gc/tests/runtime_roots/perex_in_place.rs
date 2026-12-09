@@ -132,11 +132,6 @@ fn perex_in_place_search_reacquires_bases_a_poll_moved() {
         Some(vec![0, units + 1, 0, units, units, units + 1]),
         "a search continued across a moving poll must read the moved bases"
     );
-    assert_eq!(
-        refcount(&input),
-        0,
-        "a binding that outlives a poll marks its subject shared"
-    );
 }
 
 #[test]

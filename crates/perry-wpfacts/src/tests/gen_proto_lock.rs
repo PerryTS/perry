@@ -134,15 +134,18 @@ fn a_stored_iterator_method_returning_an_unknown_value_leaves_for_of_final() {
     assert!(proven(&s.verdict), "{:?} {:?}", s.receivers, s.verdict);
 }
 
-/// Control: a key outside the image (`forEach`, an add on
-/// `%GeneratorPrototype%`) stays open: its callback's argument is unknown.
+/// A key outside the image (`forEach`, an add on `%GeneratorPrototype%`):
+/// the store target is what unknown code returned, never the generator
+/// prototype (P-N1, owner 2026-11-23; DEC 250), so the read is absent and
+/// the call throws: the `Svc` arm and the TypeError arm, nothing unknown.
 #[test]
 fn a_key_outside_the_image_stays_open() {
     let (r, v) = receivers(
         COMPUTED,
         "(gen() as any).forEach((s: any) => console.log(g(s)));",
     );
-    assert!(!proven(&v), "{r:?} {v:?}");
+    assert!(proven(&v), "{r:?} {v:?}");
+    assert_eq!(r, ["t.ts:Svc", "primitive:undefined (TypeError)"], "{v:?}");
 }
 
 /// node: prints `4`. Control: the program's own `next` on the generator

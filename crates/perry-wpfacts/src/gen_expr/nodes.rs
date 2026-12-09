@@ -50,12 +50,13 @@ impl<'a> Gen<'a> {
         let r = self.m.reason(why);
         for o in operands {
             let v = self.expr(fx, o);
+            let ext = self.sync_region();
             self.m.cons(
                 v,
                 Cons::Implicit {
                     reason: r,
                     proto,
-                    region: self.m.thrown,
+                    region: ext,
                 },
             );
         }
@@ -99,7 +100,14 @@ impl<'a> Gen<'a> {
 
     pub(crate) fn load(&mut self, recv: NodeId, key: Key) -> NodeId {
         let dst = self.tmp("load");
-        self.m.cons(recv, Cons::Load { key, dst });
+        self.m.cons(
+            recv,
+            Cons::Load {
+                key,
+                dst,
+                region: self.region(),
+            },
+        );
         dst
     }
 
@@ -109,7 +117,13 @@ impl<'a> Gen<'a> {
     /// `constructor` and methods) is never among them (`Cons::OwnValues`).
     pub(crate) fn own_values(&mut self, recv: NodeId) -> NodeId {
         let dst = self.tmp("ownvalues");
-        self.m.cons(recv, Cons::OwnValues { dst });
+        self.m.cons(
+            recv,
+            Cons::OwnValues {
+                dst,
+                region: self.region(),
+            },
+        );
         dst
     }
 
