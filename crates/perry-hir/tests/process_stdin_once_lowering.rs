@@ -1,5 +1,5 @@
-//! `process.stdin.once(event, handler)` must lower to `Expr::ProcessStdinOn`,
-//! exactly like `on` / `addListener`.
+//! `process.stdin.once("end" | "close", handler)` must lower to
+//! `Expr::ProcessStdinOn`, exactly like `on` / `addListener`.
 //!
 //! Only `on` and `addListener` were matched, so `once` fell through to the
 //! generic member-call path and never reached `js_readline_stdin_on` — the
@@ -48,12 +48,24 @@ fn process_stdin_on_and_add_listener_still_lower() {
         r#"
         process.stdin.on("data", () => {});
         process.stdin.addListener("end", () => {});
-        process.stdin.once("error", () => {});
+        process.stdin.once("close", () => {});
     "#,
     );
     assert_eq!(
         ir.matches("ProcessStdinOn").count(),
         3,
-        "on / addListener / once must all lower to ProcessStdinOn:\n{ir}"
+        "on / addListener / once(\"close\") must all lower to ProcessStdinOn:\n{ir}"
+    );
+}
+
+/// A literal `once` for any other event takes the stdin object's `once`
+/// method, which registers a one-shot listener; `ProcessStdinOn` has no
+/// one-shot form and would fire it on every chunk.
+#[test]
+fn process_stdin_once_data_is_a_member_call() {
+    let ir = lower_debug(r#"process.stdin.once("data", () => {});"#);
+    assert!(
+        !ir.contains("ProcessStdinOn"),
+        "process.stdin.once(\"data\") must reach the stdin object's once:\n{ir}"
     );
 }
