@@ -89,25 +89,13 @@ pub(in crate::emit) fn private_member_by_source_name(expr: &Expr) -> Option<Expr
 /// accessor or 0, and a written value, or an update's step (1 or -1) and whether it is
 /// a prefix update.
 pub(in crate::emit) fn private_accessor_bridge(expr: &Expr) -> Option<(&'static str, Vec<Expr>)> {
-    let (bridge, object, operands) = match expr {
-        Expr::PropertyGet { object, .. } => ("private_get", object, vec![]),
-        Expr::PropertySet { object, value, .. }
-        | Expr::PutValueSet {
-            target: object,
-            value,
-            ..
-        } => ("private_set", object, vec![value.as_ref().clone()]),
-        Expr::PropertyUpdate {
-            object, op, prefix, ..
-        } => {
-            let step = if matches!(op, BinaryOp::Sub) {
-                -1.0
-            } else {
-                1.0
-            };
-            let operands = vec![Expr::Number(step), Expr::Bool(*prefix)];
-            ("private_update", object, operands)
+    // The receiver decides first, so a member that is no private accessor clones nothing.
+    let (bridge, object) = match expr {
+        Expr::PropertyGet { object, .. } => ("private_get", object),
+        Expr::PropertySet { object, .. } | Expr::PutValueSet { target: object, .. } => {
+            ("private_set", object)
         }
+        Expr::PropertyUpdate { object, .. } => ("private_update", object),
         _ => return None,
     };
     let Expr::PrivateGuard {
@@ -126,7 +114,20 @@ pub(in crate::emit) fn private_accessor_bridge(expr: &Expr) -> Option<(&'static 
         Expr::String(class_name.clone()),
         Expr::Number(f64::from(op & 2)),
     ];
-    args.extend(operands);
+    match expr {
+        Expr::PropertySet { value, .. } | Expr::PutValueSet { value, .. } => {
+            args.push(value.as_ref().clone());
+        }
+        Expr::PropertyUpdate { op, prefix, .. } => {
+            let step = if matches!(op, BinaryOp::Sub) {
+                -1.0
+            } else {
+                1.0
+            };
+            args.extend([Expr::Number(step), Expr::Bool(*prefix)]);
+        }
+        _ => {}
+    }
     Some((bridge, args))
 }
 
@@ -177,12 +178,9 @@ pub(in crate::emit) fn private_bridge(expr: &Expr) -> Option<(&'static str, &Exp
 /// returns the four `private_method_ref` operands (guarded receiver, source name,
 /// declaring class, static flag) and the call arguments.
 pub(in crate::emit) fn private_accessor_call(expr: &Expr) -> Option<([Expr; 4], Vec<CallArg>)> {
-    let (callee, call_args) = match expr {
-        Expr::Call { callee, args, .. } => (
-            callee.as_ref(),
-            args.iter().cloned().map(CallArg::Expr).collect(),
-        ),
-        Expr::CallSpread { callee, args, .. } => (callee.as_ref(), args.clone()),
+    // The callee decides first, so an ordinary call clones none of its arguments.
+    let callee = match expr {
+        Expr::Call { callee, .. } | Expr::CallSpread { callee, .. } => callee.as_ref(),
         _ => return None,
     };
     let Expr::PropertyGet { object, .. } = callee else {
@@ -204,6 +202,11 @@ pub(in crate::emit) fn private_accessor_call(expr: &Expr) -> Option<([Expr; 4], 
         Expr::String(class_name.clone()),
         Expr::Number(f64::from(op & 2)),
     ];
+    let call_args = match expr {
+        Expr::Call { args, .. } => args.iter().cloned().map(CallArg::Expr).collect(),
+        Expr::CallSpread { args, .. } => args.clone(),
+        _ => return None,
+    };
     Some((guard_args, call_args))
 }
 
