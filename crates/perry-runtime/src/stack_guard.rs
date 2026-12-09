@@ -119,8 +119,54 @@ pub extern "C-unwind" fn js_stack_overflow() -> ! {
     crate::exception::throw_core(err)
 }
 
+/// True for the `RangeError` a stack overflow throws (see
+/// [`js_stack_overflow`]): the error Node's console rethrows from a stream
+/// `write` while it swallows every other one (`isStackOverflowError`, which
+/// likewise compares name and message, not identity).
+pub(crate) fn is_stack_overflow_error(value: f64) -> bool {
+    const MSG: &[u8] = b"Maximum call stack size exceeded";
+    let v = crate::value::JSValue::from_bits(value.to_bits());
+    if !v.is_pointer() {
+        return false;
+    }
+    let ptr = v.as_pointer::<crate::error::ErrorHeader>();
+    unsafe {
+        if !crate::error::ptr_is_native_error(ptr as usize)
+            || (*ptr).error_kind != crate::error::ERROR_KIND_RANGE_ERROR
+        {
+            return false;
+        }
+        let msg = (*ptr).message;
+        if msg.is_null() {
+            return false;
+        }
+        let len = (*msg).byte_len as usize;
+        let data = crate::string::string_data(msg);
+        std::slice::from_raw_parts(data, len) == MSG
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stack_overflow_error_is_the_range_error_with_its_message() {
+        use crate::error::CoreError;
+        let s = |m: &[u8]| crate::string::js_string_from_bytes(m.as_ptr(), m.len() as u32);
+        let msg = b"Maximum call stack size exceeded";
+        let overflow = CoreError::range_error(s(msg)).value();
+        assert!(super::is_stack_overflow_error(overflow));
+        assert!(!super::is_stack_overflow_error(
+            CoreError::type_error(s(msg)).value()
+        ));
+        assert!(!super::is_stack_overflow_error(
+            CoreError::range_error(s(b"boom")).value()
+        ));
+        assert!(!super::is_stack_overflow_error(
+            CoreError::range_error(s(b"Maximum call stack size exceeded!")).value()
+        ));
+        assert!(!super::is_stack_overflow_error(1.5));
+    }
+
     #[test]
     fn reserve_never_exceeds_a_quarter_of_a_small_stack() {
         assert_eq!(super::reserve(256 * 1024), 64 * 1024);
