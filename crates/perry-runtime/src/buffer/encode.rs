@@ -154,12 +154,7 @@ fn utf16le_bytes_to_string(bytes: &[u8]) -> *mut StringHeader {
         match unit {
             Ok(ch) => out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes()),
             Err(lone) => {
-                let u = lone.unpaired_surrogate();
-                out.extend_from_slice(&[
-                    0xE0 | (u >> 12) as u8,
-                    0x80 | ((u >> 6) & 0x3F) as u8,
-                    0x80 | (u & 0x3F) as u8,
-                ]);
+                out.extend_from_slice(&crate::string::encode_3byte_wtf8(lone.unpaired_surrogate()))
             }
         }
     }

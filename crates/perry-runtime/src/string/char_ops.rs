@@ -409,7 +409,7 @@ fn fromcharcode_arg_to_uint16(code: f64) -> u16 {
 /// same byte layout the UTF-8 encoder would produce if surrogates were scalar
 /// values, which is exactly the WTF-8 representation Perry round-trips.
 #[inline]
-fn encode_3byte_wtf8(unit: u16) -> [u8; 3] {
+pub(crate) fn encode_3byte_wtf8(unit: u16) -> [u8; 3] {
     [
         0xE0 | (unit >> 12) as u8,
         0x80 | ((unit >> 6) & 0x3F) as u8,

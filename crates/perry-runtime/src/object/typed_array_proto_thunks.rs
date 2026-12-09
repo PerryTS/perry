@@ -350,7 +350,11 @@ unsafe fn uint8_set(addr: usize, index: usize, value: u8) {
     );
 }
 
-unsafe fn uint8_alloc_like(source_addr: usize, len: usize) -> *mut crate::buffer::BufferHeader {
+/// The species default for `map` and `filter`: a `Buffer` stays a `Buffer`.
+unsafe fn uint8_alloc_keep_brand(
+    source_addr: usize,
+    len: usize,
+) -> *mut crate::buffer::BufferHeader {
     let brand = if crate::buffer::is_uint8array_buffer(source_addr) {
         crate::buffer::bytes::Brand::Uint8Array
     } else {
@@ -991,12 +995,13 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
                 }
                 return Some(made.get_nanbox_f64());
             }
-            // `uint8_alloc_like` allocates, so the receiver read is
+            // `uint8_alloc_keep_brand` allocates, so the receiver read is
             // sequenced AFTER it.
             // Keep the fresh output live while the callback can run a full
             // mark-sweep. Unlike a copying minor, the full collector can
             // reclaim an old-arena Buffer that exists only in a Rust local.
-            let out = RootedUint8Buffer::new(&scope, uint8_alloc_like(recv.live().0, len) as usize);
+            let out =
+                RootedUint8Buffer::new(&scope, uint8_alloc_keep_brand(recv.live().0, len) as usize);
             let (addr, receiver) = recv.live();
             let out_addr = out.live().0;
             for i in 0..len {
@@ -1036,7 +1041,7 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
                 }
                 return Some(made.get_nanbox_f64());
             }
-            let out = uint8_alloc_like(recv.live().0, kept.len());
+            let out = uint8_alloc_keep_brand(recv.live().0, kept.len());
             for (i, value) in kept.into_iter().enumerate() {
                 uint8_set(out as usize, i, value);
             }
