@@ -529,13 +529,7 @@ pub(crate) fn owner_metadata_written(m: &Model, tm: u32) -> bool {
     }) {
         return true;
     }
-    m.writers.keys().any(|(owner, key)| {
-        let key = &m.atoms[*key as usize];
-        *owner == tm
-            && key != crate::model::NUM_KEY
-            && key != crate::model::ELEM
-            && !crate::solve::numeric_key(key)
-    })
+    m.tmpls.get(tm as usize).is_some_and(|t| t.named_writes)
 }
 
 pub(crate) fn sealed_owner(m: &Model, t: u32) -> Option<(u32, u8)> {

@@ -731,6 +731,11 @@ pub struct Template {
     pub accessor_keys: Vec<Atom>,
     /// The prototype carries a computed-key member (symbol methods, etc.).
     pub has_computed_members: bool,
+    /// A program store wrote a named key (not an index) on an instance:
+    /// `Model::writers` holds (this template, that key). It revokes the
+    /// metadata contract (`owner_metadata_written`). Set by the solve; a
+    /// template made as a copy of another starts without it.
+    pub named_writes: bool,
     /// Synthetic function whose `this` runs the class field initializers.
     pub field_init: Option<FnIdx>,
     /// Keys the class defines on its prototype at class creation (methods,

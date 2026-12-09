@@ -268,6 +268,7 @@ fn site_obj_create(m: &mut Model, call: CallId) -> Tok {
                 native_parent: None,
                 accessor_keys: vec![],
                 has_computed_members: true,
+                named_writes: false,
                 field_init: None,
                 proto_members: vec![],
                 parent_value: None,
