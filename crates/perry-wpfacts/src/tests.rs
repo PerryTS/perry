@@ -41,6 +41,7 @@ mod assign_inherited_setter;
 mod assign_pairs;
 mod assign_source_kinds;
 mod assign_to_object;
+mod async_resource_effects;
 mod at_rest;
 mod atomics_rw_decl;
 mod audit1;

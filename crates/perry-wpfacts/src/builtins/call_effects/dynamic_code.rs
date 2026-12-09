@@ -22,7 +22,8 @@ pub fn set_dyn_eval(m: &mut Model, why: &str) {
 
 /// An async_hooks hook may be enabled: a reached call may be the native
 /// `createHook` (its token is a callee there), or interpreted code may run
-/// (DECISIONS 150). Each value declared `async_resource`, made before or
+/// (DECISIONS 150). A reached call of the native `executionAsyncResource`
+/// hands the program the current resource as an unknown value: the same. Each value declared `async_resource`, made before or
 /// after in the solve, goes to the hook's `init`.
 pub fn async_hook_may_run(m: &mut Model, why: &str) {
     if m.async_hooks.is_some() {
