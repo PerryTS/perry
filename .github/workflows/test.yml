@@ -841,7 +841,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/check_comment_ratio.py --self-test
 
-      - name: Added crates/ lines stay at most 35% comments
+      - name: Added crates/ lines stay under the comment share limit
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

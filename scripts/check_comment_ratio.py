@@ -85,8 +85,10 @@ def main():
     args = parser.parse_args()
     if args.self_test:
         return self_test()
+    # Pin the header shape measure() parses, whatever the user's or runner's git config says.
     diff_text = subprocess.run(
-        ["git", "diff", "--unified=0", "--no-renames", "--no-color", args.vs, "HEAD", "--", "crates/*.rs"],
+        ["git", "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/",
+         "--unified=0", "--no-renames", "--no-color", args.vs, "HEAD", "--", "crates/*.rs"],
         check=True, capture_output=True, text=True, errors="replace",
     ).stdout
     return report(*measure(diff_text))
