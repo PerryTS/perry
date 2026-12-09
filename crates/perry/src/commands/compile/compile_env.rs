@@ -707,6 +707,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Prints each def-use web site the webs pass missed to stderr; the count and the webs it builds are the same either way.",
     ),
     (
+        "PERRY_FACTS_WEBS_REPORT",
+        "Prints the webs pass totals to stderr; the webs it builds are the same either way.",
+    ),
+    (
         "PERRY_FAKE_XCRUN_LOG",
         "Test-only fake xcrun logging in target discovery tests.",
     ),
