@@ -1831,40 +1831,10 @@
       "why": "AppConfig is pre-launch native UI configuration: Rust strings, dimensions, flags, and widget handles; it retains no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-tvos/src/audio_playback.rs",
-      "name": "BUSES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Audio BusEntry values contain native mixer nodes and scalar volume/mute/solo state. JavaScript callbacks live only in scanned sound and voice entries."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/audio_playback.rs",
-      "name": "FADES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Fade entries contain playback/bus handles and numeric envelope progress; they never store JavaScript values or GC heap pointers."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/background.rs",
-      "name": "REGISTERED_BLOCKS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Retained Objective-C blocks capture stable Rust/native identifiers for OS delivery. JavaScript callbacks remain in the separately scanned HANDLERS table."
-    },
-    {
       "file": "crates/perry-ui-tvos/src/menu.rs",
       "name": "MENUBARS",
       "verdict": "not_a_gc_pointer",
       "why": "Menu-bar entries contain native menu objects, Rust titles, and numeric menu handles. Item callbacks live in separately scanned storage."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/pointer.rs",
-      "name": "INSTALLED",
-      "verdict": "not_a_gc_pointer",
-      "why": "Set of numeric widget handles whose native hook or behavior is installed; no JavaScript value is stored."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/pointer.rs",
-      "name": "RECOG_TO_HANDLE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
       "file": "crates/perry-ui-tvos/src/state.rs",
@@ -1901,42 +1871,6 @@
       "name": "VISIBILITY_BINDINGS",
       "verdict": "not_a_gc_pointer",
       "why": "VisibilityBinding contains only numeric widget handles to show or hide."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/widgets/bottom_nav.rs",
-      "name": "DELEGATE_TO_HANDLE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/widgets/canvas.rs",
-      "name": "CANVAS_COMMANDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Draw-command buffers contain Rust strings/native image handles and numeric geometry, color, and stroke scalars, not JavaScript values."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/widgets/canvas.rs",
-      "name": "CANVAS_IMAGES",
-      "verdict": "not_a_gc_pointer",
-      "why": "CanvasImage owns native image objects and decoded raster dimensions only; no JavaScript value is retained."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/widgets/canvas.rs",
-      "name": "CANVAS_LAST_FRAME",
-      "verdict": "not_a_gc_pointer",
-      "why": "Draw-command buffers contain Rust strings/native image handles and numeric geometry, color, and stroke scalars, not JavaScript values."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/widgets/canvas.rs",
-      "name": "CANVAS_SIZES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Canvas size cache stores width/height drawing scalars keyed by numeric handles, not NaN-boxed JavaScript data."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/widgets/canvas.rs",
-      "name": "IMAGE_CACHE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Image cache maps Rust source strings to numeric native image handles; it contains no JavaScript value."
     },
     {
       "file": "crates/perry-ui-tvos/src/widgets/navstack.rs",
@@ -1957,52 +1891,10 @@
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-tvos/src/widgets/text_registry.rs",
-      "name": "TEXT_IDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Text registry maps Rust string ids to numeric native widget handles; it contains no JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-visionos/src/app.rs",
       "name": "PENDING_CONFIG",
       "verdict": "not_a_gc_pointer",
       "why": "AppConfig is pre-launch native UI configuration: Rust strings, dimensions, flags, and widget handles; it retains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/audio_playback.rs",
-      "name": "BUSES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Audio BusEntry values contain native mixer nodes and scalar volume/mute/solo state. JavaScript callbacks live only in scanned sound and voice entries."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/audio_playback.rs",
-      "name": "FADES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Fade entries contain playback/bus handles and numeric envelope progress; they never store JavaScript values or GC heap pointers."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/background.rs",
-      "name": "REGISTERED_BLOCKS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Retained Objective-C blocks capture stable Rust/native identifiers for OS delivery. JavaScript callbacks remain in the separately scanned HANDLERS table."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/menu.rs",
-      "name": "MENUBARS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Menu-bar entries contain native menu objects, Rust titles, and numeric menu handles. Item callbacks live in separately scanned storage."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/pointer.rs",
-      "name": "INSTALLED",
-      "verdict": "not_a_gc_pointer",
-      "why": "Set of numeric widget handles whose native hook or behavior is installed; no JavaScript value is stored."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/pointer.rs",
-      "name": "RECOG_TO_HANDLE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
       "file": "crates/perry-ui-visionos/src/state.rs",
@@ -2041,48 +1933,6 @@
       "why": "VisibilityBinding contains only numeric widget handles to show or hide."
     },
     {
-      "file": "crates/perry-ui-visionos/src/widgets/bottom_nav.rs",
-      "name": "DELEGATE_TO_HANDLE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/widgets/canvas.rs",
-      "name": "CANVAS_COMMANDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Draw-command buffers contain Rust strings/native image handles and numeric geometry, color, and stroke scalars, not JavaScript values."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/widgets/canvas.rs",
-      "name": "CANVAS_IMAGES",
-      "verdict": "not_a_gc_pointer",
-      "why": "CanvasImage owns native image objects and decoded raster dimensions only; no JavaScript value is retained."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/widgets/canvas.rs",
-      "name": "CANVAS_LAST_FRAME",
-      "verdict": "not_a_gc_pointer",
-      "why": "Draw-command buffers contain Rust strings/native image handles and numeric geometry, color, and stroke scalars, not JavaScript values."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/widgets/canvas.rs",
-      "name": "CANVAS_SIZES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Canvas size cache stores width/height drawing scalars keyed by numeric handles, not NaN-boxed JavaScript data."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/widgets/canvas.rs",
-      "name": "IMAGE_CACHE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Image cache maps Rust source strings to numeric native image handles; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/widgets/chart.rs",
-      "name": "CHARTS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Chart entries contain a chart kind, Rust labels/title, native handles, and numeric data points. The f64 values are plotted numbers, not JavaScript roots."
-    },
-    {
       "file": "crates/perry-ui-visionos/src/widgets/navstack.rs",
       "name": "NAV_STACKS",
       "verdict": "not_a_gc_pointer",
@@ -2093,48 +1943,6 @@
       "name": "PICKER_SELECTED",
       "verdict": "not_a_gc_pointer",
       "why": "Picker selection cache stores only numeric widget handles and selected row indices."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/widgets/rich_tooltip.rs",
-      "name": "BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Rich-tooltip binding retains native UI objects, widget handles, and a numeric delay/token; it contains no JavaScript callback or heap value."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/widgets/tabbar.rs",
-      "name": "DELEGATE_MAP",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/widgets/text_registry.rs",
-      "name": "TEXT_IDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Text registry maps Rust string ids to numeric native widget handles; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/widgets/tree_view.rs",
-      "name": "NODES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Tree node storage contains Rust ids/labels and numeric child-node handles only; selection callbacks live in separately scanned storage."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/widgets/wheel_picker.rs",
-      "name": "SELECTED",
-      "verdict": "not_a_gc_pointer",
-      "why": "Picker selection cache stores only numeric widget handles and selected row indices."
-    },
-    {
-      "file": "crates/perry-ui-watchos/src/audio_playback.rs",
-      "name": "BUSES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Audio BusEntry values contain native mixer nodes and scalar volume/mute/solo state. JavaScript callbacks live only in scanned sound and voice entries."
-    },
-    {
-      "file": "crates/perry-ui-watchos/src/audio_playback.rs",
-      "name": "FADES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Fade entries contain playback/bus handles and numeric envelope progress; they never store JavaScript values or GC heap pointers."
     },
     {
       "file": "crates/perry-ui-watchos/src/state.rs",
@@ -3061,18 +2869,6 @@
     },
     {
       "file": "crates/perry-ui-macos/src/widgets/canvas.rs",
-      "name": "CANVAS_STATE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Canvas draw-command lists: coordinates, colours, line widths, Strings, font descriptors and an image key. The key is only looked up in the backend's canvas image table and never dereferenced; an image object without __perryImageHandle keeps its address as a key that matches no entry, so a moved object leaves a no-op draw."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/widgets/canvas.rs",
-      "name": "CANVAS_STATE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Canvas draw-command lists: coordinates, colours, line widths, Strings, font descriptors and an image key. The key is only looked up in the backend's canvas image table and never dereferenced; an image object without __perryImageHandle keeps its address as a key that matches no entry, so a moved object leaves a no-op draw."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/widgets/canvas.rs",
       "name": "CANVAS_STATE",
       "verdict": "not_a_gc_pointer",
       "why": "Canvas draw-command lists: coordinates, colours, line widths, Strings, font descriptors and an image key. The key is only looked up in the backend's canvas image table and never dereferenced; an image object without __perryImageHandle keeps its address as a key that matches no entry, so a moved object leaves a no-op draw."

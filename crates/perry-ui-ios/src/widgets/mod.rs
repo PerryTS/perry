@@ -759,7 +759,7 @@ thread_local! {
     static DOUBLE_CLICK_CALLBACKS: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
 }
 
-pub(crate) fn scan_ios_widgets_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub(crate) fn scan_widgets_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     DOUBLE_CLICK_CALLBACKS.with(|callbacks| {
         for callback in callbacks.borrow_mut().values_mut() {
             visitor.visit_nanbox_f64_slot(callback);

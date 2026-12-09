@@ -2,27 +2,36 @@
 
 pub mod app;
 pub mod audio;
+#[path = "../../perry-ui-ios/src/audio_playback.rs"]
 pub mod audio_playback;
+#[path = "../../perry-ui-ios/src/background.rs"]
 pub mod background;
 pub mod clipboard;
+#[path = "../../perry-ui-ios/src/crash_log.rs"]
 pub mod crash_log;
 pub mod deeplinks_stub;
 pub mod drag_drop;
+#[path = "../../perry-ui-ios/src/file_dialog.rs"]
 pub mod file_dialog;
 mod gc;
 pub mod issue_552_stub;
 pub mod keyboard;
+#[path = "../../perry-ui-ios/src/location.rs"]
 pub mod location;
 pub mod media_playback;
 pub mod menu;
 pub mod network_stub;
+#[path = "../../perry-ui-ios/src/pointer.rs"]
 pub mod pointer;
+#[path = "../../perry-ui-ios/src/screenshot.rs"]
 pub mod screenshot;
 pub mod state;
+#[path = "../../perry-ui-ios/src/websocket.rs"]
 pub mod websocket;
 pub mod widgets;
 
 #[cfg(feature = "geisterhand")]
+#[path = "../../perry-ui-ios/src/geisterhand_style.rs"]
 pub mod geisterhand_style;
 
 /// Debug logging macro that writes to a file (NSLog/eprintln don't work reliably on iOS)
