@@ -465,8 +465,6 @@ pub fn read_start(id: i64) -> NetResult<()> {
         Ok(())
     })
 }
-/// Read one buffer; the caller rearms after consuming it, so downstream
-/// backpressure leaves the socket unread without closing it.
 /// libuv's `readStop`: no read is delivered until `read_start`. Fails when no
 /// read is running (an EOF or error already ended it).
 pub fn read_stop(id: i64) -> NetResult<()> {
@@ -479,6 +477,9 @@ pub fn read_stop(id: i64) -> NetResult<()> {
         Ok(())
     })
 }
+
+/// Read one buffer; the caller rearms after consuming it, so downstream
+/// backpressure leaves the socket unread without closing it.
 pub fn read_once(id: i64) -> NetResult<()> {
     with_handle(id, "read", |h| {
         h.reading = true;
