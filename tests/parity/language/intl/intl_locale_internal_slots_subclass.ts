@@ -199,3 +199,29 @@ console.log(
   Object.getPrototypeOf(rc) === MyLocale.prototype,
   own(rc),
 );
+
+// A plain object carrying look-alike keys is not a Locale: the brand is the
+// private slot record, never an own property.
+const forged: any = { __intlKind: "Locale", __localeFull: "en-US", baseName: "en-US" };
+for (const [label, run] of [
+  ["toString", () => proto.toString.call(forged)],
+  ["maximize", () => proto.maximize.call(forged)],
+  ["getWeekInfo", () => proto.getWeekInfo.call(forged)],
+  ["baseName getter", () => baseNameGetter.call(forged)],
+] as [string, () => unknown][]) {
+  try {
+    console.log("forged " + label + ":", run());
+  } catch (e: any) {
+    console.log("forged " + label + ":", e.name);
+  }
+}
+try {
+  console.log("forged ctor:", new Intl.Locale(forged).toString());
+} catch (e: any) {
+  console.log("forged ctor:", e.name);
+}
+try {
+  console.log("forged canonical:", Intl.getCanonicalLocales(forged as any).join(","));
+} catch (e: any) {
+  console.log("forged canonical:", e.name);
+}

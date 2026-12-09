@@ -7,7 +7,7 @@
 //! `caseFirst`/`numeric`/`numberingSystem`), and exposes the canonical string
 //! plus the eleven accessor properties (`baseName`, `language`, `script`,
 //! `region`, `calendar`, `caseFirst`, `collation`, `hourCycle`, `numeric`,
-//! `numberingSystem`) as *getters on `Intl.Locale.prototype`* — the real
+//! `numberingSystem`, `firstDayOfWeek`) as *getters on `Intl.Locale.prototype`* — the real
 //! descriptor shape, not own data properties. `toString`/`maximize`/`minimize`
 //! are prototype methods.
 //!
@@ -22,7 +22,7 @@ use super::{
     attach_slot_record, bool_value, get_field, get_field_from_raw_handle,
     get_string_field_from_raw_handle, install_bound_instance_function, install_function,
     locale_instance_tag, object_ptr_from_value, set_builtin_attrs, set_field,
-    set_internal_field_from_raw_handle, set_proto_to_string_tag, slot_holder,
+    set_internal_field_from_raw_handle, set_proto_to_string_tag, slot_record,
     string_from_string_value, string_value, throw_range_error, throw_type_error, undefined,
     value_to_string, KEY_KIND,
 };
@@ -648,22 +648,23 @@ pub(super) extern "C" fn locale_constructor_thunk(
 
 // ---- prototype methods & getters ------------------------------------------
 
-/// Brand-check `this` and run `read` on its slot record. The record stays
-/// rooted only inside `read`, so `read` copies out what it needs and no raw
-/// pointer to it outlives the call.
+/// Brand-check `this` and run `read` on its slot record. Every Locale has a
+/// record, so an object without one is never a Locale, whatever its own keys
+/// say. The record stays rooted only inside `read`, so `read` copies out what
+/// it needs and no raw pointer to it outlives the call.
 fn with_locale_slots<R>(
     this: crate::closure::JsThis,
     method: &str,
     read: impl FnOnce(&crate::gc::RuntimeHandle<'_>) -> R,
 ) -> R {
     let this = this.as_f64();
-    let Some(obj) = object_ptr_from_value(this) else {
+    let Some(record) = object_ptr_from_value(this).and_then(|obj| slot_record(obj)) else {
         throw_type_error(&format!(
             "Intl.Locale.prototype.{method} called on incompatible receiver"
         ));
     };
     let scope = crate::gc::RuntimeHandleScope::new();
-    let slots = scope.root_raw_mut_ptr(slot_holder(obj));
+    let slots = scope.root_raw_mut_ptr(record);
     if get_string_field_from_raw_handle(&slots, KEY_KIND).as_deref() != Some(KIND_LOCALE) {
         throw_type_error(&format!(
             "Intl.Locale.prototype.{method} called on incompatible receiver"

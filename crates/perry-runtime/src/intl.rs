@@ -60,7 +60,7 @@ use rooted_fields::{
     set_field, set_internal_field, set_internal_field_from_raw_handle,
 };
 mod slot_record;
-use slot_record::{attach_slot_record, slot_holder};
+use slot_record::{attach_slot_record, slot_holder, slot_record};
 mod subclass;
 pub(crate) use subclass::{intl_instanceof, intl_subclass_super, is_intl_constructor_value};
 use subclass::{locale_instance_tag, push_locale_element};

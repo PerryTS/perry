@@ -20,8 +20,9 @@ pub(super) fn install_bound_instance_function(
     closure.with_mut_ptr(|closure| closure)
 }
 
-/// A built-in function bound to the Intl instance `obj` (its capture 0),
-/// named `name`, with `length` `arity`. Not installed anywhere.
+/// A built-in function holding `obj` in capture 0 (the Intl instance it is
+/// bound to, or `%Intl.Locale.prototype%` for `maximize`/`minimize`), named
+/// `name`, with `length` `arity`. Not installed anywhere.
 pub(super) fn bound_instance_function(
     obj: *mut ObjectHeader,
     name: &str,
