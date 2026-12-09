@@ -1,0 +1,473 @@
+//! ORDERFIX1: the facts do not depend on the worklist order. A monotone
+//! fixpoint reaches the same least solution in every order; a rule that reads
+//! a node lattice (its String constants, Symbol identities or interval)
+//! without being re-run when only that lattice grows (`Cons::carries_strs`,
+//! `carries_syms`, `carries_range`) loses whatever arrives after its first
+//! run, and which order loses it is luck. Each fixture is solved under FIFO,
+//! LIFO and three seeded shuffles; the order-independent dump must match.
+//!
+//! `cloneU` (ORDERDEP1 f2): the outer for-in body holds an inner for-in, so
+//! it is one shared named run whose key node holds the constants of every
+//! subject; `dst[u] = {}` is `StoreKeyed` on that key. Under LIFO the second
+//! constant arrives alone (a strs-only delta) and, without `StoreKeyed` in
+//! `carries_strs`, `dst.a` was never stored: the facts said `x.a` reads
+//! `undefined` only, where node prints `{}`.
+
+use super::*;
+use crate::model::WlOrder;
+
+const ORDERS: [WlOrder; 5] = [
+    WlOrder::Fifo,
+    WlOrder::Lifo,
+    WlOrder::Shuffle(1),
+    WlOrder::Shuffle(2),
+    WlOrder::Shuffle(3),
+];
+
+const F2: &str = r#"function cloneU(src: any): any {
+  const dst: any = {};
+  for (const u in src) {
+    dst[u] = {};
+    for (const p in src[u]) {}
+  }
+  return dst;
+}
+const x: any = cloneU({ a: {} });
+cloneU({ b: {} });
+console.log(x.a);
+"#;
+
+/// The ORDERDEP1 fixtures (`/root/ORDERDEP1/fx`): the `cloneUniforms` shape
+/// cut down one statement at a time, plus one per rule ORDERFIX1 added to a
+/// re-run list.
+const FIXTURES: &[(&str, &str)] = &[
+    ("f2", F2),
+    (
+        "c1",
+        r#"function cloneU(src: any): any {
+  const dst: any = {};
+  for (const u in src) {
+    dst[u] = {};
+    for (const p in src[u]) dst[u][p] = 0;
+  }
+  return dst;
+}
+const x: any = cloneU({ a: {} });
+cloneU({ b: {} });
+console.log(x.a);
+"#,
+    ),
+    (
+        "a1",
+        r#"function cloneU(src: any): any {
+  const dst: any = {};
+  for (const u in src) {
+    dst[u] = {};
+    for (const p in src[u]) dst[u][p] = src[u][p];
+  }
+  return dst;
+}
+let cur: any = { a: { value: 1 }, b: { value: "x" } };
+for (let i = 0; i < 3; i++) cur = cloneU(cur);
+const m: any = { uniforms: cloneU({ shadow: { value: null } }) };
+m.uniforms.shadow.value = 5;
+console.log(cur.a.value, cur.b.value, m.uniforms.shadow.value);
+"#,
+    ),
+    (
+        "a2",
+        r#"function cloneU(src: any): any {
+  const dst: any = {};
+  for (const u in src) dst[u] = {};
+  return dst;
+}
+let cur: any = { a: 1 };
+cur = cloneU(cur);
+cur = cloneU(cur);
+console.log(cur.a);
+"#,
+    ),
+    (
+        "b1",
+        r#"function cloneU(src: any): any {
+  const dst: any = {};
+  for (const u in src) {
+    dst[u] = {};
+    for (const p in src[u]) dst[u][p] = src[u][p];
+  }
+  return dst;
+}
+let cur: any = { a: { value: 1 } };
+cur = cloneU(cur);
+const m: any = { uniforms: cloneU({ shadow: { value: null } }) };
+console.log(cur.a.value, m.uniforms.shadow.value);
+"#,
+    ),
+    (
+        "d5",
+        r#"function cloneU(src: any): any {
+  const dst: any = {};
+  for (const u in src) {
+    dst[u] = {};
+    for (const p in src[u]) dst[u][p] = src[u][p];
+  }
+  return dst;
+}
+let cur: any = { a: { value: 1 }, b: { value: "x" } };
+cur = cloneU(cur);
+const m: any = { uniforms: cloneU({ shadow: { value: null } }) };
+m.uniforms.shadow.value = 5;
+console.log(cur.a.value, cur.b.value, m.uniforms.shadow.value);
+"#,
+    ),
+    (
+        "e2",
+        r#"function cloneU(src: any): any {
+  const dst: any = {};
+  for (const u in src) {
+    dst[u] = {};
+    for (const p in src[u]) dst[u][p] = src[u][p];
+  }
+  return dst;
+}
+let cur: any = { a: { value: 1 } };
+cur = cloneU(cur);
+const m: any = { uniforms: cloneU({ shadow: 1 }) };
+console.log(cur.a.value, m.uniforms.shadow);
+"#,
+    ),
+    (
+        "f4",
+        r#"function cloneU(src: any): any {
+  const dst: any = {};
+  for (const u in src) {
+    dst[u] = {};
+    for (const p in dst[u]) dst[u][p] = 0;
+  }
+  return dst;
+}
+const x: any = cloneU({ a: {} });
+cloneU({ b: {} });
+console.log(x.a);
+"#,
+    ),
+    // DefineKeyed (+ its StoreKeyed): a data define per for-in key.
+    (
+        "define_keyed",
+        r#"function cloneD(src: any): any {
+  const dst: any = {};
+  for (const u in src) {
+    Object.defineProperty(dst, u, { value: {}, enumerable: true, configurable: true, writable: true });
+    for (const p in src[u]) {}
+  }
+  return dst;
+}
+const x: any = cloneD({ a: {} });
+cloneD({ b: {} });
+console.log(x.a);
+"#,
+    ),
+    // AccessorKeyed: a getter per for-in key.
+    (
+        "accessor_keyed",
+        r#"function cloneG(src: any): any {
+  const dst: any = {};
+  for (const u in src) {
+    Object.defineProperty(dst, u, { get() { return {}; }, enumerable: true, configurable: true });
+    for (const p in src[u]) {}
+  }
+  return dst;
+}
+const x: any = cloneG({ a: {} });
+cloneG({ b: {} });
+console.log(x.a);
+"#,
+    ),
+    // DeleteKeyed: a delete per for-in key (node: `undefined 1`).
+    (
+        "delete_keyed",
+        r#"function drop(src: any): any {
+  const dst: any = { a: 1, b: 1 };
+  for (const u in src) {
+    delete dst[u];
+    for (const p in src[u]) {}
+  }
+  return dst;
+}
+const x: any = drop({ a: {} });
+drop({ b: {} });
+console.log(x.a, x.b);
+"#,
+    ),
+    // DefineAnyKey and IdxKeyCall: a parameter key whose constants arrive
+    // one call at a time.
+    (
+        "define_any_key_call",
+        r#"function def(o: any, k: string) {
+  Object.defineProperty(o, k, { value: {}, enumerable: true, configurable: true, writable: true });
+}
+const d: any = {};
+def(d, "a");
+def(d, "b");
+function pick(o: any, k: string): any { return o[k](); }
+const o: any = { a() { return 1; }, b() { return "s"; } };
+console.log(d.a, d.b, pick(o, "a"), pick(o, "b"));
+"#,
+    ),
+    // GreaterThan / IntegerEqual / SameObject / DeclaredArm: natives that
+    // compare or narrow a Number whose interval grows in a loop.
+    // ORDERFIX2 cause A: `"s" + i` reads the interval of `i` (`Cons::Plus`,
+    // `plus_strs`); under LIFO the interval grew after the first run and,
+    // without `Plus` in `carries_range`, the key stayed `"s0"`: no shaped
+    // store, so the copy never met the setter `s20` (its body inactive).
+    (
+        "plus_range_setter",
+        r#"function hit(v: number) { console.log("set", v); }
+const o: any = Object.create({ set s20(v: number) { hit(v); } });
+const s: any = {}; for (let i = 0; i < 40; i++) s["s" + i] = i;
+Object.assign(o, s);
+"#,
+    ),
+    (
+        "plus_range_setter_late_copy",
+        r#"function hit(v: number) { console.log("set", v); }
+class W { set s20(v: number) { hit(v); } }
+const o: any = new W();
+const s: any = {};
+function copy() { Object.assign(o, s); }
+for (let i = 0; i < 40; i++) s["s" + i] = i;
+copy();
+"#,
+    ),
+    // ORDERFIX3 cause B1: `globalThis[k] = true` with `k` a Symbol or any
+    // String. Under LIFO the key's Symbol and String arrived in one delta
+    // and `Cons::StoreIndexed` made one any-key store of their union: an
+    // unmodeled write of every global, so the `Map` read was ⊤ (FIFO, one
+    // kind per delta: the Symbol store and the any-String store, `Map` =
+    // the builtin or `true`, as node shows with `a Map`).
+    (
+        "sym_or_str_global_key",
+        r#"const holder: any = { xv: 0 };
+(() => { let k: any = Symbol.for("p");
+if (process.argv[2] === "a") k = process.argv[3];
+(() => { (globalThis as any)[k] = true; })(); })();
+const x: any = Map;
+holder.xv = x;
+console.log(holder.xv);
+"#,
+    ),
+    // ORDERFIX3 cause B2: the program's own accessor on a program global
+    // key. Under LIFO the accessor was noted before the descriptor's data
+    // store, which then left the global's field for a native write and
+    // made the read ⊤ (FIFO: the field, then the accessor; node: `o`).
+    (
+        "defglobal_accessor_before_store",
+        r#"class H { v: any = 0; }
+class O { k: number = 1; }
+const h = new H();
+const o = new O();
+Object.defineProperties(globalThis, { wid: { get: () => o } });
+h.v = (globalThis as any).wid;
+console.log(h.v);
+"#,
+    ),
+    (
+        "range_natives",
+        r#"const arr = [1, 2, 3];
+let i = 0;
+for (let k = 0; k < 5; k++) i = i + 1;
+let s = "a";
+for (let k = 0; k < 3; k++) s = s + "b";
+console.log(arr.at(i), Number.isInteger(i), Object.is(i, 3), arr.indexOf(i), arr.slice(i), s.padStart(i, s), [s].includes(s));
+"#,
+    ),
+];
+
+fn solve_in(src: &str, order: WlOrder, sabotage: Option<&str>) -> String {
+    let cfg = FactsConfig {
+        wl_order: Some(order),
+        sabotage: sabotage.map(str::to_string),
+        ..FactsConfig::default()
+    };
+    order_free(&facts_with(src, cfg).dump_text())
+}
+
+/// The dump's order-independent form (ORDERDEP1 `norm.py`): the site,
+/// template, field, fact and module lines (`S`/`I`/`T`/`F`/`FACT`/`M`; a
+/// field line keyed by its template), every `{...}` set sorted, the ids
+/// solving creates (`@callN`, `#N`, ...) masked, the lines sorted.
+/// `adds_keys` keeps only zero / non-zero: it counts store applications that
+/// add a key, which the order may repeat, and every reader asks `!= 0`
+/// (`records.rs`, `rest_fields.rs`, `solve/define.rs`).
+pub(crate) fn order_free(dump: &str) -> String {
+    let mut out = Vec::new();
+    let mut tmpl = String::new();
+    for line in dump.lines() {
+        let kind = line.split(' ').next().unwrap_or("");
+        let line = if line.starts_with("T ") {
+            tmpl = line.split(' ').nth(1).unwrap_or("").to_string();
+            adds_keys_bit(line)
+        } else if line.starts_with("  F ") {
+            format!("F@{tmpl} {}", line.trim())
+        } else if matches!(kind, "S" | "I" | "FACT" | "M") {
+            line.to_string()
+        } else {
+            continue;
+        };
+        out.push(norm_line(&mask_ids(&line)));
+    }
+    out.sort();
+    out.join("\n")
+}
+
+fn adds_keys_bit(line: &str) -> String {
+    let Some(i) = line.find(" adds_keys=") else {
+        return line.to_string();
+    };
+    let v = i + " adds_keys=".len();
+    let end = line[v..].find(' ').map_or(line.len(), |e| v + e);
+    let bit = if &line[v..end] == "0" { "0" } else { "+" };
+    format!("{}{bit}{}", &line[..v], &line[end..])
+}
+
+fn mask_ids(line: &str) -> String {
+    let b = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'@' || c == b'#' {
+            let mut j = i + 1;
+            if c == b'@' {
+                for p in ["call", "new", "n", "tok", "site", "inst", ""] {
+                    let k = j + p.len();
+                    if line[j..].starts_with(p) && b.get(k).is_some_and(u8::is_ascii_digit) {
+                        j = k;
+                        break;
+                    }
+                }
+            }
+            if b.get(j).is_some_and(u8::is_ascii_digit) {
+                out.push_str(&line[i..j]);
+                out.push('#');
+                while b.get(j).is_some_and(u8::is_ascii_digit) {
+                    j += 1;
+                }
+                i = j;
+                continue;
+            }
+        }
+        out.push(c as char);
+        i += 1;
+    }
+    out
+}
+
+fn norm_line(line: &str) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    while let Some(j) = line[i..].find("={").map(|j| i + j) {
+        out.push_str(&line[i..j + 2]);
+        let mut k = j + 2;
+        let mut depth = 1;
+        let b = line.as_bytes();
+        while k < b.len() && depth > 0 {
+            match b[k] {
+                b'{' => depth += 1,
+                b'}' => depth -= 1,
+                _ => {}
+            }
+            k += 1;
+        }
+        let body = &line[j + 2..k.saturating_sub(1).max(j + 2)];
+        let mut parts: Vec<String> = split_top(body).into_iter().map(|p| norm_line(&p)).collect();
+        parts.sort();
+        out.push_str(&parts.join(","));
+        out.push('}');
+        i = k;
+    }
+    out.push_str(&line[i..]);
+    out
+}
+
+fn split_top(body: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut cur = String::new();
+    for ch in body.chars() {
+        match ch {
+            '{' | '[' | '(' => depth += 1,
+            '}' | ']' | ')' => depth -= 1,
+            _ => {}
+        }
+        if ch == ',' && depth == 0 {
+            parts.push(std::mem::take(&mut cur));
+        } else {
+            cur.push(ch);
+        }
+    }
+    if !cur.is_empty() {
+        parts.push(cur);
+    }
+    parts
+}
+
+/// The first line where two dumps differ, for the failure message.
+fn first_diff(a: &str, b: &str) -> String {
+    let (la, lb): (Vec<&str>, Vec<&str>) = (a.lines().collect(), b.lines().collect());
+    let only_a: Vec<&&str> = la.iter().filter(|l| !lb.contains(l)).take(4).collect();
+    let only_b: Vec<&&str> = lb.iter().filter(|l| !la.contains(l)).take(4).collect();
+    format!("only first: {only_a:#?}\nonly second: {only_b:#?}")
+}
+
+#[test]
+fn facts_do_not_depend_on_the_worklist_order() {
+    for (name, src) in FIXTURES {
+        let fifo = solve_in(src, WlOrder::Fifo, None);
+        assert!(
+            fifo.lines().any(|l| l.starts_with("S ")),
+            "{name}: no sites"
+        );
+        for order in &ORDERS[1..] {
+            let other = solve_in(src, *order, None);
+            assert!(
+                fifo == other,
+                "{name}: FIFO and {order:?} differ\n{}",
+                first_diff(&fifo, &other)
+            );
+        }
+    }
+}
+
+/// The field `a` of `cloneU`'s `dst` (no birth keys, written by the keyed
+/// store): what its F line says.
+fn dst_a(dump: &str) -> String {
+    dump.lines()
+        .find(|l| l.starts_with("F@") && l.contains(" F a slot=- "))
+        .unwrap_or("")
+        .to_string()
+}
+
+#[test]
+fn f2_stores_every_key_under_lifo() {
+    // Node prints `{}`: `dst.a` holds the object `dst[u] = {}` stores.
+    for order in ORDERS {
+        let a = dst_a(&solve_in(F2, order, None));
+        assert!(
+            a.contains("kind=undef|obj{") || a.contains("kind=obj{"),
+            "{order:?}: {a}"
+        );
+        assert!(!a.contains("writers=0/0"), "{order:?}: {a}");
+    }
+}
+
+#[test]
+fn f2_loses_the_store_without_the_rerun() {
+    // Negative control: the re-run lists as they were (`rerunlists`) lose
+    // the second constant's store under LIFO: `dst.a` is never written.
+    let a = dst_a(&solve_in(F2, WlOrder::Lifo, Some("rerunlists")));
+    assert!(
+        a.contains("writers=0/0") && a.contains("kind=undef "),
+        "{a}"
+    );
+}
