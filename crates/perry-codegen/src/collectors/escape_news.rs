@@ -413,14 +413,21 @@ fn collect_used_new_fields_in_expr(
         | Expr::FinalizationRegistryNew(operand)
         | Expr::QueueMicrotask(operand)
         | Expr::ArrayIsArray(operand)
-        | Expr::ObjectRest {
-            object: operand, ..
-        }
         | Expr::SetNewFromArray(operand)
         | Expr::Atob(operand)
         | Expr::Btoa(operand) => collect_used_new_fields_in_expr(operand, non_escaping_news, used),
         Expr::JsonParseTyped { text, .. } => {
             collect_used_new_fields_in_expr(text, non_escaping_news, used)
+        }
+        Expr::ObjectRest {
+            object,
+            computed_keys,
+            ..
+        } => {
+            collect_used_new_fields_in_expr(object, non_escaping_news, used);
+            for key in computed_keys {
+                collect_used_new_fields_in_expr(key, non_escaping_news, used);
+            }
         }
         Expr::StructuredClone { value, options } => {
             collect_used_new_fields_in_expr(value, non_escaping_news, used);

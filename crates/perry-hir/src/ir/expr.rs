@@ -2612,6 +2612,10 @@ pub enum Expr {
     ObjectRest {
         object: Box<Expr>,
         exclude_keys: Vec<String>,
+        /// The pattern's computed keys (`{ [k]: v, ...rest }`), each already a
+        /// property key and evaluated before the rest: excluded from the copy
+        /// itself, so their getters are not run a second time (#15122).
+        computed_keys: Vec<Expr>,
     },
 
     // Array static methods
