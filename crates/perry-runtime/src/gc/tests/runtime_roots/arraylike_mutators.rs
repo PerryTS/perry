@@ -106,7 +106,7 @@ fn object_mutators_follow_the_receiver_across_a_collecting_length_getter() {
 }
 
 /// Defines a configurable accessor `name` on `receiver` with `getter` and an
-/// accepting setter.
+/// accepting setter; `@@isConcatSpreadable` names the well-known symbol.
 fn define_accessor(
     receiver: &crate::gc::RuntimeHandle<'_>,
     name: &[u8],
@@ -135,11 +135,16 @@ fn define_accessor(
             crate::object::js_object_set_field_by_name(desc, key, f64::from_bits(bits));
         });
     }
-    let key = crate::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    let key = match name {
+        b"@@isConcatSpreadable" => {
+            ptr_bits(crate::symbol::well_known_symbol("isConcatSpreadable") as usize)
+        }
+        _ => string_bits(crate::js_string_from_bytes(name.as_ptr(), name.len() as u32) as usize),
+    };
     descriptor.with_const_ptr(|desc: *const u8| {
         crate::object::js_object_define_property(
             receiver.get_nanbox_f64(),
-            f64::from_bits(string_bits(key as usize)),
+            f64::from_bits(key),
             f64::from_bits(ptr_bits(desc as usize)),
         );
     });
@@ -310,9 +315,10 @@ fn restricted_array_mutators_return_the_live_receiver() {
     );
 }
 
-/// `concat` over a real Array and over a plain object: spreading the first
-/// argument runs a collecting getter, so the second argument must be appended
-/// from its root, not from the caller's raw buffer.
+/// `concat` over a real Array and over a plain object: the first argument's
+/// `@@isConcatSpreadable` getter collects (and makes it a spread of nothing),
+/// so the second argument must be appended from its root, not from the
+/// caller's raw buffer.
 #[test]
 fn concat_appends_the_live_arguments() {
     let _guard = CopyingNurseryTestGuard::new(0);
@@ -329,13 +335,10 @@ fn concat_appends_the_live_arguments() {
     for (kind, alloc) in receivers {
         let scope = RuntimeHandleScope::new();
         let receiver = scope.root_nanbox_u64(ptr_bits(alloc()));
-        let spread = scope.root_nanbox_u64(ptr_bits(crate::array::js_array_push_f64(
-            crate::array::js_array_alloc(0),
-            1.0,
-        ) as usize));
+        let spread = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
         define_accessor(
             &spread,
-            b"0",
+            b"@@isConcatSpreadable",
             crate::closure::js_closure_alloc(crate::fn_info!(collecting_index, 0), 0),
         );
         let argument =
@@ -354,7 +357,7 @@ fn concat_appends_the_live_arguments() {
             before,
             "{kind}: the getter must relocate the argument"
         );
-        let last = if kind == "array" { 1 } else { 2 };
+        let last = if kind == "array" { 0 } else { 1 };
         assert_eq!(
             index(result.get_nanbox_u64(), last).to_bits(),
             argument.get_nanbox_u64(),
