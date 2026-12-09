@@ -184,10 +184,12 @@ fn sabotage_without_the_projection_the_next_burst_pays_a_synchronous_full() {
         assert!(burst_boundary(), "two bursts owe the full");
         assert!(gc_safepoint_moving_minor());
     }
-    assert_eq!(
-        test_debt(),
-        (0, 0),
-        "the debt is paid by a synchronous full inside the burst"
+    // TRIGFULL1 v2: the boundary opens the full (rows 1-3) rather than
+    // running it synchronously; either way a full is under way inside the burst.
+    assert!(
+        policy::gc_budgeted_full_cycle_active() || test_debt() == (0, 0),
+        "a full opens inside the burst: debt={:?}",
+        test_debt()
     );
     fx.keep_intact();
 }

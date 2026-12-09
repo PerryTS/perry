@@ -18,13 +18,13 @@ pub(crate) use budgeted::{
 };
 pub(in crate::gc) use budgeted::{
     gc_budgeted_full_cycle_active, gc_budgeted_full_holds_young_out, gc_drain_active_budgeted_cycle, gc_idle_reclaim_step,
-    gc_idle_reclaim_try_start, gc_park_try_start_old_reclaim, pace_open_full_after_minor,
-    BudgetedGcTrigger,
+    gc_idle_reclaim_try_start, gc_minor_try_open_escalated_full, gc_park_try_start_old_reclaim,
+    pace_open_full_after_minor, BudgetedGcTrigger,
 };
 #[cfg(test)]
 pub(in crate::gc) use budgeted::{
-    budgeted_test, test_assist_step, test_automatic_work_units_ceiling, test_open_full_pacer,
-    test_set_full_bytes_per_work_unit,
+    budgeted_test, test_assist_step, test_automatic_work_units_ceiling, test_mature_reading,
+    test_open_full_goal, test_open_full_pacer, test_set_full_bytes_per_work_unit,
 };
 pub use budgeted::{
     js_gc_safepoint, js_gc_step_status, js_gc_step_us, js_gc_step_work_units, JsGcStepResult,
@@ -548,11 +548,6 @@ crate::perry_thread_local! {
     /// since the last trigger decision (`note_young_leaf_born_old`).
     pub(super) static GC_YOUNG_LEAF_BORN_OLD: TriggerInput<bool> = const { TriggerInput::new(false) };
     pub(super) static GC_LAST_OLD_RECLAIM_IN_USE_BYTES: TriggerInput<usize> = const { TriggerInput::new(0) };
-    /// R-OPEN-AHEAD (TRIGFULL1): the old bytes born during the last budgeted
-    /// full (its `born_old`), at most half its band. The next old reclaim is due
-    /// that much before the band, so the full it opens finishes about where the
-    /// synchronous full would have run. 0 after a synchronous full.
-    pub(super) static GC_OLD_RECLAIM_LEAD_BYTES: TriggerInput<usize> = const { TriggerInput::new(0) };
     /// Reclaimable old bytes measured right after the last FULL
     /// mark-sweep — the baseline for major-GC pacing
     /// (`arena_growth_full_escalation_due`).
@@ -1121,6 +1116,9 @@ pub(super) fn gc_mutator_assist_scaled_work_units() -> usize {
 /// The work one allocation assist does (GCCONC slice 3, phase 4 (x)): one
 /// slice, so at most the automatic slice ceiling
 /// (`budgeted::GC_AUTOMATIC_WORK_UNITS_CEILING`) of the debt-scaled request.
+/// R-ONE-LIMIT (TRIGFULL1 v2): an open old full has one limit, its goal
+/// (`budgeted::drain_open_full_past_limit`, asked before every assist); the
+/// arena-debt drain below is for minor-fallback cycles only.
 /// The pacer's headroom is one trigger step: the cycle opened when the heap
 /// crossed its trigger, and capped assists have until the heap grows by one
 /// more step (`GC_STEP_BYTES`; malloc: `GC_MALLOC_COUNT_STEP`) to finish it.
@@ -1132,6 +1130,13 @@ pub(super) fn gc_mutator_assist_work_units() -> usize {
     let ceiling = budgeted::GC_AUTOMATIC_WORK_UNITS_CEILING;
     if scaled <= ceiling {
         return scaled;
+    }
+    #[cfg(test)]
+    let one_limit = !budgeted::budgeted_test::ONE_LIMIT_SABOTAGED.with(Cell::get);
+    #[cfg(not(test))]
+    let one_limit = true;
+    if one_limit && gc_budgeted_full_cycle_active() {
+        return ceiling;
     }
     let debt = GcDebtSnapshot::current();
     let arena_headroom = GC_STEP_BYTES.with(|c| c.get()) as u64;

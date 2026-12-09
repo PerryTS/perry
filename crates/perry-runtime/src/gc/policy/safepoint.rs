@@ -333,6 +333,18 @@ fn gc_safepoint_moving_minor_collect(due: impl FnOnce() -> Option<BudgetedGcTrig
             {
                 return true;
             }
+            // R-ARM-OWNS (TRIGFULL1 v2, rows 1-3): open the budgeted full here
+            // for the arm that owes it (its opening minor runs at this precise
+            // point); the synchronous full below only when none may open. At
+            // the pump's outermost boundary the burst arms are asked too.
+            let owed = super::budgeted::FullOwed::now(
+                super::super::allocation_pacing::BurstBoundaryGuard::active(),
+            );
+            if super::budgeted::gc_safepoint_try_open_old_reclaim(owed) {
+                super::diagnostic_hooks::site_trigger_decision("safepoint", "OldReclaimOpen");
+                super::record_safepoint_drain(super::SafepointDrainKind::OldReclaim);
+                return true;
+            }
             let _reentry = OldReclaimReentryGuard::enter();
             GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
             super::diagnostic_hooks::site_trigger_decision("safepoint", "OldReclaim");
@@ -432,10 +444,23 @@ pub(in crate::gc) fn run_promoted_cohort_full_if_due() -> bool {
     super::promoted_cohort::survival::arm_survival_probe(
         super::mark::promotion_record::ready_blocks(),
     );
+    // R-ARM-OWNS (TRIGFULL1 v2, row 5): the cohort's full is the budgeted
+    // full (arm cohort); its probe is read out when it completes.
+    if super::budgeted::gc_safepoint_try_open_cohort_full(cohort, bound, before) {
+        super::mark::promotion_record::discard();
+        return true;
+    }
     // No `force_full_scan`: roots are precise at this safepoint.
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes))
         .emit_after_current();
     super::mark::promotion_record::discard();
+    finish_promoted_cohort_full(cohort, bound, before);
+    true
+}
+
+/// #10182/#10241: after the promoted-cohort full (synchronous, or the budgeted
+/// full at its completion): read its survival probe, price its yield.
+pub(in crate::gc) fn finish_promoted_cohort_full(cohort: usize, bound: usize, before: usize) {
     let survival = super::promoted_cohort::survival::take_survival_probe();
     #[cfg(test)]
     let feed = !super::promoted_cohort::survival::sabotage::unfed();
@@ -473,7 +498,6 @@ pub(in crate::gc) fn run_promoted_cohort_full_if_due() -> bool {
                 .map_or_else(|| "none".to_string(), |p| p.to_string())
         );
     }
-    true
 }
 
 /// Arm the precise-safepoint poll for work owed there (a deferred collection,

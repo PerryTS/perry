@@ -99,6 +99,17 @@ pub(super) fn due(old_pressure: usize, burst_boundary: bool) -> bool {
     due_arm(|| old_pressure, burst_boundary, Lead::default()).is_some()
 }
 
+/// R-ARM-OWNS (TRIGFULL1 v2): the byte-pacing arm that owes a full now, with
+/// its headroom `H = T - r` (0 when it is past its threshold), asked as at a
+/// boundary when `burst_boundary`.
+pub(in crate::gc) fn owing_arm(burst_boundary: bool) -> Option<(&'static str, usize)> {
+    let pressure = || {
+        super::policy::old_gen_reclaimable_pressure_bytes()
+            .saturating_add(super::policy::external_side_live_bytes())
+    };
+    due_arm(pressure, burst_boundary, Lead::default())
+}
+
 /// Which arm of the byte-pacing policy asks for a full, if any.
 ///
 /// `pacing` pays total allocation once the mature heap has also grown. The two
@@ -116,11 +127,15 @@ pub(super) fn due(old_pressure: usize, burst_boundary: bool) -> bool {
 ///
 /// `lead` advances the mature and allocation terms by one activity period
 /// (`owed_at_park`); every other caller passes zero.
+///
+/// R-ARM-OWNS (TRIGFULL1 v2): with the arm, its headroom `H = T - r`: the
+/// mature growth left to the threshold `T` at which the arm's synchronous full
+/// runs, from the reading `r` without the lead (0 at or past `T`).
 fn due_arm(
     old_pressure: impl FnOnce() -> usize,
     burst_boundary: bool,
     lead: Lead,
-) -> Option<&'static str> {
+) -> Option<(&'static str, usize)> {
     sample_arena();
     ACCOUNT.with(|account| {
         let mut debt = account.0.get();
@@ -142,6 +157,7 @@ fn due_arm(
         if mature < 8 * MIB {
             return None;
         }
+        let headroom = |threshold: usize| threshold.saturating_sub(mature.saturating_sub(lead.mature));
         // OWNER 2026-10-29 (lane GCT): the next full is due when the mature
         // heap has grown by the live bytes measured at the last full times the
         // growth factor, and while the young generation is measured retaining
@@ -157,26 +173,25 @@ fn due_arm(
             let band = (128 * MIB).max(debt.live_after_full.saturating_mul(2));
             let pacing_large_band =
                 LARGE_BAND_FLOOR.max(debt.live_after_full.saturating_mul(growth));
+            let threshold = debt
+                .live_after_full
+                .saturating_add(pacing_large_band.saturating_mul(scale));
             if debt.published >= band.saturating_mul(scale)
                 // Total allocation includes nursery garbage. A full pays mature
                 // growth; a stable old heap must leave this debt to minors.
-                && mature
-                    >= debt
-                        .live_after_full
-                        .saturating_add(pacing_large_band.saturating_mul(scale))
+                && mature >= threshold
             {
-                return Some("pacing");
+                return Some(("pacing", headroom(threshold)));
             }
         }
         if !burst_boundary {
             return None;
         }
-        let burst_grown = mature
-            >= debt
-                .live_after_full
-                .saturating_sub(debt.burst_unpaid_at_full)
-                .saturating_add(large_band.saturating_mul(burst_scale));
-        if !burst_grown {
+        let burst_threshold = debt
+            .live_after_full
+            .saturating_sub(debt.burst_unpaid_at_full)
+            .saturating_add(large_band.saturating_mul(burst_scale));
+        if mature < burst_threshold {
             return None;
         }
         if debt.allocated >= large_band.saturating_mul(burst_scale)
@@ -186,10 +201,10 @@ fn due_arm(
             && PROCESS_DEBT.load(Ordering::Relaxed).saturating_add(lead.allocated)
                 >= PROCESS_BYTES * burst_scale
         {
-            return Some("burst-allocated");
+            return Some(("burst-allocated", headroom(burst_threshold)));
         }
         if debt.burst >= large_band.saturating_mul(burst_scale) {
-            return Some("burst-large");
+            return Some(("burst-large", headroom(burst_threshold)));
         }
         None
     })
@@ -269,7 +284,9 @@ pub(super) fn finish_full(
     });
 }
 
-fn mature_resident_bytes() -> usize {
+/// R-ARM-OWNS (TRIGFULL1 v2): the one reading `R` an open old full is paced
+/// and limited by: old reclaimable, live external and malloc-resident bytes.
+pub(in crate::gc) fn mature_resident_bytes() -> usize {
     super::policy::old_gen_reclaimable_pressure_bytes()
         .saturating_add(super::policy::external_side_live_bytes())
         .saturating_add(super::malloc::malloc_resident_bytes())
@@ -283,7 +300,7 @@ pub(crate) fn burst_boundary() -> bool {
         super::policy::old_gen_reclaimable_pressure_bytes()
             .saturating_add(super::policy::external_side_live_bytes())
     };
-    let Some(arm) = due_arm(pressure, true, Lead::default()) else {
+    let Some((arm, _)) = due_arm(pressure, true, Lead::default()) else {
         return false;
     };
     // An unfinished non-moving minor blocks every precise safepoint. A
@@ -302,7 +319,7 @@ pub(crate) fn burst_boundary() -> bool {
         }
         super::policy::gc_drain_active_budgeted_cycle("old_reclaim");
         match due_arm(pressure, true, Lead::default()) {
-            Some(again) => arm = again,
+            Some((again, _)) => arm = again,
             None => return false,
         }
     }
@@ -328,7 +345,7 @@ pub(crate) fn burst_boundary() -> bool {
 /// from the last full when one ran since. The park is the outermost boundary,
 /// so the arms are asked as at a boundary. Records this park as the start of
 /// the next period.
-pub(super) fn owed_at_park() -> Option<&'static str> {
+pub(super) fn owed_at_park() -> Option<(&'static str, usize)> {
     let pressure = super::policy::old_gen_reclaimable_pressure_bytes()
         .saturating_add(super::policy::external_side_live_bytes());
     let mature = pressure.saturating_add(super::malloc::malloc_resident_bytes());
@@ -491,6 +508,10 @@ impl BurstBoundaryGuard {
     pub(crate) fn enter() -> Self {
         checkpoint();
         Self(BURST_BOUNDARY.with(|boundary| boundary.replace(true)))
+    }
+    /// Whether this thread is inside the outermost pump checkpoint.
+    pub(crate) fn active() -> bool {
+        BURST_BOUNDARY.with(Cell::get)
     }
 }
 

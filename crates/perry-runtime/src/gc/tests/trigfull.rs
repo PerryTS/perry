@@ -796,19 +796,16 @@ fn paced_open_full(sabotage: PaceSabotage) -> Paced {
             budgeted_step();
         }
 
-        // (3) growth past the limit: one band of old past the open (D1), not
-        // the arena trigger step, however large that step is.
+        // (3) growth past the limit: the reading past the open full's goal
+        // (R-LIMIT-AT-GOAL), not the arena trigger step, however large that
+        // step is.
         let step = policy::GC_STEP_BYTES.with(|c| c.replace(usize::MAX / 4));
-        let band = policy::gc_old_reclaim_growth_band_bytes(
-            policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|b| b.get()),
-        );
         open_budgeted_full_past_snapshot();
-        let mut born = Vec::new();
-        let mut grown = 0usize;
-        while grown <= band + (1 << 20) {
-            born.push(alloc_old_test_object(4096).0 as usize);
-            grown += 4096 * 8;
-        }
+        let (_, goal, _) = policy::test_open_full_goal().expect("premise: the full is open");
+        // One birth past the goal: no assist in between can finish the full
+        // in slices first (small births are paced and complete it).
+        let past = goal.saturating_sub(policy::test_mature_reading()) + (2 << 20);
+        let born = vec![crate::buffer::js_buffer_alloc(past as i32, 1) as usize];
         let drains = limit_drains();
         policy::pace_open_full_after_minor();
         let limit_drained = !gc_budgeted_cycle_active() && limit_drains() == drains + 1;
@@ -953,7 +950,7 @@ fn sabotaged_flat_pace_runs_one_small_slice_and_owes_nothing() {
     );
 }
 
-// ---- R-BASELINE-MARKED + R-OPEN-AHEAD (P3b): births in the full are growth, and the lead ----
+// ---- R-BASELINE-MARKED (P3b D3): births in the full are growth; lead 0 (v2 step 1) ----
 
 #[derive(Debug)]
 struct Baseline {
@@ -961,9 +958,9 @@ struct Baseline {
     born: usize,
     /// The band's reading at completion minus the baseline the full left.
     growth_left: usize,
-    lead: usize,
-    /// `old_reclaim_open_bytes(baseline)` == band - lead.
-    open_ahead: bool,
+    /// `old_reclaim_open_bytes(baseline)` == band: every arm opens at its
+    /// threshold (lead 0).
+    open_at_band: bool,
 }
 
 fn baseline_after_births(sabotaged: bool) -> Baseline {
@@ -993,29 +990,142 @@ fn baseline_after_births(sabotaged: bool) -> Baseline {
         let reading = policy::old_gen_reclaimable_pressure_bytes()
             .saturating_add(policy::external_side_old_reclaim_pressure_bytes());
         let baseline = policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|b| b.get());
-        let lead = policy::GC_OLD_RECLAIM_LEAD_BYTES.with(|b| b.get());
         let band = policy::gc_old_reclaim_growth_band_bytes(baseline);
-        let open_ahead = policy::old_reclaim_open_bytes(baseline) == band - lead.min(band / 2);
+        let open_at_band = policy::old_reclaim_open_bytes(baseline) == band;
         drop(born_objs);
-        Baseline { born, growth_left: reading.saturating_sub(baseline), lead, open_ahead }
+        Baseline { born, growth_left: reading.saturating_sub(baseline), open_at_band }
     })
     .join()
     .expect("baseline fixture thread must not panic")
 }
 
 #[test]
-fn the_full_baseline_is_what_the_mark_kept_and_births_are_the_next_lead() {
+fn the_full_baseline_is_what_the_mark_kept_and_births_are_growth() {
     let b = baseline_after_births(false);
     assert!(b.growth_left >= b.born, "births in the full are growth toward the next band: {b:?}");
-    assert!(b.lead >= b.born, "the next full opens ahead by them: {b:?}");
-    assert!(b.open_ahead, "due at band - lead: {b:?}");
+    assert!(b.open_at_band, "lead 0: due at the band: {b:?}");
 }
 
 #[test]
 fn sabotaged_occupancy_baseline_holds_the_births() {
     let b = baseline_after_births(true);
     assert!(
-        b.growth_left < b.born && b.lead == 0,
+        b.growth_left < b.born,
         "the occupancy baseline swallows the births: the fixture must bite: {b:?}"
+    );
+}
+
+// ---- R-ARM-OWNS + R-LIMIT-AT-GOAL (v2 step 1): the arm that owes the full owns its goal ----
+
+#[derive(Debug)]
+struct ArmOwns {
+    /// The arm the safepoint opened the full for, and its headroom H.
+    arm: &'static str,
+    headroom: usize,
+    /// `goal - R_open` of the open full.
+    goal_over_open: usize,
+    /// The limit equals the goal.
+    limit_is_goal: bool,
+    /// Growth past the arm's own threshold: the next pace was the `by=limit` drain.
+    limit_drained: bool,
+    /// Diagnostics: the reading at the pace, objects born, active after the pace, drains counted.
+    at_pace: (usize, usize, bool, u64),
+}
+
+/// An old full the precise safepoint opens for `burst` (a large-birth burst
+/// past the burst arm's threshold, asked at the pump's outermost boundary) or
+/// for the growth band (pending, the band's reading one band below its
+/// threshold). The band's baseline sits at the current reading, so the band
+/// is not what owes the burst. Then old growth past the goal and one pace.
+fn arm_owns(burst: bool, goal_from_band: bool) -> ArmOwns {
+    std::thread::spawn(move || unsafe {
+        const MIB: usize = 1024 * 1024;
+        // CopyingNurseryTestGuard holds the isolation lock.
+        let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
+        let _moving = policy::force_moving_gc_pacing();
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+        let step = policy::GC_STEP_BYTES.with(|c| c.replace(usize::MAX / 4));
+        use policy::budgeted_test as sw;
+        sw::GOAL_FROM_BAND_SABOTAGED.with(|s| s.set(goal_from_band));
+        crate::gc::allocation_pacing::finish_full(0, 4 * MIB, None, 0);
+        if burst {
+            // Nine 4 MiB buffers, dead at once: one large-birth band (32 MiB floor).
+            for _ in 0..9 {
+                crate::buffer::js_buffer_alloc((4 * MIB) as i32, 1);
+            }
+        }
+        let band_reading = policy::old_gen_reclaimable_pressure_bytes()
+            .saturating_add(policy::external_side_old_reclaim_pressure_bytes());
+        policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|b| b.set(band_reading));
+        let _boundary = burst.then(crate::gc::allocation_pacing::BurstBoundaryGuard::enter);
+        let (arm, headroom) = crate::gc::allocation_pacing::owing_arm(burst).unwrap_or((
+            "band",
+            band_reading
+                .saturating_add(policy::gc_old_reclaim_growth_band_bytes(band_reading))
+                .saturating_sub(band_reading),
+        ));
+        policy::GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+        let handled =
+            policy::test_safepoint_moving_minor_with(Some(policy::BudgetedGcTrigger::OldReclaim));
+        assert!(handled && gc_budgeted_cycle_active(), "premise: the safepoint opened the full");
+        let (open, goal, limit) = policy::test_open_full_goal().expect("premise: open");
+        let drains = limit_drains();
+        let mut born = Vec::new();
+        // Past the arm's own threshold (R_open + H), by one MiB.
+        let owed_goal = open.saturating_add(headroom);
+        // One birth past it: no assist in between can finish the full in
+        // slices first (small births are paced and complete it by the goal).
+        let past = owed_goal.saturating_sub(policy::test_mature_reading()) + 2 * MIB;
+        born.push(crate::buffer::js_buffer_alloc(past as i32, 1) as usize);
+        let reading = policy::test_mature_reading();
+        policy::pace_open_full_after_minor();
+        let limit_drained = !gc_budgeted_cycle_active() && limit_drains() == drains + 1;
+        let at_pace = (reading, born.len(), gc_budgeted_cycle_active(), limit_drains() - drains);
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        drop(born);
+        sw::GOAL_FROM_BAND_SABOTAGED.with(|s| s.set(false));
+        policy::GC_STEP_BYTES.with(|c| c.set(step));
+        ArmOwns {
+            arm,
+            headroom,
+            goal_over_open: goal.saturating_sub(open),
+            limit_is_goal: limit == goal,
+            limit_drained,
+            at_pace,
+        }
+    })
+    .join()
+    .expect("arm-owns fixture thread must not panic")
+}
+
+#[test]
+fn each_arm_owns_its_goal_and_growth_past_it_is_the_limit_drain() {
+    let burst = arm_owns(true, false);
+    assert!(burst.arm.starts_with("burst"), "premise: the burst arm owes it: {burst:?}");
+    assert_eq!(burst.goal_over_open, burst.headroom, "the burst full's goal is R_open + its H: {burst:?}");
+    assert!(burst.limit_is_goal && burst.limit_drained, "past the goal, `by=limit`: {burst:?}");
+    let band = arm_owns(false, false);
+    assert_eq!(band.arm, "band", "premise: the band owes it: {band:?}");
+    assert!(band.headroom > 0, "premise: the band opened below its threshold: {band:?}");
+    assert_eq!(band.goal_over_open, band.headroom, "the band full's goal is R_open + its H: {band:?}");
+    assert!(band.limit_is_goal && band.limit_drained, "past the goal, `by=limit`: {band:?}");
+}
+
+#[test]
+fn sabotaged_goal_from_the_band_puts_the_burst_full_far_past_its_threshold() {
+    let burst = arm_owns(true, true);
+    assert!(
+        burst.goal_over_open > burst.headroom + (16 << 20) && !burst.limit_drained,
+        "the band's goal for the burst arm: the fixture must bite: {burst:?}"
     );
 }
