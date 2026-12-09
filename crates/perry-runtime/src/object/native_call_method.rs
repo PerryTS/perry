@@ -690,7 +690,50 @@ pub unsafe extern "C-unwind" fn js_native_call_method_value(
     args_ptr: *const f64,
     args_len: usize,
 ) -> f64 {
-    native_call_method_value_inner(object, key, args_ptr, args_len)
+    native_call_method_value_inner(object, key, args_ptr, args_len, std::ptr::null())
+}
+
+/// [`js_native_call_method_value`] for a call site that names its callee
+/// (`o[1]`): `callee_text` is null or a static NUL-terminated string the
+/// not-a-function TypeError prints.
+///
+/// # Safety
+/// As [`js_native_call_method_value`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_native_call_method_value_text(
+    object: f64,
+    key: f64,
+    args_ptr: *const f64,
+    args_len: usize,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
+    native_call_method_value_inner(object, key, args_ptr, args_len, callee_text)
+}
+
+/// Call `field` with `object` as its `this`; a site that names its callee
+/// throws with that name when `field` is not callable.
+///
+/// # Safety
+/// As [`js_native_call_method_value`].
+unsafe fn call_field_this(
+    field: f64,
+    object: f64,
+    args_ptr: *const f64,
+    args_len: usize,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
+    if !callee_text.is_null()
+        && !crate::object::value_is_callable(field)
+        && !crate::proxy_hooks::proxy_wraps_callable(field)
+    {
+        crate::closure::throw_not_callable_named(callee_text);
+    }
+    crate::closure::native_call_value_this(
+        field,
+        crate::closure::JsThis::from_f64(object),
+        args_ptr,
+        args_len,
+    )
 }
 
 /// Is `object` an ordinary Array (GC header kind), not a Proxy or array-like?
@@ -702,7 +745,8 @@ fn receiver_is_plain_array(object: f64) -> bool {
             .is_some_and(|h| crate::gc_type_is_array!(h.obj_type))
 }
 
-/// The body of [`js_native_call_method_value`].
+/// The body of [`js_native_call_method_value`]; `callee_text` as
+/// [`js_native_call_method_value_text`].
 ///
 /// # Safety
 /// As [`js_native_call_method_value`].
@@ -711,6 +755,7 @@ unsafe fn native_call_method_value_inner(
     key: f64,
     args_ptr: *const f64,
     args_len: usize,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     let key_jsval = JSValue::from_bits(key.to_bits());
     let is_symbol_key = crate::symbol::js_is_symbol(key) != 0;
@@ -748,15 +793,10 @@ unsafe fn native_call_method_value_inner(
             // whole [[Get]] and calling it throws the TypeError (#6328).
             if fv.is_undefined() || fv.is_null() {
                 if receiver_is_plain_array(object) {
-                    crate::closure::throw_not_callable();
+                    crate::closure::throw_not_callable_named(callee_text);
                 }
             } else {
-                return crate::closure::native_call_value_this(
-                    field,
-                    crate::closure::JsThis::from_f64(object),
-                    args_ptr,
-                    args_len,
-                );
+                return call_field_this(field, object, args_ptr, args_len, callee_text);
             }
         }
     }
@@ -781,7 +821,13 @@ unsafe fn native_call_method_value_inner(
             (property_key, f64::from_bits(object_handle.get_nanbox_u64()))
         };
     if !is_symbol_key && crate::symbol::js_is_symbol(property_key) != 0 {
-        return js_native_call_method_value(object, property_key, args_ptr, args_len);
+        return native_call_method_value_inner(
+            object,
+            property_key,
+            args_ptr,
+            args_len,
+            callee_text,
+        );
     }
 
     // String key (incl. SSO short strings): forward to the dispatch tower,
@@ -796,7 +842,7 @@ unsafe fn native_call_method_value_inner(
                 bytes.len(),
                 args_ptr,
                 args_len,
-                std::ptr::null(),
+                callee_text,
             );
         }
     }
@@ -848,7 +894,7 @@ unsafe fn native_call_method_value_inner(
     let fv = JSValue::from_bits(field.to_bits());
     if fv.is_undefined() || fv.is_null() {
         if is_symbol_key {
-            crate::closure::throw_not_callable();
+            crate::closure::throw_not_callable_named(callee_text);
         }
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
@@ -877,12 +923,7 @@ unsafe fn native_call_method_value_inner(
         field
     };
 
-    crate::closure::native_call_value_this(
-        field,
-        crate::closure::JsThis::from_f64(object),
-        args_ptr,
-        args_len,
-    )
+    call_field_this(field, object, args_ptr, args_len, callee_text)
 }
 
 /// every regular + spread arg already concatenated by codegen), materialises
@@ -1225,6 +1266,31 @@ pub unsafe extern "C-unwind" fn js_native_call_method(
         args_ptr,
         args_len,
         std::ptr::null(),
+    )
+}
+
+/// [`js_native_call_method`] for a call site that names its callee
+/// (`arr.nope`): `callee_text` is null or a static NUL-terminated string the
+/// not-a-function TypeError prints.
+///
+/// # Safety
+/// As [`js_native_call_method`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_native_call_method_text(
+    object: f64,
+    method_name_ptr: *const i8,
+    method_name_len: usize,
+    args_ptr: *const f64,
+    args_len: usize,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
+    native_call_method_tower(
+        object,
+        method_name_ptr,
+        method_name_len,
+        args_ptr,
+        args_len,
+        callee_text,
     )
 }
 
@@ -2106,9 +2172,13 @@ unsafe fn native_call_method_tower_keyed(
     // above does it. A BORROWED builtin (`m.get = Map.prototype.get`) is not a
     // user method and falls through to the native arms — dispatching it by
     // name again is how an earlier attempt recursed until the stack ran out.
-    if let Some(result) =
-        crate::object::own_override::call_own_user_method(object, method_name, refreshed_args)
-    {
+    if let Some(result) = crate::object::own_override::call_own_user_method(
+        object,
+        method_name,
+        // SAFETY: a call site's callee text is a static NUL-terminated string.
+        unsafe { key.callee_text() },
+        refreshed_args,
+    ) {
         return result;
     }
 
