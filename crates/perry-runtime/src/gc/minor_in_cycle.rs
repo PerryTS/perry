@@ -68,11 +68,27 @@ pub(super) fn enter(trigger_kind: GcTriggerKind) -> Option<OpenFullMinor> {
     if active() || !policy::gc_budgeted_full_holds_young_out() {
         return None;
     }
+    // R-LIMIT-COUNTS-PROMOTION: the limit is asked with what this minor can
+    // promote; past it the full drains here and the minor runs alone.
+    if ask_limit_before_minor() {
+        return None;
+    }
     if oldgen::copied_minor_malloc_sweep_due(trigger_kind) {
         policy::gc_drain_active_budgeted_cycle("minor_malloc");
         return None;
     }
     Some(enter_open_full())
+}
+
+/// R-LIMIT-COUNTS-PROMOTION: before a minor beside an open full, ask its limit
+/// with `R + P` (`LimitAsk::PreMinor`). Returns whether the full drained. Every
+/// minor that could enter the full asks: [`enter`] itself, and the leaf
+/// service before it sets the in-allocation flag (its [`enter_without_malloc_sweep`]
+/// then finds no full open).
+pub(super) fn ask_limit_before_minor() -> bool {
+    !active()
+        && policy::gc_budgeted_full_holds_young_out()
+        && policy::ask_open_full_limit(policy::LimitAsk::PreMinor)
 }
 
 /// [`enter`] for a collection with no malloc sweep (the leaf service).

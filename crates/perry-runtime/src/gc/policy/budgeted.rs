@@ -292,6 +292,25 @@ pub(in crate::gc) enum LimitAsk {
     Safepoint,
     /// An allocation point (`gc_check_trigger`): not precise.
     Alloc,
+    /// R-LIMIT-COUNTS-PROMOTION: before a minor enters the open full
+    /// (`minor_in_cycle::enter`). The minor is a step of `R` by what it can
+    /// promote, so the reading asked is `R + P` (`promotable_young_bytes`):
+    /// past the limit the full drains first and the minor runs with no full
+    /// open. Precise at a declared safepoint, else the #11873 deferral.
+    PreMinor,
+}
+
+/// R-LIMIT-COUNTS-PROMOTION: `P`, the most a minor run now can move into old:
+/// the from-space in use (Eden and the active survivor space, the copy's upper
+/// bound) plus the young large leaves it would retag old. Read from the heap
+/// at the ask.
+fn promotable_young_bytes() -> usize {
+    #[cfg(test)]
+    if budgeted_test::PROMOTION_UNCOUNTED_SABOTAGED.with(Cell::get) {
+        return 0;
+    }
+    crate::arena::copying_from_space_in_use_bytes()
+        .saturating_add(crate::arena::young_large_in_use_bytes())
 }
 
 pub(in crate::gc) fn ask_open_full_limit(at: LimitAsk) -> bool {
@@ -313,15 +332,24 @@ pub(in crate::gc) fn ask_open_full_limit(at: LimitAsk) -> bool {
     if budgeted_test::LIMIT_SABOTAGED.with(Cell::get) {
         return false;
     }
-    let reading = mature_reading();
+    let old = mature_reading();
+    let promote = match at {
+        LimitAsk::PreMinor => promotable_young_bytes(),
+        _ => 0,
+    };
+    let reading = old.saturating_add(promote);
     if reading < limit {
-        super::external_side::ask_limit_at_external_birth(limit - reading);
+        // The external births' step is re-armed from `R` alone: the minor's
+        // own ask after it (`LimitAsk::Minor`) re-arms it once `P` is spent.
+        if !matches!(at, LimitAsk::PreMinor) {
+            super::external_side::ask_limit_at_external_birth(limit - reading);
+        }
         return false;
     }
     let precise = match at {
         LimitAsk::Minor | LimitAsk::Safepoint => true,
         LimitAsk::Alloc => false,
-        LimitAsk::Open => GC_AT_DECLARED_SAFEPOINT.with(Cell::get),
+        LimitAsk::Open | LimitAsk::PreMinor => GC_AT_DECLARED_SAFEPOINT.with(Cell::get),
     };
     if !precise && super::old_reclaim::defer_open_full_limit_to_precise_safepoint() {
         return false;
@@ -329,7 +357,9 @@ pub(in crate::gc) fn ask_open_full_limit(at: LimitAsk) -> bool {
     #[cfg(test)]
     budgeted_test::LIMIT_DRAINS.with(|c| c.set(c.get() + 1));
     if super::super::telemetry::gc_log_enabled() {
-        eprintln!("[gc-log] kind=limit at={at:?} reading={reading} limit={limit}");
+        eprintln!(
+            "[gc-log] kind=limit at={at:?} reading={reading} limit={limit} old={old} promote={promote}"
+        );
     }
     gc_drain_active_budgeted_cycle(if precise { "limit" } else { "valve" });
     true
@@ -420,6 +450,14 @@ pub(in crate::gc) mod budgeted_test {
         /// (step 1b) instead of its caller's synchronous full.
         pub(in crate::gc) static AT_THRESHOLD_SYNC_SABOTAGED: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
+        /// Sabotage: the ask before a minor reads `R` alone (`P` = 0), as
+        /// before R-LIMIT-COUNTS-PROMOTION.
+        pub(in crate::gc) static PROMOTION_UNCOUNTED_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// The reading `R` right after the last drain on this thread finished
+        /// its full (what that full kept).
+        pub(in crate::gc) static DRAIN_OLD_AFTER: std::cell::Cell<usize> =
+            const { std::cell::Cell::new(0) };
         /// `by=limit` drains on this thread.
         pub(in crate::gc) static LIMIT_DRAINS: std::cell::Cell<u64> =
             const { std::cell::Cell::new(0) };
@@ -926,6 +964,8 @@ pub(in crate::gc) fn gc_drain_active_budgeted_cycle(cause: &'static str) {
         let result = gc_budgeted_step_work_units_inner(usize::MAX);
         steps += 1;
         if !gc_budgeted_cycle_active() {
+            #[cfg(test)]
+            budgeted_test::DRAIN_OLD_AFTER.with(|c| c.set(mature_reading()));
             log(steps);
             return;
         }
@@ -1018,7 +1058,12 @@ pub(in crate::gc) fn gc_park_try_start_old_reclaim() -> Option<&'static str> {
         return None;
     };
     let _boundary = super::allocation_pacing::BurstBoundaryGuard::enter();
-    open_old_reclaim_full(why, owed).then_some(why)
+    let headroom = owed.headroom;
+    let opened = open_old_reclaim_full(why, owed);
+    if opened && super::super::telemetry::gc_log_enabled() {
+        eprintln!("[gc-log] kind=park-open why={why} H={headroom}");
+    }
+    opened.then_some(why)
 }
 
 /// R-TRIG-OPEN (TRIGFULL1, rows 1-3 of v2 §1a): at a precise safepoint where

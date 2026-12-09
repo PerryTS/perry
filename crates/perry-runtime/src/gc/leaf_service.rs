@@ -172,6 +172,9 @@ mod oracle {
 }
 
 pub(super) fn collect() {
+    // R-LIMIT-COUNTS-PROMOTION: the open full's limit, asked with what this
+    // service can promote, before anything below holds the collector.
+    super::minor_in_cycle::ask_limit_before_minor();
     // Must precede the root scan, and runs while allocation is still legal.
     super::roots::ensure_stack_maps_built();
     let _in_alloc = InAlloc(GC_FLAGS.with(|flags| {
