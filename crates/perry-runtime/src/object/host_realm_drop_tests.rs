@@ -18,7 +18,7 @@ use std::ffi::c_void;
 
 use crate::object::host_objects::HostObjectResult;
 
-thread_local! {
+crate::perry_thread_local! {
     /// Per test realm: (%Object.prototype%, %Function.prototype%, %Array.prototype%,
     /// %RegExp.prototype%).
     static REALMS: RefCell<Vec<(u64, u64, u64, u64)>> = const { RefCell::new(Vec::new()) };
