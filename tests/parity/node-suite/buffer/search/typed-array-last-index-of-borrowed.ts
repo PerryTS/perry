@@ -71,3 +71,13 @@ console.log(
   AP.includes.call(buf, 257),
   AP.indexOf.call(buf, 3),
 );
+
+// fromIndex is converted before the needle is compared, even for a needle no
+// byte can equal.
+const seen: string[] = [];
+const offset = (tag: string) => ({ valueOf() { seen.push(tag); return 0; } });
+TA.lastIndexOf.call(u8, 300, offset("lastIndexOf"));
+TA.indexOf.call(u8, 300, offset("indexOf"));
+TA.includes.call(u8, 300, offset("includes"));
+TA.lastIndexOf.call(new Uint8Array(0), 1, offset("empty"));
+console.log("valueOf", seen.join(" "));

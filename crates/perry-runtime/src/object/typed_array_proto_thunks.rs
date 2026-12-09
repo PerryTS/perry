@@ -477,11 +477,17 @@ fn uint8_last_from_index(args: &[f64], len: usize) -> Option<usize> {
 
 unsafe fn uint8_index_of(addr: usize, args: &[f64]) -> f64 {
     let len = uint8_len(addr);
+    if len == 0 {
+        return -1.0;
+    }
+    // ToIntegerOrInfinity(fromIndex) runs before any needle comparison, so a
+    // `valueOf` on the offset runs even when no byte can match.
+    let start = uint8_from_index(args, len);
     let needle = match args.first().copied().and_then(uint8_search_needle) {
         Some(needle) => needle,
         None => return -1.0,
     };
-    for i in uint8_from_index(args, len)..len {
+    for i in start..len {
         if uint8_get(addr, i) == needle {
             return i as f64;
         }
@@ -490,11 +496,12 @@ unsafe fn uint8_index_of(addr: usize, args: &[f64]) -> f64 {
 }
 
 unsafe fn uint8_last_index_of(addr: usize, args: &[f64]) -> f64 {
+    let start = uint8_last_from_index(args, uint8_len(addr));
     let needle = match args.first().copied().and_then(uint8_search_needle) {
         Some(needle) => needle,
         None => return -1.0,
     };
-    let Some(start) = uint8_last_from_index(args, uint8_len(addr)) else {
+    let Some(start) = start else {
         return -1.0;
     };
     for i in (0..=start).rev() {
@@ -507,11 +514,15 @@ unsafe fn uint8_last_index_of(addr: usize, args: &[f64]) -> f64 {
 
 unsafe fn uint8_includes(addr: usize, args: &[f64]) -> f64 {
     let len = uint8_len(addr);
+    if len == 0 {
+        return bool_value(false);
+    }
+    let start = uint8_from_index(args, len);
     let needle = match args.first().copied().and_then(uint8_search_needle) {
         Some(needle) => needle,
         None => return bool_value(false),
     };
-    for i in uint8_from_index(args, len)..len {
+    for i in start..len {
         if uint8_get(addr, i) == needle {
             return bool_value(true);
         }
