@@ -213,3 +213,54 @@ fn factory_session_rejection_and_trust_controls() {
         (true, None)
     );
 }
+
+// Node 26.12.1's `err.code` and `err.message` for the same failures.
+#[test]
+fn certificate_failures_carry_node_text() {
+    let _serial = crate::test_serial();
+    let leaf = self_signed_leaf();
+    let node = |failure: Option<String>| {
+        let failure = failure.unwrap();
+        let (code, text) = crate::turnloop_tls::node_failure(&failure);
+        (code.to_string(), text)
+    };
+    let (_, failure) = handshake(factory(ISSUER, None), &leaf, "localhost");
+    assert_eq!(
+        node(failure),
+        (
+            "DEPTH_ZERO_SELF_SIGNED_CERT".to_string(),
+            "self-signed certificate".to_string()
+        )
+    );
+    let pem = Vec::from(
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/parity/node-suite/tls/fixtures/localhost-cert.pem"
+        ))
+        .as_slice(),
+    );
+    let trusted = TlsClientConfigData {
+        ca: Some(vec![pem]),
+        version_mask: 0b11,
+        ..TlsClientConfigData::default()
+    };
+    for (host, reason) in [
+        (
+            "example.com",
+            "Host: example.com. is not in the cert's altnames: DNS:localhost, IP Address:127.0.0.1",
+        ),
+        (
+            "10.0.0.9",
+            "IP: 10.0.0.9 is not in the cert's list: 127.0.0.1",
+        ),
+    ] {
+        let (_, failure) = handshake(factory(&leaf, Some(&trusted)), &leaf, host);
+        assert_eq!(
+            node(failure),
+            (
+                "ERR_TLS_CERT_ALTNAME_INVALID".to_string(),
+                format!("Hostname/IP does not match certificate's altnames: {reason}")
+            )
+        );
+    }
+}

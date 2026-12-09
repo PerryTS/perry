@@ -495,10 +495,76 @@ fn flush_scratch(b: &mut Buffers) {
     b.scratch_len = 0;
 }
 
-/// Node's cause code plus rustls's own text, the shape `net`/`tls` already
-/// reports for a handshake failure.
+/// Node's cause code plus the cause's text, the shape `net`/`tls` already
+/// reports for a handshake failure. The text is Node's where the error carries
+/// what Node builds it from, and rustls's own otherwise.
 pub fn node_message(error: &rustls::Error) -> String {
-    format!("{}: {error}", node_code(error))
+    let text = match error {
+        rustls::Error::InvalidCertificate(rustls::CertificateError::NotValidForNameContext {
+            expected,
+            presented,
+        }) => altname_reason(expected, presented),
+        _ => None,
+    };
+    let text = text.unwrap_or_else(|| error.to_string());
+    format!("{}: {text}", node_code(error))
+}
+
+/// The reason Node's `tls.checkServerIdentity` gives for a name the certificate
+/// does not cover, rebuilt from the names rustls reports. `presented` holds
+/// webpki's `Debug` form of each subjectAltName entry (`DnsName("a")`,
+/// `IpAddress(1.2.3.4)`, `UniformResourceIdentifier("u")`); Node lists them in
+/// OpenSSL's `subjectaltname` spelling. An entry webpki keeps no value for (an
+/// email address, a directory name) is left out. `None` when Node's reason
+/// names the subject CN (a certificate without a DNS name), which rustls does
+/// not report.
+fn altname_reason(
+    expected: &rustls::pki_types::ServerName<'_>,
+    presented: &[String],
+) -> Option<String> {
+    let inner = |name: &str, head: &str| {
+        let rest = name.strip_prefix(head)?;
+        rest.strip_suffix("\")")
+            .or_else(|| rest.strip_suffix(')'))
+            .map(str::to_owned)
+    };
+    let (mut has_dns, mut ips, mut altnames) = (false, Vec::new(), Vec::new());
+    for name in presented {
+        if let Some(host) = inner(name, "DnsName(\"") {
+            has_dns = true;
+            altnames.push(format!("DNS:{host}"));
+        } else if let Some(ip) = inner(name, "IpAddress(") {
+            // OpenSSL prints an IPv6 SAN as eight `%X` groups; Node's IP list
+            // holds the canonical form.
+            match ip.parse::<std::net::IpAddr>() {
+                Ok(std::net::IpAddr::V6(v6)) => {
+                    let groups: Vec<String> =
+                        v6.segments().iter().map(|g| format!("{g:X}")).collect();
+                    altnames.push(format!("IP Address:{}", groups.join(":")));
+                    ips.push(v6.to_string());
+                }
+                _ => {
+                    altnames.push(format!("IP Address:{ip}"));
+                    ips.push(ip);
+                }
+            }
+        } else if let Some(uri) = inner(name, "UniformResourceIdentifier(\"") {
+            altnames.push(format!("URI:{uri}"));
+        }
+    }
+    match expected {
+        rustls::pki_types::ServerName::IpAddress(ip) => Some(format!(
+            "IP: {} is not in the cert's list: {}",
+            std::net::IpAddr::from(*ip),
+            ips.join(", ")
+        )),
+        rustls::pki_types::ServerName::DnsName(host) if has_dns => Some(format!(
+            "Host: {}. is not in the cert's altnames: {}",
+            host.as_ref(),
+            altnames.join(", ")
+        )),
+        _ => None,
+    }
 }
 
 /// Parse a Node `servername` into the rustls type, keeping Node's error text.
@@ -520,6 +586,7 @@ pub fn node_failure(failure: &str) -> (&str, String) {
         .unwrap_or(("ERR_TLS_HANDSHAKE_FAILED", failure));
     let rustls_message = rustls_message.trim_start();
     let message = match code {
+        "DEPTH_ZERO_SELF_SIGNED_CERT" => "self-signed certificate".to_string(),
         "UNABLE_TO_VERIFY_LEAF_SIGNATURE" => "unable to verify the first certificate".to_string(),
         "CERT_HAS_EXPIRED" => "certificate has expired".to_string(),
         "CERT_NOT_YET_VALID" => "certificate is not yet valid".to_string(),
@@ -553,7 +620,8 @@ pub fn open_client_session(
 
 #[cfg(test)]
 mod node_failure_tests {
-    use super::node_failure;
+    use super::{altname_reason, node_failure};
+    use rustls::pki_types::ServerName;
 
     #[test]
     fn node_codes_get_node_text() {
@@ -571,6 +639,37 @@ mod node_failure_tests {
         assert_eq!(
             node_failure("no code"),
             ("ERR_TLS_HANDSHAKE_FAILED", "no code".to_string())
+        );
+    }
+
+    // Node 26.12.1 on a leaf with SANs DNS:localhost, IP:10.0.0.1, IP:::1,
+    // URI:spiffe://x/y, email:a@b.c (webpki reports the email as `Unsupported`).
+    #[test]
+    fn altname_reason_is_node_check_server_identity_text() {
+        let presented: Vec<String> = [
+            "DnsName(\"localhost\")",
+            "IpAddress(10.0.0.1)",
+            "IpAddress(0::1)",
+            "UniformResourceIdentifier(\"spiffe://x/y\")",
+            "Unsupported(0x01)",
+        ]
+        .map(str::to_string)
+        .to_vec();
+        let dns = ServerName::try_from("example.com").unwrap();
+        assert_eq!(
+            altname_reason(&dns, &presented).unwrap(),
+            "Host: example.com. is not in the cert's altnames: DNS:localhost, \
+             IP Address:10.0.0.1, IP Address:0:0:0:0:0:0:0:1, URI:spiffe://x/y"
+        );
+        let ip = ServerName::try_from("127.0.0.1").unwrap();
+        assert_eq!(
+            altname_reason(&ip, &presented).unwrap(),
+            "IP: 127.0.0.1 is not in the cert's list: 10.0.0.1, ::1"
+        );
+        // Node names the subject CN here; rustls does not report it.
+        assert_eq!(
+            altname_reason(&dns, &["IpAddress(10.0.0.1)".to_string()]),
+            None
         );
     }
 }
