@@ -41,7 +41,7 @@ macro_rules! println {
 #[cfg(not(feature = "ohos-napi"))]
 pub(crate) fn console_write_line(args: std::fmt::Arguments<'_>) {
     use std::io::Write;
-    if crate::os::write_through_stdout_override(|| format!("{args}\n")) {
+    if crate::os::write_through_stream_override(1, || format!("{args}\n")) {
         return;
     }
     let stdout = crate::agent_state::stdio::stdout();
@@ -53,7 +53,7 @@ pub(crate) fn console_write_line(args: std::fmt::Arguments<'_>) {
 #[cfg(not(feature = "ohos-napi"))]
 pub(crate) fn console_write_fragment(args: std::fmt::Arguments<'_>) {
     use std::io::Write;
-    if crate::os::write_through_stdout_override(|| std::fmt::format(args)) {
+    if crate::os::write_through_stream_override(1, || std::fmt::format(args)) {
         return;
     }
     let stdout = crate::agent_state::stdio::stdout();
@@ -64,6 +64,9 @@ pub(crate) fn console_write_fragment(args: std::fmt::Arguments<'_>) {
 #[cfg(not(feature = "ohos-napi"))]
 pub(crate) fn console_write_err_line(args: std::fmt::Arguments<'_>) {
     use std::io::Write;
+    if crate::os::write_through_stream_override(2, || format!("{args}\n")) {
+        return;
+    }
     let stderr = crate::agent_state::stdio::stderr();
     let mut handle = stderr.lock();
     let _ = handle.write_fmt(args);

@@ -1796,32 +1796,70 @@ pub extern "C" fn js_process_stdin() -> f64 {
     })
 }
 
-/// Write `text()` through a user-replaced `process.stdout.write`, as Node's
-/// global console does (#15622), and return true; return false, without
-/// building the text, while `write` is not replaced so the caller prints to
-/// fd 1.
+/// Write `text()` through a user-replaced `write` of `process.stdout` (`fd`
+/// 1) or `process.stderr` (`fd` 2), as Node's global console does, and
+/// return true; return false, without building the text, while `write` is
+/// not replaced so the caller prints to the fd itself.
 ///
-/// `write` counts as replaced when the own property of `process.stdout` is
-/// present and is not the native stub, callable or not: Node's console calls
-/// it and swallows the `TypeError` a non-callable raises. It is called once
-/// with `this` = `process.stdout`. Like Node's console (`kWriteToConsole`),
-/// an exception from `write` is swallowed except a stack overflow, which is
-/// rethrown: a `write` that calls `console.log` unconditionally recurses until
-/// it overflows and that error reaches the caller.
+/// `write` counts as replaced when the stream's own property is present and
+/// is not the native stub, callable or not: Node's console calls it and
+/// swallows the `TypeError` a non-callable raises. It is called once as
+/// `write(text, errorHandler)` with `this` = the stream, `errorHandler` a
+/// function of length 1 that ignores its argument. Like Node's console
+/// (`kWriteToConsole`), an exception from `write` is swallowed except a stack
+/// overflow, which is rethrown: a `write` that calls `console.log`
+/// unconditionally recurses until it overflows and that error reaches the
+/// caller.
 #[cfg(not(feature = "ohos-napi"))]
-pub(crate) fn write_through_stdout_override(text: impl FnOnce() -> String) -> bool {
-    let obj = STDOUT_STREAM_SINGLETON.with(|slot| *slot.borrow());
+pub(crate) fn write_through_stream_override(fd: u8, text: impl FnOnce() -> String) -> bool {
+    type WriteStub = extern "C" fn(
+        *const crate::closure::ClosureHeader,
+        crate::closure::JsThis,
+        f64,
+        f64,
+        f64,
+    ) -> f64;
+    let (slot, stub, stream): (_, WriteStub, extern "C" fn() -> f64) = match fd {
+        1 => (
+            &STDOUT_STREAM_SINGLETON,
+            process_stdout_write_stub,
+            js_process_stdout,
+        ),
+        _ => (
+            &STDERR_STREAM_SINGLETON,
+            process_stderr_write_stub,
+            js_process_stderr,
+        ),
+    };
+    let obj = slot.with(|slot| *slot.borrow());
     if obj == 0 {
         return false;
     }
-    let stdout = f64::from_bits(crate::value::JSValue::pointer(obj as *const u8).bits());
-    let write = crate::object::js_object_get_own_field_or_undef(stdout, b"write".as_ptr(), 5);
+    // A full property read, so an accessor-installed `write` runs its getter.
+    // Node reads `stream.write` inside console's try block, so a throwing
+    // getter is swallowed like a throwing `write`.
+    let key = crate::string::js_string_from_bytes(b"write".as_ptr(), 5);
+    let write = match crate::exception::catch_thrown(|| {
+        crate::object::js_object_get_field_by_name_f64(
+            obj as *const crate::object::ObjectHeader,
+            key,
+        )
+    }) {
+        Ok(write) => write,
+        Err(caught) => {
+            if crate::stack_guard::is_stack_overflow_error(caught.value()) {
+                crate::exception::rethrow_caught(caught);
+            }
+            return true;
+        }
+    };
     if crate::value::JSValue::from_bits(write.to_bits()).is_undefined() {
         return false;
     }
     let ptr = callable_closure_ptr(write);
-    let stub = process_stdout_write_stub as *const u8;
-    if ptr != 0 && unsafe { (*(ptr as *const crate::closure::ClosureHeader)).code() } == stub {
+    if ptr != 0
+        && unsafe { (*(ptr as *const crate::closure::ClosureHeader)).code() } == stub as *const u8
+    {
         return false;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -1831,13 +1869,20 @@ pub(crate) fn write_through_stdout_override(text: impl FnOnce() -> String) -> bo
     let chunk = scope.root_nanbox_f64(f64::from_bits(
         crate::value::JSValue::string_ptr(chunk).bits(),
     ));
+    let on_error = crate::closure::js_closure_alloc(
+        crate::fn_info!(process_stream_on_once_stub, 1; with_declared(1)),
+        0,
+    );
+    let on_error = scope.root_nanbox_f64(f64::from_bits(
+        crate::value::JSValue::pointer(on_error as *const u8).bits(),
+    ));
     // The generic value call: closures, bound functions and proxies run,
     // anything else throws the `TypeError` Node's console swallows.
     let called = crate::exception::catch_thrown(|| unsafe {
         crate::closure::call_value(
             write.get_nanbox_f64(),
-            crate::closure::JsThis::from_f64(js_process_stdout()),
-            &[chunk.get_nanbox_f64()],
+            crate::closure::JsThis::from_f64(stream()),
+            &[chunk.get_nanbox_f64(), on_error.get_nanbox_f64()],
         )
     });
     if let Err(caught) = called
