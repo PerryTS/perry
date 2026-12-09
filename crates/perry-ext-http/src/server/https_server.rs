@@ -424,11 +424,10 @@ pub(crate) fn try_recv_pending_https_nonblocking(server_handle: i64) -> Option<H
     crate::server::turnloop_serve::take_pending(server_handle)
 }
 
-/// Dispatch one HTTPS pending request — fire `'request'` listeners,
-/// then the main handler. Same shape as `server::process_pending`
-/// (the per-server struct differs but the dispatch logic is
-/// identical). Per the issue #604 architectural change, we no
-/// longer block on the handler-returned Promise.
+/// Dispatch one HTTPS pending request — fire the main handler, then the
+/// `'request'` listeners, with one microtask checkpoint after all of them
+/// (as `http2_server::process_pending_h2`). Per the issue #604 architectural
+/// change, we no longer block on the handler-returned Promise.
 pub(crate) fn process_pending_https(mut pending: HttpPendingRequest) {
     // The request and response are rooted for the dispatch: every callback
     // below can run a moving collection. The fresh words go back before
@@ -496,10 +495,10 @@ pub(crate) fn process_pending_https(mut pending: HttpPendingRequest) {
                         res_root.get(),
                     );
                 }
-                js_promise_run_microtasks();
             }
         }
         crate::server::server::deliver_heap_body(req_root.get());
+        unsafe { js_promise_run_microtasks() };
         pending.response = res_root.get();
         pending.request = req_root.get();
         crate::server::server::finalize_or_park_request(&pending);
@@ -516,14 +515,9 @@ pub(crate) fn process_pending_https(mut pending: HttpPendingRequest) {
                     res_root.get(),
                 );
             }
-            if request_rooted.is_empty() {
-                crate::server::server::deliver_heap_body(req_root.get());
-            }
-            js_promise_run_microtasks();
         }
     }
-    let last_listener = request_rooted.len();
-    for (index, cb) in request_rooted.iter().enumerate() {
+    for cb in &request_rooted {
         let addr = cb.get();
         if addr == 0 {
             continue;
@@ -538,15 +532,13 @@ pub(crate) fn process_pending_https(mut pending: HttpPendingRequest) {
                     res_root.get(),
                 );
             }
-            if index + 1 == last_listener {
-                crate::server::server::deliver_heap_body(req_root.get());
-            }
-            js_promise_run_microtasks();
         }
     }
-    // The request's body reaches its stream after the `'request'` listeners
-    // run, as on the HTTP path (`server::process_pending`).
+    // Node emits `'request'` to the handler and every listener synchronously,
+    // and the parser pushes the body before any tick or microtask runs: one
+    // checkpoint after all of them, with the body delivered first.
     crate::server::server::deliver_heap_body(req_root.get());
+    unsafe { js_promise_run_microtasks() };
     // #4728 — an async handler (outbound `fetch()`, `setTimeout`, `await`
     // chain) returns before `res.end()` runs. Finalize now if the response
     // is already flushed, otherwise park it for the reaper instead of

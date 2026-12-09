@@ -443,9 +443,9 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
 /// The ALPN handoff replaces a separate codec on the same rooted Socket.
 pub(crate) fn adopt_alpn_http1(socket: f64, server_handle: i64, leftover: Vec<u8>) -> bool {
     let socket = RootedSocket::new(socket);
-    // The HTTP/1.1 link sink is registered by the first HTTP/1.1 listen; a
-    // program whose only server is this HTTP/2 one has not made one, and the
-    // route store below would fail and destroy the connection.
+    // `enabled()` registers the HTTP/1.1 link sink, which otherwise only an
+    // HTTP/1.1 listen does: a program whose only server is this HTTP/2 one
+    // needs it here, or the route store below fails.
     if !super::enabled() {
         net::destroy(socket.value());
         return false;

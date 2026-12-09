@@ -17,8 +17,8 @@
 - **`https.createServer` request bodies.** The request never emitted `'data'`
   or `'end'`, so a handler that answered from `req.on('end')` never answered
   and the client waited forever. The HTTPS dispatch now pushes the body and
-  its end into `req` after the `'request'` listeners run, as the HTTP
-  dispatch does.
+  its end into `req` after the handler and every `'request'` listener run,
+  before any `process.nextTick` or microtask any of them scheduled.
 
 - **HTTPS half-close.** A client that sent its request and then ended its side
   of the TLS connection (`socket.end(request)`) got no response, even from a
