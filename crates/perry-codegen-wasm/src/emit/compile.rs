@@ -1006,6 +1006,9 @@ impl WasmModuleEmitter {
                     if FnProtoKind::of_function(module, f) == FnProtoKind::Function {
                         self.fn_constructors.insert(idx);
                     }
+                    if function_receives_this(f) {
+                        self.fn_receivers.insert(idx);
+                    }
                 }
             }
         }
@@ -1701,7 +1704,8 @@ impl WasmModuleEmitter {
                     let length = ctx.emitter.fn_lengths.get(&func_idx).copied().unwrap_or(0);
                     let proto = ctx.emitter.fn_proto_code(func_idx);
                     let constructible = ctx.emitter.fn_constructors.contains(&func_idx);
-                    ctx.emit_frame_begin(&mut func, 4);
+                    let receives_this = ctx.emitter.fn_receivers.contains(&func_idx);
+                    ctx.emit_frame_begin(&mut func, 5);
                     ctx.emit_store_const(
                         &mut func,
                         0,
@@ -1710,7 +1714,8 @@ impl WasmModuleEmitter {
                     ctx.emit_store_const(&mut func, 1, f64::from(length));
                     ctx.emit_store_const(&mut func, 2, proto);
                     ctx.emit_store_const(&mut func, 3, f64::from(u8::from(constructible)));
-                    ctx.emit_memcall(&mut func, "fn_info", 4);
+                    ctx.emit_store_const(&mut func, 4, f64::from(u8::from(receives_this)));
+                    ctx.emit_memcall(&mut func, "fn_info", 5);
                     func.instruction(&Instruction::GlobalSet(gidx));
                 }
             }
