@@ -296,8 +296,8 @@ pub extern "C" fn js_array_reverse(arr: *mut ArrayHeader) -> *mut ArrayHeader {
         // Accessors on the receiver may collect: return it from its root (#15217).
         let scope = crate::gc::RuntimeHandleScope::new();
         let receiver = scope.root_raw_mut_ptr(arr);
-        crate::array::js_array_reverse_value(recv);
-        return receiver.get_raw_mut_ptr();
+        let (_, arr) = receiver.across_mut(|| crate::array::js_array_reverse_value(recv));
+        return arr;
     }
     // #3148/#2879: TypedArray receiver — reverse over element-typed storage.
     // Pre-clean for the reason `typed_array_receiver` documents.
@@ -319,8 +319,8 @@ pub extern "C" fn js_array_reverse(arr: *mut ArrayHeader) -> *mut ArrayHeader {
             // Accessors on the receiver may collect: return it from its root (#15217).
             let scope = crate::gc::RuntimeHandleScope::new();
             let receiver = scope.root_raw_mut_ptr(arr);
-            crate::array::generic_object_reverse(recv);
-            return receiver.get_raw_mut_ptr();
+            let (_, arr) = receiver.across_mut(|| crate::array::generic_object_reverse(recv));
+            return arr;
         }
         // A raw slot swap is only equivalent to Reverse when every index is
         // an ordinary dense own property. Holes can expose inherited

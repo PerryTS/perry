@@ -53,10 +53,11 @@ pub extern "C" fn js_array_splice(
             // Accessors on the receiver may collect: report it from its root (#15217).
             let scope = crate::gc::RuntimeHandleScope::new();
             let receiver = scope.root_raw_mut_ptr(arr);
-            let removed = crate::array::object_splice(recv, args.as_ptr(), args.len());
+            let (removed, receiver) = receiver
+                .across_mut(|| crate::array::object_splice(recv, args.as_ptr(), args.len()));
             let removed_ptr = crate::value::js_nanbox_get_pointer(removed) as *mut ArrayHeader;
             if !out_arr.is_null() {
-                *out_arr = receiver.get_raw_mut_ptr();
+                *out_arr = receiver;
             }
             return removed_ptr;
         }
@@ -85,9 +86,10 @@ pub extern "C" fn js_array_splice(
             // Accessors on the receiver may collect: report it from its root (#15217).
             let scope = crate::gc::RuntimeHandleScope::new();
             let receiver = scope.root_raw_mut_ptr(arr);
-            let removed = crate::array::object_splice(recv, args.as_ptr(), args.len());
+            let (removed, receiver) = receiver
+                .across_mut(|| crate::array::object_splice(recv, args.as_ptr(), args.len()));
             if !out_arr.is_null() {
-                *out_arr = receiver.get_raw_mut_ptr();
+                *out_arr = receiver;
             }
             return crate::value::js_nanbox_get_pointer(removed) as *mut ArrayHeader;
         }
