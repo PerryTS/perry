@@ -110,3 +110,22 @@ unsafe fn advance(iter: *mut ObjectHeader, target: IterResultTarget) -> f64 {
         false,
     )
 }
+
+/// The kind of a branded `iter` and the `[name, value]` pairs it has yet to
+/// yield (the target's list from the iterator's index on), for
+/// `util.inspect`. Reads only: the pairs are the stored strings.
+///
+/// # Safety
+/// `iter` is a live object branded [`URL_SEARCH_PARAMS_ITERATOR_CLASS_ID`].
+pub(crate) unsafe fn remaining_pairs(iter: *mut ObjectHeader) -> (i32, Vec<(f64, f64)>) {
+    let field = |slot: u32| f64::from_bits(js_object_get_field(iter, slot).bits());
+    let params = js_nanbox_get_pointer(field(TARGET)) as *mut ObjectHeader;
+    let kind = field(KIND) as i32;
+    let mut index = field(INDEX) as u32;
+    let mut pairs = Vec::new();
+    while let Some(pair) = super::search_params::stored_pair_at(params, index) {
+        pairs.push(pair);
+        index += 1;
+    }
+    (kind, pairs)
+}
