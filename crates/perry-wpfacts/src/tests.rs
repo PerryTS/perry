@@ -1870,6 +1870,7 @@ mod native_module_ref;
 mod native_process;
 mod native_util_types_effects;
 mod net_is_ip_effects;
+mod child_process_spawn_effects;
 mod number_bigint_ns;
 mod proxy_full;
 mod proxy_recv;
