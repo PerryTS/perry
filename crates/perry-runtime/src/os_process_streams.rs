@@ -1542,6 +1542,10 @@ mod empty_checkpoint_tests {
 #[path = "os_process_streams/reader_lifecycle_tests.rs"]
 mod reader_lifecycle_tests;
 
+#[cfg(test)]
+#[path = "os_process_streams/stdin_on_provider_tests.rs"]
+mod stdin_on_provider_tests;
+
 fn pump_stdin_data_chunks() {
     let has_bytes = STDIN_BUFFER.lock().map(|b| !b.is_empty()).unwrap_or(false);
     if !has_bytes {
@@ -1792,41 +1796,37 @@ pub extern "C" fn js_process_stdin() -> f64 {
     })
 }
 
-/// The `write` own property of `process.stdout` when user code replaced it,
-/// else `None` (#15622). `None` without a lookup while `process.stdout` was
-/// never built, and `None` while the property is absent (deleted) or still
-/// the native stub. Any other value counts as an override, callable or not:
-/// Node's console calls it and swallows the `TypeError` a non-callable raises.
+/// Write `text()` through a user-replaced `process.stdout.write`, as Node's
+/// global console does (#15622), and return true; return false, without
+/// building the text, while `write` is not replaced so the caller prints to
+/// fd 1.
+///
+/// `write` counts as replaced when the own property of `process.stdout` is
+/// present and is not the native stub, callable or not: Node's console calls
+/// it and swallows the `TypeError` a non-callable raises. It is called once
+/// with `this` = `process.stdout`. Like Node's console (`kWriteToConsole`),
+/// an exception from `write` is swallowed except a stack overflow, which is
+/// rethrown: a `write` that calls `console.log` unconditionally recurses until
+/// it overflows and that error reaches the caller.
 #[cfg(not(feature = "ohos-napi"))]
-pub(crate) fn overridden_stdout_write() -> Option<f64> {
+pub(crate) fn write_through_stdout_override(text: impl FnOnce() -> String) -> bool {
     let obj = STDOUT_STREAM_SINGLETON.with(|slot| *slot.borrow());
     if obj == 0 {
-        return None;
+        return false;
     }
     let stdout = f64::from_bits(crate::value::JSValue::pointer(obj as *const u8).bits());
     let write = crate::object::js_object_get_own_field_or_undef(stdout, b"write".as_ptr(), 5);
     if crate::value::JSValue::from_bits(write.to_bits()).is_undefined() {
-        return None;
+        return false;
     }
     let ptr = callable_closure_ptr(write);
     let stub = process_stdout_write_stub as *const u8;
     if ptr != 0 && unsafe { (*(ptr as *const crate::closure::ClosureHeader)).code() } == stub {
-        return None;
+        return false;
     }
-    Some(write)
-}
-
-/// Call a user `process.stdout.write` once with `text`, `this` =
-/// `process.stdout`, as Node's global console does (#15622). Like Node's
-/// console (`kWriteToConsole`), an exception from `write` is swallowed, except
-/// a stack overflow, which is rethrown: a `write` that calls `console.log`
-/// unconditionally recurses until it overflows and that error reaches the
-/// caller. Re-entrancy otherwise needs no handling: a `write` that calls
-/// `console.log` gets a nested call of its own, as in Node.
-#[cfg(not(feature = "ohos-napi"))]
-pub(crate) fn call_stdout_write(write: f64, text: &str) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let write = scope.root_nanbox_f64(write);
+    let text = text();
     let chunk = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
     let chunk = scope.root_nanbox_f64(f64::from_bits(
         crate::value::JSValue::string_ptr(chunk).bits(),
@@ -1845,6 +1845,7 @@ pub(crate) fn call_stdout_write(write: f64, text: &str) {
     {
         crate::exception::rethrow_caught(caught);
     }
+    true
 }
 
 /// process.stdout -> stream object whose `.write(s)` writes `s` to fd 1.

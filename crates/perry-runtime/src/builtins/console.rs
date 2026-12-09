@@ -1316,13 +1316,7 @@ pub extern "C" fn js_console_time_end(label_ptr: *const StringHeader) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_time_log(label_ptr: *const StringHeader) {
-    let label = unsafe { label_from_str_ptr(label_ptr) };
-    let start =
-        CONSOLE_TIMERS.with(|t| t.borrow().as_ref().and_then(|map| map.get(&label).copied()));
-    match start {
-        Some(start) => println!("{}: {}", label, format_elapsed(start.elapsed())),
-        None => eprintln!("Warning: No such label '{}' for console.timeLog()", label),
-    }
+    console_time_log(unsafe { label_from_str_ptr(label_ptr) }, std::ptr::null());
 }
 
 #[unsafe(no_mangle)]
@@ -1331,7 +1325,10 @@ pub extern "C" fn js_console_time_log_spread(
     args_arr: *const crate::array::ArrayHeader,
 ) {
     let label_ptr = console_label_from_value(label_value);
-    let label = unsafe { label_from_str_ptr(label_ptr) };
+    console_time_log(unsafe { label_from_str_ptr(label_ptr) }, args_arr);
+}
+
+fn console_time_log(label: String, args_arr: *const crate::array::ArrayHeader) {
     let start =
         CONSOLE_TIMERS.with(|t| t.borrow().as_ref().and_then(|map| map.get(&label).copied()));
     match start {

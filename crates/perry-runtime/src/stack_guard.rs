@@ -142,7 +142,7 @@ pub(crate) fn is_stack_overflow_error(value: f64) -> bool {
         }
         let len = (*msg).byte_len as usize;
         let data = crate::string::string_data(msg);
-        std::slice::from_raw_parts(data, len).starts_with(MSG)
+        std::slice::from_raw_parts(data, len) == MSG
     }
 }
 
@@ -160,6 +160,9 @@ mod tests {
         ));
         assert!(!super::is_stack_overflow_error(
             CoreError::range_error(s(b"boom")).value()
+        ));
+        assert!(!super::is_stack_overflow_error(
+            CoreError::range_error(s(b"Maximum call stack size exceeded!")).value()
         ));
         assert!(!super::is_stack_overflow_error(1.5));
     }
