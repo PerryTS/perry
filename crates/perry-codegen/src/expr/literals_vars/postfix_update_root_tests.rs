@@ -3,12 +3,13 @@
 //! is live across `js_numeric_step`, which allocates the stepped BigInt, so it
 //! is held in a root slot across the call and the result is reloaded from it.
 //! A prefix update and a discarded postfix update keep no such root.
-use super::class_field_barrier_tests::ir_opts;
+use crate::expr::class_field_barrier_tests::ir_opts;
 use crate::{compile_module, CompileOptions};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, ModuleInitKind, Param, Stmt, UpdateOp};
 
 const V: u32 = 1;
+const BUMP: u32 = 2;
 
 fn opts() -> CompileOptions {
     let mut o = ir_opts();
@@ -16,20 +17,17 @@ fn opts() -> CompileOptions {
     o
 }
 
-/// `function probe(v: any) { <stmt with v++ / ++v> }`.
-fn probe_ir(prefix: bool, discarded: bool) -> String {
-    let update = Expr::Update {
+fn update(prefix: bool) -> Expr {
+    Expr::Update {
         id: V,
         op: UpdateOp::Increment,
         prefix,
-    };
-    let body = if discarded {
-        vec![Stmt::Expr(update), Stmt::Return(Some(Expr::LocalGet(V)), 0)]
-    } else {
-        vec![Stmt::Return(Some(update), 0)]
-    };
-    let mut m = Module::new("postfix_update_root.ts");
-    m.functions = vec![Function {
+    }
+}
+
+/// `function probe(v: any) { <body> }`.
+fn probe(body: Vec<Stmt>) -> Function {
+    Function {
         byte_offset: 0,
         id: 1,
         name: "probe".to_string(),
@@ -55,79 +53,151 @@ fn probe_ir(prefix: bool, discarded: bool) -> String {
         was_plain_async: false,
         was_unrolled: false,
         construct_only: false,
-    }];
+    }
+}
+
+/// The `define` blocks of `f` that reach `js_numeric_step`.
+fn stepping_functions(f: Function) -> Vec<String> {
+    let mut m = Module::new("postfix_update_root.ts");
+    m.functions = vec![f];
     m.init_kind = ModuleInitKind::Eager;
     let ir =
         String::from_utf8(compile_module(&m, opts()).expect("module compiles")).expect("UTF-8 IR");
-    let mut out = String::new();
-    for function in ir.split("\ndefine ").skip(1) {
-        let header = function.lines().next().unwrap_or("");
-        if header.contains("probe") {
-            out.push_str(function.split("\n}\n").next().unwrap_or(function));
-            out.push('\n');
-        }
-    }
-    assert!(!out.is_empty(), "no probe function in:\n{ir}");
+    let out: Vec<String> = ir
+        .split("\ndefine ")
+        .skip(1)
+        .map(|f| f.split("\n}\n").next().unwrap_or(f).to_string())
+        .filter(|f| f.contains("@js_numeric_step("))
+        .collect();
+    assert!(
+        !out.is_empty(),
+        "no function reaches js_numeric_step:\n{ir}"
+    );
     out
 }
 
-/// Whether the slow arm's postfix result is a value re-read after
-/// `js_numeric_step` (from the root that held it across the call) rather
-/// than the `js_to_numeric` register itself.
+/// Whether the `js_to_numeric` result is stored to a slot before
+/// `js_numeric_step` and that slot is loaded after it, so the value the
+/// update yields is the one the collector can relocate. A native root stores
+/// the value through its `bitcast`/`inttoptr` to `ptr addrspace(1)`.
 fn old_value_rooted_across_step(body: &str) -> bool {
-    let lines: Vec<&str> = body.lines().collect();
-    let def = |name: &str| {
-        lines
-            .iter()
-            .position(|l| l.trim_start().starts_with(&format!("{name} = ")))
-    };
-    let Some(coerce) = lines.iter().find(|l| l.contains("@js_to_numeric(")) else {
-        return false;
-    };
-    let Some(coerced) = coerce.trim().split(' ').next() else {
+    let lines: Vec<&str> = body.lines().map(str::trim).collect();
+    let Some(coerced) = lines
+        .iter()
+        .find(|l| l.contains("@js_to_numeric("))
+        .and_then(|l| l.split(' ').next())
+    else {
         return false;
     };
     let Some(step) = lines.iter().position(|l| l.contains("@js_numeric_step(")) else {
         return false;
     };
-    // The first phi of the merge is the old value: `[ fast, ... ], [ slow, %update.num.slow.N ]`.
-    let Some(phi) = lines
-        .iter()
-        .find(|l| l.contains("= phi double") && l.contains("update.num.slow"))
-    else {
-        return false;
+    let names = |l: &str| -> Vec<String> {
+        l.split([' ', ',', '(', ')'])
+            .filter(|t| t.starts_with('%'))
+            .map(str::to_string)
+            .collect()
     };
-    let Some(slow) = phi
-        .split('[')
-        .find(|arm| arm.contains("update.num.slow"))
-        .and_then(|arm| arm.split(',').next())
-        .map(str::trim)
-    else {
-        return false;
-    };
-    slow != coerced && def(slow).is_some_and(|at| at > step)
+    let mut aliases = vec![coerced.to_string()];
+    let mut slots = Vec::new();
+    for l in &lines[..step] {
+        let operands = names(l);
+        let Some(value) = operands.iter().find(|n| aliases.contains(n)).cloned() else {
+            continue;
+        };
+        if l.starts_with("store ") {
+            slots.extend(operands.into_iter().filter(|n| *n != value));
+        } else if l.contains(" = bitcast ") || l.contains(" = inttoptr ") {
+            aliases.extend(operands.first().cloned());
+        }
+    }
+    lines[step..].iter().any(|l| {
+        l.contains(" = load ")
+            && names(l.split(" = load ").nth(1).unwrap_or(""))
+                .iter()
+                .any(|n| slots.contains(n))
+    })
 }
 
 #[test]
 fn postfix_update_result_is_rooted_across_the_numeric_step() {
-    let body = probe_ir(false, false);
-    assert!(
-        body.contains("@js_numeric_step("),
-        "an any-typed local must reach the numeric step:\n{body}"
+    for body in stepping_functions(probe(vec![Stmt::Return(Some(update(false)), 0)])) {
+        assert!(
+            old_value_rooted_across_step(&body),
+            "the postfix result must be stored to a root before js_numeric_step and reloaded after it:\n{body}"
+        );
+    }
+}
+
+/// `function probe(v: any) { const bump = () => v++; bump(); return v++; }`:
+/// `v` is captured and mutated, so it is boxed; the closure takes the captured
+/// arm and `probe` the boxed-local arm.
+#[test]
+fn captured_and_boxed_postfix_results_are_rooted_across_the_numeric_step() {
+    let closure = Expr::Closure {
+        type_params: Vec::new(),
+        byte_offset: 0,
+        func_id: 3,
+        params: Vec::new(),
+        return_type: Type::Any,
+        body: vec![Stmt::Return(Some(update(false)), 0)],
+        captures: vec![V],
+        mutable_captures: vec![V],
+        captures_this: false,
+        captures_new_target: false,
+        construct_only: false,
+        enclosing_class: None,
+        is_arrow: true,
+        is_async: false,
+        is_generator: false,
+        is_strict: true,
+    };
+    let bodies = stepping_functions(probe(vec![
+        Stmt::Let {
+            lexical: true,
+            byte_offset: 0,
+            id: BUMP,
+            name: "bump".to_string(),
+            ty: Type::Any,
+            mutable: false,
+            init: Some(closure),
+        },
+        Stmt::Expr(Expr::Call {
+            byte_end: 0,
+            callee: Box::new(Expr::LocalGet(BUMP)),
+            args: Vec::new(),
+            type_args: Vec::new(),
+            byte_offset: 0,
+            callee_text: None,
+        }),
+        Stmt::Return(Some(update(false)), 0),
+    ]));
+    assert_eq!(
+        bodies.len(),
+        2,
+        "both probe and the closure step v:\n{bodies:#?}"
     );
-    assert!(
-        old_value_rooted_across_step(&body),
-        "the postfix result must be stored to a root before js_numeric_step and reloaded after it:\n{body}"
-    );
+    for body in bodies {
+        assert!(
+            old_value_rooted_across_step(&body),
+            "the postfix result must be stored to a root before js_numeric_step and reloaded after it:\n{body}"
+        );
+    }
 }
 
 #[test]
 fn prefix_and_discarded_updates_keep_no_old_value_root() {
-    for (prefix, discarded) in [(true, false), (false, true)] {
-        let body = probe_ir(prefix, discarded);
-        assert!(
-            !old_value_rooted_across_step(&body),
-            "prefix={prefix} discarded={discarded}: the old value is not the result:\n{body}"
-        );
+    let prefix = vec![Stmt::Return(Some(update(true)), 0)];
+    let discarded = vec![
+        Stmt::Expr(update(false)),
+        Stmt::Return(Some(Expr::LocalGet(V)), 0),
+    ];
+    for body in [prefix, discarded] {
+        for ir in stepping_functions(probe(body)) {
+            assert!(
+                !old_value_rooted_across_step(&ir),
+                "the old value is not the result, so it needs no root:\n{ir}"
+            );
+        }
     }
 }
