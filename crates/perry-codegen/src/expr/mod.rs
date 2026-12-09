@@ -340,14 +340,14 @@ mod issue7628_rooting_tests;
 mod readonly_collection_tests;
 #[cfg(test)]
 mod regex_literal_tests;
+#[cfg(test)]
+mod tagged_template_site_tests;
 pub(crate) mod shadow_slot;
 #[cfg(test)]
 mod slice7_rooting_tests;
 #[cfg(test)]
 mod slice8_rooting_tests;
 mod slot_rep;
-#[cfg(test)]
-mod tagged_template_site_tests;
 // #7128: the env-knob table and the pure `gates -> context flags` derivation.
 // Every `FnCtx` construction site goes through `RepselContextFlags` so that a
 // knob cannot silently acquire a second representation's sites again.
