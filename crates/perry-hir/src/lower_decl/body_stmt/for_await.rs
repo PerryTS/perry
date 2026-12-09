@@ -69,11 +69,10 @@ pub(super) fn lower_runtime_for_await_iterator_body(
             property: "value".to_string(),
         }),
     }];
-    body_stmts.extend(crate::lower::for_head_binding_stmts(
+    body_stmts.extend(crate::lower::for_await_head_binding_stmts(
         ctx,
         &binding,
         Expr::LocalGet(val_id),
-        Type::Any,
     )?);
     body_stmts.extend(lower_body_stmt(ctx, &for_of_stmt.body)?);
     crate::lower::async_iterator_close_driver(
@@ -127,6 +126,32 @@ mod tests {
             let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
             crate::lower_module(&ast, "t", "t.ts")
                 .unwrap_or_else(|e| panic!("{name} failed to lower: {e}"));
+        }
+    }
+
+    /// `for await (const [a] of iter)` binds through the value's iterator
+    /// lazily (one step, then close), so the head must not materialize the
+    /// value with `ForOfToArray`, which drains the iterator first.
+    #[test]
+    fn for_await_of_decl_array_pattern_binds_lazily() {
+        for (name, src) in [
+            (
+                "function-body",
+                "async function f(iter: any) { for await (const [a] of iter) { console.log(a); } }",
+            ),
+            (
+                "top-level",
+                "const iter: any = null; for await (const [a] of iter) { console.log(a); }",
+            ),
+        ] {
+            let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+            let module = crate::lower_module(&ast, "t", "t.ts")
+                .unwrap_or_else(|e| panic!("{name} failed to lower: {e}"));
+            let hir = format!("{module:?}");
+            assert!(
+                !hir.contains("ForOfToArray"),
+                "{name}: for-await array head drains the value eagerly: {hir}"
+            );
         }
     }
 }

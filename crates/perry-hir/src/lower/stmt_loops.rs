@@ -665,11 +665,10 @@ fn lower_runtime_for_await_iterator(
             property: "value".to_string(),
         }),
     }];
-    body_stmts.extend(super::for_head::for_head_binding_stmts(
+    body_stmts.extend(super::for_head::for_await_head_binding_stmts(
         ctx,
         &binding,
         Expr::LocalGet(val_id),
-        Type::Any,
     )?);
     let init_before = module.init.len();
     if let ast::Stmt::Block(block) = &*for_of_stmt.body {
