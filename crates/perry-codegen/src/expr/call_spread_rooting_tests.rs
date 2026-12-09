@@ -167,6 +167,7 @@ fn an_interleaved_spread_bundle_rereads_its_accumulator_below_the_array_conversi
                 CallArg::Spread(allocating("c")),
             ],
             type_args: Vec::new(),
+            callee_text: None,
         })],
     );
     assert_every_fold_rereads_the_accumulator(&ir, "interleaved spread bundle");
@@ -187,6 +188,7 @@ fn a_multi_spread_bundle_rereads_its_accumulator_below_the_array_conversion() {
                 CallArg::Spread(allocating("b")),
             ],
             type_args: Vec::new(),
+            callee_text: None,
         })],
     );
     assert_every_fold_rereads_the_accumulator(&ir, "multi-spread bundle");
@@ -289,6 +291,7 @@ fn an_all_inert_spread_bundle_still_roots_its_accumulator() {
                 CallArg::Spread(Expr::Array(vec![Expr::Number(4.0)], None)),
             ],
             type_args: Vec::new(),
+            callee_text: None,
         })],
     );
     assert_every_fold_rereads_the_accumulator(&ir, "all-inert spread bundle");

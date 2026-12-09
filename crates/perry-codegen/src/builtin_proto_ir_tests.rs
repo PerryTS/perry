@@ -156,6 +156,7 @@ fn a_proven_string_method_is_one_checked_entry_call() {
                 args: vec![Expr::Number(1.0), Expr::Number(3.0)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
         ],
     );

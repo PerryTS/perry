@@ -832,14 +832,21 @@ fn lower_call_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 
         // -------- Calls --------
         // A split region's call lowers as the direct call it is, no site.
-        Expr::RegionCall { callee, args } => lower_plain_call(ctx, callee, args, None),
+        Expr::RegionCall { callee, args } => lower_plain_call(ctx, callee, args, None, None),
         Expr::Call {
             callee,
             args,
             byte_offset,
             byte_end,
+            callee_text,
             ..
-        } => lower_plain_call(ctx, callee, args, Some((*byte_offset, *byte_end))),
+        } => lower_plain_call(
+            ctx,
+            callee,
+            args,
+            Some((*byte_offset, *byte_end)),
+            callee_text.clone(),
+        ),
 
         // -------- Proxy / Reflect (metaprogramming) --------
         _ => unreachable!("expr/mod.rs dispatched a variant not handled by this submodule"),
@@ -853,6 +860,7 @@ fn lower_plain_call(
     callee: &Expr,
     args: &[Expr],
     site: Option<(u32, u32)>,
+    callee_text: Option<Box<str>>,
 ) -> Result<String> {
     super::downgrade_buffer_aliases_in_expr(
         ctx,
@@ -881,8 +889,10 @@ fn lower_plain_call(
         Some((start, end)) => crate::verify_facts::life::watch_call(ctx, start, end, args),
         None => Vec::new(),
     };
+    let enclosing_text = ctx.strings.replace_pending_callee_text(callee_text);
     let value = crate::codegen::signature_entry::with_direct_call(site.map(|(o, _)| o), || {
         lower_call(ctx, callee, args)
     });
+    ctx.strings.replace_pending_callee_text(enclosing_text);
     crate::verify_facts::life::end_call(ctx, watched, value?)
 }

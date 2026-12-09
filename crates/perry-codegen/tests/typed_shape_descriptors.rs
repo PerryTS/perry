@@ -582,6 +582,7 @@ fn c262_array_has_own_property_uses_object_prototype_dispatch() {
                     args: vec![Expr::String("0".to_string())],
                     type_args: vec![],
                     byte_offset: 0,
+                    callee_text: None,
                 }),
                 0,
             ),

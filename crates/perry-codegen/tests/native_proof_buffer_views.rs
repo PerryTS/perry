@@ -526,6 +526,7 @@ fn proven_buffer_read(buffer_id: u32, method: &str, index: Expr) -> Expr {
         args: vec![index],
         type_args: Vec::new(),
         byte_offset: PROVEN_SITE,
+        callee_text: None,
     }
 }
 
@@ -566,6 +567,7 @@ fn call(callee: Expr, args: Vec<Expr>) -> Expr {
         args,
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -700,6 +702,7 @@ fn artifact_records_buffer_read_u32_and_unsigned_materialization() {
                 args: vec![int(0)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
             0,
         ),
@@ -819,6 +822,7 @@ fn artifact_records_buffer_read_double_as_f64() {
                 args: vec![int(0)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
             0,
         ),
@@ -1589,6 +1593,7 @@ fn native_owned_call_spread_escape_invalidates_views() {
                     None,
                 ))],
                 type_args: Vec::new(),
+                callee_text: None,
             }),
             Stmt::Return(Some(index_get(2, int(0))), 0),
         ],

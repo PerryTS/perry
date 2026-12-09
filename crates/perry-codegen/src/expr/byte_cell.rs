@@ -669,6 +669,7 @@ mod tests {
                                     args: vec![],
                                     type_args: vec![],
                                     byte_offset: 0,
+                                    callee_text: None,
                                 }),
                                 Stmt::Expr(Expr::IndexGet {
                                     element_offset: 0,
@@ -737,6 +738,7 @@ mod tests {
                         args: vec![],
                         type_args: vec![],
                         byte_offset: 0,
+                        callee_text: None,
                     }),
                     Stmt::Return(
                         Some(Expr::Call {
@@ -750,6 +752,7 @@ mod tests {
                             args: vec![Expr::Integer(0)],
                             type_args: vec![],
                             byte_offset: 0,
+                            callee_text: None,
                         }),
                         0,
                     ),
@@ -876,6 +879,7 @@ mod tests {
                     args: vec![],
                     type_args: vec![],
                     byte_offset: 0,
+                    callee_text: None,
                 }),
                 Stmt::Return(
                     Some(Expr::Call {
@@ -889,6 +893,7 @@ mod tests {
                         args: vec![Expr::Integer(0)],
                         type_args: vec![],
                         byte_offset: 0,
+                        callee_text: None,
                     }),
                     0,
                 ),

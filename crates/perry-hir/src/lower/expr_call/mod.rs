@@ -553,6 +553,7 @@ fn lower_call_inner(
                         }),
                         args: spread_args.clone(),
                         type_args: Vec::new(),
+                        callee_text: None,
                     });
                 }
 
@@ -669,6 +670,7 @@ fn lower_call_inner(
                         args,
                         type_args: Vec::new(),
                         byte_offset: crate::lower::call_token(call),
+                        callee_text: None,
                     });
                 }
                 if native_module::namespace_call_needs_esm_binding(ctx, expr)
@@ -680,6 +682,7 @@ fn lower_call_inner(
                         type_args: Vec::new(),
                         byte_offset: crate::lower::call_token(call),
                         byte_end: 0,
+                        callee_text: None,
                     });
                 }
                 // Nested 3-level Member dispatch: process.hrtime.bigint(),
@@ -907,6 +910,7 @@ fn lower_call_inner(
                     callee,
                     args: spread_args,
                     type_args,
+                    callee_text: None,
                 })
             } else {
                 let callee = match expr.as_ref() {
@@ -922,6 +926,7 @@ fn lower_call_inner(
                     // DynamicImport's `byte_offset` below). Codegen resolves it to a
                     // `file:line` for the runtime "X is not a function" TypeError.
                     byte_offset: crate::lower::call_token(call),
+                    callee_text: None,
                 })
             }
         }

@@ -629,6 +629,7 @@ pub(super) fn collection_cursor_release(condition: &Expr, threw: bool) -> Option
         args: vec![coll.clone(), ep.clone(), Expr::Bool(threw)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     };
     matches!(name.as_str(), "js_set_cursor_next" | "js_map_cursor_next").then_some((*step, release))
 }

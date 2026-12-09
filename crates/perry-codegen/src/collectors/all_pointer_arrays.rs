@@ -334,6 +334,7 @@ mod tests {
                 args: vec![Expr::LocalGet(1)],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             }),
         ];
         assert!(!collect(&stmts).contains(&1));

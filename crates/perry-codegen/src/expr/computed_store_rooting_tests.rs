@@ -1089,6 +1089,7 @@ fn function_prototype_registration_roots_the_function_across_an_allocating_value
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     };
     let ir = compile_body_with_params(
         "func_proto_register",

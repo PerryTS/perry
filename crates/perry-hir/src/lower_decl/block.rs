@@ -1588,6 +1588,7 @@ fn lower_stmts_using_aware_inner(
                         args: vec![Expr::Bool(is_async)],
                         type_args: Vec::new(),
                         byte_offset: decl.span.lo.0,
+                        callee_text: None,
                     };
                     result.push(Stmt::If {
                         condition: Expr::Logical {
@@ -1677,6 +1678,7 @@ fn lower_stmts_using_aware_inner(
                     args: Vec::new(),
                     type_args: Vec::new(),
                     byte_offset: using_decl.span.lo.0,
+                    callee_text: None,
                 };
                 if is_async {
                     call_expr = Expr::Await(Box::new(call_expr), using_decl.span.lo.0);

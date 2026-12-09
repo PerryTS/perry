@@ -314,6 +314,7 @@ fn born_wide_factory_uses_return_shape_fact() {
             args: vec![],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }),
         added_store(Expr::LocalGet(1001), "z"),
     ];
@@ -531,6 +532,7 @@ fn born_wide_closure_factory_uses_the_same_return_facts() {
             args: vec![],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }),
         added_store(Expr::LocalGet(1001), "z"),
     ];
@@ -555,6 +557,7 @@ fn consume_call(arg: Expr) -> Stmt {
         args: vec![arg],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     })
 }
 

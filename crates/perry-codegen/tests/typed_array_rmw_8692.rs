@@ -135,6 +135,7 @@ fn rmw_module(name: &str, rhs: Expr) -> Module {
             ],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ];
     module

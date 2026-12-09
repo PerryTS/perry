@@ -302,6 +302,7 @@ fn method_call(receiver: Expr, column: Expr, index: Expr) -> Expr {
         args: vec![column, index],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -534,6 +535,7 @@ fn emit_versioned_checked_reader_loop() -> String {
         args: vec![Expr::LocalGet(COLUMN), Expr::LocalGet(COUNTER)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     };
     let iterate = function(
         92,
@@ -623,6 +625,7 @@ fn emit_versioned_checked_reader_loop() -> String {
                                     args: vec![Expr::LocalGet(ENTITY)],
                                     type_args: Vec::new(),
                                     byte_offset: 0,
+                                    callee_text: None,
                                 }),
                             }),
                         },
@@ -635,6 +638,7 @@ fn emit_versioned_checked_reader_loop() -> String {
                         args: vec![Expr::LocalGet(ENTITY), checked_call],
                         type_args: Vec::new(),
                         byte_offset: 0,
+                        callee_text: None,
                     }),
                 ],
             },

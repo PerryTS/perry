@@ -407,6 +407,7 @@ mod tests {
                         args: vec![Expr::LocalGet(param_id)],
                         type_args: Vec::new(),
                         byte_offset: 0,
+                        callee_text: None,
                     }),
                 ],
             },

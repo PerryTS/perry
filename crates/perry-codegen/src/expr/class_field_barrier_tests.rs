@@ -293,6 +293,7 @@ fn probe_module() -> Module {
         args: vec![Expr::Number(2.0)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     })];
     m.init_kind = ModuleInitKind::Eager;
     m

@@ -148,6 +148,7 @@ fn throw_eval_syntax_error_expr(msg: &str, byte_offset: u32) -> Expr {
         args: vec![Expr::String(msg.to_string())],
         type_args: vec![],
         byte_offset,
+        callee_text: None,
     }
 }
 

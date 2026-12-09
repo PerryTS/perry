@@ -155,6 +155,7 @@ fn ffi_manifest_call_roots_first_string_pointer_across_second_conversion() {
             args: vec![object("first"), object("second")],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         },
         CompileOptions {
             native_library_functions: vec![(

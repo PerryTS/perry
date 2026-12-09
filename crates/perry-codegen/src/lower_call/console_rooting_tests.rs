@@ -85,6 +85,7 @@ fn console_call_expr(method: &str, args: Vec<Expr>) -> Expr {
         args,
         type_args: Vec::new(),
         byte_offset: site,
+        callee_text: None,
     }
 }
 

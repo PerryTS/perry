@@ -30,6 +30,7 @@ pub(super) fn encoder_call(
         type_args: vec![],
         byte_offset: crate::lower::call_token(call),
         byte_end: call.span.hi.0,
+        callee_text: None,
     }
 }
 

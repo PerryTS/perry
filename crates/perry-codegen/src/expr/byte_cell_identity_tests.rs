@@ -38,6 +38,7 @@ fn receiver_identity_after_a_collecting_call_uses_the_relocated_root() {
                         args: vec![],
                         type_args: vec![],
                         byte_offset: 0,
+                        callee_text: None,
                     }),
                     read(),
                 ],

@@ -47,6 +47,7 @@ pub(super) fn try_process_module_methods(
                         args,
                         type_args: vec![],
                         byte_offset: crate::lower::member_token(member),
+                        callee_text: None,
                     }));
                 }
                 "uptime" => return Ok(Ok(Expr::ProcessUptime)),

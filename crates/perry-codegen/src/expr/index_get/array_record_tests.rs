@@ -636,6 +636,7 @@ fn stack_record_ir_from(fused: bool, param_source: bool) -> String {
                         args: vec![],
                         type_args: vec![],
                         byte_offset: 0,
+                        callee_text: None,
                     })],
                     else_branch: None,
                 },

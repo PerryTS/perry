@@ -1046,6 +1046,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         DOUBLE,
         &[DOUBLE, I64, I64],
     );
+    module.declare_function(
+        "js_native_call_method_apply_by_id_text",
+        DOUBLE,
+        &[DOUBLE, I64, I64, PTR],
+    );
     // v0.5.754: dispatch obj[strKey](args) — computed-key method call.
     // Takes a StringHeader pointer (already-unboxed) for the method name.
     module.declare_function(

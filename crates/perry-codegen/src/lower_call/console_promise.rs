@@ -1886,11 +1886,22 @@ fn lower_closure_call_rooted<'a>(
     // option, because its throw is observable and the spec evaluates arguments
     // before it.
     let closure_handle = match method_recv {
-        Some(ref this_val) => ctx.block().call(
-            I64,
-            "js_closure_unbox_callee_checked_rebind",
-            &[(DOUBLE, &recv_box), (DOUBLE, this_val)],
-        ),
+        Some(ref this_val) => {
+            let text = ctx.strings.pending_callee_text_operand();
+            if text == "null" {
+                ctx.block().call(
+                    I64,
+                    "js_closure_unbox_callee_checked_rebind",
+                    &[(DOUBLE, &recv_box), (DOUBLE, this_val)],
+                )
+            } else {
+                ctx.block().call(
+                    I64,
+                    "js_closure_unbox_callee_checked_rebind_text",
+                    &[(DOUBLE, &recv_box), (DOUBLE, this_val), (PTR, &text)],
+                )
+            }
+        }
         // S2: the POINTER_TAG hit is inline; only a non-callable value calls
         // (and throws from) the checked unbox. See `ic_fast_split.rs`.
         None => crate::expr::ic_fast_split::emit_checked_callee_unbox(ctx, &recv_box),

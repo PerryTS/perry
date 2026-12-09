@@ -198,6 +198,7 @@ pub(crate) fn try_iterator_from(
             type_args: vec![],
             byte_offset: crate::lower::call_token(call),
             byte_end: 0,
+            callee_text: None,
         }));
     }
     let arg = if call.args.is_empty() {

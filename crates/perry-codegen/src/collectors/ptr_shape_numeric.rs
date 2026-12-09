@@ -1204,6 +1204,7 @@ mod region_number_tests {
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }));
         stmts.push(let_read(STALE));
         stmts.push(add_to_acc(STALE));
@@ -1281,6 +1282,7 @@ mod region_number_tests {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
         );
         let cond = Expr::Sequence(vec![call_write, Expr::LocalGet(ACC)]);

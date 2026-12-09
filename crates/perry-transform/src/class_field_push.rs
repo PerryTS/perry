@@ -172,6 +172,7 @@ mod tests {
             args,
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         })
     }
 
@@ -188,6 +189,7 @@ mod tests {
             args: vec![],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         };
         let mut body = vec![call(Expr::LocalGet(1), vec![value.clone()])];
         rewrite(&mut body, &types, &fields, &mut 10);

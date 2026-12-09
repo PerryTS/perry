@@ -82,6 +82,7 @@ pub(crate) fn throw_type_error_const_assignment(name: &str, byte_offset: u32) ->
         args: vec![Expr::String(name.to_string())],
         type_args: vec![],
         byte_offset,
+        callee_text: None,
     }
 }
 
@@ -96,6 +97,7 @@ fn throw_restricted_function_property_assignment(byte_offset: u32) -> Expr {
         args: vec![],
         type_args: vec![],
         byte_offset,
+        callee_text: None,
     }
 }
 
@@ -110,6 +112,7 @@ fn throw_reference_error_unresolvable_assignment(name: &str, byte_offset: u32) -
         args: vec![Expr::String(name.to_string())],
         type_args: vec![],
         byte_offset,
+        callee_text: None,
     }
 }
 
@@ -664,6 +667,7 @@ pub(crate) fn lower_ident_assignment(
             args: vec![Expr::ClassRef(class_name), *value],
             type_args: Vec::new(),
             byte_offset: byte_offset,
+            callee_text: None,
         })
     } else if ctx.lookup_func(&name).is_some() {
         // v0.5.757: don't shadow a class/function binding with an
@@ -856,6 +860,7 @@ fn lower_assignment_target(
                                 args: vec![*value],
                                 type_args: vec![],
                                 byte_offset,
+                                callee_text: None,
                             });
                         }
                     }
@@ -1263,6 +1268,7 @@ fn array_assignment_iife(
         type_args: Vec::new(),
         byte_offset: pat.span().lo.0,
         byte_end: 0,
+        callee_text: None,
     })
 }
 

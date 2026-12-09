@@ -173,6 +173,7 @@ fn int32_locals_fn_ir(ret: Expr) -> String {
         args: vec![Expr::Integer(1), Expr::Integer(2)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
     module.functions.push(Function {
         byte_offset: 0,

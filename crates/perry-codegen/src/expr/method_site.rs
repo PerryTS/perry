@@ -1251,18 +1251,22 @@ fn emit_slow_call(
         return ctx.block().call(DOUBLE, &entry, &operands);
     }
     let (args_ptr, argc) = crate::lower_call::emit_method_args_buffer(ctx, lowered_args);
-    ctx.block().call(
-        DOUBLE,
-        "js_method_call_slow",
-        &[
-            (I64, feedback_site),
-            (DOUBLE, recv_box),
-            (I64, &slow_key),
-            (I64, method_id),
-            (PTR, &args_ptr),
-            (I64, &argc),
-        ],
-    )
+    let text = ctx.strings.pending_callee_text_operand();
+    let mut operands = vec![
+        (I64, feedback_site),
+        (DOUBLE, recv_box),
+        (I64, slow_key.as_str()),
+        (I64, method_id),
+        (PTR, args_ptr.as_str()),
+        (I64, argc.as_str()),
+    ];
+    let entry = if text == "null" {
+        "js_method_call_slow"
+    } else {
+        operands.push((PTR, text.as_str()));
+        "js_method_call_slow_text"
+    };
+    ctx.block().call(DOUBLE, entry, &operands)
 }
 
 /// What a split site's lookup half read (#11910), consumed by
@@ -1635,18 +1639,22 @@ pub(crate) fn emit_method_site_call(
         ctx.current_block = value_idx;
     }
     let (args_ptr, argc) = args_buffer(ctx);
-    let r = ctx.block().call(
-        DOUBLE,
-        "js_method_call_split",
-        &[
-            (DOUBLE, value),
-            (I64, feedback_site),
-            (DOUBLE, recv_box),
-            (I64, method_id),
-            (PTR, &args_ptr),
-            (I64, &argc),
-        ],
-    );
+    let text = ctx.strings.pending_callee_text_operand();
+    let mut operands = vec![
+        (DOUBLE, value),
+        (I64, feedback_site),
+        (DOUBLE, recv_box),
+        (I64, method_id),
+        (PTR, args_ptr.as_str()),
+        (I64, argc.as_str()),
+    ];
+    let entry = if text == "null" {
+        "js_method_call_split"
+    } else {
+        operands.push((PTR, text.as_str()));
+        "js_method_call_split_text"
+    };
+    let r = ctx.block().call(DOUBLE, entry, &operands);
     results.push((r, ctx.block().label.clone()));
     ctx.block().br(&merge_l);
     ctx.current_block = merge_idx;

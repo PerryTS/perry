@@ -654,6 +654,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     args,
                     type_args: Vec::new(),
                     byte_offset: new_byte_offset,
+                    callee_text: None,
                 });
             }
 

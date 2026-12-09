@@ -986,6 +986,7 @@ mod proven_read_tests {
             args: vec![Expr::Number(0.0)],
             type_args: Vec::new(),
             byte_offset: SITE,
+            callee_text: None,
         }));
         hir
     }

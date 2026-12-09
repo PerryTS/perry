@@ -115,6 +115,7 @@ pub(super) fn lower_typeof(
                 args: vec![Expr::String(name.to_string())],
                 type_args: Vec::new(),
                 byte_offset,
+                callee_text: None,
             };
             let with_envs = ctx.active_with_envs_for_ident(name);
             Ok(Some(Expr::TypeOf(Box::new(
@@ -455,6 +456,7 @@ pub(super) fn lower_call(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Res
                     type_args,
                     byte_offset: call.span.lo.0,
                     byte_end: call.span.hi.0,
+                    callee_text: None,
                 }));
             }
             return Ok(Some(Expr::Call {
@@ -463,6 +465,7 @@ pub(super) fn lower_call(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Res
                 type_args,
                 byte_offset: call.span.lo.0,
                 byte_end: call.span.hi.0,
+                callee_text: None,
             }));
         }
     }
