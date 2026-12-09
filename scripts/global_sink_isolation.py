@@ -339,8 +339,10 @@ def audit(sources: dict, support_text: str, allowlist: dict, out=sys.stdout, flo
     for helper, preloaded in subjects:
         if preloaded is not None:
             path, helper_body = preloaded
+            own_source = support_code
         else:
             path, helper_body = find_fn_body(code_sources, helper)
+            own_source = code_sources.get(path)
         if helper_body is None:
             violations.append(
                 "%s is called by %s but has no definition under crates/perry-runtime/src — "
@@ -354,7 +356,7 @@ def audit(sources: dict, support_text: str, allowlist: dict, out=sys.stdout, flo
         # as "no storage" and misses its tables reverting.
         bodies = [helper_body]
         for callee in sorted(set(re.findall(r"\b([a-z_][a-z0-9_]*)\s*\(", helper_body))):
-            callee_path, callee_body = find_fn_body({path: code_sources.get(path, helper_body)}, callee)
+            callee_path, callee_body = find_fn_body({path: own_source}, callee)
             if callee_body:
                 bodies.append(callee_body)
         idents = sorted(set().union(*(referenced_idents(body) for body in bodies)))
@@ -431,6 +433,7 @@ pub(super) fn reset_copying_nursery_runtime_test_state() {
     crate::demo::test_clear_prose();
     crate::demo::test_clear_local_shadows();
     crate::demo::test_clear_cross_body();
+    crate::demo::test_clear_delegating();
 }
 """
 
@@ -445,7 +448,10 @@ static BARE_TABLE: Mutex<u64> = Mutex::new(0);
 static REALM_CACHE: RealmAtomicU64 = RealmAtomicU64::new(&REALM_CACHE_SLOT);
 thread_local! {
     static TLS_TABLE: RefCell<u64> = RefCell::new(0);
+    static DELEGATED_TLS: RefCell<u64> = RefCell::new(0);
 }
+fn forget_delegated() -> usize { DELEGATED_TLS.with(|t| *t.borrow_mut() = 0); 0 }
+pub(crate) fn test_clear_delegating() { forget_delegated(); }
 pub(crate) fn test_clear_partitioned() { *PARTITIONED_TABLE.lock().unwrap() = 0; }
 pub(crate) fn test_clear_bare() { *BARE_TABLE.lock().unwrap() = 0; }
 pub(crate) fn test_clear_tls() { TLS_TABLE.with(|t| *t.borrow_mut() = 0); }
@@ -474,6 +480,7 @@ static QUALIFIED_REALM_CACHE: super::RealmAtomicU64 =
 pub(crate) fn test_clear_qualified_realm_atomic() {
     QUALIFIED_REALM_CACHE.with_slot(|slot| slot.store(0));
 }
+fn forget_delegated() { let _ = super::BARE_TABLE.lock(); }
 """
 
 _FAKE_ALIAS_SRC = """
@@ -506,6 +513,11 @@ def self_test() -> int:
     cross_body = next((line for line in report if line.strip().startswith("test_clear_cross_body ")), "")
     if "BARE_TABLE=static" not in cross_body:
         failures.append("a helper-local shadow hid an accessor's real static: %r" % cross_body)
+    # A helper that only delegates is followed into its same-file callee, and
+    # only into that file: a same-named fn elsewhere is not merged.
+    delegating = next((line for line in report if line.strip().startswith("test_clear_delegating ")), "")
+    if "DELEGATED_TLS=thread_local" not in delegating or "BARE_TABLE" in delegating:
+        failures.append("a delegating helper was not followed into its own file only: %r" % delegating)
     if any("PARTITIONED_TABLE" in v or "TLS_TABLE" in v for v in violations):
         failures.append("a converted or thread-local table was reported: %r" % (violations,))
 
