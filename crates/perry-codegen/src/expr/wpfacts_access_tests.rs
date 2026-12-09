@@ -137,9 +137,37 @@ fn a_literal_family_class_is_selected_by_its_layout_word() {
         |s| s.to_string(),
     );
     let ir = blk.to_ir();
-    assert!(ir.contains("icmp eq i32") && ir.contains("%fam"), "{ir}");
-    assert!(ir.contains("select i1"), "{ir}");
     assert!(!slot.is_empty());
+    let defs = |op: &str| -> Vec<&str> { ir.lines().filter(|l| l.contains(op)).collect() };
+    // The class-id compare is kept: class 10 against the header word.
+    let by_class = defs("icmp eq i32")
+        .into_iter()
+        .find(|l| l.trim_end().ends_with(", 10"))
+        .unwrap_or_else(|| panic!("no class-id compare\n{ir}"));
+    let by_class = by_class.trim().split(" = ").next().unwrap();
+    let by_word = defs("icmp eq i32")
+        .into_iter()
+        .find(|l| l.contains("%fam"))
+        .unwrap_or_else(|| panic!("no layout-word compare\n{ir}"));
+    let by_word = by_word.trim().split(" = ").next().unwrap();
+    // The family word is gated on a registered layout (id 0 never matches).
+    assert!(ir.contains("icmp ne i32 %fam, 0"), "{ir}");
+    let or = defs(" or i1");
+    assert_eq!(or.len(), 1, "{ir}");
+    let or_reg = or[0].trim().split(" = ").next().unwrap();
+    assert!(or[0].contains(by_class), "class id feeds the or\n{ir}");
+    // The select tests the combined condition, so a class-0 receiver with a
+    // nonmatching word cannot take slot 1; the default arm stays slot 0.
+    let sel = defs("select i1");
+    assert_eq!(sel.len(), 1, "{ir}");
+    assert!(
+        sel[0].contains(&format!("select i1 {or_reg}, i32 1, i32 0")),
+        "{ir}"
+    );
+    assert!(
+        !sel[0].contains(by_class) && !sel[0].contains(by_word),
+        "{ir}"
+    );
 
     let mut plain = LlBlock::new("entry", Rc::new(RegCounter::new()));
     super::select_arms(
