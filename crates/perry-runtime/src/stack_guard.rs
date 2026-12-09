@@ -141,7 +141,7 @@ pub(crate) fn is_stack_overflow_error(value: f64) -> bool {
             return false;
         }
         let len = (*msg).byte_len as usize;
-        let data = (msg as *const u8).add(std::mem::size_of::<crate::string::StringHeader>());
+        let data = crate::string::string_data(msg);
         std::slice::from_raw_parts(data, len).starts_with(MSG)
     }
 }
