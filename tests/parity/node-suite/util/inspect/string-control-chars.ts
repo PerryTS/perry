@@ -10,3 +10,5 @@ console.log(JSON.stringify(inspect("tab\tnl\ncr\r")));
 console.log(JSON.stringify(inspect({ "k\x01": 1 })));
 console.log(JSON.stringify(inspect(new String("\x03"))));
 console.log(JSON.stringify(format("%o", "\x02")));
+// A key holding a single quote is double-quoted; its controls are escaped too.
+console.log(JSON.stringify(inspect({ "a'\x01": 1, "'\b\x1b[31m\x9f": 2 })));

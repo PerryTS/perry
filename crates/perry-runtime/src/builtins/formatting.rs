@@ -1770,9 +1770,15 @@ fn format_inspect_property_key(key: &str) -> String {
             .flat_map(|c| match c {
                 '\\' => "\\\\".chars().collect::<Vec<_>>(),
                 '"' => "\\\"".chars().collect(),
+                '\u{8}' => "\\b".chars().collect(),
+                '\u{c}' => "\\f".chars().collect(),
                 '\n' => "\\n".chars().collect(),
                 '\r' => "\\r".chars().collect(),
                 '\t' => "\\t".chars().collect(),
+                // The same `\xHH` escapes as `escape_string` (#15734).
+                _ if (c as u32) < 0x20 || ('\u{7f}'..'\u{a0}').contains(&c) => {
+                    format!("\\x{:02X}", c as u32).chars().collect()
+                }
                 _ => vec![c],
             })
             .collect::<String>();
