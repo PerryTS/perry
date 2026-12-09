@@ -737,6 +737,8 @@ pub(super) fn set_last_index_value(receiver: f64, value: f64) {
 }
 
 #[cfg(all(test, feature = "regex-engine"))]
+mod replace_scratch_tests;
+#[cfg(all(test, feature = "regex-engine"))]
 mod tests;
 #[cfg(all(test, feature = "regex-engine"))]
 mod tests_part2;

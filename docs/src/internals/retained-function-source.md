@@ -54,3 +54,18 @@ is off by default, owns no source or GC pointers, and does not affect emitted
 code or object-cache identity. If no source helper runs, no census line is
 registered and all counts are zero. The environment setting is read on the
 first source request and is fixed for that process's census.
+
+## Native host method definitions
+
+The native frontend attaches the author definition to the callable entry of a
+compiled class method. With `native-host-objects`, a named class method handle
+can capture the callable from its prototype data slot. Invocation and
+`perry_function_definition_copy_v2` follow that same capture. Replacing the
+prototype property later preserves the captured definition. A native callable
+without compiler source returns status 1.
+
+The Rust host surface also exposes explicit-receiver Reflect get and set,
+ToBigInt, resizable ArrayBuffer allocation and the view length-tracking query.
+With `native-host-jobs`, an embedder can claim a worker identity before heap
+initialization and retire abandoned microtask drains at its outer termination
+boundary.

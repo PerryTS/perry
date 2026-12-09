@@ -20,9 +20,17 @@ pub(in crate::array) unsafe fn install_array_growth_forwarding_with(
         return false;
     };
     let header = header.as_ptr();
-    if crate::gc_type_is_not_array!((*header).obj_type)
-        || (*header).gc_flags & gc::GC_FLAG_ARENA == 0
-    {
+    if crate::gc_type_is_not_array!((*header).obj_type) {
+        return false;
+    }
+    if (*header).gc_flags & gc::GC_FLAG_ARENA == 0 {
+        #[cfg(feature = "external-gc")]
+        if gc::host_active() {
+            gc::host_array_growth_transfer(old_user_addr, new_user_addr as usize);
+        } else {
+            return false;
+        }
+        #[cfg(not(feature = "external-gc"))]
         return false;
     }
     gc::set_forwarding_address(header, new_user_addr);

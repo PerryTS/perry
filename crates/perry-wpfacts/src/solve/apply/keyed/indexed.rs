@@ -195,7 +195,7 @@ impl Model {
                 let digits = (toks.is_empty() || ret_node)
                     && prim & prim::BIGINT != 0
                     && prim & !(prim::NUM | prim::BIGINT) == 0;
-                let any = not_str || (prim & prim::STR != 0 && strs == STRS_TOP) || any_prefix;
+                let any = not_str || (prim & prim::STR != 0 && strs_unrestricted(strs)) || any_prefix;
                 // An Any store under no shape or the any-String shape (this
                 // pop's or an earlier one's) is every name's.
                 if shape == 0
@@ -260,7 +260,7 @@ impl Model {
                         let nd = &self.nodes[n as usize];
                         eprintln!(
                             "WHY_ANYKEY {f} site={site} key={n} prim={:#x} strs_top={} dropped={} toks={:?}",
-                            prim, strs == STRS_TOP, nd.dropped,
+                            prim, strs_unrestricted(strs), nd.dropped,
                             toks.iter().take(4).map(|&t| self.tok_name(t)).collect::<Vec<_>>()
                         );
                     }

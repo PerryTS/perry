@@ -321,9 +321,9 @@ const CU_D_PAIRS: [(u32, usize); 4] = [
     (0x800, D0 + 6),
 ];
 
-/// Mach-O (arm64 macOS). The compact-unwind decoding below is arm64's
-/// encoding, so Intel macOS reports no images (system unwinder).
-#[cfg(target_os = "macos")]
+/// Apple targets share the Mach-O format and dyld image API. The compact
+/// unwind decoder understands the arm64 encoding.
+#[cfg(target_vendor = "apple")]
 fn find_eh_frame_images() -> Vec<EhFrameImage> {
     if cfg!(not(target_arch = "aarch64")) {
         return Vec::new();
@@ -477,7 +477,7 @@ fn find_eh_frame_images() -> Vec<EhFrameImage> {
 
 /// No supported image format: the walker reports unavailable and the system
 /// unwinder carries every throw.
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
 fn find_eh_frame_images() -> Vec<EhFrameImage> {
     Vec::new()
 }
@@ -1474,7 +1474,7 @@ pub(crate) fn verify_prediction(actual_pad: u64, actual_cfa: u64) {
 #[cfg(all(
     test,
     any(
-        all(target_arch = "aarch64", target_os = "macos"),
+        all(target_arch = "aarch64", target_vendor = "apple"),
         all(
             target_os = "linux",
             any(target_arch = "x86_64", target_arch = "aarch64")

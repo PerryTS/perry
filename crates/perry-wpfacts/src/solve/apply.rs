@@ -16,6 +16,8 @@ mod strings;
 impl Model {
     pub(super) fn apply_inner(&mut self, n: NodeId, c: &Cons, toks: Tokens<'_>, prim: u16) {
         match *c {
+            Cons::ClassBindingGet { dst } => self.read_class_binding(toks, dst),
+            Cons::ClassBindingSet { src } => self.write_class_binding(toks, src),
             Cons::Identity { .. }
             | Cons::Detached { .. }
             | Cons::HasProp { .. }

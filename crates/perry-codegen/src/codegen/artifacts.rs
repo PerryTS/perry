@@ -1117,30 +1117,6 @@ pub(super) fn emit_module_artifacts(
     let class_source_text = class_source_elided
         .as_ref()
         .unwrap_or(&hir.class_source_text);
-    let native_definitions: Vec<(String, perry_hir::NativeFunctionSource, String)> = {
-        #[cfg(feature = "native-frontend-host")]
-        {
-            super::native_compiled_module::callable_entries(
-                llmod,
-                hir,
-                module_prefix,
-                &func_names,
-                materialized_closure_ids.iter().copied(),
-            )
-            .into_iter()
-            .filter_map(|(id, symbol)| {
-                hir.native_function_sources.get(&id).map(|source| {
-                    let display = super::native_compiled_module::definition_display_name(hir, id);
-                    (symbol, source.clone(), display)
-                })
-            })
-            .collect()
-        }
-        #[cfg(not(feature = "native-frontend-host"))]
-        {
-            Vec::new()
-        }
-    };
     #[cfg(feature = "native-frontend-host")]
     for (id, symbol) in super::native_compiled_module::callable_entries(
         llmod,
@@ -1157,11 +1133,6 @@ pub(super) fn emit_module_artifacts(
             llmod.note_fn_info(&symbol, |info| info.set_non_constructor());
         }
     }
-    // Author definitions are tails of their bodies' infos, not registrations.
-    #[cfg(feature = "native-frontend-host")]
-    super::string_pool::native_definitions::attach(llmod, module_prefix, &native_definitions);
-    #[cfg(not(feature = "native-frontend-host"))]
-    let _ = native_definitions;
     emit_string_pool(
         llmod,
         strings,
@@ -1201,6 +1172,25 @@ pub(super) fn emit_module_artifacts(
         &user_fn_source,
         &super::fresh_class_templates::fresh_class_templates(hir),
     );
+    #[cfg(feature = "native-frontend-host")]
+    {
+        // Method function objects hold the closure-convention entries emitted by the string pool.
+        let definitions = super::native_compiled_module::callable_entries(
+            llmod,
+            hir,
+            module_prefix,
+            &func_names,
+            materialized_closure_ids.iter().copied(),
+        )
+        .into_iter()
+        .filter_map(|(id, symbol)| {
+            let source = hir.native_function_sources.get(&id)?;
+            let name = super::native_compiled_module::definition_display_name(hir, id);
+            Some((symbol, source.clone(), name))
+        })
+        .collect::<Vec<_>>();
+        super::string_pool::native_definitions::attach(llmod, module_prefix, &definitions);
+    }
     progress.checkpoint("string pool and registration initializer");
 
     crate::expr::class_first_evaluation::emit_flag_globals(

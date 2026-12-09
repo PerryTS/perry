@@ -133,21 +133,6 @@ impl<'a> Gen<'a> {
                 Some(n) => n,
                 None => self.m.top_val(&format!("native module ref {m}")),
             },
-            // Rule NL-APPLY: the native-browser lowering's member call.
-            Expr::NativeMethodCall {
-                module,
-                object,
-                method,
-                args,
-                ..
-            } if Self::native_language_apply_operands(module, method, object.as_deref(), args)
-                .is_some() =>
-            {
-                let (recv, key, elems) =
-                    Self::native_language_apply_operands(module, method, object.as_deref(), args)
-                        .expect("guard");
-                self.native_language_apply(fx, recv, key, elems)
-            }
             Expr::NativeMethodCall {
                 module,
                 object,
@@ -155,6 +140,11 @@ impl<'a> Gen<'a> {
                 args,
                 ..
             } => {
+                if let Some(result) =
+                    self.native_language_member_call(fx, module, method, object.as_deref(), args)
+                {
+                    return result;
+                }
                 let o = object.as_ref().map(|o| self.expr(fx, o));
                 // A native step writes its own value binding (the
                 // `LocalSet(value, iteratorStepOutput())` among its
@@ -664,16 +654,14 @@ impl<'a> Gen<'a> {
                         self.m.add_prim(n, prim::UNDEF);
                         n
                     }
-                    // perry-stdlib readline `js_readline_stdin_remove_listener`
-                    // returns the stdin readline interface handle
-                    // (`js_nanbox_handle(STDIN_READLINE_HANDLE)`, the value
-                    // `readline.createInterface` gives for stdin); the stub
-                    // returns `undefined`. The model has no native-handle
-                    // value yet (OPAQUE-BUILTIN lane).
-                    _ => self
-                        .m
-                        .top_val("process.stdin.removeListener result: readline handle"),
+                    _ => self.stdin_readline_handle(),
                 }
+            }
+            Expr::ProcessStdinLifecycle(_) => self.stdin_readline_handle(),
+            Expr::ProcessStdinSetRawMode(enabled) => {
+                // The native consumes ToBoolean(enabled).
+                self.expr(fx, enabled);
+                self.stdin_readline_handle()
             }
             Expr::ProcessUptime
             | Expr::ProcessCwd
@@ -691,8 +679,6 @@ impl<'a> Gen<'a> {
             | Expr::ProcessPosixCredential(..)
             | Expr::ProcessTitle
             | Expr::ProcessSetTitle(..)
-            | Expr::ProcessStdinSetRawMode(..)
-            | Expr::ProcessStdinLifecycle(..)
             | Expr::ProcessStdinIsTTY
             | Expr::ProcessStdoutIsTTY
             | Expr::ProcessStderrIsTTY

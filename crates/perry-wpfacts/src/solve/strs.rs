@@ -196,16 +196,50 @@ impl Model {
         }
     }
 
+    /// A string produced by a modeled string operation can name any property
+    /// when its transfer loses precision. Scalar operations can still
+    /// refine that result, e.g. by concatenating a known suffix.
+    pub(crate) fn generated_strs(&self, set: StrSet) -> StrSet {
+        if set == STRS_TOP {
+            STRS_ALL
+        } else {
+            self.run_born(set)
+        }
+    }
+
+    /// Does a represented string entry admit this name? An unknown birth
+    /// has no entries. A prefix-and-free entry requires both boundaries
+    /// and applies its exclusion mask only to the intervening characters.
+    pub(crate) fn strs_can_spell(&self, set: StrSet, name: &str) -> bool {
+        set == STRS_ALL || self.str_atoms(set).iter().any(|&a| {
+            if !self.atom_is_mark(a) {
+                return self.atoms[a as usize] == name;
+            }
+            if let Some((p, e, s)) = self.atom_pfx_excl(a) {
+                return name.strip_prefix(p).and_then(|n| n.strip_suffix(s))
+                    .is_some_and(|mid| ascii_mask(mid) & e == 0);
+            }
+            if let Some((e, s)) = self.atom_excl(a) {
+                return name.strip_suffix(s).is_some_and(|head| ascii_mask(head) & e == 0);
+            }
+            if let Some(p) = self.atom_prefix(a) {
+                return name.starts_with(p);
+            }
+            if let Some(s) = self.atom_suffix(a) {
+                return name.ends_with(s);
+            }
+            self.atom_infix(a).is_none_or(|c| name.contains(c))
+        })
+    }
+
     /// The join (union) of two sets.
     // See `str_set`: the `STRS_K` comparison is always false while the cap is off.
     #[allow(clippy::absurd_extreme_comparisons)]
     /// The result carries `STRS_RUN` when either side does.
     ///
-    /// P-PROTOKEY: an unknown String (`STRS_TOP`) is narrower than the
-    /// any-String entry of a reflective key (`reflective_key_strs`): both
-    /// may be every String, but by the premise only the reflective one
-    /// names a class constructor's `prototype` (`class_any_read`). So the
-    /// join of the two is the set holding that entry.
+    /// P-PROTOKEY excludes a class's own prototype for an unknown birth.
+    /// Joining one with a represented string that admits "prototype"
+    /// therefore requires the unrestricted string entry.
     pub(crate) fn strs_join(&mut self, a: StrSet, b: StrSet) -> StrSet {
         if a == b || b == STRS_NONE {
             return a;
@@ -213,11 +247,14 @@ impl Model {
         if a == STRS_NONE {
             return b;
         }
-        if a == STRS_TOP || b == STRS_TOP {
-            let other = if a == STRS_TOP { b } else { a };
-            return match self.strs_reflective(other) {
-                true => other,
-                false => STRS_TOP,
+        if strs_unrestricted(a) || strs_unrestricted(b) {
+            let other = if strs_unrestricted(a) { b } else { a };
+            return if self.strs_reflective(other) {
+                other
+            } else if a == STRS_ALL || b == STRS_ALL || self.strs_can_spell(other, "prototype") {
+                STRS_ALL
+            } else {
+                STRS_TOP
             };
         }
         let run = (a | b) & STRS_RUN;
@@ -256,9 +293,12 @@ impl Model {
             v.push(next);
             if v.len() > STRS_K {
                 // Past the bound: any String, a reflective key's entry kept.
-                return match self.strs_reflective(a) || self.strs_reflective(b) {
-                    true => self.reflective_key_strs(),
-                    false => STRS_TOP,
+                return if self.strs_reflective(a) || self.strs_reflective(b) {
+                    self.reflective_key_strs()
+                } else if self.strs_can_spell(a, "prototype") || self.strs_can_spell(b, "prototype") {
+                    STRS_ALL
+                } else {
+                    STRS_TOP
                 };
             }
         }
@@ -701,7 +741,7 @@ impl Model {
     }
 
     pub(crate) fn strs_any(&self, s: StrSet) -> bool {
-        s == STRS_TOP || self.str_atoms(s).iter().any(|&a| self.atom_is_mark(a))
+        strs_unrestricted(s) || self.str_atoms(s).iter().any(|&a| self.atom_is_mark(a))
     }
 
     /// The key shape of one entry: its exact name, or the glob `p*` of a
@@ -1051,7 +1091,7 @@ impl Model {
             return;
         }
         for d in self.objtag_watch.remove(&t).unwrap_or_default() {
-            self.add_s(d, &[], prim::STR, STRS_TOP);
+            self.add_s(d, &[], prim::STR, STRS_ALL);
         }
     }
 
@@ -1714,7 +1754,7 @@ impl Model {
             }
             _ => STRS_TOP,
         };
-        let set = self.run_born(set);
+        let set = self.generated_strs(set);
         self.add_s(dst, &[], prim::STR, set);
     }
 

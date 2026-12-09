@@ -83,6 +83,7 @@ pub(crate) fn keyread(g: &Gen) {
         let strs = match nd.strs {
             0 => "-".to_string(),
             STRS_TOP => "ANY".to_string(),
+            crate::model::STRS_ALL => "ANY (including prototype)".to_string(),
             s => m
                 .str_atoms(s)
                 .iter()

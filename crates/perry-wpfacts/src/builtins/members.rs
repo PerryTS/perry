@@ -700,7 +700,7 @@ pub(super) fn bobj_family(what: &str) -> Family {
         }
         "Promise" => Family::Promise,
         "Error" => Family::Error,
-        "IterResult" | "settledRecord" | "CjsParent" | "CjsRecord" | "require.cache" | "require.extensions" => {
+        "IterResult" | "settledRecord" | "unresolved namespace" | "CjsParent" | "CjsRecord" | "require.cache" | "require.extensions" => {
             Family::Object
         }
         "primbox" | "arraybox" | "keys" | "json" | "descriptor" | "descriptors" | "groups"
@@ -1355,6 +1355,7 @@ pub(super) fn ns_statics(ns: BuiltinNs) -> NsStatics {
         BuiltinNs::Console => return host_statics(host_entry(ns).unwrap_or_default()),
         BuiltinNs::Stdout | BuiltinNs::Stderr => (NsProto::Unknown(Family::Object), Some(STDOUT)),
         BuiltinNs::Stdin => (NsProto::Unknown(Family::Object), Some(STDIN)),
+        BuiltinNs::ReadlineStdinHandle => (NsProto::Unknown(Family::Object), None),
         // `Other`, the HIR global sentinel (what a bare global name is read
         // off), is the global object: an ordinary object, not callable.
         BuiltinNs::GlobalThis | BuiltinNs::Other | BuiltinNs::Process | BuiltinNs::Module(_) => {

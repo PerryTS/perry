@@ -37,7 +37,7 @@ mod define_field;
 pub(crate) mod methods;
 use crate::codegen_abi::{LayoutWord, ShapeId};
 use crate::string::StringHeader;
-pub(crate) use define_field::family_define_field;
+pub(crate) use define_field::{family_define_field, DefinedFill};
 use define_field::family_define_own;
 
 /// Bit 30 of the layout word: THE shadow bit (object model §3.6, §6a). One
@@ -1771,16 +1771,16 @@ pub(crate) fn is_family_layout_word(word: u32) -> bool {
 // key, and a birth writes none: a key is absent while its slot holds the
 // hole and present, at its key position, once written (`key_view`).
 //
-// A family object keeps its layout word for life. Writing a key is an add
+// Writing an absent key to a family object is an add
 // ([`family_store`] at the runtime's store entries; a constructor's stores
 // on a clean chain are plain slot stores in codegen):
 //
 // * In order (no key after it in the list is present yet: a constructor
 //   stores its keys in key order), the write fills the slot in place: the
 //   enumeration order is the key sequence.
-// * Out of order, the object's overflow (§3.4) is installed first. It is the
-//   presence and order authority from then on: the hole slots are its
-//   tombstones, and the write appends the key with a reference to its slot.
+// * Out of order, an eligible plain fill moves to a sibling shape whose
+//   last key names the filled slot. Otherwise the overflow (§3.4) orders
+//   the add and holds a reference to the slot.
 // * A write that is not a plain add (a non-extensible object, a prototype
 //   chain that may intercept it) is the ordinary `[[Set]]`'s: it sees the
 //   unwritten key as absent, and its CreateDataProperty step, when it gets
@@ -1922,27 +1922,27 @@ pub(crate) use store::later_late_key_present;
 /// tombstone the hole then is. The definition meets an absent key and adds
 /// it, in definition order, with exactly the descriptor's attributes. A
 /// data definition whose attributes are exactly the ones the layout carries
-/// the key with fills the slot in place instead
+/// the key with fills the slot, moving the key last if necessary
 /// (`define_field::family_define_own`): `true`, the definition is done. May
 /// allocate: the caller holds its operands in handles.
 ///
 /// # Safety
 /// `receiver` is a live value.
 pub(crate) unsafe fn prepare_hole_define(
-    receiver: u64,
+    receiver: &crate::gc::RuntimeHandle<'_>,
     key: u64,
     descriptor: &super::object_ops::DescView<'_>,
 ) -> bool {
-    if receiver & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
+    if receiver.get_nanbox_u64() & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
         return false;
     }
-    let obj = (receiver & crate::value::POINTER_MASK) as *mut ObjectHeader;
-    if super::key_view::own_key_is_hole(obj, crate::JSValue::from_bits(key)) {
-        if family_define_own(obj, f64::from_bits(key), descriptor) {
+    let obj = || (receiver.get_nanbox_u64() & crate::value::POINTER_MASK) as *mut ObjectHeader;
+    if super::key_view::own_key_is_hole(obj(), crate::JSValue::from_bits(key)) {
+        if family_define_own(obj(), f64::from_bits(key), descriptor) {
             return true;
         }
         note_install_cause(install_cause::DEFINE);
-        super::overflow::ensure(obj);
+        super::overflow::ensure(obj());
     }
     false
 }

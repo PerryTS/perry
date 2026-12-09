@@ -303,11 +303,7 @@ unsafe fn host_object() -> u64 {
         crate::object::host_objects::perry_host_object_install_own_keys_v1(Some(host_own_keys))
     );
     let host = crate::object::host_objects::perry_host_object_new_v1();
-    // The runtime under test allocates objects in its own arena (the host
-    // table above serves only gc_malloc kinds), so the test host claims the
-    // host object it was just handed: ownership is the host heap's answer,
-    // the NativeHost shape kind is the runtime's.
-    OWNED.with(|owned| owned.borrow_mut().insert((host & POINTER_MASK) as usize));
+    assert_eq!(owns((host & POINTER_MASK) as usize), 1);
     assert!(crate::object::host_objects::perry_host_object_is_v1(host));
     host
 }

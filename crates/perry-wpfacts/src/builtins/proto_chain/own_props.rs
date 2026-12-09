@@ -91,6 +91,7 @@ pub(crate) fn realm_own_props_unenumerable(ns: BuiltinNs) -> bool {
         | BuiltinNs::Stdout
         | BuiltinNs::Stderr
         | BuiltinNs::Stdin
+        | BuiltinNs::ReadlineStdinHandle
         | BuiltinNs::Module(_)
         | BuiltinNs::Other => false,
     }

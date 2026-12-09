@@ -19,6 +19,12 @@ pub(crate) unsafe fn bound_method_source_func_ptr(closure: *const ClosureHeader)
         return None;
     }
 
+    #[cfg(feature = "native-host-objects")]
+    if let Some(method) =
+        crate::object::native_module::host_method::target(closure, &*(*closure).info)
+    {
+        return crate::object::class_method_value_target(method.to_bits()).map(|m| m.0);
+    }
     let method_name_ptr = js_closure_get_capture_ptr(closure, 1) as *const u8;
     if method_name_ptr == crate::object::SYMBOL_BOUND_METHOD_NAME.as_ptr() {
         if crate::closure::real_capture_count((*closure).capture_count) < 5 {
@@ -96,6 +102,17 @@ pub unsafe fn dispatch_bound_method(
     args: &[f64],
 ) -> f64 {
     let mut namespace_obj = js_closure_get_capture_f64(closure, 0);
+    #[cfg(feature = "native-host-objects")]
+    if let Some(target) =
+        crate::object::native_module::host_method::target(closure, &*(*closure).info)
+    {
+        let receiver = if crate::object::class_prototype_object_id(namespace_obj).is_some() {
+            this
+        } else {
+            JsThis::from_f64(namespace_obj)
+        };
+        return crate::closure::body_call::call_value(target, receiver, args);
+    }
     let method_name_ptr = js_closure_get_capture_ptr(closure, 1) as *const i8;
     let method_name_len = js_closure_get_capture_ptr(closure, 2) as usize;
     // Only the constructor info has a fourth class-identity capture. Ordinary

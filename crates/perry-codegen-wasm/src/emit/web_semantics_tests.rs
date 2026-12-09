@@ -118,3 +118,27 @@ console.log("ran");
         "ran"
     );
 }
+
+// In an async body, a well-known symbol is the symbol itself, and `Symbol()`,
+// `Symbol.for` and `Symbol.keyFor` make and look up symbols as in a sync body.
+#[test]
+fn an_async_body_reads_symbols() {
+    assert_eq!(
+        run_web_source(
+            r#"
+async function f() {
+  await null;
+  const s: any = Symbol.iterator;
+  console.log(typeof s, String(s), Symbol.asyncIterator.description);
+  const a: any = [7, 8];
+  console.log(a[Symbol.iterator]().next().value);
+  const k: any = Symbol.for("k");
+  const d: any = Symbol("d");
+  console.log(k === Symbol.for("k"), String(d), typeof Symbol(), Symbol.keyFor(k));
+}
+f();
+"#
+        ),
+        "symbol Symbol(Symbol.iterator) Symbol.asyncIterator\n7\ntrue Symbol(d) symbol k"
+    );
+}

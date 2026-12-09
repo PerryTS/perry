@@ -305,6 +305,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::AddsKeys
         | Cons::AnnexBDefine { .. }
         | Cons::UnnamedSet { .. } => Reject(R2Write(c.kind_name().into())),
+        Cons::ClassBindingGet { .. } | Cons::ClassBindingSet { .. } => Allowed,
         Cons::RuntimeStore { .. } => Reject(R5StoreHeap("realm".into())),
         Cons::IndexHole | Cons::IndexHoleIn { .. } | Cons::IndexKept | Cons::LenIndex { .. } | Cons::LenPermuted { .. } => {
             Reject(R2Write("[index]".into()))

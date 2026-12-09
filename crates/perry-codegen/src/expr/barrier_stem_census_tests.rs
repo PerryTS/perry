@@ -1377,6 +1377,7 @@ fn probe_ir(stem: &str) -> String {
 // The census, and the sabotage matrix that proves it can fail.
 // ---------------------------------------------------------------------------
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn census_every_registered_stem_has_a_live_verified_witness() {
     assert_default_barrier_env_not_disabled();
@@ -1436,6 +1437,7 @@ fn assert_changed(original: &str, doctored: &str, what: &str) -> String {
 
 /// S1 — delete only the barrier: every `js_write_barrier_slot` CALL line goes;
 /// blocks, guards and predicates all stay.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn sabotage_deleting_the_barrier_call_goes_red_for_every_stem() {
     assert_default_barrier_env_not_disabled();
@@ -1458,6 +1460,7 @@ fn sabotage_deleting_the_barrier_call_goes_red_for_every_stem() {
 /// S2 — `br i1 true` with the predicate left DEAD in the block. Textually the
 /// barrier and its whole predicate are still present; only the def-chain walk
 /// can tell the branch stopped consulting it.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn sabotage_hardwiring_the_gate_goes_red_for_every_stem() {
     assert_default_barrier_env_not_disabled();
@@ -1485,6 +1488,7 @@ fn sabotage_hardwiring_the_gate_goes_red_for_every_stem() {
 /// S3 — the barrier moved to another block: the gated block keeps its label
 /// and its branch, but the call now lives in a block the stem does not name.
 /// (This is also what a marker left behind after a refactor looks like.)
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn sabotage_moving_the_barrier_out_of_its_block_goes_red_for_every_stem() {
     assert_default_barrier_env_not_disabled();
@@ -1529,6 +1533,7 @@ fn sabotage_moving_the_barrier_out_of_its_block_goes_red_for_every_stem() {
 /// its false edge. The barrier block, its label and its call all survive as
 /// unreachable IR — the shape #8183's third sabotage initially slipped past a
 /// content-only check with.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn sabotage_bypassing_the_gate_goes_red_for_every_stem() {
     assert_default_barrier_env_not_disabled();

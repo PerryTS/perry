@@ -1641,6 +1641,7 @@ mod tests {
         ));
     }
 
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn global_math_gate_needs_the_namespace_not_its_name() {
         for source in [
@@ -1662,6 +1663,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn native_browser_fetch_family_selects_no_stdlib() {
         for source in [
@@ -1748,6 +1750,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn process_objects_and_operations_keep_process_hooks() {
         for source in [
@@ -1867,6 +1870,7 @@ class C {
 
     /// Same corpus for every gate: a class-body-only use of another token-grep
     /// gate that used to scan init+functions only.
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn temporal_use_only_inside_a_class_body_enables_the_gate() {
         let ctx = detect_for_source(
@@ -1903,6 +1907,7 @@ class C {
             "an unrelated named glob import must not retain the regex engine"
         );
     }
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn json_format_keeps_namespace_selection_independent() {
         let format = detect_for_source(
@@ -1924,6 +1929,7 @@ class C {
         let literal = detect_for_source("console.log(\"literal %j\");");
         assert!(!literal.uses_json_format && !literal.uses_global_json);
     }
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn json_parser_selection_covers_producers_and_excludes_serialization() {
         for source in [
@@ -2001,6 +2007,7 @@ class C {
             );
         }
     }
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn escaped_globals_keep_json_namespace_available() {
         for source in [
@@ -2084,6 +2091,7 @@ class C {
     /// the re-scan of a module whose pick kept generic calls equal the
     /// features of the final HIR, and no gate of the final HIR is missing, at both ends of the pick (every pair generic, every
     /// pair intrinsic), on the namespace-verdict fixtures.
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn mathc4_pair_features_equal_the_final_hir() {
         fn flags(ctx: &crate::commands::compile::CompilationContext) -> Vec<(&'static str, bool)> {

@@ -73,6 +73,7 @@ mod chw4_has_instance;
 mod cjs_require;
 mod class_call_throws;
 mod class_capture_forwarding;
+mod class_lexical_binding;
 mod class_statics;
 mod closed_marker_load;
 mod closed_methods;
@@ -1923,3 +1924,4 @@ mod f5fpcall;
 mod symkey1;
 #[cfg(feature = "native-frontend-host")]
 mod native_language_apply;
+mod native_stdin_handle;

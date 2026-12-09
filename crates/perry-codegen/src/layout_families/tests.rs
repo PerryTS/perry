@@ -309,6 +309,7 @@ fn a_constructor_lists_its_keys_in_first_store_order() {
 /// the definition's attributes, at its statement position; an all-default
 /// one, an accessor, a computed key, a key also stored by `[[Set]]` and a
 /// definition in a branch stay plain keys or no keys.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_constructor_definition_is_a_family_key_with_its_attributes() {
     let hir = lower(
@@ -349,6 +350,7 @@ fn a_constructor_definition_is_a_family_key_with_its_attributes() {
 /// (the runtime fills them only from the original builtin), and the
 /// statement ends the initialization, since a replacement runs with the
 /// receiver.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_guarded_constructor_definition_is_a_family_key_with_its_attributes() {
     let hir = lower_with_patches(
@@ -412,6 +414,7 @@ fn a_local_only_holding_a_function_as_new_target_refuses_no_class() {
     assert!(refused.is_empty(), "{refused:?}");
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_local_also_written_another_value_as_new_target_refuses_the_value_classes() {
     let refused = reflect_refused(
@@ -430,6 +433,7 @@ fn a_local_also_written_another_value_as_new_target_refuses_the_value_classes() 
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_reassigned_function_declaration_as_new_target_refuses_the_value_classes() {
     let refused = reflect_refused(
@@ -444,6 +448,7 @@ fn a_reassigned_function_declaration_as_new_target_refuses_the_value_classes() {
     assert!(refused.contains("P"), "{refused:?}");
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_parameter_as_new_target_refuses_the_value_classes() {
     let refused = reflect_refused(

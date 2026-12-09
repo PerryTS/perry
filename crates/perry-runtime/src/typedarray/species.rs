@@ -111,7 +111,7 @@ pub(crate) unsafe fn prototype_constructor_patch(kind: u8, owner: usize) -> Opti
         ));
     }
     // Plain data overwrite (`TA.prototype.constructor = X`).
-    let key = crate::string::js_string_from_bytes(b"constructor".as_ptr(), 11);
+    let key = crate::string::static_key_atom(b"constructor");
     let v = crate::object::js_object_get_field_by_name(proto_ptr, key);
     if v.is_undefined() {
         return None;

@@ -60,6 +60,10 @@ fn prototype_layout(serial: u64) -> Option<LayoutEntry> {
             rl::INCOMING_MESSAGE_PROTOTYPE::WORD,
             rl::INCOMING_MESSAGE_PROTOTYPE::desc,
         ),
+        INTRINSIC_SERIAL_READABLE_STATE => (
+            rl::READABLE_STATE_PROTO::WORD,
+            rl::READABLE_STATE_PROTO::desc,
+        ),
         _ => return None,
     })
 }
