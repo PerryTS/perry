@@ -114,10 +114,20 @@ fn define_accessor(
 ) {
     let scope = RuntimeHandleScope::new();
     let getter = scope.root_raw_mut_ptr(getter);
-    let setter = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
-        crate::fn_info!(accept_length, 1),
-        0,
-    ));
+    let setter = crate::closure::js_closure_alloc(crate::fn_info!(accept_length, 1), 0);
+    getter.with_mut_ptr(|getter| define_accessor_with_setter(receiver, name, getter, setter));
+}
+
+/// [`define_accessor`] with a caller-supplied `setter`.
+fn define_accessor_with_setter(
+    receiver: &crate::gc::RuntimeHandle<'_>,
+    name: &[u8],
+    getter: *mut ClosureHeader,
+    setter: *mut ClosureHeader,
+) {
+    let scope = RuntimeHandleScope::new();
+    let getter = scope.root_raw_mut_ptr(getter);
+    let setter = scope.root_raw_mut_ptr(setter);
     let descriptor = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
     for (field, value) in [
         (&b"get"[..], Some(&getter)),
@@ -366,8 +376,34 @@ fn concat_appends_the_live_arguments() {
     }
 }
 
-/// `js_array_reverse_value` over a plain object whose index 0 collects: the
-/// reversal must keep working on, and return, the relocated object.
+thread_local! {
+    static SET_VALUE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// A setter that records the value it was handed.
+extern "C" fn recording_setter(
+    _closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    value: f64,
+) -> f64 {
+    SET_VALUE.with(|slot| slot.set(value.to_bits()));
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+/// A setter that runs a copying minor.
+extern "C" fn collecting_setter(
+    _closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    _value: f64,
+) -> f64 {
+    gc_collect_minor();
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+/// `js_array_reverse_value` over a plain object whose index 1 collects when
+/// read: the reversal must keep working on, and return, the relocated object,
+/// and the element it read from index 0 before the collection must be written
+/// to index 1 at its live address.
 #[test]
 fn reverse_value_follows_the_receiver_across_a_collection() {
     let _guard = CopyingNurseryTestGuard::new(0);
@@ -380,15 +416,16 @@ fn reverse_value_follows_the_receiver_across_a_collection() {
     let scope = RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
     let element = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
-    define_accessor(
-        &receiver,
-        b"0",
-        crate::closure::js_closure_alloc(crate::fn_info!(collecting_index, 0), 0),
-    );
     crate::object::js_object_set_index_polymorphic(
         receiver.get_nanbox_u64() as i64,
-        1.0,
+        0.0,
         element.get_nanbox_f64(),
+    );
+    define_accessor_with_setter(
+        &receiver,
+        b"1",
+        crate::closure::js_closure_alloc(crate::fn_info!(collecting_index, 0), 0),
+        crate::closure::js_closure_alloc(crate::fn_info!(recording_setter, 1), 0),
     );
     let length = crate::js_string_from_bytes(b"length".as_ptr(), 6);
     crate::object::js_object_set_field_by_name(
@@ -396,6 +433,7 @@ fn reverse_value_follows_the_receiver_across_a_collection() {
         length,
         2.0,
     );
+    SET_VALUE.with(|slot| slot.set(0));
     let before = (receiver.get_nanbox_u64(), element.get_nanbox_u64());
     let returned = crate::array::js_array_reverse_value(receiver.get_nanbox_f64());
     assert_ne!(
@@ -414,8 +452,53 @@ fn reverse_value_follows_the_receiver_across_a_collection() {
         "reverse: must return the live receiver"
     );
     assert_eq!(
-        index(receiver.get_nanbox_u64(), 1),
+        index(receiver.get_nanbox_u64(), 0),
         7.0,
-        "reverse: element 1"
+        "reverse: element 0"
+    );
+    assert_eq!(
+        SET_VALUE.with(|slot| slot.get()),
+        element.get_nanbox_u64(),
+        "reverse: must write the live element to index 1"
+    );
+}
+
+/// `Array.prototype.push.call(arr, 1, obj)`: the first push lands on an
+/// inherited index-0 setter that collects, so `obj` must be pushed from its
+/// root, not from the caller's raw buffer.
+#[test]
+fn push_appends_the_live_arguments() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuation = ForcedEvacuationTestGuard::on();
+    let _protection =
+        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
+    register_runtime_handle_root_scanner_for_tests();
+
+    let scope = RuntimeHandleScope::new();
+    let proto = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+    define_accessor_with_setter(
+        &proto,
+        b"0",
+        crate::closure::js_closure_alloc(crate::fn_info!(collecting_index, 0), 0),
+        crate::closure::js_closure_alloc(crate::fn_info!(collecting_setter, 1), 0),
+    );
+    let receiver = scope.root_nanbox_u64(ptr_bits(crate::array::js_array_alloc(4) as usize));
+    crate::object::js_object_set_prototype_of(receiver.get_nanbox_f64(), proto.get_nanbox_f64());
+    let argument = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+    let before = argument.get_nanbox_u64();
+    let args = [1.0, argument.get_nanbox_f64()];
+    let length =
+        crate::array::array_proto_mutator(receiver.get_nanbox_f64(), "push", args.as_ptr(), 2);
+    assert_ne!(
+        argument.get_nanbox_u64(),
+        before,
+        "push: the setter must relocate the argument"
+    );
+    assert_eq!(length, 2.0, "push: returned length");
+    assert_eq!(
+        index(receiver.get_nanbox_u64(), 1).to_bits(),
+        argument.get_nanbox_u64(),
+        "push: must append the live argument"
     );
 }
