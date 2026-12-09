@@ -82,7 +82,10 @@ pub(crate) fn native_host_constructs(ctx: &LoweringContext, callee: &swc_ecma_as
 
 /// `new <callee>` builds a host Web object with no Perry brand
 /// ([`native_host::host_builds_web_object`]); never without a native host.
-pub(crate) fn native_host_builds_web_object(ctx: &LoweringContext, callee: &swc_ecma_ast::Expr) -> bool {
+pub(crate) fn native_host_builds_web_object(
+    ctx: &LoweringContext,
+    callee: &swc_ecma_ast::Expr,
+) -> bool {
     #[cfg(feature = "native-frontend-host")]
     {
         native_host::host_builds_web_object(ctx, expr_new::peel_new_callee(callee))
@@ -154,7 +157,7 @@ mod jump_targets;
 pub(crate) use jump_targets::{jump_frame_kind, label_lowered_loop, JumpFrameKind};
 mod lowering_context;
 pub(crate) use lowering_context::{
-    LoweringContext, MixinFn, PrivKind, PrivMember, PrivateScope, WithEnvFrame,
+    DeferredNamedImport, LoweringContext, MixinFn, PrivKind, PrivMember, PrivateScope, WithEnvFrame,
 };
 
 mod locals;
@@ -201,8 +204,6 @@ pub(crate) use crate::lower_types::*;
 mod builtin_proto_alias_tests;
 #[cfg(test)]
 mod bun_sql_tests;
-#[cfg(all(test, not(feature = "native-frontend-host")))]
-mod url_brand_default_tests;
 #[cfg(test)]
 mod collection_view_tests;
 #[cfg(test)]
@@ -218,10 +219,14 @@ mod proxy_binding_tests;
 #[cfg(test)]
 mod reflect_metadata_install_tests;
 #[cfg(test)]
+mod shim_named_import_tests;
+#[cfg(test)]
 mod suspending_spread_tests;
 #[cfg(test)]
 mod tests;
 mod this_field_loop_tests;
+#[cfg(all(test, not(feature = "native-frontend-host")))]
+mod url_brand_default_tests;
 
 #[cfg(test)]
 mod iterator_step_tests;

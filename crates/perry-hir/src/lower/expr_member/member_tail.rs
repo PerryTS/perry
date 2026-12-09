@@ -754,8 +754,7 @@ pub(crate) fn lower_member_tail(
             _ => false,
         };
         if !obj_is_named_import
-            && perry_api_manifest::module_has_any_entries(module)
-            && perry_api_manifest::module_has_symbol(module, prop).is_none()
+            && perry_api_manifest::module_lacks_member(module, prop)
             // #wall4: a method that is unmistakably a `String.prototype` member
             // (`endsWith`, `startsWith`, `slice`, …) called on an identifier that
             // *happens* to share a node-core module name (`url`, `path`) means the
@@ -783,35 +782,12 @@ pub(crate) fn lower_member_tail(
             if !member_is_call_callee && perry_api_manifest::is_node_core_module(module) {
                 return Ok(Expr::Undefined);
             }
-            // #925: when there's a known supported equivalent for this
-            // shape, append it to the error so the user doesn't have to
-            // grep through the manifest to find the replacement.
-            let hint = super::super::unimpl_hints::module_member_hint(module, prop)
-                .map(|h| format!(" {h}"))
-                .unwrap_or_default();
-            let msg = format!(
-                "`{}.{}` is not implemented in Perry — see `perry --print-api-manifest` for the supported surface, \
-                 or set `PERRY_ALLOW_UNIMPLEMENTED=1` to ignore. (#463){}",
-                module, prop, hint,
+            return super::super::unimpl_hints::gate_unimplemented_member(
+                ctx,
+                module,
+                prop,
+                member.span,
             );
-            // #5245: defer to a throw-on-reach runtime error by default (record
-            // for the end-of-compile notice); strict-unimplemented mode restores
-            // the hard #463 refusal. #2309 tree-shake deferral is handled inside.
-            let api = format!("{module}.{prop}");
-            let location =
-                crate::eval_classifier::location_string(&ctx.source_file_path, member.span.lo.0);
-            match crate::check_unimplemented_api(&msg, &api, &location, member.span.lo.0) {
-                crate::UnimplementedDecision::Refuse => {
-                    crate::lower_bail!(member.span, "{}", msg);
-                }
-                crate::UnimplementedDecision::DeferToRuntimeError(runtime_msg) => {
-                    return super::super::const_fold_fn::synth_deferred_throw_value(
-                        ctx,
-                        &runtime_msg,
-                        member.span,
-                    );
-                }
-            }
         }
     }
 

@@ -269,34 +269,14 @@ pub(super) fn try_web_crypto_subtle(
                                              See `perry --print-api-manifest` and #561, or set `PERRY_ALLOW_UNIMPLEMENTED=1` to ignore.",
                                             method,
                                         );
-                                        // #5245: default → throw-on-reach + notice;
-                                        // strict → hard refusal. #2309 inside.
-                                        let api = format!("crypto.subtle.{method}");
-                                        let location = crate::eval_classifier::location_string(
-                                            &ctx.source_file_path,
-                                            outer_member.span.lo.0,
-                                        );
-                                        match crate::check_unimplemented_api(
-                                            &msg,
-                                            &api,
-                                            &location,
-                                            outer_member.span.lo.0,
-                                        ) {
-                                            crate::UnimplementedDecision::Refuse => {
-                                                crate::lower_bail!(outer_member.span, "{}", msg);
-                                            }
-                                            crate::UnimplementedDecision::DeferToRuntimeError(
-                                                runtime_msg,
-                                            ) => {
-                                                return Ok(Ok(
-                                                    super::super::const_fold_fn::synth_deferred_throw_value(
-                                                        ctx,
-                                                        &runtime_msg,
-                                                        outer_member.span,
-                                                    )?,
-                                                ));
-                                            }
-                                        }
+                                        return Ok(Ok(
+                                            super::super::unimpl_hints::gate_unimplemented(
+                                                ctx,
+                                                &msg,
+                                                &format!("crypto.subtle.{method}"),
+                                                outer_member.span,
+                                            )?,
+                                        ));
                                     }
                                 }
                             }
@@ -340,39 +320,14 @@ pub(super) fn try_util_types_namespace(
                             if perry_api_manifest::module_has_symbol("util/types", method_name)
                                 .is_none()
                             {
-                                let msg = format!(
-                                    "`util.types.{}` is not implemented in Perry — see `perry --print-api-manifest` for the supported surface, \
-                                     or set `PERRY_ALLOW_UNIMPLEMENTED=1` to ignore. (#463)",
-                                    method_name,
-                                );
-                                // #5245: default → throw-on-reach + notice; strict
-                                // → hard #463 refusal. #2309 tree-shake inside.
-                                let api = format!("util.types.{method_name}");
-                                let location = crate::eval_classifier::location_string(
-                                    &ctx.source_file_path,
-                                    outer_member.span.lo.0,
-                                );
-                                match crate::check_unimplemented_api(
-                                    &msg,
-                                    &api,
-                                    &location,
-                                    outer_member.span.lo.0,
-                                ) {
-                                    crate::UnimplementedDecision::Refuse => {
-                                        crate::lower_bail!(outer_member.span, "{}", msg);
-                                    }
-                                    crate::UnimplementedDecision::DeferToRuntimeError(
-                                        runtime_msg,
-                                    ) => {
-                                        return Ok(Ok(
-                                            super::super::const_fold_fn::synth_deferred_throw_value(
-                                                ctx,
-                                                &runtime_msg,
-                                                outer_member.span,
-                                            )?,
-                                        ));
-                                    }
-                                }
+                                return Ok(Ok(
+                                    super::super::unimpl_hints::gate_unimplemented_member(
+                                        ctx,
+                                        "util.types",
+                                        method_name,
+                                        outer_member.span,
+                                    )?,
+                                ));
                             }
                             return Ok(Ok(Expr::NativeMethodCall {
                                 byte_offset: byte_offset,

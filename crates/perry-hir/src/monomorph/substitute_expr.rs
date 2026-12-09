@@ -181,11 +181,11 @@ pub(crate) fn substitute_expr(expr: &Expr, substitutions: &HashMap<String, Type>
         Expr::PropertyGet {
             object,
             property,
+            byte_offset,
             byte_end,
-            ..
         } => Expr::PropertyGet {
             byte_end: *byte_end,
-            byte_offset: 0,
+            byte_offset: *byte_offset,
             object: Box::new(substitute_expr(object, substitutions)),
             property: property.clone(),
         },

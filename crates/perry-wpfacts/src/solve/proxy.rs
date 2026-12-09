@@ -33,7 +33,6 @@
 use super::*;
 
 mod nt_tail;
-pub use self::nt_tail::*;
 
 /// The HIR form `new Proxy( t, h )` as a `Cons::NewNamed` call: a solver
 /// spelling (`#`), never a program name.

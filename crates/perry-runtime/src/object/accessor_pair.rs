@@ -177,6 +177,7 @@ impl LayoutPair<true, false> {
     }
 }
 
+#[cfg(test)]
 impl LayoutPair<false, true> {
     pub(crate) unsafe fn set(set: *mut crate::closure::ClosureHeader) -> Self {
         Self(pair_new(Accessor {

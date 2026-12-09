@@ -234,6 +234,13 @@ pub(crate) struct ResponseOut {
     pub(crate) status: u16,
     pub(crate) status_text: String,
     pub(crate) headers: Vec<(String, String)>,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "no production sink buffers the body; only the tests read it"
+        )
+    )]
     pub(crate) body: Vec<u8>,
     pub(crate) body_present: bool,
     pub(crate) final_url: String,
@@ -249,7 +256,16 @@ pub(crate) struct ResponseOut {
 }
 
 pub(crate) enum Outcome {
-    Ok(Box<ResponseOut>),
+    Ok(
+        #[cfg_attr(
+            not(test),
+            expect(
+                dead_code,
+                reason = "no production sink buffers the body; only the tests read it"
+            )
+        )]
+        Box<ResponseOut>,
+    ),
     Err(ClientError),
 }
 

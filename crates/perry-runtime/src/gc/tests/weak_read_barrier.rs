@@ -51,35 +51,6 @@ fn run_cycle_until_phase(state: &mut GcCycleState, target: GcCyclePhase) {
     panic!("GC cycle did not reach {target:?} within step limit");
 }
 
-/// A budgeted minor-fallback cycle: `low_pause_non_moving`, exactly as
-/// `gc_start_budgeted_minor_fallback_cycle_with_snapshot` builds it (evacuation
-/// refused, so `atomic_finalize_minor_prelude`'s non-moving assert holds).
-fn start_budgeted_minor_fallback_state(trigger: GcTriggerSnapshot) -> GcCycleState {
-    let prev_in_alloc = GC_FLAGS.with(|f| {
-        let prev = f.get();
-        f.set(prev | GC_FLAG_IN_ALLOC);
-        prev & GC_FLAG_IN_ALLOC
-    });
-    let trace = GcCycleTrace::new(GcCollectionKind::Minor, trigger);
-    let start = std::time::Instant::now();
-    crate::arena::old_pages_begin_gc_cycle();
-    clear_mark_seeds();
-    GcCycleState::new_minor_fallback(
-        trigger,
-        trace,
-        start,
-        GcProgressKind::NormalIncremental,
-        prev_in_alloc,
-        gc_last_pause_us(),
-        crate::process::get_rss_bytes(),
-        /* evacuation_policy_allowed = */ false,
-        /* force_evacuation = */ false,
-        "low_pause_non_moving",
-        OldPageDefragSelection::default(),
-        crate::arena::OldArenaSourceBlockSelection::default(),
-    )
-}
-
 /// Push the freshly-allocated holders/targets out of the block-persistence
 /// window (the 5 most recent general blocks are conservatively force-marked),
 /// so a weak-only target really is white when finalization decides.
