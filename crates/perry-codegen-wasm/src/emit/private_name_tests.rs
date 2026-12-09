@@ -106,3 +106,28 @@ TypeError Receiver must be an instance of class Counter\n\
 TypeError Cannot use 'in' operator to search for '#n' in 1\nasync 90 180 true"
     );
 }
+
+// A static private field is installed when its initializer finishes: before that,
+// `#x in C` is false and a read throws, while a static private method is already held.
+// A class expression's static field follows the same rule. Expected output is Node's.
+#[test]
+fn a_static_private_field_is_not_held_before_it_is_installed() {
+    assert_eq!(
+        run_web_source(
+            r#"
+class C {
+  static before = #x in C;
+  static early = (() => { try { return C.#x; } catch (e: any) { return e.constructor.name + " " + e.message; } })();
+  static m = #m in C;
+  static #x = 1;
+  static after = #x in C;
+  static #m() { return 2; }
+  static has(o: any) { return #x in o; }
+}
+const K = class { static seen = #y in this; static #y = 3; static has(o: any) { return #y in o; } };
+console.log(C.before, C.early, C.m, C.after, C.has(C), C.has({}), K.seen, K.has(K));
+"#
+        ),
+        "false TypeError Cannot read private member #x from an object whose class did not declare it true true true false false true"
+    );
+}
