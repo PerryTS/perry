@@ -95,7 +95,14 @@ fn pulled(m: &mut Model, t: Tok, call: CallId) -> NodeId {
     let out = m.node_l("generator-helper-values");
     m.set_native_frame(out, run);
     let va = m.yield_key();
-    m.cons(step, Cons::Load { key: va, dst: out });
+    m.cons(
+        step,
+        Cons::Load {
+            key: va,
+            dst: out,
+            region: m.thrown,
+        },
+    );
     m.step_done(step);
     out
 }

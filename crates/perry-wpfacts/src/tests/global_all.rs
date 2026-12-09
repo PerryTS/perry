@@ -32,5 +32,8 @@ fn per_read(p: usize) -> u64 {
 fn global_all_any_key_read_is_one_node() {
     let (a, b) = (per_read(0), per_read(200));
     eprintln!("GALL per-read work: 0 globals {a}, 200 globals {b}");
-    assert!(b < a + 50, "a read costs {a} with 0 program globals, {b} with 200");
+    assert!(
+        b < a + 50,
+        "a read costs {a} with 0 program globals, {b} with 200"
+    );
 }

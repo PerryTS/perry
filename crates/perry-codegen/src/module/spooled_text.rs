@@ -20,6 +20,7 @@ impl LlModule {
             {
                 pre.push_str("module asm \".no_dead_strip __LLVM_StackMaps\"\n\n");
             }
+            self.push_module_asm(&mut pre);
             for line in &self.string_constants {
                 pre.push_str(line);
                 pre.push('\n');

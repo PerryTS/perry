@@ -73,6 +73,14 @@ pub(crate) fn declared_present(m: &Model, t: Tok, a: Atom) -> bool {
             | BuiltinNs::ObjectProtoMethod
             | BuiltinNs::ObjectProtoOwn(_),
         ) => false,
+        // A constructor's own `prototype` (20.1.2.19 `Object.prototype` and
+        // the like: { [[Writable]]: false, [[Configurable]]: false }): no
+        // store replaces it, no delete removes it, and `tok_load` answers
+        // it with the realm's prototype object (`builtin_proto_value`).
+        TokKind::Builtin(ns) if n == "prototype" => {
+            matches!(members::ns_member(ns, n), Some(Some(Mem::Proto)))
+                && members::ns_own_member(ns, n)
+        }
         TokKind::Builtin(ns) => {
             !n.starts_with("@@")
                 && n != "prototype"
@@ -92,9 +100,11 @@ pub(crate) fn declared_present(m: &Model, t: Tok, a: Atom) -> bool {
             !n.starts_with("@@")
                 && n != "prototype"
                 && n != "constructor"
-                && m.native_property(t, n).and_then(|p| p.native).is_some_and(|v| {
-                    v.strip_prefix(identity).and_then(|r| r.strip_prefix('.')) == Some(n)
-                })
+                && m.native_property(t, n)
+                    .and_then(|p| p.native)
+                    .is_some_and(|v| {
+                        v.strip_prefix(identity).and_then(|r| r.strip_prefix('.')) == Some(n)
+                    })
         }
         _ => false,
     }
@@ -183,6 +193,23 @@ pub(crate) fn host_native(m: &Model, h: BuiltinNs, a: Atom, call: bool) -> bool 
         _ => false,
     };
     described && !host_written(m, h, a)
+}
+
+/// HASOWN7 PURE-READ (B): key `a` of builtin namespace token `t` is an
+/// own data property the realm gives the object (9.3.2 CreateIntrinsics):
+/// a static function, or a constructor's `prototype`, which no write the
+/// solve sees reached ([`ns_native`]: no getter, no store of the key, no
+/// computed-key store, nothing through ⊤). Its [[Get]] (10.1.8.1) is that
+/// value: no code runs and nothing throws. Members found on the chain are
+/// not admitted.
+pub(crate) fn ns_pure_member(m: &Model, t: Tok, ns: BuiltinNs, a: Atom) -> bool {
+    let name = m.atoms[a as usize].as_str();
+    let data = match members::ns_member(ns, name) {
+        Some(Some(Mem::Fn)) => true,
+        Some(Some(Mem::Proto)) => name == "prototype",
+        _ => false,
+    };
+    data && members::ns_own_member(ns, name) && ns_native(m, t, ns, a, false)
 }
 
 /// BNSRECV: the site verdict's half of `loads::ns_load` on a builtin

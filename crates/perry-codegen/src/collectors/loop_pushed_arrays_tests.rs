@@ -6,7 +6,8 @@ use perry_hir::types::Type;
 use perry_hir::{Expr, Module, ModuleInitKind, Stmt};
 
 fn empty(id: u32) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("a{id}"),
@@ -89,7 +90,8 @@ fn owned_arrays_are_only_pushed_read_and_returned() {
         byte_offset: 0,
         byte_end: 0,
     };
-    let other = |id: u32| Stmt::Let { lexical: false,
+    let other = |id: u32| Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("o{id}"),
@@ -105,7 +107,8 @@ fn owned_arrays_are_only_pushed_read_and_returned() {
         // Aliased into another binding: not owned.
         empty(2),
         push(2),
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 20,
             name: "alias".into(),

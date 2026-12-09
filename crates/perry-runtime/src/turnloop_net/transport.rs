@@ -47,6 +47,12 @@ use super::write_queue::Eager;
 use super::*;
 use crate::native_payload::{self as np, OwnerLink};
 
+mod attempt;
+use attempt::{
+    attempt_next_address, connect_addr, connect_failed, disarm_attempt_timer,
+    dispatch_attempt_timer,
+};
+
 /// Bits 63..62 set: a link token. The id route's op classes are 1..=10, the
 /// process, pool and posted-job spaces sit at 0x10..=0x3F in the top byte and
 /// the JS timer is `u64::MAX`, which no link token equals (its cell bits would
@@ -545,6 +551,64 @@ pub unsafe fn tcp_listen(
     .unwrap_or_else(|| Err(no_loop()))
 }
 
+/// Attach this worker's descriptor and arm acceptance before publishing the
+/// handle. RR receives connected sockets on the listener's private channel.
+#[cfg(unix)]
+pub unsafe fn cluster_listen(
+    core: *mut TransportCore,
+    link: OwnerLink,
+    addr: SocketAddr,
+    explicit_host: bool,
+    backlog: u32,
+) -> NetResult<crate::cluster_sched::indexed::Registration> {
+    let (c, name) = bind(core, link, "listen")?;
+    idle_or(c, "listen")?;
+    use crate::cluster_sched::indexed::ListenerDescriptor;
+    let (registration, descriptor, local) =
+        crate::cluster_sched::indexed::Registration::open(addr, explicit_host, backlog)
+            .map_err(|e| errors::from_os(e.raw_os_error().unwrap_or(libc::EIO), "listen"))?;
+    let result = with_driver(|driver| {
+        let (detached, rr) = match descriptor {
+            ListenerDescriptor::ListeningSocket(fd) => {
+                (turnloop::Detached::from_listener_fd(fd), false)
+            }
+            ListenerDescriptor::AcceptedSocketChannel(fd) => {
+                (turnloop::Detached::from_fd(fd), true)
+            }
+        };
+        let detached = detached.map_err(|e| map_error(e, "listen"))?;
+        let handle = driver
+            .attach(detached, name.token(OP_ACCEPT))
+            .map_err(|e| map_error(e, "listen"))?;
+        let accept = if rr {
+            driver.recv_handle(handle, name.token(OP_ACCEPT))
+        } else {
+            driver.accept_start(handle, name.token(OP_ACCEPT))
+        };
+        let op = match accept {
+            Ok(op) => op,
+            Err(error) => {
+                let _ = driver.close(handle, LINK_NULL);
+                return Err(map_error(error, "accept"));
+            }
+        };
+        let mut entry = Entry::new(handle, c.route, true);
+        entry.local = Some(local);
+        entry.accept_op = Some(op);
+        census::note_submit(OP_ACCEPT);
+        install(driver, c, link, entry);
+        Ok(())
+    })
+    .unwrap_or_else(|| Err(no_loop()));
+    match result {
+        Ok(()) => Ok(registration),
+        Err(error) => {
+            registration.release();
+            Err(error)
+        }
+    }
+}
+
 /// Bind and listen on a Unix-domain socket path or a Windows named pipe.
 /// Unlinking a stale or closed socket file is the binding's job, done
 /// synchronously at close (a deferred unlink would delete a reopened
@@ -681,11 +745,31 @@ pub unsafe fn tcp_connect(
     .unwrap_or_else(|| Err(no_loop()))
 }
 
+/// Begin a connect whose addresses the caller is still resolving;
+/// [`tcp_connect_addrs`] continues it. Until then the core is in the state of
+/// a hostname connect whose resolve completed: writes and `end()` wait for the
+/// attempt that succeeds, and [`close`] owes a `Closed`. It owns no driver
+/// resource, so it neither holds the loop nor pins the cell.
+///
+/// # Safety
+/// See [`bind`].
+pub unsafe fn tcp_connect_pending(core: *mut TransportCore, link: OwnerLink) -> NetResult<()> {
+    let (c, _) = bind(core, link, "connect")?;
+    idle_or(c, "connect")?;
+    c.plan = Some(Box::new(ConnectPlan {
+        subsystem: c.route,
+        incarnation: next_incarnation(),
+        ..ConnectPlan::default()
+    }));
+    Ok(())
+}
+
 /// Connect a TCP client to addresses the caller resolved, tried in order as a
 /// resolved hostname's are. With `attempt_timeout` and more than one address,
 /// an attempt still pending when it expires gives way to the next, and each
 /// attempt is reported as `NET_ATTEMPT`. A hostname connect whose resolve
-/// completed hands its plan to the binding this way.
+/// completed hands its plan to the binding this way, and a
+/// [`tcp_connect_pending`] connect continues here.
 ///
 /// # Safety
 /// See [`bind`].
@@ -730,58 +814,6 @@ pub unsafe fn tcp_connect_addrs(
     submitted
 }
 
-fn attempt_name(c: &TransportCore, link: OwnerLink) -> Name {
-    Name::Link {
-        route: c.route,
-        cell: link.0,
-    }
-}
-
-/// Start the timer of the attempt just submitted when addresses remain.
-unsafe fn arm_attempt_timer(c: &mut TransportCore, link: OwnerLink) {
-    let name = attempt_name(c, link);
-    let Some(plan) = c.plan.as_mut() else {
-        return;
-    };
-    let Some(timeout) = plan.attempt_timeout.filter(|_| !plan.remaining.is_empty()) else {
-        return;
-    };
-    // Node's attempt timer keeps the loop alive, even for an unref'd socket.
-    let timer = with_driver(|driver| {
-        driver
-            .timer(driver.now() + timeout, None, name.token(OP_ATTEMPT))
-            .ok()
-    })
-    .flatten();
-    if let Some(timer) = timer {
-        census::note_timer_create();
-        plan.timer = Some(timer);
-        hold(link);
-    }
-}
-
-/// Close the pending attempt's timer; its `Closed` releases its ref.
-unsafe fn disarm_attempt_timer(c: &mut TransportCore, link: OwnerLink) {
-    let name = attempt_name(c, link);
-    let Some(timer) = c.plan.as_mut().and_then(|plan| plan.timer.take()) else {
-        return;
-    };
-    let closed = with_driver(|driver| driver.close(timer, name.token(OP_ATTEMPT)).is_ok());
-    if closed != Some(true) {
-        release(link);
-    }
-}
-
-/// Report a multi-address plan's attempt to the binding. The sink may run JS
-/// that closes or reconnects the socket, so callers re-read the core after.
-fn emit_attempt(route: u8, link: OwnerLink, kind: u64, addr: SocketAddr, err: Option<NodeError>) {
-    let ip = addr.ip().to_string();
-    sink::emit(
-        route,
-        NetCompletion::attempt(link.0 as i64, kind, &ip, addr.port(), err).linked(),
-    );
-}
-
 crate::perry_thread_local! {
     /// The last link plan's incarnation; a reconnect's plan never reuses one.
     static PLANS: Cell<u64> = const { Cell::new(0) };
@@ -792,106 +824,6 @@ fn next_incarnation() -> u64 {
         plans.set(plans.get() + 1);
         plans.get()
     })
-}
-
-/// Whether `link` still runs the plan `incarnation` names.
-unsafe fn plan_is(link: OwnerLink, incarnation: u64) -> bool {
-    core_of(link)
-        .and_then(|c| c.plan.as_deref())
-        .is_some_and(|plan| plan.incarnation == incarnation)
-}
-
-unsafe fn dispatch_attempt_timer(link: OwnerLink, handle: Option<Handle>, result: OpResult) {
-    census::note_timer_result(&result);
-    match result {
-        OpResult::Timer => {
-            let Some(c) = core_of(link) else {
-                return;
-            };
-            let current = c
-                .plan
-                .as_ref()
-                .is_some_and(|plan| plan.timer.is_some() && plan.timer == handle);
-            if !current {
-                // Disarmed before this expiry was dispatched; whoever did so
-                // closed the handle.
-                return;
-            }
-            disarm_attempt_timer(c, link);
-            abandon_attempt(c, link);
-            let route = c.route;
-            let Some(plan) = c.plan.as_deref_mut() else {
-                return;
-            };
-            let plan_id = plan.incarnation;
-            let Some(addr) = plan.attempt else {
-                return;
-            };
-            #[cfg(windows)]
-            let timed_out = 10060; // WSAETIMEDOUT
-            #[cfg(not(windows))]
-            let timed_out = libc::ETIMEDOUT;
-            plan.last_error = Some(crate::event_pump::service_errors::from_os(
-                timed_out, "connect",
-            ));
-            emit_attempt(route, link, sink::NET_ATTEMPT_TIMEOUT, addr, None);
-            if plan_is(link, plan_id) {
-                attempt_next_address(link);
-            }
-        }
-        OpResult::Closed => release(link),
-        _ => {}
-    }
-}
-
-/// Detach a racing connect's attempt before it is reported failed or timed
-/// out, as Node's `internalConnectMultiple` replaces the handle: a listener
-/// that destroys the socket then cancels nothing, and the next attempt starts
-/// at once. The handle's own late completions no longer match the core; its
-/// `Closed` (`OP_ABANDON`) only releases its ref.
-unsafe fn abandon_attempt(c: &mut TransportCore, link: OwnerLink) {
-    let name = attempt_name(c, link);
-    let Some(entry) = c.entry.take() else {
-        return;
-    };
-    if !entry.closing {
-        census::note_submit(OP_CLOSE);
-        let handle = entry.handle;
-        if with_driver(|driver| driver.close(handle, name.token(OP_ABANDON)).is_ok()) == Some(true)
-        {
-            return;
-        }
-    }
-    release(link);
-}
-
-/// One connect attempt: a fresh handle, installed (+1 ref).
-unsafe fn connect_addr(
-    driver: &mut turnloop::Loop,
-    c: &mut TransportCore,
-    link: OwnerLink,
-    addr: SocketAddr,
-    nodelay: bool,
-) -> NetResult<()> {
-    let name = Name::Link {
-        route: c.route,
-        cell: link.0,
-    };
-    let handle = driver
-        .tcp_connect(
-            addr,
-            &TcpOpts {
-                nodelay,
-                ..TcpOpts::default()
-            },
-            name.token(OP_CONNECT),
-        )
-        .map_err(|e| map_error(e, "connect"))?;
-    let mut entry = Entry::new(handle, c.route, false);
-    entry.peer = Some(addr);
-    entry.connecting = true;
-    install(driver, c, link, entry);
-    Ok(())
 }
 
 /// Connect to a Unix-domain socket or a Windows named pipe.
@@ -1881,124 +1813,6 @@ pub unsafe fn replay_resolve_for_test(cell: usize, op: OpId, addresses: Vec<Sock
     );
 }
 
-/// Start the plan's next address, or report its final failure.
-unsafe fn attempt_next_address(link: OwnerLink) {
-    loop {
-        let Some(c) = core_of(link) else {
-            return;
-        };
-        let route = c.route;
-        let Some(plan) = c.plan.as_deref_mut() else {
-            return;
-        };
-        let plan_id = plan.incarnation;
-        let multi = plan.attempt_timeout.is_some();
-        let (nodelay, next, last_error) =
-            (plan.nodelay, plan.remaining.pop_front(), plan.last_error);
-        let Some(addr) = next else {
-            c.plan = None;
-            c.backlog = Backlog::default();
-            let err = last_error.unwrap_or(NodeError {
-                code: "ECONNREFUSED",
-                errno: 0,
-                syscall: "connect",
-            });
-            sink::emit(
-                route,
-                NetCompletion::error(link.0 as i64, 0, 0, err, true).linked(),
-            );
-            return;
-        };
-        // A later attempt gets a fresh handle, which an earlier `unref()` did
-        // not reach (Node's `kReinitializeHandle`).
-        let reinitialize = multi && plan.attempt.is_some();
-        plan.attempt = Some(addr);
-        if multi {
-            emit_attempt(route, link, sink::NET_ATTEMPT_START, addr, None);
-            if !plan_is(link, plan_id) {
-                return;
-            }
-        }
-        let Some(c) = core_of(link) else {
-            return;
-        };
-        if reinitialize {
-            c.referenced = true;
-        }
-        let submitted = with_driver(|driver| connect_addr(driver, c, link, addr, nodelay))
-            .unwrap_or_else(|| Err(no_loop()));
-        match submitted {
-            Ok(()) => {
-                arm_attempt_timer(c, link);
-                return;
-            }
-            Err(err) => {
-                // Submission itself failed: record it and try the next one.
-                if let Some(plan) = c.plan.as_mut() {
-                    plan.last_error = Some(err);
-                }
-                if multi {
-                    emit_attempt(route, link, sink::NET_ATTEMPT_FAILED, addr, Some(err));
-                    if !plan_is(link, plan_id) {
-                        return;
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// A connect attempt failed: true when absorbed into a retry. The attempt's
-/// handle is closed here and its `Closed` starts the next address. A failure
-/// of an attempt its timer already abandoned is absorbed too.
-unsafe fn connect_failed(c: &mut TransportCore, link: OwnerLink, err: NodeError) -> bool {
-    disarm_attempt_timer(c, link);
-    let route = c.route;
-    let Some(plan) = c.plan.as_deref_mut() else {
-        return false;
-    };
-    if plan.retrying {
-        return true;
-    }
-    plan.last_error = Some(err);
-    if let (Some(addr), true) = (plan.attempt, plan.attempt_timeout.is_some()) {
-        let (plan_id, last) = (plan.incarnation, plan.remaining.is_empty());
-        abandon_attempt(c, link);
-        emit_attempt(route, link, sink::NET_ATTEMPT_FAILED, addr, Some(err));
-        if !plan_is(link, plan_id) {
-            return true;
-        }
-        if last {
-            if let Some(c) = core_of(link) {
-                c.plan = None;
-            }
-            return false;
-        }
-        attempt_next_address(link);
-        return true;
-    }
-    if plan.remaining.is_empty() {
-        c.plan = None;
-        return false;
-    }
-    plan.retrying = true;
-    close_attempt(c, link);
-    true
-}
-
-/// Close the pending attempt's handle; its `Closed` starts the next address.
-unsafe fn close_attempt(c: &mut TransportCore, link: OwnerLink) {
-    let name = attempt_name(c, link);
-    if let Some(entry) = c.entry.as_mut() {
-        if !entry.closing {
-            entry.closing = true;
-            census::note_submit(OP_CLOSE);
-            let handle = entry.handle;
-            let _ = with_driver(|driver| driver.close(handle, name.token(OP_CLOSE)));
-        }
-    }
-}
-
 /// A restarted read's operation survives the stopped one's last completion.
 fn clear_op(c: &mut TransportCore, op_class: u64, op_id: Option<OpId>) {
     if let Some(entry) = c.entry.as_mut() {
@@ -2064,6 +1878,40 @@ unsafe fn dispatch_stream(
             release(link);
         }
         OpResult::Accepted { conn, peer } => accepted(link, handle, conn, Some(peer)),
+        #[cfg(unix)]
+        OpResult::HandleReceived { handle: conn } => {
+            use std::os::fd::BorrowedFd;
+            let Some(c) = current(link, handle) else {
+                close_null(conn);
+                return;
+            };
+            let route = c.route;
+            let entry = c.entry.as_mut().expect("current listener has its handle");
+            let name = Name::Link {
+                route,
+                cell: link.0,
+            };
+            let rearm =
+                with_driver(|driver| driver.recv_handle(entry.handle, name.token(OP_ACCEPT)));
+            match rearm {
+                Some(Ok(op)) => entry.accept_op = Some(op),
+                Some(Err(error)) => {
+                    entry.accept_op = None;
+                    report_error(route, link, &[], 0, map_error(error, "accept"), true);
+                }
+                None => {}
+            }
+            let peer = with_driver(|driver| {
+                let turnloop::RawTransport::Fd(fd) = driver.raw_transport(conn).ok()? else {
+                    return None;
+                };
+                // SAFETY: the driver owns this connected socket throughout getsockname/getpeername.
+                let fd = unsafe { BorrowedFd::borrow_raw(fd) };
+                socket2::SockRef::from(&fd).peer_addr().ok()?.as_socket()
+            })
+            .flatten();
+            accepted(link, handle, conn, peer);
+        }
         OpResult::PipeAccepted { conn } => accepted(link, handle, conn, None),
         OpResult::Connected => {
             let Some(c) = current(link, handle) else {

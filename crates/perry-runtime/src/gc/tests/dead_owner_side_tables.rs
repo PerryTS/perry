@@ -48,9 +48,7 @@ impl Drop for ArraySideTableTestGuard {
     fn drop(&mut self) {}
 }
 
-pub(super) fn register_array_side_table_scanners() {
-    gc_register_mutable_root_scanner(crate::array::scan_template_raw_roots_mut);
-}
+pub(super) fn register_array_side_table_scanners() {}
 
 /// Returns the live head: the first named property on a full fixture array
 /// grows it (`array/named_props.rs`).
@@ -308,7 +306,8 @@ fn tenured_owner_still_in_the_nursery_is_pruned_on_a_minor() {
         .map(|owner| unsafe { header_from_user_ptr(owner as *const u8) as *mut GcHeader });
     unsafe {
         (*headers[0]).gc_flags |= GC_FLAG_TENURED;
-        (*headers[1]).gc_flags |= GC_FLAG_TENURED | GC_FLAG_MARKED;
+        (*headers[1]).gc_flags |= GC_FLAG_TENURED;
+        crate::gc::mark_state::set_marked(headers[1] as *mut GcHeader);
         (*headers[2]).gc_flags |= GC_FLAG_TENURED;
     }
 
@@ -318,7 +317,7 @@ fn tenured_owner_still_in_the_nursery_is_pruned_on_a_minor() {
     let dead_kept = crate::array::test_element_shape_record_exists(dead);
     let marked_kept = crate::array::test_element_shape_record_exists(marked);
     let old_kept = crate::array::test_element_shape_record_exists(old);
-    unsafe { (*headers[1]).gc_flags &= !GC_FLAG_MARKED };
+    unsafe { crate::gc::mark_state::clear_marked(headers[1] as *mut GcHeader) };
     crate::array::prune_dead_element_shape_owners(&|_| true);
     assert!(
         !dead_kept,
@@ -996,3 +995,30 @@ fn transition_cache_entry_does_not_pin_its_target() {
 }
 
 mod temporal_expandos;
+
+/// Property atoms are minted in the old generation: a minor neither moves nor
+/// prunes one (both of its atom-table passes are gone), and a full still
+/// reclaims an atom nothing references and drops its table entry.
+#[test]
+fn a_property_atom_is_born_old_and_only_a_full_prunes_it() {
+    let _guard = GcTestIsolationGuard::new();
+    gc_register_mutable_root_scanner(crate::string::scan_property_atoms);
+    let text = b"gcfix1_atom_born_old_probe";
+    let hash = crate::object::key_bytes_hash(text.as_ptr(), text.len());
+    let atom = unsafe { crate::string::property_atom_from_bytes(text) } as usize;
+    assert!(
+        !crate::arena::pointer_in_nursery(atom),
+        "an atom is minted in the old generation"
+    );
+    let _ = gc_collect_minor();
+    assert_eq!(
+        crate::string::atom_lookup(text, hash).map(|a| a as usize),
+        Some(atom),
+        "a minor neither moves nor prunes an atom"
+    );
+    full_gc_with_no_block_persistence();
+    assert!(
+        crate::string::atom_lookup(text, hash).is_none(),
+        "a full reclaims an unreferenced atom and prunes its entry"
+    );
+}

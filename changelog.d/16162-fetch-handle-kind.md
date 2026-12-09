@@ -1,0 +1,1 @@
+- perry-runtime tests: the fetch handle constructor tests no longer treat Headers (kind 3) as a handle kind.

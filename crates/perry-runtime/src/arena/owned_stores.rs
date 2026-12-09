@@ -96,7 +96,7 @@ fn walk_from_space_owners(mut visit: impl FnMut(*mut GcHeader, HeapSpace)) {
 
 fn walk_block_owners(block: &ArenaBlock, visit: &mut impl FnMut(*mut GcHeader)) {
     let words = block.offset.div_ceil(64 << OBJECT_START_SHIFT);
-    for (word_idx, &word) in block.object_starts.iter().take(words).enumerate() {
+    for (word_idx, &word) in block.object_start_words().iter().take(words).enumerate() {
         let mut bits = word;
         while bits != 0 {
             let slot = word_idx * 64 + bits.trailing_zeros() as usize;

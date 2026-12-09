@@ -1,0 +1,1 @@
+- - An async function's or method's state-machine step closure is born with its captured `this` marked lexical (`NO_THIS_REBIND_FLAG`), so a native host job that enters the step with an explicit receiver no longer replaces the method's receiver with `undefined` (PerryCode: "Cannot read properties of undefined (reading 'withWriteProvider')").

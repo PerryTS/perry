@@ -2,6 +2,26 @@
 
 use super::*;
 
+/// Rule KEY-SYM-READ (ECMA-262 7.1.19 ToPropertyKey keeps a Symbol; a
+/// Symbol key is no String key, 6.1.7): the part of a computed key the
+/// general lookup reads (`index_needs_general_key`: a String, a Symbol, an
+/// object or ⊤) is Symbols only, at a site with no shape of its own. That
+/// lookup names every Symbol-keyed property (a well-known, a registry, a
+/// unique symbol's) and no String name: the any-Symbol shape
+/// (`Model::any_symbol_shape`), as a store under such a key writes (rule
+/// KEY-SYM, `Cons::StoreIndexed`). A key that comes to hold a String or a
+/// token later runs the general lookup as well (its own done-tag).
+///
+/// Rule SYM-ID (DECISIONS 243 (6)): such a key whose Symbols each have a
+/// known identity (`Model::known_syms`) names exactly those Symbol-keyed
+/// properties, `Key::Named` per identity (7.1.19: a Symbol is its own key);
+/// one of unknown identity keeps the any-Symbol shape. A key whose
+/// identities grow to unknown re-runs (`Cons::carries_syms`) and reads under
+/// the any-Symbol shape as well.
+fn symbol_only_general_key(toks: Tokens<'_>, p: u16, shape: KeyShapeId) -> bool {
+    shape == 0 && toks.is_empty() && p & prim::SYMBOL != 0 && p & prim::STR == 0
+}
+
 impl Model {
     pub(in crate::solve::apply) fn apply_idx_key(
         &mut self,
@@ -47,14 +67,37 @@ impl Model {
                                 self.with_b(|m| builtins::prim_load(m, recv, key, dst));
                             }
                         }
+                        None if symbol_only_general_key(toks, prim, shape) => {
+                            match self.known_syms(n) {
+                                // Rule SYM-ID: the named reads, which only add.
+                                Some(atoms) => {
+                                    for a in atoms {
+                                        self.with_b(|m| {
+                                            builtins::prim_load(m, recv, Key::Named(a), dst)
+                                        });
+                                    }
+                                }
+                                None => {
+                                    if self.idx_done.insert((
+                                        n,
+                                        TOP,
+                                        dst,
+                                        crate::model::IDX_PRIM_SYM | recv,
+                                    )) {
+                                        let key = Key::Any(self.any_symbol_shape());
+                                        self.with_b(|m| builtins::prim_load(m, recv, key, dst));
+                                    }
+                                }
+                            }
+                        }
                         None => {
-                            if self
-                                .idx_done
-                                .insert((n, TOP, dst, crate::model::IDX_PRIM_GENERAL | recv))
-                            {
-                                self.with_b(|m| {
-                                    builtins::prim_load(m, recv, Key::Any(shape), dst)
-                                });
+                            if self.idx_done.insert((
+                                n,
+                                TOP,
+                                dst,
+                                crate::model::IDX_PRIM_GENERAL | recv,
+                            )) {
+                                self.with_b(|m| builtins::prim_load(m, recv, Key::Any(shape), dst));
                             }
                         }
                     }
@@ -142,7 +185,37 @@ impl Model {
                         }
                     }
                     None => {
-                        if named && self.idx_done.insert((n, obj, dst, 1)) {
+                        let sym_ids = match named && symbol_only_general_key(toks, prim, shape) {
+                            true => self.known_syms(n),
+                            false => None,
+                        };
+                        if let Some(atoms) = sym_ids {
+                            // Rule SYM-ID: each known Symbol's named read.
+                            for a in atoms {
+                                if self.idx_atom_done.insert((n, obj, dst, a)) {
+                                    self.load_from(origin, obj, Key::Named(a), dst);
+                                }
+                            }
+                        } else if named && symbol_only_general_key(toks, prim, shape) {
+                            if self
+                                .idx_done
+                                .insert((n, obj, dst, crate::model::IDX_SYM_KEY))
+                            {
+                                if self.prov.is_some()
+                                    && crate::provenance::env("PERRY_FACTS_WHY_SYMREAD").is_some()
+                                {
+                                    eprintln!(
+                                        "WHY SYMREAD n{n} [{}|{}] obj=t{obj} dst=n{dst} prim={prim:#x} syms={} work={}",
+                                        self.labels.get(n as usize).copied().unwrap_or("?"),
+                                        self.why_fn(n),
+                                        self.nodes[n as usize].syms,
+                                        self.work.get()
+                                    );
+                                }
+                                let key = Key::Any(self.any_symbol_shape());
+                                self.load_from(origin, obj, key, dst);
+                            }
+                        } else if named && self.idx_done.insert((n, obj, dst, 1)) {
                             self.load_from(origin, obj, Key::Any(shape), dst);
                         }
                         // P-PROTOKEY: a reflective own key beside other
@@ -179,6 +252,13 @@ impl Model {
                 // node of a marker stands outside that collapse: in
                 // `x = x.next[0]` per unit it made a marker per iteration
                 // (CHB11: 27k markers and 25 GB on tssrc).
+                // HOSTINDEX: a legacy platform object's indexed (and named)
+                // properties under a Number key (WebIDL §3.9.1), beside the
+                // element read below.
+                if !self.is_marker(obj) && index_has_numeric_key(prim) {
+                    let i = self.num_literal_index(n);
+                    crate::host::legacy::load_number(self, obj, i, dst);
+                }
                 let exact = match !self.is_marker(obj) && index_has_numeric_key(prim) {
                     true => self.exact_index_slot(n, obj),
                     false => None,
@@ -217,6 +297,14 @@ impl Model {
                         let f = self.num_fields(obj);
                         self.edge(f, dst);
                     }
+                }
+                // Rule KEY-SYM-CHAIN: the Number-key chain walk, owed to a key
+                // that may hold a value other than a Symbol.
+                if crate::solve::sym_chain_on()
+                    && self.shape_may_be_numeric(shape)
+                    && crate::solve::key_may_be_non_symbol(toks, prim)
+                {
+                    self.plain_key_from(origin, obj, ChainAct::Load(dst, self.thrown));
                 }
                 // ToPropertyKey of `true`, `null`, `undefined` is a named key,
                 // also beside Strings read per entry (rule K8).
@@ -314,7 +402,9 @@ impl Model {
                             let own = self.key_fields(t, Key::Any(shape));
                             self.bind_via(own, call, t);
                         }
-                        if self.shape_may_be_numeric(shape) {
+                        // Rule KEY-SYM-CHAIN: the Number-key chain walk is
+                        // `IdxKeyCall`'s, per value the key holds.
+                        if self.shape_may_be_numeric(shape) && !crate::solve::sym_chain_on() {
                             self.plain_key(t, ChainAct::Call(call));
                         }
                         self.cons(
@@ -336,31 +426,114 @@ impl Model {
                 shape,
             } => {
                 let named = index_needs_general_key(toks, prim);
+                // Rule KEY-SYM-CHAIN: the Number-key chain walk of a token
+                // receiver, owed to a key that may hold a non-Symbol value.
+                if obj != TOP
+                    && crate::solve::sym_chain_on()
+                    && self.shape_may_be_numeric(shape)
+                    && crate::solve::key_may_be_non_symbol(toks, prim)
+                {
+                    self.plain_key(obj, ChainAct::Call(call));
+                }
                 // One rule per receiver: a token, or (⊤) primitive kinds.
                 let rule = match obj {
                     TOP => 128 | recv_prim,
                     _ => IDX_CALL_ANY,
                 };
-                if named && self.idx_done.insert((n, obj, call, rule)) {
-                    match obj {
-                        TOP => self.with_native(call, |m, call| {
-                            builtins::prim_method(m, recv_prim, Key::Any(shape), call)
-                        }),
-                        _ => self.method_on(obj, Key::Any(shape), call),
+                // Rule KEY-SYM-READ: a Symbols-only key calls the
+                // Symbol-keyed methods alone.
+                // Rule SYM-ID: a Symbols-only key of known identities calls
+                // the methods under those keys alone.
+                let sym_ids = match named && symbol_only_general_key(toks, prim, shape) {
+                    true => self.known_syms(n),
+                    false => None,
+                };
+                if let Some(atoms) = &sym_ids {
+                    for &a in atoms {
+                        match obj {
+                            TOP => self.with_native(call, |m, call| {
+                                builtins::prim_method(m, recv_prim, Key::Named(a), call)
+                            }),
+                            _ if self.idx_atom_done.insert((n, obj, call, a)) => {
+                                self.method_on(obj, Key::Named(a), call)
+                            }
+                            _ => {}
+                        }
                     }
                 }
-                if obj != TOP
-                    && !self.is_marker(obj)
-                    && index_has_numeric_key(prim)
-                    && self.idx_done.insert((n, obj, call, IDX_CALL_NUM_OWN))
-                {
-                    let key = self.elem_key();
-                    self.builtin_field_use(obj, key, ChainAct::Call(call));
-                    // Rule TYPED-ELEM: the callee is an element, a Number
-                    // (BigInt) or `undefined`, no function.
-                    if !self.typed_array_number_key(obj, prim, named) {
-                        let own = self.num_fields(obj);
-                        self.bind_via(own, call, obj);
+                let (rule, shape) = match symbol_only_general_key(toks, prim, shape) {
+                    true => (
+                        match obj {
+                            TOP => crate::model::IDX_PRIM_SYM | recv_prim,
+                            _ => crate::model::IDX_CALL_SYM,
+                        },
+                        self.any_symbol_shape(),
+                    ),
+                    false => (rule, shape),
+                };
+                // Rule M3-CALL (ECMA-262 13.3.6.1 EvaluateCall of a
+                // computed member: the callee is the [[Get]] of
+                // ToPropertyKey(k), 13.3.2.1, as `o[k]` reads): a key of
+                // String constants and solver entries (`key_entry_shapes`)
+                // calls, per entry, the methods under the names that entry
+                // admits, as `IdxKey` reads them (`String(b)` of a Boolean
+                // `b` is "true" or "false", 7.1.17: those two methods). A
+                // constant that spells a Number key on an array-like
+                // receiver is its element: the site's shape, as before.
+                // Any other key calls under the site's shape.
+                // `PERRY_FACTS_CALL_KEY_ENTRIES=0` (sabotage): the site's
+                // shape for every key.
+                let entries = match (named && sym_ids.is_none(), obj) {
+                    (true, TOP) => None,
+                    (true, _) if call_key_entries_exact() => self.key_entry_shapes(n),
+                    _ => None,
+                };
+                match entries {
+                    Some(entries) => {
+                        for (a, s) in entries {
+                            let key = match self.atom_is_mark(a) {
+                                true => Key::Any(s),
+                                false
+                                    if self.is_array_like(obj)
+                                        && crate::solve::numeric_key(&self.atoms[a as usize]) =>
+                                {
+                                    Key::Any(shape)
+                                }
+                                false => Key::Named(a),
+                            };
+                            if self.idx_call_atom_done.insert((n, obj, call, a)) {
+                                self.method_on(obj, key, call);
+                            }
+                        }
+                    }
+                    None => {
+                        if named && sym_ids.is_none() && self.idx_done.insert((n, obj, call, rule))
+                        {
+                            match obj {
+                                TOP => self.with_native(call, |m, call| {
+                                    builtins::prim_method(m, recv_prim, Key::Any(shape), call)
+                                }),
+                                _ => self.method_on(obj, Key::Any(shape), call),
+                            }
+                        }
+                    }
+                }
+                if obj != TOP && !self.is_marker(obj) && index_has_numeric_key(prim) {
+                    let exact = self.exact_index_slot(n, obj);
+                    let tag = if exact.is_some() {
+                        crate::model::IDX_CALL_NUM_EXACT
+                    } else {
+                        IDX_CALL_NUM_OWN
+                    };
+                    if self.idx_done.insert((n, obj, call, tag)) {
+                        let key = self.elem_key();
+                        self.builtin_field_use(obj, key, ChainAct::Call(call));
+                        // An index-exact call reads the same element as an
+                        // indexed load and binds its receiver for the call.
+                        if !self.typed_array_number_key(obj, prim, named) {
+                            let own = exact.unwrap_or_else(|| self.num_fields(obj));
+                            self.bind_via(own, call, obj);
+                        }
                     }
                 }
                 // ToPropertyKey of `true`, `null`, `undefined` is a named key.
@@ -391,11 +564,12 @@ impl Model {
                 }
             }
             Cons::ForInKeys { ft, call, list } => {
-                // A primitive's keys (a string's indices) are no literal's.
-                // `undefined` and `null` run no iteration (ECMA-262 14.7.5.6
-                // ForIn/OfHeadEvaluation step 6.a).
-                if prim & !(prim::NULL | prim::UNDEF) != 0 {
-                    self.for_in_every_key(call, ft, list == crate::model::KeyList::OwnNames);
+                // A primitive's keys (a string's indices, rule FORIN-KEYS
+                // (a)). `undefined` and `null` run no iteration (ECMA-262
+                // 14.7.5.6 ForIn/OfHeadEvaluation step 6.a).
+                let p = prim & !(prim::NULL | prim::UNDEF);
+                if p != 0 {
+                    self.for_in_prim(call, ft, list, p);
                 }
                 for &t in toks {
                     self.for_in_tok(call, ft, t, list);
@@ -404,4 +578,10 @@ impl Model {
             _ => unreachable!(),
         }
     }
+}
+
+/// Rule M3-CALL on (`PERRY_FACTS_CALL_KEY_ENTRIES=0` turns it off: sabotage).
+fn call_key_entries_exact() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_CALL_KEY_ENTRIES").as_deref() != Ok("0"))
 }

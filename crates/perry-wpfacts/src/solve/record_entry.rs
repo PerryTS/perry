@@ -84,12 +84,7 @@ impl Model {
         }
         let born_chain = self.proto_node.get(&t).is_none_or(|&pn| {
             let nd = &self.nodes[pn as usize];
-            nd.prim == 0
-                && nd
-                    .pts
-                    .to_sorted()
-                    .iter()
-                    .all(|&p| self.collapsed_end(t, p))
+            nd.prim == 0 && nd.pts.to_sorted().iter().all(|&p| self.collapsed_end(t, p))
         });
         born_chain && self.array_proto_iteration_writes() == (None, None)
     }
@@ -137,7 +132,11 @@ impl Model {
         self.ordinary_arrays.contains(&tm)
             || matches!(
                 self.tmpls[tm as usize].kind,
-                TmplKind::Args { .. } | TmplKind::BObj { what: "TypedArray", .. }
+                TmplKind::Args { .. }
+                    | TmplKind::BObj {
+                        what: "TypedArray",
+                        ..
+                    }
             )
     }
 

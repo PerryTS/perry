@@ -38,7 +38,15 @@ const BOX: &str = "class Box { v = 2; get() { return this.v; } }\nconst box = ne
 
 /// Every data getter the HIR folds on a Response.
 const GETTERS: [&str; 9] = [
-    "status", "statusText", "ok", "type", "url", "redirected", "bodyUsed", "headers", "body",
+    "status",
+    "statusText",
+    "ok",
+    "type",
+    "url",
+    "redirected",
+    "bodyUsed",
+    "headers",
+    "body",
 ];
 
 /// Responses the HIR knows: a constructed one and the result of the folded
@@ -55,7 +63,11 @@ fn getter_receiver_does_not_escape() {
                 "{BOX}const r = {mk};\n(r as any).k = box;\nconst v: any = r.{g};\nconsole.log(v);\nbox.get();\n"
             ));
             let v = calls(&pf, "get");
-            assert!(mono(&v), "{mk}.{g}: box.get() stays Box::get: {v:?}\n{}", pf.dump_text());
+            assert!(
+                mono(&v),
+                "{mk}.{g}: box.get() stays Box::get: {v:?}\n{}",
+                pf.dump_text()
+            );
         }
     }
 }
@@ -73,7 +85,13 @@ fn getter_result_per_declaration() {
             let rs = reads(&pf, "q");
             assert!(!rs.is_empty(), "{mk}.{g}: no read of q");
             for s in rs {
-                assert!(!s.top, "{mk}.{g}: {:?} top={}\n{}", s.receivers, s.top, pf.dump_text());
+                assert!(
+                    !s.top,
+                    "{mk}.{g}: {:?} top={}\n{}",
+                    s.receivers,
+                    s.top,
+                    pf.dump_text()
+                );
             }
         }
     }
@@ -88,5 +106,9 @@ fn rewrap_body_reaches_no_unknown_code() {
          console.log(n.status);\nbox.get();\n"
     ));
     let v = calls(&pf, "get");
-    assert!(mono(&v), "box.get() stays Box::get: {v:?}\n{}", pf.dump_text());
+    assert!(
+        mono(&v),
+        "box.get() stays Box::get: {v:?}\n{}",
+        pf.dump_text()
+    );
 }

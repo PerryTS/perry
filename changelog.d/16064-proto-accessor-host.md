@@ -1,0 +1,1 @@
+- runtime: under a native host, a realm's %Object.prototype% carries `__proto__` as a non-enumerable accessor, so for-in over an object literal no longer visits `__proto__` and `obj["__proto__"]` returns the prototype (native-host-objects)

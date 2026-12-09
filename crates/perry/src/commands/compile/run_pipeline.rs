@@ -726,6 +726,7 @@ pub fn run_with_parse_cache(
             .map(|s| (s, perry_codegen::DirectAbi::default())),
         }
     };
+    let layout_bands = super::layout_bands::request(&args)?;
     let static_shapes::StaticShapes {
         module_births,
         static_shape_ids,
@@ -743,6 +744,8 @@ pub fn run_with_parse_cache(
         &exported_object_literals,
         &program_step,
         static_shape_started,
+        args.native_dynamic_layouts,
+        &layout_bands,
     )?;
     let realm_reach = realm_reach::close(&ctx)?;
     let reach_report = super::reach_report::start(&ctx, args.output_type != "executable")?;

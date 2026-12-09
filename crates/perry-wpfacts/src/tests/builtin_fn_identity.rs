@@ -25,7 +25,16 @@ fn verdict(src: &str, marker: &str, key: &str, proven: bool) {
 }
 
 fn effect(f: &str, alias: &str, change: &str, call: &str, proven: bool) {
-    let src = format!(
+    verdict(
+        &effect_src(f, alias, change, call),
+        "// OBSERVE",
+        "field",
+        proven,
+    );
+}
+
+fn effect_src(f: &str, alias: &str, change: &str, call: &str) -> String {
+    format!(
         r#"
 declare function external(x: any): void;
 const o: any = {{ field: 1 }};
@@ -36,8 +45,7 @@ const alias: any = {alias};
 {call}
 console.log(o.field); // OBSERVE
 "#
-    );
-    verdict(&src, "// OBSERVE", "field", proven);
+    )
 }
 
 fn prototypes(f: &str, alias: &str, proven: bool) {
@@ -72,13 +80,17 @@ fn prototype_and_instance_has_own_property_are_one_function() {
 
 #[test]
 fn anonymous_native_replacement_reaches_each_identified_function() {
-    for f in [
-        "Object.prototype.hasOwnProperty",
-        "Array.prototype.map",
-        "new Set().keys",
-    ] {
-        prototypes(f, "[1][process.argv[2] ?? 'map']", false);
+    let array_member = "[1][process.argv[2] ?? 'map']";
+    for f in ["Object.prototype.hasOwnProperty", "Array.prototype.map"] {
+        prototypes(f, array_member, false);
     }
+    // OrdinaryGet on the array's chain cannot find Set.prototype.keys.
+    prototypes("new Set().keys", array_member, true);
+    prototypes(
+        "new Set().keys",
+        "new Set()[process.argv[2] ?? 'keys']",
+        false,
+    );
 }
 
 #[test]
@@ -181,25 +193,27 @@ fn identified_has_own_property_still_converts_the_program_key() {
 
 #[test]
 fn anonymous_native_getter_and_exposure_reach_identified_values() {
-    for f in [
-        "Object.prototype.hasOwnProperty",
-        "Array.prototype.map",
-        "new Set().keys",
+    let array_member = "[1][process.argv[2] ?? 'map']";
+    for (f, alias, proven) in [
+        ("Object.prototype.hasOwnProperty", array_member, false),
+        ("Array.prototype.map", array_member, false),
+        ("new Set().keys", array_member, true),
+        (
+            "new Set().keys",
+            "new Set()[process.argv[2] ?? 'keys']",
+            false,
+        ),
     ] {
         effect(
             f,
-            "[1][process.argv[2] ?? 'map']",
+            alias,
             "Object.defineProperty(alias, 'zap', { get() { return g; } });",
             "f.zap(o);",
-            false,
+            proven,
         );
-        effect(
-            f,
-            "[1][process.argv[2] ?? 'map']",
-            "external(alias);",
-            "f.zap(o);",
-            false,
-        );
+        // The resolved unseen module can also replace realm bindings.
+        let src = effect_src(f, alias, "external(alias);", "f.zap(o);");
+        verdict(&unseen(&src), "// OBSERVE", "field", false);
     }
 }
 
@@ -481,8 +495,14 @@ fn direct_and_value_timer_callback_constraints_are_identical() {
 
 #[test]
 fn anonymous_native_changes_reach_callable_namespace_values() {
-    for f in ["Object", "Array", "setTimeout", "Math.abs"] {
-        prototypes(f, "[1][process.argv[2] ?? 'map']", false);
+    let array_member = "[1][process.argv[2] ?? 'map']";
+    // Array.prototype.constructor supplies Array. The other functions are
+    // reachable from the explicit table's values.
+    prototypes("Array", array_member, false);
+    let table_member = "({ ctor: Object, timer: setTimeout, abs: Math.abs })[process.argv[2]]";
+    for f in ["Object", "setTimeout", "Math.abs"] {
+        prototypes(f, array_member, true);
+        prototypes(f, table_member, false);
     }
 }
 
@@ -550,10 +570,7 @@ fn restoring_the_declared_global_value_does_not_expose_its_members() {
         // world, owner 2026-11-14) keeps its members: that code never writes
         // an intrinsic (owner premise 2026-11-19), so `Object.keys` is the
         // intrinsic one and `load` is never called.
-        (
-            "(globalThis as any).Object=Object; external(Object);",
-            true,
-        ),
+        ("(globalThis as any).Object=Object; external(Object);", true),
     ] {
         let src = format!(
             r#"
@@ -654,13 +671,29 @@ fn inherited_namespace_function_values_keep_distinct_identities() {
             console.log(a.cache.field); // INHERITED-DIFFERENT
         "#
         );
-        verdict(&src, "// INHERITED-DIFFERENT", "field", false);
+        // Two functions: `a.cache` is `undefined`, so the read throws
+        // (one shared identity would read `1`).
+        let end = src.find("// INHERITED-DIFFERENT").unwrap();
+        let start = src[..end].rfind('\n').map_or(0, |n| n + 1) as u32;
+        let pf = facts(&src);
+        let v: Vec<_> = pf
+            .sites
+            .iter()
+            .filter(|s| {
+                !s.is_call && s.key == "field" && (start..end as u32).contains(&s.byte_offset)
+            })
+            .map(|s| s.verdict.clone())
+            .collect();
+        assert_eq!(v, vec![Verdict::Throws], "{holder}");
     }
 }
 
 #[test]
 fn inherited_typed_array_statics_have_one_identity_per_function() {
-    for (member, proven) in [("Int8Array.from", true), ("Uint8Array.of", false)] {
+    for (member, expected) in [
+        ("Int8Array.from", Verdict::T0Mono),
+        ("Uint8Array.of", Verdict::Throws),
+    ] {
         let src = format!(
             r#"
             const f:any=Uint8Array.from;
@@ -669,7 +702,14 @@ fn inherited_typed_array_statics_have_one_identity_per_function() {
             console.log(a.cache.field); // INHERITED-STATIC
         "#
         );
-        verdict(&src, "// INHERITED-STATIC", "field", proven);
+        let pf = facts(&src);
+        let reads: Vec<_> = pf
+            .sites
+            .iter()
+            .filter(|s| s.key == "field" && !s.access.is_store())
+            .map(|s| &s.verdict)
+            .collect();
+        assert_eq!(reads, vec![&expected], "{member}\n{}", pf.dump_text());
     }
 }
 

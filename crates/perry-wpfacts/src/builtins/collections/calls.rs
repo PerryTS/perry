@@ -54,7 +54,7 @@ pub(in crate::builtins) fn cb_call_in(
     args: Vec<NodeId>,
     region: NodeId,
 ) -> NodeId {
-    cb_call_spread_in(m, by, cb, this, args, vec![], region)
+    cb_call_spread_in(m, by, cb, this, args, vec![], region, None)
 }
 
 /// `cb_call_in` that also forwards spread arguments (`spread`: arrays whose
@@ -69,18 +69,28 @@ pub(in crate::builtins) fn cb_call_spread_in(
     args: Vec<NodeId>,
     spread: Vec<NodeId>,
     region: NodeId,
+    first_literal: Option<Atom>,
 ) -> NodeId {
+    // THROW-EXTENT: a callback the native `by` calls whenever it runs (a
+    // declared effect's, a job's) has `by`'s call as its synchronous extent.
+    let region = match region == m.thrown {
+        true => {
+            let r = m.calls[by as usize].region;
+            m.extent_region(r)
+        }
+        false => region,
+    };
     let ret = m.node_l("cb-ret");
     m.set_native_frame(ret, m.call_run(by));
     let site = m.calls.len() as CallId;
     m.why_mint_by(site, by);
     m.chain_call(
         by,
-        0,
+        first_literal.map_or(0, |atom| atom + 1),
         cb,
         CallSite {
             ordered_spreads: Vec::new(),
-            first_arg_fixed: false,
+            first_arg_fixed: first_literal.is_some(),
             spread_pos: None,
             this,
             args,
@@ -90,7 +100,52 @@ pub(in crate::builtins) fn cb_call_spread_in(
             region,
             fwd_of: None,
         },
-        |m, tg, c| m.cons(tg, Cons::Call { call: c }),
+        |m, tg, c| {
+            // The literal is part of the call key, so every join supplies
+            // this same first argument, including a forwarded rest tail.
+            if let Some(atom) = first_literal {
+                m.call_lit.insert(c, atom);
+            }
+            m.cons(tg, Cons::Call { call: c })
+        },
+    );
+    ret
+}
+
+/// `new C(...args)` of each constructor value in `ctor`, made by builtin
+/// call `by` (a declaration's `constructs(slot, args)`): a realm
+/// constructor runs its declared construct, a program class its
+/// constructor chain (`Cons::New`, newTarget = the constructor). The
+/// constructed objects flow into the returned node. One shared call per
+/// chain root, as `cb_call_spread_in`'s.
+pub(in crate::builtins) fn cb_construct_in(
+    m: &mut Model,
+    by: CallId,
+    ctor: NodeId,
+    args: Vec<NodeId>,
+    region: NodeId,
+) -> NodeId {
+    let ret = m.node_l("constructs-ret");
+    m.set_native_frame(ret, m.call_run(by));
+    let site = m.calls.len() as CallId;
+    m.why_mint_by(site, by);
+    m.chain_call(
+        by,
+        0,
+        ctor,
+        CallSite {
+            ordered_spreads: Vec::new(),
+            first_arg_fixed: false,
+            spread_pos: None,
+            this: ThisArg::Undef,
+            args,
+            spread: vec![],
+            ret,
+            site,
+            region,
+            fwd_of: None,
+        },
+        |m, tg, c| m.cons(tg, Cons::New { call: c }),
     );
     ret
 }
@@ -146,27 +201,15 @@ pub(super) fn recv_call(
     )
 }
 
-/// The one run of the declared getter of key `key` on receiver `t`
-/// (`effects::getter_load`): what a load of the key reads on `t` depends on
-/// `t` alone, so every load shares it, and a `fresh` result is born once
-/// per receiver. `true`: made now, the caller runs the declaration.
-pub(in crate::builtins) fn getter_call(m: &mut Model, t: Tok, key: Atom) -> (CallId, bool) {
-    member_call(m, t, key, true, ThisArg::Tok(t), 0)
-}
-
-/// The call of the setter of `key` with receiver `t` and one argument.
-pub(in crate::builtins) fn setter_call(m: &mut Model, t: Tok, key: Atom) -> (CallId, bool) {
-    member_call(m, t, key, false, ThisArg::Tok(t), 1)
-}
-
-#[track_caller]
-fn member_call(
+/// Share one call for each declared accessor, property and receiver. An
+/// inherited read can find different getters for the same property.
+pub(in crate::builtins) fn accessor_call(
     m: &mut Model,
     t: Tok,
     key: Atom,
-    get: bool,
-    this: ThisArg,
+    entry: &'static perry_hir::realm_manifest::RealmEntry,
     nargs: usize,
+    result: bool,
 ) -> (CallId, bool) {
     let home = m.fam_home(t);
     let mk = |m: &mut Model, l: &'static str| {
@@ -174,25 +217,33 @@ fn member_call(
         m.set_native_frame(n, home);
         n
     };
-    if let Some(&c) = m.recv_calls.get(&(t, key, get)) {
+    if let Some(&c) = m.recv_calls.get(&(t, key, entry.name)) {
         return (c, false);
     }
     let args = (0..nargs).map(|_| mk(m, "recv-call-arg")).collect();
-    let ret = mk(m, "recv-call-ret");
+    // Rule R-LAZY-DST: a declaration that neither returns nor names
+    // `result` (`effects::declares_result`) puts no value in the call's
+    // result: it is the constant source of no value, not a node per call.
+    let ret = match result || m.lazydst_off {
+        true => mk(m, "recv-call-ret"),
+        false => m.no_value(),
+    };
     let call = m.calls.len() as CallId;
+    // Rule R-FRESH-ROOT: the receiver's birth call is the call's program site.
+    let site = m.tok_call_site(call, t);
     m.calls.push(CallSite {
         ordered_spreads: Vec::new(),
         first_arg_fixed: false,
         spread_pos: None,
-        this,
+        this: ThisArg::Tok(t),
         args,
         spread: vec![],
         ret,
-        site: call,
+        site,
         region: m.thrown,
         fwd_of: None,
     });
-    m.recv_calls.insert((t, key, get), call);
+    m.recv_calls.insert((t, key, entry.name), call);
     m.why_mint(call, Some(t), u32::MAX);
     (call, true)
 }

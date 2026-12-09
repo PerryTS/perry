@@ -50,10 +50,11 @@ pub(crate) fn promise_take_settle_listeners(promise: *mut Promise) -> Vec<Promis
         }
         (0..(*list).length / 3)
             .map(|i| PromiseSettleListener {
-                on_fulfilled: (crate::array::js_array_get(list, i * 3).bits()
-                    & crate::value::POINTER_MASK) as ClosurePtr,
-                on_rejected: (crate::array::js_array_get(list, i * 3 + 1).bits()
-                    & crate::value::POINTER_MASK) as ClosurePtr,
+                on_fulfilled: owned_state::pointer_at::<crate::closure::ClosureHeader>(list, i * 3),
+                on_rejected: owned_state::pointer_at::<crate::closure::ClosureHeader>(
+                    list,
+                    i * 3 + 1,
+                ),
                 context: owned_state::context_at(list, i * 3 + 2),
             })
             .collect()
@@ -143,12 +144,12 @@ pub(crate) fn promise_take_overflow_reactions(promise: *mut Promise) -> Vec<Over
         }
         (0..(*list).length / 4)
             .map(|i| OverflowReaction {
-                on_fulfilled: (crate::array::js_array_get(list, i * 4).bits()
-                    & crate::value::POINTER_MASK) as ClosurePtr,
-                on_rejected: (crate::array::js_array_get(list, i * 4 + 1).bits()
-                    & crate::value::POINTER_MASK) as ClosurePtr,
-                next: (crate::array::js_array_get(list, i * 4 + 2).bits()
-                    & crate::value::POINTER_MASK) as *mut Promise,
+                on_fulfilled: owned_state::pointer_at::<crate::closure::ClosureHeader>(list, i * 4),
+                on_rejected: owned_state::pointer_at::<crate::closure::ClosureHeader>(
+                    list,
+                    i * 4 + 1,
+                ),
+                next: owned_state::pointer_at(list, i * 4 + 2),
                 context: owned_state::context_at(list, i * 4 + 3),
             })
             .collect()

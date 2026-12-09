@@ -174,6 +174,61 @@ impl<'a> Gen<'a> {
         self.prim_op(fx, &ks, result, why, proto)
     }
 
+    /// Rule SYM-ID (DECISIONS 243 (6)): a Symbol expression's value, its
+    /// operand converted as before (`prim_kids`), with the identity a
+    /// compile-time fact gives it (`Node::syms`): `Symbol.<wk>` is the one
+    /// well-known Symbol of that name (ECMA-262 6.1.5.1, Table 1),
+    /// `Symbol.for("<lit>")` the one GlobalSymbolRegistry entry for that
+    /// String (20.4.2.2), `Symbol(desc)` one of the Symbols that expression
+    /// creates (20.4.1.1 step 4: a new Symbol each run), all of which its
+    /// site's atom stands for (`site_symbol`). A non-literal
+    /// `Symbol.for` key: a Symbol of unknown identity.
+    pub(super) fn symbol_kids(&mut self, fx: &Fx, e: &Expr) -> NodeId {
+        let out = self.prim_kids(fx, e, 0, "primitive builtin operand", Protocol::ToPrimitive);
+        let name = match e {
+            Expr::WellKnownSymbol(name) => Some(format!("{}{name}", crate::builtins::WK_PREFIX)),
+            Expr::SymbolFor(k) => match k.as_ref() {
+                Expr::String(s) => Some(format!("{}{s}", crate::model::SF_PREFIX)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let a = match (e, name) {
+            (Expr::SymbolNew(..), _) => Some(self.site_symbol(fx.module, e)),
+            (_, Some(n)) => Some(self.m.atom(&n)),
+            _ => None,
+        };
+        match a {
+            Some(a) => {
+                let syms = self.m.str_set(&[a]);
+                self.m.add_sy(out, &[], prim::SYMBOL, STRS_NONE, syms);
+            }
+            None => self.m.add_prim(out, prim::SYMBOL),
+        }
+        out
+    }
+
+    /// Rule SYM-ID: the key atom of the Symbols `Symbol(desc)` expression
+    /// `e` of module `mi` creates, one per expression however often it runs
+    /// (`@@__perry_sy_<module><unit>#<n>`). A Symbol key, no String's
+    /// (`key_may_name_str`, `enum_string_key`: the `@@` spelling).
+    pub(crate) fn site_symbol(&mut self, mi: u32, e: &Expr) -> Atom {
+        let at = e as *const Expr as usize;
+        if let Some(&a) = self.sym_sites.get(&at) {
+            return a;
+        }
+        let name = format!(
+            "{}{}{}#{}",
+            crate::model::SY_PREFIX,
+            self.mods[mi as usize].path_short(),
+            self.unit_suffix(),
+            self.sym_sites.len()
+        );
+        let a = self.m.atom(&name);
+        self.sym_sites.insert(at, a);
+        a
+    }
+
     /// `string.name(...operands)`: the receiver is ToString'd (the lowering
     /// pins the method to `String.prototype`), then the method runs on a
     /// string with the operands (`builtins::string_methods`).

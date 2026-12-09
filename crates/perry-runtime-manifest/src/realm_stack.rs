@@ -6,9 +6,15 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 fn body<'a, 's>(ts: &'a [Token<'s>], name: &str) -> Result<&'a [Token<'s>], String> {
-    let at = ts.windows(2).position(|w| w[0].text == "fn" && w[1].text == name)
+    let at = ts
+        .windows(2)
+        .position(|w| w[0].text == "fn" && w[1].text == name)
         .ok_or_else(|| format!("missing function {name}"))?;
-    let open = at + ts[at..].iter().position(|t| t.text == "{").ok_or("missing body")?;
+    let open = at
+        + ts[at..]
+            .iter()
+            .position(|t| t.text == "{")
+            .ok_or("missing body")?;
     let mut depth = 1;
     for (i, t) in ts.iter().enumerate().skip(open + 1) {
         match t.text {
@@ -27,17 +33,23 @@ fn body<'a, 's>(ts: &'a [Token<'s>], name: &str) -> Result<&'a [Token<'s>], Stri
 
 fn singleton_fn<'s>(binding: &[Token<'s>]) -> Result<&'s str, String> {
     let text = info::text(binding);
-    let name = text.strip_prefix("crate::fn_info!(")
+    let name = text
+        .strip_prefix("crate::fn_info!(")
         .and_then(|s| s.strip_suffix(",0;with_declared(0))"))
         .ok_or("unexpected stack method function info")?;
-    binding.iter().find(|t| t.text == name).map(|t| t.text)
+    binding
+        .iter()
+        .find(|t| t.text == name)
+        .map(|t| t.text)
         .ok_or_else(|| format!("invalid function info body {name}"))
 }
 
 fn result(ts: &[Token<'_>]) -> Result<String, String> {
     let s = info::text(ts);
-    if let Some(tag) = s.strip_prefix("f64::from_bits(crate::value::TAG_")
-        .and_then(|s| s.strip_suffix(')')) {
+    if let Some(tag) = s
+        .strip_prefix("f64::from_bits(crate::value::TAG_")
+        .and_then(|s| s.strip_suffix(')'))
+    {
         let variant = match tag {
             "UNDEFINED" => "Undefined",
             "NULL" => "Null",
@@ -50,7 +62,9 @@ fn result(ts: &[Token<'_>]) -> Result<String, String> {
     if let Ok(number) = s.parse::<f64>() {
         return Ok(format!("Number({number:?})"));
     }
-    let literal = ts.iter().find_map(|t| t.string.as_ref())
+    let literal = ts
+        .iter()
+        .find_map(|t| t.string.as_ref())
         .ok_or("stack method does not return a constant")?;
     if !literal.is_ascii() || literal.contains(['"', '\\']) ||
         s != format!("lets=js_string_from_bytes(b{literal:?}.as_ptr(),{});crate::value::js_nanbox_string(sasi64)", literal.len()) {
@@ -82,23 +96,32 @@ pub fn compiler_table(source: &str) -> Result<String, String> {
         }
         if stmt.first().map(|t| t.text) != Some("attach_call_site_method")
             || stmt.get(1).map(|t| t.text) != Some("(")
-            || stmt.last().map(|t| t.text) != Some(")") {
-            return Err(format!("unrecognised stack property assignment {}", info::text(stmt)));
+            || stmt.last().map(|t| t.text) != Some(")")
+        {
+            return Err(format!(
+                "unrecognised stack property assignment {}",
+                info::text(stmt)
+            ));
         }
-        let args = info::split(&stmt[2..stmt.len()-1], ",");
-        let [obj, key, fp] = args.as_slice() else { return Err("invalid stack method arguments".into()); };
+        let args = info::split(&stmt[2..stmt.len() - 1], ",");
+        let [obj, key, fp] = args.as_slice() else {
+            return Err("invalid stack method arguments".into());
+        };
         if info::text(obj) != "obj" || key.len() != 1 {
             return Err("invalid stack method holder or key".into());
         }
         let name = key[0].string.as_ref().ok_or("stack key is not a literal")?;
         let f = if fp.len() == 1 {
-            *bindings.get(fp[0].text).ok_or("unbound stack method info")?
+            *bindings
+                .get(fp[0].text)
+                .ok_or("unbound stack method info")?
         } else {
             singleton_fn(fp)?
         };
         methods.push((name, f, result(body(&ts, f)?)?));
     }
-    let mut output = "pub static STACK_FRAME_METHODS: &[(&str, &str, StackMethodResult)] = &[\n".to_string();
+    let mut output =
+        "pub static STACK_FRAME_METHODS: &[(&str, &str, StackMethodResult)] = &[\n".to_string();
     for (key, f, value) in methods {
         writeln!(output, "    ({key:?}, {f:?}, StackMethodResult::{value}),").unwrap();
     }

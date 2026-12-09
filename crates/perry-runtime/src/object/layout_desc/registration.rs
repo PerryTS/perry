@@ -110,6 +110,27 @@ pub(crate) unsafe fn layout_word_for_birth(desc: *const PerryLayoutDesc) -> Opti
     Some(id)
 }
 
+/// [`layout_word_for_birth`] without the install: the registered word of
+/// `desc` when this agent can stamp it now, `None` when a runtime layout's
+/// shape is not installed here yet (its next general birth installs it).
+#[inline]
+pub(crate) unsafe fn layout_word_if_installed(desc: *const PerryLayoutDesc) -> Option<u32> {
+    let id = registered_layout_id(load_layout_id(desc))?;
+    (!is_runtime_layout_word(id)
+        || super::super::shapes::shape_record_for_runtime_layout_word(LayoutWord(id)))
+    .then_some(id)
+}
+
+/// Is runtime layout `word`'s shape installed in this agent? A runtime
+/// layout's descriptor carries exactly its declared word (`runtime_layout!`
+/// `WORD`, whose row the macro asserts), and its first birth here installs
+/// the shape only after registering it, so an installed shape is the whole
+/// proof that a birth may stamp `word`: no descriptor read is needed.
+#[inline(always)]
+pub(crate) fn runtime_layout_installed(word: u32) -> bool {
+    super::super::shapes::shape_record_for_runtime_layout_word(LayoutWord(word))
+}
+
 #[cold]
 #[inline(never)]
 unsafe fn install_runtime_layout(desc: *const PerryLayoutDesc) -> Option<()> {

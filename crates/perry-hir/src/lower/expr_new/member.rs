@@ -467,18 +467,17 @@ pub(crate) fn lower_new_member_native(
                     args,
                 }));
             }
-            // #4995: `new ev.EventEmitter()` over an events module alias
-            // (`import * as ev from 'events'` / `import EE from 'events'` /
-            // `const ev = require('events')`) joins the same `Expr::New`
-            // route as the named import. Aliases registered only as
-            // builtin-module aliases (not native-module bindings) are
-            // covered by the `lookup_builtin_module_alias` arm.
-            if ctx.lookup_builtin_module_alias(module_alias) == Some("events")
-                && matches!(
-                    prop_ident.sym.as_ref(),
-                    "EventEmitter" | "EventEmitterAsyncResource"
-                )
+            let events_alias = ctx.lookup_builtin_module_alias(module_alias) == Some("events");
+            if prop_ident.sym == "EventEmitter"
+                && (events_alias
+                    || matches!(
+                        ctx.lookup_native_module(module_alias),
+                        Some(("events" | "node:events", _))
+                    ))
             {
+                return lower_module_export_new(ctx, new_expr, "events", "EventEmitter").map(Some);
+            }
+            if events_alias && prop_ident.sym == "EventEmitterAsyncResource" {
                 return Ok(Some(Expr::New {
                     byte_end: 0,
                     class_name: prop_ident.sym.to_string(),
@@ -502,8 +501,7 @@ pub(crate) fn lower_new_member_native(
                 }
                 if matches!(
                     (module_name, class_name),
-                    ("events", "EventEmitter")
-                        | ("events", "EventEmitterAsyncResource")
+                    ("events", "EventEmitterAsyncResource")
                         | ("async_hooks", "AsyncLocalStorage" | "AsyncResource")
                         | (
                             "sqlite",

@@ -1,0 +1,1 @@
+perf: an escaped `arguments` object is born from its declaration's constants (header word, birth facts) and its plain elements are read in line; every young runtime birth tests its birth colour without a call. args_escape -12% instructions.

@@ -242,15 +242,21 @@ fn map_store_survives_old_page_defrag_sweeps_and_exit_walk() {
         // Fill the current old block so the evacuated Map opens a fresh one,
         // then leave a dead neighbour behind it: a fragmented page for the
         // forced defrag policy to select.
-        let _filler =
-            crate::arena::arena_alloc_gc_old(2 * 1024 * 1024 - GC_HEADER_SIZE, 8, GC_TYPE_STRING);
+        let _filler = crate::arena::arena_alloc_gc_old(
+            crate::arena::BLOCK_SIZE - GC_HEADER_SIZE,
+            8,
+            GC_TYPE_STRING,
+        );
         let map = js_map_alloc(8);
         js_map_set(map, 42.0, 99.0);
         js_shadow_slot_set(0, ptr_bits(map as usize));
         // Keep the nonmoving store off the movable-header block: defrag
         // evacuates whole source blocks and refuses nonmoving neighbors.
-        let _padding =
-            crate::arena::arena_alloc_gc_old(2 * 1024 * 1024 - GC_HEADER_SIZE, 8, GC_TYPE_STRING);
+        let _padding = crate::arena::arena_alloc_gc_old(
+            crate::arena::BLOCK_SIZE - GC_HEADER_SIZE,
+            8,
+            GC_TYPE_STRING,
+        );
         let old_map = evacuate_rooted_tenured_map_to_old();
         let _dead = crate::arena::arena_alloc_gc_old(40, 8, GC_TYPE_STRING);
         let old_header = unsafe { header_from_user_ptr(old_map as *const u8) };
@@ -260,9 +266,10 @@ fn map_store_survives_old_page_defrag_sweeps_and_exit_walk() {
             .map(|(page, _)| page)
             .collect::<Vec<_>>();
         unsafe {
-            (*old_header).gc_flags |= GC_FLAG_MARKED;
-            (*header_from_user_ptr(test_map_store_word(old_map) as *const u8)).gc_flags |=
-                GC_FLAG_MARKED;
+            crate::gc::mark_state::set_marked(old_header);
+            crate::gc::mark_state::set_marked(header_from_user_ptr(
+                test_map_store_word(old_map) as *const u8
+            ) as *mut GcHeader);
         }
         // This fixture drives the sweep directly, so perform the permanent
         // layout metadata root visit that a real full trace would do first.

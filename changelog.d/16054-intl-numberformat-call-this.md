@@ -1,0 +1,1 @@
+Native runtime: `Intl.NumberFormat.call(this)` and `Intl.DateTimeFormat.call(this)` now walk the full prototype chain (including declared subclass prototypes) and install `%Intl%.[[FallbackSymbol]]` via `DefinePropertyOrThrow`, returning `this` on subclass instances as specified by ECMA-402.

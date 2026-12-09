@@ -93,7 +93,7 @@ impl Model {
                 self.add_tokens(dst, toks, prim & !prim::NUM);
             }
             Cons::ViewedBuffer { view, fresh, share } => {
-                let a = self.atom(VIEWED_BUFFER);
+                let a = self.internal_atom(VIEWED_BUFFER);
                 let f = self.field(view, a);
                 let mut made = prim != 0;
                 for &t in toks {

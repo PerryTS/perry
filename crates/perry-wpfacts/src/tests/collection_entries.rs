@@ -43,6 +43,7 @@ fn a_held_value_read_out_still_runs() {
 /// node: `hostTake` gets `s` (an own `get` property shadows `Map.prototype.get`).
 #[test]
 fn a_computed_property_store_still_shadows() {
-    let v = verdict("const k = [\"get\"][0]; (m as any)[k] = (x: any) => { external(x); }; use(m, s);");
+    let v =
+        verdict("const k = [\"get\"][0]; (m as any)[k] = (x: any) => { external(x); }; use(m, s);");
     assert!(!proven(&v), "{v:?}");
 }

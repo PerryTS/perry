@@ -14,7 +14,7 @@ impl<'a> Gen<'a> {
     pub(crate) fn awaited(&mut self, v: NodeId) -> NodeId {
         let (out, rj) = self.awaited_r(v);
         let thrown = self.thrown;
-        if rj != thrown {
+        if rj != thrown && rj != self.m.caught {
             self.m.edge(rj, thrown);
         }
         out
@@ -34,9 +34,10 @@ impl<'a> Gen<'a> {
                 Cons::Load {
                     key: Key::Named(ra),
                     dst: thrown,
+                    region: self.region(),
                 },
             );
-            return (self.awaited_plain(v, out), thrown);
+            return (self.awaited_plain(v, out), self.m.caught);
         }
         let rj = self.tmp("await-rejected");
         let ra = crate::builtins::promise_reason_atom(&mut self.m);
@@ -45,6 +46,7 @@ impl<'a> Gen<'a> {
             Cons::Load {
                 key: Key::Named(ra),
                 dst: rj,
+                region: self.region(),
             },
         );
         // One rule with `builtins::adopt`: a value fulfils as itself only
@@ -56,6 +58,7 @@ impl<'a> Gen<'a> {
             Cons::Load {
                 key: Key::Named(pa),
                 dst: out,
+                region: self.region(),
             },
         );
         // Thenables: `then(resolve, reject)` with runtime resolvers.
@@ -95,6 +98,7 @@ impl<'a> Gen<'a> {
             Cons::Load {
                 key: Key::Named(pa),
                 dst: out,
+                region: self.region(),
             },
         );
         out
@@ -111,6 +115,7 @@ impl<'a> Gen<'a> {
             Cons::Load {
                 key: Key::Named(pa),
                 dst: out,
+                region: self.region(),
             },
         );
         let t = crate::builtins::plain_resolver(&mut self.m, out);
@@ -201,7 +206,14 @@ impl<'a> Gen<'a> {
     fn iterate_with(&mut self, v: NodeId, close: bool) -> (NodeId, NodeId) {
         let out = self.tmp("iterated");
         let ik = self.m.iter_key();
-        self.m.cons(v, Cons::Load { key: ik, dst: out });
+        self.m.cons(
+            v,
+            Cons::Load {
+                key: ik,
+                dst: out,
+                region: self.region(),
+            },
+        );
         let it = self.iterator_of(v);
         let na = self.m.atom("next");
         let r1 = self.mcall(it, Key::Named(na), vec![], vec![]);
@@ -219,8 +231,22 @@ impl<'a> Gen<'a> {
         );
         // Only results seen not done: `Model::yield_key`.
         let va = self.m.yield_key();
-        self.m.cons(r1, Cons::Load { key: va, dst: out });
-        self.m.cons(r2, Cons::Load { key: va, dst: out });
+        self.m.cons(
+            r1,
+            Cons::Load {
+                key: va,
+                dst: out,
+                region: self.region(),
+            },
+        );
+        self.m.cons(
+            r2,
+            Cons::Load {
+                key: va,
+                dst: out,
+                region: self.region(),
+            },
+        );
         self.step_done(r1);
         self.step_done(r2);
         if close {
@@ -292,8 +318,11 @@ impl<'a> Gen<'a> {
         self.m.edge(it, out);
         let vals = self.iterate_closed(v);
         let settled = self.awaited(vals);
-        let wrapper =
-            self.new_iter_from(mi, crate::builtins::ASYNC_FROM_SYNC_ITERATOR_KIND, &[settled]);
+        let wrapper = self.new_iter_from(
+            mi,
+            crate::builtins::ASYNC_FROM_SYNC_ITERATOR_KIND,
+            &[settled],
+        );
         self.m.edge(wrapper, out);
         out
     }

@@ -27,6 +27,8 @@ impl Model {
                     } else if builtins::global_object(self, t) && !self.unit_mode {
                         self.delete_global_key(t, key);
                     } else {
+                        // HOSTINDEX: a legacy platform object's named deleter.
+                        crate::host::legacy::delete(self, t, Some(key));
                         self.mark_hard(t, Hard::E7Delete, reason);
                     }
                 }
@@ -47,7 +49,22 @@ impl Model {
                     if kind == Hard::E5DefineProperty && self.is_marker(t) {
                         self.note_marker_define(t, None, false);
                     }
-                    self.mark_hard(t, kind, reason);
+                    // HOSTINDEX: a computed delete may name a supported name.
+                    if kind == Hard::E7Delete && t != TOP {
+                        crate::host::legacy::delete(self, t, None);
+                    }
+
+                    // SETPROTO-NOSEED: a prototype change
+                    // (`Object.setPrototypeOf`, `Reflect.setPrototypeOf`, a
+                    // `__proto__` set, a Proxy forwarding the trap) is
+                    // OrdinarySetPrototypeOf (ECMA-262 10.1.2): it sets
+                    // [[Prototype]] and writes no own property, so no field
+                    // of `t` is written by unknown code (`hard_unseeded`);
+                    // the new chain is the `ProtoFrom` the same operation
+                    // records. `PERRY_FACTS_E6NOSEED=0`: off.
+                    let seed = kind != Hard::E6SetPrototypeOf
+                        || std::env::var("PERRY_FACTS_E6NOSEED").as_deref() == Ok("0");
+                    self.mark_hard_as(t, kind, reason, seed);
                 }
             }
             Cons::Miss { key } => {
@@ -197,7 +214,9 @@ impl Model {
                         // the intrinsic's own value beside it. No other key
                         // is written and no accessor is installed (rule D1),
                         // so no any-key write of the prototype (`mark_hard`).
-                        TokKind::NativeProto(..) if data && !crate::solve::numeric_key(&self.atoms[key as usize]) => {
+                        TokKind::NativeProto(..)
+                            if data && !crate::solve::numeric_key(&self.atoms[key as usize]) =>
+                        {
                             self.enum_lost_widen(t);
                             self.virt_revoke(t, Some(key));
                             self.reshape(Some(key));
@@ -315,6 +334,8 @@ impl Model {
                 value,
                 site,
                 reason,
+                got,
+                this,
             } => {
                 // A string's own values are its characters.
                 if prim & prim::STR != 0 {
@@ -322,7 +343,7 @@ impl Model {
                     self.define_any_on(o, descs, value, site, reason);
                 }
                 for &t in toks {
-                    self.define_all(t, o, descs, value, site, reason);
+                    self.define_all(t, o, descs, value, site, reason, [got, this]);
                 }
             }
             Cons::DefineDesc {
@@ -378,13 +399,17 @@ impl Model {
                     match self.toks[t as usize] {
                         // A function handed to a reflecting runtime helper:
                         // it may be called back with anything.
-                        TokKind::Func(_, _) if matches!(proto, Protocol::Any | Protocol::Callback) => {
+                        TokKind::Func(_, _)
+                            if matches!(proto, Protocol::Any | Protocol::Callback) =>
+                        {
                             self.escape(t, reason)
                         }
                         // A bound function: the call runs its target's
                         // [[Call]] (`Cons::BoundCall` on the target node);
                         // its other keys are the touch of the bound value.
-                        TokKind::Bound(b) if matches!(proto, Protocol::Any | Protocol::Callback) => {
+                        TokKind::Bound(b)
+                            if matches!(proto, Protocol::Any | Protocol::Callback) =>
+                        {
                             let target = self.bound[b as usize].0;
                             self.bound_call(target, t, reason);
                             self.implicit(t, reason, proto, region);

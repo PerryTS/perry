@@ -324,7 +324,7 @@ fn perex_match_all_iterator_is_the_only_input_owner_and_releases_on_completion()
     let matcher = js_nanbox_get_pointer(slot(&iter, 0)) as *const RegExpHeader;
     let program = unsafe { (*crate::regex::regexp_data_ptr(matcher)).perex_program as usize };
     assert_ne!(program, program_before);
-    assert!(build_valid_pointer_set().contains(&program));
+    assert!(heap_objects().contains(&program));
     let programs_before = program_population();
     assert_eq!(retained_input_population(), 1);
     let input = crate::value::js_get_string_pointer_unified(slot(&iter, 1)) as usize;
@@ -335,7 +335,7 @@ fn perex_match_all_iterator_is_the_only_input_owner_and_releases_on_completion()
     // Isolate the iterator's ownership from the bounded program caches.
     crate::regex::perex_cache::clear_for_tests();
     gc_collect_minor();
-    let live = build_valid_pointer_set();
+    let live = heap_objects();
     assert!(
         !live.contains(&input),
         "completed iterator must release its only input edge"

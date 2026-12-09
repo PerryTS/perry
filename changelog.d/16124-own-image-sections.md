@@ -1,0 +1,1 @@
+- - Apple: each Perry runtime copy reads only its own image's facts and the GC maps of its own image and of images without a runtime, so two Perry images with their own runtimes can share one process.

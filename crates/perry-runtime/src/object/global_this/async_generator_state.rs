@@ -15,8 +15,8 @@
 
 use super::generator::*;
 use super::generator_state::{
-    birth_prototype_holder, classify_prototype, default_prototype_bits, owner_ptr, record_birth_shape,
-    shape_held_birth_shape_for, Holder, PROTO_SLOT, STATE_READ,
+    birth_prototype_holder, classify_prototype, default_prototype_bits, owner_ptr,
+    record_birth_shape, shape_held_birth_shape_for, Holder, PROTO_SLOT, STATE_READ,
 };
 use super::*;
 use crate::closure::{js_closure_alloc, ClosureHeader};
@@ -102,7 +102,7 @@ unsafe fn slot(cell: *const ClosureHeader, index: usize) -> u64 {
 
 #[inline]
 fn set_slot(cell: *const ClosureHeader, index: usize, bits: u64) {
-    unsafe { js_generator_set_slot(cell.cast_mut(), index as u32, bits, 0) }
+    unsafe { js_generator_set_slot(cell.cast_mut(), index as u32, bits) }
 }
 
 /// A rooted record, re-read at every use.

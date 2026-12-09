@@ -452,12 +452,6 @@
     },
     {
       "file": "crates/perry-runtime/src/gc/promoted_cohort/survival.rs",
-      "name": "SURVIVAL_PROBE",
-      "verdict": "not_a_gc_pointer",
-      "why": "#10241: the promoted-cohort full's survival probe. Holds arena BLOCK data addresses (block bases, not object pointers) as hash keys and `(start, end)` range bounds, byte counts and a view enum, plus the page keys taken from MINOR_REMEMBERED_PARENTS. Nothing is read through the block addresses: the sweep compares them with its own block snapshot and the parent check compares slot values against the ranges. Armed immediately before a synchronous non-moving full and taken immediately after it, at one safepoint with no mutator code in between."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/promoted_cohort/survival.rs",
       "name": "UNFED",
       "verdict": "test_only",
       "why": "Declared under #[cfg(test)] in the survival sabotage module; a `Cell<bool>` switch. Absent from shipped binaries."
@@ -467,12 +461,6 @@
       "name": "MINOR_SEQ",
       "verdict": "not_a_gc_pointer",
       "why": "#9794: monotonic per-minor sequence number used to label survival-origin records. A `Cell<u64>`."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/mark/block_skip.rs",
-      "name": "LAST_SKIPPED_BASES",
-      "verdict": "test_only",
-      "why": "#[cfg(test)] `RefCell<Vec<usize>>` in `mark::block_skip::sabotage`: the `data` base addresses of the arena BLOCKS the last full sweep skipped, recorded so tests can ask whether a given block was skipped. Block bases, not object pointers; never dereferenced, never traced, absent from shipped binaries."
     },
     {
       "file": "crates/perry-runtime/src/gc/trigger_watermark.rs",
@@ -623,12 +611,6 @@
       "name": "SITE",
       "verdict": "not_a_gc_pointer",
       "why": "BirthWriteSite contains Cell<Option<BirthWrite>>. BirthWrite contains only u32 predecessor/successor ShapeIds, a u32 slot index, eight u32 prototype ShapeIds and a usize chain length. No field stores a heap pointer or JS value; the exact receiver and complete prototype ShapeIds are validated on every replay."
-    },
-    {
-      "file": "crates/perry-runtime/src/node_stream_constructors/birth_memo.rs",
-      "name": "E_EXISTING",
-      "verdict": "not_a_gc_pointer",
-      "why": "Constructor transition memo stores only input/output ShapeIds, prototype-chain ShapeIds, hook-presence bits, slot count and inline count. No heap address or JS value; every replay validates the current input and live shape authority."
     },
     {
       "file": "crates/perry-runtime/src/node_stream_state_view.rs",
@@ -1169,6 +1151,12 @@
       "name": "NEXT_WORKER_ID",
       "verdict": "not_a_gc_pointer",
       "why": "Monotonic u64 counter used to allocate in-process Worker registry IDs. It contains no address."
+    },
+    {
+      "file": "crates/perry-stdlib/src/worker_threads.rs",
+      "name": "CLOSING_PORTS",
+      "verdict": "not_a_gc_pointer",
+      "why": "Vec<(u64, Lease)> of MessagePort ids (keys of MESSAGE_PORTS, from NEXT_PORT_ID) and their transport leases (plain integers), whose close event is due, in the order they began closing. The ids index the Rust-owned port table; the port object and its listeners stay in MESSAGE_PORTS, which the worker_threads scanner visits."
     },
     {
       "file": "crates/perry-stdlib/src/worker_threads/inbox.rs",
@@ -2888,12 +2876,6 @@
       "why": "Boolean bootstrap snapshot of whether this Worker environment enables IPC facade members. WorkerProcessState installs only a bool; no address or NaN-boxed value is stored."
     },
     {
-      "file": "crates/perry-runtime/src/gc/mark.rs",
-      "name": "CLASSIFIER_VERIFY_SUPPRESSED",
-      "verdict": "not_a_gc_pointer",
-      "why": "#13443 moved the declaration from gc/trace.rs to gc/mark.rs. A `Cell<bool>` latch set by the test-only page-metadata wipes and read only by the differential classifier verifier: a flag, never an address."
-    },
-    {
       "file": "crates/perry-runtime/src/object/field_get_set.rs",
       "name": "FETCH_SUBCLASS_HANDLE_ELEMENT",
       "verdict": "not_a_gc_pointer",
@@ -3284,10 +3266,6 @@
     },
     {
       "file": "crates/perry-runtime/src/arena/page_meta/mod.rs",
-      "name": "OLD_GEN_PAGE_DIRTY_EPOCH"
-    },
-    {
-      "file": "crates/perry-runtime/src/arena/page_meta/mod.rs",
       "name": "OLD_GEN_RECLAIM_POOLED_BYTES"
     },
     {
@@ -3357,10 +3335,6 @@
     {
       "file": "crates/perry-runtime/src/child_process/reactor.rs",
       "name": "CP_PUMPING"
-    },
-    {
-      "file": "crates/perry-runtime/src/closure/dispatch/errors.rs",
-      "name": "THROW_NOT_CALLABLE_COUNT"
     },
     {
       "file": "crates/perry-runtime/src/cluster.rs",
@@ -3453,10 +3427,6 @@
     {
       "file": "crates/perry-runtime/src/gc/barrier/mod.rs",
       "name": "CONS_PINNED"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/barrier/mod.rs",
-      "name": "DIRTY_OLD_PAGES"
     },
     {
       "file": "crates/perry-runtime/src/gc/barrier/mod.rs",
@@ -3805,10 +3775,6 @@
     {
       "file": "crates/perry-runtime/src/map.rs",
       "name": "TEST_FORCE_HELPER_GC"
-    },
-    {
-      "file": "crates/perry-runtime/src/media_playback.rs",
-      "name": "GC_SCANNER_REGISTERED"
     },
     {
       "file": "crates/perry-runtime/src/module_require/path_registry.rs",
@@ -4312,14 +4278,6 @@
       "name": "SESSION_STORE"
     },
     {
-      "file": "crates/perry-runtime/src/yoga.rs",
-      "name": "GC_SCANNER_REGISTERED"
-    },
-    {
-      "file": "crates/perry-stdlib/src/common/async_bridge.rs",
-      "name": "GC_SCANNER_REGISTERED"
-    },
-    {
       "file": "crates/perry-stdlib/src/crypto/random.rs",
       "name": "CB_ERR_NULLISH"
     },
@@ -4336,10 +4294,6 @@
       "name": "ACTIVE_DOMAINS_TOUCHED"
     },
     {
-      "file": "crates/perry-stdlib/src/domain.rs",
-      "name": "DOMAIN_GC_REGISTERED"
-    },
-    {
       "file": "crates/perry-stdlib/src/fetch/gc.rs",
       "name": "GC_REGISTERED"
     },
@@ -4354,10 +4308,6 @@
     {
       "file": "crates/perry-stdlib/src/readline/mod.rs",
       "name": "NEXT_READLINE_HANDLE"
-    },
-    {
-      "file": "crates/perry-stdlib/src/readline/mod.rs",
-      "name": "READLINE_GC_REGISTERED"
     },
     {
       "file": "crates/perry-stdlib/src/streams/gc.rs",

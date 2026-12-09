@@ -1,0 +1,3 @@
+- fix: calling a function value's own `null` member (`f.m = null; f.m()`) throws a TypeError instead of returning `undefined`.
+- fix: a function whose prototype chain ends in `null` (`Object.setPrototypeOf(f, null)`, or a derived class whose base was relinked to null) no longer answers `hasOwnProperty` / `propertyIsEnumerable` / `isPrototypeOf` calls with the builtins. The call throws a TypeError, as in Node.
+- fix: `setTimeout`, `clearTimeout`, `setInterval`, `clearInterval`, `setImmediate`, `clearImmediate`, `queueMicrotask`, `structuredClone`, `atob`, `btoa` and `fetch` have their own `prototype`, as in Node. The ECMA-262 global functions (`parseInt`, `isNaN`, `encodeURI`, `eval`, ...) still have none.

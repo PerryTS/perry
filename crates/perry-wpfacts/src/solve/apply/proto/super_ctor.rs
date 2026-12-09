@@ -67,7 +67,13 @@ impl Model {
                         _ if summarized.is_some() => {
                             let name = summarized.expect("guarded");
                             self.with_native(call, |m, call| {
-                                crate::builtins::native_parent_ctor_named(m, name, call, origin)
+                                crate::builtins::native_parent_ctor_named(
+                                    m,
+                                    name,
+                                    Some(parent),
+                                    call,
+                                    origin,
+                                )
                             });
                         }
                         TokKind::ClassObj(tm) => {
@@ -81,6 +87,50 @@ impl Model {
                         }
                         TokKind::Func(_, _) => self.call_tok(call, parent, Some(origin)),
                         TokKind::Bound(_) => self.construct(call, parent),
+                        // HOSTCTOR: a host interface object whose manifest
+                        // declares its [[Construct]] (WebIDL §3.7.1, HTML
+                        // [HTMLConstructor]): the platform object is the
+                        // instance under construction, whose prototype is
+                        // new.target's (`host::construct`). An unknown
+                        // instance (⊤) is `this` already: the construct runs
+                        // on its own object, which is sunk.
+                        TokKind::Obj(..)
+                            if crate::host::construct::entry(self, parent).is_some() =>
+                        {
+                            let e = crate::host::construct::entry(self, parent).expect("guarded");
+                            if crate::host::construct::open(e) {
+                                // As the unknown parent (`TokKind::Top`).
+                                self.call_tok(call, TOP, Some(origin));
+                                let ret = self.calls[call as usize].ret;
+                                self.add_tok(ret, TOP);
+                            } else if origin != TOP {
+                                self.with_native(call, |m, call| {
+                                    crate::host::construct::super_construct(m, e, call, origin)
+                                });
+                            } else {
+                                let c = self.calls[call as usize].clone();
+                                let made = self.node_l("super-host-construct");
+                                let key = (crate::summary::MK_SUPER_BUILTIN, parent, 0);
+                                if let Some(call2) = self.solver_call_keyed(
+                                    call,
+                                    key,
+                                    None,
+                                    CallSite {
+                                        ret: made,
+                                        ..c.clone()
+                                    },
+                                ) {
+                                    self.with_native(call2, |m, call2| {
+                                        crate::host::construct::construct(m, e, call2)
+                                    });
+                                    let r = self.reason(
+                                        "the object a host interface constructor makes for super() of an unknown instance",
+                                    );
+                                    self.sink_node(made, r);
+                                }
+                                self.add_tok(c.ret, TOP);
+                            }
+                        }
                         // ECMA-262 13.3.7.1 SuperCall step 6: Construct(func,
                         // argList, NewTarget): a realm constructor runs its
                         // [[Construct]] (the Promise executor, 27.2.3.1 step
@@ -154,7 +204,13 @@ impl Model {
                         continue;
                     }
                     let f = match key {
-                        Key::Named(a) => self.field(t, a),
+                        // An index slot of the literal (rule LIT-POS) is
+                        // born as one: it flows into the elements and
+                        // merges with them if the token is merged.
+                        Key::Named(a) => match self.index_slot_atom(a) {
+                            Some(i) => self.index_slot(t, i),
+                            None => self.field(t, a),
+                        },
                         // A birth's `Key::Any` is the literal's elements
                         // (summary/build.rs): the element slot, never an
                         // array's named-key node.

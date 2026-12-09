@@ -57,10 +57,37 @@ impl Model {
     }
 
     /// JSON's touch of `t` reads its own values only (`implicit`): a callable
-    /// (never descended) or an object whose own properties the solver
-    /// models (`own_props_modelled`); any other keeps the any-key read.
+    /// (never descended), an object whose own properties the solver models
+    /// (`own_props_modelled`), or a host instance, which owns its fields and
+    /// its declared [LegacyUnforgeable] members only
+    /// (`host::instance_own`); any other keeps the any-key read.
     pub(super) fn json_reads_own(&self, t: Tok) -> bool {
-        t != TOP && (self.is_callable_tok(t) || self.own_props_modelled(t))
+        t != TOP
+            && (self.is_callable_tok(t)
+                || self.own_props_modelled(t)
+                || crate::host::instance_own::host_instance(self, t))
+    }
+
+    /// `t` is an Array exotic object (IsArray, 7.2.2, of an ordinary value):
+    /// an Array of the program, or an instance of a class whose native
+    /// parent (on its class chain) is %Array% (`super()` makes it with
+    /// ArrayCreate, 23.1.1.1 step 4).
+    pub(super) fn array_exotic(&self, t: Tok) -> bool {
+        if self.is_arr(t) {
+            return true;
+        }
+        let TokKind::Obj(tm, _) = self.toks[t as usize] else {
+            return false;
+        };
+        let mut at = Some(tm);
+        while let Some(c) = at {
+            let tp = &self.tmpls[c as usize];
+            if let Some((_, name)) = &tp.native_parent {
+                return name == "Array";
+            }
+            at = tp.parent;
+        }
+        false
     }
 
     /// `t` is callable (IsCallable, 7.2.3): a function, class, bound or
@@ -70,6 +97,23 @@ impl Model {
             self.toks[t as usize],
             TokKind::Func(..) | TokKind::ClassObj(_) | TokKind::Bound(_) | TokKind::BuiltinFn(_)
         )
+    }
+
+    /// Rule TYPEOF-CALL: `typeof` of token `t` is surely "function" (an
+    /// Object with [[Call]], ECMA-262 13.5.3): a function, class, bound or
+    /// builtin function value (`builtins::surely_callable`),
+    /// `Function.prototype` (itself a builtin function, 20.2.3), or a
+    /// Proxy whose target is callable ([[Call]] is set at ProxyCreate,
+    /// 10.5.14 step 7, and never removed). ⊤ and markers are not.
+    pub(crate) fn typeof_function_tok(&self, t: Tok) -> bool {
+        if t == TOP || self.is_marker(t) {
+            return false;
+        }
+        match &self.toks[t as usize] {
+            TokKind::NativeProto(_, Some(BuiltinNs::Function)) => true,
+            TokKind::Proxy(p) => self.proxies[*p as usize].callable,
+            _ => crate::builtins::surely_callable(self, t),
+        }
     }
 
     /// The throw region of touch `proto` on `t`, fed into `region`: `None`
@@ -127,6 +171,10 @@ impl Model {
     /// runs in turn, and feeds the region of every request.
     #[track_caller]
     pub fn implicit(&mut self, t: Tok, reason: u32, proto: Protocol, region: NodeId) {
+        let region = match region == self.thrown {
+            true => self.native_extent(),
+            false => region,
+        };
         self.shared_scope(|m| m.implicit_touch(t, reason, proto, region));
     }
 
@@ -312,7 +360,12 @@ impl Model {
         let looked_up: Option<Vec<Atom>> = match &keys {
             Some(ks) => Some(ks.clone()),
             None if proto == Protocol::Callback => None,
-            None => Some(Protocol::runtime_keys().iter().map(|k| self.atom(k)).collect()),
+            None => Some(
+                Protocol::runtime_keys()
+                    .iter()
+                    .map(|k| self.atom(k))
+                    .collect(),
+            ),
         };
         let mut reads: Vec<Key> = proto
             .reads()
@@ -334,6 +387,13 @@ impl Model {
         if proto.reads_all() {
             if proto == Protocol::Json && self.json_reads_own(t) {
                 json_own = !self.is_callable_tok(t);
+                // SerializeJSONArray (25.5.2.6 step 7.a) reads Get(value,
+                // index): a hole reads an index on the chain (an accessor
+                // there runs). The element key's load walks it.
+                if self.array_exotic(t) {
+                    let ek = self.elem_key();
+                    reads.push(ek);
+                }
             } else {
                 reads.push(Key::any());
             }
@@ -404,7 +464,14 @@ impl Model {
             self.nodes[recv as usize].frame = home;
             self.nodes[dst as usize].frame = home;
             self.nodes[dst as usize].sink = true;
-            self.cons(recv, Cons::Load { key, dst });
+            self.cons(
+                recv,
+                Cons::Load {
+                    key,
+                    dst,
+                    region: self.read_region(),
+                },
+            );
             for proto in Self::touches_at(proto, shown) {
                 self.cons(
                     dst,
@@ -423,7 +490,13 @@ impl Model {
             self.nodes[recv as usize].frame = home;
             self.nodes[dst as usize].frame = home;
             self.nodes[dst as usize].sink = true;
-            self.cons(recv, Cons::OwnValues { dst });
+            self.cons(
+                recv,
+                Cons::OwnValues {
+                    dst,
+                    region: self.read_region(),
+                },
+            );
             for proto in Self::touches_at(proto, shown) {
                 self.cons(
                     dst,
@@ -449,8 +522,22 @@ impl Model {
             }
             self.nodes[arr as usize].sink = true;
             self.nodes[dst as usize].sink = true;
-            self.cons(recv, Cons::Load { key, dst: arr });
-            self.cons(arr, Cons::Load { key: ek, dst });
+            self.cons(
+                recv,
+                Cons::Load {
+                    key,
+                    dst: arr,
+                    region: self.read_region(),
+                },
+            );
+            self.cons(
+                arr,
+                Cons::Load {
+                    key: ek,
+                    dst,
+                    region: self.read_region(),
+                },
+            );
             self.cons(
                 dst,
                 Cons::Implicit {
@@ -472,7 +559,14 @@ impl Model {
                 self.nodes[n as usize].frame = home;
             }
             self.nodes[dst as usize].sink = true;
-            self.cons(recv, Cons::Load { key, dst });
+            self.cons(
+                recv,
+                Cons::Load {
+                    key,
+                    dst,
+                    region: self.read_region(),
+                },
+            );
             self.cons(dst, Cons::HasInstance { reason, arg: lhs });
             self.add_tok(lhs, t);
             self.add_tok(recv, t);

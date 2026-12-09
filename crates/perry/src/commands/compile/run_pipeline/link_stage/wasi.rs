@@ -12,7 +12,7 @@ pub(super) fn link(
     mut obj_cleanup_paths: Vec<PathBuf>,
     mut obj_paths: Vec<PathBuf>,
     object_output_dir: &PathBuf,
-    seed_path: PathBuf,
+    seed_path: Option<PathBuf>,
     verbose: u8,
 ) -> Result<CompileResult> {
     use super::super::super::wasi_flavour::Flavour;
@@ -60,8 +60,10 @@ pub(super) fn link(
             }
             obj_paths.push(input);
         }
-        obj_cleanup_paths.push(seed_path.clone());
-        obj_paths.push(seed_path);
+        if let Some(seed_path) = seed_path {
+            obj_cleanup_paths.push(seed_path.clone());
+            obj_paths.push(seed_path);
+        }
         if is_staticlib {
             super::super::super::link::wasi::archive_library(
                 &obj_paths,

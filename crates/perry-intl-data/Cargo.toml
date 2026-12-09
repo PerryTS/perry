@@ -13,7 +13,8 @@ path = "src/lib.rs"
 
 [features]
 default = []
-full = []
+full = ["display-names"]
+display-names = []
 collation = ["dep:icu_collator", "dep:icu_collections", "dep:icu_locale_fallback", "dep:icu_provider", "dep:zerovec", "icu_provider/baked"]
 
 [dependencies]

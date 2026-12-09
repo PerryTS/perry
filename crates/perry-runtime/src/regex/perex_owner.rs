@@ -98,6 +98,7 @@ unsafe fn install_cache<'a>(cell: *mut ProgramCell, words: usize) -> &'a mut [u3
         // word before it reads it, so new storage is only reset (one word),
         // not zeroed: the collector never reads a leaf's payload.
         perex::dfa::reset(storage);
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*cell).dfa) as *const u64);
         // GC_STORE_AUDIT(BARRIERED): the cell's one traced edge; the barrier follows.
         std::ptr::addr_of_mut!((*cell).dfa).write(leaf);
         crate::gc::runtime_write_barrier_gc_slot(
@@ -367,6 +368,9 @@ impl<'scope> GcProgram<'scope> {
         // stay current for the whole store.
         self.root.with_const_ptr::<u8, _>(|program| {
             receiver.with_mut_ptr::<super::RegExpData, _>(|receiver| unsafe {
+                crate::gc::satb_pre_store(
+                    std::ptr::addr_of!((*receiver).perex_program) as *const u64
+                );
                 (*receiver).perex_program = program;
                 crate::gc::runtime_write_barrier_gc_slot(
                     receiver as usize,
@@ -748,10 +752,6 @@ impl super::perex_runtime::PollRoots for InPlace {
             // drops last; they are only read through `self`.
             let scope: &'static RuntimeHandleScope = unsafe { &*(scope as *const _) };
             let input = scope.root_string_ptr(self.input.get());
-            // The binding now outlives a collecting action, so it takes the
-            // sharing rule `HeapSubject::new` takes: no unique-owner append
-            // may mutate these bytes until it ends.
-            input.with_mut_ptr::<StringHeader, _>(|s| crate::string::js_string_addref(s));
             self.rooted.set(Some(Rooted {
                 receiver: scope.root_raw_const_ptr(self.receiver.get()),
                 cell: scope.root_raw_const_ptr(self.cell.get()),
@@ -858,7 +858,6 @@ impl<'scope> HeapSubject<'scope> {
         if root.with_const_ptr::<StringHeader, _>(|ptr| ptr.is_null()) {
             return Err(OwnerError::Missing);
         }
-        root.with_mut_ptr::<StringHeader, _>(|ptr| crate::string::js_string_addref(ptr));
         Ok(Self {
             root,
             byte_window: None,

@@ -101,7 +101,10 @@ console.log(diagnostics[0].code); // TOP
 }
 
 #[test]
-fn unknown_computed_read_stays_unproven() {
+fn unknown_computed_read_is_decided_per_receiver() {
+    // The any-key read sees the closed key sets of its receivers: each
+    // `.code` receiver is a `Diagnostic` (own data), a string (absent) or
+    // `undefined` (TypeError): OwnDataOrAbsent.
     check(
         r#"
 node.additionalSyntacticDiagnostics = diagnostics;
@@ -109,7 +112,7 @@ console.log(node[process.argv[3] ?? "other"][0].code); // COMPUTED
 "#,
         "// COMPUTED",
         "code",
-        false,
+        true,
     );
 }
 

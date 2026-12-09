@@ -1,0 +1,288 @@
+//! An HTTP server's extensible shape and its listening callback.
+use super::*;
+
+#[test]
+fn http_server_stores_keep_the_program_object_known() {
+    let pf = facts(
+        r#"
+        import * as http from "node:http";
+        class Payload { value = 0; }
+        const obj = new Payload();
+        const server: any = http.createServer();
+        server.headersTimeout = 20000;
+        server.custom = obj;
+        obj.value = 7;
+        console.log(server.custom.value);
+    "#,
+    );
+    let at = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == "value" && s.access.is_store())
+        .max_by_key(|site| site.byte_offset)
+        .expect("store on the payload");
+    assert!(matches!(at.verdict, crate::Verdict::T0Mono), "{at:?}");
+    assert!(at.fixed_shape && !at.top, "{at:?}");
+    assert_eq!(at.receivers, ["t.ts:Payload"], "{at:?}");
+    let custom = site(&pf, "custom");
+    assert!(!custom.top && !custom.receivers.is_empty(), "{custom:?}");
+}
+
+#[test]
+fn listen_calls_the_callback_on_its_server_with_zero_arguments() {
+    let pf = facts(
+        r#"
+        import * as http from "node:http";
+        class Result { tag: any; arg: any; }
+        class Marker { value = 1; }
+        const result = new Result();
+        const server: any = http.createServer();
+        server.marker = new Marker();
+        server.listen(0, "127.0.0.1", function (this: any, first: any) {
+            result.tag = this.marker;
+            result.arg = first;
+        });
+        console.log(result.tag, result.arg);
+    "#,
+    );
+    let result = tmpl(&pf, "Result");
+    let tag = &field(result, "tag").kind;
+    assert!(
+        !tag.top && tag.objs.iter().any(|o| o.ends_with(":Marker")),
+        "{tag:?}"
+    );
+    let arg = &field(result, "arg").kind;
+    assert!(!arg.top && arg.objs.is_empty(), "{arg:?}");
+    assert_eq!(arg.prims, crate::model::prim::UNDEF, "{arg:?}");
+}
+
+#[test]
+fn listen_registers_only_a_final_callable_through_the_receiver() {
+    let pf = facts(
+        r#"
+        import * as http from "node:http";
+        class Result { receiver: any; first: any; }
+        class ReceiverMarker {}
+        class Earlier {}
+        class Last {}
+        const out = new Result();
+        const server: any = http.createServer();
+        server.marker = new ReceiverMarker();
+        server.once = function (this: any, event: any, listener: any) {
+            out.receiver = this.marker;
+            listener();
+        };
+        function earlier() { out.first = new Earlier(); }
+        function last() { out.first = new Last(); }
+        server.listen(...[earlier, 0], last);
+        server.listen(...[earlier, last]);
+        server.listen(earlier, 0);
+        console.log(out.receiver, out.first);
+    "#,
+    );
+    let result = tmpl(&pf, "Result");
+    let receiver = &field(result, "receiver").kind;
+    assert!(
+        !receiver.top && receiver.objs.iter().any(|o| o.ends_with(":ReceiverMarker")),
+        "{receiver:?}"
+    );
+    let first = &field(result, "first").kind;
+    assert!(
+        !first.top && first.objs.len() == 1 && first.objs[0].ends_with(":Last"),
+        "{first:?}"
+    );
+}
+
+#[test]
+fn listen_without_a_callable_skips_the_once_getter() {
+    let pf = facts(
+        r#"
+        import * as http from "node:http";
+        class Result { read: any; }
+        class Read {}
+        const result = new Result();
+        const server: any = http.createServer();
+        Object.defineProperty(server, "once", { get() {
+            result.read = new Read();
+            return function () {};
+        } });
+        server.listen(0);
+        console.log(result.read);
+    "#,
+    );
+    let read = &field(tmpl(&pf, "Result"), "read").kind;
+    assert!(
+        !read.top && read.objs.is_empty() && read.prims == crate::model::prim::UNDEF,
+        "{read:?}"
+    );
+}
+
+/// S5 F9: the runtime emits 'request' through the server's own `emit` with
+/// the request node constructs from the server's IncomingMessage slot and
+/// the response it constructs with that request: the handler gets both,
+/// with `this` = the server, and no unknown value.
+#[test]
+fn create_server_handler_gets_the_constructed_request_and_response() {
+    let pf = facts(
+        r#"
+        import * as http from "node:http";
+        class Result { method: any; url: any; status: any; tag: any; same: any; req: any; }
+        class Marker { value = 1; }
+        const result = new Result();
+        const server: any = http.createServer(function (this: any, req: any, res: any) {
+            result.method = req.method;
+            result.url = req.url;
+            result.status = res.statusCode;
+            result.tag = this.marker;
+            result.same = res.req === req;
+            result.req = res.req;
+        });
+        server.marker = new Marker();
+        console.log(result.method, result.url, result.status, result.tag, result.same);
+    "#,
+    );
+    let result = tmpl(&pf, "Result");
+    for key in ["method", "url"] {
+        let k = &field(result, key).kind;
+        assert!(
+            !k.top && k.objs.is_empty() && k.prims & crate::model::prim::STR != 0,
+            "{key}: {k:?}"
+        );
+    }
+    let status = &field(result, "status").kind;
+    assert!(
+        !status.top && status.objs.is_empty() && status.prims & crate::model::prim::NUM != 0,
+        "{status:?}"
+    );
+    let tag = &field(result, "tag").kind;
+    assert!(
+        !tag.top && tag.objs.iter().any(|o| o.ends_with(":Marker")),
+        "{tag:?}"
+    );
+    let req = &field(result, "req").kind;
+    assert!(
+        !req.top && (!req.objs.is_empty() || req.builtin_objs > 0),
+        "{req:?}"
+    );
+}
+
+/// S5 F5: the server's IncomingMessage option class is constructed (its
+/// constructor runs), as node's `new server[kIncomingMessage](socket)`.
+#[test]
+fn create_server_constructs_the_incoming_message_option_class() {
+    let pf = facts(
+        r#"
+        import * as http from "node:http";
+        class Result { mine: any; url: any; }
+        const result = new Result();
+        class Req extends http.IncomingMessage {
+            mine: any;
+            constructor(socket: any) { super(socket); this.mine = 1; }
+        }
+        http.createServer({ IncomingMessage: Req }, (req: any) => {
+            result.mine = req.mine;
+            result.url = req.url;
+        });
+        console.log(result.mine, result.url);
+    "#,
+    );
+    let result = tmpl(&pf, "Result");
+    let mine = &field(result, "mine").kind;
+    assert!(
+        !mine.top && mine.prims & crate::model::prim::NUM != 0,
+        "{mine:?}"
+    );
+    let url = &field(result, "url").kind;
+    assert!(
+        !url.top && url.prims & crate::model::prim::STR != 0,
+        "{url:?}"
+    );
+}
+
+/// S5 F11: a program `emit` on the server is what the runtime calls.
+#[test]
+fn create_server_requests_reach_a_program_emit() {
+    let pf = facts(
+        r#"
+        import * as http from "node:http";
+        class Result { event: any; req: any; }
+        const result = new Result();
+        const server: any = http.createServer();
+        server.emit = function (event: any, req: any) {
+            result.event = event;
+            result.req = req;
+            return true;
+        };
+        console.log(result.event, result.req);
+    "#,
+    );
+    let result = tmpl(&pf, "Result");
+    let event = &field(result, "event").kind;
+    assert!(
+        !event.top && event.prims & crate::model::prim::STR != 0,
+        "{event:?}"
+    );
+    let req = &field(result, "req").kind;
+    assert!(
+        !req.top && (!req.objs.is_empty() || req.builtin_objs > 0),
+        "{req:?}"
+    );
+}
+
+/// S5 F5 base: the option class constructed by the program runs its
+/// constructor chain through the realm constructor (super) and keeps its
+/// own writes.
+#[test]
+fn program_new_of_an_incoming_message_subclass_keeps_its_fields() {
+    let pf = facts(
+        r#"
+        import * as http from "node:http";
+        import * as net from "node:net";
+        class Result { mine: any; }
+        const result = new Result();
+        class Req extends http.IncomingMessage {
+            mine: any;
+            constructor(socket: any) { super(socket); this.mine = 1; }
+        }
+        const r = new Req(new net.Socket());
+        result.mine = r.mine;
+        console.log(result.mine);
+    "#,
+    );
+    let result = tmpl(&pf, "Result");
+    let mine = &field(result, "mine").kind;
+    assert!(
+        !mine.top && mine.prims & crate::model::prim::NUM != 0,
+        "{mine:?}"
+    );
+}
+
+/// S5 F12: `req.headers` is the getter's lazily made dictionary
+/// (`_addHeaderLine` fills it), never unknown; the response the runtime
+/// constructs reads it (`req.headers.te`) without a ⊤.
+#[test]
+fn create_server_request_headers_are_the_getter_dictionary() {
+    let pf = facts(
+        r#"
+        import * as http from "node:http";
+        class Result { headers: any; agent: any; }
+        const result = new Result();
+        http.createServer((req: any, res: any) => {
+            result.headers = req.headers;
+            result.agent = req.headers["user-agent"];
+        });
+        console.log(result.headers, result.agent);
+    "#,
+    );
+    let result = tmpl(&pf, "Result");
+    let headers = &field(result, "headers").kind;
+    assert!(
+        !headers.top && headers.builtin_objs + headers.objs.len() > 0,
+        "{headers:?}"
+    );
+    let agent = &field(result, "agent").kind;
+    assert!(
+        !agent.top && agent.prims & crate::model::prim::STR != 0,
+        "{agent:?}"
+    );
+}

@@ -1,0 +1,1 @@
+Internal: the thread-exit custody gate matches the tree again (the arena region pins are re-audited for the in-band block metadata, three counters it discharges itself lose their entries, the host, agent, cluster, CLDR and WebSocket slots that hold no arena address have verdicts, and two `thread_local!` blocks are spelled so the scanner sees them as thread-local).

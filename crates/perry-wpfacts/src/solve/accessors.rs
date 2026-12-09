@@ -91,7 +91,18 @@ impl Model {
         }
         // A getter the realm declares on a realm prototype of the chain
         // (`builtins::realm_proto_getter`) runs with the receiver as `this`.
-        if let Key::Named(a) = key {
+        // A computed key runs each declared getter whose key it may name.
+        let getter_keys = match (key, act) {
+            (Key::Named(a), _) => vec![a],
+            (Key::Any(_), ChainAct::Load(..) | ChainAct::Call(_)) => {
+                let keys = self.with_b(|m| builtins::realm_proto_getter_keys(m, holder));
+                keys.into_iter()
+                    .filter(|&a| self.key_may_name(key, a))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        for a in getter_keys {
             if let Some(e) = builtins::realm_proto_getter(self, holder, a) {
                 match act {
                     ChainAct::Load(dst, _) => {
@@ -105,6 +116,8 @@ impl Model {
                     ChainAct::Store(..) | ChainAct::Lookup { .. } => {}
                 }
             }
+        }
+        if let Key::Named(a) = key {
             if let ChainAct::Store(src, region) = act {
                 self.realm_setter_hit(origin, holder, a, src, region);
             }
@@ -415,7 +428,11 @@ impl Model {
                 None => {
                     let recv = self.node_l("acc-call-this");
                     let arg = self.node_l("acc-call-arg");
-                    let ret = self.node_l(if setter { "acc-call-setret" } else { "acc-call-ret" });
+                    let ret = self.node_l(if setter {
+                        "acc-call-setret"
+                    } else {
+                        "acc-call-ret"
+                    });
                     let region = self.node_l("acc-call-raise");
                     let call = self.calls.len() as CallId;
                     self.calls.push(CallSite {
@@ -585,6 +602,39 @@ impl Model {
         }
         self.acc_group(t, Key::Named(a));
         self.group_hit(t, t, Key::Named(a), ChainAct::Load(dst, self.thrown));
+    }
+
+    /// A native birth may arrive after an earlier use of the same template.
+    /// Publish its declared half and replay any walks that already reached it.
+    pub(crate) fn install_birth_accessor(
+        &mut self,
+        holder: Tok,
+        key: Atom,
+        f: Tok,
+        setter: bool,
+        enumerable: bool,
+    ) {
+        if let Some(tm) = self.tmpl_of(holder) {
+            let keys = &mut self.tmpls[tm as usize].accessor_keys;
+            if !keys.contains(&key) {
+                keys.push(key);
+                self.flush_shadowed_classes(&[tm]);
+            }
+        }
+        if enumerable {
+            let n = self.field_r(holder, key);
+            self.enum_key_mark(n, holder, key);
+        }
+        let halves = self.accessors.entry((holder, key)).or_default();
+        let side = if setter { &mut halves.1 } else { &mut halves.0 };
+        if !side.contains(&f) {
+            side.push(f);
+            let keys = self.accessor_keys.entry(holder).or_default();
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+            self.accessor_installed(holder, key, f, setter, true);
+        }
     }
 
     /// Accessor `f` was installed on (holder, key) while solving. With

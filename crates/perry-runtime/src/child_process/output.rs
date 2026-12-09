@@ -146,6 +146,10 @@ pub(crate) fn cp_decode_status(status: &std::process::ExitStatus) -> CpExit {
 /// Map a spawn-failure `io::Error` to the Node errno-style `code` string: libuv's
 /// name for the OS errno.
 pub(crate) fn cp_io_error_code(e: &std::io::Error) -> &'static str {
+    // An embedded agent's host declined a spawn of its own executable.
+    if e.kind() == std::io::ErrorKind::Unsupported {
+        return "ENOTSUP";
+    }
     crate::io_error::io_error_code(e)
 }
 

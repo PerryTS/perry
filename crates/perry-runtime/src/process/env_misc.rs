@@ -168,6 +168,16 @@ static KEEP_PROCESS_RUN_EXIT_SEQUENCE: extern "C" fn() = js_process_run_exit_seq
 /// Terminate without running process-wide cleanup after thread-local GC state
 /// has been torn down.
 fn terminate_without_atexit(exit_code: i32) -> ! {
+    // An embedded agent ends, never its host (only an exit off the agent's
+    // own thread gets this far; it is reported and aborts).
+    if crate::agent_state::active() {
+        crate::agent_state::end_agent_here(exit_code);
+        crate::agent_state::terminate_agent(
+            exit_code,
+            crate::agent_state::PERRY_AGENT_FATAL_RUNTIME,
+            &format!("process exit ({exit_code}) requested off the agent's thread"),
+        );
+    }
     #[cfg(any(unix, windows))]
     crate::source_read_count::report_before_immediate_exit();
     crate::object::layout_desc::family_diag_report_before_immediate_exit();
@@ -319,8 +329,15 @@ fn throw_exit_code_range_error(n: f64) -> ! {
 /// process.abort() -> never. Raises SIGABRT (no clean shutdown). Matches
 /// Node's behavior — atexit handlers and other shutdown logic are skipped.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_process_abort() {
+pub extern "C-unwind" fn js_process_abort() {
     crate::process::worker_restrictions::ensure_worker_operation_allowed("abort");
+    if crate::agent_state::active() {
+        crate::agent_state::report_fatal(
+            crate::agent_state::PERRY_AGENT_FATAL_ABORT,
+            "process.abort() called",
+        );
+        crate::agent_state::end_agent_here(134);
+    }
     #[cfg(unix)]
     unsafe {
         libc::abort();
@@ -629,7 +646,7 @@ extern "C" fn process_warning_callback(
     let detail = warning_value_to_string(js_closure_get_capture_f64(closure, 2));
     let hint = warning_value_to_string(js_closure_get_capture_f64(closure, 3));
 
-    let mut stderr = std::io::stderr().lock();
+    let mut stderr = crate::agent_state::stdio::stderr().lock();
     let _ = writeln!(stderr, "{line}");
     if !detail.is_empty() {
         let _ = writeln!(stderr, "{detail}");
@@ -1629,9 +1646,8 @@ pub extern "C" fn js_process_memory_usage() -> f64 {
 
     let rss = get_rss_bytes();
 
-    // Use the existing per-thread heap walk: views contribute no backing,
-    // and malloc-owned backing is already part of malloc bytes.
-    let memory = crate::gc::heap_stats();
+    // Counters kept at the birth and release of native storage: no heap walk.
+    let (external, array_buffers) = crate::gc::memory_usage_external();
 
     // Allocate object with 5 fields
     crate::object::runtime_layouts::runtime_record!(obj, RECORD_Q439_0);
@@ -1641,14 +1657,8 @@ pub extern "C" fn js_process_memory_usage() -> f64 {
     obj.set(0, JSValue::from_bits((rss as f64).to_bits()));
     obj.set(1, JSValue::from_bits((heap_total as f64).to_bits()));
     obj.set(2, JSValue::from_bits((heap_used as f64).to_bits()));
-    obj.set(
-        3,
-        JSValue::from_bits((memory.external_bytes as f64).to_bits()),
-    );
-    obj.set(
-        4,
-        JSValue::from_bits((memory.array_buffer_bytes as f64).to_bits()),
-    );
+    obj.set(3, JSValue::from_bits((external as f64).to_bits()));
+    obj.set(4, JSValue::from_bits((array_buffers as f64).to_bits()));
 
     // Return as NaN-boxed pointer (convert bits to f64)
     f64::from_bits(JSValue::pointer(obj.finish() as *const u8).bits())

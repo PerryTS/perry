@@ -1447,8 +1447,8 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                         object: Box::new(object_expr),
                         property: property_name,
                     });
-                } else if matches!(module_name.as_str(), "http" | "https")
-                    && matches!(class_name.as_str(), "HttpServer" | "HttpsServer")
+                } else if module_name == "https"
+                    && class_name == "HttpsServer"
                     && matches!(
                         property_name.as_str(),
                         "listen"
@@ -1763,14 +1763,6 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                             // perry-ext-http (Phase 1 returns the
                             // stored numeric default; Phase 2 will reflect
                             // the live hyper accept-loop state).
-                            | ("HttpServer", "listening")
-                            | ("HttpServer", "headersTimeout")
-                            | ("HttpServer", "keepAliveTimeout")
-                            | ("HttpServer", "keepAliveTimeoutBuffer")
-                            | ("HttpServer", "requestTimeout")
-                            | ("HttpServer", "timeout")
-                            | ("HttpServer", "maxHeadersCount")
-                            | ("HttpServer", "maxRequestsPerSocket")
                             | ("HttpsServer", "listening")
                             | ("HttpsServer", "headersTimeout")
                             | ("HttpsServer", "keepAliveTimeout")

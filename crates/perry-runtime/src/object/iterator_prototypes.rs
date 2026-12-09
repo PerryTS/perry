@@ -376,7 +376,7 @@ fn build_iterator_prototypes() {
     // intrinsic builders (#7251).
     let _no_move = crate::gc::GcSuppressScope::new();
     // Shared %IteratorPrototype% — carries [Symbol.iterator] returning `this`.
-    let shared = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "%IteratorPrototype%", members = { [Symbol.iterator]; [Symbol.toStringTag] = "Iterator", attrs = writable | enumerable | configurable; }; } };
+    let shared = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "%IteratorPrototype%", members = { [Symbol.iterator]; constructor = accessor(get = "%IteratorPrototype%.constructor.<get>", set = "%IteratorPrototype%.constructor.<set>"); [Symbol.toStringTag] = "Iterator", attrs = writable | enumerable | configurable; map; filter; take; drop; flatMap; reduce; toArray; forEach; some; every; find; join; includes; [Symbol.dispose]; }; } };
     // SAFETY: the keyless newborn, unexposed, in this no-move window.
     unsafe { crate::object::shapes::stamp_born_prototype_root(shared) };
     if shared.is_null() {
@@ -409,7 +409,7 @@ fn build_iterator_prototypes() {
         shared,
     );
     let regexp_string_proto = build_family_proto(
-        crate::fn_info!(regexp_string_iterator_next_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::codegen_abi::FN_PERMANENT_IMAGE)),
+        crate::fn_info!(#[realm("%RegExpStringIteratorPrototype%.next")] export crate::object::iterator_prototypes::regexp_string_iterator_next_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::codegen_abi::FN_PERMANENT_IMAGE)),
         "RegExp String Iterator",
         shared,
     );
@@ -503,7 +503,7 @@ fn build_family_proto(
     tag: &str,
     shared: *mut ObjectHeader,
 ) -> *mut ObjectHeader {
-    let proto = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "%ArrayIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "Array Iterator", attrs = writable | enumerable | configurable; }, never_move = true; "%MapIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "Map Iterator", attrs = writable | enumerable | configurable; }, never_move = true; "%SetIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "Set Iterator", attrs = writable | enumerable | configurable; }, never_move = true; "%StringIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "String Iterator", attrs = writable | enumerable | configurable; }, never_move = true; } };
+    let proto = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "%ArrayIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "Array Iterator", attrs = writable | enumerable | configurable; }, never_move = true; "%MapIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "Map Iterator", attrs = writable | enumerable | configurable; }, never_move = true; "%SetIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "Set Iterator", attrs = writable | enumerable | configurable; }, never_move = true; "%StringIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "String Iterator", attrs = writable | enumerable | configurable; }, never_move = true; "%RegExpStringIteratorPrototype%", extends = "%IteratorPrototype%", members = { next; [Symbol.toStringTag] = "RegExp String Iterator", attrs = writable | enumerable | configurable; }, never_move = true; } };
     // SAFETY: the keyless newborn, unexposed, in this no-move window.
     unsafe { crate::object::shapes::stamp_born_prototype_root(proto) };
     if proto.is_null() {
@@ -614,7 +614,9 @@ pub(crate) fn iterator_prototype_for_class_id(class_id: u32) -> Option<f64> {
         crate::string::STRING_ITERATOR_CLASS_ID => &STRING_ITERATOR_PROTOTYPE_PTR,
         crate::regex::REGEXP_STRING_ITERATOR_CLASS_ID => &REGEXP_STRING_ITERATOR_PROTOTYPE_PTR,
         crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID => &ITERATOR_HELPER_PROTOTYPE_PTR,
-        crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID => &URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR,
+        crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID => {
+            &URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR
+        }
         _ => return None,
     };
     let ptr = slot.load(Ordering::Acquire);
@@ -673,7 +675,9 @@ pub(crate) fn attach_iterator_prototype(obj_ptr: *mut ObjectHeader, class_id: u3
         crate::string::STRING_ITERATOR_CLASS_ID => &STRING_ITERATOR_PROTOTYPE_PTR,
         crate::regex::REGEXP_STRING_ITERATOR_CLASS_ID => &REGEXP_STRING_ITERATOR_PROTOTYPE_PTR,
         crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID => &ITERATOR_HELPER_PROTOTYPE_PTR,
-        crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID => &URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR,
+        crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID => {
+            &URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR
+        }
         _ => return,
     };
     let proto_ptr = slot.load(Ordering::Acquire);
@@ -706,7 +710,9 @@ pub(crate) fn native_iterator_method_info(family: u32) -> &'static crate::closur
             1 => crate::fn_info!(array_iterator_next_thunk, 1; with_declared(0), with_flags(FLAGS)),
             2 => crate::fn_info!(map_iterator_next_thunk, 1; with_declared(0), with_flags(FLAGS)),
             3 => crate::fn_info!(set_iterator_next_thunk, 1; with_declared(0), with_flags(FLAGS)),
-            4 => crate::fn_info!(string_iterator_next_thunk, 1; with_declared(0), with_flags(FLAGS)),
+            4 => {
+                crate::fn_info!(string_iterator_next_thunk, 1; with_declared(0), with_flags(FLAGS))
+            }
             _ => super::throw_object_type_error(b"Unknown native iterator prototype family"),
         }
     }

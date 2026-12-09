@@ -164,9 +164,9 @@ mod tests {
         let _global = crate::gc::global_side_table_test_lock();
         let dir =
             std::env::temp_dir().join(format!("perry_fs_read_failure_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        crate::agent_state::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("ok.txt");
-        std::fs::write(&file, b"hello").unwrap();
+        crate::agent_state::fs::write(&file, b"hello").unwrap();
         let missing = dir.join("missing.txt");
         let path_value = |path: &std::path::Path| {
             let path = path.to_str().unwrap();
@@ -194,7 +194,7 @@ mod tests {
             .ok()
             .expect("a regular file reads");
         assert_eq!(bytes, b"hello");
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::agent_state::fs::remove_dir_all(&dir);
     }
 }
 

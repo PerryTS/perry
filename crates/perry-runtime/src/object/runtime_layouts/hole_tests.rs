@@ -66,7 +66,7 @@ const OPT: u8 = crate::object::key_attrs::ENTRY_OPTIONAL;
 
 // Optional first and third keys, slot = position.
 runtime_layout!(
-    HOLEY,
+    HOLEY, untyped,
     0x7f000011,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -75,7 +75,7 @@ runtime_layout!(
 
 // The same keys with permuted slots: a's slot is 3, c's slot is 0.
 runtime_layout!(
-    HOLEY_PERMUTED,
+    HOLEY_PERMUTED, untyped,
     0x7f000012,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -85,6 +85,7 @@ runtime_layout!(
 // No optional key: must keep every fast lane.
 runtime_layout!(
     SOLID,
+    untyped,
     0x7f000013,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -132,7 +133,7 @@ const DEFINED: u8 = OPT
     | crate::object::key_attrs::ENTRY_NON_ENUMERABLE
     | crate::object::key_attrs::ENTRY_NON_CONFIGURABLE;
 runtime_layout!(
-    DEFINED_HOLE,
+    DEFINED_HOLE, untyped,
     0x7f000018,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -140,7 +141,7 @@ runtime_layout!(
 );
 
 runtime_layout!(
-    LITERAL_OPTIONAL,
+    LITERAL_OPTIONAL, untyped,
     0x7f000014,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -1163,7 +1164,7 @@ runtime_atom!(H_LATE, "holes_late", "686f6c65735f6c617465");
 // iterator key, then a key a store site declares ahead of its first store
 // (optional, its slot born holding the hole).
 runtime_layout!(
-    ARRAY_LATE,
+    ARRAY_LATE, untyped,
     0x7f000017,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -1273,6 +1274,10 @@ fn a_defined_hole_fill_keeps_the_field_guard_bit_clear() {
         (*crate::gc::header_from_trusted_user_ptr(obj.cast()))._reserved
             & crate::gc::OBJ_FLAG_HAS_DESCRIPTORS
     };
+    // The birth writes the required key first, as every program birth does
+    // (R-HOLES-TRAIL: the list is trailing, so a fill of `holes_b` is in
+    // order only once `holes_a` is present).
+    object.with_mut_ptr(|obj: *mut ObjectHeader| js_object_set_field_by_name(obj, H_A.string, 1.0));
     let word = object.with_const_ptr(|obj: *const ObjectHeader| unsafe {
         assert_eq!(descriptor_bit(obj), 0, "born without the bit");
         assert_absent_own(obj as *mut ObjectHeader, &H_B);
@@ -1326,10 +1331,16 @@ fn an_out_of_order_optional_fill_steps_to_the_fill_last_sibling() {
             let words = [&first, &second].map(|object| {
                 object.with_mut_ptr(|obj: *mut ObjectHeader| {
                     js_object_set_field_by_name(obj, H_C.string, 3.0);
-                    soft!(!crate::object::overflow::has_overflow(obj), "c: no overflow");
+                    soft!(
+                        !crate::object::overflow::has_overflow(obj),
+                        "c: no overflow"
+                    );
                     assert_order(obj, &["holes_b", "holes_d", "holes_c"]);
                     js_object_set_field_by_name(obj, H_A.string, 1.0);
-                    soft!(!crate::object::overflow::has_overflow(obj), "a: no overflow");
+                    soft!(
+                        !crate::object::overflow::has_overflow(obj),
+                        "a: no overflow"
+                    );
                     assert_order(obj, &["holes_b", "holes_d", "holes_c", "holes_a"]);
                     soft_eq!(get(obj, &H_A), 1.0f64.to_bits());
                     soft_eq!(get(obj, &H_B), 2.0f64.to_bits());

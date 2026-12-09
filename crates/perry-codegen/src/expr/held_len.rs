@@ -67,10 +67,7 @@ pub(crate) fn enabled() -> bool {
 
 /// Local `id` has a stable length by the facts: `Some(front)`.
 pub(crate) fn stable(ctx: &FnCtx<'_>, id: u32) -> Option<bool> {
-    if !enabled()
-        || ctx.wpfacts_off
-        || super::typed_feedback_emission_enabled()
-    {
+    if !enabled() || ctx.wpfacts_off || super::typed_feedback_emission_enabled() {
         return None;
     }
     ctx.wpfacts.stable_length_locals.get(&id).copied()

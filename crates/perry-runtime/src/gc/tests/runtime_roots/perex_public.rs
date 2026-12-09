@@ -17,7 +17,6 @@ pub(super) fn register_host_roots() {
     // The isolation guard removes the production registry. Restore both the
     // transient handles and the metadata families these public operations use.
     register_runtime_handle_root_scanner_for_tests();
-    gc_register_mutable_root_scanner(crate::array::scan_template_raw_roots_mut);
     // gc_init registers this in production. The isolation guard clears that
     // registry, so restore the intrinsic-address rewrites before callbacks
     // access arrays/objects after a protected copying collection.

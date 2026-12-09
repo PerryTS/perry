@@ -1,0 +1,1 @@
+- native hosts: install the runtime console dispatch bucket where the global console is read (console.log in a worker image no longer throws 'not supported')

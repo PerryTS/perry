@@ -5,11 +5,16 @@
 //! host table (`members::realm_entry`). The interpreter of a declaration
 //! (`builtins::effects::run_native`) runs a host member as it runs a
 //! realm native; the host-only forms (pools, `is`, `fresh_by_tag`, `global`,
-//! `spread`, births) are `effects`'. With no manifest there is no host
+//! `spread`, births) are `effects`'; an interface object's [[Construct]]
+//! is `construct`'s. With no manifest there is no host
 //! table and every lookup is perry's alone.
 
+pub(crate) mod construct;
 pub(crate) mod effects;
 pub(crate) mod format;
+pub(crate) mod instance_own;
+pub(crate) mod legacy;
+pub(crate) mod member_store;
 pub mod table;
 pub(crate) mod verdict;
 

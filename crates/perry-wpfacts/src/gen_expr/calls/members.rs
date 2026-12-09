@@ -39,7 +39,15 @@ impl<'a> Gen<'a> {
     pub(crate) fn namespace_member_callee(&mut self, module: &str, method: &str) -> Option<Tok> {
         let identity = crate::builtins::solved_namespace_call(module, method).or_else(|| {
             let bare = module.strip_prefix("node:").unwrap_or(module);
-            crate::builtins::declared_member(&format!("node:{bare}.{method}"))
+            // The member's realm identity: the native the module object's
+            // key holds, which an alias module names under another module
+            // (`util.getCallSites` is `node:sys.getCallSites`, one object).
+            let identity = crate::builtins::node_module_ns(bare)
+                .and_then(|ns| self.m.namespace_property(ns, method))
+                .and_then(|p| p.native);
+            identity
+                .and_then(crate::builtins::declared_member)
+                .or_else(|| crate::builtins::declared_member(&format!("node:{bare}.{method}")))
                 .filter(|e| e.kind != perry_hir::realm_manifest::RealmKind::Constructor)
                 .map(|e| e.name)
                 .or_else(|| {
@@ -70,7 +78,8 @@ impl<'a> Gen<'a> {
     /// declaration.
     pub(crate) fn native_getter_callee(&mut self, module: &str, method: &str) -> Option<Tok> {
         let class = perry_hir::folded_call::native_getter_fold(module, method)?;
-        let e = crate::builtins::declared_proto_getter(&format!("{class}.prototype.{method}.<get>"))?;
+        let e =
+            crate::builtins::declared_proto_getter(&format!("{class}.prototype.{method}.<get>"))?;
         Some(self.m.tok(TokKind::BuiltinFn(Native::Member {
             identity: e.name,
             holder: None,

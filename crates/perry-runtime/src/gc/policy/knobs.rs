@@ -279,8 +279,24 @@ pub(in crate::gc) fn gc_trace_enabled() -> bool {
         return true;
     }
 
-    static CACHED: OnceLock<bool> = OnceLock::new();
-    *crate::once_init::get_or_init(&CACHED, || super::env_flag_enabled("PERRY_GC_TRACE"))
+    *crate::once_init::get_or_init(&GC_TRACE_CACHED, || {
+        super::env_flag_enabled("PERRY_GC_TRACE")
+    })
+}
+
+static GC_TRACE_CACHED: OnceLock<bool> = OnceLock::new();
+
+/// Is `PERRY_GC_TRACE` already known to be off? Reads the cached answer
+/// without resolving it (`false` until [`gc_trace_enabled`] ran once), so a
+/// hit path can test it as one load and leave the first resolution, and the
+/// trace counters, to its general path.
+#[inline(always)]
+pub(in crate::gc) fn gc_trace_known_off() -> bool {
+    #[cfg(test)]
+    if GC_TRACE_TEST_FORCE.with(Cell::get) {
+        return false;
+    }
+    matches!(GC_TRACE_CACHED.get(), Some(false))
 }
 
 #[cfg(test)]

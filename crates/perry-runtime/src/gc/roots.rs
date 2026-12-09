@@ -564,13 +564,26 @@ pub(super) fn register_global_root(root: *mut u64) {
         let _bookkeeping = crate::snap_census::bookkeeping();
         unsafe {
             super::root_words::verify_jsvalue_root_word(*root, "global");
-            runtime_write_barrier_root_nanbox(*root);
         }
     }
     GLOBAL_ROOTS.with(|roots| {
         roots.borrow_mut().push(root);
     });
     crate::snap_census::global_root(root as usize);
+}
+
+/// Forget every module-global root registration whose slot lies in
+/// `[begin, end)`: the slots of an image range the host restored (their
+/// values were reset with the range) or a runtime cell whose value was
+/// forgotten. A later init registers the slot again. Returns how many
+/// registrations were dropped.
+pub(crate) fn forget_global_roots_in(begin: usize, end: usize) -> usize {
+    GLOBAL_ROOTS.with(|roots| {
+        let mut roots = roots.borrow_mut();
+        let before = roots.len();
+        roots.retain(|&slot| !(begin..end).contains(&(slot as usize)));
+        before - roots.len()
+    })
 }
 
 /// Number of registered module-global root slots on this thread (each slot once).
@@ -613,6 +626,9 @@ pub(super) fn mark_stack_roots_unchecked(
     pin_only_old: bool,
 ) -> ConservativeRootTraceStats {
     let mut stats = ConservativeRootTraceStats::default();
+    // The words are gathered first and resolved together: exact membership
+    // parses each arena block a word lands in once (`mark_conservative_words`).
+    let mut words: Vec<u64> = Vec::with_capacity(4096);
     // Capture callee-saved registers into a buffer via setjmp.
     //
     // On Apple platforms the C `setjmp(3)` saves the signal mask via a
@@ -654,11 +670,7 @@ pub(super) fn mark_stack_roots_unchecked(
     }
 
     // Scan the register buffer (covers callee-saved regs: x19-x28 on AArch64, rbx/rbp/r12-r15 on x86_64)
-    for &word in &jmp_buf.0 {
-        if try_mark_conservative_word(word, valid_ptrs, pin_only_old) {
-            stats.root_count += 1;
-        }
-    }
+    words.extend_from_slice(&jmp_buf.0);
 
     // Issue #73: setjmp only captures callee-saved registers. On
     // macOS ARM64 that's x19-x28 + d8-d15 — it misses d0-d7 and
@@ -708,11 +720,7 @@ pub(super) fn mark_stack_roots_unchecked(
             buf = in(reg) fp_regs.as_mut_ptr(),
             options(nostack, preserves_flags),
         );
-        for &word in &fp_regs {
-            if try_mark_conservative_word(word, valid_ptrs, pin_only_old) {
-                stats.root_count += 1;
-            }
-        }
+        words.extend_from_slice(&fp_regs);
     }
 
     // Get stack bounds
@@ -732,177 +740,26 @@ pub(super) fn mark_stack_roots_unchecked(
     #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
     {
         // Fallback: skip stack scan on unsupported architectures
+        stats.root_count = super::mark::mark_conservative_words(&words, pin_only_old, valid_ptrs);
         return stats;
     }
 
     let stack_bottom = get_stack_bottom();
     if stack_bottom == 0 {
-        return stats; // Can't determine stack bounds
+        // Can't determine stack bounds: the registers are all there is.
+        stats.root_count = super::mark::mark_conservative_words(&words, pin_only_old, valid_ptrs);
+        return stats;
     }
 
     // Walk the stack from current SP to stack bottom.
     // Each 8-byte word may be: NaN-boxed pointer, raw I64 heap pointer, return addr, or plain value.
     let mut addr = stack_top;
     while addr < stack_bottom {
-        let word = unsafe { *(addr as *const u64) };
-        if try_mark_conservative_word(word, valid_ptrs, pin_only_old) {
-            stats.root_count += 1;
-        }
+        words.push(unsafe { *(addr as *const u64) });
         addr += 8;
     }
+    stats.root_count = super::mark::mark_conservative_words(&words, pin_only_old, valid_ptrs);
     stats
-}
-
-/// Mark a value if it is a heap pointer — either NaN-boxed OR a raw I64 pointer.
-/// Returns true if newly marked.
-/// This is used for conservative scanning where Perry stores raw I64 pointers (for is_string/
-/// is_array/is_pointer/is_closure vars) alongside NaN-boxed F64 values.
-#[inline]
-/// Conservative-scan variant of `try_mark_value_or_raw` (#5029).
-///
-/// In a MINOR cycle, a conservative stack discovery that lives in the OLD
-/// generation is retained WITHOUT tracing: minors never sweep the old
-/// generation, so the mark is not needed for survival, and `CONS_PINNED`
-/// already excludes the object from every evacuation candidate set. Tracing
-/// it is actively unsound: a stale stack word (a dead frame slot from an
-/// earlier loop iteration) can resurrect a DEAD old object whose slots still
-/// hold pointers into long-swept nursery memory. Once fresh nursery blocks
-/// are allocated over those freed ranges, the resurrected object's slots
-/// alias live young objects; tracing / force-evacuating / rewriting through
-/// them corrupts the heap, and the old-young-edge verifier reports the same
-/// aliases as phantom missing remembered-set edges (the
-/// gc_write_barrier_stress signature: missing_edges=7710 on a dead 256 KB
-/// array backing). A LIVE old object loses nothing here: its real old→young
-/// edges are dirty-page-covered by the write barriers, which is the only
-/// mechanism a minor uses to find them anyway, and precise roots (shadow
-/// stack, module vars, registered scanners) still mark and trace as before.
-///
-/// FULL collections (`pin_only_old == false`) keep the old behavior: the old
-/// sweep frees unmarked old objects, so a stack-only-referenced old object
-/// must be marked for retention there (#4977).
-pub(super) fn try_mark_conservative_word(
-    word: u64,
-    valid_ptrs: &ValidPointerSet,
-    pin_only_old: bool,
-) -> bool {
-    if !pin_only_old {
-        return try_mark_value_or_raw(word, valid_ptrs);
-    }
-
-    // Resolve the candidate exactly like `try_mark_value_or_raw` —
-    // NaN-boxed heap tags first, then the raw-I64 pointer fallback with the
-    // interior-pointer (`enclosing_object`) lookup.
-    let tag = word & TAG_MASK;
-    let target = if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
-        let ptr_val = (word & POINTER_MASK) as usize;
-        if ptr_val == 0 || !valid_ptrs.maybe_contains(ptr_val) || !valid_ptrs.contains(&ptr_val) {
-            return false;
-        }
-        ptr_val
-    } else {
-        if !(0x1000..=0x0000_FFFF_FFFF_FFFF).contains(&word) {
-            return false;
-        }
-        let raw_ptr = word as usize;
-        if !valid_ptrs.maybe_contains(raw_ptr)
-            && raw_ptr.saturating_sub(0x10_0000) > valid_ptrs.range_max
-        {
-            return false;
-        }
-        if valid_ptrs.contains(&raw_ptr) {
-            raw_ptr
-        } else {
-            match valid_ptrs.enclosing_object(raw_ptr) {
-                Some(start) => start,
-                None => return false,
-            }
-        }
-    };
-
-    unsafe {
-        let header = header_from_user_ptr(target as *const u8);
-        if (*header).gc_flags & GC_FLAG_MARKED != 0
-            || super::pin::pinned_counts_as_marked((*header).gc_flags)
-        {
-            return false;
-        }
-        if matches!(
-            crate::arena::classify_heap_generation(target),
-            crate::arena::HeapGeneration::Old
-        ) {
-            // Pin-only retention: not moved, not traced, not marked.
-            return pin_conservative_root_header(header);
-        }
-        (*header).gc_flags |= GC_FLAG_MARKED;
-        push_mark_seed(header);
-    }
-    true
-}
-
-pub(crate) fn try_mark_value_or_raw(word: u64, valid_ptrs: &ValidPointerSet) -> bool {
-    // First try NaN-boxed interpretation (POINTER_TAG / STRING_TAG / BIGINT_TAG)
-    if try_mark_value(word, valid_ptrs) {
-        return true;
-    }
-    // Fallback: treat as raw (non-NaN-boxed) heap pointer.
-    // Perry's is_string/is_array/is_pointer/is_closure locals store raw I64 addresses.
-    // Validate against the known-heap-pointer set to avoid false positives from return addresses
-    // and plain integers. Valid heap pointers are in the lower 48-bit address space and
-    // won't have NaN-boxing tags in upper bits (already rejected above).
-    if super::full_trace::handle_trace_active()
-        && super::full_trace::observe_handle(word, valid_ptrs)
-    {
-        return false;
-    }
-    let raw_ptr_u64 = word;
-    if !(0x1000..=0x0000_FFFF_FFFF_FFFF).contains(&raw_ptr_u64) {
-        return false; // Too small (null/invalid) or has upper bits set (NaN tag or non-address)
-    }
-    let raw_ptr = raw_ptr_u64 as usize;
-    // Heap-range short-circuit: every valid raw heap pointer (object
-    // start OR interior) must lie within [range_min, range_max + max
-    // object size]. The interior-pointer case can land up to one
-    // object-size past `range_max`, so we widen the upper bound by
-    // an absolute slack to keep `enclosing_object` reachable for the
-    // few real interior pointers that exist (`js_array_reduce`'s
-    // `elements_ptr = arr + 8` shape, etc.). The slack is bounded by
-    // the largest GcHeader.size field actually used — Perry's biggest
-    // legitimate single allocation is a class instance with many
-    // string fields, well under 4 KB. Anything larger came from a
-    // pinned arena object (rare; doesn't reach this path) so 1 MB
-    // gives plenty of headroom while still rejecting the typical
-    // mis-tagged stack word.
-    if !valid_ptrs.maybe_contains(raw_ptr)
-        && raw_ptr.saturating_sub(0x10_0000) > valid_ptrs.range_max
-    {
-        return false;
-    }
-    // Try direct match first (pointer to object start).
-    let target = if valid_ptrs.contains(&raw_ptr) {
-        raw_ptr
-    } else {
-        // Issue #73: interior-pointer fallback. Runtime functions like
-        // `js_array_reduce` derive `elements_ptr = arr + 8` and hold
-        // only the interior pointer across user-callback invocations.
-        // A conservative scan that only matches object-start addresses
-        // would miss this, letting the GC sweep the backing array
-        // mid-iteration. Look up the enclosing object and mark that.
-        match valid_ptrs.enclosing_object(raw_ptr) {
-            Some(start) => start,
-            None => return false,
-        }
-    };
-    unsafe {
-        let header = header_from_user_ptr(target as *const u8);
-        if (*header).gc_flags & GC_FLAG_MARKED != 0
-            || super::pin::pinned_counts_as_marked((*header).gc_flags)
-        {
-            return false; // Already marked
-        }
-        (*header).gc_flags |= GC_FLAG_MARKED;
-        push_mark_seed(header);
-    }
-    true
 }
 
 mod stack_bottom;

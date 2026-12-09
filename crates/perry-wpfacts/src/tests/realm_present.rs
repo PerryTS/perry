@@ -16,6 +16,11 @@ const UNDEF: u16 = 0x10;
 
 /// What `x` (stored into `holder.xv`) may hold after `body`: (prims, ⊤, objs).
 fn xv(body: &str) -> (u16, bool, Vec<String>) {
+    xv_with(body, false)
+}
+
+/// `xv`, the program loaded beside an unseen module (`unseen`).
+fn xv_with(body: &str, beside_unseen: bool) -> (u16, bool, Vec<String>) {
     let src = format!(
         r#"
         declare function external(x?: unknown): any;
@@ -25,6 +30,7 @@ fn xv(body: &str) -> (u16, bool, Vec<String>) {
         console.log(holder.xv);
         "#
     );
+    let src = if beside_unseen { unseen(&src) } else { src };
     let pf = facts(&src);
     let fs: Vec<_> = pf
         .templates
@@ -75,13 +81,19 @@ fn a_reachable_write_or_delete_keeps_undefined() {
         "(Math as any).max = undefined; const x: any = Math.max; holder.xv = x;",
         "delete (Math as any).max; const x: any = Math.max; holder.xv = x;",
         "(globalThis as any)[k] = undefined; const x: any = Int8Array; holder.xv = x;",
-        "external()(globalThis); const x: any = Int8Array; holder.xv = x;",
         "const x: any = (globalThis as any).someUndeclared; holder.xv = x;",
     ]
     .into_iter()
     .filter(|b| !maybe_undef(b))
     .collect();
     assert!(bad.is_empty(), "lost undefined: {bad:#?}");
+    // Unknown code handed the global object: `external` (undeclared) is the
+    // unseen module's.
+    let (p, top, _) = xv_with(
+        "external()(globalThis); const x: any = Int8Array; holder.xv = x;",
+        true,
+    );
+    assert!(top || p & UNDEF != 0, "lost undefined beside unknown code");
 }
 
 /// The skin shape: a builtin-valued `then` is callable, so the thenable is

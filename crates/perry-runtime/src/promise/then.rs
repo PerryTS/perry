@@ -11,8 +11,6 @@ use super::*;
 
 #[inline]
 pub(super) unsafe fn store_promise_jsvalue_slot(promise: *mut Promise, slot: *mut f64, value: f64) {
-    // The promise is a second holder of a string value (ends its sole-owner state).
-    crate::string::addref_heap_string_bits(value.to_bits());
     // The caller holds the live promise: its header carries the generation proof.
     crate::gc::runtime_store_resolved_gc_heap_word_slot(
         promise as usize,
@@ -100,7 +98,29 @@ pub extern "C" fn js_promise_new_cross_thread() -> *mut Promise {
     js_promise_new_with_parent_impl(ptr::null_mut(), true)
 }
 
+/// The one place perry creates a Promise: every constructor above, and every
+/// runtime path that mints a promise (async-function results, adoption jobs,
+/// `then` children, `Promise.resolve`/`reject`, combinators, cross-thread
+/// completions), ends here. A native-host-rejections build announces the
+/// birth to the host on this function's only exit, so the host sees the
+/// creation event for a promise before any rejection event can name it,
+/// whichever allocation arm `allocate_promise` took.
 fn js_promise_new_with_parent_impl(parent: *mut Promise, force_malloc: bool) -> *mut Promise {
+    #[allow(unused_variables)]
+    let (promise, parent) = allocate_promise(parent, force_malloc);
+    // Nothing between the allocation's last rooted step and this call can
+    // collect, so both addresses are current.
+    #[cfg(feature = "native-host-rejections")]
+    super::host_rejections::notify_creation(promise, parent);
+    promise
+}
+
+/// Allocates and initialises a Promise. Returns it with the parent's current
+/// address (null when there is none). Announces nothing: its only caller,
+/// `js_promise_new_with_parent_impl`, does, so an early return here cannot
+/// skip the host's creation event.
+#[inline(always)]
+fn allocate_promise(parent: *mut Promise, force_malloc: bool) -> (*mut Promise, *mut Promise) {
     bump(&MT_PROMISE_NEW_COUNT);
     let async_hooks_active = crate::async_hook_slots::promise_hooks_active();
     let lifecycle_hooks_active = async_hooks_active || crate::v8::promise_hooks_active();
@@ -126,7 +146,7 @@ fn js_promise_new_with_parent_impl(parent: *mut Promise, force_malloc: bool) -> 
             (*promise).async_id = ids.async_id;
             (*promise).trigger_async_id = ids.trigger_async_id;
         }
-        return promise;
+        return (promise, ptr::null_mut());
     }
     // Root the parent before allocating the child. The allocation itself may
     // move an arena-resident Promise that predates hook enablement; rooting it
@@ -196,12 +216,10 @@ fn js_promise_new_with_parent_impl(parent: *mut Promise, force_malloc: bool) -> 
             crate::v8::promise_hook_init(promise, parent);
         });
     });
-    #[cfg(feature = "native-host-rejections")]
-    super::host_rejections::notify_creation(
+    (
         promise_handle.get_raw_mut_ptr::<Promise>(),
         parent_handle.get_raw_mut_ptr::<Promise>(),
-    );
-    promise_handle.get_raw_mut_ptr::<Promise>()
+    )
 }
 
 /// Free a Promise (no-op — GC handles deallocation)
@@ -1801,10 +1819,12 @@ pub unsafe fn js_promise_bound_method(_promise: *mut Promise, property: &str) ->
             !_promise.is_null(),
             "native Promise method lookup requires its actual receiver"
         );
-        return Some(crate::object::global_this::host_promise_intrinsics::property(
-            crate::value::js_nanbox_pointer(_promise as i64),
-            property,
-        ));
+        return Some(
+            crate::object::global_this::host_promise_intrinsics::property(
+                crate::value::js_nanbox_pointer(_promise as i64),
+                property,
+            ),
+        );
     }
     if !matches!(property, "then" | "catch" | "finally") {
         return None;

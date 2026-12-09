@@ -45,7 +45,8 @@ fn one_capture_closure_ir() -> String {
         params: Vec::new(),
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 0,
                 name: "x".to_string(),
@@ -53,7 +54,8 @@ fn one_capture_closure_ir() -> String {
                 mutable: true,
                 init: None,
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "f".to_string(),
@@ -120,7 +122,8 @@ fn unboxed_capture_update_ir() -> String {
         params: Vec::new(),
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "f".to_string(),

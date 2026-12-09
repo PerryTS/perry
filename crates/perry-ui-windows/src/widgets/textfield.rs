@@ -103,7 +103,12 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
             // Same face as Text instead of the dialog font (textfieldSetFontSize replaces it).
             let font = super::text::create_font_with_family_pub(14, 400, "Segoe UI");
             if !font.is_invalid() {
-                SendMessageW(hwnd, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(0)));
+                SendMessageW(
+                    hwnd,
+                    WM_SETFONT,
+                    Some(WPARAM(font.0 as usize)),
+                    Some(LPARAM(0)),
+                );
             }
             TEXTFIELD_CALLBACKS.with(|cb| {
                 cb.borrow_mut().insert(handle, callback_ptr);
@@ -277,7 +282,9 @@ pub fn handle_ctlcoloredit(hdc: HDC, child_hwnd: HWND) -> Option<isize> {
                 .unwrap_or(crate::theme::control_background_color().0);
             let mix = |c: f64, shift: u32| {
                 let base = ((under >> shift) & 0xFF) as f64 / 255.0;
-                ((c * a + base * (1.0 - a)) * 255.0).round().clamp(0.0, 255.0) as u32
+                ((c * a + base * (1.0 - a)) * 255.0)
+                    .round()
+                    .clamp(0.0, 255.0) as u32
             };
             let color = mix(r, 0) | (mix(g, 8) << 8) | (mix(b, 16) << 16);
             let brush = BLEND_BRUSHES.with(|m| {

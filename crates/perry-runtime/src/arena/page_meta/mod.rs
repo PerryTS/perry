@@ -1,7 +1,7 @@
 mod region_class;
 pub(crate) use region_class::{
     classify_heap_generation, classify_heap_space_in_range, classify_heap_storage_in_range,
-    classify_region_ownership, uniform_heap_generation,
+    classify_heap_storage_in_range_by, classify_region_ownership, uniform_heap_generation,
 };
 mod maintenance;
 pub(crate) use maintenance::shrink_page_tables;
@@ -216,18 +216,6 @@ pub(crate) struct OldPageMeta {
     pub(crate) dead_object_count: usize,
     pub(crate) pinned_bytes: usize,
     pub(crate) pinned_object_count: usize,
-    pub(crate) dirty_slots: usize,
-    /// Epoch stamp for `dirty_slots` (#6181). `dirty_slots` is a per-cycle
-    /// count that used to be zeroed for every old page at the start of each
-    /// GC cycle by `old_pages_begin_gc_cycle` — an O(number of old pages)
-    /// walk on every minor whose cost grows with old-gen size. Instead of
-    /// the eager reset, each page records the epoch its `dirty_slots` was
-    /// last stamped in; the cycle-start "reset" is now a single O(1) bump of
-    /// the thread-local `OLD_GEN_PAGE_DIRTY_EPOCH`, and a page whose stamp is
-    /// stale reads as zero (`effective_dirty_slots`). Mirrors the
-    /// generation-counter lazy-invalidation pattern in `native_arena.rs`.
-    pub(crate) dirty_slots_epoch: u64,
-    pub(crate) dirty: bool,
     pub(crate) evacuation_eligible: bool,
 }
 
@@ -245,8 +233,6 @@ pub(crate) struct OldPageSummary {
     pub(crate) live_object_count: usize,
     pub(crate) dead_object_count: usize,
     pub(crate) pinned_object_count: usize,
-    pub(crate) dirty_pages: usize,
-    pub(crate) dirty_slots: usize,
     pub(crate) fragmented_pages: usize,
     pub(crate) evacuation_eligible_pages: usize,
 }
@@ -291,12 +277,6 @@ crate::perry_thread_local! {
     pub(crate) static OLD_GEN_RECLAIM_POOLED_BYTES: Cell<usize> = const { Cell::new(0) };
     pub(crate) static OLD_GEN_RECLAIM_RETURNED_BYTES: Cell<usize> = const { Cell::new(0) };
 
-    /// Monotonic per-cycle epoch for old-page `dirty_slots` (#6181). Bumped
-    /// once per GC cycle by `old_pages_begin_gc_cycle` instead of walking every
-    /// old page to zero its `dirty_slots`. Starts at 1 so a freshly allocated
-    /// page (stamp 0, see `StoredPageMeta::default`) reads as having no
-    /// dirty slots. `u64` never wraps in practice (one bump per collection).
-    static OLD_GEN_PAGE_DIRTY_EPOCH: Cell<u64> = const { Cell::new(1) };
 }
 
 #[cfg(test)]
@@ -326,11 +306,6 @@ fn hot_page_generation_cache() -> *mut PageGenerationCacheSet {
 fn hot_page_generations() -> &'static RefCell<PageGenerationMap> {
     // SAFETY: as above, paired with `page_generations_hot_addr`.
     unsafe { &*(crate::tls_hot::hot().page_generations as *const RefCell<PageGenerationMap>) }
-}
-
-#[inline]
-fn old_gen_page_dirty_epoch() -> u64 {
-    OLD_GEN_PAGE_DIRTY_EPOCH.with(|epoch| epoch.get())
 }
 
 #[inline]
@@ -395,10 +370,6 @@ pub(crate) fn unregister_old_block_pages(pages: &[usize]) {
             }
         });
     }
-    // #7187 Phase B: the other place a page's dirty stamp stops existing — the
-    // metadata entry itself is gone. A cached page whose metadata was dropped
-    // is no longer a complete recording, so drop the cache.
-    crate::gc::dirty_page_cache_invalidate();
 }
 
 /// A block's page span is already known: retire canonical chunks without
@@ -419,7 +390,6 @@ pub(crate) fn unregister_old_block_range(first: usize, last: usize) {
             }
         });
     }
-    crate::gc::dirty_page_cache_invalidate();
 }
 
 #[inline]
@@ -490,6 +460,9 @@ pub(crate) fn register_block_with_kind(
         }
         return;
     }
+    // SAFETY: `object_starts` is null or the published pointer of the
+    // block's live metadata; this is the block's space publication.
+    unsafe { super::remembered_slots::sync_remembered_bitmap(object_starts as usize, space) };
     let end = base + size;
     let range = PageGenerationRange {
         base,
@@ -599,6 +572,13 @@ fn retag_block_space_inner(
                     if range.base == base && range.end == end {
                         range.generation = generation;
                         range.space = space;
+                        // SAFETY: as in `register_block_with_kind`.
+                        unsafe {
+                            super::remembered_slots::sync_remembered_bitmap(
+                                range.object_starts as usize,
+                                space,
+                            )
+                        };
                     }
                 }
                 PageGenerationSlot::Multiple(ranges) => {
@@ -606,6 +586,13 @@ fn retag_block_space_inner(
                         if range.base == base && range.end == end {
                             range.generation = generation;
                             range.space = space;
+                            // SAFETY: as in `register_block_with_kind`.
+                            unsafe {
+                                super::remembered_slots::sync_remembered_bitmap(
+                                    range.object_starts as usize,
+                                    space,
+                                )
+                            };
                         }
                     }
                 }
@@ -1059,28 +1046,27 @@ fn classify_heap_space_in_range_uncached(
 /// stores and context snapshot holders record theirs so a copying minor can
 /// find the young ones that died (`arena/owned_stores.rs`). Other types
 /// avoid this metadata write on their bump-allocation path.
+///
+/// The same per-type branch records the other birth fact: a type whose dead
+/// objects owe the sweep per-object work (`gc_type_sweeps_per_object`) marks
+/// its block (`MarkBits::note_per_object_sweep`). Both facts come from one
+/// constant table, so a constant `obj_type` folds the whole test away and a
+/// variable one pays the one load and branch it paid before.
 #[inline(always)]
 pub(crate) fn record_arena_object_start(header_addr: usize, obj_type: u8) {
+    let facts = ARENA_BIRTH_FACTS[obj_type as usize];
+    if facts == 0 {
+        return;
+    }
     #[cfg(target_os = "linux")]
     if obj_type == crate::gc::GC_TYPE_NATIVE_HANDLE {
         super::region::reservation::note_payload_cell(header_addr);
     }
-
-    if !matches!(
-        obj_type,
-        crate::gc::GC_TYPE_MAP
-            | crate::gc::GC_TYPE_SET
-            | crate::gc::GC_TYPE_SYMBOL
-            | crate::gc::GC_TYPE_MAP_STORE
-            | crate::gc::GC_TYPE_SET_STORE
-            | crate::gc::GC_TYPE_ASYNC_SNAPSHOT
-            | crate::gc::GC_TYPE_PROXY
-            | crate::gc::GC_TYPE_ASYNC_RESOURCE_STATE
-            | crate::gc::GC_TYPE_BOX
-            | crate::gc::GC_TYPE_I32_BOX
-            | crate::gc::GC_TYPE_BOOL_BOX
-            | crate::gc::GC_TYPE_SCOPE
-    ) {
+    if facts & BIRTH_SWEEPS_PER_OBJECT != 0 {
+        // SAFETY: `header_addr` was just allocated in a live arena block.
+        unsafe { super::MarkBits::of(header_addr).note_per_object_sweep() };
+    }
+    if facts & BIRTH_RECORDS_START == 0 {
         return;
     }
     let Some((_space, range_base, bitmap)) = classify_heap_space_in_range(header_addr) else {
@@ -1099,6 +1085,79 @@ pub(crate) fn record_arena_object_start(header_addr: usize, obj_type: u8) {
     let bit = slot % u64::BITS as usize;
     unsafe {
         *bitmap.add(word) |= 1u64 << bit;
+    }
+}
+
+/// Birth fact: the header's start is recorded in the object-start bitmap.
+const BIRTH_RECORDS_START: u8 = 1;
+/// Birth fact: a dead object of the type owes the sweep per-object work.
+const BIRTH_SWEEPS_PER_OBJECT: u8 = 2;
+
+/// [`record_arena_object_start`]'s facts per type id.
+const ARENA_BIRTH_FACTS: [u8; 256] = {
+    let mut facts = [0u8; 256];
+    let mut kind = 0usize;
+    while kind < 256 {
+        if records_object_start(kind as u8) {
+            facts[kind] |= BIRTH_RECORDS_START;
+        }
+        if crate::gc::GC_TYPE_PER_OBJECT_SWEEP_BITS[kind >> 3] >> (kind & 7) & 1 != 0 {
+            facts[kind] |= BIRTH_SWEEPS_PER_OBJECT;
+        }
+        kind += 1;
+    }
+    facts
+};
+// The payload-cell note above sits behind the facts test.
+const _: () = assert!(ARENA_BIRTH_FACTS[crate::gc::GC_TYPE_NATIVE_HANDLE as usize] != 0);
+
+/// Types whose headers public pointer validators need as exact starts.
+const fn records_object_start(obj_type: u8) -> bool {
+    matches!(
+        obj_type,
+        crate::gc::GC_TYPE_MAP
+            | crate::gc::GC_TYPE_SET
+            | crate::gc::GC_TYPE_SYMBOL
+            | crate::gc::GC_TYPE_MAP_STORE
+            | crate::gc::GC_TYPE_SET_STORE
+            | crate::gc::GC_TYPE_ASYNC_SNAPSHOT
+            | crate::gc::GC_TYPE_PROXY
+            | crate::gc::GC_TYPE_ASYNC_RESOURCE_STATE
+            | crate::gc::GC_TYPE_BOX
+            | crate::gc::GC_TYPE_I32_BOX
+            | crate::gc::GC_TYPE_BOOL_BOX
+            | crate::gc::GC_TYPE_SCOPE
+    )
+}
+
+/// Forget every recorded object start in `[addr, addr + len)`: the old
+/// free-list rebuild merged the dead cells there into one hole. A bit left
+/// inside the hole would name an interior word of whatever is later placed
+/// across it as an allocation boundary.
+pub(crate) fn clear_arena_object_starts(addr: usize, len: usize) {
+    if len == 0 {
+        return;
+    }
+    let Some((_space, range_base, bitmap)) = classify_heap_space_in_range(addr) else {
+        return;
+    };
+    if bitmap.is_null() || addr < range_base {
+        return;
+    }
+    let mut slot = (addr - range_base) >> super::OBJECT_START_SHIFT;
+    let last = (addr + len - 1 - range_base) >> super::OBJECT_START_SHIFT;
+    while slot <= last {
+        let bit = slot % u64::BITS as usize;
+        let span = (u64::BITS as usize - bit).min(last - slot + 1);
+        let mask = if span == u64::BITS as usize {
+            u64::MAX
+        } else {
+            ((1u64 << span) - 1) << bit
+        };
+        unsafe {
+            *bitmap.add(slot / u64::BITS as usize) &= !mask;
+        }
+        slot += span;
     }
 }
 
@@ -1121,6 +1180,39 @@ pub(crate) fn arena_header_is_object_start(
     let word = slot / u64::BITS as usize;
     let bit = slot % u64::BITS as usize;
     unsafe { *bitmap.add(word) & (1u64 << bit) != 0 }
+}
+
+/// The highest object start at or below `header_addr` and at or above
+/// `floor` in the object-start `bitmap` of the range at `range_base`, read a
+/// bitmap word (64 granules) at a time.
+pub(crate) fn arena_object_start_at_or_below(
+    header_addr: usize,
+    floor: usize,
+    range_base: usize,
+    bitmap: *mut u64,
+) -> Option<usize> {
+    if bitmap.is_null() || header_addr < range_base {
+        return None;
+    }
+    let floor_slot = floor.saturating_sub(range_base) >> super::OBJECT_START_SHIFT;
+    let slot = (header_addr - range_base) >> super::OBJECT_START_SHIFT;
+    let bits = u64::BITS as usize;
+    let mut word = slot / bits;
+    // Bits at or below `slot` in its own word.
+    let mut mask = u64::MAX >> (bits - 1 - slot % bits);
+    loop {
+        let set = unsafe { *bitmap.add(word) } & mask;
+        if set != 0 {
+            let found = word * bits + (bits - 1 - set.leading_zeros() as usize);
+            return (found >= floor_slot)
+                .then(|| range_base + (found << super::OBJECT_START_SHIFT));
+        }
+        if word == 0 || word * bits <= floor_slot {
+            return None;
+        }
+        word -= 1;
+        mask = u64::MAX;
+    }
 }
 
 pub(crate) fn old_object_page_overlaps(
@@ -1575,12 +1667,6 @@ pub(crate) fn old_pages_begin_gc_cycle() {
     // budgeted), so every collection begins with a complete page-objects index
     // and an EMPTY deferral buffer.
     flush_deferred_old_page_registrations();
-    // #6181: the per-page `dirty_slots` reset used to iterate every old page
-    // here (O(old pages) on every minor, growing with old-gen size). It is now
-    // a single epoch bump — a page whose `dirty_slots_epoch` predates the new
-    // epoch reads as zero via `effective_dirty_slots`, and the scan re-stamps
-    // it on first touch this cycle (`old_page_account_dirty_slot`).
-    OLD_GEN_PAGE_DIRTY_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
     OLD_GEN_RECLAIM_REUSABLE_BYTES.with(|bytes| bytes.set(0));
     OLD_GEN_RECLAIM_POOLED_BYTES.with(|bytes| bytes.set(0));
     OLD_GEN_RECLAIM_RETURNED_BYTES.with(|bytes| bytes.set(0));
@@ -1662,39 +1748,6 @@ pub(crate) fn old_page_account_became_never_move(header_addr: usize, total_size:
     });
 }
 
-pub(crate) fn old_page_account_dirty_slot(slot_addr: usize) {
-    if slot_addr == 0 {
-        return;
-    }
-    old_page_account_dirty_slots(generation_page_for_addr(slot_addr), 1);
-}
-
-/// Batched form of [`old_page_account_dirty_slot`] for a run of `count` slots
-/// already known to lie on `page`.
-///
-/// The dirty scan walks contiguous, ascending slot ranges, so ~512 consecutive
-/// slots share one 4 KiB page. Per-slot this was one hash-map probe each; the
-/// counter it maintains is per-page, so the run can be folded into a single
-/// probe. Same epoch semantics as the per-slot form — the first run seen this
-/// cycle re-stamps and starts the count over, later runs on the same page
-/// accumulate (#6181).
-pub(crate) fn old_page_account_dirty_slots(page: usize, count: usize) {
-    if count == 0 {
-        return;
-    }
-    let current_epoch = old_gen_page_dirty_epoch();
-    OLD_GEN_PAGE_META.with(|meta| {
-        if let Some(page_meta) = meta.borrow_mut().get_mut(&page) {
-            if page_meta.dirty_slots_epoch == current_epoch {
-                page_meta.dirty_slots = page_meta.dirty_slots.saturating_add(count);
-            } else {
-                page_meta.dirty_slots_epoch = current_epoch;
-                page_meta.dirty_slots = count;
-            }
-        }
-    });
-}
-
 mod summary;
 pub(crate) use summary::old_page_summary;
 
@@ -1704,12 +1757,11 @@ pub(crate) fn old_page_meta_snapshot() -> Vec<OldPageMeta> {
     // #7624 READER (`OLD_GEN_PAGE_META`): this one drives real policy —
     // `gc/oldgen_defrag.rs` selects evacuation pages from it.
     flush_deferred_old_page_registrations();
-    let current_epoch = old_gen_page_dirty_epoch();
     OLD_GEN_PAGE_META.with(|meta| {
         let mut snapshot = meta
             .borrow()
             .iter()
-            .map(|(page, page_meta)| page_meta.snapshot(page, current_epoch))
+            .map(|(page, page_meta)| page_meta.snapshot(page))
             .collect::<Vec<_>>();
         crate::cold_sort::sort_by_u64_key(&mut snapshot, |page_meta| page_meta.page_base as u64);
         snapshot
@@ -1869,62 +1921,6 @@ pub(crate) fn old_arena_headers_on_pages(
     headers
 }
 
-pub(crate) struct OldArenaPageObjectCursor {
-    pages: Vec<usize>,
-    page_cursor: usize,
-    header_cursor: usize,
-}
-
-impl OldArenaPageObjectCursor {
-    pub(crate) fn new(pages: &crate::fast_hash::PtrHashSet<usize>) -> Self {
-        // #7624 READER: same obligation as `old_arena_walk_objects_on_pages`.
-        // The cursor is stepped incrementally by the budgeted cycle, which
-        // marks but never allocates into old-gen, so nothing can accumulate
-        // between `new` and the last `next`; `next` debug-asserts that rather
-        // than paying a thread-local check per object.
-        flush_deferred_old_page_registrations();
-        // RUN READER: same obligation, same window — the stepping window
-        // promotes nothing, so expanding every page's run once here covers
-        // every `next`.
-        materialize_promoted_page_runs(pages.iter().copied());
-        Self {
-            pages: pages.iter().copied().collect(),
-            page_cursor: 0,
-            header_cursor: 0,
-        }
-    }
-
-    pub(crate) fn next(&mut self) -> Option<usize> {
-        // #7624: `new` flushed; the stepping window must not re-dirty the
-        // buffer, or this reader would be walking a stale index. Debug-only so
-        // the per-object read costs nothing in a shipped collector.
-        debug_assert!(
-            DEFERRED_OLD_PAGE_REGISTRATIONS.with(|buf| buf.borrow().is_empty()),
-            "an old-gen birth happened while a page-object cursor was stepping; \
-             this reader is now walking a stale index (#7624)"
-        );
-        loop {
-            let page = *self.pages.get(self.page_cursor)?;
-            let header = OLD_GEN_PAGE_OBJECTS.with(|index| {
-                index
-                    .borrow()
-                    .get(&page)
-                    .and_then(|headers| headers.get(page, self.header_cursor))
-            });
-            if let Some(header) = header {
-                self.header_cursor += 1;
-                return Some(header);
-            }
-            self.page_cursor += 1;
-            self.header_cursor = 0;
-        }
-    }
-
-    pub(crate) fn is_done(&self) -> bool {
-        self.page_cursor >= self.pages.len()
-    }
-}
-
 pub(crate) fn old_arena_page_index_remove_object(header_addr: usize, total_size: usize) {
     if header_addr == 0 || total_size == 0 {
         return;
@@ -1956,15 +1952,10 @@ pub(crate) fn old_arena_page_index_remove_object(header_addr: usize, total_size:
 
 #[path = "dirty.rs"]
 mod dirty;
-pub(crate) use dirty::old_page_clear_dirty;
-pub(crate) use dirty::old_page_mark_dirty;
 pub(crate) use dirty::page_meta_census;
 
 #[cfg(test)]
 pub(crate) fn old_arena_page_index_clear_for_tests() {
-    // Wiping page metadata makes real old-arena objects unclassifiable —
-    // stand the #6179 differential verifier down for this thread's test.
-    crate::gc::CLASSIFIER_VERIFY_SUPPRESSED.with(|c| c.set(true));
     // #7624: DISCARD rather than flush — a caller asking for an empty index
     // would get a repopulated one if the pending burst were folded in first.
     DEFERRED_OLD_PAGE_REGISTRATIONS.with(|buf| buf.borrow_mut().clear());
@@ -1982,11 +1973,10 @@ pub(crate) fn old_page_meta_for_tests(page: usize) -> Option<OldPageMeta> {
     // so a test that allocates and then inspects a page sees what eager
     // registration would have left.
     flush_deferred_old_page_registrations();
-    let current_epoch = old_gen_page_dirty_epoch();
     OLD_GEN_PAGE_META.with(|meta| {
         meta.borrow()
             .get(&page)
             .copied()
-            .map(|page_meta| page_meta.snapshot(page, current_epoch))
+            .map(|page_meta| page_meta.snapshot(page))
     })
 }

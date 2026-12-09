@@ -80,8 +80,18 @@ extern "C" fn port_new_listener(_: *const ClosureHeader, this: JsThis, name: f64
     if is_message_type(name) && message_port_id(this.as_f64()).is_some() {
         let target = crate::value::js_nanbox_get_pointer(this.as_f64()) as *mut ObjectHeader;
         if et::listener_count(target, name) == 1 {
-            super::port_operations::dispatch(super::port_operations::MessagePortOperation::Ref, this, js_undefined(), js_undefined());
-            super::port_operations::dispatch(super::port_operations::MessagePortOperation::Start, this, js_undefined(), js_undefined());
+            super::port_operations::dispatch(
+                super::port_operations::MessagePortOperation::Ref,
+                this,
+                js_undefined(),
+                js_undefined(),
+            );
+            super::port_operations::dispatch(
+                super::port_operations::MessagePortOperation::Start,
+                this,
+                js_undefined(),
+                js_undefined(),
+            );
         }
     }
     js_undefined()
@@ -90,7 +100,12 @@ extern "C" fn port_remove_listener(_: *const ClosureHeader, this: JsThis, name: 
     if is_message_type(name) && message_port_id(this.as_f64()).is_some() {
         let target = crate::value::js_nanbox_get_pointer(this.as_f64()) as *mut ObjectHeader;
         if et::listener_count(target, name) == 0 {
-            super::port_operations::dispatch(super::port_operations::MessagePortOperation::Unref, this, js_undefined(), js_undefined());
+            super::port_operations::dispatch(
+                super::port_operations::MessagePortOperation::Unref,
+                this,
+                js_undefined(),
+                js_undefined(),
+            );
         }
     }
     js_undefined()
@@ -101,8 +116,14 @@ pub(super) fn setup_port_referencing(port: *mut ObjectHeader) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let port = scope.root_raw_mut_ptr(port);
     for (name, info) in [
-        ("newListener", crate::fn_info!(port_new_listener, 1; with_declared(1))),
-        ("removeListener", crate::fn_info!(port_remove_listener, 1; with_declared(1))),
+        (
+            "newListener",
+            crate::fn_info!(port_new_listener, 1; with_declared(1)),
+        ),
+        (
+            "removeListener",
+            crate::fn_info!(port_remove_listener, 1; with_declared(1)),
+        ),
     ] {
         let listener = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
             crate::closure::js_closure_alloc(info, 0) as i64,
@@ -131,17 +152,17 @@ pub(crate) fn node_event_target_prototype(event_target_proto: usize) -> usize {
         );
     }
     let methods: [(&str, *const crate::closure::JsFunctionInfo, u32); 11] = [
-        ("setMaxListeners", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.setMaxListeners")] export crate::messaging::node_event_target::set_max_listeners, 1; with_declared(1)), 1),
-        ("getMaxListeners", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.getMaxListeners")] export crate::messaging::node_event_target::get_max_listeners, 0; with_declared(0)), 0),
-        ("eventNames", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.eventNames")] export crate::messaging::node_event_target::event_names, 0; with_declared(0)), 0),
-        ("listenerCount", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.listenerCount")] export crate::messaging::node_event_target::listener_count, 1; with_declared(1)), 1),
-        ("off", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.off")] export crate::messaging::node_event_target::off, 2; with_declared(2)), 2),
-        ("removeListener", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.removeListener")] export crate::messaging::node_event_target::remove_listener, 2; with_declared(2)), 2),
-        ("on", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.on")] export crate::messaging::node_event_target::on, 2; with_declared(2)), 2),
-        ("addListener", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.addListener")] export crate::messaging::node_event_target::add_listener, 2; with_declared(2)), 2),
-        ("emit", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.emit")] export crate::messaging::node_event_target::emit, 2; with_declared(2)), 2),
-        ("once", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.once")] export crate::messaging::node_event_target::once, 2; with_declared(2)), 2),
-        ("removeAllListeners", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.removeAllListeners")] export crate::messaging::node_event_target::remove_all_listeners, 1; with_declared(1)), 1),
+        ("setMaxListeners", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.setMaxListeners", effects = { coerce(arg(0), ToPrimitive); returns(prim(undefined)) })] export crate::messaging::node_event_target::set_max_listeners, 1; with_declared(1)), 1),
+        ("getMaxListeners", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.getMaxListeners", effects = { returns(prim(num)) })] export crate::messaging::node_event_target::get_max_listeners, 0; with_declared(0)), 0),
+        ("eventNames", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.eventNames", effects = { stores(fresh); returns(fresh(Array.prototype, elems = [prim(str)])) })] export crate::messaging::node_event_target::event_names, 0; with_declared(0)), 0),
+        ("listenerCount", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.listenerCount", effects = { coerce(arg(0), ToPrimitive); returns(prim(num)) })] export crate::messaging::node_event_target::listener_count, 1; with_declared(1)), 1),
+        ("off", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.off", effects = { coerce(arg(0), ToPrimitive); identity(arg(1)); returns(this) })] export crate::messaging::node_event_target::off, 2; with_declared(2)), 2),
+        ("removeListener", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.removeListener", effects = { coerce(arg(0), ToPrimitive); identity(arg(1)); returns(this) })] export crate::messaging::node_event_target::remove_listener, 2; with_declared(2)), 2),
+        ("on", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.on", effects = { coerce(arg(0), ToPrimitive); stores(arg(1) -> islot(this, nodelisteners)); returns(this) })] export crate::messaging::node_event_target::on, 2; with_declared(2)), 2),
+        ("addListener", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.addListener", effects = { coerce(arg(0), ToPrimitive); stores(arg(1) -> islot(this, nodelisteners)); returns(this) })] export crate::messaging::node_event_target::add_listener, 2; with_declared(2)), 2),
+        ("emit", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.emit", effects = { coerce(arg(0), ToPrimitive); calls(islot(this, nodelisteners), this = this, args = [arg(1)], throws = host); calls(field(islot(this, nodelisteners), handleEvent), this = islot(this, nodelisteners), args = [arg(1)], throws = host); calls(islot(this, onmessage), this = this, args = [fresh(MessageEvent.prototype, slots = {data: arg(1), target: this}) | fresh(Event.prototype, slots = {target: this})], throws = host); calls(islot(this, onmessageerror), this = this, args = [fresh(MessageEvent.prototype, slots = {data: arg(1), target: this}) | fresh(Event.prototype, slots = {target: this})], throws = host); calls(islot(this, listeners), this = this, args = [fresh(MessageEvent.prototype, slots = {data: arg(1), target: this}) | fresh(Event.prototype, slots = {target: this})], throws = host); calls(field(islot(this, listeners), handleEvent), this = islot(this, listeners), args = [fresh(MessageEvent.prototype, slots = {data: arg(1), target: this}) | fresh(Event.prototype, slots = {target: this})], throws = host); stores(fresh); returns(prim(bool)) })] export crate::messaging::node_event_target::emit, 2; with_declared(2)), 2),
+        ("once", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.once", effects = { coerce(arg(0), ToPrimitive); stores(arg(1) -> islot(this, nodelisteners)); returns(this) })] export crate::messaging::node_event_target::once, 2; with_declared(2)), 2),
+        ("removeAllListeners", crate::fn_info!(#[realm("%NodeEventTarget.prototype%.removeAllListeners", effects = { coerce(arg(0), ToPrimitive); returns(this) })] export crate::messaging::node_event_target::remove_all_listeners, 1; with_declared(1)), 1),
     ];
     for (name, info, arity) in methods {
         install_method(proto, name, info, arity);

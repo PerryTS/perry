@@ -46,8 +46,10 @@ const CODEGEN_GATE_MASK: u8 = 0x22;
 const CODEGEN_GATE_SKIP_VALUE: u8 = 0x02;
 
 /// The codegen predicate, reproduced exactly.
-fn codegen_parent_may_need_remembering(parent_flags: u8, incremental_active: u32) -> bool {
-    parent_flags & CODEGEN_GATE_MASK != CODEGEN_GATE_SKIP_VALUE || incremental_active != 0
+/// GCCONC slice 3, R-YOUNG-ROOT: no cycle clause; `_incremental_active` stays
+/// in the signature so the store simulations can show it changes nothing.
+fn codegen_parent_may_need_remembering(parent_flags: u8, _incremental_active: u32) -> bool {
+    parent_flags & CODEGEN_GATE_MASK != CODEGEN_GATE_SKIP_VALUE
 }
 
 fn header_flags(user_ptr: usize) -> u8 {
@@ -218,7 +220,10 @@ fn sabotaged_parent_gate_strands_a_young_child_the_shipped_gate_keeps() {
     // `alloc_old_test_object` calls `arena_alloc_gc_old` directly and does NOT
     // set the bit — production old-gen objects always carry it (pinned by
     // `every_old_gen_birth_path_sets_tenured`), so set it here to model one.
-    unsafe { (*old_header).gc_flags |= GC_FLAG_TENURED | GC_FLAG_MARKED };
+    unsafe {
+        (*old_header).gc_flags |= GC_FLAG_TENURED;
+        crate::gc::mark_state::set_marked(old_header as *mut GcHeader)
+    };
     let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     assert!(
         unsafe {
@@ -237,7 +242,7 @@ fn sabotaged_parent_gate_strands_a_young_child_the_shipped_gate_keeps() {
     let valid_ptrs = build_valid_pointer_set();
     let scan = mark_remembered_set_roots(&valid_ptrs);
     assert_eq!(scan.newly_marked, 1, "the child must survive the minor");
-    unsafe { (*old_header).gc_flags &= !GC_FLAG_MARKED };
+    unsafe { crate::gc::mark_state::clear_marked(old_header as *mut GcHeader) };
     clear_marks();
     remembered_set_clear();
 
@@ -249,7 +254,10 @@ fn sabotaged_parent_gate_strands_a_young_child_the_shipped_gate_keeps() {
     clear_marks();
     let (old_obj2, fields2) = unsafe { alloc_old_test_object(1) };
     let old_header2 = unsafe { header_from_user_ptr(old_obj2 as *const u8) };
-    unsafe { (*old_header2).gc_flags |= GC_FLAG_TENURED | GC_FLAG_MARKED };
+    unsafe {
+        (*old_header2).gc_flags |= GC_FLAG_TENURED;
+        crate::gc::mark_state::set_marked(old_header2 as *mut GcHeader)
+    };
     let young2 = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     assert!(
         !unsafe { gated_slot_store(old_obj2, fields2, ptr_bits(young2), never_needs_remembering) },
@@ -261,7 +269,7 @@ fn sabotaged_parent_gate_strands_a_young_child_the_shipped_gate_keeps() {
         "a skipped barrier on an OLD parent must leave the old->young edge unrecorded — this is \
          the stranded child the shipped gate must never produce"
     );
-    unsafe { (*old_header2).gc_flags &= !GC_FLAG_MARKED };
+    unsafe { crate::gc::mark_state::clear_marked(old_header2 as *mut GcHeader) };
     clear_marks();
     remembered_set_clear();
 
@@ -296,27 +304,25 @@ fn sabotaged_parent_gate_strands_a_young_child_the_shipped_gate_keeps() {
     remembered_set_clear();
 }
 
-/// **The incremental clause is load-bearing.** With a cycle active, a nursery
-/// parent must still force the call, because the skipped work includes
-/// `incremental_mark_barrier_value`'s insertion shading and that has nothing to
-/// do with generations. Deleting the clause from the emitted predicate turns
-/// this red.
+/// **No cycle clause** (GCCONC slice 3, R-YOUNG-ROOT). While a cycle marks, a
+/// nursery parent still skips the call: the snapshot pause covered the young
+/// space (`barrier::shade_young_root_region`, pinned by `satb_young_root`), so
+/// such a parent owes no SATB log, and no insertion shading exists any more.
 #[test]
-fn the_incremental_clause_forces_the_call_for_a_young_parent() {
+fn a_live_cycle_does_not_force_the_call_for_a_young_parent() {
     let nursery_parent_flags = GC_FLAG_ARENA;
     assert_eq!(
         nursery_parent_flags & GC_FLAG_TENURED,
         0,
-        "the fixture must be a non-tenured parent for this test to mean anything"
+        "the fixture must be a non-tenured parent"
     );
+    assert!(!codegen_parent_may_need_remembering(
+        nursery_parent_flags,
+        0
+    ));
     assert!(
-        !codegen_parent_may_need_remembering(nursery_parent_flags, 0),
-        "with no cycle active a nursery parent is exactly the case the gate skips"
-    );
-    assert!(
-        codegen_parent_may_need_remembering(nursery_parent_flags, 1),
-        "with an incremental cycle active the SAME parent must take the call — otherwise the \
-         store skips its insertion barrier and a live object is swept"
+        !codegen_parent_may_need_remembering(nursery_parent_flags, 1),
+        "a live cycle must not force the call for a young parent (R-YOUNG-ROOT)"
     );
 }
 
@@ -379,43 +385,27 @@ fn the_runtime_twin_reads_the_tenured_clause_from_the_live_header() {
     unsafe { (*header_from_user_ptr(young as *const u8)).gc_flags &= !GC_FLAG_TENURED };
 }
 
-/// Clause 2 (the incremental count): with a cycle live anywhere, a nursery
-/// parent must still take the call, because the skipped work includes the
-/// SATB/insertion shading and that is not a generational question.
-///
-/// Sabotage that this catches: a twin that only reads the header's flags
-/// answers "skip" while a cycle is marking, and a child linked in during that
-/// window is never shaded.
+/// No cycle clause in the runtime twin either (R-YOUNG-ROOT): with a cycle
+/// live, a nursery parent is skipped, and the twin agrees with the emitted gate.
 #[test]
-fn the_runtime_twin_forces_the_barrier_while_an_incremental_cycle_is_live() {
+fn the_runtime_twin_skips_a_young_parent_while_an_incremental_cycle_is_live() {
     let _guard = GcTestIsolationGuard::new();
 
     let young = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT) as usize;
-    assert!(
-        !unsafe { crate::gc::newborn_parent_needs_barrier(young) },
-        "precondition: with no cycle live this parent is skipped"
-    );
-
     crate::gc::PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT.fetch_add(1, Ordering::Relaxed);
-    let forced = unsafe { crate::gc::newborn_parent_needs_barrier(young) };
+    let twin = unsafe { crate::gc::newborn_parent_needs_barrier(young) };
     let codegen_answer = codegen_parent_may_need_remembering(
         header_flags(young),
         crate::gc::PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT.load(Ordering::Relaxed),
     );
     crate::gc::PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT.fetch_sub(1, Ordering::Relaxed);
-
     assert!(
-        forced,
-        "a live incremental cycle must force the call even for a nursery parent — dropping this \
-         clause skips the insertion shading and sweeps a live child"
+        !twin,
+        "a live cycle must not force the call for a nursery parent"
     );
     assert_eq!(
-        forced, codegen_answer,
-        "the runtime twin and the emitted gate must agree while a cycle is live"
-    );
-    assert!(
-        !unsafe { crate::gc::newborn_parent_needs_barrier(young) },
-        "the count is back to zero, so the same parent is skippable again"
+        twin, codegen_answer,
+        "the runtime twin and the emitted gate must agree"
     );
 }
 

@@ -20,7 +20,9 @@ fn native_zone_offset(tz: &str, secs: i64, local: bool) -> Option<i64> {
 pub(crate) fn timestamp_to_local_components(secs: i64) -> (i32, u32, u32, u32, u32, u32, i64) {
     #[cfg(feature = "native-host-objects")]
     if let Some(offset) = native_zone_offset("", secs, false) {
-        let local = secs.checked_add(offset).expect("native timezone offset overflow");
+        let local = secs
+            .checked_add(offset)
+            .expect("native timezone offset overflow");
         let (y, m, d, h, mi, s) = timestamp_to_components(local);
         return (y, m, d, h, mi, s, offset);
     }
@@ -134,7 +136,7 @@ pub fn host_time_zone_name() -> &'static str {
             use std::sync::OnceLock;
             static TZ: OnceLock<String> = OnceLock::new();
             crate::once_init::get_or_init(&TZ, || {
-                if let Some(raw) = std::env::var_os("TZ") {
+                if let Some(raw) = crate::agent_state::env::std_var_os("TZ") {
                     if let Some(s) = raw.to_str() {
                         // A `TZ` of `:Europe/Berlin` / `:/path/zoneinfo/Europe/Berlin`
                         // (leading colon) or a bare IANA id. Empty `TZ` means UTC.
@@ -168,7 +170,7 @@ pub fn host_time_zone_name() -> &'static str {
             use std::sync::OnceLock;
             static TZ: OnceLock<String> = OnceLock::new();
             crate::once_init::get_or_init(&TZ, || {
-                if let Some(raw) = std::env::var_os("TZ") {
+                if let Some(raw) = crate::agent_state::env::std_var_os("TZ") {
                     if let Some(s) = raw.to_str() {
                         // A `TZ` of `:Europe/Berlin` / `:/path/zoneinfo/Europe/Berlin`
                         // (leading colon) or a bare IANA id. Empty `TZ` means UTC.

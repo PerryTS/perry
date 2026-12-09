@@ -115,12 +115,35 @@ fn bound_function_enters_the_provider() {
 }
 
 #[test]
-fn bound_method_handle_enters_the_provider() {
+fn native_namespace_member_handle_is_a_runtime_call() {
+    install();
+    // `console.log` read as a value is a reified native-namespace handle: it has
+    // no authored body, so the host provider (which cannot resolve it) is not
+    // asked and the runtime dispatches it.
+    crate::object::native_module_registry::js_nm_install_console();
+    let scope = RuntimeHandleScope::new();
+    let console = scope.root_nanbox_f64(unsafe {
+        crate::object::method_call::spec_get_value(crate::object::js_get_global_this(), b"console")
+    });
+    let log = scope.root_nanbox_f64(unsafe {
+        crate::object::method_call::spec_get_value(console.get_nanbox_f64(), b"log")
+    });
+    let info = crate::closure::closure_info(
+        (log.get_nanbox_u64() & crate::value::POINTER_MASK) as *const ClosureHeader,
+    )
+    .expect("console.log is a closure");
+    assert_eq!(info.code, crate::closure::BOUND_METHOD_FUNC_PTR);
+    assert!(!call_enters_provider(log.get_nanbox_f64()));
+    let _ = call_function(log.get_nanbox_f64(), console.get_nanbox_f64(), &[]);
+    assert_eq!(provider_calls(), 0);
+}
+
+#[test]
+fn blank_method_handle_is_a_runtime_call() {
     install();
     let scope = RuntimeHandleScope::new();
     let f = scope.root_nanbox_f64(closure_value(&crate::closure::BOUND_METHOD_INFO, 2));
-    assert_eq!(call_function(f.get_nanbox_f64(), 0.0, &[]), PROVIDER_RESULT);
-    assert_eq!(provider_calls(), 1);
+    assert!(!call_enters_provider(f.get_nanbox_f64()));
 }
 
 #[test]

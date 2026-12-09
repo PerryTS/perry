@@ -12,12 +12,13 @@ impl<'a> Gen<'a> {
     /// (7.1.1), with `this` = the key; `Protocol::ToPrimitive` names them.
     pub(crate) fn to_property_key(&mut self, key: NodeId) {
         let r = self.m.reason("ToPropertyKey");
+        let ext = self.sync_region();
         self.m.cons(
             key,
             Cons::Implicit {
                 reason: r,
                 proto: Protocol::ToPrimitive,
-                region: self.m.thrown,
+                region: ext,
             },
         );
     }
@@ -48,7 +49,14 @@ impl<'a> Gen<'a> {
                 match key.as_ref() {
                     Expr::String(s) => {
                         let k = Key::Named(self.m.atom(s));
-                        self.m.cons(o, Cons::Load { key: k, dst });
+                        self.m.cons(
+                            o,
+                            Cons::Load {
+                                key: k,
+                                dst,
+                                region: self.region(),
+                            },
+                        );
                     }
                     other => {
                         let k = self.expr(fx, other);
@@ -58,6 +66,7 @@ impl<'a> Gen<'a> {
                             Cons::Load {
                                 key: Key::any(),
                                 dst,
+                                region: self.region(),
                             },
                         );
                     }
@@ -164,27 +173,21 @@ impl<'a> Gen<'a> {
                 let t = self.expr(fx, target);
                 let k = self.expr(fx, key);
                 let r = self.m.reason("ToPropertyKey");
+                let ext = self.sync_region();
                 self.m.cons(
                     k,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
+                // 28.1.5 passes the Receiver to target.[[Get]] and does
+                // nothing else with it: the code that sees it, a getter on the
+                // target's chain (`this`) and a Proxy's get trap (its
+                // `receiver` argument), runs with it below (`Cons::SuperFrom`;
+                // an unknown chain escapes it there).
                 let rv = self.expr(fx, receiver);
-                // Runtime code touches the receiver (`Any`); the program code
-                // that sees it, the getters and a Proxy target's get trap, runs
-                // with it as `this` below (`Cons::SuperFrom`).
-                let rr = self.m.reason("Reflect.get receiver (getters)");
-                self.m.cons(
-                    rv,
-                    Cons::Implicit {
-                        reason: rr,
-                        proto: Protocol::Any,
-                        region: self.m.thrown,
-                    },
-                );
                 let key = match key.as_ref() {
                     Expr::String(s) => Key::Named(self.m.atom(s)),
                     _ => Key::any(),
@@ -203,6 +206,7 @@ impl<'a> Gen<'a> {
                                 shape: 0,
                                 enumerable: false,
                                 kept: false,
+                                region: self.region(),
                             },
                         );
                         dst
@@ -213,14 +217,27 @@ impl<'a> Gen<'a> {
                 // target's chain runs with this = receiver (10.1.8.1 step 7):
                 // the lookup starts at target itself, each token of the
                 // receiver its `this` (the `super.x` form, `Cons::SuperFrom`).
-                self.m.cons(
-                    t,
-                    Cons::SuperFrom {
-                        recv: rv,
-                        key,
-                        act: ChainAct::Load(out, self.region()),
-                    },
-                );
+                // A computed key names what its values name (`ReflectRecv`:
+                // the forward per receiver, by the key node), never every key.
+                match key {
+                    Key::Any(_) => self.m.cons(
+                        rv,
+                        Cons::ReflectRecv {
+                            target: t,
+                            idx: k,
+                            dst: out,
+                            region: self.region(),
+                        },
+                    ),
+                    _ => self.m.cons(
+                        t,
+                        Cons::SuperFrom {
+                            recv: rv,
+                            key,
+                            act: ChainAct::Load(out, self.region()),
+                        },
+                    ),
+                }
                 if self.m.is_proto_key(key) {
                     self.m.cons(rv, Cons::ProtoOf { dst: out });
                 }
@@ -235,12 +252,13 @@ impl<'a> Gen<'a> {
                 let t = self.expr(fx, target);
                 let k = self.expr(fx, key);
                 let r = self.m.reason("ToPropertyKey");
+                let ext = self.sync_region();
                 self.m.cons(
                     k,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let v = self.expr(fx, value);
@@ -328,12 +346,13 @@ impl<'a> Gen<'a> {
             } => {
                 let a = self.expr(fx, arg);
                 let r = self.m.reason("dynamic import specifier");
+                let ext = self.sync_region();
                 self.m.cons(
                     a,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 // EvaluateImportCall step 10: the runtime reads `options.with`

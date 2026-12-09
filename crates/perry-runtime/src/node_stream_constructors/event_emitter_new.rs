@@ -82,12 +82,12 @@ fn alloc_emitter(export: &str) -> f64 {
 /// (`instance_birth::sealed_chain`): `_events` a fresh null-prototype
 /// object, `_eventsCount` 0, and `_maxListeners ||= undefined` reading the
 /// prototype's `undefined`. Any other prototype runs the ordinary `init` on
-/// `Object.create(proto)`. The flag says whether the layout birth ran.
+/// `Object.create(proto)`.
 fn emitter_birth(
     proto: f64,
     layout: *const crate::object::layout_desc::PerryLayoutDesc,
-) -> (f64, bool) {
-    use crate::object::runtime_layouts::emitter_slot;
+    initialize: impl FnOnce(*mut crate::object::ObjectHeader, f64),
+) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let proto = scope.root_nanbox_f64(proto);
     // SAFETY: `layout` is a registered emitter layout.
@@ -95,64 +95,89 @@ fn emitter_birth(
         let instance =
             scope.root_nanbox_f64(crate::object::js_object_create(proto.get_nanbox_f64()));
         init_event_emitter_state(instance.get_nanbox_f64());
-        return (instance.get_nanbox_f64(), false);
+        return instance.get_nanbox_f64();
     }
     let events = scope.root_nanbox_f64(crate::node_stream::new_events_object());
-    // SAFETY: a registered descriptor; nothing observes the newborn until the
-    // three stores below are done.
-    // The three slots are the layout's whole key sequence, filled in its
-    // order: each fill is the newest key, so in place.
+    // SAFETY: the initializer fills the registered layout in key order.
     unsafe {
         let obj = crate::object::layout_desc::perry_alloc_layout(layout);
-        let fields =
-            crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj as *mut _)) as *mut u64;
-        crate::gc::runtime_store_jsvalue_slot_layout_deferred(
-            obj as usize,
-            fields.add(emitter_slot::EVENTS as usize) as usize,
-            emitter_slot::EVENTS as usize,
-            events.get_nanbox_u64(),
-        );
-        // GC_STORE_AUDIT(INIT): non-pointer bits into an unobserved newborn.
-        *fields.add(emitter_slot::EVENTS_COUNT as usize) = 0f64.to_bits();
-        // GC_STORE_AUDIT(INIT): undefined into an unobserved newborn.
-        *fields.add(emitter_slot::MAX_LISTENERS as usize) = crate::value::TAG_UNDEFINED;
-        (box_pointer(obj.cast()), true)
+        initialize(obj, events.get_nanbox_f64());
+        box_pointer(obj.cast())
     }
 }
 
-/// node's `EventEmitter(opts)` on a fresh object linked to `proto`: the
-/// emitter birth, then the `captureRejections` option. On a layout birth the
-/// sealed, unwritten `EventEmitter.prototype` holds its `kCapture` default
-/// (false), so without options there is nothing to record.
-pub(crate) fn emitter_new(
-    proto: f64,
-    options: f64,
-    layout: *const crate::object::layout_desc::PerryLayoutDesc,
-) -> f64 {
+/// The constructor reads the live initializer, including its `call` property.
+/// A replaced method sees the same empty receiver that the constructor returns.
+pub(super) fn call_emitter_init(target: f64, options: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target);
+    let options = scope.root_nanbox_f64(options);
+    let ctor = event_emitter_constructor_value("EventEmitter");
+    let init = scope.root_nanbox_f64(crate::runtime_state_key!(b"init").read_value(ctor));
+    let call = crate::runtime_state_key!(b"call").read_value(init.get_nanbox_f64());
+    let args = [target.get_nanbox_f64(), options.get_nanbox_f64()];
+    unsafe {
+        crate::closure::native_call_value_this(
+            call,
+            crate::closure::JsThis::from_f64(init.get_nanbox_f64()),
+            args.as_ptr(),
+            args.len(),
+        );
+    }
+}
+
+pub(crate) fn new_event_emitter(proto: f64, options: f64) -> f64 {
+    use crate::object::runtime_layouts::EVENT_EMITTER;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let proto = scope.root_nanbox_f64(proto);
+    let options = scope.root_nanbox_f64(options);
+    let layout = EVENT_EMITTER::desc();
+    // The allocator initializes each reserved slot to the absent-property hole.
+    let target = if unsafe { super::instance_birth::sealed_chain(proto.get_nanbox_f64(), layout) } {
+        unsafe { box_pointer(crate::object::layout_desc::perry_alloc_layout(layout).cast()) }
+    } else {
+        crate::object::js_object_create(proto.get_nanbox_f64())
+    };
+    let target = scope.root_nanbox_f64(target);
+    call_emitter_init(target.get_nanbox_f64(), options.get_nanbox_f64());
+    target.get_nanbox_f64()
+}
+
+pub(crate) fn new_legacy_stream(proto: f64, options: f64) -> f64 {
+    use crate::object::runtime_layouts::LEGACY_STREAM as layout;
+    use crate::object::slot_value::{init_key, Bool, Num, Obj, Or, Undef};
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
-    let (instance, sealed) = emitter_birth(proto, layout);
-    if sealed && options.get_nanbox_u64() == crate::value::TAG_UNDEFINED {
-        return instance;
-    }
+    let instance = emitter_birth(proto, layout::desc(), |obj, events| unsafe {
+        init_key::<layout::NP_ATOM_U_EVENTS>(obj, Obj::of(events));
+        init_key::<layout::NP_ATOM_U_EVENTS_COUNT>(obj, Num(0.0));
+        init_key::<layout::NP_SYMBOL_SHAPE_MODE>(obj, Bool(false));
+        init_key::<layout::NP_ATOM_U_MAX_LISTENERS>(obj, Or::A(Undef));
+    });
     let instance = scope.root_nanbox_f64(instance);
-    crate::node_stream::event_emitter::init_newborn_emitter_capture(&instance, &options, None);
+    crate::node_stream::init_event_emitter_capture(
+        instance.get_nanbox_f64(),
+        options.get_nanbox_f64(),
+    );
     instance.get_nanbox_f64()
 }
 
 /// `new EventEmitter(opts)`.
+crate::realm_decl! { "node:events.EventEmitter", effects = {
+    get_once(field(native("node:events.EventEmitter"), init));
+    get_once(field(local(0), call));
+    calls(local(1), this = local(0), args = [this, arg(0)]);
+    returns(prim(undefined))
+} }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_event_emitter_object_new(options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
     let ctor = event_emitter_constructor_value("EventEmitter");
-    let proto = own_prototype_by_bag(ctor)
-        .unwrap_or_else(|| crate::object::js_function_prototype_value_for_read(ctor));
-    emitter_new(
-        proto,
-        options.get_nanbox_f64(),
-        crate::object::runtime_layouts::EVENT_EMITTER::desc(),
-    )
+    let proto = crate::object::constructor_prototype_bits(ctor)
+        .map(f64::from_bits)
+        .unwrap_or_else(|| crate::object::builtin_prototype_value("Object"));
+    new_event_emitter(proto, options.get_nanbox_f64())
 }
 /// `new EventEmitterAsyncResource(opts)`.
 #[unsafe(no_mangle)]

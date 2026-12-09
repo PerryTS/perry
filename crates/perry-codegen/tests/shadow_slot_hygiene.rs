@@ -148,7 +148,8 @@ fn shadow_hygiene_module() -> Module {
             params: Vec::new(),
             return_type: Type::Any,
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 1,
                     name: "dead".to_string(),
@@ -156,7 +157,8 @@ fn shadow_hygiene_module() -> Module {
                     mutable: false,
                     init: Some(Expr::MapNew),
                 },
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 2,
                     name: "numeric".to_string(),
@@ -164,7 +166,8 @@ fn shadow_hygiene_module() -> Module {
                     mutable: false,
                     init: Some(Expr::Number(42.0)),
                 },
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 3,
                     name: "live".to_string(),
@@ -237,7 +240,8 @@ fn top_level_shadow_module(name: &str) -> Module {
         annexb_global_undefined_names: Vec::new(),
         init_is_strict: false,
         init: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 10,
                 name: "dead".to_string(),
@@ -245,7 +249,8 @@ fn top_level_shadow_module(name: &str) -> Module {
                 mutable: false,
                 init: Some(Expr::MapNew),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 11,
                 name: "numeric".to_string(),
@@ -253,7 +258,8 @@ fn top_level_shadow_module(name: &str) -> Module {
                 mutable: false,
                 init: Some(Expr::Number(42.0)),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 12,
                 name: "live".to_string(),
@@ -298,7 +304,8 @@ fn top_level_loop_shadow_module() -> Module {
         condition: Some(Expr::Bool(false)),
         update: None,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 20,
                 name: "loop_value".to_string(),
@@ -315,7 +322,8 @@ fn top_level_loop_shadow_module() -> Module {
 fn persistent_index_alias_shadow_module() -> Module {
     let mut module = top_level_shadow_module("entry_persistent_index_alias_shadow.ts");
     module.init = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 21,
             name: "items".to_string(),
@@ -328,7 +336,8 @@ fn persistent_index_alias_shadow_module() -> Module {
             condition: Some(Expr::Bool(false)),
             update: None,
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 22,
                     name: "item".to_string(),
@@ -372,7 +381,8 @@ fn flat_const_row_alias_shadow_module() -> Module {
         annexb_global_undefined_names: Vec::new(),
         init_is_strict: false,
         init: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 30,
                 name: "kernel".to_string(),
@@ -386,7 +396,8 @@ fn flat_const_row_alias_shadow_module() -> Module {
                     None,
                 )),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 31,
                 name: "krow".to_string(),
@@ -400,7 +411,8 @@ fn flat_const_row_alias_shadow_module() -> Module {
                     index: Box::new(Expr::Integer(0)),
                 }),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 32,
                 name: "k".to_string(),
@@ -472,7 +484,8 @@ fn reassigned_any_shadow_module() -> Module {
             params: Vec::new(),
             return_type: Type::Any,
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 40,
                     name: "value".to_string(),
@@ -551,7 +564,8 @@ fn mixed_any_alias_shadow_module() -> Module {
             params: Vec::new(),
             return_type: Type::Any,
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 60,
                     name: "source".to_string(),
@@ -560,7 +574,8 @@ fn mixed_any_alias_shadow_module() -> Module {
                     init: Some(Expr::Number(1.0)),
                 },
                 Stmt::Expr(Expr::LocalSet(60, Box::new(Expr::Array(Vec::new(), None)))),
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 61,
                     name: "alias".to_string(),
@@ -569,7 +584,8 @@ fn mixed_any_alias_shadow_module() -> Module {
                     init: Some(Expr::LocalGet(60)),
                 },
                 Stmt::Expr(Expr::LocalSet(60, Box::new(Expr::Number(2.0)))),
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 62,
                     name: "later".to_string(),
@@ -647,7 +663,8 @@ fn closure_captured_write_shadow_module() -> Module {
             params: Vec::new(),
             return_type: Type::Any,
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 50,
                     name: "value".to_string(),
@@ -655,7 +672,8 @@ fn closure_captured_write_shadow_module() -> Module {
                     mutable: true,
                     init: Some(Expr::Number(0.0)),
                 },
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 51,
                     name: "writer".to_string(),
@@ -739,7 +757,8 @@ fn duplicate_var_decl_shadow_module() -> Module {
         params: Vec::new(),
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "dup".to_string(),
@@ -748,7 +767,8 @@ fn duplicate_var_decl_shadow_module() -> Module {
                 init: Some(Expr::MapNew),
             },
             // Same id, second declaration site.
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "dup".to_string(),
@@ -756,7 +776,8 @@ fn duplicate_var_decl_shadow_module() -> Module {
                 mutable: true,
                 init: Some(Expr::MapNew),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "later".to_string(),
@@ -1277,7 +1298,8 @@ fn canonical_str_shadow_module() -> Module {
             params: Vec::new(),
             return_type: Type::Any,
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 1,
                     name: "acc".to_string(),
@@ -1301,7 +1323,8 @@ fn canonical_str_shadow_module() -> Module {
                 // so `acc.length` would fall through to the generic pget
                 // tower. Use a separate non-reassigned local for the
                 // `.length` assertion.)
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 2,
                     name: "src".to_string(),
@@ -1365,7 +1388,8 @@ fn declared_string_lie_self_append_module() -> Module {
     module.name = "declared_string_lie_self_append.ts".to_string();
     module.functions[0].name = "probe_declared_string_lie".to_string();
     module.functions[0].body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "value".to_string(),

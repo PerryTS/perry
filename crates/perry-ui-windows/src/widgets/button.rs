@@ -105,7 +105,12 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
             // glyphs such as "‹".
             let font = super::text::create_font_with_family_pub(14, 400, "Segoe UI");
             if !font.is_invalid() {
-                SendMessageW(hwnd, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(0)));
+                SendMessageW(
+                    hwnd,
+                    WM_SETFONT,
+                    Some(WPARAM(font.0 as usize)),
+                    Some(LPARAM(0)),
+                );
             }
             BTN_HWND_TO_HANDLE.with(|m| m.borrow_mut().insert(hwnd.0 as isize, handle));
             BUTTON_CALLBACKS.with(|cb| {
@@ -524,7 +529,8 @@ pub fn handle_draw_item(lparam: LPARAM) -> bool {
             HGDIOBJ::default()
         };
 
-        DRAW_ALIGN.with(|a| a.set(BUTTON_ALIGN.with(|m| m.borrow().get(&handle).copied().unwrap_or(1))));
+        DRAW_ALIGN
+            .with(|a| a.set(BUTTON_ALIGN.with(|m| m.borrow().get(&handle).copied().unwrap_or(1))));
         let content = BUTTON_CONTENT.with(|content| content.borrow().get(&handle).cloned());
         if let Some(content) = content {
             if content.position == 6 {

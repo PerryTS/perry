@@ -1,0 +1,1 @@
+- perry-runtime builds again on Apple and Windows targets (thread identity is defined for every target).

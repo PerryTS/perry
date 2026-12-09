@@ -1,6 +1,7 @@
 //! Constraint generation, part 1c: walking statements.
 
 use super::*;
+use crate::r#gen::webs::{Role, Site};
 
 impl<'a> Gen<'a> {
     // ---------------------------------------------------------- statements
@@ -49,9 +50,20 @@ impl<'a> Gen<'a> {
             }
             self.last_local_set = None;
             let da = self.def_assign_begin(fx, &ss[i]);
+            // Rule STMT-COMMA: the narrowings of a statement-level comma
+            // expression's leading writes outlive the statement.
+            let seq = std::mem::replace(&mut self.stmt_seq, stmt_comma(&ss[i]));
+            let kept = std::mem::take(&mut self.stmt_seq_kept);
             self.stmt(fx, &ss[i]);
+            pushed += std::mem::replace(&mut self.stmt_seq_kept, kept);
+            self.stmt_seq = seq;
             pushed += self.narrow_assigned(fx, &ss[i]);
             pushed += self.def_assign_end(fx, &ss[i], da);
+            // Rule ASSERT-CALL: a call of an asserting function narrows its
+            // local arguments for what follows (`narrow_asserts`).
+            if let Stmt::Expr(e) = &ss[i] {
+                pushed += self.narrow_asserts(fx, e);
+            }
             // An `if` whose one branch always leaves: what follows runs
             // under the other outcome of its test (`narrow_guard`).
             if let Stmt::If {
@@ -61,16 +73,91 @@ impl<'a> Gen<'a> {
             } = &ss[i]
             {
                 let else_exits = else_branch.as_deref().is_some_and(narrow::always_exits);
+                // Rule ALIAS-GUARD: what the test implies of `v` it implies
+                // of `x` for a `let v = x` right before it.
+                self.guard_aliases = narrow::guard_aliases(ss, i);
                 if narrow::always_exits(then_branch) && !else_exits {
                     pushed += self.narrow_guard(fx, condition, false);
                 } else if else_exits && !narrow::always_exits(then_branch) {
                     pushed += self.narrow_guard(fx, condition, true);
                 }
+                self.guard_aliases.clear();
             }
             i += 1;
         }
         self.in_bounds.derived.truncate(derived);
         self.narrow_pop(pushed);
+    }
+
+    /// An `if` statement whose test is `condition` (`Stmt::If`; under rule
+    /// IF-COMMA the last element of a comma test).
+    fn if_stmt(
+        &mut self,
+        fx: &Fx,
+        condition: &Expr,
+        then_branch: &[Stmt],
+        else_branch: Option<&[Stmt]>,
+    ) {
+        let plan = self.own_guard_plan(condition, Region::Stmts(then_branch));
+        let (t, then_test, else_test) = self.guard_test(fx, condition);
+        let own = self.own_guard_arm(plan, t);
+        // `if (__step_is_error)` / `if (IterResultGetDone)`: plain-async
+        // step arms keep the enclosing arm's `live` (not gated).
+        let special = matches!(condition, Expr::IterResultGetDone)
+            || matches!(condition, Expr::LocalGet(id) if self.step.by_flag.contains_key(&(fx.module, *id)));
+        let then_live = if special {
+            fx.live
+        } else {
+            self.arm_live(fx, t, then_test)
+        };
+        let then_fx = Fx {
+            guard: Some((t, then_test)),
+            live: then_live,
+            ..fx.clone()
+        };
+        // A branch that always leaves: its writes reach only where
+        // it jumps to (`narrow_leave`).
+        let pre = self.narrow_snapshot();
+        let k = self.narrow_guard(fx, condition, true);
+        // `if (__step_is_error)`: a plain-async step's error arm.
+        let arm = match condition {
+            Expr::LocalGet(id) => self.step.by_flag.get(&(fx.module, *id)).copied(),
+            _ => None,
+        };
+        if let Some(v) = arm {
+            self.step.arms.push((fx.module, v));
+        }
+        // `if (IterResultGetDone)`: the plain-async step's resolve
+        // arm, entered only after a `return` wrote the slot.
+        let done_arm =
+            matches!(condition, Expr::IterResultGetDone).then(|| self.iter_done_arm.replace(fx.f));
+        self.stmts(&then_fx, then_branch);
+        if let Some(p) = done_arm {
+            self.iter_done_arm = p;
+        }
+        if arm.is_some() {
+            self.step.arms.pop();
+        }
+        self.narrow_pop(k);
+        self.narrow_leave(then_branch, pre);
+        self.own_guard_done(own);
+        if let Some(e) = else_branch {
+            let else_live = if special {
+                fx.live
+            } else {
+                self.arm_live(fx, t, else_test)
+            };
+            let else_fx = Fx {
+                guard: Some((t, else_test)),
+                live: else_live,
+                ..fx.clone()
+            };
+            let pre = self.narrow_snapshot();
+            let k = self.narrow_guard(fx, condition, false);
+            self.stmts(&else_fx, e);
+            self.narrow_pop(k);
+            self.narrow_leave(e, pre);
+        }
     }
 
     pub(crate) fn stmt(&mut self, fx: &Fx, s: &Stmt) {
@@ -163,6 +250,7 @@ impl<'a> Gen<'a> {
                 mutable,
                 ..
             } => {
+                self.webs_note(fx.module, Site::stmt(s), Role::Def, *id);
                 let n = self.local(fx.module, *id);
                 if let (
                     false,
@@ -205,12 +293,17 @@ impl<'a> Gen<'a> {
                 match init {
                     Some(e) => {
                         let v = self.expr_zs(fx, e);
-                        self.m.edge(v, n);
+                        // Rule WEB: into the def's web (`gen/webs.rs`).
+                        for d in self.local_decl_def(fx.module, Site::stmt(s), *id) {
+                            self.m.edge(v, d);
+                        }
                         // Rule SF-PAIR (`Gen::symbol_for_pair`): what the
                         // generic arm of a `Symbol.for` pair returns is the
                         // local's generic node (the whole value when the
                         // pair was not walked as one call).
-                        if self.m.ns_pairs && crate::r#gen::define_keys::symbol_pair_key(e).is_some() {
+                        if self.m.ns_pairs
+                            && crate::r#gen::define_keys::symbol_pair_key(e).is_some()
+                        {
                             let g = self.last_ns_generic.unwrap_or(v);
                             let s = self.sf_pair_node(fx.module, *id);
                             self.m.edge(g, s);
@@ -221,8 +314,13 @@ impl<'a> Gen<'a> {
                         // The local's node takes the value unguarded, and so
                         // does its version (`narrow_assigned`).
                         self.last_local_set = Some((fx.module, *id, v, None));
+                        self.last_local_set_web = self.def_web(fx.module, Site::stmt(s), *id);
                     }
-                    None => self.m.add_prim(n, prim::UNDEF),
+                    None => {
+                        for d in self.local_decl_def(fx.module, Site::stmt(s), *id) {
+                            self.m.add_prim(d, prim::UNDEF);
+                        }
+                    }
                 }
                 self.in_bounds_let(fx, *id, init.as_ref());
                 // `let id = []`: a list birth (`list_caps`). The empty literal
@@ -289,7 +387,15 @@ impl<'a> Gen<'a> {
                         self.keys_generic.insert((fx.module, *id), g);
                     }
                 }
-                if let Some(perry_hir::Expr::LocalGet(src)) = init {
+                // `__forin_obj = (e1, …, s)` copies `s` too: a comma
+                // expression's value is its last operand's (ECMA-262 13.16.1).
+                let copied = match init {
+                    Some(perry_hir::Expr::Sequence(es)) if name.starts_with("__forin_obj_") => {
+                        es.last()
+                    }
+                    i => i.as_ref(),
+                };
+                if let Some(perry_hir::Expr::LocalGet(src)) = copied {
                     self.local_copies.insert((fx.module, *id), *src);
                 }
                 if name.starts_with("__forin_obj_") {
@@ -315,66 +421,50 @@ impl<'a> Gen<'a> {
                 then_branch,
                 else_branch,
             } => {
-                let plan = self.own_guard_plan(condition, Region::Stmts(then_branch));
-                let (t, then_test, else_test) = self.guard_test(fx, condition);
-                let own = self.own_guard_arm(plan, t);
-                // `if (__step_is_error)` / `if (IterResultGetDone)`: plain-async
-                // step arms keep the enclosing arm's `live` (not gated).
-                let special = matches!(condition, Expr::IterResultGetDone)
-                    || matches!(condition, Expr::LocalGet(id) if self.step.by_flag.contains_key(&(fx.module, *id)));
-                let then_live = if special {
-                    fx.live
-                } else {
-                    self.arm_live(fx, t, then_test)
+                // Rule IF-COMMA: `if ((a, b)) S else T` is `a; if (b) S else
+                // T` (ECMA-262 14.6.2: the test is evaluated once, before
+                // either branch; 13.16.1: the comma operator evaluates its
+                // left operand, then its right one, and yields the right
+                // one's value). So a direct write `x = v` among the leading
+                // elements is what both branches read until the next write
+                // of `x` on the way, exactly as for a statement `x = v;`
+                // before the `if` (`narrow_assigned_expr`); the narrowings
+                // end with the `if`. The branches are gated on the last
+                // element. `PERRY_FACTS_IF_COMMA=0` turns it off.
+                let (last, lead): (&Expr, &[Expr]) = match condition {
+                    Expr::Sequence(es) if es.len() > 1 && if_comma_on() => {
+                        es.split_last().expect("two elements")
+                    }
+                    _ => (condition, &[]),
                 };
-                let then_fx = Fx {
-                    guard: Some((t, then_test)),
-                    live: then_live,
-                    ..fx.clone()
-                };
-                // A branch that always leaves: its writes reach only where
-                // it jumps to (`narrow_leave`).
-                let pre = self.narrow_snapshot();
-                let k = self.narrow_guard(fx, condition, true);
-                // `if (__step_is_error)`: a plain-async step's error arm.
-                let arm = match condition {
-                    Expr::LocalGet(id) => self.step.by_flag.get(&(fx.module, *id)).copied(),
-                    _ => None,
-                };
-                if let Some(v) = arm {
-                    self.step.arms.push((fx.module, v));
+                let mut pushed = 0;
+                for x in lead {
+                    self.last_local_set = None;
+                    let _ = self.expr_zs(fx, x);
+                    pushed += self.narrow_assigned_expr(fx, x);
                 }
-                // `if (IterResultGetDone)`: the plain-async step's resolve
-                // arm, entered only after a `return` wrote the slot.
-                let done_arm = matches!(condition, Expr::IterResultGetDone)
-                    .then(|| self.iter_done_arm.replace(fx.f));
-                self.stmts(&then_fx, then_branch);
-                if let Some(p) = done_arm {
-                    self.iter_done_arm = p;
+                // Rule IF-ASSIGN: `if ((x = v)) S else T` is `x = v; if (x)
+                // S else T` (ECMA-262 14.6.2: the test is evaluated once,
+                // before either branch; 13.15.2: an assignment stores `v`
+                // in `x` and yields `v`, so the test's value is what `x`
+                // now holds). So the write is what both branches read until
+                // the next write of `x` on the way, as for IF-COMMA's leading
+                // elements; the branches are gated on a read of `x`.
+                // `PERRY_FACTS_IF_ASSIGN=0` turns it off.
+                match last {
+                    Expr::LocalSet(l, _) if if_assign_on() => {
+                        self.last_local_set = None;
+                        let _ = self.expr_zs(fx, last);
+                        pushed += self.narrow_assigned_expr(fx, last);
+                        let test = Expr::LocalGet(*l);
+                        let use_site = Site::expr(&test);
+                        self.webs_use_of_def(fx.module, use_site, Site::expr(last), *l);
+                        self.if_stmt(fx, &test, then_branch, else_branch.as_deref());
+                        self.webs_drop_use(use_site);
+                    }
+                    _ => self.if_stmt(fx, last, then_branch, else_branch.as_deref()),
                 }
-                if arm.is_some() {
-                    self.step.arms.pop();
-                }
-                self.narrow_pop(k);
-                self.narrow_leave(then_branch, pre);
-                self.own_guard_done(own);
-                if let Some(e) = else_branch {
-                    let else_live = if special {
-                        fx.live
-                    } else {
-                        self.arm_live(fx, t, else_test)
-                    };
-                    let else_fx = Fx {
-                        guard: Some((t, else_test)),
-                        live: else_live,
-                        ..fx.clone()
-                    };
-                    let pre = self.narrow_snapshot();
-                    let k = self.narrow_guard(fx, condition, false);
-                    self.stmts(&else_fx, e);
-                    self.narrow_pop(k);
-                    self.narrow_leave(e, pre);
-                }
+                self.narrow_pop(pushed);
             }
             Stmt::While { condition, body } => {
                 self.narrow_enter_loop(s);
@@ -403,18 +493,22 @@ impl<'a> Gen<'a> {
                 body,
             } => {
                 self.narrow_enter_loop(s);
+                self.last_local_set = None;
                 if let Some(i) = init {
                     self.stmt(fx, i);
                 }
+                // The init's write (rule FOR-ASSIGN, `narrow_for`).
+                let init_set = self.last_local_set;
                 self.loop_depth += 1;
                 self.jumps += 1;
                 if let Some(c) = condition {
                     let _ = self.expr_zs(fx, c);
                 }
                 // The update runs after the body: it reads the end node.
-                let narrowed = self.narrow_for(
+                let counter = self.narrow_for(
                     fx,
                     init.as_deref(),
+                    init_set,
                     condition.as_ref(),
                     update.as_ref(),
                     body,
@@ -422,10 +516,7 @@ impl<'a> Gen<'a> {
                 // `for (init; c; u) B` is `init; while (c) { B; u }`: B and
                 // u see `c` true, as a `while` body does. The counter
                 // `narrow_for` narrows keeps its ranges alone.
-                let counter = match (narrowed, init.as_deref()) {
-                    (true, Some(Stmt::Let { id, .. })) => Some(*id),
-                    _ => None,
-                };
+                let narrowed = counter.is_some();
                 let k = match condition {
                     Some(c) => self.narrow_guard_skip(fx, c, true, counter),
                     None => 0,
@@ -488,9 +579,11 @@ impl<'a> Gen<'a> {
                 self.m.gen_region = outer;
                 if let Some(c) = catch {
                     if let Some((id, _)) = &c.param {
-                        let n = self.local(fx.module, *id);
-                        self.m.edge(rt, n);
-                        self.m.edge(self.thrown, n);
+                        self.webs_note(fx.module, Site::catch(c), Role::Def, *id);
+                        for n in self.local_decl_def(fx.module, Site::catch(c), *id) {
+                            self.m.edge(rt, n);
+                            self.m.edge(self.m.caught, n);
+                        }
                     }
                     self.stmts(fx, &c.body);
                 } else {
@@ -771,4 +864,42 @@ fn for_of_binding(ss: &[Stmt]) -> Option<u32> {
         && state != value
         && bound == value;
     ok.then_some(*value)
+}
+
+/// Rule STMT-COMMA: the comma expression that is the whole expression of
+/// statement `s` (an expression statement, or a declaration's initializer:
+/// the lowered head of a `for-in`/`for-of` binds its object this way).
+/// ECMA-262 13.16.1: the comma operator evaluates its left operand, then
+/// its right one; 14.2.2: the next statement of the list runs only after
+/// `s` completes normally, so after every element ran. A direct write
+/// `x = v` among the leading elements is then what the statements after
+/// `s` read until the next write of `x` on the way, exactly as after a
+/// statement `x = v;` (`narrow_assigned`), and as rule IF-COMMA gives the
+/// branches of an `if` test. `PERRY_FACTS_STMT_COMMA=0` turns it off.
+fn stmt_comma(s: &Stmt) -> Option<*const Expr> {
+    let e = match s {
+        Stmt::Expr(e) => e,
+        Stmt::Let { init: Some(e), .. } => e,
+        _ => return None,
+    };
+    (matches!(e, Expr::Sequence(es) if es.len() > 1) && stmt_comma_on()).then_some(e as *const Expr)
+}
+
+fn stmt_comma_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_STMT_COMMA").as_deref() != Ok("0"))
+}
+
+/// `PERRY_FACTS_IF_COMMA=0`: a comma test of an `if` is walked as one
+/// expression, its writes not read by the branches (rule IF-COMMA off).
+fn if_comma_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_IF_COMMA").as_deref() != Ok("0"))
+}
+
+/// `PERRY_FACTS_IF_ASSIGN=0`: an assignment test of an `if` is walked as one
+/// expression, its write not read by the branches (rule IF-ASSIGN off).
+fn if_assign_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_IF_ASSIGN").as_deref() != Ok("0"))
 }

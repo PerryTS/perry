@@ -58,12 +58,12 @@ mod shapes_branded_birth;
 pub(crate) use shapes_branded_birth::branded_birth_layout;
 #[path = "shapes_birth_width.rs"]
 mod shapes_birth_width;
+#[path = "shapes_fill_last.rs"]
+mod shapes_fill_last;
 #[path = "shapes_last_key_rollback.rs"]
 pub(super) mod shapes_last_key_rollback;
 #[path = "shapes_runtime_base.rs"]
 mod shapes_runtime_base;
-#[path = "shapes_fill_last.rs"]
-mod shapes_fill_last;
 pub(crate) use shapes_fill_last::fill_last;
 pub(crate) use shapes_last_key_rollback::{
     note_last_key_parent, publish_object_shape_last_key_rollback,
@@ -928,8 +928,8 @@ mod shapes_ordinary_dir;
 #[cfg(test)]
 pub(crate) use shapes_ordinary_dir::slot_guess_confirmed;
 pub(crate) use shapes_ordinary_dir::{
-    coloured_intrinsic_member, dir_atoms, ordinary_dir_addr, plain_positional_key_words,
-    publish_agent_atoms, retract_agent_atoms,
+    coloured_intrinsic_member, dir_atoms, function_receiver_record_in, ordinary_dir_addr,
+    plain_positional_key_words, publish_agent_atoms, retract_agent_atoms,
 };
 
 /// Byte equality without a libc call for the short keys property names are.

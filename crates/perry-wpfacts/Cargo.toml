@@ -17,7 +17,8 @@ perry-abi.workspace = true
 perry-hir.workspace = true
 perry-realm-table.workspace = true
 perry-runtime-manifest.workspace = true
+perry-transform.workspace = true
+stacker.workspace = true
 
 [dev-dependencies]
 perry-parser.workspace = true
-perry-transform.workspace = true

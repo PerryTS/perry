@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn compact_metadata_preserves_wide_dirty_work_and_epoch() {
+fn compact_metadata_snapshot_widens_the_page_counts() {
     let mut stored = StoredPageMeta {
         allocated_bytes: 4096,
         live_bytes: 2048,
@@ -9,13 +9,10 @@ fn compact_metadata_preserves_wide_dirty_work_and_epoch() {
         object_count: 128,
         live_object_count: 64,
         dead_object_count: 64,
-        dirty_slots: usize::MAX,
-        dirty_slots_epoch: u64::MAX - 1,
-        dirty: true,
         ..StoredPageMeta::default()
     };
     stored.refresh_policy_bits();
-    let current = stored.snapshot(123, u64::MAX - 1);
+    let current = stored.snapshot(123);
     assert_eq!(
         (current.page_base, current.page_end),
         (123 * 4096, 124 * 4096)
@@ -36,15 +33,13 @@ fn compact_metadata_preserves_wide_dirty_work_and_epoch() {
         ),
         (128, 64, 64)
     );
-    assert_eq!(current.dirty_slots, usize::MAX);
     assert!(current.evacuation_eligible);
-    assert_eq!(stored.snapshot(123, u64::MAX).dirty_slots, 0);
     stored.pinned_bytes = 32;
     stored.pinned_object_count = 1;
     stored.refresh_policy_bits();
-    assert!(!stored.snapshot(123, 0).evacuation_eligible);
+    assert!(!stored.snapshot(123).evacuation_eligible);
     stored.reset_cycle_sweep_accounting();
-    let reset = stored.snapshot(123, 0);
+    let reset = stored.snapshot(123);
     assert_eq!(
         (reset.pinned_bytes, reset.live_bytes, reset.dead_bytes),
         (0, 0, 0)
@@ -65,7 +60,7 @@ fn stored_metadata_and_dense_object_lists_are_smaller() {
     #[cfg(target_pointer_width = "64")]
     assert_eq!(
         (size_of::<OldPageMeta>(), size_of::<StoredPageMeta>()),
-        (104, 56)
+        (88, 36)
     );
     let page = 100;
     let base = generation_page_base(page);

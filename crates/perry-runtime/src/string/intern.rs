@@ -256,13 +256,7 @@ impl AtomTable {
         // A filled table, not a zeroed allocation: freed tables of earlier
         // growth are reused already mapped (a zeroed allocation took fresh
         // pages on every growth: +70 faults on fastify_inject).
-        let old = std::mem::replace(
-            &mut self.slots,
-            vec![
-                AtomEntry::default();
-                cap
-            ],
-        );
+        let old = std::mem::replace(&mut self.slots, vec![AtomEntry::default(); cap]);
         self.replace_from(old);
     }
 
@@ -1167,6 +1161,12 @@ pub(crate) fn static_key_atom(name: &'static [u8]) -> *mut StringHeader {
 
 /// Allocate the atom of `bytes` (no atom with this text exists) and publish it
 /// in the agent's atom table, replacing a plain string entry of the same text.
+///
+/// The atom is born in the old generation: a name outlives the nursery, and a
+/// table that names only old, image or pinned strings is one no minor can
+/// move or kill, so the copying minor skips both of its passes over it
+/// ([`scan_property_atoms`], [`prune_property_atoms`]); a full still
+/// rewrites moved atoms and prunes dead ones.
 unsafe fn mint_property_atom(
     bytes: &[u8],
     hash: u64,
@@ -1174,7 +1174,7 @@ unsafe fn mint_property_atom(
     flags: u32,
 ) -> *const StringHeader {
     let len = bytes.len();
-    let atom = crate::arena::arena_alloc_gc(
+    let atom = crate::arena::arena_alloc_gc_old_born_tenured(
         (std::mem::size_of::<StringHeader>() + len + 1 + 7) / 8 * 8 + 8,
         8,
         crate::gc::GC_TYPE_STRING,
@@ -1326,6 +1326,15 @@ pub(crate) fn scan_property_atoms(visitor: &mut crate::gc::RuntimeRootVisitor<'_
     if !visitor.is_metadata_rewrite_phase() {
         return;
     }
+    // Every entry is an old, image or pinned string (`mint_property_atom`
+    // mints old): a young-scoped pass moves none of them.
+    #[cfg(feature = "external-gc")]
+    let young_only = visitor.young_scope() && !crate::gc::host_active();
+    #[cfg(not(feature = "external-gc"))]
+    let young_only = visitor.young_scope();
+    if young_only {
+        return;
+    }
     let _ = ATOMS.try_with(|t| unsafe {
         for entry in &mut (*t.get()).slots {
             if entry.string_ptr != 0 {
@@ -1376,20 +1385,16 @@ pub(crate) fn prune_property_atoms(is_dead: &dyn Fn(usize) -> bool) {
                 // GC_STORE_AUDIT(POINTER_FREE): Weak atom pruning writes string_ptr=0 after is_dead; removes pointer rather than installing an edge.
                 entry.string_ptr = 0;
                 #[cfg(feature = "external-gc")]
-                { entry.native_program_root = false; }
+                {
+                    entry.native_program_root = false;
+                }
                 table.len -= 1;
                 removed = true;
             }
         }
         if removed {
             let capacity = table.slots.len();
-            let old = std::mem::replace(
-                &mut table.slots,
-                vec![
-                    AtomEntry::default();
-                    capacity
-                ],
-            );
+            let old = std::mem::replace(&mut table.slots, vec![AtomEntry::default(); capacity]);
             table.replace_from(old);
         }
     });

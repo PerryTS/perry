@@ -52,6 +52,10 @@ pub(crate) use old_sweep_quarantine::{
 };
 #[cfg(test)]
 pub(crate) use old_sweep_quarantine::{old_sweep_quarantine_stats, OldSweepProtectionGuard};
+mod remembered_slots;
+pub(crate) use remembered_slots::*;
+mod mark_bits;
+pub(crate) use mark_bits::*;
 mod reset;
 mod stats;
 /// #11471: thread-exit release of process-global address-keyed tables.
@@ -82,7 +86,7 @@ pub(crate) use allocators::{
 #[cfg(test)]
 pub(crate) use block::old_gen_in_use_bytes_slot_index;
 pub(crate) use block::{
-    advance_block_pool_reuse_window, arena_cell_alloc, arena_cell_try_alloc_current,
+    advance_block_pool_reuse_window, arena_cell_alloc, arena_cell_try_alloc_current, bump_end_for,
     drain_block_pool_if_requested, new_object_start_bitmap, old_gen_in_use_bytes_sub,
     release_arena_block, request_block_pool_drain, Arena, ArenaBlock, ArenaBlockRelease,
     ACTIVE_SURVIVOR, ARENA, ARENA_TOTAL_BYTES, BLOCK_SIZE, FRESH_GENERAL_BLOCK_MIN_USED_BYTES,
@@ -136,7 +140,8 @@ pub(crate) use allocators::{
     arena_alloc_gc_collecting_holder, arena_alloc_gc_large_young_no_collect,
     arena_alloc_gc_no_collect, arena_alloc_gc_object_word_offering,
     arena_alloc_gc_old_born_tenured, arena_alloc_gc_old_excluding_pages, arena_alloc_gc_promoted,
-    arena_alloc_gc_survivor,
+    arena_alloc_gc_realmless,
+    arena_alloc_gc_survivor, try_bump_young_object,
 };
 
 // walk.rs
@@ -149,8 +154,9 @@ pub use walk::{
     old_arena_walk_objects, ArenaResetStats,
 };
 pub(crate) use walk::{
-    arena_block_snapshots, arena_telemetry_snapshot, general_block_in_recent_window,
-    general_block_sizes, old_arena_walk_all_headers_listing_holes, young_allocation_census,
+    arena_block_snapshots, arena_telemetry_snapshot, clear_cycle_tams, for_each_header_born_after,
+    for_each_young_region_header, general_block_in_recent_window, general_block_sizes,
+    nursery_tenured_bytes, old_arena_walk_all_headers_listing_holes, young_allocation_census,
     ArenaBlockSnapshot, ArenaObjectCursor, ArenaObjectCursorBuilder, ArenaTelemetrySnapshot,
     ArenaWalkOrder,
 };
@@ -200,18 +206,17 @@ pub(crate) use stats::{old_gen_in_use_bytes_recomputed, old_gen_in_use_bytes_res
 
 // page_meta.rs (public + pub(crate) classification/page-meta API)
 pub(crate) use page_meta::{
-    arena_header_is_object_start, classify_heap_generation, classify_heap_space,
-    classify_heap_space_in_range, classify_heap_storage_in_range, classify_region_ownership,
-    generation_page_for_addr, materialize_promoted_page_runs_for_object,
-    old_arena_block_range_index, old_arena_headers_on_pages, old_arena_movable_block_ranges,
-    old_arena_page_index_remove_object, old_arena_source_blocks_for_pages,
-    old_arena_walk_objects_on_pages, old_object_page_overlaps, old_object_single_page,
-    old_page_account_became_never_move, old_page_account_dirty_slot, old_page_account_dirty_slots,
-    old_page_account_swept_object, old_page_account_swept_tally, old_page_clear_dirty,
-    old_page_mark_dirty, old_page_meta_snapshot, old_page_summary, old_pages_begin_gc_cycle,
-    old_pages_reset_sweep_accounting, record_arena_object_start, uniform_heap_generation,
-    unregister_old_object_pages, unregister_old_objects_batch, HeapGeneration, HeapSpace,
-    OldArenaPageObjectCursor, OldArenaSourceBlockSelection, OldPageMeta, OldPageSummary,
+    arena_header_is_object_start, arena_object_start_at_or_below, classify_heap_generation,
+    classify_heap_space, classify_heap_space_in_range, classify_heap_storage_in_range,
+    classify_heap_storage_in_range_by, classify_region_ownership, generation_page_for_addr,
+    materialize_promoted_page_runs_for_object, old_arena_block_range_index,
+    old_arena_movable_block_ranges, old_arena_page_index_remove_object,
+    old_arena_source_blocks_for_pages, old_arena_walk_objects_on_pages, old_object_page_overlaps,
+    old_object_single_page, old_page_account_became_never_move, old_page_account_swept_object,
+    old_page_account_swept_tally, old_page_meta_snapshot, old_page_summary,
+    old_pages_begin_gc_cycle, old_pages_reset_sweep_accounting, record_arena_object_start,
+    uniform_heap_generation, unregister_old_object_pages, unregister_old_objects_batch,
+    HeapGeneration, HeapSpace, OldArenaSourceBlockSelection, OldPageMeta, OldPageSummary,
     OldPageSweepTally, RegionOwnership,
 };
 
@@ -229,7 +234,7 @@ pub(crate) use page_meta::old_arena_block_ranges;
 
 #[cfg(test)]
 pub(crate) use region::new_test_block_backing;
-#[cfg(all(test, any(target_vendor = "apple", windows)))]
+#[cfg(test)]
 pub(crate) use region::release_test_block_backing;
 
 pub(crate) use inline::refresh_inline_allocation_limit;

@@ -252,7 +252,8 @@ fn probe_module() -> Module {
         // proven class-field store whose barrier tier this file pins. Every
         // other class-field store is the static-key store site (#12483).
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: BOXED_ID,
                 name: "b".to_string(),
@@ -496,16 +497,7 @@ fn the_class_field_barrier_sits_behind_a_live_parent_generation_test() {
          fail, so the barrier is either always taken (no win) or NEVER taken \
          (a stranded child on the next minor GC): {branch}"
     );
-    let or_instr = def_of(&body, cond).unwrap_or_else(|| {
-        panic!("the gate's condition {cond} is not defined in the branching block:\n{body}")
-    });
-    assert!(
-        or_instr.starts_with("or i1 "),
-        "the gate's condition is `{or_instr}`, not the disjunction of the \
-         generational and incremental clauses:\n{body}"
-    );
-    let tenured_cmp_reg = operand(or_instr, 0).expect("or lhs");
-    let incremental_cmp_reg = operand(or_instr, 1).expect("or rhs");
+    let tenured_cmp_reg = cond.to_string();
 
     // Clause 1: gc_flags & (TENURED | ARENA) != ARENA, off a real i8 header load.
     let tenured_cmp = def_of(&body, &tenured_cmp_reg).unwrap_or_default();
@@ -530,25 +522,11 @@ fn the_class_field_barrier_sits_behind_a_live_parent_generation_test() {
          gate rests on something other than the live header:\n{body}"
     );
 
-    // Clause 2: the incremental-cycle count. Dropping it would also drop
-    // barrier_child_prologue's SATB shading, which is not a generational
-    // question and must never be skipped while a cycle is live.
-    let incremental_cmp = def_of(&body, &incremental_cmp_reg).unwrap_or_default();
+    // R-YOUNG-ROOT (GCCONC slice 3): the gate is the header test alone. A
+    // young parent owes no SATB log while a cycle marks, so no cycle count.
     assert!(
-        incremental_cmp.starts_with("icmp ne i32 ") && incremental_cmp.ends_with(", 0"),
-        "the incremental clause is `{incremental_cmp}`:\n{body}"
-    );
-    let count_reg = operand(incremental_cmp, 0).expect("icmp lhs");
-    let count_load = def_of(&body, &count_reg).unwrap_or_default();
-    assert!(
-        count_load.contains(INCREMENTAL_GLOBAL),
-        "the incremental clause does not read {INCREMENTAL_GLOBAL}; skipping \
-         the barrier also skips SATB shading:\n{body}"
-    );
-    assert!(
-        count_load.starts_with("load atomic i32") && count_load.contains(" monotonic, align 4"),
-        "the incremental gate uses `{count_load}` rather than the runtime's \
-         Relaxed ordering (LLVM `monotonic`):\n{body}"
+        !body.contains(INCREMENTAL_GLOBAL),
+        "the gate still reads {INCREMENTAL_GLOBAL}:\n{body}"
     );
     // The barrier must be on the TAKEN edge. A swapped `cond_br` compiles,
     // prints the right answer, and strands a child on the next minor GC.

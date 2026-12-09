@@ -90,10 +90,7 @@ pub(crate) fn closure(
     own_slots: usize,
     slow: impl FnOnce(&mut FnCtx<'_>) -> String,
 ) -> String {
-    let header_size = crate::target_layout::closure_header_size_bytes(ctx.target_triple);
-    let props_offset = crate::target_layout::closure_props_offset_bytes(ctx.target_triple);
-    let info_offset = crate::target_layout::closure_info_offset_bytes(ctx.target_triple);
-    let size = 8 + header_size + (words.len() + own_slots) as u64 * 8;
+    let size = closure_size(ctx, words.len() + own_slots);
     if !eligible(ctx.target_triple, size) {
         return slow(ctx);
     }
@@ -102,48 +99,176 @@ pub(crate) fn closure(
         size,
         None,
         false,
-        |ctx, raw| {
-            let reserved = if words.is_empty() { 0x4000u64 } else { 0 };
-            let packed = u64::from(crate::runtime_abi::GC_TYPE_CLOSURE)
-                | (0x02 << 8)
-                | (reserved << 16)
-                | (size << 32);
-            let blk = ctx.block();
-            // GC_STORE_AUDIT(INIT): identical idle GcHeader and closure header image.
-            blk.store(I64, &packed.to_string(), raw);
-            let user = blk.gep(I8, raw, &[(I64, "8")]);
-            blk.store(I64, header, &user);
-            let body = blk.gep(I8, &user, &[(I64, &info_offset.to_string())]);
-            blk.store(PTR, info, &body);
-            let props = blk.gep(I8, &user, &[(I64, &props_offset.to_string())]);
-            // GC_STORE_AUDIT(INIT): fresh closure's null own-property edge.
-            blk.store(PTR, "null", &props);
-            for (slot, word) in words.iter().enumerate() {
-                let address = blk.gep(
-                    I8,
-                    &user,
-                    &[(I64, &(header_size + slot as u64 * 8).to_string())],
-                );
-                // GC_STORE_AUDIT(INIT): complete capture range of an idle nursery birth.
-                blk.store(I64, word, &address);
-            }
-            // The body's own slots (`JsFunctionInfo::own_slots`) are born holes.
-            for own in 0..own_slots {
-                let address = blk.gep(
-                    I8,
-                    &user,
-                    &[(
-                        I64,
-                        &(header_size + (words.len() + own) as u64 * 8).to_string(),
-                    )],
-                );
-                blk.store(I64, crate::nanbox::TAG_HOLE_I64, &address);
-            }
-            blk.ptrtoint(&user, I64)
-        },
+        |ctx, raw| closure_image(ctx, raw, size, true, info, header, words, own_slots),
         slow,
     )
     .0
+}
+
+/// The cell size of a closure with `slots` capture and own slots.
+fn closure_size(ctx: &FnCtx<'_>, slots: usize) -> u64 {
+    let header_size = crate::target_layout::closure_header_size_bytes(ctx.target_triple);
+    8 + header_size + slots as u64 * 8
+}
+
+/// FRAMECL S1 (gcaudit/DESIGN_frame_closures.md §1.1): the targets a frame
+/// closure is born on. The LP64 native ABIs only: a shadow-stack target
+/// (wasm32) links its stack below the handle band, where no closure address
+/// may lie, and keeps the heap birth (a compile-time target property).
+pub(crate) fn frame_eligible(target: &str) -> bool {
+    let arch = target.split('-').next().unwrap_or_default();
+    crate::target_layout::inline_births_admitted(target)
+        && matches!(
+            arch,
+            "x86_64" | "x86_64h" | "amd64" | "aarch64" | "arm64" | "arm64e"
+        )
+        && !crate::target_layout::target_is_ilp32(target)
+        && !crate::target_layout::wasm32_lowering(target)
+}
+
+/// FRAMECL S1/S2: a closure whose call drops it (the whole-program fate),
+/// born in the creating function's frame: one entry slot per birth site,
+/// rewritten at each birth (no reference survives the call). The image is
+/// the heap birth's, with the arena flag clear. The value is
+/// `POINTER_TAG | address`, as for any closure.
+///
+/// - Not `rooted` (S1): the capture words hold no pointer, and the header
+///   words are inert by their encoding, so the slot is a plain alloca.
+/// - `rooted` (S2): the slot is the function's entry root record
+///   (`alloca_entry_root_record`, one native home range). Every statepoint
+///   of the function lists its words while the frame lives, the whole call
+///   that drops the closure included; a moving collection rewrites a capture
+///   word in place, and the callee and the body read the capture through the
+///   closure after their own safepoints. The header words sit in the range
+///   too: [`HEADER_WORDS_INERT`] proves no tag decoder takes one for a
+///   reference. Every word is written here, at birth, into the frame: no
+///   write barrier (the words are roots, visited at every minor).
+pub(crate) fn closure_frame(
+    ctx: &mut FnCtx<'_>,
+    info: &str,
+    header: &str,
+    words: &[String],
+    rooted: bool,
+) -> String {
+    let size = closure_size(ctx, words.len());
+    let slot = if rooted && !unrooted_sabotage() {
+        assert!(
+            words.len() as u64 <= FRAME_CAPTURE_WORDS,
+            "frame closure capture cap"
+        );
+        ctx.func.alloca_entry_root_record((size / 8) as usize).0
+    } else {
+        ctx.func.alloca_entry_bytes_aligned(size as u32, 8)
+    };
+    closure_image(ctx, &slot, size, false, info, header, words, 0)
+}
+
+/// The negative control of the S2 fixtures (`PERRY_FACTS_SABOTAGE=frame-unrooted`,
+/// compile time only): a pointer-capturing frame closure takes the plain slot,
+/// so no statepoint lists its words. A fixture whose captured young object a
+/// moving minor relocates must then fail; that proves it sees the roots.
+fn unrooted_sabotage() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("PERRY_FACTS_SABOTAGE").is_ok_and(|v| v == "frame-unrooted"))
+}
+
+/// The most capture words a frame closure holds: wpfacts `frame_closures`
+/// admits 8 captures, plus the receiver and `new.target`.
+const FRAME_CAPTURE_WORDS: u64 = 10;
+
+/// FRAMECL S2 (gcaudit/DESIGN_frame_closures.md §1.2): a native root word is
+/// decoded by its tag alone (`POINTER_TAG`, `STRING_TAG`, `BIGINT_TAG`;
+/// runtime `gc::root_words::decode_tagged_root_word`). The four header words
+/// of a frame closure in the root record never carry one:
+/// - the GcHeader word is `size << 32` over the type and flag bytes: its tag
+///   half is `size >> 16`, 0 for every frame closure;
+/// - the closure header word is `capture_count | shape << 32`: its tag half
+///   is the high half of a function-family layout word
+///   (`FUNCTION_LAYOUT_WORD + row`, the rows the birth picks from);
+/// - `props` is null at birth and stays null (an own-property write keeps
+///   the closure on the heap);
+/// - `info` is a static address of the image: a user-space address, its tag
+///   half is 0.
+///
+/// An encoding change that breaks one of these fails the build here instead
+/// of becoming a stale root.
+const HEADER_WORDS_INERT: bool = {
+    use crate::nanbox::{BIGINT_TAG, POINTER_TAG, STRING_TAG};
+    const fn inert(word_tag_half: u64) -> bool {
+        let tag = word_tag_half << 48;
+        tag != POINTER_TAG && tag != STRING_TAG && tag != BIGINT_TAG
+    }
+    let largest = 8 + 24 + FRAME_CAPTURE_WORDS * 8;
+    let gc_header = (largest << 32) >> 48;
+    let mut shape = crate::runtime_abi::FUNCTION_LAYOUT_WORD as u64;
+    let last = shape + crate::runtime_abi::FUNCTION_FAMILY_ROWS as u64;
+    let mut shapes_inert = true;
+    while shape < last {
+        shapes_inert &= inert(shape >> 16);
+        shape += 1;
+    }
+    inert(gc_header) && shapes_inert && inert(0)
+};
+const _: () = assert!(
+    HEADER_WORDS_INERT,
+    "a frame closure header word decodes as a root"
+);
+
+/// Writes a closure cell's whole image at `raw` (its GcHeader word) and
+/// returns the user address as an `i64`: the heap birth's (`arena`: the
+/// nursery cell) and the frame birth's.
+#[allow(clippy::too_many_arguments)]
+fn closure_image(
+    ctx: &mut FnCtx<'_>,
+    raw: &str,
+    size: u64,
+    arena: bool,
+    info: &str,
+    header: &str,
+    words: &[String],
+    own_slots: usize,
+) -> String {
+    let header_size = crate::target_layout::closure_header_size_bytes(ctx.target_triple);
+    let props_offset = crate::target_layout::closure_props_offset_bytes(ctx.target_triple);
+    let info_offset = crate::target_layout::closure_info_offset_bytes(ctx.target_triple);
+    let reserved = if words.is_empty() { 0x4000u64 } else { 0 };
+    let arena_flag = if arena { 0x02u64 } else { 0 };
+    let packed = u64::from(crate::runtime_abi::GC_TYPE_CLOSURE)
+        | (arena_flag << 8)
+        | (reserved << 16)
+        | (size << 32);
+    let blk = ctx.block();
+    // GC_STORE_AUDIT(INIT): identical idle GcHeader and closure header image.
+    blk.store(I64, &packed.to_string(), raw);
+    let user = blk.gep(I8, raw, &[(I64, "8")]);
+    blk.store(I64, header, &user);
+    let body = blk.gep(I8, &user, &[(I64, &info_offset.to_string())]);
+    blk.store(PTR, info, &body);
+    let props = blk.gep(I8, &user, &[(I64, &props_offset.to_string())]);
+    // GC_STORE_AUDIT(INIT): fresh closure's null own-property edge.
+    blk.store(PTR, "null", &props);
+    for (slot, word) in words.iter().enumerate() {
+        let address = blk.gep(
+            I8,
+            &user,
+            &[(I64, &(header_size + slot as u64 * 8).to_string())],
+        );
+        // GC_STORE_AUDIT(INIT): complete capture range of an idle nursery birth.
+        blk.store(I64, word, &address);
+    }
+    // The body's own slots (`JsFunctionInfo::own_slots`) are born holes.
+    for own in 0..own_slots {
+        let address = blk.gep(
+            I8,
+            &user,
+            &[(
+                I64,
+                &(header_size + (words.len() + own) as u64 * 8).to_string(),
+            )],
+        );
+        blk.store(I64, crate::nanbox::TAG_HOLE_I64, &address);
+    }
+    blk.ptrtoint(&user, I64)
 }
 
 /// Only compiler-emitted ordinary layouts enter here: zero integrity, default

@@ -232,16 +232,18 @@ pub extern "C" fn js_object_get_prototype_of(obj_value: f64) -> f64 {
             );
         }
         if crate::object::global_this::host_error_intrinsics::owned_error(obj_value).is_some() {
-            return crate::object::global_this::host_error_intrinsics::prototype_of(obj_value).unwrap_or_else(|| {
-                throw_object_type_error(b"Error lacks its creation-realm prototype")
-            });
+            return crate::object::global_this::host_error_intrinsics::prototype_of(obj_value)
+                .unwrap_or_else(|| {
+                    throw_object_type_error(b"Error lacks its creation-realm prototype")
+                });
         }
         if crate::gc::host_header(raw)
             .is_some_and(|h| unsafe { h.as_ref().obj_type == crate::gc::GC_TYPE_PROMISE })
         {
-            return crate::object::global_this::host_promise_intrinsics::prototype_of(obj_value).unwrap_or_else(|| {
-                throw_object_type_error(b"Promise lacks its creation-realm prototype")
-            });
+            return crate::object::global_this::host_promise_intrinsics::prototype_of(obj_value)
+                .unwrap_or_else(|| {
+                    throw_object_type_error(b"Promise lacks its creation-realm prototype")
+                });
         }
     }
 
@@ -359,7 +361,7 @@ unsafe fn link_of_record(
         let word = s::object_prototype_word(obj);
         return (word != 0).then_some(f64::from_bits(word));
     }
-    let proto = crate::array::object_prototype_addr_if_resolved();
+    let proto = crate::object::prototype_chain::realm_default_prototype_addr(obj as usize);
     (proto != 0 && proto != obj as usize)
         .then(|| f64::from_bits(crate::value::js_nanbox_pointer(proto as i64).to_bits()))
 }
@@ -684,10 +686,12 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
     };
     let function_prototype_or_null = || {
         #[cfg(feature = "native-host-objects")]
-        if let Some(bits) = crate::object::global_this::host_core_intrinsics::default_prototype_for_owner(
-            (obj_value.to_bits() & crate::value::POINTER_MASK) as usize,
-            1,
-        ) {
+        if let Some(bits) =
+            crate::object::global_this::host_core_intrinsics::default_prototype_for_owner(
+                (obj_value.to_bits() & crate::value::POINTER_MASK) as usize,
+                1,
+            )
+        {
             return f64::from_bits(bits);
         }
         let proto = crate::object::builtin_prototype_value("Function");
@@ -1164,3 +1168,9 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
 
 #[cfg(test)]
 mod shape_link_tests;
+
+#[cfg(test)]
+mod creation_realm_tests;
+
+#[cfg(test)]
+mod host_proto_accessor_tests;

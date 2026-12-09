@@ -13,8 +13,10 @@ pub(crate) fn builtin_resolver_result(m: &mut Model, specifier: &str, dst: NodeI
         // object. Among the remaining routed specs trace_events has no
         // default export and reaches ensure_namespace_singleton.
         let installed = if perry_realm_table::submodule_has_default_object(key) {
-            let identity = m.namespace_property(ns, "default")
-                .and_then(|property| property.object).expect("registry default object");
+            let identity = m
+                .namespace_property(ns, "default")
+                .and_then(|property| property.object)
+                .expect("registry default object");
             node_module(identity).expect("registry default object declaration")
         } else {
             ns
@@ -34,9 +36,13 @@ pub(crate) fn builtin_resolver_result(m: &mut Model, specifier: &str, dst: NodeI
 
 fn cjs_callable(m: &mut Model, specifier: &str) -> Option<Tok> {
     let name = specifier.strip_prefix("node:").unwrap_or(specifier);
-    let &(module, member) = perry_realm_table::CJS_CALLABLES.iter()
+    let &(module, member) = perry_realm_table::CJS_CALLABLES
+        .iter()
         .find(|&&(module, _)| module == name)?;
     let ns = node_module_ns(module)?;
     let identity = m.namespace_property(ns, member)?.native?;
-    Some(m.tok(TokKind::BuiltinFn(Native::Member { identity, holder: None })))
+    Some(m.tok(TokKind::BuiltinFn(Native::Member {
+        identity,
+        holder: None,
+    })))
 }

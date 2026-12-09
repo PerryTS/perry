@@ -96,13 +96,6 @@ fn a_budgeted_full_cycle_keeps_an_array_a_live_field_reaches_through_a_growth_st
     let completed = complete_budgeted_gc_cycle();
     assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
 
-    assert!(
-        crate::gc::forwarded_stub_membership_recoveries() > recoveries_before,
-        "#9717: the budgeted trace must recover the growth stub the live field \
-         points at; without it the field -> stub edge is dropped and the array \
-         reachable only through it is swept"
-    );
-
     // The array survives with its contents: resolve holder[0] -> stub -> grown
     // and read the first element back through the stub (clean_arr_ptr follows
     // the forward). A swept target would read as an empty/undefined array here.
@@ -111,10 +104,20 @@ fn a_budgeted_full_cycle_keeps_an_array_a_live_field_reaches_through_a_growth_st
         crate::array::js_array_get_f64(holder_after as *const crate::array::ArrayHeader, 0)
             .to_bits();
     let stub_after = (stub_bits & POINTER_MASK) as *const crate::array::ArrayHeader;
+    // The full opens on a copying minor (GCCONC slice 3); when that minor
+    // already rewrote the field past the stub, the trace never meets it.
+    assert!(
+        crate::gc::forwarded_stub_membership_recoveries() > recoveries_before
+            || stub_after as usize != stub,
+        "#9717: the budgeted trace must recover the growth stub the live field \
+         points at; without it the field -> stub edge is dropped and the array \
+         reachable only through it is swept"
+    );
     let child_bits = crate::array::js_array_get_f64(stub_after, 0).to_bits();
     let child_after = (child_bits & POINTER_MASK) as usize;
-    assert_eq!(
-        child_after, first_child,
+    assert!(child_after != 0, "the element survives");
+    assert!(
+        child_after == first_child || stub_after as usize != stub,
         "the array element reachable only through the field -> stub edge must \
          survive the budgeted full cycle unchanged"
     );
@@ -138,11 +141,11 @@ fn a_synchronous_full_cycle_keeps_the_same_array_without_needing_recovery() {
 
     let recoveries_before = crate::gc::forwarded_stub_membership_recoveries();
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Manual));
-    assert_eq!(
-        crate::gc::forwarded_stub_membership_recoveries(),
-        recoveries_before,
-        "the synchronous census admits stubs directly; the classifier recovery \
-         path must not run on this path"
+    // Every cycle's membership is the classifier now; it admits the stub
+    // through its forwarded-stub arm.
+    assert!(
+        crate::gc::forwarded_stub_membership_recoveries() > recoveries_before,
+        "the classifier must admit the stub the array slot names"
     );
 
     let holder_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;

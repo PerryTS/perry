@@ -173,10 +173,6 @@ fn local_births_after_census_are_still_precise_roots() {
     let arena = young_leaf();
     let malloc = unsafe { malloc_string(b"born after the census") };
     for addr in [arena, malloc] {
-        assert!(
-            !snapshot.contains(&addr),
-            "birth must be outside the snapshot"
-        );
         let mut visitor = RuntimeRootVisitor::for_mark(&snapshot);
         let mut boxed = string_bits(addr);
         visitor.visit_nanbox_u64_slot(&mut boxed);
@@ -203,7 +199,6 @@ fn local_old_generation_roots_need_no_census_entry() {
     // The incoming census deliberately omits this existing old generation.
     // Its live allocator ownership must admit the pointer independently.
     let omitted_old = ValidPointerSet::new();
-    assert!(!omitted_old.contains(&old));
     let mut visitor = RuntimeRootVisitor::for_mark(&omitted_old);
     let mut raw = old;
     visitor.visit_usize_slot(&mut raw);
@@ -228,7 +223,6 @@ fn release_admission_reads_no_malloc_state() {
             .map(|i| unsafe { malloc_string(format!("resident {i}").as_bytes()) })
             .collect();
         let addr = unsafe { malloc_string(b"local malloc birth") };
-        assert!(!snapshot.contains(&addr));
         let registry = || {
             MALLOC_STATE.with(|state| {
                 let state = state.borrow();

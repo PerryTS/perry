@@ -138,7 +138,15 @@ pub(crate) unsafe fn quote(source: *const StringHeader) -> Option<*mut StringHea
     let input = scope.root_string_ptr(source);
     let (result, output) = string_storage_alloc(plan.bytes);
     input.with_const_ptr(|source: *const StringHeader| {
-        init_string_header(result, plan.units, plan.bytes, plan.bytes, 0, 0);
+        // `Plan::new` validated the source as UTF-8; escapes are ASCII.
+        init_string_header(
+            result,
+            plan.units,
+            plan.bytes,
+            plan.bytes,
+            0,
+            crate::string::STRING_FLAG_WTF8_VALIDATED,
+        );
         plan.write(string_data(source), output);
     });
     Some(result)

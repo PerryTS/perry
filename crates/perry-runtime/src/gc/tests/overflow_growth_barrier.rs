@@ -1,7 +1,8 @@
 //! An overflow table that grows copies its entries into a fresh table. A
-//! young fresh table owes the copied words no remembered-set entry, but an
-//! active incremental mark must still shade every copied child, and every
-//! entry must survive the collections that follow.
+//! young fresh table owes the copied words no remembered-set entry. During a
+//! mark the fresh table is born in the cycle (never traced), so the dropped
+//! table, which holds every copied child, must be SATB-logged; every entry
+//! must survive the collections that follow.
 use super::support::*;
 use crate::gc::*;
 use crate::object::overflow;
@@ -83,18 +84,17 @@ unsafe fn grow_during_mark(promote_first: bool, grow: unsafe fn(usize, &mut Vec<
     }
     fill_to_capacity(&mut texts);
     let before = overflow::table(owner());
-    let copied = values_of_owner(texts.len());
     {
         let valid = build_valid_pointer_set();
         let _barrier = IncrementalMarkBarrierTestGuard::new(&valid);
         grow(texts.len(), &mut texts);
         assert_ne!(overflow::table(owner()), before, "the table grew");
-        drain_incremental_mark_barrier_seeds(&valid);
-        for (i, v) in copied.iter().enumerate() {
-            if crate::arena::pointer_in_nursery((v & POINTER_MASK) as usize) {
-                assert_marked_user_ptr((v & POINTER_MASK) as usize, &format!("copied child {i}"));
-            }
-        }
+        assert!(
+            crate::gc::barrier::satb::satb_logged_for_tests()
+                .iter()
+                .any(|w| (w & POINTER_MASK) as usize == before as usize),
+            "growth must log the dropped table"
+        );
     }
     clear_marks();
     assert_entries_intact(&texts);
@@ -125,12 +125,12 @@ unsafe fn grow_by_append(i: usize, texts: &mut Vec<Vec<u8>>) {
 }
 
 #[test]
-fn a_table_grown_by_insert_during_a_mark_shades_and_keeps_every_entry() {
+fn a_table_grown_by_insert_during_a_mark_logs_and_keeps_every_entry() {
     unsafe { grow_during_mark(false, grow_by_insert) }
 }
 
 #[test]
-fn a_table_grown_by_append_during_a_mark_shades_and_keeps_every_entry() {
+fn a_table_grown_by_append_during_a_mark_logs_and_keeps_every_entry() {
     unsafe { grow_during_mark(false, grow_by_append) }
 }
 

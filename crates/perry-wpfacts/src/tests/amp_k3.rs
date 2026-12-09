@@ -43,7 +43,10 @@ const CB: &str = "function cb(e: any) { return /*A*/ e.n; }\n";
 fn k3a_stream_callback_parameter_is_no_top() {
     let src = format!("{CB}process.stdout.write(\"x\", cb as any);\n");
     let v = site_after(&src, "/*A*/", "n", false);
-    assert!(!v.starts_with("No("), "the contract callback's parameter is ⊤: {v}");
+    assert!(
+        !v.starts_with("No("),
+        "the contract callback's parameter is ⊤: {v}"
+    );
 }
 
 /// (A): a chunk that is no string is converted by ToString; its
@@ -55,13 +58,16 @@ fn k3a_stream_chunk_to_string_runs_on_the_chunk() {
     assert!(!v.starts_with("No("), "the chunk's toString ran on ⊤: {v}");
 }
 
-/// T5: an escape no contract states (fetch's `escapes(field(arg(1), body))`)
+/// T5: an escape no contract states (performance.mark's `escapes(field(arg(1), detail))`)
 /// keeps ⊤ parameters for what it hands.
 #[test]
 fn k3_t5_undeclared_escape_keeps_top_params() {
-    let src = "const b = { m(e: any) { return /*A*/ e.n; } };\nfetch(\"u\", { body: b } as any);\n";
+    let src = "const b = { m(e: any) { return /*A*/ e.n; } };\nperformance.mark(\"u\", { detail: b } as any);\n";
     let v = site_after(src, "/*A*/", "n", false);
-    assert!(v.starts_with("No("), "an undeclared escape's callback lost its ⊤ parameter: {v}");
+    assert!(
+        v.starts_with("No("),
+        "an undeclared escape's callback lost its ⊤ parameter: {v}"
+    );
 }
 
 /// T6: handed first by contract (stream write), then to unknown code: the
@@ -70,7 +76,10 @@ fn k3_t5_undeclared_escape_keeps_top_params() {
 fn k3_t6_contract_then_writer_runs_the_writer_part() {
     let src = format!("{DECL}{CB}process.stdout.write(\"x\", cb as any);\nsink(cb);\n");
     let v = site_after(&src, "/*A*/", "n", false);
-    assert!(v.starts_with("No("), "contract-then-writer kept the contract view: {v}");
+    assert!(
+        v.starts_with("No("),
+        "contract-then-writer kept the contract view: {v}"
+    );
 }
 
 /// T6 control: the same writer escape alone gives ⊤ params.
@@ -78,7 +87,10 @@ fn k3_t6_contract_then_writer_runs_the_writer_part() {
 fn k3_t6_control_writer_alone() {
     let src = format!("{DECL}{CB}sink(cb);\n");
     let v = site_after(&src, "/*A*/", "n", false);
-    assert!(v.starts_with("No("), "a writer escape kept the parameter: {v}");
+    assert!(
+        v.starts_with("No("),
+        "a writer escape kept the parameter: {v}"
+    );
 }
 
 // K3 (B) removed (owner 11-26): the receiver-family premise (an escaped
@@ -100,9 +112,19 @@ fn recv_after(src: &str, marker: &str, key: &str) -> (String, bool, Vec<String>)
         .min_by_key(|s| s.byte_offset)
         .unwrap_or_else(|| panic!("no {key} site after {marker:?}"));
     let v = format!("{:?}", s.verdict);
-    let top = s.receiver_values.iter().any(|r| matches!(r.kind, crate::model::TokKind::Top));
-    let vals: Vec<String> = s.receiver_values.iter().map(|r| r.display.clone()).collect();
-    eprintln!("AMP-K3B {marker} {key}: {v} top={top} prims={:#x} recv={vals:?}", s.receiver_prims);
+    let top = s
+        .receiver_values
+        .iter()
+        .any(|r| matches!(r.kind, crate::model::TokKind::Top));
+    let vals: Vec<String> = s
+        .receiver_values
+        .iter()
+        .map(|r| r.display.clone())
+        .collect();
+    eprintln!(
+        "AMP-K3B {marker} {key}: {v} top={top} prims={:#x} recv={vals:?}",
+        s.receiver_prims
+    );
     (v, top, vals)
 }
 
@@ -110,7 +132,10 @@ fn recv_after(src: &str, marker: &str, key: &str) -> (String, bool, Vec<String>)
 /// ⊤ and the read is not proven over the known receivers alone.
 fn assert_top_this(src: &str, marker: &str, key: &str, what: &str) {
     let (v, top, r) = recv_after(src, marker, key);
-    assert!(top && !v.starts_with("T0"), "{what}: this lost ⊤: {v} {r:?}");
+    assert!(
+        top && !v.starts_with("T0"),
+        "{what}: this lost ⊤: {v} {r:?}"
+    );
 }
 
 /// Red test (K3OFF): a method handed to unknown code that also holds an
@@ -167,8 +192,14 @@ fn k3b_t7_new_function_instance_copy_this_is_top() {
         "{DECL}class P {{ x = 1; m() {{ return /*A*/ this.x; }} }}\nfunction F(this: any) {{ this.x = 5; }}\n(F.prototype as any).m = P.prototype.m;\nnew P().m(); const i = new (F as any)(); i.m();\nsink(P.prototype.m);\n"
     );
     let (v, top, r) = recv_after(&src, "/*A*/", "x");
-    assert!(top && !v.starts_with("T0"), "a copied escaped method lost ⊤ this: {v} {r:?}");
-    assert!(r.iter().any(|n| n.contains("F")), "the program's own call on new F() is missing from this: {r:?}");
+    assert!(
+        top && !v.starts_with("T0"),
+        "a copied escaped method lost ⊤ this: {v} {r:?}"
+    );
+    assert!(
+        r.iter().any(|n| n.contains("F")),
+        "the program's own call on new F() is missing from this: {r:?}"
+    );
 }
 
 /// T7b control: an escaped `new F()` instance hands unknown code `F`
@@ -209,7 +240,12 @@ fn k3b_t4b_holder_under_another_key_this_is_top() {
     let src = format!(
         "{DECL}class P {{ x = 1; m() {{ return /*A*/ this.x; }} }}\nconst p = new P();\np.m();\nsink(P.prototype.m);\nconst h = {{ h: p.m }};\nh.h();\n"
     );
-    assert_top_this(&src, "/*A*/", "x", "an escaped method held under another key");
+    assert_top_this(
+        &src,
+        "/*A*/",
+        "x",
+        "an escaped method held under another key",
+    );
 }
 
 // K3BUILD7: a class constructor's `prototype` is non-writable and
@@ -221,9 +257,14 @@ fn k3b_t4b_holder_under_another_key_this_is_top() {
 /// `X.prototype` X's prototype object.
 #[test]
 fn k3b_t9_escaped_class_prototype_stays_its_own() {
-    let src = format!("{DECL}class X {{ m() {{ return 1; }} }}\nsink(X);\nconst p = X.prototype;\n/*A*/ p.z;\n");
+    let src = format!(
+        "{DECL}class X {{ m() {{ return 1; }} }}\nsink(X);\nconst p = X.prototype;\n/*A*/ p.z;\n"
+    );
     let (v, top, r) = recv_after(&src, "/*A*/", "z");
-    assert!(!top && r.iter().all(|n| n.starts_with("proto:")), "an escaped class's prototype read holds more than its prototype: {v} {r:?}");
+    assert!(
+        !top && r.iter().all(|n| n.starts_with("proto:")),
+        "an escaped class's prototype read holds more than its prototype: {v} {r:?}"
+    );
 }
 
 /// T9b: a subclass of an escaped class takes its parent prototype from
@@ -232,7 +273,10 @@ fn k3b_t9_escaped_class_prototype_stays_its_own() {
 fn k3b_t9b_subclass_of_escaped_class_has_no_top_chain() {
     let src = format!("{DECL}class X {{ m() {{ return 1; }} }}\nsink(X);\nconst ns = {{ X }};\nclass Y extends ns.X {{ r() {{ return 2; }} }}\nconst q = Object.getPrototypeOf(Y.prototype);\n/*A*/ q.z;\n");
     let (v, top, r) = recv_after(&src, "/*A*/", "z");
-    assert!(!top && r.iter().all(|n| n.starts_with("proto:")), "an escaped class's subclass chain holds more than its prototype: {v} {r:?}");
+    assert!(
+        !top && r.iter().all(|n| n.starts_with("proto:")),
+        "an escaped class's subclass chain holds more than its prototype: {v} {r:?}"
+    );
 }
 
 /// T10 (was: the descriptor record joins the family): an escaped
@@ -266,7 +310,12 @@ fn k3b_t12_computed_key_holder_escape_this_is_top() {
     let src = format!(
         "{DECL}declare const k: string;\nclass P {{ x = 1; m() {{ return /*A*/ this.x; }} }}\nconst p = new P();\np.m();\nconst h: any = {{}};\nh[k] = p.m;\nsink(h);\n"
     );
-    assert_top_this(&src, "/*A*/", "x", "a method under a computed key of an escaped holder");
+    assert_top_this(
+        &src,
+        "/*A*/",
+        "x",
+        "a method under a computed key of an escaped holder",
+    );
 }
 
 /// T12 control: a method stored into an object from unmodelled code (⊤,

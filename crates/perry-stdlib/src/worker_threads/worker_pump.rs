@@ -43,8 +43,8 @@ pub(super) fn start_stdin_reader() {
     // Spawn a thread to read lines from stdin
     // We use a regular thread (not tokio) because stdin reading is blocking
     std::thread::spawn(move || {
-        let stdin = io::stdin();
-        let reader = stdin.lock();
+        // The program's stdin (an embedded agent's host-given descriptor 0).
+        let reader = io::BufReader::new(perry_runtime::agent_state::stdio::StdinReader);
         for line in reader.lines() {
             match line {
                 Ok(line) => {

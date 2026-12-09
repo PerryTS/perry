@@ -33,6 +33,10 @@ pub(crate) enum NativeFamily {
     /// a Boolean wrapper owns no property, 20.3.4). Only the absent-key
     /// claim (`derive::family_absent`) is over it; no NativeMember.
     Bool,
+    /// Primitive BigInts: a member is `%BigInt.prototype%`'s (7.3.2 GetV;
+    /// ToObject's BigInt wrapper owns no property, 21.2.4). As for
+    /// Booleans, only the absent-key claim is over it.
+    BigInt,
     /// Typed arrays (integer-indexed exotic objects, ECMA-262 10.4.5) the
     /// realm made (`TmplKind::BObj { what: "TypedArray" }`; their kind is
     /// not kept, so their [[Prototype]] is one of the kinds' prototypes,
@@ -49,6 +53,21 @@ pub(crate) enum NativeFamily {
 }
 
 impl NativeFamily {
+    /// OrdinarySetWithOwnDescriptor refuses to create an own property
+    /// over inherited non-writable data or an accessor without a setter
+    /// (10.1.9.2). The caller checks that the intrinsic chain is intact.
+    pub(crate) fn refuses_own_set(self, name: &str) -> bool {
+        let start = super::locked_chain::native_chain_start(self.chain_holder());
+        let Some(members::RealmFind::Own(p, _)) = start.map(|e| members::realm_chain_find(e, name))
+        else {
+            return false;
+        };
+        match p.value {
+            perry_hir::realm_manifest::RealmOwnValue::Accessor { set, .. } => set.is_none(),
+            _ => !p.writable,
+        }
+    }
+
     /// The own prototype a lookup on a value of the family passes before
     /// `Object.prototype`, by the kind name `native_chain` takes (as
     /// `chain_holder` names it for a receiver token).
@@ -62,6 +81,7 @@ impl NativeFamily {
             NativeFamily::Num => "Number",
             NativeFamily::Promise => "Promise",
             NativeFamily::Bool => "Boolean",
+            NativeFamily::BigInt => "BigInt",
             NativeFamily::TypedArray => "TypedArray",
         }
     }
@@ -102,6 +122,7 @@ pub(crate) fn native_described(m: &Model, fam: NativeFamily, name: &str, call: b
         NativeFamily::Num => members::intrinsic_member(Family::Num, name),
         NativeFamily::Promise => members::intrinsic_member(Family::Promise, name),
         NativeFamily::Bool => members::intrinsic_member(Family::Bool, name),
+        NativeFamily::BigInt => members::intrinsic_member(Family::BigInt, name),
         NativeFamily::TypedArray => return !call && typed_array_read_member(name),
         // A member P declares own: a method (a call or a read of it), or an
         // accessor with a getter for a read. `constructor` is no member.

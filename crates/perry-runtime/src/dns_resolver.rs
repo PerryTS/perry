@@ -237,7 +237,8 @@ fn parse_hosts_file(content: &str) -> Vec<HostsEntry> {
 fn hosts_file_path() -> std::path::PathBuf {
     #[cfg(windows)]
     {
-        let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+        let root = crate::agent_state::env::std_var("SystemRoot")
+            .unwrap_or_else(|_| "C:\\Windows".to_string());
         return std::path::PathBuf::from(format!("{root}\\System32\\drivers\\etc\\hosts"));
     }
     #[cfg(not(windows))]

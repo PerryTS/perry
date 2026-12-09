@@ -57,6 +57,24 @@ pub(crate) fn effective_environment_var(name: &str) -> Option<String> {
     environment::get(name)
 }
 
+pub(crate) fn effective_environment_vars() -> Vec<(String, String)> {
+    environment::current().entries()
+}
+
+pub(crate) fn set_effective_environment_var(name: &str, value: &str) {
+    environment::set(name, value);
+}
+
+pub(crate) fn remove_effective_environment_var(name: &str) {
+    environment::remove(name);
+}
+
+/// An embedded program's environment block (`agent_state`), or `None` to
+/// return the image to the OS block.
+pub(crate) fn install_image_environment(entries: Option<Vec<(String, String)>>) {
+    environment::install_image(entries);
+}
+
 // ── env_misc re-exports (preserve `crate::process::*` paths) ────────────────
 pub use env_misc::{
     is_process_env_object, is_process_env_ptr, js_getenv, js_getenv_value, js_process_abort,
@@ -460,7 +478,15 @@ pub(crate) fn module_set_value(items: &[&str]) -> f64 {
 /// runtime goes through here so one bad byte cannot resurrect the abort in a
 /// path nobody thought to check.
 pub(crate) fn process_args_lossy() -> impl Iterator<Item = String> {
-    std::env::args_os().map(|arg| arg.to_string_lossy().into_owned())
+    // An embedded agent's command line is its configuration's.
+    let configured = crate::agent_state::argv();
+    let os = configured
+        .is_none()
+        .then(|| std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()));
+    configured
+        .into_iter()
+        .flatten()
+        .chain(os.into_iter().flatten())
 }
 
 pub(crate) fn process_argv0_string() -> String {
@@ -473,6 +499,9 @@ pub(crate) fn process_argv0_string() -> String {
 /// absolute path, and canonicalize would introduce a verbatim-path prefix.
 pub(crate) fn process_exec_path_string() -> String {
     crate::snap_funnel!(ExecPath);
+    if let Some(path) = crate::agent_state::exec_path() {
+        return path;
+    }
     std::env::current_exe()
         .map(|exe| {
             #[cfg(unix)]
@@ -507,10 +536,7 @@ pub(crate) fn node_platform_name() -> &'static str {
 
 pub(crate) fn empty_object_value() -> f64 {
     module_object_value(unsafe {
-        crate::realm_decl! { birth crate::object::runtime_layouts::perry_build_runtime_record(
-            crate::object::runtime_layouts::RECORD_PCHECKED031::desc(),
-            std::ptr::NonNull::<f64>::dangling().as_ptr(),
-        ); realm { process._events, kind = namespace, members = { }; "node:process._events", kind = namespace, members = { }; } }
+        crate::realm_decl! { birth crate::object::runtime_layouts::RECORD_PCHECKED031::build_record(&mut []); realm { process._events, kind = namespace, members = { }; "node:process._events", kind = namespace, members = { }; } }
     })
 }
 

@@ -252,8 +252,10 @@ pub(super) fn inert_handler_count(obj: *mut ObjectHeader, event: &[u8]) -> usize
     if is_undefined(wrapped) {
         return 0;
     }
-    let handler =
-        js_object_get_field_by_name_f64(value_as_ptr::<ObjectHeader>(wrapped).unwrap(), key(b"handler"));
+    let handler = js_object_get_field_by_name_f64(
+        value_as_ptr::<ObjectHeader>(wrapped).unwrap(),
+        key(b"handler"),
+    );
     usize::from(!crate::proxy::is_callable_function(handler))
 }
 /// `MessagePort.prototype.on<event>` setter: node's event handler, whose
@@ -271,7 +273,8 @@ fn port_handler_set(this: crate::closure::JsThis, value: f64, event: &[u8]) -> f
                 // node keeps a function or an object (only a function counts
                 // as a listener and is called); anything else reads back null.
                 if crate::proxy::is_callable_function(value.get_nanbox_f64())
-                    || crate::value::JSValue::from_bits(value.get_nanbox_f64().to_bits()).is_pointer()
+                    || crate::value::JSValue::from_bits(value.get_nanbox_f64().to_bits())
+                        .is_pointer()
                 {
                     value.get_nanbox_f64()
                 } else {
@@ -286,15 +289,32 @@ fn port_handler_set(this: crate::closure::JsThis, value: f64, event: &[u8]) -> f
     undefined_value()
 }
 extern "C" fn get_port_onmessage(_: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
-    event_handler_get(unsafe { bound_event_target(std::ptr::null(), this) }, b"message")
+    event_handler_get(
+        unsafe { bound_event_target(std::ptr::null(), this) },
+        b"message",
+    )
 }
-extern "C" fn set_port_onmessage(_: *const ClosureHeader, this: crate::closure::JsThis, value: f64) -> f64 {
+extern "C" fn set_port_onmessage(
+    _: *const ClosureHeader,
+    this: crate::closure::JsThis,
+    value: f64,
+) -> f64 {
     port_handler_set(this, value, b"message")
 }
-extern "C" fn get_port_onmessageerror(_: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
-    event_handler_get(unsafe { bound_event_target(std::ptr::null(), this) }, b"messageerror")
+extern "C" fn get_port_onmessageerror(
+    _: *const ClosureHeader,
+    this: crate::closure::JsThis,
+) -> f64 {
+    event_handler_get(
+        unsafe { bound_event_target(std::ptr::null(), this) },
+        b"messageerror",
+    )
 }
-extern "C" fn set_port_onmessageerror(_: *const ClosureHeader, this: crate::closure::JsThis, value: f64) -> f64 {
+extern "C" fn set_port_onmessageerror(
+    _: *const ClosureHeader,
+    this: crate::closure::JsThis,
+    value: f64,
+) -> f64 {
     port_handler_set(this, value, b"messageerror")
 }
 macro_rules! message_handler {
@@ -432,10 +452,10 @@ pub(super) fn install(name: &str, proto: *mut ObjectHeader) {
                 Some(crate::fn_info!(#[realm("BroadcastChannel.prototype.onmessageerror.<set>")] export crate::event_target::prototype::set_onmessageerror, 1; with_name("set onmessageerror"))), true);
         }
         "MessagePort" => {
-            accessor(proto, "onmessage", crate::fn_info!(#[realm("MessagePort.prototype.onmessage.<get>")] export crate::event_target::prototype::get_port_onmessage, 0; with_name("get onmessage")),
-                Some(crate::fn_info!(#[realm("MessagePort.prototype.onmessage.<set>")] export crate::event_target::prototype::set_port_onmessage, 1; with_name("set onmessage"))), true);
-            accessor(proto, "onmessageerror", crate::fn_info!(#[realm("MessagePort.prototype.onmessageerror.<get>")] export crate::event_target::prototype::get_port_onmessageerror, 0; with_name("get onmessageerror")),
-                Some(crate::fn_info!(#[realm("MessagePort.prototype.onmessageerror.<set>")] export crate::event_target::prototype::set_port_onmessageerror, 1; with_name("set onmessageerror"))), true);
+            accessor(proto, "onmessage", crate::fn_info!(#[realm("MessagePort.prototype.onmessage.<get>", effects = { returns(islot(this, onmessage) | prim(null)) })] export crate::event_target::prototype::get_port_onmessage, 0; with_name("get onmessage")),
+                Some(crate::fn_info!(#[realm("MessagePort.prototype.onmessage.<set>", effects = { stores(arg(0) -> islot(this, onmessage)); returns(prim(undefined)) })] export crate::event_target::prototype::set_port_onmessage, 1; with_name("set onmessage"))), true);
+            accessor(proto, "onmessageerror", crate::fn_info!(#[realm("MessagePort.prototype.onmessageerror.<get>", effects = { returns(islot(this, onmessageerror) | prim(null)) })] export crate::event_target::prototype::get_port_onmessageerror, 0; with_name("get onmessageerror")),
+                Some(crate::fn_info!(#[realm("MessagePort.prototype.onmessageerror.<set>", effects = { stores(arg(0) -> islot(this, onmessageerror)); returns(prim(undefined)) })] export crate::event_target::prototype::set_port_onmessageerror, 1; with_name("set onmessageerror"))), true);
         }
         "EventTarget" => {
             method(
@@ -454,7 +474,7 @@ pub(super) fn install(name: &str, proto: *mut ObjectHeader) {
             );
             method(
                 "dispatchEvent",
-                crate::fn_info!(#[realm(EventTarget.prototype.dispatchEvent, effects = { reads(field(this, constructor)); reads(field(field(this, constructor), "nodejs.event_target")); stores(this -> islot(arg(0), target)); calls(islot(this, listeners), this = this, args = [arg(0)]); calls(field(islot(this, listeners), handleEvent), this = islot(this, listeners), args = [arg(0)]); stores(arg(0) -> islot(this, dispatched)); returns(prim(bool)) })] export crate::event_target::event_target_dispatch_event_thunk, 1; with_flags(crate::closure::FN_BUILTIN)),
+                crate::fn_info!(#[realm(EventTarget.prototype.dispatchEvent, effects = { reads(field(this, constructor)); reads(field(field(this, constructor), "nodejs.event_target")); stores(this -> islot(arg(0), target)); calls(islot(this, listeners), this = this, args = [arg(0)]); calls(field(islot(this, listeners), handleEvent), this = islot(this, listeners), args = [arg(0)]); calls(islot(this, onmessage), this = this, args = [arg(0)], throws = host); calls(islot(this, onmessageerror), this = this, args = [arg(0)], throws = host); calls(islot(this, nodelisteners), this = this, args = [arg(0)], throws = host); calls(field(islot(this, nodelisteners), handleEvent), this = islot(this, nodelisteners), args = [arg(0)], throws = host); stores(arg(0) -> islot(this, dispatched)); returns(prim(bool)) })] export crate::event_target::event_target_dispatch_event_thunk, 1; with_flags(crate::closure::FN_BUILTIN)),
                 1,
                 1,
                 true,

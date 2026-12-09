@@ -1,9 +1,9 @@
 //! Call, spread-call and function-value expressions.
 
+use super::build::ArgItem;
 use crate::model::*;
 use crate::r#gen::{Fx, Gen};
 use perry_hir::{CallArg, Expr};
-use super::build::ArgItem;
 
 impl<'a> Gen<'a> {
     /// A call with a spread argument list `items`: `call` makes the call(s)
@@ -90,7 +90,17 @@ impl<'a> Gen<'a> {
                 // FACTS-GAP: a spread value call `f(...xs)` passes no site
                 // (no `call_sites_at`/`read_sites` record); giving it the
                 // CallSpread's identity adds facts, a separate measured step.
-                self.spread_call(fx, &items, |g, a, s| g.call_with(fx, callee, a, s, None))
+                let lit = match (callee.as_ref(), items.first()) {
+                    (Expr::PropertyGet { .. } | Expr::IndexGet { .. }, Some(ArgItem::Plain(e))) => {
+                        self.const_property_key(fx.module, e)
+                            .map(|key| self.m.atom(&key))
+                    }
+                    _ => None,
+                };
+                self.spread_call(fx, &items, |g, a, s| {
+                    g.call_lit_arg = lit;
+                    g.call_with(fx, callee, a, s, None)
+                })
             }
             Expr::FuncRef(id) if self.view.is_some_and(|v| v.foreign_funcs.contains_key(id)) => {
                 let name = &self.view.expect("view").foreign_funcs[id];

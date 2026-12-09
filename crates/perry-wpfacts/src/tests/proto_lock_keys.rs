@@ -78,16 +78,37 @@ fn computed_key_meets_the_exempt_constructor() {
         p,
         "a stored number is not callable: nothing receives n\n{dump}"
     );
-    let (p, dump) = v_proven(
-        &program(TABLE, "top[String(Math.random())] = top;", key),
-        "/*A*/",
-    );
+    let (p, dump) = v_proven(&program(TABLE, "top[0] = 1;", key), "/*A*/");
+    assert!(p, "a number-key ⊤ store writes no `constructor`\n{dump}");
+}
+
+/// Twin (soundness of rule M3-CALL): a store under a computed key that may
+/// spell `constructor`, which the lock exempts, writes a value unknown code
+/// holds (⊤) onto `Object.prototype`; `tab[k]` under a key whose entries
+/// include `constructor` calls what was stored there: `n` escapes.
+#[test]
+fn computed_top_store_of_top_may_write_constructor() {
+    let key = "(Math.random() > 0.5 ? \"constructor\" : \"0\")";
+    let store = "(Object.prototype as any)[Math.random() > 0.5 ? \"constructor\" : \"x\"] = top;";
+    let (p, dump) = v_proven(&program(TABLE, store, key), "/*A*/");
     assert!(
         !p,
         "a computed ⊤ store of ⊤ may write `constructor`\n{dump}"
     );
-    let (p, dump) = v_proven(&program(TABLE, "top[0] = 1;", key), "/*A*/");
-    assert!(p, "a number-key ⊤ store writes no `constructor`\n{dump}");
+}
+
+/// HANG3: `String(<Number>)` spells a numeric text only (7.1.17,
+/// 6.1.6.1.20), never `constructor`: the ⊤ store of ⊤ under it writes no
+/// key the table's locked chain reads, and `tab[String(<Number>)](n)` calls
+/// only the table's own fields (rule M3-CALL): `n.v` is proven.
+#[test]
+fn numeric_text_top_store_of_top_writes_no_constructor() {
+    let key = "String(Math.random())";
+    let (p, dump) = v_proven(
+        &program(TABLE, "top[String(Math.random())] = top;", key),
+        "/*A*/",
+    );
+    assert!(p, "a numeric-text ⊤ store writes no `constructor`\n{dump}");
 }
 
 /// Soundness arm: a chain the runtime leaves open (a Map's prototype

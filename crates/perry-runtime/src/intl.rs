@@ -36,11 +36,12 @@ mod duration_format;
 pub(crate) mod host_auth;
 mod locale;
 mod locales;
+mod resolve_locale;
 use date_time_locale::resolve_date_time_locale;
 mod date_names;
 #[cfg(feature = "intl-datetime")]
 pub(crate) mod icu_dtf;
-#[cfg(feature = "intl-full-data")]
+#[cfg(feature = "intl-namespace")]
 pub(crate) mod number_symbols;
 #[cfg(feature = "intl-full-data")]
 pub(crate) mod plural_data;
@@ -51,7 +52,8 @@ use install::install_constructor;
 mod method_install;
 use method_install::{
     bound_instance_function, install_bound_instance_function,
-    install_bound_instance_function_from_handle, install_function, install_function_from_handle,
+    install_bound_instance_function_from_handle, install_function, install_function_capturing,
+    install_function_from_handle,
 };
 mod rooted_fields;
 use rooted_fields::{
@@ -60,7 +62,7 @@ use rooted_fields::{
     set_field, set_internal_field, set_internal_field_from_raw_handle,
 };
 mod slot_record;
-use slot_record::{attach_slot_record, slot_holder};
+use slot_record::{attach_slot_record, slot_holder, slot_record};
 mod subclass;
 pub(crate) use subclass::{intl_instanceof, intl_subclass_super, is_intl_constructor_value};
 use subclass::{locale_instance_tag, push_locale_element};
@@ -71,47 +73,44 @@ mod number_format_options;
 mod numbering_system;
 use numbering_system::{is_well_formed_numbering_system, resolve_numbering_system};
 mod canon_aliases;
+#[cfg(feature = "intl-collation")]
+mod collator_locale;
+mod numeric_text;
 pub(crate) mod segmenter;
 #[cfg(feature = "intl-full-data")]
 mod segmenter_dict;
 pub mod segments_view;
-#[cfg(feature = "intl-collation")]
-mod collator_locale;
-mod numeric_text;
 use numeric_text::{format_number_parts, split_numeric_parts};
-#[cfg(feature = "intl-full-data")]
+#[cfg(feature = "intl-display-names")]
 mod cldr;
-#[cfg(feature = "intl-full-data")]
-mod static_rows;
-#[cfg(feature = "intl-full-data")]
+#[cfg(feature = "intl-display-names")]
 mod currency_data;
-#[cfg(feature = "intl-full-data")]
+#[cfg(feature = "intl-display-names")]
 mod display_names_data;
+#[cfg(all(test, feature = "intl-full-data"))]
+mod full_data_cases;
 #[cfg(feature = "intl-full-data")]
 mod list_data;
 #[cfg(feature = "intl-full-data")]
-mod relative_data;
-#[cfg(feature = "intl-full-data")]
 mod number_pattern;
-#[cfg(all(test, feature = "intl-full-data"))]
-mod full_data_cases;
+#[cfg(feature = "intl-full-data")]
+mod relative_data;
+#[cfg(feature = "intl-display-names")]
+mod static_rows;
 use canon_aliases::canonicalize_unicode_extension_types;
 
 #[cfg(feature = "intl-collation")]
 pub(crate) use date_collator::locale_compare_with_config;
 pub(crate) use date_collator::{
-    resolve_collator_locale, temporal_locale_string,
-    TemporalLocaleCtx,
-    temporal_locale_string_at,
+    resolve_collator_locale, temporal_locale_string, temporal_locale_string_at, TemporalLocaleCtx,
 };
 pub(crate) use list_relative_plural::{
     canonicalize_calendar_id, canonicalize_offset_time_zone, is_valid_offset_time_zone,
     list_format_parts,
 };
 pub(crate) use number_format::{
-    bigint_to_locale_string, captured_intl_object, nf_resolved_default,
-    number_parts_from_resolved, number_to_locale_string,
-    parts_to_js_array, this_intl_object,
+    bigint_to_locale_string, captured_intl_object, nf_resolved_default, number_parts_from_resolved,
+    number_to_locale_string, parts_to_js_array, this_intl_object,
 };
 pub(crate) use number_format_options::configure_number_format;
 pub(crate) use segmenter::normalize_granularity;
@@ -230,7 +229,7 @@ unsafe fn string_header_to_owned(ptr: *const StringHeader) -> String {
     if ptr.is_null() {
         return String::new();
     }
-    let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
+    let data = crate::string::string_data(ptr);
     let len = (*ptr).byte_len as usize;
     String::from_utf8_lossy(std::slice::from_raw_parts(data, len)).into_owned()
 }
@@ -257,7 +256,7 @@ fn value_to_wtf8(value: f64) -> Vec<u8> {
         return Vec::new();
     }
     unsafe {
-        let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
+        let data = crate::string::string_data(ptr);
         std::slice::from_raw_parts(data, (*ptr).byte_len as usize).to_vec()
     }
 }
@@ -352,26 +351,24 @@ fn initialize_collator_options(
     // /`search` values, are a RangeError (the latter are only valid as a
     // `usage` selector, never an explicit collation). A valid value wins
     // over any `-u-co-` keyword; absent ⇒ fall back to the extension.
-    let collation_opt =
-        get_option_string_coerced(current_options(), "collation").map(|v| {
-            if !is_well_formed_numbering_system(&v) || v == "standard" || v == "search" {
-                throw_range_error(&format!(
-                    "Value {v} out of range for Intl options property collation"
-                ));
-            }
-            v
-        });
+    let collation_opt = get_option_string_coerced(current_options(), "collation").map(|v| {
+        if !is_well_formed_numbering_system(&v) || v == "standard" || v == "search" {
+            throw_range_error(&format!(
+                "Value {v} out of range for Intl options property collation"
+            ));
+        }
+        v
+    });
     let numeric_opt = get_bool_option(current_options(), "numeric");
-    let case_first_opt =
-        get_option_string_coerced(current_options(), "caseFirst").map(|v| {
-            if ["upper", "lower", "false"].contains(&v.as_str()) {
-                v
-            } else {
-                throw_range_error(&format!(
-                    "Value {v} out of range for Intl options property caseFirst"
-                ))
-            }
-        });
+    let case_first_opt = get_option_string_coerced(current_options(), "caseFirst").map(|v| {
+        if ["upper", "lower", "false"].contains(&v.as_str()) {
+            v
+        } else {
+            throw_range_error(&format!(
+                "Value {v} out of range for Intl options property caseFirst"
+            ))
+        }
+    });
     let sensitivity = enum_option_strict(
         current_options(),
         "sensitivity",
@@ -404,7 +401,7 @@ pub(crate) fn resolve_locale_compare(locales: f64, options: f64) -> i32 {
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
-    let locale = locale_or_default(locales);
+    let locale = locale_or_default(locales, KIND_COLLATOR);
     let config = initialize_collator_options(&locale, || options.get_nanbox_f64());
     date_collator::pack_locale_compare_config(&config)
 }
@@ -608,6 +605,10 @@ pub(crate) fn canonical_locale(tag: &str) -> Option<String> {
             out.push_str(&subtag.to_ascii_lowercase());
         } else if subtag.len() == 2 && subtag.bytes().all(|b| b.is_ascii_alphabetic()) {
             out.push_str(&subtag.to_ascii_uppercase());
+        } else if subtag.len() == 4 && subtag.bytes().all(|b| b.is_ascii_alphabetic()) {
+            // A four-letter alphabetic core subtag is a script: title case.
+            out.push_str(&subtag[..1].to_ascii_uppercase());
+            out.push_str(&subtag[1..].to_ascii_lowercase());
         } else {
             out.push_str(subtag);
         }
@@ -651,6 +652,12 @@ fn canonicalize_language_tag_icu(tag: &str) -> Option<String> {
     };
     icu_locale::LocaleCanonicalizer::new_extended().canonicalize(&mut locale);
     Some(canonicalize_unicode_extension_types(&locale.to_string()))
+}
+
+/// The `intl-display-names` install.
+#[cfg(feature = "intl-display-names")]
+pub(crate) fn install_intl_display_names_feature() {
+    display_names::install();
 }
 
 /// The `intl-locale` install.
@@ -791,29 +798,10 @@ fn locales_from_value(locales: f64) -> Vec<String> {
     out
 }
 
-/// BestAvailableLocale (lookup) — a requested canonical locale is "supported"
-/// when its primary language subtag is one Perry's deterministic formatters can
-/// service. Perry carries no CLDR locale database, so this is a curated set of
-/// common CLDR languages rather than a data lookup: it is enough to distinguish
-/// real languages (`en`, `de`, `zh`, …) from the "no linguistic content" tag
-/// `zxx` and other unsupported primaries that `supportedLocalesOf` must drop.
-fn is_available_locale(canonical: &str) -> bool {
-    let primary = canonical.split(['-', '_']).next().unwrap_or(canonical);
-    const AVAILABLE_LANGUAGES: &[&str] = &[
-        "af", "am", "ar", "az", "be", "bg", "bn", "bs", "ca", "cs", "cy", "da", "de", "el", "en",
-        "es", "et", "eu", "fa", "fi", "fil", "fr", "ga", "gl", "gu", "he", "hi", "hr", "hu", "hy",
-        "id", "is", "it", "ja", "ka", "kk", "km", "kn", "ko", "ky", "lo", "lt", "lv", "mk", "ml",
-        "mn", "mr", "ms", "my", "nb", "ne", "nl", "no", "pa", "pl", "pt", "ro", "ru", "si", "sk",
-        "sl", "sq", "sr", "sv", "sw", "ta", "te", "th", "tr", "uk", "ur", "uz", "vi", "zh", "zu",
-    ];
-    AVAILABLE_LANGUAGES.contains(&primary)
-}
-
-fn locale_or_default(locales: f64) -> String {
-    locales_from_value(locales)
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| "en-US".to_string())
+/// ResolveLocale's locale for the `kind` service: CanonicalizeLocaleList then
+/// the LookupMatcher (see [`resolve_locale`]).
+fn locale_or_default(locales: f64, kind: &str) -> String {
+    resolve_locale::resolve_locale(&locales_from_value(locales), kind)
 }
 
 /// Look up a Unicode (`-u-`) extension keyword's value in a BCP-47 tag. Returns
@@ -1051,7 +1039,7 @@ fn make_instance_this(
     let new_target = scope.root_nanbox_f64(new_target);
     let locales_handle = scope.root_nanbox_f64(locales);
     let options_handle = scope.root_nanbox_f64(options);
-    let locale = locale_or_default(locales_handle.get_nanbox_f64());
+    let locale = locale_or_default(locales_handle.get_nanbox_f64(), kind);
     let obj = js_object_alloc(0, 8);
     let obj_handle = scope.root_raw_mut_ptr(obj);
     // A Collator, a NumberFormat and a DateTimeFormat keep every internal slot
@@ -1582,18 +1570,20 @@ fn make_instance_this(
     // ChainNumberFormat / ChainDateTimeFormat only (see `chain_legacy_constructed`):
     // Intl.Collator ignores its this-value, so it is deliberately excluded.
     if matches!(kind, KIND_NUMBER | KIND_DATE_TIME) {
-        if let Some(this_value) = closure_handle.with_const_ptr(|closure| {
-            ctor_guard::chain_legacy_constructed(
-                closure,
-                this_handle.get_nanbox_f64(),
-                instance,
-                new_target.get_nanbox_f64(),
-            )
-        }) {
+        let ctor =
+            closure_handle.with_const_ptr(|c: *const ClosureHeader| js_nanbox_pointer(c as i64));
+        if let Some(this_value) = ctor_guard::chain_legacy_constructed(
+            ctor,
+            this_handle.get_nanbox_f64(),
+            instance,
+            new_target.get_nanbox_f64(),
+        ) {
             return this_value;
         }
     }
-    instance
+    // The guard can run a Proxy `getPrototypeOf` trap, which can move the
+    // instance; `obj_handle` is the rooted copy.
+    obj_handle.with_mut_ptr(|obj: *mut ObjectHeader| js_nanbox_pointer(obj as i64))
 }
 
 mod constructor_thunks;
@@ -1603,7 +1593,7 @@ pub(super) use constructor_thunks::{
     relative_time_format_constructor_thunk, segmenter_constructor_thunk,
 };
 
-fn supported_locales_array(locales: f64, options: f64) -> f64 {
+fn supported_locales_array(kind: &str, locales: f64, options: f64) -> f64 {
     // `supportedLocalesOf(locales, options)`:
     //   1. requestedLocales = ? CanonicalizeLocaleList(locales)   ← runs FIRST,
     //      so a malformed locale errors before `options` is touched.
@@ -1625,11 +1615,10 @@ fn supported_locales_array(locales: f64, options: f64) -> f64 {
             "best fit",
         );
     }
-    // BestAvailableLocale-filter the canonicalized request list: drop tags whose
-    // primary language Perry can't service (e.g. `zxx`), keeping order + dedup.
+    // LookupSupportedLocales: the requested tags with an available prefix.
     let mut arr = js_array_alloc(0);
     for locale in requested {
-        if is_available_locale(&locale) {
+        if resolve_locale::is_supported(kind, &locale) {
             arr = js_array_push_f64(arr, string_value(&locale));
         }
     }
@@ -1637,11 +1626,18 @@ fn supported_locales_array(locales: f64, options: f64) -> f64 {
 }
 
 extern "C" fn supported_locales_of_thunk(
-    _closure: *const ClosureHeader,
+    closure: *const ClosureHeader,
     _this: closure::JsThis,
     rest: f64,
 ) -> f64 {
-    supported_locales_array(rest_arg(rest, 0), rest_arg(rest, 1))
+    // `install_constructor` captures the owning service; a closure born
+    // elsewhere (a host realm) has no capture and answers for NumberFormat.
+    let kind = if unsafe { closure::real_capture_count((*closure).capture_count) } >= 1 {
+        resolve_locale::service_kind(closure::js_closure_get_capture_f64(closure, 0))
+    } else {
+        KIND_NUMBER
+    };
+    supported_locales_array(kind, rest_arg(rest, 0), rest_arg(rest, 1))
 }
 
 /// Set `proto[Symbol.toStringTag]` to `tag` (non-writable, non-enumerable,

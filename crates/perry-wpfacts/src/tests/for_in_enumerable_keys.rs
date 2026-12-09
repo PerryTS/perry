@@ -127,7 +127,10 @@ fn other_reads_keep_the_full_lookup() {
     // The key reassigned in the body.
     let key_w = format!("{R}function copy(): any {{ const t: any = {{}}; const s: any = Object; for (let p in s) {{ p = p + process.argv[2]; t[p] = s[p]; }} return t; }}\nconst r = new R(copy().zz);\nconsole.log(r.v);\n");
     // The iterated binding reassigned in the body.
-    let obj_w = format!("{R}function copy(): any {{ const t: any = {{}}; let s: any = Object; for (const p in s) {{ s = Math; t[p] = s[p]; }} return t; }}\nconst r = new R(copy().zz);\nconsole.log(r.v);\n");
+    let empty_subject = format!("{R}function copy(): any {{ const t: any = {{}}; let s: any = Object; for (const p in s) {{ s = Math; t[p] = s[p]; }} return t; }}\nconst r = new R(copy().zz);\nconsole.log(r.v);\n");
+    assert!(none_builtin(&v(&empty_subject)));
+    // The saved subject lists abs. Reading Math[abs] in the body finds Math.abs.
+    let obj_w = format!("{R}function copy(): any {{ const t: any = {{}}; let s: any = {{ abs: 1 }}; for (const p in s) {{ s = Math; t[p] = s[p]; }} return t; }}\nconst r = new R(copy().abs);\nconsole.log(r.v);\n");
     // An unknown key outside any loop.
     let unk = format!("{R}const r = new R((Object as any)[process.argv[2]]);\nconsole.log(r.v);\n");
     for (name, src) in [
@@ -140,11 +143,20 @@ fn other_reads_keep_the_full_lookup() {
         eprintln!("d {name} {k:?}");
         assert!(has(&k), "{name}: {k:?}");
     }
-    // For-in over a program object reads its fields and inherited fields.
-    let prog = format!("{R}function f() {{ return 1; }}\nfunction g() {{ return 2; }}\nfunction copy(): any {{ const t: any = {{}}; const s: any = Object.create({{ inh: f }}); s.own = g; for (const p in s) {{ t[p] = s[p]; }} return t; }}\nconst r = new R(copy().zz);\nconsole.log(r.v);\n");
-    let k = v(&prog);
-    eprintln!("d prog {k:?}");
-    assert!(k.funcs >= 2, "prog {k:?}");
+    // For-in over a program object reads its fields and inherited fields,
+    // each under its own key (FORIN-SAMEKEY: `t[p] = s[p]` stores s.p
+    // under p). GIVEN-OP: `Object.create` puts no enumerable built-in member
+    // on the chain, so `inh` and `own` hold the functions, and a key neither
+    // names reads no built-in member.
+    for (key, want) in [("inh", 1), ("own", 1), ("zz", 0)] {
+        let prog = format!("{R}function f() {{ return 1; }}\nfunction g() {{ return 2; }}\nfunction copy(): any {{ const t: any = {{}}; const s: any = Object.create({{ inh: f }}); s.own = g; for (const p in s) {{ t[p] = s[p]; }} return t; }}\nconst r = new R(copy().{key});\nconsole.log(r.v);\n");
+        let k = v(&prog);
+        eprintln!("d prog {key} {k:?}");
+        assert!(
+            k.funcs >= want && k.builtin_objs == 0 && !k.top,
+            "prog {key} {k:?}"
+        );
+    }
 }
 
 /// (e) loops that stay loops, and a copy through composed helpers.
@@ -279,12 +291,13 @@ fn enum2_program_object_controls_keep_the_full_lookup() {
     );
     let key_w = format!("{R}function copy(): any {{ const t: any = {{}}; const s: any = {{ x: 1 }}; for (let p in s) {{ p = p + process.argv[2]; t[p] = s[p]; }} return t; }}\nconst r = new R(copy().zz);\nconsole.log(r.v);\n");
     let obj_w = format!("{R}{MK}function copy(): any {{ const t: any = {{}}; let s: any = mk(); for (const p in s) {{ s = mk(); t[p] = s[p]; }} return t; }}\nconst r = new R(copy().zz);\nconsole.log(r.v);\n");
-    // Left out: a host prototype given as a prototype (process's chain has
-    // EventEmitter.prototype, whose methods are enumerable). A collection
+    // Left out: a host prototype given as a prototype (`process.stdout`'s,
+    // which the model does not describe: OPROTO-V gives it a native
+    // prototype token of its own, read in full). A collection
     // is no longer left out: a Map has no own property and no enumerable
     // built-in member (ECMA-262 24.1.1.1, clause 18;
     // `copies_from_language_builtin_instances_add_no_member`).
-    let host = format!("{R}function copy(): any {{ const t: any = {{}}; const s: any = Object.create(Object.getPrototypeOf(process)); for (const p in s) {{ t[p] = s[p]; }} return t; }}\nconst r = new R(copy().zz);\nconsole.log(r.v);\n");
+    let host = format!("{R}function copy(): any {{ const t: any = {{}}; const s: any = Object.create(Object.getPrototypeOf(process.stdout)); for (const p in s) {{ t[p] = s[p]; }} return t; }}\nconst r = new R(copy().zz);\nconsole.log(r.v);\n");
     for (name, src) in [
         ("other", other),
         ("unk", unk),
@@ -295,5 +308,23 @@ fn enum2_program_object_controls_keep_the_full_lookup() {
         let k = v(&src);
         eprintln!("j {name} {k:?}");
         assert!(has_member(&k), "{name}: {k:?}");
+    }
+}
+
+/// GIVEN-OP (pino levels.js `mappings`): a for-in over
+/// `Object.assign(Object.create(Object.prototype, {..}), ..)` reads the keys
+/// the program wrote: `Object.prototype` given as a value is
+/// %Object.prototype% (rule OPROTO), none of whose built-in members is
+/// enumerable (ECMA-262 clause 18). `PERRY_FACTS_GIVENOP=0` reads it in full.
+#[test]
+fn given_op_object_create_object_prototype_reads_no_builtin_member() {
+    for (key, want) in [("info", 1), ("zz", 0)] {
+        let src = format!("{R}function f() {{ return 1; }}\nfunction mappings(c: any): any {{ return Object.assign(Object.create(Object.prototype, {{ silent: {{ value: Infinity }} }}), {{ info: f }}, c); }}\nfunction copy(): any {{ const t: any = {{}}; const values: any = mappings(null); for (const p in values) {{ t[p] = values[p]; }} return t; }}\nconst r = new R(copy().{key});\nconsole.log(r.v);\n");
+        let k = v(&src);
+        eprintln!("given-op {key} {k:?}");
+        assert!(
+            k.funcs >= want && k.builtin_objs == 0 && !k.top,
+            "{key} {k:?}"
+        );
     }
 }

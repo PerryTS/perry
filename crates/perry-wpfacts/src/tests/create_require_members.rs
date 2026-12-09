@@ -13,4 +13,3 @@ fn create_require_resolve_is_a_native_function() {
     "#,
     );
 }
-

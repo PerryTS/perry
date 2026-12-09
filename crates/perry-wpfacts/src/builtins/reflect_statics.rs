@@ -35,7 +35,7 @@ fn arg_or_undef(m: &mut Model, call: CallId, i: usize) -> NodeId {
 }
 
 /// ToPropertyKey of the key operand (ToPrimitive on an object).
-fn to_property_key(m: &mut Model, k: NodeId) {
+pub(super) fn to_property_key(m: &mut Model, k: NodeId) {
     let r = m.reason("ToPropertyKey");
     m.cons(
         k,
@@ -118,16 +118,8 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
             let t = arg_or_undef(m, call, 0);
             let k = arg_or_undef(m, call, 1);
             to_property_key(m, k);
+            // The Receiver only reaches target.[[Get]] (`Cons::SuperFrom`).
             let rv = arg(m, call, 2).unwrap_or(t);
-            let rr = m.reason("Reflect.get receiver (getters)");
-            m.cons(
-                rv,
-                Cons::Implicit {
-                    reason: rr,
-                    proto: Protocol::Any,
-                    region: m.thrown,
-                },
-            );
             let ret = m.calls[call as usize].ret;
             let out = node(m, call, "reflect.get");
             m.cons(
@@ -138,6 +130,7 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
                     shape: 0,
                     enumerable: false,
                     kept: false,
+                    region: m.thrown,
                 },
             );
             let region = m.thrown;

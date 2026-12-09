@@ -406,7 +406,53 @@ pub(crate) fn source_is_pattern(p: &str) -> bool {
     true
 }
 
+/// Does the pattern `p` (a literal's [[OriginalSource]]) declare a capture
+/// group name (22.2.1 `(?<GroupName> ...)`; `(?<=` and `(?<!` are
+/// lookbehinds, and `(?<` inside a class or after `\\` is no group)? Without
+/// one, RegExpBuiltinExec's `groups` is undefined (22.2.7.2 step 33).
+pub(crate) fn has_group_name(p: &str) -> bool {
+    let c: Vec<char> = p.chars().collect();
+    let (mut class, mut esc) = (false, false);
+    for (i, &ch) in c.iter().enumerate() {
+        if esc {
+            esc = false;
+            continue;
+        }
+        match ch {
+            '\\' => esc = true,
+            '[' if !class => class = true,
+            ']' if class => class = false,
+            '(' if !class
+                && c.get(i + 1) == Some(&'?')
+                && c.get(i + 2) == Some(&'<')
+                && !matches!(c.get(i + 3), Some('=') | Some('!')) =>
+            {
+                return true
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 impl Model {
+    /// Rule GROUPS-ARG: may the regexp object `t` declare a group name? A
+    /// regex literal whose source is known declares one only when its
+    /// pattern does; any other object (`new RegExp(P)`, an unknown source)
+    /// may.
+    pub(crate) fn regexp_may_name_groups(&self, t: Tok) -> bool {
+        if self.groups_arg_sabotage {
+            return true;
+        }
+        match self.toks[t as usize] {
+            TokKind::Obj(tm, _) => self
+                .regexp_source_of
+                .get(&tm)
+                .map_or(true, |p| has_group_name(p)),
+            _ => true,
+        }
+    }
+
     /// Rule M7: the pattern node `n` of the `new RegExp(n)` that made `t`.
     /// While `n` holds one String constant P and nothing else, `t`'s
     /// [[OriginalSource]] is P and its flags "" (22.2.3.2): its tail is
@@ -795,7 +841,9 @@ impl Model {
             if node.strs == STRS_NONE || node.strs == STRS_TOP {
                 return any(&tail);
             }
-            return tail.derived().into_iter()
+            return tail
+                .derived()
+                .into_iter()
                 .map(|g| (g, prim::STR | prim::UNDEF, crate::model::STRS_ALL))
                 .collect();
         }

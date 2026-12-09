@@ -1,0 +1,35 @@
+# libmimalloc-sys 0.1.49
+
+This is the crates.io `libmimalloc-sys` 0.1.49 archive, SHA-256
+`6a45a52f43e1c16f667ccfe4dd8c85b7f7c204fd5e3bf46c5b0db9a5c3c0b8e9`
+(mimalloc_rust commit `abcd2be6171e89190f8087fcaccf001d8bd5bc96`, see
+`.cargo_vcs_info.json`), with the mimalloc v3 C sources it builds by default. Licensed
+MIT (`LICENSE.txt`, `c_src/mimalloc/v3/LICENSE`). Omitted: the upstream Cargo.lock (Perry
+resolves the dependency in its workspace lock) and `c_src/mimalloc/v2` (the `v2` feature,
+which Perry never enables; enabling it fails the build for the missing sources). The
+workspace `Cargo.toml` routes every `libmimalloc-sys` dependency of the graph here through
+`[patch.crates-io]`; the `mimalloc` crate itself still comes from crates.io.
+
+## The changes
+
+`c_src/mimalloc/v3/include/mimalloc/prim.h`, marked `Perry:`: on Apple (arm64, x86_64),
+mimalloc keeps each thread's default and cached theap pointers in two TSD keys that this
+copy creates with `pthread_key_create` (`MI_TLS_MODEL_DYNAMIC_PTHREADS`, upstream's model
+on OpenBSD) instead of the fixed TSD slots 108 and 109. The fast path reads the key's TSD
+entry directly (`mi_prim_tls_slot(key)`, new `MI_TLS_MODEL_DYNAMIC_PTHREADS_DIRECT`), so it
+costs one load of the key over the fixed slot.
+
+Why: a TSD slot is per thread but shared by every image of the process, and every Perry
+runtime copy (an executable, an agent dylib or framework, a staticlib in a native host)
+links its own mimalloc. With the fixed slots, the copy that initialized second wrote its
+main theap into slot 108 of the thread that loaded it; the first copy then allocated from
+a heap its own page map does not own, and its `mi_realloc` of such a block copied no bytes
+(Feather: a host runtime aborted with "ShapeId space exhausted" after a Perry agent
+framework was dlopen'ed on its main thread). Other platforms already keep the theap per
+copy: a C thread-local per image (Linux, Android, BSDs) or a `TlsAlloc` slot (Windows).
+
+`build.rs`, marked `Perry:`: the script also prints `rerun-if-changed` for the C sources it
+compiles and for itself. `cc` prints `rerun-if-env-changed` lines, after which cargo reran the
+script only when those variables changed, so an edit of the vendored sources was not rebuilt.
+
+The regression test is `crates/perry-runtime/src/alloc_tls_tests.rs` (Apple only).

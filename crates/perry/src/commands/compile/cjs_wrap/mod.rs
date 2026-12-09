@@ -41,6 +41,7 @@ pub(super) mod capability_values;
 mod computed_requires;
 mod deferred_requires;
 pub(crate) mod detect;
+mod end_exports;
 mod extract_exports;
 mod extract_requires;
 pub(super) mod family_syntax;

@@ -725,11 +725,47 @@ pub(crate) fn bind_layout_image(image: crate::codegen_abi::PerryLayoutImageV1) {
         stored = true;
         image
     });
+    // A native host links several separately compiled images into one agent;
+    // only the application image owns program rows (`--native-dynamic-layouts`
+    // for the others). A catalog-only image bakes no program row or family
+    // word, so it runs against whatever image the agent was bound to.
+    #[cfg(feature = "native-host-objects")]
+    if is_catalog_only_image(image) {
+        return;
+    }
     assert!(
         stored || *bound == image,
         "repeated module initialization changed the layout image (a host must bind the program's image with js_gc_init_with_layouts(&perry_program_layout_image_v1) before js_gc_init or any runtime state)"
     );
 }
+/// The runtime's empty program table under its exported name
+/// (`perry_abi::EMPTY_PROGRAM_TABLE_SYMBOL`): what an image compiled with
+/// dynamic layouts names instead of a seed unit of its own.
+#[used]
+#[unsafe(export_name = "perry_empty_program_table")]
+pub static PERRY_EMPTY_PROGRAM_TABLE: crate::codegen_abi::PerryProgramTableV1 =
+    crate::codegen_abi::PerryProgramTableV1::EMPTY;
+
+/// A catalog-only image: the runtime's own header facts and a program table
+/// with no seeds and no lazy span (the runtime's image, or an image compiled
+/// with dynamic layouts, whatever table address it names).
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn is_catalog_only_image(image: crate::codegen_abi::PerryLayoutImageV1) -> bool {
+    let runtime = runtime_layout_image();
+    if image.abi_version != runtime.abi_version
+        || image.static_rows != runtime.static_rows
+        || image.family_first != runtime.family_first
+        || image.family_count != runtime.family_count
+        || image.program.is_null()
+    {
+        return false;
+    }
+    // SAFETY: a non-null program word names a program table (checked by
+    // `valid` before any caller binds the image).
+    let table = unsafe { &*image.program };
+    table.count == 0 && table.lazy_count == 0
+}
+
 pub(crate) fn layout_image() -> crate::codegen_abi::PerryLayoutImageV1 {
     *current().layout_image.get_or_init(runtime_layout_image)
 }
@@ -818,4 +854,41 @@ pub(crate) fn snap_image_table_sizes() -> [usize; crate::snap_image::format::CLA
         n!(t.names),
         n!(t.lengths),
     ]
+}
+
+#[cfg(all(test, feature = "native-host-objects"))]
+mod catalog_only_image_tests {
+    use super::*;
+    use crate::codegen_abi::{PerryLayoutImageV1, PerryProgramTableV1};
+
+    /// An image compiled with dynamic layouts names the runtime's exported
+    /// empty table; it is catalog-only like the runtime's own image. A table
+    /// with seeds or a lazy span, or other header facts, is a program image.
+    #[test]
+    fn a_dynamic_layout_image_naming_the_exported_empty_table_is_catalog_only() {
+        let runtime = runtime_layout_image();
+        assert!(is_catalog_only_image(runtime));
+        let dynamic = PerryLayoutImageV1 {
+            program: &PERRY_EMPTY_PROGRAM_TABLE,
+            ..runtime
+        };
+        assert!(unsafe { dynamic.valid() });
+        assert!(is_catalog_only_image(dynamic));
+        let seeded: &'static PerryProgramTableV1 = Box::leak(Box::new(PerryProgramTableV1 {
+            count: 1,
+            ..PerryProgramTableV1::EMPTY
+        }));
+        assert!(!is_catalog_only_image(PerryLayoutImageV1 {
+            program: seeded,
+            ..runtime
+        }));
+        assert!(!is_catalog_only_image(PerryLayoutImageV1 {
+            family_count: runtime.family_count + 1,
+            ..dynamic
+        }));
+        assert!(!is_catalog_only_image(PerryLayoutImageV1 {
+            program: std::ptr::null(),
+            ..runtime
+        }));
+    }
 }

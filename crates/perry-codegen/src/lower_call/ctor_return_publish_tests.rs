@@ -126,7 +126,8 @@ fn class(id: u32, name: &str, extends_name: Option<&str>, ctor_tail: Vec<Stmt>) 
 fn module(classes: Vec<Class>, construct: &str) -> Module {
     let mut m = Module::new("ctor_return_publish.ts");
     m.classes = classes;
-    m.init = vec![Stmt::Let { lexical: false,
+    m.init = vec![Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 20,
         name: "x".to_string(),

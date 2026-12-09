@@ -1,12 +1,6 @@
 use crate::{
     core::{TypedVal, UntypedVal},
-    ExternRef,
-    Func,
-    Ref,
-    ValType,
-    F32,
-    F64,
-    V128,
+    ExternRef, Func, Ref, ValType, F32, F64, V128,
 };
 
 /// Untyped instances that allow to be typed.

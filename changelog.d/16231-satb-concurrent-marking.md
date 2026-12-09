@@ -1,0 +1,1 @@
+- perf(runtime): snapshot-at-the-beginning concurrent marking (GC slice 3): stores log the word they overwrite while a cycle marks, young space is a snapshot root region, marking runs in capped budgeted slices; the longest marking step drops from 220 to 51 ms on gcstress and from 824 to 222 ms on gcs800, at +0.0-0.6% instructions on GC-heavy programs and ~2% smaller .text.

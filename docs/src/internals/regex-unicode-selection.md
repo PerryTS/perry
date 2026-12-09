@@ -5,33 +5,77 @@ behind an install-once provider slot. `js_runtime_install_regex_unicode` fills
 that slot before module initialization. The default/full runtime installer also
 fills it. The engine installer does not retain this database on its own.
 
-The compiler retains the installer for Unicode-mode literals, non-ASCII patterns,
-property escapes, Unicode escapes and named-group syntax. Every dynamic RegExp
-construction retains it, including literal patterns whose flags are dynamic.
-Escaping regex values and subclasses retain it because they expose constructors
-and recompilation. String-to-RegExp coercion, exposed constructors, prototype `compile`, escaped global objects, reflective mutation, proxies and
-first-class functions also retain it. Computed or extracted calls, dynamic
-construction and reflective application retain it regardless of key annotations. Native modules, IPC,
-workers, addons, plugins, UI and deferred dynamic code are open producers and
-retain the database conservatively. These are whole-program unions collected
-before code generation; the entry installer is part of the object cache input.
+The compiler retains the installer where a pattern that may need membership
+can reach the compiler:
 
-Omission is limited to programs whose remaining producers are ASCII literals
-without those syntactic forms, consumed immediately by split, test or exec.
-Retaining or passing a literal as a value retains the tables. Prototype
-reflection and exposure also retain them, covering replacement of those methods. ASCII group validation returns before membership;
-ordinary character ranges, whitespace classes and case-fold tables do not access
-the property database. The selector deliberately over-includes some patterns. An opaque read of a data
-container alone does not create a regex capability: every producer and escape
-is scanned across the program, including native and dynamic code boundaries.
-For search/match/matchAll coercion, an immediate primitive literal or a fresh
-closed object with no conversion hooks can be checked structurally. An ordinary
-object converts to `[object Object]`; its data fields do not supply the pattern.
-Unknown arguments and conversion hooks retain the tables. This avoids treating
-a user method taking a plain options object as an unknown pattern producer.
-The rule uses actual HIR object construction and `Class::is_literal_shape`, not
-TypeScript annotations or an assumed class name. It does not infer runtime
-strings from annotations or mutable bindings.
+- a literal in Unicode or sets mode, or with non-ASCII text, property escapes,
+  Unicode escapes or named-group syntax, wherever the literal appears;
+- every dynamic RegExp construction, `compile`, URLPattern and glob matching;
+- `search`, `match` and `matchAll` with an argument that is not an immediate
+  primitive, RegExp literal or fresh closed object, and any read of those
+  methods as a value;
+- a named read of `RegExp`, `constructor`, `compile`, `Function`, `Object` or
+  `Reflect` (the last two because an alias bypasses the dedicated reflective
+  lowerings), a literal key naming one of them, a read of a RegExp protocol
+  method (`Symbol.split`, `matchAll`, `match`, `replace`, `search`), and a call
+  or construction through a computed member key;
+- every way to give an object a RegExp's protocol surface: a Proxy whose
+  target is not a fresh function, object or array, or whose handler is not an
+  object literal free of `get`, `getPrototypeOf` and
+  `getOwnPropertyDescriptor` traps; `__proto__` in a literal, an assignment or
+  an `Object.assign` source; `Object.create`; prototype reads and writes,
+  including `F.prototype = value` and a write through a run-time key whose
+  value is not a fresh primitive, function, object or array; the legacy
+  `__lookupGetter__`, `__lookupSetter__`, `__defineGetter__` and
+  `__defineSetter__`; property (re)definition, `Reflect.set`, `Reflect.apply`
+  and `Reflect.construct`;
+- any `Symbol.split`, `Symbol.match`, `Symbol.matchAll`, `Symbol.replace` or
+  `Symbol.search` value other than a literal key of a member definition or
+  assignment, and a `super` read or call of `match`, `search`, `matchAll`,
+  `split`, `replace`, `compile` or `constructor`;
+- a class whose parent is named `RegExp`, and an escaped global object.
+
+The protocol methods read `source`, `flags` and `constructor` through ordinary
+property access, so an object that inherits from a RegExp or redefines those
+members turns split's species copy of an ASCII literal into a Unicode pattern.
+Without one of those forms, retaining or passing an ASCII literal cannot: the
+species copy keeps its source and flags. Function values, `call`, `apply`
+and `bind` on a fresh function, user methods named `split`, `test` or
+`exec`, and a Proxy over a fresh target with a closed handler therefore do
+not retain the tables. The detector
+enters closure bodies, which the generic expression walker does not.
+
+A call, construction, `call`, `apply` or `bind` through a binding,
+parameter or call result also retains the tables, unless every definition of
+that local is a fresh function, object, primitive or closed Proxy. So does a
+run-time-key read, or a local holding one, stored in an object or array
+literal, a property write or a class field initializer, or returned by a
+getter: the value may be a
+producer called later (`const f = value[key]; f.call(receiver, pattern)`,
+`{ m: value[key] }.m(pattern)`). An instance counts as fresh only when its
+whole parent chain is declared classes ending at a root and no constructor on
+it returns a value.
+
+Other values derived from a run-time-key read stay untracked, because no
+static rule short of treating every computed read as a producer covers them:
+a value that reaches a callee through a return value, a field or a container
+other than an object or array literal, where the callee is a property, an
+indexed element or `call` on one. Examples are
+`[k].map(n => String.prototype[n])[0].call(subject, pattern)` and
+`function get(n) { return String.prototype[n]; } get(k).call(subject, pattern)`. The same holds for a protocol method read
+through a run-time key and stored where the runtime's own `split` or
+`matchAll` later invokes it. None of these returns a wrong match: compiling a
+pattern that needs membership without the installer panics in Perex, and the
+process aborts with exit status 134, as described below.
+
+Native modules, IPC, workers, addons, plugins, UI and deferred dynamic code are
+open producers and retain the database conservatively. These are whole-program
+unions collected before code generation; the entry installer is part of the
+object cache input. The selection uses actual HIR construction and
+`Class::is_literal_shape`, not TypeScript annotations, and does not infer
+run-time strings from annotations or mutable bindings. ASCII group validation
+returns before membership; ordinary character ranges, whitespace classes and
+case-fold tables do not access the property database.
 
 Membership callers in Perex include both executors, atom filtering, candidate
 construction, named-group parsing and binary-program validation. Compilation and

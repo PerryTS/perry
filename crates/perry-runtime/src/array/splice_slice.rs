@@ -266,6 +266,14 @@ pub extern "C" fn js_array_splice(
             let tail_start = start_idx + actual_delete;
             let tail_len = len as u32 - tail_start;
 
+            // GCCONC slice 3 (SATB): the deleted run leaves the object (the
+            // tail move or the inserted items overwrite it, or the truncation
+            // below vacates it). The removed-elements array is a birth, which
+            // the cycle does not scan: log the run first.
+            crate::gc::satb_log_range(
+                elements_ptr.add(start_idx as usize) as *const u64,
+                actual_delete as usize,
+            );
             if items_count != actual_delete && tail_len > 0 {
                 // Need to shift the tail
                 let src = elements_ptr.add(tail_start as usize);
@@ -279,11 +287,6 @@ pub extern "C" fn js_array_splice(
             if items_count > 0 && !item_handles.is_empty() {
                 for (i, item_handle) in item_handles.iter().enumerate() {
                     let item = item_handle.get_nanbox_f64();
-                    // A uniquely-owned string spliced in now aliases the array slot —
-                    // demote it to shared so a later `s += x` doesn't mutate it in
-                    // place. No-op for SSO / non-string. (This insert path doesn't
-                    // funnel through `note_array_slot`.)
-                    crate::string::js_string_addref_if_heap_string(item);
                     let item = canonicalize_array_numeric_store_value_from_flags(flags, item);
                     // GC_STORE_AUDIT(BARRIERED): inserted items are covered by the
                     // dense-move finisher below.

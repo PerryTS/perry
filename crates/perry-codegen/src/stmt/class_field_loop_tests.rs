@@ -220,7 +220,8 @@ fn method_calls_module(bound: Expr, extra_init: Vec<Stmt>, strict: bool) -> Modu
     let mut m = Module::new("class_field_loop.ts");
     m.classes = vec![counter_class()];
     let mut init = extra_init;
-    init.push(Stmt::Let { lexical: false,
+    init.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 1,
         name: "c".to_string(),
@@ -236,7 +237,8 @@ fn method_calls_module(bound: Expr, extra_init: Vec<Stmt>, strict: bool) -> Modu
         }),
     });
     init.push(Stmt::For {
-        init: Some(Box::new(Stmt::Let { lexical: false,
+        init: Some(Box::new(Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 7,
             name: "i".to_string(),
@@ -297,12 +299,7 @@ fn assert_versioned_loop_lowered(ir: &str, what: &str) {
             "{what}: legacy tier remains `{label}`"
         );
     }
-    let fast = ir
-        .lines()
-        .skip_while(|line| !line.starts_with("rloop.fast"))
-        .take_while(|line| !line.starts_with("rloop.join"))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let fast = fast_tier_text(&ir);
     assert!(
         fast.contains("load double")
             && fast.contains("fadd double")
@@ -346,7 +343,8 @@ fn class_field_versioned_loop_fires_for_literal_bound() {
 /// bound half of the admission fix independently of the counter half.
 #[test]
 fn class_field_versioned_loop_fires_for_module_scope_counter() {
-    let iterations = Stmt::Let { lexical: false,
+    let iterations = Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 0,
         name: "ITERATIONS".to_string(),
@@ -378,6 +376,28 @@ fn class_field_versioned_loop_fires_in_strict_mode() {
 /// Replacement's scoped suppression must not erase the pre-existing receiver
 /// proof after F/G joins. The subsequent read still uses a direct Ptr<Shape>
 /// load, but keeps the ordinary boxed-value/coercion check: R must not escape.
+/// The fast tier's text: `rloop.fast` up to `rloop.join`, plus the slot-store
+/// continuations (`put.pic.gc_bookkeeping.done.<n>`) its stores land in since
+/// the obligations run before the store (GCCONC slice 3); those blocks are
+/// appended at the end of the function.
+fn fast_tier_text(ir: &str) -> String {
+    let mut out: Vec<&str> = ir
+        .lines()
+        .skip_while(|line| !line.starts_with("rloop.fast"))
+        .take_while(|line| !line.starts_with("rloop.join"))
+        .collect();
+    let mut inside = false;
+    for line in ir.lines() {
+        if !line.starts_with(char::is_whitespace) && line.ends_with(':') {
+            inside = line.starts_with("put.pic.gc_bookkeeping.done.");
+        }
+        if inside {
+            out.push(line);
+        }
+    }
+    out.join("\n")
+}
+
 #[test]
 fn class_loop_replacement_restores_straight_line_receiver_proof() {
     let mut module = method_calls_module(Expr::Integer(200), Vec::new(), false);
@@ -428,12 +448,7 @@ fn numeric_class_region_accepts_multiple_commits() {
     body.push(increment);
     let ir = emit(&module);
     assert_versioned_loop_lowered(&ir, "multiple numeric commits");
-    let fast = ir
-        .lines()
-        .skip_while(|line| !line.starts_with("rloop.fast"))
-        .take_while(|line| !line.starts_with("rloop.join"))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let fast = fast_tier_text(&ir);
     assert_eq!(
         fast.matches("fadd double").count(),
         2,

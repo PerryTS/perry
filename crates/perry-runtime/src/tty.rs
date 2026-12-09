@@ -80,6 +80,10 @@ pub(crate) fn scan_tty_resize_callback_root_mut(visitor: &mut crate::gc::Runtime
 
 #[cfg(unix)]
 fn isatty_impl(fd: i32) -> bool {
+    // An embedded agent's descriptors are host pipes, never its terminal.
+    if crate::agent_state::stdio::is_agent() {
+        return false;
+    }
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
         return crate::snap_census::input_call("tty.isatty", &format!("{:?}", (fd,)), || {
@@ -134,6 +138,10 @@ fn winsize_impl(fd: i32) -> Option<(i32, i32)> {
 
 #[cfg(windows)]
 fn isatty_impl(fd: i32) -> bool {
+    // An embedded agent's descriptors are host pipes, never its terminal.
+    if crate::agent_state::stdio::is_agent() {
+        return false;
+    }
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
         return crate::snap_census::input_call("tty.isatty", &format!("{:?}", (fd,)), || {
@@ -503,7 +511,7 @@ impl ColorEnv<'_> {
             }
             return Some("[object Object]".to_string());
         }
-        std::env::var(name).ok()
+        crate::agent_state::env::std_var(name).ok()
     }
 }
 
@@ -1049,6 +1057,16 @@ fn write_all_fd(fd: i32, bytes: &[u8]) -> bool {
     if bytes.is_empty() {
         return true;
     }
+    if crate::agent_state::stdio::is_agent() {
+        use std::io::Write;
+        let stream = if fd == 2 {
+            crate::agent_state::stdio::stderr()
+        } else {
+            crate::agent_state::stdio::stdout()
+        };
+        let ok = stream.lock().write_all(bytes).is_ok();
+        return ok;
+    }
     #[cfg(unix)]
     unsafe {
         let mut written = 0usize;
@@ -1069,9 +1087,15 @@ fn write_all_fd(fd: i32, bytes: &[u8]) -> bool {
     {
         use std::io::Write;
         let ok = if fd == 2 {
-            std::io::stderr().lock().write_all(bytes).is_ok()
+            crate::agent_state::stdio::stderr()
+                .lock()
+                .write_all(bytes)
+                .is_ok()
         } else {
-            std::io::stdout().lock().write_all(bytes).is_ok()
+            crate::agent_state::stdio::stdout()
+                .lock()
+                .write_all(bytes)
+                .is_ok()
         };
         ok
     }
@@ -1508,7 +1532,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn isatty_and_winsize_report_false_for_piped_std_handles() {
-        if std::env::var_os("PERRY_TTY_TEST_PIPED_CHILD").is_some() {
+        if crate::agent_state::env::std_var_os("PERRY_TTY_TEST_PIPED_CHILD").is_some() {
             // All three std handles are pipes here.
             assert_eq!(js_tty_isatty(0.0).to_bits(), TAG_FALSE_F64.to_bits());
             assert_eq!(js_tty_isatty(1.0).to_bits(), TAG_FALSE_F64.to_bits());

@@ -217,8 +217,9 @@ fn c3_unrooted_prototype_collection_clears_the_stable_cell() {
     );
 }
 
-/// A chain desc's string keys are atoms, and a minor moves a young one: the
-/// entry must name the atom where the holder's own list finds it.
+/// A chain desc's string keys are atoms, and atoms are minted old: a minor
+/// leaves the atom where it is, and the entry still names it where the
+/// holder's own list finds it.
 #[test]
 fn a_chain_desc_string_key_follows_its_atom_through_a_minor() {
     use crate::object::layout_probe::chain_glue as g;
@@ -249,7 +250,10 @@ fn a_chain_desc_string_key_follows_its_atom_through_a_minor() {
     let after = proto.with_mut_ptr(|p: *mut ObjectHeader| unsafe { g::test_fresh_own_keys(p) });
     assert_eq!((after.0, after.1.len()), (0, 1), "the node is still listed");
     let (new_key, _) = after.1[0];
-    assert_ne!(new_key, old_key, "the minor moved the atom");
+    assert_eq!(
+        new_key, old_key,
+        "a minor does not move an atom (minted old)"
+    );
     assert!(
         proto.with_mut_ptr(|p: *mut ObjectHeader| unsafe { g::test_desc_holds(p, new_key, hash) }),
         "the desc names the atom's old address"

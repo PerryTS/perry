@@ -108,7 +108,8 @@ fn setter() -> Function {
         }],
         return_type: Type::Void,
         body: vec![Stmt::For {
-            init: Some(Box::new(Stmt::Let { lexical: false,
+            init: Some(Box::new(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: IDX_ID,
                 name: "i".to_string(),
@@ -188,7 +189,8 @@ fn probe_module() -> Module {
     m.classes = vec![bag_class()];
     // The class method is what carries the subject; the init only has to make
     // the class reachable, so it allocates one instance and nothing else.
-    m.init = vec![Stmt::Let { lexical: false,
+    m.init = vec![Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: RECV_ID,
         name: "b".to_string(),
@@ -314,16 +316,7 @@ fn the_value_gate_branches_into_the_parent_generation_test() {
         cond.starts_with('%'),
         "the parent gate's condition is the constant `{cond}`: {branch}"
     );
-    let or_instr = def_of(&body, cond).unwrap_or_else(|| {
-        panic!("the parent gate's condition {cond} is not defined here:\n{body}")
-    });
-    assert!(
-        or_instr.starts_with("or i1 "),
-        "the parent gate's condition is `{or_instr}`, not the disjunction of \
-         the generational and incremental clauses:\n{body}"
-    );
-    let tenured_cmp_reg = operand(or_instr, 0).expect("or lhs");
-    let incremental_cmp_reg = operand(or_instr, 1).expect("or rhs");
+    let tenured_cmp_reg = cond.to_string();
 
     let tenured_cmp = def_of(&body, &tenured_cmp_reg).unwrap_or_default();
     assert!(
@@ -339,17 +332,11 @@ fn the_value_gate_branches_into_the_parent_generation_test() {
          GC_FLAG_ARENA (0x22):\n{body}"
     );
 
-    let incremental_cmp = def_of(&body, &incremental_cmp_reg).unwrap_or_default();
+    // R-YOUNG-ROOT (GCCONC slice 3): the gate is the header test alone. A
+    // young parent owes no SATB log while a cycle marks, so no cycle count.
     assert!(
-        incremental_cmp.starts_with("icmp ne i32 ") && incremental_cmp.ends_with(", 0"),
-        "the incremental clause is `{incremental_cmp}`:\n{body}"
-    );
-    let count_reg = operand(incremental_cmp, 0).expect("icmp lhs");
-    let count_load = def_of(&body, &count_reg).unwrap_or_default();
-    assert!(
-        count_load.contains(INCREMENTAL_GLOBAL) && count_load.starts_with("load atomic i32"),
-        "the incremental clause does not read {INCREMENTAL_GLOBAL} atomically; \
-         skipping the barrier also skips SATB shading:\n{body}"
+        !body.contains(INCREMENTAL_GLOBAL),
+        "the gate still reads {INCREMENTAL_GLOBAL}:\n{body}"
     );
 }
 
@@ -518,8 +505,11 @@ fn the_guarded_property_receiver_store_guards_on_one_word_and_follows_a_stub_col
 #[test]
 fn the_fast_arm_layout_note_is_gated_on_the_pointer_classification_and_shape_bit() {
     let ir = ir();
-    // The fast arm continues in `kind.done` once the element kind is settled.
-    let fast = block_body(&ir, "idxset.recv_prop.kind.done.").expect("kind.done block");
+    // The fast arm continues after the pre-store barrier (GCCONC slice 3:
+    // the barrier runs before the store) once the element kind is settled.
+    let fast = block_body(&ir, "idxset.recv_prop.barrier.done.")
+        .or_else(|| block_body(&ir, "idxset.recv_prop.num.barrier.done."))
+        .expect("barrier.done block");
     let reserved = fast
         .lines()
         .map(str::trim)

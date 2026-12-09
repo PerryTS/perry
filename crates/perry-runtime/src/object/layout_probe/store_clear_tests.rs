@@ -178,3 +178,51 @@ fn a_refused_setter_on_object_prototype_keeps_every_chain_clear() {
         assert!(!crate::object::descriptor_state::object_proto_may_intercept_any());
     });
 }
+
+/// R-OP-STANDIN's invalidation: a write that adds a key to the sealed
+/// `%Object.prototype%` (here a runtime definition after its seal, the one
+/// writer DEC 250 leaves) shadows its slot word, so the realm-default store
+/// answer reads the intrinsic's desc again instead of the word: a setter and
+/// a non-writable key on it intercept the add on a realm-default receiver.
+#[test]
+fn a_definition_on_the_sealed_object_prototype_ends_the_slot_word_answer() {
+    on_a_fresh_thread(|| unsafe {
+        let _ = crate::object::js_get_global_this();
+        let o = crate::object::js_object_alloc(0, 4) as usize;
+        set(o, "a", 1.0);
+        let op = object_prototype_addr();
+        let word = || (*(op as *const ObjectHeader)).parent_class_id;
+        assert!(crate::codegen_abi::is_unshadowed_record_word(word()));
+        assert!(!crate::object::descriptor_state::object_proto_may_intercept_any());
+        crate::object::own_override::as_builtin_definition(|| {
+            crate::object::js_object_define_setter(
+                boxed(op),
+                f64::from_bits(atom("c")),
+                a_function(),
+            );
+        });
+        assert!(
+            !crate::codegen_abi::is_unshadowed_record_word(word()),
+            "the add shadows the word"
+        );
+        assert_eq!(
+            clear(op).map(|(_, store_clear)| store_clear),
+            Some(false),
+            "the setter is in its desc"
+        );
+        assert!(
+            crate::object::descriptor_state::object_proto_may_intercept_any(),
+            "the shadowed word asks the intrinsic"
+        );
+        crate::object::own_override::as_builtin_definition(|| define_data(op, "k", 1.0, false));
+        // `[[Set]]` refuses the add (a TypeError from this strict entry).
+        let _ = crate::exception::catch_js_throw(|| set(o, "k", 5.0));
+        let has = |key: &str| {
+            crate::object::js_object_has_own(boxed(o), f64::from_bits(atom(key))).to_bits()
+                == TAG_TRUE
+        };
+        assert!(!has("k"), "the non-writable key refuses the add");
+        set(o, "b", 2.0);
+        assert!(has("b"), "a key it does not hold is still added");
+    });
+}

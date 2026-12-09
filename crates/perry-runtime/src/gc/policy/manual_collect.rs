@@ -66,6 +66,9 @@ fn js_gc_collect_body() {
     let start = std::time::Instant::now();
     manual_gc_collect_now();
     super::instruments::note_full_collect_us(start.elapsed().as_micros() as u64);
+    // gc() is a declared precise safepoint and stays synchronous: the native
+    // releases its collection queued run now, after it, outside it.
+    while crate::native_handle::drain_deferred_releases() {}
     crate::snap_census::explicit_gc_done();
 }
 

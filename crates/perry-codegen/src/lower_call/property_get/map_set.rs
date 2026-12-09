@@ -34,7 +34,7 @@ use crate::rooting;
 use crate::type_analysis::{
     is_declared_map_expr, is_map_expr, is_readonly_set_expr, is_set_expr, is_url_search_params_expr,
 };
-use crate::types::{DOUBLE, I64};
+use crate::types::{DOUBLE, I32, I64};
 
 pub(crate) fn try_lower_certified_map(
     ctx: &mut FnCtx<'_>,
@@ -68,23 +68,54 @@ pub(crate) fn try_lower_certified_map(
     rooting::with_operands_rooted(ctx, &operands, |ctx, vals| {
         let blk = ctx.block();
         let map = unbox_to_i64(blk, &vals[0]);
-        Ok(Some(match property.as_str() {
-            "clear" => {
-                blk.call_void("js_map_clear", &[(I64, &map)]);
-                double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-            }
-            "get" => blk.call(DOUBLE, "js_map_get", &[(I64, &map), (DOUBLE, &vals[1])]),
-            "set" => {
-                let receiver = blk.call(
-                    I64,
-                    "js_map_set",
-                    &[(I64, &map), (DOUBLE, &vals[1]), (DOUBLE, &vals[2])],
-                );
-                nanbox_pointer_inline(blk, &receiver)
-            }
-            _ => unreachable!("direct_map_call admits only clear/get/set"),
-        }))
+        // `SITE_MAP`: every receiver value is a realm-born Map.
+        Ok(Some(emit_map_kind_entry(blk, property, &map, &vals[1..])))
     })
+}
+
+/// The kind-typed entry of Map method `property` (a `direct_map_call` form)
+/// on `map`, the payload (`i64`) of a receiver proven a realm-born Map whose
+/// member is the intrinsic one, with the evaluated arguments `args`. The
+/// entries take the payload unchecked. Returns the call's boxed result.
+pub(crate) fn emit_map_kind_entry(
+    blk: &mut crate::block::LlBlock,
+    property: &str,
+    map: &str,
+    args: &[String],
+) -> String {
+    match property {
+        "clear" => {
+            blk.call_void("js_map_clear", &[(I64, map)]);
+            double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+        }
+        "get" => blk.call(DOUBLE, "js_map_get__Map", &[(I64, map), (DOUBLE, &args[0])]),
+        "set" => {
+            let receiver = blk.call(
+                I64,
+                "js_map_set__Map",
+                &[(I64, map), (DOUBLE, &args[0]), (DOUBLE, &args[1])],
+            );
+            nanbox_pointer_inline(blk, &receiver)
+        }
+        "has" | "delete" => {
+            let entry = if property == "has" {
+                "js_map_has__Map"
+            } else {
+                "js_map_delete__Map"
+            };
+            let found = blk.call(I32, entry, &[(I64, map), (DOUBLE, &args[0])]);
+            let bit = blk.icmp_ne(I32, &found, "0");
+            let tagged = blk.select(
+                crate::types::I1,
+                &bit,
+                I64,
+                crate::nanbox::TAG_TRUE_I64,
+                crate::nanbox::TAG_FALSE_I64,
+            );
+            blk.bitcast_i64_to_double(&tagged)
+        }
+        _ => unreachable!("direct_map_call admits only clear/get/has/delete/set"),
+    }
 }
 
 /// Map/Set methods on PropertyGet receivers. The HIR only folds
@@ -96,27 +127,11 @@ pub(crate) fn try_lower_certified_map(
 /// (`own_override_guard::shadowable_builtin_name`), so a receiver that owns or
 /// inherits another function under the name reads it; the lowering declines
 /// every other name. One list for both: a direct arm the guard does not know
-/// is a call that ignores the receiver's own `[[Prototype]]` (the ES2025 Set
-/// methods were such arms).
+/// is a call that ignores the receiver's own `[[Prototype]]` (ordinary prototype methods take the generic call path).
 pub(crate) fn is_direct_collection_builtin_name(property: &str) -> bool {
     matches!(
         property,
-        "get"
-            | "set"
-            | "has"
-            | "delete"
-            | "add"
-            | "clear"
-            | "entries"
-            | "keys"
-            | "values"
-            | "union"
-            | "intersection"
-            | "difference"
-            | "symmetricDifference"
-            | "isSubsetOf"
-            | "isSupersetOf"
-            | "isDisjointFrom"
+        "get" | "set" | "has" | "delete" | "add" | "clear" | "entries" | "keys" | "values"
     )
 }
 
@@ -355,51 +370,6 @@ pub(crate) fn try_lower_map_set_methods(
                 };
                 let result = blk.call(I64, runtime_fn, &[(I64, &s_handle)]);
                 return Ok(Some(crate::expr::nanbox_pointer_inline_pub(blk, &result)));
-            }
-            // #2872: ES2024 Set composition methods. union/intersection/
-            // difference/symmetricDifference take a set-like `other` and
-            // return a NEW Set; isSubsetOf/isSupersetOf/isDisjointFrom return
-            // a boolean. The runtime fns receive the receiver as an I64 set
-            // handle and `other` as a NaN-boxed f64.
-            "union" | "intersection" | "difference" | "symmetricDifference" if args.len() == 1 => {
-                // #6970: the argument's lowering can collect while the
-                // receiver is live only in an SSA register.
-                return rooting::with_operands_rooted(ctx, &[object, &args[0]], |ctx, vals| {
-                    let (s_box, other_box) = (vals[0].clone(), vals[1].clone());
-                    let s_handle = unbox_collection_receiver(ctx, &s_box, property);
-                    let blk = ctx.block();
-                    let runtime_fn = match property {
-                        "union" => "js_set_union",
-                        "intersection" => "js_set_intersection",
-                        "difference" => "js_set_difference",
-                        "symmetricDifference" => "js_set_symmetric_difference",
-                        _ => unreachable!(),
-                    };
-                    let result =
-                        blk.call(I64, runtime_fn, &[(I64, &s_handle), (DOUBLE, &other_box)]);
-                    Ok(Some(crate::expr::nanbox_pointer_inline_pub(blk, &result)))
-                });
-            }
-            "isSubsetOf" | "isSupersetOf" | "isDisjointFrom" if args.len() == 1 => {
-                // #6970: the argument's lowering can collect while the
-                // receiver is live only in an SSA register.
-                return rooting::with_operands_rooted(ctx, &[object, &args[0]], |ctx, vals| {
-                    let (s_box, other_box) = (vals[0].clone(), vals[1].clone());
-                    let s_handle = unbox_collection_receiver(ctx, &s_box, property);
-                    let blk = ctx.block();
-                    let runtime_fn = match property {
-                        "isSubsetOf" => "js_set_is_subset_of",
-                        "isSupersetOf" => "js_set_is_superset_of",
-                        "isDisjointFrom" => "js_set_is_disjoint_from",
-                        _ => unreachable!(),
-                    };
-                    let i32_v = blk.call(
-                        crate::types::I32,
-                        runtime_fn,
-                        &[(I64, &s_handle), (DOUBLE, &other_box)],
-                    );
-                    Ok(Some(crate::expr::i32_bool_to_nanbox(blk, &i32_v)))
-                });
             }
             _ => {}
         }

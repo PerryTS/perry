@@ -49,6 +49,7 @@ impl Model {
                 idx,
                 dst,
                 recv,
+                ..
             } => {
                 for &q in toks {
                     self.prov_tok(pv, q);
@@ -82,11 +83,18 @@ impl Model {
             Cons::OwnProp { .. } => {}
             // Rule PXINV: only a Proxy acts (`proxy_apply`).
             Cons::DeleteIdx { .. } | Cons::Meta { .. } => {}
-            Cons::Load { key, dst } => {
+            Cons::Load { key, dst, .. } => {
                 // The token loop (⊤ first) runs before the primitive load, so a ⊤
                 // receiver's read keeps the receiver's own root cause instead of being
                 // booked to the String/Number/Boolean.prototype chain it also reads.
                 for &t in toks {
+                    // BOUND1 R-WORK: one receiver's load charges its own
+                    // steps (field and chain nodes, edges, visits) past the
+                    // replay's one per token, so the bound is checked per
+                    // receiver (WBOUND).
+                    if self.past_work_bound() {
+                        return;
+                    }
                     self.prov_tok(pv, t);
                     self.load_from(t, t, key, dst);
                 }
@@ -136,6 +144,7 @@ impl Model {
                 }
             }
             Cons::LenPermuted { t } => self.arr_len_permuted_check(n, t),
+            Cons::CopyLen { out } => self.arr_copy_len_check(n, out),
             Cons::IndexHole => {
                 for &t in toks {
                     self.mark_hole(t);
@@ -169,7 +178,7 @@ impl Model {
                     self.with_b(|m| builtins::prim_load(m, prim, ek, dst));
                 }
             }
-            Cons::OwnValues { dst } => {
+            Cons::OwnValues { dst, .. } => {
                 self.add_prim(dst, prim & prim::STR);
                 for &t in toks {
                     self.own_values_of(t, dst);
@@ -197,7 +206,10 @@ impl Model {
                     self.own_names_of(t, dst);
                 }
             }
-            Cons::OwnDescriptor { key, fields: [value, get, set] } => {
+            Cons::OwnDescriptor {
+                key,
+                fields: [value, get, set],
+            } => {
                 let key = key.unwrap_or(Key::any());
                 if prim & prim::STR != 0 {
                     self.prim_own_load(prim::STR, key, value);
@@ -215,6 +227,10 @@ impl Model {
                 self.store_at = Some(n);
                 self.store_region = Some(region);
                 for &t in toks {
+                    // BOUND1 R-WORK: the bound per receiver (WBOUND).
+                    if self.past_work_bound() {
+                        break;
+                    }
                     self.prov_tok(pv, t);
                     self.store_into(t, key, src, site);
                 }

@@ -697,6 +697,18 @@ pub(crate) fn lower_call(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> R
     {
         return Ok(value);
     }
+    // HASOWN6: a call the facts prove is `hasOwnProperty.call(a0, a1)`.
+    if let Some(value) = crate::expr::method_site::try_lower_proven_has_own_call(ctx, callee, args)?
+    {
+        return Ok(value);
+    }
+    // OHOP: a call the facts prove is `Object.prototype.hasOwnProperty` on
+    // its receiver.
+    if let Some(value) =
+        crate::expr::method_site::try_lower_proven_has_own_method(ctx, callee, args)?
+    {
+        return Ok(value);
+    }
     // ONCHANGE2: a call the facts prove runs one class method body calls it.
     if let Some(value) = property_get::try_lower_proven_method_call(ctx, callee, args)? {
         return Ok(value);

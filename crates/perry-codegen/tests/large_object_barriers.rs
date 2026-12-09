@@ -131,7 +131,8 @@ fn module_with_large_pointer_array_literal(element_count: usize) -> Module {
             params: Vec::new(),
             return_type: Type::Any,
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 1,
                     name: "child".to_string(),
@@ -212,7 +213,8 @@ fn module_with_large_local_array_push(element_count: usize) -> Module {
             params: Vec::new(),
             return_type: Type::Any,
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 1,
                     name: "child".to_string(),
@@ -220,7 +222,8 @@ fn module_with_large_local_array_push(element_count: usize) -> Module {
                     mutable: false,
                     init: Some(Expr::Object(Vec::new())),
                 },
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 2,
                     name: "arr".to_string(),

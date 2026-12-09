@@ -828,6 +828,15 @@ pub(crate) fn tape_mode_from_env() -> TapeMode {
 /// parser (pending parse-boundary collection → gc_check_trigger →
 /// suppress → parse → unsuppress → bump malloc trigger + cache trim) so
 /// it's a drop-in replacement behind the feature flag.
+/// Is the thread allocating from a host heap (external-gc)?
+#[inline]
+fn host_heap_installed() -> bool {
+    #[cfg(feature = "external-gc")]
+    return crate::gc::host_active();
+    #[cfg(not(feature = "external-gc"))]
+    false
+}
+
 unsafe fn try_parse_via_tape(text_root: usize, len: usize) -> Option<JSValue> {
     // The caller owns the input root. Build the native tape before collecting,
     // as in the original allocation order, but end the input borrow first.
@@ -855,6 +864,13 @@ unsafe fn try_parse_via_tape(text_root: usize, len: usize) -> Option<JSValue> {
                 crate::json_tape::materialize_iterative(tape_entries, bytes)
             } else if !tape_entries.is_empty()
                 && tape_entries[0].kind == crate::json_tape::KIND_ARR_START
+                // A lazy array is a GC_TYPE_LAZY_ARRAY cell flipped to
+                // GC_TYPE_ARRAY in place, with a tape registry keyed by its
+                // address. A host heap admits neither the kind nor that
+                // re-typing, so under one the array materializes as an
+                // ordinary array (the iterative/eager path every other
+                // top-level value takes).
+                && !host_heap_installed()
             {
                 let len = crate::json_tape::count_array_length(tape_entries, 0);
                 let hdr =

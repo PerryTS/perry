@@ -95,7 +95,7 @@ fn settle_fn(m: &mut Model, name: &str, dst: NodeId, plain: bool) -> (Tok, NodeI
 
 /// A promise's settled value is its [[PromiseResult]] internal slot
 /// (ECMA-262 27.2.6), no property: no chain holds it, so a value that is
-/// no promise reads nothing under it (`effects::is_internal_key`).
+/// no promise reads nothing under it (`Model::is_internal_atom`).
 pub(crate) fn promise_result_atom(m: &mut Model) -> Atom {
     effects::internal_atom(m, "PromiseResult")
 }
@@ -125,6 +125,9 @@ pub(crate) fn promise_reason(m: &mut Model, p: Tok) -> NodeId {
     // (promise/rejection.rs `report_unhandled`).
     let h = m.host_report;
     m.edge(r, h);
+    // R-PROCLISTEN: a rejection listener may be handed the promise itself.
+    let hp = m.host_promises;
+    m.add_tok(hp, p);
     r
 }
 
@@ -145,6 +148,7 @@ pub fn adopt_r(m: &mut Model, by: CallId, v: NodeId, dst: NodeId, rej: NodeId) {
         Cons::Load {
             key: Key::Named(ra),
             dst: rej,
+            region: m.thrown,
         },
     );
     if m.reach_thenable {
@@ -158,6 +162,7 @@ pub fn adopt_r(m: &mut Model, by: CallId, v: NodeId, dst: NodeId, rej: NodeId) {
         Cons::Load {
             key: Key::Named(a),
             dst,
+            region: m.thrown,
         },
     );
     let res = resolver(m, by, dst);

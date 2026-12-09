@@ -57,7 +57,12 @@ fn receiver_id(this: JsThis) -> u64 {
     message_port_id(this.as_f64()).unwrap_or_else(|| invalid_receiver())
 }
 
-pub(super) fn dispatch(operation: MessagePortOperation, this: JsThis, data: f64, transfer: f64) -> f64 {
+pub(super) fn dispatch(
+    operation: MessagePortOperation,
+    this: JsThis,
+    data: f64,
+    transfer: f64,
+) -> f64 {
     dispatch_validated(operation, this, receiver_id(this), data, transfer)
 }
 
@@ -177,12 +182,12 @@ extern "C" fn has_ref_port(_closure: *const ClosureHeader, this: JsThis) -> f64 
 
 pub fn install_core_methods(object: *mut ObjectHeader) {
     let _no_move = crate::gc::GcSuppressScope::new();
-    install_method(object, "postMessage", crate::fn_info!(#[realm(MessagePort.prototype.postMessage, constructible = true)] export native_args crate::messaging::port_operations::post_message, 2; with_declared(2)), 2);
-    install_method(object, "start", crate::fn_info!(#[realm(MessagePort.prototype.start, constructible = true)] export crate::messaging::port_operations::start, 0; with_declared(0)), 0);
-    install_method(object, "close", crate::fn_info!(#[realm(MessagePort.prototype.close, constructible = true)] export crate::messaging::port_operations::close, 1; with_declared(1)), 1);
-    install_method(object, "ref", crate::fn_info!(#[realm(MessagePort.prototype.ref, constructible = true)] export crate::messaging::port_operations::ref_port, 0; with_declared(0)), 0);
-    install_method(object, "unref", crate::fn_info!(#[realm(MessagePort.prototype.unref, constructible = true)] export crate::messaging::port_operations::unref_port, 0; with_declared(0)), 0);
-    install_method(object, "hasRef", crate::fn_info!(#[realm(MessagePort.prototype.hasRef, constructible = true)] export crate::messaging::port_operations::has_ref_port, 0; with_declared(0)), 0);
+    install_method(object, "postMessage", crate::fn_info!(#[realm(MessagePort.prototype.postMessage, constructible = true, effects = { coerce(arg(1), Iterate); reads(field(arg(1), transfer)); coerce(field(arg(1), transfer), Iterate); calls(islot(this, onmessage), this = this, args = [fresh(MessageEvent.prototype, slots = {data: clone(arg(0)), target: this, ports: fresh(Array.prototype, elems = [iterated(arg(1)) | iterated(field(arg(1), transfer))])})], throws = host); calls(islot(this, onmessageerror), this = this, args = [fresh(MessageEvent.prototype, slots = {data: clone(arg(0)), target: this, ports: fresh(Array.prototype, elems = [iterated(arg(1)) | iterated(field(arg(1), transfer))])})], throws = host); calls(islot(this, listeners), this = this, args = [fresh(MessageEvent.prototype, slots = {data: clone(arg(0)), target: this, ports: fresh(Array.prototype, elems = [iterated(arg(1)) | iterated(field(arg(1), transfer))])})], throws = host); calls(field(islot(this, listeners), handleEvent), this = islot(this, listeners), args = [fresh(MessageEvent.prototype, slots = {data: clone(arg(0)), target: this, ports: fresh(Array.prototype, elems = [iterated(arg(1)) | iterated(field(arg(1), transfer))])})], throws = host); calls(islot(this, nodelisteners), this = this, args = [clone(arg(0))], throws = host); calls(field(islot(this, nodelisteners), handleEvent), this = islot(this, nodelisteners), args = [clone(arg(0))], throws = host); stores(fresh); returns(prim(undefined)) })] export native_args crate::messaging::port_operations::post_message, 2; with_declared(2)), 2);
+    install_method(object, "start", crate::fn_info!(#[realm(MessagePort.prototype.start, constructible = true, effects = { returns(prim(undefined)) })] export crate::messaging::port_operations::start, 0; with_declared(0)), 0);
+    install_method(object, "close", crate::fn_info!(#[realm(MessagePort.prototype.close, constructible = true, effects = { stores(arg(0) -> islot(this, nodelisteners)); calls(islot(this, onmessage), this = this, args = [fresh(Event.prototype, slots = {target: this})], throws = host); calls(islot(this, onmessageerror), this = this, args = [fresh(Event.prototype, slots = {target: this})], throws = host); calls(islot(this, listeners), this = this, args = [fresh(Event.prototype, slots = {target: this})], throws = host); calls(field(islot(this, listeners), handleEvent), this = islot(this, listeners), args = [fresh(Event.prototype, slots = {target: this})], throws = host); calls(islot(this, nodelisteners), this = this, args = [fresh(Event.prototype, slots = {target: this})], throws = host); calls(field(islot(this, nodelisteners), handleEvent), this = islot(this, nodelisteners), args = [fresh(Event.prototype, slots = {target: this})], throws = host); stores(fresh); returns(prim(undefined)) })] export crate::messaging::port_operations::close, 1; with_declared(1)), 1);
+    install_method(object, "ref", crate::fn_info!(#[realm(MessagePort.prototype.ref, constructible = true, effects = { returns(prim(undefined)) })] export crate::messaging::port_operations::ref_port, 0; with_declared(0)), 0);
+    install_method(object, "unref", crate::fn_info!(#[realm(MessagePort.prototype.unref, constructible = true, effects = { returns(prim(undefined)) })] export crate::messaging::port_operations::unref_port, 0; with_declared(0)), 0);
+    install_method(object, "hasRef", crate::fn_info!(#[realm(MessagePort.prototype.hasRef, constructible = true, effects = { returns(prim(bool)) })] export crate::messaging::port_operations::has_ref_port, 0; with_declared(0)), 0);
 }
 
 #[cfg(test)]

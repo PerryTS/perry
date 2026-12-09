@@ -56,10 +56,10 @@ fn class_static_block_in_lazy_chunk_is_lowered_at_its_evaluation_site() {
             }
         });
     "#;
-    let parsed = perry_parser::parse_typescript(source, "lazy-chunk.ts")
-        .expect("lazy chunk parses");
-    let hir = super::lower_module(&parsed, "lazy-chunk", "lazy-chunk.ts")
-        .expect("lazy chunk lowers");
+    let parsed =
+        perry_parser::parse_typescript(source, "lazy-chunk.ts").expect("lazy chunk parses");
+    let hir =
+        super::lower_module(&parsed, "lazy-chunk", "lazy-chunk.ts").expect("lazy chunk lowers");
     let class = hir
         .classes
         .iter()
@@ -96,8 +96,8 @@ fn new_class_expression_static_block_stays_at_lazy_evaluation_site() {
             }
         });
     "#;
-    let parsed = perry_parser::parse_typescript(source, "lazy-new-class.ts")
-        .expect("lazy class parses");
+    let parsed =
+        perry_parser::parse_typescript(source, "lazy-new-class.ts").expect("lazy class parses");
     let hir = super::lower_module(&parsed, "lazy-new-class", "lazy-new-class.ts")
         .expect("lazy class lowers");
     let target = hir

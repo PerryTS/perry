@@ -146,7 +146,7 @@ impl Model {
     /// ⊤ and drops it on arrival (`add_tokens_s`).
     pub(super) fn prune_late_escaped(&mut self) {
         let late = std::mem::take(&mut self.late_esc);
-        self.late_esc_at = self.work.get();
+        self.late_esc_at = self.work_total();
         let mut members = Vec::new();
         for n in 0..self.nodes.len() {
             let (esc, pm, ab) = (&self.esc_writer_bits, &self.param_marker, &self.arg_bits);
@@ -208,12 +208,12 @@ impl Model {
             self.replay_marker_links();
             self.prof_mark(NO_NODE, "settle");
             if !self.late_esc.is_empty()
-                && self.work.get() >= self.late_esc_at.saturating_add(self.nodes.len() as u64)
+                && self.work_total() >= self.late_esc_at.saturating_add(self.nodes.len() as u64)
             {
                 self.prof_mark(NO_NODE, "late escapes");
                 self.prune_late_escaped();
             }
-            let Some(n) = self.wl.pop_front() else {
+            let Some(n) = self.wl_pop() else {
                 if self.sum.pending.is_empty()
                     && self.marker_links.is_empty()
                     && self.act.as_ref().is_none_or(|a| a.woken.is_empty())
@@ -254,9 +254,9 @@ impl Model {
             // check: a pop can cost millions of work units, and then 1024
             // pops outlast any budget.
             if self.pops & 0x3ff == 0
-                || self.work.get() >= self.budget_work_at.saturating_add(BUDGET_WORK_STEP)
+                || self.work_total() >= self.budget_work_at.saturating_add(BUDGET_WORK_STEP)
             {
-                self.budget_work_at = self.work.get();
+                self.budget_work_at = self.work_total();
                 let over_time = self
                     .budget
                     .is_some_and(|(start, limit)| start.elapsed() > limit);
@@ -265,17 +265,18 @@ impl Model {
                     return;
                 }
             }
-            let (dprim, dstrs, drange) = {
+            let (dprim, dstrs, dsyms, drange) = {
                 let node = &mut self.nodes[n as usize];
                 node.in_wl = false;
                 self.pending.take(&mut node.delta, &mut delta);
                 (
                     std::mem::take(&mut node.dprim),
                     std::mem::take(&mut node.dstrs),
+                    std::mem::take(&mut node.dsyms),
                     std::mem::take(&mut node.drange) && node.prim & (prim::NUM | prim::STR) != 0,
                 )
             };
-            if delta.is_empty() && dprim == 0 && !dstrs && !drange {
+            if delta.is_empty() && dprim == 0 && !dstrs && !dsyms && !drange {
                 continue;
             }
             if self.nodes[n as usize].front_watch && !delta.is_empty() {
@@ -294,8 +295,15 @@ impl Model {
             } else {
                 0
             };
-            let sprim = dprim | rprim | if dstrs { prim::STR } else { 0 };
+            // Rule SYM-ID: grown Symbol identities (`Node::syms`) re-deliver
+            // the Symbol with them and re-run the rules that read them
+            // (`Cons::carries_syms`).
+            let sprim = dprim
+                | rprim
+                | if dstrs { prim::STR } else { 0 }
+                | if dsyms { prim::SYMBOL } else { 0 };
             let sstrs = self.nodes[n as usize].strs;
+            let ssyms = self.nodes[n as usize].syms;
             // Sets change interned (`SetTable::extend`); one made outside
             // this solve (an earlier solve, whose index is gone) is interned
             // here, so covering below stays a pointer test.
@@ -330,7 +338,7 @@ impl Model {
             let mut i = 0;
             while i < self.nodes[n as usize].succ.len() {
                 let s = self.nodes[n as usize].succ[i];
-                if self.try_copy_delivery(n, s, i as u32, &delta, sprim, sstrs) {
+                if self.try_copy_delivery(n, s, i as u32, &delta, sprim, sstrs, ssyms) {
                     self.charge_work(1 + delivery_overhead);
                     if let Some(p) = self.prof.as_mut() {
                         p.step[1] += 1 + delivery_overhead;
@@ -366,9 +374,9 @@ impl Model {
                     return;
                 }
                 if covered {
-                    self.add_tokens_s(s, toks, sprim, sstrs);
+                    self.add_tokens_v(s, toks, sprim, sstrs, ssyms);
                 } else {
-                    let extra = self.copy_to(n, s, toks, sprim, sstrs);
+                    let extra = self.copy_to(n, s, toks, sprim, sstrs, ssyms);
                     self.charge_work(extra);
                     if let Some(p) = self.prof.as_mut() {
                         p.step[3] += extra;
@@ -384,11 +392,15 @@ impl Model {
             for i in 0..ncons {
                 let c = self.nodes[n as usize].cons[i];
                 let mut p = dprim;
-                if !meta_only || c.carries_range() {
+                let dropped = self.rerun_sabotage && c.rerun_added();
+                if !meta_only || (c.carries_range() && !dropped) {
                     p |= rprim;
                 }
-                if dstrs && c.carries_strs() {
+                if dstrs && c.carries_strs() && !dropped {
                     p |= prim::STR;
+                }
+                if dsyms && c.carries_syms() && !dropped {
+                    p |= prim::SYMBOL;
                 }
                 if meta_only && p == 0 {
                     continue;
@@ -415,5 +427,33 @@ impl Model {
         }
         #[cfg(debug_assertions)]
         self.assert_shadowed_complete();
+    }
+}
+
+impl Model {
+    /// The next node off the worklist, in `wl_order`: FIFO unless a test
+    /// (`FactsConfig::wl_order`) or `PERRY_FACTS_ORDER` asks for another.
+    /// The fixpoint is the same under every order (`tests::order_independence`).
+    fn wl_pop(&mut self) -> Option<NodeId> {
+        match self.wl_order {
+            crate::model::WlOrder::Fifo => self.wl.pop_front(),
+            crate::model::WlOrder::Lifo => self.wl.pop_back(),
+            crate::model::WlOrder::Shuffle(seed) => {
+                if self.wl.is_empty() {
+                    return None;
+                }
+                // xorshift64, seeded once per solve: one seed, one order.
+                let mut x = self.wl_rng;
+                if x == 0 {
+                    x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+                }
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                self.wl_rng = x;
+                let i = (x % self.wl.len() as u64) as usize;
+                self.wl.swap_remove_back(i)
+            }
+        }
     }
 }

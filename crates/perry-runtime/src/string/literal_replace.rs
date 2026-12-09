@@ -17,7 +17,6 @@ pub(crate) fn text<'a>(
         crate::collection_iter::throw_type_error("Cannot convert a Symbol value to a string");
     }
     let string = crate::value::js_jsvalue_to_string_coerce(primitive.get_nanbox_f64());
-    super::js_string_addref(string);
     scope.root_string_ptr(string)
 }
 fn get(value: &RuntimeHandle<'_>, name: &[u8]) -> f64 {
@@ -239,7 +238,6 @@ pub(crate) fn replace(all: bool, receiver: f64, search: f64, replacement: f64) -
     let needle_units = units(&needle);
     let matches = positions(&input_units, &needle_units, all);
     if matches.is_empty() {
-        input.with_mut_ptr::<StringHeader, _>(|p| super::js_string_addref(p));
         return boxed(&input);
     }
     let mut out = Vec::new();

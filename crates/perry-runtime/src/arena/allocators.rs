@@ -76,15 +76,15 @@ fn arena_alloc_slow(size: usize, align: usize) -> *mut u8 {
         let ptr = crate::arena::arena_cell_alloc(arena_ptr, size, align);
         // Initialize/resync the existing state even for runtime-only callers.
         {
-            let (data, offset, block_size) = {
+            let (data, offset, bump_end) = {
                 let arena = &*arena_ptr;
                 let block = &arena.blocks[arena.current];
-                (block.data, block.offset, block.size)
+                (block.data, block.offset, block.bump_end)
             };
             let inline = &mut *inline_ptr;
             inline.data = data;
             inline.offset = offset;
-            inline.size = super::inline::allocation_limit(offset, block_size);
+            inline.size = super::inline::allocation_limit(data, offset, bump_end);
         }
         ptr
     }
@@ -186,15 +186,15 @@ fn arena_alloc_no_collect_slow(size: usize, align: usize) -> *mut u8 {
             return std::ptr::null_mut();
         };
         {
-            let (data, offset, block_size) = {
+            let (data, offset, bump_end) = {
                 let arena = &*arena_ptr;
                 let block = &arena.blocks[arena.current];
-                (block.data, block.offset, block.size)
+                (block.data, block.offset, block.bump_end)
             };
             let inline = &mut *inline_ptr;
             inline.data = data;
             inline.offset = offset;
-            inline.size = super::inline::allocation_limit(offset, block_size);
+            inline.size = super::inline::allocation_limit(data, offset, bump_end);
         }
         ptr
     }
@@ -238,7 +238,7 @@ pub fn arena_alloc_gc_longlived(size: usize, align: usize, obj_type: u8) -> *mut
         let header = raw as *mut GcHeader;
         (*header).obj_type = obj_type;
         (*header).gc_flags = GC_FLAG_ARENA | crate::gc::gc_birth_extra_flags();
-        crate::gc::gc_note_black_birth(header);
+        crate::gc::gc_note_cycle_birth(header);
         (*header)._reserved = 0;
         (*header).size = crate::gc::gc_header_size_word(total);
     }
@@ -284,7 +284,7 @@ pub(crate) fn arena_alloc_old_excluding_pages(
 /// a copying minor makes, ~113 MB per json_pipeline run — and eager
 /// registration costs two `RefCell` borrows, two `Vec` allocations, and a
 /// linear dedup scan that grows as the page fills. Allocation policy is
-/// deliberately UNCHANGED: the `old_free_take_exact` hole probe below stays,
+/// deliberately UNCHANGED: the `old_free_take` hole probe below stays,
 /// so this is a bookkeeping change only. See the flush discipline in
 /// `arena/page_meta/`.
 ///
@@ -298,9 +298,13 @@ pub fn arena_alloc_gc_old(size: usize, align: usize, obj_type: u8) -> *mut u8 {
     if let Some(payload) = crate::gc::host_allocate(size, align, obj_type) {
         return payload;
     }
-    let user = arena_alloc_gc_old_registered(size, align, obj_type, |header, total| {
-        defer_old_object_page_registration(header, total)
-    });
+    let user = arena_alloc_gc_old_registered(
+        size,
+        align,
+        obj_type,
+        |total| crate::gc::old_free_take(total, None),
+        |header, total| defer_old_object_page_registration(header, total),
+    );
     #[cfg(perry_gc_instruments)]
     life_old_birth(user, gc_padded_total_size(size, align), obj_type);
     user
@@ -322,9 +326,15 @@ pub(crate) fn arena_alloc_gc_promoted(
         !crate::gc::host_active(),
         "standalone arena operation under external GC"
     );
-    arena_alloc_gc_old_registered(size, align, obj_type, |header, total| {
-        defer_promoted_old_object_page_registration(header, total, pinned)
-    })
+    // MINORPAUSE1 R3: a promotion bumps through the minor's promotion extent
+    // (whole listed holes) instead of taking a hole per object.
+    arena_alloc_gc_old_registered(
+        size,
+        align,
+        obj_type,
+        crate::gc::old_free_take_promoted,
+        |header, total| defer_promoted_old_object_page_registration(header, total, pinned),
+    )
 }
 
 #[inline(always)]
@@ -332,6 +342,7 @@ fn arena_alloc_gc_old_registered(
     size: usize,
     align: usize,
     obj_type: u8,
+    take_hole: impl FnOnce(usize) -> Option<usize>,
     register: impl FnOnce(usize, usize),
 ) -> *mut u8 {
     use crate::gc::{GcHeader, GC_FLAG_ARENA, GC_FLAG_TENURED, GC_HEADER_SIZE};
@@ -343,7 +354,7 @@ fn arena_alloc_gc_old_registered(
     // block with any live object never yields its dead bytes back and old
     // capacity only ever grows. Exact fit keeps `GcHeader::size` equal to
     // what per-object promotion accounting records for this allocation.
-    if let Some(user_ptr) = crate::gc::old_free_take_exact(total, None) {
+    if let Some(user_ptr) = take_hole(total) {
         OLD_ARENA.with(|a| unsafe { (&mut *a.get()).note_allocation(total, total >= 16 * 1024) });
         let raw = (user_ptr - GC_HEADER_SIZE) as *mut u8;
         unsafe {
@@ -351,7 +362,7 @@ fn arena_alloc_gc_old_registered(
             (*header).obj_type = obj_type;
             (*header).gc_flags =
                 GC_FLAG_ARENA | GC_FLAG_TENURED | crate::gc::gc_birth_extra_flags();
-            crate::gc::gc_note_black_birth(header);
+            crate::gc::gc_note_cycle_birth(header);
             (*header)._reserved = 0;
             (*header).size = crate::gc::gc_header_size_word(total);
         }
@@ -365,7 +376,7 @@ fn arena_alloc_gc_old_registered(
         let header = raw as *mut GcHeader;
         (*header).obj_type = obj_type;
         (*header).gc_flags = GC_FLAG_ARENA | GC_FLAG_TENURED | crate::gc::gc_birth_extra_flags();
-        crate::gc::gc_note_black_birth(header);
+        crate::gc::gc_note_cycle_birth(header);
         (*header)._reserved = 0;
         (*header).size = crate::gc::gc_header_size_word(total);
     }
@@ -385,7 +396,7 @@ pub(crate) fn arena_alloc_gc_collecting_holder(size: usize, align: usize, obj_ty
     use crate::gc::{GcHeader, GC_HEADER_SIZE};
     let pad = align.max(8);
     let total = (GC_HEADER_SIZE + size + pad - 1) & !(pad - 1);
-    let user = if let Some(user) = crate::gc::old_free_take_exact_collecting_holder(total) {
+    let user = if let Some(user) = crate::gc::old_free_take_collecting_holder(total) {
         OLD_ARENA.with(|a| unsafe { (&mut *a.get()).note_allocation(total, total >= 16 * 1024) });
         user as *mut u8
     } else {
@@ -400,7 +411,7 @@ pub(crate) fn arena_alloc_gc_collecting_holder(size: usize, align: usize, obj_ty
         (*header).gc_flags = crate::gc::GC_FLAG_ARENA
             | crate::gc::GC_FLAG_TENURED
             | crate::gc::gc_birth_extra_flags();
-        crate::gc::gc_note_black_birth(header);
+        crate::gc::gc_note_cycle_birth(header);
         (*header)._reserved = 0;
         (*header).size = crate::gc::gc_header_size_word(total);
         record_arena_object_start(header as usize, obj_type);
@@ -409,6 +420,31 @@ pub(crate) fn arena_alloc_gc_collecting_holder(size: usize, align: usize, obj_ty
     #[cfg(perry_gc_instruments)]
     life_old_birth(user, total, obj_type);
     user
+}
+
+/// A runtime-metadata birth with no ECMAScript creation realm: a canonical
+/// key list (shared by every realm that builds the layout) or a shared RegExp
+/// matcher data cell. A host receives the kind with
+/// [`crate::gc::HOST_BIRTH_NO_REALM`] and records no realm, so a layout a
+/// later document reuses never keeps the document that first built it alive.
+/// Off host this is the ordinary birth (`tenured`: old from birth).
+pub(crate) fn arena_alloc_gc_realmless(
+    size: usize,
+    align: usize,
+    obj_type: u8,
+    tenured: bool,
+) -> *mut u8 {
+    #[cfg(feature = "external-gc")]
+    if let Some(payload) =
+        crate::gc::host_allocate(size, align, obj_type | crate::gc::HOST_BIRTH_NO_REALM)
+    {
+        return payload;
+    }
+    if tenured {
+        arena_alloc_gc_old_born_tenured(size, align, obj_type)
+    } else {
+        arena_alloc_gc(size, align, obj_type)
+    }
 }
 
 /// The old-gen + born-tenured shape `arena_alloc_gc` hands a LARGE object, for
@@ -452,7 +488,7 @@ pub(crate) fn arena_alloc_gc_old_excluding_pages(
     let total = (GC_HEADER_SIZE + size + pad - 1) & !(pad - 1);
     // #7437: same hole reuse as `arena_alloc_gc_old`, but never into a page
     // this defrag pass is evacuating.
-    if let Some(user_ptr) = crate::gc::old_free_take_exact(total, Some(excluded_pages)) {
+    if let Some(user_ptr) = crate::gc::old_free_take(total, Some(excluded_pages)) {
         OLD_ARENA.with(|a| unsafe { (&mut *a.get()).note_allocation(total, total >= 16 * 1024) });
         let raw = (user_ptr - GC_HEADER_SIZE) as *mut u8;
         unsafe {
@@ -460,7 +496,7 @@ pub(crate) fn arena_alloc_gc_old_excluding_pages(
             (*header).obj_type = obj_type;
             (*header).gc_flags =
                 GC_FLAG_ARENA | GC_FLAG_TENURED | crate::gc::gc_birth_extra_flags();
-            crate::gc::gc_note_black_birth(header);
+            crate::gc::gc_note_cycle_birth(header);
             (*header)._reserved = 0;
             (*header).size = crate::gc::gc_header_size_word(total);
         }
@@ -474,7 +510,7 @@ pub(crate) fn arena_alloc_gc_old_excluding_pages(
         let header = raw as *mut GcHeader;
         (*header).obj_type = obj_type;
         (*header).gc_flags = GC_FLAG_ARENA | GC_FLAG_TENURED | crate::gc::gc_birth_extra_flags();
-        crate::gc::gc_note_black_birth(header);
+        crate::gc::gc_note_cycle_birth(header);
         (*header)._reserved = 0;
         (*header).size = crate::gc::gc_header_size_word(total);
     }
@@ -560,7 +596,7 @@ pub(crate) fn arena_alloc_gc_survivor(size: usize, align: usize, obj_type: u8) -
         let header = raw as *mut GcHeader;
         (*header).obj_type = obj_type;
         (*header).gc_flags = GC_FLAG_ARENA | crate::gc::gc_birth_extra_flags();
-        crate::gc::gc_note_black_birth(header);
+        crate::gc::gc_note_cycle_birth(header);
         (*header)._reserved = 0;
         (*header).size = total as u32;
     }
@@ -672,6 +708,37 @@ pub(crate) unsafe fn arena_alloc_gc_object_word_offering(
     }
 }
 
+/// The bump arm of [`arena_alloc_gc_object_word_offering`] alone: a young
+/// `GC_TYPE_OBJECT` cell born on the idle header image `image` (its size word
+/// is the padded total), or null where that arm refuses (a host collector, a
+/// large size, pending free-list reuse, no open nursery block or no room in
+/// it, sampling, black births). It never collects, so a caller may hold raw
+/// pointers across it and take its own complete path on null.
+///
+/// # Safety
+/// `image` is a `GC_TYPE_OBJECT` header image whose size word is
+/// `gc_padded_total_size` of the cell the caller fills completely before its
+/// next collection point.
+#[inline(always)]
+pub(crate) unsafe fn try_bump_young_object(image: u64) -> *mut u8 {
+    use crate::gc::GC_TYPE_OBJECT;
+    #[cfg(feature = "external-gc")]
+    if crate::gc::host_active() {
+        return std::ptr::null_mut();
+    }
+    let total = (image >> 32) as usize;
+    if crate::gc::is_large_object_total_size_for_type(total, GC_TYPE_OBJECT)
+        || crate::gc::hot_arena_free_list_nonempty().get()
+    {
+        return std::ptr::null_mut();
+    }
+    let raw = try_inline_bump(total, 8);
+    if raw.is_null() {
+        return raw;
+    }
+    init_young_header_word(raw, image, GC_TYPE_OBJECT)
+}
+
 #[cold]
 #[inline(never)]
 unsafe fn arena_alloc_gc_slow_offering(
@@ -693,15 +760,16 @@ unsafe fn init_young_header(raw: *mut u8, total: usize, obj_type: u8) -> *mut u8
     // GcHeader is exactly eight initialized bytes with no padding. Write its
     // native image as one aligned word, as generated class births do; an
     // aggregate write otherwise lowers to four separate stores on x86-64.
+    let birth_flags = crate::gc::gc_birth_extra_flags();
     let image = std::mem::transmute::<GcHeader, u64>(GcHeader {
         obj_type,
-        gc_flags: GC_FLAG_ARENA | crate::gc::gc_birth_extra_flags(),
+        gc_flags: GC_FLAG_ARENA | birth_flags,
         _reserved: 0,
         size: total as u32,
     });
-    // GC_STORE_AUDIT(POINTER_FREE): init_gc_header writes exactly8 bytes of GcHeader (type, flags, reserved, scalar size) as u64; immediately calls gc_note_black_birth then record_arena_object_start.
+    // GC_STORE_AUDIT(POINTER_FREE): init_gc_header writes exactly8 bytes of GcHeader (type, flags, reserved, scalar size) as u64; immediately calls gc_note_cycle_birth then record_arena_object_start.
     raw.cast::<u64>().write(image);
-    crate::gc::gc_note_black_birth(header);
+    crate::gc::gc_note_cycle_birth_of(header, birth_flags);
     record_arena_object_start(raw as usize, obj_type);
     #[cfg(perry_gc_instruments)]
     super::alloc_sample::placed(raw, total, obj_type);
@@ -714,10 +782,11 @@ unsafe fn init_young_header(raw: *mut u8, total: usize, obj_type: u8) -> *mut u8
 unsafe fn init_young_header_word(raw: *mut u8, idle_image: u64, obj_type: u8) -> *mut u8 {
     use crate::gc::{GcHeader, GC_HEADER_SIZE};
     let header = raw as *mut GcHeader;
-    let image = idle_image | (u64::from(crate::gc::gc_birth_extra_flags()) << 8);
+    let birth_flags = crate::gc::gc_birth_extra_flags();
+    let image = idle_image | (u64::from(birth_flags) << 8);
     // GC_STORE_AUDIT(POINTER_FREE): the same eight-byte GcHeader image as `init_young_header`.
     raw.cast::<u64>().write(image);
-    crate::gc::gc_note_black_birth(header);
+    crate::gc::gc_note_cycle_birth_of(header, birth_flags);
     record_arena_object_start(raw as usize, obj_type);
     #[cfg(perry_gc_instruments)]
     super::alloc_sample::placed(raw, (*header).size as usize, obj_type);
@@ -766,7 +835,7 @@ fn arena_alloc_gc_slow(size: usize, align: usize, obj_type: u8, total: usize) ->
             // invariant `plausible_gc_header` relies on. Exact match
             // makes both correct: `size == total`, and the walker steps
             // to the next real object. Mirrors `arena_alloc_gc_old`'s
-            // `old_free_take_exact`.
+            // `old_free_take`.
             let mut found_idx = None;
             for (idx, &(_, slot_size)) in fl.iter().enumerate() {
                 if slot_size == total {
@@ -797,7 +866,7 @@ fn arena_alloc_gc_slow(size: usize, align: usize, obj_type: u8, total: usize) ->
             let header = user_ptr.sub(GC_HEADER_SIZE) as *mut GcHeader;
             (*header).obj_type = obj_type;
             (*header).gc_flags = GC_FLAG_ARENA | crate::gc::gc_birth_extra_flags();
-            crate::gc::gc_note_black_birth(header);
+            crate::gc::gc_note_cycle_birth(header);
             (*header)._reserved = 0;
             (*header).size = total as u32;
         }
@@ -836,7 +905,7 @@ fn arena_alloc_gc_slow(size: usize, align: usize, obj_type: u8, total: usize) ->
         let header = raw as *mut GcHeader;
         (*header).obj_type = obj_type;
         (*header).gc_flags = GC_FLAG_ARENA | crate::gc::gc_birth_extra_flags();
-        crate::gc::gc_note_black_birth(header);
+        crate::gc::gc_note_cycle_birth(header);
         (*header)._reserved = 0;
         (*header).size = total as u32;
     }

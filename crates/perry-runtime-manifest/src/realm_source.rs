@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 mod array;
 #[path = "realm_birth.rs"]
 mod birth;
+pub(crate) use birth::accessor_halves;
 #[path = "realm_capture.rs"]
 mod capture;
 #[path = "realm_capture_call.rs"]
@@ -15,7 +16,12 @@ mod capture_call;
 #[path = "realm_stack.rs"]
 mod stack;
 pub use stack::compiler_table as stack_frame_table;
+#[path = "realm_core_error.rs"]
+mod core_error;
+pub use core_error::compiler_table as core_error_own_table;
 
+#[path = "realm_builtin_loads.rs"]
+pub mod builtin_loads;
 #[path = "realm_colors.rs"]
 mod colors;
 #[path = "realm_derive.rs"]
@@ -26,6 +32,8 @@ pub mod effects;
 mod facts;
 #[path = "realm_families.rs"]
 mod families;
+#[path = "realm_global_reads.rs"]
+pub mod global_reads;
 #[path = "realm_hash.rs"]
 mod hash;
 #[path = "realm_imports.rs"]
@@ -50,10 +58,6 @@ mod record;
 mod symbols;
 #[path = "realm_throws.rs"]
 mod throws;
-#[path = "realm_builtin_loads.rs"]
-pub mod builtin_loads;
-#[path = "realm_global_reads.rs"]
-pub mod global_reads;
 #[path = "realm_typed_info.rs"]
 mod typed_info;
 
@@ -417,6 +421,16 @@ fn merge_effects(
             .unwrap_or(name.as_str())
             .rsplit_once('.')
             .ok_or_else(|| format!("{at}: not a node module member"))?;
+        // `node:sys` is `node:util` (the runtime's
+        // `normalize_native_module_alias`): its members dispatch under `util`.
+        // The path subpath modules dispatch under `path.posix` / `path.win32`
+        // (the runtime's `normalize_dispatch_module_name`).
+        let module = match module {
+            "sys" => "util",
+            "path/posix" => "path.posix",
+            "path/win32" => "path.win32",
+            module => module,
+        };
         let calls = format!("{function}(");
         let constructor = entry.get("kind").and_then(Value::string) == Some("constructor");
         let text = arm(module, key)
@@ -444,6 +458,8 @@ fn dispatch_arm(sources: &[(PathBuf, String)], module: &str, key: &str) -> Optio
         .filter(|(f, _)| {
             f.components()
                 .any(|c| c.as_os_str() == "native_module_dispatch")
+                || f.file_name()
+                    .is_some_and(|name| name == "native_dispatch.rs")
         })
         .find_map(|(_, s)| arm_text(s, s.find(&head)?))
 }
@@ -452,16 +468,25 @@ fn dispatch_arm(sources: &[(PathBuf, String)], module: &str, key: &str) -> Optio
 /// (`fn <module>_native_construct`: what `new` of a bound constructor the
 /// module holds runs), within that function's text.
 fn construct_arm(sources: &[(PathBuf, String)], module: &str, key: &str) -> Option<String> {
-    let head = format!("fn {}_native_construct(", module.replace('/', "_"));
-    let arm = format!("b{key:?} =>");
-    sources.iter().find_map(|(_, s)| {
-        let start = s.find(&head)?;
-        let body = &s[start..];
-        let end = body[head.len()..]
-            .find("\n    }\n")
-            .map_or(body.len(), |e| e + head.len());
-        let at = body[..end].find(&arm)?;
-        arm_text(s, start + at)
+    let module = module.replace('/', "_");
+    let dispatchers = [
+        (
+            format!("fn {module}_native_construct("),
+            format!("b{key:?} =>"),
+        ),
+        (format!("fn nm_ctor_{module}("), format!("{key:?} =>")),
+    ];
+    dispatchers.iter().find_map(|(head, arm)| {
+        sources.iter().find_map(|(_, source)| {
+            let start = source.find(head)?;
+            let line_start = source[..start].rfind('\n').map_or(0, |i| i + 1);
+            let line = &source[line_start..start];
+            let indent = &line[..line.len() - line.trim_start().len()];
+            let body = &source[start..];
+            let end = body.find(&format!("\n{indent}}}"))?;
+            let at = body[..end].find(arm)?;
+            arm_text(source, start + at)
+        })
     })
 }
 
@@ -581,6 +606,7 @@ fn declarations(
         resolve,
         &mut Vec::new(),
         &native::runtime_abi()?,
+        &[],
     )?;
     // One file: its own text holds the dispatch arms an effects-only block names.
     let file = [(
@@ -602,6 +628,7 @@ fn declarations_with_receivers(
     mut resolve: impl FnMut(&str) -> Result<(String, String), String>,
     native_receivers: &mut Vec<(String, String)>,
     native_abi: &native::Abi,
+    layouts: &[Value],
 ) -> Result<Vec<Value>, String> {
     if !source.contains("realm") {
         return Ok(Vec::new());
@@ -674,7 +701,25 @@ fn declarations_with_receivers(
                     let mut declaration = if entries[0].text == "record" {
                         record::birth(expression, entry)?
                     } else {
-                        birth::birth_at(expression, entry, source)?
+                        let clauses = info::split(entry, ",");
+                        if clauses.iter().any(|c| info::text(c) == "members=layout") {
+                            let members = layout_birth::accessor_members(expression, layouts)?;
+                            let text = clauses
+                                .iter()
+                                .map(|c| {
+                                    let clause = info::text(c);
+                                    if clause == "members=layout" {
+                                        format!("members={{{members}}}")
+                                    } else {
+                                        clause
+                                    }
+                                })
+                                .collect::<Vec<_>>()
+                                .join(",");
+                            birth::birth_at(expression, &tokens(&text)?, source)?
+                        } else {
+                            birth::birth_at(expression, entry, source)?
+                        }
                     };
                     let Value::Object(map) = &mut declaration else {
                         unreachable!()
@@ -1127,6 +1172,7 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
         .collect::<Result<Vec<_>, String>>()?;
     let symbols = symbols::Sources::new(&sources, crates)?;
     let native_abi = native::runtime_abi()?;
+    let (layouts, atoms) = crate::realm_layouts::read_with_atoms(&runtime_src)?;
     for (file, source) in &sources {
         println!("cargo:rerun-if-changed={}", file.display());
         let relative = file.strip_prefix(crates).unwrap();
@@ -1151,13 +1197,13 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
             },
             &mut native_receivers,
             &native_abi,
+            &layouts,
         )?);
         if source.contains("fn_info") && source.contains("export") {
             export_sources.push((source, relative.to_string_lossy().into_owned(), package));
         }
     }
-    all.extend(crate::realm_layouts::read(&runtime_src)?);
-    crate::realm_layouts::attach_births(&mut all)?;
+    all.extend(layouts);
     let needed = crate::realm_exports::InfoExports::needed(&all);
     for (source, path, package) in export_sources {
         exports.read(&source, &path, &package, &needed)?;
@@ -1167,6 +1213,18 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
         |module, key| dispatch_arm(&sources, module, key),
         |module, key| construct_arm(&sources, module, key),
     )?;
+    // Each effects-only block shares its member's name until the merge.
+    // Layout ownership belongs to the surviving declaration.
+    crate::realm_layouts::attach_births(&mut all)?;
+    for declaration in &mut all {
+        if let Value::Object(d) = declaration
+            && let Some(effects) = d.get_mut("effects")
+        {
+            crate::realm_layouts::resolve_symbol_steps(effects, &atoms)?;
+        }
+    }
+    crate::realm_layouts::resolve_property_symbols(&mut all, &atoms)?;
+    crate::realm_layouts::resolve_born(&mut all)?;
     native::resolve_receivers(&mut all, &native_receivers)?;
     derive::finish(&mut all)?;
     exports.link(&mut all)?;

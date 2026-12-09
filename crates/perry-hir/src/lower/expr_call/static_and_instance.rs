@@ -317,17 +317,8 @@ pub(super) fn try_static_method_and_instance(
             }
         }
 
-        // Chained native-factory receiver: `createServer(handler).listen(...)`
-        // (and the https/http2 variants). The receiver is the inline factory
-        // CALL result, not an Ident the native-instance table can resolve, so
-        // the `if let ast::Expr::Ident` arm above misses it. Without this branch
-        // the chained `.listen(...)` falls through to the generic dynamic
-        // dispatch, the NativeModSig with `class_filter = Some("HttpServer")` is
-        // never matched, and the native listen fn is never called — so the
-        // server never binds and the process exits immediately. The variable
-        // form (`const s = createServer(...); s.listen(...)`) already works
-        // because the let-stmt arm tags `s`; only the chained form was broken.
-        // Issue #2041.
+        // A chained native factory has no local to carry its return class.
+        // Look up that class from the inner call when the receiver uses native dispatch.
         if let ast::Expr::Call(inner_call) = member.obj.as_ref() {
             if let ast::MemberProp::Ident(method_ident) = &member.prop {
                 if let Some((module_name, class_name)) =

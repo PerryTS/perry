@@ -43,6 +43,11 @@ crate::perry_thread_local! {
         const { TriggerInput::new(0) };
 }
 
+#[cfg(test)]
+pub(in crate::gc) fn test_set_external_side_live_bytes(bytes: usize) -> usize {
+    GC_EXTERNAL_SIDE_LIVE_BYTES.with(|c| c.replace(bytes))
+}
+
 /// Live bytes currently held by external Map/Set side buffers on this thread.
 #[inline]
 pub(in crate::gc) fn external_side_live_bytes() -> usize {

@@ -46,7 +46,7 @@ fn large_array_live_prefix_is_enumerated_and_marked() {
         let mut worklist = Vec::new();
         unsafe {
             trace_array(arr.cast(), &valid_ptrs, &mut worklist);
-            assert_ne!((*child_header).gc_flags & GC_FLAG_MARKED, 0);
+            assert_ne!(u8::from(crate::gc::mark_state::is_marked(child_header)), 0);
         }
         clear_marks();
         clear_mark_seeds();

@@ -68,6 +68,7 @@ extern "C" fn perf_timerify_wrapper(
     this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
+    let constructing = crate::object::take_construct_callee(closure);
     unsafe {
         let scope = crate::gc::RuntimeHandleScope::new();
         let receiver_handle = scope.root_nanbox_f64(this.as_f64());
@@ -93,8 +94,8 @@ extern "C" fn perf_timerify_wrapper(
 
         let start_time = perf_now();
         let target = target_handle.get_nanbox_f64();
-        let new_target = crate::object::js_new_target_get();
-        let result = if new_target.to_bits() != crate::value::TAG_UNDEFINED {
+        let result = if constructing {
+            let new_target = crate::object::js_new_target_get();
             let wrapper_value = wrapper_handle.get_nanbox_f64();
             let forwarded_new_target = if new_target.to_bits() == wrapper_value.to_bits() {
                 target
@@ -209,7 +210,6 @@ pub extern "C" fn js_perf_timerify(fn_value: f64, options: f64) -> f64 {
         let attrs = crate::object::PropertyAttrs::new(false, true, false);
         crate::object::set_property_attrs(closure as usize, "name".to_string(), attrs);
         crate::object::set_property_attrs(closure as usize, "length".to_string(), attrs);
-        crate::gc::runtime_write_barrier_root_raw_ptr(closure as *const u8);
         f64::from_bits(JSValue::pointer(closure as *mut u8).bits())
     }
 }

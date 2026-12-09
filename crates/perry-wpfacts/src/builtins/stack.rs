@@ -13,7 +13,9 @@ pub(crate) fn capture_stack_on(m: &mut Model, call: CallId, t: Tok) {
     m.add_tok(target, t);
     let key = m.atom("stack");
     m.add_accessor_atom(key);
-    let f = m.tok(TokKind::BuiltinFn(Native::StackGetter(m.calls[call as usize].site)));
+    let f = m.tok(TokKind::BuiltinFn(Native::StackGetter(
+        m.calls[call as usize].site,
+    )));
     if !known {
         // The token does not establish a pointer accepted by is_valid_obj_ptr.
         // Join the abrupt completion and keep its existing property alternatives.
@@ -31,8 +33,23 @@ pub(crate) fn capture_stack_on(m: &mut Model, call: CallId, t: Tok) {
         // Unknown-code reads of the possible descriptor may invoke its getter.
         stack_hook_escape(m, reason);
     }
-    m.cons(target, Cons::DefineKey { key, data: false, reason });
-    m.cons(target, Cons::AccessorInstall { key, f, setter: false, from: NO_NODE });
+    m.cons(
+        target,
+        Cons::DefineKey {
+            key,
+            data: false,
+            reason,
+        },
+    );
+    m.cons(
+        target,
+        Cons::AccessorInstall {
+            key,
+            f,
+            setter: false,
+            from: NO_NODE,
+        },
+    );
 }
 
 /// The constructor is held by the runtime independently of the global binding.
@@ -52,7 +69,14 @@ fn stack_hook(m: &mut Model) -> NodeId {
     m.add_tok(root, ctor);
     let key = Key::Named(m.atom("prepareStackTrace"));
     let value = m.node_l("stack-hook");
-    m.cons(root, Cons::Load { key, dst: value });
+    m.cons(
+        root,
+        Cons::Load {
+            key,
+            dst: value,
+            region: m.thrown,
+        },
+    );
     let callee = m.node_l("stack-override");
     m.cons(value, Cons::StackOverride { dst: callee });
     m.stack_hook = Some(callee);
@@ -66,7 +90,10 @@ pub(crate) fn stack_hook_escape(m: &mut Model, reason: u32) {
 
 pub(crate) fn stack_get(m: &mut Model, call: CallId, actual: Option<Tok>) {
     ret_prim(m, call, prim::STR);
-    let receiver = match actual.map(ThisArg::Tok).unwrap_or_else(|| m.calls[call as usize].this.clone()) {
+    let receiver = match actual
+        .map(ThisArg::Tok)
+        .unwrap_or_else(|| m.calls[call as usize].this.clone())
+    {
         ThisArg::Node(n) => n,
         this => {
             let n = m.node_l("stack-getter-receiver");
@@ -81,7 +108,10 @@ pub(crate) fn stack_get(m: &mut Model, call: CallId, actual: Option<Tok>) {
     let frame = site_tmpl(m, call, "hostrecord");
     for &(key, body, _) in STACK_FRAME_METHODS {
         // The runtime's permanent singleton belongs to the method body.
-        let i = STACK_FRAME_METHODS.iter().position(|v| v.1 == body).expect("frame method body");
+        let i = STACK_FRAME_METHODS
+            .iter()
+            .position(|v| v.1 == body)
+            .expect("frame method body");
         let value = m.tok(TokKind::BuiltinFn(Native::StackFrameMethod(i)));
         let a = m.atom(key);
         let field = m.field(frame, a);

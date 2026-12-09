@@ -1,0 +1,1 @@
+- perf(runtime): the write barrier's hit test and remembered-set insert are leaf functions with their rare cases moved out of line, and array pushes use their own barrier entry, removing most of the slot remembered set's store cost (pipeline +8.3% to +1.2% instructions vs before the slot set).

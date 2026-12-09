@@ -149,6 +149,9 @@ fn listener_reopens_the_same_cell_before_its_previous_closed_is_dispatched() {
     let _serial = crate::test_serial();
     std::thread::spawn(|| {
         let agent = perry_runtime::agent::enter_worker_agent();
+        // The compiled node:net entry installs the constructor and its
+        // EventEmitter prototype before a Server can register listeners.
+        unsafe { crate::native_dispatch::js_ext_net_nm_install() };
         assert!(io::enabled());
         CLOSES.with(|closes| closes.set(0));
         let scope = TransientRootScope::enter();
@@ -159,14 +162,14 @@ fn listener_reopens_the_same_cell_before_its_previous_closed_is_dispatched() {
         ));
         let link = server::link(owner.get());
         let host = scope.root_nanbox(events::string("127.0.0.1"));
-        server::listen(owner.get(), 0.0, host.get(), p::undefined());
+        server::listen(owner.get(), &[0.0, host.get()]);
         let old = unsafe {
             perry_ffi::turnloop_net::link_snapshot_handle(&mut *p::server_core(link).unwrap(), link)
                 .unwrap()
         };
         server::close(owner.get(), p::undefined());
         close_listener(owner.get());
-        server::listen(owner.get(), 0.0, host.get(), p::undefined());
+        server::listen(owner.get(), &[0.0, host.get()]);
         assert_eq!(server::link(owner.get()), link);
         assert!(!unsafe {
             perry_ffi::turnloop_net::link_handle_matches(
@@ -233,7 +236,8 @@ unsafe extern "C" fn churn_readable(_: *const RawClosureHeader, this: JsThis) ->
     let owner = scope.root_nanbox(this.as_f64());
     assert_eq!(p::own_get(owner.get(), "churnOwner"), 11919.0);
     let value = socket::read(owner.get(), p::undefined());
-    if let Some(bytes) = crate::jsvalue_to_socket_bytes(value) {
+    // SAFETY: value is the live JS result of reading from the rooted socket.
+    if let Some(bytes) = unsafe { crate::jsvalue_to_socket_bytes(value) } {
         assert!(
             bytes.iter().all(|byte| *byte == b'x'),
             "N3 echo bytes corrupted"
@@ -704,7 +708,11 @@ unsafe extern "C" fn saw_close_in_resource(
 fn idle_close_keeps_its_owned_async_resource_until_the_late_listener_runs() {
     let _serial = crate::test_serial();
     std::thread::spawn(|| {
+        // A provider has an id only where async hooks are installed.
+        perry_runtime::feature_hooks::js_runtime_install_async_hooks();
         let agent = perry_runtime::agent::enter_worker_agent();
+        // An async_hooks import installs the provider dispatch in a compiled program.
+        perry_runtime::feature_hooks::js_runtime_install_async_hooks();
         CLOSES.with(|count| count.set(0));
         let scope = TransientRootScope::enter();
         let owner = scope.root_nanbox(socket::new_socket(io::ROUTE, p::undefined()));
@@ -836,7 +844,7 @@ fn relisten_keeps_children_of_both_listener_incarnations_in_the_ownership_graph(
         let host = scope.root_nanbox(events::string("127.0.0.1"));
         let mut peers = Vec::new();
         for count in 1..=2 {
-            server::listen(owner.get(), 0.0, host.get(), p::undefined());
+            server::listen(owner.get(), &[0.0, host.get()]);
             assert_eq!(server::link(owner.get()), cell);
             let port = unsafe {
                 perry_ffi::turnloop_net::link_local_address(
@@ -896,7 +904,7 @@ fn n6_socket_worker_teardown_with_closed_queued_releases_fds_without_js() {
         let owner = scope.root_nanbox(p::boxed_addr(raw));
         close_listener(owner.get());
         let host = scope.root_nanbox(events::string("127.0.0.1"));
-        server::listen(owner.get(), 0.0, host.get(), p::undefined());
+        server::listen(owner.get(), &[0.0, host.get()]);
         let cell = server::link(owner.get());
         let port = unsafe {
             perry_ffi::turnloop_net::link_local_address(&mut *p::server_core(cell).unwrap(), cell)

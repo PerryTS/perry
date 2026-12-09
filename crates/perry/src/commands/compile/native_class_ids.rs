@@ -22,11 +22,7 @@ pub(super) fn request(args: &CompileArgs) -> Result<Option<(u32, u32)>> {
         .target
         .as_deref()
         .and_then(perry_codegen::resolve_target_triple);
-    if args.target.is_some()
-        && !triple
-            .as_deref()
-            .is_some_and(|t| t.starts_with("x86_64") || t.starts_with("aarch64"))
-    {
+    if args.target.is_some() && !triple.as_deref().is_some_and(is_64_bit_native_triple) {
         bail!("Native class images require a supported 64-bit native target");
     }
     if args.target.is_none() && !cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
@@ -40,6 +36,12 @@ pub(super) fn request(args: &CompileArgs) -> Result<Option<(u32, u32)>> {
         bail!("Native class image receipt already exists; choose a fresh path");
     }
     Ok(Some(interval))
+}
+
+/// x86_64 or 64-bit Arm. Apple's triples spell the latter `arm64-` (macos,
+/// ios-simulator: `arm64-apple-macosx15.0.0`); `arm64_32` (watchOS) is 32-bit.
+fn is_64_bit_native_triple(triple: &str) -> bool {
+    triple.starts_with("x86_64") || triple.starts_with("aarch64") || triple.starts_with("arm64-")
 }
 
 fn owned(
@@ -183,6 +185,17 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("Duplicate native class id"));
+    }
+    #[test]
+    fn apple_arm64_triples_are_64_bit_native_targets() {
+        for target in ["macos", "ios", "ios-simulator"] {
+            let triple = perry_codegen::resolve_target_triple(target).unwrap();
+            assert!(is_64_bit_native_triple(&triple), "{target}: {triple}");
+        }
+        assert!(is_64_bit_native_triple("x86_64-pc-windows-msvc"));
+        assert!(is_64_bit_native_triple("aarch64-unknown-linux-gnu"));
+        assert!(!is_64_bit_native_triple("arm64_32-apple-watchos"));
+        assert!(!is_64_bit_native_triple("wasm32-unknown-unknown"));
     }
     #[test]
     fn late_specialization_and_zero_cannot_escape_final_validation() {

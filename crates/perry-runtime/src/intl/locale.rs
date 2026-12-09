@@ -7,7 +7,7 @@
 //! `caseFirst`/`numeric`/`numberingSystem`), and exposes the canonical string
 //! plus the eleven accessor properties (`baseName`, `language`, `script`,
 //! `region`, `calendar`, `caseFirst`, `collation`, `hourCycle`, `numeric`,
-//! `numberingSystem`) as *getters on `Intl.Locale.prototype`* — the real
+//! `numberingSystem`, `firstDayOfWeek`) as *getters on `Intl.Locale.prototype`* — the real
 //! descriptor shape, not own data properties. `toString`/`maximize`/`minimize`
 //! are prototype methods.
 //!
@@ -19,10 +19,12 @@
 use std::collections::BTreeMap;
 
 use super::{
-    bool_value, captured_intl_object, get_field, get_string_field, install_bound_instance_function,
-    install_function, object_ptr_from_value, set_builtin_attrs, set_field, set_internal_field,
-    set_proto_to_string_tag, string_from_string_value, string_value, throw_range_error,
-    throw_type_error, undefined, value_to_string, KEY_KIND,
+    attach_slot_record, bool_value, get_field, get_field_from_raw_handle,
+    get_string_field_from_raw_handle, install_bound_instance_function, install_function,
+    locale_instance_tag, object_ptr_from_value, set_builtin_attrs, set_field,
+    set_internal_field_from_raw_handle, set_proto_to_string_tag, slot_record,
+    string_from_string_value, string_value, throw_range_error, throw_type_error, undefined,
+    value_to_string, KEY_KIND,
 };
 use crate::closure::ClosureHeader;
 use crate::object::{js_object_alloc, ObjectHeader, PropertyAttrs};
@@ -30,14 +32,15 @@ use crate::value::{js_is_truthy, js_nanbox_pointer, JSValue};
 
 const KIND_LOCALE: &str = "Locale";
 
-/// Internal slot holding the canonical locale id (non-enumerable) — read by
+/// Internal slot holding the canonical locale id — read by
 /// `toString` / `maximize` / `minimize`.
 const KEY_FULL: &str = "__localeFull";
 
-// The value-bearing properties are stored under their public names as
-// non-enumerable own data props (so live `loc.language` dispatch works — these
-// native objects do not consult the prototype accessor chain for lookup). The
-// matching accessor getters live on `Intl.Locale.prototype` for reflection.
+// Keys inside the Locale's private slot record (`owned_state_bag::INTL_SLOTS`),
+// read by the `Intl.Locale.prototype` getters. Keeping them in the slot record
+// rather than as own properties on the instance matches ECMA-402 (no own keys)
+// and lets `class X extends Intl.Locale` share the record without writing
+// through the inherited getter-only accessors.
 const KEY_BASENAME: &str = "baseName";
 const KEY_LANGUAGE: &str = "language";
 const KEY_SCRIPT: &str = "script";
@@ -518,187 +521,69 @@ fn weekday_name_to_num(s: &str) -> Option<u8> {
 // ---- instance construction -------------------------------------------------
 
 fn make_locale_instance(proto_bits: u64, p: &ParsedLocale) -> f64 {
-    let obj = js_object_alloc(0, 12);
-    set_internal_field(obj, KEY_KIND, string_value(KIND_LOCALE));
-    set_internal_field(obj, KEY_FULL, string_value(&full_string(p)));
-    set_internal_field(obj, KEY_BASENAME, string_value(&base_name(p)));
-    set_internal_field(obj, KEY_LANGUAGE, string_value(&p.language));
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let proto = scope.root_nanbox_f64(f64::from_bits(proto_bits));
+    let obj = scope.root_raw_mut_ptr(js_object_alloc(0, 8));
+    // Every internal slot lives in the instance's private slot record (no own
+    // keys, as in ECMA-402 and Collator / NumberFormat / DateTimeFormat).
+    let slots = scope.root_raw_mut_ptr(attach_slot_record(&obj));
+    set_internal_field_from_raw_handle(&slots, KEY_KIND, string_value(KIND_LOCALE));
+    set_internal_field_from_raw_handle(&slots, KEY_FULL, string_value(&full_string(p)));
+    set_internal_field_from_raw_handle(&slots, KEY_BASENAME, string_value(&base_name(p)));
+    set_internal_field_from_raw_handle(&slots, KEY_LANGUAGE, string_value(&p.language));
     if let Some(sc) = &p.script {
-        set_internal_field(obj, KEY_SCRIPT, string_value(sc));
+        set_internal_field_from_raw_handle(&slots, KEY_SCRIPT, string_value(sc));
     }
     if let Some(r) = &p.region {
-        set_internal_field(obj, KEY_REGION, string_value(r));
+        set_internal_field_from_raw_handle(&slots, KEY_REGION, string_value(r));
     }
     if let Some(v) = p.keywords.get("ca") {
-        set_internal_field(obj, KEY_CALENDAR, string_value(v));
+        set_internal_field_from_raw_handle(&slots, KEY_CALENDAR, string_value(v));
     }
     if let Some(v) = p.keywords.get("kf") {
-        set_internal_field(obj, KEY_CASEFIRST, string_value(v));
+        set_internal_field_from_raw_handle(&slots, KEY_CASEFIRST, string_value(v));
     }
     if let Some(v) = p.keywords.get("co") {
-        set_internal_field(obj, KEY_COLLATION, string_value(v));
+        set_internal_field_from_raw_handle(&slots, KEY_COLLATION, string_value(v));
     }
     if let Some(v) = p.keywords.get("hc") {
-        set_internal_field(obj, KEY_HOURCYCLE, string_value(v));
+        set_internal_field_from_raw_handle(&slots, KEY_HOURCYCLE, string_value(v));
     }
     if let Some(v) = p.keywords.get("nu") {
-        set_internal_field(obj, KEY_NUMBERINGSYSTEM, string_value(v));
+        set_internal_field_from_raw_handle(&slots, KEY_NUMBERINGSYSTEM, string_value(v));
     }
     let numeric = p.keywords.get("kn").map(|v| v != "false").unwrap_or(false);
-    set_internal_field(obj, KEY_NUMERIC, bool_value(numeric));
+    set_internal_field_from_raw_handle(&slots, KEY_NUMERIC, bool_value(numeric));
     if let Some(fw) = p.keywords.get("fw").filter(|v| !v.is_empty()) {
-        set_internal_field(obj, KEY_FIRSTDAYOFWEEK, string_value(fw));
+        set_internal_field_from_raw_handle(&slots, KEY_FIRSTDAYOFWEEK, string_value(fw));
     }
 
-    // These native objects resolve methods from own properties, not the static
-    // prototype chain, so install bound `toString`/`maximize`/`minimize` (and
-    // the `Intl.Locale-info` getters) on the instance (mirroring the other
-    // `Intl.*` constructors).
-    install_bound_instance_function(
-        obj,
-        "toString",
-        crate::fn_info!(export crate::intl::locale::locale_bound_to_string, 0; with_declared(0)),
-        0,
-    );
-    install_bound_instance_function(
-        obj,
-        "maximize",
-        crate::fn_info!(export crate::intl::locale::locale_bound_maximize, 0; with_declared(0)),
-        0,
-    );
-    install_bound_instance_function(
-        obj,
-        "minimize",
-        crate::fn_info!(export crate::intl::locale::locale_bound_minimize, 0; with_declared(0)),
-        0,
-    );
-    install_bound_instance_function(
-        obj,
-        "getCalendars",
-        crate::fn_info!(export crate::intl::locale::locale_bound_get_calendars, 0; with_declared(0)),
-        0,
-    );
-    install_bound_instance_function(
-        obj,
-        "getCollations",
-        crate::fn_info!(export crate::intl::locale::locale_bound_get_collations, 0; with_declared(0)),
-        0,
-    );
-    install_bound_instance_function(
-        obj,
-        "getHourCycles",
-        crate::fn_info!(export crate::intl::locale::locale_bound_get_hour_cycles, 0; with_declared(0)),
-        0,
-    );
-    install_bound_instance_function(
-        obj,
-        "getNumberingSystems",
-        crate::fn_info!(export crate::intl::locale::locale_bound_get_numbering_systems, 0; with_declared(0)),
-        0,
-    );
-    install_bound_instance_function(
-        obj,
-        "getTimeZones",
-        crate::fn_info!(export crate::intl::locale::locale_bound_get_time_zones, 0; with_declared(0)),
-        0,
-    );
-    install_bound_instance_function(
-        obj,
-        "getTextInfo",
-        crate::fn_info!(export crate::intl::locale::locale_bound_get_text_info, 0; with_declared(0)),
-        0,
-    );
-    install_bound_instance_function(
-        obj,
-        "getWeekInfo",
-        crate::fn_info!(export crate::intl::locale::locale_bound_get_week_info, 0; with_declared(0)),
-        0,
-    );
-
+    let proto_bits = proto.get_nanbox_f64().to_bits();
     if JSValue::from_bits(proto_bits).is_pointer() {
-        crate::object::prototype_chain::object_set_static_prototype(obj as usize, proto_bits);
+        obj.with_mut_ptr::<ObjectHeader, _>(|obj| {
+            crate::object::prototype_chain::object_set_static_prototype(obj as usize, proto_bits);
+        });
     }
-    js_nanbox_pointer(obj as i64)
-}
-
-extern "C" fn locale_bound_to_string(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    let obj = captured_intl_object(closure, "toString", KIND_LOCALE);
-    string_value(&get_string_field(obj, KEY_FULL).unwrap_or_default())
-}
-
-extern "C" fn locale_bound_maximize(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    let obj = captured_intl_object(closure, "maximize", KIND_LOCALE);
-    transform_instance(obj, likely_subtags::maximize)
-}
-
-extern "C" fn locale_bound_minimize(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    let obj = captured_intl_object(closure, "minimize", KIND_LOCALE);
-    transform_instance(obj, likely_subtags::minimize)
-}
-
-extern "C" fn locale_bound_get_calendars(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    calendars_of(captured_intl_object(closure, "getCalendars", KIND_LOCALE))
-}
-extern "C" fn locale_bound_get_collations(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    collations_of(captured_intl_object(closure, "getCollations", KIND_LOCALE))
-}
-extern "C" fn locale_bound_get_hour_cycles(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    hour_cycles_of(captured_intl_object(closure, "getHourCycles", KIND_LOCALE))
-}
-extern "C" fn locale_bound_get_numbering_systems(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    numbering_systems_of(captured_intl_object(
-        closure,
-        "getNumberingSystems",
-        KIND_LOCALE,
-    ))
-}
-extern "C" fn locale_bound_get_time_zones(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    time_zones_of(captured_intl_object(closure, "getTimeZones", KIND_LOCALE))
-}
-extern "C" fn locale_bound_get_text_info(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    text_info_of(captured_intl_object(closure, "getTextInfo", KIND_LOCALE))
-}
-extern "C" fn locale_bound_get_week_info(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    week_info_of(captured_intl_object(closure, "getWeekInfo", KIND_LOCALE))
+    obj.with_mut_ptr::<ObjectHeader, _>(|obj| js_nanbox_pointer(obj as i64))
 }
 
 /// Apply a likely-subtags transform to a live instance, returning a fresh
-/// `Intl.Locale` that inherits the receiver's prototype.
-fn transform_instance(obj: *const ObjectHeader, transform: fn(&mut ParsedLocale)) -> f64 {
-    let proto = crate::object::prototype_chain::object_static_prototype(obj as usize).unwrap_or(0);
-    let mut p = parsed_from_instance(obj);
+/// `Intl.Locale` whose `[[Prototype]]` is `%Intl.Locale.prototype%` (captured
+/// in slot 0 of `maximize`/`minimize`, per ECMA-402 `! Construct(%Locale%, …)`).
+fn transform_instance(
+    closure: *const ClosureHeader,
+    this: crate::closure::JsThis,
+    method: &str,
+    transform: fn(&mut ParsedLocale),
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let closure_h = scope.root_raw_const_ptr(closure);
+    let mut p = with_locale_slots(this, method, parsed_from_instance);
     transform(&mut p);
-    make_locale_instance(proto, &p)
+    let proto_bits = closure_h
+        .with_const_ptr(|c| crate::closure::js_closure_get_capture_f64(c, 0))
+        .to_bits();
+    make_locale_instance(proto_bits, &p)
 }
 
 pub(super) extern "C" fn locale_constructor_thunk(
@@ -719,12 +604,7 @@ pub(super) extern "C" fn locale_constructor_thunk(
         string_from_string_value(tag_value).unwrap_or_default()
     } else if tag_js.is_pointer() && unsafe { crate::symbol::js_is_symbol(tag_value) } == 0 {
         // An Object: reuse an existing Locale's canonical id, else ToString it.
-        match object_ptr_from_value(tag_value) {
-            Some(obj) if get_string_field(obj, KEY_KIND).as_deref() == Some(KIND_LOCALE) => {
-                get_string_field(obj, KEY_FULL).unwrap_or_default()
-            }
-            _ => value_to_string(tag_value),
-        }
+        locale_instance_tag(tag_value).unwrap_or_else(|| value_to_string(tag_value))
     } else {
         throw_type_error("Intl.Locale: tag must be a String or an Intl.Locale instance");
     };
@@ -768,23 +648,33 @@ pub(super) extern "C" fn locale_constructor_thunk(
 
 // ---- prototype methods & getters ------------------------------------------
 
-fn locale_this(this: crate::closure::JsThis, method: &str) -> *mut ObjectHeader {
+/// Brand-check `this` and run `read` on its slot record. Every Locale has a
+/// record, so an object without one is never a Locale, whatever its own keys
+/// say. The record stays rooted only inside `read`, so `read` copies out what
+/// it needs and no raw pointer to it outlives the call.
+fn with_locale_slots<R>(
+    this: crate::closure::JsThis,
+    method: &str,
+    read: impl FnOnce(&crate::gc::RuntimeHandle<'_>) -> R,
+) -> R {
     let this = this.as_f64();
-    let Some(obj) = object_ptr_from_value(this) else {
+    let Some(record) = object_ptr_from_value(this).and_then(|obj| slot_record(obj)) else {
         throw_type_error(&format!(
             "Intl.Locale.prototype.{method} called on incompatible receiver"
         ));
     };
-    if get_string_field(obj, KEY_KIND).as_deref() != Some(KIND_LOCALE) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let slots = scope.root_raw_mut_ptr(record);
+    if get_string_field_from_raw_handle(&slots, KEY_KIND).as_deref() != Some(KIND_LOCALE) {
         throw_type_error(&format!(
             "Intl.Locale.prototype.{method} called on incompatible receiver"
         ));
     }
-    obj
+    read(&slots)
 }
 
-fn field_or_undefined(obj: *const ObjectHeader, key: &str) -> f64 {
-    let raw = get_field(obj, key);
+fn field_or_undefined(slots: &crate::gc::RuntimeHandle<'_>, key: &str) -> f64 {
+    let raw = get_field_from_raw_handle(slots, key);
     if JSValue::from_bits(raw.to_bits()).is_undefined() {
         undefined()
     } else {
@@ -796,65 +686,87 @@ extern "C" fn locale_to_string_thunk(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    let obj = locale_this(this, "toString");
-    string_value(&get_string_field(obj, KEY_FULL).unwrap_or_default())
+    let full = with_locale_slots(this, "toString", |slots| {
+        get_string_field_from_raw_handle(slots, KEY_FULL)
+    });
+    string_value(&full.unwrap_or_default())
 }
 
 extern "C" fn locale_maximize_thunk(
-    _closure: *const ClosureHeader,
+    closure: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    transform_instance(locale_this(this, "maximize"), likely_subtags::maximize)
+    transform_instance(closure, this, "maximize", likely_subtags::maximize)
 }
 
 extern "C" fn locale_minimize_thunk(
-    _closure: *const ClosureHeader,
+    closure: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    transform_instance(locale_this(this, "minimize"), likely_subtags::minimize)
+    transform_instance(closure, this, "minimize", likely_subtags::minimize)
 }
 
 extern "C" fn locale_get_calendars_thunk(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    calendars_of(locale_this(this, "getCalendars"))
+    calendars_of(with_locale_slots(
+        this,
+        "getCalendars",
+        parsed_from_instance,
+    ))
 }
 extern "C" fn locale_get_collations_thunk(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    collations_of(locale_this(this, "getCollations"))
+    collations_of(with_locale_slots(
+        this,
+        "getCollations",
+        parsed_from_instance,
+    ))
 }
 extern "C" fn locale_get_hour_cycles_thunk(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    hour_cycles_of(locale_this(this, "getHourCycles"))
+    hour_cycles_of(with_locale_slots(
+        this,
+        "getHourCycles",
+        parsed_from_instance,
+    ))
 }
 extern "C" fn locale_get_numbering_systems_thunk(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    numbering_systems_of(locale_this(this, "getNumberingSystems"))
+    numbering_systems_of(with_locale_slots(
+        this,
+        "getNumberingSystems",
+        parsed_from_instance,
+    ))
 }
 extern "C" fn locale_get_time_zones_thunk(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    time_zones_of(locale_this(this, "getTimeZones"))
+    time_zones_of(with_locale_slots(
+        this,
+        "getTimeZones",
+        parsed_from_instance,
+    ))
 }
 extern "C" fn locale_get_text_info_thunk(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    text_info_of(locale_this(this, "getTextInfo"))
+    text_info_of(with_locale_slots(this, "getTextInfo", parsed_from_instance))
 }
 extern "C" fn locale_get_week_info_thunk(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    week_info_of(locale_this(this, "getWeekInfo"))
+    week_info_of(with_locale_slots(this, "getWeekInfo", parsed_from_instance))
 }
 
 // ---- Intl.Locale-info computations -----------------------------------------
@@ -869,8 +781,7 @@ fn string_array_value(items: &[String]) -> f64 {
 }
 
 /// `CalendarsOfLocale`: the requested `ca` keyword if present, else the default.
-fn calendars_of(obj: *const ObjectHeader) -> f64 {
-    let p = parsed_from_instance(obj);
+fn calendars_of(p: ParsedLocale) -> f64 {
     let list = match p.keywords.get("ca").filter(|v| !v.is_empty()) {
         Some(ca) => vec![ca.clone()],
         None => vec!["gregory".to_string()],
@@ -880,8 +791,7 @@ fn calendars_of(obj: *const ObjectHeader) -> f64 {
 
 /// `CollationsOfLocale`: the `co` keyword (excluding `standard`/`search`) if
 /// present, else the default list.
-fn collations_of(obj: *const ObjectHeader) -> f64 {
-    let p = parsed_from_instance(obj);
+fn collations_of(p: ParsedLocale) -> f64 {
     let list = match p
         .keywords
         .get("co")
@@ -896,8 +806,7 @@ fn collations_of(obj: *const ObjectHeader) -> f64 {
 /// `HourCyclesOfLocale`: the `hc` keyword if it names a valid cycle, else the
 /// locale's preferred cycle from CLDR (`en-US` h12, `en-GB`/`de`/`ja` h23),
 /// else `h12` without that data.
-fn hour_cycles_of(obj: *const ObjectHeader) -> f64 {
-    let p = parsed_from_instance(obj);
+fn hour_cycles_of(p: ParsedLocale) -> f64 {
     let list = match p
         .keywords
         .get("hc")
@@ -916,8 +825,7 @@ fn hour_cycles_of(obj: *const ObjectHeader) -> f64 {
 }
 
 /// `NumberingSystemsOfLocale`: the `nu` keyword if present, else `latn`.
-fn numbering_systems_of(obj: *const ObjectHeader) -> f64 {
-    let p = parsed_from_instance(obj);
+fn numbering_systems_of(p: ParsedLocale) -> f64 {
     let list = match p.keywords.get("nu").filter(|v| !v.is_empty()) {
         Some(nu) => vec![nu.clone()],
         None => vec!["latn".to_string()],
@@ -927,8 +835,7 @@ fn numbering_systems_of(obj: *const ObjectHeader) -> f64 {
 
 /// `TimeZonesOfLocale`: `undefined` when the tag carries no region subtag, else
 /// the (sorted) zones in common use for that region.
-fn time_zones_of(obj: *const ObjectHeader) -> f64 {
-    let p = parsed_from_instance(obj);
+fn time_zones_of(p: ParsedLocale) -> f64 {
     let Some(region) = p.region.as_deref() else {
         return undefined();
     };
@@ -941,8 +848,7 @@ fn time_zones_of(obj: *const ObjectHeader) -> f64 {
 
 /// `getTextInfo`: an Object `{ direction }`, where direction follows the
 /// (maximized) script's writing direction.
-fn text_info_of(obj: *const ObjectHeader) -> f64 {
-    let mut p = parsed_from_instance(obj);
+fn text_info_of(mut p: ParsedLocale) -> f64 {
     likely_subtags::maximize(&mut p);
     let rtl = p
         .script
@@ -959,8 +865,7 @@ fn text_info_of(obj: *const ObjectHeader) -> f64 {
 }
 
 /// `getWeekInfo`: an Object `{ firstDay, weekend }` with ISO weekday numbers.
-fn week_info_of(obj: *const ObjectHeader) -> f64 {
-    let p = parsed_from_instance(obj);
+fn week_info_of(p: ParsedLocale) -> f64 {
     let region = {
         let mut m = p.clone();
         likely_subtags::maximize(&mut m);
@@ -985,50 +890,71 @@ fn week_info_of(obj: *const ObjectHeader) -> f64 {
 
 /// Reconstruct a [`ParsedLocale`] from a live instance by re-parsing its stored
 /// canonical id — used by `maximize`/`minimize` to derive a fresh instance.
-fn parsed_from_instance(obj: *const ObjectHeader) -> ParsedLocale {
-    let full = get_string_field(obj, KEY_FULL).unwrap_or_default();
+fn parsed_from_instance(slots: &crate::gc::RuntimeHandle<'_>) -> ParsedLocale {
+    let full = get_string_field_from_raw_handle(slots, KEY_FULL).unwrap_or_default();
     parse_language_tag(&full).unwrap_or_default()
 }
 
 extern "C" fn getter_base_name(_c: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
-    field_or_undefined(locale_this(this, "baseName"), KEY_BASENAME)
+    with_locale_slots(this, "baseName", |slots| {
+        field_or_undefined(slots, KEY_BASENAME)
+    })
 }
 extern "C" fn getter_language(_c: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
-    field_or_undefined(locale_this(this, "language"), KEY_LANGUAGE)
+    with_locale_slots(this, "language", |slots| {
+        field_or_undefined(slots, KEY_LANGUAGE)
+    })
 }
 extern "C" fn getter_script(_c: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
-    field_or_undefined(locale_this(this, "script"), KEY_SCRIPT)
+    with_locale_slots(this, "script", |slots| {
+        field_or_undefined(slots, KEY_SCRIPT)
+    })
 }
 extern "C" fn getter_region(_c: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
-    field_or_undefined(locale_this(this, "region"), KEY_REGION)
+    with_locale_slots(this, "region", |slots| {
+        field_or_undefined(slots, KEY_REGION)
+    })
 }
 extern "C" fn getter_calendar(_c: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
-    field_or_undefined(locale_this(this, "calendar"), KEY_CALENDAR)
+    with_locale_slots(this, "calendar", |slots| {
+        field_or_undefined(slots, KEY_CALENDAR)
+    })
 }
 extern "C" fn getter_case_first(_c: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
-    field_or_undefined(locale_this(this, "caseFirst"), KEY_CASEFIRST)
+    with_locale_slots(this, "caseFirst", |slots| {
+        field_or_undefined(slots, KEY_CASEFIRST)
+    })
 }
 extern "C" fn getter_collation(_c: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
-    field_or_undefined(locale_this(this, "collation"), KEY_COLLATION)
+    with_locale_slots(this, "collation", |slots| {
+        field_or_undefined(slots, KEY_COLLATION)
+    })
 }
 extern "C" fn getter_hour_cycle(_c: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
-    field_or_undefined(locale_this(this, "hourCycle"), KEY_HOURCYCLE)
+    with_locale_slots(this, "hourCycle", |slots| {
+        field_or_undefined(slots, KEY_HOURCYCLE)
+    })
 }
 extern "C" fn getter_numbering_system(
     _c: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    field_or_undefined(locale_this(this, "numberingSystem"), KEY_NUMBERINGSYSTEM)
+    with_locale_slots(this, "numberingSystem", |slots| {
+        field_or_undefined(slots, KEY_NUMBERINGSYSTEM)
+    })
 }
 extern "C" fn getter_first_day_of_week(
     _c: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    field_or_undefined(locale_this(this, "firstDayOfWeek"), KEY_FIRSTDAYOFWEEK)
+    with_locale_slots(this, "firstDayOfWeek", |slots| {
+        field_or_undefined(slots, KEY_FIRSTDAYOFWEEK)
+    })
 }
 extern "C" fn getter_numeric(_c: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
-    let obj = locale_this(this, "numeric");
-    let value = get_field(obj, KEY_NUMERIC);
+    let value = with_locale_slots(this, "numeric", |slots| {
+        get_field_from_raw_handle(slots, KEY_NUMERIC)
+    });
     if value.to_bits() == crate::value::TAG_TRUE {
         bool_value(true)
     } else {
@@ -1089,13 +1015,16 @@ fn install_getter(
         crate::fn_info!(#[realm(Intl.Locale.prototype.toString)] export crate::intl::locale::locale_to_string_thunk, 0; with_declared(0)),
         0,
     );
-    install_function(
+    // `maximize`/`minimize` capture `%Intl.Locale.prototype%` in slot 0 so
+    // `transform_instance` constructs a fresh `Intl.Locale` with the intrinsic
+    // prototype even when called on a subclass instance.
+    install_bound_instance_function(
         proto,
         "maximize",
         crate::fn_info!(#[realm(Intl.Locale.prototype.maximize)] export crate::intl::locale::locale_maximize_thunk, 0; with_declared(0)),
         0,
     );
-    install_function(
+    install_bound_instance_function(
         proto,
         "minimize",
         crate::fn_info!(#[realm(Intl.Locale.prototype.minimize)] export crate::intl::locale::locale_minimize_thunk, 0; with_declared(0)),

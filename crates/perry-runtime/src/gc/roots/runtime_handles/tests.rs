@@ -222,7 +222,7 @@ fn native_argument_cells_are_marked_and_rewritten_in_place() {
     scan_runtime_handle_roots_mut(&mut RuntimeRootVisitor::for_mark(&valid));
     let header = unsafe { header_from_user_ptr(nursery) as *mut GcHeader };
     unsafe {
-        assert_ne!((*header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(header)), 0);
         set_forwarding_address(header, destination);
     }
     scan_runtime_handle_roots_mut(&mut RuntimeRootVisitor::for_rewrite(&valid));

@@ -6,7 +6,7 @@ proves from the linked binary:
 
 1. R is the set of `%Layout:<NAME>%` names in the compiler's
    `[realm-reach-json]` line.
-2. `nm`: every defined (global) `perry_runtime_layout_<NAME>` descriptor is
+2. `nm`: every defined (hidden) `perry_runtime_layout_<NAME>` descriptor is
    in R; no live reference (`w`, a weak reference the link kept with no
    definition) names a layout in R, so every R layout the program can reach
    at a live birth is defined. An R layout the link names nowhere was dropped
@@ -101,7 +101,7 @@ def symbols(binary):
 
 
 def layout_symbols(syms):
-    """(defined global descriptors, live undefined references, local cells) by layout name"""
+    """(defined descriptors, live undefined references, local cells) by layout name"""
     defined, referenced, cells = set(), set(), {}
     for n, (_, _, kind) in syms.items():
         if not n.startswith(PREFIX):
@@ -109,7 +109,8 @@ def layout_symbols(syms):
         name = n[len(PREFIX):]
         if kind in "UVvw":
             referenced.add(name)
-        elif kind.isupper():
+        elif re.fullmatch(r"[A-Z0-9_]+", name):
+            # A descriptor is hidden: the link keeps it as a local symbol.
             defined.add(name)
         else:
             cells[name] = n

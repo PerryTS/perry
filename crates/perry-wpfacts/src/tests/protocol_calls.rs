@@ -13,8 +13,7 @@ fn site<'a>(pf: &'a ProgramFacts, key: &str) -> &'a crate::SiteFacts {
 fn classes(s: &crate::SiteFacts) -> Vec<String> {
     // Class receivers only: a builtin function value or primitive
     // stand-in on a read is the model's convention, not a merge.
-    let mut v: Vec<String> = s
-        .receivers
+    let mut v: Vec<String> = objects_of(&s.receivers)
         .iter()
         .filter(|r| r.contains(':'))
         .map(|r| r.rsplit(':').next().unwrap().to_string())

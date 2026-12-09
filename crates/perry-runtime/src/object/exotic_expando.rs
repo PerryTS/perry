@@ -145,10 +145,28 @@ pub(crate) fn value_store(_kind: ExoticKind, addr: usize, key: &str, bits: u64) 
     // the builtin still won. Arming at the store itself is the funnel the
     // gauntlet was chosen to approximate.
     crate::object::own_override::note_exotic_named_prop_install(addr);
+    // A store of an Error's builtin own `message`/`stack`/`cause`/`errors`
+    // writes an existing non-enumerable data property: a `[[Set]]` changes
+    // only its [[Value]] (ECMA-262 10.1.9.2 step 2.d.iv), so the key keeps
+    // its builtin attributes once it lives in the property bag, where an
+    // entry without attributes reads as an enumerable expando. A
+    // `defineProperty` sets its own attributes after this store.
+    if _kind == ExoticKind::Error
+        && super::get_property_attrs(addr, key).is_none()
+        && unsafe { crate::error::js_error_has_builtin_own_property(addr as *mut _, key) }
+    {
+        super::set_property_attrs(
+            addr,
+            key.to_string(),
+            super::PropertyAttrs::new(true, false, true),
+        );
+    }
     expando_store(addr, key, bits);
     #[cfg(feature = "native-host-objects")]
     if _kind == ExoticKind::Error && crate::gc::host_active() {
-        unsafe { crate::error::forget_builtin_payload(addr as *mut _, key); }
+        unsafe {
+            crate::error::forget_builtin_payload(addr as *mut _, key);
+        }
     }
 }
 

@@ -39,8 +39,8 @@ use perry_hir::{Class, Expr, Module, Stmt};
 #[path = "effects_fate.rs"]
 mod fate;
 pub use fate::{
-    body_fates, direct_target, BodyOnly, Fate, FateProof, Fates, FnFates, Name, ParamFate, Proof,
-    Why,
+    body_fates, direct_target, fn_key, key_unit, BodyOnly, Fate, FateProof, Fates, FnFates, FnKey,
+    Name, ParamFate, Proof, Unit, Why,
 };
 
 /// A closed function: see the module comment.
@@ -178,14 +178,14 @@ fn closed_construction(class: &Class) -> Option<Closed> {
 struct OwnStores;
 
 impl FateProof for OwnStores {
-    fn read(&self, _: perry_hir::types::FuncId, _: &Expr, _: &str, _: u32) -> Option<Proof> {
+    fn read(&self, _: fate::FnKey, _: &Expr, _: &str, _: u32) -> Option<Proof> {
         None
     }
-    fn store(&self, _: perry_hir::types::FuncId, _: &str) -> Option<Proof> {
+    fn store(&self, _: fate::FnKey, _: &str) -> Option<Proof> {
         Some(Proof::Proven)
     }
-    fn targets(&self, callee: &Expr) -> Option<(Vec<perry_hir::types::FuncId>, Proof)> {
-        direct_target(callee)
+    fn targets(&self, func: fate::FnKey, callee: &Expr) -> Option<(Vec<fate::FnKey>, Proof)> {
+        direct_target(func, callee)
     }
 }
 

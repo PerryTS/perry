@@ -995,7 +995,9 @@ fn try_handle_shortcut(vk: u16) -> bool {
             shortcuts
                 .borrow()
                 .iter()
-                .find(|s| s.vk == vk && s.ctrl == ctrl_down && s.shift == shift_down && s.alt == alt_down)
+                .find(|s| {
+                    s.vk == vk && s.ctrl == ctrl_down && s.shift == shift_down && s.alt == alt_down
+                })
                 .map(|s| s.callback_ptr)
         });
         match hit {

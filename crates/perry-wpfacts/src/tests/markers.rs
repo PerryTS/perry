@@ -459,36 +459,50 @@ fn a_keyed_use_in_a_recursion_walks_each_member_once_per_bit() {
     // Each key costs its own use; the bits cross each member once, so the
     // work is keys + n, not keys x n. After the solve every parameter
     // marker in the ring has every key.
-    let mut m = marker_model();
-    let n = 32u32;
+    //
+    // BOUND1 R-WORK: a key's use also pays the steps it takes (the keyed
+    // reach marker's births and edge probes), a constant per key (5, was
+    // 3), so the bound is `5 keys + 2n`. Doubling the ring adds at most its own
+    // members, never a key's walk of them.
     let keys = 64u64;
-    let rs: Vec<_> = (0..n)
-        .map(|_| {
-            let p = m.node_l("p");
-            m.arg_marker(p)
-        })
-        .collect();
-    let mks: Vec<_> = (0..n).map(|i| m.param_marker_tok(0, i)).collect();
-    for i in 0..n as usize {
-        m.link_marker(mks[i], rs[i]);
-        m.link_marker(rs[(i + 1) % n as usize], rs[i]);
+    let mut per_ring = Vec::new();
+    for n in [32u32, 64] {
+        let mut m = marker_model();
+        let rs: Vec<_> = (0..n)
+            .map(|_| {
+                let p = m.node_l("p");
+                m.arg_marker(p)
+            })
+            .collect();
+        let mks: Vec<_> = (0..n).map(|i| m.param_marker_tok(0, i)).collect();
+        for i in 0..n as usize {
+            m.link_marker(mks[i], rs[i]);
+            m.link_marker(rs[(i + 1) % n as usize], rs[i]);
+        }
+        let w = m.work.get();
+        let atoms: Vec<_> = (0..keys).map(|i| m.atom(&format!("k{i}"))).collect();
+        for &a in &atoms {
+            let k = m.keyed_reach_of(rs[0], a);
+            m.mark_use(k, MARK_ESCAPE);
+        }
+        let spent = m.work.get() - w;
+        assert!(
+            spent <= 5 * keys + 2 * n as u64 + 4,
+            "{keys} keys on a ring of {n} cost {spent} work"
+        );
+        per_ring.push(spent);
+        m.settle_keyed_uses();
+        for mk in mks {
+            let v = m.keyed_uses.get(&mk).map_or(0, |v| v.len());
+            assert_eq!(v as u64, keys, "a ring member has {v} of {keys} keys");
+        }
     }
-    let w = m.work.get();
-    let atoms: Vec<_> = (0..keys).map(|i| m.atom(&format!("k{i}"))).collect();
-    for &a in &atoms {
-        let k = m.keyed_reach_of(rs[0], a);
-        m.mark_use(k, MARK_ESCAPE);
-    }
-    let spent = m.work.get() - w;
     assert!(
-        spent <= 3 * keys + 2 * n as u64 + 4,
-        "{keys} keys on a ring of {n} cost {spent} work"
+        per_ring[1] <= per_ring[0] + 2 * 32,
+        "a ring twice as long costs {} work against {}: a key walks the members",
+        per_ring[1],
+        per_ring[0]
     );
-    m.settle_keyed_uses();
-    for mk in mks {
-        let v = m.keyed_uses.get(&mk).map_or(0, |v| v.len());
-        assert_eq!(v as u64, keys, "a ring member has {v} of {keys} keys");
-    }
 }
 
 #[test]

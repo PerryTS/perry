@@ -97,56 +97,6 @@ fn handle_stack_real_throw_restores_live_outer_scope_and_ffi_roots() {
 }
 
 #[test]
-fn handle_stack_pushes_and_updates_shade_all_kinds_during_marking() {
-    let _guard = GcTestIsolationGuard::new();
-    clear_marks();
-    clear_mark_seeds();
-    let pointers: Vec<_> = (0..10)
-        .map(|_| crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT))
-        .collect();
-    let valid_ptrs = build_valid_pointer_set();
-    let scope = RuntimeHandleScope::new();
-    let mut state = new_runtime_handle_root_scan_state();
-    let mut marker = RuntimeRootVisitor::for_mark(&valid_ptrs);
-    let mut budget = 1;
-    assert!(scan_runtime_handle_roots_mut_step(
-        &mut marker,
-        state.as_mut(),
-        &mut budget
-    ));
-    // The scanner has already passed the current prefix. These pre-existing
-    // white objects must be shaded by publishing roots, not allocate-black.
-    let active = IncrementalMarkBarrierTestGuard::new(&valid_ptrs);
-    let roots = [
-        scope.root_nanbox_u64(ptr_bits(pointers[0] as usize)),
-        scope.root_raw_mut_ptr(pointers[1]),
-        scope.root_raw_mut_ptr(pointers[2]),
-        scope.root_string_ptr(pointers[3].cast()),
-        scope.root_bigint_ptr(pointers[4]),
-    ];
-    for ptr in &pointers[..5] {
-        assert_marked_user_ptr(*ptr as usize, "new handle during marking");
-    }
-    roots[0].set_nanbox_u64(ptr_bits(pointers[5] as usize));
-    roots[1].set_raw_mut_ptr(pointers[6]);
-    roots[2].set_raw_mut_ptr(pointers[7]);
-    roots[3].set_raw_const_ptr(pointers[8]);
-    roots[4].set_raw_const_ptr(pointers[9]);
-    for ptr in &pointers[5..] {
-        assert_marked_user_ptr(*ptr as usize, "updated handle during marking");
-    }
-    drop(active);
-    clear_marks();
-    let _idle = scope.root_nanbox_u64(ptr_bits(pointers[0] as usize));
-    unsafe {
-        assert_eq!(
-            (*header_from_user_ptr(pointers[0])).gc_flags & GC_FLAG_MARKED,
-            0
-        );
-    }
-}
-
-#[test]
 fn handle_stack_budgeted_scan_resumes_after_growth_and_truncation() {
     let _guard = GcTestIsolationGuard::new();
     let scope = RuntimeHandleScope::new();

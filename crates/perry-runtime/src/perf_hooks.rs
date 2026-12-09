@@ -1066,10 +1066,7 @@ unsafe fn make_elu_object(idle: f64, active: f64) -> f64 {
         0.0
     };
     let mut values = [idle, active, util];
-    let obj = crate::object::runtime_layouts::perry_build_runtime_record(
-        crate::object::runtime_layouts::RECORD_F426_0::desc(),
-        values.as_mut_ptr(),
-    );
+    let obj = crate::object::runtime_layouts::RECORD_F426_0::build_record(&mut values);
     crate::value::js_nanbox_pointer(obj as i64)
 }
 
@@ -1199,19 +1196,13 @@ pub(crate) unsafe fn node_timing_to_json(this: f64) -> f64 {
     // Snapshot without allocating, then root/copy through the shared birth.
     let mut values: [f64; 11] =
         std::array::from_fn(|i| f64::from_bits(js_object_get_field(src, i as u32).bits()));
-    let out = crate::object::runtime_layouts::perry_build_runtime_record(
-        crate::object::runtime_layouts::RECORD_F429_0::desc(),
-        values.as_mut_ptr(),
-    );
+    let out = crate::object::runtime_layouts::RECORD_F429_0::build_record(&mut values);
     crate::value::js_nanbox_pointer(out as i64)
 }
 
 unsafe fn make_uv_metrics_info_object() -> f64 {
     let mut values = [0.0; 3];
-    let obj = crate::object::runtime_layouts::perry_build_runtime_record(
-        crate::object::runtime_layouts::RECORD_F430_0::desc(),
-        values.as_mut_ptr(),
-    );
+    let obj = crate::object::runtime_layouts::RECORD_F430_0::build_record(&mut values);
     crate::value::js_nanbox_pointer(obj as i64)
 }
 
@@ -1723,6 +1714,19 @@ pub extern "C" fn js_perf_supported_entry_types() -> f64 {
     let value = crate::value::js_nanbox_pointer(arr as i64);
     SUPPORTED_ENTRY_TYPES.with(|c| c.set(value.to_bits()));
     value
+}
+
+/// The image's run ended (`perry_image_restart_v1`): its timeline, its
+/// observers and the cached `performance` objects belong to the ended
+/// document. The next run builds its own in its realm.
+pub(crate) fn forget_image_run_entries() {
+    PERF_ENTRIES.with(|e| e.borrow_mut().clear());
+    OBSERVERS.with(|o| o.borrow_mut().clear());
+    CURRENT_LIST.with(|c| c.borrow_mut().clear());
+    FLUSH_SCHEDULED.with(|f| f.set(false));
+    for cell in [&PERFORMANCE_NS, &NODE_TIMING, &SUPPORTED_ENTRY_TYPES] {
+        cell.with(|c| c.set(0));
+    }
 }
 
 // ── GC root scanner ──────────────────────────────────────────────────────────

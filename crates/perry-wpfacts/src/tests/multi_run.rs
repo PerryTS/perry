@@ -125,11 +125,13 @@ fn own_length_needs_every_run() {
 }
 
 /// T0: one layout beside, in a run, another layout with the key elsewhere.
+/// `b: 0` makes the `|| d` arm reachable (an object is always truthy, 7.1.2,
+/// so with two objects `d` is never read and T0Mono is exact: TESTRULE1 u).
 #[test]
 fn t0_read_needs_every_run() {
     let pf = one(&format!(
         "{O}const d = {{ x: 1 }};\n\
-         const o2: any = {{ a: {{ y: 0, x: 2 }}, b: {{ y: 0, x: 3 }} }};\n\
+         const o2: any = {{ a: {{ y: 0, x: 2 }}, b: 0 }};\n\
          for (const p in o) {{ const v = o2[p] || d; console.log(v.x); }}\n"
     ));
     no_claim(&pf, "x", false, &["T0Mono", "Throws", "Dead"]);

@@ -71,11 +71,15 @@ pub(super) fn emit_readiness(
     is_entry: bool,
     has_tla: bool,
     program_has_tla: bool,
+    worker_image: bool,
     deps: &[String],
 ) {
     let guard = format!("__perry_init_done_{prefix}");
     if is_entry && !llmod.program_has_worker {
         llmod.add_internal_global(&guard, I8, "0");
+    } else if is_entry && worker_image {
+        // No module initializer defines it: the guard is agent-local state.
+        llmod.add_internal_thread_local_global(&guard, I8, "0");
     }
     for dep in deps {
         llmod.declare_function(&format!("{dep}__deferred_ready"), I32, &[]);

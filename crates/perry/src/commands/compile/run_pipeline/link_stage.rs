@@ -206,13 +206,16 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         &target,
         verbose,
         &wasm_host_lib_resolved,
+        args.native_worker_image,
     )?;
 
     // Keep the native object order unchanged; WASI appended this same seed
     // object before its early return above.
-    obj_cleanup_paths.push(seed_path.clone());
-    obj_paths.push(seed_path);
-    obj_fingerprints.push(None);
+    if let Some(seed_path) = seed_path {
+        obj_cleanup_paths.push(seed_path.clone());
+        obj_paths.push(seed_path);
+        obj_fingerprints.push(None);
+    }
 
     // Generate stubs for missing symbols from unresolved imports (npm packages etc.)
     symbol_stubs::generate(

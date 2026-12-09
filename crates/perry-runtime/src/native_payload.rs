@@ -697,7 +697,7 @@ fn alloc_cell<T: 'static>(
     proto: *mut ObjectHeader,
 ) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let cell = scope.root_nanbox_u64(new_cell(family, payload, vtable).word);
+    let cell = new_cell(family, payload, vtable).root(&scope);
     alloc_with_cell(family, &cell, external_bytes, own, slots, proto)
 }
 
@@ -705,7 +705,7 @@ fn alloc_cell<T: 'static>(
 /// unreachable cell is ordinary garbage, so a failed birth only drops it.
 fn alloc_with_cell(
     family: &'static NativePayloadFamily,
-    cell: &crate::gc::RuntimeHandle<'_>,
+    cell: &attach::RootedPayloadCell<'_>,
     external_bytes: usize,
     own: &[(&[u8], f64)],
     slots: usize,
@@ -725,11 +725,11 @@ fn alloc_with_cell(
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
     let obj = scope.root_raw_mut_ptr(obj);
-    store_payload_word(&obj, cell.get_nanbox_u64());
+    store_payload_word(&obj, cell.get());
     for (key, value) in &own_roots {
         set_own(&scope, &obj, key, value.get_nanbox_f64());
     }
-    link_cell(&obj, cell.get_nanbox_u64(), external_bytes);
+    link_cell(&obj, cell.get(), external_bytes);
     obj.with_mut_ptr::<ObjectHeader, _>(|obj| crate::value::js_nanbox_pointer(obj as i64))
 }
 
@@ -737,10 +737,10 @@ fn alloc_with_cell(
 mod attach;
 #[path = "native_payload_state_slots.rs"]
 mod state_slots;
-pub(crate) use attach::{any_object, attach_external_rooted, set_own};
+pub(crate) use attach::{any_object, attach_external_rooted, attach_transport_rooted, set_own};
 pub use attach::{
     attach_stream_to_object, attach_to_object, define_own_accessor, iter_result_done_value,
-    iterator_prototype, prototype, state_get, state_set,
+    iterator_prototype, prototype, state_get, state_set, PayloadCell,
 };
 use attach::{link_cell, new_cell, store_payload_word};
 pub use state_slots::{

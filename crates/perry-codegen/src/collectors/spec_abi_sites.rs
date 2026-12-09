@@ -301,12 +301,44 @@ pub(crate) fn reassigned_locals_in_module(hir: &Module) -> HashSet<u32> {
 /// ordinary JS `+`; and an accumulator's ordinary reads demote a uniquely
 /// owned string exactly as a declared-`string` binding's do, which is what
 /// keeps the in-place append sound.
-pub(crate) fn string_accumulator_locals(hir: &Module) -> HashSet<u32> {
+pub(crate) fn string_accumulator_locals(hir: &Module) -> StringAppendLocals {
     let scan = scan_whole_module(hir);
-    scan.self_appends
+    let accumulators = scan
+        .self_appends
         .intersection(&scan.string_literal_writes)
         .copied()
-        .collect()
+        .collect();
+    StringAppendLocals {
+        accumulators,
+        self_appended: scan.self_appends,
+    }
+}
+
+/// Module-wide string append targets: the bindings a self-append
+/// (`x += s`, `x = x + a + b`) writes, and among them the untyped
+/// accumulators that select the in-place append lowering.
+///
+/// Only a binding the append writes can name a sole-owned (refcount 1)
+/// string: `js_string_append` is the only producer of one and the runtime
+/// never calls it. So the read of a plain slot that is not an append target
+/// never needs the sole-owner demote, and every other read of one does
+/// (`expr::literals_vars::demote_extracted_string_binding`).
+#[derive(Debug, Default)]
+pub(crate) struct StringAppendLocals {
+    accumulators: HashSet<u32>,
+    self_appended: HashSet<u32>,
+}
+
+impl StringAppendLocals {
+    /// An untyped accumulator: self-appended and given a string literal.
+    pub(crate) fn is_accumulator(&self, id: &u32) -> bool {
+        self.accumulators.contains(id)
+    }
+
+    /// Some self-append writes this binding.
+    pub(crate) fn is_append_target(&self, id: &u32) -> bool {
+        self.self_appended.contains(id)
+    }
 }
 
 /// Single-id convenience over [`reassigned_locals`].

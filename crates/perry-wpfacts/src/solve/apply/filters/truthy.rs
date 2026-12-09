@@ -30,7 +30,7 @@ impl Model {
                     let one = self.node_l("field-truthy-prim");
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(one, &[], k, strs);
+                    self.add_sy(one, &[], k, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                     let read = self.node_l("field-truthy-prim-read");
                     self.cons(
@@ -41,7 +41,14 @@ impl Model {
                             dst,
                         },
                     );
-                    self.cons(one, Cons::Load { key, dst: read });
+                    self.cons(
+                        one,
+                        Cons::Load {
+                            key,
+                            dst: read,
+                            region: self.read_region(),
+                        },
+                    );
                 }
                 for &t in toks {
                     if t == TOP || self.is_marker(t) {
@@ -78,7 +85,14 @@ impl Model {
                     if fresh {
                         // A rule, not a one-off lookup: a later store on the
                         // chain (an `Object.prototype` member) re-runs it.
-                        self.cons(one, Cons::Load { key, dst: read });
+                        self.cons(
+                            one,
+                            Cons::Load {
+                                key,
+                                dst: read,
+                                region: self.read_region(),
+                            },
+                        );
                     }
                 }
             }
@@ -89,13 +103,29 @@ impl Model {
                     self.add_tok(dst, t);
                 }
             }
+            Cons::TypeofObject { function, dst } => {
+                // Rule TYPEOF-CALL (13.5.3): [[Call]] decides "object" or
+                // "function"; a token whose kind may go either way stays.
+                for &t in toks {
+                    let pass = t == TOP
+                        || self.is_marker(t)
+                        || if function {
+                            !crate::builtins::never_callable(self, t)
+                        } else {
+                            !self.typeof_function_tok(t)
+                        };
+                    if pass {
+                        self.add_tok(dst, t);
+                    }
+                }
+            }
             Cons::Fulfil { dst } => {
                 // Nodes per (constraint, token); per-token read node is a planned follow-up (CWN).
                 // A primitive has no `then` (27.2.1.3.2 step 8): it fulfils.
                 if prim != 0 {
                     let strs = self.nodes[n as usize].strs;
                     let saved = self.cur_range.replace(self.rg(n));
-                    self.add_s(dst, &[], prim, strs);
+                    self.add_sy(dst, &[], prim, strs, self.nodes[n as usize].syms);
                     self.cur_range = saved;
                 }
                 for &t in toks {
@@ -131,6 +161,7 @@ impl Model {
                             Cons::Load {
                                 key: then,
                                 dst: chain,
+                                region: self.read_region(),
                             },
                         );
                         let own = self.field_r(t, then_a);
@@ -141,6 +172,7 @@ impl Model {
                             Cons::Load {
                                 key: then,
                                 dst: read,
+                                region: self.read_region(),
                             },
                         );
                     }

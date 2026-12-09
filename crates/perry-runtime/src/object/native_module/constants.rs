@@ -147,7 +147,6 @@ fn cached_inspector_object(property: &str, create: impl FnOnce() -> f64) -> f64 
     let value = create();
     NATIVE_CALLABLE_EXPORTS.with(|cache| {
         cache.borrow_mut().insert(key, value.to_bits());
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     });
     value
 }

@@ -194,7 +194,7 @@ lone-valid-obj-ptr | crates/perry-runtime/src/buffer/access.rs | 1
 lone-valid-obj-ptr | crates/perry-runtime/src/collection_iter.rs | 1
 lone-valid-obj-ptr | crates/perry-runtime/src/error.rs | 3
 lone-valid-obj-ptr | crates/perry-runtime/src/intl.rs | 1
-lone-valid-obj-ptr | crates/perry-runtime/src/intl/ctor_guard.rs | 2
+lone-valid-obj-ptr | crates/perry-runtime/src/intl/ctor_guard.rs | 0
 lone-valid-obj-ptr | crates/perry-runtime/src/object/class_registry/construct.rs | 1
 lone-valid-obj-ptr | crates/perry-runtime/src/object/descriptors.rs | 1
 lone-valid-obj-ptr | crates/perry-runtime/src/object/field_get_set/accessors.rs | 2

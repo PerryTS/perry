@@ -48,7 +48,7 @@ pub unsafe fn parse_compose_spec(
     // and the FFI is the canonical interpolation point per SPEC §7.8 / §7.9.
     // Pre-fix postgres rejected the literal `$`-prefixed username with
     // "FATAL: invalid character in extension owner".
-    let env: HashMap<String, String> = std::env::vars().collect();
+    let env: HashMap<String, String> = perry_runtime::agent_state::env::std_vars().collect();
     let interpolated = perry_container_compose::yaml::interpolate(&json, &env);
     serde_json::from_str(&interpolated).map_err(|e| e.to_string())
 }

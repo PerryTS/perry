@@ -100,8 +100,7 @@ pub fn inline_births_admitted(target_triple: &str) -> bool {
 }
 
 /// `perry_runtime::arena::InlineArenaState` for the target: `repr(C)`
-/// `{data: ptr, offset: usize, size: usize, birth_flags: ptr, birth_seeds:
-/// ptr}`, so its words are pointer-sized. The runtime const-asserts both
+/// `{data: ptr, offset: usize, size: usize}`, so its words are pointer-sized. The runtime const-asserts both
 /// widths' offsets next to the struct (`INLINE_*_LP64` / `INLINE_*_ILP32`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InlineArenaLayout {
@@ -109,8 +108,6 @@ pub struct InlineArenaLayout {
     pub word: &'static str,
     pub offset: u64,
     pub limit: u64,
-    pub flags: u64,
-    pub seeds: u64,
 }
 
 pub fn inline_arena_layout(target_triple: &str) -> InlineArenaLayout {
@@ -119,16 +116,12 @@ pub fn inline_arena_layout(target_triple: &str) -> InlineArenaLayout {
             word: crate::types::I32,
             offset: 4,
             limit: 8,
-            flags: 12,
-            seeds: 16,
         }
     } else {
         InlineArenaLayout {
             word: crate::types::I64,
             offset: 8,
             limit: 16,
-            flags: 24,
-            seeds: 32,
         }
     }
 }

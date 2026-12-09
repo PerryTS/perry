@@ -286,9 +286,20 @@ fn install_object_prototype_dunder_proto(proto_obj: *mut ObjectHeader) {
     super::super::native_module::set_builtin_closure_non_constructable(setter as usize);
     let get_bits = crate::value::js_nanbox_pointer(getter as i64).to_bits();
     let set_bits = crate::value::js_nanbox_pointer(setter as i64).to_bits();
-    // The static layout lists `__proto__` as an accessor
-    // (`runtime_layouts::OBJECT_PROTOTYPE`): its slot takes the pair.
+    // The runtime's own %Object.prototype% is born with the static layout
+    // (`runtime_layouts::OBJECT_PROTOTYPE`), which lists `__proto__` as an
+    // accessor: its slot takes the pair. A host realm's %Object.prototype%
+    // (`perry_host_core_constructor_new_v1`) is an ordinary object the host
+    // allocated without that key: the key arrives through the accessor funnel,
+    // `{ get, set, enumerable: false, configurable: true }` (ECMA-262 B.2.2.1),
+    // never as a default data key whose value is the pair.
     // SAFETY: the fresh intrinsic, under the bootstrap's no-move scope.
+    if !unsafe { crate::object::key_attrs::object_key_is_accessor(proto_obj, b"__proto__") } {
+        unsafe {
+            crate::object::install_builtin_accessor(proto_obj, "__proto__", get_bits, set_bits)
+        };
+        return;
+    }
     unsafe {
         crate::object::accessor_pair::store_own_accessor_bytes(
             proto_obj as usize,
@@ -666,7 +677,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
                 ),
                 (
                     "map",
-                    crate::fn_info!(#[realm(Array.prototype.map, effects = { reads(this); calls(arg(0), this = arg(1), args = [elems(this), prim(num), this]); returns(species(this, args = [prim(num)], elems = [returned(0)])) })] export native_args crate::object::global_this::array_error::array_proto_map_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    crate::fn_info!(#[realm(Array.prototype.map, effects = { reads(this); calls(arg(0), this = arg(1), args = [elems(this), prim(num), this]); returns(species(this, indices, args = [prim(num)], elems = [returned(0)])) })] export native_args crate::object::global_this::array_error::array_proto_map_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                     1,
                 ),
                 (

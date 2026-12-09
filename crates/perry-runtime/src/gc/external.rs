@@ -9,11 +9,11 @@ use std::ffi::c_void;
 #[path = "external_weak.rs"]
 mod weak_collections;
 pub(crate) use weak_collections::host_weak_key_is_valid;
+#[path = "external_array.rs"]
+mod array_growth;
 #[path = "external_root_attribution.rs"]
 mod root_attribution;
-#[path="external_array.rs"]
-mod array_growth;
-pub(crate) use array_growth::{host_array_growth_prepare,host_array_growth_transfer};
+pub(crate) use array_growth::{host_array_growth_prepare, host_array_growth_transfer};
 #[path = "external_bytes.rs"]
 mod external_bytes;
 #[cfg(test)]
@@ -86,7 +86,11 @@ pub(crate) fn host_classify(addr: usize) -> Option<HostClass> {
             None => unsafe { (host.owns_payload)(addr) == 1 },
         };
         if !attributable || addr < GC_HEADER_SIZE {
-            return Some(if s.query.get().is_some() { HostClass::Unattributed } else { HostClass::NotOwned });
+            return Some(if s.query.get().is_some() {
+                HostClass::Unattributed
+            } else {
+                HostClass::NotOwned
+            });
         }
         std::ptr::NonNull::new((addr - GC_HEADER_SIZE) as *mut GcHeader).map(HostClass::Header)
     })
@@ -99,7 +103,9 @@ pub(crate) fn host_weak_collections_enabled() -> bool {
     STATE.with(|h| h.host.get().is_some_and(|host| host.version == 3))
 }
 pub(crate) fn host_owns_payload(addr: usize) -> bool {
-    STATE.with(|h| h.host.get()).is_some_and(|host| unsafe { (host.owns_payload)(addr) == 1 })
+    STATE
+        .with(|h| h.host.get())
+        .is_some_and(|host| unsafe { (host.owns_payload)(addr) == 1 })
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_gc_set_host_suppression_callback(
@@ -183,7 +189,9 @@ fn supported(kind: u8) -> bool {
 /// there is no Perry incremental debt to service. Keep the caller's root and
 /// cancellation hooks intact, and reject managed execution during tracing.
 pub(super) fn host_runtime_safepoint_poll() -> bool {
-    if !host_active() { return false; }
+    if !host_active() {
+        return false;
+    }
     host_precise_safepoint();
     true
 }
@@ -192,13 +200,22 @@ pub(super) fn host_runtime_safepoint_poll() -> bool {
 /// blocked poll leaves pressure armed for the next actual precise safepoint.
 pub(super) fn host_precise_safepoint() -> bool {
     assert!(host_active());
-    assert!(!TRACING.with(Cell::get) && PHASE.with(Cell::get) != 1
-        && STATE.with(|s| s.query.get()).is_none(), "runtime safepoint during host trace");
-    if !super::policy::host_precise_safepoint_allowed() { return false; }
+    assert!(
+        !TRACING.with(Cell::get)
+            && PHASE.with(Cell::get) != 1
+            && STATE.with(|s| s.query.get()).is_none(),
+        "runtime safepoint during host trace"
+    );
+    if !super::policy::host_precise_safepoint_allowed() {
+        return false;
+    }
     // Native drops the host finalizer deferred run here, outside every
     // no-collect region. With external bytes installed, service() below
-    // clears the pending word the finalizer armed.
-    if crate::native_handle::drain_deferred_releases() && !external_bytes::is_installed() {
+    // clears the pending word the finalizer armed; a remainder keeps it armed.
+    if crate::native_handle::drain_deferred_releases()
+        && !crate::native_handle::deferred_releases_pending()
+        && !external_bytes::is_installed()
+    {
         super::set_safepoint_pending(false);
     }
     external_bytes::service();
@@ -241,7 +258,9 @@ pub unsafe extern "C" fn perry_gc_set_host(table: *const HostGC) -> u32 {
         return 0;
     }
     if table.is_null() {
-        if !external_bytes::reset_if_quiescent() { return 0; }
+        if !external_bytes::reset_if_quiescent() {
+            return 0;
+        }
         if host_active() {
             crate::object::class_value::reset_native_class_value_directory();
             crate::string::reset_native_program_atom_directory();
@@ -268,21 +287,31 @@ pub unsafe extern "C" fn perry_gc_set_host(table: *const HostGC) -> u32 {
     STATE.with(|h| h.host.set(Some(*table)));
     1
 }
-pub(crate) fn host_allocate(size: usize, align: usize, kind: u8) -> Option<*mut u8> {
+/// A birth on the host heap. `birth` is the header kind, optionally with
+/// [`HOST_BIRTH_NO_REALM`]: the host receives the byte as given, the header
+/// gets the kind alone.
+pub(crate) fn host_allocate(size: usize, align: usize, birth: u8) -> Option<*mut u8> {
     if !host_active() {
         return None;
     }
+    let kind = birth & GC_TYPE_MAX;
     require_supported(kind);
-    assert!(!external_bytes::callback_active(), "managed birth during external-byte callback");
+    assert!(
+        !external_bytes::callback_active(),
+        "managed birth during external-byte callback"
+    );
     if is_byte_family_type(kind) {
-        assert!(external_bytes::is_installed(), "native byte storage requires host external-byte accounting");
+        assert!(
+            external_bytes::is_installed(),
+            "native byte storage requires host external-byte accounting"
+        );
     }
     assert!(
         !TRACING.with(Cell::get) && PHASE.with(Cell::get) != 1,
         "allocation during host trace"
     );
     let size_word = gc_header_size_word(size.checked_add(GC_HEADER_SIZE).unwrap());
-    let payload = unsafe { (host().allocate)(size, align.max(8), kind) };
+    let payload = unsafe { (host().allocate)(size, align.max(8), birth) };
     assert!(!payload.is_null());
     assert_eq!(payload as usize % align.max(8), 0);
     unsafe {
@@ -290,10 +319,16 @@ pub(crate) fn host_allocate(size: usize, align: usize, kind: u8) -> Option<*mut 
         (*header).obj_type = kind;
         (*header).gc_flags = 0;
         (*header)._reserved = 0;
-        // A host Array inherits its creation realm's prototype. The existing
-        // per-array indexed-access guards must follow that chain for holes.
+        // A host Array inherits its creation realm's `%Array.prototype%`.
+        // While the thread's one published realm has bound the thread realm's
+        // Array row, that row IS this array's default prototype: it is born on
+        // the default chain, as off host. Otherwise (realm under
+        // construction, withdrawn, or no Array exotic published) the per-array
+        // guards must follow the creation realm's chain for holes.
         #[cfg(feature = "native-host-objects")]
-        if kind == GC_TYPE_ARRAY {
+        if kind == GC_TYPE_ARRAY
+            && !crate::object::builtin_proto_host::host_array_default_is_the_cell()
+        {
             (*header)._reserved |= GC_ARRAY_CUSTOM_PROTO;
         }
         (*header).size = size_word;
@@ -304,15 +339,17 @@ pub(crate) fn host_reallocate(payload: *mut u8, size: usize) -> Option<*mut u8> 
     if !host_active() {
         return None;
     }
-    assert!(!external_bytes::callback_active(), "managed reallocation during external-byte callback");
+    assert!(
+        !external_bytes::callback_active(),
+        "managed reallocation during external-byte callback"
+    );
     assert!(!TRACING.with(Cell::get) && PHASE.with(Cell::get) != 1);
     assert_eq!(unsafe { (host().owns_payload)(payload as usize) }, 1);
     let old = unsafe { &*header_from_user_ptr(payload) };
     require_supported(old.obj_type);
     gc_header_size_word(size.checked_add(GC_HEADER_SIZE).unwrap());
-    let _heap_change = super::heap_generation::HeapChange::begin(
-        super::heap_generation::HeapChangeKind::Realloc,
-    );
+    let _heap_change =
+        super::heap_generation::HeapChange::begin(super::heap_generation::HeapChangeKind::Realloc);
     if old.obj_type == GC_TYPE_STRING {
         // The callback may move this string. Invalidate weak identities before
         // either its old address or its contents can change, as gc_realloc does.
@@ -330,7 +367,10 @@ pub(crate) fn host_collect() -> Option<GcCollectOutcome> {
     if !host_active() {
         return None;
     }
-    assert!(!external_bytes::bookkeeping_active(), "collection during external-byte bookkeeping");
+    assert!(
+        !external_bytes::bookkeeping_active(),
+        "collection during external-byte bookkeeping"
+    );
     assert!(
         !gc_is_suppressed() && !TRACING.with(Cell::get) && PHASE.with(Cell::get) != 1,
         "collector reentry during host trace"
@@ -386,7 +426,8 @@ pub unsafe extern "C" fn perry_gc_visit_object_edges(
     }
     // A WeakRef / finalization record's weak slots are the adapter's too
     // (`perry_gc_visit_weak_collection_v2`); a v2 host traces them strongly.
-    let weak_holder = host_weak_collections_enabled() && crate::weakref::is_weak_holder_header(header);
+    let weak_holder =
+        host_weak_collections_enabled() && crate::weakref::is_weak_holder_header(header);
     // Main's descriptor includes ArrayHeader.named, ClosureHeader.props/info
     // metadata, ObjectMeta.arguments, shape children, and raw pointer widths.
     // No old owner-keyed arguments/symbol pruning is copied into this module.
@@ -414,8 +455,8 @@ pub unsafe extern "C" fn perry_gc_visit_roots(ctx: *mut c_void, visit: EdgeCallb
     use super::roots::*;
     // #30 diagnostics: with attribution on, every source reports through a
     // counting wrapper of the host's callback (root_attribution.rs).
-    let mut counting = root_attribution::enabled()
-        .then(|| root_attribution::CountingContext::new(ctx, visit));
+    let mut counting =
+        root_attribution::enabled().then(|| root_attribution::CountingContext::new(ctx, visit));
     let counting_ptr: *mut root_attribution::CountingContext = match counting.as_mut() {
         Some(counting) => counting as *mut root_attribution::CountingContext,
         None => std::ptr::null_mut(),
@@ -588,6 +629,7 @@ pub unsafe extern "C" fn perry_gc_host_post_trace_v3(
     super::dead_owner::prune_dead_owner_side_tables_host_post_trace(context, query);
     STATE.with(|q| q.query.set(None));
     super::full_trace::finish_full_trace();
+    super::cycle_malloc_trim::pay_restart_purge();
     PHASE.with(|p| p.set(2));
     1
 }
@@ -609,7 +651,8 @@ pub extern "C" fn perry_gc_host_trace_abort_v3(epoch: u64) -> u32 {
 /// Only the current synchronous weak callback has final liveness information.
 pub(crate) fn host_liveness(addr: usize) -> Option<u32> {
     STATE.with(|q| {
-        q.query.get()
+        q.query
+            .get()
             .map(|(context, query)| match unsafe { query(context, addr) } {
                 1 => 1,
                 2 => 2,
@@ -685,7 +728,10 @@ mod tests {
                 gc_type_rewrite_descriptor_kind(owned),
                 gc_type_rewrite_descriptor_kind(GC_TYPE_BUFFER_UINT8ARRAY)
             );
-            assert_eq!(gc_type_rewrite_descriptor_kind(view), gc_type_rewrite_descriptor_kind(u8_view));
+            assert_eq!(
+                gc_type_rewrite_descriptor_kind(view),
+                gc_type_rewrite_descriptor_kind(u8_view)
+            );
         }
         // Node Buffer (0x4c) is not a typed-array brand of the host foundation.
         assert!(!supported(crate::gc::GC_TYPE_BUFFER));

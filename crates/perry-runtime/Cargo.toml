@@ -86,11 +86,11 @@ wasm-discard = []
 # actually needs (see optimized_libs.rs), so the heavy subsystems below
 # (regex engine, Temporal, URL/IDNA, normalize, segmenter) are *opt-in per
 # app* and absent from binaries that never use them.
-default = ["full", "regex-engine", "temporal", "url-engine", "intl-namespace", "intl-datetime", "diagnostics", "bun-cli-utils", "dyn-eval", "keepalive-anchors", "alloc-mimalloc", "gc-instruments", "hot-diag"]
+default = ["full", "regex-engine", "temporal", "url-engine", "intl-namespace", "intl-datetime", "intl-display-names", "diagnostics", "bun-cli-utils", "dyn-eval", "keepalive-anchors", "alloc-mimalloc", "gc-instruments", "hot-diag"]
 # Compile the ~490 `#[used]` keep-alive anchor statics (`KEEP_*`, `keep!`,
-# `K*`/`G*` fn-pointer statics) that pin codegen-facing `#[no_mangle]` entry
+# `K*`/`G*` fn-pointer statics) that pin codegen-facing `#[unsafe(no_mangle)]` entry
 # points so they survive into the staticlib archive. Without these anchors,
-# rustc dead-code-eliminates `#[no_mangle] pub extern "C" fn` symbols that are
+# rustc dead-code-eliminates `#[unsafe(no_mangle)] pub extern "C" fn` symbols that are
 # only called from the program's generated object files (not from within the
 # perry-runtime crate itself), producing an incomplete `libperry_runtime.a`
 # that fails to link with "Undefined symbols" when the codegen emits calls to
@@ -244,7 +244,12 @@ intl-namespace = ["dep:icu_decimal", "dep:icu_provider"]
 # CLDR-accurate Intl.DateTimeFormat / toLocaleString date-time patterns and a
 # compiled IANA database for explicit named `timeZone` options.
 intl-collation = ["dep:perry-intl-data", "perry-intl-data/collation", "dep:icu_provider", "dep:icu_collator", "dep:icu_normalizer"]
-intl-full-data = ["dep:perry-intl-data", "perry-intl-data/full", "intl-namespace", "intl-datetime", "icu_decimal/unstable", "dep:icu_list", "dep:icu_experimental", "dep:icu_properties", "dep:tinystr", "dep:potential_utf", "dep:icu_plurals", "dep:fixed_decimal"]
+# The CLDR and ICU4X name tables `Intl.DisplayNames.prototype.of` reads,
+# reached only through the slot `js_runtime_install_intl_display_names` fills.
+# The compiler installs it on any `Intl.DisplayNames` use, so other programs
+# link none of it (sizes: docs/src/contributing/architecture.md).
+intl-display-names = ["dep:perry-intl-data", "perry-intl-data/display-names", "dep:icu_provider", "dep:icu_experimental", "dep:tinystr", "dep:potential_utf"]
+intl-full-data = ["dep:perry-intl-data", "perry-intl-data/full", "intl-display-names", "intl-namespace", "intl-datetime", "icu_decimal/unstable", "dep:icu_list", "dep:icu_experimental", "dep:icu_properties", "dep:tinystr", "dep:potential_utf", "dep:icu_plurals", "dep:fixed_decimal"]
 intl-datetime = ["dep:icu_datetime", "dep:icu_time", "dep:icu_calendar", "dep:timezone_provider", "dep:writeable"]
 # `full` only opt-ins the small Node-API helpers (os.hostname / os.homedir).
 # `postgres`, `redis`, `whoami` were previously listed here but were either

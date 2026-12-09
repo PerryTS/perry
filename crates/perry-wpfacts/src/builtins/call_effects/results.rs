@@ -63,7 +63,14 @@ pub(in crate::builtins) fn all_arg_values(m: &mut Model, call: CallId) -> NodeId
     }
     let ek = m.elem_key();
     for &s in &c.spread {
-        m.cons(s, Cons::Load { key: ek, dst: out });
+        m.cons(
+            s,
+            Cons::Load {
+                key: ek,
+                dst: out,
+                region: m.thrown,
+            },
+        );
     }
     out
 }

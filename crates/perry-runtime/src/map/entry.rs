@@ -82,6 +82,7 @@ pub(crate) unsafe fn js_map_set_proven(
 ///
 /// # Safety
 /// As [`js_map_get_proven`].
+#[inline(always)]
 pub(crate) unsafe fn js_map_has_proven(map: *const MapHeader, key: f64) -> bool {
     let index = match identical_entry(map, key) {
         Some(index) => index,

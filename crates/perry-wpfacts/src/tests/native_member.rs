@@ -37,21 +37,39 @@ fn none_native(v: &[Verdict]) -> bool {
 
 /// `function main() { <make> <write> return <use>; }`: the control (no
 /// write) is a NativeMember, the negative is not.
-fn control_and_negative(make: &str, write: &str, use_: &str, key: &str, call: bool) {
+fn control_and_negative(make: &str, write: &str, use_: &str, key: &str, foreign: bool) {
     for units in [false, true] {
         let src = |w: &str| {
-            format!("function main() {{ {make} {w} return {use_}; }}\nconsole.log(main());")
+            let program =
+                format!("function main() {{ {make} {w} return {use_}; }}\nconsole.log(main());");
+            if foreign {
+                unseen(&program)
+            } else {
+                program
+            }
         };
-        let pf = one(&src(""), units);
-        let v = verdicts_in(&pf, 0, key, call);
+        let pf = facts_with(
+            &src(""),
+            FactsConfig {
+                unit: units,
+                ..FactsConfig::default()
+            },
+        );
+        let v = verdicts_in(&pf, 0, key, true);
         assert!(
             native(&v),
             "control units={units} {}: {v:?}\n{}",
             src(""),
             pf.dump_text()
         );
-        let pf = one(&src(write), units);
-        let v = verdicts_in(&pf, 0, key, call);
+        let pf = facts_with(
+            &src(write),
+            FactsConfig {
+                unit: units,
+                ..FactsConfig::default()
+            },
+        );
+        let v = verdicts_in(&pf, 0, key, true);
         assert!(
             none_native(&v),
             "units={units} {}: {v:?}\n{}",
@@ -112,32 +130,50 @@ fn builtin_members_of_each_family_are_native_members() {
     }
 }
 
+/// A generic site can have a decided outcome for each receiver kind
+/// (R9READ6/R9READ10), or an unresolved arm. Exercise the single module
+/// both as the whole program and as a unit with unknown code beside it.
+fn check_generic(src: &str, key: &str, call: bool, unit: bool, per_kind: bool) {
+    let pf = facts_with(
+        src,
+        FactsConfig {
+            unit,
+            ..FactsConfig::default()
+        },
+    );
+    let v = verdicts_in(&pf, 0, key, call);
+    if per_kind {
+        assert_eq!(v, [Verdict::PerKind], "unit={unit} {src}");
+    } else {
+        assert!(
+            matches!(v.as_slice(), [Verdict::No(_)]),
+            "unit={unit} {src}: {v:?}"
+        );
+    }
+}
+
 /// Obligation 1: one family.
 #[test]
 fn a_receiver_of_two_families_is_no_native_member() {
-    for (make, use_, key) in [
+    for (make, use_, key, per_kind) in [
         // A string or an array.
         (
             "const v: any = process.argv.length > 2 ? \"abc\" : [1, 2];",
             "v.slice(1)",
             "slice",
+            false,
         ),
-        // A string or undefined is a two-kind receiver the claim covers
-        // (the String member or the TypeError): tests/prim_recv.rs.
         // A Map or a Set (both define `has`).
         (
             "const v: any = process.argv.length > 2 ? new Map() : new Set();",
             "v.has(1)",
             "has",
+            true,
         ),
     ] {
         for units in [false, true] {
-            let pf = one(
-                &format!("function main() {{ {make} return {use_}; }}\nconsole.log(main());"),
-                units,
-            );
-            let v = verdicts_in(&pf, 0, key, true);
-            assert!(none_native(&v), "units={units} {make}: {v:?}");
+            let src = format!("function main() {{ {make} return {use_}; }}\nconsole.log(main());");
+            check_generic(&src, key, true, units, per_kind);
         }
     }
 }
@@ -146,20 +182,30 @@ fn a_receiver_of_two_families_is_no_native_member() {
 #[test]
 fn a_key_the_family_does_not_define_is_no_native_member() {
     for units in [false, true] {
-        for (make, use_, key, call) in [
-            ("const a: any = [1];", "a.foo()", "foo", true),
-            ("const s: any = new Set();", "s.get(1)", "get", true),
-            ("const s: any = new Map();", "s.add(1)", "add", true),
-            ("const w: any = new WeakMap();", "w.size", "size", false),
-            ("const w: any = new WeakSet();", "w.clear()", "clear", true),
-            ("const s: any = \"ab\";", "s.foo()", "foo", true),
+        // A missing Array or String method is a TypeError arm when no
+        // unseen unit can supply the missing member (R9READ10).
+        for (make, use_, key, call, per_kind) in [
+            ("const a: any = [1];", "a.foo()", "foo", true, !units),
+            ("const s: any = new Set();", "s.get(1)", "get", true, false),
+            ("const s: any = new Map();", "s.add(1)", "add", true, false),
+            (
+                "const w: any = new WeakMap();",
+                "w.size",
+                "size",
+                false,
+                false,
+            ),
+            (
+                "const w: any = new WeakSet();",
+                "w.clear()",
+                "clear",
+                true,
+                false,
+            ),
+            ("const s: any = \"ab\";", "s.foo()", "foo", true, !units),
         ] {
-            let pf = one(
-                &format!("function main() {{ {make} return {use_}; }}\nconsole.log(main());"),
-                units,
-            );
-            let v = verdicts_in(&pf, 0, key, call);
-            assert!(none_native(&v), "units={units} {make} {use_}: {v:?}");
+            let src = format!("function main() {{ {make} return {use_}; }}\nconsole.log(main());");
+            check_generic(&src, key, call, units, per_kind);
         }
     }
 }
@@ -201,6 +247,52 @@ fn an_own_key_on_a_receiver_is_no_native_member() {
             "a.get(1)",
             "get",
         ),
+        (
+            arr,
+            "(Reflect as any)[String(process.argv[2])](a, { push() { return 0; } });",
+            "a.push(2)",
+            "push",
+        ),
+    ] {
+        control_and_negative(make, write, use_, key, false);
+    }
+    // A computed call can hand the intrinsic Map to a realm global.
+    // Once unseen code runs, even the global constructor can be replaced.
+    let handoff = "(globalThis as any)[process.argv[2]](a);";
+    control_and_negative(map, handoff, "a.get(1)", "get", false);
+    // Rule G is the whole-program import rule (Gen::unit_boundary
+    // supplies the other-unit contract in a unit solve).
+    for write in ["", handoff] {
+        let src = unseen(&format!(
+            "function main() {{ {map} {write} return a.get(1); }} console.log(main());"
+        ));
+        let pf = facts(&src);
+        let sites: Vec<_> = pf
+            .sites
+            .iter()
+            .filter(|s| s.module == 0 && s.is_call && s.key == "get")
+            .collect();
+        assert!(
+            matches!(sites.as_slice(), [site] if site.top && matches!(site.verdict, Verdict::No(_))),
+            "{src}: {:?}",
+            verdicts_in(&pf, 0, "get", true)
+        );
+    }
+    let src = unseen(&format!(
+        "function main() {{ {map} {handoff} return a.get(1); }} console.log(main());"
+    ));
+    let pf = facts_with(
+        &src,
+        FactsConfig {
+            unit: true,
+            ..FactsConfig::default()
+        },
+    );
+    assert!(matches!(
+        verdicts_in(&pf, 0, "get", true).as_slice(),
+        [Verdict::No(_)]
+    ));
+    for (make, write, use_, key) in [
         // Handed to unknown code, which may write any key.
         (
             arr,
@@ -208,23 +300,10 @@ fn an_own_key_on_a_receiver_is_no_native_member() {
             "a.push(2)",
             "push",
         ),
-        (
-            map,
-            "(globalThis as any)[process.argv[2]](a);",
-            "a.get(1)",
-            "get",
-        ),
-        // A key that is surely a string: any host global, or any member
-        // of a namespace (`Reflect.setPrototypeOf`).
+        // ToString of the computed global key.
         (
             arr,
             "(globalThis as any)[String(process.argv[2])](a);",
-            "a.push(2)",
-            "push",
-        ),
-        (
-            arr,
-            "(Reflect as any)[String(process.argv[2])](a, { push() { return 0; } });",
             "a.push(2)",
             "push",
         ),
@@ -468,26 +547,24 @@ fn a_regexp_method_call_is_a_native_member() {
 #[test]
 fn a_regexp_key_not_described_or_a_mixed_receiver_is_no_native_member() {
     for units in [false, true] {
-        for (make, use_, key) in [
-            ("const r: any = /a/;", "r.toString()", "toString"),
-            ("const r: any = /a/;", "r.foo()", "foo"),
+        for (make, use_, key, per_kind) in [
+            ("const r: any = /a/;", "r.toString()", "toString", false),
+            ("const r: any = /a/;", "r.foo()", "foo", false),
             (
                 "const r: any = process.argv.length > 2 ? /a/ : \"a\";",
                 "r.test(\"a\")",
                 "test",
+                !units,
             ),
             (
                 "const r: any = process.argv.length > 2 ? /a/ : new Set();",
                 "r.test(\"a\")",
                 "test",
+                false,
             ),
         ] {
-            let pf = one(
-                &format!("function main() {{ {make} return {use_}; }}\nconsole.log(main());"),
-                units,
-            );
-            let v = verdicts_in(&pf, 0, key, true);
-            assert!(none_native(&v), "units={units} {make} {use_}: {v:?}");
+            let src = format!("function main() {{ {make} return {use_}; }}\nconsole.log(main());");
+            check_generic(&src, key, true, units, per_kind);
         }
     }
 }
@@ -505,10 +582,16 @@ fn an_own_key_or_escape_write_on_a_regexp_is_no_native_member() {
         "r.__proto__ = { test() { return false; } };",
         "Object.setPrototypeOf(r, { test() { return false; } });",
         "Object.defineProperty(r, \"test\", { get() { return () => false; } });",
-        "(globalThis as any)[process.argv[2]](r);",
     ] {
-        control_and_negative(make, write, "r.test(\"a\")", "test", true);
+        control_and_negative(make, write, "r.test(\"a\")", "test", false);
     }
+    control_and_negative(
+        make,
+        "(globalThis as any)[process.argv[2]](r);",
+        "r.test(\"a\")",
+        "test",
+        true,
+    );
 }
 
 /// `RegExp.prototype` is sealed (DEC 250, rt/lock.ts): `RegExp.prototype.test = f`
@@ -532,47 +615,80 @@ fn a_sealed_regexp_prototype_write_keeps_the_native_member() {
 /// property of the receiver, or unknown code. Whole-program solve only.
 #[test]
 fn a_buffer_reader_is_a_native_member_until_buffer_prototype_is_written() {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Scope {
+        Program,
+        Lexical,
+        Global,
+    }
+    use Scope::*;
+
     for key in ["readInt32BE", "readUInt8"] {
-        for write in [
-            format!("(Buffer.prototype as any).{key} = function () {{ return 7; }};"),
-            format!("Object.assign(Buffer.prototype, {{ {key}() {{ return 7; }} }});"),
-            "(Buffer.prototype as any)[process.argv[2]] = () => 7;".to_string(),
-            "(Object.getPrototypeOf(Buffer.alloc(1)) as any)[process.argv[2]] = () => 7;"
-                .to_string(),
-            format!("(b as any).{key} = () => 7;"),
-            "(b as any)[process.argv[2]] = () => 7;".to_string(),
-            "eval(process.argv[2]);".to_string(),
-            "(0, eval)(process.argv[2]);".to_string(),
-            "new Function(process.argv[2])();".to_string(),
+        for (write, scope) in [
+            (
+                format!("(Buffer.prototype as any).{key} = function () {{ return 7; }};"),
+                Program,
+            ),
+            (
+                format!("Object.assign(Buffer.prototype, {{ {key}() {{ return 7; }} }});"),
+                Program,
+            ),
+            (
+                "(Buffer.prototype as any)[process.argv[2]] = () => 7;".to_string(),
+                Program,
+            ),
+            (
+                "(Object.getPrototypeOf(Buffer.alloc(1)) as any)[process.argv[2]] = () => 7;"
+                    .to_string(),
+                Program,
+            ),
+            (format!("(b as any).{key} = () => 7;"), Program),
+            (
+                "(b as any)[process.argv[2]] = () => 7;".to_string(),
+                Program,
+            ),
+            ("eval(process.argv[2]);".to_string(), Lexical),
+            ("(0, eval)(process.argv[2]);".to_string(), Global),
+            ("new Function(process.argv[2])();".to_string(), Global),
         ] {
-            // The driver links the interpreter for a program with dynamic
-            // code (`dynamic_reach.rs`: a deferred eval/Function site);
-            // without it the Function constructor throws.
-            let dynamic = write.contains("eval") || write.contains("Function(");
-            let cfg = if dynamic {
-                FactsConfig {
-                    dynamic_code: Some("E14 test: dynamic code".into()),
-                    ..FactsConfig::default()
-                }
-            } else {
-                FactsConfig::default()
-            };
-            for units in [false, true] {
+            for unit in [false, true] {
                 let src = |w: &str| {
                     format!(
-                        "function main() {{ const b = Buffer.alloc(8); {w} return b.{key}(0); }}\nconsole.log(main());"
-                    )
+                    "function main() {{ const b = Buffer.alloc(8); {w} return b.{key}(0); }}\nconsole.log(main());"
+                )
                 };
-                // The per-unit solve proves no Buffer member (it misses a
-                // write through `Object.assign`): the control is a
-                // NativeMember in the whole-program solve only.
-                let pf = one(&src(""), units);
+                let cfg = FactsConfig {
+                    unit,
+                    ..FactsConfig::default()
+                };
+                let control = verdicts_in(&facts_with(&src(""), cfg.clone()), 0, key, true);
+                if unit {
+                    assert!(
+                        matches!(control.as_slice(), [Verdict::No(_)]),
+                        "{key}: {control:?}"
+                    );
+                } else {
+                    assert_eq!(control, [Verdict::NativeMember], "{key}");
+                }
+                let cfg = FactsConfig {
+                    dynamic_code: (scope != Program).then(|| "E14 test: dynamic code".into()),
+                    ..cfg
+                };
+                let pf = facts_with(&src(&write), cfg);
+                if scope != Program {
+                    assert!(pf.interp.is_some(), "unit={unit} {write}");
+                }
                 let v = verdicts_in(&pf, 0, key, true);
-                let ok = if units { none_native(&v) } else { native(&v) };
-                assert!(ok, "control units={units} {}: {v:?}", src(""));
-                let pf = modules(&[("t", &src(&write))], units, &cfg);
-                let v = verdicts_in(&pf, 0, key, true);
-                assert!(none_native(&v), "units={units} {}: {v:?}", src(&write));
+                // Only direct eval reaches the local b. Interpreted code
+                // writes no intrinsic prototype member (INTERP PREMISE).
+                if !unit && scope == Global {
+                    assert_eq!(v, [Verdict::NativeMember], "{write}");
+                } else {
+                    assert!(
+                        matches!(v.as_slice(), [Verdict::No(_)]),
+                        "unit={unit} {write}: {v:?}"
+                    );
+                }
             }
         }
     }
@@ -598,5 +714,106 @@ fn modules(mods: &[(&str, &str)], per_unit: bool, cfg: &FactsConfig) -> ProgramF
     match per_unit {
         true => crate::compute(&list, cfg),
         false => crate::compute(&list, cfg),
+    }
+}
+
+#[test]
+fn a_computed_own_store_shadows_only_a_member_its_key_can_name() {
+    for (birth, key, call) in [
+        ("new Map()", "get", "o.get(1)"),
+        ("/a/", "test", "o.test('a')"),
+    ] {
+        for (write, shadows) in [
+            ("o[process.argv[2]] = 1;", true),
+            ("other[process.argv[2]] = 1;", false),
+            ("o['other_' + process.argv[2]] = 1;", false),
+            ("o[Math.random()] = 1;", false),
+            ("o[Symbol()] = 1;", false),
+        ] {
+            let src = format!("function main() {{ const o: any = {birth}; const other: any = {birth}; {write} return {call}; }} console.log(main());");
+            let pf = facts(&src);
+            let v = verdicts_in(&pf, 0, key, true);
+            if shadows {
+                assert!(matches!(v.as_slice(), [Verdict::No(_)]), "{src}: {v:?}");
+            } else {
+                assert_eq!(v, [Verdict::NativeMember], "{src}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_getter_only_member_refuses_set_but_an_own_definition_shadows_it() {
+    for (write, shadows) in [
+        ("o[process.argv[2]] = 1;", false),
+        ("Object.defineProperty(o, 'size', { value: 1 });", true),
+    ] {
+        let src = format!("function main() {{ const o: any = new Map(); {write} return o.size; }} console.log(main());");
+        let v = verdicts_in(&facts(&src), 0, "size", false);
+        if shadows {
+            assert!(matches!(v.as_slice(), [Verdict::No(_)]), "{src}: {v:?}");
+        } else {
+            assert_eq!(v, [Verdict::NativeMember], "{src}");
+        }
+    }
+}
+
+/// UNRES-IMPORT has no module body. NativeRust binds a runtime
+/// implementation, and a call can expose only the values passed to it.
+#[test]
+fn import_only_preserves_the_map_until_a_foreign_call_receives_it() {
+    // The WebSocket handle has native dispatch without a namespace object.
+    // The loader has no script to run in either native case.
+    for (specifier, native_rust) in [
+        ("__websocket__", true),
+        ("@parcel/watcher", true),
+        ("missing-fixture-package", false),
+    ] {
+        for (handoff, call) in [(false, ""), (true, "take(a);")] {
+            let src = format!(
+                "import '{specifier}'; declare function take(x: any): void;
+                function main() {{ const a: any = new Map(); {call} return a.get(1); }}
+                console.log(main());"
+            );
+            let ast = perry_parser::parse_typescript(&src, "t.ts").expect("parses");
+            let hir = perry_hir::lower_module(&ast, "t", "t.ts").expect("lowers");
+            let import = hir.imports.iter().find(|i| i.source == specifier).unwrap();
+            assert_eq!(import.is_native, native_rust, "{specifier}");
+            assert!(!import.type_only && !import.runtime_erased, "{specifier}");
+            assert!(import.resolved_path.is_none(), "{specifier}");
+            if native_rust {
+                assert_eq!(import.module_kind, perry_hir::ModuleKind::NativeRust);
+            }
+            for unit in [false, true] {
+                let cfg = FactsConfig {
+                    unit,
+                    max_work: Some(50_000_000),
+                    ..FactsConfig::default()
+                };
+                let pf = compute(&[("t.ts".into(), &hir)], &cfg);
+                let mut sites = pf
+                    .sites
+                    .iter()
+                    .filter(|s| s.module == 0 && s.is_call && s.key == "get");
+                let site = sites.next().expect("map call site");
+                assert!(sites.next().is_none(), "{specifier}, unit={unit}");
+                assert!(
+                    !site.top,
+                    "{specifier}, unit={unit}, handoff={handoff}: {site:?}"
+                );
+                if handoff {
+                    assert!(
+                        matches!(site.verdict, Verdict::No(_)),
+                        "{specifier}, unit={unit}: {site:?}"
+                    );
+                } else {
+                    assert_eq!(
+                        site.verdict,
+                        Verdict::NativeMember,
+                        "{specifier}, unit={unit}"
+                    );
+                }
+            }
+        }
     }
 }

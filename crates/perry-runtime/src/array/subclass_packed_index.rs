@@ -92,6 +92,12 @@ pub extern "C" fn js_packed_arraylike_index_get(receiver: f64, index: f64) -> f6
                     // An arguments object: its born elements answer here
                     // from the object kind, like a dense array's.
                     if header._reserved & crate::gc::OBJ_FLAG_ARGUMENTS != 0 {
+                        // R-ARGS-WORD in line: a plain born element is its word.
+                        if let Some(value) = unsafe {
+                            crate::object::arguments_born_plain_element(obj, header.size, index_u32)
+                        } {
+                            return value;
+                        }
                         if let Some(value) = unsafe {
                             crate::object::arguments_object_index_of_flagged(obj, index_u32)
                         } {

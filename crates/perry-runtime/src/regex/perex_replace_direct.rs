@@ -171,8 +171,6 @@ pub(super) fn replace(
 ) -> Result<f64, EngineError> {
     #[cfg(test)]
     DIRECT_REPLACES.with(|n| n.set(n.get() + 1));
-    // The ordinary loop's RegExpExec adds a reference to the input per search.
-    input.with_mut_ptr::<StringHeader, _>(|input| crate::string::js_string_addref(input));
     let input_length = length(input);
     let groups = reuse
         .capture_count()

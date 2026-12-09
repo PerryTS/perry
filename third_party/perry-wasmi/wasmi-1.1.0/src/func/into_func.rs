@@ -4,15 +4,7 @@ use super::{
 };
 use crate::{
     core::{DecodeUntypedSlice, EncodeUntypedSlice, UntypedVal},
-    Caller,
-    Error,
-    ExternRef,
-    Func,
-    FuncType,
-    Ref,
-    ValType,
-    F32,
-    F64,
+    Caller, Error, ExternRef, Func, FuncType, Ref, ValType, F32, F64,
 };
 use core::{array, iter::FusedIterator};
 

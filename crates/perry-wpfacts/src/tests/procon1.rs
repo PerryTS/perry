@@ -40,7 +40,10 @@ const FORMS: [(&str, &str); 5] = [
     ("", "(0, process)."),
     ("const p: any = process;", "p."),
     ("const p: any = require(\"process\");", "p."),
-    ("const p: any = { on: process.on, once: process.once };", "p."),
+    (
+        "const p: any = { on: process.on, once: process.once };",
+        "p.",
+    ),
 ];
 
 /// The cpu-profile.js shape: a registration under a condition, its

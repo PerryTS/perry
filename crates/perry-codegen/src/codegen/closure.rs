@@ -376,7 +376,9 @@ pub(super) fn compile_typed_i32_closure(
 /// box's offset 0 (`emit_box_read`). A binding that may still be in its dead
 /// zone needs no exclusion: its cell then holds `TAG_TDZ`, which the runtime
 /// reader declines, so the call throws as the body would. A compiler-private
-/// i32/i1 control cell is not a JSValue cell and gets no fact.
+/// i32/i1 control cell is not a JSValue cell and gets no fact, nor does a
+/// read that marks a sole-owned string held (`expr::string_read_marks_held`):
+/// that body is more than its loads.
 fn returned_capture(
     ctx: &FnCtx<'_>,
     body: &[perry_hir::Stmt],
@@ -385,7 +387,10 @@ fn returned_capture(
         return None;
     };
     let &index = ctx.closure_captures.get(id)?;
-    if ctx.pod_records.contains_key(id) || ctx.module_globals.contains_key(id) {
+    if ctx.pod_records.contains_key(id)
+        || ctx.module_globals.contains_key(id)
+        || crate::expr::string_read_marks_held(ctx, *id)
+    {
         return None;
     }
     if !ctx.boxed_vars.contains(id) {
@@ -1268,7 +1273,7 @@ pub(super) fn compile_closure(
         contents_stable_bindings: &cross_module.contents_stable_bindings,
         loop_pushed_arrays: &cross_module.loop_pushed_arrays,
         pushed_array_birth: 0,
-        string_length_read_of: None,
+        non_escaping_read_of: None,
         closure_rest_params,
         local_closure_func_ids: HashMap::new(),
         guard_free_closure_bindings: std::collections::HashSet::new(),
@@ -1388,6 +1393,7 @@ pub(super) fn compile_closure(
         typed_methods: &cross_module.typed_methods,
         typed_element_locals: std::collections::HashSet::new(),
         create_families: Default::default(),
+        map_kind_arm: false,
         class_guard_window: None,
         map_entry_fusion: Default::default(),
         i1_local_slots: HashMap::new(),
@@ -1502,6 +1508,13 @@ pub(super) fn compile_closure(
         buffer_alias_scopes,
     };
 
+    // An async arrow lowers to a non-arrow step closure that captures the
+    // enclosing `new.target`; its own binding would shadow that capture.
+    if !is_arrow && !captures_new_target && perry_hir::analysis::body_reads_new_target(body) {
+        let constructible = !is_async && !is_generator && !private_resume_frame;
+        let published = constructible.then_some(public_llvm_name.as_str());
+        crate::codegen::new_target::bind_own(&mut ctx, published);
+    }
     super::arguments::materialize_arguments_object(
         &mut ctx,
         params,
