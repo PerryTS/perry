@@ -572,6 +572,19 @@ mod tests {
         assert_eq!(utf16le_search(&[], &[], -1, false, false), 0);
     }
 
+    #[test]
+    fn utf16le_search_answers_offsets_past_i32() {
+        // Zeroed pages stay untouched; the search reads only the tail.
+        let at = 1i64 << 31;
+        let mut data = vec![0u8; at as usize + 4];
+        data[at as usize] = 0x61;
+        let a = [0x61, 0x00];
+        assert_eq!(utf16le_search(&data, &a, at, true, false), at);
+        assert_eq!(utf16le_search(&data, &a, -4, true, false), at);
+        assert_eq!(utf16le_search(&data, &a, i64::MAX, false, false), at);
+        assert_eq!(utf16le_search(&data, &a, i64::MAX, true, false), -1);
+    }
+
     fn buffer_ptr(boxed: f64) -> *const BufferHeader {
         unbox_buffer_ptr(boxed.to_bits()) as *const BufferHeader
     }
