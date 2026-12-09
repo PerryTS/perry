@@ -372,6 +372,8 @@ pub(crate) fn run(
         sabotage: std::env::var("PERRY_FACTS_SABOTAGE")
             .ok()
             .filter(|s| !s.is_empty()),
+        // The worklist order: `PERRY_FACTS_ORDER` (test-only, FIFO unset).
+        wl_order: None,
         // Past the wall budget the program gets no facts (sound).
         budget_secs: env_count("PERRY_FACTS_BUDGET_SECS").filter(|&s| s != 0),
         max_work: Some(precise_bounds().0),

@@ -2789,6 +2789,13 @@ pub struct Model {
     pub reflect_new_targets: NodeId,
     pub top_tok_node: NodeId,
     pub wl: std::collections::VecDeque<NodeId>,
+    /// The worklist order (`WlOrder`, test-only) and its shuffle state.
+    pub wl_order: crate::model::WlOrder,
+    pub wl_rng: u64,
+    /// Negative control (`FactsConfig::sabotage` = `rerunlists`): a pop
+    /// where only a node's constants or interval grew skips the rules
+    /// ORDERFIX1 added to the re-run lists (`Cons::rerun_added`).
+    pub rerun_sabotage: bool,
     pub(crate) pending: crate::delta::EventQueue,
     // dedup of bindings / chain walks
     pub bind_done: crate::pts::ProbeSet<(CallId, Tok, Tok)>,
@@ -4765,5 +4772,30 @@ impl FuncInfo {
     /// The step closure of a transformed generator (`gen_proto`).
     pub fn gen_step(&self) -> bool {
         self.gen_proto.is_some()
+    }
+}
+
+/// The order nodes leave the worklist (test-only; FIFO by default).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WlOrder {
+    #[default]
+    Fifo,
+    Lifo,
+    /// A pseudo-random pick per pop, deterministic for a seed.
+    Shuffle(u64),
+}
+
+impl WlOrder {
+    /// `PERRY_FACTS_ORDER=fifo|lifo|shuffle:<seed>`, read once; unset or
+    /// anything else is FIFO.
+    pub fn from_env() -> WlOrder {
+        static ORDER: std::sync::OnceLock<WlOrder> = std::sync::OnceLock::new();
+        *ORDER.get_or_init(|| match std::env::var("PERRY_FACTS_ORDER").as_deref() {
+            Ok("lifo") => WlOrder::Lifo,
+            Ok(s) if s.starts_with("shuffle:") => {
+                WlOrder::Shuffle(s[8..].parse::<u64>().unwrap_or(1).max(1))
+            }
+            _ => WlOrder::Fifo,
+        })
     }
 }

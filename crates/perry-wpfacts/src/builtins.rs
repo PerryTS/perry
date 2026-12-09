@@ -180,10 +180,11 @@ pub use native_protocol::{
     global_value_written, is_builtin_module, merged_realm_proto, native_accessor_known,
     native_accessor_written, native_nonplain_written, native_parent_ctor, native_parent_ctor_named,
     native_parent_keys, native_parent_of, native_parent_summarized, native_parent_value,
-    native_proto, native_writers_why, native_written, native_written_by, note_foreign_holds,
-    note_global_holder, note_global_in_top, note_handed_to_unknown, note_native_accessor,
-    note_native_data_write, note_native_write, note_realm_held, program_global_fn, require_parts,
-    runtime_global_call, settle_native_given, summarized_member_call, GlobalAnyRead, WriteValue,
+    native_proto, native_writers_why, native_written, native_written_but_program_accessor,
+    native_written_by, note_foreign_holds, note_global_holder, note_global_in_top,
+    note_handed_to_unknown, note_native_accessor, note_native_data_write, note_native_write,
+    note_realm_held, program_global_fn, require_parts, runtime_global_call, settle_native_given,
+    summarized_member_call, GlobalAnyRead, WriteValue,
 };
 use native_protocol::{native_method, native_skips, opaque_written};
 use promise_settle::promise_value;

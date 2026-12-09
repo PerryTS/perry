@@ -934,7 +934,7 @@ impl Model {
             if builtins::global_object(self, t)
                 && (builtins::global_user_key(self, &self.atoms[a as usize])
                     || builtins::program_global_fn(self, &self.atoms[a as usize]))
-                && !builtins::native_written(self, t, a)
+                && !builtins::native_written_but_program_accessor(self, t, a)
             {
                 let g = self.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                 let f = builtins::global_field(self, g, a);
