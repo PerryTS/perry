@@ -1261,6 +1261,7 @@ mod elision_tests {
                     args: vec![spread.clone()],
                     byte_offset: 0,
                     byte_end: 0,
+                    callee_text: None,
                 }),
                 0,
             )],

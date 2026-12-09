@@ -74,14 +74,39 @@ pub unsafe extern "C-unwind" fn js_new_function_construct(
     args_ptr: *const f64,
     args_len: usize,
 ) -> f64 {
-    construct_function_impl(func_value, args_ptr, args_len, std::ptr::null())
+    construct_function_impl(
+        func_value,
+        args_ptr,
+        args_len,
+        std::ptr::null(),
+        std::ptr::null(),
+    )
 }
 
-unsafe fn construct_function_impl(
+/// Throw `<callee> is not a constructor` when the `new` site passed its
+/// callee text (null, or a static NUL-terminated string); return otherwise,
+/// for the caller's unnamed throw.
+unsafe fn throw_named_not_constructor(callee_text: *const std::ffi::c_char) {
+    if callee_text.is_null() {
+        return;
+    }
+    let text = std::ffi::CStr::from_ptr(callee_text)
+        .to_str()
+        .unwrap_or("value");
+    super::super::object_ops::throw_object_type_error_with_suffix(
+        &format!("{text} "),
+        "is not a constructor",
+    );
+}
+
+/// The body of [`js_new_function_construct`]; `callee_text` is the `new`
+/// site's callee as written, which its not-a-constructor TypeError prints.
+pub(super) unsafe fn construct_function_impl(
     func_value: f64,
     args_ptr: *const f64,
     args_len: usize,
     site: *const std::sync::atomic::AtomicU64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     #[cfg(feature = "native-host-objects")]
     if let Some(value) = super::super::global_this::host_core_intrinsics::try_construct(
@@ -154,6 +179,7 @@ unsafe fn construct_function_impl(
         {
             let desc =
                 unsafe { super::super::object_ops::describe_value_for_type_error(func_value) };
+            throw_named_not_constructor(callee_text);
             super::super::object_ops::throw_object_type_error_with_suffix(
                 &format!("{desc} "),
                 "is not a constructor",
@@ -178,6 +204,7 @@ unsafe fn construct_function_impl(
     // `TypeError` (Test262 `S15.5.5_A2`). Without this it fell through to the
     // empty-object construction fallback and silently produced `{}`.
     if crate::builtins::boxed_primitive_payload(func_value).is_some() {
+        throw_named_not_constructor(callee_text);
         super::super::object_ops::throw_object_type_error(b"is not a constructor");
     }
     // #3656: `new p()` where `p` is a Proxy dispatches through its `construct`
@@ -196,12 +223,14 @@ unsafe fn construct_function_impl(
         return crate::proxy_hooks::proxy_construct(func_value, arr_box, func_value);
     }
     if is_non_constructable_builtin_function_value(func_value) {
+        throw_named_not_constructor(callee_text);
         throw_non_constructable_builtin_function();
     }
     // `new Function.prototype` — %Function.prototype% is callable but NOT a
     // constructor (ECMA-262 20.2.3: "does not have a [[Construct]] internal
     // method").
     if super::super::global_this::is_function_prototype_object_value(func_value) {
+        throw_named_not_constructor(callee_text);
         super::super::object_ops::throw_object_type_error(b"is not a constructor");
     }
     if let Some((module, method)) = bound_native_callable_module_and_method(func_value) {
@@ -210,6 +239,7 @@ unsafe fn construct_function_impl(
         // generic closure construction; some lower-case JavaScript wrappers
         // are constructors while native functions such as path methods are not.
         if !super::super::native_module::is_native_module_constructor_export(&module, &method) {
+            throw_named_not_constructor(callee_text);
             super::super::object_ops::throw_object_type_error(b"is not a constructor");
         }
         if let Some(value) =
@@ -375,6 +405,7 @@ unsafe fn construct_function_impl(
     // path constructs callable function values; ordinary instances have no
     // [[Construct]], regardless of their prototype or private fields.
     if !is_callable_function_value(func_value) || extends_target_must_throw(func_value) {
+        throw_named_not_constructor(callee_text);
         super::super::object_ops::throw_object_type_error(b"is not a constructor");
     }
     // Both owner and instance cross a collecting Get of function.prototype.
@@ -417,6 +448,7 @@ unsafe fn construct_function_impl(
     // Ordinary objects, symbols and every other non-callable heap value do not
     // have [[Construct]]. The historical placeholder return made `new
     // Reflect()`, `new Error.prototype()` and `new sym()` silently succeed.
+    throw_named_not_constructor(callee_text);
     super::super::object_ops::throw_object_type_error(b"is not a constructor")
 }
 
@@ -434,9 +466,30 @@ const _: unsafe extern "C-unwind" fn(f64, *const f64, usize) -> f64 = js_new_fun
 /// treated as an empty argument list.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_new_function_construct_apply(func_value: f64, args_array: f64) -> f64 {
+    js_new_function_construct_apply_text(func_value, args_array, std::ptr::null())
+}
+
+/// [`js_new_function_construct_apply`] for a `new` site that names its callee:
+/// `callee_text` is null or a static NUL-terminated string its
+/// not-a-constructor TypeError prints.
+///
+/// # Safety
+/// As [`js_new_function_construct_apply`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_new_function_construct_apply_text(
+    func_value: f64,
+    args_array: f64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     let arr_ptr = (args_array.to_bits() & crate::value::POINTER_MASK) as *const crate::ArrayHeader;
     if arr_ptr.is_null() {
-        return js_new_function_construct(func_value, std::ptr::null::<f64>(), 0);
+        return construct_function_impl(
+            func_value,
+            std::ptr::null::<f64>(),
+            0,
+            std::ptr::null(),
+            callee_text,
+        );
     }
     let len = crate::array::js_array_length(arr_ptr) as usize;
     let mut buf: Vec<f64> = Vec::with_capacity(len);
@@ -449,7 +502,7 @@ pub unsafe extern "C" fn js_new_function_construct_apply(func_value: f64, args_a
     } else {
         (buf.as_ptr(), buf.len())
     };
-    js_new_function_construct(func_value, ptr, n)
+    construct_function_impl(func_value, ptr, n, std::ptr::null(), callee_text)
 }
 
 fn constructor_class_ref_id(value: f64) -> Option<u32> {

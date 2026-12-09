@@ -38,6 +38,7 @@ pub(in crate::emit) fn typed_array_new(kind: u8, arg: Option<&Expr>) -> Option<E
         args: arg.into_iter().cloned().collect(),
         byte_offset: 0,
         byte_end: 0,
+        callee_text: None,
     })
 }
 

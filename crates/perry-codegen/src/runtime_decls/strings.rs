@@ -1770,6 +1770,11 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         &[DOUBLE, PTR, I64, PTR],
     );
     module.declare_function(
+        "js_new_function_construct_site_text",
+        DOUBLE,
+        &[DOUBLE, PTR, I64, PTR, PTR],
+    );
+    module.declare_function(
         "js_class_value_super_construct_site",
         DOUBLE,
         &[DOUBLE, DOUBLE, PTR, I64, PTR],
@@ -1780,6 +1785,11 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // spread-expanded) into one JS array and hands it here; the runtime
     // materialises a flat buffer and forwards to `js_new_function_construct`.
     module.declare_function("js_new_function_construct_apply", DOUBLE, &[DOUBLE, DOUBLE]);
+    module.declare_function(
+        "js_new_function_construct_apply_text",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, PTR],
+    );
     // `new <primitive-literal>` → `TypeError: … is not a constructor`. Emitted
     // for primitive-literal callees (most importantly `f64` number literals,
     // which the runtime construct path cannot tag-distinguish from pointers).

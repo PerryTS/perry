@@ -353,6 +353,7 @@ pub(super) fn lower_new(
                     args: lower_new_spread_args(ctx, args)?,
                     byte_offset: new_byte_offset,
                     byte_end: new_expr.span.hi.0,
+                    callee_text: None,
                 }));
             }
         }
@@ -361,6 +362,7 @@ pub(super) fn lower_new(
             args: lower_optional_args(ctx, new_expr.args.as_deref())?,
             byte_offset: new_byte_offset,
             byte_end: new_expr.span.hi.0,
+            callee_text: None,
         }));
     }
     Ok(None)

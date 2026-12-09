@@ -10,8 +10,8 @@ use crate::ir::Expr;
 
 const INTERMEDIATE: &str = "(intermediate value)";
 
-/// Gives every call the lowering of a user call produced its rendered
-/// callee. A lowering may guard the call with a runtime test (`Conditional`:
+/// Gives every call (and dynamic `new`) the lowering of a user call or `new`
+/// produced its rendered callee. A lowering may guard the call with a runtime test (`Conditional`:
 /// an optional chain, a patched-namespace check) with the call in its arms,
 /// and bind the chain's links in `ScopedTemp`s; a direct call to a known
 /// function never fails this way.
@@ -38,6 +38,14 @@ fn attach(callee_ast: &ast::Expr, lowered: &mut Expr, text: &mut Option<Box<str>
                     Expr::FuncRef(_) | Expr::ExternFuncRef { .. }
                 )
             {
+                *callee_text = Some(
+                    text.get_or_insert_with(|| find(callee_ast).into_boxed_str())
+                        .clone(),
+                );
+            }
+        }
+        Expr::NewDynamic { callee_text, .. } | Expr::NewDynamicSpread { callee_text, .. } => {
+            if callee_text.is_none() {
                 *callee_text = Some(
                     text.get_or_insert_with(|| find(callee_ast).into_boxed_str())
                         .clone(),

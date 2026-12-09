@@ -239,6 +239,7 @@ pub(crate) fn lower_new_member_native(
                     }),
                     args,
                     byte_offset: new_byte_offset,
+                    callee_text: None,
                 }));
             }
             let is_url_module =
