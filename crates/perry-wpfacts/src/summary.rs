@@ -932,9 +932,14 @@ impl Model {
         self.sum.n_prog = self.calls.len();
         self.sum.n_prog_tmpls = self.tmpls.len();
         self.sum.n_prog_atoms = self.atoms.len();
-        build_summaries(self);
+        // Rule FN-SIBLING-SITE: a callee holder that is an observation node
+        // only through R-FN-BIRTH's capture-free function objects (a
+        // sibling's call of `verifyColorSpace` in three.js WebGLTextures)
+        // is a plain callee holder still: the runs of those functions read
+        // nothing of their maker's run, so its calls keep one run per site.
+        let plain_obs = build_summaries(self);
         for n in 0..self.nodes.len() {
-            if self.nodes[n].obs {
+            if self.nodes[n].obs && !plain_obs.contains(&(n as NodeId)) {
                 continue;
             }
             for c in self.nodes[n].cons.iter() {

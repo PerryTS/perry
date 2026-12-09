@@ -415,6 +415,9 @@ struct Plan {
     refused: FxHashSet<FnIdx>,
     why: FxHashMap<FnIdx, String>,
     entries: FxHashMap<FnIdx, Entries>,
+    /// Rule FN-SIBLING-SITE: slice nodes only R-FN-BIRTH's capture-free
+    /// closure values reach.
+    bare_only: FxHashSet<NodeId>,
 }
 
 /// The bodies indexing an object by one of their own parameters (`o[p]`,
@@ -610,6 +613,69 @@ fn results_in_own_closure(
     false
 }
 
+/// One function's slice from `roots`: grown by the closure values of its
+/// children with an outer term in it, and (`bare`, rule R-FN-BIRTH) of every
+/// child, and by KEYBIRTH roots, until none is new.
+#[allow(clippy::too_many_arguments)]
+fn grow(
+    m: &Model,
+    ix: &Index,
+    lex: &Lex,
+    f: FnIdx,
+    capt: &FxHashMap<FnIdx, Vec<NodeId>>,
+    cvs: &FxHashMap<FnIdx, Vec<NodeId>>,
+    all: &FxHashMap<NodeId, FnIdx>,
+    keyed: &FxHashSet<FnIdx>,
+    pinned: &FxHashSet<NodeId>,
+    through: &[NodeId],
+    mut roots: Vec<NodeId>,
+    bare: bool,
+) -> Vec<NodeId> {
+    loop {
+        let d = slice(m, ix, f, &roots, through, pinned);
+        let dset: FxHashSet<NodeId> = d.iter().copied().collect();
+        // A closure with an outer term in this slice (or one this
+        // function carries) is a value of the slice: each instance
+        // makes its own. Rule R-FN-BIRTH: so is every nested function
+        // value, captures or not: each evaluation of a function
+        // expression or declaration makes a new function object with
+        // its own properties and own `.prototype` (ECMA-262 15.2.4,
+        // 15.2.5 -> 10.2.3 OrdinaryFunctionCreate, 10.2.5
+        // MakeConstructor).
+        let mut more = false;
+        for &g in &lex.children[f as usize] {
+            let has_outer = capt
+                .get(&g)
+                .is_some_and(|v| v.iter().any(|x| dset.contains(x) || all.contains_key(x)));
+            if !has_outer && !bare {
+                continue;
+            }
+            for &cv in cvs.get(&g).map(|v| v.as_slice()).unwrap_or(&[]) {
+                if !roots.contains(&cv) {
+                    roots.push(cv);
+                    more = true;
+                }
+            }
+        }
+        // Rule KEYBIRTH: what a body keyed by a parameter (its runs per
+        // key value: REQLIT, M3) births and hands to a call its key
+        // selects (`e[t](a, a.exports, req)`: a call a slice node names)
+        // is a value of the slice: each run births its own, as each call
+        // of the body makes a fresh one, and its own callee fills it.
+        if keyed.contains(&f) {
+            for h in key_birth_roots(m, ix, f, &dset, pinned) {
+                if !roots.contains(&h) {
+                    roots.push(h);
+                    more = true;
+                }
+            }
+        }
+        if !more {
+            break d;
+        }
+    }
+}
+
 fn plan(
     m: &Model,
     ix: &Index,
@@ -644,6 +710,10 @@ fn plan(
     order.sort_by_key(|&f| (lex.depth[f as usize], f));
     let mut slices: FxHashMap<FnIdx, Vec<NodeId>> = FxHashMap::default();
     let mut all_dof: FxHashMap<NodeId, FnIdx> = FxHashMap::default();
+    // Rule FN-SIBLING-SITE: the slices without R-FN-BIRTH's capture-free
+    // roots, and the slice nodes only those roots reach.
+    let mut all_nb: FxHashMap<NodeId, FnIdx> = FxHashMap::default();
+    let mut bare_only: FxHashSet<NodeId> = FxHashSet::default();
     for &f in &order {
         let through: Vec<NodeId> = capt
             .get(&f)
@@ -720,50 +790,68 @@ fn plan(
             more.dedup();
             roots.extend(more);
         }
-        let d = loop {
-            let d = slice(m, ix, f, &roots, &through, pinned);
-            let dset: FxHashSet<NodeId> = d.iter().copied().collect();
-            // A closure with an outer term in this slice (or one this
-            // function carries) is a value of the slice: each instance
-            // makes its own. Rule R-FN-BIRTH: so is every nested function
-            // value, captures or not: each evaluation of a function
-            // expression or declaration makes a new function object with
-            // its own properties and own `.prototype` (ECMA-262 15.2.4,
-            // 15.2.5 -> 10.2.3 OrdinaryFunctionCreate, 10.2.5
-            // MakeConstructor).
-            let mut more = false;
-            for &g in &lex.children[f as usize] {
-                let has_outer = capt.get(&g).is_some_and(|v| {
-                    v.iter()
-                        .any(|x| dset.contains(x) || all_dof.contains_key(x))
-                });
-                if !has_outer && m.fnbirth_off {
-                    continue;
-                }
-                for &cv in cvs.get(&g).unwrap_or(&none) {
-                    if !roots.contains(&cv) {
-                        roots.push(cv);
-                        more = true;
-                    }
-                }
-            }
-            // Rule KEYBIRTH: what a body keyed by a parameter (its runs per
-            // key value: REQLIT, M3) births and hands to a call its key
-            // selects (`e[t](a, a.exports, req)`: a call a slice node names)
-            // is a value of the slice: each run births its own, as each call
-            // of the body makes a fresh one, and its own callee fills it.
-            if keyed.contains(&f) {
-                for h in key_birth_roots(m, ix, f, &dset, pinned) {
-                    if !roots.contains(&h) {
-                        roots.push(h);
-                        more = true;
-                    }
-                }
-            }
-            if !more {
-                break d;
-            }
+        let roots0 = if m.fnbirth_off {
+            Vec::new()
+        } else {
+            roots.clone()
         };
+        let d = grow(
+            m,
+            ix,
+            lex,
+            f,
+            &capt,
+            cvs,
+            &all_dof,
+            &keyed,
+            pinned,
+            &through,
+            roots,
+            !m.fnbirth_off,
+        );
+        // Rule FN-SIBLING-SITE: the slice as it is without R-FN-BIRTH's
+        // capture-free roots (the slice of every closure without outer
+        // terms in it, `!has_outer`). A node only those roots reach holds,
+        // of this slice's values, only function objects of capture-free
+        // children: their runs read nothing of this run (no term of its
+        // frame), so a call on such a node keeps the per-site run a plain
+        // call has (NESTED-SITE-RUN, SHARED-SITE-RUN), as before the rule.
+        if !m.fnbirth_off {
+            let through_nb: Vec<NodeId> = capt
+                .get(&f)
+                .unwrap_or(&none)
+                .iter()
+                .copied()
+                .filter(|x| all_nb.contains_key(x))
+                .collect();
+            let carries_nb = lex.children[f as usize].iter().any(|g| {
+                capt.get(g)
+                    .is_some_and(|v| v.iter().any(|x| all_nb.contains_key(x)))
+            });
+            let d_nb = if !carries_nb && slice(m, ix, f, &[], &through_nb, pinned).is_empty() {
+                Vec::new()
+            } else {
+                grow(
+                    m,
+                    ix,
+                    lex,
+                    f,
+                    &capt,
+                    cvs,
+                    &all_nb,
+                    &keyed,
+                    pinned,
+                    &through_nb,
+                    roots0,
+                    false,
+                )
+            };
+            let nb: FxHashSet<NodeId> = d_nb.iter().copied().collect();
+            for &x in &d_nb {
+                all_nb.insert(x, f);
+            }
+            bare_only.extend(d.iter().copied().filter(|x| !nb.contains(x)));
+        }
         if !d.is_empty() {
             for &x in &d {
                 all_dof.insert(x, f);
@@ -977,12 +1065,17 @@ fn plan(
                 refused,
                 why,
                 entries,
+                bare_only,
             };
         }
     }
 }
 
-pub(super) fn build_summaries(m: &mut Model) {
+/// Builds every summary and marks the observation layer. Returns the
+/// observation nodes that are plain callee holders still (rule
+/// FN-SIBLING-SITE): slice nodes only R-FN-BIRTH's capture-free closure
+/// values reach, outside every literal born per instance.
+pub(super) fn build_summaries(m: &mut Model) -> FxHashSet<NodeId> {
     let ix = build_index(m);
     let lex = Lex::new(m);
     let cand: Vec<bool> = m
@@ -1066,6 +1159,7 @@ pub(super) fn build_summaries(m: &mut Model) {
         refused,
         why,
         entries,
+        mut bare_only,
     } = pl;
     let mut fs: Vec<FnIdx> = slices.keys().copied().collect();
     fs.sort_unstable();
@@ -1180,9 +1274,11 @@ pub(super) fn build_summaries(m: &mut Model) {
     // 4. Observation layer: the slice nodes of summarized functions, and the
     //    nodes of literal template tokens born per instance.
     let nlit = obs_toks.len();
+    bare_only.retain(|x| dof.contains_key(x));
     for (t, own) in obs_toks {
         m.obs_toks.insert(t);
         for n in own {
+            bare_only.remove(&n);
             m.nodes[n as usize].obs = true;
         }
     }
@@ -1234,6 +1330,7 @@ pub(super) fn build_summaries(m: &mut Model) {
         nsccs,
         size_after
     );
+    bare_only
 }
 
 /// A parameter the body writes (`x = x.parent`, a default value, a
