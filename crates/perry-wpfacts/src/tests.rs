@@ -18,6 +18,7 @@ mod apply_positions;
 mod arg_alias;
 mod args_beside_rest;
 mod args_birth;
+mod args_run;
 mod args_spread_positions;
 mod arguments_instances;
 mod arguments_object;
