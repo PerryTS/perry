@@ -1192,6 +1192,13 @@ unsafe fn installed_property_by_name(
     if module_name == "readline" && property_name == "promises" {
         return crate::node_submodules::commonjs_value("readline_promises");
     }
+    // `timers.promises` is the `timers/promises` object. A named read of it
+    // (`import { promises } from "node:timers"`, and the `import * as`
+    // namespace that re-exports it) installs only the `timers/promises`
+    // registry, never the `timers` constant getter, so resolve it here.
+    if module_name == "timers" && property_name == "promises" {
+        return crate::node_submodules::commonjs_value("timers_promises");
+    }
     if module_name == "dns" && property_name == "promises" {
         crate::dns::dns_promises_init_servers_from_callback_if_unset();
         return cjs_default_export_value("dns/promises").unwrap_or_else(|| {
