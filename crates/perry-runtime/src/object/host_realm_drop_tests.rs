@@ -424,10 +424,21 @@ fn shape_rows() -> String {
         .join(" ")
 }
 
-/// The shape records whose identity names a prototype through a word: the
-/// records a dead realm's prototypes retire.
-fn shape_counts() -> usize {
-    crate::object::shapes::shape_records_with_identity_word()
+/// Every shape record and the Region pages that hold them: a dead
+/// document's records retire (its prototype-bound records with their
+/// prototypes, its private lineages once no entry outlives their carrier), so
+/// neither count grows with documents.
+fn shape_counts() -> (usize, usize) {
+    let rows = crate::object::shapes::shape_table_census();
+    let count = |row: &str| {
+        rows.iter()
+            .find(|(name, _, _)| *name == row)
+            .map_or(0, |&(_, count, _)| count)
+    };
+    (
+        count("shapes.descriptors"),
+        count("shapes.region_pages(in descriptors)"),
+    )
 }
 
 fn run_child(name: &str) -> bool {
@@ -463,7 +474,7 @@ fn a_dead_document_realm_is_unreachable() {
             let mut epoch = 0u64;
             let roots_before = unsafe { perry_gc_global_root_slot_count_v1() };
             let mut previous_template = 0u64;
-            let mut held_at_5 = 0usize;
+            let mut held_at_5 = (0usize, 0usize);
             for realm in 1..=CYCLES {
                 let published = build_and_publish_realm(realm);
                 if published != 1 {
@@ -524,22 +535,23 @@ fn a_dead_document_realm_is_unreachable() {
                 }
                 // O1: a dead realm's shape records retire with its prototypes,
                 // and their Region pages go back to the reservation.
-                // The prototype-bound records must not grow with documents.
+                // No shape record and no Region page grows with documents.
                 let held = shape_counts();
                 if realm == 5 {
                     held_at_5 = held;
                 }
                 if realm == 10 && held != held_at_5 {
                     failures.push(format!(
-                        "realm {realm} ended: {held} prototype-bound shape records after 10 documents, {held_at_5} after 5 (O1)"
+                        "realm {realm} ended: (records, region pages) {held:?} after 10 documents, {held_at_5:?} after 5 (O1)"
                     ));
                 }
                 if matches!(realm, 1 | 5 | 10) {
                     eprintln!(
-                        "REALMDROP-O1 cycles={realm} reached={} rss_kb={} {} prototype_bound={held}",
+                        "REALMDROP-O1 cycles={realm} reached={} rss_kb={} {} prototype_bound={}",
                         running.reached.len(),
                         rss_kb(),
-                        shape_rows()
+                        shape_rows(),
+                        crate::object::shapes::shape_records_with_identity_word()
                     );
                 }
             }

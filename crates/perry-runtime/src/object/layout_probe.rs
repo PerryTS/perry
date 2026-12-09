@@ -1335,8 +1335,15 @@ unsafe fn array_named_get<const ABSENT: bool>(
     }
 }
 
-/// The read of an exotic receiver (no ordinary record): its bag's own key
-/// by the ordinary own arm ([`bag_own`]), else the exotic continuation.
+/// The read of an exotic receiver (no ordinary record), a leaf with no
+/// frame that only sorts the receiver ([`bag_of_exotic`]) and leaves by one
+/// tail call: a bag to its record's own arm ([`bag_first_get_bagged`]); a
+/// compiled body's function object with no bag to its family record
+/// ([`own_store::family_leaf_get`]: the only receiver that pays the body
+/// test, behind the bag test every receiver already took; its word names
+/// the record, or none off the family rows); any other bagless receiver
+/// past its bag, and a receiver the bag arm cannot answer to the complete
+/// exotic read.
 #[cold]
 #[inline(never)]
 unsafe fn bag_first_get<const ABSENT: bool>(
@@ -1345,7 +1352,34 @@ unsafe fn bag_first_get<const ABSENT: bool>(
     key_bits: u64,
     hash: u64,
 ) -> f64 {
-    match bag_own(dir, obj, key_bits, hash) {
+    match bag_of_exotic(obj, hash) {
+        Ok(bag) if !bag.is_null() => bag_first_get_bagged::<ABSENT>(dir, obj, bag, key_bits, hash),
+        Ok(_) => {
+            let header = crate::gc::header_from_trusted_user_ptr(obj.cast());
+            let c = obj as *const crate::closure::ClosureHeader;
+            if (*header).obj_type == crate::gc::GC_TYPE_CLOSURE
+                && crate::closure::shape::compiled_body_on_family(c)
+            {
+                return own_store::family_leaf_get::<ABSENT>(dir, c, key_bits, hash);
+            }
+            array_named_get_past_bag::<ABSENT>(dir, obj, key_bits, hash)
+        }
+        Err(()) => array_named_get::<ABSENT>(dir, obj, key_bits, hash),
+    }
+}
+
+/// [`bag_first_get`] for a receiver with bag `bag`: its own key by the
+/// ordinary own arm ([`bag_record_own`]), else the exotic continuation.
+#[cold]
+#[inline(never)]
+unsafe fn bag_first_get_bagged<const ABSENT: bool>(
+    dir: *const u8,
+    obj: *const ObjectHeader,
+    bag: *const ObjectHeader,
+    key_bits: u64,
+    hash: u64,
+) -> f64 {
+    match bag_record_own(dir, bag, key_bits, hash) {
         Ok(v) if ABSENT => verify::answer(obj as usize, key_bits, v),
         Ok(v) => v,
         Err(true) => array_named_get_past_bag::<ABSENT>(dir, obj, key_bits, hash),
@@ -1353,7 +1387,7 @@ unsafe fn bag_first_get<const ABSENT: bool>(
     }
 }
 
-/// [`array_named_get`] after [`bag_own`] proved the key absent from the
+/// [`array_named_get`] after [`bag_record_own`] proved the key absent from the
 /// receiver's bag (or found no bag): the exotic own keys, then the chain.
 #[cold]
 #[inline(never)]
@@ -1375,39 +1409,37 @@ unsafe fn array_named_get_past_bag<const ABSENT: bool>(
 /// key of its bag.
 const LENGTH_HASH: u64 = crate::object::runtime_layouts::atom_hash(b"length");
 
-/// The own key `key_bits` (hash `hash`) of an exotic receiver whose named
-/// own properties live in an ordinary bag object (a function's `props`, an
-/// array's `named`), read by the ordinary own arm on that bag: `Ok(value)`
-/// for a hit (a hole when the entry is no plain data slot, which the site
-/// treats as a decline, as for any receiver), `Err(true)` when the bag's
-/// record proves the key absent or there is no bag, `Err(false)` when the
-/// bag cannot answer here (no ordinary or derived record, an owned table, a
-/// forwarded cell, another receiver kind, an array's `length`).
+/// The bag of exotic receiver `obj` for a read of a key with hash `hash`
+/// ([`bag_record_own`] reads it): `Ok(bag)`, null when it has none; `Err(())` when no bag
+/// can answer (a forwarded cell, another receiver kind, an array's
+/// `length`).
 #[inline(always)]
-pub(super) unsafe fn bag_own(
+unsafe fn bag_of_exotic(obj: *const ObjectHeader, hash: u64) -> Result<*const ObjectHeader, ()> {
+    let header = crate::gc::header_from_trusted_user_ptr(obj.cast());
+    if (*header).gc_flags & crate::gc::GC_FLAG_FORWARDED != 0 {
+        return Err(());
+    }
+    match (*header).obj_type {
+        crate::gc_array_type_pat!() => {
+            if hash == LENGTH_HASH {
+                return Err(());
+            }
+            Ok((*(obj as *const crate::array::ArrayHeader)).named as *const ObjectHeader)
+        }
+        crate::gc::GC_TYPE_CLOSURE => Ok(crate::closure::props::own_store_in(obj as usize).0),
+        _ => Err(()),
+    }
+}
+
+/// The own key `key_bits` (hash `hash`) on bag `bag` (not null), read by
+/// its record's own arm.
+#[inline(always)]
+unsafe fn bag_record_own(
     dir: *const u8,
-    obj: *const ObjectHeader,
+    bag: *const ObjectHeader,
     key_bits: u64,
     hash: u64,
 ) -> Result<f64, bool> {
-    let header = crate::gc::header_from_trusted_user_ptr(obj.cast());
-    if (*header).gc_flags & crate::gc::GC_FLAG_FORWARDED != 0 {
-        return Err(false);
-    }
-    let store = match (*header).obj_type {
-        crate::gc_array_type_pat!() => {
-            if hash == LENGTH_HASH {
-                return Err(false);
-            }
-            OwnStore((*(obj as *const crate::array::ArrayHeader)).named as *const ObjectHeader)
-        }
-        crate::gc::GC_TYPE_CLOSURE => crate::closure::props::own_store_in(obj as usize),
-        _ => return Err(false),
-    };
-    let bag = store.0;
-    if bag.is_null() {
-        return Err(true);
-    }
     let word = (*bag).parent_class_id;
     if word & crate::object::overflow::SHADOW_BIT != 0 {
         return Err(false);
@@ -1750,6 +1782,7 @@ unsafe fn own_method_by_bytes(recv: f64, key_bits: u64) -> f64 {
 
 #[path = "layout_probe/has.rs"]
 mod has;
+pub(crate) use has::family_in_chain;
 pub(crate) use has::probe_has;
 pub(crate) use has::probe_has_walk;
 
@@ -2480,7 +2513,11 @@ pub(crate) unsafe fn canonical_key_for_read(bits: u64) -> Option<(u64, u64)> {
 pub use computed::perry_probe_get_keyed;
 pub use computed::perry_probe_get_value;
 pub(crate) use computed::probe_set_keyed;
-pub(crate) use computed::{in_keyed_leaf, in_keyed_miss, keyed_own_slot, keyed_presence_key};
+pub(crate) use computed::{
+    in_keyed_leaf, in_keyed_miss, in_no_record_presence, in_store_has, keyed_own_slot,
+    keyed_presence_key, no_record_presence, no_record_store_has, InLeaf, NoRecord, OwnSlot,
+    Presence,
+};
 pub(crate) use computed::{
     keyed_add_admitted, keyed_leaf, keyed_overflow_append, probe_store_atom, probe_store_keyed,
     probe_store_keyed_complete, store_key_mintable, table_add_admitted, table_append, KeyedStore,

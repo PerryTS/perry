@@ -110,6 +110,9 @@ pub(crate) const FAMILY_LENGTH_POS: u32 = 0;
 /// The position of `prototype` in a constructing family's record (after the
 /// info keys): writable, non-enumerable, non-configurable; its value is the
 /// object the materialize point creates on the first read (the hole until then).
+/// It is the function's first own slot. A generator's second own slot holds
+/// its original prototype (`props::original_prototype_slot`), which the
+/// record does not list: it is no key.
 pub(crate) const FAMILY_PROTOTYPE_POS: u32 = 2;
 
 /// Does family row `index` list `prototype`? Constructing plain functions

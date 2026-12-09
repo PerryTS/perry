@@ -46,13 +46,15 @@ fn compressed_info_type() -> String {
 }
 
 /// The own slots a body's function objects are born with
-/// (`JsFunctionInfo::own_slots`): one, `prototype`, for a body that owns it
-/// from birth (a constructing plain function, a generator, an async
-/// generator); none for an arrow, an async function or a method.
+/// (`JsFunctionInfo::own_slots`): one, `prototype`, for a constructing
+/// plain function; two for a generator or an async generator (both carry
+/// `FN_GENERATOR`): `prototype` and the original prototype its instances
+/// take, which a later `prototype` write does not replace; none for an
+/// arrow, an async function or a method.
 pub(crate) fn own_slots_for_flags(flags: u32) -> u16 {
     use crate::runtime_abi::{FN_ARROW, FN_ASYNC, FN_GENERATOR, FN_NON_CONSTRUCTOR};
     if flags & FN_GENERATOR != 0 {
-        1
+        2
     } else if flags & (FN_ARROW | FN_ASYNC | FN_NON_CONSTRUCTOR) != 0 {
         0
     } else {
