@@ -211,7 +211,7 @@
     },
     {
       "path": "crates/perry-codegen/src/expr/new_dynamic.rs",
-      "function": "lower",
+      "function": "lower_construct",
       "access": "stable_local_type_proof",
       "count": 1,
       "classification": "representation-proven",

@@ -1,4 +1,5 @@
 // A plain call or a `new` on a non-callable value names the callee as written.
+import * as path from "node:path";
 const t = (name: string, f: () => any) => {
   try { const r = f(); console.log(name, "ok", typeof r); } catch (e: any) { console.log(name, "|", e.constructor.name, e.message); }
 };
@@ -27,3 +28,7 @@ t("new spread", () => new o.a(...[1, 2]));
 t("new class member", () => new o.C().x);
 function F(this: any) { this.v = 1; }
 t("new function", () => new (F as any)().v);
+function invoke(f: any) { return f(...[]); }
+t("object spread param", () => invoke({}));
+const BoundC: any = (path as any).toNamespacedPath.bind(null);
+t("new bound native", () => new BoundC());

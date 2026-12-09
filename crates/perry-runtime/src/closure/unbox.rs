@@ -46,7 +46,14 @@ pub extern "C-unwind" fn js_closure_unbox_callee_checked_text(
     ) {
         throw_not_callable_named(callee_text);
     }
-    (bits & crate::value::POINTER_MASK) as i64
+    let ptr = (bits & crate::value::POINTER_MASK) as i64;
+    if !callee_text.is_null() {
+        super::dispatch::throw_unless_callable_named(
+            ptr as *const super::ClosureHeader,
+            callee_text,
+        );
+    }
+    ptr
 }
 
 /// #6475: receiver-aware variant of [`js_closure_unbox_callee_checked`] for

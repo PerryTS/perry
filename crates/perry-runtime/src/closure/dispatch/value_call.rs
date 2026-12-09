@@ -409,11 +409,57 @@ unsafe fn call_array_this(
 /// [`js_closure_call_apply_with_spread`] for a call site that names its
 /// callee: a value that is not a function throws with `callee_text` (null or
 /// a static NUL-terminated string) as the not-a-function TypeError's name.
+/// Plain `extern "C"` under `panic = "abort"`, like [`js_native_call_value`].
 ///
 /// # Safety
 /// As [`js_closure_call_apply_with_spread`].
+#[cfg(panic = "abort")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_closure_call_apply_with_spread_text(
+    closure_box: f64,
+    this: crate::closure::JsThis,
+    regular_args: *const f64,
+    regular_count: i64,
+    spread_arr_handle: i64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
+    unsafe {
+        apply_with_spread_text_impl(
+            closure_box,
+            this,
+            regular_args,
+            regular_count,
+            spread_arr_handle,
+            callee_text,
+        )
+    }
+}
+
+/// Unwind-capable twin for the non-abort test and debug static archives.
+#[cfg(not(panic = "abort"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_closure_call_apply_with_spread_text(
+    closure_box: f64,
+    this: crate::closure::JsThis,
+    regular_args: *const f64,
+    regular_count: i64,
+    spread_arr_handle: i64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
+    unsafe {
+        apply_with_spread_text_impl(
+            closure_box,
+            this,
+            regular_args,
+            regular_count,
+            spread_arr_handle,
+            callee_text,
+        )
+    }
+}
+
+#[inline(always)]
+unsafe fn apply_with_spread_text_impl(
     closure_box: f64,
     this: crate::closure::JsThis,
     regular_args: *const f64,
@@ -427,13 +473,21 @@ pub unsafe extern "C-unwind" fn js_closure_call_apply_with_spread_text(
     ) {
         super::throw_not_callable_named(callee_text);
     }
-    js_closure_call_apply_with_spread(
-        closure_box,
-        this,
-        regular_args,
-        regular_count,
-        spread_arr_handle,
-    )
+    if !callee_text.is_null() {
+        super::throw_unless_callable_named(
+            (closure_box.to_bits() & crate::value::POINTER_MASK) as *const ClosureHeader,
+            callee_text,
+        );
+    }
+    unsafe {
+        js_closure_call_apply_with_spread(
+            closure_box,
+            this,
+            regular_args,
+            regular_count,
+            spread_arr_handle,
+        )
+    }
 }
 
 /// Closure call with regular + spread args: `cb(reg0, reg1, ..., ...spread_arr)`.

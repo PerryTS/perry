@@ -195,14 +195,18 @@ pub(super) unsafe fn construct_function_impl(
     // the UNWRAPPED target, which is what they need to see (a bound wrapper
     // around `Date`, a bound wrapper around a non-constructor, etc.).
     if is_bound_function_closure_value(func_value) {
-        return js_new_function_construct_with_new_target(
-            func_value, args_ptr, args_len, func_value,
+        return new_function_construct_with_new_target_impl(
+            func_value,
+            args_ptr,
+            args_len,
+            func_value,
+            callee_text,
         );
     }
     // `new (new String(""))` / `new (new Number(1))` — a boxed primitive WRAPPER
     // object is an ordinary object, never a constructor, so `new` on it throws
-    // `TypeError` (Test262 `S15.5.5_A2`). Without this it fell through to the
-    // empty-object construction fallback and silently produced `{}`.
+    // `TypeError` (Test262 `S15.5.5_A2`); the empty-object construction
+    // fallback below would otherwise yield `{}`.
     if crate::builtins::boxed_primitive_payload(func_value).is_some() {
         throw_named_not_constructor(callee_text);
         super::super::object_ops::throw_object_type_error(b"is not a constructor");
@@ -446,8 +450,8 @@ pub(super) unsafe fn construct_function_impl(
         );
     }
     // Ordinary objects, symbols and every other non-callable heap value do not
-    // have [[Construct]]. The historical placeholder return made `new
-    // Reflect()`, `new Error.prototype()` and `new sym()` silently succeed.
+    // have [[Construct]]: `new Reflect()`, `new Error.prototype()` and
+    // `new sym()` throw.
     throw_named_not_constructor(callee_text);
     super::super::object_ops::throw_object_type_error(b"is not a constructor")
 }
@@ -475,8 +479,31 @@ pub unsafe extern "C" fn js_new_function_construct_apply(func_value: f64, args_a
 ///
 /// # Safety
 /// As [`js_new_function_construct_apply`].
+#[cfg(panic = "abort")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_new_function_construct_apply_text(
+    func_value: f64,
+    args_array: f64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
+    construct_apply_text_impl(func_value, args_array, callee_text)
+}
+
+/// Unwind-capable twin for the non-abort test and debug static archives; a
+/// plain `extern "C"` frame under `panic = "abort"` is what a JS throw must
+/// cross untouched (#8479).
+#[cfg(not(panic = "abort"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_new_function_construct_apply_text(
+    func_value: f64,
+    args_array: f64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
+    construct_apply_text_impl(func_value, args_array, callee_text)
+}
+
+#[inline(always)]
+unsafe fn construct_apply_text_impl(
     func_value: f64,
     args_array: f64,
     callee_text: *const std::ffi::c_char,
@@ -929,7 +956,13 @@ pub unsafe extern "C" fn js_new_function_construct_with_new_target(
     args_len: usize,
     new_target: f64,
 ) -> f64 {
-    new_function_construct_with_new_target_impl(func_value, args_ptr, args_len, new_target)
+    new_function_construct_with_new_target_impl(
+        func_value,
+        args_ptr,
+        args_len,
+        new_target,
+        std::ptr::null(),
+    )
 }
 
 // Host callback exceptions may cross this generated-code entry.
@@ -941,7 +974,13 @@ pub unsafe extern "C-unwind" fn js_new_function_construct_with_new_target(
     args_len: usize,
     new_target: f64,
 ) -> f64 {
-    new_function_construct_with_new_target_impl(func_value, args_ptr, args_len, new_target)
+    new_function_construct_with_new_target_impl(
+        func_value,
+        args_ptr,
+        args_len,
+        new_target,
+        std::ptr::null(),
+    )
 }
 
 #[inline(always)]
@@ -950,6 +989,7 @@ unsafe fn new_function_construct_with_new_target_impl(
     args_ptr: *const f64,
     args_len: usize,
     new_target: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     let nt = if new_target.to_bits() == crate::value::TAG_UNDEFINED {
         func_value
@@ -972,7 +1012,13 @@ unsafe fn new_function_construct_with_new_target_impl(
         } else {
             (combined_args.as_ptr(), combined_args.len())
         };
-        return js_new_function_construct_with_new_target(target, ptr, len, resolved_nt);
+        return new_function_construct_with_new_target_impl(
+            target,
+            ptr,
+            len,
+            resolved_nt,
+            callee_text,
+        );
     }
     #[cfg(feature = "native-host-objects")]
     if let Some(value) = super::super::global_this::host_core_intrinsics::try_construct(
@@ -981,7 +1027,13 @@ unsafe fn new_function_construct_with_new_target_impl(
         return value;
     }
     if nt.to_bits() == func_value.to_bits() {
-        return js_new_function_construct(func_value, args_ptr, args_len);
+        return construct_function_impl(
+            func_value,
+            args_ptr,
+            args_len,
+            std::ptr::null(),
+            callee_text,
+        );
     }
     if crate::proxy_hooks::proxy_is_proxy(func_value) == 1 {
         let arr = crate::array::js_array_alloc(0);

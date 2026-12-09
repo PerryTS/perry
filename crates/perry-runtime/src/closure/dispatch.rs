@@ -41,6 +41,7 @@ pub(crate) use explicit_this::{
 
 pub use validate::{
     clean_closure_ptr, dispatch_proxy_callee_or_throw, get_valid_func_ptr, get_valid_info,
+    throw_unless_callable_named,
 };
 
 pub use calln::{

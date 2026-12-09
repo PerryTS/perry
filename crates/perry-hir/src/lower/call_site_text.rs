@@ -10,11 +10,11 @@ use crate::ir::Expr;
 
 const INTERMEDIATE: &str = "(intermediate value)";
 
-/// Gives every call (and dynamic `new`) the lowering of a user call or `new`
-/// produced its rendered callee. A lowering may guard the call with a runtime test (`Conditional`:
-/// an optional chain, a patched-namespace check) with the call in its arms,
-/// and bind the chain's links in `ScopedTemp`s; a direct call to a known
-/// function never fails this way.
+/// Gives every call and dynamic `new` that a user call or `new` lowered to
+/// its rendered callee text. A lowering may guard the call with a runtime
+/// test (`Conditional`: an optional chain, a patched-namespace check) with
+/// the call in its arms, and bind the chain's links in `ScopedTemp`s; a
+/// direct call to a known function never fails this way.
 pub(crate) fn attach_callee_text(callee: &ast::Expr, lowered: &mut Expr) {
     let mut text = None;
     attach(callee, lowered, &mut text);

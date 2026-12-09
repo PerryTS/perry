@@ -913,6 +913,7 @@ js_closure_call7	f64	ptr,i64,f64,f64,f64,f64,f64,f64,f64
 js_closure_call8	f64	ptr,i64,f64,f64,f64,f64,f64,f64,f64,f64
 js_closure_call9	f64	ptr,i64,f64,f64,f64,f64,f64,f64,f64,f64,f64
 js_closure_call_apply_with_spread	f64	f64,i64,ptr,i64,i64
+js_closure_call_apply_with_spread_text	f64	f64,i64,ptr,i64,i64,ptr
 js_closure_call_array	f64	i64,i64,ptr,i64
 js_closure_entry_bundle	void	ptr,ptr,usize,i32u,i32u,ptr,ptr
 js_closure_exact_func_guard	i64	f64,ptr
@@ -930,6 +931,7 @@ js_closure_set_capture_ptr	void	ptr,i32u,i64
 js_closure_unbox_callee_checked	i64	f64
 js_closure_unbox_callee_checked_rebind	i64	f64,f64
 js_closure_unbox_callee_checked_rebind_text	i64	f64,f64,ptr
+js_closure_unbox_callee_checked_text	i64	f64,ptr
 js_closure_v8_callback	f64	i64,ptr,i64
 js_cluster_disconnect	f64	f64
 js_cluster_emit	f64	f64,ptr
@@ -2407,7 +2409,9 @@ js_net_validate_tos	i32s	f64
 js_new_from_handle	f64	f64,i64,i64
 js_new_function_construct	f64	f64,ptr,usize
 js_new_function_construct_apply	f64	f64,f64
+js_new_function_construct_apply_text	f64	f64,f64,ptr
 js_new_function_construct_site	f64	f64,ptr,usize,ptr
+js_new_function_construct_site_text	f64	f64,ptr,usize,ptr,ptr
 js_new_function_construct_with_new_target	f64	f64,ptr,usize,f64
 js_new_instance	f64	i64,i64,i64,i64,i64
 js_new_target_enter	f64	f64
