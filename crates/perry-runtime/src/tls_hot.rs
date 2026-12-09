@@ -486,12 +486,13 @@ pub(crate) fn thread_identity() -> usize {
     unsafe { llvm_thread_pointer() as usize }
 }
 
-/// [`thread_identity`] where the thread pointer has no intrinsic lowering:
-/// the address of existing const TLS storage.
-#[cfg(all(
+/// [`thread_identity`] wherever the Linux thread-pointer arm above does not
+/// apply (Apple, Windows, other Linux arches): the address of existing const
+/// TLS storage, equally distinct per live thread.
+#[cfg(not(all(
     target_os = "linux",
-    not(any(target_arch = "x86_64", target_arch = "aarch64"))
-))]
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
 #[inline(always)]
 pub(crate) fn thread_identity() -> usize {
     HOT.with(|cell| cell.get() as usize)
