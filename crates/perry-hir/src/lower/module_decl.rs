@@ -256,15 +256,16 @@ pub(crate) fn lower_module_decl(
                                 // expression lowering, so a genuine bad import still errors).
                                 ctx.deferred_unknown_native_imports.insert(
                                     local.clone(),
-                                    (imported.clone(), raw_source.clone(), named.span, None),
+                                    super::DeferredNamedImport::MissingExport {
+                                        imported: imported.clone(),
+                                        raw_source: raw_source.clone(),
+                                        span: named.span,
+                                    },
                                 );
                                 continue;
                             }
-                            // A name a bundled shim does not implement
-                            // (`import { fetchText } from "node-fetch"`) binds
-                            // nothing either: a use of it takes the same #463
-                            // gate as the member form `fetch.fetchText`, which
-                            // is what `lower_ident_expr` applies for `Some`.
+                            // `import { fetchText } from "node-fetch"`: a name the
+                            // shim's manifest lacks binds nothing either.
                             if !is_node_core
                                 && imported != "default"
                                 && perry_api_manifest::module_has_any_entries(&source)
@@ -273,12 +274,10 @@ pub(crate) fn lower_module_decl(
                             {
                                 ctx.deferred_unknown_native_imports.insert(
                                     local.clone(),
-                                    (
-                                        imported.clone(),
-                                        raw_source.clone(),
-                                        named.span,
-                                        Some(source.clone()),
-                                    ),
+                                    super::DeferredNamedImport::Unimplemented {
+                                        module: source.clone(),
+                                        imported: imported.clone(),
+                                    },
                                 );
                                 continue;
                             }

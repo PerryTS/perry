@@ -103,45 +103,13 @@ pub(super) fn try_module_class_static(
                             && perry_api_manifest::module_has_symbol(module_name, class_name)
                                 .is_none()
                         {
-                            // #925: append a replacement hint if
-                            // we have one for this exact shape.
-                            let hint = super::super::unimpl_hints::module_member_hint(
-                                module_name,
+                            let module_name = module_name.to_string();
+                            return Ok(Ok(super::super::unimpl_hints::gate_unimplemented_member(
+                                ctx,
+                                &module_name,
                                 class_name,
-                            )
-                            .map(|h| format!(" {h}"))
-                            .unwrap_or_default();
-                            let msg = format!(
-                                "`{}.{}` is not implemented in Perry — see `perry --print-api-manifest` for the supported surface, \
-                                 or set `PERRY_ALLOW_UNIMPLEMENTED=1` to ignore. (#463){}",
-                                module_name, class_name, hint,
-                            );
-                            // #5245: default → throw-on-reach + notice; strict →
-                            // hard #463 refusal. #2309 tree-shake handled inside.
-                            let api = format!("{module_name}.{class_name}");
-                            let location = crate::eval_classifier::location_string(
-                                &ctx.source_file_path,
-                                outer_member.span.lo.0,
-                            );
-                            match crate::check_unimplemented_api(
-                                &msg,
-                                &api,
-                                &location,
-                                outer_member.span.lo.0,
-                            ) {
-                                crate::UnimplementedDecision::Refuse => {
-                                    crate::lower_bail!(outer_member.span, "{}", msg);
-                                }
-                                crate::UnimplementedDecision::DeferToRuntimeError(runtime_msg) => {
-                                    return Ok(Ok(
-                                        super::super::const_fold_fn::synth_deferred_throw_value(
-                                            ctx,
-                                            &runtime_msg,
-                                            outer_member.span,
-                                        )?,
-                                    ));
-                                }
-                            }
+                                outer_member.span,
+                            )?));
                         }
                         // Preserve genuine native fast paths, including module-wide
                         // entries: codegen accepts class_filter: None for any class.

@@ -74,8 +74,6 @@ mod expr_new_builtins;
 mod expr_object;
 mod stmt;
 mod unimpl_hints;
-#[cfg(test)]
-mod shim_named_import_tests;
 pub(crate) use stmt::*;
 mod for_head;
 pub(crate) use for_head::{
@@ -126,7 +124,7 @@ mod jump_targets;
 pub(crate) use jump_targets::{jump_frame_kind, label_lowered_loop, JumpFrameKind};
 mod lowering_context;
 pub(crate) use lowering_context::{
-    LoweringContext, MixinFn, PrivKind, PrivMember, PrivateScope, WithEnvFrame,
+    DeferredNamedImport, LoweringContext, MixinFn, PrivKind, PrivMember, PrivateScope, WithEnvFrame,
 };
 
 mod locals;
@@ -187,6 +185,8 @@ mod for_of_counter_tests;
 mod proxy_binding_tests;
 #[cfg(test)]
 mod reflect_metadata_install_tests;
+#[cfg(test)]
+mod shim_named_import_tests;
 #[cfg(test)]
 mod suspending_spread_tests;
 #[cfg(test)]
