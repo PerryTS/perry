@@ -4,7 +4,8 @@
 The tables cover the CLDR locale data ICU4X 2.3 does not ship as compiled data (or ships in a
 shape that cannot reproduce ICU4C's output): number patterns (decimal, percent, currency,
 accounting, compact), measurement-unit patterns, relative-time patterns, date-field and calendar
-display names, and the parent-locale rules that tie them together.
+display names, Gregorian date-time interval patterns, and the parent-locale rules that tie them
+together.
 
 Usage: python3 tools/gen_intl_cldr_data.py <cldr-json-dir> [<out-dir>]
   <cldr-json-dir> holds cldr-core/, cldr-numbers-full/, cldr-units-full/, cldr-dates-full/ and
@@ -252,6 +253,29 @@ for loc in main_dirs("cldr-dates-full"):
                     e[f"{tense}/{width}/{name}"] = pairs(counts(t, "relativeTimePattern"))
 emit("date_fields.txt", fields)
 
+# ------------------------------------------------------------------ date-time interval patterns (Gregorian)
+# `<skeleton>` lists CLDR's intervalFormats patterns by greatest-difference field, in CLDR order:
+# `field U+001F pattern`, or a bare `field` when its pattern equals the previous field's, joined
+# by U+001E. `fallback` is intervalFormatFallback; `glue/<length>` is the dateTimeFormats pattern
+# (not the atTime variant) that joins a date with a time interval.
+intervals = {}
+for loc in main_dirs("cldr-dates-full"):
+    dtf = load("cldr-dates-full", "main", loc, "ca-gregorian.json")["main"][loc]["dates"]["calendars"][
+        "gregorian"]["dateTimeFormats"]
+    e = intervals.setdefault(loc, {})
+    for skeleton, by_field in dtf["intervalFormats"].items():
+        if skeleton == "intervalFormatFallback":
+            e["fallback"] = by_field
+            continue
+        items, previous = [], None
+        for field, pattern in by_field.items():
+            items.append(check(field, True) if pattern == previous else f"{check(field, True)}{US}{check(pattern, True)}")
+            previous = pattern
+        e[skeleton] = RS.join(items)
+    for length in ["full", "long", "medium", "short"]:
+        e[f"glue/{length}"] = dtf[length]
+emit("intervals.txt", intervals)
+
 # ------------------------------------------------------------------ calendar display names, locale display patterns
 calendars = {}
 for loc in main_dirs("cldr-localenames-full"):
@@ -279,7 +303,7 @@ for loc in main_dirs("cldr-localenames-full"):
 emit("display_names.txt", calendars)
 
 # ------------------------------------------------------------------ parent locales that are not truncation
-all_locales = set(numbers) | set(units) | set(fields) | set(calendars)
+all_locales = set(numbers) | set(units) | set(fields) | set(intervals) | set(calendars)
 rows = []
 for loc in sorted(all_locales):
     p = parent(loc)

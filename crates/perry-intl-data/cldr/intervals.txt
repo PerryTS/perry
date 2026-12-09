@@ -1,0 +1,4350 @@
+af	Bhm	Bhh:mm B – hh:mm Bhmhh:mm–hh:mm
+af	Gy	Gy G – y Gyy – y G
+af	GyM	Gy-M GGGGG – y-M GGGGGMy-M – y-M GGGGGy
+af	GyMEd	dE y-M-d – E y-M-d GGGGGGE y-M-d GGGGG – E y-M-d GGGGGME y-M-d – E y-M-d GGGGGy
+af	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+af	GyMMMEd	dE d MMM – E d MMM y GGE d MMM y G – E d MMM y GME d MMM – E d MMM y GyE d MMM y – E d MMM y G
+af	GyMMMd	dd–d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+af	GyMd	dy-M-d – y-M-d GGGGGGy-M-d GGGGG – y-M-d GGGGGMy-M-d – y-M-d GGGGGy
+af	H	HHH – HH
+af	M	MM–M
+af	MEd	dE d/M – E d/MM
+af	MMM	MMMM–MMM
+af	MMMEd	dE d MMM – E d MMMM
+af	MMMd	dd–d MMMMd MMM – d MMM
+af	Md	dd/M – d/MM
+af	h	ah a – h ahh – h a
+af	hm	ah:mm a – h:mm ahh:mm – h:mm am
+af	hmv	ah:mm a – h:mm a vhm
+af	hv	ah a – h a vhh – h a v
+af	yM	MM/y – M/yy
+af	yMEd	dE d/M/y – E d/M/yMy
+af	yMMM	MMMM–MMM yyMMM y – MMM y
+af	yMMMEd	dE d MMM – E d MMM yMyE d MMM y – E d MMM y
+af	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+af	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+af	yMd	dd/M/y – d/M/yMy
+ak	GyM	GM/y G – M/y GMM/y – M/y Gy
+ak	GyMEd	dE, M/d/y – E, M/d/y GGE, M/d/y G – E, M/d/y GME, M/d/y – E, M/d/y Gy
+ak	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+ak	GyMMMEd	dE, MMM d – E, MMM d, y GGE, MMM d, y G – E, MMM d, y GME, MMM d – E, MMM d, y GyE, MMM d, y – E, MMM d, y G
+ak	GyMMMd	dMMM d – d, y GGMMM d, y G – MMM d, y GMMMM d – MMM d, y GyMMM d, y – MMM d, y G
+ak	GyMd	dM/d/y – M/d/y GGM/d/y G – M/d/y GMM/d/y – M/d/y Gy
+ak	M	MM – M
+ak	MEd	dE, M/d – E, M/dM
+ak	MMM	MMMM – MMM
+ak	MMMEd	dE, MMM d – E, MMM dM
+ak	Md	dM/d – M/dM
+ak	glue/full	{1}, {0}
+ak	glue/long	{1}, {0}
+ak	glue/medium	{1}, {0}
+ak	glue/short	{1}, {0}
+ak	yM	MM/y – M/yy
+ak	yMEd	dE, M/d/y – E, M/d/yMy
+ak	yMMM	MMMM – MMM yyMMM y – MMM y
+ak	yMMMEd	dE, MMM d – E, MMM d, yMyy MMM d, E – y MMM d, E
+ak	yMMMd	dMMM d – d, yMMMM d – MMM d, yyMMM d, y – MMM d, y
+ak	yMd	dM/d/y – M/d/yMy
+am	Bh	BB h – B hhh–h B
+am	GyM	GGGGGG M/y – GGGGG M/yMGGGGG M/y – M/yy
+am	GyMMM	GG MMM y – G MMM yMG MMM–MMM፣ yyG MMM y – MMM y
+am	GyMMMEd	dG E MMM d – E MMM d፣ yGG E፣ MMM d፣ y – G E፣ MMM d፣ yMG E MMM d፣ y – E MMM dyG E፣ MMM d፣ y – E፣ MMM d፣ y
+am	GyMMMd	dG MMM d–d፣ yGG MMM d፣ y – G MMM d፣ yMG MMM d – MMM d፣ yyG MMM d፣ y – MMM d፣ y
+am	GyMd	dGGGGG d/M/y – d/M/yGGGGGG d/M/y – GGGGG d/M/yMG y-MM-dd – y-MM-ddyGGGGG d/M/y – d/M/y
+am	M	MM–M
+am	MEd	dE d/M – E d/MME፣ d/M – E፣ d/M
+am	MMM	MMMM–MMM
+am	MMMEd	dE d – E d፣ MMMMMMM d, E – MMM d, E
+am	Md	dd–d/MMd/M – d/M
+am	fallback	{0} – {1}
+am	h	ah a – h ahh – h a
+am	hm	ah:mm a – h:mm ahh:mm – h:mm am
+am	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+am	hv	ah a – h a vhh – h a v
+am	yM	MM/y – M/yy
+am	yMEd	dy-MM-dd, E – y-MM-dd, EME d/M/ – E d/M፣ yyE፣ d/M/y – E፣ d/M/y
+am	yMMM	MMMM–MMM፣ yyMMM y – MMM y
+am	yMMMEd	dE MMM d – E MMM d፣ yMyE፣ MMM d፣ y – E፣ MMM d፣ y
+am	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+am	yMMMd	dMMM d–d፣ yMMMM d – MMM d፣ yyMMM d፣ y – MMM d፣ y
+am	yMd	dd/M/y – d/M/yMy
+ar	Gy	Gy G – y Gyy – y G
+ar	GyM	GMM-y GGGG – MM-y GGGGMMM-y – MM-y GGGGy
+ar	GyMEd	dE, dd-MM-y – E, dd-MM-y GGGGGE, dd-MM-y GGGG – E, dd-MM-y GGGGME, dd-MM-y – E, dd-MM-y GGGGy
+ar	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+ar	GyMMMEd	dE, d MMM – E, d MMM y GGE, d MMM y G – E, d MMM y GME, d MMM – E, d MMM y GyE, d MMM y – E, d MMM y G
+ar	GyMMMd	dd–d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+ar	GyMd	dd-MM-y – d-MM-y GGGGGdd-MM-y GGGG – dd-MM-y GGGGMdd-MM-y – dd-MM-y GGGGy
+ar	M	MM–M
+ar	MEd	dE، d‏/M – E، d‏/MM
+ar	MMM	MMMM–MMM
+ar	MMMEd	dE، d – E، d MMMME، d MMM – E، d MMM
+ar	MMMM	MLLLL–LLLL
+ar	MMMd	dd–d MMMMd MMM – d MMM
+ar	Md	dd‏/M – d‏/MM
+ar	fallback	{0} – {1}
+ar	glue/full	{1}، {0}
+ar	glue/long	{1}، {0}
+ar	glue/medium	{1}، {0}
+ar	glue/short	{1}، {0}
+ar	yM	MM‏/y – M‏/yy
+ar	yMEd	dE، dd‏/MM‏/y – E، dd‏/MM‏/yME، d‏/M‏/y – E، d‏/M‏/yy
+ar	yMMM	MMMM – MMM yyMMM y – MMM y
+ar	yMMMEd	dE، d – E، d MMM، yME، d MMM – E، d MMM، yyE، d MMM y – E، d MMM y
+ar	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+ar	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+ar	yMd	dd‏/M‏/y – d‏/M‏/yMy
+as	Bh	Bh B – h Bhh – h B
+as	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+as	Gy	GG y – G yyG y – y
+as	GyM	GGGGGG M/y – GGGGG M/yMG M/y – M/yyGGGGG M/y – M/y
+as	GyMEd	dGGGGG E, d/M/y – E, d/M/yGGGGGG E, d/M/y – GGGGG E, d/M/yMGGGGG E, d/M/y – E, d/M/yy
+as	GyMMM	GG MMM y – G MMM yMG MMM – MMM yyG MMM y – MMM y
+as	GyMMMEd	dG E, d MMM – E, d MMM, yGG E, d MMM, y – G E, d MMM, yMG E, d MMM – E, d MMM, yyG E, d MMM, y – E, d MMM, y
+as	GyMMMd	dG d – d MMM, yGG d MMM, y – G d MMM, yMG d MMM – d MMM, yyG d MMM, y – d MMM, y
+as	GyMd	dGGGGG d/M/y – d/M/yGGGGGG d/M/y – GGGGG d/M/yMGGGGG d/M/y – d/M/yy
+as	MEd	dE, dd-MM – E, dd-MMM
+as	MMMEd	dE, d MMM – E, d MMMM
+as	MMMd	dd – d MMMMd MMM – d MMM
+as	Md	ddd-MM – dd-MMM
+as	fallback	{0} – {1}
+as	h	aa h – a hha h–h
+as	hm	aa h:mm – a h:mmha h:mm–h:mmm
+as	hmv	aa h:mm – a h:mm vha h:mm–h:mm vm
+as	hv	aa h – a h vha h–h v
+as	yM	MMM-y – MM-yy
+as	yMEd	ddd-MM-y, E – dd-MM-yMy
+as	yMMM	MMMM–MMM yyMMM y – MMM y
+as	yMMMEd	dE, d MMM y – E, d MMMMyE, d MMM y – d MMM y
+as	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+as	yMMMd	dd–d MMM yMd MMM y – d MMMyd MMM y – d MMM y
+as	yMd	ddd-MM-y – dd-MM-yMy
+ast	H	HHH – HH
+ast	Hm	HHH:mm – HH:mmm
+ast	Hmv	HHH:mm – HH:mm vm
+ast	Hv	HHH – HH v
+ast	M	MM – M
+ast	MEd	dE, dd – E, dd/MMME, dd/MM – E, dd/MM
+ast	MMM	MLLL – LLL
+ast	MMMEd	dE, d MMM – E, d MMMM
+ast	MMMd	dd – d MMMMd/MM – d/MM
+ast	Md	ddd – dd/MMMdd/MM – dd/MM
+ast	d	dd – d
+ast	glue/full	{1}, {0}
+ast	glue/long	{1}, {0}
+ast	glue/medium	{1}, {0}
+ast	h	ah a – h ahh – h a
+ast	hm	ah:mm a – h:mm ahh:mm – h:mm am
+ast	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+ast	hv	ah a – h a vhh – h a v
+ast	y	yy – y
+ast	yM	MMM – MM/yyMM/y – MM/y
+ast	yMEd	dE, d/M/y – E, d/M/yMy
+ast	yMMM	MMMM – MMM yyMMM y – MMM y
+ast	yMMMEd	dE, d MMM – E, d MMM 'de' yMyE, d MMM 'de' y – E, d MMM 'de' y
+ast	yMMMM	MLLLL – LLLL 'de' yyLLLL 'de' y – LLLL 'de' y
+ast	yMMMd	dd – d MMM 'de' yMd MMM – d MMM 'de' yyd MMM 'de' y – d MMM 'de' y
+ast	yMd	dd/M/y – d/M/yMy
+az	Bh	BB h – B hhB h–h
+az	Bhm	BB h:mm–B h:mmhB h:mm–h:mmm
+az	GyM	GGGGGG MM.y – GGGGG MM.yMGGGGG MM.y – MM.yy
+az	GyMEd	dGGGGG dd.MM.y, E – dd.MM.y, EGGGGGG dd.MM.y, E – GGGGG dd.MM.y, EMGGGGG dd.MM.y, E – dd.MM.y, Ey
+az	GyMMM	GG MMM y – G MMM yMG MMM – MMM yyG MMM y – MMM y
+az	GyMMMEd	dG d MMM, E – d MMM, E, yGG d MMM y, E – d MMM y, EMG d MMM, E – d MMM y, EyG d MMM y, E – d MMM y, E
+az	GyMMMd	dG d – d MMM yGG d MMM y – G d MMM yMG d MMM – d MMM yyG d MMM y – d MMM y
+az	GyMd	dGGGGG dd.MM.y – dd.MM.yGGGGGG dd.MM.y – GGGGG dd.MM.yMGGGGG dd.MM.y – dd.MM.yy
+az	MEd	ddd.MM, E – dd.MM, EM
+az	MMMEd	dd MMM, E – d MMM, EM
+az	MMMd	dd–d MMMMd MMM – d MMM
+az	Md	ddd.MM – dd.MMM
+az	hm	ah:mm a – h:mm ahh:mm–h:mm am
+az	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+az	yM	MMM.y – MM.yy
+az	yMEd	ddd.MM.y, E – dd.MM.y, EMy
+az	yMMM	MMMM–MMM yyMMM y – MMM y
+az	yMMMEd	dE, d MMM – E, d MMM yME, d MMM – E, d MMM yyd MMM y, E – d MMM y, E
+az	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+az	yMMMd	dd – d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+az	yMd	ddd.MM.y – dd.MM.yMy
+az-Cyrl	MEd	ddd.MM, E – dd.MM, EM
+az-Cyrl	MMMEd	dd MMM, E – d MMM, EM
+az-Cyrl	MMMd	dd–d MMMMd MMM – d MMM
+az-Cyrl	Md	ddd.MM – dd.MMM
+az-Cyrl	yM	MMM.y – MM.yy
+az-Cyrl	yMEd	ddd.MM.y, E – dd.MM.y, EMy
+az-Cyrl	yMMM	MMMM – MMM yyy MMM – y MMM
+az-Cyrl	yMMMEd	dd MMM y, E – d MMM, EMyd MMM y, E – d MMM y, E
+az-Cyrl	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+az-Cyrl	yMMMd	dy MMM d–dMd MMM y – d MMMyd MMM y – d MMM y
+az-Cyrl	yMd	ddd.MM.y – dd.MM.yMy
+ba	Bh	Bh B – h Bhh–h B
+ba	Bhm	Bh:mm B – h:mm Bhh:mm–h:mm Bm
+ba	Gy	GG y 'й'. – G y 'й'.yG y – y 'йй'.
+ba	GyM	GG y.MM – G y.MMMG MM.y – MM.yy
+ba	GyMEd	dG dd.MM.y, E – dd.MM.y, EGG dd.MM.y, E – G dd.MM.y, EMG dd.MM.y, E – dd.MM.y, Ey
+ba	GyMMM	GMMM, G y 'й'. – MMM, G y 'й'.MMMM–MMM, G y 'й'.yMMM, G y 'й'. – MMM, G y 'й'.
+ba	GyMMMEd	dd MMM, E, G y 'й'. – d MMM, E, G y 'й'.GMd MMM, E – d MMM, E, G y 'й'.yd MMM, E, G y 'й'. – d MMM, E, G y 'й'.
+ba	GyMMMd	dd–d MMM, G y 'й'.Gd MMM, G y 'й'. – d MMM, G y 'й'.Md MMM – d MMM, G y 'й'.yd MMM, G y 'й'. – d MMM, G y 'й'.
+ba	GyMd	dG dd.MM.y – dd.MM.yGG dd.MM.y – G dd.MM.yMG dd.MM.y – dd.MM.yy
+ba	MEd	ddd.MM, E – dd.MM, EM
+ba	MMMEd	dd MMM, E – d MMM, EM
+ba	MMMd	dd–d MMMMd MMM – d MMM
+ba	Md	ddd.MM – dd.MMM
+ba	fallback	{0} – {1}
+ba	glue/full	{1}, {0}
+ba	glue/long	{1}, {0}
+ba	glue/medium	{1}, {0}
+ba	glue/short	{1}, {0}
+ba	h	ah a – h ahh–h a
+ba	hm	ah:mm a – h:mm ahh:mm–h:mm am
+ba	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+ba	hv	ah a – h a vhh–h a v
+ba	yM	MMM.y – MM.yy
+ba	yMEd	ddd.MM.y, E – dd.MM.y, EMy
+ba	yMMM	MMMM–MMM, y 'й'.yy 'й'., MMM – y 'й'., MMM
+ba	yMMMEd	dd MMM, E – d MMM, E, y 'й'.Md MMM, E, – d MMM, E, y 'й'.yd MMM, E, y 'й'. – d MMM, E, y 'й'.
+ba	yMMMM	MMMMM–MMMM, y 'й'.yMMMM, y 'й'. – MMMM, y 'й'.
+ba	yMMMd	dd–d MMM, y 'й'.Md MMM – d MMM, y 'й'.yd MMM, y 'й'. – d MMM, y 'й'.
+ba	yMd	ddd.MM.y – dd.MM.yMy
+bal	fallback	{1} - {0}
+be	Bh	Bh B – h Bhh – h B
+be	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+be	Gy	Gy G – y Gyy – y G
+be	GyM	GM.y GGGGG – M.y GGGGGMM.y – M.y GGGGGy
+be	GyMEd	dE, d.M.y – E, d.M.y GGGGGGE, d.M.y GGGGG – E, d.M.y GGGGGME, d.M.y – E, d.M.y GGGGGy
+be	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+be	GyMMMEd	dE, d MMM – E, d MMM, y GGE, d MMM, y G – E, d MMM, y GME, d MMM – E, d MMM, y GyE, d MMM, y – E, d MMM, y G
+be	GyMMMd	dd – d MMM, y GGd MMM, y G – d MMM, y GMd MMM – d MMM, y Gyd MMM, y – d MMM, y G
+be	GyMd	dd.M.y – d.M.y GGGGGGd.M.y GGGGG – d.M.y GGGGGMd.M.y – d.M.y GGGGGy
+be	Hm	HHH.mm–HH.mmm
+be	Hmv	HHH.mm–HH.mm vm
+be	M	MM–M
+be	MEd	dE, d.M – E, d.MM
+be	MMMEd	dE, d – E, d MMMME, d MMM – E, d MMM
+be	MMMd	dd–d MMMMd MMM – d MMM
+be	Md	dd.M – d.MM
+be	fallback	{0} – {1}
+be	glue/full	{1}, {0}
+be	glue/long	{1}, {0}
+be	glue/medium	{1}, {0}
+be	glue/short	{1}, {0}
+be	h	ah a – h ahh–h a
+be	hm	ah:mm a – h:mm ahh:mm–h:mm am
+be	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+be	hv	ah a – h a vhh–h a v
+be	yM	MM.y – M.yy
+be	yMEd	dE, d.M.y – E, d.M.yMy
+be	yMMM	MLLL–LLL yyLLL y – LLL y
+be	yMMMEd	dE, d – E, d MMM yME, d MMM – E, d MMM yyE, d MMM y – E, d MMM y
+be	yMMMM	MLLLL–LLLL yyLLLL y – LLLL y
+be	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+be	yMd	dd.M.y – d.M.yMy
+bg	Bh	Bh B – h Bhh – h B
+bg	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+bg	Gy	Gy G – y Gyy – y G
+bg	GyM	GMM.y GGGGG – MM.y GGGGGMMM.y – MM.y GGGGGy
+bg	GyMEd	dE, dd.MM.y – E, dd.MM.y GGGGGGE, dd.MM.y GGGGG – E, dd.MM.y GGGGGME, dd.MM.y – E, dd.MM.y GGGGGy
+bg	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+bg	GyMMMEd	dE, d MMM – E, d MMM y GGE, d MMM y G – E, d MMM y GME, d MMM – E, d MMM y GyE, d MMM y – E, d MMM y G
+bg	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+bg	GyMd	ddd.MM.y – dd.MM.y GGGGGGdd.MM.y GGGGG – dd.MM.y GGGGGMdd.MM.y – dd.MM.y GGGGGy
+bg	H	HH – H 'ч'.
+bg	Hm	HH:mm 'ч'. – H:mm 'ч'.m
+bg	Hmv	HH:mm 'ч'. – H:mm 'ч'. vm
+bg	Hv	HH – H 'ч'. v
+bg	M	MM – M
+bg	MEd	dE, d.MM – E, d.MMM
+bg	MMM	MMM – MM
+bg	MMMEd	dE, d.MM – E, d.MMM
+bg	MMMM	MLLLL – LLLL
+bg	MMMMEd	dE, d MMMM – E, d MMMMM
+bg	MMMMd	dd – d MMMMMd MMMM – d MMMM
+bg	MMMd	dd.MM – d.MMM
+bg	Md	dd.MM – d.MMM
+bg	d	dd – d
+bg	fallback	{0} – {1}
+bg	glue/full	{1}, {0}
+bg	glue/long	{1}, {0}
+bg	glue/medium	{1}, {0}
+bg	glue/short	{1}, {0}
+bg	h	ah 'ч'. a – h 'ч'. ahh 'ч'. – h 'ч'. a
+bg	hm	ah:mm 'ч'. a – h:mm 'ч'. ahh:mm 'ч'. – h:mm 'ч'. am
+bg	hmv	ah:mm 'ч'. a – h:mm 'ч'. a vhm
+bg	hv	ah 'ч'. a – h 'ч'. a vhh 'ч'. – h 'ч'. a v
+bg	y	yy – y 'г'.
+bg	yM	MMM.y 'г'. – MM.y 'г'.y
+bg	yMEd	dE, d.MM – E, d.MM.y 'г'.MyE, d.MM.y 'г'. – E, d.MM.y 'г'.
+bg	yMMM	MMM.y 'г'. – MM.y 'г'.y
+bg	yMMMEd	dE, d.MM – E, d.MM.y 'г'.MyE, d.MM.y 'г'. – E, d.MM.y 'г'.
+bg	yMMMM	MMMMM – MMMM y 'г'.yMMMM y 'г'. – MMMM y 'г'.
+bg	yMMMMEd	dE, d MMMM – E, d MMMM y 'г'.MyE, d MMMM y 'г'. – E, d MMMM y 'г'.
+bg	yMMMMd	dd – d MMMM y 'г'.Md MMMM – d MMMM y 'г'.yd MMMM y 'г'. – d MMMM y 'г'.
+bg	yMMMd	dd.MM – d.MM.y 'г'.Myd.MM.y 'г'. – d.MM.y 'г'.
+bg	yMd	dd.MM – d.MM.y 'г'.Myd.MM.y 'г'. – d.MM.y 'г'.
+bho	fallback	{0} – {1}
+blo	Gy	Gy G – y Gyy – y G
+blo	GyM	GM/y G – M/y GMM/y – M/y Gy
+blo	GyMEd	dE, M/d/y – E, M/d/y GGE, M/d/y G – E, M/d/y GME, M/d/y – E, M/d/y Gy
+blo	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+blo	GyMMMEd	dE, MMM d – E, MMM d y GGE, MMM d y G – E, MMM d y GME, MMM d – E, MMM d y GyE, MMM d y – E, MMM d y G
+blo	GyMMMd	dMMM d – d y GGMMM d y G – MMM d y GMMMM d – MMM d y GyMMM d y – MMM d y G
+blo	GyMd	dM/d/y – M/d/y GGM/d/y G – M/d/y GMM/d/y – M/d/y Gy
+blo	H	HHH – HH
+blo	Hm	HHH:mm – HH:mmm
+blo	Hmv	HHH:mm – HH:mm vm
+blo	Hv	HHH – HH v
+blo	M	MM – M
+blo	MEd	dE, M/d – E, M/dM
+blo	MMM	MMMM – MMM
+blo	MMMEd	dE, MMM d – E, MMM dM
+blo	MMMd	dMMM d – dMMMM d – MMM d
+blo	Md	dM/d – M/dM
+blo	d	dd – d
+blo	fallback	{0} halɩ {1}
+blo	glue/full	{1}, {0}
+blo	glue/long	{1}, {0}
+blo	glue/medium	{1}, {0}
+blo	glue/short	{1}, {0}
+blo	h	ah a – h ah
+blo	hm	ah:mm a – h:mm ahh:mm a – h:mm am
+blo	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+blo	hv	ah a – h a vhh a – h a v
+blo	y	yy – y
+blo	yM	MM/y – M/yy
+blo	yMEd	dE, M/d/y – E, M/d/yMy
+blo	yMMM	MMMM – MMM yyMMM y – MMM y
+blo	yMMMEd	dE, MMM d – E, MMM d yMyE, MMM d y – E, MMM d y
+blo	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+blo	yMMMd	dMMM d – d yMMMM d – MMM d yyMMM d y – MMM d y
+blo	yMd	dM/d/y – M/d/yMy
+bn	Gy	Gy G – y Gyy – y G
+bn	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
+bn	GyMEd	dE, d/M/y – E, d/M/y GGGGGGE, d/M/y GGGGG – E, d/M/y GGGGGMyE, d/M/y – E, d/M/y GGGGG
+bn	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+bn	GyMMMEd	dE, d MMM – E, d MMM, y GGE, d MMM, y G – E, d MMM, y GME, d MMM – E, d MMM, y GyE, d MMM, y – E, d MMM, y G
+bn	GyMMMd	dd – d MMM, y GGd MMM, y G – d MMM, y GMd MMM – d MMM, y Gyd MMM, y – d MMM, y G
+bn	GyMd	dd/M/y – d/M/y GGGGGGd/M/y GGGGG – d/M/y GGGGGMd/M/y – d/M/y GGGGGy
+bn	M	MM–M
+bn	MEd	dE, d/M – E, d/MM
+bn	MMM	MMMM – MMM
+bn	MMMEd	dE, d MMM – E, d MMMM
+bn	MMMd	dd–d MMMMd MMM – d MMM
+bn	Md	dd/M – d/MM
+bn	fallback	{0} – {1}
+bn	yM	MM/y – M/yy
+bn	yMEd	dE, d/M/y – E, d/M/yMy
+bn	yMMM	MMMM–MMM yyMMM y – MMM y
+bn	yMMMEd	dE, d MMM – E, d MMM, yMyE, d MMM, y – E, d MMM, y
+bn	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+bn	yMMMd	dd–d MMM, yMd MMM – d MMM, yyd MMM, y – d MMM, y
+bn	yMd	dd/M/y – d/M/yMy
+br	Gy	Gy G – y Gyy – y G
+br	GyM	GMM/y G – MM/y GMMM/y – MM/y Gy
+br	GyMEd	dE dd/MM/y – E dd/MM/y GGE dd/MM/y G – E dd/MM/y GME dd/MM/y – E dd/MM/y Gy
+br	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+br	GyMMMEd	dE d MMM – E d MMM y GGE d MMM y G – E d MMM y GME d MMM – E d MMM y GyE d MMM y – E d MMM y G
+br	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+br	GyMd	ddd/MM/y – dd/MM/y GGdd/MM/y G – dd/MM/y GMdd/MM/y – dd/MM/y Gy
+br	MEd	dE dd/MM – E dd/MMM
+br	MMMEd	dE d MMM – E d MMMM
+br	MMMd	dd–d MMMMd MMM – d MMM
+br	Md	ddd/MM – dd/MMM
+br	glue/full	{1}, {0}
+br	glue/long	{1}, {0}
+br	glue/medium	{1}, {0}
+br	hm	ah:mm a – h:mm ahh:mm–h:mm am
+br	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+br	yM	MMM/y – MM/yy
+br	yMEd	dE dd/MM/y – E dd/MM/yMy
+br	yMMM	MMMM – MMM yyMMM y – MMM y
+br	yMMMEd	dE d MMM – E d MMM yMyE d MMM y – E d MMM y
+br	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+br	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+br	yMd	ddd/MM/y – dd/MM/yMy
+brx	Bh	BBनि h – Bनि hhB नि h–h
+brx	Bhm	BB नि h:mm – B नि h:mmhB नि h:mm–h:mmm
+brx	GyM	GG M/y – G M/yMG M/y – M/yy
+brx	GyMEd	dG d/M/y, E – G d/M/y, EGG d/M/y, E – G d/My, EMG d/M/y E – G d/M/y, EyG d/M/y, E – d/My, E
+brx	GyMMM	GG y MMM – G y MMMMG y MMM–MMMyG y MMM–y MMM
+brx	GyMMMEd	dG y, d MMM, E– d MMM, EGG y, d MMM, E – G y, d MMM, EMG y, d MMM, E – d MMM Eyd MMM y, E–d MMM y, E G
+brx	GyMMMd	dG y, MMM d–dGG y, MMM d – G y, MMM dMG y, MMM d – MMM dyG y, MMM d – y, MMM d
+brx	GyMd	dG d/M/y – d/M/yGG d/M/y – G d/M/yMG d/M/y – d/M/yy
+brx	H	HHH – HH
+brx	Hm	HHH:mm – HH:mmm
+brx	Hmv	HHH:mm – HH:mm vm
+brx	Hv	HHH – HH v
+brx	M	MM–M
+brx	MEd	dd/M, E –d/M, EMd/M, E – d/M, E
+brx	MMM	MMMM – MMM
+brx	MMMEd	dd MMM, E – d MMM, EM
+brx	MMMd	dd–d MMMMd MMM – d MMM
+brx	Md	dd/M – d/MM
+brx	glue/full	{1}, {0}
+brx	glue/long	{1}, {0}
+brx	glue/medium	{1}, {0}
+brx	glue/short	{1}, {0}
+brx	h	aa नि h–a नि hha नि h–h
+brx	hm	aa h:mm – a h:mmha नि h:mm–h:mmma h:mm – h:mm
+brx	hmv	aa h:mm – a h:mm vha h:mm – h:mm vma h:mm–h:mm v
+brx	hv	aa h– a h vha h–h v
+brx	yM	MM/y–M/yy
+brx	yMEd	dd/M/y, E – d/M/y, EMy
+brx	yMMMEd	dy, d MMM, E– d MMM, EMd MMM, y, E – d MMM, y, Eyd MMM, y, E – d MMM, y,E
+brx	yMMMd	dy, d–d MMMMy, d MMM– d MMMyy, MMM d – y, MMM d
+brx	yMd	dd/M/y–d/M/yMy
+bs	Bh	Bh B – h Bhh – h B
+bs	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+bs	Gy	Gy. G – y. Gyy–y. G
+bs	GyM	GM. y. G – M. y. GMM. y – M. y. Gy
+bs	GyMEd	dE, d. M. y – E, d. M. y. GGE, d. M. y. G – E, d. M. y. GME, d. M. y – E, d. M. y. Gy
+bs	GyMMM	GMMM y. G – MMM y. GMMMM – MMM y. GyMMM y – MMM y. G
+bs	GyMMMEd	dE, d. MMM – E, d. MMM y. GGG y MMM d, E – G y MMM d, EMG y MMM d, E – MMM d, EyG y MMM d, E – y MMM d, E
+bs	GyMMMd	dd–d. MMM y. GGd. MMM y. G – d. MMM y. GMd. MMM – d. MMM y. Gyd. MMM y – d. MMM y. G
+bs	GyMd	dd. M. y – d. M. y. GGd. M. y. G – d. M. y. GMd. M. y – d. M. y. Gy
+bs	H	HHH – HH'h'
+bs	Hm	HHH:mm – HH:mmm
+bs	Hmv	HHH:mm – HH:mm vm
+bs	Hv	HHH – HH 'h' v
+bs	M	MM–M.
+bs	MEd	dE, d. M – E, d. M.ME, d. M – E, d. M.
+bs	MMMEd	dE, d – E, d. MMMME, d. MMM – E, d. MMM
+bs	MMMd	dd–d. MMMMd. MMM – d. MMM
+bs	Md	dd. M – d. M.M
+bs	d	dd–d.
+bs	glue/full	{1}, {0}
+bs	glue/long	{1}, {0}
+bs	hm	ah:mm a – h:mm ahh:mm – h:mm am
+bs	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+bs	hv	ah a – h a vhh – h 'h' a v
+bs	yM	MM. y – M. y.y
+bs	yMEd	dE, d. M. y – E, d. M. y.My
+bs	yMMM	MLLL – LLL y.yLLL y – LLL y.
+bs	yMMMEd	dE, d – E, d. MMM y.ME, d. MMM – E, d. MMM y.yE, d. MMM y – E, d. MMM y.
+bs	yMMMM	MLLLL – LLLL y.yLLLL y – LLLL y.
+bs	yMMMd	dd–d. MMM y.Md. MMM – d. MMM y.yd. MMM y – d. MMM y.
+bs	yMd	dd. M. y – d. M. y.My
+bs-Cyrl	M	MM–M
+bs-Cyrl	MEd	dE, d.M – E, d.MM
+bs-Cyrl	MMM	MMMM–MMM
+bs-Cyrl	MMMEd	dE, dd. – E, dd. MMMME, dd. MMM – E, dd. MMM
+bs-Cyrl	MMMd	ddd.–dd. MMMMdd. MMM – dd. MMM
+bs-Cyrl	Md	dd.M – d.MM
+bs-Cyrl	h	ahh a – hh ahhh–hh a
+bs-Cyrl	hm	ahh:mm a – hh:mm ahhh:mm–hh:mm am
+bs-Cyrl	hmv	ahh:mm a – hh:mm a vhhh:mm–hh:mm a vm
+bs-Cyrl	hv	ahh a – hh a vhhh–hh a v
+bs-Cyrl	yM	MMM.–MM. y.yMM.y. – MM.y.
+bs-Cyrl	yMEd	dE, d.M.y. – E, d.M.y.My
+bs-Cyrl	yMMM	MMMM–MMM y.yMMM y. – MMM y.
+bs-Cyrl	yMMMEd	dE, dd. – E, dd. MMM y.ME, dd. MMM – E, dd. MMM y.yE, dd. MMM y. – E, dd. MMM y.
+bs-Cyrl	yMMMM	MMMMM–MMMM y.yMMMM y. – MMMM y.
+bs-Cyrl	yMMMd	ddd.–dd. MMM y.Mdd. MMM – dd. MMM y.ydd. MMM y. – dd. MMM y.
+bs-Cyrl	yMd	dd.M.y. – d.M.y.My
+bua	GyMMMEd	dG y MM 'һарын' d, E – MM 'һарын' d, EGG y MM 'һарын' d, E – G y MM 'һарын' d, EMG y MM 'һарын' d, E – MM 'һарын' d, EyG y MM 'һарын' d, E – y MM 'һарын' d, E
+bua	GyMMMd	dG y MM 'һарын' d–dGG y MM 'һарын' d – G y MM 'һарын' dMG y MM 'һарын' d – MM 'һарын' dyG y MM 'һарын' d – y MM 'һарын' d
+bua	MMMEd	dMM 'һарын' d, E – MM 'һарын' d, EM
+bua	MMMd	dMM 'һарын' d – dMMM 'һарын' d – MM 'һарын' d
+bua	fallback	{0} – {1}
+bua	yMMM	My MMM – MMMyy MMM – y MMM
+bua	yMMMEd	dy 'оной' MM 'һарын' d, E – y 'оной' MM 'һарын' d, EME, MM 'һарын' d – E, MM 'һарын' d, yyE, MM 'һарын' d, y – E, MM 'һарын' d, y
+bua	yMMMM	My 'оной' MMMM – MMMMyy 'оной' MMMM – y 'оной' MMMM
+bua	yMMMd	dy 'оной' MMM d – dMy 'оной' MM 'һарын' d – MM 'һарын' dyy 'оной' MMMM d – y 'оной' MMMM d
+ca	Gy	Gy G – y Gyy–y G
+ca	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
+ca	GyMEd	dE, d/M/y – E, d/M/y GGGGGGE, d/M/y GGGGG – E, d/M/y GGGGGME, d/M/y – E, d/M/y GGGGGy
+ca	GyMMM	GLLL y G – LLL y GMLLL – LLL y GyLLL y – LLL y G
+ca	GyMMMEd	dE, d MMM – E, d MMM, y GGE, d MMM, y G – E, d MMM, y GME, d MMM – E, d MMM, y GyE, d MMM, y – E, d MMM, y G
+ca	GyMMMd	dd–d LLL, y GGd MMM, y G – d MMM, y GMd MMM – d MMM, y Gyd MMM, y – d MMM, y G
+ca	GyMd	dd/M/y – d/M/y GGGGGGd/M/y GGGGG – d/M/y GGGGGMd/M/y – d/M/y GGGGGy
+ca	H	HH–H
+ca	Hm	HH:mm–H:mmm
+ca	Hmv	HH:mm–H:mm vm
+ca	Hv	HH–H v
+ca	M	MM–M
+ca	MEd	dE, d/M – E, d/MM
+ca	MMM	MLLL – LLL
+ca	MMMEd	dE, d – E, d MMMME, d MMM – E, d MMM
+ca	MMMd	dd–d MMMMd MMM – d MMM
+ca	Md	dd/M – d/MM
+ca	glue/full	{1}, {0}
+ca	glue/long	{1}, {0}
+ca	glue/medium	{1}, {0}
+ca	hm	ah:mm a – h:mm ahh:mm–h:mm am
+ca	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+ca	yM	MM/y – M/yy
+ca	yMEd	dE, d/M/y – E, d/M/yMy
+ca	yMMM	MLLL–LLL 'del' yyLLL y – LLL y
+ca	yMMMEd	dE, d – E, d MMM yME, d MMM – E, d MMM yyE, d MMM y – E, d MMM y
+ca	yMMMM	MLLLL–LLLL 'del' yyLLLL 'del' y – LLLL 'del' y
+ca	yMMMMEd	dE, d – E, d MMMM 'del' yME, d MMMM – E, d MMMM 'del' yyE, d MMMM 'del' y – E, d MMMM 'del' y
+ca	yMMMMd	dd–d MMMM 'del' yMd MMMM – d MMMM 'del' yyd MMMM 'del' y – d MMMM 'del' y
+ca	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+ca	yMd	dd/M/y – d/M/yMy
+ccp	M	MM–M
+ccp	MEd	dE, d/M – E, d/MM
+ccp	MMM	MMMM – MMM
+ccp	MMMEd	dE, d MMM – E, d MMMM
+ccp	MMMd	dd–d MMMMd MMM – d MMM
+ccp	Md	dd/M – d/MM
+ccp	fallback	{0} – {1}
+ccp	yM	MM/y – M/yy
+ccp	yMEd	dE, d/M/y – E, d/M/yMy
+ccp	yMMM	MMMM–MMM yyMMM y – MMM y
+ccp	yMMMEd	dE, d MMM – E, d MMM, yMyE, d MMM, y – E, d MMM, y
+ccp	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+ccp	yMMMd	dd–d MMM, yMd MMM – d MMM, yyd MMM, y – d MMM, y
+ccp	yMd	dd/M/y – d/M/yMy
+ceb	Gy	Gy G – y Gyy – y G
+ceb	GyM	GM/y G – M/y GMM/y – M/y Gy
+ceb	GyMEd	dE, M/d/y – E, M/d/y GGE, M/d/y G – E, M/d/y GME, M/d/y – E, M/d/y Gy
+ceb	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+ceb	GyMMMEd	dE, MMM d – E, MMM d, y GGE, MMM d, y G – E, MMM d, y GME, MMM d – E, MMM d, y GyE, MMM d, y – E, MMM d, y G
+ceb	GyMMMd	dMMM d – d, y GGMMM d, y G – MMM d, y GMMMM d – MMM d, y GyMMM d, y – MMM d, y G
+ceb	GyMd	dM/d/y – M/d/y GGM/d/y G – M/d/y GMM/d/y – M/d/y Gy
+ceb	H	HHH – HH
+ceb	Hm	HHH:mm – HH:mmm
+ceb	Hmv	HHH:mm – HH:mm vm
+ceb	Hv	HHH – HH v
+ceb	M	MM – M
+ceb	MEd	dE, M/d – E, M/dM
+ceb	MMM	MMMM – MMM
+ceb	MMMEd	dE, MMM d – E, MMM dM
+ceb	MMMd	dMMM d – dMMMM d – MMM d
+ceb	Md	dM/d – M/dM
+ceb	d	dd – d
+ceb	glue/full	{1}, {0}
+ceb	glue/long	{1}, {0}
+ceb	glue/medium	{1}, {0}
+ceb	glue/short	{1}, {0}
+ceb	h	ah a – h ahh – h a
+ceb	hm	ah:mm a – h:mm ahh:mm – h:mm am
+ceb	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+ceb	hv	ah a – h a vhh – h a v
+ceb	y	yy – y
+ceb	yM	MM/y – M/yy
+ceb	yMEd	dE, M/d/y – E, M/d/yMy
+ceb	yMMM	MMMM – MMM yyMMM y – MMM y
+ceb	yMMMEd	dE, MMM d – E, MMM d, yMyE, MMM d, y – E, MMM d, y
+ceb	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+ceb	yMMMd	dMMM d – d, yMMMM d – MMM d, yyMMM d, y – MMM d, y
+ceb	yMd	dM/d/y – M/d/yMy
+chr	Bh	Bh B – h Bhh – h B
+chr	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+chr	Gy	Gy G – y Gy
+chr	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
+chr	GyMEd	dE, M/d/y – E, M/d/y GGGGGGE, M/d/y GGGGG – E, M/d/y GGGGGME, M/d/y – E, M/d/y GGGGGy
+chr	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+chr	GyMMMEd	dE, MMM d – E, MMM d, y GGE, MMM d, y G – E, MMM d, y GME, MMM d – E, MMM d, y GyE, MMM d, y – E, MMM d, y G
+chr	GyMMMd	dMMM d – d, y GGMMM d, y G – MMM d, y GMMMM d – MMM d, y GyMMM d, y – MMM d, y G
+chr	GyMd	dM/d/y – M/d/y GGGGGGM/d/y GGGGG – M/d/y GGGGGMM/d/y – M/d/y GGGGGy
+chr	H	HHH – HH
+chr	Hm	HHH:mm – HH:mmm
+chr	Hmv	HHH:mm – HH:mm vm
+chr	Hv	HHH – HH v
+chr	M	MM – M
+chr	MEd	dE, M/d – E, M/dM
+chr	MMM	MMMM – MMM
+chr	MMMEd	dE, MMM d – E, MMM dM
+chr	MMMd	dMMM d – dMMMM d – MMM d
+chr	Md	dM/d – M/dM
+chr	d	dd – d
+chr	fallback	{0} – {1}
+chr	glue/full	{1}, {0}
+chr	glue/long	{1}, {0}
+chr	glue/medium	{1}, {0}
+chr	glue/short	{1}, {0}
+chr	h	ah a – h ahh – h a
+chr	hm	ah:mm a – h:mm ahh:mm – h:mm am
+chr	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+chr	hv	ah a – h a vhh – h a v
+chr	y	yy – y
+chr	yM	MM/y – M/yy
+chr	yMEd	dE, M/d/y – E, M/d/yMy
+chr	yMMM	MMMM – MMM yyMMM y – MMM y
+chr	yMMMEd	dE, MMM d – E, MMM d, yMyE, MMM d, y – E, MMM d, y
+chr	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+chr	yMMMd	dMMM d – d, yMMMM d – MMM d, yyMMM d, y – MMM d, y
+chr	yMd	dM/d/y – M/d/yMy
+ckb	fallback	{0} – {1}
+cs	Gy	Gy G – y Gyy–y G
+cs	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
+cs	GyMEd	dE d. M. y – E d. M. y GGGGGGE d. M. y GGGGG – E d. M. y GGGGGME d. M. y – E d. M. y GGGGGy
+cs	GyMMM	GLLLL y G – LLLL y GMLLLL–LLLL y GyLLLL y – LLLL y G
+cs	GyMMMEd	dE d. M. – E d. M. y GGE d. M. y G – E d. M. y GME d. M. – E d. M. y GyE d. M. y – E d. M. y G
+cs	GyMMMd	dd.–d. M. y GGd. M. y G – d. M. y GMd. M. – d. M. y Gyd. M. y – d. M. y G
+cs	GyMd	dd. M. y – d. M. y GGGGGGd. M. y GGGGG – d. M. y GGGGGMd. M. y – d. M. y GGGGGy
+cs	H	HH–H
+cs	Hm	HH:mm–H:mmm
+cs	Hmv	HH:mm–H:mm vm
+cs	Hmvvvv	HH:mm–H:mm, vvvvm
+cs	Hv	HH–H v
+cs	Hvvvv	HH–H, vvvv
+cs	M	MM–M
+cs	MEd	dE d. M. – E d. M.M
+cs	MMMEd	dE d. M. – E d. M.M
+cs	MMMd	dd.–d. M.Md. M. – d. M.
+cs	Md	dd. M. – d. M.M
+cs	d	dd.–d.
+cs	hm	ah:mm a – h:mm ahh:mm–h:mm am
+cs	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+cs	hmvvvv	ah:mm a – h:mm a, vvvvhh:mm–h:mm a, vvvvm
+cs	hvvvv	ah a – h a, vvvvhh–h a, vvvv
+cs	yM	MM/y – M/yy
+cs	yMEd	dE dd.MM.y – E dd.MM.yMy
+cs	yMMM	MMMM–MMM yyMMM y – MMM y
+cs	yMMMEd	dE d. M. – E d. M. yMyE d. M. y – E d. M. y
+cs	yMMMM	MLLLL–LLLL yyLLLL y – LLLL y
+cs	yMMMd	dd.–d. M. yMd. M. – d. M. yyd. M. y – d. M. y
+cs	yMd	ddd.MM.y – dd.MM.yMy
+cv	Bh	BB h – B hhB h–h
+cv	Bhm	BB h:mm – B h:mmhB h:mm–h:mmm
+cv	GyM	GG y.MM – G y.MMMG y.MM – y.MMy
+cv	GyMEd	dG y.MM.dd (E) – y.MM.dd (E)GG y.MM.dd (E) – G y.MM.dd (E)MG y.MM.dd (E) – y.MM.dd (E)y
+cv	GyMMM	GG y, MMM – G y, MMMMG y, MMM – MMMyG y, MMM – y, MMM
+cv	GyMMMEd	dG y, MMM, d, E – MMM, d, EGG y, MMM, d, E – G y, MMM, d, EMG y, MMM, d, E – MMM, d, EyG y, MMM, d, E – y, MMM, d, E
+cv	GyMMMd	dG y, MMM, d–dGG y, MMM, d – G y, MMM, dMG y, MMM, d – MMM, dyG y, MMM, d – y, MMM, d
+cv	GyMd	dG y.MM.dd – y.MM.ddGG y.MM.dd – G y.MM.ddMG y.MM.dd – y.MM.ddy
+cv	H	HHH–HH 'сех'
+cv	Hmv	HHH:mm–HH:mm (v)m
+cv	Hv	HHH–HH 'сех' (v)
+cv	M	MM–M
+cv	MEd	dMM.dd (E) – MM.dd (E)M
+cv	MMM	MMMM – MMM
+cv	MMMEd	dMMM, d, E – MMM, d, EM
+cv	MMMd	dMMM, d–dMMMM, d – MMM, d
+cv	Md	dMM.dd – MM.ddM
+cv	glue/full	{1}, {0}
+cv	glue/long	{1}, {0}
+cv	glue/medium	{1}, {0}
+cv	glue/short	{1}, {0}
+cv	h	aa h – a hha h–h
+cv	hm	aa h:mm – a h:mmha h:mm–h:mmm
+cv	hmv	aa h:mm – a h:mm (v)ha h:mm–h:mm (v)m
+cv	hv	aa h – a h (v)ha h–h (v)
+cv	yM	My.MM – y.MMy
+cv	yMEd	dy.MM.dd (E) – y.MM.dd (E)My
+cv	yMMM	My, MMM – MMMyy, MMM – y, MMM
+cv	yMMMEd	dy, MMM, d, E – MMM, d, EMyy, MMM, d, E – y, MMM, d, E
+cv	yMMMM	My, MMMM – MMMMyy, MMMM – y, MMMM
+cv	yMMMd	dy, MMM, d–dMy, MMM, d – MMM, dyy, MMM, d – y, MMM, d
+cv	yMd	dy.MM.dd – y.MM.ddMy
+cy	H	HHH – HH
+cy	Hm	HHH:mm – HH:mmm
+cy	Hmv	HHH:mm – HH:mm vm
+cy	Hv	HHH – HH v
+cy	M	MM–M
+cy	MEd	dE, d/M – E, d/MM
+cy	MMM	MMMM–MMM
+cy	MMMEd	dE, d MMM – E, d MMMM
+cy	MMMM	MLLLL–LLLL
+cy	MMMd	dd – d MMMMd MMM – d MMM
+cy	Md	dd/M – d/MM
+cy	glue/full	{1}, {0}
+cy	glue/long	{1}, {0}
+cy	h	ah a – h ahh – h a
+cy	hm	ah:mm a – h:mm ahh:mm h:mm amh:mm – h:mm a
+cy	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+cy	hv	ah a – h a vhh – h a v
+cy	yM	MM/y – M/yy
+cy	yMEd	dE, d/M/y – E, d/M/yMy
+cy	yMMM	MMMM – MMM yyMMM y – MMM y
+cy	yMMMEd	dE, d MMM – E, d MMM yMyE, d MMM y – E, d MMM y
+cy	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+cy	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM, y – d MMM y
+cy	yMd	dd/M/y – d/M/yMy
+da	Bh	Bh B–h Bhh–h B
+da	Bhm	Bh.mm B–h.mm Bhh.mm–h.mm Bm
+da	Gy	Gy G – y Gyy–y G
+da	GyM	GMM.y GGGGG–MM.y GGGGGMMM.y–MM.y GGGGGy
+da	GyMEd	dE dd.MM.y–E dd.MM.y GGGGGGE dd.MM.y GGGGG–E dd.MM.y GGGGGME dd.MM.y–E dd.MM.y GGGGGy
+da	GyMMM	GMMM y G–MMM y GMMMM–MMM y GyMMM y–MMM y G
+da	GyMMMEd	dE d. MMM–E d. MMM y GGE d. MMM y G–E d. MMM y GME d. MMM–E d. MMM y GyE d. MMM y–E d. MMM y G
+da	GyMMMd	dd.–d. MMM y GGd. MMM y G–d. MMM y GMd. MMM–d. MMM y Gyd. MMM y–d. MMM y G
+da	GyMd	ddd.MM.y–dd.MM.y GGGGGGdd.MM.y GGGGG–dd.MM.y GGGGGMdd.MM.y–dd.MM.y GGGGGy
+da	Hm	HHH.mm–HH.mmm
+da	Hmv	HHH.mm–HH.mm vm
+da	M	MM–M
+da	MEd	dE dd.MM–E dd.MMM
+da	MMM	MMMM–MMM
+da	MMMEd	dE d.–E d. MMMME d. MMM–E d. MMM
+da	MMMd	dd.–d. MMMMd. MMM–d. MMM
+da	Md	ddd.MM–dd.MMM
+da	d	dd.–d.
+da	fallback	{0}-{1}
+da	h	ah a–h ahh–h a
+da	hm	ah.mm a–h.mm ahh.mm–h.mm am
+da	hmv	ah.mm a–h.mm a vhh.mm–h.mm a vm
+da	hv	ah a–h a vhh–h a v
+da	yM	MMM.y–MM.yy
+da	yMEd	dE dd.MM.y–E dd.MM.yMy
+da	yMMM	MMMM–MMM yyMMM y–MMM y
+da	yMMMEd	dE d.–E d. MMM yME d. MMM–E d. MMM yyE d. MMM y–E d. MMM y
+da	yMMMM	MMMMM–MMMM yyMMMM y–MMMM y
+da	yMMMd	dd.–d. MMM yMd. MMM–d. MMM yyd. MMM y–d. MMM y
+da	yMd	ddd.MM.y–dd.MM.yMy
+de	Bh	Bh 'Uhr' B – h 'Uhr' Bhh–h 'Uhr' B
+de	Bhm	Bh:mm 'Uhr' B – h:mm 'Uhr' Bhh:mm – h:mm 'Uhr' Bm
+de	Gy	Gy G – y Gyy–y G
+de	GyM	GMM/y G – MM/y GMMM/y – MM/y Gy
+de	GyMEd	dE, dd.MM.y – E, dd.MM.y GGE, dd.MM.y G – E, dd.MM.y GME, dd.MM. – E, dd.MM.y GyE, dd.MM.y – E, dd.MM.y G
+de	GyMMM	GMMM y G – MMM y GMMMM–MMM y GyMMM y – MMM y G
+de	GyMMMEd	dE, d. – E, d. MMM y GGE, d. MMM y G – E E, d. MMM y GME, d. MMM – E, d. MMM y GyE, d. MMM y – E, d. MMM y G
+de	GyMMMd	dd.–d. MMM y GGd. MMM y G – d. MMM y GMd. MMM – d. MMM y Gyd. MMM y – d. MMM y G
+de	GyMd	ddd.–dd.MM.y GGdd.MM.y G – dd.MM.y GMdd.MM. – dd.MM.y Gydd.MM.y – dd.MM.y G
+de	H	HHH–HH 'Uhr'
+de	Hm	HHH:mm–HH:mm 'Uhr'm
+de	Hmv	HHH:mm–HH:mm 'Uhr' vm
+de	Hv	HHH–HH 'Uhr' v
+de	MEd	dE, dd. – E, dd.MM.ME, dd.MM. – E, dd.MM.
+de	MMM	MMMM–MMM
+de	MMMEd	dE, d. – E, d. MMMME, d. MMM – E, d. MMM
+de	MMMM	MLLLL–LLLL
+de	MMMd	dd.–d. MMMMd. MMM – d. MMM
+de	Md	ddd.–dd.MM.Mdd.MM. – dd.MM.
+de	d	dd.–d.
+de	glue/full	{1}, {0}
+de	glue/long	{1}, {0}
+de	glue/medium	{1}, {0}
+de	glue/short	{1}, {0}
+de	h	ah a – h ahh – h a
+de	hm	ah:mm a – h:mm ahh:mm–h:mm am
+de	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+de	yM	MM/y – M/yy
+de	yMEd	dE, dd. – E, dd.MM.yME, dd.MM. – E, dd.MM.yyE, dd.MM.y – E, dd.MM.y
+de	yMMM	MMMM–MMM yyMMM y – MMM y
+de	yMMMEd	dE, d. – E, d. MMM yME, d. MMM – E, d. MMM yyE, d. MMM y – E, d. MMM y
+de	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+de	yMMMd	dd.–d. MMM yMd. MMM – d. MMM yyd. MMM y – d. MMM y
+de	yMd	ddd.–dd.MM.yMdd.MM. – dd.MM.yydd.MM.y – dd.MM.y
+de-CH	M	MM – M
+doi	Bh	Bh B – h Bhh – h B
+doi	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+doi	Gy	Gy G – y Gyy – y G
+doi	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
+doi	GyMEd	dE, M/d/y – E, M/d/y GGGGGGE, M/d/y GGGGG – E, M/d/y GGGGGME, M/d/y – E, M/d/y GGGGGy
+doi	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+doi	GyMMMEd	dE, MMM d – E, MMM d, y GGE, MMM d, y G – E, MMM d, y GME, MMM d – E, MMM d, y GyE, MMM d, y – E, MMM d, y G
+doi	GyMMMd	dMMM d – d, y GGMMM d, y G – MMM d, y GMMMM d – MMM d, y GyMMM d, y – MMM d, y G
+doi	GyMd	dM/d/y – M/d/y GGGGGGM/d/y GGGGG – M/d/y GGGGGMM/d/y – M/d/y GGGGGy
+doi	H	HHH – HH
+doi	Hm	HHH:mm – HH:mmm
+doi	Hmv	HHH:mm – HH:mm vm
+doi	Hv	HHH – HH v
+doi	M	MM – M
+doi	MEd	dE, M/d – E, M/dM
+doi	MMM	MMMM – MMM
+doi	MMMEd	dE, MMM d – E, MMM dM
+doi	MMMd	dMMM d – dMMMM d – MMM d
+doi	Md	dM/d – M/dM
+doi	d	dd – d
+doi	fallback	{0} – {1}
+doi	glue/full	{1}, {0}
+doi	glue/long	{1}, {0}
+doi	glue/medium	{1}, {0}
+doi	glue/short	{1}, {0}
+doi	h	ah a – h ahh – h a
+doi	hm	ah:mm a – h:mm ahh:mm – h:mm am
+doi	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+doi	hv	ah a – h a vhh – h a v
+doi	y	yy – y
+doi	yM	MM/y – M/yy
+doi	yMEd	dE, M/d/y – E, M/d/yMy
+doi	yMMM	MMMM – MMM yyMMM y – MMM y
+doi	yMMMEd	dE, MMM d – E, MMM d, yMyE, MMM d, y – E, MMM d, y
+doi	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+doi	yMMMd	dMMM d – d, yMMMM d – MMM d, yyMMM d, y – MMM d, y
+doi	yMd	dM/d/y – M/d/yMy
+dsb	Bh	Bh 'hodź'. B – h 'hodź'. Bhh–h B
+dsb	Bhm	Bh:mm 'hodź'. B – h:mm 'hodź'. Bhh:mm–h:mm Bm
+dsb	GyM	GMM/y G – MM/y GMMM/y – MM/y GyMM.y – MM.y G
+dsb	GyMEd	dE, dd.MM.y – E, dd.MM.y GGE, dd.MM.y G – E, dd.MM.y GME, dd.MM. – E, dd.MM.y GyE, dd.MM.y – E, dd.MM.y G
+dsb	GyMMM	GMMM y G – MMM y GMMMM–MMM y GyMMM y – MMM y G
+dsb	GyMMMEd	dE, d. – E, d. MMM y GGE, d. MMM y G – E, d. MMM y GME, d. MMM – E, d. MMM y GyE, d. MMM y – E, d. MMM y G
+dsb	GyMMMd	dd.–d. MMM y GGd. MMM y G – d. MMM y GMd. MMM – d. MMM y Gyd. MMM y – d. MMM y G
+dsb	GyMd	ddd.–dd.MM.y GGdd.MM.y G – dd.MM.y GMdd.MM. – dd.MM.y Gydd.MM.y – dd.MM.y G
+dsb	H	H'zeg'. H–H
+dsb	Hm	H'zeg'. H:mm – H:mmm
+dsb	Hmv	H'zeg'. H:mm – H:mm vm
+dsb	Hv	HH–H v
+dsb	M	MM. – M.
+dsb	MEd	dE, d.M. – E, d.M.M
+dsb	MMM	MLLL – LLL
+dsb	MMMEd	dE, d. – E, d. MMMME, d. MMM – E, d. MMM
+dsb	MMMd	dd. – d. MMMMd. MMM – d. MMM
+dsb	Md	dd.M. – d.M.M
+dsb	d	dd. – d.
+dsb	hm	ah:mm a – h:mm ahh:mm – h:mm am
+dsb	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+dsb	yM	MM.y – M.yy
+dsb	yMEd	dE, d.M.y – E, d.M.yMy
+dsb	yMMM	MLLL – LLL yyLLL y – LLL y
+dsb	yMMMEd	dE, d. – E, d. MMM yME, d. MMM – E, d. MMM yyE, d. MMM y – E, d. MMM y
+dsb	yMMMM	MLLLL – LLLL yyLLLL y – LLLL y
+dsb	yMMMd	dd. – d. MMM yMd. MMM – d. MMM yyd. MMM y – d. MMM y
+dsb	yMd	dd.M.y – d.M.yMy
+dz	M	Mསྤྱི་ཟླ་M–M
+dz	MEd	dE, སྤྱི་ཟླ་MM ཚེས་dd–ཟླ་MM ཚེས་ddM
+dz	MMM	Mསྤྱི་LLL–LLL
+dz	MMMEd	dE, སྤྱི་ཟླ་MM ཚེས་d – E, ཟླ་MM ཚེས་dM
+dz	MMMd	dསྤྱི་ཟླ་MM ཚེས་d–dMསྤྱི་ཟླ་MM ཚེས་d–ཟླ་MM ཚེས་d
+dz	Md	dསྤྱི་ཟླ་M ཚེས་dd/ddMསྤྱི་ཟླ་MM ཚེས་dd–ཟླ་MM ཚེས་dd
+dz	fallback	{0} – {1}
+dz	yM	My-MM – MMyy-MM – y-MM
+dz	yMEd	dE, y-MM-dd – E, y-MM-ddMy
+dz	yMMM	Mསྤྱི་ཟླ་MMM/MMM, yyy-MM – y-MM
+dz	yMMMEd	dE, y-MM-dd – E, y-MM-ddMy
+dz	yMMMM	My-སྤྱི་ཟླ་MM – MMyy-MM – y-MM
+dz	yMMMd	dy-MM-d – dMy-MM-dd – MM-dyy-MM-dd – y-MM-dd
+dz	yMd	dy-MM-dd – ddMy-MM-dd – MM-ddyy-MM-dd – y-MM-dd
+ee	M	M'ɣleti' M 'lia' – 'ɣleti' M 'lia'
+ee	MEd	dE, M/d – E, M/dM
+ee	MMM	MMMM–MMM
+ee	MMMEd	dE, MMM d 'lia' – E, MMM d 'lia'M
+ee	MMMd	dMMM d 'lia' – d 'lia'MMMM d 'lia' – MMM d 'lia'
+ee	Md	dM/d – M/dM
+ee	glue/full	{0} {1}
+ee	glue/long	{0} {1}
+ee	glue/medium	{0} {1}
+ee	glue/short	{0} {1}
+ee	h	aa h – a hha h–h
+ee	hm	aa 'ga' h:mm – a 'ga' h:mmha 'ga' h:mm - 'ga' h:mmma 'ga' h:mm – 'ga' h:mm
+ee	hmv	aa 'ga' h:mm – a 'ga' h:mm vha 'ga' h:mm–h:mm vma h:mm–h:mm v
+ee	hv	aa h – a h vha 'ga' h–h v
+ee	yM	MM/y – M/yy
+ee	yMEd	dE, M/d/y – E, M/d/yMy
+ee	yMMM	MMMM–MMM yyMMM y – MMM y
+ee	yMMMEd	dE, MMM d 'lia' – E, MMM d 'lia', yMyE, MMM d 'lia', y – E, MMM d 'lia', y
+ee	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+ee	yMMMd	dMMM d 'lia' – d 'lia' , yMMMM d 'lia' – MMM d 'lia', yyMMM d 'lia' , y – MMM d 'lia', y
+ee	yMd	dM/d/y – M/d/yMy
+el	Bh	Bh B – h Bhh – h B
+el	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+el	Gy	Gy G – y Gyy–y G
+el	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
+el	GyMEd	dE d/M/y – E d/M/y GGGGGGE d/M/y GGGGG – E d/M/y GGGGGME d/M/y – E d/M/y GGGGGy
+el	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+el	GyMMMEd	dE d MMM – E d MMM y GGE d MMM y G – E d MMM y GME d MMM – E d MMM y GyE d MMM y – E d MMM y G
+el	GyMMMd	dd–d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+el	GyMd	dd/M/y – d/M/y GGGGGGd/M/y GGGGG – d/M/y GGGGGMd/M/y – d/M/y GGGGGy
+el	M	MM–M
+el	MEd	dE d/M – E d/MM
+el	MMM	MMMM–MMM
+el	MMMEd	dE d MMM – E d MMMM
+el	MMMd	dd–d MMMMd MMM – d MMM
+el	Md	dd/M – d/MM
+el	fallback	{0} - {1}
+el	glue/full	{1} - {0}
+el	glue/long	{1} - {0}
+el	glue/medium	{1}, {0}
+el	glue/short	{1}, {0}
+el	h	ah a – h ahh–h a
+el	hm	ah:mm a – h:mm ahh:mm–h:mm am
+el	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+el	hv	ah a – h a vhh–h a v
+el	yM	MM/y – M/yy
+el	yMEd	dE d/M/y – E d/M/yMy
+el	yMMM	MMMM–MMM yyMMM y – MMM y
+el	yMMMEd	dE dd MMM – E dd MMM yME d MMM – E d MMM yyE d MMM y – E d MMM y
+el	yMMMM	MLLLL–LLLL yyLLLL y – LLLL y
+el	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+el	yMd	dd/M/y – d/M/yMy
+en	Bh	Bh B – h Bhh – h B
+en	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+en	Gy	Gy G – y Gyy – y G
+en	GyM	GM/y G – M/y GMM/y – M/y Gy
+en	GyMEd	dE, M/d/y – E, M/d/y GGE, M/d/y G – E, M/d/y GME, M/d/y – E, M/d/y Gy
+en	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+en	GyMMMEd	dE, MMM d – E, MMM d, y GGE, MMM d, y G – E, MMM d, y GME, MMM d – E, MMM d, y GyE, MMM d, y – E, MMM d, y G
+en	GyMMMd	dMMM d – d, y GGMMM d, y G – MMM d, y GMMMM d – MMM d, y GyMMM d, y – MMM d, y G
+en	GyMd	dM/d/y – M/d/y GGM/d/y G – M/d/y GMM/d/y – M/d/y Gy
+en	H	HHH – HH
+en	Hm	HHH:mm – HH:mmm
+en	Hmv	HHH:mm – HH:mm vm
+en	Hv	HHH – HH v
+en	M	MM – M
+en	MEd	dE, M/d – E, M/dM
+en	MMM	MMMM – MMM
+en	MMMEd	dE, MMM d – E, MMM dM
+en	MMMd	dMMM d – dMMMM d – MMM d
+en	Md	dM/d – M/dM
+en	d	dd – d
+en	glue/full	{1}, {0}
+en	glue/long	{1}, {0}
+en	glue/medium	{1}, {0}
+en	glue/short	{1}, {0}
+en	h	ah a – h ahh – h a
+en	hm	ah:mm a – h:mm ahh:mm – h:mm am
+en	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+en	hv	ah a – h a vhh – h a v
+en	y	yy – y
+en	yM	MM/y – M/yy
+en	yMEd	dE, M/d/y – E, M/d/yMy
+en	yMMM	MMMM – MMM yyMMM y – MMM y
+en	yMMMEd	dE, MMM d – E, MMM d, yMyE, MMM d, y – E, MMM d, y
+en	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+en	yMMMd	dMMM d – d, yMMMM d – MMM d, yyMMM d, y – MMM d, y
+en	yMd	dM/d/y – M/d/yMy
+en-001	GyMEd	dE, dd/MM/y – E, dd/MM/y GGE, dd/MM/y G – E, dd/MM/y GME, dd/MM/y – E, dd/MM/y Gy
+en-001	GyMMMEd	dE, d MMM – E, d MMM y GGE, d MMM y G – E, d MMM y GME, d MMM – E, d MMM y GyE, d MMM y – E, d MMM y G
+en-001	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+en-001	GyMd	ddd/MM/y – dd/MM/y GGdd/MM/y G – dd/MM/y GMdd/MM/y – dd/MM/y Gy
+en-001	H	HHH–HH
+en-001	Hm	HHH:mm–HH:mmm
+en-001	Hmv	HHH:mm–HH:mm vm
+en-001	Hv	HHH–HH v
+en-001	M	MM–M
+en-001	MEd	dE dd/MM – E dd/MMM
+en-001	MMMEd	dE d – E d MMMME d MMM – E d MMM
+en-001	MMMd	dd–d MMMMd MMM – d MMM
+en-001	Md	ddd/MM – dd/MMM
+en-001	d	dd–d
+en-001	h	ah a – h ahh–h a
+en-001	hv	ah a – h a vhh–h a v
+en-001	y	yy–y
+en-001	yM	MMM/y – MM/yy
+en-001	yMEd	dE, dd/MM/y – E, dd/MM/yMy
+en-001	yMMMEd	dE, d – E, d MMM yME, d MMM – E, d MMM yyE, d MMM y – E, d MMM y
+en-001	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+en-001	yMd	ddd/MM/y – dd/MM/yMy
+en-AE	MEd	dE dd/MM – E dd/MMM
+en-AE	MMMEd	dE d – E d MMMME d MMM – E d MMM
+en-AE	MMMd	dd – d MMMMd MMM – d MMM
+en-AE	Md	ddd/MM – dd/MMM
+en-AE	yM	MMM/y – MM/yy
+en-AE	yMEd	dE, dd/MM/y – E, dd/MM/yMy
+en-AE	yMMMEd	dE, d – E, d MMM yME, d MMM – E, d MMM yyE, d MMM y – E, d MMM y
+en-AE	yMMMd	dd – d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+en-AE	yMd	ddd/MM/y – dd/MM/yMy
+en-AU	GyMEd	dE, d/M/y – E, d/M/y GGE, d/M/y G – E, d/M/y GME, d/M/y – E, d/M/y Gy
+en-AU	GyMMMEEEEd	dEEEE d MMM – EEEE d MMM y GGEEEE d MMM y G – EEEE d MMM y GMEEEE d MMM – EEEE d MMM y GyEEEE d MMM y – EEEE d MMM y G
+en-AU	GyMd	dd/M/y – d/M/y GGd/M/y G – d/M/y GMd/M/y – d/M/y Gy
+en-AU	yMMMEEEEd	dEEEE d – EEEE d MMM yMEEEE d MMM – EEEE d MMM yyEEEE d MMM y – EEEE d MMM y
+en-AU	yMMMMEEEEd	dEEEE d – EEEE d MMMM yMEEEE d MMMM – EEEE d MMMM yyEEEE d MMMM y – EEEE d MMMM y
+en-CA	Bh	Bh B–h Bhh–h B
+en-CA	Bhm	Bh:mm B–h:mm Bhh:mm–h:mm Bm
+en-CA	Gy	Gy G–y Gyy–y G
+en-CA	GyM	GM/y G–M/y GMM/y–M/y Gy
+en-CA	GyMEd	dE, M/d/y–E, M/d/y GGE, M/d/y G–E, M/d/y GME, M/d/y–E, M/d/y Gy
+en-CA	GyMMM	GMMM y G–MMM y GMMMM–MMM y GyMMM y–MMM y G
+en-CA	GyMMMEd	dE, MMM d–E, MMM d, y GGE, MMM d, y G–E, MMM d, y GME, MMM d–E, MMM d, y GyE, MMM d, y–E, MMM d, y G
+en-CA	GyMMMd	dMMM d–d, y GGMMM d, y G–MMM d, y GMMMM d–MMM d, y GyMMM d, y–MMM d, y G
+en-CA	GyMd	dM/d/y–M/d/y GGM/d/y G–M/d/y GMM/d/y–M/d/y Gy
+en-CA	H	HHH–HH
+en-CA	Hm	HHH:mm–HH:mmm
+en-CA	Hmv	HHH:mm–HH:mm vm
+en-CA	Hv	HHH–HH v
+en-CA	M	MM–M
+en-CA	MEd	dE, M/d–E, M/dd-alt-variantE, d/M – E, d/MME, M/d–E, M/dM-alt-variantE, d/M – E, d/M
+en-CA	MMM	MMMM–MMM
+en-CA	MMMEd	dE, MMM d–E, MMM dM
+en-CA	MMMd	dMMM d–dMMMM d–MMM d
+en-CA	Md	dM/d–M/dd-alt-variantd/M – d/MMM/d–M/dM-alt-variantd/M – d/M
+en-CA	d	dd–d
+en-CA	fallback	{0}–{1}
+en-CA	h	ah a–h ahh–h a
+en-CA	hm	ah:mm a–h:mm ahh:mm–h:mm am
+en-CA	hmv	ah:mm a–h:mm a vhh:mm–h:mm a vm
+en-CA	hv	ah a–h a vhh–h a v
+en-CA	y	yy–y
+en-CA	yM	MM/y–M/yy
+en-CA	yMEd	dE, M/d/y–E, M/d/yd-alt-variantE, d/M/y – E, d/M/yME, M/d/y–E, M/d/yM-alt-variantE, d/M/y – E, d/M/yyE, M/d/y–E, M/d/yy-alt-variantE, d/M/y – E, d/M/y
+en-CA	yMMM	MMMM–MMM yyMMM y–MMM y
+en-CA	yMMMEd	dE, MMM d–E, MMM d, yMyE, MMM d, y–E, MMM d, y
+en-CA	yMMMM	MMMMM–MMMM yyMMMM y–MMMM y
+en-CA	yMMMd	dMMM d–d, yMMMM d–MMM d, yyMMM d, y–MMM d, y
+en-CA	yMd	dM/d/y–M/d/yd-alt-variantd/M/y – d/M/yMM/d/y–M/d/yM-alt-variantd/M/y – d/M/yyM/d/y–M/d/yy-alt-variantd/M/y – d/M/y
+en-GB	GyMMMEEEEd	dEEEE d MMM – EEEE d MMM y GGEEEE d MMM y G – EEEE d MMM y GMEEEE d MMM – EEEE d MMM y GyEEEE d MMM y – EEEE d MMM y G
+en-GB	M	MM – M
+en-GB	MMMEd	dE d MMM – E d MMMM
+en-GB	MMMd	dd – d MMMMd MMM – d MMM
+en-GB	d	dd – d
+en-GB	y	yy – y
+en-GB	yMMMEEEEd	dEEEE d MMM – EEEE d MMM yMEEEE d MMM – EEEE d MMM yyEEEE d MMM y – EEEE d MMM y
+en-GB	yMMMEd	dE, d MMM – E, d MMM yME, d MMM – E, d MMM yyE, d MMM y – E, d MMM y
+en-GB	yMMMMEEEEd	dEEEE d MMMM – EEEE d MMMM yMEEEE d MMMM – EEEE d MMMM yyEEEE d MMMM y – EEEE d MMMM y
+en-GB	yMMMd	dd – d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+en-HK	MEd	dE, d/M – E, d/MM
+en-HK	MMMEd	dE, d MMM – E, d MMMM
+en-HK	Md	dd/M – d/MM
+en-HK	yMEd	dE, d/M/y – E, d/M/yMy
+en-HK	yMd	dd/M/y – d/M/yMy
+en-ID	Bhm	Bh.mm B – h.mm Bhh.mm – h.mm Bm
+en-ID	Hm	HHH.mm–HH.mmm
+en-ID	Hmv	HHH.mm–HH.mm vm
+en-ID	hm	ah.mm a – h.mm ahh.mm–h.mm am
+en-ID	hmv	ah.mm a – h.mm a vhh.mm–h.mm a vm
+en-IE	yMEd	dE dd/MM/y – E dd/MM/yMy
+en-IE	yMMMEd	dE d – E d MMM yME d MMM – E d MMM yyE d MMM y – E d MMM y
+en-IN	GyMMMEEEEd	dEEEE d MMM – EEEE d MMM y GGEEEE d MMM y G – EEEE d MMM y GMEEEE d MMM – EEEE d MMM y GyEEEE d MMM y – EEEE d MMM y G
+en-IN	MEd	dE, dd/MM – E, dd/MMM
+en-IN	MMMEEEEd	dEEEE d – EEEE d MMMMEEEE d MMM – EEEE d MMM
+en-IN	MMMEd	dE, d – E, d MMMME, d MMM – E, d MMM
+en-IN	yMMMEEEEd	dEEEE d – EEEE d MMM yMEEEE d MMM – EEEE d MMM yyEEEE d MMM y – EEEE d MMM y
+en-IN	yMMMMEEEEd	dEEEE d – EEEE d MMMM yMEEEE d MMMM – EEEE d MMMM yyEEEE d MMMM y – EEEE d MMMM y
+en-JP	GyM	GMM/y G – MM/y GMMM/y – MM/y Gy
+en-JP	GyMEd	dE, y/MM/dd – E, y/MM/dd GGE, y/MM/dd G – E, y/MM/dd GME, y/MM/dd – E, y/MM/dd Gy
+en-JP	GyMd	dy/MM/dd – y/MM/dd GGy/MM/dd G – y/MM/dd GMy/MM/dd – y/MM/dd Gy
+en-JP	yM	MMM/y – MM/yy
+en-JP	yMEd	dE, y/MM/dd – E, y/MM/ddMy
+en-JP	yMd	dy/MM/dd – y/MM/ddMy
+en-MV	glue/full	{1} {0}
+en-MV	glue/long	{1} {0}
+en-MV	glue/medium	{1} {0}
+en-MV	glue/short	{1} {0}
+en-NZ	MEd	dE, d/MM – E, d/MMM
+en-NZ	MMMEd	dE, d – E, d MMMME, d MMM – E, d MMM
+en-NZ	Md	dd/MM – d/MMM
+en-NZ	yMEd	dE, d/MM/y – E, d/MM/yMy
+en-NZ	yMd	dd/MM/y – d/MM/yMy
+en-SG	MEd	dE, d/M – E, d/MM
+en-SG	MMMEd	dE, d MMM – E, d MMMM
+en-SG	yMEd	dE, d/M/y – E, d/M/yMy
+en-SG	yMMMEd	dE, d MMM – E, d MMM yMyE, d MMM y – E, d MMM y
+en-SG	yMd	dd/M/y – d/M/yMy
+eo	Gy	Gy G – y Gyy – y G
+eo	GyM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+eo	GyMEd	dE, d – E, d MMM y GGE, d MMM y G – E, d MMM y GME, d MMM – E, d MMM y GyE, d MMM y – E, d MMM y G
+eo	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+eo	GyMMMEd	dE, d – E, d MMM y GGE, d MMM y G – E, d MMM y GME, d MMM – E, d MMM y GyE, d MMM y – E, d MMM y G
+eo	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+eo	GyMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+eo	H	HHH – HH
+eo	Hm	HHH:mm – HH:mmm
+eo	Hmv	HHH:mm – HH:mm vm
+eo	Hv	HHH–HH'H' v
+eo	MEd	dE, MM-dd – E, MM-ddM
+eo	MMM	MMMM–MMM
+eo	MMMEd	dE, d – E, d MMMME, d MMM – E, d MMM
+eo	MMMd	dd – d MMMMd MMM – d MMM
+eo	d	dd – d
+eo	glue/medium	{1}, {0}
+eo	h	ah a – h ahh – h a
+eo	hm	ah:mm a – h:mm ahh:mm – h:mm am
+eo	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+eo	hv	ah a – h a vhh – h a v
+eo	y	yy – y
+eo	yMEd	dE, y-MM-dd – E, y-MM-ddMy
+eo	yMMM	MMMM – MMM yyMMM y – MMM y
+eo	yMMMEd	dE, d – E, d MMM yME, d MMM – E, d MMM yyE, d MMM y – E, d MMM y
+eo	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+eo	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+es	Gy	Gy G – y Gyy–y G
+es	GyM	GM/y G – M/y GMM/y – M/y Gy
+es	GyMEd	dE, d/M/y – E, d/M/y GGE, d/M/y G – E, d/M/y GME, d/M/y – E, d/M/y Gy
+es	GyMMM	GMMM y G – MMM y GMMMM–MMM y GyMMM y – MMM y G
+es	GyMMMEd	dE, d MMM – E, d MMM y GGE, d MMM y G – E, d MMM y GME, d MMM – E, d MMM y GyE, d MMM y – E, d MMM y G
+es	GyMMMd	dd–d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+es	GyMd	dd/M/y – d/M/y GGd/M/y G – d/M/y GMd/M/y – d/M/y Gy
+es	H	HH–H
+es	Hm	HH:mm–H:mmm
+es	Hmv	HH:mm–H:mm vm
+es	Hv	HH–H v
+es	M	MM–M
+es	MEd	dE, d/M – E, d/MM
+es	MMM	MMMM–MMM
+es	MMMEd	dE, d MMM – E, d MMMM
+es	MMMMEd	dE, d 'de' MMMM – E, d 'de' MMMMM
+es	MMMMd	dd–d 'de' MMMMMd 'de' MMMM – d 'de' MMMM
+es	MMMd	dd–d MMMMd MMM – d MMM
+es	Md	dd/M – d/MM
+es	glue/full	{1}, {0}
+es	glue/long	{1}, {0}
+es	glue/medium	{1}, {0}
+es	glue/short	{1}, {0}
+es	hm	ah:mm a – h:mm ahh:mm – h:mm am
+es	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+es	yM	MM/y – M/yy
+es	yMEd	dE, d/M/y – E, d/M/yMy
+es	yMMM	MMMM–MMM yyMMM y – MMM y
+es	yMMMEd	dE, d MMM – E, d MMM yMyE, d MMM y – E, d MMM y
+es	yMMMM	MMMMM–MMMM 'de' yyMMMM 'de' y – MMMM 'de' y
+es	yMMMMEd	dE, d 'de' MMMM – E, d 'de' MMMM 'de' yMyE, d 'de' MMMM 'de' y – E, d 'de' MMMM 'de' y
+es	yMMMMd	dd–d 'de' MMMM 'de' yMd 'de' MMMM – d 'de' MMMM 'de' yyd 'de' MMMM 'de' y – d 'de' MMMM 'de' y
+es	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+es	yMd	dd/M/y – d/M/yMy
+es-419	GyM	GMM/y GGGGG – MM/y GGGGGMMM/y – MM/y GGGGGy
+es-419	GyMEd	dE, dd/MM/y – E, dd/MM/y GGGGGGE, dd/MM/y GGGGG – E, dd/MM/y GGGGGME, dd/MM/y – E, dd/MM/y GGGGGy
+es-419	GyMMMEd	dE d MMM – E d MMM 'de' y GGE d MMM 'de' y G – E d MMM 'de' y GME d MMM – E d MMM 'de' y GyE d MMM 'de' y – E d MMM 'de' y G
+es-419	GyMMMd	dd–d MMM 'de' y GGd MMM 'de' y G – d MMM 'de' y GMd MMM – d MMM 'de' y Gyd MMM 'de' y – d MMM 'de' y G
+es-419	GyMd	ddd/MM/y – dd/MM/y GGGGGGdd/MM/y GGGGG – dd/MM/y GGGGGMdd/MM/y – dd/MM/y GGGGGy
+es-419	MEd	dE, d/M–E, d/MM
+es-419	MMMEd	dE, d 'de' MMM – E, d 'de' MMMM
+es-419	MMMd	dd – d 'de' MMMMd 'de' MMM – d 'de' MMM
+es-419	Md	dd/M–d/MM
+es-419	hv	ah a–h a vhh–h a v
+es-419	yM	MM/y–M/yy
+es-419	yMEd	dE, d/M/y–E, d/M/yMy
+es-419	yMMM	MMMM–MMM yyMMM 'de' y – MMM 'de' y
+es-419	yMMMEd	dE, d 'de' MMM – E, d 'de' MMM 'de' yMyE, d 'de' MMM 'de' y – E, d 'de' MMM 'de' y
+es-419	yMMMM	MMMMM–MMMM 'de' yyMMMM 'de' y–MMMM 'de' y
+es-419	yMMMd	dd – d 'de' MMM 'de' yMd 'de' MMM – d 'de' MMM 'de' yyd 'de' MMM 'de' y – d 'de' MMM 'de' y
+es-419	yMd	dd/M/y–d/M/yMy
+es-AR	H	HHH–HH
+es-AR	Hm	HHH:mm–HH:mmm
+es-AR	Hmv	HHH:mm–HH:mm vm
+es-AR	Hv	HHH–HH v
+es-AR	MEd	dE dd/MM – E dd/MMM
+es-AR	MMMEd	dE d 'al' E d 'de' MMMME d 'de' MMM 'al' E d 'de' MMM
+es-AR	MMMd	ddd – dd 'de' MMMd 'de' MMM 'al' d 'de' MMM
+es-AR	Md	ddd/MM – dd/MMM
+es-AR	fallback	{0} a el {1}
+es-AR	hm	ah:mm a – h:mm ahh:mm–h:mm am
+es-AR	hv	ah a – h a vhh–h a v
+es-AR	yM	MMM/y – MM/yy
+es-AR	yMEd	dE, dd/MM/y – E, dd/MM/yMy
+es-AR	yMMM	MMMM–MMM yyMMM 'de' y 'a' MMM 'de' y
+es-AR	yMMMEd	dE, d 'al' E, d 'de' MMM 'de' yME, d 'de' MMM 'al' E, d 'de' MMM 'de' yyE, d 'de' MMM 'de' y 'al' E, d 'de' MMM 'de' y
+es-AR	yMMMM	MMMMM 'al' MMMM 'de' yyMMMM 'de' y 'al' MMMM 'de' y
+es-AR	yMMMd	dd – d 'de' MMM 'de' yMd 'de' MMM 'al' d 'de' MMM 'de' yyd 'de' MMM 'de' y 'al' d 'de' MMM 'de' y
+es-AR	yMd	ddd/MM/y – dd/MM/yMy
+es-CL	MEd	dE dd-MM – E dd-MMM
+es-CL	MMMEd	dE d 'al' E d 'de' MMMME d 'de' MMM 'al' E d 'de' MMM
+es-CL	MMMd	dd – d 'de' MMMMd 'de' MMM 'al' d 'de' MMM
+es-CL	Md	ddd-MM – dd-MMM
+es-CL	fallback	{0} a el {1}
+es-CL	hm	ah:mm a – h:mm ahh:mm–h:mm am
+es-CL	yM	MMM-y – MM-yy
+es-CL	yMEd	dE dd-MM-y – E dd-MM-yMyE, d/M/y–E, d/M/y
+es-CL	yMMM	MMMM–MMM yyMMM 'de' y 'a' MMM 'de' y
+es-CL	yMMMEd	dE d 'al' E d 'de' MMM 'de' yME d 'de' MMM 'al' E d 'de' MMM 'de' yyE d 'de' MMM 'de' y 'al' E d 'de' MMM 'de' y
+es-CL	yMMMd	dd – d 'de' MMM 'de' yMd 'de' MMM 'al' d 'de' MMM 'de' yyd 'de' MMM 'de' y 'al' d 'de' MMM 'de' y
+es-CL	yMd	ddd-MM-y – dd-MM-yMy
+es-CO	H	HHH 'a' HH
+es-CO	Hm	HHH:mm 'a' HH:mmm
+es-CO	Hmv	HHH:mm 'a' HH:mm vm
+es-CO	Hv	HHH 'a' HH v
+es-CO	M	MM 'a' M
+es-CO	MEd	dE d/MM 'a' E d/MMME d/MM 'al' E d/MM
+es-CO	MMM	MMMM 'a' MMM
+es-CO	MMMEd	dE d 'al' E d 'de' MMMME d 'de' MMM 'al' E d 'de' MMM
+es-CO	MMMd	dd 'a' d 'de' MMMMd 'de' MMM 'al' d 'de' MMM
+es-CO	Md	dd/MM 'a' d/MMMd/MM 'al' d/MM
+es-CO	d	dd 'a' d
+es-CO	fallback	{0} al {1}
+es-CO	h	ah a 'a' h ahh 'a' h a
+es-CO	hm	ah:mm a 'a' h:mm ahh:mm 'a' h:mm am
+es-CO	hmv	ah:mm a 'a' h:mm a vhh:mm 'a' h:mm a vm
+es-CO	hv	ah a 'a' h a vhh 'a' h a v
+es-CO	y	yy 'a' y
+es-CO	yM	MMM/y 'a' MM/yyMM/y 'al' MM/y
+es-CO	yMEd	dE d/MM/y 'a' E d/MM/yME d/MM/y 'al' E d/MM/yy
+es-CO	yMMM	MMMM 'a' MMM 'de' yyMMM 'de' y 'a' MMM 'de' y
+es-CO	yMMMEd	dE d 'al' E d 'de' MMM 'de' yME d 'de' MMM 'al' E d 'de' MMM 'de' yyE d 'de' MMM 'de' y 'al' E d 'de' MMM 'de' y
+es-CO	yMMMM	MMMMM 'a' MMMM 'de' yyMMMM 'de' y 'a' MMMM 'de' y
+es-CO	yMMMd	dd 'a' d 'de' MMM 'de' yMd 'de' MMM 'al' d 'de' MMM 'de' yyd 'de' MMM 'de' y 'al' d 'de' MMM 'de' y
+es-CO	yMd	dd/MM/y 'a' d/MM/yMd/MM/y 'al' d/MM/yy
+es-GT	MEd	dE d/MM – E d/MMM
+es-GT	MMMEd	dE d 'al' E d 'de' MMMME d 'de' MMM 'al' E d 'de' MMM
+es-GT	MMMd	dd – d 'de' MMMMd 'de' MMM 'al' d 'de' MMM
+es-GT	Md	dd/MM – d/MMM
+es-GT	hm	ah:mm a – h:mm ahh:mm–h:mm am
+es-GT	y	yy 'al' y
+es-GT	yM	MMM/y – MM/yy
+es-GT	yMEd	dE d/MM/y – E d/MM/yMy
+es-GT	yMMM	MMMM–MMM yyMMM 'de' y 'a' MMM 'de' y
+es-GT	yMMMEd	dE d 'al' E d 'de' MMM 'de' yME d 'de' MMM 'al' E d 'de' MMM 'de' yyE d 'de' MMM 'de' y 'al' E d 'de' MMM 'de' y
+es-GT	yMMMd	dd – d 'de' MMM 'de' yMd 'de' MMM 'al' d 'de' MMM 'de' yyd 'de' MMM 'de' y 'al' d 'de' MMM 'de' y
+es-GT	yMd	dd/MM/y – d/MM/yMy
+es-MX	GyMMM	GMMM 'de' y G – MMM 'de' y GMMMM–MMM 'de' y GyMMM 'de' y – MMM 'de' y G
+es-MX	GyMMMEd	dE d 'de' MMM – E d 'de' MMM 'de' y GGE d 'de' MMM 'de' y G – E d 'de' MMM 'de' y GME d 'de' MMM – E d 'de' MMM 'de' y GyE d 'de' MMM 'de' y – E d 'de' MMM 'de' y G
+es-MX	GyMMMd	dd–d 'de' MMM 'de' y GGd 'de' MMM 'de' y G – d 'de' MMM 'de' y GMd 'de' MMM – d 'de' MMM 'de' y Gyd 'de' MMM 'de' y – d 'de' MMM 'de' y G
+es-MX	H	HHH–HH
+es-MX	Hm	HHH:mm–HH:mmm
+es-MX	Hmv	HHH:mm–HH:mm vm
+es-MX	Hv	HHH–HH v
+es-MX	MEd	dE, d/M – E, d/MME, d/M–E, d/M
+es-MX	MMMEd	dE d 'de' MMM – E d 'de' MMMM
+es-MX	MMMd	dd–d 'de' MMMMd 'de' MMM – d 'de' MMM
+es-MX	Md	dd/M – d/MM
+es-MX	hm	ah:mm a – h:mm ahh:mm–h:mm am
+es-MX	hv	ah a – h a vhh–h a v
+es-MX	yM	MM/y – M/yy
+es-MX	yMEd	dE, d/M/y – E, d/M/yMy
+es-MX	yMMM	MMMM–MMM 'de' yyMMM 'de' y – MMM 'de' y
+es-MX	yMMMEd	dE d 'de' MMM – E d 'de' MMM 'de' yMyE d 'de' MMM 'de' y – E d 'de' MMM 'de' y
+es-MX	yMMMM	MMMMM–MMMM 'de' yyMMMM 'de' y – MMMM 'de' y
+es-MX	yMMMd	dd–d 'de' MMM 'de' yMd 'de' MMM – d 'de' MMM yyd 'de' MMM 'de' y – d 'de' MMM 'de' y
+es-MX	yMd	dd/M/y – d/M/yMy
+es-PA	MMMEd	dE d 'al' E d 'de' MMMME d 'de' MMM 'al' E d 'de' MMM
+es-PA	MMMd	dd – d 'de' MMMMd 'de' MMM 'al' d 'de' MMM
+es-PA	yM	MMM/y – MM/yy
+es-PA	yMMM	MMMM–MMM yyMMM 'de' y 'a' MMM 'de' y
+es-PA	yMMMEd	dE d 'al' E d 'de' MMM 'de' yME d 'de' MMM 'al' E d 'de' MMM 'de' yyE d 'de' MMM 'de' y 'al' E d 'de' MMM 'de' y
+es-PA	yMMMd	dd – d 'de' MMM 'de' yMd 'de' MMM 'al' d 'de' MMM 'de' yyd 'de' MMM 'de' y 'al' d 'de' MMM 'de' y
+es-PY	Md	dd/M 'al' d/MM
+es-PY	h	ah a 'a' h ahh 'a' h a
+es-PY	hm	ah:mm a 'a' h:mm ahh:mm 'a' h:mm am
+es-PY	yMMM	MMMM 'a' MMM yyMMM 'de' y 'a' MMM 'de' y
+es-PY	yMMMM	MMMMM 'a' MMMM 'de' yyMMMM 'de' y 'a' MMMM 'de' y
+es-PY	yMMMd	dd – d 'de' MMM 'de' yMd 'de' MMM 'al' d 'de' MMM 'de' yyd 'de' MMM 'de' y – d 'de' MMM 'de' y
+es-PY	yMd	dd/M/y 'al' d/M/yMy
+es-US	H	HHH–HH
+es-US	Hm	HHH:mm–HH:mmm
+es-US	Hmv	HHH:mm–HH:mm vm
+es-US	Hv	HHH–HH v
+es-US	MEd	dE, d/M – E, d/MM
+es-US	MMMd	dd–d 'de' MMMMd 'de' MMM – d 'de' MMM
+es-US	hm	ah:mm a – h:mm ahh:mm–h:mm am
+es-US	hv	ah a – h a vhh–h a v
+es-US	yMEd	dE, d/M/y – E, d/M/yMy
+es-US	yMMM	MMMM–MMM 'de' yyMMM 'de' y – MMM 'de' y
+es-US	yMMMM	MMMMM–MMMM 'de' yyMMMM 'de' y – MMMM 'de' y
+es-US	yMMMd	dd–d 'de' MMM 'de' yMd 'de' MMM – d 'de' MMM yyd 'de' MMM 'de' y – d 'de' MMM 'de' y
+et	Gy	Gy G – y Gyy–y G
+et	GyM	GM.y GGGGG – M.y GGGGGMM.y–M.y GGGGGy
+et	GyMEd	dE, d.MM.y – E, d.MM.y GGGGGGE, d.MM.y GGGGG – E, d.MM.y GGGGGME, d.MM.y – E, d.MM.y GGGGGy
+et	GyMMM	GMMM y G – MMM y GMMMM–MMM y GyMMM y – MMM y G
+et	GyMMMEd	dE, d. MMM – E, d. MMM y GGE, d. MMM y G – E, d. MMM y GME, d. MMM – E, d. MMM y GyE, d. MMM y – E, d. MMM y G
+et	GyMMMd	dd.–d. MMM y GGd. MMM y G – d. MMM y GMd. MMM – d. MMM y Gyd. MMM y – d. MMM y G
+et	GyMd	dd.MM.y–d.MM.y GGGGGGd.MM.y GGGGG – d.MM.y GGGGGMd.MM.y–d.MM.y GGGGGy
+et	MEd	dE, dd.MM – E, dd.MMM
+et	MMM	MMMM–MMM
+et	MMMEd	dE, d. MMM – E, d. MMMM
+et	MMMd	dd.–d. MMMMd. MMM – d. MMM
+et	Md	ddd.MM–dd.MMM
+et	hm	ah:mm a – h:mm ahh:mm–h:mm am
+et	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+et	yM	MMM.y–MM.yy
+et	yMEd	dE, dd.MM.y – E, dd.MM.yMy
+et	yMMM	MMMM–MMM yyMMM y – MMM y
+et	yMMMEd	dE, d. MMM – E, d. MMM yMyE, d. MMM y – E, d. MMM y
+et	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+et	yMMMd	dd.–d. MMM yMd. MMM – d. MMM yyd. MMM y – d. MMM y
+et	yMd	ddd.MM.y–dd.MM.yMy
+eu	Bh	BB h – B hhB h–h
+eu	Bhm	BB h:mm – B h:mmhB h:mm–h:mmm
+eu	GyMMM	GG y, MMM – G y, MMMMG y, MMM–MMMyG y, MMM – G y, MMM
+eu	GyMMMEd	dG y, MMM d('a'), E – MMM d('a'), EGG y, MMM d('a'), E – G y, MMM d('a'), EMG y, MMM d('a'), E – MMM d('a'), EyG y, MMM d('a'), E – G y, MMM d('a'), E
+eu	GyMMMd	dG y, MMM d–dGG y, MMM d('a') – G y, MMM d('a')MG y, MMM d('a') – MMM d('a')yG y, MMM d('a') – G y, MMM d('a')
+eu	M	MM–M
+eu	MEd	dM/d, E – M/d, EM
+eu	MMM	MMMM–MMM
+eu	MMMEd	dMMM d('a'), E – MMM d('a'), EM
+eu	MMMd	dMMM d–dMMMM d('a') – MMM d('a')
+eu	Md	dM/d – M/dM
+eu	glue/full	{1} ({0})
+eu	glue/long	{1} ({0})
+eu	glue/medium	{1} ({0})
+eu	glue/short	{1} ({0})
+eu	hm	ah:mm a – h:mm ahh:mm–h:mm am
+eu	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+eu	yM	My/M – y/My
+eu	yMEd	dy/M/d, E – y/M/d, EMy
+eu	yMMM	My('e')'ko' MMM–MMMyy('e')'ko' MMM – y('e')'ko' MMM
+eu	yMMMEd	dy('e')'ko' MMM d('a'), E – y('e')'ko' MMM d('a'), EMy('e')'ko' MMM d('a'), E – MMM d('a'), Eyy('e')'ko' MMM d('a'), E – y('e')'ko' MMM d('a'), E
+eu	yMMMM	My('e')'ko' MMMM–MMMMyy('e')'ko' MMMM – y('e')'ko' MMMM
+eu	yMMMd	dy('e')'ko' MMM d–dMy('e')'ko' MMM d('a') – MMM d('a')yy('e')'ko' MMM d('a') – y('e')'ko' MMM d('a')
+eu	yMd	dy/M/d – y/M/dMy
+fa	Bh	Bh B تا h Bhh تا h B
+fa	Bhm	Bh:mm B تا h:mm Bhh:mm تا h:mm Bm
+fa	Gy	Gy G تا y Gyy تا y G
+fa	GyM	Gy/M GGGGG تا y/M GGGGGMy/M تا y/M GGGGGy
+fa	GyMEd	dE y/M/d تا E y/M/d GGGGGGE y/M/d GGGGG تا E y/M/d GGGGGME y/M/d تا E y/M/d GGGGGy
+fa	GyMMM	GMMM y G تا MMM y GMLLL تا MMM y GyMMM y تا MMM y G
+fa	GyMMMEd	dE d LLL تا E d MMM y GGE d MMM y G تا E d MMM y GME d LLL تا E d MMM y GyE d MMM y تا E d MMM y G
+fa	GyMMMd	dd تا d MMM y GGd MMM y G تا d MMM y GMd LLL تا d MMM y Gyd MMM y تا d MMM y G
+fa	GyMd	dy/M/d تا y/M/d GGGGGGy/M/d GGGGG تا y/M/d GGGGGMy/M/d تا y/M/d GGGGGy
+fa	H	HH تا H
+fa	Hm	HH:mm تا H:mmm
+fa	Hmv	HH:mm تا H:mm vm
+fa	Hv	HH تا H v
+fa	M	MM تا M
+fa	MEd	dE M/d تا E M/dM
+fa	MMM	MLLL تا LLL
+fa	MMMEd	dE d LLL تا E d LLLM
+fa	MMMd	dd تا d LLLMd LLL تا d LLL
+fa	Md	dM/d تا M/dM
+fa	d	dd تا d
+fa	fallback	{0} تا {1}
+fa	glue/full	{1}، ساعت {0}
+fa	glue/long	{1}، ساعت {0}
+fa	glue/medium	{1}،‏ {0}
+fa	glue/short	{1}،‏ {0}
+fa	h	ah a تا h ahh تا h a
+fa	hm	ah:mm a تا h:mm ahh:mm تا h:mm am
+fa	hmv	ah:mm a تا h:mm a vhh:mm تا h:mm a vm
+fa	hv	ah a تا h a vhh تا h a v
+fa	y	yy تا y
+fa	yM	My/M تا y/My
+fa	yMEd	dE y/M/d تا E y/M/dMy
+fa	yMMM	MMMM تا MMM yyMMM y تا MMM y
+fa	yMMMEd	dE d LLL تا E d MMM yMyE d MMM y تا E d MMM y
+fa	yMMMM	MMMMM تا MMMM yyMMMM y تا MMMM y
+fa	yMMMd	dd تا d MMM yMd LLL تا d MMM yyd MMM y تا d MMM y
+fa	yMd	dy/M/d تا y/M/dMy
+ff-Adlm	Bh	Bh B – h Bhh – h B
+ff-Adlm	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+ff-Adlm	Gy	Gy G – y Gyy – y G
+ff-Adlm	GyM	GM-y GGGGG – M-y GGGGGMM-y – M-y GGGGGy
+ff-Adlm	GyMEd	dE d-M-y – E d-M-y GGGGGGE d-M-y GGGGG – E d-M-y GGGGGME d-M-y – E d-M-y GGGGGy
+ff-Adlm	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+ff-Adlm	GyMMMEd	dE d MMM – E d MMM⹁ y GGE d MMM⹁ y G – E d MMM⹁ y GME d MMM – E d MMM⹁ y GyE d MMM⹁ y – E d MMM⹁ y G
+ff-Adlm	GyMMMd	dd – d MMM⹁ y GGd MMM⹁ y G – d MMM⹁ y GMd MMM – d MMM⹁ y Gyd MMM⹁ y – d MMM⹁ y G
+ff-Adlm	GyMd	dd-M-y – d-M-y GGGGGGd-M-y GGGGG – d-M-y GGGGGMd-M-y – d-M-y GGGGGy
+ff-Adlm	M	MM – M
+ff-Adlm	MEd	dE d-M – E d-MM
+ff-Adlm	MMM	MLLL – LLL
+ff-Adlm	MMMEd	dE d MMM – E d MMMM
+ff-Adlm	MMMd	dd – d MMMMd MMM – d MMM
+ff-Adlm	Md	dd-M – d-MM
+ff-Adlm	yM	MMM-y – MM-yy
+ff-Adlm	yMEd	dE d-M⹁ y – E d-M⹁ yMy
+ff-Adlm	yMMM	MMMM – MMM yyMMM y – MMM y
+ff-Adlm	yMMMEd	dE d MMM – E d MMM⹁ yMyE d MMM⹁ y – E d MMM⹁ y
+ff-Adlm	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+ff-Adlm	yMMMd	dd – d MMM⹁ yMd MMM – d MMM⹁ yyd MMM⹁ y – d MMM⹁ y
+ff-Adlm	yMd	dd-M-y – d-M-yMy
+fi	Bhm	Bh.mm B – h.mm Bhh.mm–h.mm Bm
+fi	Gy	Gy G – y Gyy–y G
+fi	GyM	GM/y GGGGG – M/y GGGGGMM/y–M/y GGGGGy
+fi	GyMEd	dE d.M.y – E d.M.y GGGGGGE d.M.y GGGGG – E d.M.y GGGGGME d.M.y – E d.M.y GGGGGy
+fi	GyMMM	GM.y G – M.y GMM.–M.y GyM.y–M.y G
+fi	GyMMMEd	dE d.M – E d.M.y GGE d.M.y – E d.M.y GME d.M. – E d.M.y GyE d.M.y – E d.M.y G
+fi	GyMMMM	GLLLL y G – LLLL y GMLLLL–LLLL y GyLLLL y – LLLL y G
+fi	GyMMMMEd	dE d. – E d. MMMM y GGE d. MMMM y G – E d. MMMM y GME d. MMMM – E d. MMMM y GyE d. MMMM y – E d. MMMM y G
+fi	GyMMMMd	dd.–d. MMMM y GGd. MMMM y G – d. MMMM y GMd. MMMM – d. MMMM y Gyd. MMMM y – d. MMMM y G
+fi	GyMMMd	dd.–d.M.y GGd.M.y. G – d.M.y GMd.M.–d.M.y Gyd.M.y–d.M.y G
+fi	GyMd	dd.M.y–d.M.y GGGGGGd.M.y GGGGG – d.M.y GGGGGMd.M.y–d.M.y GGGGGy
+fi	H	HH–H
+fi	Hm	HH.mm–H.mmm
+fi	Hmv	HH.mm–H.mm vm
+fi	Hv	HH–H v
+fi	M	ML.–L.
+fi	MEd	dE d. – E d.M.ME d.M. – E d.M.
+fi	MMM	MLLL–LLLL
+fi	MMMEd	dE d. – E d. MMMMME d. MMMM – E d. MMMM
+fi	MMMM	MLLL–LLLL
+fi	MMMMEd	dE d. – E d. MMMMME d. MMMM – E d. MMMM
+fi	MMMMd	dd.–d. MMMMMd. MMMM – d. MMMM
+fi	MMMd	dd.–d. MMMMMd. MMMM – d. MMMM
+fi	Md	dd.–d.M.Md.M.–d.M.
+fi	d	dd.–d.
+fi	fallback	{0}–{1}
+fi	hm	ah.mm a – h.mm ahh.mm–h.mm am
+fi	hmv	ah.mm a – h.mm a vhh.mm–h.mm a vm
+fi	yM	MLLL–LLLL yyLLLL y – LLLL y
+fi	yMEd	dE d.M.y – E d.M.yMy
+fi	yMMM	MLLL–LLLL yyLLLL y – LLLL y
+fi	yMMMEd	dE d. – E d. MMMM yME d. MMMM – E d. MMMM yyE d. MMMM y – E d. MMMM y
+fi	yMMMM	MLLL–LLLL yyLLLL y – LLLL y
+fi	yMMMMEd	dE d. – E d. MMMM yME d. MMMM – E d. MMMM yyE d. MMMM y – E d. MMMM y
+fi	yMMMMd	dd.–d. MMMM yMd. MMMM – d. MMMM yyd. MMMM y – d. MMMM y
+fi	yMMMd	dd.–d. MMMM yMd. MMMM – d. MMMM yyd. MMMM y – d. MMMM y
+fi	yMd	dd.–d.M.yMd.M.–d.M.yyd.M.y–d.M.y
+fil	Bh	Bh B – h Bhh – h B
+fil	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+fil	Gy	Gy G – y Gyy – y G
+fil	GyM	GM/y G – M/y GMM/y–M/y GyM/y – M/y G
+fil	GyMEd	dE, M/d/y – E, M/d/y GGE, M/d/y G–E, M/d/y GME, M/d/y – E, M/d/y GyE, M/d/y–E, M/d/y G
+fil	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+fil	GyMMMEd	dE, MMM d – E, MMM d, y GGE, MMM d, y G – E, MMM d, y GME, MMM d – E, MMM d, y GyE, MMM d, y – E, MMM d, y G
+fil	GyMMMd	dMMM d – d, y GGMMM d, y G – MMM d, y GMMMM d – MMM d, y GyMMM d, y – MMM d, y G
+fil	GyMd	dM/d/y–M/d/y GGM/d/y G–M/d/y GMM/d/y – M/d/y GyM/d/y–M/d/y G
+fil	M	MM–M
+fil	MEd	dE, M/d – E, M/dM
+fil	MMM	MMMM–MMM
+fil	MMMEd	dE, MMM d – E, MMM dM
+fil	Md	dM/d – M/dM
+fil	glue/full	{1}, {0}
+fil	glue/long	{1}, {0}
+fil	glue/medium	{1}, {0}
+fil	glue/short	{1}, {0}
+fil	hm	ah:mm a – h:mm ahh:mm–h:mm am
+fil	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+fil	yM	MM/y – M/yy
+fil	yMEd	dE, M/d/y – E, M/d/yMy
+fil	yMMM	MMMM–MMM yyMMM y – MMM y
+fil	yMMMEd	dE, MMM d – E, MMM d, yMyE, MMM d, y – E, MMM d, y
+fil	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+fil	yMMMd	dMMM d–d, yMMMM d – MMM d, yyMMM d, y – MMM d, y
+fil	yMd	dM/d/y – M/d/yMy
+fo	Gy	Gy G – y Gyy–y G
+fo	GyM	GMM.y GGGGG – MM.y GGGGGMMM.y–MM.y GGGGGy
+fo	GyMEd	dE, dd.MM.y – E, dd.MM.y GGGGGGE, dd.MM.y GGGGG – E, dd.MM.y GGGGGME, dd.MM.y – E, dd.MM.y GGGGGy
+fo	GyMMM	GMMM y G – MMM y GMMMM–MMM y GyMMM y – MMM y G
+fo	GyMMMEd	dE, d. MMM – E, d. MMM y GGE, d. MMM y G – E, d. MMM y GME, d. MMM – E, d. MMM y GyE, d. MMM y – E, d. MMM y G
+fo	GyMMMd	dd.–d. MMM y GGd. MMM y G – d. MMM y GMd. MMM – d. MMM y Gyd. MMM y – d. MMM y G
+fo	GyMd	ddd.MM.y–dd.MM.y GGGGGGdd.MM.y GGGGG – dd.MM.y GGGGGMdd.MM.y – dd.MM.y GGGGGy
+fo	MEd	dE dd.MM–E dd.MMM
+fo	MMM	MMMM–MMM
+fo	MMMEd	dE d. MMM–E d. MMMM
+fo	MMMd	dd.–d. MMMMd. MMM–d. MMM
+fo	Md	ddd.MM–dd.MMM
+fo	d	dd.–d.
+fo	glue/full	{1}, {0}
+fo	glue/long	{1}, {0}
+fo	glue/medium	{1}, {0}
+fo	glue/short	{1}, {0}
+fo	h	ah a–h ahh–h a
+fo	hm	ah:mm a–h:mm ahh:mm–h:mm am
+fo	hmv	ah:mm a–h:mm a vhh:mm–h:mm a vm
+fo	hv	ah a–h a vhh–h a v
+fo	yM	MMM.y–MM.yy
+fo	yMEd	dE dd.MM.y–E dd.MM.yMy
+fo	yMMM	MMMM–MMM yyMMM y–MMM y
+fo	yMMMEd	dE dd. MMM–E dd. MMM yMyE dd. MMM y–E dd. MMM y
+fo	yMMMM	MMMMM–MMMM yyMMMM y–MMMM y
+fo	yMMMd	dd.–d. MMM yMdd. MMM–dd. MMM yydd. MMM y–dd. MMM y
+fo	yMd	ddd.MM.y–dd.MM.yMy
+fr	Bh	Bh B – h Bhh – h B
+fr	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+fr	Gy	Gy G 'à' y Gyy–y G
+fr	GyM	GMM/y G – MM/y GMMM–MM/y GyMM/y – MM/y G
+fr	GyMEd	dE d – E d/MM/y GGE d/MM/y G – E d/MM/y GME d/MM – E d/MM/y GyE d/MM/y – E d/MM/y G
+fr	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+fr	GyMMMEd	dE d – E d MMM y GGE d MMM y G – E d MMM y GME d MMM – E d MMM y GyE d MMM y – E d MMM y G
+fr	GyMMMd	dd–d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+fr	GyMd	dd–d/MM/y GGd/MM/y G – d/MM/y GMd/MM – d/MM/y Gyd/MM/y – d/MM/y G
+fr	H	HHH – HH
+fr	Hm	HHH:mm – HH:mmm
+fr	Hmv	HHH:mm – HH:mm vm
+fr	Hv	HHH – HH v
+fr	M	MM–M
+fr	MEd	dE dd/MM – E dd/MMM
+fr	MMM	MMMM–MMM
+fr	MMMEd	dE d – E d MMMME d MMM – E d MMM
+fr	MMMd	dd–d MMMMd MMM – d MMM
+fr	Md	ddd/MM – dd/MMM
+fr	glue/full	{1}, {0}
+fr	glue/long	{1}, {0}
+fr	glue/medium	{1}, {0}
+fr	h	ah a – h ahh – h a
+fr	hm	ah:mm a – h:mm ahh:mm – h:mm am
+fr	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+fr	hv	ah a – h a vhh – h a v
+fr	yM	MMM/y – MM/yy
+fr	yMEd	dE dd/MM/y – E dd/MM/yMy
+fr	yMMM	MMMM–MMM yyMMM y – MMM y
+fr	yMMMEd	dE d – E d MMM yME d MMM – E d MMM yyE d MMM y – E d MMM y
+fr	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+fr	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+fr	yMd	ddd/MM/y – dd/MM/yMy
+fr-CA	Bh	Bh 'h' B – h 'h' Bhh – h 'h' B
+fr-CA	Bhm	Bh 'h' mm B – h 'h' mm Bhh 'h' mm – h 'h' mm Bm
+fr-CA	Gy	Gy G – y Gyy–y G
+fr-CA	GyM	Gy-MM GGGGG – y-MM GGGGGMy-MM – y-MM GGGGGy
+fr-CA	GyMEd	dE y-MM-dd – E y-MM-dd GGGGGGE y-MM-dd GGGGG – E y-MM-dd GGGGGME y-MM-dd – E y-MM-dd GGGGGy
+fr-CA	GyMMM	GMMM y G – MMM y GMMMM y – MMM y Gy
+fr-CA	GyMMMEd	dE d MMM – E d MMM y GGE d MMM y G – E d MMM y GME d MMM – E d MMM y GyE d MMM y – E d MMM y G
+fr-CA	GyMd	dy-MM-dd – y-MM-dd GGGGGGy-MM-dd GGGGG – y-MM-dd GGGGGMy-MM-dd – y-MM-dd GGGGGy
+fr-CA	H	HH 'h' – H 'h'
+fr-CA	Hm	HH 'h' mm – H 'h' mmm
+fr-CA	Hmv	HH 'h' mm – H 'h' mm vm
+fr-CA	Hv	HH 'h' – H 'h' v
+fr-CA	M	MMM – MM
+fr-CA	MEd	dE MM-dd – E MM-ddM
+fr-CA	MMM	MMMM – MMM
+fr-CA	MMMEd	dE d MMM – E d MMMM
+fr-CA	MMMd	dd – d MMMMd MMM – d MMM
+fr-CA	Md	dMM-dd – MM-ddM
+fr-CA	d	dd – d
+fr-CA	h	ah 'h' a – h 'h' ahh 'h' – h 'h' a
+fr-CA	hm	ah 'h' mm a – h 'h' mm ahh 'h' mm – h 'h' mm am
+fr-CA	hmv	ah 'h' mm a – h 'h' mm a vhh 'h' mm – h 'h' mm a vm
+fr-CA	hv	ah 'h' a – h 'h' a vhh 'h' – h 'h' a v
+fr-CA	y	yy – y
+fr-CA	yM	My-MM – y-MMy
+fr-CA	yMEd	dE y-MM-dd – E y-MM-ddMy
+fr-CA	yMMM	MMMM – MMM yyMMM y – MMM y
+fr-CA	yMMMEd	dE d MMM – E d MMM yME d MMM – E d MMM yyE d MMM y – E d MMM y
+fr-CA	yMd	dy-MM-dd – y-MM-ddMy
+fr-CD	y	yy – y
+fr-CH	MEd	dE, dd.MM – E, dd.MMM
+fr-CH	Md	ddd.MM – dd.MMM
+fr-CH	yM	MMM.y – MM.yy
+fr-CH	yMEd	dE, dd.MM.y – E, dd.MM.yMy
+fr-CH	yMd	ddd.MM.y – dd.MM.yMy
+fr-CM	h	ah – hh
+fr-CM	hm	ah:mm – h:mmhm
+fr-CM	hmv	ah:mm – h:mm vhm
+fr-CM	hv	ah – h vh
+fr-ML	glue/short	{1}, {0}
+fur	M	MM–M
+fur	MEd	dE dd/MM – E dd/MMM
+fur	MMMEd	dE d – E d 'di' MMMME d 'di' MMM – E d 'di' MMM
+fur	MMMd	dd–d 'di' MMMMd 'di' MMM – d 'di' MMM
+fur	Md	ddd/MM – dd/MMM
+fur	hm	ah:mm a – h:mm ahh:mm–h:mm am
+fur	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+fur	yM	MMM/y – MM/yy
+fur	yMEd	dE dd/MM/y – E dd/MM/yMy
+fur	yMMM	MMM – MM/yyMM/y – MM/y
+fur	yMMMEd	dE dd/MM/y – E dd/MM/yMy
+fur	yMMMM	MMM – MM/yyMM/y – MM/y
+fur	yMMMd	dd – d/MM/yMdd/MM/y – d/MMydd/MM/y – dd/MM/y
+fur	yMd	ddd/MM/y – dd/MM/yMy
+fy	M	MM–M
+fy	MEd	dE dd-MM – E dd-MMM
+fy	MMM	MMMM–MMM
+fy	MMMEd	dE d – E d MMMME d MMM – E d MMM
+fy	MMMM	MMMMM–MMMM
+fy	MMMd	dd–d MMMMd MMM – d MMM
+fy	Md	ddd-MM – dd-MMM
+fy	hm	ah:mm a – h:mm ahh:mm–h:mm am
+fy	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+fy	yM	MMM-y – MM-yy
+fy	yMEd	dE dd-MM-y – E dd-MM-yMy
+fy	yMMM	MMMM–MMM yyMMM y – MMM y
+fy	yMMMEd	dE d – E d MMM yME d MMM – E d MMM yyE d MMM y – E d MMM y
+fy	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+fy	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+fy	yMd	ddd-MM-y – dd-MM-yMy
+ga	Bh	Bh B – h Bhh – h B
+ga	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+ga	Gy	Gy G – y Gyy – y G
+ga	GyM	GM/y G – M/y GMM/y – M/y Gy
+ga	GyMEd	dE d/M/y – E d/M/y GGE d/M/y G – E d/M/y GME d/M/y – E d/M/y Gy
+ga	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+ga	GyMMMEd	dE d MMM – E d MMM y GGE d MMM y G – E d MMM y GME d MMM – E d MMM y GyE d MMM y – E d MMM y G
+ga	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+ga	GyMd	dd/M/y – d/M/y GGd/M/y G – d/M/y GMd/M/y – d/M/y Gy
+ga	H	HHH – HH
+ga	Hm	HHH:mm – HH:mmm
+ga	Hmv	HHH:mm – HH:mm vm
+ga	Hv	HHH – HH v
+ga	M	MMM – MM
+ga	MEd	dE dd/MM – E dd/MMM
+ga	MMM	MMMM – MMM
+ga	MMMEd	dE d MMM – E d MMMM
+ga	MMMd	dd – d MMMMd MMM – d MMM
+ga	Md	ddd/MM – dd/MMM
+ga	d	dd – d
+ga	h	ah a – h ahh – h a
+ga	hm	ah:mm a – h:mm ahh:mm – h:mm am
+ga	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+ga	hv	ah a – h a vhh – h a v
+ga	y	yy – y
+ga	yM	MMM/y – MM/yy
+ga	yMEd	dE dd/MM/y – E dd/MM/yMy
+ga	yMMM	MMMM – MMM yyMMM y – MMM y
+ga	yMMMEd	dE d MMM – E d MMM yMyE d MMM y – E d MMM y
+ga	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+ga	yMMMd	dd – d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+ga	yMd	ddd/MM/y – dd/MM/yMy
+gd	Bh	Bh B – h Bhh – h B
+gd	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+gd	Gy	Gy G – y Gyy – y G
+gd	GyM	GL/y G – L/y GML/y – L/y Gy
+gd	GyMEd	dE, d/M/y – E, d/M/y GGE, d/M/y G– E, d/M/y GME, d/M/y – E, d/M/y Gy
+gd	GyMMM	GLLL y G – LLL y GMLLL – LLL y GyLLL y – LLL y G
+gd	GyMMMEd	dE, d MMM – E, d MMM y GGE, d MMM y G – E, d MMM y GME, d MMM – E, d MMM y GyE, d MMM y – E, d MMM y G
+gd	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+gd	GyMd	dd/M/y – d/M/y GGd/M/y G – d/M/y GMd/M/y – d/M/y Gy
+gd	H	HHH – HH
+gd	Hm	HHH:mm – HH:mmm
+gd	Hmv	HHH:mm – HH:mm vm
+gd	Hv	HHH – HH v
+gd	M	ML – L
+gd	MEd	dE, d/M – E, d/MM
+gd	MMM	MLLL – LLL
+gd	MMMEd	dE, d MMM – E, d MMMME, d MMM – E, d MMM
+gd	MMMd	dd – d MMMMd MMM – d MMM
+gd	Md	dd/M – d/MM
+gd	d	dd – d
+gd	h	aha – hahh – ha
+gd	hm	ah:mma – h:mmahh:mm – h:mmam
+gd	hmv	ah:mma – h:mma vhh:mm – h:mma vm
+gd	hv	aha – ha vhh – ha v
+gd	y	yy – y
+gd	yM	ML/y – L/yy
+gd	yMEd	dE, d/M/y – E, d/M/yMy
+gd	yMMM	MLLL – LLL yyLLL y – LLL y
+gd	yMMMEd	dE, d MMM – E, d MMM yME, d MMM – E, d MMM yyE, d MMM y – E, d MMM y
+gd	yMMMM	MLLLL – LLLL yyLLLL y – LLLL y
+gd	yMMMd	dd – d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+gd	yMd	dd/M/y – d/M/yMy
+gl	Gy	Gy G – y Gyy–y G
+gl	GyM	GM/y G – M/y GMM/y – M/y Gy
+gl	GyMEd	dE, d/M/y – E, d/M/y GGE, d/M/y G – E, d/M/y GME, d/M/y – E, d/M/y Gy
+gl	GyMMM	GMMM 'de' y G – MMM 'de' y GMMMM–MMM 'de' y GyMMM 'de' y – MMM 'de' y G
+gl	GyMMMEd	dE, d 'de' MMM – E, d 'de' MMM 'de' y GGE, d 'de' MMM 'de' y G – E, d 'de' MMM 'de' y GME, d 'de' MMM – E, d 'de' MMM 'de' y GyE, d 'de' MMM 'de' y – E, d 'de' MMM 'de' y G
+gl	GyMMMd	dd–d 'de' MMM 'de' y GGd 'de' MMM 'de' y G – d 'de' MMM 'de' y GMd 'de' MMM – d 'de' MMM 'de' y Gyd 'de' MMM 'de' y – d 'de' MMM 'de' y G
+gl	GyMd	dd/M/y – d/M/y GGd/M/y G – d/M/y GMd/M/y – d/M/y Gy
+gl	M	MM–M
+gl	MEd	dE, d/M – E, d/MM
+gl	MMM	MMMM–MMM
+gl	MMMEd	dE, d 'de' MMM – E, d 'de' MMMM
+gl	MMMd	dd–d 'de' MMMMd 'de' MMM – d 'de' MMM
+gl	Md	dd/M – d/MMd/M – d/M
+gl	glue/full	{1}, {0}
+gl	glue/long	{1}, {0}
+gl	glue/medium	{1}, {0}
+gl	glue/short	{1}, {0}
+gl	hm	ah:mm a – h:mm ahh:mm–h:mm am
+gl	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+gl	yM	MM/y – M/yy
+gl	yMEd	dE, d/M/y – E, d/M/yMy
+gl	yMMM	MMMM–MMM 'de' yyMMM 'de' y – MMM 'de' y
+gl	yMMMEd	dE, d 'de' MMM – E, d 'de' MMM 'de' yMyE, d 'de' MMM 'de' y – E, d 'de' MMM 'de' y
+gl	yMMMM	MMMMM–MMMM 'de' yyMMMM 'de' y – MMMM 'de' y
+gl	yMMMd	dd–d 'de' MMM 'de' yMd 'de' MMM – d 'de' MMM 'de' yyd 'de' MMM 'de' y – d 'de' MMM 'de' y
+gl	yMd	dd/M/y – d/M/yMy
+gsw	M	MM.–M.
+gsw	MEd	dE, dd.MM. – E, dd.MM.M
+gsw	MMM	MMMM–MMM
+gsw	MMMEd	dE, d. – E, d. MMMME, d. MMM – E, d. MMM
+gsw	MMMM	MLLLL–LLLL
+gsw	MMMd	dd.–d. MMMMd. MMM – d. MMM
+gsw	Md	ddd.MM. – dd.MM.M
+gsw	d	dd.–d.
+gsw	hm	ah:mm a – h:mm ahh:mm–h:mm am
+gsw	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+gsw	yM	MMM.y – MM.yy
+gsw	yMEd	dE, dd.MM.y – E, dd.MM.yMy
+gsw	yMMM	MMMM–MMM yyMMM y – MMM y
+gsw	yMMMEd	dE, d. – E, d. MMM yME, d. MMM – E, d. MMM yyE, d. MMM y – E, d. MMM y
+gsw	yMMMM	MMM – MM.yyMM.y – MM.y
+gsw	yMMMd	dd.–d. MMM yMd. MMM – d. MMM yyd. MMM y – d. MMM y
+gsw	yMd	ddd.MM.y – dd.MM.yMy
+gu	Bh	Bh B – h Bhh – h B
+gu	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+gu	GyMEd	dGGGGG y-dd-MM, E – y-dd-MM, EGGGGGG y-dd-MM, E – GGGGG y-dd-MM, EMGGGGG y-dd-MM, E – y-dd-MM, EyG y-MM-dd, E – y-MM-dd, E
+gu	GyMMMEd	dG y d MMM, E – d MMM, EGG y d MMM, E – G y d MMM, EMG y d MMM, E – d MMM, EyG y d MMM, E – y d MMM , E
+gu	GyMMMd	dG y d–d MMMGG y d MMM – G y d MMMMG y d MMM – d MMMyG y d MMM – y d MMM
+gu	GyMd	dGGGGG y-dd-MM – y-dd-MMGGGGGG y-dd-MM – GGGGG y-dd-MMMGGGGG y-dd-MM – y-dd-MMy
+gu	H	HHH – HH
+gu	Hm	HHH:mm – HH:mmmHH:mm–HH:mm
+gu	M	MM – M
+gu	MEd	dE, d/M – E, d/MME,d/M – E,d/M
+gu	MMM	MMMM – MMM
+gu	MMMEd	dE, d MMM – E, d MMMM
+gu	MMMd	dd–d MMMMd MMM – d MMM
+gu	Md	dd/M – d/MM
+gu	d	dd – d
+gu	fallback	{0} – {1}
+gu	hm	ah:mm a – h:mm ahh:mm – h:mm amh:mm–h:mm a
+gu	y	yy – y
+gu	yM	MM/y – M/yy
+gu	yMEd	dE, d/M/y – E, d/M/yMy
+gu	yMMM	MMMM – MMM yyMMM y – MMM y
+gu	yMMMEd	dE, d MMM – E, d MMM, yMyE, d MMM, y – E, d MMM, y
+gu	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+gu	yMMMd	dd–d MMM, yMd MMM – d MMM, yyd MMM, y – d MMM, y
+gu	yMd	dd/M/y – d/M/yMy
+ha	GyM	GM/y G – M/y GMG y-MM – y-MMy
+ha	GyMEd	dG y-MM-dd, E – y-MM-dd, EGE, M/d/y G – E, M/d/y GME, M/d/y – E, M/d/y Gy
+ha	MEd	dE, dd/M – E, dd/MMMM-dd, E – MM-dd, E
+ha	glue/long	{1}, {0}
+ha	glue/medium	{1}, {0}
+ha	glue/short	{1}, {0}
+ha	hm	ah:mm a – h:mm ahh:mm–h:mm am
+ha	yM	MMM/y – MM/yy
+ha	yMd	ddd/MM/y – dd/MM/yMyy-MM-dd – y-MM-dd
+haw	hm	ah:mm a – h:mm ahh:mm–h:mm am
+haw	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+he	Gy	Gy G – y Gyy – y G
+he	GyM	GM.y GGGGG – M.y GGGGGMM.y – M.y Gy
+he	GyMEd	dE, d.M.y – E, d.M.y GGE, d.M.y G – E, d.M.y GME, d.M.y – E, d.M.y GyE, d.M.y – E, d.M.y GGGGG
+he	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+he	GyMMMEd	dE, d בMMM – E, d בMMM y GGE, d בMMM y G – E, d בMMM y GME, d בMMM – E, d בMMM y GyE, d בMMM y – E, d בMMM y G
+he	GyMMMd	dd – d בMMM y GGd בMMM y G – d בMMM y GMd בMMM – d בMMM y Gyd בMMM y – d בMMM y G
+he	GyMd	dd.M.y – d.M.y GGd.M.y G – d.M.y GMd.M.y – d.M.y Gy
+he	H	HH–H
+he	Hm	HH:mm–H:mmm
+he	Hmv	HH:mm–H:mm vm
+he	Hv	HH–H v
+he	M	MM–M
+he	MEd	dEEEE d.M–EEEE d.MMEEEE d.M – EEEE d.M
+he	MMM	MMMM–MMM
+he	MMMEd	dEEEE, d בMMM – EEEE, d בMMMM
+he	MMMM	MLLLL–LLLL
+he	MMMd	dd–d בMMMMd בMMM–d בMMM
+he	Md	dd.M–d.MM
+he	fallback	{0} – {1}
+he	glue/full	{1}, {0}
+he	glue/long	{1}, {0}
+he	glue/medium	{1}, {0}
+he	glue/short	{1}, {0}
+he	yM	MM.y–M.yyM.y‏–M.y
+he	yMEd	dEEEE d.M.y – EEEE d.M.yMy
+he	yMMM	MMMM–MMM yyMMM y – MMM y
+he	yMMMEd	dEEEE d MMM – EEEE d MMM yMyEEEE d MMM y – EEEE d MMM y
+he	yMMMM	MMMMM–MMMM yyMMMM y–MMMM y
+he	yMMMd	dd–d בMMM yMd MMM – d MMM yyd MMM y – d MMM y
+he	yMd	ddd.M.y – dd.M.yMd.M.y – d.M.yy
+hi	Bh	BB h – B hhB h–h
+hi	Bhm	BB h:mm – B h:mmhB h:mm–h:mmm
+hi	M	MM–M
+hi	MEd	dE, d/M – E, d/MM
+hi	MMM	MMMM–MMM
+hi	MMMEd	dE, d MMM – E, d MMMM
+hi	MMMd	dd – d MMMMd MMM – d MMM
+hi	Md	dd/M – d/MM
+hi	fallback	{0} – {1}
+hi	glue/full	{1}, {0}
+hi	glue/long	{1}, {0}
+hi	glue/medium	{1}, {0}
+hi	glue/short	{1}, {0}
+hi	yM	MM/y – M/yy
+hi	yMEd	dE, d/M/y – E, d/M/yMy
+hi	yMMM	MMMM–MMM yyMMM y – MMM y
+hi	yMMMEd	dE, d MMM – E, d MMM yMyE, d MMM y – E, d MMM y
+hi	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+hi	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+hi	yMd	dd/M/y – d/M/yMy
+hi-Latn	Gy	GG y –G yyG y – y
+hi-Latn	GyMMM	GG y MMM – G y MMMMG y MMM – MMMyG y MMM – y MMM
+hi-Latn	GyMMMEd	dG y MMM d, E – MMM d, EGG y MMM d, E – G y MMM d, EMG y MMM d, E – MMM d, EyG y MMM d, E – y MMM d, E
+hi-Latn	GyMMMd	dG y MMM d–dGG y MMM d – G y MMM dMG y MMM d – MMM dyG y MMM d – y d MMM
+hi-Latn	H	HHH – HH
+hi-Latn	Hm	HHH:mm – HH:mmm
+hi-Latn	Hmv	HHH:mm – HH:mm vm
+hi-Latn	Hv	HHH – HH v
+hi-Latn	glue/medium	{1} {0}
+hi-Latn	glue/short	{1} {0}
+hi-Latn	yMMMEd	dE, d – E, d MMM, yME, d MMM – E, d MMM, yyE, d MMM, y – E, d MMM, y
+hi-Latn	yMMMd	dd – d MMM, yMd MMM – d MMM, yyd MMM, y – d MMM, y
+hr	Bh	Bh B – h Bhh – h B
+hr	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+hr	Gy	Gy. G – y. Gyy. – y. G
+hr	GyM	GMM. y. GGGGG – MM. y. GGGGGMMM. y. – MM. y. GGGGGy
+hr	GyMEd	dE, dd. MM. y. – E, dd. MM. y. GGGGGGE, dd. MM. y. GGGGG – E, dd. MM. y. GGGGGME, dd. MM. y. – E, dd. MM. y. GGGGGy
+hr	GyMMM	GMMM y. G – MMM y. GMMMM – MMM y. GyMMM y – MMM y. G
+hr	GyMMMEd	dE, dd. MMM – E, dd. MMM y. GGE, dd. MMM y. G – E, dd. MMM y. GME, dd. MMM – E, dd. MMM y. GyE, dd. MMM y. – E, dd. MMM y. G
+hr	GyMMMd	ddd. – dd. MMM y. GGdd. MMM y. G – dd. MMM y. GMdd. MMM – dd. MMM y. Gydd. MMM y. – dd. MMM y. G
+hr	GyMd	ddd. MM. y. – dd. MM. y. GGGGGGdd. MM. y. GGGGG – dd. MM. y. GGGGGMdd. MM. y. – dd. MM. y. GGGGGy
+hr	H	HHH – HH 'h'
+hr	Hm	HHH:mm – HH:mmm
+hr	Hmv	HHH:mm – HH:mm vm
+hr	Hv	HHH – HH 'h' v
+hr	M	MMM. – MM.
+hr	MEd	dE, dd. MM. – E, dd. MM.M
+hr	MMM	MLLL – LLL
+hr	MMMEd	dE, dd. – E, dd. MMMME, dd. MMM – E, dd. MMM
+hr	MMMd	ddd. – dd. MMMMdd. MMM – dd. MMM
+hr	Md	ddd. MM. – dd. MM.M
+hr	d	ddd. – dd.
+hr	h	ah a – h ahh – h 'h' a
+hr	hm	ah:mm a – h:mm ahh:mm – h:mm am
+hr	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+hr	hv	ah a – h a vhh – h 'h' a v
+hr	y	yy. – y.
+hr	yM	MMM. y. – MM. y.y
+hr	yMEd	dE, dd. MM. y. – E, dd. MM. y.My
+hr	yMMM	MLLL – LLL y.yLLL y. – LLL y.
+hr	yMMMEd	dE, dd. – E, dd. MMM y.ME, dd. MMM – E, dd. MMM y.yE, dd. MMM y. – E, dd. MMM y.
+hr	yMMMM	MLLLL – LLLL y.yLLLL y. – LLLL y.
+hr	yMMMd	ddd. – dd. MMM y.Mdd. MMM – dd. MMM y.ydd. MMM y. – dd. MMM y.
+hr	yMd	ddd. MM. y. – dd. MM. y.My
+hsb	Bh	Bh 'hodź'. B – h 'hodź'. Bhh–h B
+hsb	Bhm	Bh:mm 'hodź'. B – h:mm 'hodź'. Bhh:mm–h:mm Bm
+hsb	GyM	GMM/y G – MM/y GMMM/y – MM/y GyMM.y – MM.y G
+hsb	GyMEd	dE, dd.MM.y – E, dd.MM.y GGE, dd.MM.y G – E, dd.MM.y GME, dd.MM. – E, dd.MM.y GyE, dd.MM.y – E, dd.MM.y G
+hsb	GyMMM	GMMM y G – MMM y GMMMM–MMM y GyMMM y – MMM y G
+hsb	GyMMMEd	dE, d. – E, d. MMM y GGE, d. MMM y G – E, d. MMM y GME, d. MMM – E, d. MMM y GyE, d. MMM y – E, d. MMM y G
+hsb	GyMMMd	dd.–d. MMM y GGd. MMM y G – d. MMM y GMd. MMM – d. MMM y Gyd. MMM y – d. MMM y G
+hsb	GyMd	ddd.–dd.MM.y GGdd.MM.y G – dd.MM.y GMdd.MM. – dd.MM.y Gydd.MM.y – dd.MM.y G
+hsb	H	HH–H 'hodź'.
+hsb	Hm	HH:mm – H:mm 'hodź'.m
+hsb	Hmv	HH:mm – H:mm 'hodź'. vm
+hsb	Hv	HH–H v
+hsb	M	MM. – M.
+hsb	MEd	dE, d.M. – E, d.M.M
+hsb	MMM	MLLL – LLL
+hsb	MMMEd	dE, d. – E, d. MMMME, d. MMM – E, d. MMM
+hsb	MMMd	dd. – d. MMMMd. MMM – d. MMM
+hsb	Md	dd.M. – d.M.M
+hsb	d	dd. – d.
+hsb	hm	ah:mm a – h:mm ahh:mm – h:mm am
+hsb	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+hsb	yM	MM.y – M.yy
+hsb	yMEd	dE, d.M.y – E, d.M.yMy
+hsb	yMMM	MLLL – LLL yyLLL y – LLL y
+hsb	yMMMEd	dE, d. – E, d. MMM yME, d. MMM – E, d. MMM yyE, d. MMM y – E, d. MMM y
+hsb	yMMMM	MLLLL – LLLL yyLLLL y – LLLL y
+hsb	yMMMd	dd. – d. MMM yMd. MMM – d. MMM yyd. MMM y – d. MMM y
+hsb	yMd	dd.M.y – d.M.yMy
+hu	H	HH–H
+hu	Hm	HH:mm–H:mmm
+hu	Hmv	HH:mm–H:mm vm
+hu	Hv	HH–H v
+hu	M	MM–M.
+hu	MEd	dM. dd., E – M. d., EMM. d., E – M. d., E
+hu	MMM	MMMM–MMM
+hu	MMMEd	dMMM d., E – d., EMMMM d., E – MMM d., E
+hu	MMMd	dMMM d–d.MMMM d. – MMM d.
+hu	Md	dM. d–d.MM. d. – M. d.
+hu	d	dd–d.
+hu	h	aa h – a hha h–h
+hu	hm	aa h:mm – a h:mmha h:mm–h:mmm
+hu	hmv	aa h:mm – a h:mm vha h:mm–h:mm vm
+hu	hv	aa h – a h vha h–h v
+hu	yM	My. MM–MM.yy. MM. – y. MM.
+hu	yMEd	dy. MM. dd., E – dd., EMy. MM. dd., E – MM. dd., Eyy. MM. dd., E – y. MM. dd., E
+hu	yMMM	My. MMM–MMMyy. MMM – y. MMM
+hu	yMMMEd	dy. MMM d., E – d., EMy. MMM d., E – MMM d., Eyy. MMM d., E – y. MMM d., E
+hu	yMMMM	My. MMMM–MMMMyy. MMMM – y. MMMM
+hu	yMMMd	dy. MMM d–d.My. MMM d. – MMM d.yy. MMM d. – y. MMM d.
+hu	yMd	dy. MM. dd–dd.My. MM. dd. – MM. dd.yy. MM. dd. – y. MM. dd.
+hy	Bh	BB h–ից B h-ըhB h–ից h-ը
+hy	Bhm	BB h:mm – B h:mmhB h:mm–h:mmmB h:mm – h:mm
+hy	Gy	GG y թ․ – G y թ․yG y–y թթ․
+hy	GyM	GGGGGG MM.y – GGGGG MM.yMGGGGG MM.y – MM.yy
+hy	GyMEd	dGGGGG dd.MM.y, ccc – dd.MM.y, cccGGGGGG dd.MM.y ccc – GGGGG dd.MM.y cccMGGGGG dd.MM.y ccc – dd.MM.y cccy
+hy	GyMMM	GG y MMM – G y MMMMG y թ. MMM – MMMyG y MMM – y MMM
+hy	GyMMMEd	dG y թ. MMM d E – MMM d EGG y թ. MMM d E – G MMM d EMG y թ. MMM d E – MMM d EyG y թ. MMM d E – y թ. MMM d E
+hy	GyMMMd	dG y թ. MMM dd–ddGG y թ․ MMM dd – G y թ. MMM ddMG y թ. MMM dd – MMM ddyG y թ․ MMM dd – G y թ. MMM dd
+hy	GyMd	dGGGGG dd.MM.y – dd.MM.yGGGGGG dd.MM.y – GGGGG dd.MM.yMGGGGG dd.MM.y – dd.MM.yy
+hy	H	HH–H
+hy	Hm	HH:mm–H:mmm
+hy	Hmv	HH:mm–H:mm, vm
+hy	Hv	HH–H, v
+hy	M	MM–M
+hy	MEd	dE, dd.MM – E, dd.MMM
+hy	MMM	MMMM–MMM
+hy	MMMEd	dE, MMM dd – E, MMM ddM
+hy	MMMd	dMMM dd–ddMMMM dd – MMM dd
+hy	Md	ddd.MM – dd.MMM
+hy	fallback	{0} – {1}
+hy	glue/full	{1}, {0}
+hy	glue/long	{1}, {0}
+hy	glue/medium	{1}, {0}
+hy	glue/short	{1}, {0}
+hy	yM	MMM.y – MM.yy
+hy	yMEd	dccc, dd.MM.y – ccc, dd.MM.yMy
+hy	yMMM	My թ. MMM – MMMyy MMM – y MMM
+hy	yMMMEd	dE, d MMM – E, d MMM, y թ.MyE, d MMM, y – E, d MMM, y թ.
+hy	yMMMM	My թ․ LLLL – LLLLyy թ․ LLLL – y թ․ LLLL
+hy	yMMMd	ddd–dd MMM, y թ.Mdd MMM – dd MMM, y թ.ydd MMM, y թ․ – dd MMM, y թ.
+hy	yMd	ddd.MM.y – dd.MM.yMy
+ia	Gy	Gy G – y Gyy – y G
+ia	GyM	GMM-y G – MM-y GMMM-y – MM-y Gy
+ia	GyMEd	dE dd-MM-y – E dd-MM-y GGE dd-MM-y G – E dd-MM-y GME dd-MM-y – E dd-MM-y Gy
+ia	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+ia	GyMMMEd	dE d MMM – E d MMM y GGE d MMM y G – E d MMM y GME d MMM – E d MMM y GyE d MMM y – E d MMM y G
+ia	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+ia	GyMd	ddd-MM-y – dd-MM-y GGdd-MM-y G – dd-MM-y GMdd-MM-y – dd-MM-y Gydd-MM-y – dd-MM-y G
+ia	H	HHH – HH
+ia	Hm	HHH:mm – HH:mmm
+ia	Hmv	HHH:mm – HH:mm vm
+ia	Hv	HHH – HH v
+ia	M	MMM – MM
+ia	MEd	dE MM-dd – E MM-ddM
+ia	MMM	MMMM – MMM
+ia	MMMEd	dE d MMM – E d MMMM
+ia	MMMd	dd – d MMMMd MMM – d MMM
+ia	d	dd – d
+ia	glue/full	{1}, {0}
+ia	glue/long	{1}, {0}
+ia	glue/medium	{1}, {0}
+ia	glue/short	{1}, {0}
+ia	h	ah a – h ahh – h a
+ia	hm	ah:mm a – h:mm ahh:mm – h:mm am
+ia	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+ia	hv	ah a – h a vhh – h a v
+ia	y	yy – y
+ia	yM	MMM-y – MM-yy
+ia	yMEd	dE dd-MM-y – E dd-MM-yMy
+ia	yMMM	MMMM – MMM yyMMM y – MMM y
+ia	yMMMEd	dE d MMM – E d MMM yMyE d MMM y – E d MMM y
+ia	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+ia	yMMMd	dd – d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+ia	yMd	ddd-MM-y – dd-MM-yMy
+id	Bh	Bh B – h Bhh – h B
+id	Bhm	Bh.mm B – h.mm Bhh.mm – h.mm Bm
+id	Gy	Gy G – y Gyy – y G
+id	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
+id	GyMEd	dE, d/M/y – E, d/M/y GGGGGGE, d/M/y GGGGG – E, d/M/y GGGGGME, d/M/y – E, d/M/y GGGGGy
+id	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+id	GyMMMEd	dE, d MMM – E, d MMM y GGE, d MMM y G – E, d MMM y GME, d MMM – E, d MMM y GyE, d MMM y – E, d MMM y G
+id	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+id	GyMd	dd/M/y – d/M/y GGGGGGd/M/y GGGGG – d/M/y GGGGGMd/M/y – d/M/y GGGGGy
+id	Hm	HHH.mm–HH.mmm
+id	Hmv	HHH.mm–HH.mm vm
+id	M	MM–M
+id	MEd	dE, d/M – E, d/MM
+id	MMM	MMMM–MMM
+id	MMMEd	dE, d MMM – E, d MMMM
+id	MMMd	dd–d MMMMd MMM – d MMM
+id	Md	dd/M – d/MM
+id	hm	ah.mm a – h.mm ahh.mm–h.mm am
+id	hmv	ah.mm a – h.mm a vhh.mm–h.mm a vm
+id	y	yy – y
+id	yM	MM/y – M/yy
+id	yMEd	dE, d/M/y – E, d/M/yMy
+id	yMMM	MMMM–MMM yyMMM y – MMM y
+id	yMMMEd	dE, d MMM – E, d MMM yMyE, d MMM y – E, d MMM y
+id	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+id	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+id	yMd	dd/M/y – d/M/yMy
+ie	H	HH – H 'h'.
+ie	M	MM – M
+ie	d	dd. – d.
+ie	fallback	{0} til {1}
+ie	y	yy – y
+ig	M	MM – M
+ig	MEd	dE, M/d – E, M/dMMM-dd, E – MM-dd, E
+ig	MMM	MMMM – MMM
+ig	Md	dM/d – M/dM
+ig	glue/full	{1}, {0}
+ig	glue/long	{1}, {0}
+ig	glue/medium	{1}, {0}
+ig	glue/short	{1}, {0}
+ig	hm	ah:mm a – h:mm ahh:mm–h:mm am
+ig	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+ig	yM	MMM/y – MM/yyy-MM – y-MM
+ii	MMMEd	dMMM dꑍ, E – MMM dꑍ, EM
+ii	MMMd	dMMM dꑍ–dꑍMMMM dꑍ – MMM dꑍ
+ii	fallback	{0} – {1}
+ii	yMMMEd	dy MMM dꑍ, E – MMM dꑍ, EMyy MMM dꑍ, E – y MMM dꑍ, E
+ii	yMMMd	dy MMM dꑍ–dꑍMy MMM dꑍ – MMM dꑍyy MMM dꑍ – y MMM dꑍ
+is	Gy	Gy G – y Gyy–y G
+is	GyM	GMM.y GGGGG – MM.y GGGGGMMM.y – MM.y GGGGGy
+is	GyMEd	dE, dd.MM.y – E, dd.MM.y GGGGGGE, dd.MM.y GGGGG – E, dd.MM.y GGGGGME, dd.MM.y – E, dd.MM.y GGGGGy
+is	GyMMM	GMMM y G – MMM y GMMMM–MMM y GyMMM y – MMM y G
+is	GyMMMEd	dE, d. MMM – E, d. MMM y GGE, d. MMM y G – E, d. MMM y GME, d. MMM – E, d. MMM y GyE, d. MMM y – E, d. MMM y G
+is	GyMMMd	dd.–d. MMM y GGd. MMM y G – d. MMM y GMd. MMM – d. MMM y Gyd. MMM y – d. MMM y G
+is	GyMd	ddd.MM.y – dd.MM.y GGGGGGdd.MM.y GGGGG – dd.MM.y GGGGGMdd.MM.y – dd.MM.y GGGGGy
+is	M	MM.–M.
+is	MEd	dE, d.M. – E, d.M.M
+is	MMM	MMMM–MMM
+is	MMMEd	dE, d. – E, d. MMMME, d. MMM – E, d. MMM
+is	MMMM	MLLLL–LLLL
+is	MMMd	dd.–d. MMMMd. MMM – d. MMM
+is	Md	dd.M.–d.M.M
+is	d	dd.–d.
+is	glue/full	{1}, {0}
+is	glue/long	{1}, {0}
+is	glue/medium	{1}, {0}
+is	glue/short	{1}, {0}
+is	hm	ah:mm a – h:mm ahh:mm–h:mm am
+is	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+is	yM	MM.y – M.yy
+is	yMEd	dE, d.M.y – E, d.M.yMy
+is	yMMM	MMMM–MMM yyMMM y – MMM y
+is	yMMMEd	dE, d. – E, d. MMM yME, d. MMM – E, d. MMM yyE, d. MMM y – E, d. MMM y
+is	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+is	yMMMd	dd.–d. MMM yMd. MMM – d. MMM yyd. MMM y – d. MMM y
+is	yMd	dd.M.y – d.M.yMy
+it	Bh	Bh B – h Bhh – h B
+it	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+it	Gy	Gy G – y Gyy – y G
+it	GyM	GMM/y GGGGG – MM/y GGGGGMMM/y – MM/y GGGGGy
+it	GyMEd	dE dd/MM/y – E dd/MM/y GGGGGGE dd/MM/y – E d/dMM/y GGGGGME dd/MM/y – E dd/MM/y GGGGGy
+it	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+it	GyMMMEd	dE d MMM – E d MMM y GGE d MMM y G – E d MMM y GME d MMM – E d MMM y GyE d MMM y – E d MMM y G
+it	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+it	GyMd	ddd/MM/y – dd/MM/y GGGGGGdd/MM/y GGGGG – dd/MM/y GGGGGMdd/MM/y – dd/MM/y GGGGGy
+it	M	MM–M
+it	MEd	dE dd/MM – E dd/MMM
+it	MMM	MMMM–MMM
+it	MMMEd	dE dd – E dd MMMME dd MMM – E dd MMM
+it	MMMd	ddd–dd MMMMdd MMM – dd MMM
+it	Md	ddd/MM – dd/MMM
+it	glue/medium	{1}, {0}
+it	glue/short	{1}, {0}
+it	hm	ah:mm a – h:mm ahh:mm–h:mm am
+it	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+it	yM	MMM/y – MM/yy
+it	yMEd	dE dd/MM/y – E dd/MM/yMy
+it	yMMM	MMMM–MMM yyMMM y – MMM y
+it	yMMMEd	dE d – E d MMM yME d MMM – E d MMM yyE d MMM y – E d MMM y
+it	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+it	yMMMd	ddd–dd MMM yMdd MMM – dd MMM yydd MMM y – dd MMM y
+it	yMd	ddd/MM/y – dd/MM/yMy
+ja	Bh	BBK時～BK時hBK時～K時
+ja	Bhm	BBK:mm～BK:mmhBK:mm～K:mmm
+ja	Gy	GGy年～Gy年yGy年～y年
+ja	GyM	GGy/MM～Gy/MMMGy/MM～y/MMy
+ja	GyMEd	dGy/MM/dd(E)～y/MM/dd(E)GGy/MM/dd(E)～Gy/MM/dd(E)MGy/MM/dd(E)～y/MM/dd(E)y
+ja	GyMMM	GGy年M月～Gy年M月MGy年M月～M月yGy年M月～y年M月
+ja	GyMMMEd	dGy年M月d日(E)～d日(E)GGy年M月d日(E)～Gy年M月d日(E)MGy年M月d日(E)～M月d日(E)yGy年M月d日(E)～y年M月d日(E)
+ja	GyMMMd	dGy年M月d日～d日GGy年M月d日～Gy年M月d日MGy年M月d日～M月d日yGy年M月d日～y年M月d日
+ja	GyMd	dGy/MM/dd～y/MM/ddGGy/MM/dd～Gy/MM/ddMGy/MM/dd～y/MM/ddy
+ja	H	HH時～H時
+ja	Hm	HH時mm分～H時mm分m
+ja	Hmv	HH時mm分～H時mm分(v)m
+ja	Hv	HH時～H時(v)
+ja	M	MM月～M月
+ja	MEd	dMM/dd(E)～MM/dd(E)M
+ja	MMM	MM月～M月
+ja	MMMEd	dM月d日(E)～d日(E)MM月d日(E)～M月d日(E)
+ja	MMMM	MM月～M月
+ja	MMMd	dM月d日～d日MM月d日～M月d日
+ja	Md	dMM/dd～MM/ddM
+ja	d	dd日～d日
+ja	fallback	{0}～{1}
+ja	h	aaK時～aK時haK時～K時
+ja	hm	aaK時mm分～aK時mm分haK時mm分～K時mm分m
+ja	hmv	aaK時mm分～aK時mm分(v)haK時mm分～K時mm分(v)m
+ja	hv	aaK時～aK時(v)haK時～K時(v)
+ja	y	yy年～y年
+ja	yM	My/MM～y/MMy
+ja	yMEd	dy/MM/dd(E)～y/MM/dd(E)My
+ja	yMMM	My年M月～M月yy年M月～y年M月
+ja	yMMMEd	dy年M月d日(E)～d日(E)My年M月d日(E)～M月d日(E)yy年M月d日(E)～y年M月d日(E)
+ja	yMMMM	My年M月～M月yy年M月～y年M月
+ja	yMMMd	dy年M月d日～d日My年M月d日～M月d日yy年M月d日～y年M月d日
+ja	yMd	dy/MM/dd～y/MM/ddMy
+jv	H	HHH – HH
+jv	Hm	HHH:mm – HH:mmm
+jv	Hmv	HHH:mm – HH:mm vm
+jv	Hv	HHH – HH v
+jv	M	MMM – MM
+jv	MEd	dE, dd/MM – E, dd/MMM
+jv	MMMEd	dE, d MMM – E, d MMMM
+jv	MMMd	dMMM d–dMd MMM – d MMM
+jv	Md	ddd/MM – dd/MMM
+jv	d	dd – d
+jv	glue/medium	{1}, {0}
+jv	glue/short	{1}, {0}
+jv	h	ah a – h ahh – h a
+jv	hm	ah:mm a – h:mm ahh:mm – h:mm am
+jv	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+jv	hv	ah a – h a vhh – h a v
+jv	y	yy – y
+jv	yM	MMM-y – MM-yy
+jv	yMEd	dE, dd-MM-y – E, dd-MM-yMy
+jv	yMMM	MMMM – MMM yyMMM y – MMM y
+jv	yMMMEd	dE, d MMM – E, d MMM yMyE, d MMM y – E, d MMM y
+jv	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+jv	yMMMd	dd – d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+jv	yMd	ddd-MM-y – dd-MM-yMy
+ka	M	MM–M
+ka	MEd	dE, dd.MM. – E, dd.MM.M
+ka	MMM	MMMM–MMM
+ka	MMMEd	dE, d – E, d MMMME, d MMM – E, d MMM
+ka	MMMd	dd–d MMMMd MMM – d MMM
+ka	Md	ddd.MM. – dd.MM.M
+ka	fallback	{0} – {1}
+ka	glue/full	{1}, {0}
+ka	glue/long	{1}, {0}
+ka	glue/medium	{1}, {0}
+ka	glue/short	{1}, {0}
+ka	yM	MMM.y – MM.yy
+ka	yMEd	dE, dd.MM.y – E, dd.MM.yMy
+ka	yMMM	MMMM–MMM yyMMM y – MMM y
+ka	yMMMEd	dE, d MMM. – E, d MMM. yMyE, d MMM. y – E, d MMM. y
+ka	yMMMM	MMMMM – MMMM, yyMMMM y – MMMM y
+ka	yMMMd	dd–d MMM, yMdd MMM. – dd MMM. yydd MMM. y – d MMM. y
+ka	yMd	ddd.MM.y – dd.MM.yMy
+kea	Bh	Bh B – h Bhh – h B
+kea	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+kea	Gy	Gy G – y Gyy – y G
+kea	GyM	GLL/y GGGGG – LL/y GGGGGMLL/y – LL/y GGGGGy
+kea	GyMEd	dE, dd/MM/y – E, dd/MM/y GGGGGGE, dd/MM/y GGGGG – E, dd/MM/y GGGGGME, dd/MM/y – E, dd/MM/y GGGGGy
+kea	GyMMM	GLLL y G – LLL y GMLLL – LLL y GyLLL y – LLL y G
+kea	GyMMMEd	dE, d MMM – E, d MMM y GGE, d MMM y G – E, d MMM y GME, d MMM – E, d MMM y GyE, d MMM y – E, d MMM y G
+kea	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+kea	GyMd	ddd/MM/y – dd/MM/y GGGGGGdd/MM/y GGGGG – dd/MM/y GGGGGMdd/MM/y – dd/MM/y GGGGGy
+kea	H	HHH – HH
+kea	Hm	HHH:mm – HH:mmm
+kea	Hmv	HHH:mm – HH:mm vm
+kea	Hv	HHH – HH v
+kea	M	ML – L
+kea	MEd	dE, dd/MM – E, dd/MMM
+kea	MMM	MLLL – LLL
+kea	MMMEd	dE, dd/MM – E, dd/MMM
+kea	MMMd	dd – d MMMMdd/MM – dd/MM
+kea	Md	ddd/MM – dd/MMM
+kea	d	dd – d
+kea	glue/full	{1}, {0}
+kea	glue/long	{1}, {0}
+kea	glue/medium	{1}, {0}
+kea	glue/short	{1}, {0}
+kea	h	ah a – h ahh – h a
+kea	hm	ah:mm a – h:mm ahh:mm – h:mm am
+kea	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+kea	hv	ah a – h a vhh – h a v
+kea	y	yy – y
+kea	yM	MLL/y – LL/yy
+kea	yMEd	dE, dd/MM/y – E, dd/MM/yMy
+kea	yMMM	MLLL – LLL yyLLL y – LLL y
+kea	yMMMEd	dE, d MMM – E, d MMM yMyE, d MMM y – E, d MMM y
+kea	yMMMM	MLLLL – LLLL 'di' yyLLLL y – LLLL y
+kea	yMMMd	dd – d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+kea	yMd	ddd/MM/y – dd/MM/yMy
+kgp	Bh	Bh B – h Bhh – h B
+kgp	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+kgp	Gy	GG, y – G, yyG, y – y
+kgp	GyM	GGGGGG MM/y – GGGGG MM/yMGGGGG MM/y – MM/yy
+kgp	GyMEd	dGGGGG E dd/MM/y – dd/MM/yGGGGGG E dd/MM/y – GGGGG E dd/MM/yMGGGGG E dd/MM/y – E dd/MM/yy
+kgp	GyMMM	GG MMM y – G MMM yMG MMM y – MMMyG MMM y – MMM y
+kgp	GyMMMEd	dG E, d 'ne' MMM, y – E, d 'ne' MMMGG E, d 'ne' MMM, y – G E, d 'ne' MMM, yMG E, d 'ne' MMM, y – E, d 'ne' MMMyG E, d 'ne' MMM, y – E, d 'ne' MMM, y
+kgp	GyMMMd	dG d – d 'ne' MMM, yGG d 'ne' MMM, y – G d 'ne' MMM, yMG d 'ne' MMM, y – d 'ne' MMMyG d 'ne' MMM, y – d 'ne' MMM, y
+kgp	GyMd	dGGGGG dd/MM/y – dd/MM/yGGGGGG dd/MM/y – GGGGG dd/MM/yMGGGGG dd/MM/y – dd/MM/yy
+kgp	H	HHH'h' - HH'h'
+kgp	Hm	HHH:mm – HH:mmm
+kgp	Hmv	HHH:mm – HH:mm vm
+kgp	Hv	HHH – HH v
+kgp	M	MM – M
+kgp	MEd	dE, dd/MM – E, dd/MMM
+kgp	MMM	MMMM – MMM
+kgp	MMMEd	dE, d – E, d 'ne' MMMME, d 'ne' MMM – E, d 'ne' MMM
+kgp	MMMd	dd – d 'ne' MMMMd 'ne' MMM – d 'ne' MMM
+kgp	Md	ddd/MM – dd/MMM
+kgp	d	dd – d
+kgp	h	ah a – h ahh – h a
+kgp	hm	ah:mm a – h:mm ahh:mm – h:mm am
+kgp	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+kgp	hv	ah a – h a vhh – h a v
+kgp	y	yy – y
+kgp	yM	MMM/y – MM/yy
+kgp	yMEd	dE, dd/MM/y – E, dd/MM/yMy
+kgp	yMMM	MMMM – MMM, yyMMM, y – MMM, y
+kgp	yMMMEd	dE, d – E, d 'ne' MMM, yME, d 'ne' MMM – E, d 'ne' MMM, yyE, d 'ne' MMM, y – E, d 'ne' MMM, y
+kgp	yMMMM	MMMMM – MMMM, yyMMMM, y – MMMM, y
+kgp	yMMMd	dd – d 'ne' MMM, yMd 'ne' MMM – d 'ne' MMM, yyd 'ne' MMM, y – d 'ne' MMM, y
+kgp	yMd	ddd/MM/y – dd/MM/yMy
+kk	Bh	BB h – B hhB h – h
+kk	Bhm	BB h:mm – B h:mmhB h:mm – h:mmm
+kk	GyMMMEd	dG y 'ж'. d MMM, E – d MMM, EGG y 'ж'. d MMM, E – G y 'ж'. d MMM, EMG y 'ж'. d MMM, E – d MMM, EyG y 'ж'. d MMM, E – y 'ж'. d MMM, E
+kk	GyMMMd	dG y 'ж'. d–d MMMGG y 'ж'. d MMM – G y 'ж'. d MMMMG y 'ж'. d MMM – d MMMyG y 'ж'. d MMM – y 'ж'. d MMM
+kk	M	MM–M
+kk	MEd	ddd.MM, E – dd.MM, EM
+kk	MMM	MMMM–MMM
+kk	MMMEd	dd MMM, E – d MMM, EM
+kk	MMMd	dd–d MMMMd MMM – d MMM
+kk	Md	ddd.MM – dd.MMM
+kk	fallback	{0} - {1}
+kk	glue/full	{1}, {0}
+kk	glue/long	{1}, {0}
+kk	glue/medium	{1}, {0}
+kk	glue/short	{1}, {0}
+kk	h	ah a – h ahh–h a
+kk	hm	ah:mm a – h:mm ahh:mm–h:mm am
+kk	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+kk	hv	ah a – h a vhh–h a v
+kk	yM	MMM.y – MM.yy
+kk	yMEd	ddd.MM.y, E – dd.MM.y, EMy
+kk	yMMM	My 'ж'. MMM–MMMyy 'ж'. MMM – y 'ж'. MMM
+kk	yMMMEd	dy 'ж'. d MMM, E – y 'ж'. d MMM, EMy 'ж'. d MMM, E – d MMM, Eyy 'ж'. d MMM, E – y 'ж'. d MMM, E
+kk	yMMMM	My 'ж'. MMMM – MMMMyy 'ж'. MMMM – y 'ж'. MMMM
+kk	yMMMd	dy 'ж'. d–d MMMMy 'ж'. d MMM – d MMMyy 'ж'. d MMM – y 'ж'. d MMM
+kk	yMd	ddd.MM.y – dd.MM.yMy
+kk-Arab	GyM	GG y-M – G y-MMG y-M – y-My
+kk-Arab	GyMEd	dG y-M-d، E – y-M-d، EGG y-M-d، E – G y-M-d، EMG y-M-d، E – y-M-d، Ey
+kk-Arab	GyMMMEd	dG y، d MMM، E – d MMM، EGG y، d MMM، E – G y، d MMM، EMG y، d MMM، E – d MMM، EyG y، d MMM، E – y d MMM، E
+kk-Arab	GyMMMd	dG y، MMM d–dGG y، MMM d – G y، MMM dMG y، MMM d – MMM dyG y، MMM d – y، MMM d
+kk-Arab	GyMd	dG y-M-d – y-M-dGG y-M-d – G y-M-dMG y-M-d – y-M-dy
+kk-Arab	M	MM – M
+kk-Arab	MEd	dM-d، E – M-d، EM
+kk-Arab	MMM	MMMM–MMM
+kk-Arab	MMMEd	dMMM d، E – MMM d، EM
+kk-Arab	Md	dM-d – M-dM
+kk-Arab	glue/full	{1}، {0}
+kk-Arab	glue/long	{1}، {0}
+kk-Arab	glue/medium	{1}, {0}
+kk-Arab	glue/short	{1}, {0}
+kk-Arab	yM	My-M – y-My
+kk-Arab	yMEd	dy-M-d، E – y-M-d، EMy
+kk-Arab	yMMMEd	dy MMM d، E – MMM d، EMyy MMM d، E – y MMM d، E
+kk-Arab	yMMMd	dy، MMM d–dMy، MMM d – MMM dyy، MMM d – y، MMM d
+kk-Arab	yMd	dy-M-d – y-M-dMy
+km	Bh	Bh B – h Bhh – h B
+km	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+km	Gy	Gy G – y Gyy – y G
+km	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
+km	GyMEd	dE d/M/y – E d/M/y GGGGGGE d/M/y GGGGG – E d/M/y GGGGGME d/M/y – E d/M/y GGGGGy
+km	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+km	GyMMMEd	dE d MMM – E d MMM y GGE d MMM y G – E d MMM y GME d MMM – E d MMM y GyE d MMM y – E d MMM y G
+km	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+km	GyMd	dd/M/y – d/M/y GGGGGGd/M/y GGGGG – d/M/y GGGGGMd/M/y – d/M/y GGGGGy
+km	H	HHH – HH
+km	Hm	HHH:mm – HH:mmm
+km	Hmv	HHH:mm – HH:mm vm
+km	Hv	HHH – HH v
+km	M	MM – M
+km	MEd	dE d/M – E d/MM
+km	MMM	MMMM – MMM
+km	MMMEd	dE d MMM – E d MMMM
+km	MMMd	dd–d MMMMd MMM – d MMM
+km	Md	dd/M – d/MM
+km	d	dd – d
+km	fallback	{0} - {1}
+km	glue/full	{1}, {0}
+km	glue/long	{1}, {0}
+km	glue/medium	{1}, {0}
+km	glue/short	{1}, {0}
+km	h	ah a – h ahh – h a
+km	hm	ah:mm a – h:mm ahh:mm – h:mm am
+km	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+km	hv	ah a – h a vhh – h a v
+km	y	yy – y
+km	yM	MM/y – M/yy
+km	yMEd	dE d/M/y – E d/M/yMy
+km	yMMM	MMMM–MMM​ yyMMM y – MMM y
+km	yMMMEd	dE dd MMM y – E dd MMM yMyE dd-MM-y – E dd MMM y
+km	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+km	yMMMd	dd – d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+km	yMd	dd/M/y – d/M/yMy
+kn	Hm	HHH:mm – HH:mmm
+kn	Hmv	HHH:mm – HH:mm vm
+kn	Hv	HHH – HH v
+kn	M	MM–M
+kn	MEd	dE, M/d – E, M/dM
+kn	MMM	MMMM–MMM
+kn	MMMd	dMMM d – dMd MMM – d MMM
+kn	Md	dM/d – M/dM
+kn	fallback	{0} – {1}
+kn	hm	ah:mm a – h:mm ahh:mm–h:mm amh:mm – h:mm a
+kn	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+kn	yM	MM/y – M/yy
+kn	yMEd	dd/M/y,E – d/M/y,E,ME, M/d/y – E, M/d/yy
+kn	yMMM	MMMM–MMM yyMMM y – MMM y
+kn	yMMMEd	dE, MMM d – E, MMM d,yME, MMM d – E, MMMM d, yyd MMM, y E – d MMM, y E
+kn	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+kn	yMMMd	dMMM d–d,yMd MMM – d MMM, yyd, MMM, y – d, MMM, y
+kn	yMd	dM/d/y – M/d/yMy
+ko	Bh	BB h시 ~ B h시hB h시~h시
+ko	Bhm	BB h:mm~B h:mmhB h:mm ~ h:mmm
+ko	Gy	GG y년 ~ G y년yG y년~y년
+ko	GyM	GGGGGG y년 M월 ~ GGGGG y년 M월MyGGGGG y년 M월 ~ y년 M월
+ko	GyMEd	dGGGGG y년 M월 d일 E요일 ~ y년 M월 d일 E요일GGGGGG y년 M월 d일 E요일 ~ GGGGG y년 M월 d일 E요일MGGGGG y년 M월 d일 E요일 ~ y년 M월 d일 E요일y
+ko	GyMMM	GG y년 MMM ~ G y년 MMMMG y년 MMM ~ MMMyG y년 MMM ~ y년 MMM
+ko	GyMMMEd	dG y년 MMM d일 E요일 ~ MMM d일 E요일GG y년 MMM d일 E요일 ~ G y년 MMM d일 E요일MG y년 MMM d일 E요일 ~ MMM d일 E요일yG y년 MMM d일 E요일 ~ y년 MMM d일 E요일
+ko	GyMMMd	dG y년 MMM d일 ~ d일GG y년 MMM d일 ~ G y년 MMM d일MG y년 MMM d일 ~ MMM d일yG y년 MMM d일 ~ y년 MMM d일
+ko	GyMd	dGGGGG y년 M월 d일 ~ y년 M월 d일GGGGGG y년 M월 d일 ~ GGGGG y년 M월 d일MGGGGG y년 M월 d일 ~ y년 M월 d일y
+ko	H	HH ~ H시
+ko	Hm	HHH:mm ~ HH:mmm
+ko	Hmv	HHH:mm ~ HH:mm vm
+ko	Hv	HHH ~ HH시 v
+ko	M	MM월~M월
+ko	MEd	dM. d (E) ~ M. d (E)M
+ko	MMM	MMMM~MMM
+ko	MMMEd	dMMM d일 (E)~d일 (E)MMMM d일 (E)~MMM d일 (E)
+ko	MMMM	MLLLL–LLLL
+ko	MMMd	dMMM d일~d일MMMM d일~MMM d일
+ko	Md	dM/d ~ M/dM
+ko	d	dd일~d일
+ko	fallback	{0} ~ {1}
+ko	h	aa h시 ~ a h시ha h시 ~ h시
+ko	hm	aa h:mm ~ a h:mmha h:mm~h:mmm
+ko	hmv	aa h:mm ~ a h:mm vha h:mm~h:mm vm
+ko	hv	aa h시 ~ a h시(v)ha h시 ~ h시(v)
+ko	y	yy년 ~ y년
+ko	yM	My. M ~ y. My
+ko	yMEd	dy. M. d. (E) ~ y. M. d. (E)My
+ko	yMMM	My년 M월~M월yy년 MMM~y년 MMM
+ko	yMMMEEEEd	dy년 M월 d일 EEEE ~ d일 EEEEMy년 M월 d일 EEEE ~ M월 d일 EEEEyy년 M월 d일 EEEE ~ y년 M월 d일 EEEE
+ko	yMMMEd	dy년 MMM d일 (E)~d일 (E)My년 MMM d일 (E)~MMM d일 (E)yy년 MMM d일 (E)~y년 MMM d일 (E)
+ko	yMMMM	My년 MMMM~MMMMyy년 MMMM~y년 MMMM
+ko	yMMMd	dy년 M월 d일~d일My년 MMM d일~MMM d일yy년 MMM d일~y년 MMM d일
+ko	yMd	dy. M. d. ~ y. M. d.My
+kok	Bh	BB h – B hhh–h B
+kok	Bhm	BB h:mm – B h:mmhh:mm–h:mm Bm
+kok	Gy	Gy G – y Gyy – y G
+kok	GyM	GGGGGG M-y – GGGGG M-yMG y-MM – y-MMyM/y – M/y G
+kok	GyMEd	dE, d/M/y – E, d/M/y GGE, d/M/y G – E, d/M/y GME, d/M/y – E, d/M/y Gy
+kok	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+kok	GyMMMEd	dE, d MMM – E, d MMM, y GGE, d MMM, y G – E, d MMM, y GME, d MMM – E, d MMM, y GyE, d MMM, y – E, d MMM, y G
+kok	GyMMMd	dd – d MMM, y GGd MMM, y G – d MMM, y GMd MMM – d MMM, y Gyd MMM, y – d MMM, y G
+kok	GyMd	dd/M/y – d/M/y GGd/M/y G – d/M/y GMd/M/y – d/M/y Gy
+kok	Hm	HHH:mm – HH:mmmHH:mm–HH:mm
+kok	Hv	HHH – HH v
+kok	MEd	dd-M, E – d-M, EM
+kok	MMM	MMMM – MMM
+kok	MMMEd	dE, d MMM – E, d MMMM
+kok	MMMd	dd – d MMMMd MMM – d MMM
+kok	Md	dd/M – d/MMd-M –d-M
+kok	d	dd – d
+kok	h	aa h – a hha h–h
+kok	hm	aa h:mm – a h:mmhh:mm–h:mm am
+kok	hmv	aa h:mm – a h:mm vhh:mm–h:mm a vm
+kok	y	yy – y
+kok	yM	MM/y – M/yyM-y – M-y
+kok	yMEd	dE, d/M/y – E, d/M/yMd-M-y, E – d-M-y, Ey
+kok	yMMM	MMMM–MMM yyMMM y– MMM y
+kok	yMMMEd	dE, d MMM –E, d MMM yME, d MMM – E, d MMM, yyE, d MMM, y – E, d MMM, y
+kok	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+kok	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+kok	yMd	dd-M-y – d-M-yMd/M/y – d/M/yyd-M-y – d-M-y
+kok-Latn	Bh	BB h 'vaztam' – B h 'vaztam'hB h – h 'vaztam'
+kok-Latn	Bhm	BB h:mm – B h:mmhB h:mm – h:mmmB h:mm–h:mm
+kok-Latn	GyM	GM/y G – M/y GMM/y – M/y Gy
+kok-Latn	GyMEd	dE, d/M/y – E, d/M/y GGE, d/M/y G – E, d/M/y GME, d/M/y – E, d/M/y Gy
+kok-Latn	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+kok-Latn	GyMMMEd	dE, d MMM – E, d MMM, y GGE, d MMM, y G – E, d MMM, y GME, d MMM – E, d MMM, y GyE, d MMM, y – E, d MMM, y G
+kok-Latn	GyMMMd	dd – d MMM, y GGd MMM, y G – d MMM, y GMd MMM – d MMM, y Gyd MMM, y – d MMM, y G
+kok-Latn	GyMd	dd/M/y – d/M/y GGd/M/y G – d/M/y GMd/M/y – d/M/y Gy
+kok-Latn	H	HHH–HH'v'
+kok-Latn	Hm	HHH:mm – HH:mmm
+kok-Latn	Hmv	HHH:mm – HH:mm vm
+kok-Latn	Hv	HHH–HH'v' v
+kok-Latn	M	MM – M
+kok-Latn	MEd	dE, d/M – E, d/MM
+kok-Latn	MMM	MMMM – MMM
+kok-Latn	MMMEd	dE, d MMM – E, d MMMM
+kok-Latn	MMMd	dd – d MMMMd MMM – d MMM
+kok-Latn	Md	dd/M – d/MM
+kok-Latn	d	dd – d
+kok-Latn	glue/full	{1}, {0}
+kok-Latn	glue/long	{1}, {0}
+kok-Latn	glue/medium	{1}, {0}
+kok-Latn	glue/short	{1}, {0}
+kok-Latn	h	aa h 'vaztam' – a h 'vaztam'ha h–h 'vaztam'
+kok-Latn	hm	aa h:mm – a h:mmha h:mm–h:mmm
+kok-Latn	hmv	aa h:mm – a h:mm vha h:mm–h:mm vm
+kok-Latn	hv	aa h 'vaztam' – a h 'vaztam' vha h–h 'vaztam' v
+kok-Latn	y	yy – y
+kok-Latn	yM	MM/y – M/yy
+kok-Latn	yMEd	dE, d/M/y – E, d/M/yMy
+kok-Latn	yMMM	MMMM – MMM yyMMM y – MMM y
+kok-Latn	yMMMEd	dE, d MMM – E, d MMM, yMyE, d MMM, y – E, d MMM, y
+kok-Latn	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+kok-Latn	yMMMd	dd – d MMM, yMd MMM – d MMM, yyd MMM, y – d MMM, y
+kok-Latn	yMd	dd/M/y – d/M/yMy
+ks	GyM	GM/y G – M/y GMM/y – M/y Gy
+ks	GyMEd	dE, M/d/y – E, M/d/y GGE, M/d/y G – E, M/d/y GME, M/d/y – E, M/d/y Gy
+ks	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+ks	GyMMMEd	dE, MMM d – E, MMM d, y GGE, MMM d, y G – E, MMM d, y GME, MMM d – E, MMM d, y GyE, MMM d, y – E, MMM d, y G
+ks	GyMMMd	dMMM d – d, y GGMMM d, y G – MMM d, y GMMMM d – MMM d, y GyMMM d, y – MMM d, y G
+ks	GyMd	dM/d/y – M/d/y GGM/d/y G – M/d/y GMM/d/y – M/d/y Gy
+ks	M	MM – M
+ks	MEd	dE, M/d – E, M/dM
+ks	MMM	MMMM – MMM
+ks	MMMEd	dE, MMM d – E, MMM dM
+ks	MMMd	dMMM d – dMMMM d – MMM d
+ks	Md	dM/d – M/dM
+ks	glue/full	{1}, {0}
+ks	glue/long	{1}, {0}
+ks	glue/medium	{1}, {0}
+ks	glue/short	{1}, {0}
+ks	h	ah a – h ahh – h a
+ks	y	yy – y
+ks	yM	MM/y – M/yy
+ks	yMEd	dE, M/d/y – E, M/d/yMy
+ks	yMMM	MMMM – MMM yyMMM y – MMM y
+ks	yMMMEd	dE, MMM d – E, MMM d, yMyE, MMM d, y – E, MMM d, y
+ks	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+ks	yMMMd	dMMM d – d, yMMMM d – MMM d, yyMMM d, y – MMM d, y
+ks	yMd	dM/d/y – M/d/yMy
+ks-Deva	fallback	{0} – {1}
+ks-Deva	glue/full	{1}, {0}
+ks-Deva	glue/long	{1}, {0}
+ks-Deva	glue/medium	{1}, {0}
+ks-Deva	glue/short	{1}, {0}
+ksh	M	MM–M
+ksh	Md	ddd. – dd. MM.MMM-dd – MM-dd
+ksh	hm	ah:mm a – h:mm ahh:mm–h:mm am
+ksh	yMEd	dE y-MM-dd – E y-MM-ddMy
+ksh	yMMM	MMMM–MMM yyMMM. y – MMM. y
+ksh	yMMMEd	dE y-MM-dd – E y-MM-ddMy
+ksh	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+ksh	yMMMd	dd.–d. MMMM yMy MMM d – MMM dyy MMM d – y MMM d
+ku	GyM	GM/y G – M/y GMG M/y – M/yy
+ku	GyMEd	dG d/M/y, E – G d/M/y, EGG d/M/y, E – G d/M/y, EMyG d/M/y – d/M/y, E
+ku	GyMMM	GG MMM y – G MMM yMG MMM–MMM yyG MMM y – MMM y
+ku	GyMMMEd	dG d MMM, E – G d MMM y, EGG d MMM y, E – G d MMM y, EMG d MMM – d MMM y, EyG d MMM y, E – d MMM y, E
+ku	GyMMMd	dG d – d MMM, yGG d MMM, y – G d MMM, yMG d MMM – d MMM, yyG d MMM, y – G d MMM, y
+ku	GyMd	dG d/M/y – d/M/yGG d/M/y – G d/M/yMG d/M/y – d/M/yy
+ku	H	HHH – HH's'
+ku	Hm	HHH:mm – HH:mmm
+ku	Hmv	HHH:mm – HH:mm vm
+ku	Hv	HHH – HH'h' v
+ku	M	MM – M
+ku	MEd	dd/M, E – d/M, EM
+ku	MMM	MMMM – MMM
+ku	MMMEd	dd MMM, E – d MMM, EMd MMM, E – d MMM, E
+ku	MMMd	dd – d MMMMd MMM – d MMM
+ku	Md	dd/M – d/MM
+ku	h	ah a – h ahh – h a
+ku	hm	ah:mm a – h:mm ahh:mm – h:mm am
+ku	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+ku	hv	ah a – h a vhh – h a v
+ku	y	yy – y
+ku	yM	MM/y – M/yy
+ku	yMEd	dd/M/y, E – d/M/y, EMy
+ku	yMMM	MMMM – MMM yyMMM y – MMM y
+ku	yMMMEd	dd MMM, E – d MMM y, EMyd MMM y, E – d MMM y, E
+ku	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+ku	yMMMd	dd – d MMM, yMd MMM – d MMM, yyd MMM, y – d MMM, y
+ku	yMd	dd/M/y – d/M/yMy
+kxv	M	MM–M
+kxv	MEd	dE, d/M – E, d/MM
+kxv	MMM	MMMM–MMM
+kxv	MMMEd	dE, d MMM – E, d MMMM
+kxv	MMMd	dd–d MMMMd MMM – d MMM
+kxv	Md	dd/M – d/MM
+kxv	glue/full	{1}, {0}
+kxv	glue/long	{1}, {0}
+kxv	glue/medium	{1}, {0}
+kxv	glue/short	{1}, {0}
+kxv	yM	MM/y – M/yy
+kxv	yMEd	dE, d/M/y – E, d/M/yMy
+kxv	yMMM	MMMM–MMM yyMMM y – MMM y
+kxv	yMMMEd	dE, d MMM – E, d MMM yMyE, d MMM y – E, d MMM y
+kxv	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+kxv	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+kxv	yMd	dd/M/y – d/M/yMy
+kxv-Deva	Bh	BB h – B hhB h–h
+kxv-Deva	Bhm	BB h:mm – B h:mmhB h:mm–h:mmm
+kxv-Deva	M	MM–M
+kxv-Deva	MEd	dE, d/M – E, d/MM
+kxv-Deva	MMM	MMMM–MMM
+kxv-Deva	MMMEd	dE, d MMM – E, d MMMM
+kxv-Deva	MMMd	dd–d MMMMd MMM – d MMM
+kxv-Deva	Md	dd/M – d/MM
+kxv-Deva	glue/full	{1} आँ {0}
+kxv-Deva	glue/long	{1} आँ {0}
+kxv-Deva	glue/medium	{1}, {0}
+kxv-Deva	glue/short	{1}, {0}
+kxv-Deva	yM	MM/y – M/yy
+kxv-Deva	yMEd	dE, d/M/y – E, d/M/yMy
+kxv-Deva	yMMM	MMMM–MMM yyMMM y – MMM y
+kxv-Deva	yMMMEd	dE, d MMM – E, d MMM yMyE, d MMM y – E, d MMM y
+kxv-Deva	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+kxv-Deva	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+kxv-Deva	yMd	dd/M/y – d/M/yMy
+kxv-Orya	Bh	BB h – B hhB h–h
+kxv-Orya	Bhm	BB h:mm – B h:mmhB h:mm–h:mmm
+kxv-Orya	M	MM–M
+kxv-Orya	MEd	dE, d/M – E, d/MM
+kxv-Orya	MMM	MMMM–MMM
+kxv-Orya	MMMEd	dE, d MMM – E, d MMMM
+kxv-Orya	MMMd	dd–d MMMMd MMM – d MMM
+kxv-Orya	Md	dd/M – d/MM
+kxv-Orya	glue/full	{1} ଆଁ {0}
+kxv-Orya	glue/long	{1} ଆଁ {0}
+kxv-Orya	glue/medium	{1}, {0}
+kxv-Orya	glue/short	{1}, {0}
+kxv-Orya	yM	MM/y – M/yy
+kxv-Orya	yMEd	dE, d/M/y – E, d/M/yMy
+kxv-Orya	yMMM	MMMM–MMM yyMMM y – MMM y
+kxv-Orya	yMMMEd	dE, d MMM – E, d MMM yMyE, d MMM y – E, d MMM y
+kxv-Orya	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+kxv-Orya	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+kxv-Orya	yMd	dd/M/y – d/M/yMy
+kxv-Telu	Bh	BB h – B hhB h–h
+kxv-Telu	Bhm	BB h:mm – B h:mmhB h:mm–h:mmm
+kxv-Telu	M	MM–M
+kxv-Telu	MEd	dE, d/M – E, d/MM
+kxv-Telu	MMM	MMMM–MMM
+kxv-Telu	MMMEd	dE, d MMM – E, d MMMM
+kxv-Telu	MMMd	dd–d MMMMd MMM – d MMM
+kxv-Telu	Md	dd/M – d/MM
+kxv-Telu	glue/full	{1} త {0}
+kxv-Telu	glue/long	{1} త {0}
+kxv-Telu	glue/medium	{1}, {0}
+kxv-Telu	glue/short	{1}, {0}
+kxv-Telu	yM	MM/y – M/yy
+kxv-Telu	yMEd	dE, d/M/y – E, d/M/yMy
+kxv-Telu	yMMM	MMMM–MMM yyMMM y – MMM y
+kxv-Telu	yMMMEd	dE, d MMM – E, d MMM yMyE, d MMM y – E, d MMM y
+kxv-Telu	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+kxv-Telu	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+kxv-Telu	yMd	dd/M/y – d/M/yMy
+ky	MEd	ddd-MM, E – dd-MM, EM
+ky	MMM	MMMM–MMM
+ky	MMMEd	dd-MMM, E – d-MMM, EM
+ky	MMMd	dd–d-MMMMd-MMM – d-MMM
+ky	Md	ddd.MM – dd.MMM
+ky	fallback	{0} - {1}
+ky	h	aa h – a hha h–h
+ky	hm	aa h:mm – a h:mmha h:mm–h:mmm
+ky	hmv	aa h:mm – a h:mm vha h:mm–h:mm vm
+ky	hv	aa h – a h vha h–h v
+ky	yM	My-MM – y-MMyMM.y – MM.y
+ky	yMEd	dE, dd.MM.y – E, dd.MM.yMy-dd-MM, E – y-dd-MM, Ey
+ky	yMMM	MMMM–MMM y-'ж'.yMMM y-'ж'. - MMM y-'ж'.
+ky	yMMMEd	dy-'ж'., d-MMM, E – d-MMM, EMy-'ж'., d-MMM, E – d-MMM Eyy-'ж'., d-MMM, E – y-'ж'., d-MMM, E
+ky	yMMMM	MMMMM – MMMM, y-'ж'.yMMMM, y-'ж'. – MMMM, y-'ж'.
+ky	yMMMd	dd–d-MMM y-'ж'.Md-MMM – d-MMM y-'ж'.yd-MMM y-'ж'. - d-MMM y-'ж'.
+ky	yMd	ddd.MM.y – dd.MM.yMy
+lb	H	HHH–HH 'Auer'
+lb	Hv	HHH–HH 'Auer' v
+lb	M	MM.–M.
+lb	MEd	dE, dd.MM. – E, dd.MM.M
+lb	MMM	MMMM–MMM
+lb	MMMEd	dE, d. – E, d. MMMME, d. MMM – E, d. MMM
+lb	MMMd	dd.–d. MMMMd. MMM – d. MMM
+lb	Md	ddd.MM. – dd.MM.M
+lb	d	dd.–d.
+lb	hm	ah:mm a – h:mm ahh:mm–h:mm am
+lb	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+lb	yM	MMM.y – MM.yy
+lb	yMEd	dE, dd.MM.y – E, dd.MM.yMy
+lb	yMMM	MMMM–MMM yyMMM y – MMM y
+lb	yMMMEd	dE, d. – E, d. MMM yME, d. MMM – E, d. MMM yyE, d. MMM y – E, d. MMM y
+lb	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+lb	yMMMd	dd.–d. MMM yMd. MMM – d. MMM yyd. MMM y – d. MMM y
+lb	yMd	ddd.MM.y – dd.MM.yMy
+lld	Gy	Gy G – y Gyy – y G
+lld	GyM	GMM.y GGGGG – MM.y GGGGGMMM.y – MM.y GGGGGy
+lld	GyMEd	dE, d.M.y – E, d.M.y GGGGGGMy
+lld	GyMMM	GLLL y G – LLL y GMLLL – LLL y GyLLL y – LLL y G
+lld	GyMMMEd	dE, d MMM – E, d MMM y GGE, d MMM y G – E, d MMM y GME, d MMM – E, d MMM y GyE, d MMM y – E, d MMM y G
+lld	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+lld	GyMd	dd.M.y – d.M.y GGGGGGd.M.y GGGGG – d.M.y GGGGGMd.M.y – d.M.y GGGGGy
+lld	M	MM–M
+lld	MEd	dE, dd.MM. – E, dd.MM.M
+lld	MMMEd	dE, d – E, d MMMME, d MMM – E, d MMM
+lld	MMMd	dd–d MMMMd MMM – d MMM
+lld	Md	ddd.MM. – dd.MM.M
+lld	glue/medium	{1}, {0}
+lld	glue/short	{1}, {0}
+lld	yM	MMM.y – MM.yy
+lld	yMEd	dE, dd.MM.y – E, dd.MM.yMy
+lld	yMMM	MLLL–LLL yyLLL y – LLL y
+lld	yMMMEd	dE, d – E, d MMM yME, d MMM – E, d MMM yyE, d MMM y – E, d MMM y
+lld	yMMMM	MLLLL–LLLL yyLLLL y – LLLL y
+lld	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+lld	yMd	ddd.MM.y – dd.MM.yMy
+lo	GyM	GM/G y – M/G yMM/y – M/G yy
+lo	GyMEd	dE, d/M/G y – E, d/M/G yGME, d/M/y – E, d/M/G yyE, d/M/G y – E, d/M/G y
+lo	GyMMM	GMMM G y – MMM G yMMMM – MMM G yyMMM G y– MMM G y
+lo	GyMMMEd	dE, d MMM – E, d MMM G yGE, d MMM G y – E, d MMM G yME, d MMM – E, d MMM G yyE, d MMM G y – E, d MMM G y
+lo	GyMMMd	dd–d MMM G yGd MMM G y – d MMM G yMd MMM – d MMM G yyd MMM G y – d MMM G y
+lo	GyMd	dd/M/y – d/M/G yGd/M/G y – d/M/G yMd/M/y – d/M/G yy
+lo	M	MM–M
+lo	MEd	dE, dd/MM – E, dd/MMM
+lo	MMMEd	dE, d/MM – E, d/MMM
+lo	MMMd	dd/MM – d/MMM
+lo	Md	ddd/MM – dd/MMM
+lo	fallback	{0} – {1}
+lo	glue/full	{1}, {0}
+lo	glue/long	{1}, {0}
+lo	glue/medium	{1}, {0}
+lo	glue/short	{1}, {0}
+lo	yM	MMM/y – MM/yy
+lo	yMEd	dE, dd/MM/y – E, dd/MM/yMy
+lo	yMMM	MMM/y – MM/yy
+lo	yMMMEd	dE, dd/MM/y – E, dd/MM/yMy
+lo	yMMMM	MMMMM – MMMM yyMM/y – MM/y
+lo	yMMMd	dd/MM/y – d/MM/yMd/MM – d/MM/yydd/MM/y – dd/MM/y
+lo	yMd	ddd/MM/y – dd/MM/yMy
+lrc	fallback	{0} – {1}
+lt	Bh	Bh B – h Bhhh–hh B
+lt	Bhm	Bhh:mm B–hh:mm Bhhh:mm–hh:mm Bm
+lt	MMMM	MLLLL–LLLL
+lt	MMMMEd	dMMMM d, E – MMMM d, EM
+lt	MMMMd	dMMMM d–dMMMMM d – MMMM d
+lt	d	ddd–dd
+lt	yMMMM	My LLLL–LLLLyy LLLL – y LLLL
+lt	yMMMMEd	dy MMMM d, E – MMMM d, EMyy MMMM d, E – y MMMM d, E
+lt	yMMMMd	dy MMMM d–dMy MMMM d – MMMM dyy MMMM d – y MMMM d
+lv	Gy	GG y. – G y.yG y.–y.
+lv	GyM	GGGGGG MM-y. – GGGGG MM-y.MGGGGG MM-y. – MM-y.y
+lv	GyMEd	dGGGGG dd-MM-y., E – dd-MM-y., EGGGGGG dd-MM-y., E – GGGGG dd-MM-y., EMGGGGG dd-MM-y., E – dd-MM-y., Ey
+lv	GyMMM	GG y. 'gada' MMM – G y. 'gada' MMMMG y. 'gada' MMM–MMMyG y. 'gada' MMM – y. 'gada' MMM
+lv	GyMMMEd	dG y. 'gada' d. MMM, E – d. MMM, EGG y. 'gada' d. MMM, E – G y. 'gada' d. MMM, EMG y. 'gada' d. MMM, E – d. MMM, EyG y. 'gada' d. MMM, E – y. 'gada' d. MMM, E
+lv	GyMMMd	dG y. 'gada' d.–d. MMMGG y. 'gada' d. MMM – G y. 'gada' d. MMMMG y. 'gada' d. MMM – d. MMMyG y. 'gada' d. MMM – y. 'gada' d. MMM
+lv	GyMd	dGGGGG dd-MM-y. – dd-MM-y.GGGGGG dd-MM-y. – GGGGG dd-MM-y.MGGGGG dd-MM-y. – dd-MM-y.y
+lv	M	MMM.–MM.
+lv	MEd	dE, dd.MM. – E, dd.MM.M
+lv	MMMEd	dE, d. MMM – E, d. MMMM
+lv	MMMd	dd.–d. MMMMd. MMM – d. MMM
+lv	Md	ddd.MM.–dd.MM.M
+lv	d	dd.–d.
+lv	hm	ah:mm a – h:mm ahh:mm–h:mm am
+lv	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vmh:mm–h:mm a, v
+lv	y	yy.–y.
+lv	yM	MMM.y.–MM.y.y
+lv	yMEd	dE, dd.MM.y. – E, dd.MM.y.My
+lv	yMMM	My. 'gada' MMM–MMMyy. 'gada' MMM – y. 'gada' MMM
+lv	yMMMEd	dE, y. 'gada' d. MMM – E, y. 'gada' d. MMMMyE, y. 'gada' d. MMM – E, y. 'gada' d. MMM
+lv	yMMMM	My. 'gada' MMMM – MMMMyy. 'gada' MMMM – y. 'gada' MMMM
+lv	yMMMd	dy. 'gada' d.–d. MMMMy. 'gada' d. MMM – d. MMMyy. 'gada' d. MMM – y. 'gada' d. MMM
+lv	yMd	ddd.MM.y.–dd.MM.y.My
+mai	glue/full	{1}, {0}
+mai	glue/long	{1}, {0}
+mai	glue/medium	{1}, {0}
+mai	glue/short	{1}, {0}
+mg	hm	ah:mm a – h:mm ahh:mm–h:mm am
+mg	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+mi	Gy	Gy G – y Gyy–y G
+mi	fallback	{0} ki te {1}
+mk	Bh	Bh B – h Bhh – h B
+mk	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+mk	Gy	Gy 'г'. G – y 'г'. Gyy 'г'. – y 'г'. G
+mk	GyM	GM.y 'г'. G – M.y 'г'. GMM.y 'г'. – M.y 'г'. Gy
+mk	GyMEd	dE, d.M.y 'г'. – E, d.M.y 'г'. GGE, d.M.y 'г'. G – E, d.M.y 'г'. GME, d.M.y 'г'. – E, d.M.y 'г'. Gy
+mk	GyMMM	GMMM y 'г'. G – MMM y 'г'. GMMMM – MMM y 'г'. GyMMM y 'г'. – MMM y 'г'. G
+mk	GyMMMEd	dE, d MMM – E, d MMM y 'г'. GGE, d MMM y 'г'. G – E, d MMM y 'г'. GME, d MMM – E, d MMM y 'г'. GyE, d MMM y 'г'. – E, d MMM y 'г'. G
+mk	GyMMMd	dd – d MMM y 'г'. GGd MMM y 'г'. G – d MMM y 'г'. GMd MMM – d MMM y 'г'. Gyd MMM y 'г'. – d MMM y 'г'. G
+mk	GyMd	dd.M.y 'г'. – d.M.y 'г'. GGd.M.y 'г'. G – d.M.y 'г'. GMd.M.y 'г'. – d.M.y 'г'. Gy
+mk	H	HHH – HH
+mk	Hm	HHH:mm – HH:mmm
+mk	Hmv	HHH:mm – HH:mm vm
+mk	Hv	HHH – HH v
+mk	M	MM – M
+mk	MEd	dE, d.M – E, d.MM
+mk	MMM	MMMM – MMM
+mk	MMMEd	dE, d – E, d MMMME, d MMM – E, d MMM
+mk	MMMM	MLLLL – LLLL
+mk	MMMd	dd – d MMMMd MMM – d MMM
+mk	Md	dd.M – d.MM
+mk	d	dd – d
+mk	glue/full	{1}, {0}
+mk	glue/long	{1}, {0}
+mk	glue/medium	{1}, {0}
+mk	glue/short	{1}, {0}
+mk	h	ah a – h ahh – h a
+mk	hm	ah:mm a – h:mm ahh:mm – h:mm am
+mk	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+mk	hv	ah a – h a vhh – h a v
+mk	y	yy 'г'. – y 'г'.
+mk	yM	MM.y 'г'. – M.y 'г'.y
+mk	yMEd	dE, d.M.y 'г'. – E, d.M.y 'г'.MyE, d.M.y 'г'. – E, d.M.y 'г'.
+mk	yMMM	MMMM – MMM y 'г'.yMMM y 'г'. – MMM y 'г'.
+mk	yMMMEd	dE, d MMM – E, d MMM y 'г'.ME, d MMM – E, d MMM y 'г'.yE, d MMM y 'г'. – E, d MMM y 'г'.
+mk	yMMMM	MMMMM – MMMM y 'г'.yMMMM y 'г'. – MMMM y 'г'.
+mk	yMMMd	dd – d MMM y 'г'.Md MMM – d MMM y 'г'.yd MMM y 'г'. – d MMM y 'г'.
+mk	yMd	dd.M.y 'г'. – d.M.y 'г'.My
+ml	Bh	BB h – B hhh–h B
+ml	Bhm	BB h:mm – B h:mmhB h:mm – h:mmm
+ml	H	HHH – HH
+ml	Hm	HHH:mm – HH:mmm
+ml	Hmv	HHH:mm – HH:mm vm
+ml	Hv	HHH – HH v
+ml	MEd	dd/M, E – d/M, EM
+ml	MMM	MMMM – MMM
+ml	MMMM	MMMMM – MMMM
+ml	MMMd	dMMM d – dMMMM d – MMM d
+ml	Md	dd/M – d/MM
+ml	d	dd – d
+ml	fallback	{0} - {1}
+ml	glue/full	{1}, {0}
+ml	glue/long	{1}, {0}
+ml	glue/medium	{1}, {0}
+ml	glue/short	{1}, {0}
+ml	h	ah a – h ahh – h a
+ml	hm	ah:mm a – h:mm ahh:mm – h:mm am
+ml	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+ml	hv	ah a – h a vhh – h a v
+ml	y	yy – y
+ml	yM	MM/y – M/yy
+ml	yMEd	dd/M/y, E – d/M/y, EMy
+ml	yMMM	My MMM – MMMyy MMM – y MMM
+ml	yMMMd	dy MMM d – dMy MMM d – MMM dyy MMM d – y MMM d
+ml	yMd	dd/M/y – d/M/yMy
+mn	GyMMM	GG y MMM – G y MMMMG y MMM – MMMyG y MMM – y MMM
+mn	H	HHH – HH 'ц'
+mn	Hm	HHH:mm – HH:mmm
+mn	Hmv	HHH:mm – HH:mm (v)m
+mn	Hv	HHH – HH 'ц' (v)
+mn	M	MMMMMM – MMMMM 'сар'
+mn	MEd	dMMMMM/d E – MMMMM/d EM
+mn	MMM	MMMMMM – MMMMM 'сар'
+mn	MMMEd	dMMMMM/d E – MMMMM/d EM
+mn	MMMd	dMMMMM/d – dMMMMMM/d – MMMMM/d
+mn	Md	dMMMMM/d – MMMMM/dM
+mn	d	dd – d
+mn	fallback	{0} – {1}
+mn	h	ah a – h ahh – h a
+mn	hm	ah:mm a – h:mm ahh:mm – h:mm am
+mn	hmv	ah:mm a – h:mm a (v)hh:mm – h:mm a (v)m
+mn	hv	ah a – h a (v)hh – h a (v)
+mn	y	yy – y
+mn	yM	My 'оны' MMMMM–MMMMM 'сар'yy 'оны' MMMMM 'сар' – y 'оны' MMMMM 'сар'
+mn	yMEd	dy 'оны' MMMMM/dd E – MMMMM/dd EMyy 'оны' MMMMM/dd E – y 'оны' MMMMM/dd E
+mn	yMMM	My 'оны' MMMMM – MMMMM 'сар'yy 'оны' MMMMM 'сар' – y 'оны' MMMMM 'сар'
+mn	yMMMEd	dy 'оны' MMMMM/dd E – MMMMM/dd EMyy 'оны' MMMMM/dd E – y 'оны' MMMMM/dd E
+mn	yMMMM	My 'оны' MMMMM – MMMMM 'сар'yy 'оны' MMMMM 'сар' – y 'оны' MMMMM 'сар'
+mn	yMMMd	dy 'оны' MMMMM/dd – ddMy 'оны' MMMMM/dd – MMMMM/ddyy 'оны' MMMMM/dd – y 'оны' MMMMM/dd
+mn	yMd	dy 'оны' MMMMM/dd – MMMMM/ddMyy 'оны' MMMMM/dd – y 'оны' MMMMM/dd
+mni	glue/full	{1}, {0}
+mni	glue/long	{1}, {0}
+mni	glue/medium	{1}, {0}
+mni	glue/short	{1}, {0}
+mr	GyMEd	dGGGGG dd-MM-y, E – dd-MM-y, EGGGGGG dd-MM-y, E – GGGGG dd-MM-y, EMGGGGG dd-MM-y, E – dd-MM-y, Ey
+mr	GyMd	dG y-MM-dd – y-MM-ddGG y-MM-dd – G y-MM-ddMG y-MM-dd – y-MM-ddyGGGGG dd-MM-y – dd-MM-y
+mr	H	HHH – HH
+mr	Hm	HHH:mm – HH:mmm
+mr	Hmv	HHH:mm – HH:mm vm
+mr	M	MM – M
+mr	MEd	dE, d/M – E, d/MM
+mr	MMM	MMMM – MMM
+mr	MMMEd	dE, d MMM – E, d MMMM
+mr	MMMd	dd – d MMMMd MMM – d MMM
+mr	Md	dd/M – d/MM
+mr	d	dd – d
+mr	fallback	{0} – {1}
+mr	glue/full	{1}, {0}
+mr	glue/long	{1}, {0}
+mr	glue/medium	{1}, {0}
+mr	glue/short	{1}, {0}
+mr	h	ah a – h ahh – h a
+mr	hm	ah:mm a – h:mm ahh:mm – h:mm am
+mr	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+mr	y	yy – y
+mr	yM	MM/y – M/yy
+mr	yMEd	dE, d/M/y – E, d/M/yMy
+mr	yMMM	MMMM – MMM yyMMM y – MMM y
+mr	yMMMEd	dE, d MMM y – E, d MMM, yME, d MMM – E, d MMM, yyE, d MMM, y – E, d MMM, y
+mr	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+mr	yMMMd	dd – d MMM, yMd MMM – d MMM, yyd MMM, y – d MMM, y
+mr	yMd	dd/M/y – d/M/yMy
+ms	Gy	Gy G – y Gyy–y G
+ms	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
+ms	GyMEd	dE, d/M/y – E, d/M/y GGGGGGE, dd-MM-y GGGG – E, dd-MM-y GGGGME, d/M/y – E, d/M/y GGGGGy
+ms	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+ms	GyMMMEd	dE, d MMM – E, d MMM y GGE, d MMM y G – E, d MMM y GME,d MMM – E, d MMM y GyE, d MMM y – E, d MMM y G
+ms	GyMMMd	dd–d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+ms	GyMd	dd/M/y – d/M/y GGGGGGd/M/y GGGGG – d/M/y GGGGGMd/M/y – d/M/y GGGGGy
+ms	M	MM–M
+ms	MEd	dE, d/M – E, d/MM
+ms	MMM	MMMM–MMM
+ms	MMMEd	dE, d MMM – E, d MMMM
+ms	MMMd	dd–d MMMMd MMM – d MMM
+ms	Md	dd/M – d/MM
+ms	glue/medium	{1}, {0}
+ms	glue/short	{1}, {0}
+ms	hm	ah:mm a – h:mm ahh:mm–h:mm am
+ms	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+ms	yM	MM/y – M/yy
+ms	yMEd	dE, d/M/y – E, d/M/yMy
+ms	yMMM	MMMM–MMM yyMMM y – MMM y
+ms	yMMMEd	dE, d MMM – E, d MMM yMyE, d MMM y – E, d MMM y
+ms	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+ms	yMMMd	dd–d MMM yMd MMM – d MMM, yyd MMM y – d MMM y
+ms	yMd	dd/M/y – d/M/yMy
+ms-Arab	M	MM–M
+ms-Arab	MEd	dE، d/M – E، d/MM
+ms-Arab	MMM	MMMM–MMM
+ms-Arab	MMMEd	dE، d MMM – E، d MMMM
+ms-Arab	MMMd	dd–d MMMMd MMM – d MMM
+ms-Arab	Md	dd/M – d/MM
+ms-Arab	fallback	{0} – {1}
+ms-Arab	yM	MM/y – M/yy
+ms-Arab	yMEd	dE، d/M/y – E، d/M/yMy
+ms-Arab	yMMM	MMMM–MMM yyMMM y – MMM y
+ms-Arab	yMMMEd	dE، d MMM – E، d MMM، yMyE، d MMM y – E، d MMM y
+ms-Arab	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+ms-Arab	yMMMd	dd–d MMM yMd MMM – d MMM، yyd MMM y – d MMM y
+ms-Arab	yMd	dd/M/y – d/M/yMy
+ms-ID	Bhm	Bh.mm B – h.mm Bhh.mm – h.mm Bm
+ms-ID	Hm	HHH.mm–HH.mmm
+ms-ID	Hmv	HHH.mm–HH.mm vm
+ms-ID	hm	ah.mm a – h.mm ahh.mm–h.mm am
+ms-ID	hmv	ah.mm a – h.mm a vhh.mm–h.mm a vm
+mt	MEd	dE, dd/MM – E, dd/MMM
+mt	MMM	MMMM – MMM
+mt	MMMEd	dE, d – E d MMMME, d 'ta'’ MMM – E, d 'ta'’ MMM
+mt	MMMd	dd – d MMMMd 'ta'’ MMM – d 'ta'’ MMM
+mt	Md	ddd/MM – dd/MMM
+mt	h	ah a – h ahh – h a
+mt	hm	ah:mm a – h:mm ahh:mm–h:mm am
+mt	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+mt	y	yy – y
+mt	yM	MMM/y – MM/yy
+mt	yMEd	dE, dd/MM/y – E, dd/MM/yMy
+mt	yMMM	MMMM–MMM yyMMM y – MMM y
+mt	yMMMEd	dE, d MMM – E, d MMM, yME, d 'ta'’ MMM – E, d 'ta'’ MMM yyE, d 'ta'’ MMM y – E, d 'ta'’ MMM y
+mt	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+mt	yMMMd	dd – d MMM yMy MMM d – MMM dyd MMM, y – d MMM, y
+mt	yMd	ddd/MM/y – dd/MM/yMy
+my	Bh	Bh B – h Bhh – h B
+my	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+my	Gy	GG y – G yyG y – y
+my	GyM	GG y/M – G y/MMG y/M – y/My
+my	GyMEd	dG y/M/d E – y/M/d EGG y/M/d E – G y/M/d EMG y/M/d E – y/M/d Ey
+my	GyMMMEd	dG y MMM d E – MMM d EGG y MMM d E – G y MMM d EMG y MMM d E – MMM d EyG y MMM d E – y MMM d E
+my	GyMMMd	dG y MMM d – dGG y MMM d – G y MMM dMG y MMM d – MMM dyG y MMM d – y MMM d
+my	GyMd	dG y/M/d – y/M/dGG y/M/d – G y/M/dMG y/M/d – y/M/dy
+my	H	HHH – HH
+my	Hm	HHH:mm – HH:mmm
+my	Hmv	Hv HH:mm – HH:mmm
+my	Hv	Hv HH – HH
+my	M	MM – M
+my	MEd	dd/M EEEE – d/M EEEEMd/M- EEEE – d/M- EEEE
+my	MMM	MMMM – MMM
+my	MMMEd	dMMM d E – MMM d EM
+my	MMMd	dMMM d – dMMMM d – MMM d
+my	Md	dd/M – d/MM
+my	d	dd – d
+my	fallback	{0} – {1}
+my	h	aa h – a hha h – h
+my	hm	aa h:mm – a h:mmha h:mm – h:mmm
+my	hmv	av a h:mm – a h:mmhv a h:mm – h:mmm
+my	hv	av a h – a hhv a h – h
+my	y	yy – y
+my	yM	MM/y – M/yy
+my	yMEd	dd/M/y EEE – d/M/y EEEEMd/M/y EEEE – d/M/y EEEEy
+my	yMMM	My MMM – MMMyy MMM – y MMM
+my	yMMMEd	dy MMM d EEEE – MMM d EEEEMyy MMM d EEEE – y MMM d EEEE
+my	yMMMM	My MMMM – MMMMyy MMMM – y MMMM
+my	yMMMd	dy MMM d – dMy MMM d – MMM dyy MMM d – y MMM d
+my	yMd	dd/M/y – d/M/yMy
+ne	Gy	Gy G – y Gyy – y G
+ne	GyM	GM/y G – M/y GMG y-MM – y-MMy
+ne	fallback	{0} – {1}
+ne	glue/medium	{1}, {0}
+ne	glue/short	{1}, {0}
+nl	Gy	Gy G – y Gyy – y G
+nl	GyM	GM-y GGGGG – M-y GGGGGMM-y – M-y GGGGGy
+nl	GyMEd	dE d-M-y – E d-M-y GGGGGGE d-M-y GGGGG – E d-M-y GGGGGME d-M-y – E d-M-y GGGGGy
+nl	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+nl	GyMMMEd	dE d MMM – E d MMM y GGE d MMM y G – E d MMM y GME d MMM – E d MMM y GyE d MMM y – E d MMM y G
+nl	GyMMMd	dd–d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+nl	GyMd	dd-M-y – d-M-y GGGGGGd-M-y GGGGG – d-M-y GGGGGMd-M-y – d-M-y GGGGGy
+nl	M	MM–M
+nl	MEd	dE dd-MM – E dd-MMM
+nl	MMM	MMMM–MMM
+nl	MMMEd	dE d – E d MMMME d MMM – E d MMM
+nl	MMMM	MMMMM–MMMM
+nl	MMMd	dd–d MMMMd MMM – d MMM
+nl	Md	ddd-MM – dd-MMM
+nl	glue/full	{1}, {0}
+nl	glue/long	{1}, {0}
+nl	glue/medium	{1}, {0}
+nl	glue/short	{1}, {0}
+nl	yM	MMM-y – MM-yy
+nl	yMEd	dE dd-MM-y – E dd-MM-yMy
+nl	yMMM	MMMM–MMM yyMMM y – MMM y
+nl	yMMMEd	dE d – E d MMM yME d MMM – E d MMM yyE d MMM y – E d MMM y
+nl	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+nl	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+nl	yMd	ddd-MM-y – dd-MM-yMy
+nl-BE	MEd	dE d/MM – E d/MMM
+nl-BE	Md	dd/MM – d/MMM
+nl-BE	yM	MMM/y – MM/yy
+nl-BE	yMEd	dE d/MM/y – E d/MM/yMy
+nl-BE	yMd	dd/MM/y – d/MM/yMy
+nn	Md	ddd.MM–dd.MMM
+nn	glue/full	{1} {0}
+nn	glue/long	{1} 'kl'. {0}
+nnh	glue/full	{1},{0}
+nnh	glue/long	{1}, {0}
+no	Bh	Bh B–h Bhh–h B
+no	Bhm	Bh:mm B–h:mm Bhh:mm–h:mm Bm
+no	Gy	Gy G–y Gyy–y G
+no	GyM	GMM.y GGGGG–MM.y GGGGGMMM.y–MM.y GGGGGy
+no	GyMEd	dE dd.MM.y–E dd.MM.y GGGGGGE dd.MM.y GGGGG–E dd.MM.y GGGGGME dd.MM.y–E dd.MM.y GGGGGy
+no	GyMMM	GMMM y G–MMM y GMMMM–MMM y GyMMM y–MMM y G
+no	GyMMMEd	dE d. MMM–E d. MMM y GGE d. MMM y G–E d. MMM y GME d. MMM–E d. MMM y GyE d. MMM y–E d. MMM y G
+no	GyMMMd	dd.–d. MMM y GGd. MMM y G–d. MMM y GMd. MMM–d. MMM y Gyd. MMM y–d. MMM y G
+no	GyMd	ddd.MM.y–dd.MM.y GGGGGGdd.MM.y GGGGG–dd.MM.y GGGGGMdd.MM.y–dd.MM.y GGGGGy
+no	H	HHH–HH 't'
+no	M	MM.–M.
+no	MEd	dE dd.MM.–E dd.MM.M
+no	MMM	MMMM–MMM
+no	MMMEd	dE d.–E d. MMMME d. MMM–E d. MMM
+no	MMMd	dd.–d. MMMMd. MMM–d. MMM
+no	Md	ddd.MM.–dd.MM.M
+no	d	dd.–d.
+no	fallback	{0}–{1}
+no	glue/full	{1}, {0}
+no	glue/long	{1}, {0}
+no	glue/medium	{1}, {0}
+no	glue/short	{1}, {0}
+no	h	ah a–h ahh–h a
+no	hm	ah:mm a–h:mm ahh:mm–h:mm am
+no	hmv	ah:mm a–h:mm a vhh:mm–h:mm a vm
+no	hv	ah a–h a vhh–h a v
+no	yM	MMM.y–MM.yy
+no	yMEd	dE dd.MM.y–E dd.MM.yMy
+no	yMMM	MMMM–MMM yyMMM y–MMM y
+no	yMMMEd	dE d.–E d. MMM yME d. MMM–E d. MMM yyE d. MMM y–E d. MMM y
+no	yMMMM	MMMMM–MMMM yyMMMM y–MMMM y
+no	yMMMd	dd.–d. MMM yMd. MMM–d. MMM yyd. MMM y–d. MMM y
+no	yMd	ddd.MM.y–dd.MM.yMy
+nso	glue/full	{1} 'ka' {0}
+nso	glue/long	{1} 'ka' {0}
+nso	glue/medium	{1}, {0}
+nso	glue/short	{1}, {0}
+nso	hm	ah:mm a – h:mm ahh:mm–h:mm am
+nso	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+om	Gy	Gy G – y Gyy – y G
+om	GyM	GM/y G – M/y GMM/y – M/y Gy
+om	GyMEd	dE, M/d/y – E, M/d/y GGE, M/d/y G – E, M/d/y GME, M/d/y – E, M/d/y Gy
+om	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+om	GyMMMEd	dE, MMM d – E, MMM d, y GGE, MMM d, y G – E, MMM d, y GME, MMM d – E, MMM d, y GyE, MMM d, y – E, MMM d, y G
+om	GyMMMd	dMMM d – d, y GGMMM d, y G – MMM d, y GMMMM d – MMM d, y GyMMM d, y – MMM d, y G
+om	GyMd	dM/d/y – M/d/y GGM/d/y G – M/d/y GMM/d/y – M/d/y Gy
+om	M	MM – M
+om	MEd	dE, M/d – E, M/dM
+om	MMMEd	dMMM d, E – MMM d, EME, MMM d – E, MMM d
+om	Md	dM/d – M/dM
+om	glue/full	{1}, {0}
+om	glue/long	{1}, {0}
+om	glue/medium	{1}, {0}
+om	glue/short	{1}, {0}
+om	h	ah a – h a hh–h a
+om	hm	ah:mm a – h:mm ahh:mm–h:mm am
+om	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+om	yM	MM/y – M/yy
+om	yMEd	dE, M/d/y – E, M/d/yMy
+om	yMMM	MMMM – MMM yyMMM y – MMM y
+om	yMMMEd	dE, MMM d – E, MMM d, yMyE, MMM d, y – E, MMM d, y
+om	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+om	yMMMd	dMMM d – d, yMMMM d – MMM d, yyMMM d, y – MMM d, y
+om	yMd	dM/d/y – M/d/yMy
+or	Gy	Gy G – y Gyy – y G
+or	GyM	GM/y G – M/y GMM/y – M/y Gy
+or	GyMEd	dE, M/d/y – E, M/d/y GGE, M/d/y G – E, M/d/y GME, M/d/y – E, M/d/y Gy
+or	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+or	GyMMMEd	dE, MMM d – E, MMM d, y GGE, MMM d, y G – E, MMM d, y GME, MMM d – E, MMM d, y GyE, MMM d, y – E, MMM d, y G
+or	GyMMMd	dMMM d – d, y GGMMM d, y G – MMM d, y GMMMM d – MMM d, y GyMMM d, y – MMM d, y G
+or	GyMd	dM/d/y G – M/d/y GGMM/d/y – M/d/y Gy
+or	MEd	dE, M/d – E, M/dM
+or	MMM	MMMM – MMM
+or	MMMEd	dE, MMM d – E, MMM dM
+or	Md	dM/d – M/dM
+or	fallback	{0} – {1}
+or	glue/full	{1}, {0}
+or	glue/long	{1}, {0}
+or	glue/medium	{1}, {0}
+or	glue/short	{1}, {0}
+or	yM	MM/y – M/yy
+or	yMEd	dE, M/d/y – E, M/d/yMy
+or	yMMM	MMMM – MMM yyMMM y – MMM y
+or	yMMMEd	dE, MMM d – E, MMM d, yMyE, MMM d, y – E, MMM d, y
+or	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+or	yMMMd	dMMM d – d, yMMMM d – MMM d, yyMMM d, y – MMM d, y
+or	yMd	dM/d/y – M/d/yMy
+os	M	MM–M
+os	Md	ddd.MM – dd.MMM
+os	fallback	{0} – {1}
+os	glue/full	{1}, {0}
+os	glue/long	{1}, {0}
+os	glue/medium	{1}, {0}
+os	glue/short	{1}, {0}
+os	h	ah a – h ahh–h a
+os	hm	ah:mm a – h:mm ahh:mm–h:mm am
+os	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+os	hv	ah a – h a vhh–h a v
+pa	M	MM–M
+pa	MEd	dE, d/M – E, d/MM
+pa	MMM	MMMM–MMM
+pa	MMMEd	dE, d MMM – E, d MMMM
+pa	MMMd	dd–d MMMMd MMM – d MMM
+pa	Md	dd/M – d/MM
+pa	fallback	{0} – {1}
+pa	glue/medium	{1}, {0}
+pa	glue/short	{1}, {0}
+pa	yM	MM/y – M/yy
+pa	yMEd	dE, d/M/y – E, d/M/yMy
+pa	yMMM	MMMM–MMM yyMMM y – MMM y
+pa	yMMMEd	dE, d MMM – E, d MMM yMyE, d MMM y – E, d MMM y
+pa	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+pa	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+pa	yMd	dd/M/y – d/M/yMy
+pcm	Gy	GGy – GyyG y–y
+pcm	GyMEd	dG y-MM-dd, E – y-MM-dd, EGGGGGG y-MM-dd, E – y-MM-dd, EMG y-MM-dd, E – y-MM-dd, Ey
+pcm	GyMMMEd	dG y MMM d, E – MMM d, EGG y MMM d, E – G y MMMMG y MMM d, E – MMM d, EyG y MMM d, E – y MMM d, E
+pcm	MEd	dE, dd/MM – E, dd/MMME, dd-MM – E, dd/MM
+pcm	MMMEd	dE, d MMM – E, d MMMM
+pcm	MMMd	dd–d MMMMd MMM – d MMM
+pcm	Md	ddd/MM – dd/MMM
+pcm	glue/full	{1}, {0}
+pcm	glue/long	{1}, {0}
+pcm	glue/medium	{1}, {0}
+pcm	glue/short	{1}, {0}
+pcm	hm	ah:mm a – h:mm ahh:mm–h:mm am
+pcm	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+pcm	yM	MMM/y – MM/yyM/y – M/y
+pcm	yMEd	dE, dd/MM/y – E, dd/MM/yMy
+pcm	yMMM	MMMM–MMM yyMMM y – MMM y
+pcm	yMMMEd	dE, d MMM y – E, d MMM yMy
+pcm	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+pcm	yMMMd	dd – d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+pcm	yMd	ddd/MM/y – dd/MM/yMy
+pl	Gy	Gy G – y Gyy–y G
+pl	GyM	GM.y GGGGG – M.y GGGGGMM.y – M.y GGGGGy
+pl	GyMEd	dE, d.M.y – E, d.M.y GGGGGGE, d.M.y GGGGG – E, d.M.y GGGGGME, d.M.y – E, d.M.y GGGGGy
+pl	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+pl	GyMMMEd	dE, d MMM – E, d MMM y GGE, d MMM y G – E, d MMM y GME, d MMM – E, d MMM y GyE, d MMM y – E, d MMM y G
+pl	GyMMMd	dd–d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+pl	GyMd	dd.M.y – d.M.y GGGGGGd.M.y GGGGG – d.M.y GGGGGMd.M.y – d.M.y GGGGGy
+pl	MEd	dE, dd.MM–E, dd.MMM
+pl	MMMEd	dE, d MMM–E, d MMMM
+pl	MMMMEd	dE, d MMMM – E, d MMMMM
+pl	MMMMd	dd–d MMMMMd MMMM – d MMMM
+pl	MMMd	dd–d MMMMd MMM–d MMM
+pl	Md	ddd.MM–dd.MMM
+pl	glue/medium	{1}, {0}
+pl	glue/short	{1}, {0}
+pl	h	ah a–h ahh–h a
+pl	hm	ah:mm a–h:mm ahh:mm–h:mm am
+pl	hmv	ah:mm a–h:mm a vhh:mm–h:mm a vm
+pl	yM	MMM.y–MM.yy
+pl	yMEd	dE, dd.MM.y–E, dd.MM.yMy
+pl	yMMM	MLLL–LLL yyLLL y–LLL y
+pl	yMMMEd	dE, d–E, d MMM yME, d MMM y–E, d MMM yy
+pl	yMMMM	MLLLL–LLLL yyLLLL y–LLLL y
+pl	yMMMMEd	dE, d MMMM – E, d MMMM yMyE, d MMMM y – E, d MMMM y
+pl	yMMMMd	dd–d MMMM yMd MMMM – d MMMM yyd MMMM y – d MMMM y
+pl	yMMMd	dd–d MMM yMd MMM–d MMM yyd MMM y–d MMM y
+pl	yMd	ddd–dd.MM.yMdd.MM–dd.MM.yydd.MM.y–dd.MM.y
+ps	fallback	{0} – {1}
+ps	yMMM	My MMM–MMMyMMM y – MMM y
+ps	yMMMd	dy MMM d–dMy MMM d – MMM dyMMM d, y – MMM d, y
+pt	Bh	Bh B – h Bhh – h B
+pt	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+pt	Gy	Gy G – y Gyy – y G
+pt	GyM	GMM/y GGGGG – MM/y GGGGGMMM/y – MM/y GGGGGyMM/y – MM/y G
+pt	GyMEd	dE, dd/MM/y – E, dd/MM/y GGGGGGE, dd/MM/y GGGGG – E, dd/MM/y GGGGGME, dd/MM/y – E, dd/MM/y GGGGGy
+pt	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+pt	GyMMMEd	dE, d 'de' MMM – E, d 'de' MMM 'de' y GGE, d 'de' MMM 'de' y G – E, d 'de' MMM 'de' y GME, d 'de' MMM – E, d 'de' MMM 'de' y GyE, d 'de' MMM 'de' y – E, d 'de' MMM 'de' y G
+pt	GyMMMd	dd – d 'de' MMM, y GGd 'de' MMM 'de' y G – d 'de' MMM 'de' y GMdd 'de' MMM – dd 'de' MMM 'de' y Gyd 'de' MMM 'de' y G – d 'de' MMM 'de' y G
+pt	GyMd	dM/d/y – M/d/y GGGGGGM/d/y GGGGG – M/d/y GGGGGMM/d/y – M/d/y GGGGGy
+pt	H	HHH'h' - HH'h'
+pt	Hm	HHH:mm – HH:mmm
+pt	Hmv	HHH:mm – HH:mm vm
+pt	Hv	HHH – HH v
+pt	M	MM – M
+pt	MEd	dE, dd/MM – E, dd/MMM
+pt	MMM	MMMM – MMM
+pt	MMMEd	dE, d 'de' MMM – E, d 'de' MMMM
+pt	MMMd	dd – d 'de' MMMMd 'de' MMM – d 'de' MMM
+pt	Md	ddd/MM – dd/MMM
+pt	d	dd – d
+pt	h	ah a – h ahh – h a
+pt	hm	ah:mm a – h:mm ahh:mm – h:mm am
+pt	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+pt	hv	ah a – h a vhh – h a v
+pt	y	yy – y
+pt	yM	MMM/y – MM/yy
+pt	yMEd	dE, dd/MM/y – E, dd/MM/yMy
+pt	yMMM	MMMM – MMM 'de' yyMMM 'de' y – MMM 'de' y
+pt	yMMMEd	dE, d 'de' MMM – E, d 'de' MMM 'de' yMyE, d 'de' MMM 'de' y – E, d 'de' MMM 'de' y
+pt	yMMMM	MMMMM – MMMM 'de' yyMMMM 'de' y – MMMM 'de' y
+pt	yMMMd	dd – d 'de' MMM 'de' yMd 'de' MMM – d 'de' MMM 'de' yyd 'de' MMM 'de' y – d 'de' MMM 'de' y
+pt	yMd	ddd/MM/y – dd/MM/yMy
+pt-PT	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
+pt-PT	GyMEd	dE, d/M/y – E, d/M/y GGGGGGE, d/M/y GGGGG – E, d/M/y GGGGGME, d/M/y – E, d/M/y GGGGGy
+pt-PT	GyMMMEd	dE, d MMM – E, d MMM y GGE, d MMM y G – E, d MMM y GME, d MMM – E, d MMM y GyE, d MMM y – E, d MMM y G
+pt-PT	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+pt-PT	GyMd	dd/M/y – d/M/y GGGGGGd/M/y GGGGG – d/M/y GGGGGMd/M/y – d/M/y GGGGGy
+pt-PT	H	HHH–HH
+pt-PT	M	MM–M
+pt-PT	MEd	dccc, dd/MM – ccc, dd/MMM
+pt-PT	MMM	MMMM–MMM
+pt-PT	MMMEd	dccc, dd/MM – ccc, dd/MMM
+pt-PT	MMMMEd	dccc, d 'de' MMMM – ccc, d 'de' MMMMM
+pt-PT	MMMd	dd–d 'de' MMMMd 'de' MMM – d 'de' MMM
+pt-PT	d	dd–d
+pt-PT	glue/full	{1}, {0}
+pt-PT	glue/long	{1}, {0}
+pt-PT	glue/medium	{1}, {0}
+pt-PT	glue/short	{1}, {0}
+pt-PT	h	ah a – h ahh–h a
+pt-PT	hv	ah a – h a vhh–h a v
+pt-PT	y	yy–y
+pt-PT	yMEd	dccc, dd/MM/y – ccc, dd/MM/yMy
+pt-PT	yMMM	MMMM–MMM 'de' yyMMM 'de' y – MMM 'de' y
+pt-PT	yMMMEd	dE, dd/MM – E, dd/MM/yME, d 'de' MMM – E, d 'de' MMM 'de' yyE, d 'de' MMM 'de' y – E, d 'de' MMM 'de' y
+pt-PT	yMMMMEd	dE, d 'de' MMMM – E, d 'de' MMMM 'de' yMyE, d 'de' MMMM 'de' y – E, d 'de' MMMM 'de' y
+pt-PT	yMMMd	dd–d 'de' MMM 'de' yMd 'de' MMM – d 'de' MMM 'de' yyd 'de' MMM 'de' y – d 'de' MMM 'de' y
+qu	GyM	GMM-y GGGGG – MM-y GGGGGMG y-MM – y-MMy
+qu	GyMMM	GG y MMM – G y MMMMG y MMM–MMMyMMM y – MMM y G
+qu	GyMMMEd	dE, d MMM – E, d MMM y GGE, d MMM y G – E, d MMM y GME, d MMM d – E, d MMM y GyE, d MMM y – E, d MMM y G
+qu	GyMMMd	dd – d, MMM y GGd, MMM y G – d, MMM y GMd, MMM – d, MMM y Gyd, MMM y – d, MMM y G
+qu	MEd	dE, d/M – E, d/MM
+qu	MMMEd	dE, d MMM – E, d MMMM
+qu	MMMd	dd – d MMMMd MMM – d MMM
+qu	Md	dd/M – d/MM
+qu	glue/long	{0} {1}
+qu	hm	ah:mm a – h:mm ahh:mm–h:mm am
+qu	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+qu	yM	MM/y – M/yy
+qu	yMEd	dE, d/M/y – E, d/M/yMy
+qu	yMMM	MMMM – MMM yyMMM y – MMM y
+qu	yMMMEd	dE, d MMM – E, d MMM, yMyE, d MMM, y – E, d MMM, y
+qu	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+qu	yMMMd	dd – d MMM, yMd MMM – d MMM, yyd MMM, y – d MMM, y
+qu	yMd	dd/M/y – d/M/yMy
+rm	Gy	Gy G – y Gyy–y G
+rm	GyM	GMM-y G – MM-y GMMM-y – MM-y Gy
+rm	GyMEd	dE dd-MM-y – E dd-MM-y GGE dd-MM-y G – E dd-MM-y GME dd-MM – E dd-MM-y GyE dd-MM-y – E dd-MM-y G
+rm	GyMMM	GMMM y G – MMM y GMMMM–MMM y GyMMM y – MMM y G
+rm	GyMMMEd	dE d – E d MMM y GGE d MMM y G – E d MMM y GME d MMM – E d MMM y GyE d MMM y – E d MMM y G
+rm	GyMMMd	dd–d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+rm	GyMd	ddd – dd-MM-y GGdd-MM-y G – dd-MM-y GMdd-MM – dd-MM-y Gydd-MM-y – dd-MM-y G
+rm	M	MLL–LL
+rm	MEd	dE dd-MM – E dd-MMM
+rm	MMMEd	dE d – E d MMMME d MMM – E d MMM
+rm	MMMMEd	dE d. – E d MMMMME d MMMM – E d MMMM
+rm	MMMMd	dd – d MMMMMd MMMM – d MMMM
+rm	MMMd	dd–d MMMMd MMM – d MMM
+rm	Md	ddd – dd-MMMdd-MM – dd-MM
+rm	glue/full	{1}, {0}
+rm	glue/long	{1}, {0}
+rm	glue/medium	{1}, {0}
+rm	glue/short	{1}, {0}
+rm	hm	ah:mm a – h:mm ahh:mm–h:mm am
+rm	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+rm	yM	MMM-y – MM-yy
+rm	yMEd	dE d-M-y – E d-M-yMy
+rm	yMMM	MMMM – MMM yyMMM y – MMM y
+rm	yMMMEd	dE d – E d MMM yME d MMM – E d MMM yyE d MMM y – E d MMM y
+rm	yMMMM	MLLLL–LLLL yyLLLL y – LLLL y
+rm	yMMMMEd	dE d – E d MMMM yME d MMMM – E d MMMM yyE d MMMM y – E d MMMM y
+rm	yMMMMd	dd – d MMMM yMd MMMM – d MMMM yyd MMMM y – d MMMM y
+rm	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+rm	yMd	dd-M-y – d-M-yMy
+ro	Gy	Gy G – y Gyy – y G
+ro	GyM	GMM.y GGGGG – MM.y GGGGGMMM.y – MM.y GGGGGy
+ro	GyMEd	dE, dd.MM.y – E, dd.MM.y GGGGGGE, dd.MM.y GGGGG – E, dd.MM.y GGGGGME, dd.MM.y – E, dd.MM.y GGGGGy
+ro	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+ro	GyMMMEd	dE, d MMM – E, d MMM y GGE, d MMM y G – E, d MMM y GME, d MMM – E, d MMM y GyE, d MMM y – E, d MMM y G
+ro	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+ro	GyMd	ddd.MM.y – dd.MM.y GGGGGGdd.MM.y GGGGG – dd.MM.y GGGGGMdd.MM.y – dd.MM.y GGGGGy
+ro	M	MM–M
+ro	MEd	dE, dd.MM – E, dd.MMM
+ro	MMM	MMMM–MMM
+ro	MMMEd	dE, d MMM – E, d MMMM
+ro	MMMd	dd–d MMMMd MMM – d MMM
+ro	Md	ddd.MM – dd.MMM
+ro	glue/full	{1}, {0}
+ro	glue/long	{1}, {0}
+ro	glue/medium	{1}, {0}
+ro	glue/short	{1}, {0}
+ro	hm	ah:mm a – h:mm ahh:mm–h:mm am
+ro	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+ro	yM	MMM.y – MM.yy
+ro	yMEd	dE, dd.MM.y – E, dd.MM.yMy
+ro	yMMM	MMMM–MMM yyMMM y – MMM y
+ro	yMMMEd	dE, d MMM – E, d MMM yMyE, d MMM y – E, d MMM y
+ro	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+ro	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+ro	yMd	ddd.MM.y – dd.MM.yMy
+root	Bh	Bh B – h Bhh–h B
+root	Bhm	Bh:mm B – h:mm Bhh:mm–h:mm Bm
+root	Gy	GG y – G yyG y–y
+root	GyM	GG y-MM – G y-MMMG y-MM – y-MMy
+root	GyMEd	dG y-MM-dd, E – y-MM-dd, EGG y-MM-dd, E – G y-MM-dd, EMG y-MM-dd, E – y-MM-dd, Ey
+root	GyMMM	GG y MMM – G y MMMMG y MMM–MMMyG y MMM – y MMM
+root	GyMMMEd	dG y MMM d, E – MMM d, EGG y MMM d, E – G y MMM d, EMG y MMM d, E – MMM d, EyG y MMM d, E – y MMM d, E
+root	GyMMMd	dG y MMM d–dGG y MMM d – G y MMM dMG y MMM d – MMM dyG y MMM d – y MMM d
+root	GyMd	dG y-MM-dd – y-MM-ddGG y-MM-dd – G y-MM-ddMG y-MM-dd – y-MM-ddy
+root	H	HHH–HH
+root	Hm	HHH:mm–HH:mmm
+root	Hmv	HHH:mm–HH:mm vm
+root	Hv	HHH–HH v
+root	M	MMM–MM
+root	MEd	dMM-dd, E – MM-dd, EM
+root	MMM	MLLL–LLL
+root	MMMEd	dMMM d, E – MMM d, EM
+root	MMMd	dMMM d–dMMMM d – MMM d
+root	Md	dMM-dd – MM-ddM
+root	d	dd–d
+root	fallback	{0} – {1}
+root	glue/full	{1} {0}
+root	glue/long	{1} {0}
+root	glue/medium	{1} {0}
+root	glue/short	{1} {0}
+root	h	ah a – h ahh–h a
+root	hm	ah:mm a – h:mm ahh:mm–h:mm am
+root	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+root	hv	ah a – h a vhh–h a v
+root	y	yy–y
+root	yM	My-MM – y-MMy
+root	yMEd	dy-MM-dd, E – y-MM-dd, EMy
+root	yMMM	My MMM–MMMyy MMM – y MMM
+root	yMMMEd	dy MMM d, E – MMM d, EMyy MMM d, E – y MMM d, E
+root	yMMMM	My MMMM–MMMMyy MMMM – y MMMM
+root	yMMMd	dy MMM d–dMy MMM d – MMM dyy MMM d – y MMM d
+root	yMd	dy-MM-dd – y-MM-ddMy
+ru	Gy	Gy 'г'. G – y 'г'. Gyy–y 'гг'. G
+ru	GyM	GMM.y G – MM.y GMMM.y–MM.y Gy
+ru	GyMEd	dccc, dd.MM.y – ccc, dd.MM.y GGccc, dd.MM.y G – ccc, dd.MM.y GMccc, dd.MM.y – ccc, dd.MM.y Gy
+ru	GyMMM	GLLL y 'г'. G – LLL y 'г'. GMLLL – LLL y 'г'. GyLLL y – LLL y 'гг'. G
+ru	GyMMMEd	dccc, d MMM – ccc, d MMM y 'г'. GGccc, d MMM y 'г'. G – ccc, d MMM y 'г'. GMccc, d MMM – ccc, d MMM y 'г'. Gyccc, d MMM y – ccc, d MMM y 'гг'. G
+ru	GyMMMd	dd–d MMM y 'г'. GGd MMM y 'г'. G – d MMM y 'г'. GMd MMM – d MMM y 'г'. Gyd MMM y – d MMM y 'гг'. G
+ru	GyMd	ddd.MM.y–dd.MM.y GGdd.MM.y G – dd.MM.y GMdd.MM.y–dd.MM.y Gy
+ru	H	HHH–HH 'ч'
+ru	Hv	HHH–HH 'ч'. v
+ru	M	MM–M
+ru	MEd	dE, dd.MM – E, dd.MMM
+ru	MMM	MLLL – LLL
+ru	MMMEd	dE, d MMM – E, d MMMM
+ru	MMMM	MLLLL – LLLL
+ru	MMMd	dd–d MMMMd MMM – d MMM
+ru	Md	ddd.MM–dd.MMM
+ru	fallback	{0} – {1}
+ru	glue/full	{1}, {0}
+ru	glue/long	{1}, {0}
+ru	glue/medium	{1}, {0}
+ru	glue/short	{1}, {0}
+ru	h	ah a – h ahh–h a
+ru	hm	ah:mm a – h:mm ahh:mm–h:mm am
+ru	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+ru	hv	ah a – h a vhh–h a v
+ru	yM	MMM.y–MM.yy
+ru	yMEd	dccc, dd.MM.y – ccc, dd.MM.yMy
+ru	yMMM	MLLL – LLL y 'г'.yLLL y 'г'. – LLL y 'г'.
+ru	yMMMEd	dccc, d – ccc, d MMM y 'г'.Mccc, d MMM – ccc, d MMM y 'г'.yccc, d MMM y 'г'. – ccc, d MMM y 'г'.
+ru	yMMMM	MLLLL – LLLL y 'г'.yLLLL y 'г'. – LLLL y 'г'.
+ru	yMMMd	dd–d MMM y 'г'.Md MMM – d MMM y 'г'.yd MMM y 'г'. – d MMM y 'г'.
+ru	yMd	ddd.MM.y–dd.MM.yMy
+ru-UA	yMMM	MLLL – LLL y 'г'.yLLL y – LLL y
+ru-UA	yMMMEd	dccc, d – ccc, d MMM y 'г'.Mccc, d MMM – ccc, d MMM y 'г'.yccc, d MMM y – ccc, d MMM y
+ru-UA	yMMMM	MLLLL – LLLL y 'г'.yLLLL y – LLLL y
+ru-UA	yMMMd	dd–d MMM y 'г'.Md MMM – d MMM y 'г'.yd MMM y – d MMM y
+rw	Gy	Gy G–y Gyy–y G
+rw	GyM	GMM-y G– MM-y GMMM-y– MM-y Gy
+rw	GyMEd	dE, dd-MM-y – E, dd-MM-y GGE, dd-MM-y G–E, dd-MM-y GME, dd-MM-y – E, dd-MM-y Gy
+rw	GyMMM	GMMM y G – MMM y GMMMM–MMM y GyMMM y – MMM y G
+rw	GyMMMEd	dE, d MMM–d MMM y GGE, d MMM y G–E, d MMM y GME, d MMM y–E, d MMM GyE, d MMM y –E, d MMM y G
+rw	GyMMMd	dd–d MMM y GGd-MMM-y G–d-MMM-y GMd MMM–d MMM y Gyd-MMM-y–d-MMM-y G
+rw	GyMd	ddd-MM-y– dd-MM-y GGdd-MM-y G – dd-MM-y GMdd-MM-y – dd-MM-y Gy
+rw	MEd	dE, dd-MM – E, dd-MMM
+rw	MMMEd	dE, d MMM – E, d MMMM
+rw	MMMd	dd–d MMMMd MMM – d MMM
+rw	Md	ddd-MM – dd-MMM
+rw	hm	ah:mm a – h:mm ahh:mm–h:mm am
+rw	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+rw	yM	MMM-y –MM-yyMM-y – MM-y
+rw	yMEd	dE, dd–dd-MM–y – E, dd-dd-MM–y ME, dd-MM-y –E, dd-MM-yy
+rw	yMMM	MMMM–MMM yyMMM y – MMM y
+rw	yMMMEd	dE, d MMM – E, d MMM yMyE, d MMM y – E, d MMM y
+rw	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+rw	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+rw	yMd	ddd-MM-y – dd-MM-y Mdd-MM-y – dd-MM-yy
+sa	fallback	{0} – {1}
+sa	glue/full	{1}, {0}
+sa	glue/long	{1}, {0}
+sa	glue/medium	{1}, {0}
+sa	glue/short	{1}, {0}
+sah	fallback	{0} – {1}
+sah	h	ah a – h ahh–h a
+sah	hm	ah:mm a – h:mm ahh:mm–h:mm am
+sah	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+sah	hv	ah a – h a vhh–h a v
+sah	yM	MMM.y – MM.yy
+sah	yMd	ddd.MM.y – dd.MM.yMy-MM-dd – y-MM-ddy
+sc	Gy	Gy G – y Gyy – y G
+sc	GyM	GMM/y GGGGG – MM/y GGGGGMMM/y – MM/y GGGGGy
+sc	GyMEd	dE dd/MM/y – E dd/MM/y GGGGGGE dd/MM/y GGGGG – E dd/MM/y GGGGGME dd/MM/y – E dd/MM/y GGGGGy
+sc	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+sc	GyMMMEd	dE d MMM – E d MMM y GGE d MMM y G – E d MMM y GME d MMM – E d MMM y GyE d MMM y – E d MMM y G
+sc	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+sc	GyMd	ddd/MM/y – dd/MM/y GGGGGGdd/MM/y GGGGG – dd/MM/y GGGGGMdd/MM/y – dd/MM/y GGGGGy
+sc	M	MM–M
+sc	MEd	dE dd/MM – E dd/MMM
+sc	MMM	MMMM–MMM
+sc	MMMEd	dE dd – E dd MMMME dd MMM – E dd MMM
+sc	MMMd	ddd–dd MMMMdd MMM – dd MMM
+sc	Md	ddd/MM – dd/MMM
+sc	glue/full	{1}, {0}
+sc	glue/long	{1}, {0}
+sc	glue/medium	{1}, {0}
+sc	glue/short	{1}, {0}
+sc	yM	MMM/y – MM/yy
+sc	yMEd	dE dd/MM/y – E dd/MM/yMy
+sc	yMMM	MMMM–MMM yyMMM y – MMM y
+sc	yMMMEd	dE d MMM – E d MMM yMyE d MMM y – E d MMM y
+sc	yMMMM	MMMMM–MMMM 'de' 'su' yyMMMM 'de' 'su' y – MMMM 'de' 'su' y
+sc	yMMMd	ddd–dd MMM yMdd MMM – dd MMM yydd MMM y – dd MMM y
+sc	yMd	ddd/MM/y – dd/MM/yMy
+scn	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+scn	Gy	Gy G – y Gyy – y G
+scn	GyM	GM/y G – M/y GMM/y – M/y Gy
+scn	GyMEd	dE d/M/y – E d/M/y GGE d/M/y G – E d/M/y GME d/M/y – E d/M/y Gy
+scn	GyMMM	GMMM y – MMM y GMMMM–MMM y GyMMM y – MMM y G
+scn	GyMMMEd	dE d MMM – E d MMM y GGE d MMM y G – E d MMM y GME d MMM – E d MMM y GyE d MMM y – E d MMM y G
+scn	GyMMMd	dd–d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+scn	GyMd	dd/M/y – d/M/y GGd/M/y G – d/M/y GMd/M/y – d/M/y Gy
+scn	MEd	dE M/d – E M/dM
+scn	MMMEd	dE d MMM – E d MMMM
+scn	MMMd	dd–d MMMMd MMM – d MMM
+scn	Md	dM/d – M/dM
+scn	hm	ah:mm a – h:mm ahh:mm – h:mm am
+scn	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+scn	yM	MM/y – M/yy
+scn	yMEd	dE d/M/y – E d/M/yMy
+scn	yMMM	MMMM–MMM yyMMM y – MMM y
+scn	yMMMEd	dE d MMM – E d MMM yMyE d MMM y – E d MMM y
+scn	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+scn	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+scn	yMd	dd/M/y – d/M/yMy
+sd	Bh	Bh B – h Bhh – h B
+sd	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+sd	Gy	Gy G – y Gyy – y G
+sd	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
+sd	GyMEd	dE, M/d/y – E, M/d/y GGGGGGE, M/d/y GGGGG – E, M/d/y GGGGGME, M/d/y – E, M/d/y GGGGGy
+sd	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+sd	GyMMMEd	dE, MMM d – E, MMM d, y GGE, MMM d, y G – E, MMM d, y GME, MMM d – E, MMM d, y GyE, MMM d, y – E, MMM d, y G
+sd	GyMMMd	dMMM d – d, y GGMMM d, y G – MMM d, y GMMMM d – MMM d, y GyMMM d, y – MMM d, y G
+sd	GyMd	dM/d/y – M/d/y GGGGGGM/d/y GGGGG – M/d/y GGGGGMM/d/y – M/d/y GGGGGy
+sd	fallback	{0} – {1}
+sd-Deva	fallback	{0} – {1}
+sd-Deva	glue/full	{1}, {0}
+sd-Deva	glue/long	{1}, {0}
+sd-Deva	glue/medium	{1}, {0}
+sd-Deva	glue/short	{1}, {0}
+se	hm	ah:mm a – h:mm ahh:mm–h:mm am
+se	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+se-FI	M	MM–M
+se-FI	MEd	dE d.M.–E.d.MME d.M.–E d.M.
+se-FI	MMM	MMMM–MMM
+se-FI	MMMEd	dE d.MMM–E d.MMMM
+se-FI	MMMd	dd–d MMMMd MMM–d MMM
+se-FI	Md	dd.M.–d.M.M
+se-FI	yM	MM.y–M.yyM.y – M.y
+se-FI	yMEd	dE d.M.y – E d.M.yMy
+se-FI	yMMM	MMMM – MMM yyMMM y – MMM y
+se-FI	yMMMEd	dE d MMM – E d MMM yMyE d MMM y – E d MMM y
+se-FI	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+se-FI	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+se-FI	yMd	dd.M.y – d.M.yMy
+shn	GyMEd	dGGGGG y-MM-dd - E – y-MM-dd - EGGGGGG y-MM-dd - E – GGGGG y-MM-dd - EMGGGGG y-MM-dd - E – y-MM-dd - Ey
+shn	GyMMMEd	dG y MMM d - E – MMM d - EGG y MMM d - E – G y MMM d - EMG y MMM d - E – MMM d - EyG y MMM d - E – y MMM d - E
+shn	MEd	dMM-dd - E – MM-dd - EM
+shn	MMMEd	dMMM d - E – MMM d - EM
+shn	yMEd	dy-MM-dd - E – y-MM-dd - EMy
+shn	yMMMEd	dy MMM d - E – MMM d - EMyy MMM d - E – y MMM d - E
+si	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
+si	GyMEd	dE, M/d/y – E, M/d/y GGGGGGE, M/d/y GGGGG – E, M/d/y GGGGGME, M/d/y – E, M/d/y GGGGGy
+si	GyMd	dM/d/y – M/d/y GGGGGGM/d/y GGGGG – M/d/y GGGGGMM/d/y – M/d/y GGGGGy
+si	Hm	HHH.mm–HH.mmm
+si	Hmv	HHH.mm–HH.mm vm
+si	M	MM–M
+si	MEd	dM-d, E – M-d, EM
+si	MMMEd	dMMM-d, E – MMM-d, EMMMM-dd, E – MMM-dd, E
+si	Md	dM-d – M-dM
+si	fallback	{0} – {1}
+si	h	aa h – a hha h–h
+si	hm	aa h.mm – a h.mmha h.mm – h.mmm
+si	hmv	aa h.mm – a h.mm vha h.mm – h.mm vm
+si	hv	aa h – a h vha h – h v
+si	yMEd	dy-M-d, E – y-M-d, EMy
+si	yMMMEd	dy MMM d, E – y MMM d, EMyy MMM d, E – y MMM d, E
+si	yMMMM	My MMMM – MMMMyy MMMM – y MMMM
+si	yMMMd	dy MMM d – dMy MMM d – MMM dyy MMM d – y MMM d
+si	yMd	dy-M-d – y-M-dMy
+sk	Bh	Bh B – h Bhh – h B
+sk	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+sk	Gy	Gy G – y Gyy – y G
+sk	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
+sk	GyMEd	dE d. M. y – E d. M. y GGGGGGE d. M. y GGGGG – E d. M. y GGGGGME d. M. y – E d. M. y GGGGGy
+sk	GyMMM	GLLLL y G – LLLL y GMLLLL – LLLL y GyLLLL y – LLLL y G
+sk	GyMMMEd	dE d. M. – E d. M. y GGE d. M. y G – E d. M. y GME d. M. – E d. M. y GyE d. M. y – E d. M. y G
+sk	GyMMMd	dd. – d. M. y GGd. M. y G – d. M. y GMd. M. – d. M. y Gyd. M. y – d. M. y G
+sk	GyMd	dd. M. y – d. M. y GGGGGGd. M. y GGGGG – d. M. y GGGGGMd. M. y – d. M. y GGGGGy
+sk	H	HHH – HH
+sk	Hm	HH:mm – H:mmm
+sk	Hmv	HH:mm – H:mm vm
+sk	Hv	HHH – HH v
+sk	M	MM. – M.
+sk	MEd	dE d. M. – E d. M.M
+sk	MMM	MLLL – LLL
+sk	MMMEd	dE d. – E d. M.ME d. M. – E d. M.
+sk	MMMM	MLLLL – LLLL
+sk	MMMd	dd. – d. M.Md. M. – d. M.
+sk	Md	dd. M. – d. M.Md. M. – d. M.
+sk	d	dd. – d.
+sk	glue/full	{1}, {0}
+sk	glue/long	{1}, {0}
+sk	glue/medium	{1}, {0}
+sk	h	ah a – h ahh – h a
+sk	hm	ah:mm a – h:mm ahh:mm – h:mm am
+sk	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+sk	hv	ah a – h a vhh – h a v
+sk	y	yy – y
+sk	yM	MM/y – M/yy
+sk	yMEd	dE d. M. y – E d. M. yMy
+sk	yMMM	MM – M/yyM/y – M/y
+sk	yMMMEd	dE d. – E d. M. yME d. M. – E d. M. yyE d. M. y – E d. M. y
+sk	yMMMM	MLLLL – LLLL yyLLLL y – LLLL y
+sk	yMMMd	dd. – d. M. yMd. M. – d. M. yyd. M. y – d. M. y
+sk	yMd	dd. M. y – d. M. yMy
+sl	Bh	Bh B–h Bhh–h B
+sl	Bhm	Bh:mm B–h:mm Bhh:mm–h:mm Bm
+sl	Gy	Gy G–y Gyy–y G
+sl	GyM	GMM. y GGGGG–MM. y GGGGGMMM. y–MM. y GGGGGy
+sl	GyMEd	dE, d. M. y–E, d. M. y GGGGGGE, d. M. y GGGGG–E, d. M. y GGGGGME, d. M. y–E, d. M. y GGGGGy
+sl	GyMMM	GMMM y G–MMM y GMMMM–MMM y GyMMM y–MMM y G
+sl	GyMMMEd	dE, d. MMM–E, d. MMM y GGE, d. MMM y G–E, d. MMM y GME, d. MMM–E, d. MMM y GyE, d. MMM y–E, d. MMM y G
+sl	GyMMMd	dd.–d. MMM y GGd. MMM y G–d. MMM y GMd. MMM–d. MMM y Gyd. MMM y–d. MMM y G
+sl	GyMd	dd.–d. M. y GGGGGGd. M. y GGGGG–d. M. y GGGGGMd. M. y–d. M. y GGGGGy
+sl	H	HH–H
+sl	Hm	HH:mm–H:mmm
+sl	Hmv	HH:mm–H:mm vm
+sl	Hv	HH–H v
+sl	M	MM.–M.
+sl	MEd	dE, d.–E, d. M.ME, d. M.–E, d. M.
+sl	MMM	MMMM–MMM
+sl	MMMEd	dE, d.–E, d. MMMME, d. MMM–E, d. MMM
+sl	MMMd	dd.–d. MMMMd. MMM–d. MMM
+sl	Md	dd.–d. M.Md. M.–d. M.
+sl	d	dd.–d.
+sl	fallback	{0}–{1}
+sl	glue/medium	{1}, {0}
+sl	glue/short	{1}, {0}
+sl	h	ah a–h ahh–h a
+sl	hm	ah:mm a – h:mm ahh:mm–h:mm am
+sl	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+sl	yM	MM.–M. yyM. y–M. y
+sl	yMEd	dE, d.–E, d. M. yME, d. M.–E, d. M. yyE, d. M. y–E, d. M. y
+sl	yMMM	MMMM–MMM yyMMM y–MMM y
+sl	yMMMEd	dE, d.–E, d. MMM yME, d. MMM–E, d. MMM yyE, d. MMM y–E, d. MMM y
+sl	yMMMM	MMMMM–MMMM yyMMMM y–MMMM y
+sl	yMMMd	dd.–d. MMM yMd. MMM–d. MMM yyd. MMM y–d. MMM y
+sl	yMd	dd.–d. M. yMd. M.–d. M. yyd. M. y–d. M. y
+smn	H	HH–H
+smn	Hm	HH.mm–H.mmm
+smn	Hmv	HH.mm–H.mm vm
+smn	Hv	HH–H v
+smn	M	ML.–L.
+smn	MEd	dE d. – E d.M.ME d.M. – E d.M.
+smn	MMM	MLLL–LLLL
+smn	MMMEd	dMMMM E d. – E d.MMMMM E d. – MMMM E d.
+smn	MMMd	dMMM d.–d.MMMM d. – MMM d.
+smn	Md	dd.–d.M.Md.M.–d.M.
+smn	d	dd.–d.
+smn	fallback	{0}–{1}
+smn	hm	ah.mm a – h.mm ahh.mm–h.mm am
+smn	hmv	ah.mm a – h.mm a vhh.mm–h.mm a vm
+smn	yM	MLLL–LLLL yyLLLL y – LLLL y
+smn	yMEd	dE d.M.y – E d.M.yMy
+smn	yMMM	MLLL–LLLL yyLLLL y – LLLL y
+smn	yMMMEd	dMMMM E d. – E d. yMMMMM E d. – MMMM E d. yyMMMM E d. y – MMMM E d. y
+smn	yMMMM	MLLL–LLLL yyLLLL y – LLLL y
+smn	yMMMd	dMMMM d.–d. yMMMMM d. – MMMM d. yyMMMM d. y – MMMM d. y
+smn	yMd	dd. – d.M.yMd.M.–d.M.yyd.M.y–d.M.y
+sn	hm	ah:mm a – h:mm ahh:mm–h:mm am
+sn	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+so	Gy	Gy G – y Gyy – y G
+so	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
+so	GyMEd	dE, M/d/y – E, M/d/y GGGGGGE, M/d/y GGGGG – E, M/d/y GGGGGME, M/d/y – E, M/d/y GGGGGy
+so	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+so	GyMMMEd	dE, MMM d – E, MMM d, y GGE, MMM d, y G – E, MMM d, y GME, MMM d – E, MMM d, y GyE, MMM d, y – E, MMM d, y G
+so	GyMMMd	dMMM d – d, y GGMMM d, y G – MMM d, y GMMMM d – MMM d, y GyMMM d, y – MMM d, y G
+so	GyMd	dM/d/y – M/d/y GGGGGGM/d/y GGGGG – M/d/y GGGGGMM/d/y – M/d/y GGGGGy
+so	M	MM–M
+so	MEd	dE, dd/MM – E, dd/MMM
+so	MMM	MMMM–MMM
+so	MMMEd	dE, MMM d – E, MMM dME, dd MMM – E, dd MMM
+so	MMMd	ddd–dd MMMMdd MMM – dd MMM
+so	Md	ddd/MM – dd/MMM
+so	yM	MMM/y – MM/yy
+so	yMEd	dE, dd/MM/y – E, dd/MM/yMy
+so	yMMM	MMMM–MMM yyMMM y – MMM y
+so	yMMMEd	dE, MMM dd – E, MMM dd, yMyE, MMM dd, y – E, MMM dd, y
+so	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+so	yMMMd	ddd–dd MMM yMdd MMM – dd MMM yydd MMM y – dd MMM y
+so	yMd	ddd/MM/y – dd/MM/yMy
+sq	Bh	Bh B – h Bhh – h B
+sq	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+sq	Gy	Gy G – y Gyy – y G
+sq	GyM	GM.y GGGGG – M.y GGGGGMM.y – M.y GGGGGy
+sq	GyMEd	dE, d.M.y – E, d.M.y GGGGGGE, d.M.y GGGGG – E, d.M.y GGGGGME, d.M.y – E, d.M.y GGGGGy
+sq	GyMMM	GMMM y G – MMM y GMy
+sq	GyMMMEd	dE, d MMM – E, d MMM y GGE, d MMM y G – E, d MMM y GME, d MMM – E, d MMM y GyE, d MMM y – E, d MMM y G
+sq	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+sq	GyMd	dd.M.y – d.M.y GGGGGGd.M.y GGGGG – d.M.y GGGGGMd.M.y – d.M.y GGGGGy
+sq	H	HHH – HH
+sq	Hm	HHH:mm – HH:mmm
+sq	Hmv	HHH:mm – HH:mm, vm
+sq	Hv	HHH – HH, v
+sq	M	MM – M
+sq	MEd	dE, d.M – E, d.MM
+sq	MMM	MMMM – MMM
+sq	MMMEd	dE, d MMM – E, d MMMM
+sq	MMMd	dd – d MMMMd MMM – d MMM
+sq	Md	dd.M – d.MM
+sq	d	dd – d
+sq	glue/full	{1}, {0}
+sq	glue/long	{1}, {0}
+sq	glue/medium	{1}, {0}
+sq	glue/short	{1}, {0}
+sq	h	ah a – h ahh – h a
+sq	hm	ah:mm a – h:mm ahh:mm – h:mm am
+sq	hmv	ah:mm a – h:mm a, vhh:mm – h:mm a, vm
+sq	hv	ah a – h a, vhh – h a, v
+sq	y	yy – y
+sq	yM	MM.y – M.yy
+sq	yMEd	dE, d.M.y – E, d.M.yMy
+sq	yMMM	MMMM – MMM yyMMM y – MMM y
+sq	yMMMEd	dE, d – E, d MMM yME, d MMM – E, d MMM yyE, d MMM y – E, d MMM y
+sq	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+sq	yMMMd	dd – d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+sq	yMd	dd.M.y – d.M.yMy
+sr	M	MM–M
+sr	MEd	dE, d. M. – E, d. M.M
+sr	MMM	MMMM–MMM
+sr	MMMEd	dE, dd. – E, dd. MMMME, dd. MMM – E, dd. MMM
+sr	MMMd	ddd.–dd. MMMMdd. MMM – dd. MMM
+sr	Md	dd. M. – d. M.M
+sr	fallback	{0} – {1}
+sr	h	ah a – h ahh–h a
+sr	hm	ah:mm a – h:mm ahh:mm–h:mm am
+sr	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+sr	hv	ah a – h a vhh–h a v
+sr	yM	MM – M. y.yM.y. – M.y.
+sr	yMEd	dE, d. M. y. – E, d. M. y.My
+sr	yMMM	MMMM–MMM y.yMMM y. – MMM y.
+sr	yMMMEd	dE, dd. – E, dd. MMM y.ME, dd. MMM – E, dd. MMM y.yE, dd. MMM y. – E, dd. MMM y.
+sr	yMMMM	MMMMM – MMMM y.yMMMM y. – MMMM y.
+sr	yMMMd	ddd.–dd. MMM y.Mdd. MMM – dd. MMM y.ydd. MMM y. – dd. MMM y.
+sr	yMd	dd. M. y. – d. M. y.My
+sr-Latn	M	MM–M
+sr-Latn	MEd	dE, d. M. – E, d. M.M
+sr-Latn	MMM	MMMM–MMM
+sr-Latn	MMMEd	dE, dd. – E, dd. MMMME, dd. MMM – E, dd. MMM
+sr-Latn	MMMd	ddd.–dd. MMMMdd. MMM – dd. MMM
+sr-Latn	Md	dd. M. – d. M.M
+sr-Latn	hm	ah:mm a – h:mm ahh:mm–h:mm am
+sr-Latn	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+sr-Latn	yM	MM – M. y.yM.y. – M.y.
+sr-Latn	yMEd	dE, d. M. y. – E, d. M. y.My
+sr-Latn	yMMM	MMMM–MMM y.yMMM y. – MMM y.
+sr-Latn	yMMMEd	dE, dd. – E, dd. MMM y.ME, dd. MMM – E, dd. MMM y.yE, dd. MMM y. – E, dd. MMM y.
+sr-Latn	yMMMM	MMMMM – MMMM y.yMMMM y. – MMMM y.
+sr-Latn	yMMMd	ddd.–dd. MMM y.Mdd. MMM – dd. MMM y.ydd. MMM y. – dd. MMM y.
+sr-Latn	yMd	dd. M. y. – d. M. y.My
+st	hm	ah:mm a – h:mm ahh:mm–h:mm am
+st	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+su	glue/full	{1}, {0}
+su	glue/long	{1}, {0}
+su	glue/medium	{1}, {0}
+su	glue/short	{1}, {0}
+sv	Bh	Bh B–h Bhh–h B
+sv	Bhm	Bh:mm B–h:mm Bhhh:mm – hh:mm Bm
+sv	Gy	Gy G – y Gyy–y G
+sv	GyM	GM/y GGGGG–M/y GGGGGMM/y–M/y GGGGGy
+sv	GyMEd	dE, d/M/y–E, d/M/y GGGGGGE, d/M/y GGGGG–E, d/M/y GGGGGME, d/M/y–E, d/M/y GGGGGy
+sv	GyMMM	GMMM y G–MMM y GMMMM–MMM y GyMMM y–MMM y G
+sv	GyMMMEd	dE d MMM–E d MMM y GGE d MMM y G–E d MMM y GME d MMM–E d MMM y GyE d MMM y–E d MMM y G
+sv	GyMMMd	dd–d MMM y GGd MMM y G–d MMM y GMd MMM–d MMM y Gyd MMM y–d MMM y G
+sv	GyMd	dd/M/y–d/M/y GGGGGGd/M/y GGGGG–d/M/y GGGGGMd/M/y–d/M/y GGGGGy
+sv	M	MM–M
+sv	MEd	dE d/M–E d/MM
+sv	MMM	MMMM–MMM
+sv	MMMEd	dE d–E d MMMME d MMM–E d MMM
+sv	MMMd	dd–d MMMMd MMM–d MMM
+sv	Md	dd–d/MMd/M–d/M
+sv	fallback	{0}–{1}
+sv	h	ah a–h ahh–h a
+sv	hm	ah:mm a–h:mm ahh:mm–h:mm am
+sv	hmv	ah:mm a–h:mm a vhh:mm–h:mm a vm
+sv	hv	ah a–h a vhh–h a v
+sv	yM	My-MM–MMyy-MM–y-MM
+sv	yMEd	dE y-MM-dd–E y-MM-ddMy
+sv	yMMM	MMMM–MMM yyMMM y–MMM y
+sv	yMMMEd	dE dd MMM–E dd MMM yMyE dd MMM y–E dd MMM y
+sv	yMMMM	MMMMM–MMMM yyMMMM y–MMMM y
+sv	yMMMd	dd–d MMM yMd MMM–d MMM yyd MMM y–d MMM y
+sv	yMd	dy-MM-dd–ddMy-MM-dd–MM-ddyy-MM-dd–y-MM-dd
+sv-AX	GyMEd	dE, d.M.y–E, d.M.y GGGGGGE, d.M.y GGGGG–E, d.M.y GGGGGME, d.M.y–E, d.M.y GGGGGy
+sv-AX	GyMd	dd.M.y–d.M.y GGGGGGd.M.y GGGGG–d.M.y GGGGGMd.M.y–d.M.y GGGGGy
+sv-FI	Bhm	Bh.mm B–h.mm Bhh.mm–h.mm Bm
+sv-FI	GyMEd	dE d.M.y–E d.M.y GGGGGGE d.M.y GGGGG–E d.M.y GGGGGME d.M.y–E d.M.y GGGGGy
+sv-FI	GyMd	dd.M.y–d.M.y GGGGGGd.M.y GGGGG–d.M.y GGGGGMd.M.y–d.M.y GGGGGy
+sv-FI	Hm	HH.mm–H.mmmHH.mm–HH.mm
+sv-FI	Hmv	HHH.mm–HH.mm vm
+sv-FI	MEd	dE d.M–E d.MM
+sv-FI	Md	dd–d.MMd.M–d.M
+sv-FI	hm	ah.mm a–h.mm ahh.mm–h.mm am
+sv-FI	hmv	ah.mm a–h.mm a vhh.mm–h.mm a vm
+sv-FI	yM	MMMM–MMM yyMMMM y–MMMM y
+sv-FI	yMEd	dE d.M.y–E d.M.yMy
+sv-FI	yMd	dd–d.M.yMd.M–d.M.yyd.M.y–d.M.y
+sw	Gy	Gy G – y Gyy – y G
+sw	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
+sw	GyMEd	dE, d/M/y – E, d/M/y GGGGGGE, d/M/y GGGGG – E, d/M/y GGGGGME, d/M/y – E, d/M/y GGGGGy
+sw	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+sw	GyMMMEd	dE, d MMM – E, d MMM y GGE, d MMM y G – E, d MMM y GME, d MMM – E, d MMM y GyE, d MMM y – E, d MMM y G
+sw	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+sw	GyMd	dd/M/y – d/M/y GGGGGGd/M/y GGGGG – d/M/y GGGGGMd/M/y – d/M/y GGGGGy
+sw	H	HHH – HH
+sw	Hm	HHH:mm – HH:mmm
+sw	Hmv	HHH:mm – HH:mm vm
+sw	Hv	HHH – HH v
+sw	M	MM – M
+sw	MEd	dE, d/M – E, d/MM
+sw	MMMEd	dE, d MMM – E, d MMMM
+sw	MMMd	dd – d MMMMd MMM – d MMM
+sw	Md	dd/M – d/MM
+sw	d	dd – d
+sw	h	ah a – h ahh – h a
+sw	hm	ah:mm a – h:mm ahh:mm–h:mm amh:mm – h:mm a
+sw	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+sw	hv	ah a – h a vhh – h a v
+sw	yM	MM/y – M/yy
+sw	yMEd	dE, d/M/y – E, d/M/yMy
+sw	yMMM	MMMM – MMM yyMMM y – MMM y
+sw	yMMMEd	dE, d MMM – E, d MMM yMyE, d MMM y – E, d MMM y
+sw	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+sw	yMMMd	dd – d MMM yMyd MMM y – d MMM y
+sw	yMd	dd/M/y – d/M/yMy
+syr	Gy	Gy G – y Gyy – y G
+syr	GyM	GMM/y G – MM/y GMMM/y – MM/y Gy
+syr	GyMEd	dE، d/M/y – E، d/M/y GGE، d/M/y G – E، d/M/y GME، d/M/y – E، d/M/y Gy
+syr	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+syr	GyMMMEd	dE، d ܒMMM – E، d ܒMMM y GGE، d ܒMMM y G – E، d ܒMMM y GME، d ܒMMM – E، d ܒMMM y GyE، d ܒMMM y – E، d ܒMMM y G
+syr	GyMMMd	dd–d ܒMMM y GGd ܒMMM y G – d ܒMMM y GMd ܒMMM – dܒMMM y Gyd ܒMMM y – d ܒMMM y G
+syr	GyMd	dd/M/y – d/M/y GGd/M/y G – d/M/y GMd/M/y – d/M/y Gy
+syr	M	MM–M
+syr	MEd	dE، d/‏M –‏ E، d/‏MME، d/‏M – E، d/‏M
+syr	MMM	MMMM–MMM
+syr	MMMEd	dE، d – E، d ܒMMMME، d ܒMMM – E، d ܒMMM
+syr	MMMd	dd–d ܒMMMMd ܒMMM – d ܒMMM
+syr	Md	dd/M – d/MM
+syr	glue/full	{1}، {0}
+syr	glue/long	{1}، {0}
+syr	glue/medium	{1}، {0}
+syr	glue/short	{1}، {0}
+syr	yM	MM/y – M/yy
+syr	yMEd	dE، d/M/y – E، d/M/yMy
+syr	yMMM	MMMM – MMM yyMMM y – MMM y
+syr	yMMMEd	dE، d ܒMMM – E، d ܒMMM yMyE، d ܒMMM y – E، d ܒMMM y
+syr	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+syr	yMMMd	dd–d ܒMMM yMd ܒMMM – d ܒMMM yyd ܒMMM y – d ܒMMM y
+syr	yMd	dd/M/y – d/M/yMy
+szl	fallback	{0}–{1}
+ta	H	HHH – HH
+ta	Hm	HHH:mm – HH:mmm
+ta	Hmv	HHH:mm – HH:mm vm
+ta	Hv	HHH – HH v
+ta	M	MM–M
+ta	MEd	dE, d/M – E, d/MM
+ta	MMM	MMMM – MMM
+ta	MMMEd	dE, d MMM – E, d MMMM
+ta	MMMd	dd – d MMMMd MMM – d MMM
+ta	Md	dd/M – d/MM
+ta	fallback	{0} – {1}
+ta	glue/full	{1}, {0}
+ta	glue/long	{1}, {0}
+ta	glue/medium	{1}, {0}
+ta	glue/short	{1}, {0}
+ta	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+ta	hv	ah a – h a vhh – h a v
+ta	y	yy – y
+ta	yM	MM/y – M/yy
+ta	yMEd	dE, d/M/y – E, d/M/yMy
+ta	yMMM	MMMM – MMM yyMMM y – MMM y
+ta	yMMMEd	dE, d MMM – E, d MMM, yMyE, d MMM, y – E, d MMM, y
+ta	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+ta	yMMMd	dd – d MMM, yMd MMM – d MMM, yyd MMM, y – d MMM, y
+ta	yMd	dd/M/y – d/M/yMy
+te	Bh	BB h – B hhB h – h
+te	Bhm	BB h:mm – B h:mmhB h:mm – h:mmm
+te	GyM	GGGGGG M/y – GGGGG M/yMGGGGG M/y – M/yy
+te	GyMEd	dGGGGG d/M/y, E – d/M/y, EGGGGGG d/M/y, E – GGGGG d/M/y, EMGGGGG d/M/y, E – d/M/y, Ey
+te	GyMMM	GG MMM y – G MMM yMG MMM – MMM yyG MMM y – MMM y
+te	GyMMMEd	dG y d MMM, E – d MMM, EGG d MMM, y, E – G d MMM, y, EMG y d MMM, E – d MMM, EyG d MMM, y, E – d MMM, y, E
+te	GyMMMd	dG d – d MMM, yGG d MMM y – G d MMM yMG d MMM – d MMM, yyG d MMM, y – d MMM, y
+te	GyMd	dGGGGG d/M/y – d/M/yGGGGGG d/M/y – GGGGG d/M/yMGGGGG d/M/y – d/M/yy
+te	M	MM–M
+te	MEd	dd/M, E – d/M, EM
+te	MMM	MMMM–MMM
+te	MMMEd	dd MMM, E – d MMM, EM
+te	MMMd	dd–d MMMMd MMM – d MMM
+te	Md	dd/M – d/MM
+te	fallback	{0} – {1}
+te	yM	MM/y – M/yy
+te	yMEd	dd/M/y, E – d/M/y, EMy
+te	yMMM	MMMM–MMM yyMMM y – MMM y
+te	yMMMEd	dd MMM, E – d MMM, y, EMyd MMM, y, E – d MMM, y, E
+te	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+te	yMMMd	dd–d MMM, yMd MMM – d MMM, yyd MMM, y – d MMM, y
+te	yMd	dd/M/y – d/M/yMy
+tg	Bh	Bh B – h Bhh – h B
+tg	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+tg	Gy	Gy G – y Gyy – y G
+tg	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
+tg	GyMEd	dE, M/d/y – E, M/d/y GGGGGGE, M/d/y GGGGG – E, M/d/y GGGGGME, M/d/y – E, M/d/y GGGGGy
+tg	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+tg	GyMMMEd	dE, MMM d – E, MMM d, y GGE, MMM d, y G – E, MMM d, y GME, MMM d – E, MMM d, y GyE, MMM d, y – E, MMM d, y G
+tg	GyMMMd	dMMM d – d, y GGMMM d, y G – MMM d, y GMMMM d – MMM d, y GyMMM d, y – MMM d, y G
+tg	GyMd	dM/d/y – M/d/y GGGGGGM/d/y GGGGG – M/d/y GGGGGMM/d/y – M/d/y GGGGGy
+tg	H	HHH – HH
+tg	Hm	HHH:mm – HH:mmm
+tg	Hmv	HHH:mm – HH:mm vm
+tg	Hv	HHH – HH v
+tg	M	MM – M
+tg	MEd	dE, M/d – E, M/dM
+tg	MMM	MMMM – MMM
+tg	MMMEd	dE, MMM d – E, MMM dM
+tg	MMMd	dMMM d – dMMMM d – MMM d
+tg	Md	dM/d – M/dM
+tg	d	dd – d
+tg	fallback	{0} – {1}
+tg	h	ah a – h ahh – h a
+tg	hm	ah:mm a – h:mm ahh:mm – h:mm am
+tg	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+tg	hv	ah a – h a vhh – h a v
+tg	y	yy – y
+tg	yM	MM/y – M/yy
+tg	yMEd	dE, M/d/y – E, M/d/yMy
+tg	yMMM	MMMM – MMM yyMMM y – MMM y
+tg	yMMMEd	dE, MMM d – E, MMM d, yMyE, MMM d, y – E, MMM d, y
+tg	yMMMM	My MMMM–MMMMyMMMM'и' y – MMMM'и' y
+tg	yMMMd	dMMM d – d, yMMMM d – MMM d, yyMMM d, y – MMM d, y
+tg	yMd	dM/d/y – M/d/yMy
+th	Bh	Bh B – h Bhh – h B
+th	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+th	GyM	GMM/GGGGG y – MM/GGGGG yMy
+th	GyMEd	dE d/MM/GGGGG y – E d/MM/GGGGG yGMy
+th	GyMMM	GMMM G y – MMM G yMMMM – MMM G yyMMM G y – MMM G y
+th	GyMMMEd	dE d MMM – E d MMM G yGE d MMM G y – E d MMM G yME d MMM – E d MMM G yyE d MMM G y – E d MMM y
+th	GyMMMd	dd – d MMM G yGd MMM G y – d MMM G yMd MMM – d MMM G yyd MMM G y – d MMM y
+th	GyMd	dd/MM/GGGGG y – d/MM/GGGGG yGMy
+th	Hm	HHH:mm น. – HH:mm น.m
+th	Hmv	HH:mm น. – H:mm น. vm
+th	M	MM–M
+th	MEd	dE d/M – E d/M/ME d/M – E d/M
+th	MMM	MMMM – MMM
+th	MMMEEEEd	dEEEEที่ d – EEEEที่ d MMMMEEEEที่ d MMM – EEEEที่ d MMM
+th	MMMEd	dE d – E d MMMME d MMM – E d MMM
+th	MMMd	dd–d MMMMd MMM – d MMM
+th	Md	dd/M – d/MM
+th	fallback	{0} – {1}
+th	yM	MM/y – M/yy
+th	yMEd	dE d/M/y – E d/M/yMy
+th	yMMM	MMMM–MMM yyMMM y – MMM y
+th	yMMMEEEEd	dEEEEที่ d – EEEEที่ d MMM yMEEEEที่ d MMM – EEEEที่ d MMM yyEEEEที่ d MMM y – EEEEที่ d MMM y
+th	yMMMEd	dE d MMM – E d MMM yMyE d MMM y – E d MMM y
+th	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+th	yMMMMEEEEd	dEEEEที่ d – EEEEที่ d MMMM G yMEEEEที่ d MMMM – EEEEที่ d MMMM G yyEEEEที่ d MMMM G y – EEEEที่ d MMMM y
+th	yMMMMEd	dE d – E d MMMM yME d MMMM – E d MMMM yyE d MMMM y – E d MMMM y
+th	yMMMMd	dd–d MMMM yMd MMMM – d MMMM yyd MMMM y – d MMMM y
+th	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+th	yMd	dd/M/y – d/M/yMy
+ti	Gy	Gy G – y Gyy–y G
+ti	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
+ti	GyMEd	dE፣ d/M/y – E፣ d/M/y GGGGGGE፣ d/M/y GGGGG – E፣ d/M/y GGGGGME፣ d/M/y – E፣ d/M/y GGGGGy
+ti	GyMMM	GMMM y G – MMM y GMMMM–MMM y GyMMM y – MMM y G
+ti	GyMMMEd	dE፣ d MMM – E፣ d MMM y GGE፣ d MMM y G – E፣ d MMM y GME፣ d MMM – E፣ d MMM y GyE፣ d MMM y – E፣ d MMM y G
+ti	GyMMMd	dd–d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+ti	GyMd	dd/M/y – d/M/y GGGGGGd/M/y GGGGG – d/M/y GGGGGMd/M/y – d/M/y GGGGGy
+ti	M	MM–M
+ti	MEd	dE፣ d/M – E፣ d/MM
+ti	MMM	MMMM–MMM
+ti	MMMEd	dE፣ d MMM – E፣ d MMMM
+ti	MMMd	dd–d MMMMd MMM – d MMM
+ti	Md	dd/M – d/MM
+ti	fallback	{0} – {1}
+ti	hm	ah:mm a – h:mm ahh:mm – h:mm am
+ti	yM	MM/y – M/yy
+ti	yMEd	dE፣ d/M/y – E፣ d/M/yMy
+ti	yMMM	MMMM–MMM yyMMM y – MMM y
+ti	yMMMEd	dE፣ d MMM – E፣ d MMM yMyE፣ d MMM y – E፣ d MMM y
+ti	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+ti	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+ti	yMd	dd/M/y – d/M/yMy
+tk	Bh	Bh B – h Bhh – h B
+tk	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bmh:mm–h:mm B
+tk	GyM	GGGGGG M/y – GGGGG M/yMGGGGG M/y – M/yy
+tk	GyMEd	dGGGGG dd.MM.y, E – dd.MM.y, EGGGGGG dd.MM.y, E – GGGGG dd.MM.y, EMGGGGG dd.MM.y, E – dd.MM.y, Ey
+tk	GyMMM	GG MMM y – G MMM yMG MMM–MMM yyG MMM y – MMM y
+tk	GyMMMEd	dG d MMM y, E – d MMM y, EGG d MMM y, E – G d MMM y, EMG d MMM, E – d MMM, E yyG d MMM y, E – d MMM y, E
+tk	GyMMMd	dG d–d MMM yGG d MMM y – G d MMM yMG d MMM – d MMM yyG d MMM y – d MMM y
+tk	GyMd	dGGGGG dd.MM.y – dd.MM.yGGGGGG dd.MM.y – GGGGG dd.MM.yMGGGGG dd.MM.y – dd.MM.yy
+tk	M	MMM – MM
+tk	MEd	ddd.MM E – dd.MM EM
+tk	MMM	MMMM–MMM
+tk	MMMEd	dd MMM E – d MMM EM
+tk	MMMd	dd – d MMMMd MMM – d MMM
+tk	Md	ddd.MM – dd.MMM
+tk	hm	ah:mm a – h:mm ahh:mm–h:mm am
+tk	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+tk	yM	MMM.y – MM.yy
+tk	yMEd	ddd.MM.y E – dd.MM.y EMy
+tk	yMMM	MMMM–MMM yyMMM y – MMM y
+tk	yMMMEd	dd MMM y E – d MMM y EMy
+tk	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+tk	yMMMd	dd – d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+tk	yMd	ddd.MM.y – dd.MM.yMy
+tn	glue/full	{1} 'ka' {0}
+tn	glue/long	{1} 'ka' {0}
+tn	glue/medium	{1}, {0}
+tn	glue/short	{1}, {0}
+tn	hm	ah:mm a – h:mm ahh:mm–h:mm am
+tn	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+to	Gy	Gy G – y Gyy – y G
+to	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
+to	GyMEd	dE d/M/y – E d/M/y GGGGGGE d/M/y GGGGG – E d/M/y GGGGGME d/M/y – E d/M/y GGGGGyE d/M/y– E d/M/y GGGGG
+to	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+to	GyMMMEd	dE d MMM – E d MMM y GGE d MMM y G – E d MMM y GME d MMM – E d MMM y GyE d MMM y – E d MMM y G
+to	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+to	GyMd	dd/M/y – d/M/y GGGGGGd/M/y GGGGG – d/M/y GGGGGMd/M/y – d/M/y GGGGGy
+to	H	HHH – HH
+to	Hm	HHH:mm – HH:mmm
+to	Hv	HHH – HH v
+to	M	MM – M
+to	MEd	dE d/M – E d/MM
+to	MMM	MLLL – LLL
+to	MMMEd	dE d MMM – E d MMMM
+to	MMMd	dd – d MMMMd MMM – d MMM
+to	Md	dd/M – d/MM
+to	d	dd – d
+to	glue/full	{1}, {0}
+to	glue/long	{1}, {0}
+to	glue/medium	{1}, {0}
+to	h	ah a – h ahh – h a
+to	hm	ah:mm a – h:mm ahh:mm – h:mm am
+to	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vmh:mm–h:mm a v
+to	hv	ah a – h a vhh – h a v
+to	y	yy – y
+to	yM	MM/y – M/yy
+to	yMEd	dE d/M/y – E d/M/yMy
+to	yMMM	MMMM – MMM yyMMM y – MMM y
+to	yMMMEd	dE d MMM – E d MMM yMyE d MMM y – E d MMM y
+to	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+to	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+to	yMd	dd/M/y – d/M/yMy
+tr	Bh	BB h – B hhB h–h
+tr	Bhm	BB h:mm – B h:mmhB h:mm–h:mmm
+tr	GyM	GGGGGG MM.y – GGGGG MM.yMGGGGG MM.y – MM.yyG MM.y – MM.y
+tr	GyMEd	dG dd.MM.y E – dd.MM.y EGGGGGG dd.MM.y E – GGGGG dd.MM.y EMG dd.MM.y E – dd.MM.y Ey
+tr	GyMMM	GG MMM y – G MMM yMG MMM–MMM yyG MMM y – MMM y
+tr	GyMMMEd	dG d MMM E – d MMM E yGG d MMM y E – G d MMM y EMG d MMM E – d MMM E yyG d MMM y E – d MMM y E
+tr	GyMMMd	dG d–d MMM yGG d MMM y – G d MMM yMG d MMM – d MMM yyG d MMM y – d MMM y
+tr	GyMd	dG dd.MM.y – dd.MM.yGGGGGG dd.MM.y – GGGGG dd.MM.yMGGGGG dd.MM.y – dd.MM.yy
+tr	M	MM – M
+tr	MEd	dd.M E – d.M EM
+tr	MMM	MMMM–MMM
+tr	MMMEd	dd MMM E – d MMM EM
+tr	MMMd	dd – d MMMMd MMM – d MMM
+tr	Md	dd.M – d.MM
+tr	h	aa h – a hha h–h
+tr	hm	aa h:mm – a h:mmha h:mm–h:mmm
+tr	hmv	aa h:mm – a h:mm vha h:mm–h:mm vm
+tr	hv	aa h – a h vha h–h v
+tr	yM	MMM.y – MM.yy
+tr	yMEd	ddd.MM.y E – dd.MM.y EMy
+tr	yMMM	MMMM–MMM yyMMM y – MMM y
+tr	yMMMEd	dd MMM y E – d MMM y EMy
+tr	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+tr	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+tr	yMd	ddd.MM.y – dd.MM.yMy
+ts	hm	ah:mm a – h:mm ahh:mm–h:mm am
+ts	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+tt	Gy	GG y 'ел' – G y 'ел'yG y–y 'ел'
+tt	GyM	GGGGGG MM.y – GGGGG MM.yMGGGGG MM.y – MM.yy
+tt	GyMEd	dGGGGG dd.MM.y, E – dd.MM.y, EGGGGGG dd.MM.y, E – GGGGG dd.MM.y, EMGGGGG dd.MM.y, E – dd.MM.y, Ey
+tt	GyMMM	GG y 'ел', MMM – G y 'ел', MMMMG y 'ел', MMM–MMMyG y 'ел', MMM – y 'ел', MMM
+tt	GyMMMEd	dG y 'ел', d MMM, E – d MMM, EGG y 'ел', d MMM, E – G y 'ел', d MMM, EMG y 'ел', d MMM, E – d MMM, EyG y 'ел', d MMM, E – y 'ел', d MMM, E
+tt	GyMMMd	dG y 'ел', d–d MMMGG y 'ел', d MMM – G y 'ел', d MMMMG y 'ел', d MMM – d MMMyG y 'ел', d MMM – y 'ел', d MMM
+tt	GyMd	dGGGGG dd.MM.y – dd.MM.yGGGGGG dd.MM.y – GGGGG dd.MM.yMGGGGG dd.MM.y – dd.MM.yy
+tt	MEd	ddd.MM, E – dd.MM, EM
+tt	MMMEd	dd MMM, E – d MMM, EM
+tt	MMMd	dd–d MMMMd MMM – d MMM
+tt	Md	ddd.MM – dd.MMM
+tt	fallback	{0} – {1}
+tt	glue/full	{1}, {0}
+tt	glue/long	{1}, {0}
+tt	glue/medium	{1}, {0}
+tt	glue/short	{1}, {0}
+tt	h	ah a – h ahh–h a
+tt	hm	ah:mm a – h:mm ahh:mm–h:mm am
+tt	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+tt	hv	ah a – h a vhh–h a v
+tt	yM	MMM.y – MM.yy
+tt	yMEd	ddd.MM.y, E – dd.MM.y, EMy
+tt	yMMM	My 'ел', MMM – MMMyy 'ел', MMM – y 'ел', MMM
+tt	yMMMEd	dy 'ел', d MMM, E – d MMM, EMyy 'ел', d MMM, E – y 'ел', d MMM, E
+tt	yMMMM	My 'ел', MMMM – MMMMyy 'ел', MMMM – y 'ел', MMMM
+tt	yMMMd	dy 'ел', d–d MMMMy 'ел', d MMM – d MMMyy 'ел', d MMM – y 'ел', d MMM
+tt	yMd	ddd.MM.y – dd.MM.yMy
+tyv	Gy	GG y'ч' – G y'ч'yG y–y'чч'
+tyv	H	HHH–HH'ш'
+tyv	Hv	HHH–HH'ш' v
+tyv	glue/full	{1}, {0}
+tyv	glue/long	{1}, {0}
+tyv	glue/medium	{1}, {0}
+tyv	glue/short	{1}, {0}
+tyv	yMMM	My'ч' MMM–MMMyy'ч' MMM – y'ч' MMM
+tyv	yMMMEd	dy'ч' MMM d, E – MMM d, EMyy'ч' MMM d, E – y'ч' MMM d, E
+tyv	yMMMM	My'ч' MMMM–MMMMyy'ч' MMMM – y'ч' MMMM
+tyv	yMMMd	dy'ч' MMM d–dMy'ч' MMM d – MMM dyy'ч' MMM d – y'ч' MMM d
+ug	H	HHH – HH
+ug	Hm	HHH:mm – HH:mmm
+ug	Hmv	HHH:mm – HH:mm vm
+ug	Hv	HHH – HH v
+ug	M	MM – M
+ug	MEd	dE، M/d – E، M/dM
+ug	MMM	MMMM – MMM
+ug	MMMEd	dE، MMM d – E، MMM dM
+ug	MMMd	dMMM d – dMMMM d – MMM d
+ug	Md	dM/d – M/dM
+ug	d	dd – d
+ug	fallback	{0} – {1}
+ug	glue/medium	{1}، {0}
+ug	glue/short	{1}، {0}
+ug	h	ah a – h ahh – h a
+ug	hm	ah:mm a – h:mm ahh:mm – h:mm am
+ug	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+ug	hv	ah a – h a vhh – h a v
+ug	y	yy – y
+ug	yM	MM/y – M/yy
+ug	yMEd	dE، M/d/y – E، M/d/yMy
+ug	yMMM	MMMM – MMM yyMMM y – MMM y
+ug	yMMMEd	dE، MMM d – E، MMM d، yMyE، MMM d، y – E، MMM d، y
+ug	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+ug	yMMMd	dMMM d – d، yMMMM d – MMM d، yyMMM d، y – MMM d، y
+ug	yMd	dM/d/y – M/d/yMy
+uk	Gy	Gy 'р'. G – y 'р'. Gyy–y 'рр'. G
+uk	GyM	GMM.y G – MM.y GMMM.y – MM.y Gy
+uk	GyMEd	dccc, dd.MM.y – ccc, dd.MM.y GGccc, dd.MM.y G – ccc, dd.MM.y GMccc, dd.MM.y – ccc, dd.MM.y Gy
+uk	GyMMM	GLLL y 'р'. G – LLL y 'р'. GMLLL – LLL y 'р'. GyLLL y – LLL y 'рр'. G
+uk	GyMMMEd	dccc, d MMM – ccc, d MMM y 'р'. GGccc, d MMM y 'р'. G – ccc, d MMM y 'р'. GMccc, d MMM – ccc, d MMM y 'р'. Gyccc, d MMM y – ccc, d MMM y 'рр'. G
+uk	GyMMMd	dd–d MMM y 'р'. GGd MMM y 'р'. G – d MMM y 'р'. GMd MMM – d MMM y 'р'. Gyd MMM y – d MMM y 'рр'. G
+uk	GyMd	ddd.MM.y – dd.MM.y GGdd.MM.y G – dd.MM.y GMdd.MM.y – dd.MM.y Gy
+uk	H	HHH–HH 'год'
+uk	Hv	HHH–HH 'год' v
+uk	M	MM–M
+uk	MEd	dE, dd.MM – E, dd.MMM
+uk	MMMEd	dE, d – E, d MMMME, d MMM – E, d MMM
+uk	MMMd	dd–d MMMMd MMM – d MMM
+uk	Md	ddd.MM – dd.MMM
+uk	fallback	{0} – {1}
+uk	glue/full	{1}, {0}
+uk	glue/long	{1}, {0}
+uk	glue/medium	{1}, {0}
+uk	glue/short	{1}, {0}
+uk	h	ah a – h ahh–h a
+uk	hm	ah:mm a – h:mm ahh:mm–h:mm am
+uk	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+uk	hv	ah a – h a vhh–h a v
+uk	yM	MMM.y – MM.yy
+uk	yMEd	dE, dd.MM.y – E, dd.MM.yMy
+uk	yMMM	MLLL–LLL y 'р'.yLLL y – LLL y 'рр'.
+uk	yMMMEd	dE, d – E, d MMM y 'р'.ME, d MMM – E, d MMM y 'р'.yE, d MMM y – E, d MMM y 'рр'.
+uk	yMMMM	MLLLL – LLLL y 'р'.yLLLL y – LLLL y 'рр'.
+uk	yMMMd	dd–d MMM y 'р'.Md MMM – d MMM y 'р'.yd MMM y – d MMM y 'рр'.
+uk	yMd	ddd.MM.y – dd.MM.yMy
+ur	Bh	Bh B – h Bhh – h B
+ur	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+ur	Gy	Gy G – y Gyy – y G
+ur	GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
+ur	GyMEd	dE, M/d/y – E, M/d/y GGGGGGE, M/d/y GGGGG – E, M/d/y GGGGGME, M/d/y – E, M/d/y GGGGGy
+ur	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+ur	GyMMMEd	dE, MMM d – E, MMM d, y GGE, MMM d, y G – E, MMM d, y GME, MMM d – E, MMM d, y GyE, MMM d, y – E, MMM d, y G
+ur	GyMMMd	dMMM d – d, y GGMMM d, y G – MMM d, y GMMMM d – MMM d, y GyMMM d, y – MMM d, y G
+ur	GyMd	dM/d/y – M/d/y GGGGGGM/d/y GGGGG – M/d/y GGGGGMM/d/y – M/d/y GGGGGy
+ur	M	MM–M
+ur	MEd	dE، d/M – E، d/MM
+ur	MMM	MMMM–MMM
+ur	MMMEd	dE، d MMM – E، d MMMM
+ur	MMMd	dd–d MMMMd MMM – d MMM
+ur	Md	dd/M – d/MM
+ur	fallback	{0} – {1}
+ur	yM	MM/y – M/yy
+ur	yMEd	dE، d/M/y – E، d/M/yMy
+ur	yMMM	MMMM–MMM yyMMM y – MMM y
+ur	yMMMEd	dE، d MMM – E، d MMM، yMyE، d MMM، y – E، d MMM، y
+ur	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
+ur	yMMMd	dd–d MMM yMd MMM – d MMM، yyd MMM، y – d MMM، y
+ur	yMd	dd/M/y – d/M/yMy
+uz	Bh	BB h – B hhB h – h
+uz	Bhm	BB h:mm – B h:mmhB h:mm – h:mmm
+uz	GyM	GM/y (G) – M/y (G)MM/y – M/y (G)y
+uz	GyMEd	dE, M/d/y – E, M/d/y (G)GE, M/d/y (G) – E, M/d/y (G)ME, M/d/y – E, M/d/y (G)y
+uz	GyMMM	GMMM, G y – MMM, G yMMMM–MMM, G yyMMM, y – MMM, y (G)
+uz	GyMMMEd	dE, d-MMM – E, d-MMM, G yGE, d-MMM, G y – E, d-MMM, G yME, d-MMM – E, d-MMM, G yyE, d-MMM, y – E, d-MMM, y (G)
+uz	GyMMMd	dd – d-MMM, G yGd-MMM, G y – d-MMM, G yMd-MMM – d-MMM, G yyd-MMM, y – d-MMM, y (G)
+uz	GyMd	dM/d/y – M/d/y (G)GM/d/y (G) – M/d/y (G)MM/d/y – M/d/y (G)y
+uz	Hmv	HHH:mm–HH:mm (v)m
+uz	Hv	HHH–HH (v)
+uz	M	MM–M
+uz	MEd	dE, dd/MM – E, dd/MMM
+uz	MMM	MMMM–MMM
+uz	MMMEd	dE, d-MMM – E, d-MMMM
+uz	MMMd	dd – d-MMMMd-MMM – d-MMM
+uz	Md	ddd/MM – dd/MMM
+uz	glue/full	{1}, {0}
+uz	glue/long	{1}, {0}
+uz	glue/medium	{1}, {0}
+uz	glue/short	{1}, {0}
+uz	hm	ah:mm a – h:mm ahh:mm–h:mm am
+uz	hmv	ah:mm a – h:mm a (v)hh:mm–h:mm a (v)m
+uz	hv	ah a – h a (v)hh–h a (v)
+uz	yM	MMM/y – MM/yy
+uz	yMEd	dE, dd/MM/y – E, dd/MM/yMy
+uz	yMMM	MMMM – MMM, yyMMM, y – MMM, y
+uz	yMMMEd	dE, d-MMM – E, d-MMM, yMyE, d-MMM, y – E, d-MMM, y
+uz	yMMMM	MMMMM – MMMM, yyMMMM, y – MMMM, y
+uz	yMMMd	dd – d-MMM, yMd-MMM – d-MMM, yyd-MMM, y – d-MMM, y
+uz	yMd	ddd/MM/y – dd/MM/yMy
+uz-Cyrl	Hmv	HHH:mm–HH:mm (v)m
+uz-Cyrl	Hv	HHH–HH (v)
+uz-Cyrl	MEd	dE, dd/MM – E, dd/MMM
+uz-Cyrl	MMM	MMMM–MMM
+uz-Cyrl	MMMEd	dE, d MMM – E, d MMMM
+uz-Cyrl	MMMd	dd – d MMMMd MMM – d MMM
+uz-Cyrl	Md	ddd/MM – dd/MMM
+uz-Cyrl	fallback	{0} – {1}
+uz-Cyrl	h	ah a – h ahh–h a
+uz-Cyrl	hm	ah:mm a – h:mm ahh:mm–h:mm am
+uz-Cyrl	hmv	ah:mm a – h:mm a (v)hh:mm–h:mm a (v)m
+uz-Cyrl	hv	ah a – h a (v)hh–h a (v)
+uz-Cyrl	yM	MMM/y – MM/yy
+uz-Cyrl	yMEd	dE, dd/MM/y – E, dd/MM/yMy
+uz-Cyrl	yMMM	MMMM – MMM, yyMMM, y – MMM, y
+uz-Cyrl	yMMMEd	dE, d MMM – E, d MMM, yMyE, d MMM, y – E, d MMM, y
+uz-Cyrl	yMMMM	MMMMM – MMMM, yyMMMM, y – MMMM, y
+uz-Cyrl	yMMMd	dd – d MMM, yMd MMM – d MMM, yyd MMM, y – d MMM, y
+uz-Cyrl	yMd	ddd/MM/y – dd/MM/yMy
+vec	Bh	Bh B – h Bhh – h B
+vec	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+vec	Gy	Gy G – y Gyy – y G
+vec	GyM	GMM/y G – MM/y GMMM/y – MM/y Gy
+vec	GyMEd	dE dd/MM/y – E dd/MM/y GGE dd/MM/y G – E dd/MM/y GME dd/MM/y – E dd/MM/y Gy
+vec	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+vec	GyMMMEd	dE d – E d MMM y GGE d MMM y G – E d MMM y GME d MMM – E d MMM y GyE d MMM y – E d MMM y G
+vec	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+vec	GyMd	ddd/MM/y – dd/MM/y GGdd/MM/y G – dd/MM/y GMdd/MM/y – dd/MM/y Gydd/MM/y G – dd/MM/y G
+vec	H	HHH – HH
+vec	Hm	HHH:mm – HH:mmm
+vec	Hmv	HHH:mm – HH:mm vm
+vec	Hv	HHH – HH v
+vec	M	MM – M
+vec	MEd	dE dd/MM – E dd/MMM
+vec	MMM	MMMM – MMM
+vec	MMMEd	dE d – E d MMMME d MMM – E d MMM
+vec	MMMd	dd – d MMMMdd MMM – dd MMM
+vec	Md	ddd/MM – dd/MMM
+vec	d	dd – d
+vec	glue/full	{1}, {0}
+vec	glue/long	{1}, {0}
+vec	glue/medium	{1}, {0}
+vec	glue/short	{1}, {0}
+vec	h	ah a – h ahh – h a
+vec	hm	ah:mm a – h:mm ahh:mm – h:mm am
+vec	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+vec	hv	ah a – h a vhh – h a v
+vec	y	yy – y
+vec	yM	MMM/y – MM/yy
+vec	yMEd	dE dd/MM/y – E dd/MM/yMy
+vec	yMMM	MMMM – MMM yyMMM y – MMM y
+vec	yMMMEd	dE d – E d MMM yME d MMM – E d MMM yyE d MMM y – E d MMM y
+vec	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+vec	yMMMd	dd – d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+vec	yMd	ddd/MM/y – dd/MM/yMy
+vi	Bh	Bh 'giờ' B – h 'giờ' Bhh – h 'giờ' B
+vi	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+vi	Gy	Gy G – y Gyy – y G
+vi	GyM	GM/y G – M/y GMM/y– M/y GyM/y – M/y G
+vi	GyMEd	dE, d/M/y – E, d/M/y GGE, d/M/y G – E, d/M/y GME, d/M/y – E, d/M/y Gy
+vi	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+vi	GyMMMEd	dE, d MMM – E, d MMM y GGE, d MMM y G – E, d MMM y GME, d MMM – E, d MMM y GyE, d MMM y – E, d MMM y G
+vi	GyMMMd	dd – d MMM y GGd MMM y G – d MMM y GMd MMM – d MMM y Gyd MMM y – d MMM y G
+vi	GyMd	dd/M/y – d/M/y GGd/M/y G – d/M/y GMd/M/y – d/M/y Gy
+vi	M	M'Tháng' M – M
+vi	MEd	dE, d/M – E, d/MM
+vi	MMM	MMMM – MMM
+vi	MMMEd	dE, d MMM – E, d MMMM
+vi	MMMd	dd – d MMMMd MMM – d MMM
+vi	Md	dd/M – d/MM
+vi	d	dd – d
+vi	glue/full	{0} {1}
+vi	glue/long	{0} {1}
+vi	glue/medium	{0} {1}
+vi	glue/short	{0} {1}
+vi	hm	ah:mm a – h:mm ahh:mm–h:mm am
+vi	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+vi	yM	MM/y – M/yy
+vi	yMEd	dE, d/M/y – E, d/M/yMy
+vi	yMMM	MMMM – MMM yyMMM y – MMM y
+vi	yMMMEd	dE, d MMM – E, d MMM, yMyE, d MMM, y – E, d MMM, y
+vi	yMMMM	MMMMM – MMMM 'năm' yyMMMM 'năm' y – MMMM 'năm' y
+vi	yMMMd	dd – d MMM, yMd MMM – d MMM, yyd MMM, y – d MMM, y
+vi	yMd	dd/M/y – d/M/yMy
+vmw	fallback	{0} mpakha {1}
+wae	Bh	Bh B – h Bhh – h B
+wae	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+wae	Gy	Gy G – y Gyy – y G
+wae	GyM	GGGGGG y-MM – GGGGG y-MMMGGGGG y-MM – y-MMy
+wae	GyMEd	dE, d. MMM y – E, d. MMM y GGE, d. MMM y G – E, d. MMM y GME, d. MMM y – E, d. MMM y Gy
+wae	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+wae	GyMMMEd	dE, d. – E, d. MMM y GGG y MMM d, E – G y MMM d, EME, d. MMM y G – E, d. MMM y GyE, d. MMM y – E, d. MMM y G
+wae	GyMMMd	dd. – d. MMM y GGd. MMM y G – d. MMM y GMd. MMM – d. MMM y Gyd. MMM y – d. MMM y G
+wae	GyMd	dGGGGG y-MM-dd – y-MM-ddGGGGGG y-MM-dd – GGGGG y-MM-ddMGGGGG y-MM-dd – y-MM-ddy
+wae	H	HHH – HH
+wae	Hm	HHH:mm – HH:mmm
+wae	Hmv	HHH:mm – HH:mm vm
+wae	Hv	HHH – HH v
+wae	M	MMMM – MMM
+wae	MEd	dE, d. MMM – E, d. MMMM
+wae	MMM	MMMM – MMM
+wae	MMMEd	dE, d. MMM – E, d. MMMM
+wae	MMMd	dd. – d. MMMM
+wae	Md	dd. MMM – d. MMMM
+wae	d	dd – d
+wae	h	ah a – h ahh – h a
+wae	hm	ah:mm a – h:mm ahh:mm – h:mm am
+wae	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+wae	hv	ah a – h a vhh – h a v
+wae	y	yy – y
+wae	yMEd	dE, d. MMM y – E, d. MMM yMy
+wae	yMMM	MMMM – MMM yyMMM y – MMM y
+wae	yMMMEd	dE, d. – E, d. MMM yME, d. MMM – E, d. MMM yyE, d. MMM y – E, d. MMM y
+wae	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+wae	yMMMd	dd. – d. MMM yMd. MMM – d. MMM yyd. MMM y – d. MMM y
+wo	glue/full	{1} - {0}
+wo	glue/long	{1} - {0}
+wo	glue/medium	{1} - {0}
+wo	glue/short	{1} - {0}
+xh	M	MM – M
+xh	MEd	dE, M/d – E, M/dM
+xh	MMM	MMMM – MMM
+xh	MMMEd	dE, MMM d – E, MMM dM
+xh	MMMd	dMMM d – dMMMM d – MMM d
+xh	Md	dM/d – M/dM
+xh	d	dd – d
+xh	hm	ah:mm a – h:mm ahh:mm–h:mm am
+xh	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+xh	y	yy – y
+xh	yM	MM/y – M/yy
+xh	yMEd	dE, M/d/y – E, M/d/yMy
+xh	yMMM	MMMM – MMM yyMMM y – MMM y
+xh	yMMMEd	dE, MMM d – E, MMM d, yMyE, MMM d, y – E, MMM d, y
+xh	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+xh	yMMMd	dMMM d – d, yMMMM d – MMM d, yyMMM d, y – MMM d, y
+xh	yMd	dM/d/y – M/d/yMy
+xnr	M	MM–M
+xnr	MEd	dE, d/M – E, d/MM
+xnr	MMM	MMMM–MMM
+xnr	MMMEd	dE, d MMM – E, d MMMM
+xnr	MMMd	dd–d MMMMd MMM – d MMM
+xnr	Md	dd/M – d/MM
+xnr	glue/full	{1}, {0}
+xnr	glue/long	{1}, {0}
+xnr	glue/medium	{1}, {0}
+xnr	glue/short	{1}, {0}
+xnr	yM	MM/y – M/yy
+xnr	yMEd	dE, d/M/y – E, d/M/yMy
+xnr	yMMM	MMMM–MMM yyMMM y – MMM y
+xnr	yMMMEd	dE, d MMM – E, d MMM yMyE, d MMM y – E, d MMM y
+xnr	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+xnr	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+xnr	yMd	dd/M/y – d/M/yMy
+yi	MEd	dEEEE dd/MM – EEEE dd/MMM
+yi	MMMEd	dEEEE d MMM – EEEE d MMMM
+yi	MMMM	MLLLL–LLLL
+yi	MMMd	dd–d MMMMd MMM – d MMM
+yi	Md	ddd/MM – dd/MMM
+yi	fallback	{0} – {1}
+yi	glue/medium	{1}, {0}
+yi	yM	MMM/y – MM/yy
+yi	yMEd	dEEEE dd/MM/y – EEEE dd/MM/yMy
+yi	yMMM	MMMM–MMM yyMMM y – MMM y
+yi	yMMMEd	dEEEE d MMM – EEEE d MMM yMyEEEE d MMM y – EEEE d MMM y
+yi	yMMMM	MMMMM–MMMM yyMMMM y–MMMM y
+yi	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+yi	yMd	dy-MM-dd – y-MM-ddMdd/MM/y – dd/MM/yy
+yo	Gy	Gy G – y GyG y–y
+yo	GyM	GM/y G – M/y GMM/y – M/y Gy
+yo	GyMEd	dE, M/d/y – E, M/d/y GGE, M/d/y G – E, M/d/y GME, M/d/y – E, M/d/y Gy
+yo	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
+yo	GyMMMEd	dE, MMM d – E, MMM d, y GGE, MMM d, y G – E, MMM d, y GME, MMM d – E, MMM d, y GyE, MMM d, y – E, MMM d, y G
+yo	GyMMMd	dMMM d – d, y GGMMM d, y G – MMM d, y GMMMM d – MMM d, y GyMMM d, y – MMM d, y G
+yo	GyMd	dM/d/y – M/d/y GGM/d/y G – M/d/y GMM/d/y – M/d/y Gy
+yo	hm	ah:mm a – h:mm ahh:mm–h:mm am
+yo	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+yo	yM	MMM-y – MM-yyy-MM – y-MM
+yo	yMEd	dE, dd-MM-y – E dd-MM-y, EMy-MM-dd, E – y-MM-dd, Ey
+yo	yMMMEd	dMMM d, E – MMM d, E yMyy MMM d y, E – MMM d, E y
+yo	yMMMM	MMMMM–MMMM yyMMMM – y MMMM y
+yo	yMMMd	dMMM d–d yMMMM d – MMM d yyy MMM d – y MMM d
+yrl	Bh	Bh B – h Bhh – h B
+yrl	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
+yrl	Gy	GG y – G yyG y – y
+yrl	GyM	GGGGGG MM/y – GGGGG MM/yMGGGGG MM/y – MM/yy
+yrl	GyMEd	dGGGGG E dd/MM/y – dd/MM/yGGGGGG E dd/MM/y – GGGGG E dd/MM/yMGGGGG E dd/MM/y – E dd/MM/yy
+yrl	GyMMM	GG MMM y – G MMM yMG MMM y – MMMyG MMM y – MMM y
+yrl	GyMMMEd	dG E, d MMM y – E, d MMMGG E, d MMM y – G E, d MMM yMG E, d MMM y – E, d MMMyG E, d MMM y – E, d MMM y
+yrl	GyMMMd	dG d – d MMM yGG d MMM y – G d MMM yMG d MMM y – d MMMyG d MMM y – d MMM y
+yrl	GyMd	dGGGGG dd/MM/y – dd/MM/yGGGGGG dd/MM/y – GGGGG dd/MM/yMGGGGG dd/MM/y – dd/MM/yy
+yrl	H	HHH'h' - HH'h'
+yrl	Hm	HHH:mm – HH:mmm
+yrl	Hmv	HHH:mm – HH:mm vm
+yrl	Hv	HHH – HH v
+yrl	M	MM – M
+yrl	MEd	dE, dd/MM – E, dd/MMM
+yrl	MMM	MMMM – MMM
+yrl	MMMEd	dE, d – E, d MMMME, d MMM – E, d MMM
+yrl	MMMd	dd – d MMMMd MMM – d MMM
+yrl	Md	ddd/MM – dd/MMM
+yrl	d	dd – d
+yrl	h	ah a – h ahh – h a
+yrl	hm	ah:mm a – h:mm ahh:mm – h:mm am
+yrl	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+yrl	hv	ah a – h a vhh – h a v
+yrl	y	yy – y
+yrl	yM	MMM/y – MM/yy
+yrl	yMEd	dE, dd/MM/y – E, dd/MM/yMy
+yrl	yMMM	MMMM – MMM yyMMM y – MMM y
+yrl	yMMMEd	dE, d – E, d MMM yME, d MMM – E, d MMM yyE, d MMM y – E, d MMM y
+yrl	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+yrl	yMMMd	dd – d MMM yMd MMM – d MMM yyd MMM y – d MMM y
+yrl	yMd	ddd/MM/y – dd/MM/yMy
+yue	Bh	BBh時至Bh時hBh至h時
+yue	Bhm	BBh:mm至Bh:mmhBh:mm至h:mmm
+yue	Gy	GGy年至Gy年yGy年至y年
+yue	GyM	GGGGGGy年M月至y年M月My
+yue	GyMEd	dGGGGGy年M月dd日E至y年M月dd日EGGGGGGy年M月dd日E至GGGGGy年M月dd日EMGGGGGy年M月dd日E至y年M月dd日Ey
+yue	GyMMM	GGy年MMM至Gy年MMMMG y年MMM至MMMyGy年MMM至y年MMM
+yue	GyMMMEd	dGy年MMMd日E至MMMd日EGGy 年MMMd日E至Gy年MMMd日EMGy年MMMd日E至MMMd日EyGy年MMMd日E至y年MMMd日E
+yue	GyMMMd	dGy年MMMd至d日GGy年MMMd日至Gy年MMMd日MGy年MMMd日至MMMd日yGy年MMMd日至y年MMMd日
+yue	GyMd	dGGGGGy年M月dd日至y年M月dd日GGGGGGy年M月dd日y年M月dd日MGGGGGy年M月dd日至y年M月dd日y
+yue	Hm	HHH:mm–HH:mmmHH:mm至HH:mm
+yue	Hmv	HHH:mm–HH:mm [v]m
+yue	Hv	HHH–HH [v]
+yue	M	MM月至M月
+yue	MEd	dd/M (E) 至 d/M (E)M
+yue	MMM	MLLL至LLL
+yue	MMMEd	dM月d日E至d日EMM月d日E至M月d日E
+yue	MMMM	MLLLL至LLLL
+yue	MMMd	dM月d日至d日MM月d日至M月d日
+yue	Md	dM/d至M/dM
+yue	d	dd日至d日
+yue	fallback	{0}至{1}
+yue	h	aah時至ah時hah時至h時
+yue	hm	aah:mm至ah:mmhah:mm至h:mmm
+yue	hmv	aah:mm至ah:mm [v]hah:mm至h:mm [v]m
+yue	hv	aah時至ah時 [v]hah時至h時 [v]
+yue	y	yy至y
+yue	yM	My/M至y/My
+yue	yMEd	dd/M/y (E) 至 d/M/y (E)My
+yue	yMMM	My年M月至M月yy年M月至y年M月
+yue	yMMMEd	dy年M月d日E至d日EMy年M月d日E至M月d日Eyy年M月d日E至y年M月d日E
+yue	yMMMM	My年M月至M月yy年M月至y年M月
+yue	yMMMd	dy年M月d日至d日My年M月d日至M月d日yy年M月d日至y年M月d日
+yue	yMd	dy/M/d至y/M/dMy
+yue-Hans	Bh	BBh时至Bh时hBh至h时
+yue-Hans	Bhm	BBh:mm至Bh:mmhBh:mm至h:mmm
+yue-Hans	Gy	GGy年至Gy年yGy年至y年
+yue-Hans	GyM	GGGGGGy年M月至y年M月My
+yue-Hans	GyMEd	dGGGGGy年M月dd日E至y年M月dd日EGGGGGGy年M月dd日E至GGGGGy年M月dd日EMGGGGGy年M月dd日E至y年M月dd日Ey
+yue-Hans	GyMMM	GGy年MMM至Gy年MMMMG y年MMM至MMMyGy年MMM至y年MMM
+yue-Hans	GyMMMEd	dGy年MMMd日E至MMMd日EGGy 年MMMd日E至Gy年MMMd日EMGy年MMMd日E至MMMd日EyGy年MMMd日E至y年MMMd日E
+yue-Hans	GyMMMd	dGy年MMMd至d日GGy年MMMd日至Gy年MMMd日MGy年MMMd日至MMMd日yGy年MMMd日至y年MMMd日
+yue-Hans	GyMd	dGGGGGy年M月dd日至y年M月dd日GGGGGGy年M月dd日y年M月dd日MGGGGGy年M月dd日至y年M月dd日y
+yue-Hans	Hm	HHH:mm–HH:mmmHH:mm至HH:mm
+yue-Hans	Hmv	HHH:mm–HH:mm [v]m
+yue-Hans	Hv	HHH–HH [v]
+yue-Hans	M	MM月至M月
+yue-Hans	MEd	dd/M (E) 至 d/M (E)M
+yue-Hans	MMM	MLLL至LLL
+yue-Hans	MMMEd	dM月d日E至d日EMM月d日E至M月d日E
+yue-Hans	MMMM	MLLLL至LLLL
+yue-Hans	MMMd	dM月d日至d日MM月d日至M月d日
+yue-Hans	Md	dM/d至M/dM
+yue-Hans	d	dd日至d日
+yue-Hans	fallback	{0}至{1}
+yue-Hans	h	aah时至ah时hah时至h时
+yue-Hans	hm	aah:mm至ah:mmhah:mm至h:mmm
+yue-Hans	hmv	aah:mm至ah:mm [v]hah:mm至h:mm [v]m
+yue-Hans	hv	aah时至ah时 [v]hah时至h时 [v]
+yue-Hans	y	yy至y
+yue-Hans	yM	My/M至y/My
+yue-Hans	yMEd	dd/M/y (E) 至 d/M/y (E)My
+yue-Hans	yMMM	My年M月至M月yy年M月至y年M月
+yue-Hans	yMMMEd	dy年M月d日E至d日EMy年M月d日E至M月d日Eyy年M月d日E至y年M月d日E
+yue-Hans	yMMMM	My年M月至M月yy年M月至y年M月
+yue-Hans	yMMMd	dy年M月d日至d日My年M月d日至M月d日yy年M月d日至y年M月d日
+yue-Hans	yMd	dy/M/d至y/M/dMy
+zgh	fallback	{0} – {1}
+zh	Bh	BBh时至Bh时hBh时至h时
+zh	Bhm	BBh:mm至Bh:mmhBh:mm至h:mmm
+zh	Gy	GGy年 – Gy年yGy年–y年
+zh	GyM	GGGGGGy-MM – GGGGGy-MMMGGGGGy-MM – y-MMy
+zh	GyMEd	dGGGGGy-MM-ddE – y-MM-ddEGGGGGGy-MM-ddE – GGGGGy-MM-ddEMGGGGGy-MM-ddE – y-MM-ddEy
+zh	GyMMM	GGy年MMM – Gy年MMMMGy年MMM–MMMyGy年MMM – y年MMM
+zh	GyMMMEd	dGy年MMMd日E – MMMd日EGGy年MMMd日E – Gy年MMMd日EMGy年MMMd日E – MMMd日EyGy年MMMd日E – y年MMMd日E
+zh	GyMMMd	dGy年MMMd–d日GGy年MMMd日 – Gy年MMMd日MGy年MMMd日 – MMMd日yGy年MMMd日 – y年MMMd日
+zh	GyMd	dGGGGGy-MM-dd – y-MM-ddGGGGGGy-MM-dd – GGGGGy-MM-ddMGGGGGy-MM-dd – y-MM-ddy
+zh	Hmv	Hv HH:mm–HH:mmm
+zh	Hv	Hv HH–HH
+zh	M	MM–M月
+zh	MEd	dM/dE至M/dEM
+zh	MMM	MMMM – MMM
+zh	MMMEd	dM月d日E至d日EMM月d日E至M月d日E
+zh	MMMd	dM月d日至d日MM月d日至M月d日
+zh	Md	dM/d – M/dM
+zh	d	dd–d日
+zh	fallback	{0} – {1}
+zh	h	aah时至ah时hah时至h时
+zh	hm	aah:mm至ah:mmhah:mm至h:mmm
+zh	hmv	avah:mm至ah:mmhvah:mm至h:mmm
+zh	hv	avah时至ah时hvah时至h时
+zh	y	yy–y年
+zh	yM	My/M – y/My
+zh	yMEd	dy/M/dE至y/M/dEMyy/M/dE – y/M/dE
+zh	yMMM	My年MMM – MMMyy年MMM – y年MMM
+zh	yMMMEd	dy年MMMd日E – MMMd日EMy年M月d日E至M月d日Eyy年M月d日E至y年M月d日E
+zh	yMMMM	My年M月 – M月yy年M月 – y年M月
+zh	yMMMd	dy年MMMd日 – d日My年MMMd日 – MMMd日yy年MMMd日 – y年MMMd日
+zh	yMd	dy/M/d – y/M/dMy
+zh-Hans-HK	Hmv	HvHH:mm–HH:mmm
+zh-Hans-HK	Hv	HvHH–HH
+zh-Hans-HK	fallback	{0}–{1}
+zh-Hans-HK	h	aah时至ah时hah至h时
+zh-Hans-HK	yM	My年M月至y年M月yy/M – y/M
+zh-Hans-HK	yMEd	dd/M/yE至d/M/yEMy
+zh-Hans-HK	yMMMEd	dy年M月d日E至M月d日EMyy年M月d日E至y年M月d日E
+zh-Hans-HK	yMd	dd/M/y至d/M/yMy
+zh-Hans-MO	Hmv	HvHH:mm–HH:mmm
+zh-Hans-MO	Hv	HvHH–HH
+zh-Hans-MO	MEd	dM-dE至M-dEM
+zh-Hans-MO	MMMEd	dM月d日E至M月d日EM
+zh-Hans-MO	Md	dM-d至M-dM
+zh-Hans-MO	d	dd日至d日
+zh-Hans-MO	fallback	{0}–{1}
+zh-Hans-MO	yM	My年M月至y年M月yy/M – y/M
+zh-Hans-MO	yMEd	dd/M/yE至d/M/yEMy
+zh-Hans-MO	yMMMEd	dy年M月d日E至M月d日EMyy年M月d日E至y年M月d日E
+zh-Hans-MO	yMd	dd/M/y至d/M/yMy
+zh-Hans-SG	Hmv	HvHH:mm–HH:mmm
+zh-Hans-SG	Hv	HvHH–HH
+zh-Hans-SG	MEd	dM-dE至M-dEM
+zh-Hans-SG	MMMEd	dM月d日E至M月d日EM
+zh-Hans-SG	Md	dM-d至M-dM
+zh-Hans-SG	d	dd日至d日
+zh-Hans-SG	fallback	{0}至{1}
+zh-Hans-SG	yM	My年M月至y年M月yy/M – y/M
+zh-Hans-SG	yMEd	dd/M/yE至d/M/yEMy
+zh-Hans-SG	yMd	dd/M/y至d/M/yMy
+zh-Hant	Bh	BBh時 – Bh時hBh–h時
+zh-Hant	Bhm	BBh:mm – Bh:mmhBh:mm–h:mmm
+zh-Hant	Gy	GGy – GyyGy–y
+zh-Hant	GyM	GGGGGGy-MM – GGGGGy-MMMGGGGGy-MM – y-MMy
+zh-Hant	GyMEd	dGGGGGy-MM-dd, E – y-MM-dd, EGGGGGGy-MM-dd, E – GGGGGy-MM-dd, EMGGGGGy-MM-dd, E – y-MM-dd, Ey
+zh-Hant	GyMMM	GGy年MMM – Gy年MMMMGy年MMM–MMMyGy年MMM – y年MMM
+zh-Hant	GyMMMEd	dGy年MMMd日, E – MMMd日, EGGy年MMMd日, E – Gy年MMMd日, EMGy年MMMd日, E – MMMd日, EyGy年MMMd日, E – y年MMMd日, E
+zh-Hant	GyMMMd	dGy年MMMd–d日GGy年MMMd日 – Gy年MMMd日MGy年MMMd日 – MMMd日yGy年MMMd日 – y年MMMd日
+zh-Hant	GyMd	dGGGGGy-MM-dd – y-MM-ddGGGGGGy-MM-dd – GGGGGy-MM-ddMGGGGGy-MM-dd – y-MM-ddy
+zh-Hant	H	HHH – HH
+zh-Hant	Hm	HHH:mm – HH:mmm
+zh-Hant	Hmv	HHH:mm – HH:mm [v]m
+zh-Hant	Hv	HHH – HH [v]
+zh-Hant	M	MM月至M月
+zh-Hant	MEd	dM/dE至M/dEM
+zh-Hant	MMM	MLLL至LLL
+zh-Hant	MMMEd	dM月d日E至d日EMM月d日E至M月d日E
+zh-Hant	MMMM	MLLLL至LLLL
+zh-Hant	MMMd	dM月d日至d日MM月d日至M月d日
+zh-Hant	Md	dM/d至M/dM
+zh-Hant	d	dd日至d日
+zh-Hant	glue/full	{1}{0}
+zh-Hant	glue/long	{1}{0}
+zh-Hant	glue/medium	{1}{0}
+zh-Hant	glue/short	{1}{0}
+zh-Hant	h	aah時至ah時BBh時至Bh時hBh時至h時
+zh-Hant	hm	aah:mm至ah:mmBBh:mm至Bh:mmhBh:mm至h:mmm
+zh-Hant	hmv	aah:mm至ah:mm [v]BBh:mm至Bh:mm [v]hBh:mm至h:mm [v]m
+zh-Hant	hv	aah時至ah時 [v]BBh時至Bh時 [v]hBh時至h時 [v]
+zh-Hant	y	yy至y
+zh-Hant	yM	My/M至y/My
+zh-Hant	yMEd	dy/M/dE至y/M/dEMy
+zh-Hant	yMMM	My年M月至M月yy年M月至y年M月
+zh-Hant	yMMMEd	dy年M月d日E至M月d日EMyy年M月d日E至y年M月d日E
+zh-Hant	yMMMM	My年M月至M月yy年M月至y年M月
+zh-Hant	yMMMd	dy年M月d日至d日My年M月d日至M月d日yy年M月d日至y年M月d日
+zh-Hant	yMd	dy/M/d至y/M/dMy
+zh-Hant-HK	MEd	dd/M（E） 至 d/M（E）M
+zh-Hant-HK	Md	dd/M 至 d/MM
+zh-Hant-HK	h	aah時至ah時BBh時至Bh時hah時至h時
+zh-Hant-HK	hm	aah:mm至ah:mmBBh:mm至Bh:mmhah:mm至h:mmm
+zh-Hant-HK	hmv	aah:mm至ah:mm [v]BBh:mm至Bh:mm [v]hah:mm至h:mm [v]m
+zh-Hant-HK	hv	aah時至ah時 [v]BBh時至Bh時 [v]hah時至h時 [v]
+zh-Hant-HK	yM	MM/y 至 M/yy
+zh-Hant-HK	yMEd	dd/M/y（E） 至 d/M/y（E）My
+zh-Hant-HK	yMd	dd/M/y 至 d/M/yMy
+zu	H	HHH – HH
+zu	Hm	HHH:mm – HH:mmm
+zu	Hmv	HHH:mm – HH:mm vm
+zu	Hv	HHH – HH v
+zu	M	MM – M
+zu	MEd	dE, M/d – E, M/dM
+zu	MMM	MMMM – MMM
+zu	MMMEd	dE, MMM d – E, MMM dM
+zu	Md	dM/d – M/dM
+zu	h	ah a – h ahh – h a
+zu	hm	ah:mm a – h:mm ahh:mm – h:mm am
+zu	hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
+zu	hv	ah a – h a vhh – h a v
+zu	yM	MM/y – M/yy
+zu	yMEd	dE, M/d/y – E, M/d/yMy
+zu	yMMM	MMMM – MMM yyMMM y – MMM y
+zu	yMMMEd	dE, MMM d – E, MMM d, yMyE, MMM d, y – E, MMM d, y
+zu	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
+zu	yMMMd	dMMM d – d, yMMMM d – MMM d, yyMMM d, y – MMM d, y
+zu	yMd	dM/d/y – M/d/yMy
