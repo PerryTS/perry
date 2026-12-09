@@ -642,6 +642,8 @@ fn generate<'a>(
         || std::env::var("PERRY_FACTS_ARGSBIRTH").is_ok_and(|v| v == "0");
     g.m.spawn_off = cfg.sabotage.as_deref() == Some("spawn")
         || std::env::var("PERRY_FACTS_SPAWN").is_ok_and(|v| v == "0");
+    g.m.fnbirth_off = cfg.sabotage.as_deref() == Some("fnbirth")
+        || std::env::var("PERRY_FACTS_FNBIRTH").is_ok_and(|v| v == "0");
     g.m.argsrun_off = cfg.sabotage.as_deref() == Some("argsrun")
         || std::env::var("PERRY_FACTS_ARGSRUN").is_ok_and(|v| v == "0");
     g.m.constsrc_off = cfg.sabotage.as_deref() == Some("constsrc")

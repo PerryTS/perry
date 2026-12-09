@@ -725,14 +725,19 @@ fn plan(
             let dset: FxHashSet<NodeId> = d.iter().copied().collect();
             // A closure with an outer term in this slice (or one this
             // function carries) is a value of the slice: each instance
-            // makes its own.
+            // makes its own. Rule R-FN-BIRTH: so is every nested function
+            // value, captures or not: each evaluation of a function
+            // expression or declaration makes a new function object with
+            // its own properties and own `.prototype` (ECMA-262 15.2.4,
+            // 15.2.5 -> 10.2.3 OrdinaryFunctionCreate, 10.2.5
+            // MakeConstructor).
             let mut more = false;
             for &g in &lex.children[f as usize] {
                 let has_outer = capt.get(&g).is_some_and(|v| {
                     v.iter()
                         .any(|x| dset.contains(x) || all_dof.contains_key(x))
                 });
-                if !has_outer {
+                if !has_outer && m.fnbirth_off {
                     continue;
                 }
                 for &cv in cvs.get(&g).unwrap_or(&none) {
@@ -1681,8 +1686,26 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
         }
     }
     for &g in &lex.children[f as usize] {
-        let Some(og) = outer.get(&g) else { continue };
-        if og.is_empty() || refused.contains(&g) || !slices.contains_key(&g) {
+        // Rule R-FN-BIRTH: a nested function without outer terms is still a
+        // new object per run of this body (ECMA-262 10.2.3
+        // OrdinaryFunctionCreate): it gets its token per run like a closure
+        // over this frame (`CAP_OWN`, no terms), not the template token
+        // `Func(g, NO_CTX)` shared by every run. Its code stays one `g`.
+        let og: &[NodeId] = match outer.get(&g) {
+            Some(og) => og,
+            None if !m.fnbirth_off => &[],
+            None => continue,
+        };
+        if refused.contains(&g) {
+            continue;
+        }
+        let bare = og.is_empty();
+        let skip = if bare {
+            m.fnbirth_off
+        } else {
+            !slices.contains_key(&g)
+        };
+        if skip {
             continue;
         }
         // What the closure captures, by where its terms live here
@@ -1690,7 +1713,7 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
         // neither (shared or module nodes).
         let terms: Vec<Operand> = og.iter().map(|&x| enc(x)).collect();
         let own = terms.iter().any(|&x| matches!(x, Operand::Slot(_)));
-        let cap = if own {
+        let cap = if own || bare {
             CAP_OWN
         } else if terms.iter().any(|&x| matches!(x, Operand::Environment(_))) {
             CAP_OUTER

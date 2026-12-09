@@ -1250,6 +1250,7 @@ impl Model {
                 let tm = self.fn_inst_template(f);
                 let ctx = self.birth_ctx(call);
                 let inst = self.site_tok(tm, ctx);
+                self.fn_inst_proto_from(t, inst);
                 self.ctor_this_result(call, t, false, inst, c.ret);
                 self.call_tok(call, t, Some(inst));
                 // E12: a constructor function returning an object.
@@ -1757,6 +1758,33 @@ impl Model {
         let filt = self.node_named("objret", || format!("objret({ret})"));
         self.cons(ret, Cons::Objects { dst: filt });
         self.edge(filt, dst);
+    }
+
+    /// Rule R-FN-BIRTH: `new F()` of a function object born per run of its
+    /// enclosing body (`Func(f, ctx)`, not the template token) takes its
+    /// prototype from that object's own `prototype` (ECMA-262 10.2.2 step
+    /// 5, 10.1.14 GetPrototypeFromConstructor), which a run's
+    /// `F.prototype = P` replaced; `proto_node` links only the template
+    /// token's. The default prototype object F was made with is
+    /// `Proto(tm)`, whose `constructor` is F (10.2.5 MakeConstructor step
+    /// 6.a): what reaches the instance's chain reaches this F.
+    pub(crate) fn fn_inst_proto_from(&mut self, ftok: Tok, inst: Tok) {
+        let TokKind::Func(f, _) = self.toks[ftok as usize] else {
+            return;
+        };
+        if inst == TOP || ftok == self.funcs[f as usize].token {
+            return;
+        }
+        let tm = self.fn_inst_template(f);
+        let a = self.atom("prototype");
+        let fp = self.field(ftok, a);
+        let p = self.tok(TokKind::Proto(tm));
+        self.add_tok(fp, p);
+        let pn = self.proto_node(inst);
+        self.edge(fp, pn);
+        let ca = self.atom("constructor");
+        let cf = self.field(p, ca);
+        self.add_tok(cf, ftok);
     }
 
     pub fn fn_inst_template(&mut self, f: FnIdx) -> TmplId {
