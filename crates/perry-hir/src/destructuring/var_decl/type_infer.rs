@@ -184,6 +184,14 @@ pub(crate) fn infer_decl_type(
                             base: class_name.to_string(),
                             type_args,
                         };
+                    } else if crate::lower::native_host_builds_web_object(ctx, &new_expr.callee) {
+                        // NH-NEW-BRAND: under a native host this `new`
+                        // constructs with the host realm's constructor. The
+                        // host's Web classes (URLSearchParams, TextEncoder,
+                        // events, DOMException, ...) are not Perry's, so the
+                        // binding stays Any. The ECMA-262 intrinsics (Set
+                        // above, the typed arrays below) are Perry's own in
+                        // every realm and keep their types.
                     } else if class_name == "URLSearchParams" {
                         ty = Type::Named("URLSearchParams".to_string());
                     } else if class_name == "TextEncoder" {
