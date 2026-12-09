@@ -46,10 +46,15 @@ pub(super) fn constructor_of(
             body: vec![Stmt::Expr(Expr::SuperCall(args, 0))],
         });
     }
+    // A private field (`#x`) is installed on every instance, `undefined` without an
+    // initializer, so it needs the implicit constructor too.
     class
         .fields
         .iter()
-        .any(|f| f.init.is_some())
+        .any(|f| {
+            f.init.is_some()
+                || (f.is_private && f.name.starts_with('#') && f.origin.is_definition())
+        })
         .then(|| Constructor {
             params: Vec::new(),
             body: Vec::new(),

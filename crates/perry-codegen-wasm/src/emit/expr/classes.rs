@@ -364,8 +364,14 @@ impl<'a> FuncEmitCtx<'a> {
                 }
                 if self.extends_builtin_error(class_name) {
                     // An Error's message is "" until a `super(msg)` sets it. With no
-                    // compiled constructor, the implicit one forwards its args there.
-                    let fwd: &[Expr] = if ctor.is_none() { args } else { &[] };
+                    // declared constructor, the implicit one forwards its args there,
+                    // also when one is synthesized for field initializers.
+                    let implicit = ctor.is_none()
+                        || self
+                            .emitter
+                            .implicit_ctor_classes
+                            .contains(class_name.as_str());
+                    let fwd: &[Expr] = if implicit { args } else { &[] };
                     self.emit_error_super_init(func, fwd);
                 }
                 // Call the compiled constructor if it exists
@@ -1072,7 +1078,7 @@ impl FuncEmitCtx<'_> {
             init |= 1;
         }
         if self.extends_builtin_error(class_name) {
-            init |= if ctor.is_none() { 2 | 4 } else { 2 };
+            init |= if implicit { 2 | 4 } else { 2 };
         }
         let base = host.map_or(Expr::Undefined, |h| Expr::String(h.to_string()));
         (base, f64::from(init))

@@ -131,3 +131,32 @@ console.log(C.before, C.early, C.m, C.after, C.has(C), C.has({}), K.seen, K.has(
         "false TypeError Cannot read private member #x from an object whose class did not declare it true true true false false true"
     );
 }
+
+// A private field with no initializer is installed as `undefined` on every instance,
+// also of a class with no constructor of its own, including one that extends a
+// built-in (whose arguments still reach the built-in) or another such class.
+// Expected output is Node's.
+#[test]
+fn a_private_field_without_initializer_is_installed_without_a_constructor() {
+    assert_eq!(
+        run_web_source(
+            r#"
+class C { #x: any; has() { return #x in this; } set(v: any) { this.#x = v; return this.#x; } get() { return this.#x; } }
+const c = new C();
+console.log(c.has(), c.get(), c.set(4), Object.keys(c).length);
+class E extends Error { #y: any; hasY() { return #y in this; } }
+const e = new E("m");
+class F extends Error { code = 5; }
+console.log(e.message, e.hasY(), e instanceof E, new F("f").message);
+class A extends Array { #z: any; hasZ() { return #z in this; } }
+const a = new A(3);
+console.log(a.length, a.hasZ());
+class P { #p: any; static has(o: any) { return #p in o; } }
+class Q extends P { #q: any; static hasQ(o: any) { return #q in o; } }
+const q = new Q();
+console.log(P.has(q), Q.hasQ(q));
+"#
+        ),
+        "true undefined 4 0\nm true true f\n3 true\ntrue true"
+    );
+}
