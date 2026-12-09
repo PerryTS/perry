@@ -41,6 +41,7 @@ mod context_new;
 pub(crate) use context::perry_ui_factory_returns_handle;
 pub(crate) mod class_capture_scope;
 pub(crate) mod expr_assign;
+mod call_site_text;
 mod expr_call;
 pub(crate) use expr_call::math_intrinsic;
 pub(crate) mod expr_function;
