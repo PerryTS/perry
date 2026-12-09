@@ -2,12 +2,15 @@
 
 pub mod app;
 pub mod audio;
+#[path = "../../perry-ui-ios/src/audio_playback.rs"]
 pub mod audio_playback;
+#[path = "../../perry-ui-ios/src/background.rs"]
 pub mod background;
 pub mod clipboard;
 pub mod crash_log;
 pub mod deeplinks_stub;
 pub mod drag_drop;
+#[path = "../../perry-ui-ios/src/file_dialog.rs"]
 pub mod file_dialog;
 mod gc;
 pub mod issue_552_stub;

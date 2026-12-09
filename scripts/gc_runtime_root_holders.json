@@ -1831,24 +1831,6 @@
       "why": "AppConfig is pre-launch native UI configuration: Rust strings, dimensions, flags, and widget handles; it retains no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-tvos/src/audio_playback.rs",
-      "name": "BUSES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Audio BusEntry values contain native mixer nodes and scalar volume/mute/solo state. JavaScript callbacks live only in scanned sound and voice entries."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/audio_playback.rs",
-      "name": "FADES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Fade entries contain playback/bus handles and numeric envelope progress; they never store JavaScript values or GC heap pointers."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/background.rs",
-      "name": "REGISTERED_BLOCKS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Retained Objective-C blocks capture stable Rust/native identifiers for OS delivery. JavaScript callbacks remain in the separately scanned HANDLERS table."
-    },
-    {
       "file": "crates/perry-ui-tvos/src/menu.rs",
       "name": "MENUBARS",
       "verdict": "not_a_gc_pointer",
