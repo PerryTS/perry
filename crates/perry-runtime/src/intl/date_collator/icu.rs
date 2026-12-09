@@ -8,7 +8,7 @@
 /// = false, e.g. a Temporal partial), or the option combination is unmapped.
 #[cfg(feature = "intl-datetime")]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn icu_style(
+pub(super) fn icu_style_parts(
     enabled: bool,
     locale: &str,
     year: i32,
@@ -21,12 +21,12 @@ pub(super) fn icu_style(
     time_style: Option<&str>,
     hour_cycle: Option<&str>,
     hour12: Option<bool>,
-) -> Option<String> {
+) -> Option<Vec<(&'static str, String)>> {
     use super::super::icu_dtf::{self, Len, Req};
     if !enabled {
         return None;
     }
-    icu_dtf::format(&Req {
+    icu_dtf::style_parts(&Req {
         locale,
         year,
         month: month as u8,
@@ -43,7 +43,7 @@ pub(super) fn icu_style(
 
 #[cfg(not(feature = "intl-datetime"))]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn icu_style(
+pub(super) fn icu_style_parts(
     _enabled: bool,
     _locale: &str,
     _year: i32,
@@ -56,76 +56,21 @@ pub(super) fn icu_style(
     _time_style: Option<&str>,
     _hour_cycle: Option<&str>,
     _hour12: Option<bool>,
-) -> Option<String> {
+) -> Option<Vec<(&'static str, String)>> {
     None
 }
 
-/// Format a date-only component set via icu4x. `None` when the feature is off
-/// or icu cannot reproduce the combination.
+/// Format a component set via icu4x, as typed parts. `None` when the feature
+/// is off or icu cannot reproduce the combination.
 #[cfg(feature = "intl-datetime")]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn icu_components(
-    locale: &str,
-    year: i32,
-    month: u32,
-    day: u32,
-    year_opt: Option<&str>,
-    month_opt: Option<&str>,
-    day_opt: Option<&str>,
-    weekday_opt: Option<&str>,
-) -> Option<String> {
-    use super::super::icu_dtf::{self, CompReq};
-    icu_dtf::format_components(&CompReq {
-        locale,
-        year,
-        month: month as u8,
-        day: day as u8,
-        hour: 0,
-        minute: 0,
-        second: 0,
-        has_year: year_opt.is_some(),
-        has_month: month_opt.is_some(),
-        has_day: day_opt.is_some(),
-        year_style: year_opt,
-        month_style: month_opt,
-        day_style: day_opt,
-        weekday_style: weekday_opt,
-        has_hour: false,
-        has_minute: false,
-        has_second: false,
-        hour_cycle: None,
-        hour12: None,
-    })
-}
-
-#[cfg(not(feature = "intl-datetime"))]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn icu_components(
-    _locale: &str,
-    _year: i32,
-    _month: u32,
-    _day: u32,
-    _year_opt: Option<&str>,
-    _month_opt: Option<&str>,
-    _day_opt: Option<&str>,
-    _weekday_opt: Option<&str>,
-) -> Option<String> {
-    None
-}
-
-/// Semantic counterpart of `icu_components`, used by `formatToParts` for the
-/// default numeric Y/M/D field set so its order and punctuation match CLDR.
-#[cfg(feature = "intl-datetime")]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn icu_component_parts(
     locale: &str,
-    year: i32,
-    month: u32,
-    day: u32,
-    year_opt: Option<&str>,
-    month_opt: Option<&str>,
-    day_opt: Option<&str>,
-    weekday_opt: Option<&str>,
+    (year, month, day): (i32, u32, u32),
+    (hour, minute, second): (u32, u32, u32),
+    [year_opt, month_opt, day_opt, weekday_opt]: [Option<&str>; 4],
+    [hour_opt, minute_opt, second_opt]: [Option<&str>; 3],
+    hour_cycle: Option<&str>,
+    hour12: Option<bool>,
 ) -> Option<Vec<(&'static str, String)>> {
     use super::super::icu_dtf::{self, CompReq};
     icu_dtf::format_components_parts(&CompReq {
@@ -133,9 +78,9 @@ pub(super) fn icu_component_parts(
         year,
         month: month as u8,
         day: day as u8,
-        hour: 0,
-        minute: 0,
-        second: 0,
+        hour: hour as u8,
+        minute: minute as u8,
+        second: second as u8,
         has_year: year_opt.is_some(),
         has_month: month_opt.is_some(),
         has_day: day_opt.is_some(),
@@ -143,25 +88,74 @@ pub(super) fn icu_component_parts(
         month_style: month_opt,
         day_style: day_opt,
         weekday_style: weekday_opt,
-        has_hour: false,
-        has_minute: false,
-        has_second: false,
-        hour_cycle: None,
-        hour12: None,
+        has_hour: hour_opt.is_some(),
+        has_minute: minute_opt.is_some(),
+        has_second: second_opt.is_some(),
+        hour_cycle,
+        hour12,
     })
 }
 
 #[cfg(not(feature = "intl-datetime"))]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn icu_component_parts(
     _locale: &str,
-    _year: i32,
-    _month: u32,
-    _day: u32,
-    _year_opt: Option<&str>,
-    _month_opt: Option<&str>,
-    _day_opt: Option<&str>,
-    _weekday_opt: Option<&str>,
+    _date: (i32, u32, u32),
+    _time: (u32, u32, u32),
+    _date_opts: [Option<&str>; 4],
+    _time_opts: [Option<&str>; 3],
+    _hour_cycle: Option<&str>,
+    _hour12: Option<bool>,
 ) -> Option<Vec<(&'static str, String)>> {
     None
+}
+
+/// `icu_style_parts` joined into the formatted string.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn icu_style(
+    enabled: bool,
+    locale: &str,
+    year: i32,
+    month: u32,
+    day: u32,
+    hour: u32,
+    minute: u32,
+    second: u32,
+    date_style: Option<&str>,
+    time_style: Option<&str>,
+    hour_cycle: Option<&str>,
+    hour12: Option<bool>,
+) -> Option<String> {
+    icu_style_parts(
+        enabled, locale, year, month, day, hour, minute, second, date_style, time_style,
+        hour_cycle, hour12,
+    )
+    .map(join)
+}
+
+/// A date-only `icu_component_parts`, joined into the formatted string.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn icu_components(
+    locale: &str,
+    year: i32,
+    month: u32,
+    day: u32,
+    year_opt: Option<&str>,
+    month_opt: Option<&str>,
+    day_opt: Option<&str>,
+    weekday_opt: Option<&str>,
+) -> Option<String> {
+    icu_component_parts(
+        locale,
+        (year, month, day),
+        (0, 0, 0),
+        [year_opt, month_opt, day_opt, weekday_opt],
+        [None; 3],
+        None,
+        None,
+    )
+    .map(join)
+}
+
+fn join(parts: Vec<(&'static str, String)>) -> String {
+    parts.into_iter().map(|(_, value)| value).collect()
 }

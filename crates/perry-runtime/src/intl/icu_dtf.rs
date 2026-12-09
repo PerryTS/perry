@@ -111,7 +111,20 @@ fn prefs(
     Some(prefs)
 }
 
-pub(crate) fn format(req: &Req) -> Option<String> {
+/// The typed parts of a formatted value, with Node's spaces (`normalize`).
+fn parts_of(formatted: &impl Writeable) -> Option<Vec<(&'static str, String)>> {
+    let mut sink = DatePartsSink::default();
+    formatted.write_to_parts(&mut sink).ok()?;
+    Some(
+        sink.parts
+            .into_iter()
+            .map(|(kind, value)| (kind, normalize(&value)))
+            .collect(),
+    )
+}
+
+/// A `dateStyle`/`timeStyle` request as typed parts.
+pub(crate) fn style_parts(req: &Req) -> Option<Vec<(&'static str, String)>> {
     // A `long`/`full` timeStyle appends a localized time-zone name
     // (`… AM UTC`, `… Koordinierte Weltzeit`) and, in some locales, spells the
     // clock out (`9時07分03秒`). Reproducing that needs icu's *zoned*
@@ -136,7 +149,7 @@ pub(crate) fn format(req: &Req) -> Option<String> {
     macro_rules! go {
         ($fs:expr_2021, $input:expr_2021) => {{
             let dtf = DateTimeFormatter::try_new(prefs, $fs).ok()?;
-            Some(normalize(&dtf.format($input).to_string()))
+            parts_of(&dtf.format($input))
         }};
     }
 
@@ -213,7 +226,7 @@ pub(crate) struct CompReq<'a> {
 /// pattern (see `format_default_numeric_parts`); semantic `Short` is not
 /// equivalent because it pads German/Japanese fields. `narrow` and
 /// structurally-inexpressible field combos still return `None` for fallback.
-pub(crate) fn format_components(req: &CompReq) -> Option<String> {
+pub(crate) fn format_components_parts(req: &CompReq) -> Option<Vec<(&'static str, String)>> {
     let has_weekday = req.weekday_style.is_some();
     let has_date = req.has_year || req.has_month || req.has_day || has_weekday;
     let has_time = req.has_hour || req.has_minute || req.has_second;
@@ -242,12 +255,7 @@ pub(crate) fn format_components(req: &CompReq) -> Option<String> {
         return None;
     }
     if numeric_ymd {
-        return format_default_numeric_parts(req).map(|parts| {
-            parts
-                .into_iter()
-                .map(|(_, value)| value)
-                .collect::<String>()
-        });
+        return format_default_numeric_parts(req);
     }
     if has_date && !name_bearing {
         return None;
@@ -299,23 +307,22 @@ pub(crate) fn format_components(req: &CompReq) -> Option<String> {
     let date = Date::try_new_iso(req.year, req.month.into(), req.day.into()).ok()?;
     let time = Time::try_new(req.hour, req.minute, req.second, 0).ok()?;
     let dt = DateTime { date, time };
-    let formatted = match (has_date, has_time) {
+    match (has_date, has_time) {
         (true, true) => {
             let dtf =
                 DateTimeFormatter::try_new(prefs, builder.build_date_and_time().ok()?).ok()?;
-            dtf.format(&dt).to_string()
+            parts_of(&dtf.format(&dt))
         }
         (true, false) => {
             let dtf = DateTimeFormatter::try_new(prefs, builder.build_date().ok()?).ok()?;
-            dtf.format(&dt.date).to_string()
+            parts_of(&dtf.format(&dt.date))
         }
         (false, true) => {
             let dtf = DateTimeFormatter::try_new(prefs, builder.build_time().ok()?).ok()?;
-            dtf.format(&dt.time).to_string()
+            parts_of(&dtf.format(&dt.time))
         }
-        (false, false) => return None,
-    };
-    Some(normalize(&formatted))
+        (false, false) => None,
+    }
 }
 
 #[derive(Default)]
@@ -498,27 +505,21 @@ fn format_default_numeric_parts(req: &CompReq) -> Option<Vec<(&'static str, Stri
     )
 }
 
-/// CLDR-ordered semantic parts for the default numeric Y/M/D component set.
-/// ICU annotates fields before localized punctuation is written, so this stays
-/// correct even when a locale changes both order and separators.
-pub(crate) fn format_components_parts(req: &CompReq) -> Option<Vec<(&'static str, String)>> {
-    let numeric_ymd = req.year_style == Some("numeric")
-        && req.month_style == Some("numeric")
-        && req.day_style == Some("numeric")
-        && req.weekday_style.is_none()
-        && !req.has_hour
-        && !req.has_minute
-        && !req.has_second;
-    if !numeric_ymd {
-        return None;
-    }
-
-    format_default_numeric_parts(req)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn join(parts: Vec<(&'static str, String)>) -> String {
+        parts.into_iter().map(|(_, value)| value).collect()
+    }
+
+    fn format(req: &Req) -> Option<String> {
+        style_parts(req).map(join)
+    }
+
+    fn format_components(req: &CompReq) -> Option<String> {
+        format_components_parts(req).map(join)
+    }
 
     fn short_short(locale: &str) -> Option<String> {
         // Mirrors: new Intl.DateTimeFormat(locale,
