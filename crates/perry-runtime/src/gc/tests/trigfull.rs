@@ -1405,6 +1405,10 @@ fn promotion_ask(headroom: usize, young: usize, uncounted: bool) -> PromotionAsk
         let step = policy::GC_STEP_BYTES.with(|c| c.replace(usize::MAX / 4));
         use policy::budgeted_test as sw;
         sw::PROMOTION_UNCOUNTED_SABOTAGED.with(|s| s.set(uncounted));
+        // This fixture asks what the limit counts before a minor; the young
+        // allocation that fills the promotable set must not pay the full on the
+        // way (R-ASSIST-QUANTUM is measured by the `assist_quantum` fixture).
+        sw::ASSIST_QUANTUM_SABOTAGED.with(|s| s.set(true));
         let mut next = NUMBER;
         for _ in 0..CHAIN {
             let (c, c_fields) = alloc_old_test_object(1);
@@ -1476,6 +1480,7 @@ fn promotion_ask(headroom: usize, young: usize, uncounted: bool) -> PromotionAsk
             }
             budgeted_step();
         }
+        sw::ASSIST_QUANTUM_SABOTAGED.with(|s| s.set(false));
         sw::PROMOTION_UNCOUNTED_SABOTAGED.with(|s| s.set(false));
         policy::GC_STEP_BYTES.with(|c| c.set(step));
         PromotionAsk {
@@ -1595,6 +1600,10 @@ fn one_reading(old_only: bool) -> OneReading {
         let _ = alloc_nursery_test_object(16);
         let rate = policy::test_set_full_bytes_per_work_unit(1);
         sw::PACE_OLD_ONLY_SABOTAGED.with(|s| s.set(old_only));
+        // This fixture measures what the pacer charges; its payers are
+        // explicit (`test_assist_step`), so allocation trips none
+        // (R-ASSIST-QUANTUM is measured by the `assist_quantum` fixture).
+        sw::ASSIST_QUANTUM_SABOTAGED.with(|s| s.set(true));
 
         assert!(policy::test_open_old_full_at_safepoint(8 * MIB), "premise: opened ahead");
         for _ in 0..1000 {
@@ -1651,6 +1660,7 @@ fn one_reading(old_only: bool) -> OneReading {
             budgeted_step();
         }
         sw::PACE_OLD_ONLY_SABOTAGED.with(|s| s.set(false));
+        sw::ASSIST_QUANTUM_SABOTAGED.with(|s| s.set(false));
         policy::test_set_full_bytes_per_work_unit(rate);
         policy::GC_STEP_BYTES.with(|c| c.set(step));
         OneReading {
@@ -1704,4 +1714,156 @@ fn sabotaged_pacer_on_old_growth_alone_owes_nothing_for_young_allocation() {
         r.charged_permille < 10,
         "R alone: young allocation charges the pacer nothing: the fixture must bite: {r:?}"
     );
+}
+
+/// The inline bump limit the allocation path stands on now, and the current
+/// nursery block's end (refreshed first: the limit as `allocation_limit`
+/// computes it at this point).
+unsafe fn inline_limit_and_block_end() -> (usize, usize, usize) {
+    crate::arena::refresh_inline_allocation_limit();
+    let state = &*crate::arena::hot_inline_state();
+    let arena = &*crate::arena::hot_arena();
+    (state.offset, state.size, arena.blocks[arena.current].bump_end)
+}
+
+#[derive(Debug)]
+struct AssistQuantum {
+    /// No full open: the inline limit is the block's end (identity).
+    identity_before: bool,
+    /// Right after the open: `q`, and the limit's distance from the offset.
+    quantum: usize,
+    cap: usize,
+    room: usize,
+    /// Young bytes allocated (no minor) until the full completed or `R*`
+    /// reached the goal; assists the full took; the largest assist budget.
+    allocated: usize,
+    assists: usize,
+    max_assist_units: usize,
+    completed: bool,
+    reading_at_end: usize,
+    goal: usize,
+    /// Limit drains from the open to the end, the precise safepoint included.
+    drains: u64,
+    /// The full gone: the limit is the block's end again.
+    identity_after: bool,
+}
+
+/// R-ASSIST-QUANTUM fixture: a rooted old chain (the full takes many slices),
+/// a full opened ahead with `H = 4 MiB`, then young allocation in small births
+/// with no minor and no safepoint: the bump trips one assist slice every `q`
+/// bytes, so the full completes before `R*` reaches its goal; then a precise
+/// safepoint (where an unfinished full past its goal drains `by=limit`).
+fn assist_quantum(sabotaged: bool) -> AssistQuantum {
+    std::thread::spawn(move || unsafe {
+        let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
+        let _moving = policy::force_moving_gc_pacing();
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+        let step = policy::GC_STEP_BYTES.with(|c| c.replace(usize::MAX / 4));
+        use policy::budgeted_test as sw;
+        let mut next = NUMBER;
+        for _ in 0..(CHAIN * 100) {
+            let (c, c_fields) = alloc_old_test_object(1);
+            c_fields.write(next);
+            next = ptr_bits(c as usize);
+        }
+        let root = Box::into_raw(Box::new(next));
+        js_gc_register_global_root(root as i64);
+        let _ = alloc_nursery_test_object(4);
+        let (_, limit0, end0) = inline_limit_and_block_end();
+        let identity_before = limit0 == end0;
+        let rate = policy::test_set_full_bytes_per_work_unit(1);
+        sw::ASSIST_QUANTUM_SABOTAGED.with(|s| s.set(sabotaged));
+        sw::MAX_ASSIST_UNITS.with(|c| c.set(0));
+
+        let drains = limit_drains();
+        assert!(policy::test_open_old_full_at_safepoint(4 * MIB), "premise: opened ahead");
+        for _ in 0..1000 {
+            if policy::gc_budgeted_full_holds_young_out() {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(policy::gc_budgeted_full_holds_young_out(), "premise: past the snapshot");
+        let (_, goal, _) = policy::test_open_full_goal().expect("premise: open");
+        let quantum = policy::open_full_assist_quantum().unwrap_or(0);
+        let (offset, limit, end) = inline_limit_and_block_end();
+        let cap = limit - offset;
+        let room = end - offset;
+
+        let start = policy::test_mature_reading();
+        let mut reading_at_end = start;
+        let mut assists = 0;
+        while gc_budgeted_cycle_active() && reading_at_end < goal {
+            for _ in 0..64 {
+                let _ = alloc_nursery_test_object(4);
+            }
+            assists = policy::test_open_full_assists().unwrap_or(assists);
+            reading_at_end = policy::test_mature_reading();
+        }
+        let completed = !gc_budgeted_cycle_active();
+        let allocated = reading_at_end.saturating_sub(start);
+        policy::test_safepoint_moving_minor_with(None);
+        let drains = limit_drains() - drains;
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        let (_, limit1, end1) = inline_limit_and_block_end();
+        sw::ASSIST_QUANTUM_SABOTAGED.with(|s| s.set(false));
+        policy::test_set_full_bytes_per_work_unit(rate);
+        policy::GC_STEP_BYTES.with(|c| c.set(step));
+        AssistQuantum {
+            identity_before,
+            quantum,
+            cap,
+            room,
+            allocated,
+            assists,
+            max_assist_units: sw::MAX_ASSIST_UNITS.with(std::cell::Cell::get),
+            completed,
+            reading_at_end,
+            goal,
+            drains,
+            identity_after: limit1 == end1,
+        }
+    })
+    .join()
+    .expect("assist-quantum fixture thread must not panic")
+}
+
+#[test]
+fn young_allocation_trips_one_assist_slice_every_quantum_and_the_full_ends_by_its_goal() {
+    let r = assist_quantum(false);
+    eprintln!("assist_quantum: {r:?}");
+    let c = policy::test_automatic_work_units_ceiling();
+    assert!(r.identity_before, "no full open: the inline limit is the block's: {r:?}");
+    assert!(r.quantum >= 4096, "q is floored at one page: {r:?}");
+    assert!(r.cap <= r.quantum && r.cap < r.room, "the open full caps the bump at offset + q: {r:?}");
+    assert!(r.completed, "allocation alone pays the full to completion: {r:?}");
+    assert!(r.reading_at_end < r.goal, "before R* reaches the goal: {r:?}");
+    assert_eq!(r.drains, 0, "with no limit drain: {r:?}");
+    assert!(r.assists >= 10, "the full is paid in many assist slices: {r:?}");
+    assert!(
+        r.allocated / r.assists <= 4 * r.quantum.max(4096),
+        "one assist per quantum of young bytes, not per block: {r:?}"
+    );
+    assert!(r.max_assist_units <= c, "an assist is one slice of at most C units: {r:?}");
+    assert!(r.identity_after, "the full gone, the limit is the block's again: {r:?}");
+}
+
+#[test]
+fn sabotaged_no_quantum_leaves_the_full_to_the_limit_drain() {
+    let r = assist_quantum(true);
+    eprintln!("assist_quantum: {r:?}");
+    assert!(r.cap == r.room, "premise: no quantum, the limit is the block's: {r:?}");
+    assert!(!r.completed, "block refills alone do not pay the full by its goal: {r:?}");
+    assert!(r.drains >= 1, "R* reaches the goal and the safepoint drains it: {r:?}");
+    assert!(r.identity_after, "{r:?}");
 }
