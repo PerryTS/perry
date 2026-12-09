@@ -15,7 +15,7 @@ fn large_native_json_output_is_an_individually_tracked_leaf() {
         assert_eq!((*result).utf16_len, text.len() as u32);
         assert_eq!((*result).byte_len, text.len() as u32);
         assert_eq!((*result).capacity, text.len() as u32);
-        assert_eq!((*result).flags, 0);
+        assert_eq!((*result).flags, crate::string::STRING_FLAG_WTF8_VALIDATED);
         assert_eq!(crate::json::str_from_header(result), Some(text.as_str()));
     }
 
@@ -23,6 +23,10 @@ fn large_native_json_output_is_an_individually_tracked_leaf() {
     let unicode_result = crate::json::json_string_from_native_output_bytes(unicode.as_bytes());
     assert!(malloc_user_ptr_tracked(unicode_result.cast()));
     unsafe {
+        assert_eq!(
+            (*unicode_result).flags,
+            crate::string::STRING_FLAG_WTF8_VALIDATED
+        );
         assert_eq!(
             (*unicode_result).utf16_len,
             unicode.encode_utf16().count() as u32
@@ -64,7 +68,7 @@ fn large_json_output_is_a_complete_malloc_leaf_and_obeys_runtime_roots() {
         assert_eq!((*result).utf16_len, text.len() as u32);
         assert_eq!((*result).byte_len, text.len() as u32);
         assert_eq!((*result).capacity, text.len() as u32);
-        assert_eq!((*result).flags, 0);
+        assert_eq!((*result).flags, crate::string::STRING_FLAG_WTF8_VALIDATED);
         assert_eq!(crate::json::str_from_header(result), Some(text.as_str()));
     }
 

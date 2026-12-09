@@ -55,7 +55,10 @@ fn receivers() -> (String, String) {
         .map(|i| format!("function r{i}(a: any) {{ return a + {i}; }}"))
         .collect::<Vec<_>>()
         .join("\n");
-    let list = (0..12).map(|i| format!("r{i}")).collect::<Vec<_>>().join(", ");
+    let list = (0..12)
+        .map(|i| format!("r{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
     (defs, list)
 }
 
@@ -69,7 +72,10 @@ fn f5_red_one_made_call_per_site() {
     let g = solved(&format!("{defs}\n{sites}\n"));
     let n = made(&g, crate::summary::MK_FN_CALL);
     assert!(n >= 4, "each site makes its call: {n}");
-    assert!(n <= 4, "one made call per site, not per (site, receiver): {n}");
+    assert!(
+        n <= 4,
+        "one made call per site, not per (site, receiver): {n}"
+    );
 }
 
 #[test]
@@ -82,10 +88,14 @@ fn f5_red_one_made_apply_per_site() {
     let g = solved(&format!("{defs}\n{sites}\n"));
     let n = made(&g, crate::summary::MK_FN_APPLY);
     assert!(n >= 4, "each site makes its call: {n}");
-    assert!(n <= 4, "one made call per site (one parameter count), not per receiver: {n}");
+    assert!(
+        n <= 4,
+        "one made call per site (one parameter count), not per receiver: {n}"
+    );
 }
 
-const KEEP: &str = "function gA() { return 1; }\nfunction gB() { return 2; }\nfunction gC() { return 3; }\n\
+const KEEP: &str =
+    "function gA() { return 1; }\nfunction gB() { return 2; }\nfunction gC() { return 3; }\n\
     function gD() { return 4; }\nfunction gE() { return 5; }\n\
     function one(a: any) { return a(); }\nfunction two(a: any, b: any) { return b(); }\n\
     function sp(...xs: any[]) { return xs[0](); }\n\
@@ -102,7 +112,10 @@ const KEEP: &str = "function gA() { return 1; }\nfunction gB() { return 2; }\nfu
 fn f5_keep_each_receiver_binds_its_own_parameters() {
     assert!(runs(KEEP, "one"), "receiver one runs");
     assert!(runs(KEEP, "two"), "receiver two runs");
-    assert!(runs(KEEP, "gA"), "call: the argument reaches one's parameter");
+    assert!(
+        runs(KEEP, "gA"),
+        "call: the argument reaches one's parameter"
+    );
 }
 
 #[test]

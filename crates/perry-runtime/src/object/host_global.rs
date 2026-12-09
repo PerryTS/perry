@@ -1,4 +1,17 @@
 //! The entered native realm owns its outer; these slots contain code only.
+mod binding_read;
+mod call;
+pub use binding_read::js_global_binding_probe;
+pub(crate) use call::{
+    call_enters_provider, call_function, initialize_native_binding, try_call_function,
+};
+#[cfg(test)]
+#[path = "host_global_binding_tests.rs"]
+mod binding_tests;
+#[cfg(test)]
+#[path = "host_global_hostcall_tests.rs"]
+mod hostcall_tests;
+
 use super::host_objects::HostObjectResult;
 use crate::gc::RuntimeHandleScope;
 type Provider = extern "C" fn() -> HostObjectResult;
@@ -6,6 +19,7 @@ type Invocation = extern "C" fn(u64, u64, *const u64, u32) -> HostObjectResult;
 type CodeGeneration = extern "C" fn(u32, u64) -> HostObjectResult;
 thread_local! {
     static GLOBAL: std::cell::Cell<Option<Provider>> = const { std::cell::Cell::new(None) };
+    static GLOBAL_OBJECT: std::cell::Cell<Option<Provider>> = const { std::cell::Cell::new(None) };
     static INVOCATION: std::cell::Cell<Option<Invocation>> = const { std::cell::Cell::new(None) };
     static CODE_GENERATION: std::cell::Cell<Option<CodeGeneration>> = const { std::cell::Cell::new(None) };
 }
@@ -27,6 +41,7 @@ macro_rules! install {
     };
 }
 install!(perry_host_global_install_v1, Provider, GLOBAL);
+install!(perry_host_global_object_install_v1, Provider, GLOBAL_OBJECT);
 install!(
     perry_host_function_invocation_install_v1,
     Invocation,
@@ -51,6 +66,21 @@ pub(crate) fn current() -> Option<f64> {
         "entered global must be a live native outer"
     );
     Some(f64::from_bits(result.bits))
+}
+
+/// The entered realm's [[GlobalObject]]: the global Environment Record's
+/// object record [[BindingObject]] (ES GlobalEnv; HTML: the inner Window, or
+/// a worker's WorkerGlobalScope). Identifier resolution through the global
+/// environment reads it, receiver included; `globalThis` stays [[GlobalThisValue]]
+/// (`current`). The provider is asked on every call: the slot holds code only.
+/// `None` when no provider is installed or no realm is entered (status 1): the
+/// caller then resolves on `current`, exactly as without the provider.
+pub(crate) fn binding_object() -> Option<f64> {
+    let provider = GLOBAL_OBJECT.with(|slot| slot.get())?;
+    let result = provider();
+    debug_assert_eq!(result.reserved, 0);
+    debug_assert!(result.status <= 1);
+    (result.status == 0).then(|| f64::from_bits(result.bits))
 }
 
 pub(crate) fn invoke_function(target: f64, receiver: f64, arguments: &[f64]) -> Result<f64, f64> {
@@ -80,7 +110,7 @@ pub(crate) fn invoke_function(target: f64, receiver: f64, arguments: &[f64]) -> 
     }
 }
 
-fn reject_codegen(kind: u32, function: u64) -> ! {
+pub(crate) fn reject_codegen(kind: u32, function: u64) -> ! {
     let callback = CODE_GENERATION.with(|slot| slot.get());
     let Some(callback) = callback else {
         super::throw_object_type_error(b"Native AOT renderer cannot generate code from strings");
@@ -165,10 +195,7 @@ pub(super) fn is_codegen_endpoint(closure: *const crate::closure::ClosureHeader)
         .is_some_and(|info| std::ptr::eq(info, &EVAL) || std::ptr::eq(info, &FUNCTION))
 }
 
-/// OrdinaryToPrimitive(value, string) on a host heap: [[Get]] `toString` then
-/// `valueOf` through the actual receiver and call the original method through
-/// the native invocation boundary (a clone would give a foreign callback the
-/// caller's allocation realm instead of its own). `None` for a non-object.
+/// OrdinaryToPrimitive(value, string) reads each method on the actual receiver.
 pub(crate) unsafe fn ordinary_to_primitive_string(value: f64) -> Option<f64> {
     if !crate::builtins::arithmetic::js_value_is_object(value)
         && super::class_ref_id(value).is_none()
@@ -190,10 +217,7 @@ pub(crate) unsafe fn ordinary_to_primitive_string(value: f64) -> Option<f64> {
             continue;
         }
         let _boundary = super::prototype_chain::UserCodeResolutionBoundary::enter();
-        let result = match invoke_function(method.get_nanbox_f64(), receiver.get_nanbox_f64(), &[]) {
-            Ok(value) => value,
-            Err(reason) => crate::exception::throw_open(reason),
-        };
+        let result = call_function(method.get_nanbox_f64(), receiver.get_nanbox_f64(), &[]);
         if !crate::builtins::arithmetic::js_value_is_object(result)
             && super::class_ref_id(result).is_none()
         {

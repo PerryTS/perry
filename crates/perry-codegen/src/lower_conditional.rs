@@ -348,6 +348,12 @@ pub(crate) fn lower_test(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             bit
         });
     }
+    // A tested binding is read only for its truthiness.
+    if let Expr::LocalGet(id) = expr {
+        return crate::expr::with_non_escaping_read(ctx, *id, |ctx| {
+            Ok(lower_expr_with_truthy(ctx, expr)?.1)
+        });
+    }
     Ok(lower_expr_with_truthy(ctx, expr)?.1)
 }
 

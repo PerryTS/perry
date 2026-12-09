@@ -18,9 +18,14 @@ const HEAD: &str = "function pick(x: any) { return x; }\n";
 
 /// The verdict of `r.key` with `r = expr` (`dv` a DataView, `s` a String).
 fn verdict_of(expr: &str, key: &str) -> String {
-    let src = format!(
+    verdict_with(expr, key, |s| s)
+}
+
+/// `verdict_of` with the program source passed through `wrap`.
+fn verdict_with(expr: &str, key: &str, wrap: fn(String) -> String) -> String {
+    let src = wrap(format!(
         "{HEAD}function f(dv: any, s: any) {{ const r: any = {expr}; return r.{key}; }}\nconsole.log(f(new DataView(new ArrayBuffer(16)), \"1\"));\n"
-    );
+    ));
     let pf = facts(&src);
     let at = src.find("const r").expect("marker") as u32;
     pf.sites
@@ -76,8 +81,10 @@ fn dataview_get_set_results() {
     reads(&[
         ("dv.getUint32(0, true)", "toFixed", true),
         ("dv.getFloat64(0)", "valueOf", true),
-        ("dv.getInt8(0)", "length", false),
-        ("dv.getBigInt64(0)", "toFixed", false),
+        // A Number: `length` is on no Number.prototype / Object.prototype
+        // member, the read is absent (10.1.8.1): OwnDataOrAbsent.
+        ("dv.getInt8(0)", "length", true),
+        ("dv.getBigInt64(0)", "toFixed", true),
     ]);
     check(&[
         ("new DataView(new ArrayBuffer(8)).getUint8(w);".into(), true),
@@ -120,9 +127,13 @@ fn global_functions() {
         ("decodeURI(s)", "length", true),
         ("atob(s)", "length", true),
         ("btoa(s)", "length", true),
-        ("pick(isFinite)(s)", "toFixed", false),
-        ("external()", "valueOf", false),
+        // A Boolean: Boolean.prototype has no `toFixed`, the read is
+        // absent: OwnDataOrAbsent.
+        ("pick(isFinite)(s)", "toFixed", true),
     ]);
+    // `external` (undeclared) is the unseen module's: its result is ⊤.
+    let v = verdict_with("external()", "valueOf", |s| unseen(&s));
+    assert!(v.starts_with("No("), "{v}");
     check(&[
         ("pick(parseInt)(w);".into(), true),
         ("pick(isNaN)(w);".into(), true),
@@ -138,7 +149,8 @@ fn primitive_constructors_called() {
     reads(&[
         ("pick(String)(s)", "length", true),
         ("pick(Number)(s)", "toFixed", true),
-        ("pick(Number)(s)", "length", false),
+        // A Number: no `length` on its family chain, absent.
+        ("pick(Number)(s)", "length", true),
     ]);
     check(&[
         ("pick(Boolean)(w);".into(), false),
@@ -157,7 +169,7 @@ fn number_and_string_statics() {
         ("String.fromCharCode(65)", "length", true),
         ("pick(String.fromCharCode)(65)", "length", true),
         ("String.raw({ raw: [s] } as any)", "length", true),
-        ("String.fromCharCode(65)", "toFixed", false),
+        ("String.fromCharCode(65)", "toFixed", true),
     ]);
     check(&[
         (

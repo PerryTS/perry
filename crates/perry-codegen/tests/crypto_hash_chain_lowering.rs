@@ -56,10 +56,12 @@ fn entry_opts() -> CompileOptions {
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
         imported_func_synthetic_arguments: std::collections::HashSet::new(),
+        imported_func_rest_and_arguments: std::collections::HashSet::new(),
         imported_func_return_types: std::collections::HashMap::new(),
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         program_has_worker: false,
         program_has_thread_agents: false,
         needs_stdlib: false,
@@ -231,7 +233,8 @@ fn hash_chain_lowers_to_frame_state_calls() {
 #[test]
 fn block_local_hmac_lowers_to_frame_state_calls() {
     let body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "h".to_string(),

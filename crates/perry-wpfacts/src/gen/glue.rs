@@ -51,6 +51,7 @@ impl<'a> Gen<'a> {
         accessor: bool,
         own: [Option<NodeId>; 2],
         kn: Option<NodeId>,
+        hidden: bool,
     ) {
         // The key `o` gains (`STAR_KEY`: a computed one), for the chain keys
         // a given prototype holds (`settle_native_given`).
@@ -65,6 +66,9 @@ impl<'a> Gen<'a> {
                 true => u32::MAX,
                 false => self.store_site(fx.module, fx.f, "defineProperty".into(), None, false),
             };
+            if hidden && !accessor {
+                self.m.hidden_data_defines.insert(site);
+            }
             let c = Cons::DefineAnyKey {
                 o,
                 key: kn,
@@ -76,8 +80,28 @@ impl<'a> Gen<'a> {
                 accessor,
                 desc: NO_NODE,
             };
-            for n in [o, kn, set] {
+            for n in [o, kn, get, set] {
                 self.m.cons(n, c);
+            }
+            // Rule U8-OWN: DefinePropertyOrThrow (20.1.2.4) makes an own key
+            // `kn` of `o` whose Get returns the descriptor's value, or what
+            // its getter returns (10.1.8.1 step 7). A copy reads enumerable
+            // keys only (7.3.25, 20.1.2.1, 20.1.2.3.1): a define with
+            // `enumerable: false` records none.
+            if !(hidden && !accessor) && crate::builtins::object_statics::u8own_rule() {
+                // An accessor's getter runs when a copy Gets the key, with
+                // `this` = the copied object (`Cons::OwnComputedKey`).
+                let (val, this) = match accessor {
+                    false => (v, NO_NODE),
+                    true => {
+                        let ret = self.tmp("define-getter-ret");
+                        let this = self.tmp("define-getter-this");
+                        let callee = self.tmp("define-getter-callee");
+                        self.m.getter_ret(get, this, ret, callee);
+                        (ret, this)
+                    }
+                };
+                self.m.cons(o, Cons::OwnComputedKey { key: kn, val, this });
             }
             return;
         }
@@ -108,7 +132,19 @@ impl<'a> Gen<'a> {
                 Some(s) => Key::Named(self.m.atom(s)),
                 None => Key::any(),
             };
-            self.store(fx, o, k, v, "defineProperty".into(), None, false);
+            let site = self.store_site(fx.module, fx.f, "defineProperty".into(), None, false);
+            if hidden {
+                self.m.hidden_data_defines.insert(site);
+            }
+            self.m.cons(
+                o,
+                Cons::Store {
+                    key: k,
+                    src: v,
+                    site,
+                    region: self.region(),
+                },
+            );
         }
         let ka = match &key {
             Some(s) => self.m.atom(s),
@@ -168,6 +204,7 @@ impl<'a> Gen<'a> {
                     site,
                     subj: NO_NODE,
                     region: self.region(),
+                    copy: None,
                 },
             );
         }
@@ -248,12 +285,12 @@ impl<'a> Gen<'a> {
         let (t, n) = self.bobj(mi, "Error");
         for k in ["message", "stack", "name"] {
             let a = self.m.atom(k);
-            let f = self.m.field(t, a);
+            let f = self.m.error_birth_field(t, a);
             self.m.add_prim(f, prim::STR);
         }
         if let Some(c) = cause {
             let a = self.m.atom("cause");
-            let f = self.m.field(t, a);
+            let f = self.m.error_birth_field(t, a);
             self.m.edge(c, f);
         }
         n
@@ -498,7 +535,7 @@ impl<'a> Gen<'a> {
                     );
                 }
                 let out = self.tmp("close");
-                self.m.edge(self.thrown, out);
+                self.m.edge(self.m.caught, out);
                 for a in args.iter().skip(1) {
                     self.m.edge(*a, out);
                 }

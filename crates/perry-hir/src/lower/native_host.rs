@@ -286,14 +286,14 @@ pub(crate) fn native_language_global_root(ctx: &LoweringContext, expression: &as
     }
 }
 
-pub(super) fn lower_new(
-    ctx: &mut LoweringContext,
-    new_expr: &ast::NewExpr,
-) -> Result<Option<Expr>> {
-    use super::expr_new::{lower_new_spread_args, lower_optional_args, peel_new_callee};
-    let callee_expr = peel_new_callee(&new_expr.callee);
-    let new_byte_offset = new_expr.span.lo.0;
-    let browser_constructor = match callee_expr {
+/// `new <callee>` constructs with the host realm's constructor: a global
+/// reference, a browser constructor name, an alias of one, or a member read
+/// rooted at the global environment. Such a `new` is the [[Construct]] of
+/// whatever value the callee reads, so it proves no Perry Web-class brand of
+/// its result: the host decides what it builds (Feather's `URL` is Blink's
+/// DOMURL). `callee` is the peeled callee of the `new`.
+pub(crate) fn host_constructs(ctx: &LoweringContext, callee: &ast::Expr) -> bool {
+    match callee {
         ast::Expr::Ident(ident) => {
             constructor_name(ident.sym.as_ref())
                 || global_reference(ctx, ident.sym.as_ref())
@@ -310,8 +310,38 @@ pub(super) fn lower_new(
             _ => false,
         },
         _ => false,
-    };
-    if browser_constructor {
+    }
+}
+
+/// The ECMA-262 constructors. A native host's realm shares Perry's language
+/// intrinsics (Date, the typed arrays, Set, the Error family, ...), so a
+/// construction through one of these names keeps its brand.
+fn language_constructor(name: &str) -> bool {
+    crate::ir::is_error_builtin_name(name)
+        || (crate::ir::is_other_builtin_constructor_name(name) && name != "URL")
+        || crate::ir::typed_array_kind_for_name(name).is_some()
+        || matches!(name, "WeakRef" | "FinalizationRegistry" | "Proxy")
+}
+
+/// `new <callee>` builds a host object: the host realm constructs it
+/// ([`host_constructs`]) and the callee names no ECMA-262 constructor, so the
+/// result carries no Perry Web-class brand (NH-NEW-BRAND).
+pub(crate) fn host_builds_web_object(ctx: &LoweringContext, callee: &ast::Expr) -> bool {
+    host_constructs(ctx, callee)
+        && match callee {
+            ast::Expr::Ident(ident) => !language_constructor(ident.sym.as_ref()),
+            _ => true,
+        }
+}
+
+pub(super) fn lower_new(
+    ctx: &mut LoweringContext,
+    new_expr: &ast::NewExpr,
+) -> Result<Option<Expr>> {
+    use super::expr_new::{lower_new_spread_args, lower_optional_args, peel_new_callee};
+    let callee_expr = peel_new_callee(&new_expr.callee);
+    let new_byte_offset = new_expr.span.lo.0;
+    if host_constructs(ctx, callee_expr) {
         // Preserve the actual callee, including a shadowed identifier or
         // getter, and evaluate it exactly once before all arguments.
         let callee = Box::new(lower_expr(ctx, callee_expr)?);
@@ -356,23 +386,35 @@ pub(super) fn lower_call(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Res
                         ast::MemberProp::Computed(key) => lower_expr(ctx, &key.expr)?,
                         ast::MemberProp::PrivateName(_) => unreachable!(),
                     };
-                    let mut arguments = Vec::with_capacity(call.args.len());
-                    for argument in &call.args {
-                        let value = lower_expr(ctx, &argument.expr)?;
-                        arguments.push(if argument.spread.is_some() {
-                            crate::ir::ArrayElement::Spread(value)
-                        } else {
-                            crate::ir::ArrayElement::Expr(value)
-                        });
-                    }
                     // Compiler-private operation, not a JS namespace. Codegen
                     // captures GetValue before arguments and preserves receiver.
+                    // `call` passes the arguments themselves; only a spread
+                    // argument needs the `apply` form's argument array.
+                    let (method, args) = if call.args.iter().any(|arg| arg.spread.is_some()) {
+                        let mut arguments = Vec::with_capacity(call.args.len());
+                        for argument in &call.args {
+                            let value = lower_expr(ctx, &argument.expr)?;
+                            arguments.push(if argument.spread.is_some() {
+                                crate::ir::ArrayElement::Spread(value)
+                            } else {
+                                crate::ir::ArrayElement::Expr(value)
+                            });
+                        }
+                        ("apply", vec![key, Expr::ArraySpread(arguments)])
+                    } else {
+                        let mut args = Vec::with_capacity(call.args.len() + 1);
+                        args.push(key);
+                        for argument in &call.args {
+                            args.push(lower_expr(ctx, &argument.expr)?);
+                        }
+                        ("call", args)
+                    };
                     return Ok(Some(Expr::NativeMethodCall {
                         module: "__perry_native_language".to_string(),
                         class_name: None,
                         object: Some(object),
-                        method: "apply".to_string(),
-                        args: vec![key, Expr::ArraySpread(arguments)],
+                        method: method.to_string(),
+                        args,
                         byte_offset: crate::lower::member_token(member),
                     }));
                 }
@@ -564,6 +606,67 @@ mod tests {
             ));
         }
     }
+    /// A call rooted at a global without a spread argument passes its
+    /// arguments in place (`call`), in source order after the key, for every
+    /// arity: no argument array. Any spread keeps the `apply` array form.
+    #[test]
+    fn native_host_fixed_arity_member_calls_pass_arguments_in_place() {
+        for callee in [
+            "Math.min",
+            "Object.entries",
+            "Array.isArray",
+            "document.createElement",
+            "globalThis.probe.m",
+            "console.log",
+        ] {
+            for arity in 0..=9 {
+                let list: Vec<String> = (0..arity).map(|i| format!("\"a{i}\"")).collect();
+                let module = lowered(&format!("return {callee}({});", list.join(", ")));
+                let Expr::NativeMethodCall {
+                    module,
+                    method,
+                    object,
+                    args,
+                    ..
+                } = returned(&module)
+                else {
+                    panic!("{callee}/{arity}: lost the member call")
+                };
+                assert_eq!(module, "__perry_native_language");
+                assert_eq!(method, "call", "{callee}/{arity}");
+                assert!(object.is_some());
+                assert_eq!(args.len(), arity + 1, "{callee}/{arity}");
+                assert!(!args.iter().any(|a| matches!(a, Expr::ArraySpread(_))));
+                for (i, argument) in args[1..].iter().enumerate() {
+                    assert!(
+                        matches!(argument, Expr::String(s) if *s == format!("a{i}")),
+                        "{callee}/{arity}: argument {i} = {argument:?}"
+                    );
+                }
+            }
+            let module = lowered(&format!("return {callee}(first(), ...second());"));
+            assert!(
+                matches!(returned(&module), Expr::NativeMethodCall { method, args, .. }
+                    if method == "apply" && matches!(args.as_slice(), [_, Expr::ArraySpread(_)])),
+                "{callee}: spread lost the array form"
+            );
+        }
+        // A computed key is the first operand, before the arguments.
+        let module = lowered("return Math[first()](second(), third());");
+        assert!(
+            matches!(returned(&module), Expr::NativeMethodCall { method, args, .. }
+                if method == "call" && args.len() == 3 && !matches!(args[0], Expr::String(_))),
+            "{:?}",
+            returned(&module)
+        );
+        // A bare global call and `new` on a global member keep their own forms.
+        let module = lowered("return parseInt(first(), 10);");
+        assert!(matches!(returned(&module), Expr::Call { callee, args, .. }
+            if is_global_reference(callee, "parseInt") && args.len() == 2));
+        let module = lowered("return new Intl.Collator(first());");
+        assert!(matches!(returned(&module), Expr::NewDynamic { .. }));
+    }
+
     #[test]
     fn native_host_primitive_calls_and_namespace_calls_read_the_realm() {
         for name in ["String", "Number", "Boolean"] {
@@ -787,6 +890,60 @@ mod tests {
                 "{callee}: {:?}",
                 returned(&module)
             );
+        }
+    }
+
+    fn go_body(module: &Module) -> String {
+        let go = module.functions.iter().find(|f| f.name == "go").unwrap();
+        format!("{:?}", go.body)
+    }
+
+    /// NH-NEW-BRAND: the host realm's ECMA-262 intrinsics are Perry's own.
+    #[test]
+    fn native_host_ecma_constructions_keep_their_types() {
+        let module = lowered("const s = new Set(); const a = new Uint8Array(first()); return s.size + a.length;");
+        let text = go_body(&module);
+        assert!(text.contains("Generic { base: \"Set\""), "{text}");
+        assert!(text.contains("Named(\"Uint8Array\")"), "{text}");
+    }
+
+    /// NH-NEW-BRAND: a `new` of a host Web constructor builds the host's
+    /// object (Feather's `URL` is Blink's DOMURL), so neither the bound local
+    /// nor the immediate receiver is Perry's URL / URLPattern / TextEncoder:
+    /// members are the ordinary Get/Set/Call, never a Perry Web intrinsic.
+    #[test]
+    fn native_host_web_constructions_carry_no_perry_brand() {
+        for body in [
+            "const u = new URL(first()); u.search = \"\"; u.searchParams.set(\"a\", second()); return u.toString();",
+            "const u = new URL(first()); return u.href + u.toJSON();",
+            "return new URL(first()).toString();",
+            "new URL(first()).search = second(); return 0;",
+            "const u = new globalThis.URL(first()); return u.toString();",
+            "const U = globalThis.URL; const u = new U(first()); u.hash = \"\"; return u.toString();",
+            "const p = new URLSearchParams(first()); return p.size + p.toString();",
+            "const e = new TextEncoder(); return e.encode(first());",
+            "const d = new TextDecoder(); return d.decode(first());",
+            "return new URLPattern(first()).test(second());",
+            "const ev = new CustomEvent(first()); return ev.detail;",
+            "const x = new DOMException(first()); return x.name;",
+        ] {
+            let module = lowered(body);
+            let text = go_body(&module);
+            assert!(text.contains("NewDynamic"), "{body}: {text}");
+            for perry_web in [
+                "Url",
+                "TextEncoderNew",
+                "TextEncoderEncode",
+                "TextDecoderNew",
+                "TextDecoderDecode",
+                "Named(\"URL",
+                "Named(\"TextEncoder",
+                "Named(\"TextDecoder",
+                "Named(\"CustomEvent",
+                "Named(\"DOMException",
+            ] {
+                assert!(!text.contains(perry_web), "{body}: {perry_web} in {text}");
+            }
         }
     }
 }

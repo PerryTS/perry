@@ -183,7 +183,6 @@ pub(crate) fn native_namespace_prop_override_store(module: &str, prop: &str, val
                 *slot = value.to_bits();
             }
         });
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     }
     NATIVE_NAMESPACE_PROP_OVERRIDES.with(|m| {
         m.borrow_mut().insert(key, value.to_bits());
@@ -375,7 +374,6 @@ pub(crate) fn publish_worker_messaging_constructor(
     NATIVE_CALLABLE_EXPORTS.with(|cache| {
         cache.borrow_mut().insert(key, value.to_bits());
     });
-    crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
 }
 
 pub(crate) fn worker_messaging_constructor_value(module: &str, property: &str) -> Option<f64> {
@@ -651,7 +649,6 @@ pub(crate) fn buffer_pool_size() -> f64 {
 
 pub(crate) fn set_buffer_pool_size(value: f64) {
     BUFFER_POOL_SIZE_BITS.with(|slot| slot.set(value.to_bits()));
-    crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     let constructor = BUFFER_CONSTRUCTOR_VALUE.with(Cell::get);
     if constructor != 0 {
         crate::closure::closure_set_dynamic_prop(
@@ -729,35 +726,40 @@ unsafe fn nm_ee_dynamic_super(
 ) -> Option<f64> {
     let (module, method) = bound_native_callable_module_and_method(func_value)?;
     let module = module.trim_start_matches("node:");
-    // #10430: legacy `Stream` is `function Stream(opts) { EE.call(this, opts) }`.
-    if (module == "events" && (method == "EventEmitter" || method == "EventEmitterAsyncResource"))
-        || (module == "stream" && method == "Stream")
-    {
-        let this_val = this.as_f64();
-        if crate::value::JSValue::from_bits(this_val.to_bits()).is_pointer() {
-            if method == "EventEmitterAsyncResource" {
-                let options = if !args_ptr.is_null() && args_len > 0 {
-                    *args_ptr
-                } else {
-                    f64::from_bits(crate::value::TAG_UNDEFINED)
-                };
-                return Some(
-                    crate::node_stream::js_event_emitter_async_resource_subclass_init(
-                        this_val, options,
-                    ),
-                );
-            }
-            let options = if !args_ptr.is_null() && args_len > 0 {
-                *args_ptr
-            } else {
-                f64::from_bits(crate::value::TAG_UNDEFINED)
-            };
-            return Some(crate::node_stream::js_event_emitter_subclass_init(
-                this_val, options,
-            ));
+    let options = || {
+        if args_ptr.is_null() || args_len == 0 {
+            f64::from_bits(crate::value::TAG_UNDEFINED)
+        } else {
+            *args_ptr
         }
+    };
+    let receiver = this.as_f64();
+    match (module, method.as_str()) {
+        ("events", "init") => Some(crate::node_stream::event_emitter_init(receiver, options())),
+        ("events", "EventEmitter") => Some(crate::node_stream::js_event_emitter_subclass_init(
+            receiver,
+            options(),
+        )),
+        ("events", "EventEmitterAsyncResource")
+            if crate::value::JSValue::from_bits(receiver.to_bits()).is_pointer() =>
+        {
+            Some(
+                crate::node_stream::js_event_emitter_async_resource_subclass_init(
+                    receiver,
+                    options(),
+                ),
+            )
+        }
+        ("stream", "Stream")
+            if crate::value::JSValue::from_bits(receiver.to_bits()).is_pointer() =>
+        {
+            Some(crate::node_stream::js_event_emitter_subclass_init(
+                receiver,
+                options(),
+            ))
+        }
+        _ => None,
     }
-    None
 }
 
 unsafe fn nm_bind_method_ops(obj_value: f64, name_ptr: *const u8, name_len: usize) -> f64 {
@@ -875,6 +877,12 @@ pub extern "C" fn js_create_native_module_namespace(
 
     // Return as NaN-boxed pointer
     let value = crate::value::js_nanbox_pointer(obj as i64);
+    #[cfg(unix)]
+    let value = if module_name == "cluster.default" && crate::cluster::is_cluster_worker() {
+        crate::cluster::listen_index::initialize_module(value)
+    } else {
+        value
+    };
     if module_name == "module" {
         crate::object::js_object_seal(value);
     }
@@ -1226,7 +1234,6 @@ fn native_module_export_value(module: f64, property: f64, observe_namespace_writ
     NATIVE_ESM_EXPORT_VALUES.with(|values| {
         values.borrow_mut().insert(key, value.to_bits());
     });
-    crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     value
 }
 
@@ -1331,7 +1338,6 @@ pub extern "C" fn js_module_sync_builtin_esm_exports() -> f64 {
         NATIVE_ESM_EXPORT_VALUES.with(|values| {
             values.borrow_mut().insert(key.clone(), value.to_bits());
         });
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     }
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
@@ -1418,6 +1424,8 @@ pub extern "C" fn js_native_module_bind_method(
 }
 
 mod class_method_bind;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_method;
 use class_method_bind::build_bound_method_closure_with_private_brand;
 pub use class_method_bind::{
     js_class_method_bind, js_class_method_bind_by_id, js_class_method_snapshot_bind,
@@ -1497,9 +1505,6 @@ pub(crate) fn build_symbol_bound_method_closure(
     };
     closure_handle.with_mut_ptr::<crate::closure::ClosureHeader, _>(|closure| {
         set_bound_native_closure_metadata(closure, display_name, spec_length)
-    });
-    closure_handle.with_mut_ptr::<crate::closure::ClosureHeader, _>(|closure| {
-        crate::gc::runtime_write_barrier_root_raw_ptr(closure as *const u8)
     });
     closure_handle.with_mut_ptr::<crate::closure::ClosureHeader, _>(|closure| {
         crate::value::js_nanbox_pointer(closure as i64)

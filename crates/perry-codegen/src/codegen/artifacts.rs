@@ -47,6 +47,7 @@ pub(super) fn emit_module_artifacts(
         is_entry_module,
         non_entry_module_prefixes,
         output_type,
+        permanent_image,
         realm_reach,
         module_prefix,
         class_table,
@@ -490,6 +491,12 @@ pub(super) fn emit_module_artifacts(
         opts.is_entry_module,
         hir.has_top_level_await,
         cross_module.program_has_tla,
+        super::entry::is_native_worker_image(
+            llmod,
+            hir,
+            opts.is_entry_module,
+            opts.non_entry_module_prefixes.is_empty(),
+        ),
         &cross_module.module_deferred_readiness,
     );
     let mut namespace_key_globals: Vec<(String, usize)> = Vec::new();
@@ -677,6 +684,7 @@ pub(super) fn emit_module_artifacts(
         closure_rest_params,
         cross_module,
         opts.output_type,
+        permanent_image,
         &namespace_key_globals,
         realm_reach,
     )
@@ -732,7 +740,7 @@ pub(super) fn emit_module_artifacts(
         strings,
         hir,
         module_prefix,
-        output_type,
+        permanent_image,
         &cross_module.program_layouts,
         is_entry_module,
         &cross_module.namespace_entries,
@@ -740,7 +748,7 @@ pub(super) fn emit_module_artifacts(
     );
     // Object model step 3 (§3.6): publish the program's shadow names.
     if opts.is_entry_module {
-        crate::layout_desc::emit_shadow_names(llmod, strings, output_type);
+        crate::layout_desc::emit_shadow_names(llmod, strings, permanent_image);
     }
 
     // After all user code is lowered, the string pool's contents are final.
@@ -1116,30 +1124,6 @@ pub(super) fn emit_module_artifacts(
     let class_source_text = class_source_elided
         .as_ref()
         .unwrap_or(&hir.class_source_text);
-    let native_definitions: Vec<(String, perry_hir::NativeFunctionSource, String)> = {
-        #[cfg(feature = "native-frontend-host")]
-        {
-            super::native_compiled_module::callable_entries(
-                llmod,
-                hir,
-                module_prefix,
-                &func_names,
-                materialized_closure_ids.iter().copied(),
-            )
-            .into_iter()
-            .filter_map(|(id, symbol)| {
-                hir.native_function_sources.get(&id).map(|source| {
-                    let display = super::native_compiled_module::definition_display_name(hir, id);
-                    (symbol, source.clone(), display)
-                })
-            })
-            .collect()
-        }
-        #[cfg(not(feature = "native-frontend-host"))]
-        {
-            Vec::new()
-        }
-    };
     #[cfg(feature = "native-frontend-host")]
     for (id, symbol) in super::native_compiled_module::callable_entries(
         llmod,
@@ -1161,7 +1145,7 @@ pub(super) fn emit_module_artifacts(
         strings,
         module_prefix,
         agent_strings_tls,
-        output_type,
+        permanent_image,
         class_keys_init_data,
         class_header_image_inits,
         &cross_module.class_birth_reps,
@@ -1192,9 +1176,27 @@ pub(super) fn emit_module_artifacts(
         &user_fn_wrapper_strict,
         &user_fn_display_names,
         &user_fn_source,
-        &native_definitions,
         &super::fresh_class_templates::fresh_class_templates(hir),
     );
+    #[cfg(feature = "native-frontend-host")]
+    {
+        // Method function objects hold the closure-convention entries emitted by the string pool.
+        let definitions = super::native_compiled_module::callable_entries(
+            llmod,
+            hir,
+            module_prefix,
+            &func_names,
+            materialized_closure_ids.iter().copied(),
+        )
+        .into_iter()
+        .filter_map(|(id, symbol)| {
+            let source = hir.native_function_sources.get(&id)?;
+            let name = super::native_compiled_module::definition_display_name(hir, id);
+            Some((symbol, source.clone(), name))
+        })
+        .collect::<Vec<_>>();
+        super::string_pool::native_definitions::attach(llmod, module_prefix, &definitions);
+    }
     progress.checkpoint("string pool and registration initializer");
 
     crate::expr::class_first_evaluation::emit_flag_globals(

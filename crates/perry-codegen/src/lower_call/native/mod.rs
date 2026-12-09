@@ -72,6 +72,61 @@ fn nanbox_bool_literal(value: bool) -> String {
     }))
 }
 
+/// `__perry_native_language.call(receiver, key, a0..an)`: GetValue of
+/// `receiver[key]` before the arguments (observable getters keep their
+/// order), then `Call(f, receiver, a0..an)` with the arguments passed in place
+/// (`js_native_language_call`), not through an argument array.
+#[cfg(feature = "native-frontend-host")]
+fn native_language_call(
+    ctx: &mut FnCtx<'_>,
+    receiver: &Expr,
+    key: &Expr,
+    arguments: &[Expr],
+) -> Result<String> {
+    crate::rooting::with_rooted_group(ctx, 3 + arguments.len(), |ctx, group| {
+        let receiver_index = group.lower(ctx, receiver, true)?;
+        let key_index = group.lower(ctx, key, true)?;
+        let receiver_value = group.reread(ctx, receiver_index)?;
+        let key_value = group.reread(ctx, key_index)?;
+        let function = ctx.block().call(
+            DOUBLE,
+            "js_dyn_index_get",
+            &[(DOUBLE, &receiver_value), (DOUBLE, &key_value)],
+        );
+        let function = group.adopt_emitted(ctx, crate::rooting::Repr::Boxed, &function, true);
+        let mut indices = Vec::with_capacity(arguments.len());
+        for argument in arguments {
+            indices.push(group.lower(ctx, argument, true)?);
+        }
+        let function_value = group.reread_emitted(ctx, function);
+        let receiver_value = group.reread(ctx, receiver_index)?;
+        let (argv, argc) = if indices.is_empty() {
+            ("null".to_string(), "0".to_string())
+        } else {
+            // An entry alloca cannot grow the stack on each loop iteration.
+            let buffer = ctx.func.alloca_entry_array(DOUBLE, indices.len());
+            for (position, index) in indices.iter().enumerate() {
+                let value = group.reread(ctx, *index)?;
+                let slot = ctx
+                    .block()
+                    .gep(DOUBLE, &buffer, &[(I64, &position.to_string())]);
+                ctx.block().store(DOUBLE, &value, &slot);
+            }
+            (buffer, indices.len().to_string())
+        };
+        Ok(ctx.block().call(
+            DOUBLE,
+            "js_native_language_call",
+            &[
+                (DOUBLE, &function_value),
+                (DOUBLE, &receiver_value),
+                (PTR, &argv),
+                (I64, &argc),
+            ],
+        ))
+    })
+}
+
 pub(crate) fn lower_native_method_call(
     ctx: &mut FnCtx<'_>,
     module: &str,
@@ -103,10 +158,18 @@ pub(crate) fn lower_native_method_call(
     }
     #[cfg(feature = "native-frontend-host")]
     if module == "__perry_native_language" {
-        if method != "apply" || class_name.is_some() || args.len() != 2 {
+        let valid = match method {
+            "apply" => args.len() == 2,
+            "call" => !args.is_empty(),
+            _ => false,
+        };
+        if !valid || class_name.is_some() {
             bail!("Invalid native language member call");
         }
         let receiver = object.ok_or_else(|| anyhow::anyhow!("Missing language receiver"))?;
+        if method == "call" {
+            return native_language_call(ctx, receiver, &args[0], &args[1..]);
+        }
         return crate::rooting::with_rooted_group(ctx, 3, |ctx, group| {
             let receiver_index = group.lower(ctx, receiver, true)?;
             let key_index = group.lower(ctx, &args[0], true)?;
@@ -694,3 +757,6 @@ mod fs_stream_list_tests {
         assert_eq!(arms, listed);
     }
 }
+
+#[cfg(all(test, feature = "native-frontend-host"))]
+mod language_call_tests;

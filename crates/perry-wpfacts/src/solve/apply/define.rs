@@ -27,6 +27,8 @@ impl Model {
                     } else if builtins::global_object(self, t) && !self.unit_mode {
                         self.delete_global_key(t, key);
                     } else {
+                        // HOSTINDEX: a legacy platform object's named deleter.
+                        crate::host::legacy::delete(self, t, Some(key));
                         self.mark_hard(t, Hard::E7Delete, reason);
                     }
                 }
@@ -47,7 +49,22 @@ impl Model {
                     if kind == Hard::E5DefineProperty && self.is_marker(t) {
                         self.note_marker_define(t, None, false);
                     }
-                    self.mark_hard(t, kind, reason);
+                    // HOSTINDEX: a computed delete may name a supported name.
+                    if kind == Hard::E7Delete && t != TOP {
+                        crate::host::legacy::delete(self, t, None);
+                    }
+
+                    // SETPROTO-NOSEED: a prototype change
+                    // (`Object.setPrototypeOf`, `Reflect.setPrototypeOf`, a
+                    // `__proto__` set, a Proxy forwarding the trap) is
+                    // OrdinarySetPrototypeOf (ECMA-262 10.1.2): it sets
+                    // [[Prototype]] and writes no own property, so no field
+                    // of `t` is written by unknown code (`hard_unseeded`);
+                    // the new chain is the `ProtoFrom` the same operation
+                    // records. `PERRY_FACTS_E6NOSEED=0`: off.
+                    let seed = kind != Hard::E6SetPrototypeOf
+                        || std::env::var("PERRY_FACTS_E6NOSEED").as_deref() == Ok("0");
+                    self.mark_hard_as(t, kind, reason, seed);
                 }
             }
             Cons::Miss { key } => {
@@ -75,6 +92,22 @@ impl Model {
                     // is the class's: E5 HARD, as any defineProperty was. (On
                     // another unit's layout the accessor is beyond its contract
                     // in any case: the census breaks it.)
+                    //
+                    // Rule D3: an ACCESSOR descriptor under a named key
+                    // (`data` false: its keys are get / set / enumerable /
+                    // configurable only, `accessor_desc`) creates or replaces
+                    // that one own property (ECMA-262 20.1.2.4 -> 7.3.8 ->
+                    // 10.1.6.3 ValidateAndApplyPropertyDescriptor: step 2 for
+                    // an absent key, steps 6-9 for a present one; only the
+                    // target's own entry for `key` changes) and writes no
+                    // other key. Its get / set are installed under `key` by
+                    // `Cons::Accessor` (`AccessorInstall`; an unknown function
+                    // as the opaque accessor group), so a read of the key sees
+                    // what the getter returns, and a data value the key held
+                    // before stays in the field, a superset. So, as under D1:
+                    // HARD without the unknown write of every field
+                    // (`seed_hard_fields`), which put every primitive into the
+                    // any-key field and through it into every named one.
                     match self.toks[t as usize] {
                         //
                         // Rule D2: a DATA descriptor under a named key the
@@ -121,10 +154,10 @@ impl Model {
                                         ks.push(key);
                                     }
                                 }
-                            } else if data {
-                                self.mark_hard_as(t, Hard::E5DefineProperty, reason, false);
                             } else {
-                                self.mark_hard(t, Hard::E5DefineProperty, reason);
+                                // Rules D1 / D3: the define writes `key`
+                                // alone (no unknown write of any field).
+                                self.mark_hard_as(t, Hard::E5DefineProperty, reason, false);
                             }
                         }
                         // A prototype holds no instance's slots: a key it has
@@ -147,16 +180,44 @@ impl Model {
                         // that one object and no other (rule D1): the
                         // lookups passing it see the write under its
                         // identity (`intrinsic_miss_on`); its get/set are
-                        // installed by `Cons::Accessor`.
+                        // installed by `Cons::Accessor`. A data descriptor's
+                        // value is the store `define_by_data` emits beside
+                        // this definition (`note_native_data_write` of what
+                        // it stored): no value the solver does not name.
                         _ if builtins::realm_proto_of(self, t).is_some() => {
-                            let k = Some(Key::Named(key));
-                            builtins::note_native_data_write(
-                                self,
-                                t,
-                                k,
-                                "E5 Object.defineProperty",
-                                builtins::WriteValue::Opaque,
-                            );
+                            if !data {
+                                let k = Some(Key::Named(key));
+                                builtins::note_native_data_write(
+                                    self,
+                                    t,
+                                    k,
+                                    "E5 Object.defineProperty",
+                                    builtins::WriteValue::Opaque,
+                                );
+                            }
+                            self.virt_revoke(t, Some(key));
+                            self.reshape(Some(key));
+                        }
+                        // PROCON7: a DATA descriptor under a NAMED key of a
+                        // builtin prototype taken as a value (a `NativeProto`
+                        // token the realm does not declare whole, e.g.
+                        // `Date.prototype`) creates or replaces that one own
+                        // property (ECMA-262 20.1.2.4 -> 7.3.8 -> 10.1.6.3
+                        // ValidateAndApplyPropertyDescriptor) with the
+                        // descriptor's [[Value]], or keeps the value it held
+                        // when the descriptor has none (step 5 / 10.1.6.3
+                        // 2.c.i: `undefined` for a new key). That value is
+                        // the store `define_by_data` emits beside this
+                        // definition, which records it as the key's written
+                        // value (`note_native_data_write`, through the
+                        // collapsed `ObjectProto` as well); the lookups keep
+                        // the intrinsic's own value beside it. No other key
+                        // is written and no accessor is installed (rule D1),
+                        // so no any-key write of the prototype (`mark_hard`).
+                        TokKind::NativeProto(..)
+                            if data && !crate::solve::numeric_key(&self.atoms[key as usize]) =>
+                        {
+                            self.enum_lost_widen(t);
                             self.virt_revoke(t, Some(key));
                             self.reshape(Some(key));
                         }
@@ -194,8 +255,13 @@ impl Model {
                         // DECISIONS 242(1) (an accessor under any key) is a
                         // computed key: `Cons::Hard` E5 (`mark_hard`).
                         TokKind::ObjectProto => {
-                            let k = Some(Key::Named(key));
-                            builtins::note_native_write(self, t, k, "E5 Object.defineProperty");
+                            // A data descriptor's value is the store
+                            // `define_by_data` emits beside this definition
+                            // (PROCON7, as on a native prototype above).
+                            if !data {
+                                let k = Some(Key::Named(key));
+                                builtins::note_native_write(self, t, k, "E5 Object.defineProperty");
+                            }
                             self.virt_revoke(t, Some(key));
                             self.reshape(Some(key));
                             if let Some(s) = self.shared_of(t) {
@@ -219,10 +285,46 @@ impl Model {
                         _ if builtins::global_object(self, t) && !self.unit_mode => {
                             self.virt_revoke(t, Some(key));
                         }
-                        // A data descriptor under this NAMED key writes that
-                        // key alone (rule D1): HARD, no unknown write of any
-                        // other field (`mark_hard_as`).
-                        _ => self.mark_hard_as(t, Hard::E5DefineProperty, reason, !data),
+                        // A NAMED key on a builtin namespace object
+                        // (`console`, `Math`: an ordinary object of the
+                        // realm) creates or replaces that one own property
+                        // (20.1.2.4 -> 7.3.8 -> 10.1.6.3) and writes no other
+                        // key (rule D1; React's `disableLogs`:
+                        // `Object.defineProperties(console, { log: props })`).
+                        // A data descriptor's value is the named store
+                        // `define_by_data` emits beside this definition,
+                        // which records it as the key's written value
+                        // (`note_native_data_write`); an accessor's get / set
+                        // are installed under the key by `Cons::Accessor`,
+                        // recorded here as that one key written by a value
+                        // the solver does not name. A define the realm
+                        // refuses (a non-configurable key: TypeError) writes
+                        // nothing: the recorded write is a superset.
+                        // Rule D3 on a builtin prototype the realm does not
+                        // declare whole (an ACCESSOR descriptor under a
+                        // NAMED key; a data one is PROCON7 above): that one
+                        // key, as on a namespace (`Error.captureStackTrace(
+                        // Array.prototype)` installs its `stack` getter).
+                        TokKind::Builtin(_) | TokKind::NativeProto(..)
+                            if !self.unit_mode
+                                && !crate::solve::numeric_key(&self.atoms[key as usize]) =>
+                        {
+                            if !data {
+                                builtins::note_native_write(
+                                    self,
+                                    t,
+                                    Some(Key::Named(key)),
+                                    "E5 Object.defineProperty",
+                                );
+                            }
+                            self.enum_lost_widen(t);
+                            self.virt_revoke(t, Some(key));
+                            self.reshape(Some(key));
+                        }
+                        // A descriptor under this NAMED key writes that key
+                        // alone (rules D1, D3): HARD, no unknown write of any
+                        // field (`mark_hard_as`).
+                        _ => self.mark_hard_as(t, Hard::E5DefineProperty, reason, false),
                     }
                 }
             }
@@ -232,6 +334,8 @@ impl Model {
                 value,
                 site,
                 reason,
+                got,
+                this,
             } => {
                 // A string's own values are its characters.
                 if prim & prim::STR != 0 {
@@ -239,7 +343,7 @@ impl Model {
                     self.define_any_on(o, descs, value, site, reason);
                 }
                 for &t in toks {
-                    self.define_all(t, o, descs, value, site, reason);
+                    self.define_all(t, o, descs, value, site, reason, [got, this]);
                 }
             }
             Cons::DefineDesc {
@@ -295,11 +399,17 @@ impl Model {
                     match self.toks[t as usize] {
                         // A function handed to a reflecting runtime helper:
                         // it may be called back with anything.
-                        TokKind::Func(_, _) if proto == Protocol::Any => self.escape(t, reason),
+                        TokKind::Func(_, _)
+                            if matches!(proto, Protocol::Any | Protocol::Callback) =>
+                        {
+                            self.escape(t, reason)
+                        }
                         // A bound function: the call runs its target's
                         // [[Call]] (`Cons::BoundCall` on the target node);
                         // its other keys are the touch of the bound value.
-                        TokKind::Bound(b) if proto == Protocol::Any => {
+                        TokKind::Bound(b)
+                            if matches!(proto, Protocol::Any | Protocol::Callback) =>
+                        {
                             let target = self.bound[b as usize].0;
                             self.bound_call(target, t, reason);
                             self.implicit(t, reason, proto, region);

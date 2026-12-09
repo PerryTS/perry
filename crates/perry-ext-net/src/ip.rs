@@ -1,83 +1,20 @@
-//! `net.isIP` / `isIPv4` / `isIPv6` (issue #811) + the Happy-Eyeballs
-//! auto-select-family default accessors. Pure string/global-flag helpers
-//! with no socket state. Split out of `lib.rs` (#1852) to keep that file
+//! The address classifier sockets use (`net.isIP` itself is the runtime's,
+//! `perry_runtime::net_validate`) + the Happy-Eyeballs auto-select-family
+//! default accessors. Pure string/global-flag helpers with no socket state. Split out of `lib.rs` (#1852) to keep that file
 //! under the 2000-line gate.
 
-use crate::string_from_header_i64;
 use perry_ffi::JsValue;
 
 unsafe extern "C" {
+    fn js_net_classify_ip(text: *const u8, len: usize) -> i32;
     fn js_net_validate_default_auto_select_family(value: f64) -> i32;
     fn js_net_validate_default_auto_select_family_attempt_timeout(value: f64) -> i32;
 }
 
-/// Issue #811 — `net.isIP(s)` returns 0/4/6 (number).
+/// The address class of `s` (0, 4 or 6): the runtime's, which `net.isIP`
+/// reports (perry-runtime net_validate.rs `classify_ip`).
 pub(crate) fn classify_ip(s: &str) -> i32 {
-    if is_ipv4_str(s) {
-        4
-    } else if is_ipv6_str(s) {
-        6
-    } else {
-        0
-    }
-}
-
-fn is_ipv4_str(s: &str) -> bool {
-    s.parse::<std::net::Ipv4Addr>().is_ok()
-}
-
-fn is_ipv6_str(s: &str) -> bool {
-    if s.contains('[') || s.contains(']') {
-        return false;
-    }
-    let address = match s.split_once('%') {
-        Some((address, zone)) => {
-            if zone.is_empty()
-                || zone.contains('%')
-                || !zone
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b':'))
-            {
-                return false;
-            }
-            address
-        }
-        None => s,
-    };
-    address.parse::<std::net::Ipv6Addr>().is_ok()
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_is_ip(s_ptr: i64) -> f64 {
-    unsafe {
-        let kind = match string_from_header_i64(s_ptr) {
-            Some(s) => classify_ip(&s),
-            None => 0,
-        };
-        f64::from_bits(JsValue::from_number(kind as f64).0)
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_is_ipv4(s_ptr: i64) -> f64 {
-    unsafe {
-        let is = match string_from_header_i64(s_ptr) {
-            Some(s) => is_ipv4_str(&s),
-            None => false,
-        };
-        f64::from_bits(JsValue::from_bool(is).0)
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_is_ipv6(s_ptr: i64) -> f64 {
-    unsafe {
-        let is = match string_from_header_i64(s_ptr) {
-            Some(s) => is_ipv6_str(&s),
-            None => false,
-        };
-        f64::from_bits(JsValue::from_bool(is).0)
-    }
+    unsafe { js_net_classify_ip(s.as_ptr(), s.len()) }
 }
 
 // Happy-Eyeballs (auto-select-family) defaults. Process-wide globals

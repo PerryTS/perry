@@ -45,8 +45,8 @@ impl PendingOldUnregister {
         // object, the batched removal below would not find it, and the page's
         // `allocated_bytes`/`object_count` would keep counting it.
         #[cfg(test)]
-        let expand = super::super::mark::block_skip::sabotage::get()
-            & super::super::mark::block_skip::sabotage::FORGET_RUN_EXPANSION
+        let expand = super::dead_blocks::sabotage::get()
+            & super::dead_blocks::sabotage::FORGET_RUN_EXPANSION
             == 0;
         #[cfg(not(test))]
         let expand = true;
@@ -63,9 +63,8 @@ impl PendingOldUnregister {
                 self.expanded_pages = pages;
             }
         }
-        (*header).obj_type = 0;
-        (*header).gc_flags = 0;
-        (*header)._reserved = 0;
+        // The bits of the queued objects are dropped as runs by `flush`.
+        super::invalidate_dead_old_header_fields(header);
         self.dead.push((header as usize, total_size));
         if self.dead.len() >= FLUSH_AT {
             self.flush();
@@ -84,6 +83,7 @@ impl PendingOldUnregister {
         if self.dead.is_empty() {
             return;
         }
+        super::clear_dead_old_bits(&self.dead);
         crate::arena::unregister_old_objects_batch(&self.dead, &mut self.scratch);
         self.dead.clear();
     }

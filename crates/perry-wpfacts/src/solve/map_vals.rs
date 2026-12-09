@@ -80,7 +80,7 @@ impl Model {
             let fa = self.field_any(t);
             self.edge(fa, v);
         }
-        let a = self.atom(MAP_KEYS);
+        let a = self.internal_atom(MAP_KEYS);
         if let Some(&k) = self.fields.get(&(t, a)) {
             let fa = self.field_any(t);
             self.edge(fa, k);
@@ -95,7 +95,7 @@ impl Model {
         if !self.map_values {
             return self.field_any(t);
         }
-        let a = self.atom(MAP_KEYS);
+        let a = self.internal_atom(MAP_KEYS);
         let fresh = !self.fields.contains_key(&(t, a));
         let n = self.field(t, a);
         if fresh && !self.map_closed.contains(&t) {

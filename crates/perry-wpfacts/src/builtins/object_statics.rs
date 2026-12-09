@@ -49,6 +49,7 @@ pub(crate) fn descriptor_reads(
             Cons::Load {
                 key: Key::Named(a),
                 dst: v,
+                region: m.thrown,
             },
         );
         match name {
@@ -59,6 +60,34 @@ pub(crate) fn descriptor_reads(
         }
     }
     used
+}
+
+/// Rule CREATE-EXACT: the chain of an `Object.create(p)` object starts at
+/// what `p` holds only (OrdinaryObjectCreate(p), ECMA-262 20.1.2.2, 10.1.12),
+/// so `Object.create(null)` has no `Object.prototype` member
+/// (`Model::proto_node`). `PERRY_FACTS_CREATE_EXACT=0`: off.
+pub(crate) fn create_exact_rule() -> bool {
+    crate::provenance::env("PERRY_FACTS_CREATE_EXACT").as_deref() != Some("0")
+}
+
+/// Rule CREATE-PROPS: `Object.create(O, Properties)` with `Properties`
+/// defines them as `Object.defineProperties(obj, Properties)` does (ECMA-262
+/// 20.1.2.2 step 3, ObjectDefineProperties 20.1.2.3.1): a literal map of
+/// exactly known keys defines each key by its descriptor, a named
+/// definition, not one under a computed key. `PERRY_FACTS_CREATEPROPS=0`:
+/// off (every property under a computed key, as before).
+/// Rule U8-OWN: a computed-key DefineOwnProperty / CreateDataProperty
+/// records its key and value as an own computed key of the object
+/// (`Cons::OwnComputedKey`), and spread / props copies carry them
+/// (`Model::own_copy_into`). `PERRY_FACTS_U8OWN=0`: off (sabotage arm).
+pub(crate) fn u8own_rule() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_U8OWN").as_deref() != Ok("0"))
+}
+
+pub(crate) fn create_props_rule() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_CREATEPROPS").as_deref() != Ok("0"))
 }
 
 /// `defineProperties(on, pn)`: each own value of the map is a descriptor
@@ -85,6 +114,19 @@ pub(crate) fn define_all(
             },
         );
     }
+    // Rule U8-OWN: what a Get of a key the map defines returns.
+    let got = m.node_l("defineProperties own value");
+    m.own(got);
+    m.edge(value, got);
+    // An accessor descriptor's getter runs when a copy of `on` Gets the key,
+    // with `this` = the copied object (`Cons::OwnComputedKey`).
+    let this = m.node_l("defineProperties own getter this");
+    m.own(this);
+    if u8own_rule() {
+        let callee = m.node_l("defineProperties own getter callee");
+        m.own(callee);
+        m.getter_ret(dget, this, got, callee);
+    }
     m.cons(
         pn,
         Cons::DefineAll {
@@ -93,42 +135,27 @@ pub(crate) fn define_all(
             value,
             site,
             reason,
+            got,
+            this,
         },
     );
 }
 
-/// The descriptor object `t` of an own property of `o`: its value, getter
-/// or setter (`vals`, every own value), the accessors handed out.
-///
-/// SKINDESC1 (ECMA-262 20.1.2.8, 20.1.2.9, 28.1.7 -> 10.1.5
-/// [[GetOwnProperty]] -> 6.2.6.4 FromPropertyDescriptor): the descriptor is
-/// a fresh object whose `value` is the property's own data value, `get` /
-/// `set` its own accessor functions (`Cons::OwnDescAcc`, no prototype
-/// walk) or `undefined`, the rest booleans. Nothing is ⊤ and nothing of `o`
-/// escapes: a handed-out getter is a program value, a later `d.get()` an
-/// ordinary call. `value` is every OWN value of `o` (`Cons::OwnValues`: own
-/// fields, own getters run, a sound superset of the own data values; an
-/// object whose own properties are not modelled gives ⊤ there, with its
-/// reason). An unknown `o` (⊤) gives ⊤ accessors.
-/// CLOSED-WORLD PREMISE (owner 2026-11-14): no eval or dynamic code
-/// installs an accessor the model does not see.
-/// The descriptor's own properties are exactly its six named fields
-/// (6.2.6.4): `value`, `get`, `set` (each `undefined` when the property
-/// has the other kind) and the booleans `writable`, `enumerable`,
-/// `configurable`. The caller adds `undefined` to the result when the
-/// property may be absent (20.1.2.8 step 4).
-/// `key`: the key node when it decides the one property (a for-in run's
-/// key, `Cons::OwnDescValues`), else `NO_NODE`.
+/// FromPropertyDescriptor returns the own data value or the accessor
+/// functions. A singular query observes its evaluated key as it grows.
 pub(crate) fn own_descriptor(m: &mut Model, o: NodeId, key: NodeId, vals: NodeId, t: Tok) {
-    m.cons(o, Cons::OwnDescValues { dst: vals, key });
-    let value = m.atom("value");
-    let fv = m.field(t, value);
-    m.edge(vals, fv);
-    m.add_prim(fv, prim::UNDEF);
-    for (setter, name) in [(false, "get"), (true, "set")] {
+    let fields = ["value", "get", "set"].map(|name| {
         let a = m.atom(name);
         let f = m.field(t, a);
-        m.cons(o, Cons::OwnDescAcc { setter, dst: f });
+        m.add_prim(f, prim::UNDEF);
+        f
+    });
+    m.edge(vals, fields[0]);
+    let fields = [vals, fields[1], fields[2]];
+    if key == NO_NODE {
+        m.cons(o, Cons::OwnDescriptor { key: None, fields });
+    } else {
+        m.cons(key, Cons::DescriptorKey { object: o, fields });
     }
     for name in ["writable", "enumerable", "configurable"] {
         let a = m.atom(name);
@@ -150,6 +177,7 @@ pub(crate) fn from_entries(m: &mut Model, it: NodeId, inner: NodeId, t: Tok) {
         Cons::Load {
             key: one,
             dst: inner,
+            region: m.thrown,
         },
     );
     let fa = m.field_any(t);
@@ -158,13 +186,27 @@ pub(crate) fn from_entries(m: &mut Model, it: NodeId, inner: NodeId, t: Tok) {
     // "__proto__"): an `Object.assign` of `t` Sets it (`Cons::OwnComputedKey`).
     let zero = Key::Named(m.atom("0"));
     let k = m.node_l("fromEntries key");
-    m.cons(it, Cons::Load { key: zero, dst: k });
+    m.cons(
+        it,
+        Cons::Load {
+            key: zero,
+            dst: k,
+            region: m.thrown,
+        },
+    );
     // 20.1.2.7 (CreateDataPropertyOrThrow of ToPropertyKey(k), 7.1.19): an
     // object key's `@@toPrimitive`, `toString` or `valueOf` runs.
     super::collections::to_prim(m, k, "fromEntries key ToPropertyKey");
     let o = m.node_l("fromEntries object");
     m.add_tok(o, t);
-    m.cons(o, Cons::OwnComputedKey { key: k, val: inner });
+    m.cons(
+        o,
+        Cons::OwnComputedKey {
+            key: k,
+            val: inner,
+            this: NO_NODE,
+        },
+    );
 }
 
 /// `groupBy`: the key `k` the callback returned (ToPropertyKey) and the
@@ -184,12 +226,14 @@ pub(crate) fn group_by(m: &mut Model, k: NodeId, group: NodeId, t: Tok) {
     m.edge(k, fa);
 }
 
+#[track_caller]
 fn node(m: &mut Model, call: CallId, what: &'static str) -> NodeId {
     let n = m.node_l(what);
-    m.nodes[n as usize].frame = m.call_run(call);
+    m.set_native_frame(n, m.call_run(call));
     n
 }
 
+#[track_caller]
 fn arg_or_undef(m: &mut Model, call: CallId, i: usize) -> NodeId {
     if let Some(a) = arg(m, call, i) {
         return a;
@@ -202,7 +246,7 @@ fn arg_or_undef(m: &mut Model, call: CallId, i: usize) -> NodeId {
 /// The `Object.create` object born at `call`'s source site.
 fn site_obj_create(m: &mut Model, call: CallId) -> Tok {
     let site = m.calls[call as usize].site;
-    let key = (site, "Object.create", false);
+    let key = (site, "Object.create", false, None);
     let tm = match m.site_tmpls.get(&key) {
         Some(&t) => m.tmpl_of(t).expect("site template"),
         None => {
@@ -224,6 +268,7 @@ fn site_obj_create(m: &mut Model, call: CallId) -> Tok {
                 native_parent: None,
                 accessor_keys: vec![],
                 has_computed_members: true,
+                named_writes: false,
                 field_init: None,
                 proto_members: vec![],
                 parent_value: None,
@@ -304,8 +349,26 @@ fn define_value_call(m: &mut Model, call: CallId, o: NodeId, k: NodeId, desc: No
         accessor: false,
         desc,
     };
-    for n in [o, k, set] {
+    for n in [o, k, get, set] {
         m.cons(n, c);
+    }
+    // Rule U8-OWN: DefinePropertyOrThrow (20.1.2.4, Reflect 28.1.3) makes
+    // an own key `k` of `o`; a Get of it returns the descriptor's value or
+    // what its getter returns (10.1.8.1).
+    if u8own_rule() {
+        let got = node(m, call, "b-desc-get-value");
+        let this = node(m, call, "b-desc-get-this");
+        m.edge(value, got);
+        let callee = node(m, call, "b-desc-get-callee");
+        m.getter_ret(get, this, got, callee);
+        m.cons(
+            o,
+            Cons::OwnComputedKey {
+                key: k,
+                val: got,
+                this,
+            },
+        );
     }
 }
 
@@ -330,13 +393,20 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
             let obj = node(m, call, "b-create");
             m.add_tok(obj, t);
             m.edge(obj, ret);
-            if let Some(props) = arg(m, call, 1) {
+            if let Some(props) = arg(m, call, 1).filter(|_| create_props_rule()) {
+                // Rule CREATE-PROPS (step 3): `defineProperties(obj, props)`.
+                let descs = node(m, call, "own-descriptors");
+                let reads = descriptor_reads(m, descs, |m| node(m, call, "b-desc"));
+                let site = m.anon_post_site("defineProperty (value call)");
+                define_all(m, obj, props, descs, reads, site, r);
+            } else if let Some(props) = arg(m, call, 1) {
                 let descs = node(m, call, "b-load");
                 m.cons(
                     props,
                     Cons::Load {
                         key: Key::any(),
                         dst: descs,
+                        region: m.thrown,
                     },
                 );
                 define_computed(m, call, obj, descs, r);
@@ -355,7 +425,8 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
                 m.edge(o, ret);
             }
         }
-        (BuiltinNs::Object, "defineProperty") => {
+        // 28.1.3 `Reflect.defineProperty`: the same steps; a Boolean.
+        (BuiltinNs::Object | BuiltinNs::Reflect, "defineProperty") => {
             let (Some(o), Some(d)) = (arg(m, call, 0), arg(m, call, 2)) else {
                 return true;
             };
@@ -370,7 +441,11 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
                 },
             );
             define_value_call(m, call, o, k, d, r);
-            m.edge(o, ret);
+            if ns == BuiltinNs::Reflect {
+                m.add_prim(ret, prim::BOOL);
+            } else {
+                m.edge(o, ret);
+            }
         }
         (BuiltinNs::Object, "defineProperties") => {
             let (Some(o), Some(pn)) = (arg(m, call, 0), arg(m, call, 1)) else {
@@ -383,7 +458,7 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
             define_all(m, o, pn, descs, reads, site, r);
             m.edge(o, ret);
         }
-        (BuiltinNs::Object, "getOwnPropertyDescriptor") => {
+        (BuiltinNs::Object | BuiltinNs::Reflect, "getOwnPropertyDescriptor") => {
             let Some(o) = arg(m, call, 0) else {
                 return true;
             };
@@ -399,7 +474,7 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
             );
             let t = site_tmpl(m, call, "descriptor");
             let vals = node(m, call, "b-load");
-            own_descriptor(m, o, NO_NODE, vals, t);
+            own_descriptor(m, o, k, vals, t);
             ret_tok(m, call, t);
             // 20.1.2.8 step 4: an absent property gives `undefined`.
             ret_prim(m, call, prim::UNDEF);

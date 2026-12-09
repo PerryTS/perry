@@ -27,13 +27,13 @@ fn mark_existing_malloc_and_arena_objects_except(excluded: &[usize]) {
         for &tracked in s.borrow().objects.iter() {
             if !excluded.contains(&(tracked as usize)) {
                 unsafe {
-                    (*tracked).gc_flags |= GC_FLAG_MARKED;
+                    crate::gc::mark_state::set_marked(tracked);
                 }
             }
         }
     });
     crate::arena::arena_walk_objects(|arena_header| unsafe {
-        (*(arena_header as *mut GcHeader)).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked((arena_header as *mut GcHeader) as *mut GcHeader);
     });
 }
 
@@ -102,13 +102,13 @@ fn test_sweep_removes_unmarked_malloc_object() {
         for &tracked in s.borrow().objects.iter() {
             if tracked as usize != header_addr {
                 unsafe {
-                    (*tracked).gc_flags |= GC_FLAG_MARKED;
+                    crate::gc::mark_state::set_marked(tracked);
                 }
             }
         }
     });
     crate::arena::arena_walk_objects(|arena_header| unsafe {
-        (*(arena_header as *mut GcHeader)).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked((arena_header as *mut GcHeader) as *mut GcHeader);
     });
 
     let freed = sweep();
@@ -241,15 +241,15 @@ fn test_gc_mark_flags() {
         let header = header_from_user_ptr(ptr);
 
         // Initially not marked
-        assert_eq!((*header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_eq!(u8::from(crate::gc::mark_state::is_marked(header)), 0);
 
         // Mark it
-        (*header).gc_flags |= GC_FLAG_MARKED;
-        assert_ne!((*header).gc_flags & GC_FLAG_MARKED, 0);
+        crate::gc::mark_state::set_marked(header);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(header)), 0);
 
         // Clear mark
-        (*header).gc_flags &= !GC_FLAG_MARKED;
-        assert_eq!((*header).gc_flags & GC_FLAG_MARKED, 0);
+        crate::gc::mark_state::clear_marked(header);
+        assert_eq!(u8::from(crate::gc::mark_state::is_marked(header)), 0);
     }
 }
 

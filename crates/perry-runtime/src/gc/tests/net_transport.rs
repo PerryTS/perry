@@ -204,6 +204,7 @@ fn finalized() -> usize {
 fn full() {
     let before = crate::gc::block_persist_force_mark_count();
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Manual));
+    run_owed_releases();
     assert_eq!(crate::gc::block_persist_force_mark_count(), before);
 }
 
@@ -339,7 +340,8 @@ fn n1_a_handle_holding_payload_lives_until_its_closed_is_dispatched() {
     mark_mutable_registered_roots(&valid_ptrs);
     drain_incremental_mark_barrier_seeds(&valid_ptrs);
     assert_ne!(
-        unsafe { (*header_from_user_ptr(owner_addr as *const u8)).gc_flags } & GC_FLAG_MARKED,
+        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(owner_addr as *const u8)) }
+            & GC_FLAG_MARKED,
         0,
         "the pinned cell must mark its otherwise unreferenced owner"
     );
@@ -601,8 +603,14 @@ fn n9_a_stale_resolve_leaves_the_new_plan_and_backlog_alone() {
         pump_until(|| count(NET_CONNECT, link) == 1),
         "new resolver must connect despite the old terminal completion"
     );
+    // The flushed write the kernel took whole completes in a nextTick
+    // (`post_whole`, bee93598cd); the poll phase of a real loop runs that
+    // checkpoint after each callback, this test's bare turns do not.
     assert!(
-        pump_until(|| count(crate::turnloop_net::NET_WROTE, link) == 1),
+        pump_until(|| {
+            crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
+            count(crate::turnloop_net::NET_WROTE, link) == 1
+        }),
         "pre-connect write must leave the backlog"
     );
     let (mut peer, _) = listener

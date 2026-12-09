@@ -1,0 +1,1 @@
+- wpfacts: [[GetPrototypeOf]] of a generator object (Object.getPrototypeOf, the instanceof walk) is its generator function's prototype or the realm generator prototype, not an unknown value (GEN-PROTO-OF).

@@ -1,6 +1,6 @@
 //! One reservation; descriptors remain readable after payload retirement.
 //! Classification copies facts, never pins payload or remote bitmap storage.
-use super::{Kind, ALIGN};
+use super::{Kind, ALIGN, META};
 use crate::arena::{HeapGeneration, HeapSpace, RegionOwnership};
 use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Mutex, OnceLock};
@@ -18,6 +18,14 @@ struct Descriptor {
     thread: AtomicUsize,
     starts: AtomicUsize,
     payload_cells: AtomicUsize,
+    /// The remembered bitmap of an old block (`arena::remembered_slots`):
+    /// mapped when the published space is Old or PromotedYoung and the block
+    /// has metadata, else 0. With `remembered_words` (W) it puts the
+    /// slot bits at a fixed offset from the descriptor, so the barrier reaches
+    /// a bit by address arithmetic. Written with `starts` and the space, in the
+    /// 64 bytes this 128-aligned descriptor had unused.
+    remembered: AtomicUsize,
+    remembered_words: AtomicUsize,
 }
 struct Reservation {
     descriptors: usize,
@@ -187,13 +195,23 @@ fn generation_for_space(space: HeapSpace) -> HeapGeneration {
 /// All fields stay atomic because remote proofs and slot allocation read them.
 #[inline(always)]
 fn owned_descriptor(addr: usize) -> Option<(&'static Descriptor, u64)> {
+    owned_descriptor_by(addr, crate::tls_hot::thread_identity())
+}
+
+/// [`owned_descriptor`] for the heap of `owner` (a [`crate::tls_hot::thread_identity`]
+/// value), passed rather than read from the calling thread: a copying minor
+/// classifies with its mutator's identity, the same compare against an
+/// operand (R-HEAP-CONTEXT), so the classification is the heap's and not the
+/// thread's that runs it.
+#[inline(always)]
+fn owned_descriptor_by(addr: usize, owner: usize) -> Option<(&'static Descriptor, u64)> {
     let r = existing()?;
     let d = r.descriptor(r.slot(addr)?);
     let word = d.publication.load(SeqCst);
     if word & (MAPPED | UPDATING) != MAPPED {
         return None;
     }
-    if d.thread.load(SeqCst) != crate::tls_hot::thread_identity() {
+    if d.thread.load(SeqCst) != owner {
         return None;
     }
     Some((d, word))
@@ -241,10 +259,33 @@ pub(crate) fn owned_space(addr: usize) -> Option<(HeapSpace, usize, *mut u64)> {
     })
 }
 
-/// Collector-only query. The barrier's age decoder remains unchanged.
+/// The remembered bitmap of the owned old block containing `addr`:
+/// `(block base, W, bitmap)`. Address arithmetic only: the descriptor slot by
+/// `(addr - base) >> 21`, a non-zero `remembered` (which implies a mapped Old
+/// or PromotedYoung space with metadata), and the owner thread.
 #[inline(always)]
-pub(crate) fn owned_storage(addr: usize) -> Option<(HeapSpace, usize, *mut u64, bool)> {
-    let (d, word) = owned_descriptor(addr)?;
+pub(crate) fn owned_remembered(addr: usize) -> Option<(usize, usize, *mut u64)> {
+    let r = existing()?;
+    let d = r.descriptor(r.slot(addr)?);
+    let rs = d.remembered.load(SeqCst);
+    if rs == 0 || d.thread.load(SeqCst) != crate::tls_hot::thread_identity() {
+        return None;
+    }
+    Some((
+        d.base.load(SeqCst),
+        d.remembered_words.load(SeqCst),
+        rs as *mut u64,
+    ))
+}
+
+/// Collector-only query. The barrier's age decoder remains unchanged.
+/// The storage facts of `owner`'s heap at `addr` (see [`owned_descriptor_by`]).
+#[inline(always)]
+pub(crate) fn owned_storage_by(
+    addr: usize,
+    owner: usize,
+) -> Option<(HeapSpace, usize, *mut u64, bool)> {
+    let (d, word) = owned_descriptor_by(addr, owner)?;
     let space = decode_space(word);
     (space != HeapSpace::Unknown).then(|| {
         (
@@ -415,16 +456,20 @@ pub(super) unsafe fn map(kind: Kind, mapped: usize) -> *mut u8 {
             );
             return std::ptr::null_mut();
         }
+        // The descriptor names the usable start: the in-band metadata
+        // (`META` bytes at `base`) belongs to the block, not to its space.
+        let data = (base + META) as *mut u8;
         let incarnation = serial();
         for index in first..first + count {
             let d = r.descriptor(index);
             d.publication.store(UPDATING, SeqCst);
-            d.base.store(base, SeqCst);
+            d.base.store(data as usize, SeqCst);
             d.end.store(base + mapped, SeqCst);
             d.owner.store(crate::agent::current_agent(), SeqCst);
             d.thread.store(crate::tls_hot::thread_identity(), SeqCst);
             d.incarnation.store(incarnation, SeqCst);
             d.starts.store(0, SeqCst);
+            d.remembered.store(0, SeqCst);
             d.payload_cells.store(0, SeqCst);
             #[cfg(test)]
             if sabotaged("publish") {
@@ -435,7 +480,7 @@ pub(super) unsafe fn map(kind: Kind, mapped: usize) -> *mut u8 {
         }
         #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
         crate::snap_census::region_mapped(base, mapped);
-        return data.cast();
+        return data;
     }
     std::ptr::null_mut()
 }
@@ -480,17 +525,19 @@ pub(super) unsafe fn unmap(data: *mut u8, mapped: usize) {
         if sabotaged("retire") {
             continue;
         }
+        d.remembered.store(0, SeqCst);
         d.publication.store(serial(), SeqCst);
     }
+    let base = data.sub(META);
     let replacement = libc::mmap(
-        data.cast(),
+        base.cast(),
         mapped,
         libc::PROT_NONE,
         libc::MAP_FIXED | libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE,
         -1,
         0,
     );
-    assert_eq!(replacement, data.cast(), "region retirement failed");
+    assert_eq!(replacement, base.cast(), "region retirement failed");
 }
 /// Existing register/retag/remove funnel owns active presence. Pool backing
 /// remains mapped while active space/bitmap facts disappear. A live space
@@ -514,7 +561,8 @@ pub(crate) fn set_space_with_kind(
     let Some(first) = r.slot(base) else {
         return false;
     };
-    let count = len.div_ceil(ALIGN);
+    // Slots of the whole extent: the usable start is META past its base.
+    let count = (len + META).div_ceil(ALIGN);
     assert!(
         count <= r.len / ALIGN - first,
         "region metadata outside reservation"
@@ -525,6 +573,7 @@ pub(crate) fn set_space_with_kind(
         let before = d.publication.load(SeqCst);
         assert!(before & MAPPED != 0 && d.base.load(SeqCst) == base);
         d.publication.store(before | UPDATING, SeqCst);
+        d.remembered.store(0, SeqCst);
         if let Some(starts) = starts {
             d.starts.store(starts, SeqCst);
         }
@@ -543,6 +592,16 @@ pub(crate) fn set_space_with_kind(
                 super::kind_for(generation_for_space(space), len)
             }
         });
+        let starts = d.starts.load(SeqCst);
+        // The block owns a remembered bitmap exactly while it is old; it is
+        // mapped (or unmapped) here, before the space is published.
+        // `[W | rs | starts (W)]`: W and rs precede `starts`.
+        let rs = unsafe { super::super::remembered_slots::sync_remembered_bitmap(starts, space) };
+        if !rs.is_null() {
+            let words = unsafe { *(starts as *const u64).sub(2) } as usize;
+            d.remembered_words.store(words, SeqCst);
+            d.remembered.store(rs as usize, SeqCst);
+        }
         d.publication.store(
             serial() | MAPPED | kind_bits(kind) | space_bits(space),
             SeqCst,
@@ -562,7 +621,7 @@ pub(crate) fn note_payload_cell(addr: usize) {
         let first = r
             .slot(d.base.load(SeqCst))
             .expect("owned extent outside reservation");
-        for slot in first..first + (d.end.load(SeqCst) - d.base.load(SeqCst)) / ALIGN {
+        for slot in first..first + (d.end.load(SeqCst) - d.base.load(SeqCst)).div_ceil(ALIGN) {
             r.descriptor(slot).payload_cells.store(1, SeqCst);
         }
     }

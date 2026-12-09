@@ -341,6 +341,15 @@ pub fn dump_text(pf: &ProgramFacts) -> String {
         let v = match &st.verdict {
             Verdict::OwnLength => "native:own-length".to_string(),
             Verdict::NativeMember => "native:member".to_string(),
+            Verdict::HostMember { nullable } => {
+                format!("host:member{}", if *nullable { "?" } else { "" })
+            }
+            Verdict::HostGet { nullable } => {
+                format!("host:get{}", if *nullable { "?" } else { "" })
+            }
+            Verdict::HostSet { nullable } => {
+                format!("host:set{}", if *nullable { "?" } else { "" })
+            }
             Verdict::T0Mono => "T0".to_string(),
             Verdict::T0Set => "T0set".to_string(),
             Verdict::E0 => "E0".to_string(),
@@ -661,7 +670,7 @@ pub fn apply_sabotage(ts: &mut [TemplateFacts], spec: &str) {
 #[cfg(test)]
 pub(crate) fn solver_state(m: &crate::model::Model) -> String {
     use std::fmt::Write;
-    let mut out = format!("solve work={} aborted={}\n", m.work.get(), m.aborted);
+    let mut out = format!("solve work={} aborted={}\n", m.work_total(), m.aborted);
     for (i, n) in m.nodes.iter().enumerate() {
         writeln!(
             out,

@@ -185,9 +185,7 @@ pub(super) fn gc_budgeted_due_trigger_probe() -> (Option<BudgetedGcTrigger>, boo
     if crate::arena::arena_total_bytes() >= base && crate::arena::copying_capacity_bytes() >= base {
         return (Some(BudgetedGcTrigger::ArenaBytes), true, RETIRED);
     }
-    // Old-gen is untouched since the read above: the arms in between only
-    // read, and the census seed walks the young generation.
-    let young = young_scavenge_cap_probe(|| old_reclaimable);
+    let young = young_scavenge_cap_probe();
     if young.due {
         return (Some(BudgetedGcTrigger::YoungScavengeCap), true, RETIRED);
     }

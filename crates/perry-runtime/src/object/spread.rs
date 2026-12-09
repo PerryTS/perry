@@ -474,6 +474,13 @@ unsafe fn structural(source: f64, tail: u32) -> Option<f64> {
     None
 }
 
+/// The result is born on the source's layout word. Every object of a word
+/// has the physical width `max(bound, INLINE_SLOT_FLOOR)` of its inline
+/// bound: a key-add edge learned on one object of the word is taken by every
+/// other, and its successor names the new key's slot inline exactly when the
+/// learning object had room for it. So the `tail` room reserved for the
+/// literal's later keys is part of the result's inline bound, and the result
+/// carries the word with that bound, as a keyless birth of that width does.
 #[inline]
 unsafe fn same_layout(
     src: *const ObjectHeader,
@@ -502,6 +509,10 @@ unsafe fn same_layout(
     initialize_slack(object, inline as usize, width);
     if !table.is_null() {
         overflow::clone_plain_into(object, table);
+    } else if tail != 0 {
+        // The unpublished result has no root: the bound's mint must not collect.
+        let _suppress = crate::gc::GcSuppressScope::new();
+        shapes::publish_object_live_slot_count(object, inline.saturating_add(tail));
     }
     crate::value::js_nanbox_pointer(object as i64)
 }
@@ -510,6 +521,10 @@ unsafe fn same_layout(
 /// its spill: the result's inline run is copied the same way and its own
 /// spill holds a copy of the source's spill words, each stored with the
 /// spill's layout note and write barrier. No collection runs mid-copy.
+/// The result keeps the source's inline width (see [`same_layout`]): a later
+/// literal key lands past the spilled keys, in the spill room `tail`
+/// reserves, so inline slack would only make the shared word's object wider
+/// than its bound.
 #[inline(never)]
 unsafe fn same_layout_spilled(
     src: *const ObjectHeader,
@@ -519,7 +534,7 @@ unsafe fn same_layout_spilled(
     tail: u32,
 ) -> f64 {
     let _suppress = crate::gc::GcSuppressScope::new();
-    let width = birth_width(inline, tail);
+    let width = birth_width(inline, 0);
     let raw =
         crate::arena::arena_alloc_gc(meta_form_alloc_bytes(width), 8, crate::gc::GC_TYPE_OBJECT);
     let object = finish_header(raw.cast(), LayoutWord(id));

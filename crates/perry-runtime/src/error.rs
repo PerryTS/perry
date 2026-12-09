@@ -56,6 +56,9 @@ pub(crate) unsafe fn mark_dom_exception(error: *mut ErrorHeader) {
 pub(crate) const ERROR_FLAG_HAS_MESSAGE: u32 = 1 << 0;
 pub(crate) const ERROR_FLAG_HAS_CAUSE: u32 = 1 << 1;
 const ERROR_FLAG_HAS_ERRORS: u32 = 1 << 2;
+// A native host deletes the lazy `stack` own property by this flag: no
+// tombstone map. Only the host branch of the delete hook sets it.
+const ERROR_FLAG_STACK_DELETED: u32 = 1 << 3;
 /// One of Node's internal (`ERR_*`) errors, whose stack, `toString` and
 /// inspect headline name the code: `TypeError [ERR_X]: message`.
 const ERROR_FLAG_NODE_INTERNAL: u32 = 1 << 3;
@@ -518,9 +521,15 @@ pub unsafe extern "C" fn js_error_value_with_code(
 /// above, wrapped. These (and the io error builders in `crate::io_error`)
 /// are the only places a `CoreError` is made.
 impl CoreError {
-    /// The existing kind/options constructor, retaining its native-error origin.
-    pub fn kind_with_options(kind: u32, message: *mut StringHeader, options: f64) -> Self {
-        Self::of(js_error_new_kind_with_options(kind, message, options))
+    /// An error of `kind` (an `ERROR_KIND_*`) with no options: no `cause`.
+    /// A core error owns no value the program handed in (see
+    /// [`CoreError::with_own_string_array`]).
+    pub fn kind(kind: u32, message: *mut StringHeader) -> Self {
+        Self::of(js_error_new_kind_with_options(
+            kind,
+            message,
+            f64::from_bits(crate::value::TAG_UNDEFINED),
+        ))
     }
     #[inline]
     fn of(err: *mut ErrorHeader) -> Self {
@@ -586,6 +595,44 @@ impl CoreError {
     #[inline]
     pub(crate) fn header_addr(&self) -> usize {
         crate::value::js_nanbox_get_pointer(self.value()) as usize
+    }
+
+    /// Give the error an enumerable own data property `key` holding a fresh
+    /// Array of the strings `items`, before it is thrown (Node's
+    /// `requireStack`). The one runtime writer of a non-primitive own value
+    /// of a core error: every other own property the runtime writes on one
+    /// (`code`, `errno`, `syscall`, `path`, ...) holds a primitive. The
+    /// compiler's realm table lists each call's literal `key`
+    /// (perry-runtime-manifest `realm_core_error.rs`, read from this source;
+    /// a non-literal key, or an `ExoticKind::Error` write outside this
+    /// function, fails the table build), and the facts solver gives the
+    /// shared core-error token that own property (`CORE_ERROR_OWN`).
+    pub(crate) fn with_own_string_array(self, key: &'static str, items: &[&str]) -> Self {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let error = self.root(&scope);
+        let array =
+            scope.root_raw_mut_ptr(crate::array::js_array_alloc_with_length(items.len() as u32));
+        for (i, item) in items.iter().enumerate() {
+            let text = js_string_from_bytes(item.as_ptr(), item.len() as u32);
+            let text = crate::value::js_nanbox_string(text as i64);
+            array.with_mut_ptr(|array: *mut crate::array::ArrayHeader| {
+                crate::array::js_array_set_f64(array, i as u32, text);
+            });
+        }
+        let array = array.with_mut_ptr(|array: *mut crate::array::ArrayHeader| {
+            f64::from_bits(crate::value::JSValue::array_ptr(array).bits())
+        });
+        let value = error.value();
+        unsafe {
+            crate::object::exotic_expando::exotic_set_property(
+                crate::value::js_nanbox_get_pointer(value) as usize,
+                crate::object::exotic_expando::ExoticKind::Error,
+                key,
+                array,
+                value,
+            );
+        }
+        error.error()
     }
 
     /// `TypeError(message)` with an own enumerable `code` (Node's internal
@@ -1098,12 +1145,48 @@ pub(crate) unsafe fn js_error_has_own_property(error: *mut ErrorHeader, key: &st
     if crate::node_submodules::error_user_prop(error as usize, key).is_some() {
         return true;
     }
+    js_error_has_builtin_own_property(error, key)
+}
+
+/// The Error cell's own builtin slots (`message`, `cause`, `errors`, `stack`).
+/// `stack` is own until a native host deletes it (no other path sets the flag).
+pub(crate) unsafe fn js_error_has_builtin_own_property(error: *mut ErrorHeader, key: &str) -> bool {
+    if error.is_null() {
+        return false;
+    }
     match key {
         "message" => ((*error).flags & ERROR_FLAG_HAS_MESSAGE) != 0,
         "cause" => ((*error).flags & ERROR_FLAG_HAS_CAUSE) != 0,
         "errors" => ((*error).flags & ERROR_FLAG_HAS_ERRORS) != 0,
-        "stack" => true,
+        "stack" => ((*error).flags & ERROR_FLAG_STACK_DELETED) == 0,
         _ => false,
+    }
+}
+
+/// A deleted builtin slot's payload is no longer a strong GC edge.
+#[cfg(feature = "native-host-objects")]
+pub(crate) unsafe fn forget_builtin_payload(error: *mut ErrorHeader, key: &str) {
+    let pointer_slot = match key {
+        "message" => std::ptr::addr_of_mut!((*error).message) as usize,
+        "errors" => std::ptr::addr_of_mut!((*error).errors) as usize,
+        "stack" => std::ptr::addr_of_mut!((*error).stack) as usize,
+        "cause" => {
+            crate::gc::runtime_store_gc_jsvalue_slot(
+                error as usize,
+                std::ptr::addr_of_mut!((*error).cause) as usize,
+                crate::value::TAG_UNDEFINED,
+            );
+            return;
+        }
+        _ => return,
+    };
+    crate::gc::runtime_store_gc_heap_word_slot(error as usize, pointer_slot, 0);
+    if key == "stack" {
+        crate::gc::runtime_store_gc_heap_word_slot(
+            error as usize,
+            std::ptr::addr_of_mut!((*error).frames) as usize,
+            0,
+        );
     }
 }
 
@@ -1111,6 +1194,20 @@ pub(crate) unsafe fn js_error_has_own_property(error: *mut ErrorHeader, key: &st
 /// successful configurable-property deletion.
 pub(crate) unsafe fn js_error_delete_builtin_own_property(error: *mut ErrorHeader, key: &str) {
     if error.is_null() {
+        return;
+    }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        // Native metadata overrides stay in the ordinary expando bag and are
+        // removed by the successful Delete path before this hook runs.
+        match key {
+            "message" => (*error).flags &= !ERROR_FLAG_HAS_MESSAGE,
+            "cause" => (*error).flags &= !ERROR_FLAG_HAS_CAUSE,
+            "errors" => (*error).flags &= !ERROR_FLAG_HAS_ERRORS,
+            "stack" => (*error).flags |= ERROR_FLAG_STACK_DELETED,
+            _ => {}
+        }
+        forget_builtin_payload(error, key);
         return;
     }
     match key {
@@ -1905,6 +2002,10 @@ pub(crate) use stack_frames::{
 #[path = "error_subclass_stack.rs"]
 mod subclass_stack;
 pub use subclass_stack::js_error_subclass_capture_stack;
+#[cfg(feature = "native-host-objects")]
+pub(crate) use {
+    capture_stack::is_stack_accessor_closure, subclass_stack::is_subclass_stack_accessor_closure,
+};
 
 #[cfg(test)]
 #[path = "error_tostring_tests.rs"]

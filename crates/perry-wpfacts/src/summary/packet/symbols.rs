@@ -37,17 +37,35 @@ impl Model {
                 self.atoms[key as usize].clone(),
                 dst
             ),
-            Cons::Load { key, dst } => format!("Load key={:?} dst={:?}", self.packet_key(key), dst),
-            Cons::OwnValues { dst } => format!("OwnValues dst={:?}", dst),
+            Cons::Load { key, dst, .. } => {
+                format!("Load key={:?} dst={:?}", self.packet_key(key), dst)
+            }
+            Cons::OwnValues { dst, .. } => format!("OwnValues dst={:?}", dst),
             Cons::MapEntryAt { value, dst } => format!("MapEntryAt value={value} dst={dst:?}"),
             Cons::OwnKeys { dst } => format!("OwnKeys dst={:?}", dst),
             Cons::OwnNames { dst } => format!("OwnNames dst={:?}", dst),
-            Cons::OwnDescValues { dst, key } => format!("OwnDescValues dst={dst:?} key={key:?}"),
+            Cons::OwnDescriptor { key, fields } => format!("owndescriptor {key:?} {fields:?}"),
             Cons::IndexHole => format!("IndexHole"),
             Cons::IndexHoleIn { key } => format!("IndexHoleIn {key}"),
             Cons::IndexKept => format!("IndexKept"),
             Cons::Identity { route } => format!("Identity route={}", route.name()),
+            Cons::SameObject {
+                left,
+                right,
+                dst,
+                same_binding,
+                primitives,
+            } => format!("SameObject {left} {right} {dst} {same_binding} {primitives}"),
+            Cons::GreaterThan { left, right, dst } => format!("GreaterThan {left} {right} {dst}"),
+            Cons::IntegerEqual { value, dst } => format!("IntegerEqual {value} {dst}"),
+            Cons::ProxyArmTarget {
+                owner,
+                index,
+                proxy,
+            } => format!("ProxyArmTarget {owner} {index} {proxy}"),
+            Cons::DeclaredArm { index, kind, dst } => format!("DeclaredArm {index} {kind:?} {dst}"),
             Cons::Detached => format!("Detached"),
+            Cons::WalkLive => format!("WalkLive"),
             Cons::HasProp { key, idx, dst } => {
                 format!("HasProp key={:?} idx={idx} dst={dst}", self.packet_key(key))
             }
@@ -58,6 +76,9 @@ impl Model {
             Cons::Meta { op, reason } => format!("Meta {op:?} reason={reason}"),
             Cons::LenIndex { lo, hi } => format!("LenIndex {lo} {hi}"),
             Cons::LenPermuted { t } => format!("LenPermuted {t}"),
+            Cons::CopyLen { out } => format!("CopyLen {out}"),
+            Cons::ClassBindingGet { dst } => format!("ClassBindingGet dst={dst:?}"),
+            Cons::ClassBindingSet { src } => format!("ClassBindingSet src={src:?}"),
             Cons::CjsPublish { dst } => format!("CjsPublish dst={:?}", dst),
             Cons::Store { key, src, site, .. } => format!(
                 "Store key={:?} src={:?} site={:?}",
@@ -174,18 +195,27 @@ impl Model {
             Cons::ArrayRecordEntry { dst } => format!("ArrayRecordEntry dst={:?}", dst),
             Cons::SpreadOther { dst } => format!("SpreadOther dst={:?}", dst),
             Cons::SpreadPosSrc { dst } => format!("SpreadPosSrc dst={:?}", dst),
+            Cons::EventsPart { part, dst } => format!("EventsPart part={part} dst={:?}", dst),
             Cons::SpreadForeign { tm, dst } => {
                 format!("SpreadForeign tm={tm} dst={:?}", dst)
             }
             Cons::TypeIs { mask, dst } => format!("TypeIs mask={mask:#x} dst={:?}", dst),
             Cons::ProtoObjects { dst } => format!("ProtoObjects dst={:?}", dst),
             Cons::NotRegExp { dst } => format!("NotRegExp dst={:?}", dst),
+            Cons::CallableValues { dst } => format!("CallableValues dst={dst:?}"),
+            Cons::StackOverride { dst } => format!("StackOverride dst={dst:?}"),
             Cons::NotObjectProto { dst } => format!("NotObjectProto dst={:?}", dst),
-            Cons::NotError { hook, dst } => format!("NotError hook={:?} dst={:?}", hook, dst),
+            Cons::NotInstance { ns, hook, dst } => {
+                format!("NotInstance ns={ns:?} hook={:?} dst={:?}", hook, dst)
+            }
             Cons::NotBuffer { shared, dst } => {
                 format!("NotBuffer shared={shared} dst={:?}", dst)
             }
             Cons::Objects { dst } => format!("Objects dst={:?}", dst),
+            Cons::TypeofObject { function, dst } => {
+                format!("TypeofObject function={function} dst={:?}", dst)
+            }
+            Cons::Brand { proto, dst } => format!("Brand proto={proto:?} dst={:?}", dst),
             Cons::Hard { kind, reason } => format!(
                 "Hard kind={:?} reason={:?}",
                 kind,
@@ -209,6 +239,7 @@ impl Model {
                 value,
                 site,
                 reason,
+                ..
             } => format!(
                 "DefineAll o={:?} descs={:?} value={:?} site={:?} reason={:?}",
                 o,
@@ -278,17 +309,11 @@ impl Model {
             Cons::UnnamedSet { target, .. } => {
                 format!("UnnamedSet target={:?}", self.packet_token(target, packet))
             }
-            Cons::ChainSet {
-                origin,
-                key,
-                src,
-                region,
-            } => format!(
-                "ChainSet origin={:?} key={:?} src={:?} region={:?}",
+            Cons::ChainSet { origin, key, of } => format!(
+                "ChainSet origin={:?} key={:?} of={:?}",
                 self.packet_token(origin, packet),
                 key,
-                src,
-                region
+                self.packet_token(of, packet)
             ),
             Cons::ChainRecv { origin } => {
                 format!("ChainRecv origin={:?}", self.packet_token(origin, packet))
@@ -298,6 +323,7 @@ impl Model {
                 idx,
                 dst,
                 recv,
+                ..
             } => format!(
                 "FwdLoad key={:?} idx={idx} dst={dst} recv={:?}",
                 self.packet_key(key),
@@ -329,6 +355,14 @@ impl Model {
                 self.packet_key(key),
                 act
             ),
+            Cons::ReflectRecv {
+                target,
+                idx,
+                dst,
+                region,
+            } => {
+                format!("ReflectRecv target={target} idx={idx} dst={dst} region={region}")
+            }
             Cons::SuperFrom { recv, key, act } => format!(
                 "SuperFrom recv={:?} key={:?} act={:?}",
                 recv,
@@ -375,6 +409,7 @@ impl Model {
                 self.packet_token(f, packet),
                 setter
             ),
+            Cons::CaptureStack { call } => format!("CaptureStack call={call:?}"),
             Cons::AnnexBDefine { call, setter } => {
                 format!("AnnexBDefine call={:?} setter={:?}", call, setter)
             }
@@ -422,7 +457,7 @@ impl Model {
             Cons::ForInAcc { key, setter, probe } => {
                 format!("ForInAcc key={key:?} setter={setter} probe={probe:?}")
             }
-            Cons::OwnDescAcc { setter, dst } => format!("OwnDescAcc setter={setter} dst={dst:?}"),
+            Cons::DescriptorKey { object, fields } => format!("descriptorkey {object} {fields:?}"),
             Cons::ForInMeet { other, src, gate } => {
                 format!("ForInMeet other={other:?} src={src:?} gate={gate:?}")
             }
@@ -451,6 +486,7 @@ impl Model {
                 dst,
                 shape,
                 enumerable,
+                ..
             } => {
                 format!(
                     "IdxOwnLoad idx={:?} dst={:?} shape={:?} enumerable={enumerable}",
@@ -459,7 +495,9 @@ impl Model {
                     self.packet_shape(shape)
                 )
             }
-            Cons::IdxOwnKey { obj, dst, shape } => format!(
+            Cons::IdxOwnKey {
+                obj, dst, shape, ..
+            } => format!(
                 "IdxOwnKey obj={:?} dst={:?} shape={:?}",
                 self.packet_token(obj, packet),
                 dst,
@@ -472,6 +510,7 @@ impl Model {
                 dst,
                 shape,
                 enumerable,
+                ..
             } => format!(
                 "OwnGate obj={:?} idx={:?} dst={:?} shape={:?} enumerable={enumerable}",
                 obj,
@@ -530,11 +569,16 @@ impl Model {
             Cons::DeleteEnum { reason } => {
                 format!("DeleteEnum reason={:?}", self.reasons.get(reason as usize))
             }
+            Cons::DeleteSym { reason } => {
+                format!("DeleteSym reason={:?}", self.reasons.get(reason as usize))
+            }
             Cons::DeleteEnumWhen { t, key, reason } => format!(
                 "DeleteEnumWhen t={t} key={key:?} reason={:?}",
                 self.reasons.get(reason as usize)
             ),
-            Cons::EnumKeyStore { o, src, site, from } => format!(
+            Cons::EnumKeyStore {
+                o, src, site, from, ..
+            } => format!(
                 "EnumKeyStore o={:?} src={:?} site={site} from={from:?}",
                 o, src
             ),
@@ -656,10 +700,12 @@ impl Model {
                 self.packet_token(site, packet),
                 self.packet_token(arr, packet)
             ),
-            Cons::OwnComputedKey { key, val } => format!("OwnComputedKey key={key:?} val={val:?}"),
-            Cons::ProtoKeySet { target, val, site } => format!(
-                "ProtoKeySet target={:?} val={val:?} site={site:?}",
-                self.packet_token(target, packet)
+            Cons::OwnComputedKey { key, val, this } => {
+                format!("OwnComputedKey key={key:?} val={val:?} this={this:?}")
+            }
+            Cons::OwnProtoKey { obj, val, this } => format!(
+                "OwnProtoKey obj={:?} val={val:?} this={this:?}",
+                self.packet_token(obj, packet)
             ),
             Cons::SpreadFrom { src, site, .. } => format!(
                 "SpreadFrom src={:?} site={:?}",

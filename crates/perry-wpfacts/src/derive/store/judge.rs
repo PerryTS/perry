@@ -30,6 +30,12 @@ pub(in crate::derive) fn judge_store(
     // data property with no user code (`instance_sets`).
     let mut sets = 0usize;
     let private = m.is_private_atom(s.key);
+    // HOSTSURF §2.3: a provider setter on host receivers.
+    if let Some((v, receivers)) =
+        crate::host::verdict::site(m, s.key, crate::host::verdict::Op::Store, toks, prim)
+    {
+        return (receivers, false, v, true, FxHashMap::default());
+    }
     // R9BIRTH4: one known object (a class's prototype or constructor) as
     // the whole receiver set.
     if let ([t], 0) = (toks, prim) {
@@ -89,7 +95,7 @@ pub(in crate::derive) fn judge_store(
                     // later, D2) may be non-writable: 10.1.9.2 step 2.a.
                     Some(f)
                         if f.data_field
-                            && (m.birth_attrs.contains_key(&(*tm, s.key))
+                            && (m.birth_defined(*tm, s.key)
                                 || m.defined_keys
                                     .get(tm)
                                     .is_some_and(|ks| ks.contains(&s.key))) =>
@@ -244,7 +250,7 @@ pub(in crate::derive) fn judge_store(
         None if kinds > 1 => Verdict::No("store: receivers mix store kinds".into()),
         None if !slots.is_empty() => {
             if slots.iter().all(|&x| x == slots[0]) {
-                if receivers.len() == 1 {
+                if super::super::site::judge::one_object_receiver(&receivers) {
                     Verdict::T0Mono
                 } else {
                     Verdict::T0Set

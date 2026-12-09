@@ -758,7 +758,7 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
                 let specifier =
                     serde_json::to_string(spec).expect("require specifier is JSON encodable");
                 return format!(
-                    "        if (specifier === {specifier}) return __perry_require_static_{edge}();"
+                    "        case {specifier}: return __perry_require_static_{edge}();"
                 );
             }
             if let Some((_target, logical_id)) = resolved_native_addon(source_path, spec, native_addon_paths) {
@@ -767,7 +767,7 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
                 let logical_id = serde_json::to_string(&logical_id)
                     .expect("native addon logical id is JSON encodable");
                 return format!(
-                    "        if (specifier === {specifier}) {{ const nativeModule = {{ exports: {{}} }}; process.dlopen(nativeModule, {logical_id}); return nativeModule.exports; }}"
+                    "        case {specifier}: {{ const nativeModule = {{ exports: {{}} }}; process.dlopen(nativeModule, {logical_id}); return nativeModule.exports; }}"
                 );
             }
             // Missing prefix-only packages must not read the unresolved import
@@ -780,7 +780,7 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
                 }).is_none()
             {
                 return format!(
-                    "        if (specifier === '{spec}') throw __perry_cjs_require_error('error', 'MODULE_NOT_FOUND', \"Cannot find module '{spec}'\");"
+                    "        case '{spec}': throw __perry_cjs_require_error('error', 'MODULE_NOT_FOUND', \"Cannot find module '{spec}'\");"
                 );
             }
             let resolved_target =
@@ -879,15 +879,15 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
                 // (`builtin_rewrites`), so only a call the rewrite left, or
                 // `require` as a value (not closed), reaches the arm.
                 if builtin_arms_live.contains(spec) {
-                    format!("        if (specifier === '{spec}') {{ {required_value} }}")
+                    format!("        case '{spec}': {{ {required_value} }}")
                 } else {
                     format!(
-                        "        if (__perry_cjs_open()) {{ if (specifier === '{spec}') {{ {required_value} }} }}"
+                        "        case '{spec}': if (__perry_cjs_open()) {{ {required_value} }} throw __perry_cjs_require_error('error', 'MODULE_NOT_FOUND', \"Cannot find module '{spec}'\");"
                     )
                 }
             } else if require_site_in_try(source, spec) && runtime_require.is_none() {
                 format!(
-                    "        if (specifier === '{spec}') {{ if (typeof {local} === 'boolean') \
+                    "        case '{spec}': {{ if (typeof {local} === 'boolean') \
                      throw __perry_cjs_require_error('error', 'MODULE_NOT_FOUND', \
                      \"Cannot find module '{spec}'\"); {required_value} }}"
                 )
@@ -908,14 +908,14 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
                     // Validate identity against the public cache on every hit:
                     // deletion and replacement revoke this saved record.
                     format!(
-                        "        if (specifier === '{spec}') {{ if ({local}__rec !== undefined && __perry_cjs_c[{path:?}] === {local}__rec) return {local}__rec.exports; {required_value} }}",
+                        "        case '{spec}': {{ if ({local}__rec !== undefined && __perry_cjs_c[{path:?}] === {local}__rec) return {local}__rec.exports; {required_value} }}",
                         path = perry_hir::source_remap::baked_path_of(resolved_target.as_ref().unwrap()),
                     )
                 } else if link_child.is_empty() {
-                    format!("        if (specifier === '{spec}') return {local};")
+                    format!("        case '{spec}': return {local};")
                 } else {
                     format!(
-                        "        if (specifier === '{spec}') {{ {required_value} }}"
+                        "        case '{spec}': {{ {required_value} }}"
                     )
                 }
             }
@@ -1428,6 +1428,40 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
         }
         body
     };
+    // Rule CJS-END (`end_exports`): the inert statements before the body's
+    // top-level `module.exports = E;` and `E` run before the record's birth,
+    // which takes `E` as its `exports`; the body keeps blanks (newlines kept,
+    // one space per byte, so original-line mapping #5247 is unchanged). Only
+    // a body that still holds that prefix verbatim.
+    let end_exports = if is_entry_module || flat_default_class.is_some() {
+        None
+    } else {
+        super::end_exports::end_exports(source)
+    }
+    .filter(|e| body_for_iife.get(..e.stmt.1) == source.get(..e.stmt.1));
+    let (body_for_iife, end_prelude) = match &end_exports {
+        Some(e) => {
+            let blanked: String = source[e.window.0..e.stmt.1]
+                .chars()
+                .map(|c| {
+                    if c == '\n' {
+                        "\n".to_string()
+                    } else {
+                        " ".repeat(c.len_utf8())
+                    }
+                })
+                .collect();
+            let mut body = body_for_iife;
+            body.replace_range(e.window.0..e.stmt.1, &blanked);
+            let prelude = format!(
+                "    // Rule CJS-END: the body's inert statements before its\n    // `module.exports = E;`, then E, which the record is born with.\n{}\n    const __perry_cjs_end = ({});\n",
+                &source[e.window.0..e.window.1],
+                &source[e.value.0..e.value.1]
+            );
+            (body, prelude)
+        }
+        None => (body_for_iife, String::new()),
+    };
 
     let default_export_decl = match &default_export_identifier {
         Some(name) => format!("export default {};", name),
@@ -1476,8 +1510,10 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     // `module.exports` publishes whatever it assigned instead. A name only
     // `Object.defineProperty` writes is no slot of it
     // (`extract_stored_exports_from_source`).
-    let exports_init = {
-        let stored = extract_stored_exports_from_source(source);
+    let exports_init = if end_exports.is_some() {
+        "__perry_cjs_end".to_string()
+    } else {
+        let stored = super::extract_exports::extract_initial_object_exports(source);
         let mut keys: Vec<&str> = Vec::new();
         for name in plain_exports.iter().filter(|name| stored.contains(name)) {
             let ok = !name.is_empty()
@@ -1734,7 +1770,14 @@ function __perry_require_static_{i}() {{
 {deferred_helper}    function require(specifier) {{
         if (typeof specifier !== 'string') throw __perry_cjs_require_error('type', 'ERR_INVALID_ARG_TYPE', 'The "id" argument must be of type string.');
         if (specifier === '') throw __perry_cjs_require_error('type', 'ERR_INVALID_ARG_VALUE', 'The argument "id" must be a non-empty string.');
+        // A switch on the specifier (ECMA-262 14.12.4: the first case whose
+        // value is strictly equal), so a call with one literal specifier runs
+        // only its own case (wpfacts rule M1, `switch_param_runs`). Every
+        // case leaves; a closed program's gated builtin case throws as the
+        // default does.
+        switch (specifier) {{
 {require_cases}
+        default:
         // A specifier no case above resolved: builtins, native addons, a
         // compiled module reached by a computed path, a `.json` file, a
         // package outside the graph (`perry:cjs`'s `requireComputed`).
@@ -1744,6 +1787,7 @@ function __perry_require_static_{i}() {{
             return __perry_cjs_require_computed(specifier, {module_dir_literal}, __perry_cjs_reloader);
         }} else {{
             throw __perry_cjs_require_error('error', 'MODULE_NOT_FOUND', "Cannot find module '" + specifier + "'");
+        }}
         }}
     }}
     // No `defineProperty(require, 'name', ...)`: a `function require(...)`
@@ -1826,7 +1870,7 @@ export default {flat_class};
 {hoisted_class_block}
 const _cjs = (function() {{
 function __perry_cjs_factory() {{
-{cjs_preamble}
+{end_prelude}{cjs_preamble}
 
     {body_for_iife}
 

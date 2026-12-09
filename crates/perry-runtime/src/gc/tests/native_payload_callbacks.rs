@@ -88,6 +88,7 @@ fn full() {
     // of a live prototype; that must not mask a missing trace in these tests.
     let before = crate::gc::block_persist_force_mark_count();
     gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Manual));
+    run_owed_releases();
     assert_eq!(crate::gc::block_persist_force_mark_count(), before);
 }
 
@@ -164,7 +165,8 @@ fn t2_cell_ref_keeps_owner_and_callback_through_full_gc() {
     mark_mutable_registered_roots(&valid_ptrs);
     drain_incremental_mark_barrier_seeds(&valid_ptrs);
     assert_ne!(
-        unsafe { (*header_from_user_ptr(owner_addr as *const u8)).gc_flags } & GC_FLAG_MARKED,
+        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(owner_addr as *const u8)) }
+            & GC_FLAG_MARKED,
         0,
         "a ref'ed cell must mark its otherwise unreferenced owner"
     );
@@ -617,7 +619,8 @@ fn callback_cell_slot_marks_its_array_without_another_edge() {
     mark_mutable_registered_roots(&valid_ptrs);
     drain_incremental_mark_barrier_seeds(&valid_ptrs);
     assert_ne!(
-        unsafe { (*header_from_user_ptr(array_addr as *const u8)).gc_flags } & GC_FLAG_MARKED,
+        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(array_addr as *const u8)) }
+            & GC_FLAG_MARKED,
         0,
         "the cell's callback slot must mark the array"
     );

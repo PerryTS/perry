@@ -174,7 +174,11 @@ pub extern "C" fn perry_system_get_locale() -> i64 {
     let windows_locale = || {
         let mut buf = [0u16; 85]; // LOCALE_NAME_MAX_LENGTH
         let len = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
-        if len > 1 { Some(String::from_utf16_lossy(&buf[..len as usize - 1])) } else { None }
+        if len > 1 {
+            Some(String::from_utf16_lossy(&buf[..len as usize - 1]))
+        } else {
+            None
+        }
     };
     let lang = std::env::var("LANG")
         .or_else(|_| std::env::var("LC_ALL"))

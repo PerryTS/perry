@@ -26,6 +26,10 @@ pub(super) fn heap_builtin_name(class_id: u32) -> Option<&'static str> {
         0xFFFF0023 => "Set",
         0xFFFF0025 => "ArrayBuffer",
         0xFFFF002E => "SharedArrayBuffer",
+        // Born linked to their realm prototype (`weakref.rs`), so
+        // OrdinaryHasInstance against the binding answers.
+        crate::weakref::CLASS_ID_WEAKREF => "WeakRef",
+        crate::weakref::CLASS_ID_FINALIZATION_REGISTRY => "FinalizationRegistry",
         crate::error::CLASS_ID_ERROR => "Error",
         crate::error::CLASS_ID_TYPE_ERROR => "TypeError",
         crate::error::CLASS_ID_RANGE_ERROR => "RangeError",

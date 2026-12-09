@@ -67,7 +67,10 @@ impl Model {
                 let s = self.atoms[a as usize].as_str();
                 (crate::builtins::members::is_index_name(s), s == "length")
             }
-            k => (true, self.key_may_name_str(k, "length")),
+            Key::Any(s) => (
+                self.shape_may_be_numeric(s),
+                self.key_may_name_str(key, "length"),
+            ),
         };
         if index {
             self.add_prim(dst, prim::STR);
@@ -199,8 +202,10 @@ impl Model {
                     self.cons(len, c);
                 }
             }
-            if self.shape_may_be_numeric(shape) {
-                self.plain_key_from(origin, t, ChainAct::Load(dst, self.thrown));
+            // Rule KEY-SYM-CHAIN (`key_may_be_non_symbol`): the Number-key
+            // chain walk is `IdxKey`'s, per value the key holds.
+            if self.shape_may_be_numeric(shape) && !super::sym_chain_on() {
+                self.plain_key_from(origin, t, ChainAct::Load(dst, self.read_region()));
             }
             self.cons(
                 idx,
@@ -210,6 +215,7 @@ impl Model {
                     prim: 0,
                     dst,
                     shape,
+                    region: self.read_region(),
                 },
             );
         }
@@ -349,7 +355,11 @@ impl Model {
                 }
                 _ => "delete".to_string(),
             };
-            eprintln!("perry: wpfacts enumdel tok={} reads={} {why}", self.tok_name(t), reads.len());
+            eprintln!(
+                "perry: wpfacts enumdel tok={} reads={} {why}",
+                self.tok_name(t),
+                reads.len()
+            );
         }
         for e in reads {
             match e {
@@ -408,7 +418,9 @@ impl Model {
         }
         self.enum_lost_reads.entry(t).or_default().push(e);
         let dst = match e {
-            EnumFiled::Idx { dst, .. } | EnumFiled::Chain { dst, .. } | EnumFiled::Key { dst, .. } => dst,
+            EnumFiled::Idx { dst, .. }
+            | EnumFiled::Chain { dst, .. }
+            | EnumFiled::Key { dst, .. } => dst,
         };
         self.add_prim(dst, prim::UNDEF);
         let mut keys: Vec<Atom> = Vec::new();
@@ -447,7 +459,7 @@ impl Model {
                 } else if num {
                     let f = self.num_fields(t);
                     self.edge(f, dst);
-                    self.plain_key_from(origin, t, ChainAct::Load(dst, self.thrown));
+                    self.plain_key_from(origin, t, ChainAct::Load(dst, self.read_region()));
                 } else {
                     self.load_from(origin, t, Key::Named(a), dst);
                 }
@@ -458,7 +470,7 @@ impl Model {
                 } else if num {
                     let f = self.num_fields(t);
                     self.edge(f, dst);
-                    self.plain_key_from(of, t, ChainAct::Load(dst, self.thrown));
+                    self.plain_key_from(of, t, ChainAct::Load(dst, self.read_region()));
                 } else {
                     self.load_from(of, t, Key::Named(a), dst);
                 }
@@ -505,7 +517,7 @@ impl Model {
         if matches!(key, Key::Any(_)) && self.enum_lost_exact(q) {
             self.enum_lost_read(q, EnumFiled::Chain { of, key, dst });
             self.enum_fields(of, q, key, dst);
-            self.accessor_walk(of, q, key, ChainAct::Load(dst, self.thrown));
+            self.accessor_walk(of, q, key, ChainAct::Load(dst, self.read_region()));
             let up = self.proto_node(q);
             self.cons(
                 up,
@@ -533,7 +545,7 @@ impl Model {
             .idx_done
             .insert((idx, t, dst, crate::model::IDX_ENUM_READ))
         {
-            self.accessor_walk(t, t, key, ChainAct::Load(dst, self.thrown));
+            self.accessor_walk(t, t, key, ChainAct::Load(dst, self.read_region()));
             let pn = self.proto_node(t);
             self.cons(
                 pn,
@@ -565,7 +577,6 @@ impl Model {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn enum_key_store(
         &mut self,
-        n: NodeId,
         o: NodeId,
         src: NodeId,
         site: SiteId,
@@ -580,11 +591,9 @@ impl Model {
             self.enum_key_any(o, src, site);
         }
         for &t in toks {
-            // The any-String store of this (o, src) holds every key a name
-            // could add (`enum_key_named`): nothing more to store.
-            if self.enum_key_any_done(o, src, site) {
-                return;
-            }
+            // An unknown String and a known enumerable name give separate
+            // stores. Only a known "__proto__" can invoke the inherited
+            // setter under decision 217.
             let covered = match from {
                 None => self.enum_subject(t),
                 Some(f) => t != TOP && self.enum_link(f, t),
@@ -611,9 +620,13 @@ impl Model {
             }
             if !covered {
                 self.enum_key_any(o, src, site);
-                continue;
+                // Index keys leave an array's enumeration open. Its own
+                // named fields and its prototype still supply concrete keys.
+                if !self.enum_obj(t) && !self.is_elem_array(t) {
+                    continue;
+                }
             }
-            if !self.enum_key_done.insert((n, t, o, src)) {
+            if !self.enum_key_done.insert((t, o, src, site)) {
                 continue;
             }
             self.enum_key_stores
@@ -628,18 +641,32 @@ impl Model {
             {
                 self.enum_key_any(o, src, site);
             }
-            let names = self.field_keys.get(&t).cloned().unwrap_or_default();
-            for a in names {
-                if self.nodes[self.fields[&(t, a)] as usize].enum_key {
-                    self.enum_key_named(o, src, site, a);
+            // Once the generic store is installed, another wildcard cannot
+            // add a constraint. Keep the concrete setter name and its late
+            // field notifications, including those on prototype links.
+            if self.enum_any_stores.contains(&(o, src, site)) {
+                let proto = self.atom("__proto__");
+                if self
+                    .fields
+                    .get(&(t, proto))
+                    .is_some_and(|&f| self.nodes[f as usize].enum_key)
+                {
+                    self.enum_key_named(o, src, site, proto);
                 }
-            }
-            let w = self.enum_key_watch(t);
-            self.cons(w, Cons::EnumKeyAny { o, src, site });
-            if !self.enum_obj(t) {
-                let w = self.node_l("enum-key-top-written");
-                builtins::enum_top_written_any(self, t, w);
+            } else {
+                let names = self.field_keys.get(&t).cloned().unwrap_or_default();
+                for a in names {
+                    if self.nodes[self.fields[&(t, a)] as usize].enum_key {
+                        self.enum_key_named(o, src, site, a);
+                    }
+                }
+                let w = self.enum_key_watch(t);
                 self.cons(w, Cons::EnumKeyAny { o, src, site });
+                if !self.enum_obj(t) {
+                    let w = self.node_l("enum-key-top-written");
+                    builtins::enum_top_written_any(self, t, w);
+                    self.cons(w, Cons::EnumKeyAny { o, src, site });
+                }
             }
             let up = self.proto_node(t);
             self.cons(
@@ -649,6 +676,7 @@ impl Model {
                     src,
                     site,
                     from: Some(t),
+                    copy: None,
                 },
             );
         }
@@ -715,7 +743,7 @@ impl Model {
         !(self.is_private_atom(a)
             || name.starts_with("@@")
             || name == crate::model::INSPECT_CUSTOM_METHOD
-            || builtins::is_internal_key(name))
+            || self.is_internal_atom(a))
     }
 
     /// ENUM3: what `t` holds under keys no name lists: its any-key field and
@@ -803,6 +831,11 @@ impl Model {
     /// enumerated keys decide store under it too.
     pub(super) fn enum_key_gained(&mut self, t: Tok, a: Atom) {
         self.enum_lost_gained(t, a);
+        if let Some(v) = self.forin_copies.get(&t).cloned() {
+            for (o, site, c) in v {
+                self.forin_copy_named(t, o, site, c, a);
+            }
+        }
         if let Some(v) = self.enum_key_stores.get(&t).cloned() {
             for (o, src, site) in v {
                 self.enum_key_named(o, src, site, a);
@@ -817,11 +850,19 @@ impl Model {
     }
 
     fn enum_key_named(&mut self, o: NodeId, src: NodeId, site: SiteId, a: Atom) {
-        if !self.enum_string_key(a) || self.enum_key_any_done(o, src, site) {
+        if !self.enum_string_key(a) {
+            return;
+        }
+        // The any-String store already carries the ordinary field value.
+        // Decision 217 still requires a separately known setter key.
+        if self.enum_any_stores.contains(&(o, src, site)) && !self.is_proto_key(Key::Named(a)) {
             return;
         }
         if self.atoms[a as usize] == crate::STAR_KEY {
             return self.enum_key_any(o, src, site);
+        }
+        if !self.enum_named_stores.insert((o, src, site, a)) {
+            return;
         }
         self.cons(
             o,
@@ -834,17 +875,9 @@ impl Model {
         );
     }
 
-    /// Did the any-String store of `src` into `o` at `site` run? It writes
-    /// under every String key a for-in yields (ECMA-262 14.7.5.10: String
-    /// keys only), so it holds what any named store of the same value
-    /// would add.
-    fn enum_key_any_done(&self, o: NodeId, src: NodeId, site: SiteId) -> bool {
-        self.enum_key_done.contains(&(o, TOP, src, site as NodeId))
-    }
-
     /// The store of a for-in key no rule names: under any String key.
     pub(super) fn enum_key_any(&mut self, o: NodeId, src: NodeId, site: SiteId) {
-        if self.enum_key_done.insert((o, TOP, src, site as NodeId)) {
+        if self.enum_any_stores.insert((o, src, site)) {
             let key = Key::Any(self.any_string_shape());
             self.cons(
                 o,
@@ -914,11 +947,19 @@ impl Model {
         if let Some(&a) = self.key_nodes.get(&idx) {
             let f = self.field_r(t, a);
             self.edge(f, dst);
-            self.accessor_walk(t, t, Key::Named(a), ChainAct::Load(dst, self.thrown));
+            self.accessor_walk(t, t, Key::Named(a), ChainAct::Load(dst, self.read_region()));
             return;
         }
         if self.idx_done.insert((idx, t, dst, IDX_OWN_KEY)) {
-            self.cons(idx, Cons::IdxOwnKey { obj: t, dst, shape });
+            self.cons(
+                idx,
+                Cons::IdxOwnKey {
+                    obj: t,
+                    dst,
+                    shape,
+                    region: self.read_region(),
+                },
+            );
         }
     }
 
@@ -937,7 +978,7 @@ impl Model {
         if !toks.is_empty() && self.idx_done.insert((n, obj, dst, IDX_OWN_ANY)) {
             self.own_read_census[2] += 1;
             if self.shape_may_be_numeric(shape) {
-                self.plain_key(obj, ChainAct::Load(dst, self.thrown));
+                self.plain_key(obj, ChainAct::Load(dst, self.read_region()));
             }
             self.load_from(obj, obj, Key::Any(shape), dst);
         }
@@ -947,7 +988,7 @@ impl Model {
         {
             let f = self.key_fields(obj, key);
             self.edge(f, dst);
-            self.accessor_walk(obj, obj, key, ChainAct::Load(dst, self.thrown));
+            self.accessor_walk(obj, obj, key, ChainAct::Load(dst, self.read_region()));
         }
         // ToPropertyKey of a Number or BigInt is a numeric string: the own
         // numeric fields, and an accessor under a numeric name.
@@ -956,7 +997,7 @@ impl Model {
             self.edge(f, dst);
             if self.numeric_accessor {
                 let nk = Key::Any(self.number_key_shape());
-                self.accessor_walk(obj, obj, nk, ChainAct::Load(dst, self.thrown));
+                self.accessor_walk(obj, obj, nk, ChainAct::Load(dst, self.read_region()));
             }
         }
         // ToPropertyKey of `true`, `false`, `null`, `undefined` is a named key.
@@ -973,7 +1014,12 @@ impl Model {
                     let a = self.atom(k);
                     let f = self.field_r(obj, a);
                     self.edge(f, dst);
-                    self.accessor_walk(obj, obj, Key::Named(a), ChainAct::Load(dst, self.thrown));
+                    self.accessor_walk(
+                        obj,
+                        obj,
+                        Key::Named(a),
+                        ChainAct::Load(dst, self.read_region()),
+                    );
                 }
             }
         }
@@ -1036,7 +1082,7 @@ impl Model {
                 continue;
             }
             self.nodes[n as usize].own_refuted = true;
-            let cs = self.nodes[n as usize].cons.clone();
+            let cs: Vec<_> = self.nodes[n as usize].cons.iter().copied().collect();
             for c in cs {
                 if self.sum_skip(n, &c) {
                     continue;
@@ -1052,7 +1098,8 @@ impl Model {
                         dst,
                         shape,
                         enumerable,
-                    } => self.own_gate(obj, idx, dst, shape, enumerable),
+                        region,
+                    } => self.own_gate(obj, idx, dst, shape, enumerable, region),
                     _ => {}
                 }
             }
@@ -1076,7 +1123,8 @@ impl Model {
                 dst,
                 shape,
                 enumerable,
-            } => self.own_gate(obj, idx, dst, shape, enumerable),
+                region,
+            } => self.own_gate(obj, idx, dst, shape, enumerable, region),
             _ => {}
         }
     }
@@ -1089,6 +1137,7 @@ impl Model {
         dst: NodeId,
         shape: KeyShapeId,
         enumerable: bool,
+        region: NodeId,
     ) {
         if self.idx_done.insert((obj, TOP, dst, IDX_OWN_GATE)) {
             self.own_read_census[1] += 1;
@@ -1100,6 +1149,7 @@ impl Model {
                     shape,
                     enumerable,
                     kept: false,
+                    region,
                 },
             );
         }

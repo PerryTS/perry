@@ -767,7 +767,8 @@ mod tests {
     const L: u32 = 3;
 
     fn let_n() -> Stmt {
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: N,
             name: "n".to_string(),
@@ -1184,7 +1185,8 @@ mod tests {
     // an inline `fadd` instead of `js_dynamic_string_or_number_add`.
     fn ta_view_stmts(arr: u32, s_id: u32, x_id: u32) -> Vec<Stmt> {
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: s_id,
                 name: "s".to_string(),
@@ -1192,7 +1194,8 @@ mod tests {
                 mutable: true,
                 init: Some(Expr::Number(0.0)),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: x_id,
                 name: "x".to_string(),
@@ -1265,7 +1268,8 @@ mod tests {
     // (bench_int_arithmetic) never leaves the dynamic-add tier.
     fn uint8array_get_stmts(px: u32, i: u32, acc: u32) -> Vec<Stmt> {
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: px,
                 name: "px".to_string(),
@@ -1273,7 +1277,8 @@ mod tests {
                 mutable: false,
                 init: Some(Expr::Uint8ArrayNew(Some(Box::new(Expr::Integer(16))))),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: i,
                 name: "i".to_string(),
@@ -1281,7 +1286,8 @@ mod tests {
                 mutable: true,
                 init: Some(Expr::Integer(0)),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: acc,
                 name: "acc".to_string(),
@@ -1377,7 +1383,8 @@ mod shape_input_tests {
     use crate::collectors::ptr_shape::PtrShapeLocal;
 
     fn property_local(id: u32, receiver: u32, property: &str) -> Stmt {
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id,
             name: format!("value_{id}"),

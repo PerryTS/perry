@@ -249,8 +249,6 @@ pub fn declare_phase_b_arrays(module: &mut LlModule) {
     // GC can scan precise roots + RS instead of the full old-gen.
     //   js_write_barrier(parent_bits: u64, child_bits: u64)
     //   js_write_barrier_slot(parent_bits: u64, slot_addr: u64, child_bits: u64)
-    //   js_write_barrier_root_nanbox(child_bits: u64)
-    //   js_write_barrier_root_heap_word(child_bits: u64)
     //   js_gc_note_slot_layout(parent_bits: u64, slot_index: u32, value_bits: u64)
     module.declare_function("js_write_barrier", VOID, &[I64, I64]);
     module.declare_function("js_write_barrier_slot", VOID, &[I64, I64, I64]);
@@ -262,14 +260,19 @@ pub fn declare_phase_b_arrays(module: &mut LlModule) {
         VOID,
         &[I64, I64, I64],
     );
+    // perry-runtime: `gc::barrier_store::js_write_barrier_slot_array_element`, the
+    // validated-parent barrier of an array push's element store.
+    module.declare_function(
+        "js_write_barrier_slot_array_element",
+        VOID,
+        &[I64, I64, I64],
+    );
     // perry-runtime: `gc::barrier_store::js_slot_store_obligations`, an
     // inline slot store's string alias demotion and gated slot barrier.
     module.declare_function("js_slot_store_obligations", VOID, &[I64, I64, I64]);
     // perry-runtime: `gc::barrier_store::js_write_barrier_birth_slots` — the
     // barriers of one literal birth's slot stores, behind one parent gate.
     module.declare_function("js_write_barrier_birth_slots", VOID, &[I64, I64, I32, I32]);
-    module.declare_function("js_write_barrier_root_nanbox", VOID, &[I64]);
-    module.declare_function("js_write_barrier_root_heap_word", VOID, &[I64]);
     module.declare_function("js_gc_note_slot_layout", VOID, &[I64, I32, I64]);
     //   js_gc_note_slot_layout_aware(parent, slot_index, value_bits, old_bits)
     module.declare_function("js_gc_note_slot_layout_aware", VOID, &[I64, I32, I64, I64]);

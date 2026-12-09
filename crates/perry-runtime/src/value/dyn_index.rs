@@ -176,10 +176,6 @@ fn cached_u8_index_set(addr: usize, index: f64, value: f64) -> bool {
 /// `js_array_get_f64` to chase the materialized chain.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
-    #[cfg(feature = "native-host-objects")]
-    if let Some(result) = crate::object::host_objects::get_key(value, index, value) {
-        return result;
-    }
     let bits = value.to_bits();
     // RequireObjectCoercible(base): `null[i]` / `undefined[i]` throw a
     // TypeError rather than returning undefined (test262
@@ -285,6 +281,14 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
     // address is *in range*, so it was dereferenced as an `ObjectHeader` →
     // garbage/crash. Drop the heuristic: a non-pointer receiver is a number and
     // its indexed read is `undefined` on every platform (#63/#321 denormal-safe).
+    // A native host answers Number/Boolean/BigInt primitive bases from the
+    // current realm's prototype (`(0.5)["toString"]`).
+    #[cfg(feature = "native-host-objects")]
+    if let Some(result) =
+        crate::object::global_this::host_string_intrinsics::primitive_value_get(value, index)
+    {
+        return result;
+    }
     let raw_ptr = if jsval.is_reference() {
         jsval.reference_payload()
     } else {
@@ -423,6 +427,19 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
     // first entry and every other key with undefined.
     if receiver_tag.is_some_and(|(obj_type, _, _)| is_registered_collection(raw_ptr, obj_type)) {
         return collection_keyed_get(raw_ptr, index);
+    }
+    // A host-heap Map/Set has the tag but not the arena registry proof above.
+    // (A host byte cell fails the byte-cell ownership proofs the same way and
+    // reaches the by-name Get below, whose host arm answers it.)
+    #[cfg(feature = "native-host-objects")]
+    if receiver_tag.is_some_and(|(obj_type, _, _)| {
+        matches!(obj_type, crate::gc::GC_TYPE_SET | crate::gc::GC_TYPE_MAP)
+    }) {
+        if let Some(result) = crate::object::global_this::host_collection_intrinsics::get_property(
+            value, index, value,
+        ) {
+            return result;
+        }
     }
     // Issue #63 / #321 (Effect.runSync→fork SIGBUS): the raw-I64 fallback
     // above accepts arbitrary in-range bits — including denormal f64
@@ -663,7 +680,8 @@ pub extern "C" fn js_dyn_index_set(obj: f64, index: f64, value: f64) -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, strict: i32) -> f64 {
     #[cfg(feature = "native-host-objects")]
-    if let Some(result) = crate::object::host_mutation::assign(obj, index, value, obj, strict != 0) {
+    if let Some(result) = crate::object::host_mutation::assign(obj, index, value, obj, strict != 0)
+    {
         return result;
     }
     let bits = obj.to_bits();
@@ -796,11 +814,27 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
         } else {
             raw_ptr as u64
         };
-        let is_lazy = crate::value::addr_class::tracked_header_of_bits(receiver_bits)
-            .is_some_and(|h| unsafe { h.as_ref() }.obj_type == crate::gc::GC_TYPE_LAZY_ARRAY);
-        if is_lazy {
+        let obj_type = crate::value::addr_class::tracked_header_of_bits(receiver_bits)
+            .map(|h| unsafe { h.as_ref() }.obj_type);
+        if obj_type == Some(crate::gc::GC_TYPE_LAZY_ARRAY) {
             return unsafe {
                 crate::json_hooks::set_lazy_index(raw_ptr as *mut _, index, value, strict)
+            };
+        }
+        // An ordinary object (object model §3.3) takes the same-receiver
+        // computed-key store a typed receiver's `t[k] = v` site calls: the key
+        // resolved to its atom once, an own key stored in place, an absent one
+        // the receiver's layouts prove addable appended to its overflow, and
+        // everything else the complete `[[Set]]` below it.
+        if jsval.is_pointer() && obj_type == Some(crate::gc::GC_TYPE_OBJECT) {
+            return unsafe {
+                crate::object::property_ops::put_value::js_put_value_set_dynamic(
+                    crate::object::shapes::ordinary_dir_addr(),
+                    obj,
+                    index,
+                    value,
+                    strict,
+                )
             };
         }
         let target = if jsval.is_pointer() {

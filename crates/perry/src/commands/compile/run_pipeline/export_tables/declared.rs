@@ -175,6 +175,7 @@ pub(super) fn functions<'a>(
     exported_func_param_counts: &mut BTreeMap<(String, String), usize>,
     exported_func_return_types: &mut BTreeMap<(String, String), perry_hir::types::Type>,
     exported_func_synthetic_arguments: &mut BTreeSet<(String, String)>,
+    exported_func_rest_and_arguments: &mut BTreeSet<(String, String)>,
     exported_return_shapes: &mut BTreeMap<(String, String), &'a perry_hir::Class>,
 ) {
     for (path, hir_module) in native_modules {
@@ -206,6 +207,10 @@ pub(super) fn functions<'a>(
                 {
                     exported_func_synthetic_arguments.insert((path_str.clone(), func.name.clone()));
                 }
+                if params_have_rest_and_arguments(&func.params) {
+                    exported_func_has_rest.insert((path_str.clone(), func.name.clone()), true);
+                    exported_func_rest_and_arguments.insert((path_str.clone(), func.name.clone()));
+                }
             }
         }
         // Also register exported_functions aliases (e.g., "default" → actual function)
@@ -227,7 +232,11 @@ pub(super) fn functions<'a>(
                     .last()
                     .is_some_and(|p| p.is_rest && p.name == "arguments")
                 {
-                    exported_func_synthetic_arguments.insert(key);
+                    exported_func_synthetic_arguments.insert(key.clone());
+                }
+                if params_have_rest_and_arguments(&func.params) {
+                    exported_func_has_rest.entry(key.clone()).or_insert(true);
+                    exported_func_rest_and_arguments.insert(key);
                 }
             }
         }
@@ -325,4 +334,15 @@ pub(super) fn classes<'a>(
             }
         }
     }
+}
+
+/// A real `...rest` followed by the synthesized `arguments` slot (which then
+/// is not `is_rest`): a cross-module call bundles two arrays.
+fn params_have_rest_and_arguments(params: &[perry_hir::Param]) -> bool {
+    params
+        .last()
+        .is_some_and(|p| p.arguments_object.is_some() && !p.is_rest)
+        && params
+            .iter()
+            .any(|p| p.is_rest && p.arguments_object.is_none())
 }

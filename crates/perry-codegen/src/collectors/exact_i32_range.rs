@@ -846,7 +846,8 @@ mod tests {
     }
 
     fn let_counter(init: Expr) -> Stmt {
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "i".to_string(),

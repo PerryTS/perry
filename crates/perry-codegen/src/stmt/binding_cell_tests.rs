@@ -19,7 +19,8 @@ fn param(id: u32, name: &str) -> Param {
 }
 
 fn let_stmt(id: u32, name: &str, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.into(),

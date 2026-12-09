@@ -1,0 +1,1 @@
+- runtime(host): a native host (Feather) gets realm intrinsics, FinalizationRegistry, the global object and pristine-prototype exports behind native-host-objects; default builds are unchanged.

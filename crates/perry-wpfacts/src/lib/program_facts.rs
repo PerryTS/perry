@@ -139,7 +139,7 @@ impl ProgramFacts {
 pub(super) fn field_truthy_filters(m: &model::Model) -> (u64, u64) {
     let (mut rules, mut removing) = (0, 0);
     for n in &m.nodes {
-        for c in &n.cons {
+        for c in n.cons.iter() {
             if let model::Cons::FieldTruthy { dst, .. } = *c {
                 rules += 1;
                 let out = &m.nodes[dst as usize].pts;
@@ -171,9 +171,9 @@ pub(super) fn field_truthy_rows(m: &model::Model) -> Vec<String> {
         let Some(t) = n.pts.to_sorted().into_iter().next() else {
             continue;
         };
-        for c in &n.cons {
+        for c in n.cons.iter() {
             if let model::Cons::Load { dst: read, .. } = *c {
-                for rc in &m.nodes[read as usize].cons {
+                for rc in m.nodes[read as usize].cons.iter() {
                     if let model::Cons::Guard { from, dst, .. } = *rc {
                         if from == i as model::NodeId {
                             reads.entry(dst).or_default().push((t, read));
@@ -185,7 +185,7 @@ pub(super) fn field_truthy_rows(m: &model::Model) -> Vec<String> {
     }
     let mut out = Vec::new();
     for (i, n) in m.nodes.iter().enumerate() {
-        for c in &n.cons {
+        for c in n.cons.iter() {
             let model::Cons::FieldTruthy { key, dst, .. } = *c else {
                 continue;
             };
@@ -341,7 +341,7 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
     let mut objs = HashSet::new();
     let mut slots = 0u64;
     for &(t, a) in m.fields.keys() {
-        if m.atoms[a as usize].starts_with("[[Index") {
+        if m.index_slot_atom(a).is_some() {
             objs.insert(t);
             slots += 1;
         }
@@ -352,6 +352,14 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
         slots,
         m.index_slot_merges
     )];
+    // NATIVE-SITE: nodes the widened builtin runs share, and those of a run.
+    let shared = m.nodes.iter().filter(|n| n.native_shared);
+    let framed = shared.clone().filter(|n| n.frame != 0).count();
+    v.push(format!(
+        "# native-site shared={} framed={}",
+        shared.count(),
+        framed
+    ));
     let mut by: HashMap<model::FnIdx, (u64, u64)> = HashMap::new();
     for i in &m.sum.insts {
         let e = by.entry(i.f).or_default();
@@ -569,6 +577,10 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
                 Some((site, Maker::Val)) => (
                     format!("site-fn={} maker=value-run", call_fn(site)),
                     u32::MAX,
+                ),
+                Some((site, Maker::Run(f))) => (
+                    format!("site-fn={} maker=run-of {}", call_fn(site), tdisp(f)),
+                    f,
                 ),
                 None => (format!("site-fn={} maker=-", call_fn(c)), u32::MAX),
             };

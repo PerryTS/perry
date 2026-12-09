@@ -122,7 +122,11 @@ pub(crate) fn collect(
 
 /// The greatest fixpoint of (W) and (R) over `seed` (module docs). `ranges`
 /// holds every local with an exact Number interval.
-pub(crate) fn admit(module: &Module, ranges: &HashMap<u32, Iv>, seed: HashSet<u32>) -> HashSet<u32> {
+pub(crate) fn admit(
+    module: &Module,
+    ranges: &HashMap<u32, Iv>,
+    seed: HashSet<u32>,
+) -> HashSet<u32> {
     let mut cands = seed;
     loop {
         let mut w = Walk {
@@ -352,10 +356,7 @@ impl Walk<'_> {
                     self.kill(*id);
                 }
             }
-            Stmt::Break
-            | Stmt::Continue
-            | Stmt::LabeledBreak(_)
-            | Stmt::LabeledContinue(_) => {}
+            Stmt::Break | Stmt::Continue | Stmt::LabeledBreak(_) | Stmt::LabeledContinue(_) => {}
         }
     }
 
@@ -517,9 +518,13 @@ impl Walk<'_> {
                     BinaryOp::Add => RangeOp::Add,
                     BinaryOp::Sub => RangeOp::Sub,
                     BinaryOp::Mul => RangeOp::Mul,
-                    BinaryOp::BitAnd => return Some(self.int32_result(RangeOp::BitAnd, left, right)),
+                    BinaryOp::BitAnd => {
+                        return Some(self.int32_result(RangeOp::BitAnd, left, right))
+                    }
                     BinaryOp::BitOr => return Some(self.int32_result(RangeOp::BitOr, left, right)),
-                    BinaryOp::BitXor => return Some(self.int32_result(RangeOp::BitXor, left, right)),
+                    BinaryOp::BitXor => {
+                        return Some(self.int32_result(RangeOp::BitXor, left, right))
+                    }
                     BinaryOp::Shl => return Some(self.int32_result(RangeOp::Shl, left, right)),
                     BinaryOp::Shr => return Some(self.int32_result(RangeOp::Shr, left, right)),
                     BinaryOp::UShr => return Some(self.int32_result(RangeOp::UShr, left, right)),
@@ -534,7 +539,11 @@ impl Walk<'_> {
             Expr::Unary {
                 op: UnaryOp::BitNot,
                 operand,
-            } => eval(RangeOp::BitNot, self.range(operand).unwrap_or(Iv::TOP), Iv::TOP),
+            } => eval(
+                RangeOp::BitNot,
+                self.range(operand).unwrap_or(Iv::TOP),
+                Iv::TOP,
+            ),
             Expr::MathImul(..) => Iv::I32,
             _ => return None,
         };

@@ -218,9 +218,22 @@ fn holes(list: &[(&str, &str)], sabotage: &str) {
     }
 }
 
+/// TESTRULE1 B2: with the `held` rows off, every one of these programs still
+/// reaches `hit` (the held constructor's prototype read is the opaque member,
+/// which unknown code may have written): the sabotage no longer opens a hole.
+/// The rule is kept; the claim now is that `hit` is reached with and without
+/// it. The accessor programs below still need their rule.
 #[test]
 fn a_member_on_a_held_constructors_prototype_is_reached() {
-    holes(HELD, "noreachheldkeys");
+    for (what, body) in HELD {
+        let src = format!("{HEAD}{body}");
+        for sabotage in [None, Some("noreachheldkeys")] {
+            assert!(
+                hit_runs(&src, sabotage),
+                "{what}: hit inactive ({sabotage:?})\n{src}"
+            );
+        }
+    }
 }
 
 #[test]

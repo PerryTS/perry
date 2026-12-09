@@ -138,13 +138,13 @@ fn read_only(regdef: &str, tail: &str) -> Vec<String> {
 #[test]
 fn class_registry_helper_site_run_reads_its_own_prefix() {
     let v = read_only(CLASS_REG, "");
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
 fn closure_registry_helper_site_run_reads_its_own_prefix() {
     let v = read_only(CLOSURE_REG, "");
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
@@ -153,13 +153,13 @@ fn closure_registry_bare_key_entry_stays_apart() {
         CLOSURE_REG,
         "class S { p = 4; } reg.add('scene', new S()); reg.get('scene');",
     );
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
 fn closure_registry_unknown_reader_stays_apart() {
     let v = read_only(CLOSURE_REG, "reg.get(process.argv[2]);");
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 fn switch_runs(regdef: &str, tail: &str) -> Vec<String> {
@@ -189,17 +189,17 @@ fn switch_runs(regdef: &str, tail: &str) -> Vec<String> {
 #[test]
 fn class_registry_switch_run_sees_its_own_key() {
     let v = switch_runs(CLASS_REG, "reg.get(process.argv[2]);");
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
 fn closure_registry_switch_run_sees_its_own_key() {
     let v = switch_runs(CLOSURE_REG, "reg.get(process.argv[2]);");
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
 fn closure_registry_switch_run_plain() {
     let v = switch_runs(CLOSURE_REG, "");
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }

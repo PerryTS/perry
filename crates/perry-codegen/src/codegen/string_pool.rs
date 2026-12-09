@@ -14,7 +14,7 @@ mod class_birth_image;
 mod image;
 mod metadata_constants;
 #[cfg(feature = "native-frontend-host")]
-mod native_definitions;
+pub(super) mod native_definitions;
 
 /// Bytes of an image string's `StringHeader`: its text follows them
 /// (perry-runtime `fn_metadata::function_name_image`).
@@ -70,9 +70,10 @@ pub(super) fn emit_string_pool(
     // #9188 follow-up: which registration spelling the name/source loops below
     // may use. `_static` hands the registry the `@.str.N` constant itself
     // instead of a slice to copy, which is sound only while this image stays
-    // mapped — true for an executable, NOT for a `dylib` plugin that
-    // `perry_plugin_unload` will `dlclose`. See `runtime_decls`.
-    output_type: &str,
+    // mapped: true for an executable or a staticlib in a permanent host, NOT
+    // for a `dylib` plugin that `perry_plugin_unload` will `dlclose`
+    // ([`super::CompileOptions::permanent_image`]). See `runtime_decls`.
+    permanent_image: bool,
     class_keys_init_data: &[(String, String, u32, Vec<u64>, Vec<u64>)],
     class_header_image_inits: &std::collections::HashMap<String, (u32, u64, u32)>,
     class_birth_reps: &HashMap<String, u64>,
@@ -179,18 +180,17 @@ pub(super) fn emit_string_pool(
         bool,
         perry_hir::types::FuncId,
     )],
-    native_definitions: &[(String, perry_hir::NativeFunctionSource, String)],
     // The templates the module evaluates per evaluation (`ClassExprFresh`):
     // their static methods' entries run in the function object's home.
     fresh_class_templates: &std::collections::HashSet<String>,
 ) {
     let empty_layouts = crate::layout_families::ProgramLayouts::default();
-    let layouts = if crate::layout_desc::layouts_enabled(output_type, &llmod.target_triple) {
+    let layouts = if crate::layout_desc::layouts_enabled(permanent_image, &llmod.target_triple) {
         layouts
     } else {
         &empty_layouts
     };
-    let image_literals = output_type != "dylib" && output_type != "staticlib";
+    let image_literals = permanent_image;
     // Mach-O chained fixups can rewrite the high bytes of an absolute
     // relocation, corrupting a NaN-boxed STRING_TAG. Keep the image-resident
     // string objects, but form their boxed handles through the runtime ABI.
@@ -251,7 +251,7 @@ pub(super) fn emit_string_pool(
         user_fn_display_names,
     );
 
-    let strings_outlive_registry = output_type != "dylib" && output_type != "staticlib";
+    let strings_outlive_registry = permanent_image;
     let (user_fn_source_constants, class_source_constants) =
         super::retained_source_pool::prepare_ranges(
             llmod,
@@ -353,26 +353,8 @@ pub(super) fn emit_string_pool(
         ops_per_chunk,
     );
 
-    if image_literals && strings.iter().next().is_some() {
-        let atoms: Vec<String> = strings
-            .iter()
-            .map(|entry| format!("ptr {}", image::pointer(entry)))
-            .collect();
-        let name = format!("perry_property_atoms_{module_prefix}");
-        let count = atoms.len();
-        chunker.module().add_raw_global(format!(
-            "@{name} = private constant [{count} x ptr] [{}]",
-            atoms.join(", ")
-        ));
-        chunker
-            .module()
-            .declare_function("js_string_register_property_atoms", VOID, &[PTR, I32]);
-        chunker.roll_if_full();
-        chunker.current_block().call_void(
-            "js_string_register_property_atoms",
-            &[(PTR, &format!("@{name}")), (I32, &count.to_string())],
-        );
-    }
+    // Image literals register nothing: the agent's atom table is born holding
+    // every image string of the section (perry-runtime `string::intern`).
     for entry in strings
         .iter()
         .filter(|_| !image_literals || runtime_boxed_images)
@@ -445,11 +427,6 @@ pub(super) fn emit_string_pool(
         "every retained source has a canonical info"
     );
     let _ = user_fn_name_constants;
-
-    #[cfg(feature = "native-frontend-host")]
-    native_definitions::emit(&mut chunker, module_prefix, native_definitions);
-    #[cfg(not(feature = "native-frontend-host"))]
-    let _ = native_definitions;
 
     // #11420: every input to a class's birth [[Prototype]] identity
     // (`shapes::class_proto_id`: the anon-shape set and the generic-origin

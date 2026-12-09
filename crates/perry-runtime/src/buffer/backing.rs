@@ -8,7 +8,14 @@ use std::sync::Mutex;
 pub(crate) struct Backing {
     data: *mut u8,
     capacity: u32,
+    #[cfg(not(feature = "native-host-wasm"))]
     alignment: u32,
+    // Alignments 1 (Vec) and 8 (runtime) leave room for the lease accounting
+    // flag in the existing layout word.
+    #[cfg(feature = "native-host-wasm")]
+    alignment: u8,
+    #[cfg(feature = "native-host-wasm")]
+    externally_accounted: bool,
     // A host storage reference is released through its own allocator contract.
     #[cfg(feature = "native-host-objects")]
     external_release: Option<(
@@ -33,6 +40,8 @@ impl Backing {
             data,
             capacity,
             alignment: 8,
+            #[cfg(feature = "native-host-wasm")]
+            externally_accounted: false,
             #[cfg(feature = "native-host-objects")]
             external_release: None,
         }
@@ -50,6 +59,8 @@ impl Backing {
             data,
             capacity,
             alignment: 8,
+            #[cfg(feature = "native-host-wasm")]
+            externally_accounted: false,
             #[cfg(feature = "native-host-objects")]
             external_release: None,
         }
@@ -72,6 +83,8 @@ impl Backing {
             data,
             capacity,
             alignment: 1,
+            #[cfg(feature = "native-host-wasm")]
+            externally_accounted: false,
             #[cfg(feature = "native-host-objects")]
             external_release: None,
         }
@@ -96,6 +109,8 @@ impl Backing {
             },
             capacity,
             alignment: 8,
+            #[cfg(feature = "native-host-wasm")]
+            externally_accounted: false,
             external_release: Some((release, opaque)),
         }
     }
@@ -109,6 +124,18 @@ impl Backing {
     }
     pub(crate) fn capacity(&self) -> u32 {
         self.capacity
+    }
+    pub(crate) fn accounted_capacity(&self) -> usize {
+        #[cfg(feature = "native-host-wasm")]
+        if self.externally_accounted {
+            return 0;
+        }
+        self.capacity as usize
+    }
+    #[cfg(feature = "native-host-wasm")]
+    pub(crate) fn with_external_accounting(mut self) -> Self {
+        self.externally_accounted = true;
+        self
     }
 
     pub(crate) unsafe fn copy(data: *const u8, length: u32) -> Self {

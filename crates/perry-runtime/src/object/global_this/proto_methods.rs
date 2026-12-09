@@ -286,9 +286,20 @@ fn install_object_prototype_dunder_proto(proto_obj: *mut ObjectHeader) {
     super::super::native_module::set_builtin_closure_non_constructable(setter as usize);
     let get_bits = crate::value::js_nanbox_pointer(getter as i64).to_bits();
     let set_bits = crate::value::js_nanbox_pointer(setter as i64).to_bits();
-    // The static layout lists `__proto__` as an accessor
-    // (`runtime_layouts::OBJECT_PROTOTYPE`): its slot takes the pair.
+    // The runtime's own %Object.prototype% is born with the static layout
+    // (`runtime_layouts::OBJECT_PROTOTYPE`), which lists `__proto__` as an
+    // accessor: its slot takes the pair. A host realm's %Object.prototype%
+    // (`perry_host_core_constructor_new_v1`) is an ordinary object the host
+    // allocated without that key: the key arrives through the accessor funnel,
+    // `{ get, set, enumerable: false, configurable: true }` (ECMA-262 B.2.2.1),
+    // never as a default data key whose value is the pair.
     // SAFETY: the fresh intrinsic, under the bootstrap's no-move scope.
+    if !unsafe { crate::object::key_attrs::object_key_is_accessor(proto_obj, b"__proto__") } {
+        unsafe {
+            crate::object::install_builtin_accessor(proto_obj, "__proto__", get_bits, set_bits)
+        };
+        return;
+    }
     unsafe {
         crate::object::accessor_pair::store_own_accessor_bytes(
             proto_obj as usize,
@@ -454,9 +465,20 @@ fn make_proto_member_enumerable(proto_obj: *mut ObjectHeader, name: &str) {
     );
 }
 
+pub(crate) fn populate_builtin_prototype_methods(builtin_name: &str, proto_obj: *mut ObjectHeader) {
+    populate_prototype_methods(builtin_name, proto_obj, false)
+}
+
+/// The Array.prototype methods a native host realm shares with this runtime.
+/// The realm's own algorithms (`host_array_intrinsics`) replace the rest.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
+    populate_prototype_methods("Array", holder, true)
+}
+
 // Size optimization stops at installation; prototype method bodies stay hot.
 #[optimize(size)]
-#[rustfmt::skip] pub(crate) fn populate_builtin_prototype_methods(builtin_name: &str, proto_obj: *mut ObjectHeader) {
+#[rustfmt::skip] fn populate_prototype_methods(builtin_name: &str, proto_obj: *mut ObjectHeader, native: bool) {
     if proto_obj.is_null() {
         return;
     }
@@ -516,6 +538,7 @@ fn make_proto_member_enumerable(proto_obj: *mut ObjectHeader, name: &str) {
                 crate::fn_info!(#[realm(Array.prototype.toString)] export crate::object::global_this::array_error::array_prototype_to_string_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
+            if !native {
             install_noop_proto_methods(proto_obj, &[("toLocaleString", realm_noop_tolocalestring_0_metadata!(length))]);
             // A real thunk: the no-op one re-dispatched `toSpliced` by name on
             // `this` and answered `{}` for every receiver that is no plain
@@ -556,6 +579,7 @@ fn make_proto_member_enumerable(proto_obj: *mut ObjectHeader, name: &str) {
                 crate::fn_info!(#[realm(Array.prototype.with)] export crate::object::global_this::array_error::array_prototype_with_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 2,
             );
+            }
             install_proto_method(
                 proto_obj,
                 "flat",
@@ -653,7 +677,7 @@ fn make_proto_member_enumerable(proto_obj: *mut ObjectHeader, name: &str) {
                 ),
                 (
                     "map",
-                    crate::fn_info!(#[realm(Array.prototype.map, effects = { reads(this); calls(arg(0), this = arg(1), args = [elems(this), prim(num), this]); returns(species(this, args = [prim(num)], elems = [returned(0)])) })] export native_args crate::object::global_this::array_error::array_proto_map_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    crate::fn_info!(#[realm(Array.prototype.map, effects = { reads(this); calls(arg(0), this = arg(1), args = [elems(this), prim(num), this]); returns(species(this, indices, args = [prim(num)], elems = [returned(0)])) })] export native_args crate::object::global_this::array_error::array_proto_map_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                     1,
                 ),
                 (
@@ -1327,7 +1351,12 @@ fn make_proto_member_enumerable(proto_obj: *mut ObjectHeader, name: &str) {
         | "ReadableStreamDefaultReader"
         | "ReadableByteStreamController"
         | "ReadableStreamBYOBReader"
-        | "ReadableStreamBYOBRequest" => {
+        | "ReadableStreamBYOBRequest"
+        | "WritableStream"
+        | "WritableStreamDefaultController"
+        | "WritableStreamDefaultWriter"
+        | "TransformStream"
+        | "TransformStreamDefaultController" => {
             unsafe { install_web_builtin_to_string_tag(proto_obj, builtin_name) };
         }
         "AbortController" | "AbortSignal" | "EventTarget" | "Event" | "CustomEvent"
@@ -1896,4 +1925,56 @@ pub(super) fn web_webcrypto_proto_methods(builtin_name: &str, proto_obj: *mut Ob
         }
         _ => {}
     }
+}
+
+/// Body pointers of the Object.prototype and Array.prototype methods that a
+/// native host realm installs from this runtime.
+#[cfg(feature = "native-host-objects")]
+#[allow(non_snake_case)]
+pub(crate) fn is_native_core_method_code(code: *const u8) -> bool {
+    [
+        super::array_error::array_proto_at_thunk as *const u8,
+        super::array_error::array_proto_every_thunk as *const u8,
+        super::array_error::array_proto_filter_thunk as *const u8,
+        super::array_error::array_proto_findIndex_thunk as *const u8,
+        super::array_error::array_proto_findLastIndex_thunk as *const u8,
+        super::array_error::array_proto_findLast_thunk as *const u8,
+        super::array_error::array_proto_find_thunk as *const u8,
+        super::array_error::array_proto_forEach_thunk as *const u8,
+        super::array_error::array_proto_includes_thunk as *const u8,
+        super::array_error::array_proto_indexOf_thunk as *const u8,
+        super::array_error::array_proto_join_thunk as *const u8,
+        super::array_error::array_proto_lastIndexOf_thunk as *const u8,
+        super::array_error::array_proto_map_thunk as *const u8,
+        super::array_error::array_proto_reduceRight_thunk as *const u8,
+        super::array_error::array_proto_reduce_thunk as *const u8,
+        super::array_error::array_proto_some_thunk as *const u8,
+        super::array_error::array_prototype_concat_thunk as *const u8,
+        super::array_error::array_prototype_copy_within_thunk as *const u8,
+        super::array_error::array_prototype_fill_thunk as *const u8,
+        super::array_error::array_prototype_flat_thunk as *const u8,
+        super::array_error::array_prototype_pop_thunk as *const u8,
+        super::array_error::array_prototype_push_thunk as *const u8,
+        super::array_error::array_prototype_reverse_thunk as *const u8,
+        super::array_error::array_prototype_shift_thunk as *const u8,
+        super::array_error::array_prototype_slice_thunk as *const u8,
+        super::array_error::array_prototype_sort_thunk as *const u8,
+        super::array_error::array_prototype_splice_thunk as *const u8,
+        super::array_error::array_prototype_to_string_thunk as *const u8,
+        super::array_error::array_prototype_unshift_thunk as *const u8,
+        super::array_error::array_prototype_values_thunk as *const u8,
+        super::array_error::object_prototype_define_getter_thunk as *const u8,
+        super::array_error::object_prototype_define_setter_thunk as *const u8,
+        super::array_error::object_prototype_has_own_property_thunk as *const u8,
+        super::array_error::object_prototype_is_prototype_of_thunk as *const u8,
+        super::array_error::object_prototype_lookup_getter_thunk as *const u8,
+        super::array_error::object_prototype_lookup_setter_thunk as *const u8,
+        super::array_error::object_prototype_property_is_enumerable_thunk as *const u8,
+        super::array_error::object_prototype_to_locale_string_thunk as *const u8,
+        super::array_error::object_prototype_to_string_thunk as *const u8,
+        super::array_error::object_prototype_value_of_thunk as *const u8,
+        object_prototype_dunder_proto_getter_thunk as *const u8,
+        object_prototype_dunder_proto_setter_thunk as *const u8,
+    ]
+    .contains(&code)
 }

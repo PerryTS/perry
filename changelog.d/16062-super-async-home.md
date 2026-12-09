@@ -1,0 +1,1 @@
+- wpfacts: `super.x` / `super.m()` in an async or generator class method is modelled like in a plain method (the home object's prototype, the method's `this`), not an unknown value.

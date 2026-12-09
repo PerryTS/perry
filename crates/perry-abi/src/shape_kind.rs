@@ -147,7 +147,7 @@ macro_rules! define_shape_object_kind {
             /// The discriminant `facts_key` folds and `ShapeRecord` stores. Stable:
             /// it is written into a record field, so the values may not be reordered.
             #[inline]
-            pub fn code(self) -> u64 {
+            pub const fn code(self) -> u64 {
                 match self {
                     ShapeObjectKind::Ordinary => 0,
                     ShapeObjectKind::Class => 1,

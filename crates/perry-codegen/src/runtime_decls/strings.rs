@@ -352,6 +352,9 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // Kind-typed twin (`perry-runtime` `entry_contracts`): a receiver the
     // compiler constructed as a Map.
     module.declare_function("js_map_get__Map", DOUBLE, &[I64, DOUBLE]);
+    module.declare_function("js_map_set__Map", I64, &[I64, DOUBLE, DOUBLE]);
+    module.declare_function("js_map_has__Map", I32, &[I64, DOUBLE]);
+    module.declare_function("js_map_delete__Map", I32, &[I64, DOUBLE]);
     module.declare_function("js_declared_map_get", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_map_get_string_key", DOUBLE, &[I64, I64]);
     module.declare_function("js_map_get_number_key", DOUBLE, &[I64, DOUBLE]);
@@ -1374,7 +1377,6 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         );
         module.declare_function("js_inline_arena_slow_alloc", PTR, &[PTR, I64, I64]);
     }
-    module.declare_function("js_gc_note_black_birth", VOID, &[PTR, PTR]);
     module.declare_function("js_object_delete_field", I32, &[I64, I64]);
     // Primitive-safe `delete` wrappers: take the RAW NaN-boxed receiver (DOUBLE)
     // so `delete (number).x` / `delete (number)[k]` no-op to `true` instead of
@@ -1554,19 +1556,9 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // Strict-equality (`===`) compare for switch case dispatch.
     module.declare_function("js_switch_strict_equals", I32, &[DOUBLE, DOUBLE]);
     module.declare_function("js_value_to_str_ptr_for_ffi", I64, &[DOUBLE]);
-    // Closes #580: alias-on-copy refcount bump for string locals. The
-    // call site at `crates/perry-codegen/src/stmt.rs:725` was added by
-    // v0.5.667 (#536) to mark the source string as shared (refcount=0)
-    // so `js_string_append`'s in-place fast path won't mutate a
-    // still-aliased buffer when codegen detects `let y = x;` with a
-    // string-typed source. Without this matching declare, every
-    // `try { const y = x; ... } finally {...}` shape with a string
-    // local failed clang with "use of undefined value
-    // @js_string_addref" — pure linker-visible declaration fix.
-    module.declare_function("js_string_addref", VOID, &[I64]);
-    // Tag-checked addref taking a NaN-boxed value (DOUBLE): the scalar-replaced
+    // Tag-checked string demote taking a NaN-boxed value (DOUBLE): the scalar-replaced
     // object-field / array-element stores demote a possibly-unique string source
-    // without materializing SSO strings. Same declaration rationale as above.
+    // without materializing SSO strings.
     module.declare_function("js_string_addref_if_heap_string", VOID, &[DOUBLE]);
     module.declare_function("js_bigint_from_string", I64, &[PTR, I32]);
     module.declare_function("js_bigint_from_f64", I64, &[DOUBLE]);
@@ -1626,8 +1618,9 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_register_class_name", VOID, &[I32, PTR, I32]);
     // #9413: the class-source sibling of `js_register_function_source`, in the
     // same two spellings (#11501): `_static` borrows the image's rodata and is
-    // what an executable emits; the copying one is for `dylib` / `staticlib`,
-    // whose rodata `dlclose` can unmap (see `emit_string_pool`).
+    // what a permanent image emits; the copying one is for a `dylib` or an
+    // `--unloadable-image` staticlib, whose rodata `dlclose` can unmap (see
+    // `CompileOptions::permanent_image`).
     module.declare_function("js_register_class_source_static", VOID, &[I32, PTR, I32]);
     module.declare_function("js_register_class_source", VOID, &[I32, PTR, I32]);
     module.declare_function("js_register_class_length", VOID, &[I32, I32]);
@@ -1864,6 +1857,9 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // #6644: `module.createRequire(...)` devirt entry — arms the nm/submod
     // install-all hooks before delegating (see js_process_get_builtin_module_devirt).
     module.declare_function("js_module_create_require_devirt", DOUBLE, &[DOUBLE]);
+    // `--source-root-target @entry`: a baked path literal with the install
+    // root put in (perry-runtime install_root.rs).
+    module.declare_function("js_install_path_literal", DOUBLE, &[DOUBLE]);
     // Non-throwing global read for `typeof <unresolved>` + global read-modify-
     // write for `i++`/`i--` on a sloppy implicit global (#3575).
     module.declare_function("js_global_get_optional", DOUBLE, &[DOUBLE]);

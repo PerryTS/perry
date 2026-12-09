@@ -30,7 +30,7 @@ fn routes(m: &Model) -> Vec<IdentityRoute> {
         if !holds_obj {
             continue;
         }
-        for c in &n.cons {
+        for c in n.cons.iter() {
             if let Cons::Identity { route } = c {
                 if !out.contains(route) {
                     out.push(*route);

@@ -1,6 +1,6 @@
 //! cpSync / copy_dir_recursive + FsCopyOptions.
 
-use std::fs;
+use crate::agent_state::fs;
 use std::path::{Component, Path, PathBuf};
 
 use super::*;
@@ -377,7 +377,7 @@ fn copy_symlink_with_options_depth(
         })?;
         let target = resolve_copied_symlink_target(src, target, opts);
         #[cfg(unix)]
-        std::os::unix::fs::symlink(target, dst).map_err(|err| unsafe {
+        crate::agent_state::fs::symlink(target, dst).map_err(|err| unsafe {
             build_fs_error_value_with_dest(
                 &err,
                 "symlink",
@@ -386,7 +386,7 @@ fn copy_symlink_with_options_depth(
             )
         })?;
         #[cfg(windows)]
-        std::os::windows::fs::symlink_file(target, dst).map_err(|err| unsafe {
+        crate::agent_state::fs::symlink_file(target, dst).map_err(|err| unsafe {
             build_fs_error_value_with_dest(
                 &err,
                 "symlink",
@@ -522,7 +522,7 @@ fn absolute_normalized_path(path: &Path) -> PathBuf {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
-        std::env::current_dir()
+        crate::agent_state::cwd()
             .unwrap_or_else(|_| PathBuf::from("."))
             .join(path)
     };

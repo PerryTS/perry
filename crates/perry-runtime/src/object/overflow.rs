@@ -39,6 +39,15 @@ const _: () = assert!(
     std::mem::offset_of!(super::ObjectMeta, flags) == crate::codegen_abi::OBJECT_META_FLAGS_OFFSET
 );
 const _: () = assert!(
+    std::mem::offset_of!(Table, length) == crate::codegen_abi::OVERFLOW_TABLE_LENGTH_OFFSET
+        && std::mem::offset_of!(Table, capacity)
+            == crate::codegen_abi::OVERFLOW_TABLE_CAPACITY_OFFSET
+        && std::mem::size_of::<Table>() == crate::codegen_abi::OVERFLOW_TABLE_COLUMNS_OFFSET
+        && super::key_attrs::SUMMARY_HOLES as u32 == crate::codegen_abi::OVERFLOW_SUMMARY_HOLES
+        && (SLOT_REF | super::key_attrs::ENTRY_ACCESSOR_MASK as u64)
+            == crate::codegen_abi::OVERFLOW_ENTRY_NOT_OWN_DATA
+);
+const _: () = assert!(
     (super::key_attrs::SUMMARY_BLOCKS_STORE | super::key_attrs::SUMMARY_PRIVATE) as u32
         == crate::codegen_abi::OVERFLOW_SUMMARY_BLOCKS_PLAIN_STORE
 );
@@ -144,6 +153,32 @@ pub(crate) unsafe fn tombstone(t: *mut Table, i: u32) {
     *value_at(t, i) = crate::value::TAG_UNDEFINED;
     *attrs_at(t, i) = 0;
     (*t).deleted += 1;
+}
+
+/// The largest capacity of a table whose key column a for-in loop may take in
+/// place (FORINSNAP, `ordinary_keys::keys_in_place_table`), so the column
+/// starts within the 255 words a loop's key offset reaches.
+pub(crate) const IN_PLACE_KEYS_CAPACITY: u32 = 64;
+
+/// FORINSNAP, P2 for tables: true when a for-in loop may take `t`'s key
+/// column in place: no tombstone since its birth (`deleted == 0`) and a
+/// capacity a loop takes in place. Every write of the key column below
+/// `length` is a tombstone or the compaction of `reserve_in` (`deleted > 8`);
+/// the loop marks the table lent ([`keys_lent`]) and the first tombstone of a
+/// lent table lands on a copy (`home::copy_before_first_tombstone`), so a
+/// lent table keeps `deleted == 0` and its key prefix `[0, length)` is never
+/// rewritten. Capacity is fixed at birth (growth makes a new table).
+#[inline(always)]
+pub(crate) unsafe fn key_prefix_kept(t: *const Table) -> bool {
+    (*t).deleted == 0 && (*t).capacity <= IN_PLACE_KEYS_CAPACITY
+}
+
+/// FORINSNAP: a for-in loop took `t`'s key column in place
+/// ([`super::key_attrs::TABLE_KEYS_LENT`]), so its first tombstone lands on
+/// a copy.
+#[inline(always)]
+pub(crate) unsafe fn keys_lent(t: *const Table) -> bool {
+    (*t).summary & super::key_attrs::TABLE_KEYS_LENT != 0
 }
 
 unsafe fn allocate(capacity: u32) -> *mut Table {
@@ -395,6 +430,15 @@ pub(crate) unsafe fn ensure(obj: *mut ObjectHeader) -> *mut Table {
 /// `obj` is live with an empty layout; the caller holds no other raw heap
 /// pointer across the call (it allocates).
 pub(crate) unsafe fn start_empty(obj: *mut ObjectHeader, live: u32) -> *mut Table {
+    // The other creation point: a NativeHost object (empty layout) never
+    // gets a table (see `ensure_adding`). Asked only while none exists.
+    #[cfg(feature = "native-host-objects")]
+    assert!(
+        !table(obj).is_null()
+            || super::shapes::object_shape_descriptor(obj)
+                .is_none_or(|shape| shape.object_kind != super::shapes::ShapeObjectKind::NativeHost),
+        "an overflow table was requested for a NativeHost object"
+    );
     home::start_in::<false>(obj as usize, live)
 }
 
@@ -413,6 +457,15 @@ pub(crate) unsafe fn ensure_adding(obj: *mut ObjectHeader, adding: Option<u32>) 
     );
     let obj = owner.with_mut_ptr::<ObjectHeader, _>(|owner_ptr| owner_ptr);
     let shape = super::shapes::object_shape_descriptor(obj).unwrap();
+    // A NativeHost object's own keys are the host's: every add, delete and
+    // attribute change on it goes through the host's Set/Define hooks, so no
+    // creation path may reach it. The invariant is held here, at the one
+    // creation point, so the read paths need no per-read host check.
+    #[cfg(feature = "native-host-objects")]
+    assert!(
+        shape.object_kind != super::shapes::ShapeObjectKind::NativeHost,
+        "an overflow table was requested for a NativeHost object"
+    );
     let prefix = shape
         .logical_key_count
         .max(shape.live_inline_slot_count)
@@ -517,7 +570,7 @@ unsafe fn slot_holds_hole(obj: *const ObjectHeader, fixed: u32, live: u32) -> bo
     }
 }
 
-/// Insert's head (its only caller): inlined, so the insert body is one function.
+/// Insert's head: inlined, so the insert body is one function.
 #[inline(always)]
 unsafe fn reserve(obj: *mut ObjectHeader) -> *mut Table {
     home::reserve_in::<false>(obj as usize)
@@ -542,6 +595,37 @@ pub(crate) unsafe fn append_plain(t: *mut Table, key: u64, hash: u64, value: u64
     place_hashed(t, slot, key, hash);
     crate::gc::runtime_write_barrier_resolved_slot(t as usize, key_at(t, slot) as usize, key);
     crate::gc::runtime_write_barrier_resolved_slot(t as usize, value_at(t, slot) as usize, value);
+}
+
+/// [`append_plain`] into the full table of `obj`: the table grows (or
+/// compacts) first, then takes the entry. The caller proved the receiver
+/// admits the add (`layout_probe::table_append`); the allocation runs no
+/// program code, so that proof holds after it. Returns `value`, re-read from
+/// its root (the allocation can move it).
+///
+/// # Safety
+/// `obj` is a live ordinary object with a table that does not hold `key`, a
+/// property atom with hash `hash`.
+#[inline(never)]
+pub(crate) unsafe fn grow_append_plain(
+    obj: *mut ObjectHeader,
+    key: u64,
+    hash: u64,
+    value: f64,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let owner = scope.root_raw_mut_ptr(obj);
+    let value = scope.root_nanbox_f64(value);
+    let key = scope.root_nanbox_u64(key);
+    let t = owner.with_mut_ptr::<ObjectHeader, _>(|owner_ptr| reserve(owner_ptr));
+    let value = value.get_nanbox_f64();
+    append_plain(
+        t,
+        key.get_nanbox_u64(),
+        hash,
+        crate::object::layout_probe::store_bits(value),
+    );
+    value
 }
 
 pub(crate) unsafe fn insert(
@@ -728,9 +812,9 @@ pub(crate) unsafe fn find_bytes(t: *const Table, bytes: &[u8]) -> Option<u32> {
 /// every static reader loads, exactly as `store_routed` re-attaches a string
 /// key. A key with a live entry, or one the layout does not name, is left
 /// unchanged.
-pub(crate) unsafe fn reattach_fixed(obj: *mut ObjectHeader, key: u64) {
+pub(crate) unsafe fn reattach_fixed(obj: *mut ObjectHeader, key: u64, attrs: u8) {
     let t = table(obj);
-    if t.is_null() || find(t, key).is_some() {
+    if t.is_null() || find_entry(t, key, attrs).is_some() {
         return;
     }
     let Some(record) = super::shapes::object_shape_record(obj) else {
@@ -746,10 +830,23 @@ pub(crate) unsafe fn reattach_fixed(obj: *mut ObjectHeader, key: u64) {
         return;
     };
     let fixed = super::key_attrs::key_storage_slot(keys, fixed);
-    let entry = insert_key_bits(obj, key, crate::value::TAG_UNDEFINED, 0);
+    let entry = insert_key_bits(obj, key, crate::value::TAG_UNDEFINED, attrs);
     let t = table(obj);
     *value_at(t, entry) = crate::value::INTERNAL_WORD_TAG | fixed as u64;
     *attrs_at(t, entry) |= SLOT_REF;
+}
+
+/// An overflow write and its fixed-slot reservation must select the same
+/// entry, including for a private key that public property lookup hides.
+unsafe fn find_entry(table: *const Table, key: u64, attrs: u8) -> Option<u32> {
+    if super::key_attrs::entry_is_private(attrs) {
+        (0..(*table).length).find(|&index| {
+            *key_at(table, index) == key
+                && super::key_attrs::entry_is_private(*attrs_at(table, index) as u8)
+        })
+    } else {
+        find(table, key)
+    }
 }
 
 /// Is entry `i` a plain writable data property holding its own value (not
@@ -1184,10 +1281,26 @@ pub(crate) mod home;
 /// skipped here, like keyless prefix slots. Answers the
 /// number of inline slots the table's slot references reach (at least the
 /// fixed prefix): the clone must copy that many inline slots.
+///
+/// A summary with neither `TABLE_KEY_HIDDEN` nor a per-key attribute bit
+/// answers without the scan (DYNKEYS R1): every key was written by the plain
+/// append, whose admission refuses non-strings and every hidden name (each
+/// other key writer, the general insert, a table born from a non-empty
+/// layout and `spread::table_born`, ORs `TABLE_KEY_HIDDEN`); every attribute
+/// write ORs its entry's summary, so each entry's attributes have a zero
+/// summary (a plain data entry, cloned as it is); and a keyed slot reference
+/// is written only after the general insert, so the slot references are the
+/// keyless prefix and reach `fixed_prefix`.
 #[inline(always)]
 pub(crate) unsafe fn plain_enumerable_strings(t: *const Table) -> Option<u32> {
     if (*t).index_capacity != (*t).capacity * 2 {
         return None;
+    }
+    if (*t).summary
+        & (super::key_attrs::TABLE_KEY_HIDDEN | u32::from(super::key_attrs::SUMMARY_KEY_BITS))
+        == 0
+    {
+        return Some((*t).fixed_prefix);
     }
     let mut reach = (*t).fixed_prefix;
     for i in 0..(*t).length {
@@ -1224,7 +1337,7 @@ pub(crate) unsafe fn clone_plain_into(obj: *mut ObjectHeader, src: *const Table)
     (*t).length = (*src).length;
     (*t).fixed_prefix = (*src).fixed_prefix;
     (*t).deleted = (*src).deleted;
-    (*t).summary = (*src).summary;
+    (*t).summary = (*src).summary & !super::key_attrs::TABLE_KEYS_LENT;
     // A young table owes no remembered-set entry: one header test for the
     // whole run (`newborn_parent_needs_barrier`, as bulk births do), then
     // the per-slot barrier only for an old birth or an active mark.

@@ -174,12 +174,6 @@ pub(crate) struct HotTls {
     /// the box caches, the generic slots) must never come before a field
     /// whose offset generated code bakes in.
     pub(crate) agent_ptrs: Cell<*mut u8>,
-    /// `gc::dirty_page_cache` — the direct-mapped dirty-page cache, indexed
-    /// by the page number's low bits (`usize::MAX` = way empty). Sixteen ways
-    /// because real store patterns interleave a handful of pages: an ECS
-    /// component-update sweep alternates between each component column's
-    /// current page, which a single entry can never hold.
-    pub(crate) dirty_old_pages: [Cell<usize>; 16],
     /// `gc::barrier::mark_dirty_external_slot_page` — the last `(page, header)`
     /// pair recorded in `EXTERNAL_DIRTY_SLOT_PAGES` (`usize::MAX` = none).
     /// Same invariant discipline as the inline-slot cache: valid exactly while
@@ -253,7 +247,6 @@ impl HotTls {
         _retired_layout_abi_padding: [0; 2],
         learned_inline_fields: std::ptr::null_mut(),
         temp_roots: std::ptr::null_mut(),
-        dirty_old_pages: [const { Cell::new(usize::MAX) }; 16],
         last_external_dirty_page: Cell::new(usize::MAX),
         last_external_dirty_header: Cell::new(usize::MAX),
         prototype_addrs: [const { Cell::new(usize::MAX) }; INLINE_PROTOTYPE_ADDR_ROWS],
@@ -471,10 +464,35 @@ pub(crate) mod darwin_tsd {
     }
 }
 
-/// Native-thread identity is the address of existing const TLS storage.
-/// Resolving it neither fills the hot pointers nor adds a cached identity;
-/// arena mappings can use it during allocator initialization and teardown.
-#[cfg(target_os = "linux")]
+/// Native-thread identity is the thread pointer (`%fs:0` on x86_64,
+/// `tpidr_el0` on AArch64): distinct for every live thread, set before the
+/// thread runs any code, and read by one instruction. Resolving it neither
+/// fills the hot pointers nor adds a cached identity; arena mappings can use
+/// it during allocator initialization and teardown. The write barrier's
+/// owner test reads it on its hit path, which must stay a leaf: the address
+/// of a `thread_local!` is a general-dynamic TLS access there, a call to the
+/// register allocator even where the link relaxes it.
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#[inline(always)]
+pub(crate) fn thread_identity() -> usize {
+    unsafe extern "llvm-intrinsic" {
+        #[link_name = "llvm.thread.pointer.p0"]
+        fn llvm_thread_pointer() -> *const u8;
+    }
+    // SAFETY: reads the thread-pointer register; no memory access.
+    unsafe { llvm_thread_pointer() as usize }
+}
+
+/// [`thread_identity`] wherever the Linux thread-pointer arm above does not
+/// apply (Apple, Windows, other Linux arches): the address of existing const
+/// TLS storage, equally distinct per live thread.
+#[cfg(not(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
 #[inline(always)]
 pub(crate) fn thread_identity() -> usize {
     HOT.with(|cell| cell.get() as usize)

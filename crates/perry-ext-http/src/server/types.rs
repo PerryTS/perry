@@ -236,13 +236,13 @@ pub(super) unsafe fn parse_listen_values(values: impl IntoIterator<Item = f64>) 
         for (i, value) in values.into_iter().enumerate() {
             let bits = value.to_bits();
             let v = JsValue::from_bits(bits);
-            // The completion callback is the (single) function argument — match it
-            // by value type, not position, so it's picked up wherever it floats.
             let is_callback = js_value_is_closure(bits as i64) != 0;
             if is_callback {
                 out.callback = (bits & PTR_MASK) as i64;
                 continue;
             }
+            // Only the last argument can be the listening callback.
+            out.callback = 0;
             if i == 0 {
                 // port / options / path.
                 out.opts = f64::from_bits(bits);
@@ -510,6 +510,9 @@ mod tests {
             assert_eq!(extract_port(parsed.opts, 443), 0);
             assert!(parsed.host.is_none());
             assert_eq!(parsed.callback as u64, callback.get().to_bits() & PTR_MASK);
+
+            let parsed = parse_listen_values([0.0, callback.get(), f64::from_bits(TAG_UNDEFINED)]);
+            assert_eq!(parsed.callback, 0);
 
             let parsed = parse_listen_values([callback.get()]);
             assert_eq!(parsed.opts.to_bits(), TAG_UNDEFINED);

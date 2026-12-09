@@ -520,7 +520,9 @@ pub(super) fn build(
     // The program entry is already compiled. It is a valid worker entry even
     // when a filename expression (e.g. __filename or fileURLToPath) is opaque
     // to call-site discovery; register it through the existing entry table.
-    if program_has_worker {
+    // A native worker image is started by its host, never through Perry's
+    // worker entry table.
+    if program_has_worker && !args.native_worker_image {
         if let Some(module) = ctx.native_modules.get(entry_path) {
             let prefix = sanitize_module_name(&module.name);
             worker_entries.insert((entry_path.to_string_lossy().into_owned(), prefix.clone()));

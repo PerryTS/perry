@@ -276,7 +276,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // Validate before truncating to the packed header word.
             let total_caps_word = crate::runtime_abi::checked_closure_capture_count(total_caps);
             let cap_count_val = if *captures_this {
-                total_caps_word | 0x8000_0000u32
+                total_caps_word
+                    | crate::runtime_abi::CLOSURE_CAPTURES_THIS_FLAG
+                    | lexical_this_flag(plain_async_step_cells.is_some())
             } else {
                 total_caps_word
             };
@@ -381,11 +383,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 singleton_identity_safe && !no_capture_singleton && !writes_unboxed_capture;
 
             let new_target_value_for_cache = if captured_singleton && *captures_new_target {
-                Some(if let Some(slot) = ctx.new_target_stack.last().cloned() {
-                    ctx.block().load(DOUBLE, &slot)
-                } else {
-                    ctx.block().call(DOUBLE, "js_new_target_get", &[])
-                })
+                Some(crate::codegen::new_target::current(ctx))
             } else {
                 None
             };
@@ -476,6 +474,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 let high = blk.shl(I64, &shape, "32");
                 blk.or(I64, &high, &cap_count_val.to_string())
             };
+            // FRAMECL: a frame birth writes every capture word, the receiver
+            // and `new.target` included, in its image; nothing patches it
+            // after the birth.
+            let mut frame_born = false;
             let closure_handle = if no_capture_singleton {
                 let blk = ctx.block();
                 blk.call(I64, "js_closure_alloc_singleton", &[(PTR, &info_ref)])
@@ -528,74 +530,111 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     crate::fn_info::own_slots_for_flags(ctx.block().fn_info_flags(&func_name))
                         as usize
                 };
-                super::inline_birth::closure(
-                    ctx,
-                    &info_ref,
-                    &birth_header,
-                    &words,
-                    own_slots,
-                    |ctx| {
-                        if small_fresh_birth {
-                            let words: Vec<&str> = (0..3)
-                                .map(|i| {
-                                    captured_value_bits.get(i).map(String::as_str).unwrap_or(
-                                        if i < total_caps {
-                                            crate::nanbox::TAG_UNDEFINED_I64
-                                        } else {
-                                            "0"
-                                        },
-                                    )
-                                })
-                                .collect();
-                            ctx.block().call(
-                                I64,
-                                "js_closure_alloc_small",
-                                &[
-                                    (PTR, &info_ref),
-                                    (I64, &birth_header),
-                                    (I64, words[0]),
-                                    (I64, words[1]),
-                                    (I64, words[2]),
-                                ],
-                            )
-                        } else if bulk_fresh_init {
-                            // Fresh (identity-carrying) closure with bulk captures:
-                            // ONE runtime call does allocation + slots + layout instead of
-                            // `js_closure_alloc` plus a `js_closure_set_capture_bits` per
-                            // capture (each re-resolving the header, forwarding, kind
-                            // dispatch and the barrier's page classification). The reserved
-                            // `this` / `new.target` slots are pre-filled with the pointer-free
-                            // sentinel the per-slot path relied on `js_closure_alloc` writing;
-                            // the post-create patch below fills them exactly as before.
-                            let buf = ctx.func.alloca_entry_array(I64, total_caps);
-                            {
-                                let blk = ctx.block();
-                                for i in 0..total_caps {
-                                    let slot = blk.gep(I64, &buf, &[(I64, &format!("{}", i))]);
-                                    match captured_value_bits.get(i) {
-                                        Some(v_bits) => blk.store(I64, v_bits, &slot),
-                                        None => {
-                                            blk.store(I64, crate::nanbox::TAG_UNDEFINED_I64, &slot)
+                let frame = if own_slots == 0 {
+                    frame_birth(
+                        ctx,
+                        *func_id,
+                        &auto_captures,
+                        *captures_this || *captures_new_target,
+                    )
+                } else {
+                    None
+                };
+                if let Some(frame) = frame {
+                    let mut words = words;
+                    if *captures_new_target {
+                        let v = crate::codegen::new_target::current(ctx);
+                        words[new_target_capture_idx] = ctx.block().bitcast_double_to_i64(&v);
+                    }
+                    if *captures_this {
+                        // What the post-create patch below writes for a heap
+                        // birth (issues #291, #1845).
+                        let this_value = match ctx.this_stack.last().cloned() {
+                            Some(slot) => ctx.block().load(DOUBLE, &slot),
+                            None => crate::expr::body_call::unbound_this_value(ctx),
+                        };
+                        words[this_capture_idx] = ctx.block().bitcast_double_to_i64(&this_value);
+                    }
+                    frame_born = true;
+                    super::inline_birth::closure_frame(
+                        ctx,
+                        &info_ref,
+                        &birth_header,
+                        &words,
+                        frame == FrameBirth::Rooted,
+                    )
+                } else {
+                    super::inline_birth::closure(
+                        ctx,
+                        &info_ref,
+                        &birth_header,
+                        &words,
+                        own_slots,
+                        |ctx| {
+                            if small_fresh_birth {
+                                let words: Vec<&str> = (0..3)
+                                    .map(|i| {
+                                        captured_value_bits.get(i).map(String::as_str).unwrap_or(
+                                            if i < total_caps {
+                                                crate::nanbox::TAG_UNDEFINED_I64
+                                            } else {
+                                                "0"
+                                            },
+                                        )
+                                    })
+                                    .collect();
+                                ctx.block().call(
+                                    I64,
+                                    "js_closure_alloc_small",
+                                    &[
+                                        (PTR, &info_ref),
+                                        (I64, &birth_header),
+                                        (I64, words[0]),
+                                        (I64, words[1]),
+                                        (I64, words[2]),
+                                    ],
+                                )
+                            } else if bulk_fresh_init {
+                                // Fresh (identity-carrying) closure with bulk captures:
+                                // ONE runtime call does allocation + slots + layout instead of
+                                // `js_closure_alloc` plus a `js_closure_set_capture_bits` per
+                                // capture (each re-resolving the header, forwarding, kind
+                                // dispatch and the barrier's page classification). The reserved
+                                // `this` / `new.target` slots are pre-filled with the pointer-free
+                                // sentinel the per-slot path relied on `js_closure_alloc` writing;
+                                // the post-create patch below fills them exactly as before.
+                                let buf = ctx.func.alloca_entry_array(I64, total_caps);
+                                {
+                                    let blk = ctx.block();
+                                    for i in 0..total_caps {
+                                        let slot = blk.gep(I64, &buf, &[(I64, &format!("{}", i))]);
+                                        match captured_value_bits.get(i) {
+                                            Some(v_bits) => blk.store(I64, v_bits, &slot),
+                                            None => blk.store(
+                                                I64,
+                                                crate::nanbox::TAG_UNDEFINED_I64,
+                                                &slot,
+                                            ),
                                         }
                                     }
                                 }
+                                let blk = ctx.block();
+                                blk.call(
+                                    I64,
+                                    "js_closure_alloc_fixed",
+                                    &[(PTR, &info_ref), (I64, &birth_header), (PTR, &buf)],
+                                )
+                            } else {
+                                let blk = ctx.block();
+                                blk.call(
+                                    I64,
+                                    "js_closure_alloc_empty",
+                                    &[(PTR, &info_ref), (I32, &shape)],
+                                )
                             }
-                            let blk = ctx.block();
-                            blk.call(
-                                I64,
-                                "js_closure_alloc_fixed",
-                                &[(PTR, &info_ref), (I64, &birth_header), (PTR, &buf)],
-                            )
-                        } else {
-                            let blk = ctx.block();
-                            blk.call(
-                                I64,
-                                "js_closure_alloc_empty",
-                                &[(PTR, &info_ref), (I32, &shape)],
-                            )
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             };
 
             // The captured-singleton helper writes captures internally. Boxed
@@ -659,7 +698,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // its receiver parameter at entry, so the slot is the enclosing
             // `this`; code with no receiver (module top level) takes exactly
             // what a direct `Expr::This` there reads.
-            if *captures_this {
+            if *captures_this && !frame_born {
                 let this_idx = this_capture_idx.to_string();
                 let this_slot = ctx.this_stack.last().cloned();
                 let this_value = if let Some(slot) = this_slot {
@@ -674,13 +713,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     &[(I64, &closure_handle), (I32, &this_idx), (I64, &this_bits)],
                 );
             }
-            if *captures_new_target {
+            if *captures_new_target && !frame_born {
                 let new_target_idx = new_target_capture_idx.to_string();
-                let new_target_value = if let Some(slot) = ctx.new_target_stack.last().cloned() {
-                    ctx.block().load(DOUBLE, &slot)
-                } else {
-                    ctx.block().call(DOUBLE, "js_new_target_get", &[])
-                };
+                let new_target_value = crate::codegen::new_target::current(ctx);
                 let blk = ctx.block();
                 let new_target_bits = blk.bitcast_double_to_i64(&new_target_value);
                 blk.call_void(
@@ -702,5 +737,82 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // no inheritance — just data classes with constructor field
         // assignments.
         _ => unreachable!("expr/mod.rs dispatched a variant not handled by this submodule"),
+    }
+}
+
+/// FRAMECL (gcaudit/DESIGN_frame_closures.md §1, §5): where a frame birth
+/// keeps the closure's words.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FrameBirth {
+    /// S1: no capture word may hold a pointer, a plain entry slot.
+    Plain,
+    /// S2: a capture word may hold a pointer; the image lives in the
+    /// function's entry root record, so every statepoint of the function
+    /// lists its words and a moving collection rewrites them in place.
+    Rooted,
+}
+
+/// FRAMECL S1/S2: the closure literal `func_id` is born in the creating
+/// frame. The whole-program fate proves that every target of the call it is
+/// an argument of drops it (`ElisionFacts::frame_closures`, wpfacts
+/// `frame_closures`: no async, generator or `arguments` literal, no box
+/// capture, a creator that does not suspend), and no captured binding is a
+/// box. A closure whose capture words hold only Numbers or booleans
+/// (`undefined` / `null` with them; no `this` / `new.target`) takes a plain
+/// slot (S1); any other takes the root record (S2), which needs native
+/// statepoint roots and the function's root frame. The check builds
+/// (`PERRY_VERIFY_FACTS=1` with its runtime, `PERRY_LIFE_MEASURE`) birth it
+/// on the heap and claim its death after the call instead
+/// (`verify_facts::life::watch_frame_args`). Never on a shadow-stack target
+/// (`inline_birth::frame_eligible`) or in a guarded proof's generic arm.
+fn frame_birth(
+    ctx: &FnCtx<'_>,
+    func_id: u32,
+    captures: &[u32],
+    captures_receiver: bool,
+) -> Option<FrameBirth> {
+    if ctx.wpfacts_off
+        || crate::verify_facts::life_claims_on()
+        || crate::verify_facts::life_measure_on()
+        || !super::inline_birth::frame_eligible(ctx.target_triple)
+    {
+        return None;
+    }
+    let facts = &ctx.wpfacts;
+    if !facts
+        .frame_closures
+        .get(&func_id)
+        .is_some_and(|(verdict, _)| verdict == "frame")
+        || captures.iter().any(|c| ctx.boxed_vars.contains(c))
+    {
+        return None;
+    }
+    let pointer_free = !captures_receiver
+        && captures.iter().all(|c| {
+            facts.number_inputs.contains(c)
+                || facts.undef_number_inputs.contains(c)
+                || facts.boolean_locals.contains(c)
+                || facts.nullish_boolean_locals.contains(c)
+        });
+    if pointer_free {
+        Some(FrameBirth::Plain)
+    } else {
+        ctx.func
+            .root_records_admitted()
+            .then_some(FrameBirth::Rooted)
+    }
+}
+
+/// The `this` a plain async activation's step closure (the compiler-private
+/// closure [`plain_async_step_release_ids`] recognizes) captures is the
+/// receiver of the async call itself: lexical, like an arrow's. The closure is
+/// born with `NO_THIS_REBIND_FLAG`, so an explicit receiver handed to the step
+/// (a native host job entering it through `perry_host_function_rebind_this_v1`
+/// with the plain call receiver) leaves the captured `this` in place.
+fn lexical_this_flag(is_plain_async_step: bool) -> u32 {
+    if is_plain_async_step {
+        crate::runtime_abi::CLOSURE_NO_THIS_REBIND_FLAG
+    } else {
+        0
     }
 }

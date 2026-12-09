@@ -25,6 +25,12 @@ test-layout-descriptors = []
 external-gc = []
 # Explicit renderer native exotic objects on the shared host heap.
 native-host-objects = ["external-gc"]
+# The renderer supplies the native engine archive.
+native-host-wasm = ["native-host-jobs"]
+# The host owns microtask checkpoint scheduling; only the shared Promise FIFO is drained.
+native-host-jobs = ["native-host-rejections", "native-host-objects"]
+# The host tracks unhandled rejections (HostPromiseRejectionTracker).
+native-host-rejections = ["external-gc"]
 # Phase A acceptance census and fault hooks. Scalar counts only; compiled out
 # of shipped builds. Ext-net's dev dependency enables the binding witnesses.
 native-payload-test-census = []
@@ -80,11 +86,11 @@ wasm-discard = []
 # actually needs (see optimized_libs.rs), so the heavy subsystems below
 # (regex engine, Temporal, URL/IDNA, normalize, segmenter) are *opt-in per
 # app* and absent from binaries that never use them.
-default = ["full", "regex-engine", "temporal", "url-engine", "intl-namespace", "intl-datetime", "diagnostics", "bun-cli-utils", "dyn-eval", "keepalive-anchors", "alloc-mimalloc", "gc-instruments", "hot-diag"]
+default = ["full", "regex-engine", "temporal", "url-engine", "intl-namespace", "intl-datetime", "intl-display-names", "diagnostics", "bun-cli-utils", "dyn-eval", "keepalive-anchors", "alloc-mimalloc", "gc-instruments", "hot-diag"]
 # Compile the ~490 `#[used]` keep-alive anchor statics (`KEEP_*`, `keep!`,
-# `K*`/`G*` fn-pointer statics) that pin codegen-facing `#[no_mangle]` entry
+# `K*`/`G*` fn-pointer statics) that pin codegen-facing `#[unsafe(no_mangle)]` entry
 # points so they survive into the staticlib archive. Without these anchors,
-# rustc dead-code-eliminates `#[no_mangle] pub extern "C" fn` symbols that are
+# rustc dead-code-eliminates `#[unsafe(no_mangle)] pub extern "C" fn` symbols that are
 # only called from the program's generated object files (not from within the
 # perry-runtime crate itself), producing an incomplete `libperry_runtime.a`
 # that fails to link with "Undefined symbols" when the codegen emits calls to
@@ -237,6 +243,13 @@ url-engine = ["dep:url", "dep:idna"]
 intl-namespace = ["dep:icu_decimal", "dep:icu_provider"]
 # CLDR-accurate Intl.DateTimeFormat / toLocaleString date-time patterns and a
 # compiled IANA database for explicit named `timeZone` options.
+intl-collation = ["dep:perry-intl-data", "perry-intl-data/collation", "dep:icu_provider", "dep:icu_collator", "dep:icu_normalizer"]
+# The CLDR and ICU4X name tables `Intl.DisplayNames.prototype.of` reads,
+# reached only through the slot `js_runtime_install_intl_display_names` fills.
+# The compiler installs it on any `Intl.DisplayNames` use, so other programs
+# link none of it (sizes: docs/src/contributing/architecture.md).
+intl-display-names = ["dep:perry-intl-data", "perry-intl-data/display-names", "dep:icu_provider", "dep:icu_experimental", "dep:tinystr", "dep:potential_utf"]
+intl-full-data = ["dep:perry-intl-data", "perry-intl-data/full", "intl-display-names", "intl-namespace", "intl-datetime", "icu_decimal/unstable", "dep:icu_list", "dep:icu_experimental", "dep:icu_properties", "dep:tinystr", "dep:potential_utf", "dep:icu_plurals", "dep:fixed_decimal"]
 intl-datetime = ["dep:icu_datetime", "dep:icu_time", "dep:icu_calendar", "dep:timezone_provider", "dep:writeable"]
 # `full` only opt-ins the small Node-API helpers (os.hostname / os.homedir).
 # `postgres`, `redis`, `whoami` were previously listed here but were either
@@ -380,6 +393,16 @@ icu_locale_core = { version = "2" }
 # CLDR decimal grouping metadata (primary/secondary group widths and the
 # locale's minimum grouping threshold), shared by Intl.NumberFormat and
 # Number/BigInt.prototype.toLocaleString.
+perry-intl-data = { path = "../perry-intl-data", version = "0.5.1663", optional = true }
+icu_collator = { version = "2", default-features = false, features = ["compiled_data"], optional = true }
+icu_normalizer = { version = "~2.3", default-features = false, features = ["compiled_data"], optional = true }
+icu_list = { version = "2.3", default-features = false, features = ["compiled_data"], optional = true }
+icu_experimental = { version = "0.6", default-features = false, features = ["compiled_data"], optional = true }
+icu_properties = { version = "2.3", default-features = false, features = ["compiled_data"], optional = true }
+tinystr = { version = "0.8", optional = true }
+potential_utf = { version = "0.1", optional = true }
+icu_plurals = { version = "2", default-features = false, features = ["compiled_data", "unstable"], optional = true }
+fixed_decimal = { version = "0.7", optional = true }
 icu_decimal = { version = "2", default-features = false, features = ["compiled_data"], optional = true }
 icu_provider = { version = "2", default-features = false, optional = true }
 # CLDR date/time formatting for Intl.DateTimeFormat / Date.prototype.toLocale*
@@ -531,6 +554,11 @@ hostname = { version = "0.4", optional = true }
 [target.'cfg(target_family = "wasm")'.dependencies]
 # Constructor-based enumeration of relocated image records in linear memory.
 inventory = "=0.3.21"
+
+# The engine's custody and lease ABI uses 64-bit native pointers. The
+# renderer supplies the engine in production. Library tests link it here.
+[target.'cfg(all(not(target_family = "wasm"), target_pointer_width = "64"))'.dev-dependencies]
+perry-wasm-host-native = { path = "../perry-wasm-host-native" }
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 # Test-only runtime layout definitions (DESIGN 3.2 item 10) for this crate's

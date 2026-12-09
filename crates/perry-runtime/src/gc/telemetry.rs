@@ -1114,8 +1114,6 @@ impl GcCycleTrace {
             "live_object_count": self.old_pages.live_object_count,
             "dead_object_count": self.old_pages.dead_object_count,
             "pinned_object_count": self.old_pages.pinned_object_count,
-            "dirty_pages": self.old_pages.dirty_pages,
-            "dirty_slots": self.old_pages.dirty_slots,
             "fragmented_pages": self.old_pages.fragmented_pages,
             "evacuation_eligible_pages": self.old_pages.evacuation_eligible_pages,
         });
@@ -1438,7 +1436,9 @@ pub(super) fn pause_step_json(step: GcPauseStepTrace) -> serde_json::Value {
             "configured_work_budget": progress_budget.work_units,
             "soft_pause_target_us": progress_budget.pause_us,
             "ordinary_budgeted": step.progress_kind.is_budgeted(),
-            "ordinary_pause_stats_include": step.progress_kind.is_budgeted(),
+            // The snapshot and the minor fallback's mark are atomic slices
+            // (no work budget): reported, not counted as ordinary steps.
+            "ordinary_pause_stats_include": step.progress_kind.is_budgeted() && step.work_units.is_some(),
             "within_soft_pause_target": within_soft_pause_target,
         },
     })

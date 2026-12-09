@@ -116,8 +116,10 @@ pub(crate) fn integrity(target: f64, set: bool, frozen: bool) -> Option<f64> {
     {
         return Some(f64::from_bits(TAG_FALSE));
     }
-    let keys =
-        scope.root_nanbox_f64(super::host_objects::own_keys(target.get_nanbox_f64(), 0).unwrap());
+    let keys = scope.root_nanbox_f64(super::host_objects::own_keys_native(
+        target.get_nanbox_f64(),
+        0,
+    ));
     let count = crate::array::js_array_length(
         (keys.get_nanbox_u64() & crate::value::POINTER_MASK) as *const crate::ArrayHeader,
     );

@@ -23,7 +23,7 @@ fn gc_box_closure_and_payload_move_together() {
     );
     let moved_child = crate::r#box::js_box_get_bits(moved_cell) as u64 & POINTER_MASK;
     assert_ne!(moved_child as usize, child, "cell payload must also move");
-    assert!(build_valid_pointer_set().contains(&(moved_child as usize)));
+    assert!(heap_objects().contains(&(moved_child as usize)));
     crate::r#box::js_box_set(moved_cell, 42.0);
     assert_eq!(crate::r#box::js_box_get(moved_cell), 42.0);
 }
@@ -67,7 +67,7 @@ fn gc_box_old_to_young_store_is_remembered_and_rewritten() {
     gc_collect_minor();
     let moved = crate::r#box::js_box_get_bits(cell) as u64 & POINTER_MASK;
     assert_ne!(moved as usize, child);
-    assert!(build_valid_pointer_set().contains(&(moved as usize)));
+    assert!(heap_objects().contains(&(moved as usize)));
 }
 
 #[test]
@@ -84,10 +84,10 @@ fn gc_box_unreachable_closure_cycle_is_reclaimed_without_release() {
     let live_cell = (crate::closure::js_closure_get_capture_bits(live_closure as *const _, 0)
         as u64
         & crate::value::POINTER_MASK) as usize;
-    assert!(build_valid_pointer_set().contains(&live_cell));
+    assert!(heap_objects().contains(&live_cell));
     js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
     gc_collect_inner();
-    let live = build_valid_pointer_set();
+    let live = heap_objects();
     assert!(
         !live.contains(&live_cell),
         "no registry may keep the cell alive"

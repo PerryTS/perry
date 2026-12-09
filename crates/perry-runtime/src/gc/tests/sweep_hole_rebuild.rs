@@ -1,18 +1,13 @@
-//! #10182: a full's hole-list rebuild (`old_free_rebuild_from_live_old_blocks`)
-//! skips a live old block the census proved hole-free: every header parsed,
-//! none invalidated, the block unchanged since, and nothing invalidated in it by
-//! this sweep.
+//! A full's hole-list rebuild (`old_free_rebuild_from_live_old_blocks`) lists
+//! a hole in a live old block.
 //!
 //! The population fills several old blocks. One interior block keeps every
 //! object rooted but carries a pre-existing hole (an invalidated header, the
-//! shape a dead object leaves behind in a live block); another is rooted and
-//! hole-free. The hole must still reach the free list and the hole-free block
-//! must be skipped. The sabotaged twin makes the sweep believe the census saw
-//! no hole, and the hole is lost.
+//! shape a dead object leaves behind in a live block). The hole must reach the
+//! free list.
 
 use super::super::*;
 use super::support::*;
-use crate::gc::mark::block_skip::{hole_rebuild_blocks_skipped, sabotage};
 
 fn run_isolated(test: fn()) {
     std::thread::spawn(move || {
@@ -90,7 +85,7 @@ fn synchronous_full() {
 }
 
 fn hole_listed(planted: &Planted) -> bool {
-    let taken = super::super::old_free::old_free_take_exact(planted.hole_size, None);
+    let taken = super::super::old_free::old_free_take(planted.hole_size, None);
     if let Some(user) = taken {
         // Put it back so the sweep's accounting is left as found.
         super::super::old_free::old_free_push_for_test(user, planted.hole_size);
@@ -99,17 +94,13 @@ fn hole_listed(planted: &Planted) -> bool {
 }
 
 #[test]
-fn a_hole_in_a_live_block_reaches_the_free_list_and_hole_free_blocks_are_not_parsed() {
+fn a_hole_in_a_live_block_reaches_the_free_list() {
+    // No census proves a block hole-free any more, so the rebuild skips none.
     run_isolated(|| {
         let planted = unsafe { plant() };
-        let skipped_before = hole_rebuild_blocks_skipped();
 
         synchronous_full();
 
-        assert!(
-            hole_rebuild_blocks_skipped() > skipped_before,
-            "the rooted hole-free blocks must be skipped by the rebuild"
-        );
         assert!(
             hole_listed(&planted),
             "the pre-existing hole in a live block must still be on the free list"
@@ -117,17 +108,94 @@ fn a_hole_in_a_live_block_reaches_the_free_list_and_hole_free_blocks_are_not_par
     });
 }
 
-#[test]
-fn sabotaged_hole_census_loses_the_hole() {
-    run_isolated(|| {
-        let planted = unsafe { plant() };
-        {
-            let _sabotage = sabotage::Guard::arm(sabotage::FORGET_HOLES);
-            synchronous_full();
+/// Root 4.5 blocks of old strings except two ADJACENT 200-byte ones in the
+/// second block, which die. Returns the roots and the two dead objects.
+unsafe fn plant_adjacent_pair() -> (Vec<Box<u64>>, (usize, usize), (usize, usize)) {
+    let mut users = Vec::new();
+    let mut bytes = 0usize;
+    let mut dead = Vec::new();
+    while bytes < 4 * crate::arena::BLOCK_SIZE + crate::arena::BLOCK_SIZE / 2 {
+        let payload = if dead.len() < 2 && bytes > crate::arena::BLOCK_SIZE + 4096 {
+            200
+        } else {
+            56
+        };
+        let user = crate::arena::arena_alloc_gc_old(payload, 8, GC_TYPE_STRING) as usize;
+        let size = old_test_header_and_size(user).1;
+        if payload == 200 {
+            dead.push((user, size));
+        } else {
+            users.push(user);
         }
-        assert!(
-            !hole_listed(&planted),
-            "a block believed hole-free is not parsed, so its hole never reaches the list"
+        bytes += size;
+    }
+    let (a, b) = (dead[0], dead[1]);
+    assert_eq!(a.0 + a.1, b.0, "premise: the two dead objects are adjacent");
+    let roots = users
+        .iter()
+        .map(|&user| {
+            let mut slot = Box::new(string_bits(user));
+            js_gc_register_global_root(&mut *slot as *mut u64 as i64);
+            slot
+        })
+        .collect();
+    (roots, a, b)
+}
+
+#[test]
+fn adjacent_dead_objects_become_one_hole_that_splits_for_a_smaller_birth() {
+    run_isolated(|| {
+        let (_roots, (a, a_size), (b, b_size)) = unsafe { plant_adjacent_pair() };
+        synchronous_full();
+        // The merged hole is listed once, under the pair's size.
+        let merged = super::super::old_free::old_free_take(a_size + b_size, None);
+        assert_eq!(
+            merged,
+            Some(a),
+            "the two dead neighbours must merge into one hole"
         );
+        super::super::old_free::old_free_push_for_test(a, a_size + b_size);
+        // A birth of the first object's size takes the head and leaves the
+        // rest listed as a hole of the second's size, at its address.
+        assert_eq!(super::super::old_free::old_free_take(a_size, None), Some(a));
+        assert_eq!(super::super::old_free::old_free_take(b_size, None), Some(b));
     });
+}
+
+/// An old birth into a listed hole below the marking start is live for the
+/// cycle only through its mark bit; skipping that one set loses it.
+fn hole_birth_during_marking_survives(sabotage: bool) -> bool {
+    let planted = unsafe { plant() };
+    synchronous_full();
+    let mut state = GcCycleState::new_full(GcTriggerSnapshot::capture(GcTriggerKind::Manual));
+    state.set_progress_kind(GcProgressKind::NormalIncremental);
+    state.step(GcWorkBudget::bounded(1));
+    assert_eq!(state.phase(), GcCyclePhase::MarkPropagation);
+    if sabotage {
+        crate::arena::mark_sabotage::arm(1);
+    }
+    let user = crate::arena::arena_alloc_gc_old(200, 8, GC_TYPE_STRING) as usize;
+    crate::arena::mark_sabotage::arm(0);
+    assert_eq!(
+        user, planted.hole_user,
+        "premise: the birth reuses the hole"
+    );
+    for _ in 0..1_000_000 {
+        if state.phase() == GcCyclePhase::Complete {
+            break;
+        }
+        state.step(GcWorkBudget::bounded(64));
+    }
+    assert_eq!(state.phase(), GcCyclePhase::Complete);
+    heap_objects().contains(&user)
+}
+
+#[test]
+fn a_hole_birth_during_marking_is_born_marked() {
+    run_isolated(|| assert!(hole_birth_during_marking_survives(false)));
+}
+
+#[test]
+fn sabotaged_hole_birth_mark_loses_the_object() {
+    run_isolated(|| assert!(!hole_birth_during_marking_survives(true)));
 }

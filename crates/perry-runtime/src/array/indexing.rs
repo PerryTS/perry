@@ -635,6 +635,18 @@ pub extern "C" fn js_array_get_f64(arr: *const ArrayHeader, index: u32) -> f64 {
     // `js_array_length`. The managed-header tag only selects which authority to
     // ask; the registry remains the liveness/layout proof.
     let receiver_tag = array_receiver_gc_tag(raw_ptr);
+    // A host-heap collection carries the same Map/Set tag but fails the
+    // arena registry proof; its indexed read is the ordinary [[Get]] of its
+    // own properties and creation-realm chain. Only tagged receivers ask.
+    #[cfg(feature = "native-host-objects")]
+    if matches!(
+        receiver_tag.0,
+        crate::gc::GC_TYPE_SET | crate::gc::GC_TYPE_MAP
+    ) {
+        if let Some(value) = host_collection_index_get(raw_ptr, index) {
+            return value;
+        }
+    }
     if receiver_tag.0 == crate::gc::GC_TYPE_SET && crate::set::is_registered_set(raw_ptr as usize) {
         // #9462: go through the collection's own live-index accessor instead of
         // indexing the raw element buffer. Raw slots run `0..used` while `size`
@@ -677,6 +689,12 @@ pub extern "C" fn js_array_get_f64(arr: *const ArrayHeader, index: u32) -> f64 {
     // still reaches the complete resolver and spec-generic `Get` below.
     if crate::gc_type_is_object!(receiver_tag.0) {
         if let Some(value) = crate::array::subclass::array_subclass_fast_index_get_raw(arr, index) {
+            return value;
+        }
+        // A host WeakMap/WeakSet or collection iterator is an object cell:
+        // its read is its own [[Get]], never the array resolver below.
+        #[cfg(feature = "native-host-objects")]
+        if let Some(value) = host_collection_index_get(raw_ptr, index) {
             return value;
         }
     }
@@ -736,6 +754,21 @@ pub extern "C" fn js_array_get_f64(arr: *const ArrayHeader, index: u32) -> f64 {
     // SAFETY: the clean and exotic dispatch above resolved a live real
     // array, and no allocation or safepoint intervened.
     unsafe { array_get_resolved(arr, index) }
+}
+
+/// The host collection read of `raw[index]`, asked only from a receiver
+/// classification arm (a collection tag, or an object cell). `None` for a
+/// receiver that is no host-heap collection.
+#[cfg(feature = "native-host-objects")]
+#[cold]
+#[inline(never)]
+fn host_collection_index_get(raw: *const ArrayHeader, index: u32) -> Option<f64> {
+    let receiver = crate::value::js_nanbox_pointer(raw as i64);
+    crate::object::global_this::host_collection_intrinsics::get_property(
+        receiver,
+        index as f64,
+        receiver,
+    )
 }
 
 /// The indexed Get implementation after the caller has resolved a real array.
@@ -911,10 +944,6 @@ static KEEP_JS_ARRAY_NUMERIC_SET_F64_UNBOXED: extern "C" fn(*mut ArrayHeader, u3
 /// Note: This does NOT extend the array if index >= length
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_set_f64(arr: *mut ArrayHeader, index: u32, value: f64) {
-    // A uniquely-owned string assigned to an element (`arr[i] = s`) aliases this
-    // slot — demote it to shared so a later `s += x` doesn't mutate the stored
-    // element in place. No-op for SSO / non-string.
-    crate::string::js_string_addref_if_heap_string(value);
     let cleaned = clean_arr_ptr_mut(arr);
     if cleaned.is_null() {
         non_array_receiver_index_set(arr, index, value, false);
@@ -1383,7 +1412,6 @@ fn js_array_set_f64_extend_strict_impl(
     if strict {
         array_strict_index_write_guard_resolved(clean, index, flags);
     }
-    crate::string::js_string_addref_if_heap_string(value);
     unsafe { js_array_set_f64_extend_resolved(clean, index, value, flags) }
 }
 
@@ -1516,6 +1544,7 @@ pub(crate) fn try_strict_dense_index_set(
         {
             #[cfg(test)]
             STRICT_DENSE_POINTER_OVERWRITE_HITS.with(|hits| hits.set(hits.get().wrapping_add(1)));
+            crate::gc::satb_pre_store(slot as *const u64);
             // GC_STORE_AUDIT(BARRIERED): old and new are constructively
             // pointer-bearing, so the slot mask is unchanged. Maintain the
             // independent element proof and the mandatory generational/SATB
@@ -1531,10 +1560,8 @@ pub(crate) fn try_strict_dense_index_set(
             return Some(resolved);
         }
 
-        // A heap string assigned into an existing slot becomes shared before
-        // the store, exactly as in `js_array_set_f64_extend`. This call does
-        // not allocate or safepoint, so the resolved receiver remains live.
-        crate::string::js_string_addref_if_heap_string(value);
+        // This call does not allocate or safepoint, so the resolved receiver
+        // remains live.
         crate::array::note_array_slot_resolved_flags(resolved, index as usize, value, flags);
     }
     Some(resolved)
@@ -1556,8 +1583,6 @@ pub extern "C" fn js_array_set_f64_extend(
         crate::proxy::js_put_value_set(proxy, index as f64, value, proxy, 0);
         return arr;
     }
-    // Demote a uniquely-owned string source — see `js_array_set_f64`.
-    crate::string::js_string_addref_if_heap_string(value);
     let cleaned = clean_arr_ptr_mut(arr);
     if cleaned.is_null() {
         // An integer-indexed receiver (a typed array or a Uint8Array buffer)

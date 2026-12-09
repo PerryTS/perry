@@ -183,6 +183,7 @@ pub(crate) fn feature_installer(
         stdlib_symbols.as_deref(),
         &[],
         0,
+        true,
         Some(flavour.target()),
     )?;
     let path = directory.join("_perry_feature_installs.o");

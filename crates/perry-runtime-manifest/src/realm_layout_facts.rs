@@ -59,6 +59,12 @@ pub struct RuntimeLayoutKey {
     pub slot: u32,
     /// Existing layout-entry bits, including accessor/private/optional facts.
     pub attributes: u8,
+    /// The slot's declared value type (`ATOM: (operand)`), the values the
+    /// runtime's typed writers store; absent on an untyped key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<super::RealmOperand>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accessor: Option<super::RealmAccessor>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

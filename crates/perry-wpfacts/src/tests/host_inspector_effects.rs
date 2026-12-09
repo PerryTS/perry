@@ -38,7 +38,7 @@ fn cjs_default_reads_the_declared_module_object() {
     assert!(
         !q.top
             && !q.receivers.is_empty()
-            && q.receivers
+            && objects_of(&q.receivers)
                 .iter()
                 .all(|r| r.contains("node:inspector.Session")),
         "{:?}\n{}",
@@ -254,9 +254,9 @@ fn new_of_undeclared_realm_constructor_stays_top() {
     let pf = facts(&format!(
         r#"{PRELUDE}
         function make() {{
-            const events: any = require("events");
-            const E: any = events.EventEmitter;
-            return h(new E());
+            const hooks: any = require("async_hooks");
+            const Resource: any = hooks.AsyncResource;
+            return h(new Resource("test"));
         }}
         console.log(make());
         export const keep = 1;

@@ -22,7 +22,7 @@ pub extern "C" fn js_fs_open_as_blob_sync(path_value: f64, options_value: f64) -
         };
         let metadata = fs::metadata(&path)
             .unwrap_or_else(|error| crate::exception::throw_core(fs_error(&error, "stat", &path)));
-        if metadata.is_file() && fs::File::open(&path).is_err() {
+        if metadata.is_file() && fs::open_file(&path).is_err() {
             throw_open_as_blob_error();
         }
 

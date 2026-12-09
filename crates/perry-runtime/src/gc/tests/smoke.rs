@@ -50,20 +50,20 @@ fn test_clear_marks_resets_all() {
 
     unsafe {
         init_test_closure(ptr2);
-        (*header_from_user_ptr(ptr1)).gc_flags |= GC_FLAG_MARKED;
-        (*header_from_user_ptr(ptr2)).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(header_from_user_ptr(ptr1) as *mut GcHeader);
+        crate::gc::mark_state::set_marked(header_from_user_ptr(ptr2) as *mut GcHeader);
     }
 
     clear_marks();
 
     unsafe {
         assert_eq!(
-            (*header_from_user_ptr(ptr1)).gc_flags & GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(header_from_user_ptr(ptr1)) & GC_FLAG_MARKED,
             0,
             "mark should be cleared on ptr1"
         );
         assert_eq!(
-            (*header_from_user_ptr(ptr2)).gc_flags & GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(header_from_user_ptr(ptr2)) & GC_FLAG_MARKED,
             0,
             "mark should be cleared on ptr2"
         );

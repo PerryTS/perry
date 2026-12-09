@@ -16,6 +16,7 @@ members = [
     "crates/perry-runtime-manifest",
     "crates/perry-abi",
     "crates/perry-runtime",
+    "crates/perry-intl-data",
     "crates/perry-ffi",
     "crates/perry-tls-session",
     "crates/perry-http-client",
@@ -40,6 +41,7 @@ members = [
     "crates/perry-component-host",
     "crates/perry-component-io",
     "crates/perry-wasi",
+    "crates/perry-wasm-host-native",
 
     "crates/perry-container-compose",
     "crates/perry-container-e2e",
@@ -87,9 +89,11 @@ members = [
 # `exclude` entry could remove them. Keeping them out of `crates/` also keeps
 # them out of the `crates/perry-ui*` globs used by the GC/lint census gates.
 exclude = [
+    "third_party/perry-wasmi/*",
     "third_party/windows-winui",
     "third_party/wac-graph",
     "third_party/url",
+    "third_party/libmimalloc-sys",
     "tests/integration/wasi/p1-host",
 ]
 
@@ -652,3 +656,6 @@ codegen-units = 1
 # stack agree.
 [patch.crates-io]
 url = { path = "third_party/url" }
+# mimalloc on Apple keeps its per-thread heap in TSD keys this copy owns, not in the fixed
+# slots 108/109 every copy of the process shares (third_party/libmimalloc-sys/VENDORED.md).
+libmimalloc-sys = { path = "third_party/libmimalloc-sys" }

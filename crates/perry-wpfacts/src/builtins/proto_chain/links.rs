@@ -12,11 +12,8 @@ fn born_chain_link(m: &mut Model, t: Tok, q: Tok) -> bool {
     let op = m.tok(TokKind::ObjectProto);
     let mut todo = match &m.toks[t as usize] {
         TokKind::Func(f, _) if m.funcs[*f as usize].gen_step() => {
-            let name = match m.funcs[*f as usize].gen_async {
-                true => "%AsyncGeneratorPrototype%",
-                false => "%GeneratorPrototype%",
-            };
-            vec![loads::realm_proto_tok(m, name)]
+            let f = *f;
+            vec![generator_realm_proto(m, f)]
         }
         _ => birth_links(m, t),
     };
@@ -32,6 +29,17 @@ fn born_chain_link(m: &mut Model, t: Tok, q: Tok) -> bool {
         todo.extend(birth_links(m, p));
     }
     false
+}
+
+/// The realm's prototype of the generator objects that step closure `f`
+/// stands for: `%GeneratorPrototype%`, or `%AsyncGeneratorPrototype%` for an
+/// async generator's (`FuncInfo::gen_async`).
+pub(crate) fn generator_realm_proto(m: &mut Model, f: FnIdx) -> Tok {
+    let name = match m.funcs[f as usize].gen_async {
+        true => "%AsyncGeneratorPrototype%",
+        false => "%GeneratorPrototype%",
+    };
+    loads::realm_proto_tok(m, name)
 }
 
 /// The intrinsic prototypes `t`'s chain was seeded with at its birth

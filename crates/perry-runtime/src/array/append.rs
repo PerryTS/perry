@@ -17,7 +17,6 @@ pub unsafe extern "C" fn js_array_append_set(
     current: f64,
 ) -> f64 {
     if let Some(arr) = admitted_append(receiver, index) {
-        crate::string::js_string_addref_if_heap_string(value);
         let length = (*arr).length;
         let flags = array_object_flags_resolved(arr);
         let live = if length < (*arr).capacity {

@@ -734,6 +734,15 @@ fn once_native_arguments_survive_a_collecting_remove_listener_override() {
         // native-export bootstrap or its shared prototype roots.
         let emitter = scope.root_nanbox_f64(boxed(crate::object::js_object_alloc_null_proto(0, 3)));
         init_event_emitter_state(emitter.get_nanbox_f64());
+        // A borrowed once method dispatches through the receiver's on method.
+        let methods = crate::node_stream::emitter_methods();
+        let on = methods.iter().find(|(name, _)| *name == "on").unwrap();
+        crate::object::native_method_install::install_methods_on_existing_object(
+            raw_ptr_from_value(emitter.get_nanbox_f64()) as *mut crate::object::ObjectHeader,
+            emitter.get_nanbox_f64(),
+            std::slice::from_ref(on),
+            &[],
+        );
         let callback = closure_value(crate::fn_info!(native_args record_once_arguments, 0));
         js_node_stream_method_once(
             raw_ptr_from_value(emitter.get_nanbox_f64()) as i64,

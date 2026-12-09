@@ -502,6 +502,19 @@ pub(crate) struct DecimalGrouping {
     min_grouping: usize,
 }
 
+impl DecimalGrouping {
+    /// Widths from a CLDR pattern (`#,##,##0` → 3 then 2) and the locale's
+    /// minimumGroupingDigits.
+    #[cfg(feature = "intl-full-data")]
+    pub(crate) fn new(primary: usize, secondary: usize, min_grouping: usize) -> Self {
+        DecimalGrouping {
+            primary,
+            secondary: if secondary == 0 { primary } else { secondary },
+            min_grouping,
+        }
+    }
+}
+
 const WESTERN_GROUPING: DecimalGrouping = DecimalGrouping {
     primary: 3,
     secondary: 3,
@@ -633,49 +646,55 @@ pub(crate) fn compact_suffix(power: u32, long: bool) -> &'static str {
     }
 }
 
-/// Append the leading sign segment per `signDisplay`. `negative` already folds in
-/// the `-0` case; `is_zero` covers both signed zeros.
+/// Append the leading sign segment per `signDisplay`, in the locale's sign
+/// glyphs. `negative` already folds in the `-0` case; `is_zero` covers both
+/// signed zeros.
 pub(crate) fn push_sign(
     parts: &mut Vec<(&'static str, String)>,
-    sign_display: &str,
+    r: &NfResolved,
     negative: bool,
     is_zero: bool,
 ) {
-    let seg = match sign_display {
-        "never" => None,
-        "always" => Some(if negative {
-            ("minusSign", "-")
-        } else {
-            ("plusSign", "+")
-        }),
-        "exceptZero" => {
-            if is_zero {
-                None
-            } else if negative {
-                Some(("minusSign", "-"))
-            } else {
-                Some(("plusSign", "+"))
-            }
-        }
-        "negative" => {
-            if negative && !is_zero {
-                Some(("minusSign", "-"))
-            } else {
-                None
-            }
-        }
-        // auto
-        _ => {
-            if negative {
-                Some(("minusSign", "-"))
-            } else {
-                None
-            }
-        }
+    let show = match r.sign_display.as_str() {
+        "never" => false,
+        "always" => true,
+        "exceptZero" => !is_zero,
+        "negative" => negative && !is_zero,
+        _ => negative,
     };
-    if let Some((ty, v)) = seg {
-        parts.push((ty, v.to_string()));
+    if !show {
+        return;
     }
+    let (minus, plus) = locale_signs(&r.locale, &r.numbering_system);
+    let (ty, sign) = if negative {
+        ("minusSign", minus)
+    } else {
+        ("plusSign", plus)
+    };
+    // Bidi marks around the sign (`ar` U+200E, `ckb` U+200F) are literal
+    // parts in V8, not part of the sign.
+    for c in sign.chars() {
+        let part_ty = if matches!(c, '\u{200e}' | '\u{200f}' | '\u{61c}') {
+            "literal"
+        } else {
+            ty
+        };
+        match parts.last_mut() {
+            Some((last, value)) if *last == part_ty && part_ty == ty => value.push(c),
+            _ => parts.push((part_ty, c.to_string())),
+        }
+    }
+}
+
+/// The `(minus, plus)` sign glyphs of a locale in a numbering system (`fi`
+/// U+2212, `ar` in `latn` U+200E then `-`).
+fn locale_signs(locale: &str, numbering_system: &str) -> (String, String) {
+    #[cfg(feature = "intl-namespace")]
+    if let Some(symbols) = super::number_symbols::symbols(locale, numbering_system) {
+        return (symbols.minus, symbols.plus);
+    }
+    let _ = (locale, numbering_system);
+    ("-".to_string(), "+".to_string())
 }
 
 /// Build the typed `formatToParts` segment list for a NumberFormat instance.
@@ -720,20 +739,33 @@ pub(crate) fn number_parts_from_resolved(
     value: f64,
 ) -> Vec<(&'static str, String)> {
     let mut parts = number_parts_core(r, value);
-    transliterate_parts_digits(&mut parts, &r.numbering_system);
+    // The CLDR pattern path renders the locale's own sign and digit glyphs.
+    if cfg!(not(feature = "intl-full-data")) {
+        transliterate_parts_digits(&mut parts, &r.numbering_system);
+    }
     parts
 }
 
 /// The Latin-digit rendering core. [`number_parts_from_resolved`] wraps this to
 /// apply numbering-system transliteration.
 fn number_parts_core(r: &NfResolved, value: f64) -> Vec<(&'static str, String)> {
+    // Full CLDR data: the locale's patterns, compact data and long names.
+    #[cfg(feature = "intl-full-data")]
+    return super::number_pattern::format_parts(r, value);
+    #[cfg(not(feature = "intl-full-data"))]
+    number_parts_builtin(r, value)
+}
+
+/// The built-in (English-centric) rendering for builds without `intl-full-data`.
+#[cfg_attr(feature = "intl-full-data", allow(dead_code))]
+fn number_parts_builtin(r: &NfResolved, value: f64) -> Vec<(&'static str, String)> {
     // Currency keeps its existing locale-specific symbol rendering.
     if r.style == "currency" {
         return currency_instance_parts(r, value);
     }
 
     // #7429: CLDR separators for the resolved locale, not a de-vs-rest guess.
-    let (group_sep, decimal_sep) = locale_separators(&r.locale);
+    let (group_sep, decimal_sep) = locale_separators(&r.locale, &r.numbering_system);
     let grouping_sizes = locale_grouping(&r.locale);
 
     let mut parts: Vec<(&'static str, String)> = Vec::new();
@@ -745,7 +777,7 @@ fn number_parts_core(r: &NfResolved, value: f64) -> Vec<(&'static str, String)> 
         // NaN is non-negative and non-zero for sign purposes: only `always`
         // prepends a (plus) sign — `+NaN` — every other mode shows bare `NaN`.
         push_unit_prefix(&mut parts, r);
-        push_sign(&mut parts, &r.sign_display, false, true);
+        push_sign(&mut parts, r, false, true);
         parts.push(("nan", nan_string(&r.locale).to_string()));
         push_style_suffix(&mut parts, r, decimal_sep);
         return parts;
@@ -759,7 +791,7 @@ fn number_parts_core(r: &NfResolved, value: f64) -> Vec<(&'static str, String)> 
     if abs.is_infinite() {
         let mut out: Vec<(&'static str, String)> = Vec::new();
         push_unit_prefix(&mut out, r);
-        push_sign(&mut out, &r.sign_display, negative, false);
+        push_sign(&mut out, r, negative, false);
         out.push(("infinity", "∞".to_string()));
         push_style_suffix(&mut out, r, decimal_sep);
         return out;
@@ -914,7 +946,7 @@ fn number_parts_core(r: &NfResolved, value: f64) -> Vec<(&'static str, String)> 
         .all(|(_, v)| v.bytes().all(|b| b == b'0'));
     let mut out: Vec<(&'static str, String)> = Vec::with_capacity(parts.len() + 2);
     push_unit_prefix(&mut out, r);
-    push_sign(&mut out, &r.sign_display, negative, rounded_is_zero);
+    push_sign(&mut out, r, negative, rounded_is_zero);
     out.append(&mut parts);
     push_style_suffix(&mut out, r, decimal_sep);
     out
@@ -949,8 +981,30 @@ fn locale_lang(locale: &str) -> &str {
     locale.split(['-', '_']).next().unwrap_or(locale)
 }
 
-/// The `(group, decimal)` separator pair for a locale — CLDR's `symbols-*`
-/// `group` and `decimal` for its primary language subtag.
+/// The `(group, decimal)` separator pair for a locale in a numbering system —
+/// CLDR's `symbols-*` `group` and `decimal` from ICU4X's compiled decimal data
+/// (regional variants included: `de-CH` `'`/`.`, `de-AT` U+00A0, `en-DE`
+/// `.`/`,`, `pt-PT` U+00A0). Builds without that data use the language table
+/// below.
+fn locale_separators(locale: &str, numbering_system: &str) -> (char, char) {
+    #[cfg(feature = "intl-namespace")]
+    if let Some(symbols) = super::number_symbols::symbols(locale, numbering_system) {
+        let single = |s: &str| {
+            let mut chars = s.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) => Some(c),
+                _ => None,
+            }
+        };
+        if let (Some(group), Some(decimal)) = (single(&symbols.group), single(&symbols.decimal)) {
+            return (group, decimal);
+        }
+    }
+    let _ = numbering_system;
+    builtin_locale_separators(locale)
+}
+
+/// Language-level separator table for builds without CLDR decimal data.
 ///
 /// #7429: this used to be a single `de`-vs-everything-else branch, written when
 /// `de-DE` was the only non-`en` locale under test. Every other locale that
@@ -966,7 +1020,7 @@ fn locale_lang(locale: &str) -> &str {
 ///
 /// Locales absent from the table keep the previous default (`,` and `.`), so
 /// this widens correctness without changing any locale it does not name.
-fn locale_separators(locale: &str) -> (char, char) {
+fn builtin_locale_separators(locale: &str) -> (char, char) {
     const NNBSP: char = '\u{202f}';
     const NBSP: char = '\u{00a0}';
     match locale_lang(locale) {
@@ -1164,12 +1218,7 @@ pub(crate) fn currency_instance_parts(r: &NfResolved, value: f64) -> Vec<(&'stat
     // is zero (e.g. -0.0001 → no sign), while `auto`/`always` follow the
     // original mathematical sign (-0 still counts as negative).
     let mut sign_parts: Vec<(&'static str, String)> = Vec::new();
-    push_sign(
-        &mut sign_parts,
-        &r.sign_display,
-        is_negative,
-        rounded_is_zero,
-    );
+    push_sign(&mut sign_parts, r, is_negative, rounded_is_zero);
     if accounting && sign_parts.iter().any(|(t, _)| *t == "minusSign") {
         // Accounting negatives are wrapped in parentheses instead of a minus sign.
         parts.insert(0, ("literal", "(".to_string()));
@@ -1207,13 +1256,14 @@ unsafe fn string_header_as_str<'a>(s: *const StringHeader) -> &'a str {
 /// represent integers past 2^53 (test262 expects `90071992547409910n` to
 /// round-trip exactly). Every downstream step operates on digit strings, not
 /// `f64`, so only the magnitude extraction needed to change.
+#[cfg_attr(feature = "intl-full-data", allow(dead_code))]
 fn bigint_number_parts_exact(
     r: &NfResolved,
     negative: bool,
     abs_digits: &str,
 ) -> Vec<(&'static str, String)> {
     // #7429: CLDR separators for the resolved locale, not a de-vs-rest guess.
-    let (group_sep, decimal_sep) = locale_separators(&r.locale);
+    let (group_sep, decimal_sep) = locale_separators(&r.locale, &r.numbering_system);
     let grouping_sizes = locale_grouping(&r.locale);
     set_round_ctx(&r.rounding_mode, negative);
 
@@ -1237,7 +1287,7 @@ fn bigint_number_parts_exact(
         .filter(|(t, _)| *t == "integer" || *t == "fraction")
         .all(|(_, v)| v.bytes().all(|b| b == b'0'));
     let mut out: Vec<(&'static str, String)> = Vec::with_capacity(parts.len() + 2);
-    push_sign(&mut out, &r.sign_display, negative, rounded_is_zero);
+    push_sign(&mut out, r, negative, rounded_is_zero);
     out.append(&mut parts);
     push_style_suffix(&mut out, r, decimal_sep);
     out
@@ -1290,6 +1340,24 @@ pub(crate) fn bigint_to_locale_string(value: f64, locales: f64, options: f64) ->
     );
     let r = nf_load(nf_obj);
 
+    #[cfg(feature = "intl-full-data")]
+    let out: String = if r.style == "decimal" && r.notation == "standard" {
+        let sign = if abs_digits == "0" {
+            0.0
+        } else if negative {
+            -1.0
+        } else {
+            1.0
+        };
+        super::number_pattern::layers_exact(&r, sign, Some(&abs_digits), false)
+            .parts()
+            .iter()
+            .map(|(_, v)| v.as_str())
+            .collect()
+    } else {
+        format_number_instance(nf_obj, nf_coerce_number(value))
+    };
+    #[cfg(not(feature = "intl-full-data"))]
     let out = if r.style == "decimal" && r.notation == "standard" {
         let mut parts = bigint_number_parts_exact(&r, negative, &abs_digits);
         transliterate_parts_digits(&mut parts, &r.numbering_system);
@@ -1484,6 +1552,15 @@ pub(crate) fn number_format_range_value(
 ) -> f64 {
     let (x, y) = number_range_endpoints(method, start, end);
     let r = nf_load(obj);
+    #[cfg(feature = "intl-full-data")]
+    {
+        let text: String = super::number_pattern::range_parts(&r, x, y)
+            .into_iter()
+            .map(|(_, v, _)| v)
+            .collect();
+        return string_value(&text);
+    }
+    #[allow(unreachable_code)]
     let sx: String = number_parts_from_resolved(&r, x)
         .iter()
         .map(|(_, v)| v.as_str())
@@ -1512,6 +1589,11 @@ pub(crate) fn number_format_range_parts_value(
 ) -> f64 {
     let (x, y) = number_range_endpoints(method, start, end);
     let r = nf_load(obj);
+    #[cfg(feature = "intl-full-data")]
+    return super::date_collator::range_parts_to_js_array(&super::number_pattern::range_parts(
+        &r, x, y,
+    ));
+    #[allow(unreachable_code)]
     let tag = |parts: Vec<(&'static str, String)>, source: &'static str| {
         parts.into_iter().map(move |(t, v)| (t, v, source))
     };

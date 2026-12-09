@@ -205,7 +205,7 @@ pub(crate) fn test_has_pass1_snapshot() -> bool {
 fn header_is_marked(header: *const GcHeader) -> bool {
     // SAFETY: caller hands out headers of walkable objects inside mapped
     // blocks while the collector owns the heap.
-    unsafe { (*header).gc_flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) != 0 }
+    unsafe { crate::gc::mark_state::is_marked_or_pinned(header) }
 }
 
 /// Pass 1: end of mark propagation of a SYNCHRONOUS full cycle. Snapshots
@@ -419,7 +419,7 @@ const SPACE_NAMES: [&str; 6] = [
 impl Census {
     /// Classify one header. `space` indexes `SPACE_NAMES`.
     unsafe fn visit(&mut self, header: *const GcHeader, space: usize) {
-        let flags = (*header).gc_flags;
+        let flags = crate::gc::mark_state::flags(header);
         let obj_type = (*header).obj_type;
         let size = (*header).size as usize;
         self.space_walked_bytes[space] += size as u64;

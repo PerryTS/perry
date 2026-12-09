@@ -943,7 +943,9 @@ const HTTP_PROXIES_ONLY: turnloop_http::Error =
     turnloop_http::Error::new("UND_ERR_NOT_SUPPORTED", "only HTTP proxies are supported");
 
 fn var(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
+    perry_runtime::agent_state::env::std_var(name)
+        .ok()
+        .filter(|v| !v.is_empty())
 }
 
 /// The process-wide `setGlobalDispatcher` proxy, as `(uri, token)`.

@@ -82,7 +82,9 @@ mod tests {
             .effects
             .iter()
             .find_map(|e| match e {
-                RealmEffect::Calls { callee, this, args } => Some((callee, this, args)),
+                RealmEffect::Calls {
+                    callee, this, args, ..
+                } => Some((callee, this, args)),
                 _ => None,
             })
             .expect("filter declares the callback call");

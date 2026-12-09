@@ -318,7 +318,8 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
         if !existing_current_scope {
             let id = ctx.define_local(name.clone(), Type::Any);
             ctx.var_hoisted_ids.insert(id);
-            param_eval_var_stmts.push(Stmt::Let { lexical: false,
+            param_eval_var_stmts.push(Stmt::Let {
+                lexical: false,
                 byte_offset: arrow.span.lo.0,
                 id,
                 name,
@@ -594,7 +595,8 @@ fn lower_named_fn_expr(
 
     let wrapper_func_id = ctx.fresh_func();
     let body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: fn_expr.function.span.lo.0,
             id: self_id,
             name: own_name,
@@ -976,7 +978,8 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
                                 // loop, then redeclared as a number — so the
                                 // loop body's `hasOwnProperty.call(o, propName)`
                                 // saw `undefined` and dropped every prop.
-                                nested_var_prologue.push(Stmt::Let { lexical: false,
+                                nested_var_prologue.push(Stmt::Let {
+                                    lexical: false,
                                     byte_offset: fn_expr.function.span.lo.0,
                                     id,
                                     name,
@@ -1121,7 +1124,8 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
                     // needs storage to exist; the nested `Stmt::Let`
                     // later reuses the slot via the var-redeclaration
                     // path).
-                    nested_var_prologue.push(Stmt::Let { lexical: false,
+                    nested_var_prologue.push(Stmt::Let {
+                        lexical: false,
                         byte_offset: fn_expr.function.span.lo.0,
                         id,
                         name,
@@ -1175,7 +1179,8 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
                     } else {
                         ctx.define_local(name.clone(), Type::Any)
                     };
-                nested_var_prologue.push(Stmt::Let { lexical: false,
+                nested_var_prologue.push(Stmt::Let {
+                    lexical: false,
                     byte_offset: fn_expr.function.span.lo.0,
                     id,
                     name: name.clone(),
@@ -1379,15 +1384,15 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
                 // lowering; captures + `new` are registered under the resolved
                 // name, so use it here too (the raw AST name would miss).
                 let cname = ctx.resolve_class_name(class_decl.ident.sym.as_str());
-                if let Some(captured) = ctx.lookup_class_captures(&cname) {
+                if let Some(captured) = ctx.lookup_class_captures(&cname).map(<[LocalId]>::to_vec) {
                     if !captured.is_empty() {
                         let captures: Vec<Expr> =
                             captured.iter().map(|id| Expr::LocalGet(*id)).collect();
                         let cap_args: Vec<(LocalId, LocalId)> =
                             captured.iter().map(|id| (*id, *id)).collect();
-                        for s in body.iter_mut() {
-                            crate::lower_decl::append_new_args_stmt(s, &cname, &cap_args, true);
-                        }
+                        crate::lower_decl::append_new_args_in_declaring_body(
+                            ctx, &mut body, &cname, &cap_args,
+                        );
                         let re_reg = crate::lower_decl::guard_shared_first_capture_snapshot(
                             ctx,
                             &cname,
@@ -1679,7 +1684,8 @@ pub(crate) fn apply_class_expr_capture_refreshes(
     let mut seen_owners = std::collections::HashSet::new();
     for (owner, ids, template, env_class, byte_offset) in entries {
         if seen_owners.insert(owner) {
-            owner_lets.push(Stmt::Let { lexical: false,
+            owner_lets.push(Stmt::Let {
+                lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: owner,
                 name: format!("__perry_class_expr_capture_owner_{owner}"),

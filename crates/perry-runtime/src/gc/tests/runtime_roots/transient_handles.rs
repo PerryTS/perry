@@ -48,23 +48,23 @@ fn test_transient_runtime_handle_slots_mark_and_rewrite() {
     scan_runtime_handle_roots_mut(&mut marker);
     unsafe {
         assert_ne!(
-            (*header_from_user_ptr(nanbox_f64_user)).gc_flags & GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(header_from_user_ptr(nanbox_f64_user)) & GC_FLAG_MARKED,
             0
         );
         assert_ne!(
-            (*header_from_user_ptr(nanbox_u64_user)).gc_flags & GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(header_from_user_ptr(nanbox_u64_user)) & GC_FLAG_MARKED,
             0
         );
         assert_ne!(
-            (*header_from_user_ptr(raw_user)).gc_flags & GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(header_from_user_ptr(raw_user)) & GC_FLAG_MARKED,
             0
         );
         assert_ne!(
-            (*header_from_user_ptr(raw_string_user)).gc_flags & GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(header_from_user_ptr(raw_string_user)) & GC_FLAG_MARKED,
             0
         );
         assert_ne!(
-            (*header_from_user_ptr(heap_word_user)).gc_flags & GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(header_from_user_ptr(heap_word_user)) & GC_FLAG_MARKED,
             0
         );
     }
@@ -108,7 +108,7 @@ fn test_transient_runtime_handle_scope_drop_removes_roots() {
     scan_runtime_handle_roots_mut(&mut marker);
     unsafe {
         assert_eq!(
-            (*header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(header)),
             0,
             "dropped handle scopes must not retain transient roots"
         );

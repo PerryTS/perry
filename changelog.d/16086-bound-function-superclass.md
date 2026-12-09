@@ -1,0 +1,1 @@
+`super(...)` in a class whose superclass is a bound function (`class S extends F.bind(x)`, with a `prototype` assigned to the bound function) constructs the target on the subclass instance: the bound arguments come first, the bound `this` is ignored, and `new.target` inside the target is the subclass. It used to run the target with the bound `this`.

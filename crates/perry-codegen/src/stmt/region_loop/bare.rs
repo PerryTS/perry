@@ -335,15 +335,25 @@ pub(crate) fn try_lower_bare_put(
     let p = slot_ptr(ctx, form, &h, &slot);
     note_emitted(ctx);
     if raw_double {
+        // The slot may still hold a pointer the snapshot reaches: the marking
+        // arm logs it while a cycle marks.
+        crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
+            ctx,
+            &h,
+            &p,
+            &val_double,
+            &val_bits,
+            "put.pic",
+            true,
+            None,
+            crate::expr::SlotStore::Overwrite,
+        );
         // GC_STORE_AUDIT(POINTER_FREE): a proven canonical raw double carries no pointer.
         ctx.block().store(DOUBLE, &val_double, &p);
         note_ptr_shape_access(ctx, r, "ptr_shape_region_set");
         stat(3, 1);
         return Ok(Some(val_double));
     }
-    // GC_STORE_AUDIT(BARRIERED): the obligations follow, from the stored bits.
-    ctx.block().store(DOUBLE, &val_double, &p);
-    note_ptr_shape_access(ctx, r, "ptr_shape_region_set");
     crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
         ctx,
         &h,
@@ -351,7 +361,13 @@ pub(crate) fn try_lower_bare_put(
         &val_double,
         &val_bits,
         "put.pic",
+        false,
+        None,
+        crate::expr::SlotStore::Overwrite,
     );
+    // GC_STORE_AUDIT(BARRIERED): the obligations above ran before the store, from its bits.
+    ctx.block().store(DOUBLE, &val_double, &p);
+    note_ptr_shape_access(ctx, r, "ptr_shape_region_set");
     stat(3, 1);
     Ok(Some(val_double))
 }

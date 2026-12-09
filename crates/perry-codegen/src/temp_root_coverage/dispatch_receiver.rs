@@ -150,7 +150,8 @@ fn main_ir_for_dispatch_case(
         .push(empty_fn(MAKE_FN, "makeTagged", receiver_type));
     // A named local so the module is not optimized down to nothing; the call's
     // receiver is still the inline `makeTagged()` result.
-    module.init.push(Stmt::Let { lexical: false,
+    module.init.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: RECV_LOCAL,
         name: "out".to_string(),
@@ -200,7 +201,8 @@ fn main_ir_for_known_dispatch(name: &str, arg: Expr) -> String {
     module
         .functions
         .push(empty_fn(MAKE_FN, "makeTagged", Type::Any));
-    module.init.push(Stmt::Let { lexical: false,
+    module.init.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: TYPED_RECV_LOCAL,
         name: "tagged".to_string(),
@@ -214,7 +216,8 @@ fn main_ir_for_known_dispatch(name: &str, arg: Expr) -> String {
             byte_offset: 0,
         }),
     });
-    module.init.push(Stmt::Let { lexical: false,
+    module.init.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: RECV_LOCAL,
         name: "out".to_string(),

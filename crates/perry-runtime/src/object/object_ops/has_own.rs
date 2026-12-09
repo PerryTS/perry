@@ -73,10 +73,58 @@ pub extern "C" fn js_object_is(a: f64, b: f64) -> f64 {
 /// realm's `Function.prototype.call` body and whose target's info names the
 /// realm's `Object.prototype.hasOwnProperty` body (codegen `emit_call_lane`
 /// compares both code identities on every call): that body with `this = o`.
-/// `o` is an object, a function, null or undefined; a primitive `o` takes the
-/// call body in full.
+/// `o` is any value: a nullish `o` throws after ToPropertyKey, and for any
+/// other `o` ToObject runs no code, so a primitive needs no boxing first.
+///
+/// `dir` is the site's shape directory load. The key resolution is a leaf
+/// (no thread-local, no frame): `this` a heap object, the key resolved by
+/// the atom index. The resolved key goes on to [`has_own_keyed`] (the
+/// own-slot answer, then the presence walk), anything else to the complete
+/// operation (a nullish `this` keeps its ToPropertyKey-then-TypeError order
+/// there); both are tail calls, so no path keeps a frame here. A host-object
+/// build asks the host first, so it takes the complete operation at once.
+///
+/// # Safety
+/// `dir` is this agent's shape directory or `PERRY_EMPTY_SHAPE_DIR`.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_object_prototype_has_own_property_call(this: f64, key: f64) -> f64 {
+pub unsafe extern "C" fn js_has_own_in(dir: *const u8, this: f64, key: f64) -> f64 {
+    #[cfg(not(feature = "native-host-objects"))]
+    if let Some((k, h)) =
+        crate::object::layout_probe::keyed_presence_key(dir, this.to_bits(), key.to_bits())
+    {
+        return has_own_keyed(dir, this, key, k, h);
+    }
+    has_own_complete(this, key)
+}
+
+/// [`js_has_own_in`] for a key the leaf resolved (`k`, hash `h`) on a heap
+/// receiver: an own slot holding it is `probe_has`'s first answer (both
+/// conversions are inert for such a `this` and key), a leaf; anything else
+/// is one tail call, [`has_own_resolved`].
+#[inline(never)]
+unsafe fn has_own_keyed(dir: *const u8, this: f64, key: f64, k: u64, h: u64) -> f64 {
+    if crate::object::layout_probe::keyed_own_slot(dir, this.to_bits(), k) {
+        return f64::from_bits(crate::value::TAG_TRUE);
+    }
+    has_own_resolved(dir, this, key, k, h)
+}
+
+/// [`has_own_keyed`] past the own-slot answer: the own-only presence walk,
+/// then what [`js_object_has_own`] does when the probe cannot answer.
+#[inline(never)]
+unsafe fn has_own_resolved(dir: *const u8, this: f64, key: f64, k: u64, h: u64) -> f64 {
+    let payload = (this.to_bits() & crate::value::POINTER_MASK) as usize;
+    match crate::object::layout_probe::probe_has_walk(dir, payload, k, h, true, true) {
+        1 => f64::from_bits(crate::value::TAG_TRUE),
+        0 => f64::from_bits(crate::value::TAG_FALSE),
+        _ => has_own_unanswered(this, key),
+    }
+}
+
+/// [`js_has_own_in`] when the leaf resolved nothing: the complete
+/// `Object.prototype.hasOwnProperty` with `this`.
+#[inline(never)]
+fn has_own_complete(this: f64, key: f64) -> f64 {
     object_prototype_has_own_property(this, key)
 }
 
@@ -101,6 +149,15 @@ pub(crate) fn object_prototype_has_own_property(this: f64, key: f64) -> f64 {
 /// Object.hasOwn(obj, key) - check if obj has its own property `key`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_has_own(obj_value: f64, key_value: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::get_own_descriptor(obj_value, key_value) {
+        return f64::from_bits(if value.to_bits() == crate::value::TAG_UNDEFINED {
+            crate::value::TAG_FALSE
+        } else {
+            crate::value::TAG_TRUE
+        });
+    }
+
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
     // The probe's presence mode (`layout_probe::probe_has`) first: it
@@ -113,6 +170,13 @@ pub extern "C" fn js_object_has_own(obj_value: f64, key_value: f64) -> f64 {
         0 => return f64::from_bits(TAG_FALSE),
         _ => {}
     }
+    has_own_unanswered(obj_value, key_value)
+}
+
+/// [`js_object_has_own`] for what the probe's presence mode cannot answer:
+/// the deferred namespace arm, then the complete operation.
+#[inline(always)]
+fn has_own_unanswered(obj_value: f64, key_value: f64) -> f64 {
     if let Some(result) = super::super::deferred_namespace::with_key_target(
         obj_value,
         key_value,
@@ -568,6 +632,11 @@ unsafe fn has_own_of_non_ordinary_kind(
 /// `Object.prototype.propertyIsEnumerable.call(obj, key)` (#2891).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_property_is_enumerable(obj_value: f64, key_value: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::property_is_enumerable(obj_value, key_value) {
+        return value;
+    }
+
     // A Number has no own enumerable property, whichever Number it is: one
     // with clear top 16 bits must not reach the raw-pointer decodes below.
     let obj_value = crate::value::addr_class::number_receiver_for_dispatch(obj_value);

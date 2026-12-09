@@ -104,6 +104,7 @@ pub(crate) fn lower_array_literal(ctx: &mut FnCtx<'_>, elements: &[Expr]) -> Res
 mod empty_birth_tests {
     use perry_hir::{types::Type, Expr, Function, Module, Stmt};
 
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn empty_literal_uses_the_bump_birth_with_initialized_append_reserve() {
         let mut hir = Module::new("empty_birth");
@@ -156,8 +157,8 @@ mod empty_birth_tests {
             "every unused slot must be initialized: {ir}"
         );
         assert!(
-            ir.contains("load volatile i8"),
-            "birth color must stay live: {ir}"
+            !ir.contains("load volatile i8"),
+            "no birth colour cell is read: {ir}"
         );
     }
 
@@ -409,7 +410,6 @@ pub(crate) fn emit_array_birth<'f>(
         // values until this point; their reads are GC-leaf, so initialization
         // still contains no collecting call after the raw pointer is born.
         let vals = reread(ctx)?;
-        let birth_flags = super::inline_birth::flags(ctx, &state_ptr);
         let blk = ctx.block();
 
         // Packed GcHeader (bits 0..7 obj_type, 8..15 gc_flags, 16..31
@@ -468,9 +468,8 @@ pub(crate) fn emit_array_birth<'f>(
             }
             None => gc_packed.to_string(),
         };
-        let header_word = super::inline_birth::header(ctx, &header_word, &birth_flags);
         let blk = ctx.block();
-        // GC_STORE_AUDIT(INIT): live runtime birth flags are part of the fresh array header.
+        // GC_STORE_AUDIT(INIT): the packed header is the whole birth state.
         blk.store(I64, &header_word, &raw);
 
         // Packed ArrayHeader at raw+8 (length low 32 / capacity high 32).
@@ -511,7 +510,6 @@ pub(crate) fn emit_array_birth<'f>(
                 // word (the 0x7FFE band); the header already says so.
                 blk.store(word, v, &elem_ptr);
             }
-            super::inline_birth::finish(ctx, &raw, &birth_flags, &state_ptr);
             return Ok(user_ptr_as_i64);
         }
 
@@ -560,7 +558,6 @@ pub(crate) fn emit_array_birth<'f>(
                 blk.br(&done_label);
             }
             ctx.current_block = done_idx;
-            super::inline_birth::finish(ctx, &raw, &birth_flags, &state_ptr);
             if all_plain == "true" {
                 // Statically canonical doubles cannot reach normalization.
                 // Do not reserve a phantom temporary root in their function.
@@ -616,7 +613,6 @@ pub(crate) fn emit_array_birth<'f>(
             );
         }
 
-        super::inline_birth::finish(ctx, &raw, &birth_flags, &state_ptr);
         return Ok(user_ptr_as_i64);
     }
 

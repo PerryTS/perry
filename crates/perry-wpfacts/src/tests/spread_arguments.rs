@@ -48,7 +48,7 @@ fn an_array_spread_into_a_declared_native_adds_its_elements_only() {
 #[test]
 fn a_spread_of_an_unknown_value_still_supplies_unknown_functions() {
     for method in ["unshift", "push"] {
-        let pf = facts(&src(method, "(globalThis as any)[String(b.v)]"));
+        let pf = facts(&src(method, "(globalThis as any)[String(process.argv[2])]"));
         assert!(
             verdicts(&pf, "w").iter().all(|v| !v.starts_with("T0")),
             "{method}\n{}",

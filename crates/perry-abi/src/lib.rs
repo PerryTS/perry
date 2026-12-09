@@ -11,6 +11,8 @@ mod array_type;
 pub mod function_metadata;
 mod object_type;
 pub use function_metadata::*;
+mod function_definition;
+pub use function_definition::*;
 extern crate alloc;
 
 pub mod accessor_guards;
@@ -140,7 +142,9 @@ pub const LAYOUT_INTEGRITY_NON_EXTENSIBLE: u8 = 0x04;
 /// the key is the field's qualified private name, never a property. A class
 /// family emits it with [`LAYOUT_KEY_OPTIONAL`]: the element is absent until
 /// the field's definition fills its slot.
-pub const LAYOUT_KEY_PRIVATE_FIELD: u8 = 0x42;
+pub const LAYOUT_KEY_PRIVATE_FIELD: u8 = LAYOUT_KEY_PRIVATE | LAYOUT_KEY_NON_ENUMERABLE;
+/// An entry reserved for runtime storage.
+pub const LAYOUT_KEY_PRIVATE: u8 = 0x40;
 
 /// `StaticAtom.kind` (OBJECT_MODEL_2026-10-13.md §6a): a string key.
 pub const ATOM_KIND_STRING: u8 = 0;
@@ -759,6 +763,12 @@ pub struct JsFunctionInfo {
     /// (the family's own keys, numbered from `1 + captures`). The collector
     /// traces captures plus these; a birth sizes and initializes both.
     pub own_slots: u16,
+    /// Former trailing padding, always zero.
+    reserved: u16,
+    /// Byte offset from this info to its definition tail
+    /// ([`FunctionDefinitionRecord`]), zero when it has none. Former trailing
+    /// padding: the size and every other offset are unchanged.
+    definition: i32,
 }
 
 // SAFETY: immutable after construction; the pointers are code addresses.
@@ -938,7 +948,12 @@ pub const JS_FUNCTION_INFO_SIZE_ILP32: usize = 64;
 const _: () = {
     assert!(core::mem::offset_of!(JsFunctionInfo, own_slots) == JS_FUNCTION_INFO_OWN_SLOTS_OFFSET);
     assert!(core::mem::size_of::<JsFunctionInfo>() == JS_FUNCTION_INFO_SIZE);
+    assert!(
+        core::mem::offset_of!(JsFunctionInfo, definition) == JS_FUNCTION_INFO_DEFINITION_OFFSET
+    );
 };
+/// The definition-tail offset word on LP64 (ILP32: 60), in the former padding.
+pub const JS_FUNCTION_INFO_DEFINITION_OFFSET: usize = 68;
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::size_of::<JsFunctionInfo>() == JS_FUNCTION_INFO_SIZE_ILP32);
 /// Former zero padding; nonzero records opt in to plain closure dispatch.
@@ -991,6 +1006,8 @@ impl JsFunctionInfo {
             plain_params: 0,
             versioned_boxed_mask: 0,
             own_slots: 0,
+            reserved: 0,
+            definition: 0,
         }
     }
 
@@ -1192,6 +1209,21 @@ pub const OBJECT_META_STATE_FLAGS: u64 = 0xFF;
 /// `object::overflow::Table::summary` (a `u32`): the OR of every entry's
 /// attribute summary ever recorded.
 pub const OVERFLOW_TABLE_SUMMARY_OFFSET: usize = 20;
+/// `object::overflow::Table::length` (a `u32`): the entries in use.
+pub const OVERFLOW_TABLE_LENGTH_OFFSET: usize = 0;
+/// `object::overflow::Table::capacity` (a `u32`): the length of each column.
+pub const OVERFLOW_TABLE_CAPACITY_OFFSET: usize = 4;
+/// The first column (the values) after the table header; the attributes
+/// column starts `capacity` words later, the keys column `3 * capacity` words
+/// later (`overflow::value_at`, `attrs_at`, `keys_ptr`).
+pub const OVERFLOW_TABLE_COLUMNS_OFFSET: usize = 24;
+/// The summary bit `key_attrs::SUMMARY_HOLES`: some entry may be a hole.
+pub const OVERFLOW_SUMMARY_HOLES: u32 = 0x20;
+/// The attribute-word bits of an entry that does not hold its own data value:
+/// `SLOT_REF` (the value is a fixed slot's) and `key_attrs::ENTRY_ACCESSOR_MASK`.
+/// An entry with all of them clear holds the value of a data property in its
+/// value column word (`overflow::found_data_word`).
+pub const OVERFLOW_ENTRY_NOT_OWN_DATA: u64 = 0x138;
 /// The summary bits (`key_attrs::SUMMARY_ACCESSOR | SUMMARY_NON_WRITABLE |
 /// SUMMARY_PRIVATE`) that must be clear for "every entry of this table is a
 /// plain writable data property": then an own key's present fixed slot may be
@@ -1377,7 +1409,6 @@ pub struct WasmEhCheckpoint {
     pub shadow_len: u64,
     pub async_context: u64,
     pub temp_roots: u64,
-    pub call_method: u64,
     pub pump: u64,
     pub set_foreach: u64,
     pub map_foreach: u64,

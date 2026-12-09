@@ -149,7 +149,8 @@ pub(crate) unsafe fn root_native_property_key<'scope>(
         let header = (bits & crate::value::POINTER_MASK) as *const crate::StringHeader;
         if !header.is_null() && crate::string::is_property_atom(header) {
             let len = (*header).byte_len as usize;
-            let bytes = std::slice::from_raw_parts(crate::string::string_data(header), len).to_vec();
+            let bytes =
+                std::slice::from_raw_parts(crate::string::string_data(header), len).to_vec();
             let owned = crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
             return scope.root_nanbox_f64(crate::value::js_nanbox_string(owned as i64));
         }
@@ -196,12 +197,20 @@ pub(crate) fn own_keys(receiver: f64, mode: u32) -> Option<f64> {
     if !perry_host_object_is_v1(receiver.to_bits()) {
         return None;
     }
+    Some(own_keys_native(receiver, mode))
+}
+
+/// [`own_keys`] for a receiver already proved native. A peer with no
+/// [[OwnPropertyKeys]], or whose answer is not a list of unique String and
+/// Symbol keys, is a TypeError (as a Proxy `ownKeys` trap's would be); a
+/// throwing peer throws its own reason. Never a panic.
+pub(crate) fn own_keys_native(receiver: f64, mode: u32) -> f64 {
     assert!(mode <= 2);
+    let Some(callback) = OWN_KEYS.with(|slot| slot.get()) else {
+        super::throw_object_type_error(b"Native object has no [[OwnPropertyKeys]]");
+    };
     let scope = RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
-    let callback = OWN_KEYS
-        .with(|slot| slot.get())
-        .expect("native own keys not installed");
     let result = callback(receiver.get_nanbox_u64());
     assert_eq!(result.reserved, 0);
     assert!(result.status <= 1);
@@ -211,54 +220,65 @@ pub(crate) fn own_keys(receiver: f64, mode: u32) -> Option<f64> {
         drop(scope);
         crate::exception::throw_open(reason);
     }
-    assert_eq!(
-        crate::array::js_array_is_array(source.get_nanbox_f64()).to_bits(),
-        crate::value::TAG_TRUE
-    );
-    let count = crate::array::js_array_length(
-        (source.get_nanbox_u64() & crate::value::POINTER_MASK) as *const crate::ArrayHeader,
-    );
-    let output = scope
-        .root_nanbox_u64(crate::value::POINTER_TAG | crate::array::js_array_alloc(count) as u64);
-    let key = scope.root_nanbox_u64(crate::value::TAG_UNDEFINED);
-    let mut strings = std::collections::HashSet::new();
-    let mut symbols = std::collections::HashSet::new();
-    for index in 0..count {
-        key.set_nanbox_u64(
-            crate::array::js_array_get(
-                (source.get_nanbox_u64() & crate::value::POINTER_MASK) as *const crate::ArrayHeader,
-                index,
-            )
-            .bits(),
+    let output = scope.root_nanbox_u64(crate::value::TAG_UNDEFINED);
+    let failure: Option<&'static [u8]> = 'keys: {
+        if crate::array::js_array_is_array(source.get_nanbox_f64()).to_bits()
+            != crate::value::TAG_TRUE
+        {
+            break 'keys Some(b"Native [[OwnPropertyKeys]] did not return a list");
+        }
+        let count = crate::array::js_array_length(
+            (source.get_nanbox_u64() & crate::value::POINTER_MASK) as *const crate::ArrayHeader,
         );
-        let symbol = unsafe { crate::symbol::js_is_symbol(key.get_nanbox_f64()) != 0 };
-        if symbol {
-            assert!(
-                symbols.insert(key.get_nanbox_u64()),
-                "duplicate native Symbol key"
+        output
+            .set_nanbox_u64(crate::value::POINTER_TAG | crate::array::js_array_alloc(count) as u64);
+        let key = scope.root_nanbox_u64(crate::value::TAG_UNDEFINED);
+        let mut strings = std::collections::HashSet::new();
+        let mut symbols = std::collections::HashSet::new();
+        for index in 0..count {
+            key.set_nanbox_u64(
+                crate::array::js_array_get(
+                    (source.get_nanbox_u64() & crate::value::POINTER_MASK)
+                        as *const crate::ArrayHeader,
+                    index,
+                )
+                .bits(),
             );
-        } else {
-            assert!(
-                JSValue::from_bits(key.get_nanbox_u64()).is_any_string(),
-                "invalid native PropertyKey"
-            );
-            key.set_nanbox_f64(unsafe { super::js_to_property_key(key.get_nanbox_f64()) });
-            let string = crate::value::js_get_string_pointer_unified(key.get_nanbox_f64())
-                as *const crate::StringHeader;
-            let string_root = scope.root_raw_const_ptr(string);
-            let string = string_root.get_raw_const_ptr::<crate::StringHeader>();
-            let length = crate::string::js_string_length(string);
-            assert!(length <= i32::MAX as u32);
-            let units: Vec<u16> = (0..length)
-                .map(|i| crate::string::js_string_char_code_at(string, i as i32) as u16)
-                .collect();
-            assert!(strings.insert(units), "duplicate native String key");
+            let symbol = unsafe { crate::symbol::js_is_symbol(key.get_nanbox_f64()) != 0 };
+            if symbol {
+                if !symbols.insert(key.get_nanbox_u64()) {
+                    break 'keys Some(b"Native [[OwnPropertyKeys]] returned a duplicate key");
+                }
+            } else {
+                if !JSValue::from_bits(key.get_nanbox_u64()).is_any_string() {
+                    break 'keys Some(b"Native [[OwnPropertyKeys]] returned a non-PropertyKey");
+                }
+                key.set_nanbox_f64(unsafe { super::js_to_property_key(key.get_nanbox_f64()) });
+                let string = crate::value::js_get_string_pointer_unified(key.get_nanbox_f64())
+                    as *const crate::StringHeader;
+                let string_root = scope.root_raw_const_ptr(string);
+                let string = string_root.get_raw_const_ptr::<crate::StringHeader>();
+                let length = crate::string::js_string_length(string);
+                assert!(length <= i32::MAX as u32);
+                let units: Vec<u16> = (0..length)
+                    .map(|i| crate::string::js_string_char_code_at(string, i as i32) as u16)
+                    .collect();
+                if !strings.insert(units) {
+                    break 'keys Some(b"Native [[OwnPropertyKeys]] returned a duplicate key");
+                }
+            }
+            if mode == 0 || (mode == 1 && !symbol) || (mode == 2 && symbol) {
+                push(&output, key.get_nanbox_f64());
+            }
         }
-        if mode == 0 || (mode == 1 && !symbol) || (mode == 2 && symbol) {
-            push(&output, key.get_nanbox_f64());
-        }
+        None
+    };
+    let output = output.get_nanbox_f64();
+    if let Some(message) = failure {
+        drop(scope);
+        super::throw_object_type_error(message);
     }
-    Some(output.get_nanbox_f64())
+    output
 }
 
 // EnumerableOwnProperties. Check each current descriptor immediately before
@@ -268,10 +288,16 @@ pub(crate) fn enumerable(receiver: f64, mode: u32) -> Option<f64> {
     if !perry_host_object_is_v1(receiver.to_bits()) {
         return None;
     }
+    Some(enumerable_native(receiver, mode))
+}
+
+/// [`enumerable`] for a receiver already proved native (`boxed_native_object`):
+/// its key list's errors are [`own_keys_native`]'s TypeErrors.
+pub(crate) fn enumerable_native(receiver: f64, mode: u32) -> f64 {
     assert!(mode <= 2);
     let scope = RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
-    let keys = scope.root_nanbox_f64(own_keys(receiver.get_nanbox_f64(), 0).unwrap());
+    let keys = scope.root_nanbox_f64(own_keys_native(receiver.get_nanbox_f64(), 0));
     let output =
         scope.root_nanbox_u64(crate::value::POINTER_TAG | crate::array::js_array_alloc(0) as u64);
     let key = scope.root_nanbox_u64(crate::value::TAG_UNDEFINED);
@@ -327,7 +353,7 @@ pub(crate) fn enumerable(receiver: f64, mode: u32) -> Option<f64> {
         push(&pair, value.get_nanbox_f64());
         push(&output, pair.get_nanbox_f64());
     }
-    Some(output.get_nanbox_f64())
+    output.get_nanbox_f64()
 }
 
 /// Install the native complete-data-descriptor operation on this owning thread.
@@ -586,7 +612,9 @@ pub(crate) fn get_key(target: f64, key: f64, receiver: f64) -> Option<f64> {
     let target = scope.root_nanbox_f64(target);
     let receiver = scope.root_nanbox_f64(receiver);
     let key = scope.root_nanbox_f64(key);
-    let key = unsafe { root_native_property_key(&scope, super::js_to_property_key(key.get_nanbox_f64())) };
+    let key = unsafe {
+        root_native_property_key(&scope, super::js_to_property_key(key.get_nanbox_f64()))
+    };
     let result = callback(
         target.get_nanbox_u64(),
         key.get_nanbox_u64(),
@@ -683,7 +711,7 @@ unsafe fn native_function_metadata(
     let root = scope.root_nanbox_u64(value);
     let closure = (root.get_nanbox_f64().to_bits() & 0x0000ffffffffffff)
         as *mut crate::closure::ClosureHeader;
-    super::native_module::set_bound_native_closure_metadata(closure, name, length);
+    unsafe { super::host_global::initialize_native_binding(closure, name, length) };
     if !constructable {
         super::native_module::set_builtin_closure_non_constructable(
             (root.get_nanbox_u64() & crate::value::POINTER_MASK) as usize,
@@ -769,3 +797,7 @@ pub(crate) fn property_is_enumerable(receiver: f64, key: f64) -> Option<f64> {
         descriptor.get_nanbox_f64(),
     ))
 }
+
+#[cfg(test)]
+#[path = "host_object_paths_tests.rs"]
+mod paths_tests;

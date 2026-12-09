@@ -5,7 +5,9 @@ const HANDLE: i64 = 0x31;
 
 unsafe extern "C" fn fetch_kind(id: usize) -> u8 {
     if id == HANDLE as usize || id == HANDLE as usize + 1 {
-        3
+        // A Response: a kind `fetch_handle_interface_name` names. (Kind 3 was
+        // Headers, an ordinary GC object since 7786ead768.)
+        1
     } else {
         0
     }

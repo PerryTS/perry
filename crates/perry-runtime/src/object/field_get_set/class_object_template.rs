@@ -1006,12 +1006,14 @@ pub(crate) unsafe fn prototype_from_template<'s>(
     let owner =
         class.with_const_ptr::<ObjectHeader, _>(|c| crate::value::js_nanbox_pointer(c as i64));
     let parent_bits = parent.get_nanbox_u64();
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).private_evaluation_brand) as *const u64);
     (*meta).private_evaluation_brand = owner.to_bits();
     crate::gc::runtime_write_barrier_slot(
         meta as usize,
         &(*meta).private_evaluation_brand as *const u64 as usize,
         owner.to_bits(),
     );
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).prototype) as *const u64);
     (*meta).prototype = parent_bits;
     crate::gc::runtime_write_barrier_slot(
         meta as usize,

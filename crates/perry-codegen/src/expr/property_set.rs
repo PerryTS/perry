@@ -38,10 +38,10 @@ use crate::type_analysis::{
 use crate::types::{DOUBLE, I1, I32, I64, PTR};
 
 use super::{
-    class_field_store_needs_string_addref, emit_jsvalue_slot_store_pointer_tested_known,
-    emit_typed_feedback_register_site, expr_produces_non_pointer_bits_by_construction, lower_expr,
-    lower_expr_native, raw_f64_layout_fact, try_lower_pod_field_set,
-    typed_feedback_emission_enabled, unbox_to_i64, FnCtx, TypedFeedbackContract, TypedFeedbackKind,
+    emit_jsvalue_slot_store_pointer_tested_known, emit_typed_feedback_register_site,
+    expr_produces_non_pointer_bits_by_construction, lower_expr, lower_expr_native,
+    raw_f64_layout_fact, try_lower_pod_field_set, typed_feedback_emission_enabled, unbox_to_i64,
+    FnCtx, TypedFeedbackContract, TypedFeedbackKind,
 };
 
 /// Metadata-only class candidate for the runtime-guarded plain-field store.
@@ -808,20 +808,6 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
                     if !numeric_store {
                         crate::expr::root_scalar_replaced_slot(ctx, &slot, value);
                     }
-                    // String-alias fix (mirror of `let y = x` in stmt/let_stmt.rs):
-                    // a string-typed local stored into a scalar-replaced field's
-                    // alloca slot aliases the same heap buffer. The runtime
-                    // write-barrier choke point (runtime_store_jsvalue_slot) can't
-                    // see this store because scalar replacement elides the real
-                    // heap object, so mark the buffer shared here. Otherwise a
-                    // later `s = s + suffix` mutates it in-place via
-                    // js_string_append's refcount==1 fast path and corrupts this
-                    // field. The helper checks the runtime tag, so apply it to
-                    // every local source: an erased non-string annotation is
-                    // not proof that the current value cannot be a string.
-                    if !numeric_store && matches!(&**value, Expr::LocalGet(_)) {
-                        super::helpers::emit_string_addref_if_heap_string(ctx, &val_double);
-                    }
                     let lowered_js = LoweredValue {
                         semantic: SemanticKind::JsValue,
                         rep: NativeRep::JsValue,
@@ -950,14 +936,6 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
                         // same kind of unrooted per-field alloca.
                         if !numeric_store {
                             crate::expr::root_scalar_replaced_slot(ctx, &slot, value);
-                        }
-                        // String-alias fix: see the ScalarObjectFieldSet path
-                        // above. `this.field = s` into a scalar-replaced ctor slot
-                        // aliases the string buffer; mark it shared so a later
-                        // self-append doesn't mutate it in-place and corrupt the
-                        // field.
-                        if matches!(&**value, Expr::LocalGet(_)) {
-                            super::helpers::emit_string_addref_if_heap_string(ctx, &val_double);
                         }
                         let lowered_js = LoweredValue {
                             semantic: SemanticKind::JsValue,
@@ -1196,8 +1174,8 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
 
 /// The guard-free class-field store of a receiver whose layout is proven:
 /// a `Ptr<Shape>` local (`wpf == None`) or a wpfacts zero-guard binding
-/// (`wpf`, whose kinds also decide the barrier and the string addref, and
-/// whose contract witness runs after the store in a contract build).
+/// (`wpf`, whose kinds also decide the barrier, and whose contract witness
+/// runs after the store in a contract build).
 #[allow(clippy::too_many_arguments)]
 fn emit_proven_class_field_store(
     ctx: &mut FnCtx<'_>,
@@ -1357,17 +1335,10 @@ fn emit_proven_class_field_store(
             // what licenses the layout-note elision. Three
             // facts close it:
             //
-            // Both are decided from the VALUE expression,
-            // and gated independently because they are dead
-            // under different conditions: the note needs
-            // "not a pointer", the addref only "not a heap
-            // string". Neither is keyed on the declared
+            // The note is decided from the VALUE expression
+            // ("not a pointer"), never keyed on the declared
             // field type — Perry does not enforce declared
-            // types at runtime, so a `boolean` field can
-            // legitimately receive a string through an
-            // `any`, and a wrong addref elision there
-            // silently corrupts it on the next in-place
-            // append.
+            // types at runtime.
             //
             // `requires_raw_f64` is false on this arm, so
             // the raw-f64-mask arm of `layout_note_slot` —
@@ -1379,21 +1350,9 @@ fn emit_proven_class_field_store(
             // `class_field_store_needs_layout_note`.
             // A literal the pool atomises (or a choice of two) is a property
             // atom on every lowering path (`js_string_pool_atom`, the image
-            // records), and every atom is born `refcount = 0`, already shared:
-            // the addref would find nothing to demote. The write barrier
-            // stays: an atom minted earlier at runtime can be young.
-            // Nor would it for a value the facts prove is, as a String,
-            // only ever a literal's value (`literal_strings`): the field's
-            // every writer, or the local the value reads.
-            let string_addref_needed = class_field_store_needs_string_addref(ctx, value)
-                && wpf.is_none_or(|w| w.proof.may_hold_string())
-                && !super::helpers::expr_is_pool_atom_literal(value)
-                && !super::literal_strings::store(
-                    ctx,
-                    wpf.map(|w| (&w.proof, property)),
-                    value,
-                    &val_double,
-                );
+            // records): always a heap pointer, so the live pointer test is
+            // omitted. The write barrier stays: an atom minted earlier at
+            // runtime can be young.
             let field_addr = ctx.block().ptrtoint(&field_ptr, I64);
             // #7511: whatever these three flags could not
             // be proved away statically is decided by ONE
@@ -1404,7 +1363,6 @@ fn emit_proven_class_field_store(
                 &field_ptr,
                 &val_double,
                 &obj_handle,
-                string_addref_needed,
                 &obj_bits,
                 &field_addr,
                 field_set_barrier_needed,

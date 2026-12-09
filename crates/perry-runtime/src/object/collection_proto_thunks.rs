@@ -102,6 +102,8 @@ pub(crate) fn collection_proto_method_value(builtin_name: &str, method_name: &st
         .filter(|v| v.to_bits() != crate::value::TAG_UNDEFINED)
 }
 
+pub(crate) mod set_methods;
+
 /// Install the brand-checking `.prototype` methods for the collection named
 /// `builtin_name` (`Map`/`Set`/`WeakMap`/`WeakSet`). Returns `true` when
 /// `builtin_name` is one of those collections (the caller then adds its
@@ -250,6 +252,22 @@ pub(super) fn install_collection_proto_methods(
             let keys_key = crate::string::js_string_from_bytes(b"keys".as_ptr(), 4);
             super::js_object_set_field_by_name(proto_obj, keys_key, values_value);
             install_collection_iterator_symbol(proto_obj, values_value);
+            for (name, info, captures_proto) in set_methods::methods() {
+                let method = super::global_this::install_proto_method_rest_with_captures(
+                    proto_obj,
+                    name,
+                    info,
+                    1,
+                    u32::from(captures_proto),
+                );
+                if captures_proto {
+                    crate::closure::js_closure_set_capture_f64(
+                        crate::value::js_nanbox_get_pointer(method) as *mut _,
+                        0,
+                        crate::value::js_nanbox_pointer(proto_obj as i64),
+                    );
+                }
+            }
             remember_builtin_collection_method(
                 proto_obj,
                 "add",
@@ -842,6 +860,229 @@ pub(super) extern "C" fn weakmap_proto_delete_thunk(
         k,
         crate::weakref::operations::Receiver::Prototype(crate::weakref::CLASS_ID_WEAKMAP),
     )
+}
+
+/// Immutable native factory inventory. Reuses current algorithms and exact body
+/// signatures; public length is independent of the padded body argument count.
+#[cfg(feature = "native-host-objects")]
+pub(crate) struct NativeCollectionMethod {
+    pub family: u32,
+    pub name: &'static str,
+    pub info: &'static crate::closure::JsFunctionInfo,
+    pub length: u32,
+}
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_collection_methods() -> impl Iterator<Item = (NativeCollectionMethod, bool)> {
+    const FLAGS: u32 =
+        crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT;
+    [
+        NativeCollectionMethod {
+            family: 0,
+            name: "clear",
+            info: unsafe {
+                &*crate::fn_info!(map_proto_clear_thunk, 1; with_declared(0), with_flags(FLAGS))
+            },
+            length: 0,
+        },
+        NativeCollectionMethod {
+            family: 0,
+            name: "delete",
+            info: unsafe {
+                &*crate::fn_info!(map_proto_delete_thunk, 1; with_declared(1), with_flags(FLAGS))
+            },
+            length: 1,
+        },
+        NativeCollectionMethod {
+            family: 0,
+            name: "entries",
+            info: unsafe {
+                &*crate::fn_info!(map_proto_entries_thunk, 1; with_declared(0), with_flags(FLAGS))
+            },
+            length: 0,
+        },
+        NativeCollectionMethod {
+            family: 0,
+            name: "forEach",
+            info: unsafe {
+                &*crate::fn_info!(map_proto_foreach_thunk, 2; with_declared(1), with_flags(FLAGS))
+            },
+            length: 1,
+        },
+        NativeCollectionMethod {
+            family: 0,
+            name: "get",
+            info: unsafe {
+                &*crate::fn_info!(map_proto_get_thunk, 1; with_declared(1), with_flags(FLAGS))
+            },
+            length: 1,
+        },
+        NativeCollectionMethod {
+            family: 0,
+            name: "has",
+            info: unsafe {
+                &*crate::fn_info!(map_proto_has_thunk, 1; with_declared(1), with_flags(FLAGS))
+            },
+            length: 1,
+        },
+        NativeCollectionMethod {
+            family: 0,
+            name: "keys",
+            info: unsafe {
+                &*crate::fn_info!(map_proto_keys_thunk, 1; with_declared(0), with_flags(FLAGS))
+            },
+            length: 0,
+        },
+        NativeCollectionMethod {
+            family: 0,
+            name: "set",
+            info: unsafe {
+                &*crate::fn_info!(map_proto_set_thunk, 2; with_declared(2), with_flags(FLAGS))
+            },
+            length: 2,
+        },
+        NativeCollectionMethod {
+            family: 0,
+            name: "values",
+            info: unsafe {
+                &*crate::fn_info!(map_proto_values_thunk, 1; with_declared(0), with_flags(FLAGS))
+            },
+            length: 0,
+        },
+        NativeCollectionMethod {
+            family: 1,
+            name: "add",
+            info: unsafe {
+                &*crate::fn_info!(set_proto_add_thunk, 1; with_declared(1), with_flags(FLAGS))
+            },
+            length: 1,
+        },
+        NativeCollectionMethod {
+            family: 1,
+            name: "clear",
+            info: unsafe {
+                &*crate::fn_info!(set_proto_clear_thunk, 1; with_declared(0), with_flags(FLAGS))
+            },
+            length: 0,
+        },
+        NativeCollectionMethod {
+            family: 1,
+            name: "delete",
+            info: unsafe {
+                &*crate::fn_info!(set_proto_delete_thunk, 1; with_declared(1), with_flags(FLAGS))
+            },
+            length: 1,
+        },
+        NativeCollectionMethod {
+            family: 1,
+            name: "entries",
+            info: unsafe {
+                &*crate::fn_info!(set_proto_entries_thunk, 1; with_declared(0), with_flags(FLAGS))
+            },
+            length: 0,
+        },
+        NativeCollectionMethod {
+            family: 1,
+            name: "forEach",
+            info: unsafe {
+                &*crate::fn_info!(set_proto_foreach_thunk, 2; with_declared(1), with_flags(FLAGS))
+            },
+            length: 1,
+        },
+        NativeCollectionMethod {
+            family: 1,
+            name: "has",
+            info: unsafe {
+                &*crate::fn_info!(set_proto_has_thunk, 1; with_declared(1), with_flags(FLAGS))
+            },
+            length: 1,
+        },
+        NativeCollectionMethod {
+            family: 1,
+            name: "values",
+            info: unsafe {
+                &*crate::fn_info!(set_proto_values_thunk, 1; with_declared(0), with_flags(FLAGS))
+            },
+            length: 0,
+        },
+        NativeCollectionMethod {
+            family: 2,
+            name: "delete",
+            info: unsafe {
+                &*crate::fn_info!(weakmap_proto_delete_thunk, 1; with_declared(1), with_flags(FLAGS))
+            },
+            length: 1,
+        },
+        NativeCollectionMethod {
+            family: 2,
+            name: "get",
+            info: unsafe {
+                &*crate::fn_info!(weakmap_proto_get_thunk, 1; with_declared(1), with_flags(FLAGS))
+            },
+            length: 1,
+        },
+        NativeCollectionMethod {
+            family: 2,
+            name: "has",
+            info: unsafe {
+                &*crate::fn_info!(weakmap_proto_has_thunk, 1; with_declared(1), with_flags(FLAGS))
+            },
+            length: 1,
+        },
+        NativeCollectionMethod {
+            family: 2,
+            name: "set",
+            info: unsafe {
+                &*crate::fn_info!(weakmap_proto_set_thunk, 2; with_declared(2), with_flags(FLAGS))
+            },
+            length: 2,
+        },
+        NativeCollectionMethod {
+            family: 3,
+            name: "add",
+            info: unsafe {
+                &*crate::fn_info!(weakset_proto_add_thunk, 1; with_declared(1), with_flags(FLAGS))
+            },
+            length: 1,
+        },
+        NativeCollectionMethod {
+            family: 3,
+            name: "delete",
+            info: unsafe {
+                &*crate::fn_info!(weakset_proto_delete_thunk, 1; with_declared(1), with_flags(FLAGS))
+            },
+            length: 1,
+        },
+        NativeCollectionMethod {
+            family: 3,
+            name: "has",
+            info: unsafe {
+                &*crate::fn_info!(weakset_proto_has_thunk, 1; with_declared(1), with_flags(FLAGS))
+            },
+            length: 1,
+        },
+    ].into_iter().map(|method| (method, false)).chain(
+        set_methods::methods().map(|(name, info, captures_proto)| {
+            (NativeCollectionMethod { family: 1, name, info: unsafe { &*info }, length: 1 }, captures_proto)
+        })
+    )
+}
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_collection_size_info(
+    family: u32,
+) -> Option<&'static crate::closure::JsFunctionInfo> {
+    const FLAGS: u32 =
+        crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT;
+    Some(unsafe {
+        &*match family {
+            0 => {
+                crate::fn_info!(map_proto_size_getter_thunk, 0; with_declared(0), with_flags(FLAGS))
+            }
+            1 => {
+                crate::fn_info!(set_proto_size_getter_thunk, 0; with_declared(0), with_flags(FLAGS))
+            }
+            _ => return None,
+        }
+    })
 }
 
 #[cfg(test)]

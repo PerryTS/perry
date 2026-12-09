@@ -1506,7 +1506,7 @@ pub(super) fn compile_function(
         contents_stable_bindings: &cross_module.contents_stable_bindings,
         loop_pushed_arrays: &cross_module.loop_pushed_arrays,
         pushed_array_birth: 0,
-        string_length_read_of: None,
+        non_escaping_read_of: None,
         closure_rest_params,
         local_closure_func_ids: HashMap::new(),
         guard_free_closure_bindings: std::collections::HashSet::new(),
@@ -1543,6 +1543,7 @@ pub(super) fn compile_function(
         imported_func_param_counts: &cross_module.imported_func_param_counts,
         imported_func_has_rest: &cross_module.imported_func_has_rest,
         imported_func_synthetic_arguments: &cross_module.imported_func_synthetic_arguments,
+        imported_func_rest_and_arguments: &cross_module.imported_func_rest_and_arguments,
         method_param_counts: &cross_module.method_param_counts,
         method_has_rest: &cross_module.method_has_rest,
         method_has_synthetic_arguments: &cross_module.method_has_synthetic_arguments,
@@ -1628,6 +1629,7 @@ pub(super) fn compile_function(
         typed_methods: &cross_module.typed_methods,
         typed_element_locals: HashSet::new(),
         create_families: Default::default(),
+        map_kind_arm: false,
         class_guard_window: None,
         map_entry_fusion: Default::default(),
         i1_local_slots: HashMap::new(),
@@ -1744,6 +1746,11 @@ pub(super) fn compile_function(
             .extend(super::signature_entry::param_range_facts(f, plan));
     }
     let wrapper_name = format!("__perry_wrap_{}", public_llvm_name);
+    if perry_hir::analysis::body_reads_new_target(&f.body) {
+        let constructible = !f.is_async && !f.is_generator;
+        let published = constructible.then_some(wrapper_name.as_str());
+        crate::codegen::new_target::bind_own(&mut ctx, published);
+    }
     super::arguments::materialize_arguments_object(
         &mut ctx,
         &f.params,

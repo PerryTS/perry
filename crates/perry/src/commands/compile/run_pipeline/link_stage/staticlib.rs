@@ -5,6 +5,7 @@ use super::super::*;
 #[allow(clippy::too_many_arguments)]
 pub(super) fn link(
     args: &CompileArgs,
+    compiled_features: &[String],
     native_class_receipt: &Option<serde_json::Value>,
     ctx: &CompilationContext,
     exe_path: PathBuf,
@@ -62,6 +63,22 @@ pub(super) fn link(
     };
     for obj_path in &obj_paths {
         cmd.arg(obj_path);
+    }
+    // A Darwin archive without perry-ext-net carries the lazy hook's null:
+    // the host's link pulls it for the runtime's weak reference.
+    let apple = matches!(
+        target
+            .as_deref()
+            .map_or(Some(std::env::consts::OS), perry_codegen::target_os_of),
+        Some("macos" | "ios" | "tvos" | "watchos" | "visionos")
+    );
+    if let Some(object) = link::absent_hook_object(
+        apple,
+        target.as_deref(),
+        &optimized_libs.well_known_libs,
+        &ctx.cache_dir,
+    )? {
+        cmd.arg(object);
     }
     let status = tool_output::run_internal_tool(&mut cmd, verbose)?;
     if !status.success() {
@@ -129,6 +146,7 @@ pub(super) fn link(
             &ctx,
             target.as_deref(),
             &optimized_libs.well_known_libs,
+            compiled_features,
         ),
     });
     if let Err(e) = fs::write(

@@ -140,7 +140,11 @@ fn e20g_runtime_read_globals_still_sink() {
     assert!(!held(&src), "onmessage: the realm is not held");
     let pf = facts(&src);
     let esc = escape_of(&pf, "v");
-    assert!(esc.is_none(), "onmessage: the stored N must not escape, got {esc:?}\n{}", pf.dump_text());
+    assert!(
+        esc.is_none(),
+        "onmessage: the stored N must not escape, got {esc:?}\n{}",
+        pf.dump_text()
+    );
     assert!(v_proven(&src), "onmessage: n.v proven");
     for store in [
         "(globalThis as any).console = n;",
@@ -163,10 +167,7 @@ fn e20g_runtime_read_globals_still_sink() {
 /// [@@iterator]`) stays exact and its reads proven.
 #[test]
 fn e20g_worker_onmessage_calls_the_handler() {
-    for store in [
-        "(globalThis as any).onmessage",
-        "(globalThis as any)[k]",
-    ] {
+    for store in ["(globalThis as any).onmessage", "(globalThis as any)[k]"] {
         let src = format!(
             "class Ctx {{ w: any = 1; }}
             class N {{ v = 1; }}
@@ -201,9 +202,16 @@ fn e20g_worker_onmessage_calls_the_handler() {
         // tree (builtin objects), never unknown.
         let w = field_kind(&pf, "w");
         if w.top || w.builtin_objs == 0 {
-            bad.push(format!("ctx.w must hold the message clone, not unknown: {w:?}"));
+            bad.push(format!(
+                "ctx.w must hold the message clone, not unknown: {w:?}"
+            ));
         }
-        assert!(bad.is_empty(), "{store}: {}\n{}", bad.join("\n"), pf.dump_text());
+        assert!(
+            bad.is_empty(),
+            "{store}: {}\n{}",
+            bad.join("\n"),
+            pf.dump_text()
+        );
     }
 }
 

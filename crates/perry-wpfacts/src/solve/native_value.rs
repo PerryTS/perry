@@ -16,7 +16,14 @@ impl Model {
     pub(super) fn per_receiver_callee(&self, t: Tok) -> bool {
         matches!(
             self.toks[t as usize],
-            TokKind::Builtin(_) | TokKind::BuiltinFn(Native::Member { .. })
+            TokKind::Builtin(_)
+                | TokKind::BuiltinFn(
+                    Native::Member { .. }
+                        | Native::StackGetter(_)
+                        | Native::StackFrameMethod(_)
+                        | Native::OnceWrapper(_)
+                        | Native::Family(_)
+                )
         )
     }
 
@@ -24,15 +31,88 @@ impl Model {
     /// call's own `this`). `false`: not a named native, or a receiver its
     /// model does not cover: the caller runs the unknown callee's arm.
     pub(super) fn native_call(&mut self, call: CallId, t: Tok, this_tok: Option<Tok>) -> bool {
+        match self.toks[t as usize] {
+            TokKind::BuiltinFn(Native::StackGetter(_)) => {
+                if self.bind_done.insert((call, t, this_tok.unwrap_or(NO_CTX))) {
+                    self.with_native(call, |m, c| builtins::stack_get(m, c, this_tok));
+                }
+                return true;
+            }
+            TokKind::BuiltinFn(Native::StackFrameMethod(i)) => {
+                builtins::stack_frame_result(self, call, i);
+                return true;
+            }
+            // Rule EE-ONCE: once per call, whatever the receiver.
+            TokKind::BuiltinFn(Native::OnceWrapper(i)) => {
+                if self.bind_done.insert((call, t, u32::MAX - 11)) {
+                    self.with_native(call, |m, c| builtins::once_wrapper_call(m, c, i));
+                }
+                return true;
+            }
+            _ => {}
+        }
         let TokKind::BuiltinFn(Native::Member { identity, .. }) = self.toks[t as usize] else {
             return false;
         };
+        // `node:module.Module.prototype.require` on any receiver
+        // (`builtins::module_instance_require`).
+        if identity == builtins::MODULE_INSTANCE_REQUIRE {
+            if self.bind_done.insert((call, t, this_tok.unwrap_or(NO_CTX))) {
+                self.diagnostic_callee(call, t);
+                let recv = self.node_l("module-require-this");
+                match (this_tok, &self.calls[call as usize].this) {
+                    (Some(r), _) | (None, &ThisArg::Tok(r)) => self.add_tok(recv, r),
+                    (None, &ThisArg::Node(n)) => self.edge(n, recv),
+                    (None, ThisArg::Undef) => {}
+                }
+                self.with_native(call, |m, c| builtins::module_instance_require(m, c, recv));
+            }
+            return true;
+        }
         // The Worker global's own native (`builtins::worker_global_call`),
         // whatever `this`.
         if let Some(n) = identity.strip_prefix(builtins::WORKER_GLOBAL_PREFIX) {
             if self.bind_done.insert((call, t, u32::MAX - 7)) {
                 self.diagnostic_callee(call, t);
                 self.with_native(call, |m, call| builtins::worker_global_call(m, n, call));
+            }
+            return true;
+        }
+        // A generator's protocol member or a CreateAsyncFromSyncIterator
+        // wrapper's own closure, read as a value and called (the `for
+        // await` close: GetMethod(iterator, "return"), then
+        // Call(return, iterator)): the wrapper's closure steps the wrapper
+        // that holds it, whatever `this`; a generator member runs on each
+        // receiver (`builtins::protocol_native_call`). A ⊤ receiver is
+        // unknown code's object: the unknown callee's arm.
+        if builtins::is_protocol_native(identity) {
+            let TokKind::BuiltinFn(Native::Member { holder, .. }) = self.toks[t as usize] else {
+                unreachable!("a protocol native is a member native")
+            };
+            let r = match (holder, this_tok, &self.calls[call as usize].this) {
+                (Some(_), _, _) => None,
+                (None, Some(r), _) | (None, None, &ThisArg::Tok(r)) => Some(r),
+                (None, None, &ThisArg::Node(n)) => {
+                    if self.bind_done.insert((call, t, u32::MAX - 5)) {
+                        self.cons(n, Cons::NativeThis { call, f: t });
+                    }
+                    return true;
+                }
+                (None, None, ThisArg::Undef) => None,
+            };
+            if r == Some(TOP) {
+                return false;
+            }
+            let key = match (holder, r) {
+                (Some(_), _) => u32::MAX - 7,
+                (None, Some(r)) => r,
+                (None, None) => u32::MAX - 8,
+            };
+            if self.bind_done.insert((call, t, key)) {
+                self.diagnostic_callee(call, t);
+                self.with_native(call, |m, call| {
+                    builtins::protocol_native_call(m, identity, holder, r, call)
+                });
             }
             return true;
         }
@@ -45,6 +125,17 @@ impl Model {
             let n = self.import_hook_url;
             self.add_prim(n, prim::STR);
         }
+        // BUFCALL: a static of the realm's `Buffer` constructor called as a
+        // value (`Buffer.allocUnsafe(n)` on a global reference, `const B =
+        // Buffer; B.alloc(n)`): the model of the HIR's by-name fold. No
+        // static reads `this`: the receiver is handed to no one.
+        if let Some(s) = builtins::BufferStatic::of_identity(identity) {
+            if self.bind_done.insert((call, t, u32::MAX - 7)) {
+                self.diagnostic_callee(call, t);
+                self.with_native(call, |m, call| builtins::buffer_static_call(m, s, call));
+            }
+            return true;
+        }
         // A module member whose effects the runtime declares at the body
         // its dispatch arm calls: the declaration runs, whatever `this`.
         if let Some(e) = builtins::declared_member(identity) {
@@ -54,17 +145,24 @@ impl Model {
             }
             return true;
         }
-        if builtins::native_namespace_call(self, t, call, this_tok) {
-            return true;
-        }
         // A static of a realm constructor whose effects the runtime
-        // declares without naming `this` (`AbortSignal.any`): the
-        // declaration runs, whatever `this`.
+        // declares without naming `this` (`AbortSignal.any`,
+        // `Error.prepareStackTrace`): the declaration is what its body does,
+        // so it runs, whatever `this`, before the namespace's model, which
+        // knows no more of a declared static than its name.
         if let Some(e) = builtins::declared_static(identity) {
             if self.bind_done.insert((call, t, u32::MAX - 7)) {
                 self.diagnostic_callee(call, t);
                 self.with_native(call, |m, call| builtins::run_function(m, e, call));
             }
+            return true;
+        }
+        if builtins::declared_member_receiver(identity)
+            || builtins::declared_static_receiver(identity)
+        {
+            return self.declared_proto_call(call, t, identity, this_tok);
+        }
+        if builtins::native_namespace_call(self, t, call, this_tok) {
             return true;
         }
         // A prototype getter whose effects the runtime declares without
@@ -92,6 +190,26 @@ impl Model {
                 }
                 (None, ThisArg::Undef) => None,
             };
+            // Rule FB-ONE-RUN (`Model::fb_one_run`): no step branches on
+            // the receiver, so the receivers of (call, accessor) are one
+            // class: one run, its `this` node fed by each.
+            if self.fb_one_run
+                && let Some(r) = r
+            {
+                let n = match self.fb_class_recv.get(&(call, t, 0)) {
+                    Some(&n) => n,
+                    None => {
+                        self.diagnostic_callee(call, t);
+                        let n = self
+                            .with_b(|m| builtins::realm_accessor_run(m, call, true))
+                            .expect("a run with a receiver has a this node");
+                        self.fb_class_recv.insert((call, t, 0), n);
+                        n
+                    }
+                };
+                self.with_b(|m| builtins::realm_accessor_recv(m, n, r, call));
+                return true;
+            }
             if self.bind_done.insert((call, t, r.unwrap_or(u32::MAX - 8))) {
                 self.diagnostic_callee(call, t);
                 self.with_b(|m| builtins::realm_accessor_call(m, r, call));
@@ -103,6 +221,12 @@ impl Model {
         // declares without naming `this` runs its declaration, whatever the
         // receiver (`Performance.prototype.toJSON` as JSON's protocol call).
         let Some((fam, what, name)) = builtins::native_model(self, t) else {
+            if this_tok.is_none()
+                && matches!(self.calls[call as usize].this, ThisArg::Undef)
+                && brand_checked_method(identity)
+            {
+                return self.method_undefined_this(call, t, Family::Opaque, "");
+            }
             return self.declared_proto_call(call, t, identity, this_tok);
         };
         let key = self.atom(&name.replace("@@", builtins::WK_PREFIX));
@@ -131,6 +255,9 @@ impl Model {
             {
                 return self.method_undefined_this(call, t, fam, name);
             }
+            (None, ThisArg::Undef) if brand_checked_method(identity) => {
+                return self.method_undefined_this(call, t, fam, name);
+            }
             (None, ThisArg::Undef) => return self.declared_proto_call(call, t, identity, None),
         };
         if !builtins::native_receiver(self, fam, what, r) {
@@ -153,6 +280,15 @@ impl Model {
             }
             if builtins::no_this_value(self, fam, what, r) {
                 return self.this_value_throws(call, t, r);
+            }
+            if let Some(p) = builtins::primitive_this_prim(fam, r) {
+                if self.bind_done.insert((call, t, r)) {
+                    self.diagnostic_callee(call, t);
+                    self.with_native(call, |m, call| {
+                        builtins::prim_method(m, p, Key::Named(key), call)
+                    });
+                }
+                return true;
             }
             return self.declared_proto_call(call, t, identity, Some(r));
         }
@@ -211,7 +347,7 @@ impl Model {
     /// unknown code's object: the unknown callee's arm. With `this`
     /// undefined the receiver slot holds nothing (a receiver of another
     /// brand throws a realm TypeError before any of it: a superset).
-    fn declared_proto_call(
+    pub(crate) fn declared_proto_call(
         &mut self,
         call: CallId,
         t: Tok,
@@ -241,11 +377,21 @@ impl Model {
         if r == Some(TOP) {
             return false;
         }
+        // Rule EE-BORN: a realm-born emitter runs the C5 contract, not the
+        // declared steps on a program `_events` map (`builtins::ee_born_member`).
+        let born = r.and_then(|r| builtins::ee_born_member(self, identity, r));
         if self.bind_done.insert((call, t, r.unwrap_or(u32::MAX - 8))) {
             self.diagnostic_callee(call, t);
-            self.with_native(call, |m, call| match r {
-                Some(r) => builtins::run_native(m, e, r, call),
-                None => builtins::run_function(m, e, call),
+            self.with_native(call, |m, call| match (r, born) {
+                (Some(r), Some(name)) => builtins::ee_born_call(m, e, name, r, call),
+                // A module function that names `this` (`node:events.init`)
+                // runs per receiver: its stores on `this` are that
+                // receiver's (rule EE-STORE pairs the map it makes).
+                (Some(r), None) if builtins::declared_static_receiver(identity) => {
+                    builtins::run_receiver(m, e, r, call)
+                }
+                (Some(r), None) => builtins::run_native(m, e, r, call),
+                (None, _) => builtins::run_function(m, e, call),
             });
         }
         true
@@ -259,7 +405,12 @@ impl Model {
     /// lacks and throws a TypeError before any argument is used: `r` reaches
     /// no code. So does a `%TypedArray%.prototype` method called with a
     /// receiver that is no typed array (ValidateTypedArray, 23.2.4.4).
+    /// So does a `Map`, `Set`, `WeakMap` or `WeakSet` prototype method
+    /// called with a receiver that has no slot of its kind (rule COLLTHIS,
+    /// RequireInternalSlot: `builtins::no_this_value`).
     fn this_value_throws(&mut self, call: CallId, t: Tok, r: Tok) -> bool {
+        // FB-RECV: nothing here depends on the receiver.
+        let r = if self.fb_recv { FB_RECV } else { r };
         if self.bind_done.insert((call, t, r)) {
             self.diagnostic_callee(call, t);
         }
@@ -276,7 +427,10 @@ impl Model {
     /// non-callable `this` (20.2.3.6, 7.3.21 step 1): the member's model.
     /// Nothing reaches unknown code.
     fn function_this_not_callable(&mut self, call: CallId, t: Tok, r: Tok, key: Atom) -> bool {
-        if self.bind_done.insert((call, t, r)) {
+        // FB-RECV: only `@@hasInstance` reads the receiver.
+        let wk = self.atoms[key as usize].starts_with(builtins::WK_PREFIX);
+        let k = if self.fb_recv && !wk { FB_RECV } else { r };
+        if self.bind_done.insert((call, t, k)) {
             self.diagnostic_callee(call, t);
             if self.atoms[key as usize].starts_with(builtins::WK_PREFIX) {
                 self.with_b(|m| builtins::native_prototype_call(m, Family::Function, r, key, call));
@@ -315,6 +469,23 @@ impl Model {
     /// on ⊤); the arguments still go only where the method sends them, and
     /// the result is the string method's.
     fn string_this(&mut self, call: CallId, t: Tok, r: Tok, key: Atom) -> bool {
+        // FB-RECV: ToString(this) is the same for every String method: it
+        // runs once per (call, receiver); the method's body once per
+        // (call, method), as F3 has it. Each receiver that reaches the call
+        // is still converted; no fact of the precise solve changes.
+        if self.fb_recv && r != TOP {
+            if self.bind_done.insert((call, FB_RECV, r)) {
+                let why = self.reason("ToString(this) of a String.prototype method");
+                self.implicit(r, why, Protocol::ToPrimitive, self.thrown);
+            }
+            if self.bind_done.insert((call, t, u32::MAX - 9)) {
+                self.diagnostic_callee(call, t);
+                self.with_native(call, |m, call| {
+                    builtins::prim_method(m, prim::STR, Key::Named(key), call)
+                });
+            }
+            return true;
+        }
         if self.bind_done.insert((call, t, r)) {
             self.diagnostic_callee(call, t);
             if r == TOP {
@@ -373,6 +544,7 @@ impl Model {
             Cons::Load {
                 key: Key::Named(key),
                 dst,
+                region: self.read_region(),
             },
         );
         r
@@ -390,10 +562,27 @@ impl Model {
     /// ToPrimitive; `toString` / `valueOf` throw instead: a superset); on a
     /// symbol it throws. A `Number`, `Boolean`, `Symbol` or `BigInt` method
     /// starts with `thisNumberValue(this)` (and the like), which throws on a
-    /// foreign primitive: no callee, nothing escapes. On any other family's
+    /// foreign primitive: no callee, nothing escapes. So does each `RegExp`,
+    /// `Map`, `Set`, `WeakMap` and `WeakSet` member, and `Error.prototype.toString`
+    /// (rules PRIMBRAND, ERRSTR-PRIM, `builtins::primitive_this_throws`). On any other family's
     /// method (generic `ToObject(this)`) the primitive is an unknown
     /// callee's call.
     pub(super) fn native_this(&mut self, call: CallId, f: Tok, toks: Tokens<'_>, prim: u16) {
+        // Rule R-FAM: each member of a family summary on these receivers.
+        if let TokKind::BuiltinFn(Native::Family(_)) = self.toks[f as usize] {
+            for m in builtins::family_member_toks(self, f) {
+                self.native_this(call, m, toks, prim);
+            }
+            return;
+        }
+        if prim != 0
+            && matches!(
+                self.toks[f as usize],
+                TokKind::BuiltinFn(Native::StackGetter(_) | Native::StackFrameMethod(_))
+            )
+        {
+            self.call_tok(call, f, None);
+        }
         for &r in toks {
             self.call_tok(call, f, Some(r));
         }
@@ -406,7 +595,7 @@ impl Model {
         let TokKind::BuiltinFn(Native::Member { .. }) = self.toks[f as usize] else {
             return;
         };
-        let Some((fam, _, name)) = builtins::native_model(self, f) else {
+        let Some((fam, what, name)) = builtins::native_model(self, f) else {
             return;
         };
         let key = self.atom(&name.replace("@@", builtins::WK_PREFIX));
@@ -458,6 +647,29 @@ impl Model {
                 }
                 return;
             }
+        }
+        // A `Function.prototype` method on a primitive `this` (never
+        // callable) calls nothing and hands nothing on: `apply` / `bind` /
+        // `call` / `toString` throw a TypeError before they read an argument
+        // (ECMA-262 20.2.3.1-3, 20.2.3.5; perry-runtime native_call_method/
+        // common_methods.rs `dispatch_function_proto_method` ->
+        // `throw_fn_proto_not_callable`, array_error.rs
+        // `function_prototype_to_string_thunk` -> `throw_object_type_error`);
+        // `@@hasInstance` is OrdinaryHasInstance, `false` for a non-callable
+        // C (7.3.21 step 1; instanceof.rs `ordinary_has_instance`).
+        if fam == Family::Function {
+            if &*name == "@@hasInstance" {
+                let ret = self.calls[call as usize].ret;
+                self.add_prim(ret, prim::FALSE);
+            }
+            return;
+        }
+        // Rules PRIMBRAND, ERRSTR-PRIM: a RegExp or collection member, and
+        // `Error.prototype.toString`, reject a primitive
+        // `this` first (`builtins::primitive_this_throws`).
+        if builtins::primitive_this_throws(fam, what, &name) {
+            self.diagnostic_callee(call, f);
+            return;
         }
         if builtins::native_prims(fam) == 0 {
             // A generic `Array.prototype` method ToObject's its `this`
@@ -518,4 +730,28 @@ impl Model {
             });
         }
     }
+}
+
+/// FB-RECV's `bind_done` key: in the token position, a binding of the call
+/// that is the same for every receiver (`this_value_throws`); in the
+/// callee position, what the call does with one receiver whatever String
+/// method runs (`string_this`). No token has this index.
+pub(crate) const FB_RECV: Tok = u32::MAX - 100;
+
+/// A method of an ECMAScript prototype whose every method first checks its
+/// receiver's internal slot: `%TypedArray%.prototype` (ValidateTypedArray,
+/// ECMA-262 23.2.4.4), `Uint8Array.prototype`'s base64/hex methods
+/// (ValidateUint8Array), `ArrayBuffer`, `SharedArrayBuffer` and `DataView`
+/// prototypes (RequireInternalSlot, 25.1.6, 25.2.5, 25.3.4). Called with
+/// `this` undefined it throws a TypeError before it reads an argument.
+fn brand_checked_method(identity: &str) -> bool {
+    [
+        "%TypedArray%.prototype.",
+        "Uint8Array.prototype.",
+        "ArrayBuffer.prototype.",
+        "SharedArrayBuffer.prototype.",
+        "DataView.prototype.",
+    ]
+    .iter()
+    .any(|p| identity.strip_prefix(p).is_some_and(|k| k != "constructor"))
 }

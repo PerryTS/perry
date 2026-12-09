@@ -75,11 +75,11 @@ pub(crate) fn process_ipc_ensure_initialized() {
         state.initialized = true;
     }
 
-    let fd_var = std::env::var("NODE_CHANNEL_FD").ok();
-    let serialization_mode =
-        std::env::var("NODE_CHANNEL_SERIALIZATION_MODE").unwrap_or_else(|_| "json".to_string());
-    unsafe { std::env::remove_var("NODE_CHANNEL_FD") };
-    unsafe { std::env::remove_var("NODE_CHANNEL_SERIALIZATION_MODE") };
+    let fd_var = crate::agent_state::env::std_var("NODE_CHANNEL_FD").ok();
+    let serialization_mode = crate::agent_state::env::std_var("NODE_CHANNEL_SERIALIZATION_MODE")
+        .unwrap_or_else(|_| "json".to_string());
+    crate::agent_state::env::std_remove_var("NODE_CHANNEL_FD");
+    crate::agent_state::env::std_remove_var("NODE_CHANNEL_SERIALIZATION_MODE");
 
     super::ipc_hooks::initialize_channel(fd_var, &serialization_mode);
 

@@ -15,6 +15,23 @@ fn calls(pf: &ProgramFacts, key: &str) -> Vec<Verdict> {
         .collect()
 }
 
+/// The sites of `key` (calls when `call`) all keep a proof AND carry the
+/// nullish receiver as a `(TypeError)` arm: the member access throws on it
+/// (ECMA-262 13.3.2 / 7.3.14), so the verdict is the claim plus that arm
+/// (TESTRULE1 B5, probes n1-n5).
+fn type_error_arm(pf: &ProgramFacts, key: &str, call: bool) -> bool {
+    let s: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == key && s.is_call == call)
+        .collect();
+    !s.is_empty()
+        && s.iter().all(|s| {
+            !matches!(s.verdict, Verdict::No(_))
+                && s.receivers.iter().any(|r| r.contains("(TypeError)"))
+        })
+}
+
 fn native(pf: &ProgramFacts, key: &str) -> bool {
     let v = calls(pf, key);
     !v.is_empty() && v.iter().all(|v| *v == Verdict::NativeMember)
@@ -64,7 +81,8 @@ fn defaulted_param_passed_undefined_is_native() {
     );
 }
 
-/// Soundness: `null` is not `undefined`, the default does not replace it.
+/// Soundness: `null` is not `undefined`, the default does not replace it: it
+/// stays a receiver arm, and a TypeError arm (the call throws on it).
 #[test]
 fn defaulted_param_passed_null_stays_unproven() {
     let pf = facts(
@@ -74,7 +92,7 @@ fn defaulted_param_passed_null_stays_unproven() {
     "#,
     );
     assert!(
-        unproven(&pf, "trim"),
+        type_error_arm(&pf, "trim", true),
         "{:?}\n{}",
         calls(&pf, "trim"),
         pf.dump_text()

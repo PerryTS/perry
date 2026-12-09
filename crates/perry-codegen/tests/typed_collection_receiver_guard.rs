@@ -35,6 +35,7 @@ fn ir_opts() -> CompileOptions {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     }
 }
@@ -140,7 +141,8 @@ fn call_lines_with_successor<'a>(ir: &'a str, name: &str) -> Vec<(&'a str, &'a s
 #[test]
 fn map_get_guards_its_receiver_before_the_runtime_call() {
     let ir = ir_for(vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "m".to_string(),
@@ -188,7 +190,8 @@ fn map_get_guards_its_receiver_before_the_runtime_call() {
 #[test]
 fn set_add_guards_its_receiver_before_the_runtime_call() {
     let ir = ir_for(vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "s".to_string(),

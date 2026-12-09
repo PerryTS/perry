@@ -41,6 +41,13 @@ pub extern "C" fn js_put_value_set(
     receiver: f64,
     strict: i32,
 ) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(result) =
+        crate::object::host_mutation::assign(target, key, value, receiver, strict != 0)
+    {
+        return result;
+    }
+
     #[cfg(perry_contract_checks)]
     crate::contracts::put_value(target, key, value, receiver);
     // A Number target with clear top 16 bits (a denormal, or +0) is not a
@@ -508,6 +515,12 @@ pub unsafe extern "C" fn js_put_value_set_dynamic(
     value: f64,
     strict: i32,
 ) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(result) =
+        crate::object::host_mutation::assign(target, key, value, target, strict != 0)
+    {
+        return result;
+    }
     use crate::object::layout_probe::OwnSet;
     // The frame-free keyed probe (DESIGN_R §3): the key's atom first; a key
     // the leaf resolves no atom for leaves at once for the complete keyed
@@ -560,6 +573,7 @@ fn set_dynamic_table_barrier(
     value: f64,
 ) -> f64 {
     let bits = crate::object::layout_probe::store_bits(value);
+    unsafe { crate::gc::satb_pre_store(address) };
     // GC_STORE_AUDIT(BARRIERED): the table owns this value word.
     unsafe { *address = bits };
     crate::gc::runtime_write_barrier_slot(t as usize, address as usize, bits);
@@ -614,8 +628,8 @@ fn set_dynamic_overflow_miss(
 ) -> f64 {
     unsafe {
         let obj = (target.to_bits() & POINTER_MASK) as usize as *mut crate::ObjectHeader;
-        if crate::object::layout_probe::table_append(obj, r, atom, hash, value) {
-            return value;
+        if let Some(stored) = crate::object::layout_probe::table_append(obj, r, atom, hash, value) {
+            return stored;
         }
         if crate::object::layout_probe::keyed_overflow_append(obj, r, atom, hash) {
             if let Some(stored) = keyed_append(obj, atom, value) {

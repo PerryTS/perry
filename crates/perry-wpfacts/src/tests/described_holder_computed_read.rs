@@ -172,8 +172,13 @@ fn builtin_functions_under_one_key_read_one_chain_node() {
     let fun: Vec<_> = nodes.iter().filter(|(f, _)| f == "Function").collect();
     assert_eq!(fun.len(), 1, "one Function chain node per key: {nodes:?}");
     let names = fun[0].1.join(" ");
+    // Rule R-FAM: under a key with no finite name set the members are one
+    // summary of `Function.prototype`'s chain.
     for m in ["call", "apply", "bind"] {
-        assert!(names.contains(m), "member {m} by name: {names}");
+        assert!(
+            names.contains(m) || names.contains("builtin-fn-family:Function"),
+            "member {m} by name: {names}"
+        );
     }
     let src = format!("{SETUP_ARGV}{body}");
     assert_eq!(mints(&src, "computed key on a described chain"), 0, "{src}");

@@ -40,10 +40,9 @@ fn barrier_sets_the_escape_bit_before_the_cached_dirty_page_exit() {
         let small = small_young();
         *fields = ptr_bits(small);
         js_write_barrier_slot(ptr_bits(old as usize), fields as u64, ptr_bits(small));
-        let page = crate::arena::generation_page_for_addr(fields as usize);
         assert!(
-            super::super::dirty_page_cache::dirty_old_page_already_marked(page),
-            "the first store must leave its page in the dirty-page cache"
+            crate::arena::remembered_slot_is_set(fields as usize),
+            "the first store must record its slot"
         );
         let l = leaf();
         assert_eq!(flags(l) & GC_FLAG_HAS_SURVIVED, 0);

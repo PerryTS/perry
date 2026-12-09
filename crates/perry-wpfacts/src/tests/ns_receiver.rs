@@ -77,7 +77,7 @@ fn a_program_receiver_of_the_native_still_escapes() {
 /// Control: what the call passes still reaches unknown code.
 #[test]
 fn an_argument_of_the_bare_global_call_still_escapes() {
-    let src = program("return fetch(u, { body: p } as any);");
+    let src = program("return performance.mark(\"u\", { detail: p } as any);");
     let pf = facts(&src);
     assert!(
         !proven(&pf, &src, "// SITE", "x"),
@@ -87,19 +87,19 @@ fn an_argument_of_the_bare_global_call_still_escapes() {
 }
 
 /// Control: a declared global function runs its declaration, which names
-/// no receiver (node's `fetch(input, init)` never reads `this`): a program
-/// object it is called on stays the program's, what `init.body` holds
+/// no receiver (node's `performance.mark(name, options)` never reads `this`): a program
+/// object it is called on stays the program's, what `options.detail` holds
 /// reaches unknown code (`escapes`).
 #[test]
 fn a_declared_global_function_gives_its_receiver_to_no_one() {
-    let src = program("const o: any = { f: fetch, p }; return o.f(u);");
+    let src = program("const o: any = { f: performance.mark, p }; return o.f(\"u\");");
     let pf = facts(&src);
     assert!(
         proven(&pf, &src, "// SITE", "x"),
         "{}",
         verdicts(&pf, &src, "// SITE", "x")
     );
-    let src = program("const o: any = { f: fetch }; return o.f(u, { body: p });");
+    let src = program("const o: any = { f: performance.mark }; return o.f(\"u\", { detail: p });");
     let pf = facts(&src);
     assert!(
         !proven(&pf, &src, "// SITE", "x"),

@@ -167,6 +167,16 @@ unsafe fn link_of_in<const CALLS: bool>(
         }
         let pid = (*rc).proto_id;
         if pid == super::super::PROTO_ID_DEFAULT {
+            // Under a host, unless one realm is published (its cell), the
+            // default is the object's creation realm's, which the host's
+            // allocation metadata names: a call out.
+            #[cfg(feature = "native-host-objects")]
+            if !crate::object::global_this::host_core_intrinsics::default_link_is_the_cell() {
+                if !CALLS {
+                    return None;
+                }
+                return Some(link_called(dir, cur, pid));
+            }
             return Some(match object_prototype(dir) {
                 Some(p) if p != cur => Next::Object(p),
                 _ => Next::Unknown,
@@ -192,6 +202,15 @@ unsafe fn link_of_in<const CALLS: bool>(
 /// class identity's: the arms of [`link_of`] that call out.
 #[inline(always)]
 unsafe fn link_called(dir: *const u8, cur: *const ObjectHeader, pid: u64) -> Next {
+    #[cfg(feature = "native-host-objects")]
+    if pid == super::super::PROTO_ID_DEFAULT {
+        let p = crate::object::prototype_chain::realm_default_prototype_addr(cur as usize);
+        return if p >= perry_abi::RECEIVER_HANDLE_FLOOR && p != cur as usize {
+            Next::Object(p as *const ObjectHeader)
+        } else {
+            Next::Unknown
+        };
+    }
     let bits = if pid == super::super::PROTO_ID_RECORD_HELD {
         record_held_link(cur)
     } else {

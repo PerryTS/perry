@@ -90,7 +90,35 @@ pub(crate) fn never_callable(m: &Model, r: Tok) -> bool {
 /// array); a `TypedArray`/`Buffer` object, an undescribed (`Box`/`Opaque`
 /// family) builtin object, a marker or an unknown value may have it. The
 /// runtime's check: `typed_array_proto_thunks.rs` `ta_receiver_or_throw`.
+/// Rule PRIMTHIS: every method of `Number.prototype`, `Boolean.prototype`,
+/// `Symbol.prototype` and `BigInt.prototype` starts with thisNumberValue /
+/// thisBooleanValue / thisSymbolValue / thisBigIntValue (ECMA-262 21.1.3,
+/// 20.3.3, 20.4.3, 21.2.3; perry-runtime primitive_proto_thunks.rs
+/// `number_receiver_or_throw` and its siblings), which reads the internal
+/// slot of an object receiver (a wrapper, a subclass instance, a runtime
+/// container of primitives that may be one) and throws a TypeError for any
+/// other: no trap, getter or method of the receiver runs, and the receiver
+/// is handed to no one. The call on an object receiver is then the method
+/// on that primitive kind. `None`: another family, or the receiver ⊤.
+pub(crate) fn primitive_this_prim(fam: Family, r: Tok) -> Option<u16> {
+    if r == TOP {
+        return None;
+    }
+    match fam {
+        Family::Num => Some(prim::NUM),
+        Family::Bool => Some(prim::BOOL),
+        Family::Sym => Some(prim::SYMBOL),
+        Family::BigInt => Some(prim::BIGINT),
+        _ => None,
+    }
+}
+
 pub(crate) fn no_this_value(m: &Model, fam: Family, what: Option<&str>, r: Tok) -> bool {
+    // Rule COLLTHIS (`collection_this`): RequireInternalSlot of a
+    // collection method.
+    if fam == Family::Collection {
+        return super::collection_this::no_collection_slot(m, r);
+    }
     let typed = fam == Family::Opaque && what == Some("TypedArray");
     // `ArrayBuffer.prototype.{resize, slice, transfer, transferToFixedLength}`
     // and `SharedArrayBuffer.prototype.{grow, slice}` start with
@@ -138,10 +166,25 @@ pub(crate) fn no_this_value(m: &Model, fam: Family, what: Option<&str>, r: Tok) 
             // [[BigIntData]] either: only the wrapper constructors and
             // ToObject make those (21.1.1.1, 20.3.1.1, 20.4.1, 21.2.1,
             // 7.1.18), so thisNumberValue & co. throw a TypeError on it.
-            TmplKind::BObj { what: w, .. } if !slot => {
-                members::bobj_family(w) == Family::Box
-                    && members::box_chain(w) != members::BoxChain::Unknown
-            }
+            TmplKind::BObj { what: w, .. } if !slot => match members::bobj_family(w) {
+                Family::Box => members::box_chain(w) != members::BoxChain::Unknown,
+                // A Map / Set / WeakMap / WeakSet, a builtin iterator, a
+                // Promise, an Error and the runtime's ordinary records are
+                // made by their own allocators (24.1.1.1, 24.2.2.1, 27.2.3.1,
+                // 20.5.1.1 OrdinaryCreateFromConstructor with their own
+                // slots; 7.4.14 CreateIterResultObject, 10.1.12
+                // OrdinaryObjectCreate): none has [[NumberData]],
+                // [[BooleanData]], [[SymbolData]] or [[BigIntData]]
+                // (perry-runtime primitive_proto_thunks.rs
+                // `number_receiver_or_throw` and its siblings: only the
+                // boxed-primitive class id or the prototype itself passes).
+                Family::Collection
+                | Family::Iterator
+                | Family::Promise
+                | Family::Error
+                | Family::Object => true,
+                _ => false,
+            },
             TmplKind::BObj { what: w, .. } => {
                 slot && !matches!(*w, "TypedArray" | "Buffer")
                     && match members::bobj_family(w) {
@@ -184,7 +227,7 @@ pub(crate) fn no_this_value(m: &Model, fam: Family, what: Option<&str>, r: Tok) 
 /// Does template `tm` or a parent template it extends have a parent that is
 /// no class of the program (a native parent, or an `extends` value), whose
 /// constructor may allocate its instances?
-fn builtin_heritage(m: &Model, tm: TmplId) -> bool {
+pub(super) fn builtin_heritage(m: &Model, tm: TmplId) -> bool {
     let mut at = Some(tm);
     while let Some(t) = at {
         let k = &m.tmpls[t as usize];

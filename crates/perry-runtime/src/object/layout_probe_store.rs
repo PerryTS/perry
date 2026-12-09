@@ -96,6 +96,7 @@ pub(super) unsafe fn overflow(
         return 0;
     }
     let slot = crate::object::overflow::value_at(t, i);
+    crate::gc::satb_pre_store(slot as *const u64);
     // GC_STORE_AUDIT(BARRIERED): the table owns this value word.
     *slot = bits;
     crate::gc::runtime_write_barrier_slot(t as usize, slot as usize, bits);

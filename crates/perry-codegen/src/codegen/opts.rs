@@ -330,6 +330,7 @@ pub struct CompileOptions {
     /// `arguments` rest. The cross-module call bundles ALL args into it (not
     /// just trailing), matching `arguments.length` semantics.
     pub imported_func_synthetic_arguments: std::collections::HashSet<String>,
+    pub imported_func_rest_and_arguments: std::collections::HashSet<String>,
     /// Imported function return types, keyed by local function name.
     pub imported_func_return_types: std::collections::HashMap<String, perry_hir::types::Type>,
     /// Names of imports that are exported VARIABLES (not functions). Bare keys
@@ -359,6 +360,9 @@ pub struct CompileOptions {
     /// Output type. "executable" emits a `main`, "dylib" emits a shared
     /// library plugin with no entrypoint.
     pub output_type: String,
+    /// A staticlib its host may unload (`--unloadable-image`); see
+    /// [`CompileOptions::permanent_image`].
+    pub unloadable_image: bool,
     /// `PERRY_CONSTFN_SHAPE=0` (A/B knob): build no ConstFn lanes and mark no
     /// body permanent, even in an executable. The driver reads the variable
     /// once; codegen reads only this field, so one compile decides from its
@@ -565,6 +569,29 @@ pub struct CompileOptions {
     /// table that proves nothing ([`crate::GcEffects::all_unsafe`]); the
     /// compiler installs the verified sidecar table of the archive it links.
     pub gc_effects: std::sync::Arc<crate::GcEffects>,
+}
+
+impl CompileOptions {
+    /// Whether the emitted image stays mapped for the life of the process, so
+    /// the runtime reads its function names and retained sources in place.
+    /// An executable does. A staticlib does too: its host links it into the
+    /// host's own image, unless that image can be unloaded
+    /// (`--unloadable-image`). A dylib plugin can be `dlclose`d
+    /// (`perry_plugin_unload`), so its metadata is copied at registration.
+    ///
+    /// Image literals, layout descriptors and the shadow-name descriptor are
+    /// emitted exactly for a permanent image: each names image strings as the
+    /// atoms of their spellings, which the runtime's atom table holds from
+    /// its birth (`string::intern` birth).
+    pub fn permanent_image(&self) -> bool {
+        Self::image_is_permanent(&self.output_type, self.unloadable_image)
+    }
+
+    /// [`Self::permanent_image`] from the two options it reads, for a caller
+    /// (the driver's static seed unit) that holds no `CompileOptions`.
+    pub fn image_is_permanent(output_type: &str, unloadable_image: bool) -> bool {
+        output_type != "dylib" && !unloadable_image
+    }
 }
 
 /// Issue #100: one entry in a module's namespace-population list.
@@ -1007,6 +1034,7 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// `arguments` rest. The cross-module call bundles ALL args into it (not
     /// just trailing), matching `arguments.length` semantics.
     pub imported_func_synthetic_arguments: std::collections::HashSet<String>,
+    pub imported_func_rest_and_arguments: std::collections::HashSet<String>,
     pub imported_func_return_types: std::collections::HashMap<String, perry_hir::types::Type>,
     /// Refs #915 (gap 3 / #321 follow-up): function ids in THIS module
     /// whose body unconditionally returns a `ClassRef` (or transitively
@@ -1299,7 +1327,7 @@ pub(crate) struct CrossModuleCtx<'a> {
     pub scope_map: crate::scope_env::ScopeMap,
     /// Untyped string accumulators, module-wide
     /// (`collectors::string_accumulator_locals`).
-    pub string_accumulator_locals: std::collections::HashSet<u32>,
+    pub string_accumulator_locals: crate::collectors::StringAppendLocals,
     /// Bindings whose object no code writes for their whole life
     /// (`collectors::contents_stable_bindings`), module-wide.
     pub contents_stable_bindings: std::collections::HashSet<u32>,

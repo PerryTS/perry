@@ -146,11 +146,14 @@ impl Model {
     /// no native write replaced. The store's own data definition then never
     /// runs; the setter (or, getter-only, nothing) does.
     pub(crate) fn realm_accessor_sure(&self, t: Tok, a: Atom) -> bool {
-        if self.unit_mode
-            || t == TOP
-            || self.is_marker(t)
-            || self.is_proto_key(Key::Named(a))
-            || self.is_private_atom(a)
+        if self.unit_mode || t == TOP || self.is_marker(t) {
+            return false;
+        }
+        // Rule PROTO-SET (`proto_setter_sure`).
+        if self.is_proto_key(Key::Named(a)) {
+            return self.proto_setter_sure(t, a);
+        }
+        if self.is_private_atom(a)
             || self.reshaped_any
             || self.reshaped_keys.contains(&a)
             || self.realm_set_open.contains(&(t, a))

@@ -262,7 +262,9 @@ pub(super) fn cp_run_to_completion(mut command: Command, options: &CpRunOptions)
         CpStdio::Fd(fd) => super::cp_stdio_from_fd(fd),
     });
     #[cfg(not(windows))]
-    let launch = command.spawn();
+    let launch =
+        crate::agent_state::spawn::refuse_unclaimed_self(&command.get_program().to_string_lossy())
+            .and_then(|()| command.spawn());
     #[cfg(windows)]
     let launch = {
         let mut stdio = options.stdio;

@@ -61,7 +61,9 @@ fn stamp_self_constructions(ctx: &mut LoweringContext, class_name: &str, body: &
             }
         }
         if let Expr::Closure { body, .. } = expr {
-            return body.iter().find_map(|s| stmt_self_new_offset(s, class_name));
+            return body
+                .iter()
+                .find_map(|s| stmt_self_new_offset(s, class_name));
         }
         let mut found = None;
         crate::walker::walk_expr_children(expr, &mut |child| {
@@ -102,7 +104,8 @@ fn stamp_self_constructions(ctx: &mut LoweringContext, class_name: &str, body: &
     }
     body.insert(
         0,
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0, /*HPOS*/
             id: eval_id,
             name: "__perry_class_env_evaluation".to_string(),
@@ -658,7 +661,8 @@ pub fn synthesize_class_captures(
                     prefer_fallback: true,
                 }
             };
-            prologue.push(Stmt::Let { lexical: false,
+            prologue.push(Stmt::Let {
+                lexical: false,
                 byte_offset: class_offset,
                 id: new_id,
                 name: crate::cap_fields::cap_field_name(cap_salt, outer_id),
@@ -791,7 +795,8 @@ pub fn synthesize_class_captures(
         for (index, &outer_id) in captures_vec.iter().enumerate() {
             let new_id = ctx.fresh_local();
             id_map.insert(outer_id, new_id);
-            prologue.push(Stmt::Let { lexical: false,
+            prologue.push(Stmt::Let {
+                lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: new_id,
                 name: crate::cap_fields::cap_field_name(cap_salt, outer_id),
@@ -839,7 +844,8 @@ pub fn synthesize_class_captures(
         for (index, &outer_id) in captures_vec.iter().enumerate() {
             let new_id = ctx.fresh_local();
             id_map.insert(outer_id, new_id);
-            prologue.push(Stmt::Let { lexical: false,
+            prologue.push(Stmt::Let {
+                lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: new_id,
                 name: crate::cap_fields::cap_field_name(cap_salt, outer_id),
@@ -891,7 +897,8 @@ pub fn synthesize_class_captures(
         for (index, &outer_id) in captures_vec.iter().enumerate() {
             let new_id = ctx.fresh_local();
             id_map.insert(outer_id, new_id);
-            prologue.push(Stmt::Let { lexical: false,
+            prologue.push(Stmt::Let {
+                lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: new_id,
                 name: crate::cap_fields::cap_field_name(cap_salt, outer_id),
@@ -1469,6 +1476,38 @@ pub(crate) fn append_new_args_expr(
     crate::walker::walk_expr_children_mut(expr, &mut |child| {
         append_new_args_expr(child, class_name, cap_args, skip_if_present)
     });
+}
+
+/// The end-of-body append of a capturing class's outer ids to the `new
+/// <class_name>(…)` sites of its declaring body. A static field initializer
+/// is code of that body (it keeps the outer ids, it is no member), and its
+/// expression stands twice: in the body, where the class evaluation runs it,
+/// and in the class's own `static_fields`, the one definition of each closure
+/// it creates. Both receive the same appends, so a closure in it has one
+/// capture layout.
+pub(crate) fn append_new_args_in_declaring_body(
+    ctx: &mut LoweringContext,
+    body: &mut [Stmt],
+    class_name: &str,
+    cap_args: &[(LocalId, LocalId)],
+) {
+    for stmt in body.iter_mut() {
+        append_new_args_stmt(stmt, class_name, cap_args, true);
+    }
+    let Some(class) = ctx
+        .pending_classes
+        .iter_mut()
+        .find(|c| c.name == class_name)
+    else {
+        return;
+    };
+    for init in class
+        .static_fields
+        .iter_mut()
+        .filter_map(|f| f.init.as_mut())
+    {
+        append_new_args_expr(init, class_name, cap_args, true);
+    }
 }
 
 /// Statement-level driver for [`append_new_args_expr`].

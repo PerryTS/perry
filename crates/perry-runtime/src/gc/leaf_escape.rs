@@ -44,9 +44,15 @@ impl Drop for SkipEscapeBit {
 /// reached the write barrier.
 #[inline(always)]
 pub(crate) fn probe_store(parent_addr: usize, child_addr: usize) {
-    if child_addr & LEAF_ADDR_MASK == GC_HEADER_SIZE {
+    if store_needs_probe(child_addr) {
         note_store(parent_addr, child_addr);
     }
+}
+
+/// Does a store of `child_addr` owe the escape probe ([`probe_store`]'s test)?
+#[inline(always)]
+pub(crate) fn store_needs_probe(child_addr: usize) -> bool {
+    child_addr & LEAF_ADDR_MASK == GC_HEADER_SIZE
 }
 
 /// A slot word of `parent_addr`, which may be a NaN-boxed pointer or a raw word.

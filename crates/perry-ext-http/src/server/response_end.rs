@@ -287,7 +287,7 @@ unsafe fn standalone_end(handle: i64, chunk: f64, callback: i64) {
                 super::response_payload::set_header_text(h, &payload[..head_len]);
             }
             if let Some(n) = content_length {
-                super::response_payload::set_field(h, b"_contentLength", n as f64);
+                super::response_payload::set_content_length(h, n as f64);
             }
             super::response_payload::mark_ended(h);
             let scope = perry_ffi::TransientRootScope::enter();

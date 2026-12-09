@@ -102,6 +102,13 @@ pub fn kind_for_name(name: &str) -> Option<u8> {
     }
 }
 
+/// The element kind of a typed-array brand (`obj_type & 0x1f`).
+#[cfg(feature = "native-host-objects")]
+#[inline(always)]
+pub(crate) fn kind_for_brand(brand: u8) -> u8 {
+    BRAND_KINDS[brand as usize]
+}
+
 #[inline(always)]
 pub(crate) fn type_for_kind(kind: u8) -> u8 {
     crate::codegen_abi::BYTES_TYPE_BASE | KIND_BRANDS[kind as usize]

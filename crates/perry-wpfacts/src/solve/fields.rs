@@ -86,7 +86,7 @@ impl Model {
 
     /// `a` names the buffer the view `t` views (`VIEWED_BUFFER`).
     pub(crate) fn viewed_buffer_field(&self, t: Tok, a: Atom) -> bool {
-        self.atoms[a as usize] == VIEWED_BUFFER && self.array_buffer_view(t)
+        self.internal_atoms.get(VIEWED_BUFFER) == Some(&a) && self.array_buffer_view(t)
     }
 
     /// ECMA-262 22.2.3.1 RegExpAlloc: every RegExp object holds `lastIndex`
@@ -157,7 +157,7 @@ impl Model {
     /// Key `a` of `t` (field `n`) passed `enum_own`: every spread of `t`
     /// (`spread_into`) stores it under the same key on its target.
     pub(crate) fn spread_replay(&mut self, t: Tok, a: Atom, n: NodeId) {
-        if self.is_private_atom(a) || builtins::is_internal_key(&self.atoms[a as usize]) {
+        if self.is_private_atom(a) || self.is_internal_atom(a) {
             return;
         }
         if let Some(v) = self.spread_to.get(&t).cloned() {
@@ -216,7 +216,11 @@ impl Model {
         {
             self.nodes[n as usize].field_origin = Some(crate::summary::packet::FieldOrigin {
                 object: Some(t),
-                key: crate::summary::packet::FieldPort::Named(self.atoms[a as usize].clone()),
+                key: if self.is_internal_atom(a) {
+                    crate::summary::packet::FieldPort::Internal(self.atoms[a as usize].clone())
+                } else {
+                    crate::summary::packet::FieldPort::Named(self.atoms[a as usize].clone())
+                },
             });
         }
         self.nodes[n as usize].obs = self.obs_toks.contains(&t);
@@ -252,7 +256,7 @@ impl Model {
         // no reflection lists it, so an object that has no such slot (a
         // value that is no promise, under [[PromiseResult]]) holds nothing
         // there. A marker keeps its reach: unmodeled code made that object.
-        let slot = builtins::is_internal_key(&self.atoms[a as usize]);
+        let slot = self.is_internal_atom(a);
         if self.is_marker(t) && (!self.reach_marker.contains(&t) || self.is_path_marker(t)) {
             let r = self.keyed_reach_of(t, a);
             self.add_tok(n, r);
@@ -270,8 +274,17 @@ impl Model {
                 || self.elems_apart(t) && !self.is_num_atom(a);
             let any = match named {
                 true => self.named_any(t),
-                false => self.field_any(t),
+                // Rule LIT-POS: a read under a canonical array index name
+                // (the `Get(entry, "1")` of a Map constructor or of
+                // `Object.fromEntries`) of an object with that index slot
+                // reads the slot (`exact_index_slot`); a merged slot holds
+                // the elements.
+                false => match self.named_index_slot(t, a) {
+                    Some(s) => s,
+                    None => self.field_any(t),
+                },
             };
+            let exact = !named && any != self.field_any(t);
             if !self.final_class_proto(t, a) {
                 self.edge(any, n);
             }
@@ -290,7 +303,12 @@ impl Model {
             // A Number-valued key can name this field, including NaN,
             // Infinity and exponent forms. Other named fields never read
             // numeric-only writes. The range is a value fact, not a type.
-            if self.is_num_atom(a) && self.atoms[a as usize] != NUM_KEY {
+            // Rule LIT-POS: an element array's exact slot already holds
+            // what its numeric field adds: the elements once the slots
+            // merge, and every numeric write merges them
+            // (`index_slots_merge`).
+            let exact = exact && self.is_elem_array(t);
+            if !exact && self.is_num_atom(a) && self.atoms[a as usize] != NUM_KEY {
                 let numeric = self.numeric_field(t);
                 self.edge(numeric, n);
             }
@@ -376,20 +394,21 @@ impl Model {
         // U8: an `Object.assign` copy writes each own key by Set(d, key, v,
         // true) (20.1.2.1 step 3.a.iii.2.b): a computed own key of `s` that
         // may be `"__proto__"` runs the setter (B.2.2.1.2) on `d`
-        // (`Cons::ProtoKeySet`). A spread / rest copy defines (13.2.5.5).
-        if s != TOP && d != TOP && self.stores.get(site as usize).is_some_and(|x| x.assign) {
-            let e = self.assign_into.entry(s).or_default();
-            if !e.contains(&(d, site)) {
-                e.push((d, site));
-                for (k, v) in self.own_computed.get(&s).cloned().unwrap_or_default() {
-                    self.cons(
-                        k,
-                        Cons::ProtoKeySet {
-                            target: d,
-                            val: v,
-                            site,
-                        },
-                    );
+        // (`Model::own_proto_value`). A spread / rest copy defines (13.2.5.5).
+        let assign = self.stores.get(site as usize).is_some_and(|x| x.assign);
+        // U8-OWN: a spread / rest copy (CopyDataProperties, 7.3.25) makes
+        // each own computed key of `s` an own key of `d` (`Model::own_copy`).
+        if !assign && d != TOP {
+            self.own_copy(s, OwnCopy::Into(d));
+        }
+        if s != TOP && d != TOP && assign {
+            self.charge_step(1);
+            if self.assign_into.entry(s).or_default().insert((d, site)) {
+                self.own_getters_read(s);
+                let held = self.own_computed.get(&s).and_then(|e| e.proto);
+                if let (false, Some(pn)) = (self.assign_pairs_sabotage, held) {
+                    let pk = Key::Named(self.atom("__proto__"));
+                    self.store_into(d, pk, pn, site);
                 }
             }
         }
@@ -416,7 +435,10 @@ impl Model {
             self.sink_node(all, r);
             return;
         }
-        let opaque = !self.own_props_modelled(s);
+        // SPREAD-GLOBAL (`builtins::global_own_copy`): the copy names every
+        // own key of the global object.
+        let global = builtins::global_copy_declared(self, s);
+        let opaque = !global && !self.own_props_modelled(s);
         // Rule PXASSIGN: `Object.assign( px, s )` (20.1.2.1 step
         // 4.b.iii.2.b): each copied key is Set( px, key, v, true ), the
         // Proxy's [[Set]] (`store_into`); the values of keys the model does
@@ -438,6 +460,9 @@ impl Model {
             self.add_prim(fa_d, prim::STR);
         }
         self.builtin_own_copy(s, fa_d);
+        if global {
+            self.with_b(|m| builtins::global_own_copy(m, s, d, fa_d, site));
+        }
         // A typed array's integer indices are own enumerable keys whose
         // values are its elements (ECMA-262 10.4.5.7, 10.4.5.15): the copy
         // stores them under index keys of the target (7.3.25).
@@ -492,9 +517,36 @@ impl Model {
                 self.store_into(d, Key::Named(a), v, site);
             }
         }
+        // The global object's own fields may sit on either of its tokens
+        // (`builtins::global_tokens`).
+        let srcs = match global {
+            true => builtins::global_tokens(self).to_vec(),
+            false => vec![s],
+        };
+        for t in srcs {
+            if t != s && !self.spread_done.insert((t, d)) {
+                continue;
+            }
+            self.spread_fields(t, d, site, fa_d, px, opaque);
+        }
+    }
+
+    /// The program-owned own keys of source `s` a copy into `d` takes
+    /// (`spread_into`; `fa_d`: `d`'s any-key field), now and later.
+    fn spread_fields(
+        &mut self,
+        s: Tok,
+        d: Tok,
+        site: SiteId,
+        fa_d: NodeId,
+        px: bool,
+        opaque: bool,
+    ) {
         self.spread_to.entry(s).or_default().push((d, site));
-        for a in self.field_keys.get(&s).cloned().unwrap_or_default() {
-            if self.is_private_atom(a) || builtins::is_internal_key(&self.atoms[a as usize]) {
+        let keys = self.field_keys.get(&s).cloned().unwrap_or_default();
+        self.charge_step(keys.len() as u64 + 1);
+        for a in keys {
+            if self.is_private_atom(a) || self.is_internal_atom(a) {
                 continue;
             }
             // The copy READS the key ([[GetOwnProperty]], [[Get]]): that
@@ -509,7 +561,9 @@ impl Model {
         // is stored apart from its any-key field (`key_store_node`): the copy
         // stores it under that shape on the target, meeting the setters it
         // can name. Later ones replay from `key_store_node`.
-        for (sh, n, store) in self.shaped_of.get(&s).cloned().unwrap_or_default() {
+        let shaped = self.shaped_of.get(&s).cloned().unwrap_or_default();
+        self.charge_step(shaped.len() as u64);
+        for (sh, n, store) in shaped {
             if store {
                 self.store_into(d, Key::Any(sh), n, site);
             }
@@ -540,7 +594,10 @@ impl Model {
         // Getters of `s` (own and on the chain) run; their results have no
         // known key here.
         let act = ChainAct::Load(fa_d, self.thrown);
-        self.any_walk_holders.entry(s).or_default().push((s, Key::any(), act));
+        self.any_walk_holders
+            .entry(s)
+            .or_default()
+            .push((s, Key::any(), act));
         self.accessor_hit(s, s, Key::any(), act);
     }
 
@@ -785,6 +842,10 @@ impl Model {
     /// 10.4.3.3, 20.1.1.1, 7.1.18): it owns what the program stored on it,
     /// its fields, and a String wrapper's indices, each a String
     /// (`builtins::wrapper_may_wrap_string`; the copy adds them).
+    /// The core error (`Model::runtime_error`) owns its fields: the realm
+    /// declares every non-primitive value a producer gives it.
+    /// An Error born here owns, as enumerable properties, what the program
+    /// stored on it (rule ERR-OWN, `builtins::error_own_props_are_stores`).
     /// Every other builtin object
     /// (Date, collections, markers …), a host
     /// namespace, a builtin function, a native prototype and ⊤ hold own
@@ -792,10 +853,28 @@ impl Model {
     /// unit sees it, DECISIONS 94) holds what other units wrote in a cell,
     /// not in these fields.
     pub(crate) fn own_props_modelled(&self, t: Tok) -> bool {
+        // The core error's own properties are its fields: the strings and
+        // primitives `runtime_error` gives it and the values its producers
+        // declare (`feed_core_error_own`, R-CEOWN).
+        if self.runtime_err == Some(t) {
+            return true;
+        }
         match &self.toks[t as usize] {
-            TokKind::Builtin(ns) => builtins::realm_own_props_unenumerable(*ns),
+            TokKind::Builtin(ns) => {
+                builtins::realm_own_props_unenumerable(*ns)
+                    || builtins::realm_declares_own_props(*ns)
+            }
             TokKind::BuiltinFn(Native::Member { identity, .. }) => {
                 builtins::realm_function_own_props_unenumerable(identity)
+            }
+            // Rule R-FAM: the summary's own properties are each member's.
+            TokKind::BuiltinFn(Native::Family(_)) => {
+                builtins::summary_natives(self, t).iter().all(|n| match n {
+                    Native::Member { identity, .. } => {
+                        builtins::realm_function_own_props_unenumerable(identity)
+                    }
+                    _ => false,
+                })
             }
             TokKind::Top | TokKind::BuiltinFn(_) | TokKind::NativeProto(..) => false,
             TokKind::Obj(tm, _) => match self.tmpls[*tm as usize].kind {
@@ -805,6 +884,7 @@ impl Model {
                         || (site != u32::MAX && builtins::realm_born_without_own_props(what))
                         || (site != u32::MAX && self.typed_array_elements(t))
                         || (site != u32::MAX && builtins::wrapper_own_props_are_stores(what))
+                        || (site != u32::MAX && builtins::error_own_props_are_stores(what))
                 }
                 _ => true,
             },
@@ -829,11 +909,19 @@ impl Model {
     /// dst ⊇ the values of `t`'s own properties (`Cons::OwnValues`).
     pub(crate) fn own_values_of(&mut self, t: Tok, dst: NodeId) {
         self.rest_used(t);
-        let opaque = !self.own_props_modelled(t);
+        // A host instance owns its fields and its declared [LegacyUnforgeable]
+        // members (`host::instance_own`).
+        let host = t != TOP && crate::host::instance_own::host_instance(self, t);
+        let opaque = !host && !self.own_props_modelled(t);
+        if host {
+            crate::host::instance_own::own_values(self, t, dst);
+        }
         // The node module objects a host object or builtin function the
         // realm declares holds (`Module._cache`: the program's require cache).
         if t != TOP {
             crate::builtins::declared_own_module_objects(self, t, dst);
+            // The own values the realm declares on a host object.
+            crate::builtins::declared_own_values(self, t, dst);
         }
         if opaque {
             self.add_top(dst, |_| "own values of an unmodeled object".into());
@@ -851,13 +939,16 @@ impl Model {
             let p = self.typed_array_elem_prim(t);
             self.add_prim(dst, p);
         }
-        self.builtin_field_use(t, Key::any(), ChainAct::Load(dst, self.thrown));
+        self.builtin_field_use(t, Key::any(), ChainAct::Load(dst, self.read_region()));
         let fields = self.all_fields(t);
         self.edge(fields, dst);
-        let act = ChainAct::Load(dst, self.thrown);
+        let act = ChainAct::Load(dst, self.read_region());
         // Any-key lookups subscribe through the holder relation;
         // named-key replay in `visits` does not cover them.
-        self.any_walk_holders.entry(t).or_default().push((t, Key::any(), act));
+        self.any_walk_holders
+            .entry(t)
+            .or_default()
+            .push((t, Key::any(), act));
         self.accessor_hit(t, t, Key::any(), act);
     }
 
@@ -1030,7 +1121,10 @@ impl Model {
         self.num_fields.insert(t, n);
         // Rule W10-IDX: the global object's Number-key stores
         // (`builtins::global_num_field`).
-        if let Some(g) = self.global_num_field.filter(|_| builtins::global_object(self, t)) {
+        if let Some(g) = self
+            .global_num_field
+            .filter(|_| builtins::global_object(self, t))
+        {
             self.edge(g, n);
         }
         let fa = self.field_any(t);
@@ -1130,7 +1224,7 @@ impl Model {
     /// (`index_slots_merge`): a read under the constant key `i` reads the
     /// slot only (`exact_index_slot`).
     pub(crate) fn index_slot(&mut self, t: Tok, i: u32) -> NodeId {
-        let a = self.atom(&format!("[[Index{i}]]"));
+        let a = self.internal_atom(&format!("[[Index{i}]]"));
         let s = self.field(t, a);
         let fa = self.field_any(t);
         self.edge(s, fa);
@@ -1138,6 +1232,23 @@ impl Model {
             self.edge(fa, s);
         }
         s
+    }
+
+    /// Rule LIT-POS: the index slot of `t` that a read under the named key
+    /// `a` reads, when `a` is a canonical array index `i` (ECMA-262 7.1.21
+    /// CanonicalNumericIndexString, an integer below 2^32 - 1) and `t` has
+    /// slot `i`.
+    pub(crate) fn named_index_slot(&self, t: Tok, a: Atom) -> Option<NodeId> {
+        if self.litpos_off {
+            return None;
+        }
+        let s = &self.atoms[a as usize];
+        let i = s
+            .parse::<u32>()
+            .ok()
+            .filter(|i| *i != u32::MAX && i.to_string() == *s)?;
+        let slot = *self.internal_atoms.get(&format!("[[Index{i}]]"))?;
+        self.fields.get(&(t, slot)).copied()
     }
 
     /// The index of slot atom `a` (`[[Index i]]`).
@@ -1154,6 +1265,9 @@ impl Model {
     }
 
     pub(crate) fn index_slot_atom(&self, a: Atom) -> Option<u32> {
+        if !self.is_internal_atom(a) {
+            return None;
+        }
         let s = &self.atoms[a as usize];
         s.strip_prefix("[[Index")?.strip_suffix("]]")?.parse().ok()
     }
@@ -1221,6 +1335,21 @@ impl Model {
     /// fixed index (`index_slots_merge`).
     pub(crate) fn is_rest_arr(&self, t: Tok) -> bool {
         matches!(self.toks[t as usize], TokKind::Obj(tm, _) if self.rest_param_tmpls.contains(&tm))
+    }
+
+    /// A template whose contents the call's binding writes, not its birth:
+    /// a rest parameter's array (10.2.11 step 26, CreateArrayFromList 8.6.3)
+    /// and a function's `arguments` object (rule R-ARGS-BIRTH: 10.2.11 step
+    /// 22 creates it per call; 10.4.4.6 step 6 / 10.4.4.7 step 17 put every
+    /// element of the call's argumentsList at its index). Each run of the
+    /// function has its own, so R-RUN-IMAGE never images it.
+    pub(crate) fn call_filled(&self, tm: crate::model::TmplId) -> bool {
+        self.rest_param_tmpls.contains(&tm)
+            || (!self.argsbirth_off
+                && matches!(
+                    self.tmpls[tm as usize].kind,
+                    crate::model::TmplKind::Args { .. }
+                ))
     }
 
     /// Rule ARGS-POS: an `arguments` object born index-exact
@@ -1323,7 +1452,7 @@ impl Model {
         if self.is_index_exact(obj) || self.regexp_pending_recs.contains(&obj) {
             return Some(self.index_slot(obj, i));
         }
-        let a = self.atom(&format!("[[Index{i}]]"));
+        let a = self.internal_atom(&format!("[[Index{i}]]"));
         self.fields.get(&(obj, a)).copied()
     }
 

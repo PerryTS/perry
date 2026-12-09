@@ -1,0 +1,1 @@
+wpfacts: host-surface manifests enter the whole-program solve: a host table, host effects (pools are declared stores plus births), an open member reached by a program call is a top seed named by PERRY_FACTS_STOP_ON_TOP, and HostMember/HostGet/HostSet verdicts. Without a manifest the solve is unchanged.

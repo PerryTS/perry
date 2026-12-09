@@ -10,6 +10,11 @@ use super::*;
 /// trap.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_set_prototype_of(target: f64, proto: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(result) = crate::object::host_structure::operation(target, 1, proto) {
+        return result;
+    }
+
     // Target must be an object (a proxy qualifies).
     if !reflect_value_is_object(target) {
         return reflect_non_object_typeerror("setPrototypeOf");

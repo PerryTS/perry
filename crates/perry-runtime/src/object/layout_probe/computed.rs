@@ -107,6 +107,18 @@ pub unsafe extern "C" fn perry_probe_get_value(
             // constructors' inert prologue) knows it.
             if order_known == 0 {
                 let keys = std::slice::from_raw_parts(d.keys, d.key_count as usize);
+                // R-HOLES-TRAIL: the property key before `pos` is present (a
+                // fill past a hole is out of order).
+                if pos != 0
+                    && !crate::object::key_attrs::entry_is_private(keys[pos as usize - 1].attrs)
+                    && *crate::object::header::object_slot_at(
+                        obj,
+                        u32::from(keys[pos as usize - 1].off),
+                    ) == TAG_HOLE
+                {
+                    note_run(5);
+                    return 0;
+                }
                 let mut hole = false;
                 if keys[pos as usize..].iter().any(|k| {
                     let present = *crate::object::header::object_slot_at(
@@ -207,6 +219,15 @@ pub unsafe extern "C" fn perry_probe_get_value(
                 return 0;
             }
             let keys = std::slice::from_raw_parts(d.keys, d.key_count as usize);
+            // R-HOLES-TRAIL: the key before `pos` is present.
+            if pos != 0
+                && *crate::object::header::object_slot_at(
+                    obj,
+                    u32::from(keys[pos as usize - 1].off),
+                ) == TAG_HOLE
+            {
+                return 0;
+            }
             let mut hole = false;
             for (i, k) in keys.iter().enumerate().skip(pos as usize) {
                 if k.attrs != crate::codegen_abi::LAYOUT_KEY_OPTIONAL
@@ -651,10 +672,11 @@ unsafe fn user_chain_admits_add(
 
 /// The keyed add of an overflowed receiver whose layout names no key
 /// ([`super::OwnSet::OverflowMiss`] on an empty layout): the table owns every
-/// own key and the leaf's probe of it missed, so the key is absent. With room
-/// in the table and [`table_add_admitted`], the entry is appended in place.
-/// No migration (an empty layout has no slot), no allocation. `false`
-/// changes nothing.
+/// own key and the leaf's probe of it missed, so the key is absent. With
+/// [`table_add_admitted`], the entry is appended in place, or, when the table
+/// is full, after it grows (`overflow::grow_append_plain`, the one allocation).
+/// No migration (an empty layout has no slot). Answers the stored value;
+/// `None` changes nothing.
 ///
 /// # Safety
 /// `obj` is the leaf's overflowed receiver, `r` its record, `key` a property
@@ -666,18 +688,23 @@ pub(crate) unsafe fn table_append(
     key: u64,
     hash: u64,
     value: f64,
-) -> bool {
+) -> Option<f64> {
     // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
     if meta.is_null() || (*meta).overflow == 0 {
-        return false;
+        return None;
     }
     let t = (*meta).overflow as usize as *mut crate::object::overflow::Table;
-    if (*t).length >= (*t).capacity || !table_add_admitted_meta(obj, r, key, hash, meta) {
-        return false;
+    if !table_add_admitted_meta(obj, r, key, hash, meta) {
+        return None;
+    }
+    if (*t).length >= (*t).capacity {
+        return Some(crate::object::overflow::grow_append_plain(
+            obj, key, hash, value,
+        ));
     }
     crate::object::overflow::append_plain(t, key, hash, super::store_bits(value));
-    true
+    Some(value)
 }
 
 /// [`append_admitted`] for the keyed store's [`super::OwnSet::Absent`].
@@ -908,21 +935,63 @@ pub(super) unsafe fn own_slot_holds(dir: *const u8, obj: *const ObjectHeader, ke
 /// Any value bits.
 #[inline(always)]
 pub(crate) unsafe fn in_keyed_leaf(obj_bits: u64, key_bits: u64) -> Result<(), (u64, u64)> {
-    if obj_bits & TAG_MASK != POINTER_TAG {
-        return Err((0, 0));
-    }
-    let payload = (obj_bits & POINTER_MASK) as usize;
-    if payload < perry_abi::RECEIVER_HANDLE_FLOOR {
-        return Err((0, 0));
-    }
-    let dir = super::super::ordinary_dir_addr();
-    let Some((key, hash)) = key_leaf(dir, key_bits) else {
+    keyed_presence_leaf(super::super::ordinary_dir_addr(), obj_bits, key_bits)
+}
+
+/// [`in_keyed_leaf`] with the agent's directory in hand (`dir`, or
+/// `PERRY_EMPTY_SHAPE_DIR`: its index and rows are empty, so the leaf
+/// resolves no text key and holds no record). The own-slot answer is the
+/// same for `in` and has-own: an own key is present for both.
+///
+/// # Safety
+/// Any value bits; `dir` is this agent's shape directory or the empty one.
+#[inline(always)]
+pub(crate) unsafe fn keyed_presence_leaf(
+    dir: *const u8,
+    obj_bits: u64,
+    key_bits: u64,
+) -> Result<(), (u64, u64)> {
+    let Some((key, hash)) = keyed_presence_key(dir, obj_bits, key_bits) else {
         return Err((0, 0));
     };
-    if own_slot_holds(dir, payload as *const ObjectHeader, key) {
+    if keyed_own_slot(dir, obj_bits, key) {
         return Ok(());
     }
     Err((key, hash))
+}
+
+/// [`keyed_presence_leaf`]'s first half: `obj_bits` a pointer above the
+/// handle floor and the key resolved by [`key_leaf`], its key word and hash.
+/// `None`: only the complete operation answers.
+///
+/// # Safety
+/// Any value bits; `dir` is this agent's shape directory or the empty one.
+#[inline(always)]
+pub(crate) unsafe fn keyed_presence_key(
+    dir: *const u8,
+    obj_bits: u64,
+    key_bits: u64,
+) -> Option<(u64, u64)> {
+    if obj_bits & TAG_MASK != POINTER_TAG
+        || ((obj_bits & POINTER_MASK) as usize) < perry_abi::RECEIVER_HANDLE_FLOOR
+    {
+        return None;
+    }
+    key_leaf(dir, key_bits)
+}
+
+/// [`keyed_presence_leaf`]'s second half: the receiver of a resolved
+/// [`keyed_presence_key`] holds `key` in an own slot ([`own_slot_holds`]).
+///
+/// # Safety
+/// `obj_bits` and `key` as [`keyed_presence_key`] passed and returned them.
+#[inline(always)]
+pub(crate) unsafe fn keyed_own_slot(dir: *const u8, obj_bits: u64, key: u64) -> bool {
+    own_slot_holds(
+        dir,
+        (obj_bits & POINTER_MASK) as usize as *const ObjectHeader,
+        key,
+    )
 }
 
 /// The miss of [`in_keyed_leaf`]: the presence walk for the resolved key

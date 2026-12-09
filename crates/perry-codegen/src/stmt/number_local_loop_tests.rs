@@ -70,7 +70,8 @@ fn mix_write() -> Stmt {
 }
 
 fn counter_let() -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: I,
         name: "i".to_string(),
@@ -123,7 +124,8 @@ fn module_ir_with(
         params: vec![param(SEED, "seed", Type::Any), param(N, "n", Type::Number)],
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: H,
                 name: "h".to_string(),
@@ -153,6 +155,7 @@ fn module_ir_with(
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     String::from_utf8(compile_module(&module, opts).expect("module compiles"))
@@ -423,6 +426,7 @@ fn string_loop_ir(body: Vec<Stmt>) -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     String::from_utf8(compile_module(&module, opts).expect("module compiles"))

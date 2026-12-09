@@ -29,6 +29,7 @@ mod tests;
 #[cfg(test)]
 pub(crate) use alloc::closure_allocs_on_this_thread;
 pub use alloc::closure_set_capture_word;
+pub use alloc::perry_closure_forget_singletons_v1;
 pub use alloc::{
     closure_alloc_storage, closure_capture_slots_mut, closure_own_slot_count, closure_payload_size,
     js_closure_alloc, js_closure_alloc_empty, js_closure_alloc_fixed, js_closure_alloc_init,
@@ -70,13 +71,13 @@ pub(crate) use registry::{
     info_trusted_direct, info_versioned_loop_direct, plain_admits,
 };
 
+#[cfg(feature = "native-host-objects")]
+pub(crate) use dispatch::rebind_explicit_this;
 pub(crate) use dispatch::{
     bound_function_args, bound_function_lazy_name, bound_function_length, bound_length_of,
     bound_method_source_func_ptr, coerce_call_this, reify_function_method_value,
     reset_throw_not_callable_counter,
 };
-#[cfg(feature = "native-host-objects")]
-pub(crate) use dispatch::rebind_explicit_this;
 pub(crate) use dispatch::{call_compiled_body_this, native_call_value_this};
 pub(crate) use dispatch::{
     call_with_explicit_this, forward_with_explicit_this, receiver_may_box, ReceiverBinding,
@@ -95,11 +96,12 @@ pub use unbox::{js_closure_unbox_callee_checked, js_closure_unbox_callee_checked
 pub(crate) use dynamic_props::{
     clone_closure_rebind_this, closure_get_dynamic_prop_keyed, closure_reads_this_from_capture,
     closure_set_via_function_prototype_descriptor, closure_static_prototype_proven,
-    function_prototype_fallback_target, function_prototype_inherited_get,
+    function_prototype_inherited_get,
 };
 pub(crate) use dynamic_props::{
-    closure_define_data_with_attrs, closure_define_data_with_attrs_bytes,
-    closure_define_first_props_with_attrs,
+    closure_chain_ends_in_null, closure_define_data_with_attrs,
+    closure_define_data_with_attrs_bytes, closure_define_first_props_with_attrs,
+    closure_install_born_bag,
 };
 pub use dynamic_props::{
     closure_define_dynamic_prop, closure_define_first_props, closure_delete_own_dynamic_prop,

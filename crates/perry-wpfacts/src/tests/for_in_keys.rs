@@ -16,12 +16,19 @@ use super::*;
 
 /// `__export(ns, literal)` over three getters, each key read and called.
 fn export_src(extra: &str, literal: &str) -> String {
+    export_src_by("__defProp", extra, literal)
+}
+
+/// `export_src` whose body defines through `define`: the alias esbuild
+/// emits (a call of a value) or `Object.defineProperty` itself (the
+/// defineProperty rule, TypeScript's `_export` helper).
+fn export_src_by(define: &str, extra: &str, literal: &str) -> String {
     format!(
         r#"
         var __defProp = Object.defineProperty;
         var __export = (target: any, all: any) => {{
           for (var name in all)
-            __defProp(target, name, {{ get: all[name], enumerable: true }});
+            {define}(target, name, {{ get: all[name], enumerable: true }});
         }};
         class A {{ a = 1; }}
         class B {{ b = 2; }}
@@ -78,6 +85,16 @@ fn an_export_literal_runs_the_body_once_per_key() {
         "{}",
         pf.dump_text()
     );
+}
+
+/// The body defines through `Object.defineProperty` itself (TypeScript's
+/// `_export(exports, { k: getter })`): the keys of the literal passed for
+/// the iterated parameter are the keys a run may define, so the runs are
+/// made per key as through the alias.
+#[test]
+fn a_direct_define_export_literal_runs_the_body_once_per_key() {
+    let pf = facts(&export_src_by("Object.defineProperty", "", THREE));
+    assert!(per_key(&pf), "{}", pf.dump_text());
 }
 
 #[test]

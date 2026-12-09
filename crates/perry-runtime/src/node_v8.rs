@@ -170,7 +170,7 @@ fn default_heap_snapshot_path() -> String {
         crate::agent::current_thread_native_id(),
         millis
     );
-    std::env::current_dir()
+    crate::agent_state::cwd()
         .unwrap_or_else(|_| std::path::PathBuf::from("."))
         .join(name)
         .to_string_lossy()

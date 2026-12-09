@@ -1,0 +1,1 @@
+A host that installs or resets an external host heap now works on an agent whose atom table is born holding the program names: installing the host heap is no longer refused because the table is non-empty, and a host reset gives the table back the program names instead of an empty table, so a program key such as `id` stays the one atom of its spelling.

@@ -23,6 +23,7 @@ fn ir_opts() -> CompileOptions {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     }
 }
@@ -75,7 +76,8 @@ fn module(init: Expr, body: Vec<Stmt>) -> Module {
         references_global_this: false,
         annexb_global_undefined_names: Vec::new(),
         init_is_strict: false,
-        init: vec![Stmt::Let { lexical: false,
+        init: vec![Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: ACC,
             name: "output".to_string(),

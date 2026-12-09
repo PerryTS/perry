@@ -34,6 +34,30 @@ pub(crate) fn fetch_subclass_handle_element<R>(f: impl FnOnce(&RuntimePrivateEle
     FETCH_SUBCLASS_HANDLE_ELEMENT.with(f)
 }
 
+crate::perry_thread_local! {
+    static STREAM_SUBCLASS_HANDLE_ELEMENT: RuntimePrivateElement =
+        RuntimePrivateElement::new("__perry_stream_handle__");
+}
+
+/// Hold the Web Streams handle `handle` on `owner`, a subclass instance
+/// (`class X extends ReadableStream`, `… extends WritableStreamDefaultWriter`):
+/// a private element, like the Fetch subclass handle, so no key listing,
+/// descriptor or `in` sees it. Called by the streams provider (C ABI: the
+/// stdlib archive's own copy of this crate would hold its own element).
+#[unsafe(no_mangle)]
+pub extern "C" fn js_stream_subclass_handle_set(owner: f64, handle: f64) -> bool {
+    STREAM_SUBCLASS_HANDLE_ELEMENT.with(|e| e.set(owner, handle))
+}
+
+/// The Web Streams handle subclass instance `owner` holds; `undefined` when
+/// it holds none.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_stream_subclass_handle_get(owner: f64) -> f64 {
+    STREAM_SUBCLASS_HANDLE_ELEMENT
+        .with(|e| e.get(owner))
+        .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
+}
+
 /// Has any fetch-subclass instance EVER stashed a native handle in this
 /// process? `fetch_subclass_handle_id` costs a key-string alloc + a full
 /// property read per call; the `in`-operator fast path (#6748) gates on this
@@ -148,7 +172,9 @@ pub(crate) static TEMPORAL_SUBCLASS_EVER: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 /// If `obj` (a raw heap object address) is a `class X extends Temporal.<Type>`
-/// instance, return the NaN-boxed value of its stashed Temporal cell. Returns
+/// instance, return the NaN-boxed value of its stashed Temporal cell. Only an
+/// OWN stash counts: an object that inherits from a subclass instance has no
+/// Temporal internal slots of its own. Returns
 /// `None` for any non-object / non-subclass receiver (so callers fall through
 /// to their normal dispatch unchanged) or if the stashed value is somehow no
 /// longer a live Temporal cell.
@@ -172,16 +198,11 @@ pub(crate) unsafe fn temporal_subclass_cell(obj: usize) -> Option<f64> {
     if crate::gc_type_is_not_object!((*gc_header).obj_type) {
         return None;
     }
-    // #7498: same shape as `fetch_subclass_handle_id` above — `obj` must not
-    // ride the key allocation as a bare `usize`.
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let obj_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj as i64));
-    let key = crate::string::js_string_from_bytes(
+    let v = js_object_record_get_by_bytes(
+        obj as *const ObjectHeader,
         TEMPORAL_SUBCLASS_CELL_FIELD.as_ptr(),
-        TEMPORAL_SUBCLASS_CELL_FIELD.len() as u32,
+        TEMPORAL_SUBCLASS_CELL_FIELD.len(),
     );
-    let obj = crate::value::js_nanbox_get_pointer(obj_h.get_nanbox_f64()) as *const ObjectHeader;
-    let v = js_object_get_field_by_name(obj, key);
     if v.is_undefined() {
         return None;
     }
@@ -235,6 +256,8 @@ mod get_slow;
 mod primitive_canonical_read;
 pub(crate) use primitive_canonical_read::primitive_canonical_get;
 mod array_canonical_read;
+#[cfg(test)]
+pub(crate) use get_field_by_name::get_field_by_name_after_site_miss;
 pub(crate) use get_slow::call_getter;
 pub(crate) use get_slow::get_field_by_name_of_value;
 pub use get_slow::{

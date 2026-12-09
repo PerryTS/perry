@@ -967,7 +967,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // Evaluate every sub-expression in order, return the last.
         Expr::Sequence(exprs) => {
             let mut last = double_literal(0.0);
-            for e in exprs {
+            for (i, e) in exprs.iter().enumerate() {
+                // Every operand but the last is evaluated for its effect only
+                // (`FnCtx::discard_this_expr`).
+                ctx.discard_this_expr = i + 1 < exprs.len();
                 last = lower_expr(ctx, e)?;
             }
             Ok(last)

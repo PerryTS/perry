@@ -52,7 +52,7 @@ fn array_sized_by_a_parsed_count_holds_only_elements() {
     );
     let s = site(&pf, "value");
     assert_eq!(
-        s.receivers,
+        objects_of(&s.receivers),
         vec!["t.ts:V".to_string()],
         "{}",
         pf.dump_text()
@@ -98,7 +98,7 @@ fn array_sized_by_math_max_holds_only_elements() {
     );
     let s = site(&pf, "value");
     assert_eq!(
-        s.receivers,
+        objects_of(&s.receivers),
         vec!["t.ts:V".to_string()],
         "{}",
         pf.dump_text()

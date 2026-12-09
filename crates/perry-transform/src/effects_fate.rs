@@ -69,6 +69,7 @@
 
 use std::collections::HashMap;
 
+use perry_hir::folded_call::{FoldedCall, Receiver};
 use perry_hir::types::{FuncId, LocalId};
 use perry_hir::{Class, CompareOp, Expr, Function, Stmt, UnaryOp};
 
@@ -278,6 +279,13 @@ pub struct FnFates {
 }
 
 impl FnFates {
+    /// Declared fates of a body no unit defines (a seed of
+    /// [`Fates::compute_units`]): one per position, `this`, and the fate of
+    /// every later position.
+    pub fn declared(params: Vec<ParamFate>, this: ParamFate, tail: ParamFate) -> Self {
+        Self { params, this, tail }
+    }
+
     fn all(f: &Function, fate: ParamFate) -> Self {
         Self {
             params: vec![fate; f.params.len()],
@@ -315,6 +323,22 @@ fn tail(f: &Function) -> ParamFate {
     }
 }
 
+/// A body's identity in one solve: its unit (a module of a whole-program
+/// solve, 0 for one module's) above its HIR id. A body the program does not
+/// define (a realm built-in) has a key its consumer seeds
+/// ([`Fates::compute_units`]).
+pub type FnKey = u64;
+
+/// The key of body `id` of unit `unit`.
+pub fn fn_key(unit: u32, id: FuncId) -> FnKey {
+    (u64::from(unit) << 32) | u64::from(id)
+}
+
+/// The unit of a key.
+pub fn key_unit(key: FnKey) -> u32 {
+    (key >> 32) as u32
+}
+
 /// The two questions the rule cannot answer from the body alone. Each
 /// consumer answers them from its own facts, and every consumer shares this
 /// one rule.
@@ -323,16 +347,23 @@ pub trait FateProof {
     /// parameter's `LocalGet` or `This`: does the read only load an own data
     /// slot, running no code? `None` when not proven. `site` is the read's
     /// byte offset, the id a guarded answer names in `Proof::Bet`.
-    fn read(&self, func: FuncId, object: &Expr, property: &str, site: u32) -> Option<Proof>;
+    fn read(&self, func: FnKey, object: &Expr, property: &str, site: u32) -> Option<Proof>;
     /// `this.property = value` in the body of `func`: does the store only
     /// write an own data slot of the receiver, running no code?
-    fn store(&self, func: FuncId, property: &str) -> Option<Proof>;
-    /// Every body a call to `callee` can run, or `None` when not all known.
-    fn targets(&self, callee: &Expr) -> Option<(Vec<FuncId>, Proof)>;
+    fn store(&self, func: FnKey, property: &str) -> Option<Proof>;
+    /// Every body a call to `callee` in the body of `func` can run, or
+    /// `None` when not all known.
+    fn targets(&self, func: FnKey, callee: &Expr) -> Option<(Vec<FnKey>, Proof)>;
+    /// Every body a folded built-in method node in the body of `func` can
+    /// run (`perry_hir::folded_call`: the node IS the call
+    /// `receiver.method(..args)`), or `None` when not all known.
+    fn folded(&self, _func: FnKey, _call: &FoldedCall<'_>) -> Option<(Vec<FnKey>, Proof)> {
+        None
+    }
     /// Does the binding `local` of `func` hold only primitives that are no
     /// heap object (Numbers), so no conversion of it runs code? `None` when
     /// not proven.
-    fn primitive(&self, _func: FuncId, _local: LocalId) -> Option<Proof> {
+    fn primitive(&self, _func: FnKey, _local: LocalId) -> Option<Proof> {
         None
     }
 }
@@ -343,21 +374,22 @@ pub trait FateProof {
 pub struct BodyOnly;
 
 impl FateProof for BodyOnly {
-    fn read(&self, _: FuncId, _: &Expr, _: &str, _: u32) -> Option<Proof> {
+    fn read(&self, _: FnKey, _: &Expr, _: &str, _: u32) -> Option<Proof> {
         None
     }
-    fn store(&self, _: FuncId, _: &str) -> Option<Proof> {
+    fn store(&self, _: FnKey, _: &str) -> Option<Proof> {
         None
     }
-    fn targets(&self, callee: &Expr) -> Option<(Vec<FuncId>, Proof)> {
-        direct_target(callee)
+    fn targets(&self, func: FnKey, callee: &Expr) -> Option<(Vec<FnKey>, Proof)> {
+        direct_target(func, callee)
     }
 }
 
-/// `Call { callee: FuncRef }` names exactly one body.
-pub fn direct_target(callee: &Expr) -> Option<(Vec<FuncId>, Proof)> {
+/// `Call { callee: FuncRef }` in the body `func` names exactly one body, of
+/// `func`'s unit.
+pub fn direct_target(func: FnKey, callee: &Expr) -> Option<(Vec<FnKey>, Proof)> {
     match callee {
-        Expr::FuncRef(id) => Some((vec![*id], Proof::Proven)),
+        Expr::FuncRef(id) => Some((vec![fn_key(key_unit(func), *id)], Proof::Proven)),
         _ => None,
     }
 }
@@ -366,11 +398,20 @@ pub fn direct_target(callee: &Expr) -> Option<(Vec<FuncId>, Proof)> {
 /// module. A function absent from the table keeps every parameter.
 #[derive(Default, Debug)]
 pub struct Fates {
-    by_fn: HashMap<FuncId, FnFates>,
-    /// `new <class>`: the constructor's id when the name is one class that
-    /// extends nothing (so no other constructor body runs). `None` for a
-    /// class without a constructor: construction drops every argument.
-    construction: HashMap<String, Option<FuncId>>,
+    by_fn: HashMap<FnKey, FnFates>,
+    /// `new <class>` in a unit: the constructor's key when the name is one
+    /// class of that unit that extends nothing (so no other constructor body
+    /// runs). `None` for a class without a constructor: construction drops
+    /// every argument.
+    construction: HashMap<(u32, String), Option<FnKey>>,
+}
+
+/// One unit of a solve: its number, its functions (closures included) and
+/// its classes.
+pub struct Unit<'a> {
+    pub unit: u32,
+    pub functions: Vec<&'a Function>,
+    pub classes: Vec<&'a Class>,
 }
 
 impl Fates {
@@ -381,49 +422,88 @@ impl Fates {
     }
 
     /// The fates of `functions` and of the classes' constructors, methods
-    /// and static methods.
+    /// and static methods: one unit, 0, whose keys are the HIR ids.
     pub fn compute(functions: &[&Function], classes: &[&Class], proof: &dyn FateProof) -> Self {
-        let mut count: HashMap<&str, usize> = HashMap::new();
-        for class in classes {
-            *count.entry(class.name.as_str()).or_insert(0) += 1;
-        }
+        Self::compute_units(
+            &[Unit {
+                unit: 0,
+                functions: functions.to_vec(),
+                classes: classes.to_vec(),
+            }],
+            proof,
+            Vec::new(),
+        )
+    }
+
+    /// The fates of every unit's functions and classes, solved together
+    /// (calls across units are edges of one call graph), with `seeds`: the
+    /// declared fates of bodies no unit defines, read as given.
+    pub fn compute_units(
+        units: &[Unit<'_>],
+        proof: &dyn FateProof,
+        seeds: Vec<(FnKey, FnFates)>,
+    ) -> Self {
         let mut construction = HashMap::new();
-        let mut bodies: Vec<&Function> = functions.to_vec();
-        let literal: std::collections::HashSet<FuncId> = classes
-            .iter()
-            .filter(|c| c.is_literal_shape())
-            .filter_map(|c| c.constructor.as_ref().map(|k| k.id))
-            .collect();
-        for class in classes {
-            if let Some(ctor) = &class.constructor {
-                bodies.push(ctor);
+        let mut bodies: Vec<(FnKey, &Function)> = Vec::new();
+        let mut literal: std::collections::HashSet<FnKey> = std::collections::HashSet::new();
+        for u in units {
+            let mut count: HashMap<&str, usize> = HashMap::new();
+            for class in &u.classes {
+                *count.entry(class.name.as_str()).or_insert(0) += 1;
             }
-            bodies.extend(class.methods.iter());
-            bodies.extend(class.static_methods.iter());
-            let plain = class.extends.is_none()
-                && class.extends_name.is_none()
-                && class.native_extends.is_none()
-                && class.extends_expr.is_none()
-                && class.decorators.is_empty();
-            if plain && count[class.name.as_str()] == 1 {
-                construction.insert(class.name.clone(), class.constructor.as_ref().map(|c| c.id));
+            bodies.extend(u.functions.iter().map(|f| (fn_key(u.unit, f.id), *f)));
+            for class in &u.classes {
+                if class.is_literal_shape() {
+                    if let Some(k) = &class.constructor {
+                        literal.insert(fn_key(u.unit, k.id));
+                    }
+                }
+                if let Some(ctor) = &class.constructor {
+                    bodies.push((fn_key(u.unit, ctor.id), ctor));
+                }
+                bodies.extend(class.methods.iter().map(|m| (fn_key(u.unit, m.id), m)));
+                bodies.extend(
+                    class
+                        .static_methods
+                        .iter()
+                        .map(|m| (fn_key(u.unit, m.id), m)),
+                );
+                let plain = class.extends.is_none()
+                    && class.extends_name.is_none()
+                    && class.native_extends.is_none()
+                    && class.extends_expr.is_none()
+                    && class.decorators.is_empty();
+                if plain && count[class.name.as_str()] == 1 {
+                    construction.insert(
+                        (u.unit, class.name.clone()),
+                        class.constructor.as_ref().map(|c| fn_key(u.unit, c.id)),
+                    );
+                }
             }
         }
         let mut fates = Fates {
             by_fn: HashMap::new(),
             construction,
         };
-        let index: HashMap<FuncId, usize> =
-            bodies.iter().enumerate().map(|(i, f)| (f.id, i)).collect();
+        let index: HashMap<FnKey, usize> = bodies
+            .iter()
+            .enumerate()
+            .map(|(i, (k, _))| (*k, i))
+            .collect();
         // A second body with one id cannot be told apart from the first.
         if index.len() != bodies.len() {
             return fates;
         }
+        for (k, f) in seeds {
+            if !index.contains_key(&k) {
+                fates.by_fn.insert(k, f);
+            }
+        }
         let edges: Vec<Vec<usize>> = bodies
             .iter()
-            .map(|f| {
+            .map(|(k, f)| {
                 let mut out = Vec::new();
-                callees(f, proof, &fates.construction, &mut |id| {
+                callees(*k, f, proof, &fates.construction, &mut |id| {
                     if let Some(&i) = index.get(&id) {
                         out.push(i);
                     }
@@ -433,26 +513,26 @@ impl Fates {
             .collect();
         for component in sccs(&edges) {
             for &i in &component {
-                let f = bodies[i];
+                let (k, f) = bodies[i];
                 let start = match not_walkable(f) {
                     None => ParamFate::DROPPED,
-                    Some(k) => ParamFate {
-                        why: Some(Why::NotOrdinary(k)),
+                    Some(w) => ParamFate {
+                        why: Some(Why::NotOrdinary(w)),
                         ..ParamFate::KEPT
                     },
                 };
-                fates.by_fn.insert(f.id, FnFates::all(f, start));
+                fates.by_fn.insert(k, FnFates::all(f, start));
             }
             loop {
                 let mut moved = false;
                 for &i in &component {
-                    let f = bodies[i];
+                    let (k, f) = bodies[i];
                     if not_walkable(f).is_some() {
                         continue;
                     }
-                    let next = walk_body(f, proof, &fates, literal.contains(&f.id));
-                    if fates.by_fn.get(&f.id) != Some(&next) {
-                        fates.by_fn.insert(f.id, next);
+                    let next = walk_body(k, f, proof, &fates, literal.contains(&k));
+                    if fates.by_fn.get(&k) != Some(&next) {
+                        fates.by_fn.insert(k, next);
                         moved = true;
                     }
                 }
@@ -464,12 +544,12 @@ impl Fates {
         fates
     }
 
-    pub fn of_fn(&self, id: FuncId) -> Option<&FnFates> {
+    pub fn of_fn(&self, id: FnKey) -> Option<&FnFates> {
         self.by_fn.get(&id)
     }
 
     /// The fate of argument `i` at a call with these bodies.
-    pub fn call_arg(&self, targets: &[FuncId], i: usize) -> ParamFate {
+    pub fn call_arg(&self, targets: &[FnKey], i: usize) -> ParamFate {
         let mut out = ParamFate::DROPPED;
         for t in targets {
             match self.by_fn.get(t) {
@@ -484,8 +564,8 @@ impl Fates {
     }
 
     /// The fate of argument `i` of `new <class>(...)`.
-    pub fn construction_arg(&self, class: &str, i: usize) -> ParamFate {
-        match self.construction.get(class) {
+    pub fn construction_arg(&self, unit: u32, class: &str, i: usize) -> ParamFate {
+        match self.construction.get(&(unit, class.to_string())) {
             Some(Some(ctor)) => self.call_arg(&[*ctor], i),
             Some(None) => ParamFate::DROPPED,
             None => ParamFate::KEPT,
@@ -529,15 +609,21 @@ fn not_walkable(f: &Function) -> Option<&'static str> {
 
 /// The fates `f`'s body gives its parameters, with callees read from `known`.
 pub fn body_fates(f: &Function, proof: &dyn FateProof, known: &Fates) -> FnFates {
-    walk_body(f, proof, known, false)
+    walk_body(u64::from(f.id), f, proof, known, false)
 }
 
 /// [`body_fates`]; `literal_ctor`: `f` constructs a literal shape, whose
 /// `this` stores are own data stores by construction.
-fn walk_body(f: &Function, proof: &dyn FateProof, known: &Fates, literal_ctor: bool) -> FnFates {
+fn walk_body(
+    key: FnKey,
+    f: &Function,
+    proof: &dyn FateProof,
+    known: &Fates,
+    literal_ctor: bool,
+) -> FnFates {
     let mut walk = Walk {
         literal_ctor,
-        func: f.id,
+        func: key,
         params: f.params.iter().map(|p| p.id).collect(),
         aliases: aliases(f),
         out: FnFates::all(f, ParamFate::DROPPED),
@@ -581,7 +667,7 @@ enum Parent<'e> {
 struct Walk<'a, 'e> {
     /// The constructor of a literal shape ([`Class::is_literal_shape`]).
     literal_ctor: bool,
-    func: FuncId,
+    func: FnKey,
     params: Vec<LocalId>,
     /// Never-written copies of a parameter: (copy, parameter index).
     aliases: Vec<(LocalId, usize)>,
@@ -870,7 +956,7 @@ impl<'e> Walk<'_, 'e> {
     }
 
     /// Why an argument of a call with these bodies is kept.
-    fn known_why(&self, targets: &[FuncId], fate: Fate) -> Why {
+    fn known_why(&self, targets: &[FnKey], fate: Fate) -> Why {
         if targets.iter().any(|t| self.known.of_fn(*t).is_none()) {
             Why::ArgNoFate
         } else {
@@ -879,6 +965,11 @@ impl<'e> Walk<'_, 'e> {
     }
 
     fn expr(&mut self, e: &'e Expr) {
+        if let Some(call) = perry_hir::folded_call::folded_call(e) {
+            if let Some((ts, p)) = self.proof.folded(self.func, &call) {
+                return self.folded_call(e, &call, &ts, p);
+            }
+        }
         match e {
             Expr::LocalGet(id) => {
                 if let Some(s) = self.param(*id) {
@@ -978,7 +1069,7 @@ impl<'e> Walk<'_, 'e> {
             | Expr::StringCoerce(operand)
             | Expr::NumberCoerce(operand) => self.converted(e, operand),
             Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
-                let targets = self.proof.targets(callee);
+                let targets = self.proof.targets(self.func, callee);
                 // The callee itself: a method call keeps its receiver unless
                 // the targets are known, and then the receiver is `this` of
                 // those bodies.
@@ -1011,6 +1102,18 @@ impl<'e> Walk<'_, 'e> {
                         Some(s) => self.keep(s, |_| Why::Receiver(Name::new(property))),
                         None => self.sub(callee, object),
                     },
+                    // Callee position: calling the value creates an execution
+                    // context whose Function is the value and pops it on
+                    // return (ECMA-262 10.2.1 [[Call]]); the body is handed
+                    // `this` and the arguments, never the function value.
+                    // A body reaches its own function object only through
+                    // its self-name, `arguments.callee` or a suspended frame:
+                    // a consumer that births the value excludes those at the
+                    // literal.
+                    (Expr::LocalGet(_), _) if self.slot(callee).is_some() => {
+                        let s = self.slot(callee).expect("tracked");
+                        self.raise(s, Fate::Dropped, Proof::Proven);
+                    }
                     (other, _) => self.sub(e, other),
                 }
                 for (i, a) in args.iter().enumerate() {
@@ -1029,8 +1132,9 @@ impl<'e> Walk<'_, 'e> {
                 class_name, args, ..
             } => {
                 for (i, a) in args.iter().enumerate() {
-                    let fate = self.known.construction_arg(class_name, i);
-                    let why = match self.known.construction.get(class_name.as_str()) {
+                    let unit = key_unit(self.func);
+                    let fate = self.known.construction_arg(unit, class_name, i);
+                    let why = match self.known.construction.get(&(unit, class_name.clone())) {
                         Some(Some(ctor)) => self.known_why(&[*ctor], fate.fate),
                         Some(None) => Why::ArgKnown(fate.fate),
                         None => Why::NewUnknown(Name::new(class_name)),
@@ -1082,6 +1186,31 @@ impl<'e> Walk<'_, 'e> {
                 self.children(e);
             }
             _ => self.children(e),
+        }
+    }
+
+    /// A folded node whose bodies the proof knows: the call
+    /// `receiver.method(..args)` with those targets. The receiver is kept
+    /// (the targets' `this` is not read here); each argument takes its
+    /// position's fate, as at a `Call`.
+    fn folded_call(&mut self, e: &'e Expr, call: &FoldedCall<'e>, ts: &[FnKey], p: Proof) {
+        let method = call.method;
+        match &call.receiver {
+            Receiver::Local(id) => {
+                if let Some(s) = self.param(*id) {
+                    self.keep(s, |_| Why::Receiver(Name::new(method)));
+                }
+            }
+            Receiver::Expr(x) => match self.slot(x) {
+                Some(s) => self.keep(s, |_| Why::Receiver(Name::new(method))),
+                None => self.sub(e, x),
+            },
+        }
+        for (i, a) in call.args.iter().enumerate() {
+            let mut f = self.known.call_arg(ts, i);
+            f.raise(Fate::Dropped, p, None);
+            let why = self.known_why(ts, f.fate);
+            self.argument(e, *a, f, why);
         }
     }
 
@@ -1211,24 +1340,31 @@ fn nullish(e: &Expr) -> bool {
 
 /// Every body a call or construction in `f` names, for the call graph.
 fn callees(
+    key: FnKey,
     f: &Function,
     proof: &dyn FateProof,
-    construction: &HashMap<String, Option<FuncId>>,
-    out: &mut impl FnMut(FuncId),
+    construction: &HashMap<(u32, String), Option<FnKey>>,
+    out: &mut impl FnMut(FnKey),
 ) {
     let mut visit = |e: &Expr| {
         match e {
             Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } => {
-                if let Some((ts, _)) = proof.targets(callee) {
+                if let Some((ts, _)) = proof.targets(key, callee) {
                     ts.into_iter().for_each(&mut *out);
                 }
             }
             Expr::New { class_name, .. } => {
-                if let Some(Some(c)) = construction.get(class_name) {
+                if let Some(Some(c)) = construction.get(&(key_unit(key), class_name.clone())) {
                     out(*c);
                 }
             }
-            _ => {}
+            _ => {
+                if let Some(call) = perry_hir::folded_call::folded_call(e) {
+                    if let Some((ts, _)) = proof.folded(key, &call) {
+                        ts.into_iter().for_each(&mut *out);
+                    }
+                }
+            }
         }
         false
     };

@@ -215,6 +215,7 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args_ptr: i64, opts_ptr
     let native_self = crate::process::process_exec_path_string() == exec_path
         && (module == exec_path || entry_path.as_deref() == Some(module.as_str()));
     let mut command = Command::new(&exec_path);
+    crate::agent_state::apply_command_defaults(&mut command);
     let native_exec_argv = if native_self {
         command.args(&arg_strs);
         Some(serde_json::to_string(&exec_argv).unwrap_or_else(|_| "[]".to_string()))

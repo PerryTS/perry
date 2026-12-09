@@ -85,6 +85,7 @@ fn guarded_string_literal_parameter_length_is_numeric_only_in_the_guarded_body()
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     let ir = String::from_utf8(compile_module(&module, opts).expect("module compiles"))
@@ -183,6 +184,7 @@ fn public_guard_routes_to_proof_clone_and_conservative_fallback() {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     std::sync::Arc::make_mut(&mut opts.type_aliases).insert("Payload".to_string(), payload);
@@ -258,7 +260,8 @@ fn mixed_ta_clone_guards_numeric_array_shape_at_the_direct_call() {
         params: vec![lr, table],
         return_type: Type::Number,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 12,
                 name: "value".to_string(),
@@ -276,7 +279,8 @@ fn mixed_ta_clone_guards_numeric_array_shape_at_the_direct_call() {
                     index: Box::new(Expr::Integer(0)),
                 })],
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 13,
                 name: "accumulator".to_string(),
@@ -336,7 +340,8 @@ fn mixed_ta_clone_guards_numeric_array_shape_at_the_direct_call() {
     let mut module = Module::new("number_array_guard.ts");
     module.functions.push(encipher);
     module.init.extend([
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 20,
             name: "lr".to_string(),
@@ -344,7 +349,8 @@ fn mixed_ta_clone_guards_numeric_array_shape_at_the_direct_call() {
             mutable: false,
             init: Some(Expr::Array(vec![Expr::Integer(1), Expr::Integer(2)], None)),
         },
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 21,
             name: "table".to_string(),
@@ -368,6 +374,7 @@ fn mixed_ta_clone_guards_numeric_array_shape_at_the_direct_call() {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     let ir = String::from_utf8(compile_module(&module, opts).expect("module compiles"))
@@ -409,7 +416,8 @@ fn numeric_by_construction_local_drops_specialized_clone_root() {
         }],
         return_type: Type::Void,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 11,
                 name: "n".to_string(),
@@ -445,7 +453,8 @@ fn numeric_by_construction_local_drops_specialized_clone_root() {
     let mut module = Module::new("numeric_local_root.ts");
     module.functions.push(encipher);
     module.init.extend([
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 20,
             name: "table".to_string(),
@@ -469,6 +478,7 @@ fn numeric_by_construction_local_drops_specialized_clone_root() {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     let ir = String::from_utf8(compile_module(&module, opts).expect("module compiles"))
@@ -507,7 +517,8 @@ fn guarded_typed_array_clone_keeps_prefix_update_indices_native() {
         }],
         return_type: Type::Number,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 11,
                 name: "i".to_string(),
@@ -515,7 +526,8 @@ fn guarded_typed_array_clone_keeps_prefix_update_indices_native() {
                 mutable: true,
                 init: Some(Expr::Integer(0)),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 12,
                 name: "sum".to_string(),
@@ -586,7 +598,8 @@ fn guarded_typed_array_clone_keeps_prefix_update_indices_native() {
     let mut module = Module::new("prefix_update_typed_array.ts");
     module.functions.push(read);
     module.init.extend([
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 20,
             name: "table".to_string(),
@@ -610,6 +623,7 @@ fn guarded_typed_array_clone_keeps_prefix_update_indices_native() {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     let ir = String::from_utf8(compile_module(&module, opts).expect("module compiles"))
@@ -684,7 +698,8 @@ fn nonsuspending_async_function_needs_no_direct_call_site_for_its_guarded_clone(
         ],
         return_type: Type::Boolean,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 212,
                 name: "lookup".to_string(),
@@ -784,7 +799,8 @@ fn nonsuspending_async_function_needs_no_direct_call_site_for_its_guarded_clone(
         }],
         return_type: Type::Boolean,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 231,
                 name: "lookup".to_string(),
@@ -823,6 +839,7 @@ fn nonsuspending_async_function_needs_no_direct_call_site_for_its_guarded_clone(
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     std::sync::Arc::make_mut(&mut opts.type_aliases).insert("Payload".to_string(), payload);
@@ -938,7 +955,8 @@ fn guarded_discriminant_branch_narrows_a_union_parameter_inside_the_clone() {
         }),
     ]);
     fn discriminant_let(id: u32, owner: u32) -> Stmt {
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id,
             name: "kind".to_string(),
@@ -1081,6 +1099,7 @@ fn guarded_discriminant_branch_narrows_a_union_parameter_inside_the_clone() {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     std::sync::Arc::make_mut(&mut opts.type_aliases).insert("FlatNode".to_string(), flat_node);
@@ -1225,7 +1244,8 @@ fn a_class_parameter_is_guarded_by_identity_and_declared_fields() {
         // class-field typed-feedback path already resolves that one without
         // any parameter evidence, and the two bodies come out identical.
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 421,
                 name: "result".to_string(),
@@ -1284,6 +1304,7 @@ fn a_class_parameter_is_guarded_by_identity_and_declared_fields() {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     let ir = String::from_utf8(compile_module(&module, opts).expect("module compiles"))
@@ -1379,7 +1400,8 @@ fn specialized_typed_parameter_keeps_its_own_owner_root() {
             construct_only: false,
         });
         module.init = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 20,
                 name: "array".into(),

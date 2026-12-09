@@ -16,7 +16,8 @@ pub(super) fn lower_for_in_stmt(
     // that the current key still exists (for-in deletion semantics).
     let obj_expr = lower_expr(ctx, &for_in_stmt.right)?;
     let obj_id = ctx.fresh_local();
-    result.push(Stmt::Let { lexical: false,
+    result.push(Stmt::Let {
+        lexical: false,
         byte_offset: stmt.span().lo.0,
         id: obj_id,
         name: format!("__forin_obj_{}", obj_id),
@@ -31,7 +32,8 @@ pub(super) fn lower_for_in_stmt(
     let idx_id = ctx.fresh_local();
 
     // Store keys array reference
-    result.push(Stmt::Let { lexical: false,
+    result.push(Stmt::Let {
+        lexical: false,
         byte_offset: stmt.span().lo.0,
         id: keys_id,
         name: format!("__keys_{}", keys_id),
@@ -46,7 +48,8 @@ pub(super) fn lower_for_in_stmt(
     // `& 0x7fffffff` is the identity here; it states the bound as an int
     // in [0, i32::MAX], the shape the integer-local, range and `i < n`
     // loop rules read, like the counter's integer literal (DYNP E18/E19).
-    result.push(Stmt::Let { lexical: false,
+    result.push(Stmt::Let {
+        lexical: false,
         byte_offset: stmt.span().lo.0,
         id: len_id,
         name: format!("__n_{}", len_id),
@@ -84,7 +87,8 @@ pub(super) fn lower_for_in_stmt(
 
     // Create the for loop
     result.push(Stmt::For {
-        init: Some(Box::new(Stmt::Let { lexical: false,
+        init: Some(Box::new(Stmt::Let {
+            lexical: false,
             byte_offset: stmt.span().lo.0,
             id: idx_id,
             name: format!("__idx_{}", idx_id),

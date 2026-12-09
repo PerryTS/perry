@@ -383,6 +383,23 @@ unsafe fn default_object_prototype_property_value(
     key: *const crate::StringHeader,
 ) -> Option<JSValue> {
     let _guard = object_prototype_lookup_guard()?;
+    // Under a host the default is the receiver's creation realm's
+    // `%Object.prototype%` (the host's allocation metadata), built by the
+    // host with that realm: nothing to bootstrap.
+    #[cfg(feature = "native-host-objects")]
+    if let Some(proto_addr) =
+        crate::object::global_this::host_core_intrinsics::creation_realm_object_prototype(
+            receiver_addr,
+        )
+    {
+        if proto_addr == 0 {
+            return None;
+        }
+        if let Some(settled) = object_prototype_data_read(proto_addr, receiver_addr, key) {
+            return settled;
+        }
+        return prototype_property_value_with_guard(proto_addr, receiver_addr, key);
+    }
     // The address cache deliberately avoids constructing globalThis on array
     // index-write hot paths. A real inherited Get/HasProperty miss cannot use
     // that shortcut: an unmaterialized Object.prototype still has its methods.
@@ -716,6 +733,19 @@ pub(crate) unsafe fn invoke_accessor_getter(get_bits: u64, receiver: f64) -> JSV
     let scope = crate::gc::RuntimeHandleScope::new();
     let get_h = scope.root_nanbox_u64(get_bits);
     let recv_h = scope.root_nanbox_f64(eff_receiver);
+
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
+        return JSValue::from_bits(
+            crate::object::host_global::call_function(
+                get_h.get_nanbox_f64(),
+                recv_h.get_nanbox_f64(),
+                &[],
+            )
+            .to_bits(),
+        );
+    }
     let coerced = crate::closure::coerce_call_this(
         f64::from_bits(get_h.get_nanbox_u64()),
         recv_h.get_nanbox_f64(),
@@ -754,6 +784,17 @@ pub(crate) unsafe fn invoke_accessor_setter(set_bits: u64, receiver: f64, value:
     let set_h = scope.root_nanbox_u64(set_bits);
     let recv_h = scope.root_nanbox_f64(receiver);
     let value_h = scope.root_nanbox_f64(value);
+
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
+        crate::object::host_global::call_function(
+            set_h.get_nanbox_f64(),
+            recv_h.get_nanbox_f64(),
+            &[value_h.get_nanbox_f64()],
+        );
+        return;
+    }
     let coerced = crate::closure::coerce_call_this(
         f64::from_bits(set_h.get_nanbox_u64()),
         recv_h.get_nanbox_f64(),

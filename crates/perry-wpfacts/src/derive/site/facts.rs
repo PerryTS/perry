@@ -15,6 +15,21 @@ pub enum Verdict {
     /// (`native_member`): the read/call names that intrinsic member.
     /// Interpreted code writes no prototype member (owner rule 2026-11-29).
     NativeMember,
+    /// HOSTSURF §2.3 (`host::verdict`): a provider's method called, or its
+    /// data member read, on host receivers that all resolve the key to the
+    /// same holder and member, written by no program store; `nullable`:
+    /// `null`/`undefined` beside them (the operation's TypeError).
+    HostMember {
+        nullable: bool,
+    },
+    /// The same for a provider accessor's getter (a read).
+    HostGet {
+        nullable: bool,
+    },
+    /// The same for a provider accessor's setter (a store).
+    HostSet {
+        nullable: bool,
+    },
     T0Mono,
     T0Set,
     /// Proven in the typed body behind the entry guard on the receiver
@@ -169,6 +184,15 @@ pub struct SiteFacts {
     /// call) names a builtin namespace member: is the callee exactly the
     /// original builtin ([`namespace_callee`])? `None`: no namespace member.
     pub intrinsic_callee: Option<IntrinsicCallee>,
+    /// HASOWN7: a named read whose evaluation runs no code and completes
+    /// normally at every copy ([`super::super::pure_read`]): reading it
+    /// only for its effects may be left out.
+    pub pure_read: bool,
+    /// MAPMIXED R-KIND-ARM ([`super::map_arm`]): a call whose every heap
+    /// receiver of a cell kind other than an ordinary object is a realm-born
+    /// Map on which the member is the intrinsic one; the ordinary objects
+    /// beside are program objects allocated as ordinary cells.
+    pub(crate) map_arm: bool,
     pub fixed_shape: bool,
     /// A call site: the bodies its callee set holds (every body, sorted;
     /// empty when the set holds anything that is not a body).

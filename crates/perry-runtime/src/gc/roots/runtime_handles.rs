@@ -158,7 +158,6 @@ impl RuntimeHandleScope {
 
     #[inline(always)]
     pub(super) fn push<'scope>(&'scope self, slot: RuntimeHandleSlot) -> RuntimeHandle<'scope> {
-        runtime_handle_slot_write_barrier(slot);
         let index = self.stack.push(slot);
         RuntimeHandle {
             index,
@@ -328,7 +327,6 @@ pub(crate) fn runtime_handle_stack_restore_to(height: usize) {
 #[inline]
 pub(crate) fn new_target_save_push(previous_bits: u64) {
     let slot = RuntimeHandleSlot::NewTargetSave(previous_bits);
-    runtime_handle_slot_write_barrier(slot);
     runtime_handle_stack().push(slot);
 }
 
@@ -343,39 +341,6 @@ pub(crate) fn new_target_save_pop_top() -> Option<u64> {
     };
     stack.truncate(index);
     Some(bits)
-}
-
-#[inline(always)]
-fn runtime_handle_slot_write_barrier(slot: RuntimeHandleSlot) {
-    // Root stores shade only during incremental marking. Keep the idle test
-    // ahead of kind decoding and the out-of-line active barrier machinery.
-    if crate::gc::barrier::incremental_mark_barrier_globally_idle() {
-        return;
-    }
-    runtime_handle_slot_write_barrier_active(slot);
-}
-
-#[cold]
-#[optimize(size)]
-#[inline(never)]
-fn runtime_handle_slot_write_barrier_active(slot: RuntimeHandleSlot) {
-    match slot {
-        RuntimeHandleSlot::Nanbox(bits) | RuntimeHandleSlot::NewTargetSave(bits) => {
-            runtime_write_barrier_root_nanbox(bits)
-        }
-        RuntimeHandleSlot::NanboxCell(address) => unsafe {
-            runtime_write_barrier_root_nanbox((address as *const u64).read())
-        },
-        RuntimeHandleSlot::RawPointer(addr)
-        | RuntimeHandleSlot::RawString(addr)
-        | RuntimeHandleSlot::RawBigInt(addr) => {
-            if addr != 0 {
-                runtime_write_barrier_root_nanbox(
-                    raw_slot_tag(slot) | (addr as u64 & POINTER_MASK),
-                );
-            }
-        }
-    }
 }
 
 impl Default for RuntimeHandleScope {
@@ -416,16 +381,6 @@ fn handle_used_after_scope() -> ! {
 #[inline(never)]
 fn handle_kind_mismatch(expected: &str) -> ! {
     panic!("runtime handle kind mismatch: expected {expected}");
-}
-
-#[inline]
-fn raw_slot_tag(slot: RuntimeHandleSlot) -> u64 {
-    match slot {
-        RuntimeHandleSlot::RawPointer(_) => POINTER_TAG,
-        RuntimeHandleSlot::RawString(_) => STRING_TAG,
-        RuntimeHandleSlot::RawBigInt(_) => BIGINT_TAG,
-        _ => handle_kind_mismatch("raw pointer"),
-    }
 }
 
 // Encode the three raw tags in the discriminant, rather than storing a
@@ -596,7 +551,6 @@ impl<'scope> RuntimeHandle<'scope> {
             RuntimeHandleSlot::NanboxCell(address) => unsafe { (*address as *mut u64).write(bits) },
             _ => handle_kind_mismatch("NaN-boxed value"),
         });
-        runtime_write_barrier_root_nanbox(bits);
     }
 
     #[inline(always)]
@@ -624,16 +578,12 @@ impl<'scope> RuntimeHandle<'scope> {
     }
 
     pub fn set_raw_const_ptr<T>(&self, ptr: *const T) {
-        let slot = self.with_slot_mut(|slot| {
-            match slot {
-                RuntimeHandleSlot::RawPointer(addr)
-                | RuntimeHandleSlot::RawString(addr)
-                | RuntimeHandleSlot::RawBigInt(addr) => *addr = ptr as usize,
-                _ => handle_kind_mismatch("raw pointer"),
-            }
-            *slot
+        self.with_slot_mut(|slot| match slot {
+            RuntimeHandleSlot::RawPointer(addr)
+            | RuntimeHandleSlot::RawString(addr)
+            | RuntimeHandleSlot::RawBigInt(addr) => *addr = ptr as usize,
+            _ => handle_kind_mismatch("raw pointer"),
         });
-        runtime_handle_slot_write_barrier(slot);
     }
 }
 
@@ -724,7 +674,6 @@ pub extern "C" fn js_ffi_root_scope_enter() -> usize {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_ffi_root_push_heap_addr(addr: u64) -> usize {
     let slot = RuntimeHandleSlot::RawPointer(addr as usize);
-    runtime_handle_slot_write_barrier(slot);
     runtime_handle_stack().push(slot)
 }
 
@@ -740,7 +689,6 @@ pub extern "C" fn js_ffi_root_get_heap_addr(index: usize) -> u64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_ffi_root_push_nanbox(bits: u64) -> usize {
     let slot = RuntimeHandleSlot::Nanbox(bits);
-    runtime_handle_slot_write_barrier(slot);
     runtime_handle_stack().push(slot)
 }
 

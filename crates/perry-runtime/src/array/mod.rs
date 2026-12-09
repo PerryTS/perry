@@ -56,11 +56,18 @@ mod literal_descriptor;
 mod strict_dense_test_helpers;
 #[cfg(test)]
 pub(crate) use indexing::test_element_accessor_calls;
+/// Arrays born on a native host heap take the default chain once the realm is published.
+#[cfg(all(test, feature = "native-host-objects"))]
+mod host_born_tests;
 mod indexing_support;
 mod is_array;
 mod iter_methods;
 mod iter_object;
 mod iterator;
+#[cfg(feature = "native-host-objects")]
+pub(crate) use iterator::is_async_from_sync_method;
+#[cfg(feature = "native-host-jobs")]
+pub(crate) use iterator::native_promise_internal_shape as async_from_sync_internal_shape;
 mod iterator_brand;
 pub(crate) use iterator_brand::{has_materialized_iterator_brand, mark_materialized_iterator};
 #[cfg(test)]
@@ -293,15 +300,18 @@ pub use perry_abi::realm_header::ArrayElements;
 pub use self::numeric_range::{
     js_array_fill_range_strided_tagged, js_array_numeric_range_add, js_array_numeric_range_add_len,
 };
+#[cfg(feature = "native-host-objects")]
+pub(crate) use self::prototype_addr::note_array_prototype_intrinsic;
 pub use self::prototype_addr::scan_prototype_addr_cache_roots_mut;
 pub(crate) use self::prototype_addr::{
     array_prototype_addr, array_prototype_addr_if_resolved, forget_object_prototype_intrinsic,
     function_prototype_addr, intrinsic_constructor_addr, intrinsic_constructor_addr_if_bound,
-    intrinsic_prototype_addr, intrinsic_prototype_addr_if_bound, note_object_prototype_intrinsic,
-    note_realm_array_values, note_realm_instance_layout, note_realm_intrinsic,
-    note_realm_namespace, note_realm_restricted_callee_pair, object_prototype_addr,
-    object_prototype_addr_if_resolved, object_prototype_addr_matches, object_prototype_cell,
-    prime_prototype_addr_cache, primitive_wrapper_prototype_addr, realm_array_values_addr,
+    intrinsic_pair_addr_if_bound, intrinsic_prototype_addr, intrinsic_prototype_addr_if_bound,
+    note_object_prototype_intrinsic, note_realm_array_values, note_realm_instance_layout,
+    note_realm_intrinsic, note_realm_namespace, note_realm_restricted_callee_pair,
+    object_prototype_addr, object_prototype_addr_if_resolved, object_prototype_addr_matches,
+    object_prototype_cell, prime_prototype_addr_cache, primitive_wrapper_prototype_addr,
+    realm_array_values_addr, realm_array_values_addr_inline, realm_array_values_unbuilt,
     realm_instance_layout, realm_namespace_value, realm_restricted_callee_pair_addr,
     RealmIntrinsics,
 };
@@ -440,3 +450,11 @@ mod fill_descriptor_tests;
 
 mod refresh_head;
 pub use refresh_head::js_array_refresh_local_head;
+// Precise generic primitives shared by the native realm-owned Array adapters.
+#[cfg(feature = "native-host-objects")]
+pub(crate) use generic::{
+    al_get as native_arraylike_get, al_has as native_arraylike_has,
+    al_length as native_arraylike_length, to_object as native_arraylike_to_object,
+};
+#[cfg(feature = "native-host-objects")]
+pub(crate) use species::array_species_create_in_realm as native_array_species_create_in_realm;

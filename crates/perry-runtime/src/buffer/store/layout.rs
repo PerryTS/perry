@@ -41,6 +41,34 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+std::thread_local! {
+    /// Native backing bytes owned by this thread's ArrayBuffer-family cells
+    /// (Node's `arrayBuffers`; key material excluded). Kept where an owner is
+    /// born, re-backed or gives its backing up, so `process.memoryUsage()`
+    /// reads one number instead of walking the heap.
+    static ARRAY_BUFFER_BACKING_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Bytes of native backing currently owned by ArrayBuffer-family cells born
+/// on this thread (see [`ARRAY_BUFFER_BACKING_BYTES`]).
+pub(crate) fn array_buffer_backing_bytes() -> u64 {
+    ARRAY_BUFFER_BACKING_BYTES.with(std::cell::Cell::get)
+}
+
+fn note_array_buffer_backing(brand: u8, added: usize, removed: usize) {
+    if matches!(brand, GC_TYPE_BUFFER_SECRET_KEY | GC_TYPE_BUFFER_CRYPTO_KEY) {
+        return;
+    }
+    ARRAY_BUFFER_BACKING_BYTES.with(|bytes| {
+        bytes.set(
+            bytes
+                .get()
+                .saturating_sub(removed as u64)
+                .saturating_add(added as u64),
+        )
+    });
+}
+
 /// Candidate address of a word offered to a byte-cell probe: a POINTER_TAG
 /// payload or a legacy untagged raw pointer, classified by TAG before any
 /// header is read. Every other tag (a double such as a numeric fd, INT32, SSO
@@ -754,12 +782,14 @@ pub(crate) fn alloc_backing(
 ) -> *mut BufferHeader {
     assert!(length <= backing.capacity());
     let capacity = backing.capacity();
+    let accounted = backing.accounted_capacity();
     let ptr = alloc_foreign(brand, backing.data(), length);
     unsafe {
         (*ptr).capacity = capacity;
         (*(ptr as *mut ForeignBuffer)).owned = Some(backing);
     }
-    crate::gc::gc_note_external_side_alloc(capacity as usize);
+    note_array_buffer_backing(brand, accounted, 0);
+    crate::gc::gc_note_external_side_alloc(accounted);
     ptr
 }
 
@@ -786,7 +816,9 @@ pub(crate) fn take_owned_backing(addr: usize) -> Option<super::super::backing::B
         backing
     };
     if let Some(ref backing) = backing {
-        crate::gc::gc_note_external_side_free(backing.capacity() as usize);
+        let brand = unsafe { (*((addr - GC_HEADER_SIZE) as *const GcHeader)).obj_type };
+        note_array_buffer_backing(brand, 0, backing.accounted_capacity());
+        crate::gc::gc_note_external_side_free(backing.accounted_capacity());
     }
     backing
 }
@@ -1014,15 +1046,22 @@ pub(crate) fn native_replace_backing(
     assert!(is_foreign_backed_buffer(owner));
     assert!(!super::super::bytes::has_pins(owner));
     let capacity = backing.capacity();
+    let accounted = backing.accounted_capacity();
     let old = unsafe {
         let cell = &mut *(owner as *mut ForeignBuffer);
         cell.data = backing.data();
         cell.header.capacity = capacity;
         cell.owned.replace(backing)
     };
+    let brand = unsafe { (*((owner - GC_HEADER_SIZE) as *const GcHeader)).obj_type };
+    note_array_buffer_backing(
+        brand,
+        accounted,
+        old.as_ref().map_or(0, |old| old.accounted_capacity()),
+    );
     if let Some(ref old) = old {
-        crate::gc::gc_note_external_side_free(old.capacity() as usize);
+        crate::gc::gc_note_external_side_free(old.accounted_capacity());
     }
-    crate::gc::gc_note_external_side_alloc(capacity as usize);
+    crate::gc::gc_note_external_side_alloc(accounted);
     old
 }

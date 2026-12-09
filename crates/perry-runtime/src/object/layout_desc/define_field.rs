@@ -7,6 +7,14 @@ use super::store::{family_add_kind, fill_in_order, FamilyAdd};
 use super::{family_desc_of, LAYOUT_KEY_LATE};
 use crate::object::ObjectHeader;
 
+/// Only the out-of-order case can allocate. Its caller holds the operands
+/// it needs after the sibling step in GC handles.
+pub(crate) enum DefinedFill {
+    Filled,
+    MoveLast { pos: u32, slot: u32 },
+    Declined,
+}
+
 /// DefineField (`js_class_field_add`) of string key `key` on family object
 /// `receiver` whose layout names the key and whose slot for it holds the
 /// hole: the field's definition fills the slot in place, like the store
@@ -14,35 +22,30 @@ use crate::object::ObjectHeader;
 /// chain test, since DefineField defines an own property and never consults
 /// the prototype chain. The receiver alone decides ([`fill_defined`]); a
 /// class field is a plain data property, so only a key whose layout byte is
-/// plain (`LAYOUT_KEY_LATE`) is filled. `false` changes nothing; the caller
-/// defines the property.
+/// plain (`LAYOUT_KEY_LATE`) is filled.
 ///
 /// # Safety
 /// As [`super::family_store`].
-pub(crate) unsafe fn family_define_field(receiver: f64, key: f64, value: f64) -> bool {
+pub(crate) unsafe fn family_define_field(receiver: f64, key: f64, value: f64) -> DefinedFill {
     let Some(obj) = layout_receiver(receiver, key) else {
-        return false;
+        return DefinedFill::Declined;
     };
     if family_desc_of(obj).is_none() {
-        return false;
+        return DefinedFill::Declined;
     }
     let gc = crate::gc::header_from_trusted_user_ptr(obj.cast());
-    (*gc)._reserved & crate::gc::OBJ_FLAG_HAS_DESCRIPTORS == 0
-        && fill_defined(obj, key, LAYOUT_KEY_LATE, value)
+    if (*gc)._reserved & crate::gc::OBJ_FLAG_HAS_DESCRIPTORS != 0 {
+        return DefinedFill::Declined;
+    }
+    fill_defined(obj, key, LAYOUT_KEY_LATE, value)
 }
 
-/// `[[DefineOwnProperty]]` of DATA descriptor `descriptor` (its absent fields
-/// `false`, the key being new) of an absent string key `key` on object `obj`:
-/// when the layout names the key with exactly the definition's
-/// attribute byte (`LAYOUT_KEY_OPTIONAL | entry`, a constructor's literal
-/// `Object.defineProperty(this, k, {...})`, perry-codegen `layout_families`)
-/// and its slot holds the hole, the definition fills the slot in place. The
-/// object keeps its layout: the key list already carries the key with that
-/// entry, presence is the slot. Any other definition (other attributes, an
-/// accessor, a key out of order) is the ordinary one. The fill sets no
-/// header bit: the shape carries the key's attributes (its summary and
-/// entry, what every attribute reader checks), as for an object born with
-/// them (`mark_layout_object_facts`), so field guards keep their fast path.
+/// A new data descriptor fills an optional slot when its writable,
+/// enumerable and configurable flags match the layout entry. With a later
+/// key present, the sibling lists the filled key last. In both orders the
+/// shape carries the attributes, and the field guard bit stays clear.
+/// Accessors and mismatched entries take the ordinary definition path.
+///
 ///
 /// # Safety
 /// As [`super::family_store`].
@@ -65,9 +68,8 @@ pub(super) unsafe fn family_define_own(
     {
         return false;
     }
-    // Each attribute: a literal `true` clears its bit, an absent field or a
-    // literal `false` sets it (the key is new); any other value takes the
-    // ordinary definition, which converts it.
+    // A decoded true clears its bit. An omitted flag defaults to false for
+    // a new key.
     let mut entry = 0u8;
     for (field, bit) in [
         (DESC_WRITABLE, ENTRY_NON_WRITABLE),
@@ -90,7 +92,13 @@ pub(super) unsafe fn family_define_own(
     } else {
         crate::value::TAG_UNDEFINED
     };
-    fill_defined(obj, key, LAYOUT_KEY_LATE | entry, f64::from_bits(value))
+    match fill_defined(obj, key, LAYOUT_KEY_LATE | entry, f64::from_bits(value)) {
+        DefinedFill::Filled => true,
+        DefinedFill::MoveLast { pos, slot } => {
+            super::super::shapes::fill_last(obj, pos, slot, value).is_ok()
+        }
+        DefinedFill::Declined => false,
+    }
 }
 
 /// The object a NaN-boxed `receiver` points at, when `key` is a string.
@@ -109,15 +117,14 @@ unsafe fn layout_receiver(receiver: f64, key: f64) -> Option<*mut ObjectHeader> 
 /// Fill the hole of object `obj`'s key `key` (a string) with `value` when
 /// its layout names the key with attribute byte `attrs` ([`family_add_kind`]:
 /// a family layout or a layout with optional keys, the slot the hole) and
-/// the receiver takes the key: extensible, and the add in order
-/// ([`fill_in_order`], the rule `[[Set]]`'s add fills by). `false` changes
-/// nothing.
-unsafe fn fill_defined(obj: *mut ObjectHeader, key: f64, attrs: u8, value: f64) -> bool {
+/// the receiver is extensible. A later present key requires a sibling
+/// step before the slot can be filled.
+unsafe fn fill_defined(obj: *mut ObjectHeader, key: f64, attrs: u8, value: f64) -> DefinedFill {
     let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     let Some(bytes) =
         crate::string::js_string_key_bytes(crate::JSValue::from_bits(key.to_bits()), &mut sso)
     else {
-        return false;
+        return DefinedFill::Declined;
     };
     let Some(FamilyAdd::Late {
         pos,
@@ -125,14 +132,22 @@ unsafe fn fill_defined(obj: *mut ObjectHeader, key: f64, attrs: u8, value: f64) 
         attrs: a,
     }) = family_add_kind(obj, bytes)
     else {
-        return false;
+        return DefinedFill::Declined;
     };
     let gc = crate::gc::header_from_trusted_user_ptr(obj.cast());
-    (*gc)._reserved
-        & (crate::gc::OBJ_FLAG_FROZEN
-            | crate::gc::OBJ_FLAG_SEALED
-            | crate::gc::OBJ_FLAG_NO_EXTEND
-            | crate::gc::OBJ_FLAG_STABLE_TOMBSTONES)
-        == 0
-        && fill_in_order(obj, pos, slot, a == attrs, value.to_bits()).is_ok()
+    if a != attrs
+        || (*gc)._reserved
+            & (crate::gc::OBJ_FLAG_FROZEN
+                | crate::gc::OBJ_FLAG_SEALED
+                | crate::gc::OBJ_FLAG_NO_EXTEND
+                | crate::gc::OBJ_FLAG_STABLE_TOMBSTONES)
+            != 0
+    {
+        return DefinedFill::Declined;
+    }
+    match fill_in_order(obj, pos, slot, true, value.to_bits()) {
+        Ok(()) => DefinedFill::Filled,
+        Err(true) => DefinedFill::MoveLast { pos, slot },
+        Err(false) => DefinedFill::Declined,
+    }
 }

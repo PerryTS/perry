@@ -302,33 +302,9 @@ fn throw_require_module_not_found(specifier: &str, base: &std::path::Path) -> ! 
     let message = format!("Cannot find module '{specifier}'");
     let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
     crate::node_submodules::register_error_code_pub(msg, "MODULE_NOT_FOUND");
-    let error = crate::error::CoreError::error(msg);
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let error_handle = error.root(&scope);
-    let stack = crate::array::js_array_alloc_with_length(1);
-    let stack_handle = scope.root_raw_mut_ptr(stack);
-    let base_value = string_value(&base.to_string_lossy());
-    stack_handle.with_mut_ptr(|stack: *mut crate::array::ArrayHeader| {
-        crate::array::js_array_set_f64(stack, 0, base_value);
-    });
-    let stack_value = stack_handle.with_mut_ptr(|stack: *mut crate::array::ArrayHeader| {
-        f64::from_bits(JSValue::array_ptr(stack).bits())
-    });
-    {
-        let error_value = error_handle.value();
-        let error =
-            crate::value::js_nanbox_get_pointer(error_value) as *mut crate::object::ObjectHeader;
-        unsafe {
-            crate::object::exotic_expando::exotic_set_property(
-                error as usize,
-                crate::object::exotic_expando::ExoticKind::Error,
-                "requireStack",
-                stack_value,
-                error_value,
-            );
-        }
-    }
-    crate::exception::throw_core(error_handle.error())
+    let base = base.to_string_lossy();
+    let error = crate::error::CoreError::error(msg).with_own_string_array("requireStack", &[&base]);
+    crate::exception::throw_core(error)
 }
 
 fn throw_package_path_not_exported(specifier: &str) -> ! {
@@ -351,7 +327,7 @@ fn require_base_dir(closure: *const ClosureHeader) -> std::path::PathBuf {
 
 fn require_base_filename(closure: *const ClosureHeader) -> String {
     if closure.is_null() {
-        return std::env::current_dir()
+        return crate::agent_state::cwd()
             .unwrap_or_else(|_| std::path::PathBuf::from("."))
             .join("__perry_ambient.cjs")
             .to_string_lossy()
@@ -894,7 +870,13 @@ extern "C" fn require_thunk(
     }
 }
 
-extern "C" fn resolve_thunk(
+// `require.resolve(request, options)` and `require.resolve.paths(request)`
+// (the closures `make_require` installs) declare what their bodies do
+// (`%RequireResolve%`, `%RequireResolve%.paths`): a string check on the
+// request (`value_to_string`: a non-string throws, no program code runs),
+// then a string, or `null` / a fresh array of strings; a request that
+// does not resolve throws the runtime Error. Neither reads `this`.
+pub(crate) extern "C" fn resolve_thunk(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
     request: f64,
@@ -912,7 +894,7 @@ extern "C" fn resolve_thunk(
     }
 }
 
-extern "C" fn resolve_paths_thunk(
+pub(crate) extern "C" fn resolve_paths_thunk(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
     request: f64,
@@ -948,7 +930,7 @@ fn make_require(base: f64, main_value: f64) -> f64 {
     let base_handle = scope.root_nanbox_f64(base);
     let main_handle = scope.root_nanbox_f64(main_value);
     let (_, paths_value) = named_closure(
-        crate::fn_info!(resolve_paths_thunk, 1; with_declared(1), with_length(1)),
+        crate::fn_info!(#[realm(realm_decl! { "%RequireResolve%.paths", provider = closure, effects = { stores(fresh); returns(prim(null) | fresh(Array.prototype, elems = [prim(str)])) } })] export crate::module_require::resolve_paths_thunk, 1; with_declared(1), with_length(1)),
         1,
         "paths",
     );
@@ -959,7 +941,7 @@ fn make_require(base: f64, main_value: f64) -> f64 {
         base_handle.get_nanbox_f64(),
     );
     let (_, resolve_value) = named_closure(
-        crate::fn_info!(resolve_thunk, 2; with_declared(2), with_length(2)),
+        crate::fn_info!(#[realm(realm_decl! { "%RequireResolve%", provider = closure, effects = { stores(fresh); returns(prim(str)) } })] export crate::module_require::resolve_thunk, 2; with_declared(2), with_length(2)),
         2,
         "resolve",
     );
@@ -1157,7 +1139,7 @@ fn module_lookup_key(path: &str) -> String {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_path_init(path_ptr: *const u8, path_len: i64, init_addr: i64) {
     let slice = std::slice::from_raw_parts(path_ptr, path_len as usize);
-    let key = String::from_utf8_lossy(slice).into_owned();
+    let key = crate::install_root::resolve_bytes(slice, path_ptr).into_owned();
     if !MODULE_PATH_REGISTRY.with(|r| r.register_init(key.clone(), init_addr as usize)) {
         eprintln!("perry: rejected duplicate path-module initializer for canonical path {key}");
     }
@@ -1309,6 +1291,7 @@ pub unsafe extern "C" fn js_run_module_init_guarded(init_addr: i64, guard_addr: 
     let key = format!("\0module-init:{:x}", module_init_record_number(guard_addr));
     let outcome = MODULE_PATH_REGISTRY.with(|registry| {
         assert!(registry.register_init(key.clone(), init_addr as usize));
+        registry.note_init_guard(&key, guard_addr as usize);
         registry.require_with(&key, &run_path_initializer)
     });
     #[cfg(perry_gc_instruments)]
@@ -1332,6 +1315,15 @@ pub unsafe extern "C" fn js_run_module_init_guarded(init_addr: i64, guard_addr: 
             }
         }
     }
+}
+
+/// Embedder FFI: forget this heap's guarded module-init records whose guard
+/// global lies in `[begin, end)` (see `PathModuleRegistry::forget_guarded_inits_in`).
+/// Call only after restoring those guards' image state, with no module of
+/// that image running. Returns the number of records forgotten.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_module_registry_forget_guarded_inits_v1(begin: usize, end: usize) -> usize {
+    MODULE_PATH_REGISTRY.with(|registry| registry.forget_guarded_inits_in(begin, end))
 }
 
 fn directory_module_candidates(key: &str) -> Vec<String> {
@@ -1577,7 +1569,7 @@ pub extern "C" fn js_require_json_disk(specifier: f64) -> f64 {
 /// `MODULE_NOT_FOUND` error code.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_module_ambient_require() -> f64 {
-    let base = std::env::current_dir()
+    let base = crate::agent_state::cwd()
         .unwrap_or_else(|_| std::path::PathBuf::from("."))
         .join("__perry_ambient.cjs")
         .to_string_lossy()

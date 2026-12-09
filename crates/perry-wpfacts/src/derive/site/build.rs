@@ -225,6 +225,19 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
         } else {
             None
         };
+        let pure_read = !s.is_call && s.access == Access::Read && {
+            let all = element::with_copies(&copies, recvs);
+            let set = receiver_set(m, &all);
+            let dropped = all.iter().any(|&r| m.nodes[r as usize].dropped);
+            pure_read(m, s.key, &set.toks, set.prims, dropped)
+        };
+        // MAPMIXED: the Map arm of a call over Maps and ordinary objects.
+        let map_arm = s.is_call && !s.value_call && s.access == Access::Read && {
+            let all = element::with_copies(&copies, recvs);
+            let set = receiver_set(m, &all);
+            !all.iter().any(|&r| m.nodes[r as usize].dropped)
+                && super::map_arm::map_arm(m, &by_id, &runtime, s, &key, &set.toks, set.top_recv)
+        };
         // Observational only (the facts dump): the verdict of each function
         // copy holding the site (an inlined body is a copy of its own), so a
         // dump compares a copy with the same copy of another run. Never read
@@ -324,6 +337,8 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
             top,
             verdict,
             intrinsic_callee,
+            pure_read,
+            map_arm,
             fixed_shape,
             targets: t,
             target_fns,

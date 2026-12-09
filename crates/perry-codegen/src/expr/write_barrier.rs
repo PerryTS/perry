@@ -265,9 +265,9 @@ const GC_FLAG_ARENA_I8: &str = "2"; // 0x02
 /// `non_pointer_child_skips == 0`, because the pushed value genuinely *is* a
 /// heap pointer. The waste is entirely parent-side.
 ///
-/// ## The two clauses
+/// ## The clause
 ///
-/// The call is skipped only when BOTH are false.
+/// The call is skipped when the header test is false.
 ///
 /// 1. **`gc_flags & (GC_FLAG_TENURED | GC_FLAG_ARENA) != GC_FLAG_ARENA`** — the
 ///    remembered set keeps valid every word a minor can neither reclaim nor is
@@ -296,20 +296,13 @@ const GC_FLAG_ARENA_I8: &str = "2"; // 0x02
 ///      * `json_tape.rs` allocates through `arena_alloc_gc_old_born_tenured`.
 ///    The three sites that write the bit all OR it in; none masks it out.
 ///
-/// 2. **`PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT != 0`** — skipping the
-///    call also skips `barrier_child_prologue`'s
-///    `incremental_mark_barrier_value`, the insertion/SATB shading, which is
-///    NOT a generational question and must never be dropped while a cycle is
-///    live. A zero count *proves* this thread's
-///    `INCREMENTAL_MARK_BARRIER_VALID_PTRS` is null, because
-///    `incremental_mark_barrier_enable` increments the count BEFORE installing
-///    the thread-local, while disable clears the thread-local BEFORE
-///    decrementing the count. Birth color instead reads the per-thread live
-///    birth flags (including barrier-disabled build windows). Generated root
-///    stores themselves need no shade (#11929). This is an LLVM `monotonic`
-///    load (Rust `Relaxed`):
-///    the counter is authoritative state, not a publication fence for other
-///    memory.
+/// 2. **No cycle clause** (GCCONC slice 3, R-YOUNG-ROOT). While a cycle marks,
+///    a store into an untenured arena parent owes no SATB log: the snapshot
+///    pause covered the young space's contents
+///    (`perry-runtime gc::barrier::shade_young_root_region`), and a value
+///    stored into a young parent later was born after the snapshot or read
+///    from the snapshot graph, whose cuts the old parents log. No insertion
+///    shading exists any more, so the call would do nothing for such a parent.
 ///
 /// ## Why a live test and not a static claim
 ///
@@ -331,10 +324,17 @@ pub(crate) fn emit_parent_may_need_remembering_check(
     let gc_flags_ptr = blk.inttoptr(I64, &gc_flags_addr);
     let gc_flags = blk.load(I8, &gc_flags_ptr);
     let gate_bits = blk.and(I8, &gc_flags, GC_FLAG_TENURED_OR_ARENA_I8);
-    let is_tenured = blk.icmp_ne(I8, &gate_bits, GC_FLAG_ARENA_I8);
-    let active = blk.load_atomic_monotonic(I32, "@PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT", 4);
-    let incremental_active = blk.icmp_ne(I32, &active, "0");
-    blk.or(I1, &is_tenured, &incremental_active)
+    blk.icmp_ne(I8, &gate_bits, GC_FLAG_ARENA_I8)
+}
+
+/// GCCONC slice 3: "is some cycle marking?" — a plain load of the runtime's
+/// `PERRY_GC_SATB_MARKING` byte and a compare. A non-pointer store owes the
+/// barrier only then: it may drop a pointer the snapshot must keep. A plain
+/// load is enough: a cycle opens and closes only at a collection point, which
+/// is a call the load cannot be moved across.
+pub(crate) fn emit_satb_marking_check(blk: &mut LlBlock) -> String {
+    let flag = blk.load(I8, "@PERRY_GC_SATB_MARKING");
+    blk.icmp_ne(I8, &flag, "0")
 }
 
 /// #7511 — `js_write_barrier_slot` behind
@@ -380,9 +380,12 @@ pub(crate) fn emit_write_barrier_slot_generation_tested(
         // entry takes the raw handle and goes straight to the decoded barrier.
         // `parent_bits` is deliberately unused on this arm — it is the same
         // object, boxed or raw, and the raw handle is what the gate proved.
+        // The only caller is the array push: the parent is a GC_TYPE_ARRAY and
+        // the slot an inline element below capacity, so the array entry's
+        // insert asks only the child's generation.
         let _ = parent_bits;
         blk.call_void(
-            "js_write_barrier_slot_validated_parent",
+            "js_write_barrier_slot_array_element",
             &[(I64, parent_handle), (I64, slot_addr), (I64, child_bits)],
         );
         blk.br(&done_label);
@@ -437,6 +440,17 @@ pub(crate) fn emit_write_barrier_slot_generation_tested(
 ///
 /// `parent_handle` must be a validated, non-forwarded GC user pointer — see
 /// [`emit_parent_may_need_remembering_check`].
+///
+/// ## GCCONC slice 3: `SlotStore::Overwrite` puts the barrier BEFORE the store
+///
+/// The runtime entry logs the word the slot holds (SATB), so an overwrite's
+/// caller emits this first and its slot store after, in the continuation
+/// every path reaches. A number can drop a pointer too, so the value test's
+/// false edge goes to the numeric arm ([`emit_satb_numeric_arm`]): the
+/// marking byte, then the same parent gate, into the same barrier block.
+/// `SlotStore::Init` (a fresh object's field, a slot above the array's length)
+/// drops nothing the snapshot holds: no numeric arm, and the caller may store
+/// first.
 pub(crate) fn emit_write_barrier_slot_value_and_generation_tested(
     ctx: &mut FnCtx<'_>,
     parent_handle: &str,
@@ -444,6 +458,7 @@ pub(crate) fn emit_write_barrier_slot_value_and_generation_tested(
     slot_addr: &str,
     child_bits: &str,
     stem: &str,
+    store: SlotStore,
 ) {
     if static_child() {
         return;
@@ -454,19 +469,32 @@ pub(crate) fn emit_write_barrier_slot_value_and_generation_tested(
     let generation_idx = ctx.new_block(&format!("{}.barrier.maybe", stem));
     let barrier_idx = ctx.new_block(&format!("{}.barrier", stem));
     let done_idx = ctx.new_block(&format!("{}.barrier.done", stem));
+    let numeric_idx =
+        (store == SlotStore::Overwrite).then(|| ctx.new_block(&format!("{stem}.satb_numeric")));
     let generation_label = ctx.block_label(generation_idx);
     let barrier_label = ctx.block_label(barrier_idx);
     let done_label = ctx.block_label(done_idx);
+    let not_pointer_label = numeric_idx.map_or(done_label.clone(), |idx| ctx.block_label(idx));
     {
         let blk = ctx.block();
         let may_carry = emit_may_carry_heap_pointer_check(blk, child_bits);
-        blk.cond_br(&may_carry, &generation_label, &done_label);
+        blk.cond_br(&may_carry, &generation_label, &not_pointer_label);
     }
     ctx.current_block = generation_idx;
     {
         let blk = ctx.block();
         let needed = emit_parent_may_need_remembering_check(blk, parent_handle);
         blk.cond_br(&needed, &barrier_label, &done_label);
+    }
+    if let Some(numeric_idx) = numeric_idx {
+        emit_satb_numeric_arm(
+            ctx,
+            numeric_idx,
+            parent_handle,
+            &barrier_label,
+            &done_label,
+            stem,
+        );
     }
     ctx.current_block = barrier_idx;
     {
@@ -477,6 +505,86 @@ pub(crate) fn emit_write_barrier_slot_value_and_generation_tested(
         // `parent_bits` is deliberately unused on this arm — it is the same
         // object, boxed or raw, and the raw handle is what the gate proved.
         let _ = parent_bits;
+        blk.call_void(
+            "js_write_barrier_slot_validated_parent",
+            &[(I64, parent_handle), (I64, slot_addr), (I64, child_bits)],
+        );
+        blk.br(&done_label);
+    }
+    ctx.current_block = done_idx;
+}
+
+/// What the slot held before the store, for the SATB log (GCCONC slice 3).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SlotStore {
+    /// The slot holds a live value the store drops: the barrier runs first.
+    Overwrite,
+    /// The slot holds nothing the snapshot reaches (a fresh object's field, a
+    /// slot at or above the array's length).
+    Init,
+}
+
+/// GCCONC slice 3: the numeric arm of a pre-store barrier, emitted into
+/// `numeric_idx`. A store whose value carries no heap pointer owes the
+/// barrier only while a cycle marks (it may drop a pointer the snapshot
+/// holds): `@PERRY_GC_SATB_MARKING != 0` into `<stem>.satb_numeric.gate`,
+/// which asks the parent's generation question and enters the same barrier
+/// block. While no cycle marks this is the owner-approved +2 instructions.
+fn emit_satb_numeric_arm(
+    ctx: &mut FnCtx<'_>,
+    numeric_idx: usize,
+    parent_handle: &str,
+    barrier_label: &str,
+    done_label: &str,
+    stem: &str,
+) {
+    ctx.current_block = numeric_idx;
+    let gate_idx = ctx.new_block(&format!("{stem}.satb_numeric.gate"));
+    let gate_label = ctx.block_label(gate_idx);
+    {
+        let blk = ctx.block();
+        let marking = emit_satb_marking_check(blk);
+        blk.cond_br(&marking, &gate_label, done_label);
+    }
+    ctx.current_block = gate_idx;
+    let blk = ctx.block();
+    let needed = emit_parent_may_need_remembering_check(blk, parent_handle);
+    blk.cond_br(&needed, barrier_label, done_label);
+}
+
+/// GCCONC slice 3: the pre-store barrier of an overwrite whose VALUE carries
+/// no heap pointer by construction (a number into a slot not proven
+/// pointer-free): only the numeric arm. Labels `<stem>.satb_numeric`,
+/// `<stem>.barrier`, `<stem>.barrier.done`; on return `ctx.current_block` is
+/// the continuation, where the caller stores.
+pub(crate) fn emit_satb_numeric_overwrite_barrier(
+    ctx: &mut FnCtx<'_>,
+    parent_handle: &str,
+    slot_addr: &str,
+    child_bits: &str,
+    stem: &str,
+) {
+    if static_child() || !crate::codegen::write_barriers_enabled() {
+        return;
+    }
+    let numeric_idx = ctx.new_block(&format!("{stem}.satb_numeric"));
+    let barrier_idx = ctx.new_block(&format!("{stem}.barrier"));
+    let done_idx = ctx.new_block(&format!("{stem}.barrier.done"));
+    let numeric_label = ctx.block_label(numeric_idx);
+    let barrier_label = ctx.block_label(barrier_idx);
+    let done_label = ctx.block_label(done_idx);
+    ctx.block().br(&numeric_label);
+    emit_satb_numeric_arm(
+        ctx,
+        numeric_idx,
+        parent_handle,
+        &barrier_label,
+        &done_label,
+        stem,
+    );
+    ctx.current_block = barrier_idx;
+    {
+        let blk = ctx.block();
         blk.call_void(
             "js_write_barrier_slot_validated_parent",
             &[(I64, parent_handle), (I64, slot_addr), (I64, child_bits)],
@@ -626,9 +734,9 @@ pub(crate) fn emit_layout_note_slot_aware_on_block(
 /// `emit_jsvalue_slot_store_pointer_tested` (new-value only, for class fields
 /// under a conforming layout) is not usable here.
 ///
-/// The addref and the write barrier ride inside the same arm: both are no-ops
-/// unless the NEW value is pointer-bearing, so an arm entered whenever EITHER
-/// is pointer-bearing is a superset of what they need.
+/// The write barrier rides inside the same arm: it is a no-op unless the NEW
+/// value is pointer-bearing, so an arm entered whenever EITHER is
+/// pointer-bearing is a superset of what it needs.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_scalar_aware_store_gated_on_pointerness(
     ctx: &mut FnCtx<'_>,
@@ -636,7 +744,6 @@ pub(crate) fn emit_scalar_aware_store_gated_on_pointerness(
     value_double: &str,
     layout_parent_bits: &str,
     slot_index: &str,
-    string_addref_needed: bool,
     layout_note_needed: bool,
     barrier_parent_bits: &str,
     slot_addr: &str,
@@ -658,10 +765,10 @@ pub(crate) fn emit_scalar_aware_store_gated_on_pointerness(
     // born `GC_LAYOUT_POINTER_FREE`, and the note is the only thing that takes
     // it out of that state when a pointer is stored. The caller that emits the
     // barrier itself (`index.rs`'s in-bounds arm) passes no barrier here, so
-    // returning early on "no addref, no barrier" dropped the note: the
+    // returning early on "no barrier" dropped the note: the
     // collector then skipped the slot and `a = [undefined]; a[0] = f` read a
     // stale pointer after the next scavenge.
-    if !string_addref_needed && !layout_note_needed && !write_barrier_emitted {
+    if !layout_note_needed && !write_barrier_emitted {
         return value_bits;
     }
     let book_idx = ctx.new_block(&format!("{stem}.gc_bookkeeping"));
@@ -678,9 +785,6 @@ pub(crate) fn emit_scalar_aware_store_gated_on_pointerness(
     ctx.current_block = book_idx;
     {
         let blk = ctx.block();
-        if string_addref_needed {
-            blk.call_void("js_string_addref_if_heap_string", &[(DOUBLE, value_double)]);
-        }
         if layout_note_needed {
             emit_layout_note_slot_aware_on_block(
                 blk,
@@ -779,7 +883,6 @@ pub(crate) fn emit_jsvalue_slot_store_on_block(
         layout_parent_bits,
         slot_index,
         layout_note_needed,
-        layout_note_needed,
         barrier_parent_bits,
         slot_addr,
         write_barrier_needed,
@@ -788,53 +891,8 @@ pub(crate) fn emit_jsvalue_slot_store_on_block(
     )
 }
 
-/// As [`emit_jsvalue_slot_store_on_block`], but with the string-addref demote
-/// and the GC layout note gated **independently** (Phase 4b.1).
-///
-/// The two calls answer different questions and are provably dead under
-/// different conditions: the addref is a no-op unless the value is a heap
-/// `STRING_TAG` string, while the note is a no-op when the slot's mask class is
-/// already fixed. Class-field stores on a shape-proven receiver can retire one
-/// without the other — e.g. `Foo`-typed field ← `LocalGet` elides the note
-/// (pointer-masked slot) but must keep the addref (the local could hold a
-/// uniquely-owned string that a later `+=` would rewrite in place).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn emit_jsvalue_slot_store_with_flags_on_block(
-    blk: &mut LlBlock,
-    slot_ptr: &str,
-    value_double: &str,
-    layout_parent_bits: &str,
-    slot_index: &str,
-    string_addref_needed: bool,
-    layout_note_needed: bool,
-    barrier_parent_bits: &str,
-    slot_addr: &str,
-    write_barrier_needed: bool,
-) -> Option<String> {
-    emit_jsvalue_slot_store_on_block_inner(
-        blk,
-        slot_ptr,
-        value_double,
-        layout_parent_bits,
-        slot_index,
-        string_addref_needed,
-        layout_note_needed,
-        barrier_parent_bits,
-        slot_addr,
-        write_barrier_needed,
-        false,
-        None,
-    )
-}
-
-/// As [`emit_jsvalue_slot_store_on_block`] with a caller-supplied `value_bits`,
-/// and — like [`emit_jsvalue_slot_store_with_flags_on_block`] — with the
-/// string-addref demote gated INDEPENDENTLY of the layout note.
-///
-/// The array push (#7469) needs both halves at once: it can retire the layout
-/// note on a header-proven all-pointer array while the pushed value is a
-/// `new C()` whose constructor return override could still make it a
-/// uniquely-owned heap string.
+/// As [`emit_jsvalue_slot_store_on_block`] with a caller-supplied `value_bits`
+/// (the array push, #7469).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_jsvalue_slot_store_with_value_bits_on_block(
     blk: &mut LlBlock,
@@ -843,7 +901,6 @@ pub(crate) fn emit_jsvalue_slot_store_with_value_bits_on_block(
     value_bits: &str,
     layout_parent_bits: &str,
     slot_index: &str,
-    string_addref_needed: bool,
     layout_note_needed: bool,
     barrier_parent_bits: &str,
     slot_addr: &str,
@@ -855,7 +912,6 @@ pub(crate) fn emit_jsvalue_slot_store_with_value_bits_on_block(
         value_double,
         layout_parent_bits,
         slot_index,
-        string_addref_needed,
         layout_note_needed,
         barrier_parent_bits,
         slot_addr,
@@ -895,7 +951,6 @@ pub(crate) fn emit_jsvalue_slot_store_scalar_aware_on_block(
         layout_parent_bits,
         slot_index,
         layout_note_needed,
-        layout_note_needed,
         barrier_parent_bits,
         slot_addr,
         write_barrier_needed,
@@ -908,11 +963,8 @@ pub(crate) fn emit_jsvalue_slot_store_scalar_aware_on_block(
 /// loads the slot's previous value, writes the new one through the shared
 /// (audited) store, and returns `(value_bits, old_bits)` so the caller can
 /// decide inline whether the runtime note would act at all before calling it.
-/// The caller owns the note, the barrier AND the string-addref demote, which it
-/// must emit (the guarded array store uses
-/// `helpers::emit_string_addref_if_heap_string`, which tests `STRING_TAG`
-/// inline so a Number never reaches the call).
-pub(crate) fn emit_jsvalue_slot_store_deferred_layout_note_without_addref_on_block(
+/// The caller owns the note and the barrier.
+pub(crate) fn emit_jsvalue_slot_store_deferred_layout_note_on_block(
     blk: &mut LlBlock,
     slot_ptr: &str,
     value_double: &str,
@@ -925,7 +977,6 @@ pub(crate) fn emit_jsvalue_slot_store_deferred_layout_note_without_addref_on_blo
         value_double,
         "",
         "",
-        false,
         false,
         "",
         "",
@@ -1017,15 +1068,14 @@ pub(crate) fn emit_layout_pointer_bearing_check(blk: &mut LlBlock, value_bits: &
     blk.select(I1, &tagged, I1, &payload_nonzero, &bare)
 }
 
-/// Class-field JSValue slot store. A live pointer test gates the string alias
-/// demotion and write barrier; object tracing derives its layout from ShapeId.
+/// Class-field JSValue slot store. A live pointer test gates the write
+/// barrier; object tracing derives its layout from ShapeId.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_jsvalue_slot_store_pointer_tested(
     ctx: &mut FnCtx<'_>,
     slot_ptr: &str,
     value_double: &str,
     layout_parent_bits: &str,
-    string_addref_needed: bool,
     barrier_parent_bits: &str,
     slot_addr: &str,
     write_barrier_needed: bool,
@@ -1036,7 +1086,6 @@ pub(crate) fn emit_jsvalue_slot_store_pointer_tested(
         slot_ptr,
         value_double,
         layout_parent_bits,
-        string_addref_needed,
         barrier_parent_bits,
         slot_addr,
         write_barrier_needed,
@@ -1056,20 +1105,12 @@ pub(crate) fn emit_jsvalue_slot_store_pointer_tested_known(
     slot_ptr: &str,
     value_double: &str,
     layout_parent_bits: &str,
-    string_addref_needed: bool,
     barrier_parent_bits: &str,
     slot_addr: &str,
     write_barrier_needed: bool,
     stem: &str,
     value_is_heap_pointer: bool,
 ) -> Option<String> {
-    {
-        let blk = ctx.block();
-        // GC_STORE_AUDIT(BARRIERED): the slot write itself is unconditional;
-        // the barrier below is guarded only by a live test that the stored
-        // bits carry no heap pointer, which is the barrier's own first test.
-        blk.store(DOUBLE, value_double, slot_ptr);
-    }
     // `emit_write_barrier_slot_on_block` emits nothing when barrier emission is
     // compile-time disabled, so counting `write_barrier_needed` alone would put
     // a predicate, a `cond_br` and two blocks around an arm holding only a
@@ -1082,7 +1123,10 @@ pub(crate) fn emit_jsvalue_slot_store_pointer_tested_known(
     let write_barrier_emitted = write_barrier_needed
         && crate::codegen::write_barriers_enabled()
         && !(static_child() && super::literal_strings::enabled());
-    if !string_addref_needed && !write_barrier_emitted {
+    if !write_barrier_emitted {
+        // GC_STORE_AUDIT(POINTER_FREE): the value carries no heap pointer (its numeric
+        // arm, if owed, ran before), or barriers are compiled out; no barrier here.
+        ctx.block().store(DOUBLE, value_double, slot_ptr);
         return None;
     }
     let value_bits = ctx.block().bitcast_double_to_i64(value_double);
@@ -1090,23 +1134,27 @@ pub(crate) fn emit_jsvalue_slot_store_pointer_tested_known(
     let done_idx = ctx.new_block(&format!("{stem}.gc_bookkeeping.done"));
     let bookkeeping_label = ctx.block_label(bookkeeping_idx);
     let done_label = ctx.block_label(done_idx);
+    // GCCONC slice 3: the barrier runs BEFORE the store, so the slot still holds
+    // the word the store drops (the SATB log). A number can drop a pointer too:
+    // while a cycle marks, the non-pointer arm also takes the barrier
+    // (`emit_satb_marking_check`, +2 instructions while no cycle marks).
+    let numeric_idx = (write_barrier_emitted && !value_is_heap_pointer)
+        .then(|| ctx.new_block(&format!("{stem}.satb_numeric")));
+    let not_pointer_label = match numeric_idx {
+        Some(idx) => ctx.block_label(idx),
+        None => done_label.clone(),
+    };
     {
         let blk = ctx.block();
         if value_is_heap_pointer {
             blk.br(&bookkeeping_label);
         } else {
             let may_carry_pointer = emit_may_carry_heap_pointer_check(blk, &value_bits);
-            blk.cond_br(&may_carry_pointer, &bookkeeping_label, &done_label);
+            blk.cond_br(&may_carry_pointer, &bookkeeping_label, &not_pointer_label);
         }
     }
     ctx.current_block = bookkeeping_idx;
     {
-        let blk = ctx.block();
-        if string_addref_needed {
-            blk.call_void("js_string_addref_if_heap_string", &[(DOUBLE, value_double)]);
-        }
-    }
-    if write_barrier_emitted {
         // #7871: the parent's half. `layout_parent_bits` is the receiver's
         // validated, non-forwarded GC USER POINTER — the conforming check above
         // dereferences it at `-6`, and `emit_layout_note_slot_on_block` decodes
@@ -1123,16 +1171,28 @@ pub(crate) fn emit_jsvalue_slot_store_pointer_tested_known(
             let needed = emit_parent_may_need_remembering_check(blk, layout_parent_bits);
             blk.cond_br(&needed, &barrier_label, &done_label);
         }
+        if let Some(numeric_idx) = numeric_idx {
+            emit_satb_numeric_arm(
+                ctx,
+                numeric_idx,
+                layout_parent_bits,
+                &barrier_label,
+                &done_label,
+                stem,
+            );
+        }
         ctx.current_block = barrier_idx;
         {
             let blk = ctx.block();
             emit_write_barrier_slot_on_block(blk, barrier_parent_bits, slot_addr, &value_bits);
             blk.br(&done_label);
         }
-    } else {
-        ctx.block().br(&done_label);
     }
     ctx.current_block = done_idx;
+    // GC_STORE_AUDIT(BARRIERED): the slot write itself is unconditional; the
+    // barrier above ran first unless the stored bits carry no heap pointer and
+    // no cycle marks.
+    ctx.block().store(DOUBLE, value_double, slot_ptr);
     Some(value_bits)
 }
 
@@ -1143,7 +1203,6 @@ fn emit_jsvalue_slot_store_on_block_inner(
     value_double: &str,
     layout_parent_bits: &str,
     slot_index: &str,
-    string_addref_needed: bool,
     layout_note_needed: bool,
     barrier_parent_bits: &str,
     slot_addr: &str,
@@ -1161,28 +1220,23 @@ fn emit_jsvalue_slot_store_on_block_inner(
     } else {
         None
     };
+    let value_bits = (layout_note_needed || write_barrier_needed).then(|| {
+        value_bits_override
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| blk.bitcast_double_to_i64(value_double))
+    });
+    // GCCONC slice 3: the barrier runs before the store so the runtime entry
+    // reads the word the store drops (SATB). It is a GC leaf; its remembered
+    // half reads only the slot's address, so the order is otherwise free.
+    if write_barrier_needed {
+        let bits = value_bits.as_deref().expect("value bits for the barrier");
+        emit_write_barrier_slot_on_block(blk, barrier_parent_bits, slot_addr, bits);
+    }
     // GC_STORE_AUDIT(BARRIERED): generated heap JSValue stores route through this shared emitter.
     blk.store(DOUBLE, value_double, slot_ptr);
-    // A uniquely-owned (refcount==1) string written into this slot now aliases
-    // it — demote it to shared so a later in-place `+=` on the source local
-    // allocates fresh instead of mutating the stored element. This is the inline
-    // codegen choke point the runtime store functions (`js_array_push_f64`, …)
-    // are bypassed for on the fast paths. Tag-checked at runtime (a no-op for
-    // SSO / non-string), and only emitted when the value can be a heap string
-    // (`string_addref_needed`), so numeric stores pay nothing. Most callers tie
-    // that to `layout_note_needed`; Phase 4b.1's class-field store gates it
-    // separately, because a pointer-masked slot can retire the note while the
-    // stored value can still be a uniquely-owned string. Mirrors the
-    // object-field demote in `runtime_store_jsvalue_slot` (#5533).
-    if string_addref_needed {
-        blk.call_void("js_string_addref_if_heap_string", &[(DOUBLE, value_double)]);
-    }
-    if !layout_note_needed && !write_barrier_needed {
+    let Some(value_bits) = value_bits else {
         return None;
-    }
-    let value_bits = value_bits_override
-        .map(ToOwned::to_owned)
-        .unwrap_or_else(|| blk.bitcast_double_to_i64(value_double));
+    };
     if layout_note_needed {
         match old_bits.as_deref() {
             // Same-classification overwrites leave the GC slot mask unchanged.
@@ -1200,9 +1254,6 @@ fn emit_jsvalue_slot_store_on_block_inner(
                 emit_layout_note_slot_on_block(blk, layout_parent_bits, slot_index, &value_bits)
             }
         }
-    }
-    if write_barrier_needed {
-        emit_write_barrier_slot_on_block(blk, barrier_parent_bits, slot_addr, &value_bits);
     }
     Some(value_bits)
 }

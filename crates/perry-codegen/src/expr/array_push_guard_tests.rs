@@ -31,7 +31,7 @@ use perry_hir::{
 /// The block that exists only when the #7839 guard was emitted.
 const GUARD_BLOCK: &str = "apush.gc_bookkeeping";
 const NOTE_CALL: &str = "call void @js_gc_note_slot_layout(";
-const ADDREF_CALL: &str = "call void @js_string_addref_if_heap_string(";
+const HELD_MARK_CALL: &str = "call void @js_string_addref_if_heap_string(";
 const NUMERIC_NOTE_CALL: &str = "call void @js_array_note_numeric_write(";
 /// `ARRAY_PUSH_NUMERIC_CLEAN_I16` as it appears in the `nofwd` admission test.
 const WIDENED_ADMISSION_MASK: &str = "14343";
@@ -78,10 +78,12 @@ fn ir_opts() -> CompileOptions {
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
         imported_func_synthetic_arguments: std::collections::HashSet::new(),
+        imported_func_rest_and_arguments: std::collections::HashSet::new(),
         imported_func_return_types: std::collections::HashMap::new(),
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         program_has_worker: false,
         program_has_thread_agents: false,
         needs_stdlib: false,
@@ -182,7 +184,8 @@ fn push_module(elem: Type, value: Expr, classes: Vec<Class>) -> Module {
         }],
         return_type: Type::Void,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: ARRAY_ID,
                 name: "keep".to_string(),
@@ -191,7 +194,8 @@ fn push_module(elem: Type, value: Expr, classes: Vec<Class>) -> Module {
                 init: Some(Expr::Array(Vec::new(), None)),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let { lexical: false,
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: COUNTER_ID,
                     name: "j".to_string(),
@@ -324,10 +328,6 @@ fn a_numeric_push_moves_its_gc_bookkeeping_behind_one_live_test() {
         !inbounds.contains(NOTE_CALL),
         "js_gc_note_slot_layout is still on the inline fast path:\n{inbounds}"
     );
-    assert!(
-        !inbounds.contains(ADDREF_CALL),
-        "js_string_addref_if_heap_string is still on the inline fast path:\n{inbounds}"
-    );
     // The array's half of the proof: the `nofwd` admission test must have
     // widened, or an element-shape-proven / all-pointer / typed-descriptor
     // array would reach the inline store and silently skip the note it needs.
@@ -352,10 +352,9 @@ fn the_guarded_arm_still_reaches_every_call_it_moved() {
         "the layout note was ELIDED rather than guarded — a pointer reaching \
          this push would strand a live child:\n{ir}"
     );
-    assert!(
-        ir.contains(ADDREF_CALL),
-        "the string addref was ELIDED rather than guarded:\n{ir}"
-    );
+    // A push never marks its value held (the compiled read of an append
+    // target does).
+    assert!(!ir.contains(HELD_MARK_CALL), "{ir}");
 }
 
 #[test]
@@ -398,7 +397,7 @@ fn a_dynamic_push_consumes_a_live_all_pointer_array_proof() {
         "the guard does not test the live value's exact POINTER_TAG:\n{inbounds}"
     );
     assert!(
-        ir.contains(NOTE_CALL) && ir.contains(ADDREF_CALL) && ir.contains(NUMERIC_NOTE_CALL),
+        ir.contains(NOTE_CALL) && ir.contains(NUMERIC_NOTE_CALL),
         "the proof-miss arm must retain every generic bookkeeping call:\n{ir}"
     );
 }
@@ -562,7 +561,8 @@ fn field_push_module(field_writeback: Option<String>) -> Module {
         params: Vec::new(),
         return_type: Type::Void,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: RECV_ID,
                 name: "__push_recv".to_string(),
@@ -847,7 +847,8 @@ fn class_field_push_checks_method_before_shared_argument_and_calls_builtin() {
 fn private_module_init_field_receiver_does_not_repeat_lookup_after_argument() {
     let mut module = Module::new("class_field_push_init.ts");
     module.init = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "__field_push_receiver".into(),

@@ -18,7 +18,8 @@ const Y: u32 = 2;
 const R: u32 = 3;
 
 fn let_any(id: u32, name: &str, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -123,6 +124,7 @@ fn module_ir(module_name: &str, functions: Vec<Function>) -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     String::from_utf8(compile_module(&module, opts).expect("module compiles"))
@@ -431,6 +433,7 @@ fn module_global_increment_uses_final_remark_instead_of_root_shading() {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     let ir = String::from_utf8(compile_module(&module, opts).expect("module compiles"))

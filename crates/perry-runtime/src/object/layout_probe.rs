@@ -361,6 +361,19 @@ static COLOUR_SLOTS: [std::cell::Cell<u32>; 127] = [const { std::cell::Cell::new
 #[thread_local]
 static COLOUR_BY_HASH: [std::cell::Cell<u8>; 256] = [const { std::cell::Cell::new(0) }; 256];
 
+#[cfg(feature = "external-gc")]
+pub(crate) fn reset_native_atom_colours() {
+    for entry in &COLOUR_ATOMS {
+        entry.set(0);
+    }
+    for entry in &COLOUR_SLOTS {
+        entry.set(0);
+    }
+    for entry in &COLOUR_BY_HASH {
+        entry.set(0);
+    }
+}
+
 /// Colour this agent's atoms of the program's coloured keys (object model
 /// step 5, case 2c). Runs once per agent with the static atom seeds, before
 /// any key list is built from user code.
@@ -1908,6 +1921,7 @@ unsafe fn probe_set_table_barrier(
     address: *mut u64,
     bits: u64,
 ) -> i32 {
+    crate::gc::satb_pre_store(address as *const u64);
     // GC_STORE_AUDIT(BARRIERED): the table owns this value word.
     *address = bits;
     crate::gc::runtime_write_barrier_slot(t as usize, address as usize, bits);
@@ -2028,6 +2042,9 @@ pub(crate) unsafe fn own_set(
                 && crate::gc::barrier_scalar_child_skips(bits)
             {
                 if let Some(address) = crate::object::overflow::own_writable_value(t, i) {
+                    // GCCONC slice 3: the value word may hold a pointer the
+                    // snapshot reaches, which the scalar drops.
+                    crate::gc::satb_pre_store(address);
                     // GC_STORE_AUDIT(POINTER_FREE): a scalar word the barrier skips; the table owns this value word.
                     *address = bits;
                     return OwnSet::Stored;
@@ -2092,6 +2109,11 @@ unsafe fn own_slot_hit(
     if bits & 0x7ff0_0000_0000_0000 != 0x7ff0_0000_0000_0000
         && rep != crate::object::field_rep::REP_SPECIAL
     {
+        // GCCONC slice 3: an `Any` slot may hold a pointer the snapshot
+        // reaches, which the number drops (an `F64` lane holds a raw double).
+        if rep == crate::object::field_rep::REP_ANY {
+            crate::gc::satb_pre_store(address);
+        }
         // GC_STORE_AUDIT(POINTER_FREE): a canonical finite Number.
         address.write(bits);
         return OwnSet::Stored;
@@ -2184,12 +2206,14 @@ unsafe fn own_store_slot(
 }
 
 /// The static-key store site's out-of-line path
-/// (`expr/put_value_store_ic.rs`): the store probe ([`perry_probe_set`]),
-/// and when it declines, the complete strict-aware `[[Set]]`
-/// (`js_put_value_set`, the receiver being the target). Returns the
-/// assignment's value: `value` after a probe store, else the `[[Set]]`'s
-/// re-read of it from its own root. May collect (the `[[Set]]` runs
-/// setters and adds keys), so it is the site's one statepoint.
+/// (`expr/put_value_store_ic.rs`): the store probe ([`perry_probe_set`]);
+/// an add the probe proved but left only for the spill growth
+/// ([`write::ADD_GROW`]) is completed here ([`store_grown`]); when it
+/// declines, the complete strict-aware `[[Set]]` (`js_put_value_set`, the
+/// receiver being the target). Returns the assignment's value: `value`
+/// after a probe store, else the re-read of it from a root. May collect
+/// (the spill growth, the `[[Set]]`'s setters and adds), so it is the site's
+/// one statepoint.
 ///
 /// # Safety
 /// As for [`perry_probe_set`].
@@ -2205,6 +2229,7 @@ pub unsafe extern "C" fn perry_store_or_put(
     match perry_probe_set(dir, obj_bits, key_bits, hash, value) {
         1 => value,
         write::ADD_INTERCEPTED => store_intercepted(obj_bits, key_bits, value, strict),
+        write::ADD_GROW => store_grown(obj_bits, key_bits, value, strict),
         _ => {
             let obj = f64::from_bits(obj_bits);
             crate::object::property_ops::put_value::js_put_value_set(
@@ -2216,6 +2241,39 @@ pub unsafe extern "C" fn perry_store_or_put(
             )
         }
     }
+}
+
+/// [`perry_store_or_put`] for an add the probe proved ([`write::ADD_GROW`]:
+/// the receiver is an extensible ordinary object whose complete own list
+/// proves the key, an interned atom, absent, and nothing on its prototype
+/// chain intercepts the add) whose canonical key-add edge places the key
+/// past the receiver's inline slots. The same edge's transition, with the
+/// spill grown for its slot (`object_set_field_by_name_transition_chain_proven_value`,
+/// which re-checks the receiver and the edge and allocates only after both
+/// hold). Its decline changed nothing and allocated nothing, so the complete
+/// `[[Set]]` runs on the operands as they came.
+#[inline(never)]
+unsafe fn store_grown(obj_bits: u64, key_bits: u64, value: f64, strict: i32) -> f64 {
+    let obj = (obj_bits & POINTER_MASK) as usize as *mut ObjectHeader;
+    let key = (key_bits & POINTER_MASK) as *const crate::StringHeader;
+    crate::object::builtin_proto::note_write(
+        obj,
+        crate::object::builtin_proto::Mutation::Add(crate::object::builtin_proto::Key::Str(key)),
+        "probe add",
+    );
+    if let Some(stored) = crate::object::object_set_field_by_name_transition_chain_proven_value(
+        obj, key, value, &mut None,
+    ) {
+        return stored;
+    }
+    let obj = f64::from_bits(obj_bits);
+    crate::object::property_ops::put_value::js_put_value_set(
+        obj,
+        f64::from_bits(key_bits),
+        value,
+        obj,
+        strict,
+    )
 }
 
 /// [`perry_store_or_put`] for a store the probe found intercepted
@@ -2422,7 +2480,9 @@ pub(crate) unsafe fn canonical_key_for_read(bits: u64) -> Option<(u64, u64)> {
 pub use computed::perry_probe_get_keyed;
 pub use computed::perry_probe_get_value;
 pub(crate) use computed::probe_set_keyed;
-pub(crate) use computed::{in_keyed_leaf, in_keyed_miss};
+pub(crate) use computed::{
+    in_keyed_leaf, in_keyed_miss, keyed_own_slot, keyed_presence_key, keyed_presence_leaf,
+};
 pub(crate) use computed::{
     keyed_add_admitted, keyed_leaf, keyed_overflow_append, probe_store_atom, probe_store_keyed,
     probe_store_keyed_complete, store_key_mintable, table_add_admitted, table_append, KeyedStore,
@@ -2496,6 +2556,10 @@ mod symbol_store_tests;
 #[cfg(test)]
 #[path = "layout_probe_i32_tests.rs"]
 mod i32_tests;
+
+#[cfg(test)]
+#[path = "layout_probe_grow_tests.rs"]
+mod grow_tests;
 
 /// The live inline slot count of record `r` (a live shape record).
 #[inline(always)]

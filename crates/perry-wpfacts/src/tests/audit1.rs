@@ -350,34 +350,76 @@ fn audit1_u5_keep_user_data_descriptor() {
 /// U8 gaps: `Object.assign(B, src)` does Set(B, key, v) for each own enumerable key of `src`
 /// (20.1.2.1); a key that may be `"__proto__"` runs the setter (B.2.2.1.2) and relinks class B:
 /// `new D()` then constructs through the new parent, so `b.x` is not the field of A alone.
-fn u8_gap(maker: &str) -> (Vec<String>, Vec<String>) {
-    let src = format!("class A {{ x: any = {{ zz: 1 }}; }}\nclass C {{}}\nclass B extends A {{}}\nclass D extends B {{}}\nconst go = () => {{ const b: any = new D(); b.x.zz; }};\nconst k: any = String(g());\n{maker}\ngo();\n");
+/// The key is an unknown String (`String(process.argv[2])`; Node with argv `__proto__`).
+const ARGV_KEY: &str = "String(process.argv[2])";
+fn u8_gap(key: &str, maker: &str) -> (Vec<String>, Vec<String>) {
+    let src = format!("class A {{ x: any = {{ zz: 1 }}; }}\nclass C {{}}\nclass B extends A {{}}\nclass D extends B {{}}\nconst go = () => {{ const b: any = new D(); b.x.zz; }};\nconst k: any = {key};\n{maker}\ngo();\n");
     (v(&src, "x", false), v(&src, "zz", false))
 }
-/// (a) `JSON.parse` makes own keys by CreateDataProperty (25.5.1), any string of the text.
-#[test]
-fn audit1_u8_json() {
-    let (x, z) = u8_gap("Object.assign(B, JSON.parse(k));");
+fn u8_relinked(maker: &str) {
+    let (x, z) = u8_gap(ARGV_KEY, maker);
     assert!(
         !has(&x, "T0Mono") && !has(&z, "T0Mono"),
-        "B may be relinked to a JSON object: {x:?} {z:?}"
+        "B may be relinked to C (Node, argv __proto__: x undefined): {maker}: {x:?} {z:?}"
     );
+}
+/// (a) KEEP: `JSON.parse` makes own keys by CreateDataProperty (25.5.1), but a computed key is
+/// never taken to be `__proto__` (DEC 217(b); owner 12-08: JSON-enumerated keys not exempt), and
+/// a JSON value is never a constructor: a relinked B makes `new D()` throw in `super()`
+/// (GetSuperConstructor, IsConstructor false) before `b.x` is read.
+#[test]
+fn audit1_u8_json() {
+    let (x, _) = u8_gap(ARGV_KEY, "Object.assign(B, JSON.parse(k));");
+    assert!(has(&x, "T0Mono"), "{x:?}");
 }
 /// (b) `Object.fromEntries` (20.1.2.7) CreateDataPropertyOrThrow under the entry key.
 #[test]
 fn audit1_u8_from_entries() {
-    let (x, z) = u8_gap("Object.assign(B, Object.fromEntries([[k, C]]));");
-    assert!(
-        !has(&x, "T0Mono") && !has(&z, "T0Mono"),
-        "B may be relinked to C: {x:?} {z:?}"
-    );
+    u8_relinked("Object.assign(B, Object.fromEntries([[k, C]]));");
 }
-/// (c) `Object.defineProperty(s, k, { value })` (20.1.2.4) defines an own key `k`.
+/// (c) U8-OWN: `Object.defineProperty(s, k, { value })` (20.1.2.4, DefinePropertyOrThrow) defines
+/// an own key `k` of `s`.
 #[test]
 fn audit1_u8_define_property() {
-    let (x, z) = u8_gap("const s: any = {};\nObject.defineProperty(s, k, { value: C, enumerable: true });\nObject.assign(B, s);");
-    assert!(
-        !has(&x, "T0Mono") && !has(&z, "T0Mono"),
-        "B may be relinked to C: {x:?} {z:?}"
-    );
+    u8_relinked("const s: any = {};\nObject.defineProperty(s, k, { value: C, enumerable: true });\nObject.assign(B, s);");
+}
+/// U8-OWN: a spread copies the literal's own computed key (CopyDataProperties 7.3.25, 13.2.5.5).
+#[test]
+fn audit1_u8_own_spread() {
+    u8_relinked("Object.assign(B, { ...{ [k]: C } });");
+}
+/// U8-OWN: `Reflect.defineProperty` (28.1.3) defines an own key.
+#[test]
+fn audit1_u8_own_reflect_define() {
+    u8_relinked("const s: any = {};\nReflect.defineProperty(s, k, { value: C, enumerable: true });\nObject.assign(B, s);");
+}
+/// U8-OWN: `Object.defineProperties` (20.1.2.3.1) defines each own key of the props object.
+#[test]
+fn audit1_u8_own_define_properties() {
+    u8_relinked("const s: any = {};\nObject.defineProperties(s, { [k]: { value: C, enumerable: true } });\nObject.assign(B, s);");
+}
+/// U8-OWN: an accessor define: `Object.assign`'s Get runs the getter (20.1.2.1 step 3.a.iii.2.a).
+#[test]
+fn audit1_u8_own_getter_define() {
+    u8_relinked("const s: any = {};\nObject.defineProperty(s, k, { get() { return C; }, enumerable: true });\nObject.assign(B, s);");
+}
+/// U8-OWN: `Object.create(p, props)` (20.1.2.2) defines the props object's own keys.
+#[test]
+fn audit1_u8_own_create_props() {
+    u8_relinked("const s: any = Object.create(null, { [k]: { value: C, enumerable: true } });\nObject.assign(B, s);");
+}
+/// U8-OWN KEEP: a key proven numeric ("2") is never `__proto__`; a Set `s[k] = C` makes no own
+/// key by definition and relinks `s`, not B (DEC 217(b)); a non-enumerable define is not copied.
+#[test]
+fn audit1_u8_own_keep() {
+    for (key, maker) in [
+        ("String(g())", "const s: any = {};\nObject.defineProperty(s, k, { value: C, enumerable: true });\nObject.assign(B, s);"),
+        ("String(g())", "Object.assign(B, JSON.parse(k));"),
+        ("String(g())", "Object.assign(B, { ...{ [k]: C } });"),
+        (ARGV_KEY, "const s: any = {};\ns[k] = C;\nObject.assign(B, s);"),
+        (ARGV_KEY, "const s: any = {};\nObject.defineProperty(s, k, { value: C, enumerable: false });\nObject.assign(B, s);"),
+    ] {
+        let (x, _) = u8_gap(key, maker);
+        assert!(has(&x, "T0Mono"), "{key} {maker}: {x:?}");
+    }
 }

@@ -54,10 +54,9 @@ pub(super) fn callable_entries(
             );
         }
         for method in &class.methods {
-            add(
-                method.id,
-                scoped_method_name(prefix, &class.name, &method.name),
-            );
+            let body = scoped_method_name(prefix, &class.name, &method.name);
+            add(method.id, format!("{body}__eclo"));
+            add(method.id, body);
         }
         for (kind, accessors) in [("__get_", &class.getters), ("__set_", &class.setters)] {
             for (property, function) in accessors {
@@ -89,8 +88,9 @@ pub(super) fn callable_entries(
             } else {
                 scoped_method_name(prefix, &class.name, &member.function.name)
             };
-            if member.is_static && matches!(member.kind, ClassComputedMemberKind::Method) {
-                add(member.function.id, format!("{symbol}__clo"));
+            if matches!(member.kind, ClassComputedMemberKind::Method) {
+                let suffix = if member.is_static { "__clo" } else { "__eclo" };
+                add(member.function.id, format!("{symbol}{suffix}"));
             }
             add(member.function.id, symbol);
         }

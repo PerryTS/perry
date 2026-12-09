@@ -101,7 +101,7 @@ pub(crate) fn begin(
     // targets have no lowering yet.
     if (crate::target_layout::target_is_ilp32(ctx.target_triple)
         && !crate::target_layout::wasm32_lowering(ctx.target_triple))
-        || !crate::layout_desc::layouts_enabled("executable", ctx.target_triple)
+        || !crate::layout_desc::layouts_enabled(true, ctx.target_triple)
         || crate::expr::typed_feedback_emission_enabled()
         || ctx.is_static_class_this(object)
     {

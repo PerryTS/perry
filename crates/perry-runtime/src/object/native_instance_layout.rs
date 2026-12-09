@@ -60,6 +60,10 @@ fn prototype_layout(serial: u64) -> Option<LayoutEntry> {
             rl::INCOMING_MESSAGE_PROTOTYPE::WORD,
             rl::INCOMING_MESSAGE_PROTOTYPE::desc,
         ),
+        INTRINSIC_SERIAL_READABLE_STATE => (
+            rl::READABLE_STATE_PROTO::WORD,
+            rl::READABLE_STATE_PROTO::desc,
+        ),
         _ => return None,
     })
 }
@@ -237,6 +241,20 @@ pub(crate) unsafe fn alloc_on_layout(
     sealed_chain(proto, layout).then(|| crate::object::layout_desc::perry_alloc_layout(layout))
 }
 
+/// Allocate declared slots when their prototype is the canonical object.
+/// Unlike a sealed-chain birth, the initializer must perform ordinary Set
+/// for every public property, including on an edited prototype chain.
+///
+/// # Safety
+/// The registered layout names a node prototype family.
+pub(crate) unsafe fn alloc_for_ordinary_set(
+    proto: f64,
+    layout: *const PerryLayoutDesc,
+) -> Option<*mut ObjectHeader> {
+    let identity = crate::object::shapes::identity_prototype_word((*(*layout).proto).serial);
+    (identity == proto.to_bits()).then(|| crate::object::layout_desc::perry_alloc_layout(layout))
+}
+
 /// Store `value` into slot `slot` of a newborn `obj` that nothing has
 /// observed: the constructor creating an own data property node's order puts
 /// at this position (`key_view::fill_hole` decides in-place or append).
@@ -245,23 +263,41 @@ pub(crate) unsafe fn alloc_on_layout(
 /// `obj` is live and born on a stream instance layout holding `slot`.
 #[inline]
 pub(crate) unsafe fn birth_store(obj: *mut ObjectHeader, slot: u32, value: f64) {
-    // Still exactly on its instance layout (no shadow bit: no overflow, no
-    // attribute variant): the layout's keys name each slot, so one load per
-    // later key decides whether node's order puts the key here.
-    if let Some(layout) = instance_layout(obj) {
-        let keys = std::slice::from_raw_parts((*layout).keys, (*layout).key_count as usize);
-        if let Some(position) = keys.iter().position(|k| k.slot == slot) {
-            let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
-            if !keys[position + 1..]
-                .iter()
-                .any(|k| *fields.add(k.slot as usize) != crate::value::TAG_HOLE)
-            {
-                crate::object::store_object_field_slot(obj, slot as usize, value.to_bits());
-                return;
-            }
-        }
+    if hole_fills_in_place(obj, slot) {
+        crate::object::store_object_field_slot(obj, slot as usize, value.to_bits());
+        return;
     }
     crate::object::key_view::fill_hole(obj, slot, value.to_bits());
+}
+
+/// Does creating the own key of layout slot `slot` (a hole) put it at the end
+/// of node's order with no reordering: `obj` still exactly on its instance
+/// layout (no shadow bit: no overflow, no attribute variant), so the layout's
+/// keys name each slot, and every later key of the layout a hole? Then the
+/// store is the slot's alone ([`birth_store`]). One load per later key.
+///
+/// # Safety
+/// `obj` is a live object header.
+pub(crate) unsafe fn hole_fills_in_place(obj: *const ObjectHeader, slot: u32) -> bool {
+    let Some(layout) = instance_layout(obj) else {
+        return false;
+    };
+    let keys = std::slice::from_raw_parts((*layout).keys, (*layout).key_count as usize);
+    let Some(position) = keys.iter().position(|k| k.slot == slot) else {
+        return false;
+    };
+    let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
+    // R-HOLES-TRAIL: on a trailing list the key before it is present too.
+    if position != 0
+        && crate::object::shapes::object_shape_record(obj)
+            .is_some_and(|r| r.enum_facts() & crate::object::shapes::shapes_store::EF_TRAIL != 0)
+        && *fields.add(keys[position - 1].slot as usize) == crate::value::TAG_HOLE
+    {
+        return false;
+    }
+    !keys[position + 1..]
+        .iter()
+        .any(|k| *fields.add(k.slot as usize) != crate::value::TAG_HOLE)
 }
 
 /// Every runtime instance layout of a node constructor: its fixed word, and

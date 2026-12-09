@@ -17,6 +17,7 @@ fn ir_opts() -> CompileOptions {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     }
 }
@@ -205,7 +206,8 @@ fn a_string_coerced_local_reads_char_codes_inline() {
     ];
     for (label, init) in inits {
         let body = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: STR_ID,
                 name: "s".to_string(),

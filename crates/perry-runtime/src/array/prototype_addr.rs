@@ -221,7 +221,6 @@ pub(crate) fn note_realm_namespace(name: &str, addr: usize) {
     };
     if addr != 0 && cell.get() == 0 {
         cell.set(addr);
-        crate::gc::runtime_write_barrier_root_raw_ptr(addr as *const u8);
     }
 }
 
@@ -251,15 +250,32 @@ pub(crate) fn realm_array_values_addr() -> usize {
     }
 }
 
+/// [`realm_array_values_addr`] in line, for a birth that stores it on every
+/// call (the arguments object's slot 2): the same cell and the same heal,
+/// with the forwarding resolution out of line.
+#[inline(always)]
+pub(crate) fn realm_array_values_addr_inline() -> usize {
+    let cell = &crate::state::state().realm_intrinsics.array_values;
+    match cell.get() {
+        0 => 0,
+        addr if unforwarded_prototype_addr(addr) => addr,
+        addr => heal_prototype_addr(cell, addr),
+    }
+}
+
+/// Is this realm's %Array.prototype.values% not built yet? (The bare cell
+/// read: no healing, nothing to move.)
+#[inline]
+pub(crate) fn realm_array_values_unbuilt() -> bool {
+    crate::state::state().realm_intrinsics.array_values.get() == 0
+}
+
 /// Record this realm's %Array.prototype.values%.
 pub(crate) fn note_realm_array_values(addr: usize) {
     crate::state::state()
         .realm_intrinsics
         .array_values
         .set(addr);
-    if addr != 0 {
-        crate::gc::runtime_write_barrier_root_raw_ptr(addr as *const u8);
-    }
 }
 
 /// This realm's restricted-`callee` accessor pair, 0 before the first strict
@@ -280,9 +296,6 @@ pub(crate) fn note_realm_restricted_callee_pair(addr: usize) {
         .realm_intrinsics
         .restricted_callee_pair
         .set(addr);
-    if addr != 0 {
-        crate::gc::runtime_write_barrier_root_raw_ptr(addr as *const u8);
-    }
 }
 
 /// One builtin's realm intrinsics: its constructor, its prototype and, for
@@ -394,6 +407,22 @@ pub(crate) fn intrinsic_constructor_addr_if_bound(
         0 => 0,
         addr => heal_prototype_addr(cell, addr),
     }
+}
+
+/// This realm's original constructor and prototype of `identity`, each 0
+/// while unbound: [`intrinsic_constructor_addr_if_bound`] and
+/// [`intrinsic_prototype_addr_if_bound`] from one entry read. Never builds
+/// the realm.
+#[inline]
+pub(crate) fn intrinsic_pair_addr_if_bound(
+    identity: crate::object::BuiltinConstructorIdentity,
+) -> (usize, usize) {
+    let entry = intrinsic_entry(identity);
+    let read = |cell: &Cell<usize>| match cell.get() {
+        0 => 0,
+        addr => heal_prototype_addr(cell, addr),
+    };
+    (read(&entry.constructor), read(&entry.prototype))
 }
 
 /// The one materialize point of the realm's intrinsics: builds the realm when
@@ -561,11 +590,7 @@ fn memoized_prototype_addr(cache: &Cell<usize>) -> Option<usize> {
 /// word further into it.
 #[inline]
 fn heal_prototype_addr(cache: &Cell<usize>, cached: usize) -> usize {
-    let forwarded = unsafe {
-        crate::value::addr_class::try_read_gc_header(cached)
-            .is_some_and(|header| header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0)
-    };
-    if !forwarded {
+    if unforwarded_prototype_addr(cached) {
         return cached;
     }
     let resolved = crate::value::resolve_forwarding(cached);
@@ -573,6 +598,16 @@ fn heal_prototype_addr(cache: &Cell<usize>, cached: usize) -> usize {
         cache.set(resolved);
     }
     resolved
+}
+
+/// Does a memoized intrinsic address name an object that has not moved (no
+/// forwarding header, or no readable header at all)?
+#[inline(always)]
+fn unforwarded_prototype_addr(cached: usize) -> bool {
+    unsafe {
+        !crate::value::addr_class::try_read_gc_header(cached)
+            .is_some_and(|header| header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0)
+    }
 }
 
 /// Resolve one row of [`PROTOTYPE_ADDRS`]: the memoized address if this thread
@@ -703,6 +738,13 @@ pub(crate) fn primitive_wrapper_prototype_addr(value: f64) -> usize {
 /// the realm global exists (the class prototype chain reaches it first).
 pub(crate) fn note_object_prototype_intrinsic(addr: usize) {
     prototype_addrs()[OBJECT_PROTO_CACHE].set(addr);
+}
+
+/// Bind THIS thread's `Array.prototype` row to a host-published realm's
+/// `%Array.prototype%` (`perry_host_realm_publish_pristine_v1`).
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn note_array_prototype_intrinsic(addr: usize) {
+    prototype_addrs()[ARRAY_PROTO_CACHE].set(addr);
 }
 
 /// **This realm's** `%Function.prototype%` address, or 0 while this thread

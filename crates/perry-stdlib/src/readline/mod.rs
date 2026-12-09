@@ -25,7 +25,7 @@
 //! independent of this file.
 
 use std::cell::RefCell;
-use std::io::{self, Write};
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -835,7 +835,7 @@ fn call_write_value(output: f64, text: &str) {
         }
         return;
     }
-    let stdout = io::stdout();
+    let stdout = perry_runtime::agent_state::stdio::stdout();
     let mut h = stdout.lock();
     let _ = h.write_all(text.as_bytes());
     let _ = h.flush();
@@ -1405,7 +1405,7 @@ pub extern "C" fn js_readline_question(
         return undefined();
     }
     if !prompt.is_empty() {
-        let stdout = io::stdout();
+        let stdout = perry_runtime::agent_state::stdio::stdout();
         let mut h = stdout.lock();
         let _ = h.write_all(prompt.as_bytes());
         let _ = h.flush();
@@ -1625,14 +1625,10 @@ pub extern "C" fn js_readline_write(handle: i64, chunk: f64) -> f64 {
 pub extern "C" fn js_readline_get_cursor_pos(handle: i64) -> i64 {
     let (cols, rows) =
         with_interface(handle, |state| (state.cursor_cols, state.cursor_rows)).unwrap_or((0, 0));
-    let obj = unsafe {
-        perry_runtime::object::runtime_layouts::perry_alloc_runtime_record(
-            perry_runtime::object::runtime_layouts::RECORD_F568_0::desc(),
-        )
-    };
-    js_object_set_field(obj, 0, JSValue::number(cols as f64));
-    js_object_set_field(obj, 1, JSValue::number(rows as f64));
-    obj as i64
+    let mut fields = [cols as f64, rows as f64];
+    unsafe {
+        perry_runtime::object::runtime_layouts::RECORD_F568_0::build_record(&mut fields) as i64
+    }
 }
 
 #[unsafe(no_mangle)]

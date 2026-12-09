@@ -221,6 +221,43 @@ fn spread_with_later_keys_is_born_wide_enough_to_hold_them() {
     }
 }
 
+/// `s = {...g, x}` then `v = {...g}; v.x = 7` (NXJSON1): both copies start on
+/// `g`'s layout word, so the key-add edge `s` learns for `x` is the one `v`
+/// takes. The edge names `x`'s slot inline only if every object of that word
+/// has room for it: `v` reads `x` back, not the word past its allocation. The
+/// same for a source whose last keys are spilled.
+#[test]
+fn spread_tail_room_is_part_of_the_copy_layout_bound() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _suppress = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let set = |value: f64, name: &str, v: f64| {
+            js_object_set_field_by_name(receiver(value), key_ptr(name), v);
+        };
+        let inline_source = object_of(&keyed("room_inline_", 2));
+        let spilled = js_object_alloc_plain(2);
+        for i in 0..3 {
+            let name = format!("room_spilled_{i}");
+            js_object_set_field_by_name(spilled, key_ptr(&name), i as f64);
+        }
+        let spilled_source = crate::value::js_nanbox_pointer(spilled as i64);
+        for (source, x) in [
+            (inline_source, "room_inline_x"),
+            (spilled_source, "room_spilled_x"),
+        ] {
+            let wide = js_object_spread_fresh_leading(empty_prefix(), source, 2);
+            set(wide, x, 1.0);
+            let narrow = js_object_spread_fresh_leading(empty_prefix(), source, 0);
+            set(narrow, x, 7.0);
+            for (copy, value) in [(wide, 1.0), (narrow, 7.0)] {
+                let object = receiver(copy);
+                assert!(object_live_slot_count(object) <= object_inline_capacity(object));
+                assert_eq!(get(copy, x), value);
+            }
+        }
+    }
+}
+
 /// `Object.assign({}, src)`: the fresh target is born at the source's key
 /// count, so the copy spills nothing; a source the shape does not answer for
 /// (a number) gets the empty literal's width and copies nothing.
@@ -305,6 +342,50 @@ fn table_non_enumerable_entry_refuses_the_table_copy() {
         let result = js_object_spread_fresh_leading(empty_prefix(), source, 0);
         assert_eq!(get(result, "plain"), 1.0);
         assert_eq!(get(result, "hidden").to_bits(), crate::value::TAG_UNDEFINED);
+    }
+}
+
+/// The summary answer of `plain_enumerable_strings` (DYNKEYS R1) holds for a
+/// table written only by the plain append, and each other writer takes it
+/// away: the general insert ORs `TABLE_KEY_HIDDEN` (a runtime-internal name
+/// is not the result's own key), an attribute write ORs its entry summary
+/// (a non-enumerable entry is not copied).
+#[test]
+fn table_summary_answers_only_for_plain_appends() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _suppress = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let obj = js_object_alloc_plain(0);
+        let t = overflow::home::reserve_in::<false>(obj as usize);
+        for (i, name) in ["a", "b", "c"].into_iter().enumerate() {
+            let atom = crate::string::property_atom(key_of(name));
+            let key = crate::JSValue::string_ptr(atom as *mut _).bits();
+            overflow::append_atom(t, key, (i as f64).to_bits());
+        }
+        assert_eq!((*t).summary & key_attrs::TABLE_KEY_HIDDEN, 0);
+        assert_eq!(
+            overflow::plain_enumerable_strings(t),
+            Some((*t).fixed_prefix)
+        );
+        // An attribute write: the scan refuses the non-enumerable entry.
+        overflow::set_entry_attrs(
+            obj,
+            t,
+            (*t).fixed_prefix + 1,
+            key_attrs::ENTRY_NON_ENUMERABLE,
+        );
+        assert!(overflow::plain_enumerable_strings(t).is_none());
+        // The general insert of an internal name.
+        let obj = js_object_alloc_plain(0);
+        let t = overflow::home::reserve_in::<false>(obj as usize);
+        let atom = crate::string::property_atom(key_of("a"));
+        let key = crate::JSValue::string_ptr(atom as *mut _).bits();
+        overflow::append_atom(t, key, 1.0f64.to_bits());
+        assert!(overflow::plain_enumerable_strings(t).is_some());
+        overflow::insert(obj, key_of("__perry_ctor_caps"), 2.0f64.to_bits(), 0);
+        let t = overflow::table(obj);
+        assert_ne!((*t).summary & key_attrs::TABLE_KEY_HIDDEN, 0);
+        assert!(overflow::plain_enumerable_strings(t).is_none());
     }
 }
 

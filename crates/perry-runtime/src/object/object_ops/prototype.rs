@@ -31,7 +31,8 @@ pub extern "C" fn js_get_global_this_builtin_value(name_ptr: *const u8, name_len
     // an ordinary data read instead of rematerializing a weak intern after
     // every collection. This shared lookup consults the live shape; stores,
     // deletions, accessors and prototype changes keep their ordinary semantics.
-    builtin_value_in(js_get_global_this(), name)
+    // Identifier resolution: the global environment's binding object.
+    builtin_value_in(crate::object::js_get_global_binding_object(), name)
 }
 
 /// [`js_get_global_this_builtin_value`] for a caller that names a declared
@@ -189,6 +190,63 @@ pub extern "C" fn js_object_create(proto_value: f64) -> f64 {
 /// Refs #420 / #618 followup.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_prototype_of(obj_value: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_structure::operation(
+        obj_value,
+        0,
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    ) {
+        return value;
+    }
+
+    #[cfg(feature = "native-host-objects")]
+    if crate::JSValue::from_bits(obj_value.to_bits()).is_any_string() {
+        if let Some(value) =
+            crate::object::global_this::host_string_intrinsics::primitive_prototype(obj_value)
+        {
+            return value;
+        }
+    }
+    // A native realm's Error, Date and Promise cells answer their creation-realm
+    // prototype. The other native families add their arms with their PRs.
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active()
+        && obj_value.to_bits() & crate::value::TAG_MASK == crate::value::POINTER_TAG
+    {
+        let raw = (obj_value.to_bits() & crate::value::POINTER_MASK) as usize;
+        if crate::object::global_this::host_binary_intrinsics::family(obj_value).is_some() {
+            return crate::object::global_this::host_binary_intrinsics::prototype_of(obj_value)
+                .unwrap_or_else(|| {
+                    throw_object_type_error(b"Binary value lacks its creation-realm prototype")
+                });
+        }
+        if crate::object::global_this::host_collection_intrinsics::family(obj_value).is_some() {
+            return crate::object::global_this::host_collection_intrinsics::prototype_of(obj_value)
+                .unwrap_or_else(|| {
+                    throw_object_type_error(b"Collection lacks its creation-realm prototype")
+                });
+        }
+        if crate::object::host_date_properties::owned(obj_value).is_some() {
+            return crate::object::host_date_properties::prototype_of(obj_value).unwrap_or_else(
+                || throw_object_type_error(b"Date lacks its creation-realm prototype"),
+            );
+        }
+        if crate::object::global_this::host_error_intrinsics::owned_error(obj_value).is_some() {
+            return crate::object::global_this::host_error_intrinsics::prototype_of(obj_value)
+                .unwrap_or_else(|| {
+                    throw_object_type_error(b"Error lacks its creation-realm prototype")
+                });
+        }
+        if crate::gc::host_header(raw)
+            .is_some_and(|h| unsafe { h.as_ref().obj_type == crate::gc::GC_TYPE_PROMISE })
+        {
+            return crate::object::global_this::host_promise_intrinsics::prototype_of(obj_value)
+                .unwrap_or_else(|| {
+                    throw_object_type_error(b"Promise lacks its creation-realm prototype")
+                });
+        }
+    }
+
     // A default-link proof returns the realm's Object.prototype. It cannot
     // expose an iterator-family prototype, so it needs no exposure probes.
     // The intrinsic must already be complete: this arm cannot collect.
@@ -303,7 +361,7 @@ unsafe fn link_of_record(
         let word = s::object_prototype_word(obj);
         return (word != 0).then_some(f64::from_bits(word));
     }
-    let proto = crate::array::object_prototype_addr_if_resolved();
+    let proto = crate::object::prototype_chain::realm_default_prototype_addr(obj as usize);
     (proto != 0 && proto != obj as usize)
         .then(|| f64::from_bits(crate::value::js_nanbox_pointer(proto as i64).to_bits()))
 }
@@ -627,6 +685,15 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
         }
     };
     let function_prototype_or_null = || {
+        #[cfg(feature = "native-host-objects")]
+        if let Some(bits) =
+            crate::object::global_this::host_core_intrinsics::default_prototype_for_owner(
+                (obj_value.to_bits() & crate::value::POINTER_MASK) as usize,
+                1,
+            )
+        {
+            return f64::from_bits(bits);
+        }
         let proto = crate::object::builtin_prototype_value("Function");
         if proto.to_bits() != crate::value::TAG_UNDEFINED {
             proto
@@ -1101,3 +1168,9 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
 
 #[cfg(test)]
 mod shape_link_tests;
+
+#[cfg(test)]
+mod creation_realm_tests;
+
+#[cfg(test)]
+mod host_proto_accessor_tests;

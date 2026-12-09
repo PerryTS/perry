@@ -198,6 +198,7 @@ pub(crate) fn try_lower(
         value: value.clone(),
         lanes: Vec::new(),
         property: property.into(),
+        on_map: None,
     };
     let generic = crate::expr::method_site::emit_method_site_call(
         ctx,

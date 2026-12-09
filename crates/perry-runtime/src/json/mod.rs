@@ -671,15 +671,15 @@ pub(crate) fn json_string_from_native_output_bytes(bytes: &[u8]) -> *mut StringH
         return json_string_from_output_bytes(bytes);
     }
 
-    let utf16_len = if bytes.is_ascii() {
-        len
-    } else {
-        crate::string::compute_utf16_len(bytes.as_ptr(), len)
-    };
+    // The encoding proof the small arm's constructor derives for the same
+    // bytes. Without it every ASCII-fast-path reader (`charCodeAt`, string
+    // indexing, the inline codegen arm) re-scans the whole payload on each
+    // call, so a loop over a large stringify result was quadratic.
+    let (utf16_len, encoding_flags) = crate::string::raw_string_metadata(bytes.as_ptr(), len);
     stringify_flat::service_json_output_sweep_boundary();
     let (ptr, data, malloc_tracked) = crate::string::json_output_storage_alloc(len);
     unsafe {
-        crate::string::init_string_header(ptr, utf16_len, len, len, 0, 0);
+        crate::string::init_string_header(ptr, utf16_len, len, len, 0, encoding_flags);
         // GC_STORE_AUDIT(POINTER_FREE): completed JSON payload bytes.
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), data, len as usize);
     }

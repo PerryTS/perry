@@ -32,6 +32,39 @@ pub(super) fn require_host_surface(
     Ok(())
 }
 
+/// The host table of `surfaces` for `target` (perry's target name; the
+/// host's OS when none is given), `None` for no manifest. A manifest that
+/// does not load is an error naming every problem (HOSTSURF §1.6).
+pub(super) fn load(
+    surfaces: &[PathBuf],
+    target: Option<&str>,
+) -> Result<Option<&'static perry_wpfacts::host::HostTable>> {
+    if surfaces.is_empty() {
+        return Ok(None);
+    }
+    let texts = surfaces
+        .iter()
+        .map(|p| {
+            std::fs::read_to_string(p)
+                .map(|t| (p.display().to_string(), t))
+                .map_err(|e| anyhow::anyhow!("host-surface manifest {}: {e}", p.display()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let named: Vec<(&str, &str)> = texts
+        .iter()
+        .map(|(n, t)| (n.as_str(), t.as_str()))
+        .collect();
+    let target = target.unwrap_or(std::env::consts::OS);
+    perry_wpfacts::host::load(&named, target)
+        .map(Some)
+        .map_err(|errors| {
+            anyhow::anyhow!(
+                "the host-surface manifests do not load for target {target}:\n  {}",
+                errors.join("\n  ")
+            )
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::require_host_surface;
@@ -39,7 +72,9 @@ mod tests {
 
     #[test]
     fn native_browser_with_facts_and_no_surface_is_an_error() {
-        let err = require_host_surface(true, true, &[]).unwrap_err().to_string();
+        let err = require_host_surface(true, true, &[])
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("--native-browser-code-type"), "{err}");
         assert!(err.contains("host-surface-v1.json"), "{err}");
     }

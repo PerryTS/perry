@@ -38,7 +38,7 @@ pub(super) fn resolve_numbering_system(locale: &str, opt_ns: Option<&str>) -> (S
         (Some(opt), ext) => (opt.to_string(), ext.as_deref() == Some(opt)),
         // No usable option: fall back to the supported extension, else default.
         (None, Some(ext)) => (ext.clone(), true),
-        (None, None) => ("latn".to_string(), false),
+        (None, None) => (default_numbering_system(locale), false),
     };
 
     let resolved_locale = if keep_ext {
@@ -47,6 +47,26 @@ pub(super) fn resolve_numbering_system(locale: &str, opt_ns: Option<&str>) -> (S
         strip_numbering_system_keyword(locale)
     };
     (resolved_locale, resolved_ns)
+}
+
+/// The locale's CLDR default numbering system (`ar-EG` → `arab`) when it is
+/// supported, else `latn`. The full CLDR tables cover locales ICU4X's compiled
+/// data leaves out (`ckb`, `dz`), so they answer first.
+fn default_numbering_system(locale: &str) -> String {
+    #[cfg(feature = "intl-full-data")]
+    if let Some(ns) = super::number_pattern::default_numbering_system(locale) {
+        if is_supported_numbering_system(ns) {
+            return ns.to_string();
+        }
+    }
+    #[cfg(feature = "intl-namespace")]
+    if let Some(ns) = super::number_symbols::default_numbering_system(locale) {
+        if is_supported_numbering_system(&ns) {
+            return ns;
+        }
+    }
+    let _ = locale;
+    "latn".to_string()
 }
 
 /// Extract the `-u-nu-<value>` numbering system from a (canonicalized) locale

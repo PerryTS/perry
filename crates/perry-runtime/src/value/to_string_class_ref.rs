@@ -47,6 +47,27 @@ pub(crate) unsafe fn custom_to_primitive(value: f64, hint: &[u8]) -> CustomToPri
         return CustomToPrimitiveOutcome::Absent;
     }
 
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        if !crate::object::value_is_callable(method) {
+            return CustomToPrimitiveOutcome::NotCallable(method);
+        }
+        let method = scope.root_nanbox_f64(method);
+        let hint = crate::string::js_string_from_bytes(hint.as_ptr(), hint.len() as u32);
+        let hint = scope.root_nanbox_f64(crate::value::js_nanbox_string(hint as i64));
+        let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
+        let result = crate::object::host_global::call_function(
+            method.get_nanbox_f64(),
+            value_handle.get_nanbox_f64(),
+            &[hint.get_nanbox_f64()],
+        );
+        return if is_primitive_value(result) {
+            CustomToPrimitiveOutcome::Primitive(result)
+        } else {
+            CustomToPrimitiveOutcome::ObjectResult
+        };
+    }
+
     let method_tag = method.to_bits() & 0xFFFF_0000_0000_0000;
     if !crate::value::is_reference_bits(method_tag) {
         return CustomToPrimitiveOutcome::NotCallable(method);

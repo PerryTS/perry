@@ -49,7 +49,9 @@ pub(crate) enum PublishError {
 
 #[path = "shapes_store/extras.rs"]
 mod extras;
-pub(super) use extras::{DeleteTargets, ShapeExtras};
+#[path = "key_add_edge.rs"]
+pub(crate) mod key_add_edge;
+pub(super) use extras::ShapeExtras;
 
 /// Static body identity of a ConstFn slot. This is image metadata, never a
 /// closure pointer or a GC edge. Entries are sorted by slot in a shape.
@@ -271,8 +273,12 @@ const RECORD_KIND_MAX_CODE: u32 = 16;
 const _: () = assert!(RECORD_KIND_MAX_CODE <= 31);
 /// The kind field. Bit 22 is part of it only in a build with a code past 15,
 /// so a build without embedder kinds tests and decodes exactly bits 8-11.
-const RECORD_KIND_MASK: u32 =
-    RECORD_KIND_LOW_MASK | if RECORD_KIND_MAX_CODE > 15 { RECORD_KIND_HIGH } else { 0 };
+const RECORD_KIND_MASK: u32 = RECORD_KIND_LOW_MASK
+    | if RECORD_KIND_MAX_CODE > 15 {
+        RECORD_KIND_HIGH
+    } else {
+        0
+    };
 /// `kind_codes_round_trip` pins the encoding independently of record width.
 #[inline(always)]
 const fn record_kind_bits(code: u32) -> u32 {
@@ -289,7 +295,8 @@ const fn record_kind_code(word: u32) -> u32 {
     }
 }
 const _: () = assert!(record_kind_bits(RECORD_KIND_MAX_CODE) & !RECORD_KIND_MASK == 0);
-const _: () = assert!(record_kind_code(record_kind_bits(RECORD_KIND_MAX_CODE)) == RECORD_KIND_MAX_CODE);
+const _: () =
+    assert!(record_kind_code(record_kind_bits(RECORD_KIND_MAX_CODE)) == RECORD_KIND_MAX_CODE);
 /// Charter step 3: the summary of the attributes the shape's keys carry —
 /// what the chain store check and every per-key reader ask FIRST, so a shape
 /// whose keys are all default answers without touching its keys. Derived
@@ -379,6 +386,14 @@ pub(crate) const EF_NO_HOLES: u8 = 0x04;
 /// its own storage slot in the attribute words) and `n` is at most the
 /// record's live inline slot count.
 pub(crate) const EF_SLOTS: u8 = 0x08;
+/// With [`EF_KEYS`] and [`EF_SLOTS`]: the list is TRAILING (R-HOLES-TRAIL,
+/// object model §3.2): it has optional keys, every required key precedes
+/// every optional one, no key is an accessor and no position is a
+/// tombstone. Every object on such a record keeps its present optional keys
+/// a prefix of the optional positions, so the fill of absent position `p` is
+/// in order iff `p` is 0 or slot `p - 1` is not the hole
+/// (`layout_desc::fill_out_of_order`).
+pub(crate) const EF_TRAIL: u8 = 0x10;
 /// `K0[0..n]` is the own enumerable key sequence verbatim.
 pub(crate) const EF_PLAIN: u8 = EF_KEYS | EF_ALL_ENUM | EF_NO_HOLES;
 impl super::ShapeRecordRef {
@@ -1094,7 +1109,7 @@ fn new_extras(infos: &[ConstFnSlotInfo], brands: &[u64]) -> u64 {
         field_define_target: 0,
         integrity_targets: [0; 3],
         integrity_flags: 0,
-        delete_targets: None,
+        steps: None,
     });
     Box::into_raw(extras) as usize as u64
 }

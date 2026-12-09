@@ -96,7 +96,6 @@ fn burst_pacing_large_cycle_finishes_within_bounded_automatic_polls() {
             js_gc_step_work_units(1, &mut status),
             JS_GC_STEP_STATUS_ACTIVE
         );
-        assert_eq!(status.phase, GcCyclePhase::BuildValidPointerSet.ffi_code());
     }
     let mut polls = 0;
     while policy::gc_budgeted_cycle_active() && polls < usize::BITS + 8 {

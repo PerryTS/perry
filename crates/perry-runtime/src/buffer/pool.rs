@@ -58,9 +58,6 @@ pub(crate) fn alloc_view(size: u32, len: u32) -> *mut BufferHeader {
                 let base = (POOL_ALIGNMENT as usize - addr % POOL_ALIGNMENT as usize)
                     % POOL_ALIGNMENT as usize;
                 POOL_BASE.with(|cell| cell.set(base as u32));
-                crate::gc::runtime_write_barrier_root_nanbox(
-                    crate::value::js_nanbox_pointer(pool as i64).to_bits(),
-                );
             }
             let start = offset.get();
             let view = super::store::new_view(

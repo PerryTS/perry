@@ -80,7 +80,7 @@ fn pending_reads_stay_undefined_and_retry_after_publication() {
 }
 
 #[test]
-fn owner_cache_names_the_canonical_object_and_marks_it_shared() {
+fn owner_cache_names_the_canonical_object() {
     unsafe {
         let b = binding(TAG_UNDEFINED);
         let value = owner_string(b"owner-value-0123456789", false);
@@ -88,11 +88,6 @@ fn owner_cache_names_the_canonical_object_and_marks_it_shared() {
         assert_eq!((*owner).state, STATE_LOCAL_LEAF_READY);
         assert_eq!((*owner).value, value);
         assert_eq!(read(&b, owner), value);
-        assert_eq!(
-            string_view(value).2,
-            0,
-            "owner copy must not be an in-place append target"
-        );
     }
 }
 

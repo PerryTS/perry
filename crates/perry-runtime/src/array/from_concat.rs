@@ -1290,15 +1290,6 @@ unsafe fn try_concat_all_dense(
         // GC_STORE_AUDIT(BARRIERED): all-dense concat bulk copy; one exact
         // layout/barrier rebuild follows after all sources are copied.
         std::ptr::copy_nonoverlapping(elems, dst.add(*off), len as usize);
-        // Same shared-demote `js_array_push_f64` performs per element, so a
-        // later in-place mutation of a source string local can't edit the
-        // stored element.
-        for i in *off..*off + len as usize {
-            let v = *dst.add(i);
-            if v.to_bits() >> 48 == 0x7FFF {
-                crate::string::js_string_addref_if_heap_string(v);
-            }
-        }
         *off += len as usize;
     };
     copy_array(recv_src, recv_len, &mut off);
@@ -1306,9 +1297,6 @@ unsafe fn try_concat_all_dense(
         if let Some((src, len)) = arg_sources[i] {
             copy_array(src, len, &mut off);
         } else {
-            if arg.to_bits() >> 48 == 0x7FFF {
-                crate::string::js_string_addref_if_heap_string(arg);
-            }
             // GC_STORE_AUDIT(BARRIERED): scalar concat arg into the result;
             // same single exact layout/barrier rebuild as the bulk copy above
             // runs after all elements are in place.
@@ -1420,16 +1408,6 @@ unsafe fn try_append_spread_array_dense(
         dst_elems.add(dest_len as usize),
         src_len as usize,
     );
-    // The copy has committed — apply the same shared-demote
-    // `js_array_push_f64` performs per element, so a later in-place mutation
-    // of a source string local can't edit the stored element. Runs after
-    // every bail-out point so a fallback re-append can't double-retain.
-    for i in dest_len as usize..new_len as usize {
-        let v = *dst_elems.add(i);
-        if v.to_bits() >> 48 == 0x7FFF {
-            crate::string::js_string_addref_if_heap_string(v);
-        }
-    }
     (*array).length = new_len;
     crate::array::rebuild_array_layout_exact(array);
     Some(array)

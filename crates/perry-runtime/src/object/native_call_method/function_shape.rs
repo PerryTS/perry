@@ -149,6 +149,13 @@ pub(crate) unsafe fn run_function_intrinsic(
     args_ptr: *const f64,
     args_len: usize,
 ) -> Option<f64> {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(result) = crate::object::global_this::native_function_proto_intrinsic(
+        object, which, args_ptr, args_len,
+    ) {
+        return Some(result);
+    }
+
     if which == "call" || which == "apply" {
         if let Some(result) = super::compiled_target::compiled_target_call(
             which == "apply",

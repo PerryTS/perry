@@ -140,7 +140,6 @@ pub(crate) fn lower_set(
 ) -> Result<String> {
     let barrier_needed =
         !crate::expr::helpers::expr_produces_non_pointer_bits_by_construction(ctx, value);
-    let addref_needed = crate::expr::helpers::class_field_store_needs_string_addref(ctx, value);
     crate::rooting::with_operands_rooted(ctx, &[object, value], |ctx, vals| {
         let (recv_box, val_double) = (vals[0].clone(), vals[1].clone());
         let (obj_bits, obj_handle, obj_ptr) = {
@@ -169,7 +168,6 @@ pub(crate) fn lower_set(
                 &slot_ptr,
                 &val_double,
                 &obj_handle,
-                addref_needed,
                 &obj_bits,
                 &slot_addr,
                 barrier_needed,
@@ -206,7 +204,6 @@ pub(crate) fn lower_set(
             &slot_ptr,
             &val_double,
             &obj_handle,
-            addref_needed,
             &obj_bits,
             &slot_addr,
             barrier_needed,

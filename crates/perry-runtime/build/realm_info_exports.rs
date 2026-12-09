@@ -127,18 +127,13 @@ fn write_set_storage(declarations: &[Value], out: &Path) -> Result<(), String> {
     // `OwnedSetIndex::from_insertions`; each Set of the plan is checked
     // against an empty Set filled through the runtime's `Set.prototype.add`
     // path, and the flags Set against its own runtime birth.
-    let fnv = |text: &str| {
-        text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-        })
-    };
     let index_of = |entries: &[String]| {
-        perry_abi::OwnedSetIndex::from_insertions(
-            entries
-                .iter()
-                .enumerate()
-                .map(|(slot, text)| (perry_abi::set_string_index_hash(fnv(text)), slot as u32)),
-        )
+        perry_abi::OwnedSetIndex::from_insertions(entries.iter().enumerate().map(|(slot, text)| {
+            (
+                perry_abi::set_string_index_hash(perry_abi::string_content_hash(text.as_bytes())),
+                slot as u32,
+            )
+        }))
         .map(|index| {
             let buckets = index
                 .buckets()

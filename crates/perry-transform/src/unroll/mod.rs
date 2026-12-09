@@ -1143,7 +1143,8 @@ mod tests {
     /// Build `for (let i = lo; i <= hi; i++) { body }`.
     fn make_for(iv_id: LocalId, lo: i64, hi: i64, body: Vec<Stmt>, op: CompareOp) -> Stmt {
         Stmt::For {
-            init: Some(Box::new(Stmt::Let { lexical: false,
+            init: Some(Box::new(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: iv_id,
                 name: "i".into(),
@@ -1282,7 +1283,8 @@ mod tests {
         // for (let i = X; i < 3; i++) where X isn't an Integer literal
         let i = 1u32;
         let f = Stmt::For {
-            init: Some(Box::new(Stmt::Let { lexical: false,
+            init: Some(Box::new(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: i,
                 name: "i".into(),
@@ -1310,7 +1312,8 @@ mod tests {
     fn rejects_loop_with_non_integer_bound() {
         let i = 1u32;
         let f = Stmt::For {
-            init: Some(Box::new(Stmt::Let { lexical: false,
+            init: Some(Box::new(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: i,
                 name: "i".into(),
@@ -1423,7 +1426,8 @@ mod tests {
         let kx = 1u32;
         let xx = 50u32;
         let body = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: xx,
                 name: "xx".into(),
@@ -1511,7 +1515,8 @@ mod tests {
         // return t;   // t escapes the loop -> must not be refreshed
         let i = 1u32;
         let t = 2u32;
-        let body = vec![Stmt::Let { lexical: false,
+        let body = vec![Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: t,
             name: "t".into(),
@@ -1556,7 +1561,8 @@ mod tests {
         // }
         let i = 1u32;
         let value = 2u32;
-        let hoist = Stmt::Let { lexical: false,
+        let hoist = Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: value,
             name: "value".into(),
@@ -1565,7 +1571,8 @@ mod tests {
             init: Some(Expr::Undefined),
         };
         let body = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: value,
                 name: "value".into(),
@@ -1618,7 +1625,8 @@ mod tests {
         let x = 2u32;
         let xs = 3u32; // declared outside the loop (not refreshed)
         let body = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: x,
                 name: "x".into(),
@@ -1797,7 +1805,8 @@ mod tests {
         let i = 1u32;
         let x = 2u32;
         let span = LocalSourceSpan { start: 42, end: 43 };
-        let body = vec![Stmt::Let { lexical: false,
+        let body = vec![Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: x,
             name: "x".into(),
