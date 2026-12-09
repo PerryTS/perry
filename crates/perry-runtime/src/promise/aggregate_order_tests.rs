@@ -2,15 +2,18 @@
 //! consumes, and when `AggregateError` consumes it. Expected behaviour is
 //! Node 26's.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 
-static CAUSE_READS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    // The getter runs on the test's own thread, inside the constructor call.
+    static CAUSE_READS: Cell<usize> = const { Cell::new(0) };
+}
 
 extern "C" fn recording_cause_getter(
     _closure: *const crate::ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
-    CAUSE_READS.fetch_add(1, Ordering::SeqCst);
+    CAUSE_READS.set(CAUSE_READS.get() + 1);
     7.0
 }
 
@@ -58,14 +61,14 @@ fn aggregate_error_reads_its_cause_before_its_errors() {
         0,
     ) as i64);
     crate::object::js_object_define_getter(options, key(b"cause"), getter);
-    CAUSE_READS.store(0, Ordering::SeqCst);
+    CAUSE_READS.set(0);
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     let thrown = crate::exception::catch_thrown(|| {
         crate::error::js_aggregateerror_new_full(undefined, key(b"m"), options)
     });
     assert!(thrown.is_err(), "undefined errors are not iterable");
     assert_eq!(
-        CAUSE_READS.load(Ordering::SeqCst),
+        CAUSE_READS.get(),
         1,
         "the cause is read once, before the errors are consumed"
     );
