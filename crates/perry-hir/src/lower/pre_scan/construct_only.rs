@@ -19,16 +19,22 @@
 //! - a module with a direct `eval`, an `arguments.callee`, a `.constructor`
 //!   property or a `"constructor"` string anywhere (an instance's
 //!   `constructor` is the function, and a detached call of it has no
-//!   receiver) claims nothing. Only literal spellings count: a key assembled at
-//!   run time that happens to be `"constructor"` is not followed.
+//!   receiver) claims nothing;
+//! - a candidate whose instance can be the receiver of a property read with a
+//!   non-literal key (`o[k]`, `{ [k]: f } = o`, `Reflect.get(o, k)`), where
+//!   `k` may be assembled at run time to spell `"constructor"`, is dropped
+//!   ([`reach`] decides which receivers those instances reach; an unrelated
+//!   `arr[i]` leaves the fact in place).
 //!
 //! The result is the set of function spans `(lo, hi)`, the key lowering uses
 //! for run-once classes as well.
 
 use std::collections::{HashMap, HashSet};
-use swc_common::{Globals, Mark, GLOBALS};
+use swc_common::{Globals, Mark, SyntaxContext, GLOBALS};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitMutWith, VisitWith};
+
+mod reach;
 
 pub(crate) fn construct_only_fn_spans(ast_module: &ast::Module) -> HashSet<(u32, u32)> {
     // Cheap by-name gate: most modules declare no function that is called
@@ -39,20 +45,52 @@ pub(crate) fn construct_only_fn_spans(ast_module: &ast::Module) -> HashSet<(u32,
         return HashSet::new();
     }
     GLOBALS.set(&Globals::new(), || {
+        let unresolved = Mark::new();
         let mut module = ast_module.clone();
         module.visit_mut_with(&mut swc_ecma_transforms_base::resolver(
-            Mark::new(),
+            unresolved,
             Mark::new(),
             false,
         ));
         let mut scan = Scan::default();
         scan.scope_items(&module.body);
-        scan.candidates
+        let candidates: HashMap<ast::Id, (u32, u32)> = scan
+            .candidates
             .into_iter()
             .filter(|(id, _)| !scan.other_use.contains(id))
+            .collect();
+        if candidates.is_empty() {
+            return HashSet::new();
+        }
+        let reached = reach::reached_candidates(
+            &module,
+            &candidates,
+            SyntaxContext::empty().apply_mark(unresolved),
+        );
+        candidates
+            .into_iter()
+            .filter(|(id, _)| !reached.contains(id))
             .map(|(_, span)| span)
             .collect()
     })
+}
+
+/// A computed key that is a literal: it cannot be assembled at run time, and
+/// a string spelling `"constructor"` is caught by `Gate::visit_str`.
+fn is_literal_key(mut e: &ast::Expr) -> bool {
+    loop {
+        match e {
+            ast::Expr::Paren(p) => e = &p.expr,
+            ast::Expr::TsAs(t) => e = &t.expr,
+            ast::Expr::TsNonNull(t) => e = &t.expr,
+            ast::Expr::TsTypeAssertion(t) => e = &t.expr,
+            ast::Expr::TsSatisfies(t) => e = &t.expr,
+            ast::Expr::TsConstAssertion(t) => e = &t.expr,
+            ast::Expr::Lit(_) => return true,
+            ast::Expr::Tpl(t) => return t.exprs.is_empty(),
+            _ => return false,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -159,5 +197,57 @@ impl Visit for Scan {
                 self.scope_stmt(stmt);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::construct_only_fn_spans;
+
+    fn spans_for(src: &str) -> usize {
+        let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+        construct_only_fn_spans(&ast).len()
+    }
+
+    const E: &str = "function E() { return this; }";
+
+    #[test]
+    fn runtime_assembled_constructor_key_poisons_construct_only() {
+        assert_eq!(
+            spans_for(&format!("{E} const e = new E(); console.log(e);")),
+            1
+        );
+        for tail in [
+            // #15155
+            r#"const f = (new E())["constr" + "uctor"]; console.log(typeof f()["htaM".split("").reverse().join("")].abs);"#,
+            r#"const k = "constr" + "uctor"; const { [k]: f } = new E(); console.log(f());"#,
+            r#"const f = Reflect.get(new E(), "constr" + "uctor"); console.log(f());"#,
+            r#"const f = (new E())[`constr${"uctor"}`]; console.log(f());"#,
+            r#"const e = new E(); const a = e; const f = a["constr" + "uctor"]; console.log(f());"#,
+            r#"const e = new E(); console.log(e); function pick(o, k) { return o[k]; } console.log(pick([], "x"));"#,
+            r#"const o = { m() { return this[process.argv[2]]; } }; new E(); console.log(o.m());"#,
+            r#"with (globalThis) { new E(); }"#,
+        ] {
+            assert_eq!(spans_for(&format!("{E} {tail}")), 0, "{tail}");
+        }
+    }
+
+    /// Only the candidates a non-literal key can reach lose the fact.
+    #[test]
+    fn unrelated_computed_key_keeps_construct_only() {
+        for tail in [
+            "const e = new E(); const xs = [1, 2]; for (let i = 0; i < 2; i++) console.log(xs[i]); console.log(e);",
+            "const e = new E(); function sum(xs) { let s = 0; for (let i = 0; i < xs.length; i++) s += xs[i]; return s; } console.log(sum([1, 2]), typeof e);",
+            "const e = new E(); const t = { a: 1 }; console.log(t[process.argv[2]], e.x);",
+        ] {
+            assert_eq!(spans_for(&format!("{E} {tail}")), 1, "{tail}");
+        }
+        // Two candidates: only the one whose instance is indexed is dropped.
+        assert_eq!(
+            spans_for(
+                r#"function A() { return this; } function B() { return this; } const a = new A(); const b = new B(); console.log(typeof a, b["constr" + "uctor"]);"#
+            ),
+            1
+        );
     }
 }
