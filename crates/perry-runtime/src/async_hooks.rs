@@ -223,27 +223,36 @@ pub(crate) const ASYNC_RESOURCE_CLASS_ID: u32 = crate::native_class_ids::ASYNC_R
 /// next one after the `perry/tui` family's `0x240B..=0x2410`).
 pub(crate) const ASYNC_HOOK_CLASS_ID: u32 = crate::native_class_ids::ASYNC_HOOK;
 
+// R-ASYNCRES (node lib/async_hooks.js): `runInAsyncScope(fn, thisArg, ...args)`
+// is `ReflectApply(fn, thisArg, args)` between the before/after hooks, which
+// get only numeric ids; it returns fn's result (undefined when the receiver
+// is no AsyncResource: `js_async_resource_run_in_async_scope` returns before
+// the call). `asyncId` / `triggerAsyncId` read the receiver's ids (a Number,
+// undefined on another object); `emitDestroy` hands the destroy hooks the id
+// and returns `this`. `bind` reads `this.runInAsyncScope` when the bound
+// function runs (`bind_deferred_receiver`), which no declaration says: it
+// stays undeclared, as the static `AsyncResource.bind` does.
 pub(crate) fn install_async_resource_prototype(
     proto: &mut crate::native_payload::PayloadPrototype,
 ) {
     proto.method(
         "runInAsyncScope",
-        crate::fn_info!(#[realm("node:async_hooks.AsyncResource.prototype.runInAsyncScope")] export crate::async_hooks::resource_methods::async_resource_run_thunk, 3; with_rest(2), with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
+        crate::fn_info!(#[realm("node:async_hooks.AsyncResource.prototype.runInAsyncScope", effects = { calls(arg(0), this = arg(1), args = [rest(2)]); returns(returned(0) | prim(undefined)) })] export crate::async_hooks::resource_methods::async_resource_run_thunk, 3; with_rest(2), with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
         2,
     );
     proto.method(
         "emitDestroy",
-        crate::fn_info!(#[realm("node:async_hooks.AsyncResource.prototype.emitDestroy")] export crate::async_hooks::resource_methods::async_resource_destroy_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+        crate::fn_info!(#[realm("node:async_hooks.AsyncResource.prototype.emitDestroy", effects = { returns(this) })] export crate::async_hooks::resource_methods::async_resource_destroy_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
         0,
     );
     proto.method(
         "asyncId",
-        crate::fn_info!(#[realm("node:async_hooks.AsyncResource.prototype.asyncId")] export crate::async_hooks::resource_methods::async_resource_id_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+        crate::fn_info!(#[realm("node:async_hooks.AsyncResource.prototype.asyncId", effects = { returns(prim(num | undefined)) })] export crate::async_hooks::resource_methods::async_resource_id_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
         0,
     );
     proto.method(
         "triggerAsyncId",
-        crate::fn_info!(#[realm("node:async_hooks.AsyncResource.prototype.triggerAsyncId")] export crate::async_hooks::resource_methods::async_resource_trigger_id_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+        crate::fn_info!(#[realm("node:async_hooks.AsyncResource.prototype.triggerAsyncId", effects = { returns(prim(num | undefined)) })] export crate::async_hooks::resource_methods::async_resource_trigger_id_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
         0,
     );
     proto.method(
@@ -1363,6 +1372,10 @@ pub fn drain_gc_destroy_queue() -> i32 {
     count
 }
 
+// R-ASYNCRES: `new AsyncResource(type, options)` (node lib/async_hooks.js): reads
+// options.triggerAsyncId and options.requireManualDestroy, makes an instance of the
+// canonical prototype and hands it to every enabled hook init (`async_resource`).
+crate::realm_decl! { "node:async_hooks.AsyncResource", effects = { reads(field(arg(1), triggerAsyncId)); reads(field(arg(1), requireManualDestroy)); stores(fresh); async_resource(result); returns(fresh("node:async_hooks.AsyncResource.prototype")) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_async_resource_new(type_value: f64, options: f64) -> f64 {
     new_async_resource_with_public_value(type_value, options, None)

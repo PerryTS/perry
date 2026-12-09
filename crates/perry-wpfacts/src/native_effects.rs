@@ -7,7 +7,26 @@ use perry_hir::realm_manifest::RealmEntry;
 
 /// Every realm declaration, in manifest order.
 pub fn realm() -> &'static [RealmEntry] {
-    perry_realm_table::REALM
+    // R-ASYNCRES switch: PERRY_FACTS_ASYNCRES=0 drops the effects the
+    // runtime declares for node:async_hooks.AsyncResource (its constructor
+    // and prototype methods): `new` of it is the opaque builtin's again.
+    static OFF: std::sync::OnceLock<Option<&'static [RealmEntry]>> = std::sync::OnceLock::new();
+    let off = OFF.get_or_init(|| {
+        std::env::var("PERRY_FACTS_ASYNCRES").is_ok_and(|v| v == "0").then(|| {
+            let v: Vec<RealmEntry> = perry_realm_table::REALM
+                .iter()
+                .map(|e| {
+                    let mut e = *e;
+                    if e.name.starts_with("node:async_hooks.AsyncResource") {
+                        e.effects = &[];
+                    }
+                    e
+                })
+                .collect();
+            &*Box::leak(v.into_boxed_slice())
+        })
+    });
+    off.unwrap_or(perry_realm_table::REALM)
 }
 
 /// Does the realm declare native callable `e` a constructor (IsConstructor,
