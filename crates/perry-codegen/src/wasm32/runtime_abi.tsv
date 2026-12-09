@@ -652,19 +652,19 @@ js_buffer_from_arraybuffer_slice	ptr	i64,i32s,i32s
 js_buffer_from_string	ptr	ptr,i32s
 js_buffer_from_value	ptr	i64,i32s
 js_buffer_get	i32s	ptr,i32s
-js_buffer_includes	i32s	f64,f64,i32s
-js_buffer_includes_enc	i32s	f64,f64,i32s,i32s
+js_buffer_includes	i32s	f64,f64,i64
+js_buffer_includes_enc	i32s	f64,f64,i64,i32s
 js_buffer_index_get_value	f64	ptr,i32s
-js_buffer_index_of	i32s	f64,f64,i32s
-js_buffer_index_of_enc	i32s	f64,f64,i32s,i32s
+js_buffer_index_of	i64	f64,f64,i64
+js_buffer_index_of_enc	i64	f64,f64,i64,i32s
 js_buffer_is_ascii	f64	f64
 js_buffer_is_buffer	i32s	i64
 js_buffer_is_encoding	i32s	f64
 js_buffer_is_node_buffer	i32s	i64
 js_buffer_is_utf8	f64	f64
 js_buffer_keys	f64	f64
-js_buffer_last_index_of	i32s	f64,f64,i32s
-js_buffer_last_index_of_enc	i32s	f64,f64,i32s,i32s
+js_buffer_last_index_of	i64	f64,f64,i64
+js_buffer_last_index_of_enc	i64	f64,f64,i64,i32s
 js_buffer_length	i32s	ptr
 js_buffer_print	void	ptr
 js_buffer_read_bigint64_be	f64	f64,i32s
@@ -3000,9 +3000,7 @@ js_path_normalize	ptr	ptr
 js_path_parse	ptr	ptr
 js_path_relative	ptr	ptr,ptr
 js_path_relative_checked	ptr	f64,f64
-js_path_resolve	ptr	ptr
-js_path_resolve_join	ptr	ptr,ptr
-js_path_resolve_join_value	ptr	f64,f64
+js_path_resolve_values	ptr	ptr,i32u
 js_path_sep_get	ptr	
 js_path_to_namespaced_path	ptr	ptr
 js_path_to_namespaced_path_value	f64	f64
@@ -3021,9 +3019,7 @@ js_path_win32_normalize	ptr	ptr
 js_path_win32_parse	ptr	ptr
 js_path_win32_relative	ptr	ptr,ptr
 js_path_win32_relative_checked	ptr	f64,f64
-js_path_win32_resolve	ptr	ptr
-js_path_win32_resolve_join	ptr	ptr,ptr
-js_path_win32_resolve_join_value	ptr	f64,f64
+js_path_win32_resolve_values	ptr	ptr,i32u
 js_path_win32_sep_get	ptr	
 js_path_win32_to_namespaced_path	ptr	ptr
 js_path_win32_to_namespaced_path_value	f64	f64

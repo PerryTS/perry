@@ -395,6 +395,21 @@ pub fn native_written(m: &Model, np: Tok, a: Atom) -> bool {
     top || own
 }
 
+/// [`native_written`] past the program's own accessors under a program
+/// global key (PROCON3, [`note_native_accessor`]: `WriteValue::Accessor`,
+/// known getter / setter, no value): such an accessor replaces the own
+/// property, its reads run the getter (10.1.8.1), and a later [[Set]] runs
+/// its setter (`symbol_access`). It stores no value the global's field does
+/// not carry, so a program store of the key keeps writing that field
+/// whether it is solved before or after the definition (ORDERFIX3: the
+/// worklist order decided it).
+pub fn native_written_but_program_accessor(m: &Model, np: Tok, a: Atom) -> bool {
+    let (top, own) = written_by(m, np, a, false, &|w| {
+        w.opaque || w.accessor || w.absent || !w.stored.is_empty()
+    });
+    top || own
+}
+
 /// [`native_written`], by its writer: `.0` a store into ⊤ (which may be any
 /// builtin prototype), `.1` a write onto `np` itself (for the global object
 /// or a global's native prototype, onto `Object.prototype` too).
@@ -2282,6 +2297,7 @@ fn anon_tmpl_kind(m: &mut Model, what: &'static str, arr: bool) -> Tok {
         native_parent: None,
         accessor_keys: vec![],
         has_computed_members: false,
+        named_writes: false,
         field_init: None,
         proto_members: vec![],
         parent_value: None,

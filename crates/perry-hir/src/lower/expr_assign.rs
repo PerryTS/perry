@@ -953,10 +953,11 @@ fn lower_assignment_target(
                 );
                 if url_setter {
                     let is_url_recv = match member.obj.as_ref() {
+                        // NH-NEW-BRAND: a host construction is no Perry URL.
                         ast::Expr::New(new_expr) => matches!(
                             new_expr.callee.as_ref(),
                             ast::Expr::Ident(ident) if ident.sym.as_ref() == "URL"
-                        ),
+                        ) && !super::native_host_constructs(ctx, &new_expr.callee),
                         ast::Expr::Ident(ident) => ctx
                             .lookup_local_type(ident.sym.as_ref())
                             .map(|ty| matches!(ty, Type::Named(n) if n == "URL"))

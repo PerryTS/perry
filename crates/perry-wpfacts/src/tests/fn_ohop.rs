@@ -93,3 +93,59 @@ fn an_own_inherited_or_relinked_key_is_refused() {
         assert!(!ok, "{src}\n{why}");
     }
 }
+
+/// A class whose parent is a built-in constructor (`extends Array`): the
+/// constructor's realm chain (`Array`, `%Function.prototype%`) lacks the
+/// key, so the read reaches `%Object.prototype%`: proven.
+#[test]
+fn a_builtin_constructor_parent_is_proven() {
+    let (ok, why) = proven(
+        r#"
+        class X extends Array {}
+        const fs: any[] = [X, X];
+        let s = 0;
+        for (let i = 0; i < 4; i++) s += fs[i & 1].hasOwnProperty("prototype") ? 1 : 0;
+        console.log(s);
+        "#,
+    );
+    assert!(ok, "{why}");
+}
+
+/// A built-in constructor parent that the program gave the key: refused.
+#[test]
+fn a_builtin_parent_with_the_key_is_refused() {
+    let (ok, why) = proven(
+        r#"
+        (Array as any).hasOwnProperty = () => true;
+        class X extends Array {}
+        const fs: any[] = [X, X];
+        let s = 0;
+        for (let i = 0; i < 4; i++) s += fs[i & 1].hasOwnProperty("prototype") ? 1 : 0;
+        console.log(s);
+        "#,
+    );
+    assert!(!ok, "{why}");
+}
+
+/// Another built-in constructor parent (`extends Map`; its statics
+/// `groupBy` and `@@species` do not hold the key): proven. A summarized
+/// native parent (`extends TypeError`, `EventEmitter`) is a native
+/// prototype chain, not this arm: refused as before.
+#[test]
+fn a_map_parent_is_proven_a_summarized_native_parent_is_not() {
+    let src = |parent: &str| {
+        format!(
+            r#"
+            class E extends {parent} {{}}
+            const fs: any[] = [E, E];
+            let s = 0;
+            for (let i = 0; i < 4; i++) s += fs[i & 1].hasOwnProperty("prototype") ? 1 : 0;
+            console.log(s);
+            "#
+        )
+    };
+    let (ok, why) = proven(&src("Map"));
+    assert!(ok, "{why}");
+    let (ok, why) = proven(&src("TypeError"));
+    assert!(!ok, "{why}");
+}

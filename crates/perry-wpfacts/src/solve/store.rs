@@ -934,7 +934,7 @@ impl Model {
             if builtins::global_object(self, t)
                 && (builtins::global_user_key(self, &self.atoms[a as usize])
                     || builtins::program_global_fn(self, &self.atoms[a as usize]))
-                && !builtins::native_written(self, t, a)
+                && !builtins::native_written_but_program_accessor(self, t, a)
             {
                 let g = self.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                 let f = builtins::global_field(self, g, a);
@@ -1505,7 +1505,18 @@ impl Model {
                     let w = match self.toks[t as usize] {
                         TokKind::ClassObj(_) => self.class_writers.entry((tm, a)),
                         TokKind::Proto(_) => self.proto_writers.entry((tm, a)),
-                        _ => self.writers.entry((tm, a)),
+                        _ => {
+                            let key = &self.atoms[a as usize];
+                            if key != crate::model::NUM_KEY
+                                && key != crate::model::ELEM
+                                && !crate::solve::numeric_key(key)
+                            {
+                                if let Some(tpl) = self.tmpls.get_mut(tm as usize) {
+                                    tpl.named_writes = true;
+                                }
+                            }
+                            self.writers.entry((tm, a))
+                        }
                     }
                     .or_default();
                     if ctor {

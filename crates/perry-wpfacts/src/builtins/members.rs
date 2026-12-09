@@ -1710,6 +1710,30 @@ fn described_member(description: NsStatics, name: &str) -> Option<Option<Mem>> {
     }
 }
 
+/// Does constructor namespace `ns` reach `%Function.prototype%` without
+/// listing `name`: neither its own described statics nor those of a parent
+/// constructor on its chain (`NsProto::Constructor`: `TypeError`, then
+/// `Error`) hold it? A host or undescribed namespace, or a chain that ends
+/// elsewhere: false.
+pub(super) fn ns_ctor_lacks(ns: BuiltinNs, name: &str) -> bool {
+    let mut at = ns;
+    loop {
+        if is_host(at) {
+            return false;
+        }
+        let d = ns_statics(at);
+        match d.members {
+            Some(own) if own.find(name).is_none() => {}
+            _ => return false,
+        }
+        match d.prototype {
+            NsProto::Function => return true,
+            NsProto::Constructor(parent) => at = parent,
+            NsProto::Object | NsProto::Unknown(_) => return false,
+        }
+    }
+}
+
 /// The broad intrinsic family at the tail of the described namespace chain.
 /// This summary does not assert that intervening constructors are locked.
 pub(super) fn ns_chain(ns: BuiltinNs) -> Family {

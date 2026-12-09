@@ -1661,6 +1661,7 @@ impl<'a> Gen<'a> {
             ctor: None,
             native_parent: c.native_extends.clone(),
             accessor_keys: accessor_keys.clone(),
+            named_writes: false,
             has_computed_members: named
                 .iter()
                 .zip(&method_named)
@@ -2516,6 +2517,7 @@ impl<'a> Gen<'a> {
             native_parent: None,
             accessor_keys: vec![],
             has_computed_members: false,
+            named_writes: false,
             field_init: None,
             proto_members: vec![],
             parent_value: None,
@@ -2569,6 +2571,7 @@ impl<'a> Gen<'a> {
             native_parent: None,
             accessor_keys: vec![],
             has_computed_members: false,
+            named_writes: false,
             field_init: None,
             proto_members: vec![],
             parent_value: None,

@@ -218,6 +218,9 @@ pub struct FactsConfig {
     /// (`readonly:T.f`, `prefix_stable:T`, `fixed_layout:T`,
     /// `kind:T.f=num|str|bool|obj`, `definite:T.f`).
     pub sabotage: Option<String>,
+    /// The worklist order (test-only, `tests::order_independence`); `None`:
+    /// `PERRY_FACTS_ORDER` (`fifo` when unset).
+    pub wl_order: Option<crate::model::WlOrder>,
     /// Wall-clock budget (seconds) on generation and solve; past it the
     /// program gets no facts.
     pub budget_secs: Option<u64>,
@@ -620,6 +623,8 @@ fn generate<'a>(
         }
     }
     g.m.range_sabotage = cfg.sabotage.as_deref() == Some("range");
+    g.m.rerun_sabotage = cfg.sabotage.as_deref() == Some("rerunlists");
+    g.m.wl_order = cfg.wl_order.unwrap_or_else(crate::model::WlOrder::from_env);
     g.m.arr_len_sabotage = cfg.sabotage.as_deref() == Some("arrlen");
     g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
     g.m.assign_pairs_sabotage = cfg.sabotage.as_deref() == Some("assignpairs");
@@ -635,6 +640,8 @@ fn generate<'a>(
     g.m.runimage_off = matches!(cfg.sabotage.as_deref(), Some("runimage" | "births"));
     g.m.argsbirth_off = cfg.sabotage.as_deref() == Some("argsbirth")
         || std::env::var("PERRY_FACTS_ARGSBIRTH").is_ok_and(|v| v == "0");
+    g.m.argsrun_off = cfg.sabotage.as_deref() == Some("argsrun")
+        || std::env::var("PERRY_FACTS_ARGSRUN").is_ok_and(|v| v == "0");
     g.m.constsrc_off = cfg.sabotage.as_deref() == Some("constsrc")
         || std::env::var("PERRY_FACTS_CONSTSRC").is_ok_and(|v| v == "0");
     g.m.lazydst_off = cfg.sabotage.as_deref() == Some("lazydst")

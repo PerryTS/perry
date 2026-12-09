@@ -55,6 +55,11 @@ pub enum Maker {
     /// No maker object: a run keyed by a value (`Inst::vc`), the run's
     /// own lexical context.
     Val,
+    /// Rule R-ARGS-RUN: the run no site, object or value keys (the
+    /// no-context run) of function value `Tok` (`Inst::tok`): its rest array
+    /// or `arguments` object is born per (template, function value), a real
+    /// join token, never shared with another function value's run.
+    Run(Tok),
 }
 /// No value chain: the lexical context is the layout's alone (`Inst::vc`).
 pub const NO_VC: u32 = u32::MAX;

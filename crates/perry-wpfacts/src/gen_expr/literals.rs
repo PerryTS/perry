@@ -50,6 +50,7 @@ impl<'a> Gen<'a> {
             native_parent: None,
             accessor_keys: vec![],
             has_computed_members: false,
+            named_writes: false,
             field_init: None,
             proto_members: vec![],
             parent_value: None,

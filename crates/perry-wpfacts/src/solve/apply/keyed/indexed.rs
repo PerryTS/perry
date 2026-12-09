@@ -193,23 +193,22 @@ impl Model {
                 // OrdinarySet (10.1.9) writes the one property: each name
                 // as above, the Symbol-keyed one, which no String name
                 // spells, under the any-Symbol shape (`any_symbol_shape`).
-                let sym_part = shape == 0
-                    && !obj_key
-                    && toks.is_empty()
-                    && prim & prim::SYMBOL != 0
-                    && prim & (prim::NUM | prim::BIGINT) == 0
-                    && (prim & prim::STR == 0 || strs != STRS_TOP)
-                    && !any_prefix;
-                let not_str =
-                    obj_key || prim & prim::BIGINT != 0 || (prim & prim::SYMBOL != 0 && !sym_part);
-                // ECMA-262 7.1.19: a key that is a Number or a BigInt and
-                // nothing else (no String, no Symbol, no object, not ⊤) is
-                // ToString of one: decimal digits, never a non-digit name.
-                // Its store is the `DIGITS` key's (`store_into`); a key
-                // that later holds more stores the Any key as well.
-                let digits = (toks.is_empty() || ret_node)
-                    && prim & prim::BIGINT != 0
-                    && prim & !(prim::NUM | prim::BIGINT) == 0;
+                // ORDERFIX3: OrdinarySet (10.1.9) writes the one property
+                // ToPropertyKey (7.1.19) gives, so a key of several kinds
+                // writes, kind by kind, what a key of each kind alone writes:
+                // the Symbol part, the BigInt part (digits), the String part
+                // (names, entries, the any-String shape) are separate stores,
+                // never one any-key store for their union. A delta that
+                // brings Symbol and String together then stores what two
+                // deltas bringing them one by one store (worklist order).
+                // Only an object key without a known ToPrimitive result (⊤,
+                // a marker) keeps the any-key store.
+                let sym_part = shape == 0 && !obj_key && prim & prim::SYMBOL != 0;
+                let not_str = obj_key || (shape != 0 && prim & prim::SYMBOL != 0);
+                // ECMA-262 7.1.19: a BigInt key is ToString of one: decimal
+                // digits, never a non-digit name. Its store is the `DIGITS`
+                // key's (`store_into`), whatever else the key holds.
+                let digits = prim & prim::BIGINT != 0;
                 let any =
                     not_str || (prim & prim::STR != 0 && strs_unrestricted(strs)) || any_prefix;
                 // An Any store under no shape or the any-String shape (this
@@ -298,7 +297,8 @@ impl Model {
                             },
                         );
                     }
-                } else if digits {
+                }
+                if digits {
                     if self.index_store_done.insert((n, o, src, site, 5)) {
                         let key = self.digits_key();
                         self.cons(
@@ -311,7 +311,8 @@ impl Model {
                             },
                         );
                     }
-                } else if any && self.index_store_done.insert((n, o, src, site, kind)) {
+                }
+                if any && self.index_store_done.insert((n, o, src, site, kind)) {
                     // Diagnostic (off: one flag read): why a store keeps the any key.
                     if shape == 0 && crate::derive::why_indexed() {
                         let f = self

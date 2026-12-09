@@ -731,6 +731,11 @@ pub struct Template {
     pub accessor_keys: Vec<Atom>,
     /// The prototype carries a computed-key member (symbol methods, etc.).
     pub has_computed_members: bool,
+    /// A program store wrote a named key (not an index) on an instance:
+    /// `Model::writers` holds (this template, that key). It revokes the
+    /// metadata contract (`owner_metadata_written`). Set by the solve; a
+    /// template made as a copy of another starts without it.
+    pub named_writes: bool,
     /// Synthetic function whose `this` runs the class field initializers.
     pub field_init: Option<FnIdx>,
     /// Keys the class defines on its prototype at class creation (methods,
@@ -2552,6 +2557,11 @@ pub struct Model {
     /// run images its `arguments` object under R-RUN-IMAGE again (one object
     /// for every run of the birth site).
     pub argsbirth_off: bool,
+    /// Negative control (`PERRY_FACTS_ARGSRUN=0`, or
+    /// `PERRY_FACTS_SABOTAGE=argsrun`): rule R-ARGS-RUN off, the no-context
+    /// run's rest array / `arguments` object is the template token again
+    /// (an observation token: unsound).
+    pub argsrun_off: bool,
     /// Negative control (`PERRY_FACTS_CONSTSRC=0`, or
     /// `PERRY_FACTS_SABOTAGE=constsrc`): rule R-CONST-SRC off, a builtin
     /// model's constant operand is a new node at every run again.
@@ -2784,6 +2794,13 @@ pub struct Model {
     pub reflect_new_targets: NodeId,
     pub top_tok_node: NodeId,
     pub wl: std::collections::VecDeque<NodeId>,
+    /// The worklist order (`WlOrder`, test-only) and its shuffle state.
+    pub wl_order: crate::model::WlOrder,
+    pub wl_rng: u64,
+    /// Negative control (`FactsConfig::sabotage` = `rerunlists`): a pop
+    /// where only a node's constants or interval grew skips the rules
+    /// ORDERFIX1 added to the re-run lists (`Cons::rerun_added`).
+    pub rerun_sabotage: bool,
     pub(crate) pending: crate::delta::EventQueue,
     // dedup of bindings / chain walks
     pub bind_done: crate::pts::ProbeSet<(CallId, Tok, Tok)>,
@@ -3448,9 +3465,6 @@ pub struct Model {
     /// (own receiver, setter): every receiver of the call that defines the
     /// same way is a token of that one node.
     pub annexb_holders: FxHashMap<(CallId, u8, bool), NodeId>,
-    /// The rules attached to each node (`cons_untagged`): a node's rules
-    /// are a set; the value is the rule's index in the node's list.
-    pub cons_seen: crate::pts::FxHashMap<(NodeId, Cons), u32>,
     /// Solver-made call → the call its chain of solver-made calls started
     /// at (`Model::solver_call`): a program call, or a call no solver
     /// maker made.
@@ -4760,5 +4774,30 @@ impl FuncInfo {
     /// The step closure of a transformed generator (`gen_proto`).
     pub fn gen_step(&self) -> bool {
         self.gen_proto.is_some()
+    }
+}
+
+/// The order nodes leave the worklist (test-only; FIFO by default).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WlOrder {
+    #[default]
+    Fifo,
+    Lifo,
+    /// A pseudo-random pick per pop, deterministic for a seed.
+    Shuffle(u64),
+}
+
+impl WlOrder {
+    /// `PERRY_FACTS_ORDER=fifo|lifo|shuffle:<seed>`, read once; unset or
+    /// anything else is FIFO.
+    pub fn from_env() -> WlOrder {
+        static ORDER: std::sync::OnceLock<WlOrder> = std::sync::OnceLock::new();
+        *ORDER.get_or_init(|| match std::env::var("PERRY_FACTS_ORDER").as_deref() {
+            Ok("lifo") => WlOrder::Lifo,
+            Ok(s) if s.starts_with("shuffle:") => {
+                WlOrder::Shuffle(s[8..].parse::<u64>().unwrap_or(1).max(1))
+            }
+            _ => WlOrder::Fifo,
+        })
     }
 }

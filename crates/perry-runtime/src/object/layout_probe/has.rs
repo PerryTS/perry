@@ -99,9 +99,9 @@ pub(crate) unsafe fn probe_has_walk(
 /// record: on an own family word, a compiled body's or a bound function's
 /// record lists every own key, its identity is the next hop (the chain
 /// continues there); off one, a compiled body whose own keys moved to its
-/// bag or a built-in function object answers by its store ([`store_walk`],
-/// [`builtin_walk`]); else (a record that cannot say) the complete
-/// operation answers.
+/// bag, a built-in or a class function object answers by its store
+/// ([`store_walk`], [`builtin_walk`], [`class_walk`]); else (a record
+/// that cannot say) the complete operation answers.
 #[cold]
 #[inline(never)]
 unsafe fn family_walk<const OWN_ONLY: bool>(
@@ -153,13 +153,14 @@ unsafe fn store_walk<const OWN_ONLY: bool>(
     hash: u64,
     exact: bool,
 ) -> i32 {
-    // A runtime body (no compiled code) is a built-in function object's:
-    // its own walk, chosen before this one sets up its frame. `cur` is a
-    // closure with a body (`maybe_store_closure`).
-    if (*(*cur.cast::<crate::closure::ClosureHeader>()).info).flags
-        & crate::codegen_abi::FN_COMPILED_BODY
-        == 0
-    {
+    // A runtime body (no compiled code) is a class function object's or a
+    // built-in function object's: its own walk, chosen before this one sets
+    // up its frame. `cur` is a closure with a body (`maybe_store_closure`).
+    let info = (*cur.cast::<crate::closure::ClosureHeader>()).info;
+    if (*info).flags & crate::codegen_abi::FN_COMPILED_BODY == 0 {
+        if crate::closure::shape::is_class_info(info) {
+            return class_walk::<OWN_ONLY>(dir, cur, key, hash, exact);
+        }
         return builtin_walk::<OWN_ONLY>(dir, cur, key, hash, exact);
     }
     let absent = if exact { 0 } else { -1 };
@@ -215,6 +216,40 @@ unsafe fn builtin_walk<const OWN_ONLY: bool>(
         return absent;
     }
     let proto = match super::own_store::builtin_next(dir, c, key, hash) {
+        Some(super::own_store::Past::At(p)) => p,
+        Some(super::own_store::Past::End) => return absent,
+        None => return -1,
+    };
+    walk_past_function(dir, proto, key, hash, exact)
+}
+
+/// [`store_walk`] for a class function object: its own string keys are its
+/// store's ([`super::own_store::class_has_own`]) and its [[Prototype]] is
+/// its parent capture ([`super::own_store::class_next`]: a parent class, a
+/// built-in constructor, `%Function.prototype%`, or `null`); a native class
+/// or one whose mint is running leaves it to the complete operation.
+#[cold]
+#[inline(never)]
+unsafe fn class_walk<const OWN_ONLY: bool>(
+    dir: *const u8,
+    cur: *const ObjectHeader,
+    key: u64,
+    hash: u64,
+    exact: bool,
+) -> i32 {
+    let absent = if exact { 0 } else { -1 };
+    let Some(c) = super::own_store::class_store_closure(cur.cast()) else {
+        return -1;
+    };
+    match super::own_store::class_has_own(dir, c, key, hash) {
+        Ok(true) => return 1,
+        Ok(false) => {}
+        Err(()) => return -1,
+    }
+    if OWN_ONLY {
+        return absent;
+    }
+    let proto = match super::own_store::class_next(c) {
         Some(super::own_store::Past::At(p)) => p,
         Some(super::own_store::Past::End) => return absent,
         None => return -1,

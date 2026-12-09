@@ -226,6 +226,18 @@ pub(crate) fn builtin_constructor_inference_name(name: &str) -> bool {
 }
 
 fn url_encoding_constructor_type(ctx: &LoweringContext, callee: &ast::Expr) -> Option<Type> {
+    let ty = url_encoding_constructor_brand(ctx, callee)?;
+    // NH-NEW-BRAND: under a native host this `new` constructs with the host
+    // realm's constructor, which proves no Perry Web-class brand (Feather's
+    // `URL` builds Blink's DOMURL). The instance is `Any`, so its members take
+    // the ordinary Get/Set/Call paths (as #11869 does for `new Map`).
+    if crate::lower::native_host_constructs(ctx, callee) {
+        return Some(Type::Any);
+    }
+    Some(ty)
+}
+
+fn url_encoding_constructor_brand(ctx: &LoweringContext, callee: &ast::Expr) -> Option<Type> {
     fn class_type(name: &str) -> Option<Type> {
         match name {
             "URL" | "URLSearchParams" | "URLPattern" | "TextEncoder" | "TextDecoder" => {
@@ -715,6 +727,12 @@ fn infer_type_from_expr_inner(expr: &ast::Expr, ctx: &LoweringContext) -> Type {
                     && ctx.lookup_func(&name).is_none()
                     && ctx.lookup_imported_func(&name).is_none()
                 {
+                    return Type::Any;
+                }
+                // NH-NEW-BRAND: under a native host a host Web class
+                // (CustomEvent, DOMException, ...) is built by the host
+                // realm's constructor and carries no Perry brand.
+                if crate::lower::native_host_builds_web_object(ctx, new_expr.callee.as_ref()) {
                     return Type::Any;
                 }
                 if let Some(type_args) = new_expr.type_args.as_ref() {

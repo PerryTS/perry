@@ -932,6 +932,22 @@ pub(in crate::builtins) fn ns_method_inner(
                 true,
             )
         }
+        // A reached call of the native `executionAsyncResource`: inside a
+        // resource's scope it returns that resource (perry-runtime
+        // `swap_resource_value`, node's `executionAsyncResource()`), so every
+        // value declared `async_resource` may come back to the program
+        // through a call whose result is unknown: they escape as they do to
+        // an enabled hook's `init`.
+        (BuiltinNs::Module("node:async_hooks"), "executionAsyncResource") => {
+            async_hook_may_run(m, "a reached call of async_hooks.executionAsyncResource");
+            unknown_method_proto(
+                m,
+                call,
+                "argument of builtin node:async_hooks.executionAsyncResource",
+                None,
+                true,
+            )
+        }
         // %TypedArray%.from / .of (ECMA-262 23.2.2.1 step 2, 23.2.2.2
         // step 3): a this value that is no constructor (IsConstructor,
         // 7.2.4) is a TypeError before any step reads an argument: no code

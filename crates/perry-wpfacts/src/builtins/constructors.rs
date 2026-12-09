@@ -386,6 +386,9 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
 /// The realm constructor `new AsyncLocalStorage()` runs.
 const ALS: &str = "node:async_hooks.AsyncLocalStorage";
 
+/// The realm constructor `new AsyncResource(type, opts)` runs.
+const ASYNC_RESOURCE: &str = "node:async_hooks.AsyncResource";
+
 /// `new Name(...)` where `Name` is not a program class: a builtin by name.
 pub fn construct_named(m: &mut Model, name: &str, call: CallId) {
     construct_realm(m, name, call, true);
@@ -496,6 +499,15 @@ pub(crate) fn construct_realm(m: &mut Model, name: &str, call: CallId, by_name: 
             if !m.unit_mode && super::effects::declared_construct(ALS).is_some() =>
         {
             let e = super::effects::declared_construct(ALS).expect("guarded");
+            super::effects::run_construct(m, e, call);
+        }
+        // The same for `new AsyncResource(type, opts)` and the fold of
+        // `new async_hooks.AsyncResource(..)` (perry-codegen
+        // lower_call/builtin.rs: `js_async_resource_new(type, opts)`).
+        "AsyncResource"
+            if !m.unit_mode && super::effects::declared_construct(ASYNC_RESOURCE).is_some() =>
+        {
+            let e = super::effects::declared_construct(ASYNC_RESOURCE).expect("guarded");
             super::effects::run_construct(m, e, call);
         }
         _ => match super::effects::declared_ctor(name) {
