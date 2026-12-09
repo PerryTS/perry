@@ -2125,18 +2125,6 @@
       "why": "Picker selection cache stores only numeric widget handles and selected row indices."
     },
     {
-      "file": "crates/perry-ui-watchos/src/audio_playback.rs",
-      "name": "BUSES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Audio BusEntry values contain native mixer nodes and scalar volume/mute/solo state. JavaScript callbacks live only in scanned sound and voice entries."
-    },
-    {
-      "file": "crates/perry-ui-watchos/src/audio_playback.rs",
-      "name": "FADES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Fade entries contain playback/bus handles and numeric envelope progress; they never store JavaScript values or GC heap pointers."
-    },
-    {
       "file": "crates/perry-ui-watchos/src/state.rs",
       "name": "MULTI_TEXT_BINDINGS",
       "verdict": "not_a_gc_pointer",
