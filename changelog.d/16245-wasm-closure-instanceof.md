@@ -1,1 +1,0 @@
-- WebAssembly/web: `o instanceof F` now walks `o`'s prototype chain against `F.prototype` when `F` is an ordinary function value (`__PerryClosure`).

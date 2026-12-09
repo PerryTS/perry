@@ -1,1 +1,0 @@
-WebAssembly/web: named class expressions, unassigned anonymous class expressions, and scope-disambiguated class declarations now report their JS `.name` instead of their outer binding or internal registration key.
