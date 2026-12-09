@@ -84,5 +84,6 @@ fn prepend_orders_the_runtime_list() {
     register_on_runtime_lists(end_event(), callback(0x1000), 0);
     register_on_runtime_lists(end_event(), callback(0x2000), STDIN_LISTENER_PREPEND);
     let order = std::mem::take(&mut *STDIN_END_LISTENERS.lock().unwrap());
+    let order: Vec<i64> = order.iter().map(|l| l.cb).collect();
     assert_eq!(order, [0x2000, 0x1000]);
 }

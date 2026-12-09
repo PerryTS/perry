@@ -175,11 +175,11 @@ static STDIN_DATA_FLOWING: AtomicBool = AtomicBool::new(false);
 /// then drained 8 byte-chunks with an EMPTY callback list, silently discarding
 /// every keystroke. A shared list is observed identically from wherever the pump
 /// runs. (No GC scanner ever visited these, so sharing them changes no rooting.)
-static DATA_CALLBACKS: Mutex<Vec<StdinListener>> = Mutex::new(Vec::new());
-static KEYPRESS_CALLBACKS: Mutex<Vec<StdinListener>> = Mutex::new(Vec::new());
+static DATA_CALLBACKS: StdinListeners = Mutex::new(Vec::new());
+static KEYPRESS_CALLBACKS: StdinListeners = Mutex::new(Vec::new());
 /// `on("readable")` — paused ("pull") mode: the listener takes no argument and
 /// the consumer pulls the bytes itself with `process.stdin.read()`.
-static READABLE_CALLBACKS: Mutex<Vec<StdinListener>> = Mutex::new(Vec::new());
+static READABLE_CALLBACKS: StdinListeners = Mutex::new(Vec::new());
 
 /// `process.stdin.on("end" | "close", …)` listeners.
 ///
@@ -194,41 +194,9 @@ static READABLE_CALLBACKS: Mutex<Vec<StdinListener>> = Mutex::new(Vec::new());
 /// path never registers a second listener).
 ///
 /// A `Vec` keyed like DATA/READABLE_CALLBACKS, fired in registration order.
-static STDIN_END_CALLBACKS: Mutex<Vec<StdinListener>> = Mutex::new(Vec::new());
+static STDIN_END_CALLBACKS: StdinListeners = Mutex::new(Vec::new());
 
-/// One entry of the stdin listener lists above: the closure pointer and
-/// whether it was registered with `once`.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) struct StdinListener {
-    pub(crate) cb: i64,
-    pub(crate) once: bool,
-}
-
-/// Add `cb` to `list` with the runtime's `STDIN_LISTENER_*` flags.
-fn add_stdin_listener(list: &Mutex<Vec<StdinListener>>, cb: i64, flags: i32) {
-    let entry = StdinListener {
-        cb,
-        once: flags & perry_runtime::os::STDIN_LISTENER_ONCE != 0,
-    };
-    if let Ok(mut v) = list.lock() {
-        if flags & perry_runtime::os::STDIN_LISTENER_PREPEND != 0 {
-            v.insert(0, entry);
-        } else {
-            v.push(entry);
-        }
-    }
-}
-
-/// Remove the `once` entry for `cb`, the closure about to run for an emit:
-/// Node's `once` wrapper removes itself before it calls the listener. `cb` is
-/// the pointer reloaded from the dispatch handle, which the GC scanner keeps
-/// equal to the list entry.
-pub(crate) fn remove_fired_once(list: &Mutex<Vec<StdinListener>>, cb: i64) {
-    let mut v = list.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(i) = v.iter().position(|l| l.once && l.cb == cb) {
-        v.remove(i);
-    }
-}
+pub(crate) use perry_runtime::os::{remove_fired_once, StdinListener, StdinListeners};
 
 /// True while at least one `process.stdin.on("readable", …)` listener is
 /// registered — Node's paused ("pull") mode, where bytes are buffered until the
@@ -318,7 +286,7 @@ fn ensure_stdin_listener_thread_exit_hook_registered() {
 /// as `removeListener` would (clearing the flowing / pull-mode mirrors when a
 /// list empties). Process-global locks only, one at a time.
 fn release_stdin_listeners_in_freed_ranges(freed: &perry_runtime::arena::thread_exit::FreedRanges) {
-    let prune = |list: &Mutex<Vec<StdinListener>>| -> bool {
+    let prune = |list: &StdinListeners| -> bool {
         let mut list = list.lock().unwrap_or_else(|p| p.into_inner());
         let before = list.len();
         list.retain(|l| !freed.holds_i64(l.cb));
@@ -511,15 +479,15 @@ extern "C" fn stdin_on_op(name_ptr: *const u8, name_len: usize, cb: i64, flags: 
     };
     match name {
         "data" => {
-            add_stdin_listener(&DATA_CALLBACKS, cb, flags);
+            perry_runtime::os::add_stdin_listener_entry(&DATA_CALLBACKS, cb, flags);
             STDIN_DATA_FLOWING.store(true, Ordering::Release);
         }
         "readable" => {
-            add_stdin_listener(&READABLE_CALLBACKS, cb, flags);
+            perry_runtime::os::add_stdin_listener_entry(&READABLE_CALLBACKS, cb, flags);
             STDIN_PULL_MODE.store(true, Ordering::Release);
         }
         "keypress" => {
-            add_stdin_listener(&KEYPRESS_CALLBACKS, cb, flags);
+            perry_runtime::os::add_stdin_listener_entry(&KEYPRESS_CALLBACKS, cb, flags);
         }
         // #8861: `end`/`close` MUST be handled here, not only in the syntactic
         // `js_readline_stdin_on` extern.
@@ -541,7 +509,7 @@ extern "C" fn stdin_on_op(name_ptr: *const u8, name_len: usize, cb: i64, flags: 
         // stays paused until a `data`/`readable` listener, `resume()`, `pipe()`
         // or `read()`), so it only arms the pump for when something else does.
         "end" | "close" => {
-            add_stdin_listener(&STDIN_END_CALLBACKS, cb, flags);
+            perry_runtime::os::add_stdin_listener_entry(&STDIN_END_CALLBACKS, cb, flags);
             #[cfg(all(feature = "async-bridge", not(test)))]
             crate::common::async_bridge::ensure_pump_registered();
             return;
@@ -1716,7 +1684,7 @@ pub extern "C" fn js_readline_stdin_on(event_ptr: *const StringHeader, callback:
     perry_runtime::os::note_process_stdin_listener(&event);
     match event.as_str() {
         "data" => {
-            add_stdin_listener(&DATA_CALLBACKS, callback, 0);
+            perry_runtime::os::add_stdin_listener_entry(&DATA_CALLBACKS, callback, 0);
             // A 'data' listener switches stdin into flowing mode (Node
             // auto-resumes on the first data listener). Tell the reader to
             // deliver cooked input as 'data' chunks even without raw mode.
@@ -1725,7 +1693,7 @@ pub extern "C" fn js_readline_stdin_on(event_ptr: *const StringHeader, callback:
             ensure_reader_started();
         }
         "keypress" => {
-            add_stdin_listener(&KEYPRESS_CALLBACKS, callback, 0);
+            perry_runtime::os::add_stdin_listener_entry(&KEYPRESS_CALLBACKS, callback, 0);
             try_register_pump();
             ensure_reader_started();
         }
@@ -1736,7 +1704,7 @@ pub extern "C" fn js_readline_stdin_on(event_ptr: *const StringHeader, callback:
         // set STDIN_DATA_FLOWING: in paused mode the bytes are not pushed to a
         // listener, they are buffered until the consumer pulls them.
         "readable" => {
-            add_stdin_listener(&READABLE_CALLBACKS, callback, 0);
+            perry_runtime::os::add_stdin_listener_entry(&READABLE_CALLBACKS, callback, 0);
             STDIN_PULL_MODE.store(true, Ordering::Release);
             try_register_pump();
             ensure_reader_started();
@@ -1745,7 +1713,7 @@ pub extern "C" fn js_readline_stdin_on(event_ptr: *const StringHeader, callback:
             // Node supports many `end` listeners; keep them all (see
             // STDIN_END_CALLBACKS). Registering one does not start reading:
             // `end` fires once another consumer drives stdin to EOF.
-            add_stdin_listener(&STDIN_END_CALLBACKS, callback, 0);
+            perry_runtime::os::add_stdin_listener_entry(&STDIN_END_CALLBACKS, callback, 0);
             try_register_pump();
         }
         _ => {}

@@ -311,21 +311,58 @@ pub fn mark_process_stdin_destroyed() {
 // pump (`pump_process_stdin`, called each tick from `js_callback_timer_tick`)
 // drains the buffer and fires the registered `data`/`readable` listeners.
 static STDIN_BUFFER: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
-static STDIN_DATA_LISTENERS: std::sync::Mutex<Vec<i64>> = std::sync::Mutex::new(Vec::new());
-static STDIN_READABLE_LISTENERS: std::sync::Mutex<Vec<i64>> = std::sync::Mutex::new(Vec::new());
-// `once()` listeners — fired exactly once then cleared, per EventEmitter.
-static STDIN_DATA_ONCE: std::sync::Mutex<Vec<i64>> = std::sync::Mutex::new(Vec::new());
-static STDIN_READABLE_ONCE: std::sync::Mutex<Vec<i64>> = std::sync::Mutex::new(Vec::new());
+static STDIN_DATA_LISTENERS: StdinListeners = std::sync::Mutex::new(Vec::new());
+static STDIN_READABLE_LISTENERS: StdinListeners = std::sync::Mutex::new(Vec::new());
 // `end`/`close` listeners. Node fires `'end'` on stdin EOF; code that reads a
 // prompt via `process.stdin.once('end', …)` (racing a timeout) relies on it.
 // These fire from the main-thread pump once the reader hits EOF and the byte
 // buffer has drained (so `'data'` precedes `'end'`, per Node).
-static STDIN_END_LISTENERS: std::sync::Mutex<Vec<i64>> = std::sync::Mutex::new(Vec::new());
-static STDIN_END_ONCE: std::sync::Mutex<Vec<i64>> = std::sync::Mutex::new(Vec::new());
-/// turnloop P0: set before the first push into any of the six listener lists
+static STDIN_END_LISTENERS: StdinListeners = std::sync::Mutex::new(Vec::new());
+
+/// One entry of a stdin listener list, in registration order: the closure
+/// pointer and whether it was registered with `once`. perry-stdlib's readline
+/// keeps its lists in the same form.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct StdinListener {
+    pub cb: i64,
+    pub once: bool,
+}
+
+pub type StdinListeners = std::sync::Mutex<Vec<StdinListener>>;
+
+/// Add `cb` to `list` with `STDIN_LISTENER_*` `flags`.
+pub fn add_stdin_listener_entry(list: &StdinListeners, cb: i64, flags: i32) {
+    let entry = StdinListener {
+        cb,
+        once: flags & STDIN_LISTENER_ONCE != 0,
+    };
+    let mut v = list
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if flags & STDIN_LISTENER_PREPEND != 0 {
+        v.insert(0, entry);
+    } else {
+        v.push(entry);
+    }
+}
+
+/// Remove the `once` entry for `cb`, the closure about to run for an emit:
+/// Node's `once` wrapper removes itself before it calls the listener. `cb` is
+/// the pointer reloaded from the dispatch handle, which the GC root scanner
+/// keeps equal to the list entry.
+pub fn remove_fired_once(list: &StdinListeners, cb: i64) {
+    let mut v = list
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(i) = v.iter().position(|l| l.once && l.cb == cb) {
+        v.remove(i);
+    }
+}
+
+/// turnloop P0: set before the first push into any of the listener lists
 /// above and never cleared. Until then those lists are provably empty, so
 /// `stdin_listeners_keep_loop_alive` — asked on every event-loop turn — answers
-/// with one atomic load instead of six mutexes. After it, the exact check runs.
+/// with one atomic load instead of three mutexes. After it, the exact check runs.
 static STDIN_LISTENERS_ARMED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
@@ -351,7 +388,7 @@ fn arm_stdin_listeners() {
 }
 
 /// #11471: drop every stdin listener whose closure lives in an exiting
-/// thread's arena. The six lists are process-global while `process.stdin.on`
+/// thread's arena. The lists are process-global while `process.stdin.on`
 /// can run on any thread; left behind, the main-thread pump would call a freed
 /// (or reused) closure address and the root scanner would visit it. Removing
 /// the entries also keeps `stdin_listeners_keep_loop_alive` honest: a dead
@@ -361,15 +398,12 @@ fn arm_stdin_listeners() {
 fn release_stdin_listeners_in_freed_ranges(freed: &crate::arena::thread_exit::FreedRanges) {
     for list in [
         &STDIN_DATA_LISTENERS,
-        &STDIN_DATA_ONCE,
         &STDIN_READABLE_LISTENERS,
-        &STDIN_READABLE_ONCE,
         &STDIN_END_LISTENERS,
-        &STDIN_END_ONCE,
     ] {
         list.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|cb| !freed.holds_i64(*cb));
+            .retain(|l| !freed.holds_i64(l.cb));
     }
 }
 // Set by the reader thread on fd-0 EOF; observed by the main-thread pump.
@@ -886,28 +920,25 @@ pub extern "C" fn js_migrate_stdin_listeners_to_provider() {
         return;
     };
     let scope = crate::gc::RuntimeHandleScope::new();
-    let take = |list: &std::sync::Mutex<Vec<i64>>| {
-        list.lock()
-            .map(|mut listeners| std::mem::take(&mut *listeners))
-            .unwrap_or_default()
-    };
-    for (name, listeners, once) in [
-        (b"data".as_slice(), take(&STDIN_DATA_LISTENERS), 0),
-        (b"data".as_slice(), take(&STDIN_DATA_ONCE), 1),
-        (b"readable".as_slice(), take(&STDIN_READABLE_LISTENERS), 0),
-        (b"readable".as_slice(), take(&STDIN_READABLE_ONCE), 1),
-        (b"end".as_slice(), take(&STDIN_END_LISTENERS), 0),
-        (b"end".as_slice(), take(&STDIN_END_ONCE), 1),
+    for (name, list) in [
+        (b"data".as_slice(), &STDIN_DATA_LISTENERS),
+        (b"readable".as_slice(), &STDIN_READABLE_LISTENERS),
+        (b"end".as_slice(), &STDIN_END_LISTENERS),
     ] {
+        let listeners = list
+            .lock()
+            .map(|mut listeners| std::mem::take(&mut *listeners))
+            .unwrap_or_default();
         let callbacks: Vec<_> = listeners
             .into_iter()
-            .map(|callback| {
-                scope.root_raw_const_ptr(callback as *const crate::closure::ClosureHeader)
+            .map(|l| {
+                let handle = scope.root_raw_const_ptr(l.cb as *const crate::closure::ClosureHeader);
+                (handle, if l.once { STDIN_LISTENER_ONCE } else { 0 })
             })
             .collect();
-        for callback in callbacks {
+        for (callback, flags) in callbacks {
             callback.with_const_ptr::<crate::closure::ClosureHeader, _>(|callback| {
-                on(name.as_ptr(), name.len(), callback as i64, once)
+                on(name.as_ptr(), name.len(), callback as i64, flags)
             });
         }
     }
@@ -947,9 +978,9 @@ pub fn enable_process_stdin_keypress_events(callback: i64) {
     note_process_stdin_listener("data");
     if let Some((on, _, _)) = stdin_ops_provider() {
         on(b"data".as_ptr(), 4, callback, 0);
-    } else if let Ok(mut listeners) = STDIN_DATA_LISTENERS.lock() {
+    } else {
         arm_stdin_listeners();
-        listeners.push(callback);
+        add_stdin_listener_entry(&STDIN_DATA_LISTENERS, callback, 0);
     }
     ensure_stdin_reader();
 }
@@ -1047,14 +1078,11 @@ extern "C" fn process_stdin_remove_listener(
     // never comes on a TTY. Remove from both registries so `off` means off.
     for list in [
         &STDIN_DATA_LISTENERS,
-        &STDIN_DATA_ONCE,
         &STDIN_READABLE_LISTENERS,
-        &STDIN_READABLE_ONCE,
         &STDIN_END_LISTENERS,
-        &STDIN_END_ONCE,
     ] {
         if let Ok(mut l) = list.lock() {
-            l.retain(|entry| *entry != cb);
+            l.retain(|entry| entry.cb != cb);
         }
     }
     // A `keypress` listener registered before readline's provider existed is
@@ -1077,7 +1105,7 @@ extern "C" fn process_stdin_remove_listener(
     stdin_this_value()
 }
 
-fn clear_stdin_listener_list(list: &std::sync::Mutex<Vec<i64>>) {
+fn clear_stdin_listener_list(list: &StdinListeners) {
     if let Ok(mut listeners) = list.lock() {
         listeners.clear();
     }
@@ -1105,26 +1133,20 @@ extern "C" fn process_stdin_remove_all_listeners(
     match name.as_deref() {
         Some("data") => {
             clear_stdin_listener_list(&STDIN_DATA_LISTENERS);
-            clear_stdin_listener_list(&STDIN_DATA_ONCE);
             disable_process_stdin_keypress_events();
         }
         Some("readable") => {
             clear_stdin_listener_list(&STDIN_READABLE_LISTENERS);
-            clear_stdin_listener_list(&STDIN_READABLE_ONCE);
         }
         Some("end") | Some("close") => {
             clear_stdin_listener_list(&STDIN_END_LISTENERS);
-            clear_stdin_listener_list(&STDIN_END_ONCE);
         }
         Some(_) => {}
         None => {
             for list in [
                 &STDIN_DATA_LISTENERS,
-                &STDIN_DATA_ONCE,
                 &STDIN_READABLE_LISTENERS,
-                &STDIN_READABLE_ONCE,
                 &STDIN_END_LISTENERS,
-                &STDIN_END_ONCE,
             ] {
                 clear_stdin_listener_list(list);
             }
@@ -1206,12 +1228,10 @@ extern "C" fn process_stdin_listeners(
 #[cfg(test)]
 pub(crate) fn test_set_stdin_data_listener(cb: Option<i64>) {
     use std::sync::atomic::Ordering;
-    if let Ok(mut l) = STDIN_DATA_LISTENERS.lock() {
-        l.clear();
-        if let Some(cb) = cb {
-            arm_stdin_listeners();
-            l.push(cb);
-        }
+    clear_stdin_listener_list(&STDIN_DATA_LISTENERS);
+    if let Some(cb) = cb {
+        arm_stdin_listeners();
+        add_stdin_listener_entry(&STDIN_DATA_LISTENERS, cb, 0);
     }
     STDIN_EOF_SEEN.store(false, Ordering::Release);
     STDIN_END_FIRED.store(false, Ordering::Release);
@@ -1224,18 +1244,15 @@ pub fn stdin_listeners_keep_loop_alive() -> bool {
     {
         return false;
     }
-    let non_empty =
-        |l: &std::sync::Mutex<Vec<i64>>| l.lock().map(|v| !v.is_empty()).unwrap_or(false);
+    let non_empty = |l: &StdinListeners| l.lock().map(|v| !v.is_empty()).unwrap_or(false);
     // An `end`/`close` listener alone does not start reading, so it only holds
     // the loop while another consumer has the reader running (or EOF is pending).
-    let has_end_listener = (non_empty(&STDIN_END_LISTENERS) || non_empty(&STDIN_END_ONCE))
+    let has_end_listener = non_empty(&STDIN_END_LISTENERS)
         && (STDIN_READER_STARTED.load(std::sync::atomic::Ordering::Acquire)
             || STDIN_EOF_SEEN.load(std::sync::atomic::Ordering::Acquire));
     let has_any_listener = has_end_listener
         || non_empty(&STDIN_DATA_LISTENERS)
-        || non_empty(&STDIN_DATA_ONCE)
-        || non_empty(&STDIN_READABLE_LISTENERS)
-        || non_empty(&STDIN_READABLE_ONCE);
+        || non_empty(&STDIN_READABLE_LISTENERS);
     if !has_any_listener {
         return false;
     }
@@ -1296,43 +1313,28 @@ fn stdin_callback_ptr(value: f64) -> i64 {
     (value.to_bits() & crate::value::POINTER_MASK) as i64
 }
 
-fn register_stdin_listener(
-    event: f64,
-    callback: f64,
-    persistent: &std::sync::Mutex<Vec<i64>>,
-    once: &std::sync::Mutex<Vec<i64>>,
-    is_once: bool,
-    prepend: bool,
-) {
+fn register_stdin_listener(name: &str, callback: f64, list: &StdinListeners, flags: i32) {
     let cb = stdin_callback_ptr(callback);
     if cb == 0 || !process_stdin_is_owned_here() {
         return;
     }
-    let target = if is_once { once } else { persistent };
-    match stdin_event_name(event).as_deref() {
-        Some(name @ ("data" | "readable" | "end" | "close")) => {
-            if let Ok(mut l) = target.lock() {
-                // EventEmitter allows the same listener registered multiple
-                // times; only `on` callers dedupe in practice, but each
-                // `once` registration must fire independently, so don't dedupe
-                // there.
-                if is_once || !l.contains(&cb) {
-                    arm_stdin_listeners();
-                    if prepend {
-                        l.insert(0, cb);
-                    } else {
-                        l.push(cb);
-                    }
-                }
-            }
-            // Only `data`/`readable` start reading: `end`/`close` listeners
-            // wait for another consumer to drive the stream to EOF, as in Node.
-            if matches!(name, "data" | "readable") {
-                note_process_stdin_listener(name);
-                ensure_stdin_reader();
-            }
-        }
-        _ => {}
+    // EventEmitter allows the same listener registered multiple times; only
+    // `on` callers dedupe in practice, but each `once` registration must fire
+    // independently, so don't dedupe there.
+    let once = flags & STDIN_LISTENER_ONCE != 0;
+    let registered = list
+        .lock()
+        .map(|l| l.iter().any(|e| e.cb == cb && !e.once))
+        .unwrap_or(false);
+    if once || !registered {
+        arm_stdin_listeners();
+        add_stdin_listener_entry(list, cb, flags);
+    }
+    // Only `data`/`readable` start reading: `end`/`close` listeners wait for
+    // another consumer to drive the stream to EOF, as in Node.
+    if matches!(name, "data" | "readable") {
+        note_process_stdin_listener(name);
+        ensure_stdin_reader();
     }
 }
 
@@ -1378,25 +1380,22 @@ extern "C" fn process_stdin_on(
 }
 
 /// Register on the runtime's own lists, used while readline does not own
-/// stdin. A one-shot listener goes on its event's `*_ONCE` list, which fires
-/// after the persistent one, so `STDIN_LISTENER_PREPEND` orders a listener
-/// only within its own list.
+/// stdin.
 fn register_on_runtime_lists(event: f64, callback: f64, flags: i32) {
     if stdin_callback_ptr(callback) == 0 {
         return;
     }
-    let once = flags & STDIN_LISTENER_ONCE != 0;
-    let prepend = flags & STDIN_LISTENER_PREPEND != 0;
-    let (persistent, once_list) = match stdin_event_name(event).as_deref() {
-        Some("data") => (&STDIN_DATA_LISTENERS, &STDIN_DATA_ONCE),
-        Some("readable") => (&STDIN_READABLE_LISTENERS, &STDIN_READABLE_ONCE),
-        Some("end") | Some("close") => (&STDIN_END_LISTENERS, &STDIN_END_ONCE),
-        Some("keypress") => {
-            return register_generic_stdin_keypress_listener(event, callback, flags)
-        }
+    let Some(name) = stdin_event_name(event) else {
+        return;
+    };
+    let list = match name.as_str() {
+        "data" => &STDIN_DATA_LISTENERS,
+        "readable" => &STDIN_READABLE_LISTENERS,
+        "end" | "close" => &STDIN_END_LISTENERS,
+        "keypress" => return register_generic_stdin_keypress_listener(event, callback, flags),
         _ => return,
     };
-    register_stdin_listener(event, callback, persistent, once_list, once, prepend);
+    register_stdin_listener(&name, callback, list, flags);
 }
 
 /// `process.stdin.read([size])` — returns buffered input as a string (stdin is
@@ -1537,17 +1536,11 @@ fn pump_stdin_data_chunks() {
         return;
     }
     // `data` (flowing) takes precedence: a `data` listener consumes the bytes.
-    // `once` listeners are drained so they fire exactly once.
-    let mut data_listeners: Vec<i64> = STDIN_DATA_LISTENERS
+    let has_data_listener = STDIN_DATA_LISTENERS
         .lock()
-        .map(|l| l.clone())
-        .unwrap_or_default();
-    let data_once: Vec<i64> = STDIN_DATA_ONCE
-        .lock()
-        .map(|mut l| std::mem::take(&mut *l))
-        .unwrap_or_default();
-    data_listeners.extend(&data_once);
-    if !data_listeners.is_empty() {
+        .map(|l| !l.is_empty())
+        .unwrap_or(false);
+    if has_data_listener {
         let bytes = STDIN_BUFFER
             .lock()
             .map(|mut b| std::mem::take(&mut *b))
@@ -1571,41 +1564,14 @@ fn pump_stdin_data_chunks() {
         // the loop, which a stateful decoder can no longer do.)
         let arg_scope = crate::gc::RuntimeHandleScope::new();
         let arg_handle = arg_scope.root_nanbox_f64(arg);
-        for cb in data_listeners {
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let cb_handle = scope.root_raw_const_ptr(cb as *const crate::closure::ClosureHeader);
-            // Node calls stream listeners with `this === stream`. Re-read the
-            // singleton per listener: the previous listener was user code, so it
-            // may have moved (#9445).
-            let this = stdin_this_value();
-            cb_handle.with_const_ptr::<crate::closure::ClosureHeader, _>(|closure| {
-                crate::closure::js_closure_call1(
-                    closure,
-                    crate::closure::JsThis::from_f64(this),
-                    arg_handle.get_nanbox_f64(),
-                );
-            });
-        }
+        emit_stdin_listeners(&STDIN_DATA_LISTENERS, |closure, this| {
+            crate::closure::js_closure_call1(closure, this, arg_handle.get_nanbox_f64());
+        });
         return;
     }
-    let mut readable_listeners: Vec<i64> = STDIN_READABLE_LISTENERS
-        .lock()
-        .map(|l| l.clone())
-        .unwrap_or_default();
-    let readable_once: Vec<i64> = STDIN_READABLE_ONCE
-        .lock()
-        .map(|mut l| std::mem::take(&mut *l))
-        .unwrap_or_default();
-    readable_listeners.extend(&readable_once);
-    for cb in readable_listeners {
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let cb_handle = scope.root_raw_const_ptr(cb as *const crate::closure::ClosureHeader);
-        // Per-listener re-read of the receiver (#9445), as for `data`.
-        let this = stdin_this_value();
-        cb_handle.with_const_ptr::<crate::closure::ClosureHeader, _>(|closure| {
-            crate::closure::js_closure_call0(closure, crate::closure::JsThis::from_f64(this));
-        });
-    }
+    emit_stdin_listeners(&STDIN_READABLE_LISTENERS, |closure, this| {
+        crate::closure::js_closure_call0(closure, this);
+    });
 }
 
 /// Fire `process.stdin` `'end'`/`'close'` listeners once the reader has hit EOF
@@ -1636,37 +1602,18 @@ fn maybe_fire_stdin_end() {
         .unwrap_or(false);
     if has_data_listener {
         if let Some(flushed) = stdin_encoding_flush_jsvalue() {
-            let data_listeners: Vec<i64> = STDIN_DATA_LISTENERS
-                .lock()
-                .map(|l| l.clone())
-                .unwrap_or_default();
             let flush_scope = crate::gc::RuntimeHandleScope::new();
             let flush_handle = flush_scope.root_nanbox_f64(flushed);
-            for cb in data_listeners {
-                let scope = crate::gc::RuntimeHandleScope::new();
-                let cb_handle =
-                    scope.root_raw_const_ptr(cb as *const crate::closure::ClosureHeader);
-                // Per-listener re-read of the receiver (#9445), as for `data`.
-                let this = stdin_this_value();
-                cb_handle.with_const_ptr::<crate::closure::ClosureHeader, _>(|closure| {
-                    crate::closure::js_closure_call1(
-                        closure,
-                        crate::closure::JsThis::from_f64(this),
-                        flush_handle.get_nanbox_f64(),
-                    );
-                });
-            }
+            emit_stdin_listeners(&STDIN_DATA_LISTENERS, |closure, this| {
+                crate::closure::js_closure_call1(closure, this, flush_handle.get_nanbox_f64());
+            });
         }
     }
-    let mut end_listeners: Vec<i64> = STDIN_END_LISTENERS
-        .lock()
-        .map(|l| l.clone())
-        .unwrap_or_default();
-    let has_once = STDIN_END_ONCE
+    let has_end_listener = STDIN_END_LISTENERS
         .lock()
         .map(|l| !l.is_empty())
         .unwrap_or(false);
-    if end_listeners.is_empty() && !has_once {
+    if !has_end_listener {
         // No listener yet — leave EOF pending so a slightly-later `once('end')`
         // (racing the reader) still fires on a subsequent pump.
         return;
@@ -1677,18 +1624,37 @@ fn maybe_fire_stdin_end() {
     {
         return;
     }
-    let end_once: Vec<i64> = STDIN_END_ONCE
-        .lock()
-        .map(|mut l| std::mem::take(&mut *l))
-        .unwrap_or_default();
-    end_listeners.extend(&end_once);
-    for cb in end_listeners {
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let cb_handle = scope.root_raw_const_ptr(cb as *const crate::closure::ClosureHeader);
-        // Per-listener re-read of the receiver (#9445), as for `data`.
-        let this = stdin_this_value();
-        cb_handle.with_const_ptr::<crate::closure::ClosureHeader, _>(|closure| {
-            crate::closure::js_closure_call0(closure, crate::closure::JsThis::from_f64(this));
+    emit_stdin_listeners(&STDIN_END_LISTENERS, |closure, this| {
+        crate::closure::js_closure_call0(closure, this);
+    });
+}
+
+/// Call every listener of `list` for one emit, in registration order. The
+/// whole snapshot is rooted before the first call: a listener is user code
+/// and can move every closure after it.
+fn emit_stdin_listeners(
+    list: &StdinListeners,
+    mut call: impl FnMut(*const crate::closure::ClosureHeader, crate::closure::JsThis),
+) {
+    let snapshot = list.lock().map(|l| l.clone()).unwrap_or_default();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let handles: Vec<_> = snapshot
+        .iter()
+        .map(|l| {
+            let handle = scope.root_raw_const_ptr(l.cb as *const crate::closure::ClosureHeader);
+            (handle, l.once)
+        })
+        .collect();
+    for (handle, once) in handles {
+        // Node calls stream listeners with `this === stream`. Re-read the
+        // singleton per listener: the previous listener was user code, so it
+        // may have moved (#9445).
+        let this = crate::closure::JsThis::from_f64(stdin_this_value());
+        handle.with_const_ptr::<crate::closure::ClosureHeader, _>(|closure| {
+            if once {
+                remove_fired_once(list, closure as i64);
+            }
+            call(closure, this);
         });
     }
 }
@@ -1724,13 +1690,10 @@ pub fn scan_process_stream_singleton_roots_mut(visitor: &mut crate::gc::RuntimeR
     for registry in [
         &STDIN_DATA_LISTENERS,
         &STDIN_READABLE_LISTENERS,
-        &STDIN_DATA_ONCE,
-        &STDIN_READABLE_ONCE,
         &STDIN_END_LISTENERS,
-        &STDIN_END_ONCE,
     ] {
         if let Ok(mut listeners) = registry.lock() {
-            for cb in listeners.iter_mut() {
+            for cb in listeners.iter_mut().map(|l| &mut l.cb) {
                 if *cb != 0 {
                     let mut ptr = *cb as *mut crate::object::ObjectHeader;
                     if visitor.visit_raw_mut_ptr_slot(&mut ptr) {
