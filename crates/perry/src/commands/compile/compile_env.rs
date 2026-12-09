@@ -212,7 +212,6 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_VALUE_RECORDS",
     "PERRY_FACTS_WALK_INDEXED",
     "PERRY_FACTS_WEBS",
-    "PERRY_FACTS_WEBS_MISS",
     "PERRY_FACTS_WEBS_SABOTAGE",
     "PERRY_FACTS_WIDEN",
     "PERRY_FACTS_WIDE_KEYS",
@@ -702,6 +701,14 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_FACTS_REPORT",
         "Diagnostics/analysis-only output of the program-facts pass; emitted code does not depend on it.",
+    ),
+    (
+        "PERRY_FACTS_WEBS_MISS",
+        "Prints each def-use web site the webs pass missed to stderr; the count and the webs it builds are the same either way.",
+    ),
+    (
+        "PERRY_FACTS_WEBS_REPORT",
+        "Prints the webs pass totals to stderr; the webs it builds are the same either way.",
     ),
     (
         "PERRY_FAKE_XCRUN_LOG",
