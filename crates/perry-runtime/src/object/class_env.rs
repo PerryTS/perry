@@ -101,7 +101,6 @@ unsafe fn store_slot(slot: *mut f64, value: f64) {
         return;
     }
     *slot = value;
-    crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
 }
 
 /// Copy a capture array into the owner's slots.

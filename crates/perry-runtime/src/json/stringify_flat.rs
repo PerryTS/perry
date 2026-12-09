@@ -343,7 +343,14 @@ unsafe fn emit_one_field_object(obj: *const crate::ObjectHeader) -> Option<JSVal
             return None;
         }
         let keys = keys_view.arr();
-        init_string_header(result, units, bytes, bytes, 0, crate::string::STRING_FLAG_WTF8_VALIDATED);
+        init_string_header(
+            result,
+            units,
+            bytes,
+            bytes,
+            0,
+            crate::string::STRING_FLAG_WTF8_VALIDATED,
+        );
         // GC_STORE_AUDIT(POINTER_FREE): JSON byte-buffer payload.
         output.write(b'{');
         let at = 1 + emit_piece(
@@ -460,7 +467,14 @@ unsafe fn emit_two_field_parsed_string_object(
             return None;
         }
         let keys = keys_view.arr();
-        init_string_header(result, units, bytes, bytes, 0, crate::string::STRING_FLAG_WTF8_VALIDATED);
+        init_string_header(
+            result,
+            units,
+            bytes,
+            bytes,
+            0,
+            crate::string::STRING_FLAG_WTF8_VALIDATED,
+        );
         // GC_STORE_AUDIT(POINTER_FREE): JSON byte-buffer payload.
         output.write(b'{');
         let mut at = 1usize;
@@ -570,7 +584,14 @@ unsafe fn emit_object(obj: *const crate::ObjectHeader, fields: usize) -> Option<
             return None;
         }
         let keys = keys_view.arr();
-        init_string_header(result, units, bytes, bytes, 0, crate::string::STRING_FLAG_WTF8_VALIDATED);
+        init_string_header(
+            result,
+            units,
+            bytes,
+            bytes,
+            0,
+            crate::string::STRING_FLAG_WTF8_VALIDATED,
+        );
         // GC_STORE_AUDIT(POINTER_FREE): JSON byte-buffer payload.
         output.write(b'{');
         let mut at = 1;

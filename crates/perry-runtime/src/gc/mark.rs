@@ -148,7 +148,9 @@ impl HeapObjects {
         let mut out = [0usize];
         enclosing_arena_objects(&[addr], &mut out);
         out[0] == addr
-            || super::gc_malloc_header_is_tracked(unsafe { header_from_user_ptr(addr as *const u8) })
+            || super::gc_malloc_header_is_tracked(unsafe {
+                header_from_user_ptr(addr as *const u8)
+            })
     }
 }
 
@@ -247,7 +249,9 @@ pub(super) fn mark_conservative_words(
             return Some(start);
         }
         if addr >= GC_HEADER_SIZE + 0x1000
-            && super::gc_malloc_header_is_tracked(unsafe { header_from_user_ptr(addr as *const u8) })
+            && super::gc_malloc_header_is_tracked(unsafe {
+                header_from_user_ptr(addr as *const u8)
+            })
         {
             return Some(addr);
         }

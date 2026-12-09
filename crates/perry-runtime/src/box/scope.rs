@@ -80,6 +80,7 @@ pub unsafe extern "C" fn js_scope_set(base: i64, index: i32, bits: i64) {
     }
     let slot = base as usize + 8 * index as usize;
     unsafe {
+        crate::gc::satb_pre_store((slot as *mut u64) as *const u64);
         // GC_STORE_AUDIT(BARRIERED): the slot barrier with the object as parent follows.
         (slot as *mut u64).write(bits as u64);
     }

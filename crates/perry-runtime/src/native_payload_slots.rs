@@ -161,6 +161,7 @@ pub(super) unsafe fn store_callbacks(cell: *mut NativeHandleHeader, value: f64) 
     let Some(slot) = callback_slot_address(cell) else {
         return;
     };
+    crate::gc::satb_pre_store(slot as *const u64);
     *slot = bits;
     #[cfg(test)]
     if callback_sabotage("callback_barrier") {

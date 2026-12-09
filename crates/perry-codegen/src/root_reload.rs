@@ -203,7 +203,6 @@ const NON_COLLECTING: &[&str] = &[
     // for `declare` vs `init`.
     "js_gc_note_slot_layout_aware",
     "js_write_barrier",
-    "js_write_barrier_root_nanbox",
     // Object model step 5: the unknown-receiver probe, proven `Leaf`.
     "perry_probe_family_method",
     "perry_probe_get",

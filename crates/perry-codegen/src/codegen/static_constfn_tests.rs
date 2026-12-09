@@ -562,6 +562,7 @@ fn general_class_records_follow_registration_and_finalize_the_completed_result()
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
         is_private: false,
         is_readonly: false,
@@ -852,7 +853,8 @@ fn completed_builder_publishes_the_spill_layout_and_declared_callee() {
     function.name = "f".into();
     function.return_type = Type::Number;
     module.functions.push(function);
-    module.init.push(Stmt::Let { lexical: false,
+    module.init.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 1,
         name: "N".into(),
@@ -876,7 +878,8 @@ fn completed_builder_publishes_the_spill_layout_and_declared_callee() {
         byte_offset: 0,
         byte_end: 0,
     }));
-    module.init.push(Stmt::Let { lexical: false,
+    module.init.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 51,
         name: "original".into(),
@@ -919,6 +922,7 @@ fn completed_builder_publishes_the_spill_layout_and_declared_callee() {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
     let mut options = opts("executable");
     options.static_shape_ids =
@@ -987,7 +991,8 @@ fn fused_private_method_probe_never_matches_a_zero_word() {
     c.methods.push(method);
     let mut module = Module::new("private_probe.ts");
     module.classes = vec![c];
-    module.init.push(Stmt::Let { lexical: false,
+    module.init.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 1,
         name: "o".into(),
@@ -1021,6 +1026,7 @@ fn fused_private_method_probe_never_matches_a_zero_word() {
                 object: Box::new(Expr::LocalGet(1)),
             }),
         }),
+        callee_text: None,
     }));
     let mut options = opts("executable");
     let births = crate::module_birth_shapes(&module, options.clone()).unwrap();

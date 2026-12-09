@@ -36,7 +36,9 @@ fn reads(pf: &ProgramFacts, key: &str) -> Vec<String> {
 }
 
 fn assert_store(pf: &ProgramFacts, key: &str, expected: Verdict) {
-    let stores: Vec<_> = pf.sites.iter()
+    let stores: Vec<_> = pf
+        .sites
+        .iter()
         .filter(|s| s.key == key && s.access.is_store())
         .map(|s| &s.verdict)
         .collect();
@@ -135,7 +137,11 @@ fn control_program_adds_the_key_to_array_prototype() {
     ));
     let v = reads(&pf, "POSITION");
     assert!(none_own(&v), "{v:?}");
-    assert_store(&pf, "POSITION", Verdict::No("store: receiver is not a program class instance".into()));
+    assert_store(
+        &pf,
+        "POSITION",
+        Verdict::No("store: receiver is not a program class instance".into()),
+    );
 }
 
 /// K8 (owner 2026-11-23, f0d8455cfb): a call of an unknown value holds the

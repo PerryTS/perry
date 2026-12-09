@@ -90,6 +90,15 @@ pub(super) fn static_receiver_class(
             let resolved_class = ctx
                 .resolve_class_alias(class_name)
                 .unwrap_or_else(|| class_name.to_string());
+            // NH-NEW-BRAND: under a native host this `new` constructs with
+            // the host realm's constructor; a Web class built there is not
+            // Perry's (Feather's `URL` is Blink's DOMURL), so its methods are
+            // the ordinary generic call.
+            if matches!(resolved_class.as_str(), "URL" | "URLPattern")
+                && crate::lower::native_host_constructs(ctx, &new_expr.callee)
+            {
+                return Some("Object");
+            }
             return match resolved_class.as_str() {
                 "Date" => Some("Date"),
                 "URL" => Some("URL"),

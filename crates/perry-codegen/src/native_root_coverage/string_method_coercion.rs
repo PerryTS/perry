@@ -65,6 +65,7 @@ fn method_module(name: &str, property: &str, args: Vec<Expr>) -> Module {
                 args,
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
             0,
         )],
@@ -338,6 +339,7 @@ fn proven_string_argument_representations_are_call_free() {
                     args: vec![Expr::Integer(1)],
                     type_args: vec![],
                     byte_offset: 0,
+                    callee_text: None,
                 },
             ),
             (
@@ -353,6 +355,7 @@ fn proven_string_argument_representations_are_call_free() {
                     args: vec![s("b")],
                     type_args: vec![],
                     byte_offset: 0,
+                    callee_text: None,
                 },
             ),
         ] {
@@ -369,7 +372,8 @@ fn proven_string_argument_representations_are_call_free() {
             );
             module.functions[0].body.insert(
                 0,
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 102,
                     name: "known".to_string(),

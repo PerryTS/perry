@@ -37,9 +37,260 @@ unsafe extern "C" fn ns_remove_all_listeners_args(
 }
 
 // The stream method bodies' infos: one per body, shared by every table below.
-crate::realm_decl! { info crate::fn_info!(export static NS_ON2_INFO = crate::node_stream::event_emitter::ns_on2, 2; with_declared(2)); realm { "node:events.EventEmitter.prototype.addListener", provider = closure, receiver = undefined; "node:stream.Readable.prototype.addListener", provider = closure, receiver = undefined; } }
+crate::realm_decl! { info crate::fn_info!(export static NS_ON2_INFO = crate::node_stream::event_emitter::ns_on2, 2; with_declared(2)); realm { "node:events.EventEmitter.prototype.addListener", provider = closure, receiver = undefined, effects = {
+        bind(arg(1));
+        choose({
+            when(local(0), callable, {
+                get_once(field(this, _events));
+                when(local(1), undefined, {
+                    bind(fresh(null));
+                    stores(local(2) -> field(this, _events));
+                    stores(integer(0) -> field(this, _eventsCount));
+                    stores(local(0) -> field(local(2), arg(0)));
+                    get_once(field(this, _eventsCount));
+                    increment(local(3));
+                    stores(local(4) -> field(this, _eventsCount));
+                });
+                when(local(1), defined, {
+                    choose({
+                        get_once(field(local(1), newListener));
+                        when(local(2), undefined, { yield(local(1)); });
+                        when(local(2), defined, {
+                            get_once(field(this, emit));
+                            get_once(field(local(0), listener));
+                            choose({
+                                when(local(4), nullish, { yield(local(0)); });
+                                when(local(4), non_nullish, { yield(local(4)); });
+                            });
+                            calls(local(3), this = this, args = [str("newListener"), arg(0), local(5)]);
+                            yield(field(this, _events));
+                        });
+                    });
+                    get_once(field(local(2), arg(0)));
+                    when(local(3), undefined, {
+                        stores(local(0) -> field(local(2), arg(0)));
+                        get_once(field(this, _eventsCount));
+                        increment(local(4));
+                        stores(local(5) -> field(this, _eventsCount));
+                    });
+                    when(local(3), defined, {
+                        choose({
+                            when(local(3), callable, {
+                                bind(array(local(3), local(0)));
+                                stores(integer(0) -> field(local(4), symbol(NP_SYMBOL_K_EMITTING)));
+                                stores(local(4) -> field(local(2), arg(0)));
+                                yield(local(4));
+                            });
+                            when(local(3), other_defined, {
+                                choose({
+                                    get_once(field(local(3), symbol(NP_SYMBOL_K_EMITTING)));
+                                    bind(integer(0));
+                                    greater_than(local(4), local(5));
+                                    when(local(6), false, { yield(local(3)); });
+                                    when(local(6), true, {
+                                        get_once(field(local(3), length));
+                                        choose({
+                                            is_integer(local(7), 2);
+                                            when(local(8), true, { yield(array(field(local(3), "0"), field(local(3), "1"))); });
+                                            when(local(8), false, {
+                                                is_integer(local(7), 3);
+                                                when(local(9), true, { yield(array(field(local(3), "0"), field(local(3), "1"), field(local(3), "2"))); });
+                                                when(local(9), false, {
+                                                    is_integer(local(7), 4);
+                                                    when(local(10), true, { yield(array(field(local(3), "0"), field(local(3), "1"), field(local(3), "2"), field(local(3), "3"))); });
+                                                    when(local(10), false, {
+                                                        is_integer(local(7), 5);
+                                                        when(local(11), true, { yield(array(field(local(3), "0"), field(local(3), "1"), field(local(3), "2"), field(local(3), "3"), field(local(3), "4"))); });
+                                                        when(local(11), false, {
+                                                            is_integer(local(7), 6);
+                                                            when(local(12), true, { yield(array(field(local(3), "0"), field(local(3), "1"), field(local(3), "2"), field(local(3), "3"), field(local(3), "4"), field(local(3), "5"))); });
+                                                            when(local(12), false, {
+                                                                calls(native("Array.prototype.slice"), this = local(3), args = []);
+                                                                yield(returned(0));
+                                                            });
+                                                        });
+                                                    });
+                                                });
+                                            });
+                                        });
+                                        stores(integer(0) -> field(local(8), symbol(NP_SYMBOL_K_EMITTING)));
+                                        get_once(field(local(3), warned));
+                                        when(local(9), truthy, { stores(local(6) -> field(local(8), warned)); });
+                                        stores(local(8) -> field(local(2), arg(0)));
+                                        yield(local(8));
+                                    });
+                                });
+                                push(local(4), local(0));
+                                yield(local(4));
+                            });
+                        });
+                        get_once(field(this, _maxListeners));
+                        choose({
+                            when(local(5), undefined, { yield(field(native("node:events.EventEmitter"), defaultMaxListeners)); });
+                            when(local(5), defined, { yield(field(this, _maxListeners)); });
+                        });
+                        bind(integer(0));
+                        greater_than(local(6), local(7));
+                        when(local(8), true, {
+                            get_once(field(local(4), length));
+                            greater_than(local(9), local(6));
+                            when(local(10), true, {
+                                get_once(field(local(4), warned));
+                                when(local(11), falsy, {
+                                    stores(local(10) -> field(local(4), warned));
+                                    get_once(field(local(4), length));
+                                    coerce(local(12), ToPrimitive);
+                                    coerce(arg(0), ToPrimitive);
+                                    coerce(this, ShallowInspect);
+                                    coerce(local(6), ToPrimitive);
+                                    get_once(field(local(4), length));
+                                    calls(native("Error"), this = prim(undefined), args = [prim(str)]);
+                                    bind(returned(0));
+                                    stores(str("MaxListenersExceededWarning") -> field(local(14), name));
+                                    stores(this -> field(local(14), emitter));
+                                    stores(arg(0) -> field(local(14), type));
+                                    stores(local(13) -> field(local(14), count));
+                                    bind(namespace("node:process"));
+                                    get_once(field(local(15), emitWarning));
+                                    calls(local(16), this = local(15), args = [local(14)]);
+                                });
+                            });
+                        });
+                    });
+                });
+                yield(this);
+            });
+        });
+        returns(local(1))
+    }; } }
+crate::realm_decl! { info crate::fn_info!(export static NS_READABLE_ON_INFO = crate::node_stream::event_emitter::ns_readable_on, 2; with_declared(2)); realm { "node:stream.Readable.prototype.addListener", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_ONCE2_INFO = crate::node_stream::event_emitter::ns_once2, 2; with_declared(2)); realm { "node:events.EventEmitter.prototype.once", provider = closure, receiver = undefined; } }
-crate::realm_decl! { info crate::fn_info!(export static NS_PREPEND_LISTENER2_INFO = crate::node_stream::event_emitter::ns_prepend_listener2, 2; with_declared(2)); realm { "node:events.EventEmitter.prototype.prependListener", provider = closure, receiver = undefined; } }
+crate::realm_decl! { info crate::fn_info!(export static NS_PREPEND_LISTENER2_INFO = crate::node_stream::event_emitter::ns_prepend_listener2, 2; with_declared(2)); realm { "node:events.EventEmitter.prototype.prependListener", provider = closure, receiver = undefined, effects = {
+        bind(arg(1));
+        choose({
+            when(local(0), callable, {
+                get_once(field(this, _events));
+                when(local(1), undefined, {
+                    bind(fresh(null));
+                    stores(local(2) -> field(this, _events));
+                    stores(integer(0) -> field(this, _eventsCount));
+                    stores(local(0) -> field(local(2), arg(0)));
+                    get_once(field(this, _eventsCount));
+                    increment(local(3));
+                    stores(local(4) -> field(this, _eventsCount));
+                });
+                when(local(1), defined, {
+                    choose({
+                        get_once(field(local(1), newListener));
+                        when(local(2), undefined, { yield(local(1)); });
+                        when(local(2), defined, {
+                            get_once(field(this, emit));
+                            get_once(field(local(0), listener));
+                            choose({
+                                when(local(4), nullish, { yield(local(0)); });
+                                when(local(4), non_nullish, { yield(local(4)); });
+                            });
+                            calls(local(3), this = this, args = [str("newListener"), arg(0), local(5)]);
+                            yield(field(this, _events));
+                        });
+                    });
+                    get_once(field(local(2), arg(0)));
+                    when(local(3), undefined, {
+                        stores(local(0) -> field(local(2), arg(0)));
+                        get_once(field(this, _eventsCount));
+                        increment(local(4));
+                        stores(local(5) -> field(this, _eventsCount));
+                    });
+                    when(local(3), defined, {
+                        choose({
+                            when(local(3), callable, {
+                                bind(array(local(0), local(3)));
+                                stores(integer(0) -> field(local(4), symbol(NP_SYMBOL_K_EMITTING)));
+                                stores(local(4) -> field(local(2), arg(0)));
+                                yield(local(4));
+                            });
+                            when(local(3), other_defined, {
+                                choose({
+                                    get_once(field(local(3), symbol(NP_SYMBOL_K_EMITTING)));
+                                    bind(integer(0));
+                                    greater_than(local(4), local(5));
+                                    when(local(6), false, { yield(local(3)); });
+                                    when(local(6), true, {
+                                        get_once(field(local(3), length));
+                                        choose({
+                                            is_integer(local(7), 2);
+                                            when(local(8), true, { yield(array(field(local(3), "0"), field(local(3), "1"))); });
+                                            when(local(8), false, {
+                                                is_integer(local(7), 3);
+                                                when(local(9), true, { yield(array(field(local(3), "0"), field(local(3), "1"), field(local(3), "2"))); });
+                                                when(local(9), false, {
+                                                    is_integer(local(7), 4);
+                                                    when(local(10), true, { yield(array(field(local(3), "0"), field(local(3), "1"), field(local(3), "2"), field(local(3), "3"))); });
+                                                    when(local(10), false, {
+                                                        is_integer(local(7), 5);
+                                                        when(local(11), true, { yield(array(field(local(3), "0"), field(local(3), "1"), field(local(3), "2"), field(local(3), "3"), field(local(3), "4"))); });
+                                                        when(local(11), false, {
+                                                            is_integer(local(7), 6);
+                                                            when(local(12), true, { yield(array(field(local(3), "0"), field(local(3), "1"), field(local(3), "2"), field(local(3), "3"), field(local(3), "4"), field(local(3), "5"))); });
+                                                            when(local(12), false, {
+                                                                calls(native("Array.prototype.slice"), this = local(3), args = []);
+                                                                yield(returned(0));
+                                                            });
+                                                        });
+                                                    });
+                                                });
+                                            });
+                                        });
+                                        stores(integer(0) -> field(local(8), symbol(NP_SYMBOL_K_EMITTING)));
+                                        get_once(field(local(3), warned));
+                                        when(local(9), truthy, { stores(local(6) -> field(local(8), warned)); });
+                                        stores(local(8) -> field(local(2), arg(0)));
+                                        yield(local(8));
+                                    });
+                                });
+                                unshift(local(4), local(0));
+                                yield(local(4));
+                            });
+                        });
+                        get_once(field(this, _maxListeners));
+                        choose({
+                            when(local(5), undefined, { yield(field(native("node:events.EventEmitter"), defaultMaxListeners)); });
+                            when(local(5), defined, { yield(field(this, _maxListeners)); });
+                        });
+                        bind(integer(0));
+                        greater_than(local(6), local(7));
+                        when(local(8), true, {
+                            get_once(field(local(4), length));
+                            greater_than(local(9), local(6));
+                            when(local(10), true, {
+                                get_once(field(local(4), warned));
+                                when(local(11), falsy, {
+                                    stores(local(10) -> field(local(4), warned));
+                                    get_once(field(local(4), length));
+                                    coerce(local(12), ToPrimitive);
+                                    coerce(arg(0), ToPrimitive);
+                                    coerce(this, ShallowInspect);
+                                    coerce(local(6), ToPrimitive);
+                                    get_once(field(local(4), length));
+                                    calls(native("Error"), this = prim(undefined), args = [prim(str)]);
+                                    bind(returned(0));
+                                    stores(str("MaxListenersExceededWarning") -> field(local(14), name));
+                                    stores(this -> field(local(14), emitter));
+                                    stores(arg(0) -> field(local(14), type));
+                                    stores(local(13) -> field(local(14), count));
+                                    bind(namespace("node:process"));
+                                    get_once(field(local(15), emitWarning));
+                                    calls(local(16), this = local(15), args = [local(14)]);
+                                });
+                            });
+                        });
+                    });
+                });
+                yield(this);
+            });
+        });
+        returns(local(1))
+    }; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_PREPEND_ONCE_LISTENER2_INFO = crate::node_stream::event_emitter::ns_prepend_once_listener2, 2; with_declared(2)); realm { "node:events.EventEmitter.prototype.prependOnceListener", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_OFF2_INFO = crate::node_stream::event_emitter::ns_off2, 2; with_declared(2)); realm { "node:stream.Readable.prototype.off", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_REMOVE_LISTENER2_INFO = crate::node_stream::event_emitter::ns_remove_listener2, 2; with_declared(2)); realm { "node:events.EventEmitter.prototype.off", provider = closure, receiver = undefined; "node:stream.Readable.prototype.removeListener", provider = closure, receiver = undefined; } }
@@ -86,12 +337,12 @@ static NS_CHAIN3_INFO: JsFunctionInfo = ns_info!(ns_chain3, 3).with_declared(3);
 
 pub(crate) fn readable_methods() -> [(&'static str, StubFn); 39] {
     [
-        ("on", &NS_ON2_INFO),
+        ("on", &NS_READABLE_ON_INFO),
         ("once", &NS_ONCE2_INFO),
         ("prependListener", &NS_PREPEND_LISTENER2_INFO),
         ("prependOnceListener", &NS_PREPEND_ONCE_LISTENER2_INFO),
         ("off", &NS_OFF2_INFO),
-        ("addListener", &NS_ON2_INFO),
+        ("addListener", &NS_READABLE_ON_INFO),
         ("removeListener", &NS_REMOVE_LISTENER2_INFO),
         ("removeAllListeners", &NS_REMOVE_ALL_LISTENERS1_INFO),
         ("emit", &NS_EMIT_REST_INFO),

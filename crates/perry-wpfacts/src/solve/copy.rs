@@ -61,6 +61,12 @@ impl Model {
         if a == b {
             return;
         }
+        #[cfg(any(test, debug_assertions))]
+        assert!(
+            !self.nodes[b as usize].const_src,
+            "R-CONST-SRC: an edge into constant source node {b} ({})",
+            self.labels[b as usize]
+        );
         debug_assert!(!self.nodes[a as usize].sink, "an edge out of a sink node");
         // An observation node feeds only observation nodes.
         if self.nodes[a as usize].obs && !self.nodes[b as usize].obs {
@@ -74,7 +80,10 @@ impl Model {
                 self.act.as_mut().unwrap().foreign_edges.insert((a, b));
             }
             let a2 = self.act.as_mut().unwrap();
-            a2.foreign.entry(f).or_default().push(crate::model::Foreign::Edge(a, b));
+            a2.foreign
+                .entry(f)
+                .or_default()
+                .push(crate::model::Foreign::Edge(a, b));
             return;
         }
         if !self.succ_insert(a, b) {

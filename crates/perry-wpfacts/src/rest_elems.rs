@@ -372,9 +372,7 @@ fn only(m: &Model, n: NodeId, cand: &FxHashSet<TmplId>, buf: &mut Vec<Tok>) -> b
 
 /// The templates admitted at rest, and why each other candidate was refused
 /// (module docs).
-pub(crate) fn admit(
-    g: &Gen<'_>,
-) -> (FxHashSet<TmplId>, FxHashMap<TmplId, String>) {
+pub(crate) fn admit(g: &Gen<'_>) -> (FxHashSet<TmplId>, FxHashMap<TmplId, String>) {
     let m = &g.m;
     let mut refused: FxHashMap<TmplId, String> = FxHashMap::default();
     let mut cand: FxHashSet<TmplId> = FxHashSet::default();
@@ -391,7 +389,7 @@ pub(crate) fn admit(
     let mut births: Vec<TmplId> = m
         .rest_fills
         .iter()
-        .filter_map(|f| m.site_tmpls.get(&(f.site, "Array", true)))
+        .filter_map(|f| m.site_tmpls.get(&(f.site, "Array", true, None)))
         .filter_map(|&t| m.tmpl_of(t))
         .collect();
     // The push-filled births (`push_fills`).
@@ -446,7 +444,7 @@ pub(crate) fn admit(
     // The use record (module docs).
     for (n, node) in m.nodes.iter().enumerate() {
         let n = n as NodeId;
-        for c in &node.cons {
+        for c in node.cons.iter() {
             if let Some(o) = object_use(m, c).filter(|o| !fill_recvs.contains(o)) {
                 let hit = held(m, o, &cand, &mut buf);
                 refuse(&mut cand, hit, c.kind_name());
@@ -629,7 +627,7 @@ pub(crate) fn export(g: &Gen<'_>, bindings: &mut [ModuleBindings]) {
                 // The capacity this birth reserves: its own template's.
                 let cap = m
                     .site_tmpls
-                    .get(&(f.site, "Array", true))
+                    .get(&(f.site, "Array", true, None))
                     .and_then(|&t| m.tmpl_of(t))
                     .filter(|tm| m.rest_tmpls.contains(tm))
                     .and_then(|tm| reserve(m, tm).ok().flatten());

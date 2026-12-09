@@ -962,7 +962,8 @@ mod proven_read_tests {
 
     fn module() -> Module {
         let mut hir = Module::new("sealed_proven_read");
-        hir.init.push(Stmt::Let { lexical: false,
+        hir.init.push(Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "buf".to_string(),
@@ -985,6 +986,7 @@ mod proven_read_tests {
             args: vec![Expr::Number(0.0)],
             type_args: Vec::new(),
             byte_offset: SITE,
+            callee_text: None,
         }));
         hir
     }

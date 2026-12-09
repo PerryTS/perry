@@ -199,7 +199,8 @@ fn calls(ir: &str, callee: &str) -> bool {
 /// backing pointers.
 fn with_native_f64_view(tail: Stmt) -> Vec<Stmt> {
     vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 10,
             name: "owner".to_string(),
@@ -207,7 +208,8 @@ fn with_native_f64_view(tail: Stmt) -> Vec<Stmt> {
             mutable: false,
             init: Some(Expr::NativeArenaAlloc(Box::new(Expr::Integer(64)))),
         },
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 11,
             name: "view".to_string(),
@@ -269,7 +271,8 @@ fn arr_length_store_roots_the_receiver_across_an_allocating_rhs() {
         "js_array_set_length_strict",
         |value| {
             vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 1,
                     name: "arr".to_string(),
@@ -302,7 +305,8 @@ fn array_string_key_store_roots_both_operands_across_an_allocating_rhs() {
         "js_typed_feedback_array_set_string_key",
         |value| {
             vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 1,
                     name: "arr".to_string(),
@@ -310,7 +314,8 @@ fn array_string_key_store_roots_both_operands_across_an_allocating_rhs() {
                     mutable: false,
                     init: Some(Expr::Array(vec![Expr::Number(1.0)], None)),
                 },
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 2,
                     name: "key".to_string(),
@@ -339,7 +344,8 @@ fn polymorphic_index_store_roots_both_operands_across_an_allocating_rhs() {
         "js_typed_feedback_object_set_index_polymorphic",
         |value| {
             vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 1,
                     name: "recv".to_string(),
@@ -347,7 +353,8 @@ fn polymorphic_index_store_roots_both_operands_across_an_allocating_rhs() {
                     mutable: false,
                     init: Some(Expr::Object(Vec::new())),
                 },
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 2,
                     name: "key".to_string(),
@@ -629,7 +636,8 @@ fn compile_masked_window_with_key(
         // literal-seeded integer recurrence proof.
         body.insert(
             0,
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "key".to_string(),
@@ -650,7 +658,8 @@ fn compile_masked_window_loop(key_ty: Type, value: Expr) -> String {
         key_ty,
         false,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "sum".to_string(),
@@ -659,7 +668,8 @@ fn compile_masked_window_loop(key_ty: Type, value: Expr) -> String {
                 init: Some(Expr::Number(0.0)),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let { lexical: false,
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 4,
                     name: "i".to_string(),
@@ -701,7 +711,8 @@ fn masked_window_index_coercion_loop(key_ty: Type) -> String {
         false,
         vec![
             Stmt::For {
-                init: Some(Box::new(Stmt::Let { lexical: false,
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 4,
                     name: "i".to_string(),
@@ -784,7 +795,8 @@ fn masked_window_rhs_coercion_region(key_ty: Type) -> String {
             right: Box::new(read(1)),
         }
     };
-    let mut body = vec![Stmt::Let { lexical: false,
+    let mut body = vec![Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 3,
         name: "sum".into(),
@@ -821,7 +833,8 @@ fn masked_window_standalone_update_loop(key_ty: Type) -> String {
         key_ty,
         true,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "sum".into(),
@@ -830,7 +843,8 @@ fn masked_window_standalone_update_loop(key_ty: Type) -> String {
                 mutable: true,
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let { lexical: false,
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 4,
                     name: "i".into(),
@@ -865,7 +879,8 @@ fn masked_window_standalone_update_loop(key_ty: Type) -> String {
 }
 
 fn masked_window_standalone_update_region(key_ty: Type) -> String {
-    let mut body = vec![Stmt::Let { lexical: false,
+    let mut body = vec![Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 3,
         name: "sum".into(),
@@ -1013,7 +1028,8 @@ fn growing_array_store_uses_the_reallocated_head_for_its_barrier() {
     let ir = compile_body(
         "array_grow_barrier_head",
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "arr".to_string(),
@@ -1073,6 +1089,7 @@ fn function_prototype_registration_roots_the_function_across_an_allocating_value
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     };
     let ir = compile_body_with_params(
         "func_proto_register",

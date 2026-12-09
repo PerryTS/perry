@@ -1097,7 +1097,8 @@ mod tests {
     }
 
     fn new_receiver_stmt(class_name: &str) -> Stmt {
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: RECEIVER,
             name: "obj".to_string(),
@@ -1127,6 +1128,7 @@ mod tests {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
             0,
         )
@@ -1290,7 +1292,8 @@ mod tests {
     fn read_only_bind_introspection_stmts() -> Vec<Stmt> {
         const PROTO: u32 = 41;
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: PROTO,
                 name: "proto".to_string(),
@@ -1330,6 +1333,7 @@ mod tests {
                 args: vec![Expr::Undefined],
                 type_args: Vec::new(),
                 byte_offset: 78,
+                callee_text: None,
             }),
         ]
     }
@@ -1372,7 +1376,8 @@ mod tests {
     fn unattributable_prototype_access_marks_the_module_opaque() {
         let class = summarizable_class("C");
         let mut module = Module::new("m.ts");
-        module.init.push(Stmt::Let { lexical: false,
+        module.init.push(Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 7,
             name: "p".to_string(),

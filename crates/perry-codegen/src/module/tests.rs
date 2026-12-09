@@ -714,7 +714,7 @@ fn nounwind_comes_from_the_table_and_memory_from_the_contracts() {
          js_nanbox_string\tAllocOnly\tno\n\
          js_string_compare_value\tReenters\tyes\n\
          js_object_get_field_slow\tReenters\tyes\n\
-         js_write_barrier_root_nanbox\tLeaf\tno\n",
+         js_stack_overflow\tLeaf\tno\n",
     );
     m.declare_function("js_nanbox_get_pointer", I64, &[DOUBLE]);
     m.declare_function("js_is_truthy", I32, &[DOUBLE]);
@@ -722,7 +722,7 @@ fn nounwind_comes_from_the_table_and_memory_from_the_contracts() {
     m.declare_function("js_string_compare_value", I32, &[DOUBLE, DOUBLE]);
     m.declare_function("js_nanbox_string", DOUBLE, &[I64]);
     m.declare_function("js_object_get_field_slow", DOUBLE, &[I64, I64]);
-    m.declare_function("js_write_barrier_root_nanbox", VOID, &[DOUBLE]);
+    m.declare_function("js_stack_overflow", VOID, &[]);
     m.declare_function("not_in_the_table", VOID, &[]);
     let f = m.define_function("main", I32, vec![]);
     f.create_block("entry").ret(I32, "0");
@@ -737,7 +737,7 @@ fn nounwind_comes_from_the_table_and_memory_from_the_contracts() {
         "declare double @js_nanbox_string(i64) nounwind\n",
         "declare i32 @js_string_compare_value(double, double)\n",
         "declare double @js_object_get_field_slow(i64, i64) cold\n",
-        "declare void @js_write_barrier_root_nanbox(double) nounwind cold\n",
+        "declare void @js_stack_overflow() nounwind cold\n",
         // No row proves nothing.
         "declare void @not_in_the_table()\n",
     ] {

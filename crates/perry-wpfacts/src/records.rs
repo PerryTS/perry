@@ -229,6 +229,8 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
     match c {
         // `k in o` (no flow; before PROXY2 it made no constraint at all).
         Cons::HasProp { .. } | Cons::Detached => Allowed,
+        // FB-WALK-SITE: copies nothing; the site edges it makes are edges.
+        Cons::WalkLive => Allowed,
         // The site node of an eval-like source holds the global object only.
         Cons::InterpRuns { .. } => Allowed,
         Cons::OwnProp { .. } | Cons::DeleteIdx { .. } | Cons::Meta { .. } => Allowed,
@@ -284,6 +286,8 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
  | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
         | Cons::NotUndefined { .. }
+        | Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
+        | Cons::DeclaredArm { .. }
         | Cons::Guard { .. }
         | Cons::Range { .. }
         | Cons::Defined { .. }
@@ -359,6 +363,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::ChainUnion { .. }
         | Cons::Super { .. }
         | Cons::SuperFrom { .. }
+        | Cons::ReflectRecv { .. }
         | Cons::SuperCtor { .. }
         | Cons::SuperCtorParent { .. }
         | Cons::NativeParent { .. }
@@ -402,7 +407,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::JsonCopy { .. }
         | Cons::SpreadFrom { .. }
         | Cons::OwnComputedKey { .. }
-        | Cons::ProtoKeySet { .. }
+        | Cons::OwnProtoKey { .. }
         | Cons::IterNext { .. }
         | Cons::FromArrayLike { .. }
         | Cons::ForInBody { .. }
@@ -816,6 +821,7 @@ impl<'a, 'g> Scan<'a, 'g> {
         let mut ret_of: FxHashMap<NodeId, Vec<CallId>> = FxHashMap::default();
         let mut regions: FxHashSet<NodeId> = FxHashSet::default();
         regions.insert(m.thrown);
+        regions.insert(m.caught);
         for (c, cs) in m.calls.iter().enumerate() {
             for (i, &a) in cs.args.iter().enumerate() {
                 arg_of.entry(a).or_default().push((c as CallId, i as u32));
@@ -830,7 +836,7 @@ impl<'a, 'g> Scan<'a, 'g> {
             if m.labels[n].starts_with("RAISE") {
                 regions.insert(n as NodeId);
             }
-            for c in &node.cons {
+            for c in node.cons.iter() {
                 if let Cons::Raise { region } | Cons::HandRaise { region } = c {
                     regions.insert(*region);
                 }
@@ -970,7 +976,7 @@ impl<'a, 'g> Scan<'a, 'g> {
         let mut format_arguments = FxHashSet::default();
         let mut mcall_recv: FxHashMap<CallId, NodeId> = FxHashMap::default();
         for (n, node) in m.nodes.iter().enumerate() {
-            for c in &node.cons {
+            for c in node.cons.iter() {
                 match c {
                     Cons::ConsoleFormat { agg, .. } => {
                         format_arguments.insert(*agg);
@@ -1586,7 +1592,8 @@ impl<'a, 'g> Scan<'a, 'g> {
                         why = Some(R5Throw);
                     } else if self.captured.contains(&n) {
                         why = Some(R5StoreHeap("closure capture".into()));
-                    } else if !elem_of_arr && !self.format_arguments.contains(&n)
+                    } else if !elem_of_arr
+                        && !self.format_arguments.contains(&n)
                         && (other
                             || !ars.is_empty()
                             || recs.len() > 1
@@ -1600,7 +1607,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                     if why.is_none() {
                         let birth = self.ctor_this.get(&n).copied();
                         for &tm in &recs {
-                            for c in &node.cons {
+                            for c in node.cons.iter() {
                                 if birth == Some(tm) {
                                     if let Cons::Store {
                                         key: Key::Named(a), ..
@@ -1758,7 +1765,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                     }
                 }
                 if why.is_none() {
-                    for c in &node.cons {
+                    for c in node.cons.iter() {
                         match array_use(c, m) {
                             Use::Allowed => {}
                             Use::TypedCall(call) => {
@@ -1966,7 +1973,7 @@ impl<'a, 'g> Scan<'a, 'g> {
         if self.ret_of.contains_key(&n) {
             return reject("retain");
         }
-        for c in &m.nodes[n as usize].cons {
+        for c in m.nodes[n as usize].cons.iter() {
             let use_kind = match c {
                 Cons::Identity { .. } => "identity",
                 Cons::Load { .. }

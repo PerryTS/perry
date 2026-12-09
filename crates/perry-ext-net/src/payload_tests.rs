@@ -149,6 +149,9 @@ fn listener_reopens_the_same_cell_before_its_previous_closed_is_dispatched() {
     let _serial = crate::test_serial();
     std::thread::spawn(|| {
         let agent = perry_runtime::agent::enter_worker_agent();
+        // The compiled node:net entry installs the constructor and its
+        // EventEmitter prototype before a Server can register listeners.
+        unsafe { crate::native_dispatch::js_ext_net_nm_install() };
         assert!(io::enabled());
         CLOSES.with(|closes| closes.set(0));
         let scope = TransientRootScope::enter();
@@ -705,6 +708,8 @@ unsafe extern "C" fn saw_close_in_resource(
 fn idle_close_keeps_its_owned_async_resource_until_the_late_listener_runs() {
     let _serial = crate::test_serial();
     std::thread::spawn(|| {
+        // A provider has an id only where async hooks are installed.
+        perry_runtime::feature_hooks::js_runtime_install_async_hooks();
         let agent = perry_runtime::agent::enter_worker_agent();
         // An async_hooks import installs the provider dispatch in a compiled program.
         perry_runtime::feature_hooks::js_runtime_install_async_hooks();

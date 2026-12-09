@@ -85,7 +85,6 @@ fn error_ctor_all_operands(
     Ok(Some(body))
 }
 
-
 mod helpers;
 mod member;
 mod non_ident;
@@ -101,6 +100,38 @@ pub(crate) use helpers::{
 };
 pub(crate) use member::lower_new_member_native;
 pub(crate) use non_ident::lower_new_non_ident;
+
+/// Keep the resolved module property as the constructor operand of [[Construct]].
+fn lower_module_export_new(
+    ctx: &mut LoweringContext,
+    expression: &ast::NewExpr,
+    module: &str,
+    export: &str,
+) -> Result<Expr> {
+    let byte_offset = expression.span.lo.0;
+    let callee = Box::new(Expr::PropertyGet {
+        byte_end: 0,
+        byte_offset,
+        object: Box::new(Expr::NativeModuleRef(module.to_owned())),
+        property: export.to_owned(),
+    });
+    let args = expression.args.as_deref().unwrap_or_default();
+    if args.iter().any(|arg| arg.spread.is_some()) {
+        Ok(Expr::NewDynamicSpread {
+            callee,
+            args: lower_new_spread_args(ctx, args)?,
+            byte_offset,
+            byte_end: 0,
+        })
+    } else {
+        Ok(Expr::NewDynamic {
+            callee,
+            args: lower_optional_args(ctx, Some(args))?,
+            byte_offset,
+            byte_end: 0,
+        })
+    }
+}
 
 pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> Result<Expr> {
     let callee_expr = peel_new_callee(new_expr.callee.as_ref());
@@ -301,34 +332,17 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 byte_offset: new_byte_offset,
             });
         }
-        // #4995: `new EE()` where `EE` is the events module *value* — the
-        // default import (`import EE from 'events'`) or a CJS alias
-        // (`var EE = require('events')`). Node's `events` module exports the
-        // EventEmitter class itself, so construct it exactly like the named
-        // import (`Expr::New { class_name: "EventEmitter" }` → codegen's
-        // lower_builtin_new → `js_event_emitter_new_with_options`).
-        // Previously this fell through to `New { class_name: "EE" }`, which
-        // codegen resolved to the empty-object placeholder — instances had no
-        // `.on`/`.emit`/`.setMaxListeners`, so signal-exit's module init
-        // threw and blocked ink (#348).
-        if ctx.lookup_local(callee_ident.sym.as_ref()).is_none() {
-            let is_events_module_value = ctx
-                .lookup_native_module(callee_ident.sym.as_ref())
-                .map(|(module_name, method)| {
-                    module_name == "events"
-                        && (method.is_none() || method.as_deref() == Some("default"))
-                })
-                .unwrap_or(false)
-                || ctx.lookup_builtin_module_alias(callee_ident.sym.as_ref()) == Some("events");
-            if is_events_module_value {
-                return Ok(Expr::New {
-                    byte_end: 0,
-                    class_name: "EventEmitter".to_string(),
-                    args: lower_optional_args(ctx, new_expr.args.as_deref())?,
-                    type_args: Vec::new(),
-                    byte_offset: new_byte_offset,
-                    cap_args_appended: 0,
-                });
+        if ctx.lookup_local(callee_name).is_none() {
+            let export = match ctx.lookup_native_module(callee_name) {
+                Some(("events" | "node:events", Some("EventEmitter"))) => Some("EventEmitter"),
+                Some(("events" | "node:events", None | Some("default"))) => Some("default"),
+                _ if ctx.lookup_builtin_module_alias(callee_name) == Some("events") => {
+                    Some("default")
+                }
+                _ => None,
+            };
+            if let Some(export) = export {
+                return lower_module_export_new(ctx, new_expr, "events", export);
             }
         }
     }
@@ -640,6 +654,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     args,
                     type_args: Vec::new(),
                     byte_offset: new_byte_offset,
+                    callee_text: None,
                 });
             }
 

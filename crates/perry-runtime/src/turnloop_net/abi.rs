@@ -776,24 +776,36 @@ pub unsafe extern "C" fn js_perry_net_link_tcp_listen(
 #[cfg(unix)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_link_cluster_listen(
-    core: *mut c_void, link: usize, host: *const u8, host_len: usize,
-    port: u16, backlog: u32, token: *mut *mut c_void, bytes: *mut usize, err: *mut PerryNetError,
+    core: *mut c_void,
+    link: usize,
+    host: *const u8,
+    host_len: usize,
+    port: u16,
+    backlog: u32,
+    token: *mut *mut c_void,
+    bytes: *mut usize,
+    err: *mut PerryNetError,
 ) -> i32 {
     // SAFETY: the binding passes its rooted owner, live core and UTF-8 bind host.
     let host = unsafe { str_arg(host, host_len) };
     let bind_host = if host.is_empty() { "::" } else { host };
     let result = match parse_bind_addr(bind_host, port) {
-        Ok(addr) => unsafe { transport::cluster_listen(core.cast(), link_arg(link), addr, !host.is_empty(), backlog) },
+        Ok(addr) => unsafe {
+            transport::cluster_listen(core.cast(), link_arg(link), addr, !host.is_empty(), backlog)
+        },
         Err(()) => Err(super::errors::invalid_input("listen")),
     };
-    finish(result.map(|registration| {
-        // SAFETY: the binding supplies its token output slot. It takes the
-        // unique box and returns it on close or worker teardown.
-        unsafe {
-            *bytes = registration.retained_bytes();
-            *token = Box::into_raw(Box::new(registration)).cast();
-        }
-    }), err)
+    finish(
+        result.map(|registration| {
+            // SAFETY: the binding supplies its token output slot. It takes the
+            // unique box and returns it on close or worker teardown.
+            unsafe {
+                *bytes = registration.retained_bytes();
+                *token = Box::into_raw(Box::new(registration)).cast();
+            }
+        }),
+        err,
+    )
 }
 
 /// Explicit listener close on the owning JS agent.
@@ -801,7 +813,8 @@ pub unsafe extern "C" fn js_perry_net_link_cluster_listen(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_net_cluster_listener_release(token: *mut c_void) {
     // SAFETY: explicit close consumes the unique registration box.
-    let registration = unsafe { Box::from_raw(token.cast::<crate::cluster_sched::indexed::Registration>()) };
+    let registration =
+        unsafe { Box::from_raw(token.cast::<crate::cluster_sched::indexed::Registration>()) };
     registration.release();
 }
 
@@ -914,6 +927,23 @@ impl From<PerrySocketAddr> for SocketAddr {
             None => std::net::SocketAddrV6::new(ip, addr.port, 0, addr.scope_id).into(),
         }
     }
+}
+
+/// Begin a TCP connect whose addresses the caller is still resolving;
+/// [`js_perry_net_link_tcp_connect_addrs`] continues it.
+///
+/// # Safety
+/// As [`js_perry_net_link_tcp_listen`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_perry_net_link_tcp_connect_pending(
+    core: *mut c_void,
+    link: usize,
+    err: *mut PerryNetError,
+) -> i32 {
+    finish(
+        unsafe { transport::tcp_connect_pending(core.cast(), link_arg(link)) },
+        err,
+    )
 }
 
 /// Link form of a TCP connect to `count` caller-resolved addresses; a

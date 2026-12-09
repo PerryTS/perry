@@ -21,8 +21,12 @@
 //! at its usable start, inside the first unit.
 //!
 //! No object starts in the metadata area, so the bitmap words describing it
-//! are free. Word 0 is left for the mark-start offset a concurrent cycle will
-//! record; this slice writes nothing there. Word 1 holds the block's facts:
+//! are free. Word 0 is the block's TAMS (top at mark start, GCCONC slice 3):
+//! the address the inline bump stood at when it first entered the block while
+//! a cycle marked. An object at or above it was born after the snapshot and is
+//! live with no bit ([`MarkBits::test`]); 0 means the block has no TAMS and
+//! every object in it is a snapshot object (or a hole birth that set its bit).
+//! The cycle clears word 0 when it completes. Word 1 holds the block's facts:
 //! bit 0 ([`MarkBits::note_per_object_sweep`]) says some object born in, or
 //! later pinned or forwarded in, the block needs the sweep's per-object work
 //! when it dies. The metadata words are cleared with the marks when the block
@@ -38,7 +42,9 @@ const META_WORDS: usize = META / BYTES_PER_WORD;
 /// Bitmap words that describe the usable bytes of the extent's first unit.
 const DATA_WORDS: usize = (ALIGN - META) / BYTES_PER_WORD;
 const _: () = assert!(META_WORDS + DATA_WORDS == META / 8 && META_WORDS >= 2);
-/// Metadata word holding the block's facts (word 0 is unused).
+/// Metadata word holding the block's TAMS.
+const TAMS_WORD: usize = 0;
+/// Metadata word holding the block's facts.
 const FACTS_WORD: usize = 1;
 /// Fact bit: an object of the block needs the per-object sweep when it dies.
 const FACT_PER_OBJECT_SWEEP: u64 = 1;
@@ -108,7 +114,10 @@ impl MarkBits {
         debug_assert!(header >= self.base() && header < self.end());
         debug_assert_eq!(header & ((1 << OBJECT_START_SHIFT) - 1), 0);
         let word = self.extent + (((header & (ALIGN - 1)) >> 9) << 3);
-        (word as *mut u64, 1u64 << ((header >> OBJECT_START_SHIFT) & 63))
+        (
+            word as *mut u64,
+            1u64 << ((header >> OBJECT_START_SHIFT) & 63),
+        )
     }
 
     /// Is the object whose header is at `header` marked?
@@ -118,7 +127,38 @@ impl MarkBits {
     #[inline(always)]
     pub(crate) unsafe fn test(self, header: usize) -> bool {
         let (word, bit) = self.index(header);
-        *word & bit != 0
+        *word & bit != 0 || self.above_tams(header)
+    }
+
+    /// The block's TAMS, 0 when none is recorded.
+    #[inline(always)]
+    pub(crate) unsafe fn tams(self) -> usize {
+        *(self.extent as *const usize).add(TAMS_WORD)
+    }
+
+    /// Born after the snapshot: at or above the block's TAMS.
+    #[inline(always)]
+    pub(crate) unsafe fn above_tams(self, header: usize) -> bool {
+        let tams = self.tams();
+        tams != 0 && header >= tams
+    }
+
+    /// Record `top` as the block's TAMS unless one is recorded already.
+    #[inline]
+    pub(crate) unsafe fn note_tams(self, top: usize) {
+        let word = (self.extent as *mut usize).add(TAMS_WORD);
+        if *word == 0 {
+            *word = top;
+        }
+    }
+
+    /// Drop the block's TAMS (cycle end), writing nothing when there is none.
+    #[inline]
+    pub(crate) unsafe fn clear_tams(self) {
+        let word = (self.extent as *mut usize).add(TAMS_WORD);
+        if *word != 0 {
+            *word = 0;
+        }
     }
 
     /// Mark the object whose header is at `header`; `true` when it was not
@@ -131,6 +171,9 @@ impl MarkBits {
         #[cfg(test)]
         if mark_sabotage::skipping() {
             return true;
+        }
+        if self.above_tams(header) {
+            return false;
         }
         let (word, bit) = self.index(header);
         let old = *word;
@@ -148,9 +191,46 @@ impl MarkBits {
         *word &= !bit;
     }
 
+    /// Clear the mark of every header in `[start, end)`: a run of objects this
+    /// block holds back to back (a copying minor's copies, a promoted block).
+    /// `end` is clamped to the bytes the bitmap describes, so an oversized
+    /// extent's one object clears only its own bit. Never touches the
+    /// metadata words (`start >= base()`).
+    ///
+    /// # Safety
+    /// `self` is the bits of a live arena block, `start` lies in it, and no
+    /// header in the range carries a mark another collection still needs.
+    pub(crate) unsafe fn clear_range(self, start: usize, end: usize) {
+        debug_assert!(start >= self.base() && start < self.end());
+        let end = end.min(self.end());
+        if start >= end {
+            return;
+        }
+        let first = (start & (ALIGN - 1)) >> OBJECT_START_SHIFT;
+        let last = ((end - 1) & (ALIGN - 1)) >> OBJECT_START_SHIFT;
+        let words = self.extent as *mut u64;
+        let (fw, lw) = (first >> 6, last >> 6);
+        let lo = !0u64 << (first & 63);
+        let hi = !0u64 >> (63 - (last & 63));
+        if fw == lw {
+            *words.add(fw) &= !(lo & hi);
+            return;
+        }
+        *words.add(fw) &= !lo;
+        // Read before write: an in-place promoted block's bitmap pages that
+        // no mark touched are not resident, and stay so.
+        for w in fw + 1..lw {
+            let p = words.add(w);
+            if *p != 0 {
+                *p = 0;
+            }
+        }
+        *words.add(lw) &= !hi;
+    }
+
     /// Does any object of the block carry a mark?
     pub(crate) unsafe fn any_marked(self) -> bool {
-        (0..DATA_WORDS).any(|w| *self.data_words().add(w) != 0)
+        self.tams() != 0 || (0..DATA_WORDS).any(|w| *self.data_words().add(w) != 0)
     }
 
     /// Drop the marks and the facts (the block is emptied, or
@@ -236,7 +316,10 @@ mod tests {
             let word = *((base - META) as *const u64).add(META_WORDS + 1);
             assert_eq!(word, 1 << 8);
             bits.note_per_object_sweep();
-            assert_eq!(*((base - META) as *const u64).add(FACTS_WORD), FACT_PER_OBJECT_SWEEP);
+            assert_eq!(
+                *((base - META) as *const u64).add(FACTS_WORD),
+                FACT_PER_OBJECT_SWEEP
+            );
             bits.clear_block();
             assert!(!bits.sweeps_per_object());
             crate::arena::region::unmap(data, size);

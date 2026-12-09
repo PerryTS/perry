@@ -531,6 +531,14 @@ impl<'a> Gen<'a> {
     pub(crate) fn region(&self) -> NodeId {
         self.m.gen_region.unwrap_or(self.thrown)
     }
+
+    /// The region of an implicit protocol call of the walked code (ToPrimitive,
+    /// ToPropertyKey, a getter the algorithm runs): rule THROW-EXTENT
+    /// (`Model::extent_region`) of `region()`.
+    pub(crate) fn sync_region(&mut self) -> NodeId {
+        let r = self.region();
+        self.m.extent_region(r)
+    }
 }
 
 /// The variant name of an expression, without formatting its children: a

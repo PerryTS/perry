@@ -169,6 +169,21 @@ impl<'a> Gen<'a> {
             fx = afx;
             self.m.gen_region = Some(rejected);
         }
+        // Rule WEB: the body's webs before its parameters are walked (a
+        // forwarding constructor's body is the filtered copy it walks).
+        let fwd_body: Option<Vec<Stmt>> = self.m.funcs[fxi as usize].forwards_super.then(|| {
+            let rest = f.params[0].id;
+            f.body
+                .iter()
+                .filter(|s| !crate::r#gen::is_forward_of(s, rest))
+                .cloned()
+                .collect()
+        });
+        self.webs_enter(
+            fx.module,
+            &f.params,
+            fwd_body.as_deref().unwrap_or(&f.body[..]),
+        );
         self.params(&fx, &f.params);
         if f.is_generator {
             // Not transformed (rare at this point): results are runtime
@@ -180,14 +195,9 @@ impl<'a> Gen<'a> {
         if self.m.funcs[fxi as usize].forwards_super {
             // `run_ctor_chain` constructs the parent with the `new` call;
             // the rest of the body (capture rebinds and stashes) runs here.
-            let rest = f.params[0].id;
-            let body: Vec<Stmt> = f
-                .body
-                .iter()
-                .filter(|s| !crate::r#gen::is_forward_of(s, rest))
-                .cloned()
-                .collect();
+            let body = fwd_body.expect("forwarding body");
             self.stmts(&fx, &body);
+            self.webs_exit();
             // Its normal completion returns `undefined`, which `new` turns
             // into the this binding (ECMA-262 10.2.2 step 12).
             if narrow::may_complete(&body) {
@@ -210,6 +220,7 @@ impl<'a> Gen<'a> {
             self.m.add_prim(fx.ret, prim::UNDEF);
         }
         self.narrow_exit_body(scope);
+        self.webs_exit();
         self.own_helper_finish(fxi, own);
     }
 
@@ -260,6 +271,12 @@ impl<'a> Gen<'a> {
     fn params_inner(&mut self, fx: &Fx, params: &[perry_hir::Param]) {
         for p in params {
             let n = self.local(fx.module, p.id);
+            // Rule WEB: a parameter web with a node of its own holds what
+            // the calls pass (its argument node, rule PARAM-ENTRY).
+            if let Some(w) = self.web_param(fx.module, p) {
+                let a = self.entry_args[&(fx.module, p.id)];
+                self.m.edge(a, w);
+            }
             if let Some(d) = &p.default {
                 // The default is the parameter's value only when a call
                 // passes `undefined` or nothing (missing arguments are

@@ -8,8 +8,8 @@
 //! Every test runs in its own child process on a fresh thread with the test
 //! host heap: publication, the prototype-index facts and the realm cells are
 //! per thread or per process and must start unset.
-use super::*;
 use super::iterator_method::{array_iterator_method, IteratorMethod};
+use super::*;
 use crate::object::builtin_proto::{BuiltinProto, FAMILIES};
 use crate::object::global_this::host_core_intrinsics as hci;
 use crate::object::host_objects::HostObjectResult;
@@ -25,7 +25,7 @@ struct Realm {
     array_iterator_proto: u64,
 }
 
-thread_local! {
+crate::perry_thread_local! {
     static REALMS: RefCell<Vec<Realm>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -39,14 +39,25 @@ fn provider_calls() -> usize {
 extern "C" fn provider(payload: u64, kind: u32) -> HostObjectResult {
     PROVIDER_CALLS.fetch_add(1, Ordering::SeqCst);
     let realm = crate::gc::test_creation_realm(payload as usize) as usize;
-    let bits = REALMS.with(|realms| match (realm.checked_sub(1).and_then(|i| realms.borrow().get(i).copied()), kind) {
-        (Some(r), 0) => r.object_proto,
-        (Some(r), 1) => r.function_proto,
-        (Some(r), 2) => r.array_proto,
-        (Some(r), 10) => r.array_iterator_proto,
-        _ => TAG_UNDEFINED,
+    let bits = REALMS.with(|realms| {
+        match (
+            realm
+                .checked_sub(1)
+                .and_then(|i| realms.borrow().get(i).copied()),
+            kind,
+        ) {
+            (Some(r), 0) => r.object_proto,
+            (Some(r), 1) => r.function_proto,
+            (Some(r), 2) => r.array_proto,
+            (Some(r), 10) => r.array_iterator_proto,
+            _ => TAG_UNDEFINED,
+        }
     });
-    HostObjectResult { status: 0, reserved: 0, bits }
+    HostObjectResult {
+        status: 0,
+        reserved: 0,
+        bits,
+    }
 }
 
 fn boxed<T>(raw: *mut T) -> u64 {
@@ -71,7 +82,10 @@ fn build_realm(index: u32, scope: &crate::gc::RuntimeHandleScope) -> Realm {
     let object_proto = scope.root_nanbox_u64(ordinary(TAG_NULL));
     let function_proto = scope.root_nanbox_u64(ordinary(object_proto.get_nanbox_u64()));
     let array_raw = js_array_alloc(0);
-    crate::object::prototype_chain::object_set_static_prototype(array_raw as usize, object_proto.get_nanbox_u64());
+    crate::object::prototype_chain::object_set_static_prototype(
+        array_raw as usize,
+        object_proto.get_nanbox_u64(),
+    );
     let array_proto = scope.root_nanbox_u64(boxed(array_raw));
     let iterator_proto = scope.root_nanbox_u64(ordinary(object_proto.get_nanbox_u64()));
     let array_iterator_proto = scope.root_nanbox_u64(ordinary(iterator_proto.get_nanbox_u64()));
@@ -95,7 +109,12 @@ fn build_realm(index: u32, scope: &crate::gc::RuntimeHandleScope) -> Realm {
     };
     REALMS.with(|realms| realms.borrow_mut().push(realm));
     for kind in [0, 1] {
-        let made = hci::perry_host_core_constructor_new_v1(kind, realm.object_proto, realm.function_proto, realm.array_proto);
+        let made = hci::perry_host_core_constructor_new_v1(
+            kind,
+            realm.object_proto,
+            realm.function_proto,
+            realm.array_proto,
+        );
         assert_eq!(made.status, 0, "realm {index} core constructor {kind}");
         let _ = scope.root_nanbox_u64(made.bits);
     }
@@ -111,7 +130,12 @@ fn publish(realm: Realm, with_array: bool) {
         words[BuiltinProto::Array as usize] = realm.array_proto;
     }
     assert_eq!(
-        unsafe { crate::object::builtin_proto_host::perry_host_realm_publish_pristine_v1(words.as_ptr(), FAMILIES as u32) },
+        unsafe {
+            crate::object::builtin_proto_host::perry_host_realm_publish_pristine_v1(
+                words.as_ptr(),
+                FAMILIES as u32,
+            )
+        },
         1
     );
 }
@@ -122,7 +146,13 @@ fn run_child(name: &str) -> bool {
         return false;
     }
     let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", name, "--include-ignored", "--test-threads=1", "--nocapture"])
+        .args([
+            "--exact",
+            name,
+            "--include-ignored",
+            "--test-threads=1",
+            "--nocapture",
+        ])
         .env(CHILD, "1")
         .status()
         .unwrap();
@@ -182,7 +212,9 @@ fn array_of(values: &[Option<f64>]) -> u64 {
 }
 fn elements(value: u64) -> Vec<u64> {
     let arr = raw(value);
-    (0..js_array_length(arr)).map(|i| js_array_get_f64(arr, i).to_bits()).collect()
+    (0..js_array_length(arr))
+        .map(|i| js_array_get_f64(arr, i).to_bits())
+        .collect()
 }
 fn numbers(values: &[f64]) -> Vec<u64> {
     values.iter().map(|v| v.to_bits()).collect()
@@ -200,7 +232,11 @@ fn proto_of(value: u64) -> u64 {
     crate::object::js_object_get_prototype_of(f64::from_bits(value)).to_bits()
 }
 
-extern "C" fn identity(_c: *const crate::ClosureHeader, _this: crate::closure::JsThis, v: f64) -> f64 {
+extern "C" fn identity(
+    _c: *const crate::ClosureHeader,
+    _this: crate::closure::JsThis,
+    v: f64,
+) -> f64 {
     v
 }
 fn identity_fn() -> *const crate::ClosureHeader {
@@ -238,7 +274,12 @@ fn thrown(result: Result<(), f64>) -> Result<(), String> {
     result.map_err(|thrown| {
         let err = crate::value::js_nanbox_get_pointer(thrown) as *const crate::error::ErrorHeader;
         let message = unsafe { (*err).message };
-        let bytes = unsafe { std::slice::from_raw_parts(crate::string::string_data(message), (*message).byte_len as usize) };
+        let bytes = unsafe {
+            std::slice::from_raw_parts(
+                crate::string::string_data(message),
+                (*message).byte_len as usize,
+            )
+        };
         String::from_utf8_lossy(bytes).into_owned()
     })
 }
@@ -253,50 +294,69 @@ fn iterator_symbol() -> f64 {
 /// paths with no call into the host, and stay there through growth.
 #[test]
 fn an_array_born_in_the_published_realm_is_on_the_default_chain() {
-    on_host("an_array_born_in_the_published_realm_is_on_the_default_chain", |scope| {
-        let realm = build_realm(1, scope);
-        assert!(custom_proto_bit(realm.array_proto), "%Array.prototype% itself is born before publication");
-        let early = scope.root_nanbox_u64(array_of(&[Some(1.0), None, Some(3.0)]));
-        assert!(custom_proto_bit(early.get_nanbox_u64()), "born under construction: keeps the bit");
-        publish(realm, true);
-        assert_eq!(array_prototype_addr_if_resolved() as u64, realm.array_proto & POINTER_MASK);
+    on_host(
+        "an_array_born_in_the_published_realm_is_on_the_default_chain",
+        |scope| {
+            let realm = build_realm(1, scope);
+            assert!(
+                custom_proto_bit(realm.array_proto),
+                "%Array.prototype% itself is born before publication"
+            );
+            let early = scope.root_nanbox_u64(array_of(&[Some(1.0), None, Some(3.0)]));
+            assert!(
+                custom_proto_bit(early.get_nanbox_u64()),
+                "born under construction: keeps the bit"
+            );
+            publish(realm, true);
+            assert_eq!(
+                array_prototype_addr_if_resolved() as u64,
+                realm.array_proto & POINTER_MASK
+            );
 
-        let arr = scope.root_nanbox_u64(array_of(&[Some(1.0), None, Some(3.0)]));
-        let a = arr.get_nanbox_u64();
-        assert!(!custom_proto_bit(a), "born in the published realm: default chain");
-        assert!(on_default_paths(a));
-        assert_eq!(proto_of(a), realm.array_proto);
-        let undef = TAG_UNDEFINED;
-        let expect = vec![1f64.to_bits(), undef, 3f64.to_bits()];
-        let before = provider_calls();
-        assert_eq!(spread(a), expect);
-        assert_eq!(for_of(a), expect);
-        assert_eq!(array_from(a), expect);
-        assert_eq!(js_array_indexOf_f64(raw(a), 3.0), 2);
-        let dense = scope.root_nanbox_u64(array_of(&[Some(1.0), Some(2.0), Some(3.0)]));
-        assert_eq!(mapped(dense.get_nanbox_u64()), numbers(&[1.0, 2.0, 3.0]));
-        assert_eq!(provider_calls() - before, 0, "no host call on the fast paths");
+            let arr = scope.root_nanbox_u64(array_of(&[Some(1.0), None, Some(3.0)]));
+            let a = arr.get_nanbox_u64();
+            assert!(
+                !custom_proto_bit(a),
+                "born in the published realm: default chain"
+            );
+            assert!(on_default_paths(a));
+            assert_eq!(proto_of(a), realm.array_proto);
+            let undef = TAG_UNDEFINED;
+            let expect = vec![1f64.to_bits(), undef, 3f64.to_bits()];
+            let before = provider_calls();
+            assert_eq!(spread(a), expect);
+            assert_eq!(for_of(a), expect);
+            assert_eq!(array_from(a), expect);
+            assert_eq!(js_array_indexOf_f64(raw(a), 3.0), 2);
+            let dense = scope.root_nanbox_u64(array_of(&[Some(1.0), Some(2.0), Some(3.0)]));
+            assert_eq!(mapped(dense.get_nanbox_u64()), numbers(&[1.0, 2.0, 3.0]));
+            assert_eq!(
+                provider_calls() - before,
+                0,
+                "no host call on the fast paths"
+            );
 
-        // The early array keeps its creation-realm resolution and stays exact.
-        let e = early.get_nanbox_u64();
-        assert!(custom_proto_bit(e));
-        assert_eq!(spread(e), expect);
-        assert_eq!(proto_of(e), realm.array_proto);
+            // The early array keeps its creation-realm resolution and stays exact.
+            let e = early.get_nanbox_u64();
+            assert!(custom_proto_bit(e));
+            assert_eq!(spread(e), expect);
+            assert_eq!(proto_of(e), realm.array_proto);
 
-        // Growth carries the header facts: still on the default chain.
-        let mut grown = raw(a);
-        for i in 0..200 {
-            grown = js_array_push_f64(grown, i as f64);
-        }
-        assert!(!custom_proto_bit(boxed(grown)));
-        assert_eq!(js_array_length(grown), 203);
-        // An early array grown after publication keeps its bit.
-        let mut grown = raw(e);
-        for i in 0..200 {
-            grown = js_array_push_f64(grown, i as f64);
-        }
-        assert!(custom_proto_bit(boxed(grown)));
-    });
+            // Growth carries the header facts: still on the default chain.
+            let mut grown = raw(a);
+            for i in 0..200 {
+                grown = js_array_push_f64(grown, i as f64);
+            }
+            assert!(!custom_proto_bit(boxed(grown)));
+            assert_eq!(js_array_length(grown), 203);
+            // An early array grown after publication keeps its bit.
+            let mut grown = raw(e);
+            for i in 0..200 {
+                grown = js_array_push_f64(grown, i as f64);
+            }
+            assert!(custom_proto_bit(boxed(grown)));
+        },
+    );
 }
 
 /// Feather today: the published realm carries `%Object.prototype%` but no
@@ -304,14 +364,25 @@ fn an_array_born_in_the_published_realm_is_on_the_default_chain() {
 /// keep the bit and resolve through the creation realm.
 #[test]
 fn a_publication_without_an_array_word_keeps_the_bit() {
-    on_host("a_publication_without_an_array_word_keeps_the_bit", |scope| {
-        let realm = build_realm(1, scope);
-        publish(realm, false);
-        let a = scope.root_nanbox_u64(array_of(&[Some(1.0), None, Some(3.0)])).get_nanbox_u64();
-        assert!(custom_proto_bit(a), "the Array row is not bound: keep the bit");
-        assert_eq!(proto_of(a), realm.array_proto);
-        assert_eq!(spread(a), vec![1f64.to_bits(), TAG_UNDEFINED, 3f64.to_bits()]);
-    });
+    on_host(
+        "a_publication_without_an_array_word_keeps_the_bit",
+        |scope| {
+            let realm = build_realm(1, scope);
+            publish(realm, false);
+            let a = scope
+                .root_nanbox_u64(array_of(&[Some(1.0), None, Some(3.0)]))
+                .get_nanbox_u64();
+            assert!(
+                custom_proto_bit(a),
+                "the Array row is not bound: keep the bit"
+            );
+            assert_eq!(proto_of(a), realm.array_proto);
+            assert_eq!(
+                spread(a),
+                vec![1f64.to_bits(), TAG_UNDEFINED, 3f64.to_bits()]
+            );
+        },
+    );
 }
 
 /// DEC 250 on the published `%Array.prototype%`: a program index add and a
@@ -319,23 +390,46 @@ fn a_publication_without_an_array_word_keeps_the_bit() {
 /// paths stay exact (a hole reads `undefined`, spread uses the intrinsic).
 #[test]
 fn a_refused_write_to_the_realm_array_prototype_keeps_the_fast_path_exact() {
-    on_host("a_refused_write_to_the_realm_array_prototype_keeps_the_fast_path_exact", |scope| {
-        let realm = build_realm(1, scope);
-        publish(realm, true);
-        let a = scope.root_nanbox_u64(array_of(&[Some(1.0), None, Some(3.0)])).get_nanbox_u64();
-        let index_add = thrown(crate::exception::catch_js_throw(|| {
-            js_array_set_f64_extend(raw(realm.array_proto), 1, 7.0);
-        }));
-        assert!(index_add.is_err(), "program index add on %Array.prototype% is refused");
-        let patch = thrown(crate::exception::catch_js_throw(|| {
-            unsafe { crate::symbol::js_object_set_symbol_property(f64::from_bits(realm.array_proto), iterator_symbol(), 1.0) };
-        }));
-        assert!(patch.is_err(), "program @@iterator write on %Array.prototype% is refused");
-        assert!(on_default_paths(a), "refused writes change no fact");
-        assert_eq!(js_array_get_f64(raw(a), 1).to_bits(), TAG_UNDEFINED);
-        assert_eq!(spread(a), vec![1f64.to_bits(), TAG_UNDEFINED, 3f64.to_bits()]);
-        assert_eq!(for_of(a), vec![1f64.to_bits(), TAG_UNDEFINED, 3f64.to_bits()]);
-    });
+    on_host(
+        "a_refused_write_to_the_realm_array_prototype_keeps_the_fast_path_exact",
+        |scope| {
+            let realm = build_realm(1, scope);
+            publish(realm, true);
+            let a = scope
+                .root_nanbox_u64(array_of(&[Some(1.0), None, Some(3.0)]))
+                .get_nanbox_u64();
+            let index_add = thrown(crate::exception::catch_js_throw(|| {
+                js_array_set_f64_extend(raw(realm.array_proto), 1, 7.0);
+            }));
+            assert!(
+                index_add.is_err(),
+                "program index add on %Array.prototype% is refused"
+            );
+            let patch = thrown(crate::exception::catch_js_throw(|| {
+                unsafe {
+                    crate::symbol::js_object_set_symbol_property(
+                        f64::from_bits(realm.array_proto),
+                        iterator_symbol(),
+                        1.0,
+                    )
+                };
+            }));
+            assert!(
+                patch.is_err(),
+                "program @@iterator write on %Array.prototype% is refused"
+            );
+            assert!(on_default_paths(a), "refused writes change no fact");
+            assert_eq!(js_array_get_f64(raw(a), 1).to_bits(), TAG_UNDEFINED);
+            assert_eq!(
+                spread(a),
+                vec![1f64.to_bits(), TAG_UNDEFINED, 3f64.to_bits()]
+            );
+            assert_eq!(
+                for_of(a),
+                vec![1f64.to_bits(), TAG_UNDEFINED, 3f64.to_bits()]
+            );
+        },
+    );
 }
 
 /// An index the lock admits on the realm's `%Array.prototype%` (its own
@@ -343,28 +437,42 @@ fn a_refused_write_to_the_realm_array_prototype_keeps_the_fast_path_exact() {
 /// leaves the raw loops, and a hole reads the inherited element.
 #[test]
 fn an_admitted_index_on_the_realm_array_prototype_sends_arrays_to_the_spec_path() {
-    on_host("an_admitted_index_on_the_realm_array_prototype_sends_arrays_to_the_spec_path", |scope| {
-        let realm = build_realm(1, scope);
-        publish(realm, true);
-        let a = scope.root_nanbox_u64(array_of(&[Some(1.0), None, Some(3.0)])).get_nanbox_u64();
-        assert!(on_default_paths(a));
-        crate::object::own_override::as_builtin_definition(|| {
-            js_array_set_f64_extend(raw(realm.array_proto), 1, 7.0);
-        });
-        assert!(array_iteration_is_exotic(raw(a)), "the prototype now carries an index");
-        assert!(array_index_fast_path_invalid_for(0), "the inline index guards decline");
-        assert_eq!(js_array_get_f64(raw(a), 1), 7.0);
-        let expect = numbers(&[1.0, 7.0, 3.0]);
-        assert_eq!(spread(a), expect);
-        assert_eq!(for_of(a), expect);
-        assert_eq!(array_from(a), expect);
-    });
+    on_host(
+        "an_admitted_index_on_the_realm_array_prototype_sends_arrays_to_the_spec_path",
+        |scope| {
+            let realm = build_realm(1, scope);
+            publish(realm, true);
+            let a = scope
+                .root_nanbox_u64(array_of(&[Some(1.0), None, Some(3.0)]))
+                .get_nanbox_u64();
+            assert!(on_default_paths(a));
+            crate::object::own_override::as_builtin_definition(|| {
+                js_array_set_f64_extend(raw(realm.array_proto), 1, 7.0);
+            });
+            assert!(
+                array_iteration_is_exotic(raw(a)),
+                "the prototype now carries an index"
+            );
+            assert!(
+                array_index_fast_path_invalid_for(0),
+                "the inline index guards decline"
+            );
+            assert_eq!(js_array_get_f64(raw(a), 1), 7.0);
+            let expect = numbers(&[1.0, 7.0, 3.0]);
+            assert_eq!(spread(a), expect);
+            assert_eq!(for_of(a), expect);
+            assert_eq!(array_from(a), expect);
+        },
+    );
 }
 
-thread_local! {
+crate::perry_thread_local! {
     static PATCHED_CALLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
-extern "C" fn patched_iterator(_c: *const crate::ClosureHeader, this: crate::closure::JsThis) -> f64 {
+extern "C" fn patched_iterator(
+    _c: *const crate::ClosureHeader,
+    this: crate::closure::JsThis,
+) -> f64 {
     PATCHED_CALLS.with(|calls| calls.set(calls.get() + 1));
     array_values_iter(this.as_f64())
 }
@@ -373,22 +481,42 @@ extern "C" fn patched_iterator(_c: *const crate::ClosureHeader, this: crate::clo
 /// reads from the bound row: the next spread calls it (the fork's third bug).
 #[test]
 fn an_admitted_iterator_patch_on_the_realm_array_prototype_is_called() {
-    on_host("an_admitted_iterator_patch_on_the_realm_array_prototype_is_called", |scope| {
-        let realm = build_realm(1, scope);
-        publish(realm, true);
-        let a = scope.root_nanbox_u64(array_of(&[Some(1.0), Some(2.0)])).get_nanbox_u64();
-        assert_eq!(iterator_class(a), Iter::Intrinsic);
-        let method = crate::value::js_nanbox_pointer(
-            crate::closure::js_closure_alloc(crate::fn_info!(patched_iterator, 0), 0) as i64,
-        );
-        crate::object::own_override::as_builtin_definition(|| {
-            unsafe { crate::symbol::js_object_set_symbol_property(f64::from_bits(realm.array_proto), iterator_symbol(), method) };
-        });
-        assert_ne!(iterator_class(a), Iter::Intrinsic, "the patched slot is not the intrinsic");
-        PATCHED_CALLS.with(|calls| calls.set(0));
-        assert_eq!(spread(a), numbers(&[1.0, 2.0]));
-        assert_eq!(PATCHED_CALLS.with(|calls| calls.get()), 1, "spread called the patched @@iterator");
-    });
+    on_host(
+        "an_admitted_iterator_patch_on_the_realm_array_prototype_is_called",
+        |scope| {
+            let realm = build_realm(1, scope);
+            publish(realm, true);
+            let a = scope
+                .root_nanbox_u64(array_of(&[Some(1.0), Some(2.0)]))
+                .get_nanbox_u64();
+            assert_eq!(iterator_class(a), Iter::Intrinsic);
+            let method = crate::value::js_nanbox_pointer(crate::closure::js_closure_alloc(
+                crate::fn_info!(patched_iterator, 0),
+                0,
+            ) as i64);
+            crate::object::own_override::as_builtin_definition(|| {
+                unsafe {
+                    crate::symbol::js_object_set_symbol_property(
+                        f64::from_bits(realm.array_proto),
+                        iterator_symbol(),
+                        method,
+                    )
+                };
+            });
+            assert_ne!(
+                iterator_class(a),
+                Iter::Intrinsic,
+                "the patched slot is not the intrinsic"
+            );
+            PATCHED_CALLS.with(|calls| calls.set(0));
+            assert_eq!(spread(a), numbers(&[1.0, 2.0]));
+            assert_eq!(
+                PATCHED_CALLS.with(|calls| calls.get()),
+                1,
+                "spread called the patched @@iterator"
+            );
+        },
+    );
 }
 
 /// `Object.setPrototypeOf` on a default-chain host array and a subclass
@@ -396,29 +524,52 @@ fn an_admitted_iterator_patch_on_the_realm_array_prototype_is_called() {
 /// the default chain.
 #[test]
 fn set_prototype_of_and_subclass_arrays_leave_the_default_chain() {
-    on_host("set_prototype_of_and_subclass_arrays_leave_the_default_chain", |scope| {
-        let realm = build_realm(1, scope);
-        publish(realm, true);
-        let a = scope.root_nanbox_u64(array_of(&[Some(1.0), None, Some(3.0)])).get_nanbox_u64();
-        let other = scope.root_nanbox_u64(array_of(&[Some(1.0), None, Some(3.0)])).get_nanbox_u64();
-        let p = scope.root_nanbox_u64(array_of(&[None, Some(9.0)])).get_nanbox_u64();
-        assert!(!custom_proto_bit(a));
-        crate::object::js_object_set_prototype_of(f64::from_bits(a), f64::from_bits(p));
-        assert!(custom_proto_bit(a));
-        assert_eq!(proto_of(a), p);
-        assert_eq!(js_array_get_f64(raw(a), 1), 9.0, "the hole reads the new prototype");
-        assert_eq!(spread(a), numbers(&[1.0, 9.0, 3.0]));
-        assert!(on_default_paths(other), "only that array left the default chain");
+    on_host(
+        "set_prototype_of_and_subclass_arrays_leave_the_default_chain",
+        |scope| {
+            let realm = build_realm(1, scope);
+            publish(realm, true);
+            let a = scope
+                .root_nanbox_u64(array_of(&[Some(1.0), None, Some(3.0)]))
+                .get_nanbox_u64();
+            let other = scope
+                .root_nanbox_u64(array_of(&[Some(1.0), None, Some(3.0)]))
+                .get_nanbox_u64();
+            let p = scope
+                .root_nanbox_u64(array_of(&[None, Some(9.0)]))
+                .get_nanbox_u64();
+            assert!(!custom_proto_bit(a));
+            crate::object::js_object_set_prototype_of(f64::from_bits(a), f64::from_bits(p));
+            assert!(custom_proto_bit(a));
+            assert_eq!(proto_of(a), p);
+            assert_eq!(
+                js_array_get_f64(raw(a), 1),
+                9.0,
+                "the hole reads the new prototype"
+            );
+            assert_eq!(spread(a), numbers(&[1.0, 9.0, 3.0]));
+            assert!(
+                on_default_paths(other),
+                "only that array left the default chain"
+            );
 
-        // `class Sub extends Array`: the instance links Sub.prototype.
-        let sub_proto = scope.root_nanbox_u64(ordinary(realm.array_proto)).get_nanbox_u64();
-        let s = scope.root_nanbox_u64(array_of(&[Some(1.0), Some(2.0)])).get_nanbox_u64();
-        crate::object::prototype_chain::object_set_static_prototype((s & POINTER_MASK) as usize, sub_proto);
-        assert!(custom_proto_bit(s));
-        assert_eq!(proto_of(s), sub_proto);
-        assert_eq!(spread(s), numbers(&[1.0, 2.0]));
-        assert!(on_default_paths(other));
-    });
+            // `class Sub extends Array`: the instance links Sub.prototype.
+            let sub_proto = scope
+                .root_nanbox_u64(ordinary(realm.array_proto))
+                .get_nanbox_u64();
+            let s = scope
+                .root_nanbox_u64(array_of(&[Some(1.0), Some(2.0)]))
+                .get_nanbox_u64();
+            crate::object::prototype_chain::object_set_static_prototype(
+                (s & POINTER_MASK) as usize,
+                sub_proto,
+            );
+            assert!(custom_proto_bit(s));
+            assert_eq!(proto_of(s), sub_proto);
+            assert_eq!(spread(s), numbers(&[1.0, 2.0]));
+            assert!(on_default_paths(other));
+        },
+    );
 }
 
 /// A second realm: arrays born in the first while it was the only one keep
@@ -426,26 +577,51 @@ fn set_prototype_of_and_subclass_arrays_leave_the_default_chain() {
 /// after the withdrawal keep the bit and link their own realm.
 #[test]
 fn a_second_realm_keeps_born_arrays_and_new_births_carry_the_bit() {
-    on_host("a_second_realm_keeps_born_arrays_and_new_births_carry_the_bit", |scope| {
-        let first = build_realm(1, scope);
-        publish(first, true);
-        let a = scope.root_nanbox_u64(array_of(&[Some(1.0), None, Some(3.0)])).get_nanbox_u64();
-        assert!(!custom_proto_bit(a));
-        crate::object::builtin_proto_host::perry_host_realm_withdraw_pristine_v1();
-        let second = build_realm(2, scope);
-        let b = scope.root_nanbox_u64(array_of(&[Some(4.0), None])).get_nanbox_u64();
-        assert!(custom_proto_bit(b), "born after the withdrawal: keeps the bit");
-        assert_eq!(proto_of(b), second.array_proto);
-        assert_eq!(spread(b), vec![4f64.to_bits(), TAG_UNDEFINED]);
-        crate::gc::enter_test_realm(1);
-        let c = scope.root_nanbox_u64(array_of(&[Some(5.0)])).get_nanbox_u64();
-        assert!(custom_proto_bit(c), "every birth after the withdrawal keeps the bit");
-        crate::gc::enter_test_realm(2);
-        assert!(!custom_proto_bit(a));
-        assert_eq!(proto_of(a), first.array_proto, "a realm-1 array keeps realm 1's chain");
-        assert_eq!(array_prototype_addr_if_resolved() as u64, first.array_proto & POINTER_MASK);
-        assert_eq!(spread(a), vec![1f64.to_bits(), TAG_UNDEFINED, 3f64.to_bits()]);
-    });
+    on_host(
+        "a_second_realm_keeps_born_arrays_and_new_births_carry_the_bit",
+        |scope| {
+            let first = build_realm(1, scope);
+            publish(first, true);
+            let a = scope
+                .root_nanbox_u64(array_of(&[Some(1.0), None, Some(3.0)]))
+                .get_nanbox_u64();
+            assert!(!custom_proto_bit(a));
+            crate::object::builtin_proto_host::perry_host_realm_withdraw_pristine_v1();
+            let second = build_realm(2, scope);
+            let b = scope
+                .root_nanbox_u64(array_of(&[Some(4.0), None]))
+                .get_nanbox_u64();
+            assert!(
+                custom_proto_bit(b),
+                "born after the withdrawal: keeps the bit"
+            );
+            assert_eq!(proto_of(b), second.array_proto);
+            assert_eq!(spread(b), vec![4f64.to_bits(), TAG_UNDEFINED]);
+            crate::gc::enter_test_realm(1);
+            let c = scope
+                .root_nanbox_u64(array_of(&[Some(5.0)]))
+                .get_nanbox_u64();
+            assert!(
+                custom_proto_bit(c),
+                "every birth after the withdrawal keeps the bit"
+            );
+            crate::gc::enter_test_realm(2);
+            assert!(!custom_proto_bit(a));
+            assert_eq!(
+                proto_of(a),
+                first.array_proto,
+                "a realm-1 array keeps realm 1's chain"
+            );
+            assert_eq!(
+                array_prototype_addr_if_resolved() as u64,
+                first.array_proto & POINTER_MASK
+            );
+            assert_eq!(
+                spread(a),
+                vec![1f64.to_bits(), TAG_UNDEFINED, 3f64.to_bits()]
+            );
+        },
+    );
 }
 
 /// Length changes: truncation and a length past the dense store (sparse) are
@@ -455,7 +631,9 @@ fn length_changes_keep_iteration_exact() {
     on_host("length_changes_keep_iteration_exact", |scope| {
         let realm = build_realm(1, scope);
         publish(realm, true);
-        let a = scope.root_nanbox_u64(array_of(&[Some(1.0), Some(2.0), Some(3.0), Some(4.0)])).get_nanbox_u64();
+        let a = scope
+            .root_nanbox_u64(array_of(&[Some(1.0), Some(2.0), Some(3.0), Some(4.0)]))
+            .get_nanbox_u64();
         js_array_set_length(raw(a), 2.0);
         assert_eq!(spread(a), numbers(&[1.0, 2.0]));
         assert!(on_default_paths(a));

@@ -901,8 +901,7 @@ pub(super) fn recorded_old_slot_pages() -> Vec<usize> {
 /// (`EXTERNAL_DIRTY_SLOT_PAGES`, e.g. the opaque barrier's parent span).
 pub(super) fn remembered_coverage_pages() -> Vec<usize> {
     let mut pages = recorded_old_slot_pages();
-    EXTERNAL_DIRTY_SLOT_PAGES
-        .with(|s| pages.extend(s.borrow().keys().copied()));
+    EXTERNAL_DIRTY_SLOT_PAGES.with(|s| pages.extend(s.borrow().keys().copied()));
     pages.sort_unstable();
     pages.dedup();
     pages

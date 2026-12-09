@@ -975,11 +975,13 @@ fn extern_call(name: &str, args: Vec<Expr>) -> Expr {
         args,
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
 fn let_any(id: u32, name: &str, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0, /*HPOS*/
         id,
         name: name.to_string(),
@@ -1052,6 +1054,7 @@ fn rewrite_site(list: &mut Vec<Stmt>, i: usize, site: &SegmentForOfSite, fresh: 
         args: vec![Expr::LocalGet(inp)],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }));
 
     // Head rewrite.
@@ -1156,7 +1159,8 @@ fn rewrite_site(list: &mut Vec<Stmt>, i: usize, site: &SegmentForOfSite, fresh: 
                     // The segment is never materialised on the accepted path:
                     // `O` is bound only for the decline arm, and every use is
                     // guarded, so on acceptance it is undefined and never read.
-                    let bind = Stmt::Let { lexical: false,
+                    let bind = Stmt::Let {
+                        lexical: false,
                         byte_offset: 0, /*HPOS*/
                         id: seg_id,
                         name: seg_name,
@@ -1178,7 +1182,8 @@ fn rewrite_site(list: &mut Vec<Stmt>, i: usize, site: &SegmentForOfSite, fresh: 
                     }
                 }
                 None => {
-                    let bind = Stmt::Let { lexical: false,
+                    let bind = Stmt::Let {
+                        lexical: false,
                         byte_offset: 0, /*HPOS*/
                         id: seg_id,
                         name: seg_name,
@@ -1592,6 +1597,7 @@ fn rewrite_uses_in_expr(e: &mut Expr, seg: u32, cur: u32, fresh: &mut u32, out: 
                             )],
                             type_args: vec![],
                             byte_offset: 0,
+                            callee_text: None,
                         }),
                         else_expr: Box::new(Expr::LocalGet(t_res)),
                     },

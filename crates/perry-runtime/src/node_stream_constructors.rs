@@ -440,9 +440,9 @@ mod builders;
 mod event_emitter_new;
 #[path = "node_stream_constructors/instance_birth.rs"]
 pub(crate) mod instance_birth;
-pub(crate) use event_emitter_new::{new_legacy_stream, own_prototype_by_bag};
 #[cfg(test)]
 pub(crate) use event_emitter_new::new_event_emitter;
+pub(crate) use event_emitter_new::{new_legacy_stream, own_prototype_by_bag};
 #[path = "node_stream_constructors/introspection.rs"]
 mod introspection;
 #[path = "node_stream_constructors/pipeline.rs"]
@@ -450,7 +450,7 @@ mod pipeline;
 #[path = "node_stream_constructors/web_adapter.rs"]
 mod web_adapter;
 
-pub(crate) use builders::{ensure_lazy_stream, init_readable_native};
+pub(crate) use builders::{ensure_lazy_stream, event_emitter_init, init_readable_native};
 pub use builders::{
     init_transform_in_place, init_writable_payload_in_place,
     js_event_emitter_async_resource_subclass_init, js_event_emitter_subclass_init,

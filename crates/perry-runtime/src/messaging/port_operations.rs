@@ -57,7 +57,12 @@ fn receiver_id(this: JsThis) -> u64 {
     message_port_id(this.as_f64()).unwrap_or_else(|| invalid_receiver())
 }
 
-pub(super) fn dispatch(operation: MessagePortOperation, this: JsThis, data: f64, transfer: f64) -> f64 {
+pub(super) fn dispatch(
+    operation: MessagePortOperation,
+    this: JsThis,
+    data: f64,
+    transfer: f64,
+) -> f64 {
     dispatch_validated(operation, this, receiver_id(this), data, transfer)
 }
 

@@ -52,6 +52,9 @@ fn stop_report_parameter_binding_has_a_position() {
     );
     assert!(b.contains("a native hands a value to unknown code"), "{b}");
     assert!(b.contains("  fed by:  "), "no fed-by line:\n{b}");
-    assert!(!b.contains("(no program position recorded)"), "edge without a position:\n{b}");
+    assert!(
+        !b.contains("(no program position recorded)"),
+        "edge without a position:\n{b}"
+    );
     assert!(!b.contains("  nopos:   "), "edge without a position:\n{b}");
 }

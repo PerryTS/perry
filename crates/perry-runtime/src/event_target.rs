@@ -875,7 +875,12 @@ unsafe fn push_listener_record(
 
 /// `NodeEventTarget.prototype.on/once(type, listener)`: a node-style record in
 /// the target's one listener list, in registration order.
-pub(crate) fn add_node_style_listener(target: *mut ObjectHeader, type_value: f64, listener: f64, once: bool) {
+pub(crate) fn add_node_style_listener(
+    target: *mut ObjectHeader,
+    type_value: f64,
+    listener: f64,
+    once: bool,
+) {
     // A function or a handleEvent object (the caller validated it).
     if !JSValue::from_bits(listener.to_bits()).is_pointer() {
         return;
@@ -940,7 +945,9 @@ pub(crate) fn remove_all_listeners(target: *mut ObjectHeader, type_value: f64) {
                 .map(|i| f64::from_bits(js_array_get(keys, i).bits()))
                 .collect()
         } else {
-            vec![crate::value::js_nanbox_string(string_from_value(type_value) as i64)]
+            vec![crate::value::js_nanbox_string(
+                string_from_value(type_value) as i64,
+            )]
         };
         for name in names {
             let name_ptr = crate::value::js_get_string_pointer_unified(name) as *const StringHeader;
@@ -1149,7 +1156,6 @@ pub unsafe extern "C" fn js_event_target_dispatch_event(
         )),
     )
 }
-
 
 /// Run the listeners of one type in registration order. With an event it is
 /// marked target/dispatched for the run; node-style records get `node_value`

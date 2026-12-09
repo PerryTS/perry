@@ -723,8 +723,8 @@ fn emit_native_method_dispatch_generic(
         );
     }
     let (args_ptr, args_len_str) = emit_method_args_buffer(ctx, lowered_args);
-    ctx.block().call(
-        DOUBLE,
+    call_naming_callee(
+        ctx,
         "js_typed_feedback_native_call_method_by_id",
         &[
             (I64, &site_id),
@@ -734,6 +734,24 @@ fn emit_native_method_dispatch_generic(
             (I64, &args_len_str),
         ],
     )
+}
+
+/// Call the runtime `entry`, or its `_text` sibling with the pending callee
+/// text appended when this call site names its callee (`o.foo`), so the
+/// entry's not-a-function TypeError prints it.
+pub(crate) fn call_naming_callee(
+    ctx: &mut FnCtx<'_>,
+    entry: &str,
+    operands: &[(crate::types::LlvmType, &str)],
+) -> String {
+    let text = ctx.strings.pending_callee_text_operand();
+    if text == "null" {
+        return ctx.block().call(DOUBLE, entry, operands);
+    }
+    let mut operands = operands.to_vec();
+    operands.push((PTR, &text));
+    ctx.block()
+        .call(DOUBLE, &format!("{entry}_text"), &operands)
 }
 
 /// The `[N x double]` argument buffer the by-id dispatcher reads.
@@ -818,6 +836,8 @@ pub(crate) fn lower_split_method_call(
     optional: Option<&Expr>,
     continuation: Option<(perry_hir::types::LocalId, &Expr)>,
 ) -> Result<String> {
+    // MAPMIXED: taken before the receiver or an argument lowers a call.
+    let map_arm = std::mem::take(&mut ctx.map_kind_arm);
     let arg_collects: Vec<bool> = args.iter().map(|a| operand_may_collect(ctx, a)).collect();
     // The optional call's guard runs between the lookup and the arguments.
     let any_arg_collects = arg_collects.iter().any(|&c| c) || optional.is_some();
@@ -829,9 +849,11 @@ pub(crate) fn lower_split_method_call(
         let method_id = crate::strings::emit_static_dispatch_id(ctx.block(), &dispatch_global);
         // A getter or a nullish receiver throws from the lookup.
         crate::expr::calls::emit_call_location_at(ctx, call_byte_offset);
+        ctx.map_kind_arm = map_arm;
         let lookup = crate::expr::method_site::emit_method_site_lookup(
             ctx, property, &recv, &method_id, lanes,
         );
+        ctx.map_kind_arm = false;
         let value = lookup.value.clone();
         let value_root =
             group.adopt_emitted(ctx, crate::rooting::Repr::Boxed, &value, any_arg_collects);
@@ -1077,6 +1099,8 @@ pub fn try_lower_native_method_str_dispatch(
         object, property, ..
     } = callee
     {
+        // MAPMIXED R-KIND-ARM: the facts prove the site's Map arm.
+        let map_arm = map_kind_arm_site(ctx, callee, args.len());
         if is_message_port_closure_method(object, property) {
             return Ok(None);
         }
@@ -1319,6 +1343,8 @@ pub fn try_lower_native_method_str_dispatch(
             if crate::expr::method_site::args_may_observe_lookup(ctx, args)
                 && crate::expr::method_site::method_site_enabled(ctx, property, args.len())
             {
+                // Taken by the split call before it lowers anything.
+                ctx.map_kind_arm = map_arm;
                 return lower_split_method_call(
                     ctx,
                     object,
@@ -1339,6 +1365,7 @@ pub fn try_lower_native_method_str_dispatch(
                 let holder =
                     crate::layout_desc::create_families::holder_read(ctx, object, property);
                 let saved = std::mem::replace(&mut ctx.create_families.method_holder, holder);
+                ctx.map_kind_arm = map_arm;
                 let result = emit_native_method_str_dispatch_lanes(
                     ctx,
                     property,
@@ -1347,6 +1374,7 @@ pub fn try_lower_native_method_str_dispatch(
                     &lowered_args,
                     &lanes,
                 );
+                ctx.map_kind_arm = false;
                 ctx.create_families.method_holder = saved;
                 // The group is released AFTER the dispatch, not before: the
                 // dispatcher allocates while it reads these values. That is the
@@ -1356,6 +1384,27 @@ pub fn try_lower_native_method_str_dispatch(
         }
     }
     Ok(None)
+}
+
+/// MAPMIXED R-KIND-ARM: does the named call `callee(argc args)` carry
+/// `SITE_DIRECT_MAP_ARM` (wpfacts `certify`)? Facts off: no.
+fn map_kind_arm_site(ctx: &FnCtx<'_>, callee: &Expr, argc: usize) -> bool {
+    use perry_hir::folded_call::{direct_map_call, Site, SITE_DIRECT_MAP_ARM};
+    let Expr::PropertyGet {
+        property,
+        byte_offset,
+        ..
+    } = callee
+    else {
+        return false;
+    };
+    !ctx.wpfacts_off
+        && direct_map_call(callee, argc)
+        && ctx
+            .wpfacts
+            .method_sites
+            .get(&(Site::Callee(*byte_offset), property.clone()))
+            .is_some_and(|flags| flags & SITE_DIRECT_MAP_ARM != 0)
 }
 
 fn is_message_port_closure_method(object: &Expr, property: &str) -> bool {
@@ -1446,16 +1495,7 @@ fn is_collection_method_for_kind(kind: &str, method: &str) -> bool {
     match kind {
         "Map" => shared || matches!(method, "get" | "set" | "keys" | "values" | "entries"),
         "WeakMap" => matches!(method, "has" | "get" | "set" | "delete"),
-        "Set" => {
-            shared
-                || matches!(
-                    method,
-                    "add"
-                        | "keys"
-                        | "values"
-                        | "entries"
-                )
-        }
+        "Set" => shared || matches!(method, "add" | "keys" | "values" | "entries"),
         "WeakSet" => matches!(method, "has" | "add" | "delete"),
         _ => false,
     }
@@ -1864,11 +1904,22 @@ fn lower_closure_call_rooted<'a>(
     // option, because its throw is observable and the spec evaluates arguments
     // before it.
     let closure_handle = match method_recv {
-        Some(ref this_val) => ctx.block().call(
-            I64,
-            "js_closure_unbox_callee_checked_rebind",
-            &[(DOUBLE, &recv_box), (DOUBLE, this_val)],
-        ),
+        Some(ref this_val) => {
+            let text = ctx.strings.pending_callee_text_operand();
+            if text == "null" {
+                ctx.block().call(
+                    I64,
+                    "js_closure_unbox_callee_checked_rebind",
+                    &[(DOUBLE, &recv_box), (DOUBLE, this_val)],
+                )
+            } else {
+                ctx.block().call(
+                    I64,
+                    "js_closure_unbox_callee_checked_rebind_text",
+                    &[(DOUBLE, &recv_box), (DOUBLE, this_val), (PTR, &text)],
+                )
+            }
+        }
         // S2: the POINTER_TAG hit is inline; only a non-callable value calls
         // (and throws from) the checked unbox. See `ic_fast_split.rs`.
         None => crate::expr::ic_fast_split::emit_checked_callee_unbox(ctx, &recv_box),

@@ -62,7 +62,7 @@ use rooted_fields::{
     set_field, set_internal_field, set_internal_field_from_raw_handle,
 };
 mod slot_record;
-use slot_record::{attach_slot_record, slot_holder};
+use slot_record::{attach_slot_record, slot_holder, slot_record};
 mod subclass;
 pub(crate) use subclass::{intl_instanceof, intl_subclass_super, is_intl_constructor_value};
 use subclass::{locale_instance_tag, push_locale_element};
@@ -73,47 +73,44 @@ mod number_format_options;
 mod numbering_system;
 use numbering_system::{is_well_formed_numbering_system, resolve_numbering_system};
 mod canon_aliases;
+#[cfg(feature = "intl-collation")]
+mod collator_locale;
+mod numeric_text;
 pub(crate) mod segmenter;
 #[cfg(feature = "intl-full-data")]
 mod segmenter_dict;
 pub mod segments_view;
-#[cfg(feature = "intl-collation")]
-mod collator_locale;
-mod numeric_text;
 use numeric_text::{format_number_parts, split_numeric_parts};
 #[cfg(feature = "intl-display-names")]
 mod cldr;
 #[cfg(feature = "intl-display-names")]
-mod static_rows;
-#[cfg(feature = "intl-display-names")]
 mod currency_data;
 #[cfg(feature = "intl-display-names")]
 mod display_names_data;
+#[cfg(all(test, feature = "intl-full-data"))]
+mod full_data_cases;
 #[cfg(feature = "intl-full-data")]
 mod list_data;
 #[cfg(feature = "intl-full-data")]
-mod relative_data;
-#[cfg(feature = "intl-full-data")]
 mod number_pattern;
-#[cfg(all(test, feature = "intl-full-data"))]
-mod full_data_cases;
+#[cfg(feature = "intl-full-data")]
+mod relative_data;
+#[cfg(feature = "intl-display-names")]
+mod static_rows;
 use canon_aliases::canonicalize_unicode_extension_types;
 
 #[cfg(feature = "intl-collation")]
 pub(crate) use date_collator::locale_compare_with_config;
 pub(crate) use date_collator::{
-    resolve_collator_locale, temporal_locale_string,
-    TemporalLocaleCtx,
-    temporal_locale_string_at,
+    resolve_collator_locale, temporal_locale_string, temporal_locale_string_at, TemporalLocaleCtx,
 };
 pub(crate) use list_relative_plural::{
     canonicalize_calendar_id, canonicalize_offset_time_zone, is_valid_offset_time_zone,
     list_format_parts,
 };
 pub(crate) use number_format::{
-    bigint_to_locale_string, captured_intl_object, nf_resolved_default,
-    number_parts_from_resolved, number_to_locale_string,
-    parts_to_js_array, this_intl_object,
+    bigint_to_locale_string, captured_intl_object, nf_resolved_default, number_parts_from_resolved,
+    number_to_locale_string, parts_to_js_array, this_intl_object,
 };
 pub(crate) use number_format_options::configure_number_format;
 pub(crate) use segmenter::normalize_granularity;
@@ -232,7 +229,7 @@ unsafe fn string_header_to_owned(ptr: *const StringHeader) -> String {
     if ptr.is_null() {
         return String::new();
     }
-    let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
+    let data = crate::string::string_data(ptr);
     let len = (*ptr).byte_len as usize;
     String::from_utf8_lossy(std::slice::from_raw_parts(data, len)).into_owned()
 }
@@ -259,7 +256,7 @@ fn value_to_wtf8(value: f64) -> Vec<u8> {
         return Vec::new();
     }
     unsafe {
-        let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
+        let data = crate::string::string_data(ptr);
         std::slice::from_raw_parts(data, (*ptr).byte_len as usize).to_vec()
     }
 }
@@ -354,26 +351,24 @@ fn initialize_collator_options(
     // /`search` values, are a RangeError (the latter are only valid as a
     // `usage` selector, never an explicit collation). A valid value wins
     // over any `-u-co-` keyword; absent ⇒ fall back to the extension.
-    let collation_opt =
-        get_option_string_coerced(current_options(), "collation").map(|v| {
-            if !is_well_formed_numbering_system(&v) || v == "standard" || v == "search" {
-                throw_range_error(&format!(
-                    "Value {v} out of range for Intl options property collation"
-                ));
-            }
-            v
-        });
+    let collation_opt = get_option_string_coerced(current_options(), "collation").map(|v| {
+        if !is_well_formed_numbering_system(&v) || v == "standard" || v == "search" {
+            throw_range_error(&format!(
+                "Value {v} out of range for Intl options property collation"
+            ));
+        }
+        v
+    });
     let numeric_opt = get_bool_option(current_options(), "numeric");
-    let case_first_opt =
-        get_option_string_coerced(current_options(), "caseFirst").map(|v| {
-            if ["upper", "lower", "false"].contains(&v.as_str()) {
-                v
-            } else {
-                throw_range_error(&format!(
-                    "Value {v} out of range for Intl options property caseFirst"
-                ))
-            }
-        });
+    let case_first_opt = get_option_string_coerced(current_options(), "caseFirst").map(|v| {
+        if ["upper", "lower", "false"].contains(&v.as_str()) {
+            v
+        } else {
+            throw_range_error(&format!(
+                "Value {v} out of range for Intl options property caseFirst"
+            ))
+        }
+    });
     let sensitivity = enum_option_strict(
         current_options(),
         "sensitivity",
@@ -1575,18 +1570,20 @@ fn make_instance_this(
     // ChainNumberFormat / ChainDateTimeFormat only (see `chain_legacy_constructed`):
     // Intl.Collator ignores its this-value, so it is deliberately excluded.
     if matches!(kind, KIND_NUMBER | KIND_DATE_TIME) {
-        if let Some(this_value) = closure_handle.with_const_ptr(|closure| {
-            ctor_guard::chain_legacy_constructed(
-                closure,
-                this_handle.get_nanbox_f64(),
-                instance,
-                new_target.get_nanbox_f64(),
-            )
-        }) {
+        let ctor =
+            closure_handle.with_const_ptr(|c: *const ClosureHeader| js_nanbox_pointer(c as i64));
+        if let Some(this_value) = ctor_guard::chain_legacy_constructed(
+            ctor,
+            this_handle.get_nanbox_f64(),
+            instance,
+            new_target.get_nanbox_f64(),
+        ) {
             return this_value;
         }
     }
-    instance
+    // The guard can run a Proxy `getPrototypeOf` trap, which can move the
+    // instance; `obj_handle` is the rooted copy.
+    obj_handle.with_mut_ptr(|obj: *mut ObjectHeader| js_nanbox_pointer(obj as i64))
 }
 
 mod constructor_thunks;

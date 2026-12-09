@@ -45,7 +45,8 @@ fn read_ir_shape(class: &str, dedicated: bool, global: bool, key: Expr, addition
         read
     };
     if global {
-        module.init.push(Stmt::Let { lexical: false,
+        module.init.push(Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "table".into(),
@@ -75,6 +76,7 @@ fn read_ir_shape(class: &str, dedicated: bool, global: bool, key: Expr, addition
                         args: vec![],
                         type_args: vec![],
                         byte_offset: 0,
+                        callee_text: None,
                     }),
                     Stmt::Return(Some(read), 0),
                 ],

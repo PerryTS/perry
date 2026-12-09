@@ -10,7 +10,8 @@
 use super::*;
 
 const CTOR_TEXT: &str = r#"{"entry":{"operation":"kNew_Text"},"args":[{"name":"data","idl":"optional DOMString"},{"name":"done","idl":"Function"}],"effects":[{"coerce":{"slot":{"root":{"arg":0}},"protocol":"to_primitive"}},{"calls":{"callee":{"root":{"arg":1}},"this":{"slot":{"root":"this"}},"args":[]}}],"throws":["perry-realm:TypeError"]}"#;
-const CTOR_HTML: &str = r#"{"entry":{"operation":"kNew_HTMLElement"},"throws":["perry-realm:TypeError"]}"#;
+const CTOR_HTML: &str =
+    r#"{"entry":{"operation":"kNew_HTMLElement"},"throws":["perry-realm:TypeError"]}"#;
 const ILLEGAL: &str = r#"{"throws":["perry-realm:TypeError"]}"#;
 
 /// `T_DOM` with the test members and the given `(interface, construct)`
@@ -94,15 +95,44 @@ console.log(u.uprobe);
 fn new_of_a_constructible_interface_makes_its_platform_object() {
     let pf = facts(&manifest(&[("Text", CTOR_TEXT)]), NEW_TEXT);
     let dump = || pf.dump_text();
-    assert!(has(&recv(&pf, "tprobe"), "Text.prototype"), "{:?}\n{}", recv(&pf, "tprobe"), dump());
-    assert!(has(&recv(&pf, "uprobe"), "Text.prototype"), "{:?}", recv(&pf, "uprobe"));
+    assert!(
+        has(&recv(&pf, "tprobe"), "Text.prototype"),
+        "{:?}\n{}",
+        recv(&pf, "tprobe"),
+        dump()
+    );
+    assert!(
+        has(&recv(&pf, "uprobe"), "Text.prototype"),
+        "{:?}",
+        recv(&pf, "uprobe")
+    );
     // The declared effects: the call's `this` is the object made, the
     // coerce runs the argument's valueOf.
-    assert!(has(&recv(&pf, "cbprobe"), "Text.prototype"), "{:?}", recv(&pf, "cbprobe"));
-    assert!(has(&recv(&pf, "vprobe"), "__AnonShape_"), "{:?}", recv(&pf, "vprobe"));
-    assert!(has(&recv(&pf, "p_text"), "Text.prototype"), "{:?}", recv(&pf, "p_text"));
-    assert!(has(&recv(&pf, "p_node"), "Text.prototype"), "{:?}", recv(&pf, "p_node"));
-    assert!(!has(&recv(&pf, "p_elem"), "Text.prototype"), "{:?}", recv(&pf, "p_elem"));
+    assert!(
+        has(&recv(&pf, "cbprobe"), "Text.prototype"),
+        "{:?}",
+        recv(&pf, "cbprobe")
+    );
+    assert!(
+        has(&recv(&pf, "vprobe"), "__AnonShape_"),
+        "{:?}",
+        recv(&pf, "vprobe")
+    );
+    assert!(
+        has(&recv(&pf, "p_text"), "Text.prototype"),
+        "{:?}",
+        recv(&pf, "p_text")
+    );
+    assert!(
+        has(&recv(&pf, "p_node"), "Text.prototype"),
+        "{:?}",
+        recv(&pf, "p_node")
+    );
+    assert!(
+        !has(&recv(&pf, "p_elem"), "Text.prototype"),
+        "{:?}",
+        recv(&pf, "p_elem")
+    );
 }
 
 /// (ii) + (iii) + (vi): a program subclass of HTMLElement (and one of
@@ -143,7 +173,12 @@ fn super_into_a_constructible_interface_makes_a_platform_object() {
     let dump = || pf.dump_text();
     // (ii) the instance's prototype is Widget.prototype: its own method runs
     // on it, and `this.y` is its own field.
-    assert!(has(&recv(&pf, "mprobe"), "Widget"), "{:?}\n{}", recv(&pf, "mprobe"), dump());
+    assert!(
+        has(&recv(&pf, "mprobe"), "Widget"),
+        "{:?}\n{}",
+        recv(&pf, "mprobe"),
+        dump()
+    );
     let y = pf.sites.iter().find(|s| s.key == "y").expect("the .y read");
     assert!(has(&y.receivers, "Widget"), "{:?}", y.receivers);
     // It is a platform object of HTMLElement and of every interface
@@ -190,9 +225,18 @@ fn the_illegal_constructor_makes_nothing() {
     );
     for k in ["tprobe", "uprobe"] {
         let s = pf.sites.iter().find(|s| s.key == k).expect("the read");
-        assert!(s.receivers.is_empty() && !s.top, "{k}: {:?}\n{}", s.receivers, pf.dump_text());
+        assert!(
+            s.receivers.is_empty() && !s.top,
+            "{k}: {:?}\n{}",
+            s.receivers,
+            pf.dump_text()
+        );
     }
-    assert!(!has(&recv(&pf, "p_html"), "Widget"), "{:?}", recv(&pf, "p_html"));
+    assert!(
+        !has(&recv(&pf, "p_html"), "Widget"),
+        "{:?}",
+        recv(&pf, "p_html")
+    );
 }
 
 /// (v) without `construct` nothing changes (`HOSTCTOR_DUMP=<file>` writes
@@ -232,7 +276,8 @@ fn a_construct_is_validated() {
 /// result is unknown), and `super(..)` into it is a super call of an
 /// unknown parent (the instance escapes); the declaration is never
 /// interpreted (it panicked before: "interpretable() refused open").
-const OPEN: &str = r#"{"entry":{"operation":"kNew_Text"},"effects":["open"],"throws":["perry-realm:TypeError"]}"#;
+const OPEN: &str =
+    r#"{"entry":{"operation":"kNew_Text"},"effects":["open"],"throws":["perry-realm:TypeError"]}"#;
 const OPEN_PROGRAM: &str = r#"
 const parts = ["x"];
 const t: any = new Text(parts as any);
@@ -254,10 +299,18 @@ fn an_open_construct_is_the_unknown_constructor() {
     for k in ["tprobe", "uprobe"] {
         let s = pf.sites.iter().find(|s| s.key == k).expect("the read");
         assert!(s.top, "{k}: {:?}\n{}", s.receivers, pf.dump_text());
-        assert!(!has(&s.receivers, "Text.prototype"), "{k}: {:?}", s.receivers);
+        assert!(
+            !has(&s.receivers, "Text.prototype"),
+            "{k}: {:?}",
+            s.receivers
+        );
     }
     // `super(..)`: the instance under construction is handed to unknown
     // code, as with an unknown parent class.
-    let s = pf.sites.iter().find(|s| s.key == "mprobe").expect("the read");
+    let s = pf
+        .sites
+        .iter()
+        .find(|s| s.key == "mprobe")
+        .expect("the read");
     assert!(s.top, "{:?}\n{}", s.receivers, pf.dump_text());
 }

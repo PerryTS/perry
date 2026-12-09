@@ -83,7 +83,8 @@ fn full_root_counts_arm_cold_stores_without_marking_dead_owners_children() {
         );
         unsafe {
             assert_eq!(
-                crate::gc::mark_state::flags(header_from_user_ptr(young as *const u8)) & GC_FLAG_MARKED,
+                crate::gc::mark_state::flags(header_from_user_ptr(young as *const u8))
+                    & GC_FLAG_MARKED,
                 0
             );
         }

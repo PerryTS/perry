@@ -254,6 +254,8 @@ pub(crate) fn receiver_is_proven_array(ctx: &FnCtx<'_>, object: &Expr) -> bool {
 /// (the `arep` reads' test); a forwarded header takes the exact generic
 /// read, whose result is that same integer, so both arms meet as an `i32`
 /// and the value is one `uitofp`: a loop bound compares as an integer.
+/// A forwarded local or parameter is healed on that arm (`heal`): it reads
+/// the live head's length and keeps the head, so the next read is live.
 /// `None` when the facts do not give `Arr` (or in check mode, where the
 /// generic read stays).
 pub(crate) fn lower_length(ctx: &mut FnCtx<'_>, object: &Expr) -> anyhow::Result<Option<String>> {
@@ -292,19 +294,88 @@ pub(crate) fn lower_length(ctx: &mut FnCtx<'_>, object: &Expr) -> anyhow::Result
     let fast_end = ctx.block().label.clone();
     ctx.block().br(&merge_l);
     ctx.current_block = cold_idx;
+    let mut incoming = vec![(fast, fast_end)];
+    if let Some(slot) = heal_slot(ctx, receiver) {
+        // R-HEAL: the binding still names the stub its Array left when it
+        // grew. Its own length is the live head's (an Array's `length` is
+        // an own data property), and the binding takes the live head.
+        let head = heal(ctx, &slot, &bits, &handle);
+        let live = ctx.block().icmp_ne(I64, &head, "0");
+        let healed_idx = ctx.new_block("alen.healed");
+        let generic_idx = ctx.new_block("alen.generic");
+        let healed_l = ctx.block_label(healed_idx);
+        let generic_l = ctx.block_label(generic_idx);
+        ctx.block().cond_br(&live, &healed_l, &generic_l);
+        ctx.current_block = healed_idx;
+        let ptr = ctx.block().inttoptr(I64, &head);
+        let healed = ctx.block().load(I32, &ptr);
+        incoming.push((healed, ctx.block().label.clone()));
+        ctx.block().br(&merge_l);
+        ctx.current_block = generic_idx;
+    }
     let slow = ctx.block().call(
         DOUBLE,
         "js_value_length_property_f64",
         &[(DOUBLE, &arr_box)],
     );
     let slow = ctx.block().fptoui(DOUBLE, &slow, I32);
-    let slow_end = ctx.block().label.clone();
+    incoming.push((slow, ctx.block().label.clone()));
     ctx.block().br(&merge_l);
     ctx.current_block = merge_idx;
-    let len = ctx
-        .block()
-        .phi(I32, &[(&fast, &fast_end), (&slow, &slow_end)]);
+    let pairs: Vec<(&str, &str)> = incoming
+        .iter()
+        .map(|(v, l)| (v.as_str(), l.as_str()))
+        .collect();
+    let len = ctx.block().phi(I32, &pairs);
     Ok(Some(ctx.block().uitofp(I32, &len, DOUBLE)))
+}
+
+/// R-HEAL: the frame slot a forwarded read of `receiver` may heal. Only a
+/// local or parameter whose every read is the plain load of its own stack
+/// slot in this frame (`LocalGet`'s last arm): the slot is a root the
+/// statepoints record, so a store there needs no barrier. A boxed,
+/// captured or module binding, and any slot another representation owns
+/// (scoped temp, record, accumulator, descriptor), is left to the generic
+/// read.
+fn heal_slot(ctx: &FnCtx<'_>, receiver: Receiver) -> Option<String> {
+    let Receiver::Local(id) = receiver else {
+        return None;
+    };
+    if ctx.boxed_vars.contains(&id)
+        || ctx.closure_captures.contains_key(&id)
+        || ctx.module_globals.contains_key(&id)
+        || ctx.pod_records.contains_key(&id)
+        || ctx.array_stack_records.contains_key(&id)
+        || ctx.scoped_temp_roots.iter().any(|(temp, _)| *temp == id)
+        || ctx.numeric_accumulator_f64_slots.contains_key(&id)
+        || ctx.i32_counter_slots.contains_key(&id)
+        || ctx.receiver_descriptors.rooted_box_slot(id).is_some()
+    {
+        return None;
+    }
+    ctx.locals.get(&id).cloned()
+}
+
+/// R-HEAL: resolve the forwarded `handle` (the shared resolver,
+/// `js_array_live_head`, a GC leaf) and, while `slot` still holds the stub
+/// word `bits` that was read, store the live head there. Later reads of the
+/// binding, and every later statepoint, see the live head. The stub and the
+/// head are one Array, so the binding's value does not change. Returns the
+/// head, `0` when the resolver declines (then nothing is stored).
+fn heal(ctx: &mut FnCtx<'_>, slot: &str, bits: &str, handle: &str) -> String {
+    let head = ctx
+        .block()
+        .call(I64, "js_array_live_head", &[(I64, handle)]);
+    let blk = ctx.block();
+    let live = blk.icmp_ne(I64, &head, "0");
+    let cur = blk.load(DOUBLE, slot);
+    let cur_bits = blk.bitcast_double_to_i64(&cur);
+    let same = blk.icmp_eq(I64, &cur_bits, bits);
+    let take = blk.and(crate::types::I1, &live, &same);
+    let healed = crate::expr::nanbox_inline::nanbox_pointer_inline(blk, &head);
+    let next = blk.select(crate::types::I1, &take, DOUBLE, &healed, &cur);
+    blk.store(DOUBLE, &next, slot);
+    head
 }
 
 /// The read of a field read call whose own index is in the floor
@@ -534,7 +605,21 @@ fn lower_rep(
         let word = super::guarded_array::emit_array_guard_word(ctx.block(), &handle);
         let moved = ctx.block().and(I32, &word, FORWARDED_I32);
         let live = ctx.block().icmp_eq(I32, &moved, "0");
-        step(ctx, &live, "arep.live");
+        match (heal_slot(ctx, read.receiver), cold_label.as_deref()) {
+            (Some(slot), Some(cold_l)) => {
+                // R-HEAL: a forwarded binding takes the live head once; this
+                // read is the cold read, every later one the live path.
+                let on = ctx.new_block("arep.live");
+                let healing = ctx.new_block("arep.heal");
+                let (on_l, heal_l) = (ctx.block_label(on), ctx.block_label(healing));
+                ctx.block().cond_br(&live, &on_l, &heal_l);
+                ctx.current_block = healing;
+                heal(ctx, &slot, &bits, &handle);
+                ctx.block().br(cold_l);
+                ctx.current_block = on;
+            }
+            _ => step(ctx, &live, "arep.live"),
+        }
     }
     let mut capacity = None;
     // An at-rest Array is dense below its floor and holds an I32 word in

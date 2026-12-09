@@ -95,6 +95,8 @@ pub const IDX_REFL_KEY: u16 = 70;
 pub const IDX_SYM_KEY: u16 = 71;
 pub const IDX_CALL_SYM: u16 = 72;
 pub const IDX_PRIM_SYM: u16 = 1 << 15;
+/// Method call at a known literal index with its own element node.
+pub const IDX_CALL_NUM_EXACT: u16 = 73;
 
 /// Token 0 is ⊤: a value produced or touched by code the analysis does not
 /// model. Its presence in a node means "any escaped object or anything else".
@@ -144,114 +146,7 @@ pub mod events_part {
 /// an unseen caller's value) can hold anything; every other token is an
 /// object or a function: truthy, neither `undefined` nor `null`, and no
 /// String (its ToPrimitive may return one or a number).
-pub mod guard {
-    pub const UNDEF: u8 = 0;
-    pub const NOT_UNDEF: u8 = 1;
-    pub const NULLISH: u8 = 2;
-    pub const NOT_NULLISH: u8 = 3;
-    pub const TRUTHY: u8 = 4;
-    pub const FALSY: u8 = 5;
-    /// A value that is no String after ToPrimitive: an operand of `+` that
-    /// lets the other operand's numeric kinds reach the result.
-    pub const NOT_STR: u8 = 6;
-    /// A primitive a sloppy function's `this` boxes (ECMA-262 10.2.1.2
-    /// step 6, ToObject 7.1.18), one test per wrapper kind: a Number, a
-    /// String, a Boolean, a BigInt or Symbol.
-    pub const BOXED_NUM: u8 = 7;
-    pub const BOXED_STR: u8 = 8;
-    pub const BOXED_BOOL: u8 = 9;
-    pub const BOXED_OTHER: u8 = 10;
-    /// A value no call can take (IsCallable false, ECMA-262 7.2.3): every
-    /// primitive, and an object token that is surely no function
-    /// (`builtins::methods::surely_callable`); the `then` read of a value
-    /// a promise resolves with (`Cons::Fulfil`).
-    pub const NOT_CALLABLE: u8 = 11;
-    /// The value of `ArrayBuffer` (`SharedArrayBuffer`) where a failed
-    /// `instanceof` of the name narrows (`Cons::NotBuffer`): any value but
-    /// the intrinsic constructor (a program store, ⊤) lets every value of
-    /// the left-hand side through; a primitive throws and lets none.
-    pub const NOT_BUFFER_CTOR: u8 = 12;
-    pub const NOT_SHARED_BUFFER_CTOR: u8 = 13;
-    /// `=== false` true (`IS_FALSE`) or false (`NOT_FALSE`), and the same
-    /// for `true`: no object is a Boolean, so only `NOT_*` admits one.
-    pub const IS_FALSE: u8 = 14;
-    pub const NOT_FALSE: u8 = 15;
-    pub const IS_TRUE: u8 = 16;
-    pub const NOT_TRUE: u8 = 17;
-    /// Rule G3: `=== lit` true for a String (Number, `null`) literal: only a
-    /// value of that type can be (ECMA-262 7.2.16 step 1); `=== undefined`
-    /// is `UNDEF`. No object is one.
-    pub const IS_STR: u8 = 18;
-    pub const IS_NUM: u8 = 19;
-    pub const IS_NULL: u8 = 20;
-    /// Rule T2: `x.key !== null` true (`=== null` false): every value but
-    /// `null` is not strictly equal to `null` (ECMA-262 7.2.16 step 1, the
-    /// Null type has one value); `undefined` and every object pass.
-    pub const NOT_NULL: u8 = 21;
-    /// Rule T7: the value of `Object` where `x !== Object.prototype` narrows
-    /// (`Cons::NotObjectProto`): any value but the intrinsic constructor (a
-    /// program store, ⊤, a primitive) lets every value of `x` through.
-    pub const NOT_OBJECT_CTOR: u8 = 22;
-    /// A value that is no Object (ECMA-262 10.2.2 [[Construct]] step 10):
-    /// a constructor body result that makes a base `new` yield its `this`.
-    /// Every primitive; no object or function token.
-    pub const NOT_OBJECT: u8 = 23;
-    /// Rule NOT-ERROR: the value of `Error` where a failed `x instanceof
-    /// Error` narrows (`Cons::NotInstance`): any value but the intrinsic
-    /// constructor (a program store, ⊤) lets every value of `x` through; a
-    /// primitive throws and lets none.
-    pub const NOT_ERROR_CTOR: u8 = 24;
-    /// Rule NOT-INSTANCE: the value of `Array` (`Date`) where a failed
-    /// `x instanceof Array` (`Date`) narrows (`Cons::NotInstance`), as
-    /// `NOT_ERROR_CTOR`.
-    pub const NOT_ARRAY_CTOR: u8 = 25;
-    pub const NOT_DATE_CTOR: u8 = 26;
-
-    /// The primitive kinds (`prim` bits) a test admits.
-    pub fn prims(test: u8) -> u16 {
-        use super::prim as p;
-        match test {
-            UNDEF => p::UNDEF,
-            NOT_UNDEF => p::ALL & !p::UNDEF,
-            NULLISH => p::UNDEF | p::NULL,
-            NOT_NULLISH => p::ALL & !(p::UNDEF | p::NULL),
-            // Every primitive kind but `undefined`/`null` has a truthy value.
-            TRUTHY => p::NUM | p::STR | p::TRUE | p::BIGINT | p::SYMBOL,
-            NOT_STR => p::ALL & !p::STR,
-            BOXED_NUM => p::NUM,
-            BOXED_STR => p::STR,
-            BOXED_BOOL => p::BOOL,
-            BOXED_OTHER => p::BIGINT | p::SYMBOL,
-            NOT_CALLABLE => p::ALL,
-            // A primitive right-hand side throws (InstanceofOperator step
-            // 1): it selects no false side.
-            NOT_BUFFER_CTOR | NOT_SHARED_BUFFER_CTOR | NOT_ERROR_CTOR | NOT_ARRAY_CTOR
-            | NOT_DATE_CTOR => 0,
-            // ECMA-262 7.2.16 IsStrictlyEqual with a Boolean constant: only
-            // that Boolean is (`IS_*`); every other value is not (`NOT_*`).
-            IS_FALSE => p::FALSE,
-            NOT_FALSE => p::ALL & !p::FALSE,
-            IS_TRUE => p::TRUE,
-            NOT_TRUE => p::ALL & !p::TRUE,
-            IS_STR => p::STR,
-            IS_NUM => p::NUM,
-            IS_NULL => p::NULL,
-            NOT_NULL => p::ALL & !p::NULL,
-            NOT_OBJECT_CTOR => p::ALL,
-            NOT_OBJECT => p::ALL,
-            // `0`, `""`, `false`, `0n`, `null`, `undefined`.
-            _ => p::NUM | p::STR | p::FALSE | p::BIGINT | p::NULL | p::UNDEF,
-        }
-    }
-
-    /// An object or function token admits the test.
-    pub fn objects(test: u8) -> bool {
-        matches!(
-            test,
-            NOT_UNDEF | NOT_NULLISH | TRUTHY | NOT_STR | NOT_FALSE | NOT_TRUE | NOT_NULL
-        )
-    }
-}
+pub mod guard;
 
 pub mod prim {
     pub const NUM: u16 = 1 << 0;
@@ -712,6 +607,11 @@ pub struct Template {
     pub accessor_keys: Vec<Atom>,
     /// The prototype carries a computed-key member (symbol methods, etc.).
     pub has_computed_members: bool,
+    /// A program store wrote a named key (not an index) on an instance:
+    /// `Model::writers` holds (this template, that key). It revokes the
+    /// metadata contract (`owner_metadata_written`). Set by the solve; a
+    /// template made as a copy of another starts without it.
+    pub named_writes: bool,
     /// Synthetic function whose `this` runs the class field initializers.
     pub field_init: Option<FnIdx>,
     /// Keys the class defines on its prototype at class creation (methods,
@@ -893,6 +793,38 @@ impl DefineAny {
     }
 }
 
+/// U8: the own computed keys of one object that may be `"__proto__"`
+/// (`Model::own_computed`). For U8 such a key is one key, whatever its
+/// key node: a copy Sets or defines `"__proto__"` with its values.
+#[derive(Clone, Debug, Default)]
+pub struct OwnKeys {
+    /// The node of what a Get of such a key returns: every value it was
+    /// defined or copied with (one node per object, whatever the number of
+    /// keys and values).
+    pub proto: Option<NodeId>,
+    /// The receiver nodes of such keys' getters (`Cons::OwnComputedKey`): a
+    /// copy of the object Gets its keys, so each takes the object.
+    pub getters: crate::pts::FxHashSet<NodeId>,
+}
+
+/// Rule U8-OWN: one copy of an object's own computed keys
+/// (`Model::own_copy_into`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum OwnCopy {
+    /// A spread / rest copy into this object (CopyDataProperties, 7.3.25).
+    Into(Tok),
+    /// A `defineProperties` / `Object.create` props object defining onto
+    /// the objects of node `o` (ObjectDefineProperties, 20.1.2.3.1): each own
+    /// value is the descriptor of its key; a Get of the key returns `got`
+    /// (the descriptors' values, and what their getters return called with
+    /// `this` = the objects of node `this`).
+    Define {
+        o: NodeId,
+        got: NodeId,
+        this: NodeId,
+    },
+}
+
 #[derive(Clone, Debug)]
 pub enum ThisArg {
     Undef,
@@ -963,9 +895,14 @@ impl CallSite {
     /// An explicit operand may move right when an earlier spread yields.
     /// Synthesized lists without provenance admit every such shift.
     pub fn has_shifted_args(&self) -> bool {
-        !self.args.is_empty() && !self.spread.is_empty() && self.spread_pos.is_none()
+        !self.args.is_empty()
+            && !self.spread.is_empty()
+            && self.spread_pos.is_none()
             && (self.ordered_spreads.is_empty()
-                || self.ordered_spreads.iter().any(|op| op.before < self.args.len()))
+                || self
+                    .ordered_spreads
+                    .iter()
+                    .any(|op| op.before < self.args.len()))
     }
 
     /// Argument position `i` as a builtin model reads it (ECMA-262 13.3.8.1
@@ -1054,11 +991,10 @@ pub fn strs_unrestricted(s: StrSet) -> bool {
 
 /// Provenance beside the atoms (rule LITSTR-RUN): a finite set with this
 /// bit may hold a String a solver rule made (a concatenation, a case
-/// mapping, a replace, a substring, a for-in key, a summary constant):
-/// at run time such a String is born then, a heap string, whatever its
-/// text. A set without it holds only copies of program string literals
-/// (`literal_strings`). A join keeps the bit of either side, a copy
-/// hands the set on with it, and none and any string never carry it.
+/// mapping, a replace, a substring, a for-in key, a summary constant),
+/// whatever its text; the folds that bound a set a rule made read it
+/// (rule M5b). A join keeps the bit of either side, a copy hands the set
+/// on with it, and none and any string never carry it.
 /// `Model::str_atoms` reads the atoms without it.
 pub const STRS_RUN: StrSet = 1 << 31;
 /// Past this many constants a node holds any string. Constant sets are
@@ -1669,14 +1605,24 @@ pub const WK_HAS_INSTANCE: &str = "@@__perry_wk_hasInstance";
 pub const WK_TO_STRING_TAG: &str = "@@__perry_wk_toStringTag";
 /// The ordered lookups of ToPrimitive followed by Object.prototype.toString.
 /// ObjTagProbe uses each position to interpret its result.
-pub(crate) const OBJECT_TAG_KEYS: [&str; 4] = [WK_TO_PRIMITIVE, "toString", "valueOf", WK_TO_STRING_TAG];
+pub(crate) const OBJECT_TAG_KEYS: [&str; 4] =
+    [WK_TO_PRIMITIVE, "toString", "valueOf", WK_TO_STRING_TAG];
 /// A class's `[util.inspect.custom]()` as HIR names it (perry-hir
 /// lower_decl/class_members.rs); the formatter calls it by that name
 /// (`class_method_slot_target`, perry-runtime builtins/formatting.rs).
 pub const INSPECT_CUSTOM_METHOD: &str = "__perry_inspect_custom__";
 
 mod cons;
+/// Work waiting for a marker to stand for a value of its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum GuardWake {
+    Edge(NodeId, NodeId),
+    Rule(NodeId, Cons),
+}
+
+mod node_constraints;
 pub use cons::*;
+pub use node_constraints::NodeConstraints;
 pub mod range;
 pub use range::{Iv, RangeOp, Rg};
 
@@ -1725,7 +1671,7 @@ pub struct Node {
     /// without a string, `STRS_TOP` or `STRS_ALL` for any string, else an interned set of
     /// at most `STRS_K` atoms (`Model::str_sets`). Nonzero exactly when
     /// `prim` has `prim::STR`. It only grows. `STRS_RUN` marks a set that
-    /// may hold a String a rule made (no literal's own value).
+    /// may hold a String a rule made.
     pub strs: StrSet,
     /// `strs` grew since the node was last popped.
     pub dstrs: bool,
@@ -1738,7 +1684,7 @@ pub struct Node {
     /// `syms` grew since the node was last popped.
     pub dsyms: bool,
     pub succ: Vec<NodeId>,
-    pub cons: Vec<Cons>,
+    pub cons: NodeConstraints,
     pub in_wl: bool,
     /// A delivery left out a marker that reads as ⊤ here (DECISIONS 42):
     /// this node no longer holds every value of its sources, so it never
@@ -1779,6 +1725,11 @@ pub struct Node {
     /// bound, shared by every run of the model at its call
     /// (`Model::native_site`): it is of no run (`Model::set_native_frame`).
     pub native_shared: bool,
+    /// R-CONST-SRC: a constant source node (`Model::tok_src`,
+    /// `Model::prim_src`). It holds its one value and takes no in-edge;
+    /// the checked builds assert that. A call other callers join takes
+    /// its own node in its place (`Model::own_call_operands`).
+    pub const_src: bool,
     /// ENUM3: a field node whose key a store or a definition made an
     /// enumerable property of its object (`Model::field`); one only a read
     /// made (`Model::field_r`) is none until a write comes (ECMA-262
@@ -2197,13 +2148,6 @@ pub struct Model {
     /// field that may hold a Boolean is claimed to hold nothing else, a
     /// wrong claim the witness at the truthiness test must catch.
     pub booleans_sabotage: bool,
-    /// Literal strings (`literal_strings`;
-    /// `PERRY_FACTS_LITERAL_STRINGS=0` turns them off).
-    pub literal_strings: bool,
-    /// Negative control (`PERRY_FACTS_SABOTAGE=litstr`): every binding and
-    /// field that may hold a String is claimed to hold only literals'
-    /// values, a wrong claim the witness at the store or alias must catch.
-    pub literal_strings_sabotage: bool,
     /// Held lengths (`held_lengths`; `PERRY_FACTS_HELD_LENGTHS=0` turns
     /// them off): the solve records who changes an Array's length.
     pub held_lengths: bool,
@@ -2234,8 +2178,8 @@ pub struct Model {
     /// (`named_lengths`).
     pub name_of: FxHashMap<NodeId, NodeId>,
     /// DEADARM (`Gen::arm_live`): the `live` node of each `if` arm. Its
-    /// guards are control, not data: summary slices never take it in, and
-    /// a guard it holds or fills adds only `from -> dst` to a slice.
+    /// guards are control, not data: a guard it holds or fills adds only
+    /// its `dst` to a summary slice (`summary::build::slice`).
     pub arm_live: crate::pts::FxHashSet<NodeId>,
     /// Receiver nodes of the index stores' `Cons::LenIndex` rules.
     pub len_index_stores: crate::pts::FxHashSet<NodeId>,
@@ -2462,6 +2406,10 @@ pub struct Model {
     /// a call of the native `Symbol.for` returns any String, `undefined` or a
     /// Symbol of unknown identity, as every Symbol static did before.
     pub symfor_sabotage: bool,
+    /// Negative control of rule SPREAD-KEY (`PERRY_FACTS_SABOTAGE=spreadkey`):
+    /// a computed member of an object literal with a spread stores under the
+    /// Any key whatever its key names.
+    pub spread_key_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=fam`, `PERRY_FACTS_RFAM=0`):
     /// a computed read of a builtin chain under a non-finite key mints
     /// every member's token again (rule R-FAM off).
@@ -2480,6 +2428,39 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=runimage`, or `births`):
     /// rule R-RUN-IMAGE off, every birth of a per-site run is per site.
     pub runimage_off: bool,
+    /// Negative control (`PERRY_FACTS_ARGSBIRTH=0`, or
+    /// `PERRY_FACTS_SABOTAGE=argsbirth`): rule R-ARGS-BIRTH off, a per-site
+    /// run images its `arguments` object under R-RUN-IMAGE again (one object
+    /// for every run of the birth site).
+    pub argsbirth_off: bool,
+    /// Negative control (`PERRY_FACTS_ARGSRUN=0`, or
+    /// `PERRY_FACTS_SABOTAGE=argsrun`): rule R-ARGS-RUN off, the no-context
+    /// run's rest array / `arguments` object is the template token again
+    /// (an observation token: unsound).
+    pub argsrun_off: bool,
+    /// Negative control (`PERRY_FACTS_CONSTSRC=0`, or
+    /// `PERRY_FACTS_SABOTAGE=constsrc`): rule R-CONST-SRC off, a builtin
+    /// model's constant operand is a new node at every run again.
+    pub constsrc_off: bool,
+    /// Negative control (`PERRY_FACTS_LAZYDST=0`, or
+    /// `PERRY_FACTS_SABOTAGE=lazydst`): rule R-LAZY-DST off, a helper
+    /// destination node (a run's unpassed `returned(N)`, a walk's raise
+    /// relay, a holder set's stop node, a chain store's value and throw
+    /// nodes) is made up front again, whether or not a value ever reaches
+    /// it.
+    pub lazydst_off: bool,
+    /// Rule LIT-POS off (`PERRY_FACTS_LITPOS=0`,
+    /// `PERRY_FACTS_SABOTAGE=litpos`): an array literal is born without
+    /// its index slots, and a read under a canonical index name reads the
+    /// object's elements (`field_any`), not its slot.
+    pub litpos_off: bool,
+    /// R-LAZY-DST: the one program-wide constant source that holds no
+    /// value (`Model::no_value`), made at first use.
+    pub no_value: Option<NodeId>,
+    /// R-CONST-SRC: one source node per primitive kind mask a builtin
+    /// model's operand denotes (`Model::prim_src`), as `str_literals` is
+    /// per string literal.
+    pub prim_srcs: FxHashMap<u16, NodeId>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=mixedkey`): a computed key
     /// that may be a Number beside String constants reads under the site's
     /// shape (rule MIXED-KEY off).
@@ -2689,6 +2670,13 @@ pub struct Model {
     pub reflect_new_targets: NodeId,
     pub top_tok_node: NodeId,
     pub wl: std::collections::VecDeque<NodeId>,
+    /// The worklist order (`WlOrder`, test-only) and its shuffle state.
+    pub wl_order: crate::model::WlOrder,
+    pub wl_rng: u64,
+    /// Negative control (`FactsConfig::sabotage` = `rerunlists`): a pop
+    /// where only a node's constants or interval grew skips the rules
+    /// ORDERFIX1 added to the re-run lists (`Cons::rerun_added`).
+    pub rerun_sabotage: bool,
     pub(crate) pending: crate::delta::EventQueue,
     // dedup of bindings / chain walks
     pub bind_done: crate::pts::ProbeSet<(CallId, Tok, Tok)>,
@@ -2745,10 +2733,11 @@ pub struct Model {
     /// (holder, receiver): `holder`'s closure has `Cons::ChainRecv { origin: receiver }`.
     pub chain_recv_done: crate::pts::FxHashSet<(Tok, Tok)>,
     /// Rule PXCHAIN: (receiver, object, key) of an ordinary [[Set]]: its value and
-    /// throw nodes (`Model::chain_set_rule`); the stores (source, region)
-    /// that wait for a Proxy on the chain, by value node.
+    /// throw nodes (`Model::chain_set_rule`; `NO_NODE` until a Proxy is met,
+    /// rule R-LAZY-DST); the stores (source, region) that wait for a Proxy
+    /// on the chain, by (receiver, object, key).
     pub chain_set_nodes: crate::pts::FxHashMap<(Tok, Tok, Key), (NodeId, NodeId)>,
-    pub chain_set_pending: crate::pts::FxHashMap<NodeId, Vec<(NodeId, NodeId)>>,
+    pub chain_set_pending: crate::pts::FxHashMap<(Tok, Tok, Key), Vec<(NodeId, NodeId)>>,
     /// `CallThis` split (see `Model::bind_via`): `ThisTo` per (method node,
     /// receiver), the callee relay per call, the edges into it, and the
     /// (call, receiver) pairs bound through each method node.
@@ -2768,6 +2757,12 @@ pub struct Model {
     /// target's instance for the call takes exactly the receivers whose
     /// lookup found it.
     pub via_calls: FxHashMap<(NodeId, Tok), Vec<CallId>>,
+    /// FB-RECV-BIND: the receivers the method lookups found each function
+    /// value on (`Model::fb_bind`).
+    pub fb_lookup_this: FxHashMap<Tok, NodeId>,
+    /// FB-RECV-BIND: the lookup node that feeds the `this` term of the run
+    /// `bind_instance` binds now (`Model::fb_bind_run`).
+    pub fb_run_this: Option<NodeId>,
     pub builtin_callee: crate::pts::FxHashSet<NodeId>,
     /// Shared accessor walks: (receiver, start, key, load/store/call) → the
     /// node the walk's accessors feed (load/call) or read from (store).
@@ -3126,7 +3121,7 @@ pub struct Model {
     /// `what` and whether the birth is plain (`TmplKind::Arr::plain`): a
     /// plain birth never shares its template with a runtime-born one at the
     /// same site (REVIEW-p4l1 R1).
-    pub site_tmpls: FxHashMap<(CallId, &'static str, bool), Tok>,
+    pub site_tmpls: FxHashMap<(CallId, &'static str, bool, Option<(&'static str, usize)>), Tok>,
     /// Generation-time birth templates (literals, arrays, builtin objects)
     /// -> the function whose body makes them.
     pub tmpl_fn: FxHashMap<TmplId, FnIdx>,
@@ -3164,6 +3159,19 @@ pub struct Model {
     /// `derive::constant_statics`).
     pub static_fields: crate::pts::FxHashSet<(TmplId, Atom)>,
     pub thrown: NodeId,
+    /// Rule THROW-EXTENT: what a `catch`, a rejection handler or an await
+    /// receives beside its own region's throws. It is `thrown` itself
+    /// unless the rule is on (interpreter linked, whole program,
+    /// `PERRY_FACTS_THROWEXT` not 0); then `thrown` and every extent node
+    /// (`Model::extent_region`) feed it, and only `thrown` is what
+    /// interpreted code catches whole.
+    pub caught: NodeId,
+    /// THROW-EXTENT: the extent nodes made before interpreted code may run,
+    /// each with the region its throws complete in. `interpreted_code_runs`
+    /// joins each to its region; a later one joins when it is made.
+    pub extent_pending: Vec<(NodeId, NodeId)>,
+    /// THROW-EXTENT: the last region `extent_region` named and its node.
+    pub extent_last: (NodeId, NodeId),
     /// The throw region generation is in (the walked body's `FuncInfo::raise`,
     /// a try body's node); `None` outside generation of a body.
     pub gen_region: Option<NodeId>,
@@ -3243,6 +3251,10 @@ pub struct Model {
     /// solved call or construct that may be the Function constructor then
     /// runs interpreted code (DECISIONS 235).
     pub interp_linked: bool,
+    /// Rule DYN-SRC (`builtins::dynamic_function`, `indirect_eval`): a call
+    /// of the Function constructor or of `eval` gives its arguments to no
+    /// unknown code. Off: `PERRY_FACTS_DYNSRC=0` or sabotage `dynsrc`.
+    pub dyn_src: bool,
     /// Interpreted code may run: its global writes and its catch of thrown
     /// values are in the solve (`builtins::interpreted_code_runs`).
     pub interp_runs: bool,
@@ -3329,9 +3341,6 @@ pub struct Model {
     /// (own receiver, setter): every receiver of the call that defines the
     /// same way is a token of that one node.
     pub annexb_holders: FxHashMap<(CallId, u8, bool), NodeId>,
-    /// The rules attached to each node (`cons_untagged`): a node's rules
-    /// are a set; the value is the rule's index in the node's list.
-    pub cons_seen: crate::pts::FxHashMap<(NodeId, Cons), u32>,
     /// Solver-made call → the call its chain of solver-made calls started
     /// at (`Model::solver_call`): a program call, or a call no solver
     /// maker made.
@@ -3345,11 +3354,8 @@ pub struct Model {
     /// makes for every call of that root, and the node its callee
     /// constraint sits on (`Model::solver_call_keyed`).
     pub solver_keyed: FxHashMap<(CallId, u8, u32, u32, u32, u32), (CallId, Option<NodeId>)>,
-    /// (receiver, member, getter) → the one run of the member's declared
-    /// getter (`true`) or setter (`false`) on the receiver, which every load
-    /// or store of the key shares (`collections::getter_call`,
-    /// `collections::setter_call`).
-    pub recv_calls: FxHashMap<(Tok, Atom, bool), CallId>,
+    /// One call of each declared accessor on a receiver under a property key.
+    pub recv_calls: FxHashMap<(Tok, Atom, &'static str), CallId>,
     /// (chain root, code position, discriminator, argument count, spread
     /// count, `this` undefined) → the one call natives make there while
     /// they run under that root (`Model::chain_call`).
@@ -3861,14 +3867,19 @@ pub struct Model {
     /// SKINROOT12: (same-key copy site, receiver) pairs whose copy store
     /// may name `__proto__` (`StoreSite::proto_of`).
     pub proto_copy_hit: crate::pts::FxHashSet<(SiteId, Tok)>,
-    /// U8: the computed own keys (key node, value node) of each object
-    /// (`Cons::OwnComputedKey`), and the `Object.assign` copies (target,
-    /// site) each object is a source of; a key node's relinks done
-    /// (`Cons::ProtoKeySet`). Sets: each half tests a new pair on every
-    /// arrival (a spread is applied once per arriving target token), so the
-    /// test is O(1); the cross-product walks iterate them sorted.
-    pub own_computed: FxHashMap<Tok, crate::pts::FxHashSet<(NodeId, NodeId)>>,
+    /// U8: the own computed keys of each object that may be `"__proto__"`
+    /// (`Cons::OwnComputedKey`, `Cons::OwnProtoKey`), and the
+    /// `Object.assign` copies (target, site) each object is a source of.
+    pub own_computed: FxHashMap<Tok, OwnKeys>,
     pub assign_into: FxHashMap<Tok, crate::pts::FxHashSet<(Tok, SiteId)>>,
+    /// Rule U8-OWN: the copies that carry each object's own computed keys
+    /// to another object (`OwnCopy`): a spread / rest copy
+    /// (CopyDataProperties, ECMA-262 7.3.25) makes them own keys of its
+    /// target; a `defineProperties` / `Object.create` props object
+    /// (20.1.2.3.1) defines each under its key on the defined object, with
+    /// the value its descriptor gives. A key arriving at a source walks them
+    /// (`Model::own_key_arrive`) as it walks `assign_into`.
+    pub own_copy_into: FxHashMap<Tok, crate::pts::FxHashSet<OwnCopy>>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=assignpairs`): a new
     /// `Object.assign` copy (target, site) does not replay the computed own
     /// keys its source already holds (U8 misses them).
@@ -3876,7 +3887,6 @@ pub struct Model {
     /// Negative control (`FactsConfig::sabotage` = `work`): the old work
     /// accounting, without the BOUND1 R-WORK charges (`charge_step`).
     pub work_sabotage: bool,
-    pub proto_key_set: crate::pts::FxHashSet<(NodeId, Tok, SiteId)>,
     /// SKINROOT12: a copy's named `__proto__` stores (value node, site) into
     /// a receiver whose copy store has not reached `__proto__` yet.
     pub proto_copy_wait: crate::pts::FxHashMap<(SiteId, Tok), Vec<(NodeId, SiteId)>>,
@@ -3917,6 +3927,33 @@ pub struct Model {
     /// which method it is runs once per (call, receiver)
     /// (`solve::native_value::FB_RECV`).
     pub fb_recv: bool,
+    /// Rule FB-RECV-BIND (finite fallback only; `PERRY_FACTS_FBBIND=0`
+    /// turns it off): the receivers a method lookup finds a summarized
+    /// function on are inputs of the function's runs, never a part of a
+    /// binding. Each joins the function value's one lookup node
+    /// (`fb_lookup_this`) once; a method call binds the run once per
+    /// (call, function), its `this` term fed by that node
+    /// (`Model::fb_bind_run`): Σ (function, receiver) + Σ (call,
+    /// function), never calls × functions × receivers.
+    pub fb_bind: bool,
+    /// Rule FB-ONE-RUN, builtin half (finite fallback only;
+    /// `PERRY_FACTS_FBONERUN=0` turns it off): a builtin model whose steps
+    /// do not branch on its receiver runs once per (call, native,
+    /// receiver class) on a receiver node (`fb_class_recv`) each receiver
+    /// token joins, never once per (call, native, receiver).
+    pub fb_one_run: bool,
+    /// FB-ONE-RUN: the receiver node of each (call, native, receiver
+    /// class) run.
+    pub fb_class_recv: FxHashMap<(CallId, Tok, u8), NodeId>,
+    /// Rule FB-WALK-SITE, step 1 (finite fallback only;
+    /// `PERRY_FACTS_FBWALK=0` turns it off): a load, call or lookup walk
+    /// node (`Model::shared_act`) and its raise node make their site edges
+    /// when they first hold a value (`Cons::WalkLive`); until then the
+    /// sites wait here, as a store walk's sources wait for a consumer
+    /// (`walk_store_pending`). An empty walk costs no edges.
+    pub fb_walk: bool,
+    /// FB-WALK-SITE: the site nodes each empty walk node waits to feed.
+    pub walk_live_pending: FxHashMap<NodeId, Vec<NodeId>>,
     /// Finite fallback: the longest explicit argument list of a program
     /// call (`Model::finite_call_list`), computed at the first made call.
     pub finite_arity: Option<usize>,
@@ -4116,7 +4153,7 @@ pub struct Model {
     /// Per beside argument marker: the guards (`from`, `dst`) it did not
     /// admit (a marker beside its values is no value, DECISIONS 74); their
     /// edges follow if it leaves (75).
-    pub beside_guard: FxHashMap<Tok, Vec<(NodeId, NodeId)>>,
+    pub beside_guard: FxHashMap<Tok, Vec<GuardWake>>,
     /// `PERRY_WPF_FILTER_CHECK=1` (diagnostic only, off by default): per
     /// output of a `Cons::FieldTruthy`, its hosts; a token reaching the
     /// output that no host holds at that moment is printed
@@ -4613,5 +4650,30 @@ impl FuncInfo {
     /// The step closure of a transformed generator (`gen_proto`).
     pub fn gen_step(&self) -> bool {
         self.gen_proto.is_some()
+    }
+}
+
+/// The order nodes leave the worklist (test-only; FIFO by default).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WlOrder {
+    #[default]
+    Fifo,
+    Lifo,
+    /// A pseudo-random pick per pop, deterministic for a seed.
+    Shuffle(u64),
+}
+
+impl WlOrder {
+    /// `PERRY_FACTS_ORDER=fifo|lifo|shuffle:<seed>`, read once; unset or
+    /// anything else is FIFO.
+    pub fn from_env() -> WlOrder {
+        static ORDER: std::sync::OnceLock<WlOrder> = std::sync::OnceLock::new();
+        *ORDER.get_or_init(|| match std::env::var("PERRY_FACTS_ORDER").as_deref() {
+            Ok("lifo") => WlOrder::Lifo,
+            Ok(s) if s.starts_with("shuffle:") => {
+                WlOrder::Shuffle(s[8..].parse::<u64>().unwrap_or(1).max(1))
+            }
+            _ => WlOrder::Fifo,
+        })
     }
 }

@@ -6,7 +6,14 @@ use super::*;
 
 fn load(m: &mut Model, recv: NodeId, key: Key) -> NodeId {
     let dst = m.node_l("typed-read");
-    m.cons(recv, Cons::Load { key, dst, region: m.thrown });
+    m.cons(
+        recv,
+        Cons::Load {
+            key,
+            dst,
+            region: m.thrown,
+        },
+    );
     dst
 }
 

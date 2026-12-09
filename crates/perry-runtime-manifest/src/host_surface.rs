@@ -24,7 +24,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "host_surface_legacy.rs"]
 mod legacy;
-pub use legacy::{HostExoticOp, HostIndexed, HostNamed};
+// HostExoticOp is used through this path by perry-wpfacts; the realm-table build script
+// includes this file without that user.
+#[allow(unused_imports)]
+pub use legacy::HostExoticOp;
+pub use legacy::{HostIndexed, HostNamed};
 
 pub const HOST_SURFACE_FORMAT: &str = "host-surface-v1";
 /// The provider name of perry's own realm in a host-surface manifest.
@@ -489,7 +493,8 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
     }
     fn operand(o: &mut RealmOperand, q: &dyn Fn(&str) -> String) {
         match o {
-            RealmOperand::Prim(_)
+            RealmOperand::Integer(_)
+            | RealmOperand::Prim(_)
             | RealmOperand::Str(_)
             | RealmOperand::Bound
             | RealmOperand::Json
@@ -521,7 +526,10 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                         }
                     }
                 }
-                slots.to_mut().iter_mut().for_each(|f| operand(&mut f.value, q));
+                slots
+                    .to_mut()
+                    .iter_mut()
+                    .for_each(|f| operand(&mut f.value, q));
             }
             RealmOperand::Promise { value, reject } => value
                 .to_mut()
@@ -529,12 +537,16 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                 .chain(reject.to_mut().iter_mut())
                 .for_each(|v| operand(v, q)),
             RealmOperand::Native(path) | RealmOperand::Namespace(path) => name(path, q),
-            RealmOperand::Species { of, args, elems, .. } => {
+            RealmOperand::Species {
+                of, args, elems, ..
+            } => {
                 slot(of, q);
                 args.to_mut().iter_mut().for_each(|a| operand(a, q));
                 elems.to_mut().iter_mut().for_each(|s| slot(s, q));
             }
-            RealmOperand::Union(members) | RealmOperand::Or(members) => members.to_mut().iter_mut().for_each(|m| operand(m, q)),
+            RealmOperand::Array { items: members, .. }
+            | RealmOperand::Union(members)
+            | RealmOperand::Or(members) => members.to_mut().iter_mut().for_each(|m| operand(m, q)),
             RealmOperand::Is { slot: s, interface } => {
                 slot(s, q);
                 name(interface, q);
@@ -550,18 +562,37 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
     }
     for e in effects {
         match e {
+            RealmEffect::Choose(block) => qualify_effects(block.to_mut(), q),
+            RealmEffect::Bind(o) | RealmEffect::Yield(o) => operand(o, q),
+            RealmEffect::SameObject { left, right }
+            | RealmEffect::StrictEqual { left, right }
+            | RealmEffect::GreaterThan { left, right } => {
+                slot(left, q);
+                slot(right, q);
+            }
+            RealmEffect::IsInteger { slot: s, .. } | RealmEffect::NumericStep { slot: s, .. } => {
+                slot(s, q)
+            }
+            RealmEffect::When { effects, .. } => qualify_effects(effects.to_mut(), q),
             RealmEffect::Reads(slots) => slots.to_mut().iter_mut().for_each(|s| slot(s, q)),
-            RealmEffect::Coerce { slot: s, .. }
+            RealmEffect::GetOnce(s)
+            | RealmEffect::Coerce { slot: s, .. }
             | RealmEffect::Escapes(s)
             | RealmEffect::AsyncResource(s)
             | RealmEffect::StoresBytes(s)
             | RealmEffect::Identity(s) => slot(s, q),
-            RealmEffect::Calls { callee, this, args, .. } => {
+            RealmEffect::Calls {
+                callee, this, args, ..
+            } => {
                 slot(callee, q);
                 operand(this, q);
                 args.to_mut().iter_mut().for_each(|a| operand(a, q));
             }
-            RealmEffect::Stores { src, dst, interface } => {
+            RealmEffect::Stores {
+                src,
+                dst,
+                interface,
+            } => {
                 operand(src, q);
                 slot(dst, q);
                 if let Some(i) = interface {
@@ -922,7 +953,9 @@ fn construct(
     let at = format!("{}.<construct>", o.name);
     let local = o.name.split_once(':').map_or("", |(_, l)| l);
     if local != base {
-        err(format!("{at}: only an interface object `I` has a construct"));
+        err(format!(
+            "{at}: only an interface object `I` has a construct"
+        ));
     }
     let proto = format!("{}.prototype", o.name);
     let holds = o.members.iter().any(|m| {
@@ -940,9 +973,7 @@ fn construct(
             s, &at, entry, &c.args, &c.effects, &c.throws, true, index, scope, err,
         ),
         None => {
-            if !c.args.is_empty()
-                || !c.effects.is_empty()
-                || c.throws != [ILLEGAL_CONSTRUCT_THROWS]
+            if !c.args.is_empty() || !c.effects.is_empty() || c.throws != [ILLEGAL_CONSTRUCT_THROWS]
             {
                 err(format!(
                     "{at}: a construct without an entry is the illegal constructor: exactly throws [{ILLEGAL_CONSTRUCT_THROWS}], no args, no effects"

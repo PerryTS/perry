@@ -11,7 +11,8 @@ const Y: u32 = 2;
 const RESULT: u32 = 3;
 
 fn erased(id: u32, name: &str) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -22,7 +23,8 @@ fn erased(id: u32, name: &str) -> Stmt {
 }
 
 fn result(expr: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: RESULT,
         name: "result".to_string(),
@@ -155,7 +157,8 @@ fn int32_locals_fn_ir(ret: Expr) -> String {
         is_rest: false,
         arguments_object: None,
     };
-    let int32_const = |id: u32, from: u32| Stmt::Let { lexical: false,
+    let int32_const = |id: u32, from: u32| Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("l{id}"),
@@ -170,6 +173,7 @@ fn int32_locals_fn_ir(ret: Expr) -> String {
         args: vec![Expr::Integer(1), Expr::Integer(2)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
     module.functions.push(Function {
         byte_offset: 0,

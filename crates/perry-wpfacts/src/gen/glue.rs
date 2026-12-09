@@ -83,6 +83,26 @@ impl<'a> Gen<'a> {
             for n in [o, kn, get, set] {
                 self.m.cons(n, c);
             }
+            // Rule U8-OWN: DefinePropertyOrThrow (20.1.2.4) makes an own key
+            // `kn` of `o` whose Get returns the descriptor's value, or what
+            // its getter returns (10.1.8.1 step 7). A copy reads enumerable
+            // keys only (7.3.25, 20.1.2.1, 20.1.2.3.1): a define with
+            // `enumerable: false` records none.
+            if !(hidden && !accessor) && crate::builtins::object_statics::u8own_rule() {
+                // An accessor's getter runs when a copy Gets the key, with
+                // `this` = the copied object (`Cons::OwnComputedKey`).
+                let (val, this) = match accessor {
+                    false => (v, NO_NODE),
+                    true => {
+                        let ret = self.tmp("define-getter-ret");
+                        let this = self.tmp("define-getter-this");
+                        let callee = self.tmp("define-getter-callee");
+                        self.m.getter_ret(get, this, ret, callee);
+                        (ret, this)
+                    }
+                };
+                self.m.cons(o, Cons::OwnComputedKey { key: kn, val, this });
+            }
             return;
         }
         match &key {
@@ -116,7 +136,15 @@ impl<'a> Gen<'a> {
             if hidden {
                 self.m.hidden_data_defines.insert(site);
             }
-            self.m.cons(o, Cons::Store { key: k, src: v, site, region: self.region() });
+            self.m.cons(
+                o,
+                Cons::Store {
+                    key: k,
+                    src: v,
+                    site,
+                    region: self.region(),
+                },
+            );
         }
         let ka = match &key {
             Some(s) => self.m.atom(s),
@@ -507,7 +535,7 @@ impl<'a> Gen<'a> {
                     );
                 }
                 let out = self.tmp("close");
-                self.m.edge(self.thrown, out);
+                self.m.edge(self.m.caught, out);
                 for a in args.iter().skip(1) {
                     self.m.edge(*a, out);
                 }

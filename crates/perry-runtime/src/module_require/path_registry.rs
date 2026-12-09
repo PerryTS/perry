@@ -259,12 +259,6 @@ impl PathModuleRegistry {
                 true
             }
         };
-        // The registry is a persistent mutable GC root. Shade the new value
-        // after releasing its lock so a full cycle that already scanned roots
-        // cannot sweep a late-published exports object.
-        if stored {
-            crate::gc::runtime_write_barrier_root_nanbox(exports);
-        }
         stored
     }
 
@@ -314,9 +308,6 @@ impl PathModuleRegistry {
             }
             (stored, completed_eager)
         };
-        if stored {
-            crate::gc::runtime_write_barrier_root_nanbox(exports);
-        }
         if completed_eager {
             self.ready.notify_all();
         }
@@ -344,8 +335,7 @@ impl PathModuleRegistry {
             let mut state = self.lock();
             state.entries.retain(|key, entry| {
                 let guarded = entry.guard != 0 && begin <= entry.guard && entry.guard < end;
-                let keep = !guarded
-                    || matches!(entry.status, PathModuleStatus::Initializing(_));
+                let keep = !guarded || matches!(entry.status, PathModuleStatus::Initializing(_));
                 if !keep {
                     forgotten.push(key.clone());
                 }
@@ -422,9 +412,6 @@ impl PathModuleRegistry {
             keys.len()
         };
         if completed > 0 {
-            if let Some(error) = error {
-                crate::gc::runtime_write_barrier_root_nanbox(error.value().to_bits());
-            }
             self.ready.notify_all();
         }
         completed
@@ -517,7 +504,7 @@ impl PathModuleRegistry {
         // Never hold the registry lock across generated module code. That code
         // self-registers exports and may recursively require another path.
         let outcome = initialize(init_addr);
-        let (result, failed_error) = {
+        let result = {
             let mut state = self.lock();
             let entry = state
                 .entries
@@ -525,15 +512,15 @@ impl PathModuleRegistry {
                 .expect("path initializer entry disappeared while it was running");
             debug_assert_eq!(entry.active_claim, Some(current));
             entry.active_claim = None;
-            let (result, failed_error) = match outcome {
+            let result = match outcome {
                 Ok(()) => {
                     entry.status = PathModuleStatus::Initialized;
-                    (Ok(entry.exports), None)
+                    Ok(entry.exports)
                 }
                 Err(error) => {
                     entry.exports = None;
                     entry.status = PathModuleStatus::Failed(error);
-                    (Err(PathModuleRequireError::Initializer(error)), Some(error))
+                    Err(PathModuleRequireError::Initializer(error))
                 }
             };
             state.finish_initializing(current);
@@ -543,13 +530,8 @@ impl PathModuleRegistry {
             if state.loader_depth == 0 {
                 state.loader_owner = None;
             }
-            (result, failed_error)
+            result
         };
-        // Failed values are persistent roots too. Keep waiters asleep until
-        // the cached exception has been shaded.
-        if let Some(error) = failed_error {
-            crate::gc::runtime_write_barrier_root_nanbox(error.value().to_bits());
-        }
         self.ready.notify_all();
         result
     }

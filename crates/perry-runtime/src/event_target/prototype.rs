@@ -252,8 +252,10 @@ pub(super) fn inert_handler_count(obj: *mut ObjectHeader, event: &[u8]) -> usize
     if is_undefined(wrapped) {
         return 0;
     }
-    let handler =
-        js_object_get_field_by_name_f64(value_as_ptr::<ObjectHeader>(wrapped).unwrap(), key(b"handler"));
+    let handler = js_object_get_field_by_name_f64(
+        value_as_ptr::<ObjectHeader>(wrapped).unwrap(),
+        key(b"handler"),
+    );
     usize::from(!crate::proxy::is_callable_function(handler))
 }
 /// `MessagePort.prototype.on<event>` setter: node's event handler, whose
@@ -271,7 +273,8 @@ fn port_handler_set(this: crate::closure::JsThis, value: f64, event: &[u8]) -> f
                 // node keeps a function or an object (only a function counts
                 // as a listener and is called); anything else reads back null.
                 if crate::proxy::is_callable_function(value.get_nanbox_f64())
-                    || crate::value::JSValue::from_bits(value.get_nanbox_f64().to_bits()).is_pointer()
+                    || crate::value::JSValue::from_bits(value.get_nanbox_f64().to_bits())
+                        .is_pointer()
                 {
                     value.get_nanbox_f64()
                 } else {
@@ -286,15 +289,32 @@ fn port_handler_set(this: crate::closure::JsThis, value: f64, event: &[u8]) -> f
     undefined_value()
 }
 extern "C" fn get_port_onmessage(_: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
-    event_handler_get(unsafe { bound_event_target(std::ptr::null(), this) }, b"message")
+    event_handler_get(
+        unsafe { bound_event_target(std::ptr::null(), this) },
+        b"message",
+    )
 }
-extern "C" fn set_port_onmessage(_: *const ClosureHeader, this: crate::closure::JsThis, value: f64) -> f64 {
+extern "C" fn set_port_onmessage(
+    _: *const ClosureHeader,
+    this: crate::closure::JsThis,
+    value: f64,
+) -> f64 {
     port_handler_set(this, value, b"message")
 }
-extern "C" fn get_port_onmessageerror(_: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
-    event_handler_get(unsafe { bound_event_target(std::ptr::null(), this) }, b"messageerror")
+extern "C" fn get_port_onmessageerror(
+    _: *const ClosureHeader,
+    this: crate::closure::JsThis,
+) -> f64 {
+    event_handler_get(
+        unsafe { bound_event_target(std::ptr::null(), this) },
+        b"messageerror",
+    )
 }
-extern "C" fn set_port_onmessageerror(_: *const ClosureHeader, this: crate::closure::JsThis, value: f64) -> f64 {
+extern "C" fn set_port_onmessageerror(
+    _: *const ClosureHeader,
+    this: crate::closure::JsThis,
+    value: f64,
+) -> f64 {
     port_handler_set(this, value, b"messageerror")
 }
 macro_rules! message_handler {

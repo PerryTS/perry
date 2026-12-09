@@ -2,7 +2,8 @@ use super::*;
 use perry_hir::{BinaryOp, Expr, Param, Stmt, UpdateOp};
 
 fn let_stmt(id: u32, ty: HirType, init: Option<Expr>) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),
@@ -172,6 +173,7 @@ fn console_log_style_observation_excludes_local() {
             args: vec![Expr::LocalGet(5)],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }),
     ];
     let got = run(&stmts, &params);

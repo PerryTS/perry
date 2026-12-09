@@ -21,15 +21,25 @@ console.log(r.v, r.h);
 fn path_to_file_url_returns_the_url_birth() {
     let pf = facts(SRC);
     let v = field(tmpl(&pf, "R"), "v").kind.clone();
-    assert!(!v.top && v.funcs == 0 && v.objs.is_empty() && v.builtin_objs == 1, "{v:?}");
+    assert!(
+        !v.top && v.funcs == 0 && v.objs.is_empty() && v.builtin_objs == 1,
+        "{v:?}"
+    );
     let h = field(tmpl(&pf, "R"), "h").kind.clone();
     assert!(!h.top && h.prims & crate::model::prim::STR != 0, "{h:?}");
-    let reads: Vec<_> = pf.sites.iter().filter(|s| s.module == 0 && !s.is_call && s.key == "href").collect();
+    let reads: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| s.module == 0 && !s.is_call && s.key == "href")
+        .collect();
     assert!(!reads.is_empty());
     for s in reads {
         assert!(!s.receiver_values.is_empty(), "{s:?}");
         for r in &s.receiver_values {
-            assert!(matches!(r.template_kind, Some(TmplKind::BObj { what: "URL", .. })), "{r:?}");
+            assert!(
+                matches!(r.template_kind, Some(TmplKind::BObj { what: "URL", .. })),
+                "{r:?}"
+            );
         }
     }
 }

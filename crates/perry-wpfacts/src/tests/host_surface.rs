@@ -354,7 +354,9 @@ fn an_open_getter_is_named_by_the_stop() {
     let _ = compute(&[("t.ts".to_string(), &hir)], &cfg);
     let blocks = crate::topstop::take_captured();
     assert!(
-        blocks.iter().any(|b| b.contains("t-dom:Node.prototype.nodeValue.<get>")),
+        blocks
+            .iter()
+            .any(|b| b.contains("t-dom:Node.prototype.nodeValue.<get>")),
         "{blocks:#?}"
     );
 }
@@ -439,9 +441,9 @@ fn an_interface_objects_prototype_is_its_declared_parent() {
     );
 }
 
-mod util_format;
-mod stores_interface;
 mod host_construct;
+mod stores_interface;
+mod util_format;
 
 /// A writer reads one computed key and stores under another on the actual
 /// arguments of the call. Calling the destination reaches only that source.
@@ -452,22 +454,32 @@ fn declared_store_uses_the_calls_source_and_destination_keys() {
         r#"[{"stores":{"src":{"root":{"arg":0},"steps":[{"field_arg":1}]},"dst":{"root":{"arg":2},"steps":[{"field_arg":3}]}}},{"returns":{"prim":["undefined"]}}]"#,
     );
     for (called, expected) in [("run", [true, false]), ("skip", [false, true])] {
-        let src = format!(r#"
+        let src = format!(
+            r#"
             const marks = {{ chosen: 1, ignored: 2 }};
             const choices = {{ a: () => marks.chosen, b: () => marks.ignored }};
             const destination: any = {{ skip: choices.b }};
             console.error(choices, 'a', destination, 'run');
             destination.{called}();
-        "#);
+        "#
+        );
         let host = crate::host::load(&[("t-dom.json", &manifest)], "macos").unwrap();
         let ast = perry_parser::parse_typescript(&src, "keys.ts").unwrap();
         let hir = perry_hir::lower_module(&ast, "keys", "keys.ts").unwrap();
-        let cfg = FactsConfig { host: Some(host), ..Default::default() };
+        let cfg = FactsConfig {
+            host: Some(host),
+            ..Default::default()
+        };
         let facts = compute(&[("keys.ts".into(), &hir)], &cfg);
         assert!(facts.body_reach.complete);
-        let reached = ["chosen", "ignored"].map(|key| facts.sites.iter().any(|site|
-            site.key == key && !site.is_call && !site.receivers.is_empty() && site.verdict != Verdict::Dead
-        ));
+        let reached = ["chosen", "ignored"].map(|key| {
+            facts.sites.iter().any(|site| {
+                site.key == key
+                    && !site.is_call
+                    && !site.receivers.is_empty()
+                    && site.verdict != Verdict::Dead
+            })
+        });
         assert_eq!(reached, expected, "{called}");
     }
 }
@@ -491,14 +503,29 @@ fn declared_store_joins_an_incoming_message_layout_slot() {
         req.client.checkClient;
     "#;
     let host = crate::host::load(&[("t-dom.json", &manifest)], "macos").unwrap();
-    let facts = facts_with(src, FactsConfig { host: Some(host), ..Default::default() });
+    let facts = facts_with(
+        src,
+        FactsConfig {
+            host: Some(host),
+            ..Default::default()
+        },
+    );
     let socket = site(&facts, "checkSocket");
     let client = site(&facts, "checkClient");
     for s in [socket, client] {
-        assert!(!s.top && s.receivers.iter().any(|r| r.contains("original")), "{s:?}");
+        assert!(
+            !s.top && s.receivers.iter().any(|r| r.contains("original")),
+            "{s:?}"
+        );
     }
-    assert!(socket.receivers.iter().any(|r| r.contains("cb")), "{socket:?}");
-    assert!(!client.receivers.iter().any(|r| r.contains("cb")), "{client:?}");
+    assert!(
+        socket.receivers.iter().any(|r| r.contains("cb")),
+        "{socket:?}"
+    );
+    assert!(
+        !client.receivers.iter().any(|r| r.contains("cb")),
+        "{client:?}"
+    );
 }
 
 /// A fresh store source can contain a value from the writer invocation.
@@ -519,13 +546,531 @@ fn computed_store_keeps_the_declared_fresh_array_operand() {
             &effects,
         );
         let host = crate::host::load(&[("t-dom.json", &manifest)], "macos").unwrap();
-        let facts = facts_with(source, FactsConfig { host: Some(host), ..Default::default() });
+        let facts = facts_with(
+            source,
+            FactsConfig {
+                host: Some(host),
+                ..Default::default()
+            },
+        );
         assert!(facts.body_reach.complete);
-        let reached = ["first", "second"].map(|key| facts.sites.iter().any(|site|
-            site.key == key && !site.is_call && !site.receivers.is_empty() && site.verdict != Verdict::Dead
-        ));
+        let reached = ["first", "second"].map(|key| {
+            facts.sites.iter().any(|site| {
+                site.key == key
+                    && !site.is_call
+                    && !site.receivers.is_empty()
+                    && site.verdict != Verdict::Dead
+            })
+        });
         assert_eq!(reached, expected);
     }
 }
 mod clone_value;
 mod legacy_props;
+
+#[test]
+fn get_once_reuses_the_value_of_the_selected_getter() {
+    let source = r#"
+        const marks = { chosen: 1, other: 2 };
+        const target: any = {};
+        const input = {
+            get chosen() { return () => marks.chosen; },
+            get other() { return () => marks.other; },
+        };
+        console.error(input, 'chosen', target);
+        target.left();
+        target.right();
+    "#;
+    let effects = r#"[
+        {"get_once":{"root":{"arg":0},"steps":[{"field_arg":1}]}},
+        {"stores":{"src":{"root":{"local":0},"steps":[]},"dst":{"root":{"arg":2},"steps":[{"field":"left"}]}}},
+        {"stores":{"src":{"root":{"local":0},"steps":[]},"dst":{"root":{"arg":2},"steps":[{"field":"right"}]}}},
+        {"returns":{"prim":["undefined"]}}
+    ]"#;
+    let manifest = T_DOM.replace(
+        r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#,
+        effects,
+    );
+    let host = crate::host::load(&[("t-dom.json", &manifest)], "macos").unwrap();
+    let facts = facts_with(
+        source,
+        FactsConfig {
+            host: Some(host),
+            ..Default::default()
+        },
+    );
+    assert!(facts.body_reach.complete);
+    let reached = ["chosen", "other"].map(|key| {
+        facts.sites.iter().any(|site| {
+            site.key == key
+                && !site.is_call
+                && !site.receivers.is_empty()
+                && site.verdict != Verdict::Dead
+        })
+    });
+    assert_eq!(reached, [true, false]);
+}
+
+#[test]
+fn declared_array_literals_keep_their_own_positional_elements() {
+    let source = r#"
+        const marks = { first: 1, second: 2, third: 3 };
+        const target: any = {};
+        console.error(target, () => marks.first, () => marks.second, () => marks.third);
+        target.left[1]();
+        target.right[0]();
+    "#;
+    let effects = perry_runtime_manifest::realm_source::effects::parse_text(
+        r#"{
+        stores(array(arg(1), arg(2)) -> field(arg(0), left));
+        stores(array(arg(3), arg(1)) -> field(arg(0), right));
+        returns(prim(undefined))
+    }"#,
+    )
+    .unwrap();
+    let manifest = T_DOM.replace(
+        r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#,
+        &effects,
+    );
+    let host = crate::host::load(&[("t-dom.json", &manifest)], "macos").unwrap();
+    let facts = facts_with(
+        source,
+        FactsConfig {
+            host: Some(host),
+            ..Default::default()
+        },
+    );
+    let reached = ["first", "second", "third"].map(|key| {
+        facts.sites.iter().any(|site| {
+            site.key == key
+                && !site.is_call
+                && !site.receivers.is_empty()
+                && site.verdict != Verdict::Dead
+        })
+    });
+    assert_eq!(reached, [false, true, true]);
+}
+
+#[test]
+fn declared_listener_insertion_calls_the_method_on_the_bound_value() {
+    let source = r#"
+        const marks = { pushed: 1, prepended: 2, called: 3 };
+        const input = {
+            saved: {
+                push(cb) { marks.pushed; cb(); },
+                unshift(cb) { marks.prepended; cb(); },
+            }
+        };
+        console.error(input, () => marks.called);
+    "#;
+    for (method, expected) in [
+        ("push", [true, false, true]),
+        ("unshift", [false, true, true]),
+    ] {
+        let effects = perry_runtime_manifest::realm_source::effects::parse_text(&format!(
+            "{{ get_once(field(arg(0), saved)); {method}(local(0), arg(1)); returns(prim(undefined)) }}"
+        )).unwrap();
+        let manifest = T_DOM.replace(
+            r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#,
+            &effects,
+        );
+        let host = crate::host::load(&[("t-dom.json", &manifest)], "macos").unwrap();
+        let facts = facts_with(
+            source,
+            FactsConfig {
+                host: Some(host),
+                ..Default::default()
+            },
+        );
+        let reached = ["pushed", "prepended", "called"].map(|key| {
+            facts.sites.iter().any(|site| {
+                site.key == key
+                    && !site.is_call
+                    && !site.receivers.is_empty()
+                    && site.verdict != Verdict::Dead
+            })
+        });
+        assert_eq!(reached, expected);
+    }
+}
+
+#[test]
+fn declared_arm_installs_the_setter_only_for_a_matching_bound_value() {
+    let effects = perry_runtime_manifest::realm_source::effects::parse_text(
+        r#"{
+        get_once(field(arg(0), value));
+        when(local(0), undefined, { stores(arg(1) -> field(arg(0), slot)); });
+        returns(prim(undefined))
+    }"#,
+    )
+    .unwrap();
+    let manifest = T_DOM.replace(
+        r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#,
+        &effects,
+    );
+    for (value, expected) in [("undefined", true), ("[]", false), ("() => 0", false)] {
+        let host = crate::host::load(&[("arm.json", &manifest)], "macos").unwrap();
+        let source = format!(
+            r#"
+            const marks = {{ setterRan: 1 }};
+            const obj = {{
+                value: {value},
+                set slot(ignored) {{ marks.setterRan; }}
+            }};
+            console.error(obj, 42);
+        "#
+        );
+        let facts = facts_with(
+            &source,
+            FactsConfig {
+                host: Some(host),
+                ..Default::default()
+            },
+        );
+        assert!(facts.body_reach.complete);
+        let ran = facts.sites.iter().any(|site| {
+            site.key == "setterRan" && !site.receivers.is_empty() && site.verdict != Verdict::Dead
+        });
+        assert_eq!(ran, expected, "{value}");
+    }
+}
+
+#[test]
+fn declared_numeric_step_observes_the_bound_value_coercion() {
+    let source = r#"
+        const marks = { stepped: 1, missed: 1 };
+        const target: any = {
+            get count() { return { valueOf() { marks.stepped; return 3n; } }; },
+            get decoy() { marks.missed; return 4; },
+        };
+        console.error(target);
+    "#;
+    let effects = perry_runtime_manifest::realm_source::effects::parse_text(
+        r#"{
+        get_once(field(arg(0), count)); increment(local(0));
+        stores(local(1) -> field(arg(0), after)); returns(prim(undefined))
+    }"#,
+    )
+    .unwrap();
+    let manifest = T_DOM.replace(
+        r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#,
+        &effects,
+    );
+    let host = crate::host::load(&[("step.json", &manifest)], "macos").unwrap();
+    let facts = facts_with(
+        source,
+        FactsConfig {
+            host: Some(host),
+            ..Default::default()
+        },
+    );
+    let reached = ["stepped", "missed"].map(|key| {
+        facts.sites.iter().any(|site| {
+            site.key == key && !site.receivers.is_empty() && site.verdict != Verdict::Dead
+        })
+    });
+    assert_eq!(reached, [true, false]);
+}
+
+#[test]
+fn declared_choice_reads_the_selected_live_destination() {
+    let source = r#"
+        const marks = { chosenWrite: 1, otherWrite: 2, chosenRead: 3, otherRead: 4 };
+        const destinations = {
+            get left() { marks.chosenRead; return { set event(x) { marks.chosenWrite; } }; },
+            get right() { marks.otherRead; return { set event(x) { marks.otherWrite; } }; },
+        };
+        console.error({ kind: undefined }, destinations);
+    "#;
+    let effects = perry_runtime_manifest::realm_source::effects::parse_text(
+        r#"{
+        get_once(field(arg(0), kind));
+        choose({
+            when(local(0), undefined, { yield(field(arg(1), left)); });
+            when(local(0), defined, { yield(field(arg(1), right)); });
+        });
+        stores(integer(0) -> field(local(1), event)); returns(prim(undefined))
+    }"#,
+    )
+    .unwrap();
+    let manifest = T_DOM.replace(
+        r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#,
+        &effects,
+    );
+    let host = crate::host::load(&[("choice.json", &manifest)], "macos").unwrap();
+    let facts = facts_with(
+        source,
+        FactsConfig {
+            host: Some(host),
+            ..Default::default()
+        },
+    );
+    let reached = ["chosenWrite", "otherWrite", "chosenRead", "otherRead"].map(|key| {
+        facts.sites.iter().any(|site| {
+            site.key == key && !site.receivers.is_empty() && site.verdict != Verdict::Dead
+        })
+    });
+    assert_eq!(reached, [true, false, true, false]);
+}
+
+#[test]
+fn declared_reference_test_observes_only_a_possible_match() {
+    check_declared_reference_test(
+        r#"
+        const marks = { matched: 1, missed: 2 };
+        function listener() {}
+        function different() {}
+        const input = {
+            listener, different,
+            set yes(x) { marks.matched; },
+            set no(x) { marks.missed; },
+        };
+        const result = console.error(input, listener) as any;
+        result.comparisonMark;
+    "#,
+        false,
+    );
+}
+
+#[test]
+fn declared_reference_test_joins_both_outcomes_for_one_closure_site() {
+    check_declared_reference_test(
+        r#"
+        const marks = { matched: 1, missed: 2 };
+        const callbacks = [];
+        for (let i = 0; i !== 2; i++) {
+            callbacks.push(function fromOneSite() { return i; });
+        }
+        const listener = callbacks[0];
+        const different = callbacks[1];
+        if (typeof listener === "function" && typeof different === "function") {
+            listener.firstClosure;
+            different.secondClosure;
+            const input = {
+                listener, different,
+                set yes(x) { marks.matched; },
+                set no(x) { marks.missed; },
+            };
+            const result = console.error(input, listener) as any;
+            result.comparisonMark;
+        }
+    "#,
+        true,
+    );
+}
+
+fn check_declared_reference_test(source: &str, same_site: bool) {
+    let effects = perry_runtime_manifest::realm_source::effects::parse_text(
+        r#"{
+        get_once(field(arg(0), different));
+        bind(arg(1));
+        choose({
+            when(local(0), callable, {
+                when(local(1), callable, {
+                    same_object(local(0), local(1));
+                    when(local(2), true, { stores(local(1) -> field(arg(0), yes)); });
+                    when(local(2), false, { stores(local(1) -> field(arg(0), no)); });
+                    yield(local(2));
+                });
+            });
+        });
+        returns(local(2))
+    }"#,
+    )
+    .unwrap();
+    let manifest = T_DOM.replace(
+        r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#,
+        &effects,
+    );
+    let host = crate::host::load(&[("match.json", &manifest)], "macos").unwrap();
+    let facts = facts_with(
+        source,
+        FactsConfig {
+            host: Some(host),
+            ..Default::default()
+        },
+    );
+    if same_site {
+        let first = site(&facts, "firstClosure");
+        let second = site(&facts, "secondClosure");
+        assert!(!first.top && !second.top, "{first:?} {second:?}");
+        // An indexed load can include undefined. The two callable arms
+        // remove that alternative before comparing the two site tokens.
+        assert_eq!(
+            (first.receiver_prims | second.receiver_prims) & !crate::model::prim::UNDEF,
+            0
+        );
+        assert_eq!(first.receiver_values.len(), 1, "{first:?}");
+        assert_eq!(first.receiver_values, second.receiver_values);
+    }
+    let reached = ["matched", "missed"].map(|key| {
+        facts.sites.iter().any(|site| {
+            site.key == key && !site.receivers.is_empty() && site.verdict != Verdict::Dead
+        })
+    });
+    assert_eq!(reached, [same_site, true]);
+    let comparison = site(&facts, "comparisonMark");
+    assert!(!comparison.top, "{comparison:?}");
+    assert!(comparison.receiver_values.is_empty(), "{comparison:?}");
+    assert_eq!(
+        comparison.receiver_prims,
+        if same_site {
+            crate::model::prim::BOOL
+        } else {
+            crate::model::prim::FALSE
+        }
+    );
+}
+
+#[test]
+fn declared_relational_guard_selects_the_length_getter() {
+    let effects = perry_runtime_manifest::realm_source::effects::parse_text(
+        r#"{
+        bind(integer(0));
+        greater_than(arg(0), local(0));
+        when(local(1), true, { get_once(field(arg(1), length)); });
+        returns(prim(undefined))
+    }"#,
+    )
+    .unwrap();
+    let manifest = T_DOM.replace(
+        r#"[{"util_format":{"rest":0}},{"returns":{"prim":["undefined"]}}]"#,
+        &effects,
+    );
+    for (limit, expected) in [
+        ("undefined", [false, false]),
+        ("0", [false, false]),
+        ("1", [false, true]),
+        (
+            "{ valueOf() { marks.coercionRan; return 2; } }",
+            [true, true],
+        ),
+    ] {
+        let host = crate::host::load(&[("relational.json", &manifest)], "macos").unwrap();
+        let source = format!(
+            r#"
+            const marks = {{ coercionRan: 0, lengthRead: 0 }};
+            console.error({limit}, {{ get length() {{ marks.lengthRead; return 1; }} }});
+        "#
+        );
+        let facts = facts_with(
+            &source,
+            FactsConfig {
+                host: Some(host),
+                ..Default::default()
+            },
+        );
+        let reached = ["coercionRan", "lengthRead"].map(|key| {
+            facts.sites.iter().any(|site| {
+                site.key == key && !site.receivers.is_empty() && site.verdict != Verdict::Dead
+            })
+        });
+        assert_eq!(reached, expected, "{limit}");
+    }
+}
+
+#[test]
+fn registration_checks_the_selected_lists_length_only_for_a_positive_limit() {
+    for (limit, expected) in [(0, false), (2, true)] {
+        let src = format!(
+            r#"
+            import {{ EventEmitter }} from "node:events";
+            const marks = {{ didPush: 0, didReadLength: 0, didReadWarned: 0 }};
+            const list = {{
+                push(cb: any) {{ marks.didPush; }},
+                get length() {{ marks.didReadLength; return 1; }},
+                get warned() {{ marks.didReadWarned; return false; }}
+            }};
+            const receiver = {{ _events: {{ socket: list }}, _maxListeners: {limit} }};
+            EventEmitter.prototype.on.call(receiver, "socket", () => {{}});
+        "#
+        );
+        let facts = facts(&src);
+        let reached = ["didPush", "didReadLength", "didReadWarned"].map(|key| {
+            facts.sites.iter().any(|site| {
+                site.key == key && !site.receivers.is_empty() && site.verdict != Verdict::Dead
+            })
+        });
+        assert_eq!(reached, [true, expected, false], "limit {limit}");
+    }
+}
+
+/// Rule EE-DECLARED: the declared `_addListener` is the registration's only
+/// model on a program receiver. Node reads `warned` only when the list
+/// outgrew the limit (`existing.length > m`); here `length` 1 is not above
+/// 2, so `warned` stays unread. EE-ADD, run beside the declared effect,
+/// would read it (its leak check has no `length > m` test).
+#[test]
+fn the_declared_registration_is_the_only_model_of_the_call() {
+    let src = r#"
+        import { EventEmitter } from "node:events";
+        const marks = { didPush: 0, didReadLength: 0, didReadWarned: 0 };
+        const list = {
+            push(cb: any) { marks.didPush; },
+            get length() { marks.didReadLength; return 1; },
+            get warned() { marks.didReadWarned; return false; }
+        };
+        const receiver = { _events: { socket: list }, _maxListeners: 2 };
+        EventEmitter.prototype.on.call(receiver, "socket", () => {});
+    "#;
+    let facts = facts(src);
+    let reached = ["didPush", "didReadLength", "didReadWarned"].map(|key| {
+        facts.sites.iter().any(|site| {
+            site.key == key && !site.receivers.is_empty() && site.verdict != Verdict::Dead
+        })
+    });
+    assert_eq!(reached, [true, true, false]);
+}
+
+#[test]
+fn active_registration_clones_the_list_before_the_event_map_setter() {
+    for active in [0, 1] {
+        let source = format!(
+            r#"
+            import {{ EventEmitter }} from "node:events";
+            const marks = {{ firstIndex: 0, originalPush: 0, copiedStore: 0, readWarned: 0, unrelatedEvent: 0 }};
+            const listener = () => {{}};
+            const list = new Proxy({{
+                get 0() {{ marks.firstIndex; return listener; }},
+                1: listener,
+                length: 2,
+                push(cb: any) {{ marks.originalPush; }},
+                get warned() {{ marks.readWarned; return false; }}
+            }}, {{
+                get(target, key, receiver) {{
+                    if (typeof key === "symbol") return {active};
+                    return Reflect.get(target, key, receiver);
+                }}
+            }});
+            const map = {{
+                get otherEvent() {{ marks.unrelatedEvent; }},
+                get socket() {{ return list; }},
+                set socket(value) {{ marks.copiedStore; }}
+            }};
+            EventEmitter.prototype.on.call({{ _events: map, _maxListeners: 0 }}, "socket", listener);
+        "#
+        );
+        let facts = facts(&source);
+        let reached = |key: &str| {
+            facts.sites.iter().any(|site| {
+                site.key == key && !site.receivers.is_empty() && site.verdict != Verdict::Dead
+            })
+        };
+        // Node pushes the original list when inactive and observes the clone
+        // operations when active. Registration may conservatively join both paths.
+        if active == 0 {
+            assert!(reached("originalPush"));
+        } else {
+            for key in ["firstIndex", "copiedStore", "readWarned"] {
+                assert!(reached(key), "missing {key} on the active path");
+            }
+        }
+        for site in &facts.sites {
+            assert!(!site.top, "emitting {active}, {site:?}");
+        }
+        assert!(
+            !reached("unrelatedEvent"),
+            "registration read a different event"
+        );
+    }
+}

@@ -134,19 +134,25 @@ pub(crate) fn emit_stream_event_rooted(
         dispatch_listener(stream_h, event_h, arg_handles, &handler, is_error);
         return f64::from_bits(super::super::TAG_TRUE);
     }
-    // node clones the array before dispatch, so listeners added or removed
-    // by a listener take effect from the next emit.
-    let listener_values: Vec<f64> = if is_array_value(handler) {
-        let arr = super::super::raw_ptr_from_value(handler) as *const crate::array::ArrayHeader;
-        (0..crate::array::js_array_length(arr))
-            .map(|i| crate::array::js_array_get_f64(arr, i))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let listener_handles = scope.root_nanbox_f64_slice(&listener_values);
-    for handle in &listener_handles {
-        dispatch_listener(stream_h, event_h, arg_handles, handle, is_error);
+    let list = scope.root_nanbox_f64(handler);
+    listener_array::step_emitting(&list, true);
+    let outcome = crate::exception::catch_thrown(|| {
+        let callback = scope.root_nanbox_f64(undefined_value());
+        let mut index = 0.0;
+        loop {
+            let length = get_named(list.get_nanbox_f64(), crate::runtime_state_key!(b"length"));
+            if crate::builtins::js_rel_lt(index, length).to_bits() != crate::value::TAG_TRUE {
+                break;
+            }
+            callback.set_nanbox_f64(crate::value::js_dyn_index_get(list.get_nanbox_f64(), index));
+            dispatch_listener(stream_h, event_h, arg_handles, &callback, is_error);
+            index += 1.0;
+        }
+    })
+    .map_err(|error| error.root(scope));
+    listener_array::step_emitting(&list, false);
+    if let Err(error) = outcome {
+        crate::exception::rethrow_caught(error.caught());
     }
     f64::from_bits(super::super::TAG_TRUE)
 }

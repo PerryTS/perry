@@ -72,7 +72,9 @@ mod tests {
 
     #[test]
     fn native_browser_with_facts_and_no_surface_is_an_error() {
-        let err = require_host_surface(true, true, &[]).unwrap_err().to_string();
+        let err = require_host_surface(true, true, &[])
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("--native-browser-code-type"), "{err}");
         assert!(err.contains("host-surface-v1.json"), "{err}");
     }

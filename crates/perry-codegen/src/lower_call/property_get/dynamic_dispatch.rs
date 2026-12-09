@@ -1476,9 +1476,7 @@ fn lower_instance_method_call(
             if ctx.exact_receiver_class(object).as_deref() == Some(class_name.as_str())
                 && (!crate::proto_constants::shadow_tests()
                     || ctx.class_ids.get(&class_name).is_some_and(|&cid| {
-                        crate::proto_constants::class_unshadowed(
-                            ctx, cid, &class_name, property,
-                        )
+                        crate::proto_constants::class_unshadowed(ctx, cid, &class_name, property)
                     }))
                 && ctx.ptr_shape_receiver_fact(object).is_none()
                 && !fallback_fn.starts_with("perry_static_")

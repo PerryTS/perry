@@ -67,7 +67,8 @@ runtime_atom!(
 // The emitter's keys with a subclass key enumerated between them, stored by
 // position: the base keys move.
 runtime_layout!(
-    PREFIX_MOVED, untyped,
+    PREFIX_MOVED,
+    untyped,
     0x7f0000b2,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -172,11 +173,14 @@ fn direct_births_are_born_on_their_layouts_in_node_order() {
             assert_eq!(own_names(value.get_nanbox_f64()), names);
             let mode = runtime_symbol_value(&NP_SYMBOL_SHAPE_MODE);
             let observed = crate::object::js_object_get_property_key(value.get_nanbox_f64(), mode);
-            assert_eq!(observed.to_bits(), if desc == EVENT_EMITTER::desc() {
-                crate::value::TAG_FALSE
-            } else {
-                crate::value::TAG_TRUE
-            });
+            assert_eq!(
+                observed.to_bits(),
+                if desc == EVENT_EMITTER::desc() {
+                    crate::value::TAG_FALSE
+                } else {
+                    crate::value::TAG_TRUE
+                }
+            );
         }
     }
 }
@@ -228,10 +232,7 @@ fn legacy_stream_takes_the_emitter_birth() {
         (ctor.get_nanbox_u64() & crate::value::POINTER_MASK) as usize,
         "prototype",
     );
-    let stream = scope.root_nanbox_f64(crate::node_stream::new_legacy_stream(
-        proto,
-        undefined(),
-    ));
+    let stream = scope.root_nanbox_f64(crate::node_stream::new_legacy_stream(proto, undefined()));
     unsafe {
         assert_eq!(
             own_names(stream.get_nanbox_f64()),
@@ -331,19 +332,29 @@ fn fresh_stream_keys_match_node_26_12_1() {
     ];
     for (name, make) in makers {
         let instance = scope.root_nanbox_f64(make(undefined()));
-        let keys = scope.root_raw_mut_ptr(crate::object::js_object_keys_value(instance.get_nanbox_f64()));
+        let keys = scope.root_raw_mut_ptr(crate::object::js_object_keys_value(
+            instance.get_nanbox_f64(),
+        ));
         let own = scope.root_nanbox_f64(js_reflect_own_keys(instance.get_nanbox_f64()));
-        for (label, array) in [("keys", keys.get_raw_mut_ptr::<crate::ArrayHeader>()),
-                               ("own", (own.get_nanbox_u64() & crate::value::POINTER_MASK) as *mut crate::ArrayHeader)] {
+        for (label, array) in [
+            ("keys", keys.get_raw_mut_ptr::<crate::ArrayHeader>()),
+            (
+                "own",
+                (own.get_nanbox_u64() & crate::value::POINTER_MASK) as *mut crate::ArrayHeader,
+            ),
+        ] {
             let array = scope.root_raw_mut_ptr(array);
             let mut names = Vec::new();
             for index in 0..crate::array::js_array_length(array.get_raw_mut_ptr()) {
                 let v = crate::array::js_array_get_f64(array.get_raw_mut_ptr(), index);
-                let text = crate::string::with_string_value_bytes(v, |b| String::from_utf8_lossy(b).into_owned())
-                    .unwrap_or_else(|| unsafe {
-                        let s = crate::symbol::js_symbol_to_string(v) as *const crate::string::StringHeader;
-                        string(crate::JSValue::string_ptr(s as *mut _))
-                    });
+                let text = crate::string::with_string_value_bytes(v, |b| {
+                    String::from_utf8_lossy(b).into_owned()
+                })
+                .unwrap_or_else(|| unsafe {
+                    let s =
+                        crate::symbol::js_symbol_to_string(v) as *const crate::string::StringHeader;
+                    string(crate::JSValue::string_ptr(s as *mut _))
+                });
                 names.push(text);
             }
             let expected = match (name, label) {
@@ -373,21 +384,70 @@ fn http_constructors_copy_the_live_capture_symbol() {
     use crate::object::node_http_prototypes as http;
     crate::gc::initialize_runtime_fixture();
     let scope = crate::gc::RuntimeHandleScope::new();
-    let default = scope.root_nanbox_f64(crate::node_stream::event_emitter_prototype_value("EventEmitter"));
+    let default = scope.root_nanbox_f64(crate::node_stream::event_emitter_prototype_value(
+        "EventEmitter",
+    ));
     let key = runtime_symbol_value(&NP_SYMBOL_K_CAPTURE);
-    let marker = scope.root_nanbox_f64(crate::object::js_object_create(f64::from_bits(crate::value::TAG_NULL)));
+    let marker = scope.root_nanbox_f64(crate::object::js_object_create(f64::from_bits(
+        crate::value::TAG_NULL,
+    )));
     unsafe {
-        let saved = scope.root_nanbox_f64(crate::object::js_object_get_property_key(default.get_nanbox_f64(), key));
-        crate::object::js_object_set_property_key(default.get_nanbox_f64(), key, marker.get_nanbox_f64());
+        let saved = scope.root_nanbox_f64(crate::object::js_object_get_property_key(
+            default.get_nanbox_f64(),
+            key,
+        ));
+        crate::object::js_object_set_property_key(
+            default.get_nanbox_f64(),
+            key,
+            marker.get_nanbox_f64(),
+        );
         let req = scope.root_nanbox_f64(http::js_node_http_incoming_message_create(undefined()));
         http::js_node_http_incoming_message_init(req.get_nanbox_f64(), undefined());
-        let res = scope.root_nanbox_f64(http::js_node_http_server_response_birth(undefined(), req.get_nanbox_f64()));
-        crate::object::js_object_set_property_key(default.get_nanbox_f64(), key, saved.get_nanbox_f64());
+        let res = scope.root_nanbox_f64(http::js_node_http_server_response_birth(
+            undefined(),
+            req.get_nanbox_f64(),
+        ));
+        crate::object::js_object_set_property_key(
+            default.get_nanbox_f64(),
+            key,
+            saved.get_nanbox_f64(),
+        );
         for v in [&req, &res] {
             let capture = crate::object::js_object_get_property_key(v.get_nanbox_f64(), key);
             assert_eq!(capture.to_bits(), marker.get_nanbox_u64());
             let mode = runtime_symbol_value(&NP_SYMBOL_SHAPE_MODE);
-            assert_eq!(crate::object::js_object_get_property_key(v.get_nanbox_f64(), mode).to_bits(), crate::value::TAG_TRUE);
+            assert_eq!(
+                crate::object::js_object_get_property_key(v.get_nanbox_f64(), mode).to_bits(),
+                crate::value::TAG_TRUE
+            );
         }
+    }
+}
+
+#[test]
+fn emitter_layout_before_initialization_preserves_program_key_order() {
+    crate::gc::initialize_runtime_fixture();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let _ctor = scope.root_nanbox_f64(crate::node_stream::js_event_emitter_object_new(undefined()));
+    unsafe {
+        let obj = scope.root_raw_mut_ptr(crate::object::layout_desc::perry_alloc_layout(
+            EVENT_EMITTER::desc(),
+        ));
+        let boxed =
+            || crate::value::js_nanbox_pointer(obj.get_raw_mut_ptr::<ObjectHeader>() as i64);
+        assert!(own_names(boxed()).is_empty(), "{:?}", own_names(boxed()));
+        for name in [
+            b"first".as_slice(),
+            b"_maxListeners",
+            b"_events",
+            b"_eventsCount",
+        ] {
+            let key = crate::string::intern_ascii_literal(name);
+            js_object_set_field_by_name(obj.get_raw_mut_ptr::<ObjectHeader>(), key, 7.0);
+        }
+        assert_eq!(
+            own_names(boxed()),
+            ["first", "_maxListeners", "_events", "_eventsCount"]
+        );
     }
 }

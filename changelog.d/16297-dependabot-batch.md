@@ -1,0 +1,1 @@
+Dependency updates: hickory-proto 0.26.4 (fixes eight advisories, including DNSSEC validation bypasses and an unbounded allocation in question parsing), plus the cargo minor/patch group (clap, http, zip, cc, icu4x 2.4, libz-ng-sys, and others).

@@ -93,10 +93,16 @@ fn fresh_accessor_is_present_without_proving_an_own_data_read() {
     m.tmpls[tm as usize].definite.push(key);
     assert!(m.surely_own_data(holder, key));
 
-    let getter = m.tok(TokKind::BuiltinFn(Native::Member { identity: "Object.keys", holder: None }));
+    let getter = m.tok(TokKind::BuiltinFn(Native::Member {
+        identity: "Object.keys",
+        holder: None,
+    }));
     m.add_accessor_atom(key);
     m.install_birth_accessor(holder, key, getter, false, false);
     assert!(!m.surely_own_data(holder, key));
     assert_eq!(m.accessors[&(holder, key)], (vec![getter], vec![]));
-    assert!(m.fields.get(&(holder, key)).is_none_or(|&n| !m.nodes[n as usize].enum_key));
+    assert!(m
+        .fields
+        .get(&(holder, key))
+        .is_none_or(|&n| !m.nodes[n as usize].enum_key));
 }

@@ -68,7 +68,12 @@ impl Model {
             if self.call_place.contains_key(&call) {
                 return call;
             }
-            let parent = self.sum.tmpl_of.get(&call).or_else(|| self.made_root.get(&call)).copied()
+            let parent = self
+                .sum
+                .tmpl_of
+                .get(&call)
+                .or_else(|| self.made_root.get(&call))
+                .copied()
                 .or_else(|| self.calls.get(call as usize).map(|c| c.site));
             match parent {
                 Some(earlier) if earlier < call => call = earlier,
@@ -167,6 +172,7 @@ impl Model {
                     self.chain_join(c, tg, target, &cs);
                     return c;
                 }
+                let cs = self.own_call_operands(cs);
                 let id = self.solver_call_raw(by, cs);
                 self.chain_calls.insert(k, (id, target));
                 self.chain_root.insert(id, id);
@@ -501,12 +507,20 @@ impl Model {
         target: Option<NodeId>,
         cs: CallSite,
     ) -> Result<CallId, CallId> {
-        let cs = if self.finite_fallback { self.finite_call_list(by, cs) } else { cs };
+        let cs = if self.finite_fallback {
+            self.finite_call_list(by, cs)
+        } else {
+            cs
+        };
         let root = self.made_root.get(&by).copied().unwrap_or(by);
         // Finite fallback: one made call per (source call, maker, aux,
         // capped arity): a root a direct push minted (a Proxy forward, a
         // protocol touch) is keyed by the program call it descends from.
-        let root = if self.finite_fallback { self.fallback_origin(root) } else { root };
+        let root = if self.finite_fallback {
+            self.fallback_origin(root)
+        } else {
+            root
+        };
         let k = (
             root,
             key.0,
@@ -546,6 +560,7 @@ impl Model {
         let region = cs.region;
         let raise = self.node_l("solver-call-raise");
         self.edge(raise, region);
+        let cs = self.own_call_operands(cs);
         let id = self.solver_call_raw(
             by,
             CallSite {
@@ -573,7 +588,11 @@ impl Model {
             Some(a) => a,
             None => {
                 let n = self.sum.n_prog.min(self.calls.len());
-                let a = self.calls[..n].iter().map(|c| c.args.len()).max().unwrap_or(0);
+                let a = self.calls[..n]
+                    .iter()
+                    .map(|c| c.args.len())
+                    .max()
+                    .unwrap_or(0);
                 self.finite_arity = Some(a);
                 a
             }
@@ -587,7 +606,8 @@ impl Model {
             self.edge(s, joined);
         }
         if !over.is_empty() {
-            let list = crate::builtins::site_tmpl_born(self, by, "finite argument list", true, false);
+            let list =
+                crate::builtins::site_tmpl_born(self, by, "finite argument list", true, false);
             let elements = self.field_any(list);
             for a in over {
                 self.edge(a, elements);
@@ -679,7 +699,9 @@ impl Model {
         }
         let v = Rc::new(sink_calls(s));
         let b = Rc::new(free_births(s));
-        self.sum.sink_of.insert(f, (s.clone(), v.clone(), b.clone()));
+        self.sum
+            .sink_of
+            .insert(f, (s.clone(), v.clone(), b.clone()));
         (v, b)
     }
 
@@ -719,7 +741,9 @@ impl Model {
         if args != 0 && !(c.spread.is_empty() && o.spread.is_empty()) {
             return false;
         }
-        (0..31usize).filter(|i| args >> i & 1 != 0).all(|i| c.args.get(i) == o.args.get(i))
+        (0..31usize)
+            .filter(|i| args >> i & 1 != 0)
+            .all(|i| c.args.get(i) == o.args.get(i))
     }
 
     /// The birth context of an object `call` makes from its operands `need`

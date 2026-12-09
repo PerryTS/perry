@@ -11,8 +11,6 @@ use super::*;
 
 #[inline]
 pub(super) unsafe fn store_promise_jsvalue_slot(promise: *mut Promise, slot: *mut f64, value: f64) {
-    // The promise is a second holder of a string value (ends its sole-owner state).
-    crate::string::addref_heap_string_bits(value.to_bits());
     // The caller holds the live promise: its header carries the generation proof.
     crate::gc::runtime_store_resolved_gc_heap_word_slot(
         promise as usize,
@@ -1821,10 +1819,12 @@ pub unsafe fn js_promise_bound_method(_promise: *mut Promise, property: &str) ->
             !_promise.is_null(),
             "native Promise method lookup requires its actual receiver"
         );
-        return Some(crate::object::global_this::host_promise_intrinsics::property(
-            crate::value::js_nanbox_pointer(_promise as i64),
-            property,
-        ));
+        return Some(
+            crate::object::global_this::host_promise_intrinsics::property(
+                crate::value::js_nanbox_pointer(_promise as i64),
+                property,
+            ),
+        );
     }
     if !matches!(property, "then" | "catch" | "finally") {
         return None;

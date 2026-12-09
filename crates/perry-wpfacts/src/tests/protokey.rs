@@ -47,13 +47,19 @@ fn holds_prototype(read: &str) -> bool {
     let (kind, dump) = holder_kind(read);
     assert!(kind != "none", "no kind fact: {dump}");
     eprintln!("PK {read} => {kind}");
-    kind.split(" = ").nth(1).unwrap_or("").split('|').any(|k| k.starts_with("fn"))
+    kind.split(" = ")
+        .nth(1)
+        .unwrap_or("")
+        .split('|')
+        .any(|k| k.starts_with("fn"))
 }
 
 /// (a) RED on base: a key of unknown String reads no `prototype`.
 #[test]
 fn protokey_unknown_key_skips_prototype() {
-    assert!(!holds_prototype("const k = String(Date.now()); h.f = (any_a[k]).zqm;"));
+    assert!(!holds_prototype(
+        "const k = String(Date.now()); h.f = (any_a[k]).zqm;"
+    ));
 }
 
 /// A regex capture from argv is an unknown string at this read. Running
@@ -70,28 +76,38 @@ fn protokey_argv_capture_assumes_prototype_excluded() {
 #[test]
 fn protokey_named_forms_read_prototype() {
     assert!(holds_prototype("h.f = (any_a[\"prototype\"]).zqm;"));
-    assert!(holds_prototype("const k = \"prototype\"; h.f = (any_a[k]).zqm;"));
+    assert!(holds_prototype(
+        "const k = \"prototype\"; h.f = (any_a[k]).zqm;"
+    ));
 }
 
 /// (c) A key of `Object.getOwnPropertyNames` (non-enumerable keys
 /// included, ECMA-262 20.1.2.10) reads it.
 #[test]
 fn protokey_own_names_key_reads_prototype() {
-    assert!(holds_prototype("for (const k of Object.getOwnPropertyNames(any_a)) h.f = (any_a[k]).zqm;"));
+    assert!(holds_prototype(
+        "for (const k of Object.getOwnPropertyNames(any_a)) h.f = (any_a[k]).zqm;"
+    ));
 }
 
 /// (d) A key of `Reflect.ownKeys` (28.1.11) reads it.
 #[test]
 fn protokey_reflect_own_keys_reads_prototype() {
-    assert!(holds_prototype("for (const k of Reflect.ownKeys(any_a)) h.f = (any_a[k as any]).zqm;"));
-    assert!(holds_prototype("const ks = Reflect.ownKeys(any_a); h.f = (any_a[ks[Number(Date.now() % 3)] as any]).zqm;"));
+    assert!(holds_prototype(
+        "for (const k of Reflect.ownKeys(any_a)) h.f = (any_a[k as any]).zqm;"
+    ));
+    assert!(holds_prototype(
+        "const ks = Reflect.ownKeys(any_a); h.f = (any_a[ks[Number(Date.now() % 3)] as any]).zqm;"
+    ));
 }
 
 /// (d') A key of the object `Object.getOwnPropertyDescriptors` makes
 /// (20.1.2.9: one property per own key) reads it.
 #[test]
 fn protokey_descriptors_keys_read_prototype() {
-    assert!(holds_prototype("for (const k in Object.getOwnPropertyDescriptors(any_a)) h.f = (any_a[k]).zqm;"));
+    assert!(holds_prototype(
+        "for (const k in Object.getOwnPropertyDescriptors(any_a)) h.f = (any_a[k]).zqm;"
+    ));
     assert!(holds_prototype("for (const k of Object.keys(Object.getOwnPropertyDescriptors(any_a))) h.f = (any_a[k]).zqm;"));
 }
 
@@ -124,10 +140,12 @@ fn protokey_reflective_key_joined_with_unknown_reads_prototype() {
 /// so `h.f` takes what the loop stores.
 #[test]
 fn protokey_reflective_loop_key_store_writes_every_key() {
-    let (kind, dump) = holder_kind(
-        "for (const k of Object.getOwnPropertyNames(any_a)) (h as any)[k] = () => 1;",
+    let (kind, dump) =
+        holder_kind("for (const k of Object.getOwnPropertyNames(any_a)) (h as any)[k] = () => 1;");
+    assert!(
+        kind.contains("fn"),
+        "h.f may hold the closure: {kind}\n{dump}"
     );
-    assert!(kind.contains("fn"), "h.f may hold the closure: {kind}\n{dump}");
 }
 
 #[test]
@@ -150,9 +168,10 @@ fn generated_substring_reaches_prototype_method_result() {
         let facts = facts_of(&src);
         assert!(!facts.stats.widened && !facts.stats.aborted);
         let dump = facts.dump_text();
-        let site = dump.lines().find(|line| {
-            line.starts_with("S ") && line.contains(" .m call=1 ")
-        }).expect("dispatch site");
+        let site = dump
+            .lines()
+            .find(|line| line.starts_with("S ") && line.contains(" .m call=1 "))
+            .expect("dispatch site");
         assert!(
             site.contains("B::m") && site.contains("X::m"),
             "{key} excludes the concrete target at {site}"
@@ -167,6 +186,9 @@ fn protokey_string_arm_survives_mixed_keys() {
         r#"Date.now() ? "pro" + "totype" : String(Date.now())"#,
         r#"Date.now() ? 3 : "proto" + "type""#,
     ] {
-        assert!(holds_prototype(&format!("const k = {key}; h.f = any_a[k].zqm;")), "{key}");
+        assert!(
+            holds_prototype(&format!("const k = {key}; h.f = any_a[k].zqm;")),
+            "{key}"
+        );
     }
 }

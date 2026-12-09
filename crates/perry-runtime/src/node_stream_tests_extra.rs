@@ -1555,8 +1555,11 @@ fn listener_store_follows_the_programs_events_object_and_key() {
     };
     assert_eq!(socket_slot(), TAG_UNDEFINED);
     let emitter = scope.root_nanbox_f64(js_event_emitter_object_new(undef));
-    crate::runtime_state_key!(b"_events").write_value(emitter.get_nanbox_f64(), req.get_nanbox_f64());
-    let cb = scope.root_nanbox_f64(box_pointer(js_closure_alloc(crate::fn_info!(noop_listener, 0), 0).cast()));
+    crate::runtime_state_key!(b"_events")
+        .write_value(emitter.get_nanbox_f64(), req.get_nanbox_f64());
+    let cb = scope.root_nanbox_f64(box_pointer(
+        js_closure_alloc(crate::fn_info!(noop_listener, 0), 0).cast(),
+    ));
     let event = scope.root_nanbox_f64(string_value("socket"));
     let register = |listener: f64| {
         js_node_stream_method_on(
@@ -1566,10 +1569,17 @@ fn listener_store_follows_the_programs_events_object_and_key() {
         );
     };
     register(cb.get_nanbox_f64());
-    assert_eq!(crate::runtime_state_key!(b"socket").read_value(req.get_nanbox_f64()).to_bits(), cb.get_nanbox_u64());
+    assert_eq!(
+        crate::runtime_state_key!(b"socket")
+            .read_value(req.get_nanbox_f64())
+            .to_bits(),
+        cb.get_nanbox_u64()
+    );
     assert_eq!(socket_slot(), cb.get_nanbox_u64());
 
-    let next = scope.root_nanbox_f64(box_pointer(js_closure_alloc(crate::fn_info!(noop_listener, 0), 0).cast()));
+    let next = scope.root_nanbox_f64(box_pointer(
+        js_closure_alloc(crate::fn_info!(noop_listener, 0), 0).cast(),
+    ));
     let socket_list = || {
         let value = f64::from_bits(socket_slot());
         assert_eq!(crate::array::js_array_is_array(value).to_bits(), TAG_TRUE);
@@ -1577,12 +1587,21 @@ fn listener_store_follows_the_programs_events_object_and_key() {
     };
     register(next.get_nanbox_f64());
     assert_eq!(crate::array::js_array_length(socket_list()), 2);
-    assert_eq!(crate::array::js_array_get_f64(socket_list(), 0).to_bits(), cb.get_nanbox_u64());
-    assert_eq!(crate::array::js_array_get_f64(socket_list(), 1).to_bits(), next.get_nanbox_u64());
+    assert_eq!(
+        crate::array::js_array_get_f64(socket_list(), 0).to_bits(),
+        cb.get_nanbox_u64()
+    );
+    assert_eq!(
+        crate::array::js_array_get_f64(socket_list(), 1).to_bits(),
+        next.get_nanbox_u64()
+    );
 
     register(cb.get_nanbox_f64());
     assert_eq!(crate::array::js_array_length(socket_list()), 3);
-    assert_eq!(crate::array::js_array_get_f64(socket_list(), 2).to_bits(), cb.get_nanbox_u64());
+    assert_eq!(
+        crate::array::js_array_get_f64(socket_list(), 2).to_bits(),
+        cb.get_nanbox_u64()
+    );
 }
 
 #[test]
@@ -1594,11 +1613,14 @@ fn readable_reinitialization_fills_an_incoming_message_hook() {
     let req = scope.root_nanbox_f64(unsafe { http::js_node_http_incoming_message_create(undef) });
     unsafe { http::js_node_http_incoming_message_init(req.get_nanbox_f64(), undef) };
     let own_read = || unsafe {
-        crate::runtime_state_key!(b"_read").read_own(object_ptr_from_value(req.get_nanbox_f64()).unwrap())
+        crate::runtime_state_key!(b"_read")
+            .read_own(object_ptr_from_value(req.get_nanbox_f64()).unwrap())
     };
     assert!(own_read().is_none());
     let opts = scope.root_nanbox_f64(box_pointer(crate::object::js_object_alloc_plain(1).cast()));
-    let cb = scope.root_nanbox_f64(box_pointer(js_closure_alloc(crate::fn_info!(noop_listener, 0), 0).cast()));
+    let cb = scope.root_nanbox_f64(box_pointer(
+        js_closure_alloc(crate::fn_info!(noop_listener, 0), 0).cast(),
+    ));
     crate::runtime_state_key!(b"read").write_value(opts.get_nanbox_f64(), cb.get_nanbox_f64());
     js_node_stream_readable_subclass_init(req.get_nanbox_f64(), opts.get_nanbox_f64());
     assert_eq!(own_read().map(f64::to_bits), Some(cb.get_nanbox_u64()));
@@ -1614,7 +1636,9 @@ fn listener_pair_carries_the_emitting_key_and_grows_in_place() {
     let emitter = scope.root_nanbox_f64(js_event_emitter_object_new(undef));
     let event = scope.root_nanbox_f64(string_value("x"));
     let listener = || {
-        scope.root_nanbox_f64(box_pointer(js_closure_alloc(crate::fn_info!(noop_listener, 0), 0).cast()))
+        scope.root_nanbox_f64(box_pointer(
+            js_closure_alloc(crate::fn_info!(noop_listener, 0), 0).cast(),
+        ))
     };
     let (a, b, c) = (listener(), listener(), listener());
     let register = |l: f64| {
@@ -1640,13 +1664,82 @@ fn listener_pair_carries_the_emitting_key_and_grows_in_place() {
     assert_eq!(crate::array::js_array_is_array(pair).to_bits(), TAG_TRUE);
     let arr = raw_ptr_from_value(pair) as *const crate::array::ArrayHeader;
     assert_eq!(crate::array::js_array_length(arr), 2);
-    assert_eq!(crate::array::js_array_get_f64(arr, 0).to_bits(), a.get_nanbox_u64());
-    assert_eq!(crate::array::js_array_get_f64(arr, 1).to_bits(), b.get_nanbox_u64());
-    assert_eq!(crate::runtime_state_key::read_computed(pair, k_emitting()), 0.0);
+    assert_eq!(
+        crate::array::js_array_get_f64(arr, 0).to_bits(),
+        a.get_nanbox_u64()
+    );
+    assert_eq!(
+        crate::array::js_array_get_f64(arr, 1).to_bits(),
+        b.get_nanbox_u64()
+    );
+    assert_eq!(
+        crate::runtime_state_key::read_computed(pair, k_emitting()),
+        0.0
+    );
     register(c.get_nanbox_f64());
     let grown = list();
     let arr = raw_ptr_from_value(grown) as *const crate::array::ArrayHeader;
     assert_eq!(crate::array::js_array_length(arr), 3);
-    assert_eq!(crate::array::js_array_get_f64(arr, 2).to_bits(), c.get_nanbox_u64());
-    assert_eq!(crate::runtime_state_key::read_computed(grown, k_emitting()), 0.0);
+    assert_eq!(
+        crate::array::js_array_get_f64(arr, 2).to_bits(),
+        c.get_nanbox_u64()
+    );
+    assert_eq!(
+        crate::runtime_state_key::read_computed(grown, k_emitting()),
+        0.0
+    );
 }
+/// node's `list.push(listener)` on a real Array list: the append may move the
+/// Array head (a copy plus a forwarding header). The list keeps its identity,
+/// and the own slot of `_events` that held the old head now holds the new
+/// one (`heal_moved_list`), so `_events[type]` is no stale forwarded head.
+#[test]
+fn a_listener_list_whose_push_moved_its_head_is_healed_in_the_event_map() {
+    crate::gc::initialize_runtime_fixture();
+    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let undef = f64::from_bits(TAG_UNDEFINED);
+    let emitter = scope.root_nanbox_f64(js_event_emitter_object_new(undef));
+    let event = scope.root_nanbox_f64(string_value("x"));
+    let register = || {
+        let l = scope.root_nanbox_f64(box_pointer(
+            js_closure_alloc(crate::fn_info!(noop_listener, 0), 0).cast(),
+        ));
+        js_node_stream_method_on(
+            raw_ptr_from_value(emitter.get_nanbox_f64()) as i64,
+            event.get_nanbox_f64(),
+            l.get_nanbox_f64(),
+        );
+    };
+    let held = || {
+        let events = crate::runtime_state_key!(b"_events").read_value(emitter.get_nanbox_f64());
+        crate::runtime_state_key::read_computed(events, event.get_nanbox_f64())
+    };
+    register();
+    register();
+    // Below the default limit of 10: no leak warning.
+    let mut moved = false;
+    for count in 3..=9u32 {
+        let before = scope.root_nanbox_f64(held());
+        let old = raw_ptr_from_value(before.get_nanbox_f64()) as *const crate::array::ArrayHeader;
+        register();
+        let now = raw_ptr_from_value(held()) as *const crate::array::ArrayHeader;
+        let live = crate::array::clean_arr_ptr(old);
+        assert_eq!(
+            now, live,
+            "_events[type] holds the live head of the one list"
+        );
+        assert_eq!(crate::array::js_array_length(now), count);
+        if live != old {
+            moved = true;
+            break;
+        }
+    }
+    assert!(
+        moved,
+        "a push moved the list head (unit tests grow by copy)"
+    );
+}
+
+#[path = "node_stream_event_emitter/listener_array_tests.rs"]
+mod listener_array_tests;

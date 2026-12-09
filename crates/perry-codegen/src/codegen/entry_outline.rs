@@ -1265,6 +1265,7 @@ fn chunk_statements(
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }));
     }
 
@@ -1324,7 +1325,8 @@ mod tests {
     use perry_hir::{Expr, Module, Stmt};
 
     fn let_stmt(id: u32, name: &str, init: Expr) -> Stmt {
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id,
             name: name.to_string(),
@@ -1764,6 +1766,7 @@ mod tests {
             args: vec![],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }
     }
 

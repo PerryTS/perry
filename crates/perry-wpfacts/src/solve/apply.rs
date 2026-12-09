@@ -73,7 +73,12 @@ impl Model {
             Cons::StoreOut { .. } | Cons::ContractThis { .. } | Cons::OverrideThis { .. } => {
                 self.apply_store_out(c, toks, prim)
             }
-            Cons::Guard { .. }
+            Cons::GreaterThan { .. }
+            | Cons::IntegerEqual { .. }
+            | Cons::SameObject { .. }
+            | Cons::ProxyArmTarget { .. }
+            | Cons::DeclaredArm { .. }
+            | Cons::Guard { .. }
             | Cons::RecordEntry { .. }
             | Cons::SpreadOther { .. }
             | Cons::SpreadForeign { .. }
@@ -121,6 +126,7 @@ impl Model {
             | Cons::StoreTopProto { .. }
             | Cons::Super { .. }
             | Cons::SuperFrom { .. }
+            | Cons::ReflectRecv { .. }
             | Cons::HolderStep { .. }
             | Cons::VisitHolders { .. }
             | Cons::VisitStop { .. } => self.apply_proto_chain(c, toks),
@@ -191,8 +197,9 @@ impl Model {
             | Cons::JsonCopy { .. }
             | Cons::SpreadFrom { .. }
             | Cons::OwnComputedKey { .. }
-            | Cons::ProtoKeySet { .. }
+            | Cons::OwnProtoKey { .. }
             | Cons::NativeThis { .. } => self.apply_args(n, c, toks, prim),
+            Cons::WalkLive => self.walk_live(n),
             Cons::ThisInst { .. }
             | Cons::ProxyCallee { .. }
             | Cons::BuiltinCallee { .. }

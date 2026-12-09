@@ -63,7 +63,10 @@ impl Model {
                     }
                     let parent_key = self.unshadowed_chain_key(q, key);
                     if parent_key != Some(key) {
-                        self.stopped_shared.entry(q).or_default().push((key, dst, builtin));
+                        self.stopped_shared
+                            .entry(q)
+                            .or_default()
+                            .push((key, dst, builtin));
                     }
                     let Some(key) = parent_key else { continue };
                     if builtins::chain_link(self, of, q) != q {
@@ -152,6 +155,28 @@ impl Model {
             Cons::SuperFrom { recv, key, act } => {
                 for &start in toks {
                     self.cons(recv, Cons::Super { start, key, act });
+                }
+            }
+            // 28.1.5 step 3: target.[[Get]]( key, Receiver ), one forward
+            // per receiver token (a Proxy target runs its own [[Get]] with
+            // that Receiver, `proxy_get_r`).
+            Cons::ReflectRecv {
+                target,
+                idx,
+                dst,
+                region,
+            } => {
+                for &recv in toks {
+                    self.cons(
+                        target,
+                        Cons::FwdLoad {
+                            key: Key::any(),
+                            idx,
+                            dst,
+                            recv,
+                            region,
+                        },
+                    );
                 }
             }
             Cons::HolderStep { key, pass, stop } => {

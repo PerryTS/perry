@@ -18,7 +18,8 @@ const V: u32 = 13;
 const TABLE: u32 = 20;
 
 fn local(id: u32, name: &str) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -151,7 +152,8 @@ fn specialized_clone_ir(
     let mut module = Module::new(file);
     module.functions.push(function);
     module.init.extend([
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: TABLE,
             name: "table".to_string(),
@@ -167,6 +169,7 @@ fn specialized_clone_ir(
                 .collect(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ]);
     let opts = CompileOptions {

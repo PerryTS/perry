@@ -164,7 +164,9 @@ pub(crate) fn value_store(_kind: ExoticKind, addr: usize, key: &str, bits: u64) 
     expando_store(addr, key, bits);
     #[cfg(feature = "native-host-objects")]
     if _kind == ExoticKind::Error && crate::gc::host_active() {
-        unsafe { crate::error::forget_builtin_payload(addr as *mut _, key); }
+        unsafe {
+            crate::error::forget_builtin_payload(addr as *mut _, key);
+        }
     }
 }
 

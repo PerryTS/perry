@@ -13,20 +13,26 @@ impl<'a> Gen<'a> {
         right: &Expr,
     ) -> NodeId {
         match op {
-            // BOOLVAL: `typeof o == "undefined"` compares two Strings, as
-            // `===` does (7.2.14 step 1).
+            // BOOLVAL: `typeof o == "undefined"` (`"symbol"`) compares two
+            // Strings, as `===` does (7.2.14 step 1).
             CompareOp::Eq | CompareOp::Ne | CompareOp::LooseEq | CompareOp::LooseNe
                 if matches!(op, CompareOp::Eq | CompareOp::Ne)
-                    || bool_value::typeof_vs_undefined(left, right) =>
+                    || bool_value::typeof_decided(left, right).is_some() =>
             {
                 // `===` / `!==` (IsStrictlyEqual) runs no protocol; it
                 // compares objects by identity. Against a primitive
                 // literal it is a presence test, no identity.
                 // `-0 === 0`: the compare absorbs the sign (`zero_sign`).
                 let l = self.expr_zs(fx, left);
-                let lo = self.typeof_operand.take().filter(|_| matches!(left, Expr::TypeOf(_)));
+                let lo = self
+                    .typeof_operand
+                    .take()
+                    .filter(|_| matches!(left, Expr::TypeOf(_)));
                 let r = self.expr_zs(fx, right);
-                let ro = self.typeof_operand.take().filter(|_| matches!(right, Expr::TypeOf(_)));
+                let ro = self
+                    .typeof_operand
+                    .take()
+                    .filter(|_| matches!(right, Expr::TypeOf(_)));
                 self.raise_on(l);
                 self.raise_on(r);
                 if !primitive_literal(left) && !primitive_literal(right) {
@@ -34,7 +40,7 @@ impl<'a> Gen<'a> {
                     self.m.identity(r, IdentityRoute::StrictEq);
                 }
                 self.equality_demand(left, right, l, r);
-                match self.typeof_undefined_value(op, left, right, lo.or(ro)) {
+                match self.typeof_decided_value(op, left, right, lo.or(ro)) {
                     Some(b) => b,
                     None => self.prim_node(prim::BOOL),
                 }
@@ -76,12 +82,13 @@ impl<'a> Gen<'a> {
         let r = self.m.reason(why);
         for o in operands {
             let v = self.expr(fx, o);
+            let ext = self.sync_region();
             self.m.cons(
                 v,
                 Cons::Implicit {
                     reason: r,
                     proto: Protocol::ToPrimitive,
-                    region: self.m.thrown,
+                    region: ext,
                 },
             );
             self.m.identity(v, route);

@@ -425,27 +425,6 @@ pub(crate) fn generator_resume(
     let executing = control(ctx, &rec, 3);
     ctx.block()
         .store(I64, crate::nanbox::TAG_FALSE_I64, &executing);
-    // A string the record may append to in place is aliased by the loop
-    // variable: demote a uniquely owned one, as the runtime boundary does.
-    let bits = ctx.block().bitcast_double_to_i64(&result);
-    let tag = ctx.block().and(
-        I64,
-        &bits,
-        &crate::nanbox::i64_literal(crate::nanbox::TAG_MASK),
-    );
-    let is_str = ctx
-        .block()
-        .icmp_eq(I64, &tag, crate::nanbox::STRING_TAG_I64);
-    let str_idx = ctx.new_block("gen.str");
-    let kind_idx = ctx.new_block("gen.kind");
-    let (str_label, kind_label) = (ctx.block_label(str_idx), ctx.block_label(kind_idx));
-    ctx.block().cond_br(&is_str, &str_label, &kind_label);
-    ctx.current_block = str_idx;
-    let ptr = ctx.block().and(I64, &bits, crate::nanbox::POINTER_MASK_I64);
-    ctx.block().call_void("js_string_addref", &[(I64, &ptr)]);
-    ctx.block().br(&kind_label);
-
-    ctx.current_block = kind_idx;
     let kind_ptr = control(ctx, &rec, 4);
     let kind = ctx.block().load(DOUBLE, &kind_ptr);
     let yielded = ctx.block().fcmp("oeq", &kind, "0.0");

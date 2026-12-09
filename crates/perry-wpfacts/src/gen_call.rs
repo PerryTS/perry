@@ -1,8 +1,8 @@
 //! Constraint generation, part 3: calls, closures, `new`, `super`, class
 //! environments and runtime externs (`ExternFuncRef js_*`).
 
-use crate::r#gen::{Fx, Gen, ReadSite};
 use crate::model::*;
+use crate::r#gen::{Fx, Gen, ReadSite};
 use perry_hir::{Expr, Stmt};
 
 mod class_binding;
@@ -233,7 +233,14 @@ impl<'a> Gen<'a> {
                     }
                     Key::Any(_) => {
                         let shape = self.key_shape(fx.module, key);
-                        self.m.cons(o, Cons::IdxMCall { idx: i, call, shape });
+                        self.m.cons(
+                            o,
+                            Cons::IdxMCall {
+                                idx: i,
+                                call,
+                                shape,
+                            },
+                        );
                     }
                 }
                 self.raise_on(o);
@@ -375,7 +382,7 @@ impl<'a> Gen<'a> {
             }
             Expr::IndexGet { object, index, .. } => {
                 let o = self.expr(fx, object);
-                let i = self.expr(fx, index);
+                let i = self.index_key_node(fx, index);
                 self.to_property_key(i);
                 let key = self.read_key(fx.module, index);
                 let idx = self.for_in_key_of(fx.module, index).unwrap_or(i);
@@ -463,7 +470,9 @@ impl<'a> Gen<'a> {
                     _ => false,
                 };
                 let c = if foreign {
-                    let Expr::ExternFuncRef { name, .. } = callee else { unreachable!() };
+                    let Expr::ExternFuncRef { name, .. } = callee else {
+                        unreachable!()
+                    };
                     self.m.top_val(&format!("runtime extern value {name}"))
                 } else {
                     self.expr(fx, callee)
@@ -813,6 +822,8 @@ impl<'a> Gen<'a> {
         let packet_read_start = self.read_sites.len();
         #[cfg(test)]
         self.m.packet_declarations(body);
+        // Rule WEB: the body's webs before its parameters are walked.
+        self.webs_enter(cfx.module, params, body);
         self.params(cfx, params);
         self.step_register(cfx.module, params, body);
         if *is_generator {
@@ -828,6 +839,7 @@ impl<'a> Gen<'a> {
             self.m.add_prim(ret, prim::UNDEF);
         }
         self.narrow_exit_body(scope);
+        self.webs_exit();
         self.own_helper_finish(f, own);
         #[cfg(test)]
         {
@@ -1187,7 +1199,15 @@ impl<'a> Gen<'a> {
                 if name == "js_object_literal_set_computed" {
                     if let Some(k) = arg(1) {
                         let k = self.prop_key_of.get(&k).copied().unwrap_or(k);
-                        self.m.cons(o, Cons::OwnComputedKey { key: k, val: v });
+                        let this = crate::model::NO_NODE;
+                        self.m.cons(
+                            o,
+                            Cons::OwnComputedKey {
+                                key: k,
+                                val: v,
+                                this,
+                            },
+                        );
                     }
                 }
                 // Method closures see the object as `this`.
@@ -1365,12 +1385,13 @@ impl<'a> Gen<'a> {
             | "js_set_compaction_epoch" => {
                 let r = self.m.reason("ToPrimitive in runtime helper");
                 for a in &args {
+                    let ext = self.sync_region();
                     self.m.cons(
                         *a,
                         Cons::Implicit {
                             reason: r,
                             proto: Protocol::ToPrimitive,
-                            region: self.m.thrown,
+                            region: ext,
                         },
                     );
                 }
@@ -1523,7 +1544,8 @@ impl<'a> Gen<'a> {
                 };
                 // Under a rule T5 test (`gen/narrow.rs`): the global object
                 // as the test narrowed it.
-                let narrowed = self.narrowed_read(fx.module, crate::r#gen::narrow::GLOBAL_LOCAL);
+                let narrowed =
+                    self.narrowed_read(fx.module, crate::r#gen::narrow::GLOBAL_LOCAL, None);
                 let recv = narrowed.unwrap_or_else(|| {
                     let t = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                     self.tok_node(t)

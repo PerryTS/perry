@@ -26,7 +26,8 @@ fn scanner_ir_with(receiver_type: Type, prelude: Vec<Stmt>) -> String {
         body: prelude
             .into_iter()
             .chain([Stmt::For {
-                init: Some(Box::new(Stmt::Let { lexical: false,
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 2,
                     name: "i".into(),
@@ -56,6 +57,7 @@ fn scanner_ir_with(receiver_type: Type, prelude: Vec<Stmt>) -> String {
                     args: vec![Expr::LocalGet(2)],
                     type_args: vec![],
                     byte_offset: 0,
+                    callee_text: None,
                 })],
             }])
             .collect(),

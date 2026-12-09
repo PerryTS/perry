@@ -46,7 +46,6 @@ thread_local! {
     static D_EXISTING: Cell<Option<Birth>> = const { Cell::new(None) };
     static T_EXISTING: Cell<Option<Birth>> = const { Cell::new(None) };
     static P_EXISTING: Cell<Option<Birth>> = const { Cell::new(None) };
-    static E_EXISTING: Cell<Option<Birth>> = const { Cell::new(None) };
 }
 /// Claim the shape word every birth memo names (full-trace recompute).
 pub(crate) fn note_birth_carriers() {
@@ -56,7 +55,6 @@ pub(crate) fn note_birth_carriers() {
         &D_EXISTING,
         &T_EXISTING,
         &P_EXISTING,
-        &E_EXISTING,
     ] {
         if let Some(b) = site.with(Cell::get) {
             crate::object::shape_carriers::note_shape_id(b.shape);
@@ -400,15 +398,6 @@ pub(super) fn finish_existing(stream: f64, proof: Option<Input>, kind: Kind) {
         remember(existing(kind), proof, stream);
     }
 }
-pub(super) fn begin_emitter(stream: f64, opts: f64) -> Option<Input> {
-    begin(&E_EXISTING, stream, opts)
-}
-pub(super) fn finish_emitter(stream: f64, proof: Option<Input>) {
-    if let Some(proof) = proof {
-        remember(&E_EXISTING, proof, stream);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -474,26 +463,32 @@ mod tests {
             for callable_first in [true, false] {
                 let scope = crate::gc::RuntimeHandleScope::new();
                 let opts = scope.root_raw_mut_ptr(crate::object::js_object_alloc_plain(1));
-                let getter = scope.root_raw_mut_ptr(js_closure_alloc(crate::fn_info!(get_read, 0), 1));
+                let getter =
+                    scope.root_raw_mut_ptr(js_closure_alloc(crate::fn_info!(get_read, 0), 1));
                 getter.with_mut_ptr(|g| {
-                    crate::closure::js_closure_set_capture_f64(g, 0, u8::from(callable_first) as f64)
+                    crate::closure::js_closure_set_capture_f64(
+                        g,
+                        0,
+                        u8::from(callable_first) as f64,
+                    )
                 });
                 crate::object::install_fresh_accessor_property(
                     opts.get_raw_mut_ptr::<crate::object::ObjectHeader>() as usize,
                     "read".to_owned(),
                     crate::object::AccessorDescriptor {
-                        get: box_pointer(getter.get_raw_mut_ptr::<ClosureHeader>().cast()).to_bits(),
+                        get: box_pointer(getter.get_raw_mut_ptr::<ClosureHeader>().cast())
+                            .to_bits(),
                         set: 0,
                     },
                     crate::object::PropertyAttrs::new(true, true, true),
                 );
                 GETS.with(|n| n.set(0));
-                let stream = new(opts.with_mut_ptr(|obj: *mut crate::object::ObjectHeader| {
-                    box_pointer(obj.cast())
-                }));
+                let stream = new(opts
+                    .with_mut_ptr(|obj: *mut crate::object::ObjectHeader| box_pointer(obj.cast())));
                 assert_eq!(GETS.with(Cell::get), if callable_first { 2 } else { 1 });
                 let stored = unsafe {
-                    crate::runtime_state_key!(b"_read").read_own(object_ptr_from_value(stream).unwrap())
+                    crate::runtime_state_key!(b"_read")
+                        .read_own(object_ptr_from_value(stream).unwrap())
                 };
                 assert_eq!(stored, callable_first.then_some(42.0));
             }

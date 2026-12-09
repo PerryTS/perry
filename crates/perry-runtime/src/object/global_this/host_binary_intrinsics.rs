@@ -551,7 +551,12 @@ pub extern "C" fn perry_host_binary_constructor_new_v1(
             false,
             true,
         );
-        kinds::install_members(kind, ctor.get_nanbox_u64(), proto.get_nanbox_u64(), fp.get_nanbox_u64());
+        kinds::install_members(
+            kind,
+            ctor.get_nanbox_u64(),
+            proto.get_nanbox_u64(),
+            fp.get_nanbox_u64(),
+        );
         if kind == 0 || kind == 2 {
             let getter = scope.root_nanbox_f64(factory_function(
                 "get [Symbol.species]",

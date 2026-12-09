@@ -58,7 +58,14 @@ pub fn module_instance_require(m: &mut Model, call: CallId, recv: NodeId) {
     for k in ["filename", "id"] {
         let key = Key::Named(m.atom(k));
         let dst = m.node_l("module-require-base");
-        m.cons(recv, Cons::Load { key, dst, region: m.thrown });
+        m.cons(
+            recv,
+            Cons::Load {
+                key,
+                dst,
+                region: m.thrown,
+            },
+        );
     }
     let err = m.runtime_error();
     m.add_tok(m.calls[call as usize].region, err);
@@ -95,8 +102,10 @@ pub fn call_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
             if !function_ctor_runs_code(m, call, 0, false) {
                 return;
             }
-            set_dyn_eval(m, "E14 Function(...) call");
-            unknown_method(m, call, "E14 dynamic code");
+            if !dynamic_function(m, call, 0, "E14 Function(...) call") {
+                set_dyn_eval(m, "E14 Function(...) call");
+                unknown_method(m, call, "E14 dynamic code");
+            }
         }
         BuiltinNs::ObjectProtoMethod => object_proto_method_call(m, call),
         BuiltinNs::ObjectProtoOwn(own) => object_proto_own_call(m, own, call),

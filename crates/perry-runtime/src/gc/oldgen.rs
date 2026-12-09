@@ -955,12 +955,15 @@ fn legacy_sweep_with_age_bump_and_old_reclaim_targets(
                         )
                     {
                         (*header).gc_flags =
-                            (flags | GC_FLAG_TENURED) & !GC_FLAG_HAS_SURVIVED & !GC_FLAG_MARKED; crate::gc::mark_state::clear_marked(header);
+                            (flags | GC_FLAG_TENURED) & !GC_FLAG_HAS_SURVIVED & !GC_FLAG_MARKED;
+                        crate::gc::mark_state::clear_marked(header);
                     } else {
-                        (*header).gc_flags = (flags | GC_FLAG_HAS_SURVIVED) & !GC_FLAG_MARKED; crate::gc::mark_state::clear_marked(header);
+                        (*header).gc_flags = (flags | GC_FLAG_HAS_SURVIVED) & !GC_FLAG_MARKED;
+                        crate::gc::mark_state::clear_marked(header);
                     }
                 } else {
-                    (*header).gc_flags = flags & !GC_FLAG_MARKED; crate::gc::mark_state::clear_marked(header);
+                    (*header).gc_flags = flags & !GC_FLAG_MARKED;
+                    crate::gc::mark_state::clear_marked(header);
                 }
                 return;
             }
@@ -1000,7 +1003,8 @@ fn legacy_sweep_with_age_bump_and_old_reclaim_targets(
                     if block_idx < block_has_live.len() {
                         block_has_live[block_idx] = true;
                     }
-                    (*header).gc_flags = flags & !GC_FLAG_MARKED; crate::gc::mark_state::clear_marked(header);
+                    (*header).gc_flags = flags & !GC_FLAG_MARKED;
+                    crate::gc::mark_state::clear_marked(header);
                 } else {
                     let total_size = (*header).size as usize;
                     let dead_old = block_idx >= old_block_start;
@@ -1018,7 +1022,8 @@ fn legacy_sweep_with_age_bump_and_old_reclaim_targets(
                     if reclaim_dead_old_blocks && dead_old {
                         invalidate_dead_old_arena_header(header, total_size);
                     } else {
-                        (*header).gc_flags = flags & !(GC_FLAG_FORWARDED | GC_FLAG_MARKED); crate::gc::mark_state::clear_marked(header);
+                        (*header).gc_flags = flags & !(GC_FLAG_FORWARDED | GC_FLAG_MARKED);
+                        crate::gc::mark_state::clear_marked(header);
                     }
                 }
                 return;
@@ -1074,12 +1079,15 @@ fn legacy_sweep_with_age_bump_and_old_reclaim_targets(
                         )
                     {
                         (*header).gc_flags =
-                            (flags | GC_FLAG_TENURED) & !GC_FLAG_HAS_SURVIVED & !GC_FLAG_MARKED; crate::gc::mark_state::clear_marked(header);
+                            (flags | GC_FLAG_TENURED) & !GC_FLAG_HAS_SURVIVED & !GC_FLAG_MARKED;
+                        crate::gc::mark_state::clear_marked(header);
                     } else {
-                        (*header).gc_flags = (flags | GC_FLAG_HAS_SURVIVED) & !GC_FLAG_MARKED; crate::gc::mark_state::clear_marked(header);
+                        (*header).gc_flags = (flags | GC_FLAG_HAS_SURVIVED) & !GC_FLAG_MARKED;
+                        crate::gc::mark_state::clear_marked(header);
                     }
                 } else {
-                    (*header).gc_flags = flags & !GC_FLAG_MARKED; crate::gc::mark_state::clear_marked(header);
+                    (*header).gc_flags = flags & !GC_FLAG_MARKED;
+                    crate::gc::mark_state::clear_marked(header);
                 }
             }
         }
@@ -1269,7 +1277,8 @@ impl IncrementalSweepState {
             full_trace,
             synchronous_full_trace,
         );
-        self.arena.note_full_dead_owners_pruned(synchronous_full_trace);
+        self.arena
+            .note_full_dead_owners_pruned(synchronous_full_trace);
         // #7539: lazy JSON arrays own their tape bytes outside the GC heap.
         // The copying minor has its own from-space pass; this covers the
         // non-copying cycles, including a dead owner sitting in the ACTIVE
@@ -1383,6 +1392,11 @@ impl IncrementalSweepState {
     pub(super) fn stats(&self) -> SweepTraceStats {
         self.stats
     }
+
+    /// See [`SweepBirthWindow`]. Read once the sweep is done.
+    pub(super) fn birth_window(&self) -> SweepBirthWindow {
+        self.arena.birth_window()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1401,6 +1415,7 @@ mod sweep_objects;
 use super::heap_generation::{HeapChange, HeapChangeKind};
 use sweep_cleanup::*;
 use sweep_objects::ArenaSweepObjectsState;
+pub(in crate::gc) use sweep_objects::SweepBirthWindow;
 
 fn add_reset_stats(
     lhs: crate::arena::ArenaResetStats,

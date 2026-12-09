@@ -489,6 +489,7 @@ pub(super) fn try_local_array_methods(
                                     args,
                                     type_args: vec![],
                                     byte_offset: crate::lower::call_token(call),
+                                    callee_text: None,
                                 }));
                             }
                             "pop" => {

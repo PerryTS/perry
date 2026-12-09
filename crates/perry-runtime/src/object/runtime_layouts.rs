@@ -88,6 +88,19 @@ const fn image_bytes<const N: usize>(bytes: &[u8]) -> ImageString<N> {
 // Atom, hash, attribute byte, storage slot (`None`: the key's position).
 pub(crate) type LayoutAtom = (*const StaticAtom, u64, u8, Option<u32>);
 
+/// Does a declared key of `atoms` make its layout carry descriptors
+/// (`layout_desc::layout_key_declares_descriptor`)?
+pub(crate) const fn atoms_declare_descriptor(atoms: &[LayoutAtom]) -> bool {
+    let mut i = 0;
+    while i < atoms.len() {
+        if crate::object::layout_desc::layout_key_declares_descriptor(atoms[i].2) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 #[cfg(any(test, feature = "test-layout-descriptors"))]
 const fn layout_keys<const N: usize>(atoms: [LayoutAtom; N]) -> [PerryLayoutKey; N] {
     let mut keys = [const {
@@ -354,6 +367,15 @@ macro_rules! runtime_layout {
             /// The layout's fixed native word (`perry_abi::native_layout_word`):
             /// sites compare against it as a constant, defined or not.
             pub const WORD: u32 = crate::object::runtime_layouts::runtime_layout_word(stringify!($name));
+            /// The `GcHeader._reserved` facts a birth on this layout carries
+            /// (`layout_birth_facts`), a constant of this declaration: its
+            /// kind, integrity 0 and its keys' attributes.
+            #[allow(dead_code)]
+            pub(crate) const BIRTH_FACTS: u16 = crate::object::layout_desc::layout_birth_facts_of(
+                $kind,
+                0,
+                crate::object::runtime_layouts::atoms_declare_descriptor(ATOMS),
+            );
             #[cfg(any(test, feature = "test-layout-descriptors"))]
             pub(super) static KEYS: [PerryLayoutKey; SLOT_COUNT] =
                 layout_keys([$((std::ptr::addr_of!($atom), $atom.hash, runtime_layout!(@entry_attrs [$($ty)?] $($attrs)?), runtime_layout!(@slot $($slot)?))),*]);
@@ -610,7 +632,8 @@ mod dgram_rinfo {
     runtime_atom!(DGRAM_ATOM_IPV4, "IPv4", "49507634");
     runtime_atom!(DGRAM_ATOM_IPV6, "IPv6", "49507636");
     runtime_layout!(
-        DGRAM_RINFO, untyped,
+        DGRAM_RINFO,
+        untyped,
         0x4447_5249,
         0,
         crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -721,10 +744,7 @@ impl<'a> RuntimeRecordBuilder<'a> {
     /// # Safety
     /// `desc` is registered and its slot count equals the buffer length.
     #[inline(never)]
-    unsafe fn new(
-        desc: *const PerryLayoutDesc,
-        fields: &'a [std::cell::UnsafeCell<f64>],
-    ) -> Self {
+    unsafe fn new(desc: *const PerryLayoutDesc, fields: &'a [std::cell::UnsafeCell<f64>]) -> Self {
         assert_eq!((*desc).slot_count as usize, fields.len());
         let roots = crate::gc::RuntimeHandleScope::new();
         for cell in fields {
@@ -742,7 +762,6 @@ impl<'a> RuntimeRecordBuilder<'a> {
         unsafe {
             *self.fields[slot as usize].get() = f64::from_bits(value.bits());
         }
-        crate::gc::runtime_write_barrier_root_nanbox(value.bits());
     }
 
     #[inline(never)]
@@ -931,7 +950,8 @@ runtime_layout!(URL_SEARCH_PARAMS, untyped, 0x52540003, 0, &raw const URL_SEARCH
 runtime_layout!(URL_COMPONENTS, untyped, 0x52540004, 0, &raw const URL_PROTO_FAMILY, [ATOM_13 => 66, ATOM_14 => 66, ATOM_15 => 66, ATOM_16 => 66, ATOM_17 => 66, ATOM_18 => 66, ATOM_19 => 66, ATOM_20 => 66, ATOM_21 => 66, ATOM_22 => 66, ATOM_23 => 66, ATOM_24 => 66], realm = ["URL"]);
 
 runtime_layout!(
-    ITERATOR_RESULT, untyped,
+    ITERATOR_RESULT,
+    untyped,
     0x52540005,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -947,7 +967,8 @@ runtime_layout!(
 );
 
 runtime_layout!(
-    ITERATOR_RESULT_DONE_FIRST, untyped,
+    ITERATOR_RESULT_DONE_FIRST,
+    untyped,
     0x52540006,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -1023,7 +1044,8 @@ wasm_atom!(ATOM_SYMBOL_ITERATOR);
 // A `RegExp.prototype.exec` result array's named layout (`ArrayHeader.named`):
 // `index`, `input`, `groups`.
 runtime_layout!(
-    REGEX_EXEC_NAMED, untyped,
+    REGEX_EXEC_NAMED,
+    untyped,
     0x52540009,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -1032,7 +1054,8 @@ runtime_layout!(
 );
 // A `d`-flag exec result's named layout: `index`, `input`, `groups`, `indices`.
 runtime_layout!(
-    REGEX_EXEC_INDICES_NAMED, untyped,
+    REGEX_EXEC_INDICES_NAMED,
+    untyped,
     0x5254000A,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -1041,7 +1064,8 @@ runtime_layout!(
 );
 // A `d`-flag `indices` array's named layout: `groups`.
 runtime_layout!(
-    REGEX_INDICES_GROUPS_NAMED, untyped,
+    REGEX_INDICES_GROUPS_NAMED,
+    untyped,
     0x5254000B,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -1050,7 +1074,8 @@ runtime_layout!(
 );
 // Empty array named family; absent iterator slot 0 is the hole marker.
 runtime_layout!(
-    ARRAY_NAMED, untyped,
+    ARRAY_NAMED,
+    untyped,
     0x5254000D,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
@@ -1231,7 +1256,8 @@ static SQLITE_ATOM_4: StaticAtom = StaticAtom {
 };
 wasm_atom!(SQLITE_ATOM_4);
 runtime_layout!(
-    SQLITE_COLUMN_METADATA, untyped,
+    SQLITE_COLUMN_METADATA,
+    untyped,
     0x53514c01,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,

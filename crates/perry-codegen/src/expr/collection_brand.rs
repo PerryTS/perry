@@ -77,7 +77,7 @@ pub(crate) fn needed_unfolded(
 #[derive(Clone, Copy)]
 pub(crate) struct Brand {
     gc_type: &'static str,
-    site_bit: u8,
+    site_bit: u16,
     kind: super::collection_receiver::ConstructedKind,
     what: &'static str,
 }

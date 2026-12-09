@@ -12,7 +12,8 @@ fn append_ir(ty: Type, value: Expr) -> String {
         params: Vec::new(),
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 0,
                 name: "a".to_string(),
@@ -101,11 +102,6 @@ fn values_append_inline_with_their_barrier_and_share_the_runtime_continuation() 
     let block = ir.split_once(label).unwrap().1;
     assert!(block.contains("store double"));
     assert!(block.find("store i16").unwrap() < block.find("store double").unwrap());
-    let string_arm = ir.split("append.string.").last().unwrap();
-    assert!(
-        string_arm.contains("store i32 0"),
-        "store sharing rather than rejecting unique strings"
-    );
     assert!(
         ir.contains("415727871"),
         "the plain guard excludes raw and element-shape layouts"

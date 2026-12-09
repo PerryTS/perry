@@ -119,7 +119,8 @@ fn iterator_next_value_stmts(
 ) -> Vec<Stmt> {
     let (step_id, step_name) = fresh_destruct_local(ctx, Type::Boolean);
     let mut pull_next = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset,
             id: step_id,
             name: step_name,
@@ -213,7 +214,8 @@ pub(crate) fn lower_array_pattern_binding(
     result: &mut Vec<Stmt>,
 ) -> Result<()> {
     let (iter_id, iter_name) = fresh_destruct_local(ctx, Type::Any);
-    result.push(Stmt::Let { lexical: false,
+    result.push(Stmt::Let {
+        lexical: false,
         byte_offset: arr_pat.span.lo.0,
         id: iter_id,
         name: iter_name,
@@ -222,7 +224,8 @@ pub(crate) fn lower_array_pattern_binding(
         init: Some(source.iter_init(iter_id)),
     });
     let (next_id, next_name) = fresh_destruct_local(ctx, Type::Any);
-    result.push(Stmt::Let { lexical: false,
+    result.push(Stmt::Let {
+        lexical: false,
         byte_offset: arr_pat.span.lo.0,
         id: next_id,
         name: next_name,
@@ -231,7 +234,8 @@ pub(crate) fn lower_array_pattern_binding(
         init: Some(source.next_init(iter_id, arr_pat.span.lo.0)),
     });
     let (done_id, done_name) = fresh_destruct_local(ctx, Type::Boolean);
-    result.push(Stmt::Let { lexical: false,
+    result.push(Stmt::Let {
+        lexical: false,
         byte_offset: arr_pat.span.lo.0,
         id: done_id,
         name: done_name,
@@ -247,7 +251,8 @@ pub(crate) fn lower_array_pattern_binding(
             // Elision (`[, x]`) — advance the iterator and discard the value.
             None => {
                 let (value_id, value_name) = fresh_destruct_local(ctx, Type::Any);
-                body.push(Stmt::Let { lexical: false,
+                body.push(Stmt::Let {
+                    lexical: false,
                     byte_offset: arr_pat.span.lo.0,
                     id: value_id,
                     name: value_name,
@@ -273,7 +278,8 @@ pub(crate) fn lower_array_pattern_binding(
                 let mut rest_done_id = done_id;
                 if track_step_failure {
                     let (saved_done_id, rest_done_name) = fresh_destruct_local(ctx, Type::Boolean);
-                    body.push(Stmt::Let { lexical: false,
+                    body.push(Stmt::Let {
+                        lexical: false,
                         byte_offset: arr_pat.span.lo.0,
                         id: saved_done_id,
                         name: rest_done_name,
@@ -313,7 +319,8 @@ pub(crate) fn lower_array_pattern_binding(
             }
             Some(elem_pat) => {
                 let (value_id, value_name) = fresh_destruct_local(ctx, Type::Any);
-                body.push(Stmt::Let { lexical: false,
+                body.push(Stmt::Let {
+                    lexical: false,
                     byte_offset: arr_pat.span.lo.0,
                     id: value_id,
                     name: value_name,
@@ -603,7 +610,8 @@ pub(crate) fn lower_pattern_binding_into(
             if !mutable {
                 ctx.mark_local_immutable(id);
             }
-            result.push(Stmt::Let { lexical: false,
+            result.push(Stmt::Let {
+                lexical: false,
                 byte_offset: pat.span().lo.0,
                 id,
                 name,
@@ -621,7 +629,8 @@ pub(crate) fn lower_pattern_binding_into(
             let tmp_id = ctx.fresh_local();
             let tmp_name = format!("__destruct_{}", tmp_id);
             ctx.locals.push((tmp_name.clone(), tmp_id, Type::Any));
-            result.push(Stmt::Let { lexical: false,
+            result.push(Stmt::Let {
+                lexical: false,
                 byte_offset: pat.span().lo.0,
                 id: tmp_id,
                 name: tmp_name,
@@ -691,7 +700,8 @@ pub(crate) fn lower_pattern_binding_into(
             // The offset is a plain `f64` literal that the default-build codegen
             // arm ignores (it reads `args.first()` only), so emitted output is
             // unchanged when the flag is off.
-            result.push(Stmt::Let { lexical: false,
+            result.push(Stmt::Let {
+                lexical: false,
                 byte_offset: pat.span().lo.0,
                 id: tmp_id,
                 name: tmp_name,
@@ -783,7 +793,8 @@ pub(crate) fn lower_pattern_binding_into(
                                 // are spec'd to evaluate once.
                                 let index_expr = lower_expr(ctx, &computed.expr)?;
                                 let (key_id, key_name) = fresh_destruct_local(ctx, Type::Any);
-                                result.push(Stmt::Let { lexical: false,
+                                result.push(Stmt::Let {
+                                    lexical: false,
                                     byte_offset: pat.span().lo.0,
                                     id: key_id,
                                     name: key_name,
@@ -889,7 +900,8 @@ pub(crate) fn lower_pattern_binding_into(
                             let val_tmp_name = format!("__destruct_{}", val_tmp_id);
                             ctx.locals
                                 .push((val_tmp_name.clone(), val_tmp_id, Type::Any));
-                            result.push(Stmt::Let { lexical: false,
+                            result.push(Stmt::Let {
+                                lexical: false,
                                 byte_offset: pat.span().lo.0,
                                 id: val_tmp_id,
                                 name: val_tmp_name,
@@ -921,7 +933,8 @@ pub(crate) fn lower_pattern_binding_into(
                                 property: name.clone(),
                             }
                         };
-                        result.push(Stmt::Let { lexical: false,
+                        result.push(Stmt::Let {
+                            lexical: false,
                             byte_offset: pat.span().lo.0,
                             id,
                             name,
@@ -953,7 +966,8 @@ pub(crate) fn lower_pattern_binding_into(
                             // from the freshly-cloned rest object never touches the
                             // source.
                             let (rest_id, rest_name) = fresh_destruct_local(ctx, Type::Any);
-                            result.push(Stmt::Let { lexical: false,
+                            result.push(Stmt::Let {
+                                lexical: false,
                                 byte_offset: pat.span().lo.0,
                                 id: rest_id,
                                 name: rest_name,

@@ -84,7 +84,7 @@ fn dataview_get_set_results() {
         // A Number: `length` is on no Number.prototype / Object.prototype
         // member, the read is absent (10.1.8.1): OwnDataOrAbsent.
         ("dv.getInt8(0)", "length", true),
-        ("dv.getBigInt64(0)", "toFixed", false),
+        ("dv.getBigInt64(0)", "toFixed", true),
     ]);
     check(&[
         ("new DataView(new ArrayBuffer(8)).getUint8(w);".into(), true),
@@ -169,7 +169,7 @@ fn number_and_string_statics() {
         ("String.fromCharCode(65)", "length", true),
         ("pick(String.fromCharCode)(65)", "length", true),
         ("String.raw({ raw: [s] } as any)", "length", true),
-        ("String.fromCharCode(65)", "toFixed", false),
+        ("String.fromCharCode(65)", "toFixed", true),
     ]);
     check(&[
         (

@@ -67,29 +67,37 @@ impl Model {
                                 self.with_b(|m| builtins::prim_load(m, recv, key, dst));
                             }
                         }
-                        None if symbol_only_general_key(toks, prim, shape) => match self.known_syms(n) {
-                            // Rule SYM-ID: the named reads, which only add.
-                            Some(atoms) => {
-                                for a in atoms {
-                                    self.with_b(|m| builtins::prim_load(m, recv, Key::Named(a), dst));
+                        None if symbol_only_general_key(toks, prim, shape) => {
+                            match self.known_syms(n) {
+                                // Rule SYM-ID: the named reads, which only add.
+                                Some(atoms) => {
+                                    for a in atoms {
+                                        self.with_b(|m| {
+                                            builtins::prim_load(m, recv, Key::Named(a), dst)
+                                        });
+                                    }
+                                }
+                                None => {
+                                    if self.idx_done.insert((
+                                        n,
+                                        TOP,
+                                        dst,
+                                        crate::model::IDX_PRIM_SYM | recv,
+                                    )) {
+                                        let key = Key::Any(self.any_symbol_shape());
+                                        self.with_b(|m| builtins::prim_load(m, recv, key, dst));
+                                    }
                                 }
                             }
-                            None => if self
-                                .idx_done
-                                .insert((n, TOP, dst, crate::model::IDX_PRIM_SYM | recv))
-                            {
-                                let key = Key::Any(self.any_symbol_shape());
-                                self.with_b(|m| builtins::prim_load(m, recv, key, dst));
-                            }
-                        },
+                        }
                         None => {
-                            if self
-                                .idx_done
-                                .insert((n, TOP, dst, crate::model::IDX_PRIM_GENERAL | recv))
-                            {
-                                self.with_b(|m| {
-                                    builtins::prim_load(m, recv, Key::Any(shape), dst)
-                                });
+                            if self.idx_done.insert((
+                                n,
+                                TOP,
+                                dst,
+                                crate::model::IDX_PRIM_GENERAL | recv,
+                            )) {
+                                self.with_b(|m| builtins::prim_load(m, recv, Key::Any(shape), dst));
                             }
                         }
                     }
@@ -193,7 +201,9 @@ impl Model {
                                 .idx_done
                                 .insert((n, obj, dst, crate::model::IDX_SYM_KEY))
                             {
-                                if self.prov.is_some() && crate::provenance::env("PERRY_FACTS_WHY_SYMREAD").is_some() {
+                                if self.prov.is_some()
+                                    && crate::provenance::env("PERRY_FACTS_WHY_SYMREAD").is_some()
+                                {
                                     eprintln!(
                                         "WHY SYMREAD n{n} [{}|{}] obj=t{obj} dst=n{dst} prim={prim:#x} syms={} work={}",
                                         self.labels.get(n as usize).copied().unwrap_or("?"),
@@ -497,7 +507,8 @@ impl Model {
                         }
                     }
                     None => {
-                        if named && sym_ids.is_none() && self.idx_done.insert((n, obj, call, rule)) {
+                        if named && sym_ids.is_none() && self.idx_done.insert((n, obj, call, rule))
+                        {
                             match obj {
                                 TOP => self.with_native(call, |m, call| {
                                     builtins::prim_method(m, recv_prim, Key::Any(shape), call)
@@ -507,18 +518,22 @@ impl Model {
                         }
                     }
                 }
-                if obj != TOP
-                    && !self.is_marker(obj)
-                    && index_has_numeric_key(prim)
-                    && self.idx_done.insert((n, obj, call, IDX_CALL_NUM_OWN))
-                {
-                    let key = self.elem_key();
-                    self.builtin_field_use(obj, key, ChainAct::Call(call));
-                    // Rule TYPED-ELEM: the callee is an element, a Number
-                    // (BigInt) or `undefined`, no function.
-                    if !self.typed_array_number_key(obj, prim, named) {
-                        let own = self.num_fields(obj);
-                        self.bind_via(own, call, obj);
+                if obj != TOP && !self.is_marker(obj) && index_has_numeric_key(prim) {
+                    let exact = self.exact_index_slot(n, obj);
+                    let tag = if exact.is_some() {
+                        crate::model::IDX_CALL_NUM_EXACT
+                    } else {
+                        IDX_CALL_NUM_OWN
+                    };
+                    if self.idx_done.insert((n, obj, call, tag)) {
+                        let key = self.elem_key();
+                        self.builtin_field_use(obj, key, ChainAct::Call(call));
+                        // An index-exact call reads the same element as an
+                        // indexed load and binds its receiver for the call.
+                        if !self.typed_array_number_key(obj, prim, named) {
+                            let own = exact.unwrap_or_else(|| self.num_fields(obj));
+                            self.bind_via(own, call, obj);
+                        }
                     }
                 }
                 // ToPropertyKey of `true`, `null`, `undefined` is a named key.

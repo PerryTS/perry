@@ -49,7 +49,8 @@ fn ir_labelled(extra: Vec<Stmt>, label: Option<&str>) -> String {
             labelled(
                 label,
                 Stmt::For {
-                    init: Some(Box::new(Stmt::Let { lexical: false,
+                    init: Some(Box::new(Stmt::Let {
+                        lexical: false,
                         byte_offset: 0,
                         id: 2,
                         name: "i".into(),
@@ -156,6 +157,7 @@ fn a_call_in_the_body_keeps_the_ordinary_loop() {
         type_args: vec![],
         byte_offset: 0,
         byte_end: 0,
+        callee_text: None,
     })]);
     assert!(
         !ir.contains("for.byte_view"),

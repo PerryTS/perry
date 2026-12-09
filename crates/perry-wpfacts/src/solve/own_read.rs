@@ -67,7 +67,10 @@ impl Model {
                 let s = self.atoms[a as usize].as_str();
                 (crate::builtins::members::is_index_name(s), s == "length")
             }
-            Key::Any(s) => (self.shape_may_be_numeric(s), self.key_may_name_str(key, "length")),
+            Key::Any(s) => (
+                self.shape_may_be_numeric(s),
+                self.key_may_name_str(key, "length"),
+            ),
         };
         if index {
             self.add_prim(dst, prim::STR);
@@ -352,7 +355,11 @@ impl Model {
                 }
                 _ => "delete".to_string(),
             };
-            eprintln!("perry: wpfacts enumdel tok={} reads={} {why}", self.tok_name(t), reads.len());
+            eprintln!(
+                "perry: wpfacts enumdel tok={} reads={} {why}",
+                self.tok_name(t),
+                reads.len()
+            );
         }
         for e in reads {
             match e {
@@ -411,7 +418,9 @@ impl Model {
         }
         self.enum_lost_reads.entry(t).or_default().push(e);
         let dst = match e {
-            EnumFiled::Idx { dst, .. } | EnumFiled::Chain { dst, .. } | EnumFiled::Key { dst, .. } => dst,
+            EnumFiled::Idx { dst, .. }
+            | EnumFiled::Chain { dst, .. }
+            | EnumFiled::Key { dst, .. } => dst,
         };
         self.add_prim(dst, prim::UNDEF);
         let mut keys: Vec<Atom> = Vec::new();
@@ -637,7 +646,11 @@ impl Model {
             // field notifications, including those on prototype links.
             if self.enum_any_stores.contains(&(o, src, site)) {
                 let proto = self.atom("__proto__");
-                if self.fields.get(&(t, proto)).is_some_and(|&f| self.nodes[f as usize].enum_key) {
+                if self
+                    .fields
+                    .get(&(t, proto))
+                    .is_some_and(|&f| self.nodes[f as usize].enum_key)
+                {
                     self.enum_key_named(o, src, site, proto);
                 }
             } else {
@@ -938,7 +951,15 @@ impl Model {
             return;
         }
         if self.idx_done.insert((idx, t, dst, IDX_OWN_KEY)) {
-            self.cons(idx, Cons::IdxOwnKey { obj: t, dst, shape, region: self.read_region() });
+            self.cons(
+                idx,
+                Cons::IdxOwnKey {
+                    obj: t,
+                    dst,
+                    shape,
+                    region: self.read_region(),
+                },
+            );
         }
     }
 
@@ -993,7 +1014,12 @@ impl Model {
                     let a = self.atom(k);
                     let f = self.field_r(obj, a);
                     self.edge(f, dst);
-                    self.accessor_walk(obj, obj, Key::Named(a), ChainAct::Load(dst, self.read_region()));
+                    self.accessor_walk(
+                        obj,
+                        obj,
+                        Key::Named(a),
+                        ChainAct::Load(dst, self.read_region()),
+                    );
                 }
             }
         }
@@ -1056,7 +1082,7 @@ impl Model {
                 continue;
             }
             self.nodes[n as usize].own_refuted = true;
-            let cs = self.nodes[n as usize].cons.clone();
+            let cs: Vec<_> = self.nodes[n as usize].cons.iter().copied().collect();
             for c in cs {
                 if self.sum_skip(n, &c) {
                     continue;

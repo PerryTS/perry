@@ -522,7 +522,8 @@ mod tests {
         let mut m = Module::new("ctors");
         m.init = vec![
             // var B = function () {}; var C; C = function () {};
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "B".into(),
@@ -532,7 +533,8 @@ mod tests {
             },
             Stmt::Expr(Expr::LocalSet(2, Box::new(closure(22)))),
             // var M = function () {}: only ever called, never constructed.
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "M".into(),
@@ -678,9 +680,11 @@ pub(crate) fn run_arm(
             return None;
         }
     }
+    // R-HOLES-TRAIL: a run continues only to the next key position; a store
+    // past a gap asks anew (the key before it may be a hole).
     let ok = match carried {
-        Some(r) => r.ok,
-        None => {
+        Some(r) if pos == r.last_pos + 1 => r.ok,
+        _ => {
             let (dir, _key_bits, _hash) = crate::expr::method_site::emit_site_key(ctx, property);
             let c = ctx.block().call(
                 I32,
@@ -698,6 +702,7 @@ pub(crate) fn run_arm(
     ctx.fn_ctor_run = Some(FamilyRun {
         ok: ok.clone(),
         last_pos: pos,
+        from_birth: false,
     });
     Some(RunArm {
         ok,
@@ -708,6 +713,7 @@ pub(crate) fn run_arm(
             crate::target_layout::HeaderForm::Meta,
             pos,
         )),
+        from_birth: false,
     })
 }
 

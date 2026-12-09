@@ -116,7 +116,11 @@ fn chain_start(ts: &[Token<'_>], mut i: usize) -> usize {
                     j -= 1;
                 }
                 // `(e).c`: the group starts the chain; `b().c`: `b` does.
-                if j == 0 || !ts[j - 1].text.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+                if j == 0
+                    || !ts[j - 1]
+                        .text
+                        .starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                {
                     return j;
                 }
                 j -= 1;
@@ -155,7 +159,9 @@ impl<'c, 's> Walk<'c, 's> {
 
     fn read(&mut self, f: usize, i: usize, why: &str) {
         let at = self.cx.line(self.cx.fs[f].file, i);
-        self.out.reads.push(format!("{at}: {why} (in {})", self.cx.fs[f].name));
+        self.out
+            .reads
+            .push(format!("{at}: {why} (in {})", self.cx.fs[f].name));
     }
 
     fn returns(&mut self, f: usize) {
@@ -210,7 +216,10 @@ impl<'c, 's> Walk<'c, 's> {
         let (b0, b1) = self.cx.fs[f].body;
         // Postfix steps that keep the value.
         loop {
-            if ts[b + 1].text == "." && ts[b + 3].text == "(" && SAME_VALUE.contains(&ts[b + 2].text) {
+            if ts[b + 1].text == "."
+                && ts[b + 3].text == "("
+                && SAME_VALUE.contains(&ts[b + 2].text)
+            {
                 b = close(ts, b + 3).unwrap_or(b1);
             } else if ts[b + 1].text == "?" {
                 b += 1;
@@ -236,7 +245,10 @@ impl<'c, 's> Walk<'c, 's> {
             }
             return self.read(f, b + 2, &format!("method `{m}` on P"));
         }
-        if ts[b + 1].text == "." && matches!(ts[b + 2].text, "is_null" | "is_pointer") && ts[b + 3].text == "(" {
+        if ts[b + 1].text == "."
+            && matches!(ts[b + 2].text, "is_null" | "is_pointer")
+            && ts[b + 3].text == "("
+        {
             return; // a test of the word, no read
         }
         if matches!(ts[b + 1].text, "!=" | "==") {
@@ -272,7 +284,9 @@ impl<'c, 's> Walk<'c, 's> {
             let end = if n == "{" {
                 close(ts, b + 1).unwrap_or(b1)
             } else {
-                enclosing(ts, b0, l).and_then(|o| close(ts, o)).unwrap_or(b1)
+                enclosing(ts, b0, l)
+                    .and_then(|o| close(ts, o))
+                    .unwrap_or(b1)
             };
             for j in l + 1..a - 1 {
                 let t = ts[j].text;
@@ -308,7 +322,10 @@ impl<'c, 's> Walk<'c, 's> {
                     // A closure body: the closure is a call argument.
                     return self.value(f, o, c);
                 }
-                let s = (b0..o).rev().find(|&j| matches!(ts[j].text, ";" | "{" | "}")).unwrap_or(b0);
+                let s = (b0..o)
+                    .rev()
+                    .find(|&j| matches!(ts[j].text, ";" | "{" | "}"))
+                    .unwrap_or(b0);
                 if matches!(ts[s + 1].text, "if" | "match" | "unsafe") || ts[o - 1].text == "else" {
                     let e = (s + 1..b1).find(|&j| ts[j].text == "{").and_then(|j| {
                         let mut k = close(ts, j)?;
@@ -335,7 +352,11 @@ impl<'c, 's> Walk<'c, 's> {
         // A closure argument `|..| E`.
         let closure = matches!(ts[x].text, "|" | "||");
         if closure {
-            let bar = if ts[x].text == "||" { Some(x) } else { (x + 1..a).find(|&k| ts[k].text == "|") };
+            let bar = if ts[x].text == "||" {
+                Some(x)
+            } else {
+                (x + 1..a).find(|&k| ts[k].text == "|")
+            };
             if bar.is_none_or(|k| k + 1 != a || b + 1 != y) {
                 return self.read(f, a, "inside a closure");
             }
@@ -343,7 +364,11 @@ impl<'c, 's> Walk<'c, 's> {
             return self.read(f, a, "inside an argument");
         }
         let macro_call = ts[o - 1].text == "!";
-        let callee = if macro_call { ts[o - 2].text } else { ts[o - 1].text };
+        let callee = if macro_call {
+            ts[o - 2].text
+        } else {
+            ts[o - 1].text
+        };
         let call_start = chain_start(ts, if macro_call { o - 2 } else { o - 1 });
         if macro_call {
             if callee == "matches" {
@@ -433,7 +458,8 @@ impl<'c, 's> Walk<'c, 's> {
         let ts = self.ts(f);
         let name = ts[o - 2].text;
         let (b0, _) = self.cx.fs[f].body;
-        let Some(m) = (b0..o).find(|&k| ts[k].text == "macro_rules" && ts[k + 2].text == name) else {
+        let Some(m) = (b0..o).find(|&k| ts[k].text == "macro_rules" && ts[k + 2].text == name)
+        else {
             return self.read(f, o, &format!("argument of macro `{name}!`"));
         };
         // `macro_rules! name { ($a:frag, $b:frag) => {{ body }}; }`
@@ -473,7 +499,11 @@ impl<'c, 's> Walk<'c, 's> {
                     if f == self.birth {
                         continue;
                     }
-                    if ts[i + 1].text == "." && ts[i + 2].text == "with" && ts[i + 3].text == "(" && ts[i + 4].text == "|" {
+                    if ts[i + 1].text == "."
+                        && ts[i + 2].text == "with"
+                        && ts[i + 3].text == "("
+                        && ts[i + 4].text == "|"
+                    {
                         let var = ts[i + 5].text.to_string();
                         self.slot_vars.insert((f, var.clone()));
                         let c = close(ts, i + 3).unwrap_or(ts.len() - 1);
@@ -505,7 +535,10 @@ impl<'c, 's> Walk<'c, 's> {
                         if ts[i - 1].text == "." || ts[i + 1].text == ":" {
                             continue; // a field or local of the same name
                         }
-                        let abi = cx.by_name.get(h.as_str()).is_some_and(|v| v.iter().all(|&g| cx.fs[g].abi));
+                        let abi = cx
+                            .by_name
+                            .get(h.as_str())
+                            .is_some_and(|v| v.iter().all(|&g| cx.fs[g].abi));
                         if !abi {
                             self.read(f, i, &format!("holder `{h}` used as a value"));
                         }
@@ -548,26 +581,43 @@ fn holds(srcs: &[Src]) -> Result<BTreeMap<String, Holds>, String> {
     for (k, f) in fs.iter().enumerate() {
         by_name.entry(f.name.clone()).or_default().push(k);
     }
-    let cx = Cx { srcs, toks, fs, owners, by_name };
+    let cx = Cx {
+        srcs,
+        toks,
+        fs,
+        owners,
+        by_name,
+    };
     let mut out = BTreeMap::new();
     for (k, ts) in cx.toks.iter().enumerate() {
         for i in 0..ts.len().saturating_sub(4) {
-            if ts[i].text != "realm_decl" || ts[i + 1].text != "!" || ts[i + 3].text != "birth" || in_ranges(&skips[k], i) {
+            if ts[i].text != "realm_decl"
+                || ts[i + 1].text != "!"
+                || ts[i + 3].text != "birth"
+                || in_ranges(&skips[k], i)
+            {
                 continue;
             }
             let end = close(ts, i + 2).unwrap_or(ts.len() - 1);
             let Some(r) = (i..end).find(|&j| ts[j].text == "realm" && ts[j + 1].text == "{") else {
                 continue;
             };
-            let Some(name) = ts[r + 2].string.clone() else { continue };
-            let Some(birth) = cx.owners[k][i] else { continue };
+            let Some(name) = ts[r + 2].string.clone() else {
+                continue;
+            };
+            let Some(birth) = cx.owners[k][i] else {
+                continue;
+            };
             let (b0, b1) = cx.fs[birth].body;
             let slots: BTreeSet<String> = (b0..b1)
                 .filter(|&j| {
                     ts[j + 1].text == "."
                         && ts[j + 2].text == "with"
                         && ts[j].text.len() > 1
-                        && ts[j].text.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+                        && ts[j]
+                            .text
+                            .chars()
+                            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
                 })
                 .map(|j| ts[j].text.to_string())
                 .collect();
@@ -583,7 +633,10 @@ fn holds(srcs: &[Src]) -> Result<BTreeMap<String, Holds>, String> {
                 ctx: Vec::new(),
                 slot_vars: BTreeSet::new(),
                 macros: Vec::new(),
-                out: Holds { containers: BTreeSet::new(), reads: Vec::new() },
+                out: Holds {
+                    containers: BTreeSet::new(),
+                    reads: Vec::new(),
+                },
                 depth: 0,
                 seen: BTreeSet::new(),
             };
@@ -591,7 +644,11 @@ fn holds(srcs: &[Src]) -> Result<BTreeMap<String, Holds>, String> {
             // The birth body: where its value goes (the slot, P's own
             // member writes, its result).
             for j in b0..b1 {
-                if w.slots.contains(ts[j].text) && ts[j + 1].text == "." && ts[j + 2].text == "with" && ts[j + 4].text == "|" {
+                if w.slots.contains(ts[j].text)
+                    && ts[j + 1].text == "."
+                    && ts[j + 2].text == "with"
+                    && ts[j + 4].text == "|"
+                {
                     w.slot_vars.insert((birth, ts[j + 5].text.to_string()));
                 }
             }
@@ -599,7 +656,10 @@ fn holds(srcs: &[Src]) -> Result<BTreeMap<String, Holds>, String> {
             w.value(birth, s, end);
             w.run();
             // A name born at more than one site: every birth's holds.
-            let h = out.entry(name.clone()).or_insert_with(|| Holds { containers: BTreeSet::new(), reads: Vec::new() });
+            let h = out.entry(name.clone()).or_insert_with(|| Holds {
+                containers: BTreeSet::new(),
+                reads: Vec::new(),
+            });
             h.containers.extend(w.out.containers);
             h.reads.extend(w.out.reads);
         }
@@ -612,7 +672,11 @@ mod tests {
     use super::*;
 
     fn run(text: &str) -> BTreeMap<String, Holds> {
-        holds(&[Src { path: PathBuf::from("t.rs"), text: text.to_string() }]).expect("reads")
+        holds(&[Src {
+            path: PathBuf::from("t.rs"),
+            text: text.to_string(),
+        }])
+        .expect("reads")
     }
 
     /// The runtime's Module.prototype shape: a slot, its GC scan, a proto
@@ -631,7 +695,11 @@ mod tests {
         EXTRA\n";
 
     fn birth(extra: &str, birth_extra: &str) -> Holds {
-        run(&BIRTH.replace("BIRTH_EXTRA", birth_extra).replace("EXTRA", extra)).remove("X.prototype").expect("born")
+        run(&BIRTH
+            .replace("BIRTH_EXTRA", birth_extra)
+            .replace("EXTRA", extra))
+        .remove("X.prototype")
+        .expect("born")
     }
 
     #[test]
@@ -666,6 +734,9 @@ mod tests {
         let all = read(&src).expect("reads");
         let m = &all["node:module.Module.prototype"];
         assert!(m.reads.is_empty(), "{:#?}", m.reads);
-        assert_eq!(m.containers.iter().collect::<Vec<_>>(), ["node:module.Module.prototype"]);
+        assert_eq!(
+            m.containers.iter().collect::<Vec<_>>(),
+            ["node:module.Module.prototype"]
+        );
     }
 }

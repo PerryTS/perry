@@ -39,7 +39,14 @@ impl Model {
         let pr = self.node_l("reflect-new-target-prototype");
         self.nodes[pr as usize].frame = run;
         let key = Key::Named(self.atom("prototype"));
-        self.cons(nt, Cons::Load { key, dst: pr, region: self.read_region() });
+        self.cons(
+            nt,
+            Cons::Load {
+                key,
+                dst: pr,
+                region: self.read_region(),
+            },
+        );
         let out = self.node_l("reflect-new-target-proto-objects");
         self.nodes[out as usize].frame = run;
         self.cons(pr, Cons::Objects { dst: out });
@@ -57,7 +64,14 @@ impl Model {
         let protos = self.node_l("reflect-new-target-prototype");
         self.nodes[protos as usize].frame = run;
         let key = Key::Named(self.atom("prototype"));
-        self.cons(nt, Cons::Load { key, dst: protos, region: self.read_region() });
+        self.cons(
+            nt,
+            Cons::Load {
+                key,
+                dst: protos,
+                region: self.read_region(),
+            },
+        );
         let r = self.reason(
             "Reflect.construct: prototype of the new target of an object the model holds as unknown",
         );
@@ -116,7 +130,13 @@ impl Model {
                     spread_pos: None,
                     this: ThisArg::Undef,
                     args,
-                    spread: self.bound_list_spread.get(&b).copied().into_iter().chain(c.spread.iter().copied()).collect(),
+                    spread: self
+                        .bound_list_spread
+                        .get(&b)
+                        .copied()
+                        .into_iter()
+                        .chain(c.spread.iter().copied())
+                        .collect(),
                     ret: c.ret,
                     site: c.site,
                     region: self.calls[call as usize].region,

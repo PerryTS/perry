@@ -318,7 +318,8 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
         if !existing_current_scope {
             let id = ctx.define_local(name.clone(), Type::Any);
             ctx.var_hoisted_ids.insert(id);
-            param_eval_var_stmts.push(Stmt::Let { lexical: false,
+            param_eval_var_stmts.push(Stmt::Let {
+                lexical: false,
                 byte_offset: arrow.span.lo.0,
                 id,
                 name,
@@ -594,7 +595,8 @@ fn lower_named_fn_expr(
 
     let wrapper_func_id = ctx.fresh_func();
     let body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: fn_expr.function.span.lo.0,
             id: self_id,
             name: own_name,
@@ -630,6 +632,7 @@ fn lower_named_fn_expr(
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: fn_expr.function.span.lo.0,
+        callee_text: None,
     })
 }
 
@@ -976,7 +979,8 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
                                 // loop, then redeclared as a number — so the
                                 // loop body's `hasOwnProperty.call(o, propName)`
                                 // saw `undefined` and dropped every prop.
-                                nested_var_prologue.push(Stmt::Let { lexical: false,
+                                nested_var_prologue.push(Stmt::Let {
+                                    lexical: false,
                                     byte_offset: fn_expr.function.span.lo.0,
                                     id,
                                     name,
@@ -1121,7 +1125,8 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
                     // needs storage to exist; the nested `Stmt::Let`
                     // later reuses the slot via the var-redeclaration
                     // path).
-                    nested_var_prologue.push(Stmt::Let { lexical: false,
+                    nested_var_prologue.push(Stmt::Let {
+                        lexical: false,
                         byte_offset: fn_expr.function.span.lo.0,
                         id,
                         name,
@@ -1175,7 +1180,8 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
                     } else {
                         ctx.define_local(name.clone(), Type::Any)
                     };
-                nested_var_prologue.push(Stmt::Let { lexical: false,
+                nested_var_prologue.push(Stmt::Let {
+                    lexical: false,
                     byte_offset: fn_expr.function.span.lo.0,
                     id,
                     name: name.clone(),
@@ -1679,7 +1685,8 @@ pub(crate) fn apply_class_expr_capture_refreshes(
     let mut seen_owners = std::collections::HashSet::new();
     for (owner, ids, template, env_class, byte_offset) in entries {
         if seen_owners.insert(owner) {
-            owner_lets.push(Stmt::Let { lexical: false,
+            owner_lets.push(Stmt::Let {
+                lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: owner,
                 name: format!("__perry_class_expr_capture_owner_{owner}"),

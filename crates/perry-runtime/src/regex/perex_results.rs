@@ -149,7 +149,6 @@ pub(super) fn materialize(
     // boxed input and every array address stay current.
     let input_value = input
         .with_const_ptr::<StringHeader, _>(|input| crate::value::js_nanbox_string(input as i64));
-    crate::string::js_string_addref_if_heap_string(input_value);
     let mut values = [
         full.start() as f64,
         input_value,

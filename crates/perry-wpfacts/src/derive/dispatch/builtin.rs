@@ -252,6 +252,8 @@ pub(super) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConf
     };
     let mut arrays = std::collections::BTreeSet::new();
     let mut maps = std::collections::HashSet::new();
+    // MAPMIXED: Map call forms whose receiver is not all Maps.
+    let mut map_arms = std::collections::BTreeSet::new();
     // Console subscribers can rewrite the formatter's input array. The
     // manifest's thread family owns diagnostics_channel and its producers.
     let no_subscribers = pf.family_reach.as_ref().is_some_and(|f| !f.live("thread"));
@@ -306,6 +308,8 @@ pub(super) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConf
                 });
             if map {
                 maps.insert((at, property.clone()));
+            } else if pristine && namespace.is_none() && !spread && direct_map_call(callee, arity) {
+                map_arms.insert((at, property.clone()));
             }
             let array = namespace.is_none()
                 && !spread
@@ -458,6 +462,27 @@ pub(super) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConf
             }
         } else {
             certified.insert(at, false);
+        }
+    }
+    // MAPMIXED R-KIND-ARM: every copy of the call proves its Map arm
+    // (`SiteFacts::map_arm`); the call form admits the direct entry there.
+    for ((mi, offset), key) in map_arms {
+        let mut twins = pf
+            .sites
+            .iter()
+            .filter(|s| s.is_call && (s.module, s.byte_offset) == (mi, offset) && s.key == key)
+            .peekable();
+        if twins.peek().is_some() && twins.all(|s| s.map_arm && !s.top) {
+            let sites = &mut pf.bindings[mi as usize].method_sites;
+            use perry_hir::folded_call::SITE_DIRECT_MAP_ARM;
+            if let Some((_, _, flags)) = sites
+                .iter_mut()
+                .find(|(s, k, _)| *s == Site::Callee(offset) && *k == key)
+            {
+                *flags |= SITE_DIRECT_MAP_ARM;
+            } else {
+                sites.push((Site::Callee(offset), key, SITE_DIRECT_MAP_ARM));
+            }
         }
     }
     for s in &mut pf.sites {

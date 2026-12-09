@@ -30,6 +30,7 @@ fn arr(m: &mut Model) -> (u32, Tok) {
         native_parent: None,
         accessor_keys: vec![],
         has_computed_members: false,
+        named_writes: false,
         field_init: None,
         proto_members: vec![],
         parent_value: None,
@@ -112,10 +113,20 @@ fn birth_field_runs_nothing_on_a_proxy_the_holder_holds() {
         m.add_tok(holder, tp);
         let src = m.node_l("src");
         m.add_prim(src, prim::NUM);
-        m.cons(holder, Cons::BirthField { key: Key::any(), src, tm: born });
+        m.cons(
+            holder,
+            Cons::BirthField {
+                key: Key::any(),
+                src,
+                tm: born,
+            },
+        );
         m.solve();
         let fb = m.field_any(tb);
-        assert!(m.nodes[fb as usize].prim & prim::NUM != 0, "the born literal gets its content");
+        assert!(
+            m.nodes[fb as usize].prim & prim::NUM != 0,
+            "the born literal gets its content"
+        );
         assert!(
             !m.proxies[p as usize]
                 .ops
@@ -124,7 +135,11 @@ fn birth_field_runs_nothing_on_a_proxy_the_holder_holds() {
         );
         assert!(!m.is_escaped(tt), "the Proxy target does not escape");
         let ft = m.field_any(tt);
-        assert_eq!(m.nodes[ft as usize].prim & prim::NUM, 0, "the Proxy target gets none");
+        assert_eq!(
+            m.nodes[ft as usize].prim & prim::NUM,
+            0,
+            "the Proxy target gets none"
+        );
     }
 }
 
@@ -156,9 +171,19 @@ fn proxy_accessor_waits_for_callable_target_and_preserves_identity() {
     let f = m.node_l("accessor function");
     let key = m.atom("prop");
     m.add_tok(f, px);
-    m.cons(f, Cons::Accessor { holder, key, setter: true });
+    m.cons(
+        f,
+        Cons::Accessor {
+            holder,
+            key,
+            setter: true,
+        },
+    );
     m.solve();
-    assert!(m.accessors.get(&(holder_tok, key)).is_none(), "non-callable setter installed");
+    assert!(
+        m.accessors.get(&(holder_tok, key)).is_none(),
+        "non-callable setter installed"
+    );
     let callable = m.tok(TokKind::Builtin(crate::model::BuiltinNs::Object));
     let target = m.proxies[p as usize].target;
     m.add_tok(target, callable);
@@ -185,19 +210,33 @@ fn proxy_symbol_descriptor_replays_when_target_becomes_callable() {
     m.add_tok(set, px);
     let reason = m.reason("define property");
     let c = Cons::DefineAnyKey {
-        o, key, get, set, value, reason, site: u32::MAX, accessor: true, desc: NO_NODE,
+        o,
+        key,
+        get,
+        set,
+        value,
+        reason,
+        site: u32::MAX,
+        accessor: true,
+        desc: NO_NODE,
     };
     for n in [o, key, get, set] {
         m.cons(n, c);
     }
     m.solve();
-    assert!(m.symbol_descriptors.is_empty(), "non-callable setter installed");
+    assert!(
+        m.symbol_descriptors.is_empty(),
+        "non-callable setter installed"
+    );
     let target = m.proxies[p as usize].target;
     let callable = m.tok(TokKind::Builtin(BuiltinNs::Object));
     m.add_tok(target, callable);
     m.solve();
     let global = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
-    let &(_, setters) = m.symbol_descriptors.get(&global).expect("late Symbol setter");
+    let &(_, setters) = m
+        .symbol_descriptors
+        .get(&global)
+        .expect("late Symbol setter");
     assert_eq!(m.nodes[setters as usize].pts.to_sorted(), vec![px]);
 }
 
@@ -229,7 +268,14 @@ fn descriptor_follows_late_receiver_key_field_and_accessor() {
     let f = m.node_l("setter");
     let setter = m.tok(TokKind::Builtin(crate::model::BuiltinNs::Object));
     m.add_tok(f, setter);
-    m.cons(f, Cons::Accessor { holder: o, key: b, setter: true });
+    m.cons(
+        f,
+        Cons::Accessor {
+            holder: o,
+            key: b,
+            setter: true,
+        },
+    );
     m.solve();
     assert!(m.nodes[fields[2] as usize].pts.contains_tok(setter));
 }
@@ -261,7 +307,13 @@ fn typed_array_descriptor_preserves_its_declared_getter() {
     m.add_tok(holder, proto);
     let symbol = Key::Named(m.atom(WK_TO_STRING_TAG));
     let fields = ["value", "get", "set"].map(|name| m.node_l(name));
-    m.cons(holder, Cons::OwnDescriptor { key: Some(symbol), fields });
+    m.cons(
+        holder,
+        Cons::OwnDescriptor {
+            key: Some(symbol),
+            fields,
+        },
+    );
     m.solve();
 
     let getter = m.tok(TokKind::BuiltinFn(Native::Member {
@@ -303,7 +355,13 @@ fn prototype_descriptor_excludes_inherited_keys_and_preserves_data_aliases() {
         m.add_tok(o, holder);
         let key = Key::Named(m.atom(name));
         let fields = ["value", "get", "set"].map(|name| m.node_l(name));
-        m.cons(o, Cons::OwnDescriptor { key: Some(key), fields });
+        m.cons(
+            o,
+            Cons::OwnDescriptor {
+                key: Some(key),
+                fields,
+            },
+        );
         m.solve();
         fields
     };
@@ -332,26 +390,50 @@ fn prototype_descriptor_distinguishes_private_registered_and_string_keys() {
     let mut m = copy_solver_model();
     let proto = crate::builtins::realm_proto_tok(&mut m, "node:http.IncomingMessage.prototype");
     let stream = crate::builtins::realm_proto_tok(&mut m, "node:stream.Readable.prototype");
-    let runtime = crate::builtins::descriptor_prototype(&m, proto).unwrap().own.iter()
-        .find(|p| p.key == "@runtime:kAttachAbortSignal").unwrap();
+    let runtime = crate::builtins::descriptor_prototype(&m, proto)
+        .unwrap()
+        .own
+        .iter()
+        .find(|p| p.key == "@runtime:kAttachAbortSignal")
+        .unwrap();
     let private = m.runtime_symbol_atom(runtime.unique_symbol.unwrap());
     let registry = m.atom(&format!("{SF_PREFIX}nodejs.rejection"));
     let plain = m.atom("kAttachAbortSignal");
     for (holder, key, expected) in [
-        (proto, private, Some("node:http.IncomingMessage.prototype[\"@runtime:kAttachAbortSignal\"]")),
+        (
+            proto,
+            private,
+            Some("node:http.IncomingMessage.prototype[\"@runtime:kAttachAbortSignal\"]"),
+        ),
         (proto, plain, None),
-        (stream, registry, Some("node:stream.Readable.prototype[\"@runtime:nodejs.rejection\"]")),
+        (
+            stream,
+            registry,
+            Some("node:stream.Readable.prototype[\"@runtime:nodejs.rejection\"]"),
+        ),
         (stream, private, None),
     ] {
         let o = m.node_l("prototype");
         m.add_tok(o, holder);
         let fields = ["value", "get", "set"].map(|name| m.node_l(name));
-        m.cons(o, Cons::OwnDescriptor { key: Some(Key::Named(key)), fields });
+        m.cons(
+            o,
+            Cons::OwnDescriptor {
+                key: Some(Key::Named(key)),
+                fields,
+            },
+        );
         m.solve();
-        let wanted = expected.map(|identity| m.tok(TokKind::BuiltinFn(Native::Member {
-            identity, holder: None,
-        })));
-        assert_eq!(m.nodes[fields[0] as usize].pts.to_sorted(), wanted.into_iter().collect::<Vec<_>>());
+        let wanted = expected.map(|identity| {
+            m.tok(TokKind::BuiltinFn(Native::Member {
+                identity,
+                holder: None,
+            }))
+        });
+        assert_eq!(
+            m.nodes[fields[0] as usize].pts.to_sorted(),
+            wanted.into_iter().collect::<Vec<_>>()
+        );
     }
 }
 
@@ -366,7 +448,13 @@ fn own_prototype_descriptor_follows_only_writes_to_its_holder() {
     m.add_tok(o, proto);
     let key = Key::Named(m.atom("extra"));
     let fields = ["value", "get", "set"].map(|name| m.node_l(name));
-    m.cons(o, Cons::OwnDescriptor { key: Some(key), fields });
+    m.cons(
+        o,
+        Cons::OwnDescriptor {
+            key: Some(key),
+            fields,
+        },
+    );
     m.solve();
     note_native_accessor(&mut m, parent, Some(key), getter, false);
     m.solve();

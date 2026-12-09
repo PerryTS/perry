@@ -14,15 +14,13 @@ pub(super) use preflight::CopyingNurseryPreflight;
 /// silently be left behind in from-space.
 pub(crate) const MAX_YOUNG_MOVE_BYTES: usize = 1 << 20; // 1 MiB, >> any real young object
 
-pub(super) struct CopyingNurseryCollector {
+/// R-HEAP-CONTEXT: what every drain worker of one copying minor shares and
+/// only reads while the drain runs. Built once on the mutator thread before
+/// the first root is visited: the classifier (with the heap owner's identity
+/// and the malloc set it borrows), the promotion policy, the remembering
+/// proof.
+pub(super) struct MinorHeap {
     pub(super) ptrs: CopyingPointerSet,
-    pub(super) worklist: Vec<*mut GcHeader>,
-    pub(super) marked_headers: Vec<*mut GcHeader>,
-    pub(super) moved_headers: Vec<*mut GcHeader>,
-    pub(super) large_excluded_headers: crate::fast_hash::PtrHashSet<usize>,
-    pub(super) sticky: StickyRememberedSet,
-    pub(super) stats: CopyingNurseryTraceStats,
-    pub(super) live_from_bytes: usize,
     /// Immutable per-cycle age and parent-probe policy. Decisions depend on
     /// this snapshot and the object's authoritative GC type, never on an
     /// evolving copy budget or root traversal order (#7432).
@@ -47,6 +45,53 @@ pub(super) struct CopyingNurseryCollector {
     /// skipped. `debug_assert_no_remembering_possible` re-derives the premise at
     /// runtime in debug builds.
     pub(super) skip_remembering: bool,
+}
+
+/// One copying minor: the shared [`MinorHeap`] and the state of the worker
+/// that drains it (R-WORKER-STATE). Every field below `heap` is per-worker
+/// state: a grey stack, the in-place marks, the copy runs, the counters,
+/// the weak slots met, the memo. A parallel drain gives each worker its own
+/// set and the coordinator sums them after the drain; the serial minor is
+/// worker 0 alone.
+///
+/// R-ONE-SOURCE: the drain is one source generic over `PAR`, like
+/// `DIAGNOSTICS`. `false` is the serial instantiation (plain mark and
+/// forwarding stores), the only one built today and the default the rest of
+/// the collector names; `true` is reserved for the parallel drain (claimed
+/// forwarding, test-and-set marks), chosen per minor once its work warrants
+/// helpers.
+pub(super) struct CopyingNurseryCollector<const PAR: bool = false> {
+    pub(super) heap: MinorHeap,
+    /// Grey objects, scanned first in, first out from `scan_from` (see
+    /// [`Self::drain_grey`]).
+    pub(super) worklist: Vec<*mut GcHeader>,
+    scan_from: usize,
+    /// Objects marked in place: longlived, malloc and young large. Their
+    /// marks are cleared one by one; everything that moved is cleared by
+    /// range (R-RANGE-CLEAR, see `copy_runs`).
+    pub(super) marked_headers: Vec<*mut GcHeader>,
+    /// Every object that moved or was promoted in place, for the old→young
+    /// coverage probe of test and debug builds only. Release builds keep no
+    /// per-survivor list.
+    #[cfg(any(test, debug_assertions))]
+    pub(super) moved_headers: Vec<*mut GcHeader>,
+    /// R-RANGE-CLEAR: the copies of this minor as address runs `[start, end)`,
+    /// objects back to back in one block. Survivor copies and promoted copies
+    /// each bump through their own space, so each has an open run
+    /// (`survivor_run`, `promoted_run`); a copy that does not extend its run
+    /// closes it into this list. Outside an open cycle the only marks in
+    /// these ranges are this minor's own, so clearing the ranges clears
+    /// exactly the copies' marks.
+    copy_runs: Vec<(usize, usize)>,
+    survivor_run: (usize, usize),
+    promoted_run: (usize, usize),
+    /// `(base, size)` of the blocks promoted in place: their whole data
+    /// bitmap holds only this minor's marks.
+    pub(super) in_place_blocks: Vec<(usize, usize)>,
+    pub(super) large_excluded_headers: crate::fast_hash::PtrHashSet<usize>,
+    pub(super) sticky: StickyRememberedSet,
+    pub(super) stats: CopyingNurseryTraceStats,
+    pub(super) live_from_bytes: usize,
     /// `PERRY_GC_DIAG=1`: per-minor survival attribution (gc/survival_diag.rs).
     pub(super) survival: Option<Box<super::survival_diag::SurvivalDiag>>,
     /// Weak target slots (WeakRef referent / WeakMap-WeakSet entry key /
@@ -112,10 +157,20 @@ impl CopyingNurseryCollector {
         let tenuring_survivals = promotion_policy.survivals();
         let estimate = PREVIOUS_SURVIVOR_ESTIMATE.load(std::sync::atomic::Ordering::Relaxed);
         Self {
-            ptrs,
+            heap: MinorHeap {
+                ptrs,
+                promotion_policy,
+                skip_remembering: false,
+            },
             worklist: Vec::with_capacity(estimate),
+            scan_from: 0,
             marked_headers: Vec::new(),
-            moved_headers: Vec::with_capacity(estimate),
+            #[cfg(any(test, debug_assertions))]
+            moved_headers: Vec::new(),
+            copy_runs: Vec::new(),
+            survivor_run: (0, 0),
+            promoted_run: (0, 0),
+            in_place_blocks: Vec::new(),
             large_excluded_headers: crate::fast_hash::new_ptr_hash_set(),
             sticky: StickyRememberedSet::default(),
             stats: CopyingNurseryTraceStats {
@@ -125,8 +180,6 @@ impl CopyingNurseryCollector {
                 ..CopyingNurseryTraceStats::default()
             },
             live_from_bytes: 0,
-            promotion_policy,
-            skip_remembering: false,
             survival: (DIAGNOSTICS && crate::gc::gc_diag_enabled())
                 .then(|| Box::new(super::survival_diag::SurvivalDiag::new())),
             weak_slots: Vec::new(),
@@ -136,7 +189,9 @@ impl CopyingNurseryCollector {
             memo_result: 0,
         }
     }
+}
 
+impl<const PAR: bool> CopyingNurseryCollector<PAR> {
     pub(super) unsafe fn record_large_excluded(&mut self, header: *mut GcHeader) {
         if header.is_null() {
             return;
@@ -157,7 +212,7 @@ impl CopyingNurseryCollector {
     }
 
     pub(super) fn rewrite_value_bits(&self, bits: u64) -> Option<u64> {
-        let (addr, is_nanbox, tag) = self.ptrs.decode_bits(bits)?;
+        let (addr, is_nanbox, tag) = self.heap.ptrs.decode_bits(bits)?;
         let new_addr = self.rewrite_raw_addr(addr)?;
         Some(if is_nanbox {
             tag | (new_addr as u64 & POINTER_MASK)
@@ -171,7 +226,7 @@ impl CopyingNurseryCollector {
     /// the post-copy rewrite pass and the verifier never DISAGREE about a
     /// moved address (#scavenge-cause).
     ///
-    /// The old body classified `addr` via `self.ptrs.classify()` and bailed to
+    /// The old body classified `addr` via `self.heap.ptrs.classify()` and bailed to
     /// `None` whenever that returned `None`. But the verifier follows the
     /// forwarding pointer gated only by its live census, so any from-space key
     /// the classifier rejected stayed *un-rekeyed* in a runtime mutable
@@ -194,7 +249,7 @@ impl CopyingNurseryCollector {
     ///
     /// #8174: the heap-region gate answers "could this address carry a
     /// forwarding header", NOT "is this a live object" — mid-cycle there is no
-    /// census to ask, which is why `self.ptrs.classify()` cannot be used here.
+    /// census to ask, which is why `self.heap.ptrs.classify()` cannot be used here.
     /// So a DEAD key whose address the arena recycled reaches the header read,
     /// and the recycled payload bytes can carry `GC_FLAG_FORWARDED` by
     /// coincidence (#8040: `gc_flags = 0x86`, `obj_type = 104`). What made that
@@ -210,7 +265,7 @@ impl CopyingNurseryCollector {
     ///   an address that does not read back as a real arena object header.
     ///   #8040's recycled bytes carried `obj_type = 104`, which no `GcTypeInfo`
     ///   entry exists for, so the walk now stops before the flag test. This is
-    ///   NOT the `self.ptrs.classify()` gate rejected above — that one narrows
+    ///   NOT the `self.heap.ptrs.classify()` gate rejected above — that one narrows
     ///   on SPACE as well, which is what un-rekeyed legitimate `shapes.entries`
     ///   keys; the header test carries none of that.
     /// * [`accept_forwarding_target`] refuses a target that is not the start of
@@ -254,7 +309,7 @@ impl CopyingNurseryCollector {
         if addr == self.memo_addr {
             return Some(self.memo_result);
         }
-        let ptr = self.ptrs.classify_inline(addr)?;
+        let ptr = self.heap.ptrs.classify_inline(addr)?;
         Some(self.mark_classified::<DIAGNOSTICS>(addr, ptr))
     }
 
@@ -365,6 +420,7 @@ impl CopyingNurseryCollector {
             if let Some(d) = self.survival.as_mut().filter(|_| DIAGNOSTICS) {
                 d.record((*header).obj_type, total, true);
             }
+            #[cfg(any(test, debug_assertions))]
             self.moved_headers.push(header);
             self.stats.promoted_objects += 1;
             self.stats.promoted_bytes += total;
@@ -453,7 +509,7 @@ impl CopyingNurseryCollector {
         // I1: a never-move object is promoted at its first survival, so the
         // memos that ask for it are admitted after this minor.
         let promote = flags & GC_FLAG_TENURED != 0
-            || next_age >= self.promotion_policy.for_type((*header).obj_type)
+            || next_age >= self.heap.promotion_policy.for_type((*header).obj_type)
             || super::never_move::promotes_now((*header).obj_type, (*header)._reserved);
         let new_user = if promote {
             // The promotion's live page accounting rides on the allocation's
@@ -516,7 +572,9 @@ impl CopyingNurseryCollector {
         if let Some(d) = self.survival.as_mut().filter(|_| DIAGNOSTICS) {
             d.record((*new_header).obj_type, total, promote);
         }
+        #[cfg(any(test, debug_assertions))]
         self.moved_headers.push(new_header);
+        self.note_copy(promote, new_header as usize, total);
         self.live_from_bytes += total;
         if promote {
             self.stats.promoted_objects += 1;
@@ -558,33 +616,73 @@ impl CopyingNurseryCollector {
         new_user as usize
     }
 
-    pub(super) unsafe fn drain<const DIAGNOSTICS: bool>(&mut self) {
-        let mut i = 0usize;
-        loop {
-            while i < self.worklist.len() {
-                if let Some(&ahead) = self.worklist.get(i + super::prefetch::PREFETCH_DISTANCE) {
-                    super::prefetch::prefetch_read(ahead as usize);
-                }
-                let header = self.worklist[i];
-                i += 1;
-                if let Some(d) = self.survival.as_mut().filter(|_| DIAGNOSTICS) {
-                    d.begin_drain_entry(i - 1);
-                }
-                if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
-                    continue;
-                }
-                self.scan_object_fields::<DIAGNOSTICS>(header);
+    /// Objects reached so far this minor: moved, promoted (copied or in
+    /// place) and marked in place. The ephemeron fixed point's progress test.
+    #[inline]
+    fn reached_objects(&self) -> usize {
+        self.stats.copied_objects + self.stats.promoted_objects + self.marked_headers.len()
+    }
+
+    /// Extend the open run of `promote`'s space by the copy at `header`, or
+    /// close it and open a new one (R-RANGE-CLEAR).
+    #[inline(always)]
+    fn note_copy(&mut self, promote: bool, header: usize, total: usize) {
+        let run = if promote {
+            &mut self.promoted_run
+        } else {
+            &mut self.survivor_run
+        };
+        if run.1 != header {
+            if run.1 != run.0 {
+                self.copy_runs.push(*run);
             }
-            let before = self.moved_headers.len() + self.marked_headers.len();
-            self.shade_ephemerons::<DIAGNOSTICS>();
-            if i == self.worklist.len()
-                && before == self.moved_headers.len() + self.marked_headers.len()
-            {
-                break;
-            }
+            *run = (header, header);
         }
+        run.1 = header + total;
+    }
+
+    /// Scan grey objects until none is left, first in, first out, from
+    /// `scan_from`; then empty the list. Breadth first (a depth-first order
+    /// cost deltablue +2.5% instructions in mark_addr). No ephemeron work:
+    /// that is [`Self::drain`]'s fixed point.
+    #[inline]
+    pub(super) unsafe fn drain_grey<const DIAGNOSTICS: bool>(&mut self) {
+        #[cfg(test)]
+        if super::pin::copying_walk_phase() == Some("remembered_set") {
+            TEST_WALK_DRAINS.with(|n| n.set(n.get() + 1));
+        }
+        while self.scan_from < self.worklist.len() {
+            if let Some(&ahead) = self
+                .worklist
+                .get(self.scan_from + super::prefetch::PREFETCH_DISTANCE)
+            {
+                super::prefetch::prefetch_read(ahead as usize);
+            }
+            let header = self.worklist[self.scan_from];
+            if let Some(d) = self.survival.as_mut().filter(|_| DIAGNOSTICS) {
+                d.begin_drain_entry(self.scan_from);
+            }
+            self.scan_from += 1;
+            if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
+                continue;
+            }
+            self.scan_object_fields::<DIAGNOSTICS>(header);
+        }
+        self.worklist.clear();
+        self.scan_from = 0;
         if let Some(d) = self.survival.as_mut().filter(|_| DIAGNOSTICS) {
             d.end_drain();
+        }
+    }
+
+    pub(super) unsafe fn drain<const DIAGNOSTICS: bool>(&mut self) {
+        loop {
+            self.drain_grey::<DIAGNOSTICS>();
+            let before = self.reached_objects();
+            self.shade_ephemerons::<DIAGNOSTICS>();
+            if self.worklist.is_empty() && before == self.reached_objects() {
+                break;
+            }
         }
     }
 
@@ -626,7 +724,7 @@ impl CopyingNurseryCollector {
         // Same laziness as the weak fact, and the same per-object shape: see
         // `ParentRemembering`.
         let mut remembering: Option<ParentRemembering> = None;
-        let skip_remembering = self.skip_remembering;
+        let skip_remembering = self.heap.skip_remembering;
         visit_gc_rewrite_slots_inline::<DIAGNOSTICS>(header, |slot| unsafe {
             if DIAGNOSTICS {
                 slot.record_layout_read();
@@ -644,12 +742,27 @@ impl CopyingNurseryCollector {
         }
     }
 
+    /// Clear every mark this minor set. Objects marked in place (few) one
+    /// by one; copies and in-place promoted blocks by address range
+    /// (R-RANGE-CLEAR): one bitmap word per 512 bytes of copies instead of a
+    /// cold read-modify-write per survivor. Takes the lists, so a second call
+    /// clears nothing twice.
     pub(super) unsafe fn clear_marks(&mut self) {
-        // Same cold-header problem as `drain`, and the same fix: this is a
-        // read-modify-write of one byte per survivor, in mark order, over a
-        // cohort far larger than any cache.
-        clear_marks_in(&self.marked_headers);
-        clear_marks_in(&self.moved_headers);
+        clear_marks_in(&std::mem::take(&mut self.marked_headers));
+        for run in [self.survivor_run, self.promoted_run] {
+            if run.1 != run.0 {
+                self.copy_runs.push(run);
+            }
+        }
+        self.survivor_run = (0, 0);
+        self.promoted_run = (0, 0);
+        for (start, end) in std::mem::take(&mut self.copy_runs).into_iter().chain(
+            std::mem::take(&mut self.in_place_blocks)
+                .into_iter()
+                .map(|(b, s)| (b, b + s)),
+        ) {
+            crate::arena::MarkBits::of(start).clear_range(start, end);
+        }
     }
 }
 
@@ -721,6 +834,10 @@ thread_local! {
     static UNTRACED_DECLINE_REASON: std::cell::Cell<&'static str> = const {
         std::cell::Cell::new("no copying minor has run on this thread")
     };
+    /// Sabotage for the R-OPEN-JUDGED fixture: the opening minor may skip its
+    /// trace with young-large containers in use.
+    pub(in crate::gc) static OPEN_JUDGED_SABOTAGED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -924,10 +1041,14 @@ fn debug_assert_no_remembering_possible() {
     }
 }
 
+/// `opens_full`: this minor opens a budgeted full (`FallbackMoves::LowPause`),
+/// whose snapshot shades the young space (R-YOUNG-ROOT); see R-OPEN-JUDGED at
+/// the `untraced` binding.
 pub(super) fn gc_collect_minor_copying_fast_path<const DIAGNOSTICS: bool>(
     trace: &mut Option<GcCycleTrace>,
     start: Instant,
     trigger_kind: GcTriggerKind,
+    opens_full: bool,
 ) -> Option<CopiedMinorFastPathOutcome> {
     let eligibility = CopiedMinorEligibility::evaluate::<DIAGNOSTICS>(trigger_kind);
     gc_collect_minor_copying_fast_path_with_eligibility::<DIAGNOSTICS>(
@@ -935,7 +1056,98 @@ pub(super) fn gc_collect_minor_copying_fast_path<const DIAGNOSTICS: bool>(
         start,
         eligibility,
         trigger_kind,
+        opens_full,
     )
+}
+
+/// `PERRY_GC_DIAG`: what one minor's remembered-slot walk met, per slot.
+/// `young` slots named a young child not yet moved, `moved` ones a young
+/// child an earlier slot or root already moved, `other` anything else (an
+/// old, longlived or malloc child, or no pointer). The parent counts say
+/// whose slots were walked: distinct parents, slots of a parent that is
+/// itself forwarded (a grown array's retired storage), slots of an unmarked
+/// parent, slots of arrays.
+#[derive(Default)]
+struct RememberedWalkDiag {
+    slots: usize,
+    young: usize,
+    moved: usize,
+    other: usize,
+    parents: usize,
+    on_forwarded_parent: usize,
+    on_unmarked_parent: usize,
+    on_array_parent: usize,
+    parent: (usize, usize),
+    parent_header: usize,
+}
+
+impl RememberedWalkDiag {
+    unsafe fn record(&mut self, ptrs: &CopyingPointerSet, slot: *mut u64) {
+        use super::copying_pointer_set::CopyingPointerKind as K;
+        self.slots += 1;
+        match ptrs
+            .decode_bits(*slot)
+            .and_then(|(addr, _, _)| ptrs.classify(addr))
+        {
+            Some(p) if matches!(p.kind, K::Eden | K::FromSurvivor | K::YoungLarge) => {
+                if (*p.header).gc_flags & GC_FLAG_FORWARDED != 0 {
+                    self.moved += 1;
+                } else {
+                    self.young += 1;
+                }
+            }
+            _ => self.other += 1,
+        }
+        let addr = slot as usize;
+        if !(addr >= self.parent.0 && addr < self.parent.1) {
+            let Some((_, base, starts, large)) =
+                crate::arena::classify_heap_storage_in_range_by(addr, ptrs.owner)
+            else {
+                // No arena storage: remember the miss for this page.
+                self.parent = (addr & !4095, (addr | 4095) + 1);
+                self.parent_header = 0;
+                return;
+            };
+            // A large extent holds one object, at its start; elsewhere the
+            // nearest object start below the slot, read from the object-start
+            // bitmap a word (64 granules) at a time (bounded: diagnostics only).
+            let floor = base.max((addr & !7).saturating_sub(1 << 20));
+            let found = if large {
+                Some(base)
+            } else {
+                crate::arena::arena_object_start_at_or_below(addr & !7, floor, base, starts)
+            };
+            let Some(h) = found else {
+                self.parent = (floor, (addr | 4095) + 1);
+                self.parent_header = 0;
+                return;
+            };
+            let size = ((*(h as *const GcHeader)).size as usize).max(GC_HEADER_SIZE);
+            self.parent = (h, h + size);
+            self.parent_header = h;
+            self.parents += 1;
+        }
+        if self.parent_header == 0 {
+            return;
+        }
+        let header = self.parent_header as *const GcHeader;
+        if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
+            self.on_forwarded_parent += 1;
+        }
+        if !crate::gc::mark_state::is_marked(header) {
+            self.on_unmarked_parent += 1;
+        }
+        if (*header).obj_type == GC_TYPE_ARRAY {
+            self.on_array_parent += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Grey-list drains this thread ran inside a remembered walk
+    /// (R-WALK-ONE-DRAIN fixture).
+    pub(super) static TEST_WALK_DRAINS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
@@ -944,6 +1156,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     eligibility: CopiedMinorEligibility,
     _trigger_kind: GcTriggerKind,
     may_speculate: bool,
+    opens_full: bool,
 ) -> CopiedMinorAttempt {
     crate::snap_funnel!(Gc);
     let _heap_change = crate::gc::heap_generation::HeapChange::begin(
@@ -1067,7 +1280,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     // MINORPAUSE1 R3: this minor's promotions bump through whole old-gen
     // holes; the scope lists the last extent's rest when the minor ends.
     let _promotion_extent = super::old_free::PromotionExtentScope::open();
-    let mut collector = CopyingNurseryCollector::new::<DIAGNOSTICS>(ptrs);
+    let mut collector = CopyingNurseryCollector::<false>::new::<DIAGNOSTICS>(ptrs);
     collector.stats.eligible = true;
     collector.stats.fallback_reason = CopiedMinorFallbackReason::None;
     collector.stats.malloc_sweep_due = malloc_sweep_due;
@@ -1081,13 +1294,13 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     collector.stats.first_cycle_promotion_rolled_back = first_cycle_rollback;
     collector.stats.in_place_promoted_blocks = promotion.block_count();
     // See `CopyingNurseryCollector::skip_remembering` for the proof.
-    collector.skip_remembering = promoting_in_place
+    collector.heap.skip_remembering = promoting_in_place
         && young_large_bytes == 0
-        && collector.ptrs.malloc_registry_empty_at_start;
-    if collector.skip_remembering {
+        && collector.heap.ptrs.malloc_registry_empty_at_start;
+    if collector.heap.skip_remembering {
         debug_assert_no_remembering_possible();
     }
-    collector.stats.remembering_skipped = collector.skip_remembering;
+    collector.stats.remembering_skipped = collector.heap.skip_remembering;
     // #7888: the cycle promotes the WHOLE young generation in place, so the
     // trace has no products left worth its cost — skip it too.
     //
@@ -1121,12 +1334,28 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     // `PromotionLiveness::AssumeAllLive`) and the survival ratio itself, which
     // is what `should_promote_young_untraced`'s budget bounds.
     let instrument_veto = untraced_promotion_instrument_veto::<DIAGNOSTICS>();
+    // R-OPEN-JUDGED (IDLEFULL1): the minor that opens a budgeted full judges
+    // the whole young generation. An untraced promotion takes every Eden and
+    // survivor block to old-gen, where the full judges it, but leaves the
+    // young-large containers as they are, unjudged; the full's snapshot then
+    // shades every child of each of them (R-YOUNG-ROOT), dead or alive, and a
+    // dropped burst's container keeps its whole burst live through the cycle
+    // that should pay it (gcstress bursts_2000ms: 621k children, +77 MB
+    // live_after_full). Traced, the dead containers are freed here and every
+    // object the snapshot shades was proven live in the same pause.
+    let opener_must_judge = opens_full && young_large_bytes != 0;
+    #[cfg(test)]
+    let opener_must_judge = opener_must_judge && !OPEN_JUDGED_SABOTAGED.with(std::cell::Cell::get);
     let untraced = promoting_in_place
         && !speculate
-        && collector.ptrs.malloc_registry_empty_at_start
+        && !opener_must_judge
+        && collector.heap.ptrs.malloc_registry_empty_at_start
         && !crate::weakref::weak_target_holders_allocated()
         && instrument_veto.is_none()
         && super::should_promote_young_untraced();
+    if !untraced {
+        collector.in_place_blocks = promotion.block_ranges().collect();
+    }
     #[cfg(test)]
     UNTRACED_DECLINE_REASON.with(|slot| {
         // `instrument_veto` is the CAPTURED answer, not a re-evaluation: it is
@@ -1136,7 +1365,9 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
             ""
         } else if !promoting_in_place {
             "not promoting in place"
-        } else if !collector.skip_remembering {
+        } else if opener_must_judge {
+            "opens a budgeted full with young-large containers (R-OPEN-JUDGED)"
+        } else if !collector.heap.skip_remembering {
             "remembering not skipped (malloc registry non-empty at start)"
         } else if crate::weakref::weak_target_holders_allocated() {
             "a weak-target holder is registered on this thread"
@@ -1160,7 +1391,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         visit_mutable_root_slots(|slot| unsafe {
             let bits = slot.read();
             if let Some(trace) = trace.as_mut().filter(|_| DIAGNOSTICS) {
-                let pointer_root = collector.ptrs.decode_bits(bits).is_some();
+                let pointer_root = collector.heap.ptrs.decode_bits(bits).is_some();
                 root_source_for_mutable_slot(&mut trace.root_sources, slot.kind)
                     .record_scan(bits != 0, pointer_root);
                 if matches!(slot.kind, MutableRootSlotKind::ShadowStack) {
@@ -1284,6 +1515,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     let mut dirty_scan_covered = crate::fast_hash::new_ptr_hash_set();
     let mut remembered_entries = 0usize;
     let mut remembered_slots = 0usize;
+    let mut rem_diag = RememberedWalkDiag::default();
     if !untraced {
         let _phase = super::pin::CopyingWalkPhaseGuard::enter("remembered_set");
         let remembered_stats = scan_remembered_dirty_slots_copying::<DIAGNOSTICS>(
@@ -1309,9 +1541,21 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         // proportional to the recorded slots (plus one summary word per 32 KiB
         // of old blocks). The visit keeps a slot's bit only while it names a
         // child a minor must keep.
-        let consume = !collector.skip_remembering;
+        let consume = !collector.heap.skip_remembering;
+        // R-WALK-ONE-DRAIN: the walk only visits; the children it copies are
+        // scanned by the one drain after it, timed as every drain is
+        // (`note_fixed_cost_drain`). Draining inside the walk timed each
+        // drain on its own (an ordered `rdtsc` that waits for the walk's
+        // in-flight child loads) and made the minors after a full slower.
         let bit_slots = visit_minor_remembered_slots(consume, |bits, slot| unsafe {
+            if DIAGNOSTICS {
+                rem_diag.record(&collector.heap.ptrs, slot);
+            }
             collector.visit_remembered_bit_slot::<DIAGNOSTICS>(bits, slot);
+            #[cfg(test)]
+            if crate::arena::sabotage::skipping(crate::arena::sabotage::WALK_DRAIN) {
+                collector.drain_grey::<DIAGNOSTICS>();
+            }
         });
         remembered_slots += bit_slots;
         if let Some(trace) = trace.as_mut().filter(|_| DIAGNOSTICS) {
@@ -1422,7 +1666,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     // those parents are walked here. Test and debug builds still walk every
     // moved header and require its pages to be covered already.
     let forwarding_phase_start = PhaseDiag::start(&phase_diag);
-    if !collector.skip_remembering {
+    if !collector.heap.skip_remembering {
         let promoted_sticky = rebuild_evacuated_old_to_young_remembered_set::<DIAGNOSTICS>(
             &collector.weak_storage_scanned,
         );
@@ -1456,7 +1700,10 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     super::roots::stack_maps_publish_rewrite_walk_stats(&native_stack_walk);
     if DIAGNOSTICS {
         super::roots::stack_maps_native_slot_verify(untraced, &|addr| {
-            format!("{:?}", collector.ptrs.classify(addr).map(|ptr| ptr.kind))
+            format!(
+                "{:?}",
+                collector.heap.ptrs.classify(addr).map(|ptr| ptr.kind)
+            )
         })
     };
     if let Some(diag) = phase_diag.as_mut().filter(|_| DIAGNOSTICS) {
@@ -1529,7 +1776,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     // objects) passes forfeited forever once any WeakMap/WeakRef/FinReg was
     // allocated. `process_weak_targets_from_registry` instead walks only the
     // registered holders and classifies targets with the O(1) page-metadata
-    // classifier the copy already built (`collector.ptrs`) — no BTreeSet, no
+    // classifier the copy already built (`collector.heap.ptrs`) — no BTreeSet, no
     // arena walk. The full-cycle path (cycle.rs `WeakProcessing`) now uses the
     // same registry, with its existing valid-pointer set for liveness.
     unsafe {
@@ -1546,7 +1793,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         // see the matching WeakProcessing comment in cycle.rs (2026-07-09 GC
         // audit: delivery was gated on the Manual trigger).
         crate::weakref::process_weak_targets_from_registry(
-            &collector.ptrs,
+            &collector.heap.ptrs,
             /* enqueue_callbacks = */ true,
         );
         if DIAGNOSTICS {
@@ -1718,7 +1965,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     };
     if !(untraced && young_large_bytes != 0) {
         remembered_set_clear();
-        if untraced || collector.skip_remembering {
+        if untraced || collector.heap.skip_remembering {
             // The whole young generation was promoted in place and the attempt
             // committed: no recorded slot names a child a minor must keep (a
             // promotion that skips remembering has no tracked malloc child
@@ -1736,7 +1983,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         None
     };
     collector.sticky.restore();
-    if !untraced && !collector.skip_remembering {
+    if !untraced && !collector.heap.skip_remembering {
         restore_surviving_dirty_coverage::<DIAGNOSTICS>(
             &snapshot,
             &dirty_scan_covered,
@@ -1803,7 +2050,9 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         // An untraced cycle marked nothing, so its `moved_headers` is empty and
         // says nothing about the next cycle's survivor count. Leave the last
         // real observation in place rather than resetting the estimate to zero.
-        note_survivor_count_for_presizing(collector.moved_headers.len());
+        note_survivor_count_for_presizing(
+            collector.stats.copied_objects + collector.stats.promoted_objects,
+        );
     }
     collector.stats.young_survival_permille =
         super::last_young_survival_permille().unwrap_or_default();
@@ -1824,8 +2073,8 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     let freed_bytes = nursery_freed_bytes
         .saturating_add(malloc_freed_bytes)
         .saturating_add(large_reset.reusable_bytes as u64);
-    collector.stats.malloc_validation_lookups = collector.ptrs.malloc_validation_lookups();
-    collector.stats.malloc_registry_rebuilds = collector.ptrs.malloc_registry_rebuilds();
+    collector.stats.malloc_validation_lookups = collector.heap.ptrs.malloc_validation_lookups();
+    collector.stats.malloc_registry_rebuilds = collector.heap.ptrs.malloc_registry_rebuilds();
     if let Some(trace) = trace.as_mut().filter(|_| DIAGNOSTICS) {
         trace.copying_nursery = collector.stats;
         trace.sweep = SweepTraceStats {
@@ -2022,12 +2271,12 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
                 &finalization,
             );
         eprintln!(
-            "[gc-copy-minor] ran pause_us={} scan_us={} phases: {} in_place={} parent_probe={} eden_allocated_bytes={} entry_nursery_cap={} entry_survivor_bytes={} entry_eden_budget={} untraced={} untraced_cycles={} untraced_objects={} in_place_blocks={} in_place_dead_bytes={} sparse_blocks={} survival_permille={} copied_objects={} copied_bytes={} promoted_objects={} promoted_bytes={} freed_bytes={} tenuring_survivals={} eden_live_bytes={} eden_copied_bytes={} survivor_live_bytes={} survivor_first_round_live_bytes={} trigger={:?} declared_safepoint={}",
+            "[gc-copy-minor] ran pause_us={} scan_us={} phases: {} in_place={} parent_probe={} eden_allocated_bytes={} entry_nursery_cap={} entry_survivor_bytes={} entry_eden_budget={} untraced={} untraced_cycles={} untraced_objects={} in_place_blocks={} in_place_dead_bytes={} sparse_blocks={} survival_permille={} copied_objects={} copied_bytes={} promoted_objects={} promoted_bytes={} freed_bytes={} tenuring_survivals={} eden_live_bytes={} eden_copied_bytes={} survivor_live_bytes={} survivor_first_round_live_bytes={} trigger={:?} declared_safepoint={} rem_slots={} rem_young={} rem_moved={} rem_other={} rem_parents={} rem_on_forwarded={} rem_on_unmarked={} rem_on_array={}",
             pause_us,
             scan_us,
             phases,
             collector.stats.in_place_promotion,
-            collector.promotion_policy.parent_probe_active(),
+            collector.heap.promotion_policy.parent_probe_active(),
             eden_allocated_bytes,
             entry_nursery_cap,
             entry_survivor_bytes,
@@ -2050,7 +2299,15 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
             collector.stats.survivor_live_bytes,
             collector.stats.survivor_first_round_live_bytes,
             _trigger_kind,
-            super::policy::GC_AT_DECLARED_SAFEPOINT.with(std::cell::Cell::get)
+            super::policy::GC_AT_DECLARED_SAFEPOINT.with(std::cell::Cell::get),
+            rem_diag.slots,
+            rem_diag.young,
+            rem_diag.moved,
+            rem_diag.other,
+            rem_diag.parents,
+            rem_diag.on_forwarded_parent,
+            rem_diag.on_unmarked_parent,
+            rem_diag.on_array_parent,
         );
     }
     CopiedMinorAttempt::Done(Some(CopiedMinorFastPathOutcome {

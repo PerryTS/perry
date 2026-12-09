@@ -280,9 +280,39 @@ fn refused(pf: &ProgramFacts, key: &str) -> bool {
 /// `undefined`, the null end named.
 #[test]
 fn relink_to_json_values_target_may_be_an_array_is_closed() {
+    // DEC 217 (owner 2026-11-16, kept 2026-12-08): a key enumerated from a
+    // JSON object never names `__proto__`, so the store never relinks: no
+    // null-ended chain arm, the two JSON objects and the primitives only.
     let pf = one(&format!("{C}{RL}console.log(t.x);\nconsole.log(j.c.x);\n"));
     assert!(granted(&pf, "x"));
-    assert!(null_arm(&pf, "x"));
+    assert!(!null_arm(&pf, "x"));
+    let sites: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == "x" && !s.is_call)
+        .collect();
+    assert_eq!(sites.len(), 2);
+    for s in sites {
+        assert!(
+            s.receivers
+                .iter()
+                .all(|r| !r.contains("chain ends at null")),
+            "{:?}",
+            s.receivers
+        );
+        assert_eq!(
+            s.receivers,
+            [
+                "obj:t.ts:json#0~inner",
+                "obj:t.ts:[json#1]~inner",
+                "primitive:undefined (TypeError)",
+                "primitive:null (TypeError)",
+                "primitive:string",
+                "primitive:number",
+                "primitive:boolean",
+            ]
+        );
+    }
 }
 
 /// Control (i): `map` is an `%Array.prototype%` member: refused.
@@ -301,11 +331,23 @@ fn control_relink_array_prototype_written_refused() {
     assert!(refused(&pf, "x"));
 }
 
-/// Control: a program object may become the prototype: refused.
+/// DEC 217 (owner 2026-11-16, kept 2026-12-08): the for-in key of a JSON
+/// object never names `__proto__`, so a program object stored under it is
+/// an own data value, not a prototype: `t.x` is own data or absent.
 #[test]
 fn control_relink_to_a_program_object() {
     let pf = one(&format!(
         "{C}class A {{ x = 1; }}\nconst j: any = JSON.parse(s);\nconst t: any = j.a;\nfor (const k in j.b) t[k] = c ? j.b[k] : new A();\nconsole.log(t.x);\n"
+    ));
+    assert!(granted(&pf, "x"));
+}
+
+/// Control for the above: an explicit relink of the same target to a program
+/// object is a prototype change, and the claim is refused.
+#[test]
+fn control_explicit_relink_to_a_program_object_refused() {
+    let pf = one(&format!(
+        "{C}class A {{ x = 1; }}\nconst j: any = JSON.parse(s);\nconst t: any = j.a;\nObject.setPrototypeOf(t, new A());\nconsole.log(t.x);\n"
     ));
     assert!(none(&at(&pf, "x", false), "OwnDataOrAbsent"));
 }

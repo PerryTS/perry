@@ -138,6 +138,7 @@ pub(crate) fn state_method_call(state_id: u32, method: &str, args: Vec<Expr>) ->
         args,
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -158,7 +159,8 @@ pub(crate) fn media_call(method: &str, args: Vec<Expr>) -> Expr {
 
 /// Helper: Let-bind a widget to a LocalId so mutator calls can target it.
 pub(crate) fn let_widget(id: LocalId, name: &str, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -185,7 +187,8 @@ pub(crate) fn mutator_stmt(method: &str, args: Vec<Expr>) -> Stmt {
 /// `crates/perry-codegen/src/codegen.rs::compile_time_constants`
 /// recognizes).
 pub(crate) fn declare_const(id: LocalId, name: &str) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),

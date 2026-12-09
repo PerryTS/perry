@@ -207,7 +207,11 @@ fn listed_slot_sabotage() -> bool {
 /// The owner half of an attach, once the cell is `obj`'s payload slot: the
 /// cell's traced owner edge and callback storage, then the native bytes it
 /// retains.
-pub(super) fn link_cell(obj: &crate::gc::RuntimeHandle<'_>, payload: PayloadCell, external_bytes: usize) {
+pub(super) fn link_cell(
+    obj: &crate::gc::RuntimeHandle<'_>,
+    payload: PayloadCell,
+    external_bytes: usize,
+) {
     link_cell_with_callbacks(obj, payload, external_bytes, true);
 }
 
@@ -217,11 +221,13 @@ fn link_cell_with_callbacks(
     external_bytes: usize,
     owner_callbacks: bool,
 ) {
-    let cell = (payload.0 & crate::value::POINTER_MASK) as *mut crate::native_handle::NativeHandleHeader;
+    let cell =
+        (payload.0 & crate::value::POINTER_MASK) as *mut crate::native_handle::NativeHandleHeader;
     let links_owner = unsafe { (*cell).flags } & crate::native_payload::CALLBACK_STORAGE != 0;
     if links_owner {
         obj.with_mut_ptr::<ObjectHeader, _>(|obj| unsafe {
             let owner = crate::value::js_nanbox_pointer(obj as i64).to_bits();
+            crate::gc::satb_pre_store(std::ptr::addr_of!((*cell).owner) as *const u64);
             // GC_STORE_AUDIT(BARRIERED): malloc cell -> nursery owner.
             (*cell).owner = owner;
             if owner_callbacks {

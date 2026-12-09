@@ -162,10 +162,13 @@ pub(crate) fn drain_client_errors(server_handle: i64) -> i32 {
     let owner = owner_scope.root_nanbox(object::value(server_handle));
     let typed = object::state(server_handle).is_some();
     let mut count = 0;
-    while let Some((mut error, listeners)) = with_base_server_mut(object_handle(owner.get()), |server| {
-        let error = server.with_client_errors(|errors| errors.pop_front())?;
-        Some((error, take_server_event_listeners(server, "clientError")))
-    }).flatten() {
+    while let Some((mut error, listeners)) =
+        with_base_server_mut(object_handle(owner.get()), |server| {
+            let error = server.with_client_errors(|errors| errors.pop_front())?;
+            Some((error, take_server_event_listeners(server, "clientError")))
+        })
+        .flatten()
+    {
         count += 1;
         if let Some(slot) = error.exchange_slot {
             error.socket = exchanges::values(owner.get(), slot).0;
@@ -179,8 +182,12 @@ pub(crate) fn drain_client_errors(server_handle: i64) -> i32 {
             ignore_socket_errors(&socket);
             let name = perry_ffi::alloc_string("clientError");
             let name = f64::from_bits(JsValue::from_string_ptr(name.as_raw()).bits());
-            let handled = unsafe { perry_ffi::runtime_call(owner.get(), b"emit", &[name, value.get(), socket.value()]) };
-            unsafe extern "C" { fn js_is_truthy(v: f64) -> i32; }
+            let handled = unsafe {
+                perry_ffi::runtime_call(owner.get(), b"emit", &[name, value.get(), socket.value()])
+            };
+            unsafe extern "C" {
+                fn js_is_truthy(v: f64) -> i32;
+            }
             unsafe { js_is_truthy(handled) != 0 }
         } else if listeners.is_empty() {
             false
@@ -188,12 +195,20 @@ pub(crate) fn drain_client_errors(server_handle: i64) -> i32 {
             let value = scope.root_nanbox(error_value(&error));
             ignore_socket_errors(&socket);
             for callback in &listeners {
-                net::call(handle_to_pointer_f64(callback.get()), perry_ffi::JsThis::from_f64(owner.get()), &[value.get(), socket.value()]);
+                net::call(
+                    handle_to_pointer_f64(callback.get()),
+                    perry_ffi::JsThis::from_f64(owner.get()),
+                    &[value.get(), socket.value()],
+                );
                 unsafe { js_promise_run_microtasks() };
             }
             true
         };
-        if !delivered && socket.write(default_response(&error.code), 0).is_some_and(|result| result.is_ok()) {
+        if !delivered
+            && socket
+                .write(default_response(&error.code), 0)
+                .is_some_and(|result| result.is_ok())
+        {
             let _ = net::shutdown(socket.value(), 0);
         }
         // Nothing parses the peer's remaining bytes: discard them so its EOF

@@ -102,6 +102,7 @@ pub(crate) fn throw_reference_error_expr(helper_name: &str) -> Expr {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -126,6 +127,7 @@ pub(crate) fn unresolved_global_get_expr(name: String, byte_offset: u32) -> Expr
         args: vec![Expr::String(name)],
         type_args: Vec::new(),
         byte_offset,
+        callee_text: None,
     }
 }
 
@@ -156,6 +158,7 @@ pub(crate) fn strict_global_assign_existing_or_throw(name: String, value: Box<Ex
         args: vec![Expr::String(name), *value],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -261,7 +264,8 @@ pub(crate) fn wrap_with_gets(property: &str, fallback: Expr, envs: Vec<LocalId>)
 /// The HOLE-sentinel `Stmt::Let` for a with-fallback implicit global,
 /// emitted just ahead of the with statement that minted it.
 pub(crate) fn with_implicit_unset_let(id: LocalId, name: String) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0, /*HPOS*/
         id,
         name,
@@ -277,6 +281,7 @@ pub(crate) fn with_implicit_unset_let(id: LocalId, name: String) -> Stmt {
             args: vec![],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }),
     }
 }
@@ -432,6 +437,7 @@ pub(crate) fn native_module_binding_value(
                 type_args: vec![],
                 byte_offset: 0,
                 byte_end: 0,
+                callee_text: None,
             };
         }
     }
@@ -506,6 +512,7 @@ pub(crate) fn native_module_binding_value(
             ],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         };
     }
     if ctx.lookup_builtin_module_alias(name).is_none()

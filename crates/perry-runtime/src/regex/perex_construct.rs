@@ -18,7 +18,6 @@ fn string<'s>(scope: &'s RuntimeHandleScope, value: &RuntimeHandle<'_>) -> Runti
     } else {
         api::finish(super::perex_dispatch::to_string(value))
     };
-    crate::string::js_string_addref(text);
     scope.root_string_ptr(text)
 }
 
@@ -34,7 +33,6 @@ fn canonical<'s>(
     } else {
         scope.root_string_ptr(super::js_string_from_str(canonical.as_str()))
     };
-    flags.with_mut_ptr::<StringHeader, _>(|flags| crate::string::js_string_addref(flags));
     Ok((canonical, flags))
 }
 
@@ -170,10 +168,13 @@ fn new_data_miss<'s>(
     canonical: CanonicalFlags,
     program: GcProgram<'s>,
 ) -> Result<RuntimeHandle<'s>, EngineError> {
-    let re = crate::arena::arena_alloc_gc(
+    // The matcher data is shared per source and flags by every realm (the
+    // compile cache, literal site words): born with no realm.
+    let re = crate::arena::arena_alloc_gc_realmless(
         std::mem::size_of::<RegExpData>(),
         std::mem::align_of::<RegExpData>(),
         crate::gc::GC_TYPE_REGEXP,
+        false,
     ) as *mut RegExpData;
     if re.is_null() {
         return Err(EngineError::Storage(
@@ -214,10 +215,11 @@ pub(crate) unsafe fn test_install_program(receiver: &RuntimeHandle<'_>, program:
     let old = scope.root_raw_const_ptr(
         receiver.with_const_ptr::<RegExpHeader, _>(|r| super::regexp_data_ptr(r)),
     );
-    let data = crate::arena::arena_alloc_gc(
+    let data = crate::arena::arena_alloc_gc_realmless(
         std::mem::size_of::<RegExpData>(),
         std::mem::align_of::<RegExpData>(),
         crate::gc::GC_TYPE_REGEXP,
+        false,
     ) as *mut RegExpData;
     // GC_STORE_AUDIT(INIT): copy traced strings into an unpublished cell,
     // then barrier both edges before any collecting action.

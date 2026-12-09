@@ -63,15 +63,36 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                 if matches!(ns, BuiltinNs::Map | BuiltinNs::WeakMap) {
                     // Entries `[key, value]`: the collection holds both.
                     let ek = m.elem_key();
-                    m.cons(vals, Cons::Load { key: ek, dst: fa, region: m.thrown });
+                    m.cons(
+                        vals,
+                        Cons::Load {
+                            key: ek,
+                            dst: fa,
+                            region: m.thrown,
+                        },
+                    );
                     // AddEntriesFromIterable (24.1.1.2 step 4.f, 24.3.1.1):
                     // the value is Get(entry, "1") of each entry object.
                     let one = Key::Named(m.atom("1"));
                     let mv = m.map_vals(c);
-                    m.cons(vals, Cons::Load { key: one, dst: mv, region: m.thrown });
+                    m.cons(
+                        vals,
+                        Cons::Load {
+                            key: one,
+                            dst: mv,
+                            region: m.thrown,
+                        },
+                    );
                     let zero = Key::Named(m.atom("0"));
                     let mk = m.map_keys(c);
-                    m.cons(vals, Cons::Load { key: zero, dst: mk, region: m.thrown });
+                    m.cons(
+                        vals,
+                        Cons::Load {
+                            key: zero,
+                            dst: mk,
+                            region: m.thrown,
+                        },
+                    );
                 } else {
                     m.edge(vals, fa);
                 }
@@ -309,8 +330,10 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
             if !function_ctor_runs_code(m, call, 0, true) {
                 return;
             }
-            set_dyn_eval(m, "E14 new Function(...)");
-            unknown_method(m, call, "E14 dynamic code");
+            if !dynamic_function(m, call, 0, "E14 new Function(...)") {
+                set_dyn_eval(m, "E14 new Function(...)");
+                unknown_method(m, call, "E14 dynamic code");
+            }
         }
         // Not a constructor (TypeError).
         BuiltinNs::ObjectProtoMethod | BuiltinNs::ObjectProtoOwn(_) => {}
@@ -362,6 +385,9 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
 
 /// The realm constructor `new AsyncLocalStorage()` runs.
 const ALS: &str = "node:async_hooks.AsyncLocalStorage";
+
+/// The realm constructor `new AsyncResource(type, opts)` runs.
+const ASYNC_RESOURCE: &str = "node:async_hooks.AsyncResource";
 
 /// `new Name(...)` where `Name` is not a program class: a builtin by name.
 pub fn construct_named(m: &mut Model, name: &str, call: CallId) {
@@ -473,6 +499,15 @@ pub(crate) fn construct_realm(m: &mut Model, name: &str, call: CallId, by_name: 
             if !m.unit_mode && super::effects::declared_construct(ALS).is_some() =>
         {
             let e = super::effects::declared_construct(ALS).expect("guarded");
+            super::effects::run_construct(m, e, call);
+        }
+        // The same for `new AsyncResource(type, opts)` and the fold of
+        // `new async_hooks.AsyncResource(..)` (perry-codegen
+        // lower_call/builtin.rs: `js_async_resource_new(type, opts)`).
+        "AsyncResource"
+            if !m.unit_mode && super::effects::declared_construct(ASYNC_RESOURCE).is_some() =>
+        {
+            let e = super::effects::declared_construct(ASYNC_RESOURCE).expect("guarded");
             super::effects::run_construct(m, e, call);
         }
         _ => match super::effects::declared_ctor(name) {

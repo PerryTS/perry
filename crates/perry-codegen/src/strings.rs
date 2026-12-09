@@ -54,6 +54,11 @@ pub struct StringPool {
     /// the `js_set_call_location` is emitted with the *outer* call's offset
     /// immediately before the throwing dispatch. `0` = none.
     pending_call_offset: std::cell::Cell<u32>,
+    /// The callee text (`o.a.b`) of the `Expr::Call` being lowered, which its
+    /// out-of-line runtime entries pass for the not-a-function TypeError.
+    /// `lower_expr` clears it for every subexpression, so only the call's own
+    /// dispatch reads it, never a dispatch inside its receiver or arguments.
+    pending_callee_text: std::cell::RefCell<Option<Box<str>>>,
     /// Whether this module's literals are image-resident string objects
     /// (`output_type` not `dylib`/`staticlib`); see `string_pool.rs`.
     image_literals: bool,
@@ -105,6 +110,7 @@ impl StringPool {
             debug_location_ctx: None,
             debug_source_line_offset: 0,
             pending_call_offset: std::cell::Cell::new(0),
+            pending_callee_text: std::cell::RefCell::new(None),
             image_literals: false,
         }
     }
@@ -160,6 +166,26 @@ impl StringPool {
     /// [`set_pending_call_offset`]. `0` when none.
     pub fn pending_call_offset(&self) -> u32 {
         self.pending_call_offset.get()
+    }
+
+    /// Make `text` the pending callee text, returning the one it replaces.
+    pub(crate) fn replace_pending_callee_text(&self, text: Option<Box<str>>) -> Option<Box<str>> {
+        self.pending_callee_text.replace(text)
+    }
+
+    /// The callee text of the call being lowered, if its HIR carries one.
+    pub(crate) fn pending_callee_text(&self) -> Option<Box<str>> {
+        self.pending_callee_text.borrow().clone()
+    }
+
+    /// The operand an out-of-line runtime entry takes for the pending callee
+    /// text: the address of its NUL-terminated pool constant, or `null`.
+    pub(crate) fn pending_callee_text_operand(&mut self) -> String {
+        let Some(text) = self.pending_callee_text() else {
+            return "null".to_string();
+        };
+        let idx = self.intern(&text);
+        format!("@{}", self.entry(idx).bytes_global)
     }
 
     /// #5247: resolve a `Call`'s source byte offset to `(file_path, line)`,

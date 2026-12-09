@@ -427,7 +427,8 @@ fn alloc_key_list(
     };
     let bytes = array_byte_size(capacity as usize + reserve);
     let ptr = if canonical {
-        crate::arena::arena_alloc_gc_old_born_tenured(bytes, 8, crate::gc::GC_TYPE_ARRAY)
+        // Layout metadata, not an ECMAScript object: born with no realm.
+        crate::arena::arena_alloc_gc_realmless(bytes, 8, crate::gc::GC_TYPE_ARRAY, true)
     } else {
         arena_alloc_gc(bytes, 8, crate::gc::GC_TYPE_ARRAY)
     } as *mut ArrayHeader;
@@ -984,11 +985,6 @@ pub extern "C" fn js_array_from_values(values: *const f64, n: u32) -> *mut Array
             run = i as u32;
         }
         let slot = unsafe { elems.add(i) };
-        // A uniquely-owned string element now aliases this slot — demote it to
-        // shared so a later `s += x` allocates fresh instead of mutating the
-        // stored element. No-op for SSO / non-string. (This outline path doesn't
-        // funnel through `note_array_slot`.)
-        crate::string::js_string_addref_if_heap_string(v);
         // GC_STORE_AUDIT(BARRIERED): newborn element stores, published below
         // by `publish_newborn_elements` (one layout decision and the newborn
         // barrier) before anything can allocate.

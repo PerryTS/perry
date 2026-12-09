@@ -8,8 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use perry_ffi::{
-    alloc_string, get_handle, get_handle_mut, JsClosure, JsValue,
-    RawClosureHeader, StringHeader,
+    alloc_string, get_handle, get_handle_mut, JsClosure, JsValue, RawClosureHeader, StringHeader,
 };
 
 use crate::server::ensure_gc_scanner_registered;
@@ -25,11 +24,11 @@ use crate::server::types::{
 // finalizes parked requests. Extracted to keep this file under the 2000-line
 // file-size limit; the dispatch paths here (`process_pending`,
 // `js_node_http_server_close_all_connections`, the pump) call into it.
-mod constructor;
-pub(crate) mod object;
 pub(crate) mod activity;
+mod constructor;
 pub(crate) mod exchanges;
 mod in_flight;
+pub(crate) mod object;
 #[cfg(test)]
 pub(crate) use in_flight::InFlightRequest;
 pub(crate) use in_flight::{
@@ -154,6 +153,9 @@ pub struct HttpServer {
     /// response object word; `scan_base_server_roots` visits it, so a moving
     /// collection between arrival and dispatch rewrites it.
     pub(crate) pending: std::collections::VecDeque<HttpPendingRequest>,
+    /// A connection's EOF waits for `pending` to drain
+    /// (`turnloop_serve::settle_deferred_eofs`).
+    pub(crate) deferred_eofs: bool,
     /// Exchanges whose handler returned before finishing the response, until
     /// `res.end()` or transport teardown. Visited like `pending`.
     pub(crate) in_flight: Vec<in_flight::InFlightRequest>,
@@ -218,6 +220,7 @@ impl HttpServer {
             bun_development: false,
             owner_agent: perry_ffi::agent_post::current_agent(),
             pending: std::collections::VecDeque::new(),
+            deferred_eofs: false,
             in_flight: Vec::new(),
             bun_promises: Vec::new(),
             response_class: f64::from_bits(TAG_UNDEFINED),
@@ -425,7 +428,11 @@ pub(crate) fn signal_connections_close(server_handle: i64, only_idle: bool) {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_create_server(handler: i64) -> i64 {
     let undefined = f64::from_bits(TAG_UNDEFINED);
-    let cb = if handler == 0 { undefined } else { handle_to_pointer_f64(handler) };
+    let cb = if handler == 0 {
+        undefined
+    } else {
+        handle_to_pointer_f64(handler)
+    };
     object_handle(object::new_server(cb, undefined))
 }
 
@@ -1288,6 +1295,7 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             process_pending(p);
             count += 1;
         }
+        crate::server::turnloop_serve::settle_deferred_eofs(h);
     }
 
     let roots = perry_ffi::TransientRootScope::enter();
@@ -1329,6 +1337,7 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             crate::server::https_server::process_pending_https(p);
             count += 1;
         }
+        crate::server::turnloop_serve::settle_deferred_eofs(h);
     }
 
     let mut h2_handles: Vec<i64> = Vec::new();
@@ -1355,6 +1364,7 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             count += 1;
             count += crate::server::http2_server::process_pending_h2_events();
         }
+        crate::server::turnloop_serve::settle_deferred_eofs(h);
     }
     count += crate::server::http2_server::process_pending_h2_events();
 
@@ -1410,7 +1420,9 @@ fn drain_upgrades(server_handle: i64) -> i32 {
 
 fn try_recv_upgrade(server_handle: i64) -> Option<HttpPendingUpgrade> {
     let mut q = TURNLOOP_UPGRADES.lock().ok()?;
-    let index = q.iter().position(|p| object_handle(p.server) == server_handle)?;
+    let index = q
+        .iter()
+        .position(|p| object_handle(p.server) == server_handle)?;
     q.remove(index)
 }
 
@@ -1428,7 +1440,7 @@ pub(crate) fn try_recv_pending_nonblocking(server_handle: i64) -> Option<HttpPen
 
 /// A heap request's body reaches its stream once the `'request'` listeners
 /// have run, as node's parser pushes it after `parserOnIncoming` returns.
-fn deliver_heap_body(req: f64) {
+pub(crate) fn deliver_heap_body(req: f64) {
     let handle = object_handle(req);
     if crate::server::request_payload::is_request(handle) {
         crate::server::request_payload::deliver_body(handle);
@@ -1491,10 +1503,18 @@ fn process_pending(mut pending: HttpPendingRequest) {
     ));
 
     if typed {
-        let event = if pending.is_check_continue { "checkContinue" } else { "request" };
+        let event = if pending.is_check_continue {
+            "checkContinue"
+        } else {
+            "request"
+        };
         let event = constructor::key(event);
         unsafe {
-            perry_ffi::runtime_call(owner.get(), b"emit", &[event, req_root.get(), res_root.get()]);
+            perry_ffi::runtime_call(
+                owner.get(),
+                b"emit",
+                &[event, req_root.get(), res_root.get()],
+            );
         }
         deliver_heap_body(req_root.get());
         unsafe { js_promise_run_microtasks() };

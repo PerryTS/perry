@@ -67,7 +67,7 @@ use crate::types::{DOUBLE, I1, I16, I32, I64, I8};
 
 use super::{
     array_store_needs_layout_note, array_store_needs_write_barrier,
-    emit_array_numeric_write_note_on_block, emit_jsvalue_slot_store_with_flags_on_block,
+    emit_array_numeric_write_note_on_block, emit_jsvalue_slot_store_on_block,
     emit_jsvalue_slot_store_with_value_bits_on_block, emit_layout_note_slot_on_block,
     emit_may_carry_heap_pointer_check, emit_root_nanbox_store_on_block,
     emit_typed_feedback_register_site, emit_write_barrier_slot_generation_tested,
@@ -102,8 +102,8 @@ fn admitted_length_load(blk: &mut LlBlock, handle: &str) -> String {
 
 /// Metadata may admit the #7839 append tier because that tier tests the live
 /// result bits before doing GC bookkeeping. A lying numeric operand makes JS
-/// `+` produce a heap value; the pointer test then takes the note/addref/
-/// barrier arm, so the annotation selects a checked lowering, not an answer.
+/// `+` produce a heap value; the pointer test then takes the note/barrier
+/// arm, so the annotation selects a checked lowering, not an answer.
 fn guarded_numeric_add_push_candidate(ctx: &FnCtx<'_>, value: &Expr) -> bool {
     if is_numeric_expr(ctx, value) {
         return true;
@@ -176,11 +176,11 @@ const ARRAY_PUSH_NUMERIC_CLEAN_I16: &str = "14343";
 /// Header admission mask for the dynamic pointer-append bookkeeping fast arm.
 ///
 /// A generic value cannot use #7469's static all-pointer-array tier, but its
-/// live bits can still prove `POINTER_TAG` at the store. When the receiver also
-/// carries `SIDE_MASK | ALL_POINTERS`, with both raw-f64 flags and the optional
-/// homogeneous element-shape proof clear, the three generic calls are dead:
+/// live bits can still prove a heap pointer (`POINTER_TAG`, or a `STRING_TAG`
+/// heap string) at the store. When the receiver also carries
+/// `SIDE_MASK | ALL_POINTERS`, with both raw-f64 flags and the optional
+/// homogeneous element-shape proof clear, the generic calls are dead:
 ///
-/// * a `POINTER_TAG` value is not a heap string, so no string addref is needed;
 /// * appending it preserves the all-pointer GC layout;
 /// * both raw-f64 flags are already clear, so the numeric-layout note is a
 ///   no-op.
@@ -197,14 +197,12 @@ const ARRAY_PUSH_POINTER_LAYOUT_EXPECT_I16: &str = "40960";
 /// case. The write barrier is intentionally not handled here: an all-pointer
 /// layout says which slots the collector scans, not that an old parent cannot
 /// receive a young child, so the caller retains its generation-tested barrier.
-#[allow(clippy::too_many_arguments)]
 fn emit_dynamic_pointer_push_store(
     ctx: &mut FnCtx<'_>,
     arr_handle: &str,
     value_double: &str,
     value_bits_override: Option<&str>,
     object_flags: &str,
-    string_addref_needed: bool,
     layout_note_needed: bool,
 ) -> (String, String, String) {
     let (length, element_addr, value_bits) = {
@@ -230,79 +228,27 @@ fn emit_dynamic_pointer_push_store(
     let bookkeeping_label = ctx.block_label(bookkeeping_idx);
     let done_label = ctx.block_label(done_idx);
     // A heap string is pointer-bearing exactly like an object pointer, so it
-    // is admitted by the same header proof; what it still owes is the shared-
-    // string demote, and only when the string is not already shared.
-    // `layout_pointer_bearing_bits` accepts a `STRING_TAG` payload iff it is
-    // non-zero; the `>= 0x1000` floor is what makes the refcount read below
-    // safe, and a string that fails it takes the full sequence.
-    let admit_strings = string_addref_needed;
-    // Created only for the string arm: an unterminated block is invalid IR.
-    let (fast_idx, string_addref_idx, string_demote_idx) = if admit_strings {
-        (
-            ctx.new_block("apush.pointer_layout.fast"),
-            ctx.new_block("apush.pointer_layout.str_addref"),
-            ctx.new_block("apush.pointer_layout.str_demote"),
-        )
-    } else {
-        (done_idx, done_idx, done_idx)
-    };
-    let fast_label = ctx.block_label(fast_idx);
-    let string_addref_label = ctx.block_label(string_addref_idx);
-    let string_demote_label = ctx.block_label(string_demote_idx);
-    let (is_heap_string, payload) = {
+    // is admitted by the same header proof. `layout_pointer_bearing_bits`
+    // accepts a `STRING_TAG` payload iff it is non-zero; a string below the
+    // `>= 0x1000` floor takes the full sequence.
+    {
         let blk = ctx.block();
         let top16 = blk.lshr(I64, &value_bits, "48");
         let is_object_pointer = blk.icmp_eq(I64, &top16, crate::nanbox::POINTER_TAG_TOP16_I64);
         let is_heap_string = blk.icmp_eq(I64, &top16, crate::nanbox::STRING_TAG_TOP16_I64);
         let payload = blk.and(I64, &value_bits, crate::nanbox::POINTER_MASK_I64);
-        let admitted_value = if admit_strings {
-            let payload_valid = blk.icmp_uge(I64, &payload, "4096");
-            let string_ok = blk.and(I1, &is_heap_string, &payload_valid);
-            blk.or(I1, &is_object_pointer, &string_ok)
-        } else {
-            is_object_pointer
-        };
+        let payload_valid = blk.icmp_uge(I64, &payload, "4096");
+        let string_ok = blk.and(I1, &is_heap_string, &payload_valid);
+        let admitted_value = blk.or(I1, &is_object_pointer, &string_ok);
         let proof_bits = blk.and(I16, object_flags, ARRAY_PUSH_POINTER_LAYOUT_MASK_I16);
         let pointer_layout = blk.icmp_eq(I16, &proof_bits, ARRAY_PUSH_POINTER_LAYOUT_EXPECT_I16);
         let fast = blk.and(I1, &admitted_value, &pointer_layout);
-        if admit_strings {
-            blk.cond_br(&fast, &fast_label, &bookkeeping_label);
-        } else {
-            blk.cond_br(&fast, &done_label, &bookkeeping_label);
-        }
-        (is_heap_string, payload)
-    };
-
-    if admit_strings {
-        ctx.current_block = fast_idx;
-        ctx.block()
-            .cond_br(&is_heap_string, &string_addref_label, &done_label);
-        ctx.current_block = string_addref_idx;
-        {
-            let blk = ctx.block();
-            // `StringHeader.refcount` (offset 12): 0 is already shared. A fresh
-            // concat result is born shared, so the helper runs only for a
-            // uniquely-owned string that must be demoted.
-            let refcount_addr = blk.add(I64, &payload, "12");
-            let refcount_ptr = blk.inttoptr(I64, &refcount_addr);
-            let refcount = blk.load(I32, &refcount_ptr);
-            let unique = blk.icmp_eq(I32, &refcount, "1");
-            blk.cond_br(&unique, &string_demote_label, &done_label);
-        }
-        ctx.current_block = string_demote_idx;
-        {
-            let blk = ctx.block();
-            blk.call_void("js_string_addref_if_heap_string", &[(DOUBLE, value_double)]);
-            blk.br(&done_label);
-        }
+        blk.cond_br(&fast, &done_label, &bookkeeping_label);
     }
 
     ctx.current_block = bookkeeping_idx;
     {
         let blk = ctx.block();
-        if string_addref_needed {
-            blk.call_void("js_string_addref_if_heap_string", &[(DOUBLE, value_double)]);
-        }
         if layout_note_needed {
             emit_layout_note_slot_on_block(blk, arr_handle, &length, &value_bits);
         }
@@ -318,11 +264,11 @@ fn emit_dynamic_pointer_push_store(
 
 /// #7839 — the inline array append's GC bookkeeping behind ONE live test.
 ///
-/// The `apush.inbounds` store used to pay `js_string_addref_if_heap_string` +
-/// `js_gc_note_slot_layout` unconditionally and then an `ldar` on
-/// `PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT` for the barrier gate — three
+/// The `apush.inbounds` store used to pay `js_gc_note_slot_layout`
+/// unconditionally and then an `ldar` on
+/// `PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT` for the barrier gate —
 /// cross-crate obligations on *every* element of a `number[]` push loop, where
-/// all three are dead. `bench/push_num.ts` is 20M such pushes.
+/// all are dead. `bench/push_num.ts` is 20M such pushes.
 ///
 /// The static proof that would retire them (`array_store_needs_layout_note` →
 /// `expr_produces_non_pointer_bits_by_construction`) cannot be made for the
@@ -331,13 +277,10 @@ fn emit_dynamic_pointer_push_store(
 /// for non-numeric operands. It fires only for a bare canonical-i32 local
 /// (`keep.push(j)`), which is why the same loop is ~1.7x faster written that
 /// way. This is #7511's answer to the identical problem on class fields: ask
-/// the question ONCE inline, on the live bits, and branch over all three.
+/// the question ONCE inline, on the live bits, and branch over all of them.
 ///
 /// Why each obligation is dead when the test says no:
 ///
-/// * `js_string_addref_if_heap_string` is tag-checked and a no-op for every
-///   non-`STRING_TAG` value — `emit_may_carry_heap_pointer_check` admits
-///   `STRING_TAG`, so a string always takes the guarded arm.
 /// * `js_write_barrier_slot` opens with `barrier_child_prologue`, which returns
 ///   immediately when `decode_heap_addr(child) == 0`. The predicate is a
 ///   superset of every address that decoder resolves.
@@ -353,13 +296,11 @@ fn emit_dynamic_pointer_push_store(
 /// paying the predicate for a test it always fails. That also keeps
 /// `js_array_note_numeric_write` out of the picture: it is already statically
 /// elided for exactly this class of value.
-#[allow(clippy::too_many_arguments)]
 fn emit_numeric_push_store_pointer_tested(
     ctx: &mut FnCtx<'_>,
     arr_handle: &str,
     value_double: &str,
     value_bits_override: Option<&str>,
-    string_addref_needed: bool,
     layout_note_needed: bool,
     write_barrier_needed: bool,
 ) -> (String, String, Option<String>) {
@@ -392,9 +333,6 @@ fn emit_numeric_push_store_pointer_tested(
     ctx.current_block = bookkeeping_idx;
     {
         let blk = ctx.block();
-        if string_addref_needed {
-            blk.call_void("js_string_addref_if_heap_string", &[(DOUBLE, value_double)]);
-        }
         if layout_note_needed {
             emit_layout_note_slot_on_block(blk, arr_handle, &length, &value_bits);
         }
@@ -916,29 +854,19 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
                 && crate::expr::expr_produces_fresh_heap_allocation(value);
             let layout_note_needed =
                 !declared_all_pointer && array_store_needs_layout_note(ctx, &array_expr, value);
-            // The string-addref demote is a DIFFERENT question from the layout
-            // note and must not ride its gate here: `expr_produces_fresh_heap_
-            // allocation` admits `new C()`, whose constructor return override
-            // can hand back a uniquely-owned heap string. Every other push
-            // keeps the historical coupling exactly.
-            let string_addref_needed = if declared_all_pointer {
-                crate::expr::store_needs_string_addref(ctx, value)
-            } else {
-                layout_note_needed
-            };
             let write_barrier_needed = array_store_needs_write_barrier(ctx, value);
             let value_is_statically_numeric = is_numeric_expr(ctx, value);
             let value_is_numeric = guarded_numeric_add_push_candidate(ctx, value);
             let require_numeric_layout =
                 value_is_numeric && expr_has_numeric_pointer_free_array_layout(ctx, &array_expr);
-            // #7839 — the inline append's three GC-bookkeeping calls behind ONE
+            // #7839 — the inline append's GC-bookkeeping calls behind ONE
             // live test of the stored bits, exactly #7511's class-field shape.
             // See `emit_numeric_push_store_pointer_tested` for why each call is
             // dead when the test says "no pointer, no watched layout state",
             // and why the gate is `value_is_numeric` rather than unconditional.
             let guarded_numeric_bookkeeping = value_is_numeric
                 && !declared_all_pointer
-                && (layout_note_needed || string_addref_needed || write_barrier_needed);
+                && (layout_note_needed || write_barrier_needed);
             // #7634: spec order (receiver Reference, then argument) is only
             // observable when the argument can rebind the receiver. When it
             // can, take the rooted spec-ordered arm; when it cannot — the hot
@@ -1575,8 +1503,8 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
                 // #7511: the barrier is emitted separately, behind an inline
                 // live test of the PARENT's generation, so the store emitter
                 // below is told not to emit it. Everything else about the store
-                // — the slot write, the string addref, the layout note, and
-                // their ordering — is unchanged.
+                // — the slot write, the layout note, and their ordering — is
+                // unchanged.
                 //
                 // `js_write_barrier_slot` still lands in exactly the position it
                 // did before (after the layout note, before the numeric-write
@@ -1592,7 +1520,6 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
                         &payload,
                         &v,
                         v_bits.as_deref(),
-                        string_addref_needed,
                         layout_note_needed,
                         write_barrier_needed,
                     )
@@ -1603,7 +1530,6 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
                         &v,
                         v_bits.as_deref(),
                         &live_object_flags,
-                        string_addref_needed,
                         layout_note_needed,
                     );
                     (
@@ -1627,20 +1553,18 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
                             value_bits,
                             &payload,
                             &length,
-                            string_addref_needed,
                             layout_note_needed,
                             &payload,
                             &element_addr,
                             false,
                         )
                     } else {
-                        emit_jsvalue_slot_store_with_flags_on_block(
+                        emit_jsvalue_slot_store_on_block(
                             blk,
                             &element_ptr,
                             &v,
                             &payload,
                             &length,
-                            string_addref_needed,
                             layout_note_needed,
                             &payload,
                             &element_addr,
@@ -1810,7 +1734,8 @@ mod receiver_order_tests {
             params: Vec::new(),
             return_type: Type::Any,
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 0,
                     name: "a".to_string(),
@@ -1941,6 +1866,7 @@ mod receiver_order_tests {
                 args: vec![Expr::Number(1.0)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             },
             7
         ));
@@ -1964,7 +1890,8 @@ mod parent_gate_tests {
             params: Vec::new(),
             return_type: Type::Any,
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 0,
                     name: "a".to_string(),
@@ -2063,8 +1990,7 @@ mod parent_gate_tests {
     }
 
     /// Follow the `cond_br`'s condition back to its definition and require it to
-    /// be the `or` of a `GC_FLAG_TENURED | GC_FLAG_ARENA` header test and the incremental-count
-    /// test.
+    /// be the `GC_FLAG_TENURED | GC_FLAG_ARENA` header test (R-YOUNG-ROOT: no cycle count).
     ///
     /// Checking only that the IR *contains* `and i8 …, 34` and the global's name
     /// is not enough, and this is not hypothetical: replacing the `or` with a
@@ -2086,42 +2012,20 @@ mod parent_gate_tests {
             .lines()
             .find(|l| l.trim_start().starts_with(&format!("{cond} = ")))
             .unwrap_or_else(|| panic!("no definition of {cond} in:\n{ir}"));
+        // R-YOUNG-ROOT (GCCONC slice 3): the condition is the header test
+        // alone; a young parent owes no SATB log while a cycle marks.
         assert!(
-            def.contains("or i1"),
-            "the gate's branch condition must be the OR of both clauses, not {def:?} — a \
-             condition that is not an `or` of the two tests is a gate that never skips"
-        );
-        let mut operands = def
-            .split("or i1 ")
-            .nth(1)
-            .expect("or operands")
-            .split(", ")
-            .map(str::trim);
-        let tenured = operands.next().expect("tenured operand");
-        let incremental = operands.next().expect("incremental operand");
-        let def_of = |name: &str| {
-            ir.lines()
-                .find(|l| l.trim_start().starts_with(&format!("{name} = ")))
-                .unwrap_or_else(|| panic!("no definition of {name} in:\n{ir}"))
-                .to_string()
-        };
-        assert!(
-            def_of(tenured).contains("icmp ne i8"),
-            "the first clause must be the parent's header-byte test, got {:?}",
-            def_of(tenured)
-        );
-        assert!(
-            def_of(incremental).contains("icmp ne i32"),
-            "the second clause must be the incremental-count test, got {:?}",
-            def_of(incremental)
+            def.contains("icmp ne i8") && def.trim_end().ends_with(", 2"),
+            "the gate's branch condition must be the parent's header-byte test \
+             `gc_flags & (TENURED | ARENA) != ARENA`, not {def:?}"
         );
         assert!(
             ir.contains("and i8") && ir.contains(", 34"),
             "the header test must mask GC_FLAG_TENURED | GC_FLAG_ARENA (0x22):\n{ir}"
         );
         assert!(
-            ir.contains("@PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT"),
-            "dropping the incremental clause would skip the insertion barrier's shading:\n{ir}"
+            !ir.contains("@PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT"),
+            "the gate still reads the cycle count:\n{ir}"
         );
     }
 

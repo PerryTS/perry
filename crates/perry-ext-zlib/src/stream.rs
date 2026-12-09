@@ -933,7 +933,9 @@ unsafe fn create_stream(
         method(owner.get(), "on", &[event.get(), prefinish.get()]);
         np::own(owner.get(), "bytesWritten", 0.0);
         let handle = roots.root_nanbox(f64::from_bits(
-            JsValue::from_object_ptr(perry_ffi::runtime_layouts::RECORD_PCHECKED031::alloc_record())
+            JsValue::from_object_ptr(
+                perry_ffi::runtime_layouts::RECORD_PCHECKED031::alloc_record(),
+            )
             .bits(),
         ));
         let handle_close = roots.root_nanbox(f64::from_bits(

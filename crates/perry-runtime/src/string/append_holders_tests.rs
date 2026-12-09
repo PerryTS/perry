@@ -1,7 +1,7 @@
-//! A string another holder names is never grown in place: `js_string_append`
-//! mutates only a refcount-1 string, and every store of a string into a heap
-//! slot (Map/Set key and value, overflow Table, spill buffer, Promise value,
-//! WeakMap value, arguments slot) ends that state.
+//! `js_string_append` grows only a refcount-1 string in place. A holder never
+//! sees one: the compiled read of the append target that hands the string on
+//! marks it held (codegen `demote_extracted_string_binding`), so the runtime
+//! stores mark nothing.
 
 use super::{js_string_append, js_string_from_bytes, string_data, StringHeader};
 
@@ -19,47 +19,12 @@ fn accumulator() -> *mut StringHeader {
     acc
 }
 
-fn boxed(s: *mut StringHeader) -> f64 {
-    f64::from_bits(crate::value::JSValue::string_ptr(s).bits())
-}
-
 fn text(s: *const StringHeader) -> Vec<u8> {
     unsafe { std::slice::from_raw_parts(string_data(s), (*s).byte_len as usize).to_vec() }
 }
 
 fn grow(acc: *mut StringHeader) -> *mut StringHeader {
     js_string_append(acc, js_string_from_bytes(b"cd".as_ptr(), 2))
-}
-
-#[test]
-fn a_map_key_is_not_grown_in_place() {
-    let acc = accumulator();
-    let map = crate::map::js_map_alloc(4);
-    crate::map::js_map_set(map, boxed(acc), 1.0);
-    let grown = grow(acc);
-    assert_ne!(grown, acc, "the stored key is shared, so append copies");
-    assert_eq!(text(acc), b"ab");
-    assert_eq!(text(grown), b"abcd");
-}
-
-#[test]
-fn a_map_value_is_not_grown_in_place() {
-    let acc = accumulator();
-    let map = crate::map::js_map_alloc(4);
-    crate::map::js_map_set(map, 1.0, boxed(acc));
-    let grown = grow(acc);
-    assert_ne!(grown, acc);
-    assert_eq!(text(acc), b"ab");
-}
-
-#[test]
-fn a_set_member_is_not_grown_in_place() {
-    let acc = accumulator();
-    let set = crate::set::js_set_alloc(4);
-    crate::set::js_set_add(set, boxed(acc));
-    let grown = grow(acc);
-    assert_ne!(grown, acc);
-    assert_eq!(text(acc), b"ab");
 }
 
 #[test]

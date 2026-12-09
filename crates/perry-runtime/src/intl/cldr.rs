@@ -36,12 +36,24 @@ impl Table {
 }
 
 #[cfg(feature = "intl-full-data")]
-pub(crate) static NUMBERS: Table = Table(Rows { text: data::NUMBERS, offsets: data::NUMBERS_OFFSETS });
+pub(crate) static NUMBERS: Table = Table(Rows {
+    text: data::NUMBERS,
+    offsets: data::NUMBERS_OFFSETS,
+});
 #[cfg(feature = "intl-full-data")]
-pub(crate) static UNITS: Table = Table(Rows { text: data::UNITS, offsets: data::UNITS_OFFSETS });
-pub(crate) static DATE_FIELDS: Table = Table(Rows { text: names::DATE_FIELDS, offsets: names::DATE_FIELDS_OFFSETS });
+pub(crate) static UNITS: Table = Table(Rows {
+    text: data::UNITS,
+    offsets: data::UNITS_OFFSETS,
+});
+pub(crate) static DATE_FIELDS: Table = Table(Rows {
+    text: names::DATE_FIELDS,
+    offsets: names::DATE_FIELDS_OFFSETS,
+});
 /// Calendar names, locale display patterns and region names.
-pub(crate) static DISPLAY_NAMES: Table = Table(Rows { text: names::DISPLAY_NAMES, offsets: names::DISPLAY_NAMES_OFFSETS });
+pub(crate) static DISPLAY_NAMES: Table = Table(Rows {
+    text: names::DISPLAY_NAMES,
+    offsets: names::DISPLAY_NAMES_OFFSETS,
+});
 static PARENTS: &str = names::PARENTS;
 
 fn explicit_parent(tag: &str) -> Option<&'static str> {

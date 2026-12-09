@@ -27,11 +27,7 @@ fn gc_init_establishes_inline_state_on_each_live_worker_heap() {
                 let raw = block::inline_state_hot_addr().cast::<InlineArenaState>();
                 assert!(inline::prove_inline_arena_state(raw));
                 assert_eq!(raw, js_inline_arena_state());
-                let identity = (
-                    raw as usize,
-                    (*raw).birth_flags as usize,
-                    (*raw).birth_seeds as usize,
-                );
+                let identity = raw as usize;
                 rendezvous.wait();
                 let size = crate::gc::GC_HEADER_SIZE
                     + std::mem::size_of::<crate::array::ArrayHeader>()
@@ -78,7 +74,5 @@ fn gc_init_establishes_inline_state_on_each_live_worker_heap() {
     let mut identities = threads.into_iter().map(|t| t.join().unwrap());
     let a = identities.next().unwrap();
     let b = identities.next().unwrap();
-    assert_ne!(a.0, b.0);
-    assert_ne!(a.1, b.1);
-    assert_ne!(a.2, b.2);
+    assert_ne!(a, b);
 }

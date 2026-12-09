@@ -187,6 +187,16 @@ fn a_store_into_top_writes_the_intrinsics_under_its_key() {
         )
     };
     let named = "t.inner = function () { return 1; };";
+    // Control: the same write onto the builtin itself is still a member.
+    {
+        let src = body(
+            "0",
+            "(String.prototype as any).inner = function () { return 1; };",
+            "\"text\"",
+        );
+        let pf = facts(&src);
+        assert!(!proven(&pf, "m"), "{src}\n{}", pf.dump_text());
+    }
     let elsewhere = "t.unrelated = function () { return 1; };";
     let computed = "const kk: string = process.argv[3]; t[kk] = function () { return 1; };";
     for hand in [
@@ -235,11 +245,12 @@ fn a_store_into_top_writes_the_intrinsics_under_its_key() {
             // (`builtin_fields_sink`: every key of it may be written).
             let held = (hand == "globalThis" && (other == "Object" || other == "new Map()"))
                 || (hand, other) == ("Object", "Object");
-            for (w, want) in [
-                (named, fin || !written),
-                (computed, fin || !written),
-                (elsewhere, !held),
-            ] {
+            // P-N1 (owner 2026-11-23): `t` is what unknown code returned, never
+            // a built-in object, so the store through it writes no intrinsic
+            // (`written` no longer applies); the control below stores onto
+            // the builtin itself.
+            let _ = (written, fin, held);
+            for (w, want) in [(named, true), (computed, true), (elsewhere, true)] {
                 let src = body(hand, w, other);
                 let pf = facts(&src);
                 assert_eq!(proven(&pf, "m"), want, "{src}\n{}", pf.dump_text());
@@ -376,14 +387,16 @@ fn a_key_written_onto_a_namespace_is_a_member() {
             false,
         ),
         (body(fw, ""), true),
-        // A store into ⊤ writes `Object` only once `Object` (or the global
-        // object) was handed to unknown code, before or after.
+        // P-N1 (owner 2026-11-23): a value the analysis does not model is
+        // never a built-in prototype, constructor or the global object, so a
+        // store into ⊤ writes no `Object` member, handed to unknown code
+        // before or after, or not.
         (body(top, ""), true),
         (body(&format!("unknown.take(Map); {top}"), ""), true),
         (body("", top), true),
-        (body(&format!("unknown.take(Object); {top}"), ""), false),
-        (body(top, "unknown.take(Object);"), false),
-        (body(&format!("unknown.take(globalThis); {top}"), ""), false),
+        (body(&format!("unknown.take(Object); {top}"), ""), true),
+        (body(top, "unknown.take(Object);"), true),
+        (body(&format!("unknown.take(globalThis); {top}"), ""), true),
     ] {
         let pf = facts(&src);
         assert_eq!(proven(&pf, "m"), want, "{src}\n{}", pf.dump_text());
@@ -413,7 +426,8 @@ fn a_runtime_global_function_called_on_the_global_object_hands_nothing() {
     // P-N1 excludes the global object from the store through unknown.value,
     // even after an unknown replacement receives the global object.
     let opaque = "(globalThis as any).gc = unknown.f;";
-    let w = "(globalThis as any).gc = function (this: any) { this.__perry_t_held = unknown.value; };";
+    let w =
+        "(globalThis as any).gc = function (this: any) { this.__perry_t_held = unknown.value; };";
     for (src, want) in [
         (body("", ""), true),
         (body(opaque, ""), true),
@@ -504,8 +518,11 @@ fn a_store_into_top_replaces_a_described_member_under_its_key() {
         // realm-declared global itself. (Was: the open control.) A direct
         // eval stays open: it runs in the module's scope (ECMA-262 19.2.1.1
         // PerformEval, `js_eval_in_scope`) and reaches `mp` itself.
-        [("eval(process.argv[4]);", true), ("new Function(process.argv[4])();", false)]
-            .map(|(d, scope)| ("Map", format!("{d} {computed}"), true, scope)),
+        [
+            ("eval(process.argv[4]);", true),
+            ("new Function(process.argv[4])();", false),
+        ]
+        .map(|(d, scope)| ("Map", format!("{d} {computed}"), true, scope)),
     );
     for (hand, w, dynamic, open) in cases {
         let w = w.as_str();

@@ -428,7 +428,6 @@ pub(super) fn emit_string_pool(
     );
     let _ = user_fn_name_constants;
 
-
     // #11420: every input to a class's birth [[Prototype]] identity
     // (`shapes::class_proto_id`: the anon-shape set and the generic-origin
     // edge) must be registered BEFORE the keys loop below mints the class's

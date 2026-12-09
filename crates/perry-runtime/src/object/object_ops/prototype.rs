@@ -232,16 +232,18 @@ pub extern "C" fn js_object_get_prototype_of(obj_value: f64) -> f64 {
             );
         }
         if crate::object::global_this::host_error_intrinsics::owned_error(obj_value).is_some() {
-            return crate::object::global_this::host_error_intrinsics::prototype_of(obj_value).unwrap_or_else(|| {
-                throw_object_type_error(b"Error lacks its creation-realm prototype")
-            });
+            return crate::object::global_this::host_error_intrinsics::prototype_of(obj_value)
+                .unwrap_or_else(|| {
+                    throw_object_type_error(b"Error lacks its creation-realm prototype")
+                });
         }
         if crate::gc::host_header(raw)
             .is_some_and(|h| unsafe { h.as_ref().obj_type == crate::gc::GC_TYPE_PROMISE })
         {
-            return crate::object::global_this::host_promise_intrinsics::prototype_of(obj_value).unwrap_or_else(|| {
-                throw_object_type_error(b"Promise lacks its creation-realm prototype")
-            });
+            return crate::object::global_this::host_promise_intrinsics::prototype_of(obj_value)
+                .unwrap_or_else(|| {
+                    throw_object_type_error(b"Promise lacks its creation-realm prototype")
+                });
         }
     }
 
@@ -684,10 +686,12 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
     };
     let function_prototype_or_null = || {
         #[cfg(feature = "native-host-objects")]
-        if let Some(bits) = crate::object::global_this::host_core_intrinsics::default_prototype_for_owner(
-            (obj_value.to_bits() & crate::value::POINTER_MASK) as usize,
-            1,
-        ) {
+        if let Some(bits) =
+            crate::object::global_this::host_core_intrinsics::default_prototype_for_owner(
+                (obj_value.to_bits() & crate::value::POINTER_MASK) as usize,
+                1,
+            )
+        {
             return f64::from_bits(bits);
         }
         let proto = crate::object::builtin_prototype_value("Function");

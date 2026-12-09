@@ -1,0 +1,1 @@
+- Runtime: shape records whose prototype died retire with it, and their record Region pages are given back (document reload no longer accumulates prototype-bound shape records).

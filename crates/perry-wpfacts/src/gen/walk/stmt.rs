@@ -1,6 +1,7 @@
 //! Constraint generation, part 1c: walking statements.
 
 use super::*;
+use crate::r#gen::webs::{Role, Site};
 
 impl<'a> Gen<'a> {
     // ---------------------------------------------------------- statements
@@ -128,8 +129,8 @@ impl<'a> Gen<'a> {
         }
         // `if (IterResultGetDone)`: the plain-async step's resolve
         // arm, entered only after a `return` wrote the slot.
-        let done_arm = matches!(condition, Expr::IterResultGetDone)
-            .then(|| self.iter_done_arm.replace(fx.f));
+        let done_arm =
+            matches!(condition, Expr::IterResultGetDone).then(|| self.iter_done_arm.replace(fx.f));
         self.stmts(&then_fx, then_branch);
         if let Some(p) = done_arm {
             self.iter_done_arm = p;
@@ -249,6 +250,7 @@ impl<'a> Gen<'a> {
                 mutable,
                 ..
             } => {
+                self.webs_note(fx.module, Site::stmt(s), Role::Def, *id);
                 let n = self.local(fx.module, *id);
                 if let (
                     false,
@@ -291,12 +293,17 @@ impl<'a> Gen<'a> {
                 match init {
                     Some(e) => {
                         let v = self.expr_zs(fx, e);
-                        self.m.edge(v, n);
+                        // Rule WEB: into the def's web (`gen/webs.rs`).
+                        for d in self.local_decl_def(fx.module, Site::stmt(s), *id) {
+                            self.m.edge(v, d);
+                        }
                         // Rule SF-PAIR (`Gen::symbol_for_pair`): what the
                         // generic arm of a `Symbol.for` pair returns is the
                         // local's generic node (the whole value when the
                         // pair was not walked as one call).
-                        if self.m.ns_pairs && crate::r#gen::define_keys::symbol_pair_key(e).is_some() {
+                        if self.m.ns_pairs
+                            && crate::r#gen::define_keys::symbol_pair_key(e).is_some()
+                        {
                             let g = self.last_ns_generic.unwrap_or(v);
                             let s = self.sf_pair_node(fx.module, *id);
                             self.m.edge(g, s);
@@ -307,8 +314,13 @@ impl<'a> Gen<'a> {
                         // The local's node takes the value unguarded, and so
                         // does its version (`narrow_assigned`).
                         self.last_local_set = Some((fx.module, *id, v, None));
+                        self.last_local_set_web = self.def_web(fx.module, Site::stmt(s), *id);
                     }
-                    None => self.m.add_prim(n, prim::UNDEF),
+                    None => {
+                        for d in self.local_decl_def(fx.module, Site::stmt(s), *id) {
+                            self.m.add_prim(d, prim::UNDEF);
+                        }
+                    }
                 }
                 self.in_bounds_let(fx, *id, init.as_ref());
                 // `let id = []`: a list birth (`list_caps`). The empty literal
@@ -378,7 +390,9 @@ impl<'a> Gen<'a> {
                 // `__forin_obj = (e1, …, s)` copies `s` too: a comma
                 // expression's value is its last operand's (ECMA-262 13.16.1).
                 let copied = match init {
-                    Some(perry_hir::Expr::Sequence(es)) if name.starts_with("__forin_obj_") => es.last(),
+                    Some(perry_hir::Expr::Sequence(es)) if name.starts_with("__forin_obj_") => {
+                        es.last()
+                    }
                     i => i.as_ref(),
                 };
                 if let Some(perry_hir::Expr::LocalGet(src)) = copied {
@@ -443,7 +457,10 @@ impl<'a> Gen<'a> {
                         let _ = self.expr_zs(fx, last);
                         pushed += self.narrow_assigned_expr(fx, last);
                         let test = Expr::LocalGet(*l);
+                        let use_site = Site::expr(&test);
+                        self.webs_use_of_def(fx.module, use_site, Site::expr(last), *l);
                         self.if_stmt(fx, &test, then_branch, else_branch.as_deref());
+                        self.webs_drop_use(use_site);
                     }
                     _ => self.if_stmt(fx, last, then_branch, else_branch.as_deref()),
                 }
@@ -562,9 +579,11 @@ impl<'a> Gen<'a> {
                 self.m.gen_region = outer;
                 if let Some(c) = catch {
                     if let Some((id, _)) = &c.param {
-                        let n = self.local(fx.module, *id);
-                        self.m.edge(rt, n);
-                        self.m.edge(self.thrown, n);
+                        self.webs_note(fx.module, Site::catch(c), Role::Def, *id);
+                        for n in self.local_decl_def(fx.module, Site::catch(c), *id) {
+                            self.m.edge(rt, n);
+                            self.m.edge(self.m.caught, n);
+                        }
                     }
                     self.stmts(fx, &c.body);
                 } else {

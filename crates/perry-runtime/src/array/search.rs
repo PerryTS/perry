@@ -103,6 +103,10 @@ fn as_typed_array(
 /// number[]`, an `any`-typed flow), so the helper must be right for whatever
 /// receiver reaches it.
 ///
+/// A Node `Buffer` answers with its own `Buffer.prototype` method (an integer
+/// needle taken mod 256, a NaN `lastIndexOf` offset searching the whole
+/// buffer); only a plain `Uint8Array` or a subclass gets `%TypedArray%` rules.
+///
 /// `has_from == 0` forwards no `fromIndex` (so `lastIndexOf` keeps its
 /// `length - 1` default). `None` — not a Buffer-backed `Uint8Array`; the
 /// caller keeps its ordinary path. Asked ABOVE the array-only funnel, like

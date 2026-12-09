@@ -32,9 +32,12 @@ impl<'a> Gen<'a> {
             }
             // node's `EventEmitter.init` (perry-runtime
             // `init_event_emitter_state`) gives the new instance its own
-            // `_events` map: an own data key from birth on, unless an
-            // accessor of the class's chain intercepts the runtime's
-            // [[Set]] (`state_set`) of it.
+            // `_events` map: an own data key once construction is over,
+            // unless an accessor of the class's chain intercepts the
+            // runtime's [[Set]] (`state_set`) of it. Before init's store the
+            // reserved slot is the birth hole (`new_event_emitter`): init's
+            // own read sees `undefined` there by birth order
+            // (`effects::Run::unborn`).
             if np == "EventEmitter" {
                 let a = self.m.atom("_events");
                 if !self.m.tmpls[tm as usize].accessor_keys.contains(&a) {
@@ -419,7 +422,11 @@ impl<'a> Gen<'a> {
     /// constructors return no value (`super()` binds `this` to the object
     /// the parent constructed). `only`: these classes (parents first) instead
     /// of every derived one.
-    pub(super) fn ctor_phase_present(&mut self, modules: &[(&str, &'a Module)], only: Option<&[TmplId]>) {
+    pub(super) fn ctor_phase_present(
+        &mut self,
+        modules: &[(&str, &'a Module)],
+        only: Option<&[TmplId]>,
+    ) {
         let mut by_tm: FxHashMap<TmplId, (usize, &'a Class)> = FxHashMap::default();
         for mi in 0..modules.len() {
             for c in self.classes_of(mi) {

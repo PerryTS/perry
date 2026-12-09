@@ -242,8 +242,9 @@ pub(crate) unsafe fn fill_hole(mut obj: *mut ObjectHeader, slot: u32, mut value:
     let position = (0..keys.count()).find(|&p| keys.storage_slot(p) == slot);
     let at_end = !super::overflow::has_overflow(obj)
         && position.is_some_and(|position| {
-            !super::layout_desc::later_late_key_present(
+            !super::layout_desc::fill_out_of_order(
                 obj,
+                super::shapes::object_shape_record(obj).map_or(0, |r| r.enum_facts()),
                 keys.arr(),
                 keys.count(),
                 position,

@@ -32,7 +32,12 @@ pub(super) fn set_transform_callback(stream: f64, value: f64) {
     let value = scope.root_nanbox_f64(value);
     let key = runtime_symbol_value(&NP_SYMBOL_TRANSFORM_CALLBACK);
     unsafe {
-        crate::symbol::set_symbol_property_with_strictness(stream.get_nanbox_f64(), key, value.get_nanbox_f64(), 1);
+        crate::symbol::set_symbol_property_with_strictness(
+            stream.get_nanbox_f64(),
+            key,
+            value.get_nanbox_f64(),
+            1,
+        );
     }
 }
 
@@ -41,17 +46,21 @@ pub(super) fn take_transform_callback(stream: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let key = runtime_symbol_value(&NP_SYMBOL_TRANSFORM_CALLBACK);
-    let read = || unsafe { crate::object::js_object_get_property_key(stream.get_nanbox_f64(), key) };
+    let read =
+        || unsafe { crate::object::js_object_get_property_key(stream.get_nanbox_f64(), key) };
     if crate::value::js_is_truthy(read()) != 0 {
         let callback = scope.root_nanbox_f64(read());
         set_transform_callback(stream.get_nanbox_f64(), f64::from_bits(TAG_NULL));
         unsafe {
-            crate::closure::js_native_call_value(callback.get_nanbox_f64(),
-                crate::closure::plain_call_receiver(), std::ptr::null(), 0);
+            crate::closure::js_native_call_value(
+                callback.get_nanbox_f64(),
+                crate::closure::plain_call_receiver(),
+                std::ptr::null(),
+                0,
+            );
         }
     }
 }
-
 
 #[inline]
 fn flag(stream: f64, key: Slot) -> bool {

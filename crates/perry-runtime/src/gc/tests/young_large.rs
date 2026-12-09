@@ -34,7 +34,7 @@ fn large_leaf_has_dedicated_young_storage_and_no_payload_scan() {
         assert_eq!(crate::arena::moving_from_space_in_use_bytes(), moving);
         let mut collector =
             CopyingNurseryCollector::new::<{ cfg!(test) }>(CopyingPointerSet::new());
-        let classified = collector.ptrs.classify(p).unwrap();
+        let classified = collector.heap.ptrs.classify(p).unwrap();
         assert_eq!(classified.kind, CopyingPointerKind::YoungLarge);
         assert_eq!(collector.mark_addr::<{ cfg!(test) }>(p), Some(p));
         collector.drain::<{ cfg!(test) }>();
@@ -46,7 +46,7 @@ fn large_leaf_has_dedicated_young_storage_and_no_payload_scan() {
             "a pointer-shaped word in leaf bytes is not an edge"
         );
         assert!(
-            collector.ptrs.classify(p + 8).is_none(),
+            collector.heap.ptrs.classify(p + 8).is_none(),
             "one object owns the entire extent"
         );
         collector.clear_marks();

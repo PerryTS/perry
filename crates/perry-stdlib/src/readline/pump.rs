@@ -27,7 +27,8 @@ fn build_keypress_object(name: &str, ctrl: bool, shift: bool, meta: bool, seq: &
         f64::from_bits(JSValue::bool(meta).bits()),
         f64::from_bits(JSValue::string_ptr(sequence).bits()),
     ];
-    let obj = unsafe { perry_runtime::object::runtime_layouts::RECORD_F483_0::build_record(&mut fields) };
+    let obj =
+        unsafe { perry_runtime::object::runtime_layouts::RECORD_F483_0::build_record(&mut fields) };
     f64::from_bits(JSValue::pointer(obj.cast()).bits())
 }
 

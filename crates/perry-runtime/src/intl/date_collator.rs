@@ -1433,7 +1433,9 @@ pub(crate) fn date_time_format_resolved_options_object(obj: *const ObjectHeader)
     // `hour` option or a `timeStyle`). With CLDR data the cycle is the locale's
     // own (`en-US` h12, `en-DE`/`de`/`ja` h23) adjusted by hour12/hourCycle;
     // without it the default is the 12-hour clock (`h11` for `ja`, else `h12`).
-    if get_string_field(obj, KEY_HOUR).is_some() || (cfg!(feature = "intl-full-data") && get_string_field(obj, KEY_TIME_STYLE).is_some()) {
+    if get_string_field(obj, KEY_HOUR).is_some()
+        || (cfg!(feature = "intl-full-data") && get_string_field(obj, KEY_TIME_STYLE).is_some())
+    {
         let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_default();
         let is_ja = locale == "ja" || locale.starts_with("ja-");
         let raw_h12 = {
@@ -1774,7 +1776,7 @@ fn is_punctuation(c: char) -> bool {
 #[cfg(feature = "intl-collation")]
 mod config;
 #[cfg(feature = "intl-collation")]
-pub(crate) use config::{pack_locale_compare_config, locale_compare_with_config};
+pub(crate) use config::{locale_compare_with_config, pack_locale_compare_config};
 
 pub(crate) fn collator_compare_object(obj: *const ObjectHeader, left: f64, right: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();

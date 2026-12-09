@@ -130,6 +130,35 @@ pub struct SameCopy {
 /// Complex constraints, attached to the node whose new tokens trigger them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cons {
+    /// A declaration arm at this index in the bound node's constraint store.
+    DeclaredArm {
+        index: u32,
+        kind: perry_hir::realm_manifest::RealmArmKind,
+        dst: NodeId,
+    },
+    /// Strict identity of two object operands; the result updates from either node.
+    SameObject {
+        left: NodeId,
+        right: NodeId,
+        dst: NodeId,
+        same_binding: bool,
+        primitives: bool,
+    },
+    /// Strict equality to a declared integer literal.
+    IntegerEqual { value: i32, dst: NodeId },
+    /// Relational result; operand coercions are installed separately.
+    GreaterThan {
+        left: NodeId,
+        right: NodeId,
+        dst: NodeId,
+    },
+    /// ProxyCreate inherits [[Call]] from its target. Project a matching
+    /// target to the original Proxy for the declaration arm on its value.
+    ProxyArmTarget {
+        owner: NodeId,
+        index: u32,
+        proxy: Tok,
+    },
     /// The program observes the identity of every object the node holds
     /// (`route`). No flow and no effect on the solve: a fact the value-record
     /// derive reads (R4). Generated only under
@@ -204,7 +233,10 @@ pub enum Cons {
     /// The outputs are its value, getter and setter, in that order.
     DescriptorKey { object: NodeId, fields: [NodeId; 3] },
     /// [[GetOwnProperty]] on this receiver. None enumerates all own keys.
-    OwnDescriptor { key: Option<Key>, fields: [NodeId; 3] },
+    OwnDescriptor {
+        key: Option<Key>,
+        fields: [NodeId; 3],
+    },
     /// A store under an index of each Array in the node: it may leave a
     /// hole (`Model::mark_hole`); an append never does.
     IndexHole,
@@ -493,7 +525,11 @@ pub enum Cons {
     /// value there lets every value through. The binding's other values
     /// pass all (a `Guard`, `guard::NOT_ERROR_CTOR` / `NOT_ARRAY_CTOR` /
     /// `NOT_DATE_CTOR`, on the read of the global).
-    NotInstance { ns: BuiltinNs, hook: NodeId, dst: NodeId },
+    NotInstance {
+        ns: BuiltinNs,
+        hook: NodeId,
+        dst: NodeId,
+    },
     /// The pattern operand of the RegExp constructor as ECMA-262 22.2.4.1
     /// steps 4-6 convert it: an object with a [[RegExpMatcher]] slot gives
     /// its [[OriginalSource]] and [[OriginalFlags]] (no `source`/`flags`
@@ -584,12 +620,17 @@ pub enum Cons {
     /// under it (`DefineDesc`); any other map defines its own values
     /// (`descs`) under a computed key: E5 HARD on `o`, the descriptors'
     /// values (`value`, a load of `descs`) stored under any key at `site`.
+    /// Rule U8-OWN: an own computed key of the map is defined on `o` with
+    /// `got` (the descriptors' `value`s, and what their getters return
+    /// called with `this` = the objects of node `this`: `OwnCopy::Define`).
     DefineAll {
         o: NodeId,
         descs: NodeId,
         value: NodeId,
         site: SiteId,
         reason: u32,
+        got: NodeId,
+        this: NodeId,
     },
     /// Internal: the node holds the descriptors `defineProperties` defines
     /// `key` of `o` by. An accessor descriptor literal is a `DefineKey`
@@ -651,7 +692,11 @@ pub enum Cons {
     /// holder on it run for a computed-key lookup with `origin` as `this`.
     /// `key` is the lookup's key: of known shape, a holder whose members
     /// it splits (`Model::shape_splits`) runs only the accessors it names.
-    AnyAccessors { origin: Tok, key: Key, act: ChainAct },
+    AnyAccessors {
+        origin: Tok,
+        key: Key,
+        act: ChainAct,
+    },
     /// The node is a copy source's unnamed-key field (`field_any`): once it
     /// holds a value the source has an own key the model does not name, a
     /// [[Set]] of some key on `target` (Object.assign, `spread_into`) at
@@ -660,16 +705,13 @@ pub enum Cons {
     /// The node is the prototype closure of `origin`: an unknown (⊤)
     /// prototype may hold a setter, so the stored value and `origin` escape.
     StoreTopProto { origin: Tok, src: NodeId },
-    /// Rule PXCHAIN: the node is the prototype closure of `origin`, which
-    /// stores `src` under `key` (an ordinary [[Set]], throwing into
-    /// `region`): a Proxy there runs its `set` trap with `origin` as the
-    /// receiver (`Model::proxy_chain_set`); other links add nothing.
-    ChainSet {
-        origin: Tok,
-        key: Key,
-        src: NodeId,
-        region: NodeId,
-    },
+    /// Rule PXCHAIN: the node is the prototype closure of `of`, into which
+    /// `origin` stores under `key` (an ordinary [[Set]]): a Proxy there
+    /// runs its `set` trap with `origin` as the receiver
+    /// (`Model::proxy_chain_set`) on the stores' value and throw nodes of
+    /// (`origin`, `of`, `key`) (`Model::chain_set_made`: rule R-LAZY-DST
+    /// makes them at the first Proxy); other links add nothing.
+    ChainSet { origin: Tok, key: Key, of: Tok },
     /// Rule PXCHAIN: the node is the prototype closure of receiver
     /// `origin`: a Proxy there is passed `origin` as the receiver of the
     /// traps its chain operations run.
@@ -718,6 +760,19 @@ pub enum Cons {
         recv: NodeId,
         key: Key,
         act: ChainAct,
+    },
+    /// The node is the Receiver of `Reflect.get( target, key, receiver )`
+    /// with a computed key (ECMA-262 28.1.5): for each receiver token `r`,
+    /// target.[[Get]]( key, r ) (`Cons::FwdLoad` on `target` with key node
+    /// `idx`). The key's values decide what it names, as at `o[k]`
+    /// (DECISIONS 217), and a getter found runs with `this` = `r`.
+    /// `region`: the throw region of the access, which a getter the read
+    /// runs throws into (10.1.8.1 step 7; the `Cons::FwdLoad` it makes).
+    ReflectRecv {
+        target: NodeId,
+        idx: NodeId,
+        dst: NodeId,
+        region: NodeId,
     },
     /// The node is `this` of a constructor of `class`: run the parent
     /// constructor chain for each instance (`super(...)`).
@@ -1248,7 +1303,12 @@ pub enum Cons {
     /// `JSON.stringify` at position `at` (`JSON_AT_*`) and parsed back, are
     /// what `dst` holds; `site` / `arr` are the parse site's `json` object
     /// and Array tokens.
-    JsonCopy { dst: NodeId, site: Tok, arr: Tok, at: u8 },
+    JsonCopy {
+        dst: NodeId,
+        site: Tok,
+        arr: Tok,
+        at: u8,
+    },
     /// The node holds the targets of a spread from source token `src`; `from` is the node of the
     /// spread's source value (the census attributes a spread of ⊤ to it).
     SpreadFrom {
@@ -1259,17 +1319,26 @@ pub enum Cons {
     /// The node is an object literal: each of its objects has an own key
     /// of computed name (`key`: the node of the key's values) whose value
     /// is `val` (13.2.5.5: CreateDataPropertyOrThrow, no setter runs).
-    OwnComputedKey { key: NodeId, val: NodeId },
-    /// The node is the key of a computed own key of an `Object.assign`
-    /// source: once it may be `"__proto__"`, the copy's Set(target,
-    /// "__proto__", v, true) runs the Object.prototype setter (20.1.2.1
-    /// step 3.a.iii.2.b, B.2.2.1.2): `val`'s objects (or null) become
-    /// prototypes of `target`, as a `__proto__` store gives them.
-    ProtoKeySet {
-        target: Tok,
+    /// U8-OWN: an accessor key's `val` is what its getter returns called
+    /// with `this` = the objects of node `this` (`NO_NODE`: a data key); a
+    /// copy of an object holding the key Gets it (7.3.25 step 4.c.ii.1,
+    /// 20.1.2.1 step 3.a.iii.2.a), so the copy adds that object to `this`.
+    /// `key` = `NO_NODE`: a key that may be `"__proto__"` (a props copy of
+    /// such a key, `OwnCopy::Define`).
+    OwnComputedKey {
+        key: NodeId,
         val: NodeId,
-        site: SiteId,
+        this: NodeId,
     },
+    /// The node is the key of an own computed key of object `obj` whose Get
+    /// returns `val` (an accessor's getter called with `this` = the objects
+    /// of node `this`: `Cons::OwnComputedKey`): once it may be
+    /// `"__proto__"`, `val` is a value of `obj`'s own `"__proto__"` key
+    /// (`Model::own_proto_arrive`), which an `Object.assign` copy Sets on
+    /// its target (20.1.2.1 step 3.a.iii.2.b, B.2.2.1.2) and a spread / props
+    /// copy makes an own key of its target. A key that is never
+    /// `"__proto__"` is copied as any key is.
+    OwnProtoKey { obj: Tok, val: NodeId, this: NodeId },
     /// The node is a receiver of summarized function token `ft` at `call`
     /// (or of no call: `NO_NODE`): each value binds the instance of its
     /// layout (`Model::bind_layout`).
@@ -1278,6 +1347,10 @@ pub enum Cons {
     /// (`f.call(x)`): each value runs the native with it as `this`
     /// (`Model::native_this`).
     NativeThis { call: CallId, f: Tok },
+    /// FB-WALK-SITE: the node is a walk's (`Model::shared_act`) in the
+    /// fallback: its first value makes the edges its sites wait for
+    /// (`Model::walk_live`). It copies nothing itself.
+    WalkLive,
     /// The node is a method node some call sites bound through: a builtin
     /// namespace value in it runs per (call, receiver) (`callee_sites`).
     BuiltinCallee,
@@ -1322,6 +1395,7 @@ impl Cons {
             Cons::Load { region, .. }
             | Cons::OwnValues { region, .. }
             | Cons::FwdLoad { region, .. }
+            | Cons::ReflectRecv { region, .. }
             | Cons::IdxLoad { region, .. }
             | Cons::IdxKey { region, .. }
             | Cons::IdxOwnLoad { region, .. }
@@ -1332,11 +1406,26 @@ impl Cons {
     }
 
     /// The rule reads the key node's string constants (`Node::strs`): a
-    /// pop where only they grew runs it (`Model::solve_fixpoint`).
+    /// pop where only they grew runs it (`Model::solve_fixpoint`). A rule
+    /// that reads them and is missing here never sees a constant that
+    /// arrives alone (a strs-only delta), whatever the worklist order: the
+    /// keyed rules of a shared for-in run (`StoreKeyed`, `DefineKeyed`,
+    /// `DeleteKeyed`, `AccessorKeyed`: one named rule per constant,
+    /// `keyed_names`), a computed define's key (`DefineAnyKey`,
+    /// `const_str_keys`), a computed call's key (`IdxKeyCall`,
+    /// `key_entry_shapes`) and a declared arm's copy of its host's Strings
+    /// (`DeclaredArm`).
     pub fn carries_strs(&self) -> bool {
         matches!(
             self,
             Cons::StoreIndexed { .. }
+                | Cons::StoreKeyed { .. }
+                | Cons::DefineKeyed { .. }
+                | Cons::DeleteKeyed { .. }
+                | Cons::AccessorKeyed { .. }
+                | Cons::DefineAnyKey { .. }
+                | Cons::IdxKeyCall { .. }
+                | Cons::DeclaredArm { .. }
                 | Cons::Plus { .. }
                 | Cons::IdxKey { .. }
                 | Cons::DescriptorKey { .. }
@@ -1374,20 +1463,49 @@ impl Cons {
         )
     }
 
+    /// Negative control (`FactsConfig::sabotage` = `rerunlists`): the rules
+    /// ORDERFIX1 added to `carries_strs` / `carries_range`, which the
+    /// sabotage leaves out again (`tests::order_independence`).
+    pub fn rerun_added(&self) -> bool {
+        matches!(
+            self,
+            Cons::StoreKeyed { .. }
+                | Cons::DefineKeyed { .. }
+                | Cons::DeleteKeyed { .. }
+                | Cons::AccessorKeyed { .. }
+                | Cons::DefineAnyKey { .. }
+                | Cons::DeclaredArm { .. }
+                | Cons::GreaterThan { .. }
+                | Cons::IntegerEqual { .. }
+                | Cons::SameObject { .. }
+        )
+    }
+
     /// Rule SYM-ID: the rule reads its host's Symbol identities
     /// (`Node::syms`): a computed key's rules and the narrowing copies that
     /// pass them on. It re-runs when only they grow.
     pub fn carries_syms(&self) -> bool {
-        self.carries_strs() || matches!(self, Cons::IdxKeyCall { .. })
+        self.carries_strs()
     }
 
     /// The rule delivers Numbers of its host with the host's interval
-    /// (`model::range`): it re-runs when only that interval grows, so the
-    /// interval it delivered keeps covering the host's.
+    /// (`model::range`), or decides on it: it re-runs when only that
+    /// interval grows, so the interval it delivered keeps covering the
+    /// host's and a comparison sees every Number its operands may hold
+    /// (`GreaterThan`, `IntegerEqual`, `SameObject` read their operands'
+    /// intervals; `DeclaredArm` copies its host's). `Plus` reads both
+    /// operands' intervals for the text of a Number (`plus_strs`:
+    /// `"s" + i` is `"s0"` while `i` is `[0,0]`, every `"s<digits>"` once
+    /// it grows; `"_" + x` may hold `.` once `x` may be fractional).
     pub fn carries_range(&self) -> bool {
         matches!(
             self,
             Cons::Range { .. }
+                | Cons::Plus { .. }
+                | Cons::GreaterThan { .. }
+                | Cons::IntegerEqual { .. }
+                | Cons::SameObject { .. }
+                | Cons::DeclaredArm { .. }
                 | Cons::StrIndex { .. }
                 | Cons::StrSubstring { .. }
                 | Cons::LenPermuted { .. }
@@ -1461,6 +1579,11 @@ impl Cons {
             Cons::RequireSpec { .. } => "requirespec",
             Cons::ImportSpec { .. } => "importspec",
             Cons::TopIfTop { .. } => "topiftop",
+            Cons::SameObject { .. } => "sameobject",
+            Cons::IntegerEqual { .. } => "integerequal",
+            Cons::GreaterThan { .. } => "greaterthan",
+            Cons::ProxyArmTarget { .. } => "proxyarmtarget",
+            Cons::DeclaredArm { .. } => "declaredarm",
             Cons::Guard { .. } => "guard",
             Cons::Defined { .. } => "defined",
             Cons::NotNullish { .. } => "notnullish",
@@ -1521,6 +1644,7 @@ impl Cons {
             Cons::DefineOwn { .. } => "defineown",
             Cons::Super { .. } => "super",
             Cons::SuperFrom { .. } => "super-from",
+            Cons::ReflectRecv { .. } => "reflect-recv",
             Cons::SuperCtor { .. } => "superctor",
             Cons::SuperCtorParent { .. } => "superctorparent",
             Cons::ThisFrom { .. } => "thisfrom",
@@ -1585,9 +1709,10 @@ impl Cons {
             Cons::JsonCopy { .. } => "jsoncopy",
             Cons::SpreadFrom { .. } => "spreadfrom",
             Cons::OwnComputedKey { .. } => "owncomputedkey",
-            Cons::ProtoKeySet { .. } => "protokeyset",
+            Cons::OwnProtoKey { .. } => "ownprotokey",
             Cons::ThisInst { .. } => "thisinst",
             Cons::NativeThis { .. } => "nativethis",
+            Cons::WalkLive => "walklive",
             Cons::BuiltinCallee => "builtincallee",
             Cons::ProxyCallee { .. } => "proxycallee",
             Cons::HolderStep { .. } => "holderstep",
@@ -1607,7 +1732,12 @@ impl Cons {
             // No internal method of the Proxy runs: it is an object with no internal
             // slots and no own fields, and the ordinary rule decides (`proxy_apply`'s
             // value arms: tests of the value, value relays, String folds).
-            Cons::Guard { .. }
+            Cons::GreaterThan { .. }
+            | Cons::IntegerEqual { .. }
+            | Cons::SameObject { .. }
+            | Cons::ProxyArmTarget { .. }
+            | Cons::DeclaredArm { .. }
+            | Cons::Guard { .. }
             | Cons::Defined { .. }
             | Cons::NotNullish { .. }
             | Cons::NotUndefined { .. }
@@ -1660,6 +1790,7 @@ impl Cons {
             | Cons::DeleteKeyed { .. }
             | Cons::DeleteEnumWhen { .. }
             | Cons::SuperFrom { .. }
+            | Cons::ReflectRecv { .. }
             | Cons::Super { .. }
             | Cons::StrIndex { .. }
             | Cons::StrSubstring { .. }
@@ -1677,6 +1808,7 @@ impl Cons {
             Cons::InterpRuns { .. }
             | Cons::Identity { .. }
             | Cons::Detached
+            | Cons::WalkLive
             | Cons::Raise { .. }
             | Cons::HandRaise { .. }
             | Cons::ProtoMethods { .. }
@@ -1712,9 +1844,9 @@ impl Cons {
             // and StoreOut's contract store: value flows, no internal method of the
             // stored value runs. StoreOut's publication to the reader is the contract
             // check's (`publish_result`), as for every value of this unit.
-            Cons::CallerValue { .. }
-            | Cons::OwnOnly { .. }
-            | Cons::StoreOut { .. } => ProxyOperand::Value,
+            Cons::CallerValue { .. } | Cons::OwnOnly { .. } | Cons::StoreOut { .. } => {
+                ProxyOperand::Value
+            }
             // The `this` of a literal's method closures: a Proxy is no closure; its
             // [[Call]] (10.5.12) binds thisArg at each call (`bind_via`, `proxy_call`).
             Cons::ThisFrom { .. } => ProxyOperand::Value,
@@ -1722,14 +1854,16 @@ impl Cons {
             // target's, which the forwarded store gives.
             Cons::AddsKeys => ProxyOperand::Value,
             // Rule PXTRAP: a Proxy key of a computed literal key that an `Object.assign`
-            // copy may Set as "__proto__" (ProtoKeySet): ToPropertyKey ran where the key
+            // copy may Set as "__proto__" (OwnProtoKey): ToPropertyKey ran where the key
             // was evaluated (the key node's Implicit ToPrimitive, the traps'
             // `proxy_to_primitive`); the ordinary rule takes any object key as one that
             // may be "__proto__" (`key_may_be_proto`). The object of an own computed key
             // (OwnComputedKey) records the key for a later copy of that object; a copy of
             // a Proxy source is its ownKeys / getOwnPropertyDescriptor / get traps
             // (`SpreadFrom`), so the record runs no internal method.
-            Cons::DescriptorKey { .. } | Cons::ProtoKeySet { .. } | Cons::OwnComputedKey { .. } => ProxyOperand::Value,
+            Cons::DescriptorKey { .. } | Cons::OwnProtoKey { .. } | Cons::OwnComputedKey { .. } => {
+                ProxyOperand::Value
+            }
             // A for-in body's function values (ForInBody): the rule runs each Func token
             // per value of the subject; a Proxy is none (its [[Call]] is no body run).
             Cons::ForInBody { .. } => ProxyOperand::Value,

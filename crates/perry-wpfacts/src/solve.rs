@@ -11,8 +11,8 @@
 mod accessor_lookup;
 mod accessors;
 mod copy;
-mod forin_copy;
 mod define;
+mod forin_copy;
 mod lookup;
 pub(crate) mod map_vals;
 mod not_error;
@@ -43,8 +43,8 @@ pub(crate) mod proxy;
 #[path = "solve/store.rs"]
 mod store;
 
-mod escape;
 mod descriptor;
+mod escape;
 mod fields;
 mod has_prop;
 mod json_pos;
@@ -148,7 +148,14 @@ impl Model {
     /// Symbol expression's own identity.
     #[track_caller]
     #[inline(always)]
-    pub(crate) fn add_sy(&mut self, n: NodeId, toks: &[Tok], prim: u16, strs: StrSet, syms: StrSet) {
+    pub(crate) fn add_sy(
+        &mut self,
+        n: NodeId,
+        toks: &[Tok],
+        prim: u16,
+        strs: StrSet,
+        syms: StrSet,
+    ) {
         #[cfg(test)]
         if self.packet_emit(crate::summary::packet::Emission::Seed(
             n,
@@ -174,13 +181,24 @@ impl Model {
     pub(crate) fn bound_reason(&self) -> String {
         let mut r = Vec::new();
         if self.max_work != 0 && self.work_total() > self.max_work {
-            r.push(format!("max_work (work {} > {})", self.work_total(), self.max_work));
+            r.push(format!(
+                "max_work (work {} > {})",
+                self.work_total(),
+                self.max_work
+            ));
         }
         if self.max_nodes != 0 && self.nodes.len() > self.max_nodes {
-            r.push(format!("max_nodes (nodes {} > {})", self.nodes.len(), self.max_nodes));
+            r.push(format!(
+                "max_nodes (nodes {} > {})",
+                self.nodes.len(),
+                self.max_nodes
+            ));
         }
         if self.max_pts != 0 && self.pts_entries > self.max_pts {
-            r.push(format!("max_pts (pts {} > {})", self.pts_entries, self.max_pts));
+            r.push(format!(
+                "max_pts (pts {} > {})",
+                self.pts_entries, self.max_pts
+            ));
         }
         format!(
             "{}; work {} nodes {} pts {}",
@@ -224,6 +242,12 @@ impl Model {
         strs: StrSet,
         syms: StrSet,
     ) {
+        #[cfg(any(test, debug_assertions))]
+        assert!(
+            !self.nodes[n as usize].const_src,
+            "R-CONST-SRC: a value added into constant source node {n} ({})",
+            self.labels[n as usize]
+        );
         if self.ft_check.is_some() {
             self.filter_check(n, toks);
         }
@@ -344,7 +368,12 @@ impl Model {
                     .to_sorted()
                     .into_iter()
                     .filter(|&t| {
-                        escaped_beside_top(&self.esc_writer_bits, &self.param_marker, &self.arg_bits, t)
+                        escaped_beside_top(
+                            &self.esc_writer_bits,
+                            &self.param_marker,
+                            &self.arg_bits,
+                            t,
+                        )
                     })
                     .collect();
                 self.ledger_again_beside_top(n, &gone);
@@ -513,6 +542,60 @@ impl Model {
         r
     }
 
+    /// Rule THROW-EXTENT (ECMA-262 14.15.3 TryStatement, 7.4 completion
+    /// records; DECISIONS 150/235): a throw completion travels only up the
+    /// call stack, so interpreted code catches a value only when it is
+    /// thrown inside a call interpreted code made, directly or through the
+    /// compiled callees of that call. Regions model the call stack: a
+    /// callee's RAISE feeds its call's region, and a function unknown code
+    /// calls feeds ESCRAISE (`escape_fn_params`). An operation whose
+    /// callback may throw at a time the model does not know (a declared
+    /// effect's callback, an implicit protocol call of a body) keeps its
+    /// throws program-wide for the program's own catches (`caught`), and
+    /// its synchronous extent is the region `r` it runs in: once
+    /// interpreted code may run, those throws complete in `r` and leave
+    /// through ESCRAISE exactly when `r` lies in the call reach of a call
+    /// interpreted code made. A callback the event loop runs later has no
+    /// frame below it that interpreted code started, so routing it to `r`
+    /// as well only adds. A value interpreted code reads elsewhere (a
+    /// promise it holds, a global) leaves by that escape. With the rule
+    /// off, or without a region: `thrown`, which interpreted code catches
+    /// whole.
+    pub fn extent_region(&mut self, r: NodeId) -> NodeId {
+        let t = self.thrown;
+        if self.caught == t || r == t || r == u32::MAX || r == self.caught {
+            return t;
+        }
+        // Consecutive requests mostly name one region (a body's operations,
+        // one native call's coercions): they share its node.
+        if self.extent_last.0 == r {
+            return self.extent_last.1;
+        }
+        let e = self.node_l("EXTENT");
+        self.extent_last = (r, e);
+        let c = self.caught;
+        self.edge(e, c);
+        if self.interp_runs {
+            self.edge(e, r);
+        } else {
+            self.extent_pending.push((e, r));
+        }
+        e
+    }
+
+    /// THROW-EXTENT: the extent of a throw a native model attributes to no
+    /// region: the native call being dispatched runs it, so it completes in
+    /// that call's region (`extent_region`); outside a dispatch, `thrown`.
+    pub(crate) fn native_extent(&mut self) -> NodeId {
+        match self.cur_native_call {
+            Some(c) => {
+                let r = self.calls[c as usize].region;
+                self.extent_region(r)
+            }
+            None => self.thrown,
+        }
+    }
+
     /// Unknown code may run in `region` (a ⊤ or opaque callee, an operation
     /// on ⊤, a native handing a value to unknown code): it may throw anything
     /// it holds there.
@@ -537,7 +620,10 @@ impl Model {
     /// `n` first.
     fn ledger_again_beside_top(&mut self, n: NodeId, toks: &[Tok]) {
         if let Some(h) = self.k3_held.as_mut() {
-            let fs = toks.iter().copied().filter(|&t| matches!(self.toks[t as usize], TokKind::Func(..)));
+            let fs = toks
+                .iter()
+                .copied()
+                .filter(|&t| matches!(self.toks[t as usize], TokKind::Func(..)));
             h.entry(n).or_default().extend(fs);
         }
         let sinks: Vec<(u32, Option<Tok>)> = self.nodes[n as usize]
@@ -556,7 +642,12 @@ impl Model {
             let root = l.enter_sink(n);
             for &t in toks {
                 if retained != Some(t)
-                    && escaped_beside_top(&self.esc_writer_bits, &self.param_marker, &self.arg_bits, t)
+                    && escaped_beside_top(
+                        &self.esc_writer_bits,
+                        &self.param_marker,
+                        &self.arg_bits,
+                        t,
+                    )
                 {
                     l.again(t, reason, std::panic::Location::caller());
                 }
@@ -812,13 +903,42 @@ impl Model {
     /// record the clause's reach mask (rule M1, `Model::cons_reach`).
     #[track_caller]
     pub fn cons(&mut self, n: NodeId, c: Cons) {
+        self.attach_constraint(n, c, None);
+    }
+
+    pub(crate) fn declared_arm(
+        &mut self,
+        n: NodeId,
+        kind: perry_hir::realm_manifest::RealmArmKind,
+        dst: NodeId,
+        frame: builtins::DeclaredArm,
+    ) {
+        let index = self.nodes[n as usize].cons.len() as u32;
+        let rule = Cons::DeclaredArm { index, kind, dst };
+        self.attach_constraint(n, rule, Some(Box::new((rule, frame))));
+    }
+
+    #[track_caller]
+    fn attach_constraint(
+        &mut self,
+        n: NodeId,
+        mut c: Cons,
+        frame: Option<Box<(Cons, builtins::DeclaredArm)>>,
+    ) {
+        // THROW-EXTENT: a protocol call a native requests runs during that
+        // native's call (`Model::extent_region`).
+        if let Cons::Implicit { region, .. } = &mut c {
+            if *region == self.thrown {
+                *region = self.native_extent();
+            }
+        }
         let tag = match self.clause {
             Some((f, m)) if self.cur_fn == f => Some(m),
             _ => None,
         };
         let len0 = self.nodes[n as usize].cons.len();
         self.charge_step(1);
-        self.cons_untagged(n, c);
+        self.cons_untagged(n, c, frame);
         if let Some(m) = tag {
             for i in len0..self.nodes[n as usize].cons.len() {
                 self.cons_reach.insert((n, i as u32), m);
@@ -827,7 +947,12 @@ impl Model {
     }
 
     #[track_caller]
-    fn cons_untagged(&mut self, n: NodeId, c: Cons) {
+    fn cons_untagged(
+        &mut self,
+        n: NodeId,
+        c: Cons,
+        frame: Option<Box<(Cons, builtins::DeclaredArm)>>,
+    ) {
         #[cfg(test)]
         if self.packet_emit(crate::summary::packet::Emission::Rule(n, c)) {
             return;
@@ -842,32 +967,26 @@ impl Model {
         // too; it is a consumer of a watched cell. A rule of an inert
         // body's foreign node waits for the activation, which replays what
         // it recorded.
-        if !self.foreign_rule(n) {
-            let next = self.nodes[n as usize].cons.len() as u32;
-            match self.cons_seen.entry((n, c)) {
-                std::collections::hash_map::Entry::Occupied(e) => {
-                    let ci = *e.get();
-                    match self.clause {
-                        Some((f, m)) if self.cur_fn == f => {
-                            if let Some(r) = self.cons_reach.get_mut(&(n, ci)) {
-                                *r |= m;
-                            }
-                        }
-                        _ => {
-                            self.cons_reach.remove(&(n, ci));
+        let member = !self.foreign_rule(n);
+        if member {
+            if let Some(ci) = self.nodes[n as usize].cons.find(&c) {
+                match self.clause {
+                    Some((f, m)) if self.cur_fn == f => {
+                        if let Some(r) = self.cons_reach.get_mut(&(n, ci)) {
+                            *r |= m;
                         }
                     }
-                    if let Some(region) = self.gen_region.filter(|_| Self::may_run_code(&c)) {
-                        self.cons(n, Cons::Raise { region });
+                    _ => {
+                        self.cons_reach.remove(&(n, ci));
                     }
-                    if !self.cell_watch.is_empty() && self.cell_watch.remove(&n) {
-                        self.cell_woken.push(n);
-                    }
-                    return;
                 }
-                std::collections::hash_map::Entry::Vacant(e) => {
-                    e.insert(next);
+                if let Some(region) = self.gen_region.filter(|_| Self::may_run_code(&c)) {
+                    self.cons(n, Cons::Raise { region });
                 }
+                if !self.cell_watch.is_empty() && self.cell_watch.remove(&n) {
+                    self.cell_woken.push(n);
+                }
+                return;
             }
         }
         self.stats_cons += 1;
@@ -939,7 +1058,12 @@ impl Model {
         if let Cons::HandRaise { region } = c {
             *self.hand_raise.entry((n, region)).or_default() += 1;
         }
-        self.nodes[n as usize].cons.push(c);
+        let rules = &mut self.nodes[n as usize].cons;
+        if member {
+            rules.insert(c, frame);
+        } else {
+            rules.set_aside(c, frame);
+        }
         let ci = self.nodes[n as usize].cons.len() as u32 - 1;
         if let Some(s) = self.stop_top.as_mut() {
             let p = s.cur_pos();
@@ -970,7 +1094,10 @@ impl Model {
         if self.foreign_rule(n) {
             let f = self.cur_fn;
             let a = self.act.as_mut().unwrap();
-            a.foreign.entry(f).or_default().push(crate::model::Foreign::Cons(n, ci, c, false));
+            a.foreign
+                .entry(f)
+                .or_default()
+                .push(crate::model::Foreign::Cons(n, ci, c, false));
             return;
         }
         self.own_refuted_cons(n, c);
@@ -1149,9 +1276,7 @@ impl Model {
                             self.add_tok(n, pt);
                         }
                     }
-                    None => {
-                        self.seed_chain(n, t, objproto)
-                    }
+                    None => self.seed_chain(n, t, objproto),
                 },
             },
             TokKind::Proto(tm) => match (
@@ -1244,9 +1369,7 @@ impl Model {
             }
             // Rule OPROTO (M1): a builtin-made receiver's chain starts at
             // its exact intrinsic prototype (`builtins::intrinsic_proto_seeds`).
-            TokKind::Func(_, _)
-            | TokKind::BuiltinFn(_)
-            | TokKind::Builtin(_) => {
+            TokKind::Func(_, _) | TokKind::BuiltinFn(_) | TokKind::Builtin(_) => {
                 self.seed_chain(n, t, objproto)
             }
             TokKind::ClassObj(tm) => match self.tmpls[tm as usize].parent {
@@ -1270,14 +1393,19 @@ impl Model {
                                     let mn = self.node_l("native-parent-module");
                                     self.add_tok(mn, mt);
                                     let key = Key::Named(self.atom(&name));
-                                    self.cons(mn, Cons::Load { key, dst: n, region: self.read_region() });
+                                    self.cons(
+                                        mn,
+                                        Cons::Load {
+                                            key,
+                                            dst: n,
+                                            region: self.read_region(),
+                                        },
+                                    );
                                 }
                                 None => self.add_tok(n, objproto),
                             }
                         }
-                        _ => {
-                            self.seed_chain(n, t, objproto)
-                        }
+                        _ => self.seed_chain(n, t, objproto),
                     },
                 },
             },
@@ -1305,7 +1433,16 @@ impl Model {
     /// the family read a receiver of the builtin's kind makes, which sees
     /// every write of a builtin prototype (`intrinsic_miss`).
     fn native_proto_alias(&mut self, c: &Cons, toks: Tokens<'_>) -> Option<Vec<Tok>> {
-        if matches!(c, Cons::Load { .. } | Cons::MCall { .. }) {
+        if matches!(
+            c,
+            Cons::DeclaredArm { .. }
+                | Cons::SameObject { .. }
+                | Cons::GreaterThan { .. }
+                | Cons::IntegerEqual { .. }
+                | Cons::ProxyArmTarget { .. }
+                | Cons::Load { .. }
+                | Cons::MCall { .. }
+        ) {
             return None;
         }
         let mut native = false;
@@ -1318,8 +1455,9 @@ impl Model {
                 // that pass it ask it under its identity
                 // (`builtins::intrinsic_miss_on`).
                 // An own descriptor observes only the declared holder.
-                TokKind::NativeProto(..) if matches!(c, Cons::OwnDescriptor { .. })
-                    && builtins::descriptor_prototype(self, *t).is_some() => {}
+                TokKind::NativeProto(..)
+                    if matches!(c, Cons::OwnDescriptor { .. })
+                        && builtins::descriptor_prototype(self, *t).is_some() => {}
                 TokKind::NativeProto(..) if builtins::realm_proto_of(self, *t).is_some() => {}
                 TokKind::NativeProto(..) => native = true,
                 _ => {}

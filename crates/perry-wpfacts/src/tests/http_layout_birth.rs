@@ -32,8 +32,26 @@ const F1: &str = r#"
 #[test]
 fn incoming_message_keys_have_their_slot_types() {
     let pf = facts(F1);
-    show(&pf, &["url", "method", "rawHeaders", "length", "socket", "tag", "httpVersionMajor"]);
-    for k in ["url", "method", "rawHeaders", "socket", "httpVersionMajor", "tag"] {
+    show(
+        &pf,
+        &[
+            "url",
+            "method",
+            "rawHeaders",
+            "length",
+            "socket",
+            "tag",
+            "httpVersionMajor",
+        ],
+    );
+    for k in [
+        "url",
+        "method",
+        "rawHeaders",
+        "socket",
+        "httpVersionMajor",
+        "tag",
+    ] {
         assert!(!site(&pf, k).top, "{k} is unknown\n{}", pf.dump_text());
     }
     // `url.length`: the receiver is a string and nothing else.
@@ -50,7 +68,10 @@ fn incoming_message_keys_have_their_slot_types() {
     );
     // `socket.tag`: the argument's class.
     assert!(
-        site(&pf, "tag").receivers.iter().any(|r| r.contains("Sock")),
+        site(&pf, "tag")
+            .receivers
+            .iter()
+            .any(|r| r.contains("Sock")),
         "{}",
         pf.dump_text()
     );
@@ -97,7 +118,13 @@ const F3: &str = r#"
 fn server_response_keys_have_their_slot_types() {
     let pf = facts(F3);
     let keys = [
-        "statusCode", "_header", "finished", "outputData", "req", "_contentLength", "_trailer",
+        "statusCode",
+        "_header",
+        "finished",
+        "outputData",
+        "req",
+        "_contentLength",
+        "_trailer",
         "_onPendingData",
     ];
     show(&pf, &keys);
@@ -116,4 +143,71 @@ fn server_response_keys_have_their_slot_types() {
         "{}",
         pf.dump_text()
     );
+}
+
+#[test]
+fn http_capture_birth_copies_a_symbol_property_from_the_live_emitter_prototype() {
+    let pf = facts(
+        r#"
+        import { EventEmitter } from "node:events";
+        import { IncomingMessage } from "node:http";
+        class CaptureValue { captureMark = 1; }
+        class StringValue { captureMark = 2; }
+        const key = Object.getOwnPropertySymbols(new EventEmitter())[1];
+        const prototype = EventEmitter.prototype as any;
+        prototype[key] = new CaptureValue();
+        prototype["@runtime:kCapture"] = new StringValue();
+        const req: any = new IncomingMessage(null as any);
+        console.log(req[key].captureMark);
+        export const keep = 1;
+    "#,
+    );
+    let mark = site(&pf, "captureMark");
+    assert!(!mark.top, "{mark:?}");
+    assert!(
+        mark.receivers.iter().any(|r| r.contains("CaptureValue")),
+        "{mark:?}"
+    );
+    assert!(
+        !mark.receivers.iter().any(|r| r.contains("StringValue")),
+        "{mark:?}"
+    );
+}
+
+/// A listener store reaches the object the program placed in the emitter,
+/// including a request whose own socket slot was born with undefined.
+#[test]
+fn listener_store_joins_the_selected_request_socket() {
+    for (store, expect_listener) in [
+        ("req.socket = cb;", true),
+        ("ee._events = req; ee.on('socket', cb);", true),
+        ("ee.on('socket', cb);", false),
+    ] {
+        let src = format!(
+            r#"
+            import * as http from "node:http";
+            import * as events from "node:events";
+            const req: any = new http.IncomingMessage(undefined as any);
+            const ee: any = new events.EventEmitter();
+            function cb() {{}}
+            {store}
+            req.socket.listenerMark;
+        "#
+        );
+        let pf = facts_with(
+            &src,
+            FactsConfig {
+                explain: true,
+                ..Default::default()
+            },
+        );
+        let mark = site(&pf, "listenerMark");
+        assert!(!mark.top, "{store}: {mark:?}");
+        assert_eq!(
+            mark.receivers.iter().any(|r| r.contains("cb")),
+            expect_listener,
+            "{store}: {:?}",
+            mark.receivers
+        );
+    }
 }

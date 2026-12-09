@@ -79,7 +79,10 @@ fn a_collection_method_on_a_foreign_receiver_sinks_no_argument() {
         );
         let pf = facts(&src);
         if !proven(&pf, &src, "// SITE", "x") {
-            open.push(format!("{f} on {this}: {}", verdicts(&pf, &src, "// SITE", "x")));
+            open.push(format!(
+                "{f} on {this}: {}",
+                verdicts(&pf, &src, "// SITE", "x")
+            ));
         }
     }
     assert!(open.is_empty(), "{open:#?}");

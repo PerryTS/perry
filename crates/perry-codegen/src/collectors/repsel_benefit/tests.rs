@@ -161,6 +161,7 @@ fn tower_route_counts_nested_proven_receiver_clone() {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     };
     let m = method(vec![Stmt::Expr(this_get("a")), Stmt::Expr(nested)]);
 

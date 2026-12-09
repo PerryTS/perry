@@ -923,7 +923,8 @@ mod static_record_layout_tests {
     fn static_layout_binding_records_keep_all_declared_properties() {
         perry_ffi::initialize_runtime_fixture();
         let roots = perry_ffi::TransientRootScope::enter();
-        let record = roots.root_addr(perry_ffi::runtime_layouts::RECORD_PCHECKED031::alloc_record() as i64);
+        let record =
+            roots.root_addr(perry_ffi::runtime_layouts::RECORD_PCHECKED031::alloc_record() as i64);
         let pointer = record.get() as *const perry_ffi::ObjectHeader;
         assert!(!pointer.is_null());
         unsafe {

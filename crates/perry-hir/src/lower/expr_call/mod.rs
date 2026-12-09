@@ -101,19 +101,23 @@ pub(super) fn call_has_spread_arg(call: &ast::CallExpr) -> bool {
     call.args.iter().any(|arg| arg.spread.is_some())
 }
 
-/// The callee of a spread call to a built-in static (`JSON.stringify(...xs)`,
-/// `Array.of(...xs)`, `Reflect.has(...xs)`).
+/// The callee of a built-in static call that the member-shaped call paths do not
+/// take: a spread call (`JSON.stringify(...xs)`, `Array.of(...xs)`,
+/// `Reflect.has(...xs)`), or a callee inside parentheses or a TS-only wrapper
+/// (`(Array.isArray)(x)`, `(Math.max as any)(1, 2)`, `JSON.parse!(s)`). A direct
+/// non-spread `Ns.method(x)` keeps the collapsed shape: the intrinsic arms and
+/// codegen's member-call path dispatch it on the namespace.
 ///
 /// In member-object position a built-in namespace collapses to the intrinsic
 /// static surface `PropertyGet { GlobalGet(0), method }` — the receiver is
 /// dropped (`expr_member::member_tail`, #973/#4139) because the positional
 /// intrinsic arms recognise that shape. A spread call takes none of those arms
-/// (`call_has_spread_arg`), and the spread dispatch then has no receiver to
-/// find `method` on: it threw "value is not a function". Give it the real
-/// namespace object back, so the call dispatches `method` by name on it, as
+/// (`call_has_spread_arg`), and a wrapped callee is not the member expression they
+/// match on; the generic dispatch then has no receiver to find `method` on. Give it
+/// the real namespace object back, so the call dispatches `method` by name on it, as
 /// `globalThis.JSON.stringify(...xs)` does. `console` keeps the collapsed
 /// shape: codegen's `console.log(...xs)` arm matches it.
-fn restore_builtin_spread_receiver(
+fn restore_builtin_static_receiver(
     ctx: &LoweringContext,
     ast_callee: &ast::Expr,
     callee: Expr,
@@ -140,7 +144,7 @@ fn restore_builtin_spread_receiver(
         Some(name)
             if !matches!(name, "console" | "globalThis" | "global")
                 && crate::analysis::is_builtin_global_value_name(name)
-                && ctx.lookup_local(name).is_none() =>
+                && !ctx.shadows_unqualified_global(name) =>
         {
             Box::new(Expr::PropertyGet {
                 byte_end: 0,
@@ -178,6 +182,8 @@ mod stream;
 mod textencoder;
 mod url_date_instance;
 mod url_search_params;
+#[cfg(test)]
+mod wrapped_static_callee_tests;
 
 use array_only_methods::try_array_only_methods;
 use globals::try_global_builtins;
@@ -217,6 +223,7 @@ fn unwrap_call_callee_ts_wrappers(e: &ast::Expr) -> &ast::Expr {
             ast::Expr::TsSatisfies(x) => cur = &x.expr,
             ast::Expr::TsTypeAssertion(x) => cur = &x.expr,
             ast::Expr::TsConstAssertion(x) => cur = &x.expr,
+            ast::Expr::TsInstantiation(x) => cur = &x.expr,
             ast::Expr::Paren(x) => cur = &x.expr,
             _ => return cur,
         }
@@ -546,6 +553,7 @@ fn lower_call_inner(
                         }),
                         args: spread_args.clone(),
                         type_args: Vec::new(),
+                        callee_text: None,
                     });
                 }
 
@@ -662,6 +670,7 @@ fn lower_call_inner(
                         args,
                         type_args: Vec::new(),
                         byte_offset: crate::lower::call_token(call),
+                        callee_text: None,
                     });
                 }
                 if native_module::namespace_call_needs_esm_binding(ctx, expr)
@@ -673,6 +682,7 @@ fn lower_call_inner(
                         type_args: Vec::new(),
                         byte_offset: crate::lower::call_token(call),
                         byte_end: 0,
+                        callee_text: None,
                     });
                 }
                 // Nested 3-level Member dispatch: process.hrtime.bigint(),
@@ -893,15 +903,20 @@ fn lower_call_inner(
 
             // Use CallSpread if any argument has spread
             if let Some(spread_args) = spread_args {
-                let callee = Box::new(restore_builtin_spread_receiver(ctx, expr, *callee));
+                let callee = Box::new(restore_builtin_static_receiver(ctx, expr, *callee));
                 Ok(Expr::CallSpread {
                     byte_offset: 0,
                     byte_end: 0,
                     callee,
                     args: spread_args,
                     type_args,
+                    callee_text: None,
                 })
             } else {
+                let callee = match expr.as_ref() {
+                    ast::Expr::Member(_) => callee,
+                    wrapped => Box::new(restore_builtin_static_receiver(ctx, wrapped, *callee)),
+                };
                 Ok(Expr::Call {
                     byte_end: 0,
                     callee,
@@ -911,6 +926,7 @@ fn lower_call_inner(
                     // DynamicImport's `byte_offset` below). Codegen resolves it to a
                     // `file:line` for the runtime "X is not a function" TypeError.
                     byte_offset: crate::lower::call_token(call),
+                    callee_text: None,
                 })
             }
         }
@@ -945,20 +961,9 @@ use borrowed_call::borrowed_call_folds;
 /// The callee is a member expression, possibly under parens and TS-only
 /// wrappers (`(o.f)(x)`, `(o.f as any)(x)`, `o.f!(x)`, `o.f<T>(x)`), which
 /// lower straight to their operand: the only callee shape whose immediate
-/// sub-lowering is the callee member `lowering_call_callee` names.
+/// sub-lowering is the callee member `lowering_call_callee` names. Shares
+/// `unwrap_call_callee_ts_wrappers` with `restore_builtin_static_receiver`: the
+/// member-tail collapse and the receiver restore must see the same wrappers.
 fn callee_is_member_position(e: &ast::Expr) -> bool {
-    let mut cur = e;
-    loop {
-        match cur {
-            ast::Expr::Member(_) => return true,
-            ast::Expr::Paren(x) => cur = &x.expr,
-            ast::Expr::TsAs(x) => cur = &x.expr,
-            ast::Expr::TsNonNull(x) => cur = &x.expr,
-            ast::Expr::TsSatisfies(x) => cur = &x.expr,
-            ast::Expr::TsTypeAssertion(x) => cur = &x.expr,
-            ast::Expr::TsConstAssertion(x) => cur = &x.expr,
-            ast::Expr::TsInstantiation(x) => cur = &x.expr,
-            _ => return false,
-        }
-    }
+    matches!(unwrap_call_callee_ts_wrappers(e), ast::Expr::Member(_))
 }

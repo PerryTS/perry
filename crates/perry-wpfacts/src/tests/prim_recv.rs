@@ -269,14 +269,16 @@ fn regexp_source_of_a_regexp_object_is_a_string() {
     assert!(all(&at(&pf, "replace", true), "NativeMember") && exact(&pf));
 }
 
-/// Control: the receiver may be `%RegExp.prototype%` itself, which has no
-/// [[OriginalSource]] (22.2.6.13 step 3): not this rule.
+/// The receiver may be `%RegExp.prototype%` itself, which has no
+/// [[OriginalSource]]: its `source` is the String "(?:)" (22.2.6.13.1 step 3,
+/// probe n6), so the call is a native String member as for any regexp
+/// (TESTRULE1 B5).
 #[test]
 fn control_regexp_source_of_the_prototype_itself() {
     let pf = one(&format!(
         "{C}const r: any = c ? /a/ : RegExp.prototype;\nconsole.log(r.source.replace(\"a\", \"b\"));\n"
     ));
-    assert!(none(&at(&pf, "replace", true), "NativeMember"));
+    assert!(all(&at(&pf, "replace", true), "NativeMember"));
 }
 
 /// Control: an own `source` (a literal beside it, or one defined on the

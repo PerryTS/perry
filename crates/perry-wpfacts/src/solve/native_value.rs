@@ -16,7 +16,14 @@ impl Model {
     pub(super) fn per_receiver_callee(&self, t: Tok) -> bool {
         matches!(
             self.toks[t as usize],
-            TokKind::Builtin(_) | TokKind::BuiltinFn(Native::Member { .. } | Native::StackGetter(_) | Native::StackFrameMethod(_) | Native::OnceWrapper(_) | Native::Family(_))
+            TokKind::Builtin(_)
+                | TokKind::BuiltinFn(
+                    Native::Member { .. }
+                        | Native::StackGetter(_)
+                        | Native::StackFrameMethod(_)
+                        | Native::OnceWrapper(_)
+                        | Native::Family(_)
+                )
         )
     }
 
@@ -150,6 +157,11 @@ impl Model {
             }
             return true;
         }
+        if builtins::declared_member_receiver(identity)
+            || builtins::declared_static_receiver(identity)
+        {
+            return self.declared_proto_call(call, t, identity, this_tok);
+        }
         if builtins::native_namespace_call(self, t, call, this_tok) {
             return true;
         }
@@ -178,6 +190,26 @@ impl Model {
                 }
                 (None, ThisArg::Undef) => None,
             };
+            // Rule FB-ONE-RUN (`Model::fb_one_run`): no step branches on
+            // the receiver, so the receivers of (call, accessor) are one
+            // class: one run, its `this` node fed by each.
+            if self.fb_one_run
+                && let Some(r) = r
+            {
+                let n = match self.fb_class_recv.get(&(call, t, 0)) {
+                    Some(&n) => n,
+                    None => {
+                        self.diagnostic_callee(call, t);
+                        let n = self
+                            .with_b(|m| builtins::realm_accessor_run(m, call, true))
+                            .expect("a run with a receiver has a this node");
+                        self.fb_class_recv.insert((call, t, 0), n);
+                        n
+                    }
+                };
+                self.with_b(|m| builtins::realm_accessor_recv(m, n, r, call));
+                return true;
+            }
             if self.bind_done.insert((call, t, r.unwrap_or(u32::MAX - 8))) {
                 self.diagnostic_callee(call, t);
                 self.with_b(|m| builtins::realm_accessor_call(m, r, call));
@@ -252,7 +284,9 @@ impl Model {
             if let Some(p) = builtins::primitive_this_prim(fam, r) {
                 if self.bind_done.insert((call, t, r)) {
                     self.diagnostic_callee(call, t);
-                    self.with_native(call, |m, call| builtins::prim_method(m, p, Key::Named(key), call));
+                    self.with_native(call, |m, call| {
+                        builtins::prim_method(m, p, Key::Named(key), call)
+                    });
                 }
                 return true;
             }
@@ -313,7 +347,7 @@ impl Model {
     /// unknown code's object: the unknown callee's arm. With `this`
     /// undefined the receiver slot holds nothing (a receiver of another
     /// brand throws a realm TypeError before any of it: a superset).
-    fn declared_proto_call(
+    pub(crate) fn declared_proto_call(
         &mut self,
         call: CallId,
         t: Tok,
@@ -343,11 +377,21 @@ impl Model {
         if r == Some(TOP) {
             return false;
         }
+        // Rule EE-BORN: a realm-born emitter runs the C5 contract, not the
+        // declared steps on a program `_events` map (`builtins::ee_born_member`).
+        let born = r.and_then(|r| builtins::ee_born_member(self, identity, r));
         if self.bind_done.insert((call, t, r.unwrap_or(u32::MAX - 8))) {
             self.diagnostic_callee(call, t);
-            self.with_native(call, |m, call| match r {
-                Some(r) => builtins::run_native(m, e, r, call),
-                None => builtins::run_function(m, e, call),
+            self.with_native(call, |m, call| match (r, born) {
+                (Some(r), Some(name)) => builtins::ee_born_call(m, e, name, r, call),
+                // A module function that names `this` (`node:events.init`)
+                // runs per receiver: its stores on `this` are that
+                // receiver's (rule EE-STORE pairs the map it makes).
+                (Some(r), None) if builtins::declared_static_receiver(identity) => {
+                    builtins::run_receiver(m, e, r, call)
+                }
+                (Some(r), None) => builtins::run_native(m, e, r, call),
+                (None, _) => builtins::run_function(m, e, call),
             });
         }
         true
@@ -531,7 +575,12 @@ impl Model {
             }
             return;
         }
-        if prim != 0 && matches!(self.toks[f as usize], TokKind::BuiltinFn(Native::StackGetter(_) | Native::StackFrameMethod(_))) {
+        if prim != 0
+            && matches!(
+                self.toks[f as usize],
+                TokKind::BuiltinFn(Native::StackGetter(_) | Native::StackFrameMethod(_))
+            )
+        {
             self.call_tok(call, f, None);
         }
         for &r in toks {

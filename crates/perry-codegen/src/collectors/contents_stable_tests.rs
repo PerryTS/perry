@@ -14,7 +14,8 @@ fn literal() -> Expr {
 }
 
 fn let_(id: u32, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),
@@ -50,6 +51,7 @@ fn call(callee: Expr, args: Vec<Expr>) -> Expr {
         callee: Box::new(callee),
         args,
         type_args: Vec::new(),
+        callee_text: None,
     }
 }
 

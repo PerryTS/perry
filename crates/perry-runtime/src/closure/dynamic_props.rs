@@ -102,6 +102,31 @@ pub fn closure_static_prototype(closure_ptr: usize) -> Option<u64> {
     closure_static_prototype_proven(closure_ptr)
 }
 
+/// Does function `closure_ptr`'s [[Prototype]] chain end in `null` through
+/// functions only? Each link is the function's own record (its shape's link,
+/// or a class constructor's parent capture), so a function relinked to `null`,
+/// or one whose parent function was, inherits nothing. A chain that reaches
+/// an object that is not a function answers `false`: that object's [[Get]]
+/// decides.
+pub(crate) fn closure_chain_ends_in_null(closure_ptr: usize) -> bool {
+    let mut cur = closure_ptr;
+    // Bounded like `closure_proto_chain_get`: guards an accidental cycle.
+    for _ in 0..8 {
+        match closure_static_prototype(cur) {
+            Some(crate::value::TAG_NULL) => return true,
+            Some(bits) if bits & !crate::value::POINTER_MASK == crate::value::POINTER_TAG => {
+                let next = (bits & crate::value::POINTER_MASK) as usize;
+                if next == cur || !is_closure_ptr(next) {
+                    return false;
+                }
+                cur = next;
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// [`closure_static_prototype`] of a proven, live closure cell.
 pub(crate) fn closure_static_prototype_proven(closure_ptr: usize) -> Option<u64> {
     if unsafe { super::shape::is_class_info((*(closure_ptr as *const ClosureHeader)).info) } {
@@ -492,7 +517,10 @@ fn closure_proto_chain_get(
                 );
                 #[cfg(feature = "native-host-objects")]
                 if crate::gc::host_active() {
-                    let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver.get_nanbox_f64()).bits() };
+                    let value = unsafe {
+                        crate::object::invoke_accessor_getter(acc.get, receiver.get_nanbox_f64())
+                            .bits()
+                    };
                     return Some(f64::from_bits(value));
                 }
                 let getter_bits = clone_closure_rebind_this(acc.get, receiver.get_nanbox_f64());
@@ -547,7 +575,9 @@ fn closure_proto_chain_get(
             }
             #[cfg(feature = "native-host-objects")]
             if crate::gc::host_active() {
-                let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver.get_nanbox_f64()).bits() };
+                let value = unsafe {
+                    crate::object::invoke_accessor_getter(acc.get, receiver.get_nanbox_f64()).bits()
+                };
                 return Some(f64::from_bits(value));
             }
             let getter_bits = clone_closure_rebind_this(acc.get, receiver.get_nanbox_f64());
@@ -636,7 +666,8 @@ pub(crate) fn function_prototype_inherited_get(
         if acc.get != 0 {
             #[cfg(feature = "native-host-objects")]
             if crate::gc::host_active() {
-                let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver).bits() };
+                let value =
+                    unsafe { crate::object::invoke_accessor_getter(acc.get, receiver).bits() };
                 return Some(f64::from_bits(value));
             }
             let getter =

@@ -275,7 +275,6 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || starts("message clone source")
             || starts("typed-array source")
             || starts("Symbol.hasInstance")
-            || starts("Reflect.get receiver")
             // A Worker's script name, its cloned options, argv/env values
             // and posted messages (HTML structured clone, ToString).
             || starts("Worker ")

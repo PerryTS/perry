@@ -14,8 +14,8 @@
  */
 
 use crate::{
-    BinaryReaderError, FuncType, GlobalType, HeapType, MemoryType, RefType, SubType, TableType,
-    ValType, WasmFeatures, types::CoreTypeId,
+    types::CoreTypeId, BinaryReaderError, FuncType, GlobalType, HeapType, MemoryType, RefType,
+    SubType, TableType, ValType, WasmFeatures,
 };
 
 /// Types that qualify as Wasm validation database.

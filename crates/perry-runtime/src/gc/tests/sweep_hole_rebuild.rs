@@ -108,7 +108,6 @@ fn a_hole_in_a_live_block_reaches_the_free_list() {
     });
 }
 
-
 /// Root 4.5 blocks of old strings except two ADJACENT 200-byte ones in the
 /// second block, which die. Returns the roots and the two dead objects.
 unsafe fn plant_adjacent_pair() -> (Vec<Box<u64>>, (usize, usize), (usize, usize)) {
@@ -150,7 +149,11 @@ fn adjacent_dead_objects_become_one_hole_that_splits_for_a_smaller_birth() {
         synchronous_full();
         // The merged hole is listed once, under the pair's size.
         let merged = super::super::old_free::old_free_take(a_size + b_size, None);
-        assert_eq!(merged, Some(a), "the two dead neighbours must merge into one hole");
+        assert_eq!(
+            merged,
+            Some(a),
+            "the two dead neighbours must merge into one hole"
+        );
         super::super::old_free::old_free_push_for_test(a, a_size + b_size);
         // A birth of the first object's size takes the head and leaves the
         // rest listed as a hole of the second's size, at its address.
@@ -167,13 +170,16 @@ fn hole_birth_during_marking_survives(sabotage: bool) -> bool {
     let mut state = GcCycleState::new_full(GcTriggerSnapshot::capture(GcTriggerKind::Manual));
     state.set_progress_kind(GcProgressKind::NormalIncremental);
     state.step(GcWorkBudget::bounded(1));
-    assert_eq!(state.phase(), GcCyclePhase::RootScan);
+    assert_eq!(state.phase(), GcCyclePhase::MarkPropagation);
     if sabotage {
         crate::arena::mark_sabotage::arm(1);
     }
     let user = crate::arena::arena_alloc_gc_old(200, 8, GC_TYPE_STRING) as usize;
     crate::arena::mark_sabotage::arm(0);
-    assert_eq!(user, planted.hole_user, "premise: the birth reuses the hole");
+    assert_eq!(
+        user, planted.hole_user,
+        "premise: the birth reuses the hole"
+    );
     for _ in 0..1_000_000 {
         if state.phase() == GcCyclePhase::Complete {
             break;

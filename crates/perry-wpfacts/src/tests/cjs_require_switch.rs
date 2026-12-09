@@ -48,7 +48,12 @@ fn per_read(pf: &ProgramFacts) -> Vec<Vec<String>> {
 #[test]
 fn a_literal_require_takes_its_own_case_only() {
     let pf = facts(SHIM);
-    assert_eq!(per_read(&pf), vec![vec!["A"], vec!["B"]], "{}", pf.dump_text());
+    assert_eq!(
+        per_read(&pf),
+        vec![vec!["A"], vec!["B"]],
+        "{}",
+        pf.dump_text()
+    );
 }
 
 #[test]

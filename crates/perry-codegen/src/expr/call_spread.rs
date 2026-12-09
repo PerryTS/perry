@@ -44,7 +44,7 @@ use crate::nanbox::double_literal;
 use crate::native_value::MaterializationReason;
 use crate::rooting::{self, Arg, Repr};
 use crate::type_analysis::receiver_class_name;
-use crate::types::{DOUBLE, I32, I64};
+use crate::types::{DOUBLE, I32, I64, PTR};
 
 use super::{downgrade_buffer_aliases_in_expr, lower_expr, nanbox_pointer_inline, FnCtx};
 
@@ -196,6 +196,40 @@ fn emit_elided_arguments_spread_handle(ctx: &mut FnCtx<'_>, bundle: &str) -> Str
 }
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
+    let text = match expr {
+        Expr::CallSpread { callee_text, .. } => callee_text.clone(),
+        _ => None,
+    };
+    let enclosing_text = ctx.strings.replace_pending_callee_text(text);
+    let value = lower_call_spread(ctx, expr);
+    ctx.strings.replace_pending_callee_text(enclosing_text);
+    value
+}
+
+/// The by-name apply call of `recv.method(...args)`: the entry that takes the
+/// call's callee text when it has one, for the not-a-function TypeError.
+pub(crate) fn emit_method_apply_by_id(
+    ctx: &mut FnCtx<'_>,
+    recv: &str,
+    method_id: &str,
+    array: &str,
+) -> String {
+    let text = ctx.strings.pending_callee_text_operand();
+    if text == "null" {
+        return ctx.block().call(
+            DOUBLE,
+            "js_native_call_method_apply_by_id",
+            &[(DOUBLE, recv), (I64, method_id), (I64, array)],
+        );
+    }
+    ctx.block().call(
+        DOUBLE,
+        "js_native_call_method_apply_by_id_text",
+        &[(DOUBLE, recv), (I64, method_id), (I64, array), (PTR, &text)],
+    )
+}
+
+fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     match expr {
         Expr::CallSpread {
             callee,
@@ -325,6 +359,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             )),
                             args: args.to_vec(),
                             type_args: Vec::new(),
+                            callee_text: None,
                         };
                         return lower_expr(ctx, &real);
                     }
@@ -474,11 +509,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                                     ctx.block(),
                                     &dispatch_global,
                                 );
-                                ctx.block().call(
-                                    DOUBLE,
-                                    "js_native_call_method_apply_by_id",
-                                    &[(DOUBLE, &p.recv), (I64, &method_id), (I64, &p.array)],
-                                )
+                                emit_method_apply_by_id(ctx, &p.recv, &method_id, &p.array)
                             },
                         );
                     }
@@ -495,11 +526,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         // the accumulator's final read and the dispatch.
                         let method_id =
                             crate::strings::emit_static_dispatch_id(ctx.block(), &dispatch_global);
-                        Ok(ctx.block().call(
-                            DOUBLE,
-                            "js_native_call_method_apply_by_id",
-                            &[(DOUBLE, &recv_box), (I64, &method_id), (I64, acc)],
-                        ))
+                        Ok(emit_method_apply_by_id(ctx, &recv_box, &method_id, acc))
                     });
                     receiver_group.release(ctx);
                     return result;

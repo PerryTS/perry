@@ -32,7 +32,10 @@ pub(super) fn identity(kind: u32) -> Option<Identity> {
 /// %BigInt.prototype% and 26.1.3 %WeakRef.prototype% are ordinary objects.
 pub(super) fn prototype_new(kind: u32, object_proto: u64) -> Option<f64> {
     match kind {
-        6 => Some(crate::builtins::native_boolean_object(false, f64::from_bits(object_proto))),
+        6 => Some(crate::builtins::native_boolean_object(
+            false,
+            f64::from_bits(object_proto),
+        )),
         7 | 8 => Some(ordinary(object_proto)),
         _ => None,
     }
@@ -53,7 +56,10 @@ pub(super) fn construct(identity: Identity, target: f64, args: &[f64]) -> Option
                 target.get_nanbox_f64(),
                 BOOLEAN_FAMILY,
             ));
-            Some(crate::builtins::native_boolean_object(value, prototype.get_nanbox_f64()))
+            Some(crate::builtins::native_boolean_object(
+                value,
+                prototype.get_nanbox_f64(),
+            ))
         }
         Identity::WeakRef => {
             // new WeakRef(target): CanBeHeldWeakly (TypeError) before
@@ -62,7 +68,9 @@ pub(super) fn construct(identity: Identity, target: f64, args: &[f64]) -> Option
             // collector reaches through the weak-collection adapter.
             let value = args
                 .first()
-                .map_or(f64::from_bits(crate::value::TAG_UNDEFINED), |arg| arg.get_nanbox_f64());
+                .map_or(f64::from_bits(crate::value::TAG_UNDEFINED), |arg| {
+                    arg.get_nanbox_f64()
+                });
             let weakref = scope.root_raw_mut_ptr(crate::weakref::js_weakref_new(value));
             let prototype = scope.root_nanbox_f64(get_prototype_from_constructor(
                 target.get_nanbox_f64(),
@@ -100,25 +108,48 @@ pub(super) fn install(kind: u32, constructor: u64, intrinsic_proto: u64, functio
     }
     if let Some(tag) = tag {
         let tag = scope.root_nanbox_f64(text(tag));
-        symbol_data(proto.get_nanbox_u64(), "toStringTag", tag.get_nanbox_u64(), false);
+        symbol_data(
+            proto.get_nanbox_u64(),
+            "toStringTag",
+            tag.get_nanbox_u64(),
+            false,
+        );
     }
 }
 
 fn boolean_methods() -> [Spec; 2] {
     use crate::object::primitive_proto_thunks::*;
     [
-        ("toString", unsafe { &*crate::fn_info!(boolean_proto_to_string_thunk, 0; with_flags(METHOD)) }, 0),
-        ("valueOf", unsafe { &*crate::fn_info!(boolean_proto_value_of_thunk, 0; with_flags(METHOD)) }, 0),
+        (
+            "toString",
+            unsafe { &*crate::fn_info!(boolean_proto_to_string_thunk, 0; with_flags(METHOD)) },
+            0,
+        ),
+        (
+            "valueOf",
+            unsafe { &*crate::fn_info!(boolean_proto_value_of_thunk, 0; with_flags(METHOD)) },
+            0,
+        ),
     ]
 }
 fn bigint_methods() -> [Spec; 3] {
     use crate::object::primitive_proto_thunks::*;
     [
-        ("toString", unsafe { &*crate::fn_info!(bigint_proto_to_string_thunk, 1; with_flags(METHOD)) }, 0),
-        ("valueOf", unsafe { &*crate::fn_info!(bigint_proto_value_of_thunk, 0; with_flags(METHOD)) }, 0),
+        (
+            "toString",
+            unsafe { &*crate::fn_info!(bigint_proto_to_string_thunk, 1; with_flags(METHOD)) },
+            0,
+        ),
+        (
+            "valueOf",
+            unsafe { &*crate::fn_info!(bigint_proto_value_of_thunk, 0; with_flags(METHOD)) },
+            0,
+        ),
         (
             "toLocaleString",
-            unsafe { &*crate::fn_info!(bigint_proto_to_locale_string_thunk, 1; with_rest(0), with_flags(METHOD)) },
+            unsafe {
+                &*crate::fn_info!(bigint_proto_to_locale_string_thunk, 1; with_rest(0), with_flags(METHOD))
+            },
             0,
         ),
     ]
@@ -126,14 +157,24 @@ fn bigint_methods() -> [Spec; 3] {
 fn bigint_statics() -> [Spec; 2] {
     use super::super::bigint_promise::*;
     [
-        ("asIntN", unsafe { &*crate::fn_info!(bigint_as_int_n_thunk, 2; with_flags(METHOD)) }, 2),
-        ("asUintN", unsafe { &*crate::fn_info!(bigint_as_uint_n_thunk, 2; with_flags(METHOD)) }, 2),
+        (
+            "asIntN",
+            unsafe { &*crate::fn_info!(bigint_as_int_n_thunk, 2; with_flags(METHOD)) },
+            2,
+        ),
+        (
+            "asUintN",
+            unsafe { &*crate::fn_info!(bigint_as_uint_n_thunk, 2; with_flags(METHOD)) },
+            2,
+        ),
     ]
 }
 fn weakref_methods() -> [Spec; 1] {
     [(
         "deref",
-        unsafe { &*crate::fn_info!(crate::object::weakref_proto_thunks::weakref_proto_deref_thunk, 0; with_flags(METHOD)) },
+        unsafe {
+            &*crate::fn_info!(crate::object::weakref_proto_thunks::weakref_proto_deref_thunk, 0; with_flags(METHOD))
+        },
         0,
     )]
 }
@@ -146,16 +187,32 @@ fn window_function_specs() -> [Spec; 4] {
     [
         (
             "queueMicrotask",
-            unsafe { &*crate::fn_info!(super::super::array_error::global_this_queue_microtask_thunk, 1; with_declared(1), with_flags(METHOD)) },
+            unsafe {
+                &*crate::fn_info!(super::super::array_error::global_this_queue_microtask_thunk, 1; with_declared(1), with_flags(METHOD))
+            },
             1,
         ),
         (
             "structuredClone",
-            unsafe { &*crate::fn_info!(global_this_structured_clone_thunk, 2; with_declared(2), with_flags(METHOD)) },
+            unsafe {
+                &*crate::fn_info!(global_this_structured_clone_thunk, 2; with_declared(2), with_flags(METHOD))
+            },
             1,
         ),
-        ("atob", unsafe { &*crate::fn_info!(global_this_atob_thunk, 1; with_declared(1), with_flags(METHOD)) }, 1),
-        ("btoa", unsafe { &*crate::fn_info!(global_this_btoa_thunk, 1; with_declared(1), with_flags(METHOD)) }, 1),
+        (
+            "atob",
+            unsafe {
+                &*crate::fn_info!(global_this_atob_thunk, 1; with_declared(1), with_flags(METHOD))
+            },
+            1,
+        ),
+        (
+            "btoa",
+            unsafe {
+                &*crate::fn_info!(global_this_btoa_thunk, 1; with_declared(1), with_flags(METHOD))
+            },
+            1,
+        ),
     ]
 }
 
@@ -173,10 +230,24 @@ pub(super) fn install_window_globals(global: u64, function_proto: u64) {
             false,
             function_proto.get_nanbox_u64(),
         ));
-        define_data(global.get_nanbox_u64(), spec.0, value.get_nanbox_u64(), true, true, true);
+        define_data(
+            global.get_nanbox_u64(),
+            spec.0,
+            value.get_nanbox_u64(),
+            true,
+            true,
+            true,
+        );
     }
     for (name, value) in [("NaN", f64::NAN), ("Infinity", f64::INFINITY)] {
-        define_data(global.get_nanbox_u64(), name, value.to_bits(), false, false, false);
+        define_data(
+            global.get_nanbox_u64(),
+            name,
+            value.to_bits(),
+            false,
+            false,
+            false,
+        );
     }
 }
 
@@ -205,7 +276,10 @@ mod tests {
         assert_eq!(identity(8), Some(Identity::WeakRef));
         assert_eq!(identity(5), None);
         assert_eq!(identity(9), None);
-        assert_eq!((BOOLEAN_FAMILY, BIGINT_FAMILY, WEAKREF_FAMILY), (56, 57, 58));
+        assert_eq!(
+            (BOOLEAN_FAMILY, BIGINT_FAMILY, WEAKREF_FAMILY),
+            (56, 57, 58)
+        );
         assert!(prototype_new(5, crate::value::TAG_NULL).is_none());
     }
 
@@ -215,7 +289,15 @@ mod tests {
             assert!(super::super::is_intrinsic_code(info.code), "{name}");
         }
         let names: Vec<_> = specs().map(|(name, _, _)| name).collect();
-        for name in ["asIntN", "asUintN", "deref", "queueMicrotask", "structuredClone", "atob", "btoa"] {
+        for name in [
+            "asIntN",
+            "asUintN",
+            "deref",
+            "queueMicrotask",
+            "structuredClone",
+            "atob",
+            "btoa",
+        ] {
             assert!(names.contains(&name), "{name}");
         }
     }

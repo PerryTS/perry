@@ -118,16 +118,8 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
             let t = arg_or_undef(m, call, 0);
             let k = arg_or_undef(m, call, 1);
             to_property_key(m, k);
+            // The Receiver only reaches target.[[Get]] (`Cons::SuperFrom`).
             let rv = arg(m, call, 2).unwrap_or(t);
-            let rr = m.reason("Reflect.get receiver (getters)");
-            m.cons(
-                rv,
-                Cons::Implicit {
-                    reason: rr,
-                    proto: Protocol::Any,
-                    region: m.thrown,
-                },
-            );
             let ret = m.calls[call as usize].ret;
             let out = node(m, call, "reflect.get");
             m.cons(

@@ -93,7 +93,9 @@ fn authored_method_handle_enters_the_host_provider() {
         }
     }
     crate::gc::initialize_runtime_fixture();
-    assert!(object::perry_host_function_invocation_install_v1(Some(provider)));
+    assert!(object::perry_host_function_invocation_install_v1(Some(
+        provider
+    )));
     unsafe {
         object::js_register_class_name(CID, b"AuthoredHolder".as_ptr(), 14);
         object::js_register_class_method_with_entry(
@@ -115,7 +117,9 @@ fn authored_method_handle_enters_the_host_provider() {
         key.as_ptr(),
         key.len(),
     ));
-    assert!(object::host_global::call_enters_provider(handle.get_nanbox_f64()));
+    assert!(object::host_global::call_enters_provider(
+        handle.get_nanbox_f64()
+    ));
     assert_eq!(
         object::host_global::call_function(handle.get_nanbox_f64(), 0.0, &[]),
         42.0

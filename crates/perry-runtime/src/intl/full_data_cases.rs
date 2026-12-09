@@ -233,7 +233,12 @@ pub(super) fn run_case(
     };
     caught(|| {
         let ctor = intl_constructor(kind);
-        let instance = scope.root_nanbox_f64(make_instance(ctor, kind_const, locales.get_nanbox_f64(), options.get_nanbox_f64()));
+        let instance = scope.root_nanbox_f64(make_instance(
+            ctor,
+            kind_const,
+            locales.get_nanbox_f64(),
+            options.get_nanbox_f64(),
+        ));
         let items = scope.root_nanbox_f64_slice(&array_items(args.get_nanbox_f64()));
         match method {
             "formatEach" => {
@@ -245,7 +250,13 @@ pub(super) fn run_case(
                 let out: Vec<String> = items
                     .into_iter()
                     .map(|x| {
-                        caught(|| vis(&value_to_string(call(instance.get_nanbox_f64(), name, &[decode_special(x.get_nanbox_f64())]))))
+                        caught(|| {
+                            vis(&value_to_string(call(
+                                instance.get_nanbox_f64(),
+                                name,
+                                &[decode_special(x.get_nanbox_f64())],
+                            )))
+                        })
                     })
                     .collect();
                 json_list(&out)
@@ -255,7 +266,14 @@ pub(super) fn run_case(
                     .into_iter()
                     .map(|x| {
                         caught(|| {
-                            parts_text(call(instance.get_nanbox_f64(), "formatToParts", &[decode_special(x.get_nanbox_f64())]), false)
+                            parts_text(
+                                call(
+                                    instance.get_nanbox_f64(),
+                                    "formatToParts",
+                                    &[decode_special(x.get_nanbox_f64())],
+                                ),
+                                false,
+                            )
                         })
                     })
                     .collect();
@@ -263,15 +281,27 @@ pub(super) fn run_case(
             }
             "rtfEach" | "rtfParts" => {
                 let unit = &items[0];
-                let out: Vec<String> = scope.root_nanbox_f64_slice(&array_items(items[1].get_nanbox_f64()))
+                let out: Vec<String> = scope
+                    .root_nanbox_f64_slice(&array_items(items[1].get_nanbox_f64()))
                     .into_iter()
                     .map(|x| {
                         let x = decode_special(x.get_nanbox_f64());
                         caught(|| {
                             if method == "rtfEach" {
-                                vis(&value_to_string(call(instance.get_nanbox_f64(), "format", &[x, unit.get_nanbox_f64()])))
+                                vis(&value_to_string(call(
+                                    instance.get_nanbox_f64(),
+                                    "format",
+                                    &[x, unit.get_nanbox_f64()],
+                                )))
                             } else {
-                                parts_text(call(instance.get_nanbox_f64(), "formatToParts", &[x, unit.get_nanbox_f64()]), true)
+                                parts_text(
+                                    call(
+                                        instance.get_nanbox_f64(),
+                                        "formatToParts",
+                                        &[x, unit.get_nanbox_f64()],
+                                    ),
+                                    true,
+                                )
                             }
                         })
                     })
@@ -296,8 +326,18 @@ pub(super) fn run_case(
             }
             "sort" => {
                 let mut list = items;
-                list.sort_by(|a, b| compare_sign(instance.get_nanbox_f64(), a.get_nanbox_f64(), b.get_nanbox_f64()).cmp(&0));
-                let out: Vec<String> = list.into_iter().map(|x| value_to_string(x.get_nanbox_f64())).collect();
+                list.sort_by(|a, b| {
+                    compare_sign(
+                        instance.get_nanbox_f64(),
+                        a.get_nanbox_f64(),
+                        b.get_nanbox_f64(),
+                    )
+                    .cmp(&0)
+                });
+                let out: Vec<String> = list
+                    .into_iter()
+                    .map(|x| value_to_string(x.get_nanbox_f64()))
+                    .collect();
                 json_list(&out)
             }
             "compare" => {
@@ -407,26 +447,55 @@ fn node_locale_examples() {
     let mut lines = Vec::new();
     for (locale, a, b, opts) in [
         ("sv", "ä", "z", "{}"),
-        ("de", "ä", "ae", r#"{"usage":"search","sensitivity":"base"}"#),
+        (
+            "de",
+            "ä",
+            "ae",
+            r#"{"usage":"search","sensitivity":"base"}"#,
+        ),
         ("en", "file10", "file2", r#"{"numeric":true}"#),
     ] {
         let scope = crate::gc::RuntimeHandleScope::new();
         let loc = scope.root_nanbox_f64(js_str(locale));
         let options = scope.root_nanbox_f64(json_parse(opts));
         let ctor = intl_constructor("Collator");
-        let instance = scope.root_nanbox_f64(make_instance(ctor, KIND_COLLATOR, loc.get_nanbox_f64(), options.get_nanbox_f64()));
+        let instance = scope.root_nanbox_f64(make_instance(
+            ctor,
+            KIND_COLLATOR,
+            loc.get_nanbox_f64(),
+            options.get_nanbox_f64(),
+        ));
         let left = scope.root_nanbox_f64(js_str(a));
         let right = scope.root_nanbox_f64(js_str(b));
-        let bound = compare_sign(instance.get_nanbox_f64(), left.get_nanbox_f64(), right.get_nanbox_f64());
-        let direct = call(left.get_nanbox_f64(), "localeCompare", &[right.get_nanbox_f64(), loc.get_nanbox_f64(), options.get_nanbox_f64()]);
+        let bound = compare_sign(
+            instance.get_nanbox_f64(),
+            left.get_nanbox_f64(),
+            right.get_nanbox_f64(),
+        );
+        let direct = call(
+            left.get_nanbox_f64(),
+            "localeCompare",
+            &[
+                right.get_nanbox_f64(),
+                loc.get_nanbox_f64(),
+                options.get_nanbox_f64(),
+            ],
+        );
         lines.push(format!("{locale} {bound} {direct}"));
     }
     for locale in ["de-CH", "ar-EG", "en-IN"] {
         let text = call(1234567.5, "toLocaleString", &[js_str(locale)]);
         lines.push(format!("{locale} {}", value_to_string(text)));
     }
-    assert_eq!(lines, [
-        "sv 1 1", "de 0 0", "en 1 1",
-        "de-CH 1'234'567.5", "ar-EG ١٬٢٣٤٬٥٦٧٫٥", "en-IN 12,34,567.5",
-    ]);
+    assert_eq!(
+        lines,
+        [
+            "sv 1 1",
+            "de 0 0",
+            "en 1 1",
+            "de-CH 1'234'567.5",
+            "ar-EG ١٬٢٣٤٬٥٦٧٫٥",
+            "en-IN 12,34,567.5",
+        ]
+    );
 }

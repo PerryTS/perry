@@ -25,6 +25,26 @@ pub(crate) fn emit_class_value(blk: &mut LlBlock, class_id: u32) -> String {
     )
 }
 
+/// A tagged-template call site's word: a zero-initialized pointer-sized global
+/// of the image's writable data (thread-local when the program starts
+/// workers, so each agent keeps its own template object). The runtime fills
+/// it with the site's template object and registers it as a global root
+/// (`js_tagged_template_get_or_init`); an image restore resets it. Returns
+/// the word's address operand.
+pub(crate) fn emit_template_site_word(ctx: &mut FnCtx<'_>) -> String {
+    let site = ctx.ic_site_counter;
+    ctx.ic_site_counter += 1;
+    let slot = format!("@{}_template", inline_cache_global_name(ctx, site));
+    let tls = if ctx.program_has_worker {
+        "thread_local "
+    } else {
+        ""
+    };
+    ctx.typed_parse_rodata
+        .push(format!("{slot} = private {tls}global i64 0, align 8"));
+    slot
+}
+
 /// [`emit_class_value`] behind a per-site cache: a zero-initialised global
 /// (thread-local when the program starts workers, so each agent caches its
 /// own class object) holds the NaN-boxed value after the first use. The object
@@ -182,12 +202,10 @@ pub(crate) use channel::{
 pub(crate) use collection_receiver::{select_collection_receiver, unbox_collection_receiver};
 pub(crate) use helpers::{
     array_store_needs_layout_note, array_store_needs_write_barrier, buffer_alias_metadata_suffix,
-    class_field_store_needs_string_addref, emit_all_pointer_array_declaration,
-    emit_string_addref_if_heap_string, expr_has_numeric_pointer_free_array_layout,
+    emit_all_pointer_array_declaration, expr_has_numeric_pointer_free_array_layout,
     expr_produces_fresh_heap_allocation, expr_produces_non_pointer_bits_by_construction,
     is_global_this_builtin_name, lower_expr_with_expected_type, lower_js_args_array,
-    store_may_alias_local_string, store_needs_string_addref, unbox_ffi_str_arg,
-    unbox_pointer_or_null, unbox_str_handle, unbox_to_i64,
+    unbox_ffi_str_arg, unbox_pointer_or_null, unbox_str_handle, unbox_to_i64,
 };
 pub(crate) use i32_fast_path::temps as i32_temps;
 pub(crate) use i32_fast_path::{
@@ -241,15 +259,14 @@ pub(crate) use write_barrier::{
     emit_array_numeric_write_note_on_block, emit_gated_root_nanbox_store,
     emit_jsvalue_slot_store_on_block, emit_jsvalue_slot_store_pointer_tested,
     emit_jsvalue_slot_store_pointer_tested_known, emit_jsvalue_slot_store_scalar_aware_on_block,
-    emit_jsvalue_slot_store_with_flags_on_block, emit_jsvalue_slot_store_with_value_bits_on_block,
-    emit_layout_note_slot_on_block, emit_may_carry_heap_pointer_check,
-    emit_root_nanbox_store_for_expr, emit_root_nanbox_store_on_block,
-    emit_scalar_aware_store_gated_on_pointerness, emit_write_barrier,
-    emit_write_barrier_birth_slots_generation_tested, emit_write_barrier_slot_generation_tested,
-    emit_write_barrier_slot_on_block, emit_write_barrier_slot_value_and_generation_tested,
-    lower_array_super_init, lower_event_emitter_async_resource_subclass_init,
-    lower_event_emitter_subclass_init, lower_node_stream_super_init, lower_stream_super_init,
-    EVENT_EMITTER_INIT_KEYS,
+    emit_jsvalue_slot_store_with_value_bits_on_block, emit_layout_note_slot_on_block,
+    emit_may_carry_heap_pointer_check, emit_root_nanbox_store_for_expr,
+    emit_root_nanbox_store_on_block, emit_scalar_aware_store_gated_on_pointerness,
+    emit_write_barrier, emit_write_barrier_birth_slots_generation_tested,
+    emit_write_barrier_slot_generation_tested, emit_write_barrier_slot_on_block,
+    emit_write_barrier_slot_value_and_generation_tested, lower_array_super_init,
+    lower_event_emitter_async_resource_subclass_init, lower_event_emitter_subclass_init,
+    lower_node_stream_super_init, lower_stream_super_init, SlotStore, EVENT_EMITTER_INIT_KEYS,
 };
 
 // Issue #1098 phase 3: the `FnCtx` definition stays in this trunk, but its
@@ -281,6 +298,8 @@ mod ek_prefix_tests;
 mod entry_block_alloca_tests;
 #[cfg(test)]
 mod family_guard_tests;
+#[cfg(test)]
+mod field_hole_tests;
 #[cfg(test)]
 mod hit_path_access_tests;
 #[cfg(test)]
@@ -321,6 +340,8 @@ mod issue7628_rooting_tests;
 mod readonly_collection_tests;
 #[cfg(test)]
 mod regex_literal_tests;
+#[cfg(test)]
+mod tagged_template_site_tests;
 pub(crate) mod shadow_slot;
 #[cfg(test)]
 mod slice7_rooting_tests;
@@ -1604,6 +1625,11 @@ pub(crate) struct FnCtx<'a> {
     /// The body's `Object.create(P)` binding families
     /// (`layout_desc::create_families`).
     pub create_families: crate::layout_desc::create_families::CreateState,
+    /// MAPMIXED: the method site emitted next carries `SITE_DIRECT_MAP_ARM`
+    /// (its heap receivers of a non-ordinary cell kind are realm-born Maps
+    /// whose member is the intrinsic one). Set by the generic dispatch around
+    /// the emission only; the site takes it.
+    pub map_kind_arm: bool,
     /// The open class-guard run (`class_guard_memo`).
     pub class_guard_window: Option<class_guard_memo::Window>,
     /// The open Map get-then-set regions (`map_entry_fusion`).
@@ -2884,10 +2910,7 @@ pub(crate) fn load_inline_arena_state(ctx: &mut FnCtx<'_>) -> String {
             let state = blk.load(PTR, &state_ptr);
             let data = blk.load(PTR, &state);
             let data_initialised = blk.icmp_ne(PTR, &data, "null");
-            let birth_field = blk.gep(I8, &state, &[(I64, inline_birth::BIRTH_FLAGS_OFFSET)]);
-            let birth_address = blk.load(PTR, &birth_field);
-            let birth_initialised = blk.icmp_ne(PTR, &birth_address, "null");
-            let initialised = blk.and(crate::types::I1, &data_initialised, &birth_initialised);
+            let initialised = data_initialised;
             blk.cond_br(&initialised, &ready_label, &slow_label);
             state
         };
@@ -3492,8 +3515,9 @@ mod literals_vars;
 pub(crate) mod private_resume_frame;
 pub(crate) mod resume_locals;
 pub(crate) use literals_vars::{
-    bind_local, bind_lowered_value_to_local, note_born_local_write, operand_keeps_string,
-    receiver_free_string_method, string_read_marks_held, with_non_escaping_read,
+    bind_local, bind_lowered_value_to_local, demote_extracted_string_binding,
+    note_born_local_write, operand_keeps_string, receiver_free_string_method,
+    string_read_marks_held, with_non_escaping_read,
 };
 pub(crate) mod logical_collections;
 mod math_simple;

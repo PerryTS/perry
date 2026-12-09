@@ -126,7 +126,7 @@ pub(crate) fn solve(m: &mut Model) {
             for &d in &node.succ {
                 f(src, d);
             }
-            for c in &node.cons {
+            for c in node.cons.iter() {
                 match c {
                     Cons::Range { op, dst, .. } if carries(*op) => f(src, *dst),
                     // PR D (`filters`): a filter delivers some of its host's
@@ -138,6 +138,7 @@ pub(crate) fn solve(m: &mut Model) {
                     Cons::NotNullish { dst }
                     | Cons::FieldTruthy { dst, .. }
                     | Cons::Fulfil { dst }
+                    | Cons::DeclaredArm { dst, .. }
                     | Cons::Defined { dst }
                     | Cons::NotBuffer { dst, .. }
                     | Cons::CallableValues { dst }

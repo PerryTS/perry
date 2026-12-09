@@ -30,6 +30,7 @@ mod proto_first;
 mod shared_closures;
 mod view;
 mod walk;
+pub(crate) mod webs;
 pub(crate) mod zero_sign;
 pub(crate) use walk::variant_name;
 
@@ -343,6 +344,8 @@ pub struct Gen<'a> {
     /// versions its leading elements pushed for the statements after it.
     pub(crate) stmt_seq: Option<*const perry_hir::Expr>,
     pub(crate) stmt_seq_kept: usize,
+    /// The def-use web of `last_local_set`'s write (rule WEB).
+    pub(crate) last_local_set_web: Option<u32>,
     /// Rule CU: the `charCodeAt` call being generated reads a code unit
     /// (`Gen::code_unit_read`), decided before its arguments are walked.
     pub(crate) code_unit_arg: bool,
@@ -351,6 +354,9 @@ pub struct Gen<'a> {
     /// Rule DA collectors of the `if`/`switch` statements being walked
     /// (module, local, function body, node): `narrow::Gen::def_assign_begin`.
     pub(crate) def_collect: Vec<(u32, u32, FnIdx, NodeId)>,
+    /// Beside `def_collect`: the def-use web of each collector's writes
+    /// (rule WEB).
+    pub(crate) def_collect_web: Vec<Option<u32>>,
     /// The one argument of the `new Array(x)` being walked is never a
     /// Number (`Gen::expr_construct`, `never_number`): taken by
     /// `new_builtin`.
@@ -364,6 +370,9 @@ pub struct Gen<'a> {
     /// `arguments` aliases (ECMA-262 10.4.4.7): a write of `arguments[i]`
     /// writes one at no write of it in the text (rule FOR-ASSIGN).
     pub(crate) mapped_params: Option<(FnIdx, crate::pts::FxHashSet<u32>)>,
+    /// Rule WEB (`gen/webs.rs`): the def-use webs of the body being walked
+    /// and their nodes; `None` with `PERRY_FACTS_WEBS=0`.
+    pub(crate) webs: Option<Box<webs::WebsCount>>,
     /// The `const` bindings the bodies being walked declare
     /// (`narrow::Consts`): a body a closure creates may narrow the ones it
     /// captures.
@@ -749,8 +758,14 @@ impl<'a> Gen<'a> {
         let mut m = Model::default();
         m.finite_fallback = finite_fallback;
         m.widened = finite_fallback;
-        m.fb_recv = finite_fallback
-            && std::env::var("PERRY_FACTS_FBRECV").ok().as_deref() != Some("0");
+        m.fb_recv =
+            finite_fallback && std::env::var("PERRY_FACTS_FBRECV").ok().as_deref() != Some("0");
+        m.fb_bind =
+            finite_fallback && std::env::var("PERRY_FACTS_FBBIND").ok().as_deref() != Some("0");
+        m.fb_one_run =
+            finite_fallback && std::env::var("PERRY_FACTS_FBONERUN").ok().as_deref() != Some("0");
+        m.fb_walk =
+            finite_fallback && std::env::var("PERRY_FACTS_FBWALK").ok().as_deref() != Some("0");
         m.cur_fn = NO_FN;
         m.explain = explain;
         if crate::hold_ledger::on() {
@@ -820,6 +835,8 @@ impl<'a> Gen<'a> {
         let rterr = m.runtime_error();
         m.add_tok(thrown, rterr);
         m.thrown = thrown;
+        m.caught = thrown;
+        m.extent_last = (u32::MAX, u32::MAX);
         let esc = m.node_l("ESCRAISE");
         let r = m.reason("thrown into unknown code");
         m.sink_node(esc, r);
@@ -925,13 +942,16 @@ impl<'a> Gen<'a> {
             last_local_set: None,
             stmt_seq: None,
             stmt_seq_kept: 0,
+            last_local_set_web: None,
             code_unit_arg: false,
             narrow: Vec::new(),
             def_collect: Vec::new(),
+            def_collect_web: Vec::new(),
             new_array_elem: false,
             in_bounds: Default::default(),
             narrow_scope: None,
             mapped_params: None,
+            webs: webs::WebsCount::from_env(),
             narrow_consts: Default::default(),
             call_args_at: Vec::new(),
             call_results_at: Vec::new(),
@@ -1641,6 +1661,7 @@ impl<'a> Gen<'a> {
             ctor: None,
             native_parent: c.native_extends.clone(),
             accessor_keys: accessor_keys.clone(),
+            named_writes: false,
             has_computed_members: named
                 .iter()
                 .zip(&method_named)
@@ -2496,6 +2517,7 @@ impl<'a> Gen<'a> {
             native_parent: None,
             accessor_keys: vec![],
             has_computed_members: false,
+            named_writes: false,
             field_init: None,
             proto_members: vec![],
             parent_value: None,
@@ -2549,6 +2571,7 @@ impl<'a> Gen<'a> {
             native_parent: None,
             accessor_keys: vec![],
             has_computed_members: false,
+            named_writes: false,
             field_init: None,
             proto_members: vec![],
             parent_value: None,

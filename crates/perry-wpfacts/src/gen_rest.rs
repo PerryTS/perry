@@ -183,7 +183,8 @@ impl<'a> Gen<'a> {
                     }
                     if method == "getBuiltinModule" {
                         if let Some(Expr::String(specifier)) = args.first() {
-                            if crate::builtins::builtin_resolver_result(&mut self.m, specifier, ret) {
+                            if crate::builtins::builtin_resolver_result(&mut self.m, specifier, ret)
+                            {
                                 process_ret = Some(ret);
                             }
                         }
@@ -592,12 +593,13 @@ impl<'a> Gen<'a> {
                 let mut ops = Vec::with_capacity(ks.len());
                 for o in &ks {
                     let v = self.expr(fx, o);
+                    let ext = self.sync_region();
                     self.m.cons(
                         v,
                         Cons::Implicit {
                             reason: r,
                             proto: Protocol::OwnKeys,
-                            region: self.m.thrown,
+                            region: ext,
                         },
                     );
                     ops.push(v);
@@ -988,12 +990,13 @@ impl<'a> Gen<'a> {
             Expr::NumberCoerce(x) if self.guard_ranges => {
                 let r = self.m.reason("ToNumber of a Number() operand");
                 let v = self.expr(fx, x);
+                let ext = self.sync_region();
                 self.m.cons(
                     v,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let out = self.tmp("primop");
@@ -1014,12 +1017,13 @@ impl<'a> Gen<'a> {
                 let s = self.expr(fx, s);
                 let it = self.iterate(s);
                 let r = self.m.reason("ToNumber of a spread Math operand");
+                let ext = self.sync_region();
                 self.m.cons(
                     it,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 self.prim_node(prim::NUM)
@@ -1043,12 +1047,13 @@ impl<'a> Gen<'a> {
             Expr::TemplateStringCoerce(x) => {
                 let v = self.expr(fx, x);
                 let r = self.m.reason("primitive builtin operand");
+                let ext = self.sync_region();
                 self.m.cons(
                     v,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let empty = self.str_literal("");
@@ -1084,12 +1089,13 @@ impl<'a> Gen<'a> {
             Expr::StringCoerce(x) if string_call_exact() => {
                 let v = self.expr(fx, x);
                 let r = self.m.reason("primitive builtin operand");
+                let ext = self.sync_region();
                 self.m.cons(
                     v,
                     Cons::Implicit {
                         reason: r,
                         proto: Protocol::ToPrimitive,
-                        region: self.m.thrown,
+                        region: ext,
                     },
                 );
                 let empty = self.str_literal("");
@@ -1172,12 +1178,13 @@ impl<'a> Gen<'a> {
                 let on = self.expr(fx, o);
                 let kn = self.expr(fx, k);
                 for n in [on, kn] {
+                    let ext = self.sync_region();
                     self.m.cons(
                         n,
                         Cons::Implicit {
                             reason: r,
                             proto: Protocol::ToPrimitive,
-                            region: self.m.thrown,
+                            region: ext,
                         },
                     );
                 }

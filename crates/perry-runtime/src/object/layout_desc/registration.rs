@@ -121,6 +121,16 @@ pub(crate) unsafe fn layout_word_if_installed(desc: *const PerryLayoutDesc) -> O
     .then_some(id)
 }
 
+/// Is runtime layout `word`'s shape installed in this agent? A runtime
+/// layout's descriptor carries exactly its declared word (`runtime_layout!`
+/// `WORD`, whose row the macro asserts), and its first birth here installs
+/// the shape only after registering it, so an installed shape is the whole
+/// proof that a birth may stamp `word`: no descriptor read is needed.
+#[inline(always)]
+pub(crate) fn runtime_layout_installed(word: u32) -> bool {
+    super::super::shapes::shape_record_for_runtime_layout_word(LayoutWord(word))
+}
+
 #[cold]
 #[inline(never)]
 unsafe fn install_runtime_layout(desc: *const PerryLayoutDesc) -> Option<()> {

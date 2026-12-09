@@ -174,6 +174,7 @@ fn call0(callee: u32) -> Expr {
         args: vec![],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -194,7 +195,8 @@ fn closure_module() -> Module {
         params: vec![param(20, Type::Any)],
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 21,
                 name: "flags".into(),
@@ -202,7 +204,8 @@ fn closure_module() -> Module {
                 mutable: true,
                 init: Some(Expr::Integer(0)),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 22,
                 name: "any".into(),

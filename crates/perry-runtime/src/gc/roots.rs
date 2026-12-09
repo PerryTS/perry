@@ -564,13 +564,26 @@ pub(super) fn register_global_root(root: *mut u64) {
         let _bookkeeping = crate::snap_census::bookkeeping();
         unsafe {
             super::root_words::verify_jsvalue_root_word(*root, "global");
-            runtime_write_barrier_root_nanbox(*root);
         }
     }
     GLOBAL_ROOTS.with(|roots| {
         roots.borrow_mut().push(root);
     });
     crate::snap_census::global_root(root as usize);
+}
+
+/// Forget every module-global root registration whose slot lies in
+/// `[begin, end)`: the slots of an image range the host restored (their
+/// values were reset with the range) or a runtime cell whose value was
+/// forgotten. A later init registers the slot again. Returns how many
+/// registrations were dropped.
+pub(crate) fn forget_global_roots_in(begin: usize, end: usize) -> usize {
+    GLOBAL_ROOTS.with(|roots| {
+        let mut roots = roots.borrow_mut();
+        let before = roots.len();
+        roots.retain(|&slot| !(begin..end).contains(&(slot as usize)));
+        before - roots.len()
+    })
 }
 
 /// Number of registered module-global root slots on this thread (each slot once).

@@ -562,6 +562,7 @@ pub(crate) fn lower_opt_chain_expr(
                         args,
                         type_args: Vec::new(),
                         byte_offset: optional_call_at(&fixed_callee, opt_chain.span.lo.0),
+                        callee_text: None,
                     };
                     // For `foo?.bar?.(args)` the function value (`bar` on the
                     // un-short-circuited receiver) must itself be null-checked
@@ -684,6 +685,7 @@ pub(crate) fn lower_opt_chain_expr(
                     callee: Box::new(callee_expr),
                     args: spread_args,
                     type_args: Vec::new(),
+                    callee_text: None,
                 }
             } else {
                 // Try to fold known array methods (`.map`/`.filter`/etc.)
@@ -697,6 +699,7 @@ pub(crate) fn lower_opt_chain_expr(
                     args,
                     type_args: Vec::new(),
                     byte_offset: call_at,
+                    callee_text: None,
                 })
             };
 

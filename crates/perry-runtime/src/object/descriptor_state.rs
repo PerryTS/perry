@@ -89,8 +89,10 @@ pub(crate) fn object_proto_may_intercept_key(key: f64) -> bool {
 /// the Annex-B `__proto__` accessor? Not while it is the sealed intrinsic on
 /// its immutable layout: its own shadow word is the census answer until a
 /// program write changes that object, the same fact builtin call sites read.
-/// Not before the program has materialized it either (no memoized address).
-/// Otherwise only its keys can tell ([`object_proto_may_intercept_name`]).
+/// Not before the program has materialized it either: its agent slot then
+/// names the stand-in, whose word 0 is unshadowed too (DEC 250: an unbuilt
+/// intrinsic blocks no add). Otherwise only its keys can tell
+/// ([`object_proto_may_intercept_name`]).
 #[inline]
 pub(crate) fn object_proto_may_intercept_any() -> bool {
     !object_proto_key_holder().is_null()
@@ -99,20 +101,32 @@ pub(crate) fn object_proto_may_intercept_any() -> bool {
 /// The `%Object.prototype%` whose own keys answer a realm-default store
 /// ([`object_proto_may_intercept_any`]), read once; null when it can block
 /// no key.
+///
+/// The agent slot names the stand-in exactly while this agent's complete
+/// intrinsic is unbuilt: every builder seals and publishes it before program
+/// code can reach it (`seal_built_intrinsic`, the host realm's publication,
+/// `seal_realm`). So an unshadowed word, the stand-in's or the sealed
+/// intrinsic's, is the whole answer, as for [`super::builtin_proto::pristine`].
 #[inline(always)]
 fn object_proto_key_holder() -> *const ObjectHeader {
     let intrinsic =
         crate::agent_ptrs::intrinsic_proto(super::builtin_proto::BuiltinProto::Object as usize);
     let word = unsafe { (*intrinsic).parent_class_id };
-    // A zero startup stand-in proves nothing about an already built but
-    // unsealed intrinsic (including runtime fixtures).
-    if crate::codegen_abi::is_ordinary_record_word(word) {
+    if crate::codegen_abi::is_unshadowed_record_word(word) {
         return std::ptr::null();
     }
+    object_proto_written_holder()
+}
+
+/// [`object_proto_key_holder`] once the intrinsic's word is shadowed (a
+/// program write) or its slot is withdrawn: the memoized intrinsic, unless
+/// its desc says no key but `__proto__` is intercepted
+/// (`ChainDesc::store_clear`, rebuilt by the write that changed it). Without
+/// a node only its keys can tell.
+#[cold]
+#[inline(never)]
+fn object_proto_written_holder() -> *const ObjectHeader {
     let proto = crate::array::object_prototype_addr_if_resolved() as *const ObjectHeader;
-    // A program-written intrinsic with a node: its desc says whether any key
-    // but `__proto__` is intercepted (`ChainDesc::store_clear`, rebuilt by
-    // the write that changed it). Without a node only its keys can tell.
     if !proto.is_null() {
         let d = unsafe { super::layout_probe::chain_glue::desc_of(proto) };
         if !d.is_null() && unsafe { (*d).store_clear } {
@@ -1299,14 +1313,7 @@ pub(crate) fn with_fresh_accessor_property(
     store: impl FnOnce(KeyTarget),
 ) {
     crate::closure::shape::note_function_own_state_changed(obj);
-    note_element_install(
-        obj,
-        &[AttrsEdit::Accessor(
-            key,
-            acc.get != 0,
-            acc.set != 0,
-        )],
-    );
+    note_element_install(obj, &[AttrsEdit::Accessor(key, acc.get != 0, acc.set != 0)]);
     let function = HolderEdit::new(obj);
     let target = HolderEdit::target_of(&function, obj);
     super::prop_plan::prop_plan_epoch_bump_for_owner(obj);

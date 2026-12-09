@@ -285,10 +285,6 @@ fn form_data_bound_method_value(form_id: usize, method_name: &'static str) -> f6
         return f64::from_bits(bits);
     }
 
-    unsafe extern "C" {
-        fn js_write_barrier_root_nanbox(value_bits: u64);
-    }
-
     // Register before allocating: the collection that allocation can run
     // scans the cache.
     super::gc::ensure_gc_registered();
@@ -298,7 +294,6 @@ fn form_data_bound_method_value(form_id: usize, method_name: &'static str) -> f6
     perry_runtime::closure::closure_set_capture_word(closure, 1, method_name.as_ptr() as i64);
     perry_runtime::closure::closure_set_capture_word(closure, 2, method_name.len() as i64);
     let value = perry_runtime::value::js_nanbox_pointer(closure as i64);
-    unsafe { js_write_barrier_root_nanbox(value.to_bits()) };
     if let Some(record) = super::body_metadata::FORM_DATA_REGISTRY
         .lock()
         .unwrap()

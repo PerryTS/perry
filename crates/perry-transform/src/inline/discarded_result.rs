@@ -320,6 +320,7 @@ mod tests {
             args,
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }
     }
 
@@ -404,7 +405,8 @@ mod tests {
             2,
             vec![2],
             vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 3,
                     name: "z".into(),
@@ -485,6 +487,7 @@ mod tests {
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         };
         let try_inline = |methods: &HashMap<(String, String), MethodCandidate>| {
             let mut next_local_id = 100;

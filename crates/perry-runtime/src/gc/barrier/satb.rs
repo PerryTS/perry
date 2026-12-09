@@ -1,0 +1,159 @@
+//! The snapshot-at-the-beginning log (GCCONC slice 3).
+//!
+//! While an old cycle marks, a store that overwrites a heap reference logs the
+//! reference it drops, BEFORE the store. Everything reachable when marking
+//! began is then either still reachable through slots the mark has not
+//! visited yet, or was logged when its last such path was cut.
+//!
+//! - [`PERRY_GC_SATB_MARKING`] is the one byte compiled code tests (a plain
+//!   load and a branch). It is set while any thread runs a full cycle's mark,
+//!   and cleared when the last one ends.
+//! - The log is one per-thread chunk of [`SATB_CHUNK`] raw words. A full
+//!   chunk is drained on the spot into the mark seeds: the mark still runs on
+//!   the mutator, so the thread that logs is the thread that marks. A mark
+//!   step drains it first ([`satb_drain`]); the disarm drops it.
+//! - The log holds value words as stored (NaN-boxed or bare); the drain
+//!   decodes them with the store barrier's own shade, so a word form the
+//!   barrier shades and the log drops cannot drift apart.
+//!
+//! No other table: the chunk is the SATB buffer the design names.
+use std::cell::UnsafeCell;
+use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+
+/// Non-zero while some thread's full cycle is marking. Read by compiled code
+/// before a store that may drop a reference (`write_barrier.rs`).
+#[unsafe(no_mangle)]
+pub static PERRY_GC_SATB_MARKING: AtomicU8 = AtomicU8::new(0);
+
+/// Threads whose full cycle is marking; the byte above mirrors `!= 0`.
+static SATB_MARKING_THREADS: AtomicU32 = AtomicU32::new(0);
+
+/// Entries per chunk (8 KiB).
+pub(in crate::gc) const SATB_CHUNK: usize = 1024;
+
+crate::perry_thread_local! {
+    static SATB_LOG: UnsafeCell<Vec<u64>> = const { UnsafeCell::new(Vec::new()) };
+    static SATB_ARMED_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Is some cycle marking? One relaxed byte load.
+#[inline(always)]
+pub(crate) fn satb_marking() -> bool {
+    PERRY_GC_SATB_MARKING.load(Ordering::Relaxed) != 0
+}
+
+/// Open this thread's log for a full cycle's mark (idempotent per thread).
+pub(in crate::gc) fn satb_arm() {
+    if SATB_ARMED_HERE.with(|armed| armed.replace(true)) {
+        return;
+    }
+    // Reserve the chunk now so a logging store never allocates.
+    SATB_LOG.with(|log| unsafe { (*log.get()).reserve(SATB_CHUNK) });
+    if SATB_MARKING_THREADS.fetch_add(1, Ordering::SeqCst) == 0 {
+        PERRY_GC_SATB_MARKING.store(1, Ordering::SeqCst);
+    }
+}
+
+/// Close this thread's log: the cycle's marks are final, so what is still
+/// logged is dropped.
+pub(in crate::gc) fn satb_disarm() {
+    if !SATB_ARMED_HERE.with(|armed| armed.replace(false)) {
+        return;
+    }
+    let _ = SATB_LOG.try_with(|log| unsafe { (*log.get()).clear() });
+    if SATB_MARKING_THREADS.fetch_sub(1, Ordering::SeqCst) == 1 {
+        PERRY_GC_SATB_MARKING.store(0, Ordering::SeqCst);
+    }
+}
+
+/// The pre-store half of the barrier: log the word `slot` holds before the
+/// caller overwrites it. One byte load when no cycle marks.
+///
+/// # Safety
+/// `slot` is a readable, aligned heap slot the caller is about to store into.
+#[inline(always)]
+pub(crate) unsafe fn satb_pre_store(slot: *const u64) {
+    if satb_marking() {
+        satb_log_slot(slot);
+    }
+}
+
+/// [`satb_pre_store`] for `n` contiguous slots a dropper is about to
+/// overwrite, truncate, move over or free: one flag load per call.
+///
+/// # Safety
+/// `slots..slots + n` are readable, aligned heap slots.
+#[inline]
+pub(crate) unsafe fn satb_log_range(slots: *const u64, n: usize) {
+    if !satb_marking() {
+        return;
+    }
+    for i in 0..n {
+        satb_log_value(slots.add(i).read());
+    }
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn satb_log_slot(slot: *const u64) {
+    satb_log_value(slot.read());
+}
+
+/// Log one dropped word. Words that carry no heap reference (numbers, inline
+/// tags) are not logged. A native id (`HANDLE_TAG`) is logged: it owns traced
+/// provider edges, and the drain offers it to its provider (one path: no
+/// store-time offer).
+#[inline]
+pub(crate) fn satb_log_value(bits: u64) {
+    if bits == 0
+        || (super::super::barrier_store::barrier_scalar_child_skips(bits)
+            && bits & crate::value::TAG_MASK != crate::value::HANDLE_TAG)
+    {
+        return;
+    }
+    #[cfg(test)]
+    if SATB_LOG_SABOTAGED.with(std::cell::Cell::get) {
+        return;
+    }
+    let full = SATB_LOG.with(|log| unsafe {
+        let log = &mut *log.get();
+        log.push(bits);
+        log.len() >= SATB_CHUNK
+    });
+    if full {
+        satb_drain();
+    }
+}
+
+/// Shade every logged word of this thread and empty the log. Returns the
+/// number of words drained. The shade is the store barrier's
+/// (`incremental_mark_barrier_value`): marked words are skipped, white ones
+/// are marked and pushed as mark seeds; with no cycle on this thread it is a
+/// no-op, so a log filled by another thread's cycle drains to nothing.
+pub(in crate::gc) fn satb_drain() -> usize {
+    SATB_LOG.with(|log| {
+        let mut n = 0;
+        loop {
+            // Take one word at a time: the shade never logs, but keep the
+            // borrow short in case a later shade does.
+            let next = unsafe { (*log.get()).pop() };
+            let Some(bits) = next else { break };
+            super::incremental_mark_barrier_value(bits);
+            n += 1;
+        }
+        n
+    })
+}
+
+/// This thread's logged words (tests).
+#[cfg(test)]
+pub(in crate::gc) fn satb_logged_for_tests() -> Vec<u64> {
+    SATB_LOG.with(|log| unsafe { (*log.get()).clone() })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Sabotage switch for the lost-object fixture: the log drops every word.
+    pub(in crate::gc) static SATB_LOG_SABOTAGED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}

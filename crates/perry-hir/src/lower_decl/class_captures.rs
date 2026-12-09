@@ -61,7 +61,9 @@ fn stamp_self_constructions(ctx: &mut LoweringContext, class_name: &str, body: &
             }
         }
         if let Expr::Closure { body, .. } = expr {
-            return body.iter().find_map(|s| stmt_self_new_offset(s, class_name));
+            return body
+                .iter()
+                .find_map(|s| stmt_self_new_offset(s, class_name));
         }
         let mut found = None;
         crate::walker::walk_expr_children(expr, &mut |child| {
@@ -102,7 +104,8 @@ fn stamp_self_constructions(ctx: &mut LoweringContext, class_name: &str, body: &
     }
     body.insert(
         0,
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0, /*HPOS*/
             id: eval_id,
             name: "__perry_class_env_evaluation".to_string(),
@@ -658,7 +661,8 @@ pub fn synthesize_class_captures(
                     prefer_fallback: true,
                 }
             };
-            prologue.push(Stmt::Let { lexical: false,
+            prologue.push(Stmt::Let {
+                lexical: false,
                 byte_offset: class_offset,
                 id: new_id,
                 name: crate::cap_fields::cap_field_name(cap_salt, outer_id),
@@ -791,7 +795,8 @@ pub fn synthesize_class_captures(
         for (index, &outer_id) in captures_vec.iter().enumerate() {
             let new_id = ctx.fresh_local();
             id_map.insert(outer_id, new_id);
-            prologue.push(Stmt::Let { lexical: false,
+            prologue.push(Stmt::Let {
+                lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: new_id,
                 name: crate::cap_fields::cap_field_name(cap_salt, outer_id),
@@ -839,7 +844,8 @@ pub fn synthesize_class_captures(
         for (index, &outer_id) in captures_vec.iter().enumerate() {
             let new_id = ctx.fresh_local();
             id_map.insert(outer_id, new_id);
-            prologue.push(Stmt::Let { lexical: false,
+            prologue.push(Stmt::Let {
+                lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: new_id,
                 name: crate::cap_fields::cap_field_name(cap_salt, outer_id),
@@ -891,7 +897,8 @@ pub fn synthesize_class_captures(
         for (index, &outer_id) in captures_vec.iter().enumerate() {
             let new_id = ctx.fresh_local();
             id_map.insert(outer_id, new_id);
-            prologue.push(Stmt::Let { lexical: false,
+            prologue.push(Stmt::Let {
+                lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: new_id,
                 name: crate::cap_fields::cap_field_name(cap_salt, outer_id),

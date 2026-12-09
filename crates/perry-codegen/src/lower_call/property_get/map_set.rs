@@ -68,46 +68,54 @@ pub(crate) fn try_lower_certified_map(
     rooting::with_operands_rooted(ctx, &operands, |ctx, vals| {
         let blk = ctx.block();
         let map = unbox_to_i64(blk, &vals[0]);
-        Ok(Some(match property.as_str() {
-            "clear" => {
-                blk.call_void("js_map_clear", &[(I64, &map)]);
-                double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-            }
-            // `SITE_MAP`: every receiver value is a realm-born Map, so the
-            // kind-typed entries take the payload unchecked.
-            "get" => blk.call(
-                DOUBLE,
-                "js_map_get__Map",
-                &[(I64, &map), (DOUBLE, &vals[1])],
-            ),
-            "set" => {
-                let receiver = blk.call(
-                    I64,
-                    "js_map_set__Map",
-                    &[(I64, &map), (DOUBLE, &vals[1]), (DOUBLE, &vals[2])],
-                );
-                nanbox_pointer_inline(blk, &receiver)
-            }
-            "has" | "delete" => {
-                let entry = if property == "has" {
-                    "js_map_has__Map"
-                } else {
-                    "js_map_delete__Map"
-                };
-                let found = blk.call(I32, entry, &[(I64, &map), (DOUBLE, &vals[1])]);
-                let bit = blk.icmp_ne(I32, &found, "0");
-                let tagged = blk.select(
-                    crate::types::I1,
-                    &bit,
-                    I64,
-                    crate::nanbox::TAG_TRUE_I64,
-                    crate::nanbox::TAG_FALSE_I64,
-                );
-                blk.bitcast_i64_to_double(&tagged)
-            }
-            _ => unreachable!("direct_map_call admits only clear/get/has/delete/set"),
-        }))
+        // `SITE_MAP`: every receiver value is a realm-born Map.
+        Ok(Some(emit_map_kind_entry(blk, property, &map, &vals[1..])))
     })
+}
+
+/// The kind-typed entry of Map method `property` (a `direct_map_call` form)
+/// on `map`, the payload (`i64`) of a receiver proven a realm-born Map whose
+/// member is the intrinsic one, with the evaluated arguments `args`. The
+/// entries take the payload unchecked. Returns the call's boxed result.
+pub(crate) fn emit_map_kind_entry(
+    blk: &mut crate::block::LlBlock,
+    property: &str,
+    map: &str,
+    args: &[String],
+) -> String {
+    match property {
+        "clear" => {
+            blk.call_void("js_map_clear", &[(I64, map)]);
+            double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+        }
+        "get" => blk.call(DOUBLE, "js_map_get__Map", &[(I64, map), (DOUBLE, &args[0])]),
+        "set" => {
+            let receiver = blk.call(
+                I64,
+                "js_map_set__Map",
+                &[(I64, map), (DOUBLE, &args[0]), (DOUBLE, &args[1])],
+            );
+            nanbox_pointer_inline(blk, &receiver)
+        }
+        "has" | "delete" => {
+            let entry = if property == "has" {
+                "js_map_has__Map"
+            } else {
+                "js_map_delete__Map"
+            };
+            let found = blk.call(I32, entry, &[(I64, map), (DOUBLE, &args[0])]);
+            let bit = blk.icmp_ne(I32, &found, "0");
+            let tagged = blk.select(
+                crate::types::I1,
+                &bit,
+                I64,
+                crate::nanbox::TAG_TRUE_I64,
+                crate::nanbox::TAG_FALSE_I64,
+            );
+            blk.bitcast_i64_to_double(&tagged)
+        }
+        _ => unreachable!("direct_map_call admits only clear/get/has/delete/set"),
+    }
 }
 
 /// Map/Set methods on PropertyGet receivers. The HIR only folds

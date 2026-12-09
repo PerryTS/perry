@@ -25,7 +25,11 @@ pub extern "C" fn perry_host_intl_namespace_new_v1(object_proto: u64) -> HostObj
             value.get_nanbox_f64(),
             parent.get_nanbox_f64(),
         );
-        assert_eq!(linked.to_bits(), value.get_nanbox_u64(), "Intl parent link failed");
+        assert_eq!(
+            linked.to_bits(),
+            value.get_nanbox_u64(),
+            "Intl parent link failed"
+        );
         {
             // The installer threads raw intrinsic pointers across its own
             // allocations (as the stock bootstrap does): no collection inside.

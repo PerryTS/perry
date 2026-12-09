@@ -227,6 +227,7 @@ pub(crate) unsafe fn install_bag(ptr: usize, bag: *mut ObjectHeader) {
     // all". It now has one, so it leaves that state (#7630's tag-checked
     // `UNKNOWN`, the state a pointer capture store would also produce).
     crate::gc::layout_note_closure_edge_installed(ptr as *mut u8);
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*closure).props) as *const u64);
     // GC_STORE_AUDIT(BARRIERED): header raw-pointer edge store + object-slot
     // barrier, mirroring `object_meta_ensure`'s `meta` install.
     (*closure).props = bag;
@@ -550,6 +551,7 @@ pub(crate) unsafe fn prototype_slot_store(ptr: usize, value: f64) -> bool {
         return false;
     }
     let c = ptr as *mut super::ClosureHeader;
+    crate::gc::satb_pre_store(slot as *const u64);
     *slot = value.to_bits();
     super::alloc::note_closure_capture_slot(
         c,
@@ -1003,6 +1005,7 @@ unsafe fn state_ensure(ptr: usize) -> Option<*mut ObjectHeader> {
     let state = crate::object::js_object_alloc_null_proto(0, 0);
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(bag as *mut _));
     let boxed = crate::value::js_nanbox_pointer(state as i64).to_bits();
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).expando) as *const u64);
     // GC_STORE_AUDIT(BARRIERED): metadata-record slot store + object barrier.
     (*meta).expando = boxed;
     crate::gc::runtime_write_barrier_slot(
@@ -1479,6 +1482,7 @@ pub(crate) unsafe fn seal_to_layout(
     if !crate::meta_read!(crate::meta_obj_runtime_born!(old as *mut _)).is_null() {
         let state = (*crate::meta_read!(crate::meta_obj_runtime_born!(old as *mut _))).expando;
         let meta = crate::meta_read!(crate::meta_obj_runtime_born!(bag as *mut _));
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).expando) as *const u64);
         // GC_STORE_AUDIT(BARRIERED): metadata-record child edge.
         (*meta).expando = state;
         crate::gc::runtime_write_barrier_slot(

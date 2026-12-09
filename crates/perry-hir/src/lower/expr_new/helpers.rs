@@ -152,6 +152,7 @@ pub(crate) fn nonconstructable_builtin_throw_expr(
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset,
+        callee_text: None,
     };
 
     if args.is_empty() {

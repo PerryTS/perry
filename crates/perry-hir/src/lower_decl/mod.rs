@@ -14,7 +14,6 @@ mod class_captures;
 mod class_computed;
 mod class_decl;
 pub(crate) mod class_field_assign;
-pub(crate) mod unobservable_private_statics;
 mod class_members;
 mod class_validation;
 mod enum_decl;
@@ -27,6 +26,7 @@ mod static_init;
 mod super_arrow_this;
 mod type_alias;
 mod typeof_narrow;
+pub(crate) mod unobservable_private_statics;
 
 // Explicit named re-exports — glob `pub use foo::*` doesn't transitively
 // expose names through an outer `pub(crate) use crate::lower_decl::*;`

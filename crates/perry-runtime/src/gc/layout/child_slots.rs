@@ -502,7 +502,8 @@ impl GcMutableSlot {
         }
         let header = header_from_user_ptr(bits as usize as *const u8);
         debug_assert!(crate::gc_type_is_array!((*header).obj_type));
-        crate::gc::mark_state::flags(header) & (GC_FLAG_MARKED | GC_FLAG_FORWARDED) == GC_FLAG_MARKED
+        crate::gc::mark_state::flags(header) & (GC_FLAG_MARKED | GC_FLAG_FORWARDED)
+            == GC_FLAG_MARKED
     }
 
     #[inline(always)]

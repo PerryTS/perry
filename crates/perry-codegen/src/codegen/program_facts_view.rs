@@ -75,6 +75,10 @@ pub struct FactsField {
     /// presence is not. A read pairs the load with the hole compare; stores
     /// stay on the checked route (filling the hole adds the key).
     pub reserved: bool,
+    /// R-HOLES-TRAIL (wpfacts `FieldFacts::adds_past_hole`): an earlier
+    /// birth key may be absent when this key is added, so a store keeps the
+    /// checked route, which orders the add. A read keeps the slot.
+    pub adds_past_hole: bool,
     /// The field holds only these bodies of this module (FVA): a call
     /// through it is a call of them. Empty when it may hold anything else.
     pub fns: Vec<FactsBody>,
@@ -421,6 +425,10 @@ pub struct ElisionFacts {
     /// Local id → it holds only strings and ordinary Arrays: `x.length` is a
     /// Number.
     pub length_number_inputs: std::collections::BTreeSet<u32>,
+    /// Locals whose every value is an `arguments` object (wpfacts
+    /// `BindingFacts::args_only`): their `x.length` and `x[i]` reads take
+    /// the arm the birth word guards (`expr::index_get::arguments_rep`).
+    pub arguments_locals: std::collections::BTreeSet<u32>,
     /// Local id → the one constant `length` of every value it holds: each
     /// is a program Array literal whose birth length never moves (wpfacts
     /// `BindingFacts::const_length`).
@@ -429,11 +437,6 @@ pub struct ElisionFacts {
     /// Arrays (wpfacts `BindingFacts::immutable_array`): every read that
     /// yields a value yields an Array nothing writes after its birth.
     pub immutable_arrays: std::collections::BTreeSet<u32>,
-    /// Locals that may hold a String and whose every String is a program
-    /// string literal's value (wpfacts `BindingFacts::literal_strings`):
-    /// born shared, never appended to in place, so a copy of one needs no
-    /// string demote (`expr::literal_strings`).
-    pub literal_string_locals: std::collections::BTreeSet<u32>,
     /// Locals whose every value is `true` or `false` (wpfacts
     /// `BindingFacts::booleans`): the truthiness of a read is one compare
     /// (`expr::booleans`).
@@ -463,15 +466,11 @@ pub struct ElisionFacts {
     /// Method sites (wpfacts `method_sites`; `crate::method_site`): what the
     /// solve proves of a by-name method call's receiver values, by the
     /// site's key and the method name (`perry_hir::folded_call::SITE_*` bits).
-    pub method_sites: std::collections::BTreeMap<(perry_hir::folded_call::Site, String), u8>,
+    pub method_sites: std::collections::BTreeMap<(perry_hir::folded_call::Site, String), u16>,
     pub quiet_elements: std::collections::BTreeSet<u32>,
     pub primitive_reads: std::collections::BTreeSet<(u32, String)>,
     pub primitive_elements: std::collections::BTreeSet<u32>,
     pub primitive_locals: std::collections::BTreeSet<u32>,
-    /// (class id, key) of the fields every store of any unit writes only
-    /// such Strings into (wpfacts `FieldFacts::literal_strings`,
-    /// `FieldProof::literal_strings`).
-    pub literal_string_fields: std::collections::BTreeSet<(u32, String)>,
     /// Class fields (class id, key) every store of the program puts only
     /// Booleans into (wpfacts `FieldFacts::booleans`,
     /// `FieldProof::booleans`).
@@ -748,9 +747,9 @@ impl ElisionFacts {
             && self.int32_inputs.is_empty()
             && self.local_reps.is_empty()
             && self.length_number_inputs.is_empty()
+            && self.arguments_locals.is_empty()
             && self.const_length_inputs.is_empty()
             && self.immutable_arrays.is_empty()
-            && self.literal_string_locals.is_empty()
             && self.boolean_locals.is_empty()
             && self.nullish_boolean_locals.is_empty()
             && self.stable_length_locals.is_empty()

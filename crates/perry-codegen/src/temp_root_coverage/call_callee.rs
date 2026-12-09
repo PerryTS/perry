@@ -82,7 +82,8 @@ fn operand_comes_from_a_temp_root(fn_ir: &str, consumer: &str, n: usize) -> bool
 /// An `any` local initialized to `undefined` — inert to LOWER (a load), so it
 /// is the argument that puts nothing in the callee's window.
 fn any_local(id: u32, name: &str) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -103,7 +104,8 @@ fn any_local(id: u32, name: &str) -> Stmt {
 /// that reason rather than for the one they claim. A heap initializer reserves
 /// the slot and makes the rooting question apply at all.
 fn callee_local(id: u32, name: &str, ty: Type) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -135,7 +137,8 @@ fn closure_call_ir(name: &str, arg: Expr) -> String {
         vec![
             callee_local(0, "stage", stage_type()),
             any_local(1, "rec"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "out".to_string(),
@@ -147,6 +150,7 @@ fn closure_call_ir(name: &str, arg: Expr) -> String {
                     args: vec![arg],
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             },
         ],
@@ -161,7 +165,8 @@ fn dynamic_new_ir(name: &str, arg: Expr) -> String {
         vec![
             callee_local(0, "ctor", Type::Any),
             any_local(1, "x"),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "inst".to_string(),

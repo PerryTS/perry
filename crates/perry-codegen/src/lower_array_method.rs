@@ -1289,8 +1289,8 @@ fn emit_native_method_dispatch(
         ));
         (ptr_reg, n.to_string())
     };
-    Ok(ctx.block().call(
-        DOUBLE,
+    Ok(crate::lower_call::call_naming_callee(
+        ctx,
         "js_native_call_method",
         &[
             (DOUBLE, recv_box),

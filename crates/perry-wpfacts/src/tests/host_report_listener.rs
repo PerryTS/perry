@@ -30,7 +30,11 @@ fn a_reported_value_goes_only_to_the_listener() {
     let stops = stop_blocks(SRC);
     assert!(stops.is_empty(), "{stops:#?}");
     let pf = facts(SRC);
-    let s = pf.sites.iter().find(|s| s.key == "m" && s.is_call).expect("call site");
+    let s = pf
+        .sites
+        .iter()
+        .find(|s| s.key == "m" && s.is_call)
+        .expect("call site");
     assert_eq!(s.receivers.len(), 1, "{}", pf.dump_text());
 }
 
@@ -39,8 +43,14 @@ fn a_reported_value_goes_only_to_the_listener() {
 #[test]
 fn the_listener_still_gets_the_reported_value() {
     // The host hands a throw to the uncaughtException listener (R-PROCLISTEN).
-    let src = SRC.replace("\"exit\"", "\"uncaughtException\"").replace("console.log(code);", "code.m = 0;");
+    let src = SRC
+        .replace("\"exit\"", "\"uncaughtException\"")
+        .replace("console.log(code);", "code.m = 0;");
     let pf = facts(&src);
-    let s = pf.sites.iter().find(|s| s.key == "m" && s.is_call).expect("call site");
+    let s = pf
+        .sites
+        .iter()
+        .find(|s| s.key == "m" && s.is_call)
+        .expect("call site");
     assert_ne!(s.verdict, Verdict::T0Mono, "{}", pf.dump_text());
 }

@@ -5,8 +5,8 @@
 use super::*;
 
 mod absent;
-pub(crate) use absent::define_unreached_runtime_layouts;
 use crate::layout_desc::{desc_tail, key_off, ATOM_TY, DESC_TY, KEY_TY};
+pub(crate) use absent::define_unreached_runtime_layouts;
 
 pub(crate) struct LayoutKey {
     pub(crate) atom: String,
@@ -359,7 +359,10 @@ pub(crate) fn emit_runtime_descriptors(
         let mark = module.global_mark();
         let (initializer, tags) = descriptor(module, &symbol, layout, &symbol)?;
         fixups.extend(tags);
-        module.insert_raw_global(mark, format!("@{symbol} = hidden global {initializer}, align 8"));
+        module.insert_raw_global(
+            mark,
+            format!("@{symbol} = hidden global {initializer}, align 8"),
+        );
     }
     Ok(fixups)
 }

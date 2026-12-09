@@ -841,7 +841,8 @@ pub(crate) unsafe fn reattach_fixed(obj: *mut ObjectHeader, key: u64, attrs: u8)
 unsafe fn find_entry(table: *const Table, key: u64, attrs: u8) -> Option<u32> {
     if super::key_attrs::entry_is_private(attrs) {
         (0..(*table).length).find(|&index| {
-            *key_at(table, index) == key && super::key_attrs::entry_is_private(*attrs_at(table, index) as u8)
+            *key_at(table, index) == key
+                && super::key_attrs::entry_is_private(*attrs_at(table, index) as u8)
         })
     } else {
         find(table, key)

@@ -108,7 +108,6 @@ pub(crate) fn copy_bytes(
     if count > max_bytes {
         return Err(StorageError::Limit.into());
     }
-    input.with_mut_ptr(|input| crate::string::js_string_addref(input));
     poll()?;
     let mut measured = Metadata::default();
     let mut offset = 0;
@@ -183,8 +182,6 @@ pub(super) fn split(
     budget: &mut Budget,
     memory: &MemoryBudget,
 ) -> Result<(), EngineError> {
-    input.with_mut_ptr(|input| crate::string::js_string_addref(input));
-    needle.with_mut_ptr(|needle| crate::string::js_string_addref(needle));
     let (n, m) = (byte_len(input), byte_len(needle));
     if m == 0 {
         // Preserve the same bounded WTF-8-shape walk as Perry's scalar
