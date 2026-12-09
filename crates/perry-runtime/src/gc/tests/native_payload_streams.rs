@@ -101,7 +101,8 @@ fn z8_churn_releases_every_codec_at_completion_and_drops_every_payload() {
     crate::gc::gc_init();
     // Warm the larger backing before measuring six complete churn batches.
     // Keep the RSS bound and all release/drop/finalization checks unchanged.
-    const BLOCK_SCALE: usize = crate::arena::BLOCK_SIZE / (1024 * 1024);
+    // Rounded up: in-band metadata keeps a block just under a whole MiB.
+    const BLOCK_SCALE: usize = crate::arena::BLOCK_SIZE.div_ceil(1024 * 1024);
     const WARMUP_BATCHES: usize = 2 * BLOCK_SCALE;
     const BATCHES: usize = WARMUP_BATCHES + 6;
     const PER_BATCH: usize = 250 * BLOCK_SCALE;

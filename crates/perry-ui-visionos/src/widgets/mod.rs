@@ -1,42 +1,69 @@
 pub mod alert;
+#[path = "../../../perry-ui-ios/src/widgets/attributed_text.rs"]
 pub mod attributed_text;
+#[path = "../../../perry-ui-ios/src/widgets/bloomview.rs"]
 pub mod bloomview;
+#[path = "../../../perry-ui-ios/src/widgets/bottom_nav.rs"]
 pub mod bottom_nav;
 pub mod button;
 pub mod calendar;
+#[path = "../../../perry-ui-ios/src/widgets/canvas.rs"]
 pub mod canvas;
+#[path = "../../../perry-ui-ios/src/widgets/chart.rs"]
 pub mod chart;
+#[path = "../../../perry-ui-ios/src/widgets/combobox.rs"]
 pub mod combobox;
 pub mod date_picker;
+#[path = "../../../perry-ui-ios/src/widgets/divider.rs"]
 pub mod divider;
+#[path = "../../../perry-ui-ios/src/widgets/form.rs"]
 pub mod form;
+#[path = "../../../perry-ui-ios/src/widgets/hstack.rs"]
 pub mod hstack;
 pub mod image;
+#[path = "../../../perry-ui-ios/src/widgets/map_view.rs"]
 pub mod map_view;
 pub mod navstack;
+#[path = "../../../perry-ui-ios/src/widgets/padding.rs"]
 pub(crate) mod padding;
+#[path = "../../../perry-ui-ios/src/widgets/pdf_view.rs"]
 pub mod pdf_view;
 pub mod picker;
+#[path = "../../../perry-ui-ios/src/widgets/progressview.rs"]
 pub mod progressview;
+#[path = "../../../perry-ui-ios/src/widgets/qrcode.rs"]
 pub mod qrcode;
+#[path = "../../../perry-ui-ios/src/widgets/rich_text.rs"]
 pub mod rich_text;
+#[path = "../../../perry-ui-ios/src/widgets/rich_tooltip.rs"]
 pub mod rich_tooltip;
 pub mod scrollview;
 pub mod securefield;
+#[path = "../../../perry-ui-ios/src/widgets/slider.rs"]
 pub mod slider;
+#[path = "../../../perry-ui-ios/src/widgets/spacer.rs"]
 pub mod spacer;
 pub mod splitview;
+#[path = "../../../perry-ui-ios/src/widgets/tabbar.rs"]
 pub mod tabbar;
 pub mod text;
+#[path = "../../../perry-ui-ios/src/widgets/text_registry.rs"]
 pub mod text_registry;
 pub mod textarea;
+#[path = "../../../perry-ui-ios/src/widgets/textfield.rs"]
 pub mod textfield;
+#[path = "../../../perry-ui-ios/src/widgets/toast.rs"]
 pub mod toast;
 pub mod toggle;
+#[path = "../../../perry-ui-ios/src/widgets/tree_view.rs"]
 pub mod tree_view;
+#[path = "../../../perry-ui-ios/src/widgets/vstack.rs"]
 pub mod vstack;
+#[path = "../../../perry-ui-ios/src/widgets/webview.rs"]
 pub mod webview;
+#[path = "../../../perry-ui-ios/src/widgets/wheel_picker.rs"]
 pub mod wheel_picker;
+#[path = "../../../perry-ui-ios/src/widgets/zstack.rs"]
 pub mod zstack;
 
 use objc2::rc::Retained;
@@ -706,7 +733,7 @@ thread_local! {
     static DOUBLE_CLICK_CALLBACKS: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
 }
 
-pub(crate) fn scan_visionos_widgets_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub(crate) fn scan_widgets_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     DOUBLE_CLICK_CALLBACKS.with(|callbacks| {
         for callback in callbacks.borrow_mut().values_mut() {
             visitor.visit_nanbox_f64_slot(callback);

@@ -100,7 +100,7 @@ use super::*;
 use perry_hir::{CompareOp, Expr, Stmt};
 
 mod typeof_da;
-pub use self::typeof_da::*;
+pub(crate) use self::typeof_da::*;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Narrow {

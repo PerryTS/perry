@@ -10,7 +10,7 @@ thread_local! {
     static TEXTAREA_CALLBACKS: RefCell<HashMap<usize, (f64, *const AnyObject)>> = RefCell::new(HashMap::new());
 }
 
-pub(crate) fn scan_tvos_textarea_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub(crate) fn scan_textarea_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     TEXTAREA_CALLBACKS.with(|callbacks| {
         for (callback, _) in callbacks.borrow_mut().values_mut() {
             visitor.visit_nanbox_f64_slot(callback);

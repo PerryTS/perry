@@ -215,7 +215,6 @@ pub(crate) fn declare_core(module: &mut LlModule) {
     module.declare_function("js_fetch_stream_poll", I64, &[DOUBLE]);
     module.declare_function("js_fetch_stream_start", DOUBLE, &[I64, I64, I64, I64]);
     module.declare_function("js_fetch_stream_status", DOUBLE, &[DOUBLE]);
-    module.declare_function("js_fetch_text", I64, &[I64]);
     module.declare_function("js_fetch_with_options", I64, &[I64, I64, I64, I64]);
     // Stashes the `fetch(url, { signal })` AbortSignal for the next
     // `js_fetch_with_options` so the request can be aborted.

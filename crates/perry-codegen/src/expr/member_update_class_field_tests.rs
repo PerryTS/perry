@@ -17,7 +17,7 @@ use crate::compile_module;
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Class, ClassField, Expr, Function, Module, ModuleInitKind, Stmt};
 
-fn counter_class() -> Class {
+pub(super) fn counter_class() -> Class {
     Class {
         id: 101,
         name: "Counter".to_string(),

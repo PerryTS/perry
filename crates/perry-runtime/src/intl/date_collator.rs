@@ -104,15 +104,7 @@ pub(crate) extern "C" fn date_time_format_to_parts_thunk(
 fn date_time_format_to_parts_value(obj: *const ObjectHeader, value: f64) -> f64 {
     let temporal_kind = crate::temporal::temporal_kind(value);
     let ms = date_arg_to_clipped_ms(value);
-    // A Date on the locale's CLDR patterns already carries its
-    // `timeZoneName` part in the locale's position.
-    #[cfg(feature = "intl-full-data")]
-    if let Some(parts) = icu_full::dtf_icu_parts(obj, ms, temporal_kind) {
-        return parts_to_js_array(&parts);
-    }
-    let mut parts = format_parts_with_dtf_obj(obj, ms, temporal_kind);
-    append_time_zone_name_part(&mut parts, obj, value);
-    parts_to_js_array(&parts)
+    parts_to_js_array(&format_parts_with_dtf_obj(obj, ms, temporal_kind))
 }
 
 /// Decompose the formatted output into typed parts matching `format_ms_with_dtf_obj`.
@@ -139,11 +131,24 @@ fn format_parts_with_dtf_obj(
     ms: f64,
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> Vec<(&'static str, String)> {
-    use crate::temporal::TemporalKind::*;
     #[cfg(feature = "intl-full-data")]
     if let Some(parts) = icu_full::dtf_icu_parts(obj, ms, temporal_kind) {
         return parts;
     }
+    let mut parts = fallback_parts_with_dtf_obj(obj, ms, temporal_kind);
+    if let Some((literal, name)) = time_zone_name_suffix(obj, temporal_kind) {
+        parts.push(("literal", literal.to_string()));
+        parts.push(("timeZoneName", name));
+    }
+    parts
+}
+
+fn fallback_parts_with_dtf_obj(
+    obj: *const ObjectHeader,
+    ms: f64,
+    temporal_kind: Option<crate::temporal::TemporalKind>,
+) -> Vec<(&'static str, String)> {
+    use crate::temporal::TemporalKind::*;
     let secs = dtf_zone_local_secs(obj, (ms as i64).div_euclid(1000), temporal_kind);
     let (year, month, day, hour, minute, second) = crate::date::timestamp_to_components(secs);
     let mi = month.saturating_sub(1).min(11) as usize;
@@ -661,34 +666,28 @@ fn build_parts_from_components(
     parts
 }
 
-/// Append a `timeZoneName` part when the `timeZoneName` option is set and the
-/// value being formatted is anchored to the timeline (a `Date`/number, or a
-/// `Temporal.Instant`). A Temporal *plain* value (PlainDate/PlainTime/
-/// PlainDateTime/PlainYearMonth/PlainMonthDay) carries no time zone, so it must
-/// NOT print one — see `temporal-*-formatting-timezonename.js`.
-/// (`Temporal.ZonedDateTime`/`Duration` are rejected upstream by
-/// `date_arg_to_clipped_ms` and never reach here.) Perry ships no CLDR
-/// zone-name data, so the rendered label is best-effort (the in-scope tests
-/// observe only the part's presence and string-ness, all with the UTC default).
-fn append_time_zone_name_part(
-    parts: &mut Vec<(&'static str, String)>,
+/// The `timeZoneName` part a fallback-formatted value ends with, and the
+/// literal before it: a space after a time (`12:00 AM UTC`), a comma after a
+/// date (`1/1/1970, UTC`). Only a value anchored to the timeline carries one;
+/// a Temporal *plain* value has no time zone (`temporal-*-formatting-timezonename.js`).
+/// Perry ships no CLDR zone-name data here, so the label is best-effort.
+fn time_zone_name_suffix(
     obj: *const ObjectHeader,
-    value: f64,
-) {
+    temporal_kind: Option<crate::temporal::TemporalKind>,
+) -> Option<(&'static str, String)> {
     use crate::temporal::TemporalKind::*;
-    if let Some(kind) = crate::temporal::temporal_kind(value) {
-        if matches!(
-            kind,
-            PlainDate | PlainTime | PlainDateTime | PlainYearMonth | PlainMonthDay
-        ) {
-            return;
-        }
+    if matches!(
+        temporal_kind,
+        Some(PlainDate | PlainTime | PlainDateTime | PlainYearMonth | PlainMonthDay)
+    ) {
+        return None;
     }
-    if let Some(style) = get_string_field(obj, KEY_TIME_ZONE_NAME) {
-        let tz = get_string_field(obj, KEY_TIME_ZONE).unwrap_or_else(|| "UTC".to_string());
-        parts.push(("literal", ", ".to_string()));
-        parts.push(("timeZoneName", time_zone_name_display(&tz, &style)));
-    }
+    let style = get_string_field(obj, KEY_TIME_ZONE_NAME)?;
+    let tz = get_string_field(obj, KEY_TIME_ZONE).unwrap_or_else(|| "UTC".to_string());
+    let mask = dtf_primary_mask(obj);
+    let has_time = mask & 0x08 != 0 || (mask == 0 && temporal_kind == Some(Instant));
+    let literal = if has_time { " " } else { ", " };
+    Some((literal, time_zone_name_display(&tz, &style)))
 }
 
 /// Best-effort display label for a `timeZoneName` part. Perry has no CLDR
@@ -1181,11 +1180,24 @@ fn format_ms_with_dtf_obj(
     ms: f64,
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> String {
-    use crate::temporal::TemporalKind::*;
     #[cfg(feature = "intl-full-data")]
     if let Some(parts) = icu_full::dtf_icu_parts(obj, ms, temporal_kind) {
         return icu_full::join_parts(parts);
     }
+    let mut out = fallback_format_with_dtf_obj(obj, ms, temporal_kind);
+    if let Some((literal, name)) = time_zone_name_suffix(obj, temporal_kind) {
+        out.push_str(literal);
+        out.push_str(&name);
+    }
+    out
+}
+
+fn fallback_format_with_dtf_obj(
+    obj: *const ObjectHeader,
+    ms: f64,
+    temporal_kind: Option<crate::temporal::TemporalKind>,
+) -> String {
+    use crate::temporal::TemporalKind::*;
     let secs = dtf_zone_local_secs(obj, (ms as i64).div_euclid(1000), temporal_kind);
     let (year, month, day, hour, minute, second) = crate::date::timestamp_to_components(secs);
 

@@ -243,7 +243,7 @@ pub use self::immutable::{
 pub(crate) use self::indexing::{
     array_custom_prototype, array_has_own_index, array_holes_are_absent, array_iteration_is_exotic,
     array_iteration_is_exotic_cleaned, array_iteration_is_exotic_resolved, array_spec_get,
-    array_spec_has_index, array_spec_set, try_strict_dense_index_set,
+    array_spec_has_index, array_spec_set, array_value_length, try_strict_dense_index_set,
 };
 pub use self::indexing::{
     js_array_get_element, js_array_get_element_f64, js_array_get_f64, js_array_get_f64_unchecked,
@@ -299,8 +299,6 @@ pub use perry_abi::realm_header::ArrayElements;
 pub use self::numeric_range::{
     js_array_fill_range_strided_tagged, js_array_numeric_range_add, js_array_numeric_range_add_len,
 };
-#[cfg(feature = "native-host-objects")]
-pub(crate) use self::prototype_addr::{forget_host_realm_prototype_rows, note_array_prototype_intrinsic};
 pub use self::prototype_addr::scan_prototype_addr_cache_roots_mut;
 pub(crate) use self::prototype_addr::{
     array_prototype_addr, array_prototype_addr_if_resolved, forget_object_prototype_intrinsic,
@@ -313,6 +311,10 @@ pub(crate) use self::prototype_addr::{
     realm_array_values_addr, realm_array_values_addr_inline, realm_array_values_unbuilt,
     realm_instance_layout, realm_namespace_value, realm_restricted_callee_pair_addr,
     RealmIntrinsics,
+};
+#[cfg(feature = "native-host-objects")]
+pub(crate) use self::prototype_addr::{
+    forget_host_realm_prototype_rows, note_array_prototype_intrinsic,
 };
 #[cfg(test)]
 pub(crate) use self::prototype_addr::{
@@ -421,7 +423,6 @@ pub(crate) use self::named_props::{
 // and these re-exports are gated with it (same cross-gate shape as regex/utf16.rs).
 #[cfg(feature = "regex-engine")]
 pub(crate) use self::named_props::{array_named_props_install, NamedPropertyKeys};
-
 
 pub(crate) use iter_object::dispatch_array_iterator_step;
 

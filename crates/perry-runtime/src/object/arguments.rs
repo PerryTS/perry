@@ -304,20 +304,6 @@ fn arguments_desc(strict: bool) -> *const crate::object::layout_desc::PerryLayou
     }
 }
 
-/// %Array.prototype.values%, the value of every arguments object's slot 2.
-fn array_values_intrinsic() -> f64 {
-    let mut addr = crate::array::realm_array_values_addr();
-    if addr == 0 {
-        let _ = crate::object::js_get_global_this();
-        addr = crate::array::realm_array_values_addr();
-    }
-    if addr == 0 {
-        f64::from_bits(crate::value::TAG_UNDEFINED)
-    } else {
-        crate::value::js_nanbox_pointer(addr as i64)
-    }
-}
-
 #[cfg(test)]
 pub(crate) fn test_clear_arguments_object_roots() {
     crate::array::note_realm_restricted_callee_pair(0);

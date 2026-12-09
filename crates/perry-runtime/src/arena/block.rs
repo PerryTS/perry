@@ -577,6 +577,7 @@ impl ArenaBlock {
     fn prepare_reuse(&mut self) {
         #[cfg(target_vendor = "apple")]
         if self.idle_pages_discarded {
+            debug_assert!(!self.data.is_null(), "a tombstone carries discard state");
             unsafe { super::region::reuse(self.data, self.size) };
             self.idle_pages_discarded = false;
         }
@@ -651,6 +652,8 @@ impl ArenaBlock {
         self.data = std::ptr::null_mut();
         self.size = 0;
         self.bump_end = 0;
+        // No pages to reactivate: `prepare_reuse` must never advise a null extent.
+        self.idle_pages_discarded = false;
     }
 
     /// The refusal branch of [`Self::alloc`]: a request past the bump bound

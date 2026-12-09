@@ -154,7 +154,7 @@ thread_local! {
     static WARNED_VARISPEED_FALLBACK: RefCell<bool> = RefCell::new(false);
 }
 
-pub(crate) fn scan_ios_audio_playback_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub(crate) fn scan_audio_playback_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     SOUNDS.with(|sounds| {
         for sound in sounds.borrow_mut().iter_mut().flatten() {
             if let Some(callback) = sound.on_loaded.as_mut() {

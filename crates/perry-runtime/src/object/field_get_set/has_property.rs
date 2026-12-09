@@ -217,9 +217,56 @@ unsafe fn class_ref_has_inherited_static_data(
 pub extern "C" fn js_in_operator(obj: f64, key: f64) -> f64 {
     // The probe's own-slot answer is a leaf (no frame); everything else is
     // one tail call.
+    use crate::object::layout_probe::InLeaf;
     match unsafe { crate::object::layout_probe::in_keyed_leaf(obj.to_bits(), key.to_bits()) } {
-        Ok(()) => f64::from_bits(JSValue::bool(true).bits()),
-        Err((k, h)) => in_operator_miss(obj, key, k, h),
+        InLeaf::Present => f64::from_bits(JSValue::bool(true).bits()),
+        InLeaf::NoRecord(k, h) => in_no_record(obj, key, k, h),
+        InLeaf::Miss(k, h) => in_operator_miss(obj, key, k, h),
+    }
+}
+
+/// [`js_in_operator`] on a receiver with no ordinary record. A function
+/// object on its own family word: a key its family record lists is present;
+/// a key it proves absent continues on the chain from the record's
+/// [[Prototype]] (`layout_probe::family_in_chain`: an own-absent key is not
+/// absent on the chain); a record that cannot say, or a chain the walk
+/// cannot answer, goes on to [`in_operator_miss`]. A function object off
+/// its family word (a store, a built-in, a class): its store's walk
+/// ([`in_store`]). Any other receiver: the presence walk answers nothing at
+/// its first hop, so [`in_operator_unanswered`].
+#[inline(never)]
+extern "C" fn in_no_record(obj: f64, key: f64, k: u64, h: u64) -> f64 {
+    use crate::object::layout_probe::{NoRecord, Presence};
+    match unsafe { crate::object::layout_probe::in_no_record_presence(obj.to_bits(), k, h) } {
+        NoRecord::Family(Presence::Present) => f64::from_bits(JSValue::bool(true).bits()),
+        NoRecord::Family(Presence::Absent) => in_family_chain(obj, key, k, h),
+        NoRecord::Family(Presence::Unknown) => in_operator_miss(obj, key, k, h),
+        NoRecord::Store => in_store(obj, key, k, h),
+        NoRecord::Other => in_operator_unanswered(obj, key),
+    }
+}
+
+/// [`in_no_record`] for a function object off its family word: its store's
+/// walk on the chain, else [`in_operator_unanswered`].
+#[cold]
+#[inline(never)]
+extern "C" fn in_store(obj: f64, key: f64, k: u64, h: u64) -> f64 {
+    match unsafe { crate::object::layout_probe::in_store_has(obj.to_bits(), k, h) } {
+        1 => f64::from_bits(JSValue::bool(true).bits()),
+        0 => f64::from_bits(JSValue::bool(false).bits()),
+        _ => in_operator_unanswered(obj, key),
+    }
+}
+
+/// [`in_family`] past the own absence: the chain walk's answer, else
+/// [`in_operator_miss`].
+#[cold]
+#[inline(never)]
+extern "C" fn in_family_chain(obj: f64, key: f64, k: u64, h: u64) -> f64 {
+    match unsafe { crate::object::layout_probe::family_in_chain(obj.to_bits(), k, h) } {
+        1 => f64::from_bits(JSValue::bool(true).bits()),
+        0 => f64::from_bits(JSValue::bool(false).bits()),
+        _ => in_operator_miss(obj, key, k, h),
     }
 }
 
@@ -235,6 +282,14 @@ extern "C" fn in_operator_miss(obj: f64, key: f64, k: u64, h: u64) -> f64 {
         0 => return f64::from_bits(JSValue::bool(false).bits()),
         _ => {}
     }
+    in_operator_unanswered(obj, key)
+}
+
+/// What the probe's presence walk cannot answer: the namespace arm, then
+/// the complete operation.
+#[cold]
+#[inline(never)]
+fn in_operator_unanswered(obj: f64, key: f64) -> f64 {
     if let Some(result) =
         super::super::deferred_namespace::with_key_target(obj, key, object_has_property_generic)
     {

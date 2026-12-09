@@ -51,7 +51,7 @@ thread_local! {
 /// Bumped per pick: results of a superseded pick are dropped.
 static PICK_SEQ: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) fn scan_ios_image_picker_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub(crate) fn scan_image_picker_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     PICK_CALLBACK.with(|slot| {
         if let Some(cb) = slot.borrow_mut().as_mut() {
             visitor.visit_nanbox_f64_slot(cb);

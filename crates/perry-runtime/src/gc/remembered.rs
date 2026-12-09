@@ -38,7 +38,7 @@ pub(super) unsafe fn remember_mutable_old_to_young_slot(
     super::leaf_escape::probe_old_parent_child(child_addr);
     sticky.remember_slot(
         parent_header,
-        slot,
+        mutable_slot,
         slot_is_external_to(parent_header, slot),
     );
     // Report the child's tracking requirement, not whether its page was new.
@@ -79,7 +79,7 @@ pub(super) unsafe fn remember_decoded_full_mark_slot(
     } else {
         external
     };
-    sticky.remember_slot(parent_header, slot, external);
+    sticky.remember_slot(parent_header, mutable_slot, external);
     true
 }
 
