@@ -76,6 +76,10 @@ pub(crate) fn trigger_path_hot_slot_indices() -> Vec<(&'static str, u32)> {
             crate::arena::old_gen_in_use_bytes_slot_index(),
         ),
         ("OLD_FREE_BYTES", super::old_free_bytes_slot_index()),
+        (
+            "OLD_FREE_FORGOTTEN_BYTES",
+            super::old_free_forgotten_bytes_slot_index(),
+        ),
         ("MALLOC_STATE", super::malloc_state_slot_index()),
     ]
 }

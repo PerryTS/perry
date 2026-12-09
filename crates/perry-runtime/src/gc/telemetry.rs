@@ -77,8 +77,14 @@ pub(super) fn log_collection(
         return;
     }
     let why = OLD_RECLAIM_WHY.with(|c| c.replace(""));
-    let assists = FULL_ASSISTS.try_with(|c| c.replace(usize::MAX)).unwrap_or(usize::MAX);
-    let assists = if full && assists != usize::MAX {
+    // Only a full's line takes the note: a minor's line between the note and
+    // the full's done line must leave it there.
+    let assists = if full {
+        FULL_ASSISTS.try_with(|c| c.replace(usize::MAX)).unwrap_or(usize::MAX)
+    } else {
+        usize::MAX
+    };
+    let assists = if assists != usize::MAX {
         format!(" assists={assists}")
     } else {
         String::new()

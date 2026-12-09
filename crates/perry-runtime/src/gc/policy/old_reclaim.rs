@@ -145,7 +145,10 @@ pub(in crate::gc) const GC_OLD_GEN_RECLAIM_GROWTH_BYTES: usize = 32 * 1024 * 102
 /// lower the number they were watching (probe 12: 49/50 blocks pinned by
 /// scattered survivors, in-use immovable at ~105 MB).
 pub(in crate::gc) fn old_gen_reclaimable_pressure_bytes() -> usize {
-    crate::arena::old_gen_in_use_bytes().saturating_sub(super::old_free_bytes())
+    // R-READING-THROUGH-SWEEP (TRIGFULL1): holes a running sweep forgot until
+    // its rebuild are still free, so the forget at sweep start does not
+    // move this reading.
+    crate::arena::old_gen_in_use_bytes().saturating_sub(super::old_free_heap_bytes())
 }
 
 /// #7592: divisor for the proportional old-reclaim growth band — the next
