@@ -1897,12 +1897,6 @@
       "why": "AppConfig is pre-launch native UI configuration: Rust strings, dimensions, flags, and widget handles; it retains no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-visionos/src/menu.rs",
-      "name": "MENUBARS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Menu-bar entries contain native menu objects, Rust titles, and numeric menu handles. Item callbacks live in separately scanned storage."
-    },
-    {
       "file": "crates/perry-ui-visionos/src/pointer.rs",
       "name": "INSTALLED",
       "verdict": "not_a_gc_pointer",

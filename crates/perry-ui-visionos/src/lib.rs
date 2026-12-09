@@ -6,19 +6,24 @@ pub mod audio;
 pub mod audio_playback;
 #[path = "../../perry-ui-ios/src/background.rs"]
 pub mod background;
+#[path = "../../perry-ui-ios/src/camera.rs"]
 pub mod camera;
+#[path = "../../perry-ui-ios/src/clipboard.rs"]
 pub mod clipboard;
 pub mod crash_log;
 pub mod deeplinks_stub;
+#[path = "../../perry-ui-ios/src/drag_drop.rs"]
 pub mod drag_drop;
 #[path = "../../perry-ui-ios/src/file_dialog.rs"]
 pub mod file_dialog;
 mod gc;
 #[cfg(feature = "geisterhand")]
+#[path = "../../perry-ui-ios/src/geisterhand_style.rs"]
 pub mod geisterhand_style;
 pub mod issue_552_stub;
 pub mod location;
 pub mod media_playback;
+#[path = "../../perry-ui-ios/src/menu.rs"]
 pub mod menu;
 pub mod network_stub;
 pub mod pointer;
