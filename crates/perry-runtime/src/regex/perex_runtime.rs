@@ -372,9 +372,13 @@ crate::perry_thread_local! {
     pub(crate) static OWNED_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Run the pre-search poll on one call in `PRE_SEARCH_POLL_STRIDE`.
+/// Run the pre-search poll on one call in `PRE_SEARCH_POLL_STRIDE`, after
+/// `hooks` root whatever addresses the search already holds.
 #[inline]
-fn poll_on_stride(poll: &mut impl FnMut() -> Result<(), EngineError>) -> Result<(), EngineError> {
+fn poll_on_stride<H: PollRoots>(
+    hooks: &H,
+    poll: &mut impl FnMut() -> Result<(), EngineError>,
+) -> Result<(), EngineError> {
     let due = PRE_SEARCH_POLL_TICK.with(|tick| {
         let next = tick.get().wrapping_add(1);
         tick.set(next);
@@ -385,7 +389,7 @@ fn poll_on_stride(poll: &mut impl FnMut() -> Result<(), EngineError>) -> Result<
     }
     #[cfg(test)]
     PRE_SEARCH_POLLS_RUN.with(|n| n.set(n.get() + 1));
-    poll()
+    poll_with(hooks, poll)
 }
 
 /// What a lent attempt produced: an answer, or a reason to run the owned path.
@@ -621,12 +625,15 @@ pub(crate) fn find_in_place<'mem>(
     captures: &mut Option<Captures<'mem>>,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
 ) -> Result<(Option<Span>, Option<Position>, *mut super::RegExpHeader), EngineError> {
-    // The pre-search poll runs before either base is read.
-    begin(quantum, poll)?;
-    // No collecting action from here on except the search's own polls, each
-    // of which roots the in-place resources first.
+    count_search(quantum)?;
+    // The caller read all three addresses before this call, so the pre-search
+    // poll, which can collect and move them, runs only once `place` holds
+    // them and roots them through its `PollRoots` hooks. No collecting action
+    // from here on except that poll and the search's own, each of which roots
+    // the in-place resources first.
     let place = unsafe { InPlace::new(re, program, input) }
         .map_err(|e| EngineError::Subject(SubjectError::Resource(e)))?;
+    poll_on_stride(&place, poll)?;
     let program =
         super::perex_api::bind_witnessed(place.words(), place.witness(), budget, |witness| {
             place.record_witness(witness)
@@ -695,13 +702,20 @@ fn begin(
     quantum: usize,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
 ) -> Result<(), EngineError> {
+    count_search(quantum)?;
+    poll_on_stride(&(), poll)
+}
+
+/// Count one search and check its quantum, without polling.
+#[inline]
+fn count_search(quantum: usize) -> Result<(), EngineError> {
     if crate::hot_diag::regex_on() {
         crate::hot_diag::regex_with(|d| d.perex_searches += 1);
     }
     if quantum == 0 {
         return Err(EngineError::InvalidQuantum);
     }
-    poll_on_stride(poll)
+    Ok(())
 }
 
 /// One search over lent scratch. Returns `Fallback` without an answer when the
