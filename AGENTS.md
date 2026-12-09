@@ -25,6 +25,8 @@ Find the crate that already owns the behavior before writing: the pipeline order
 
 A comment earns its lines only by saying what the code cannot: the invariant, the ordering constraint, the reason the plainer form is wrong. Perry is public and long-lived, so every line a reader pays for must be one a fresh reader needs, not one the author happened to learn.
 
+- `scripts/check_comment_ratio.py` fails a pull request once more than 35% of the non-blank lines it adds to `crates/*.rs` are `//` comments.
+
 - Write the present tense: the invariant as it holds now. A date, a `used to`, a `previously`, a `for now` describes the commit that wrote it, and the next change makes it false without touching it.
 - A PR or issue number may accompany the reason, never replace it. `#6117` alone points into a closed conversation, and it keeps reading as current long after the code moved.
 - Delete rather than paraphrase once a comment stops holding. The removed reasoning survives in `git log` and the pull request; the file holds the present.
