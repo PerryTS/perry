@@ -176,8 +176,8 @@ fn key(name: &str) -> *mut crate::StringHeader {
 }
 
 /// A dictionary receiver edits its PRIVATE list in place, and a compacting
-/// delete shifts the attributes with the keys. Sabotage: skipping the shift in
-/// `owned_note_remove` leaves `k3`'s attributes at the old position, so `k4`
+/// delete shifts the attributes with the keys. Sabotage: skipping the shift
+/// leaves `k3`'s attributes at the old position, so `k4`
 /// reads non-writable and `k3` writable.
 #[test]
 fn a_dictionary_delete_shifts_the_attributes_with_the_keys() {

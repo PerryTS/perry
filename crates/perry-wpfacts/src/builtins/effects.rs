@@ -61,7 +61,7 @@ use std::borrow::Cow;
 use std::sync::OnceLock;
 
 mod run_block;
-pub use self::run_block::*;
+pub(crate) use self::run_block::*;
 
 /// The intrinsic prototype a family's methods are declared on, by its
 /// realm path.

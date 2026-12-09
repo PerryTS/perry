@@ -2,7 +2,6 @@ use super::*;
 
 #[path = "operations/second_half.rs"]
 mod second_half;
-pub use self::second_half::*;
 
 impl Model {
     /// May `t` be an array, or a prototype on an array's chain other than

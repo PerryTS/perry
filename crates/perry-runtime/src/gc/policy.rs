@@ -71,7 +71,6 @@ pub(in crate::gc) use leaf_window::leaf_service_precedes_copying_cap;
 pub(in crate::gc) use leaf_window::leaf_window_due;
 
 mod major_pacing;
-pub(in crate::gc) use major_pacing::old_gen_live_after_full_bytes;
 pub(in crate::gc) use major_pacing::{
     arena_growth_full_escalation_due, major_pacing_live_growth_multiplier,
     note_collection_finished_arena_occupancy, old_gen_growth_since_last_full_bytes,

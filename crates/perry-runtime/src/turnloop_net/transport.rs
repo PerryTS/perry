@@ -554,7 +554,7 @@ pub unsafe fn tcp_listen(
 /// Attach this worker's descriptor and arm acceptance before publishing the
 /// handle. RR receives connected sockets on the listener's private channel.
 #[cfg(unix)]
-pub unsafe fn cluster_listen(
+pub(crate) unsafe fn cluster_listen(
     core: *mut TransportCore,
     link: OwnerLink,
     addr: SocketAddr,

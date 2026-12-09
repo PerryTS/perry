@@ -273,33 +273,6 @@ fn proven_data_value(
     }
     f64::from_bits(TAG_UNDEFINED)
 }
-/// Read the same proven ordinary data chain after a constructor has
-/// normalized options. Input rejects every accessor/write interception on
-/// these fields, so publication cannot run user code on a replayed birth.
-#[inline(never)]
-pub(crate) fn read_field(
-    stream: f64,
-    key: crate::runtime_state_key::NamedStateKey,
-    proof: Option<Input>,
-) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let stream = scope.root_nanbox_f64(stream);
-    if let Some(proof) = proof {
-        let object = object_ptr_from_value(stream.get_nanbox_f64()).expect("stream receiver");
-        let proto = unsafe { crate::object::shapes::object_prototype_word(object) };
-        let proto = if proto == 0 {
-            crate::object::js_object_get_prototype_of(stream.get_nanbox_f64())
-        } else {
-            f64::from_bits(proto)
-        };
-        if walk_shapes(proto.to_bits(), None) == Some((proof.prototypes, proof.prototype_depth)) {
-            return proven_data_value(Some(stream.get_nanbox_f64()), proto, key);
-        }
-        key.read_value(stream.get_nanbox_f64())
-    } else {
-        key.read_value(stream.get_nanbox_f64())
-    }
-}
 fn remember(site: &'static std::thread::LocalKey<Cell<Option<Birth>>>, input: Input, stream: f64) {
     let obj = object_ptr_from_value(stream).unwrap();
     let shape = unsafe { crate::object::shapes::object_shape_stamp(obj) };

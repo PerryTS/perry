@@ -199,6 +199,7 @@ impl PageObjects {
         offsets.iter().map(move |&offset| self.decode(page, offset))
     }
 
+    #[cfg(test)]
     pub(super) fn get(&self, page: usize, index: usize) -> Option<usize> {
         if let Some(&offset) = self.offsets.get(index) {
             return Some(self.decode(page, offset));

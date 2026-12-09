@@ -172,6 +172,7 @@ impl SlotIndex {
 
     /// Drop the cell(s) for `removed` and shift every slot above it down by
     /// one — the index of a keys array after an in-place or cloned delete.
+    #[cfg(test)]
     pub(crate) fn retain_shift(&mut self, removed: u32) {
         let pairs = self.drain_pairs();
         for (tag, slot) in pairs {
@@ -286,38 +287,6 @@ use super::shapes_store::{
     ShapeRecord, RECORD_FLAG_CACHE_CARRIER, RECORD_FLAG_EXTERNAL_CARRIER, RECORD_FLAG_FACTS_INDEXED,
 };
 
-/// Shift a key index in place after an IN-PLACE delete.
-///
-/// Twin of [`shape_index_migrate_after_delete`] for an OWNED keys array (no
-/// `GC_FLAG_SHAPE_SHARED`), which is compacted in place and therefore keeps
-/// its address — and hence its `indices` key. Same shift, same safety net:
-/// `shape_slot_lookup` re-validates the stored key against the requested
-/// bytes, so a wrong index yields a miss, never a wrong property.
-///
-/// Returns whether the index is now current, so the caller can skip the
-/// `shape_drop` that would otherwise discard it.
-#[must_use]
-pub(crate) fn shape_index_shift_in_place(
-    keys_id: usize,
-    removed_slot: u32,
-    old_key_count: u32,
-) -> bool {
-    if keys_id == 0 {
-        return false;
-    }
-    let mut inner = crate::state::state().shapes.inner.borrow_mut();
-    let Some(index) = inner.owned_indices.get_mut(&keys_id) else {
-        return false;
-    };
-    if index.indexed_len < old_key_count {
-        inner.owned_indices.remove(&keys_id);
-        return false;
-    }
-    index.slots.retain_shift(removed_slot);
-    index.indexed_len = old_key_count - 1;
-    true
-}
-
 /// Carry a key index across a delete, instead of re-hashing every key name.
 ///
 /// `delete obj[k]` clones the keys array, so the result has a new address and
@@ -342,6 +311,7 @@ pub(crate) fn shape_index_shift_in_place(
 ///
 /// Returns whether the index was actually carried over: the delete tail uses
 /// that to skip the `shape_drop` that would otherwise discard it immediately.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn shape_index_migrate_after_delete(
     old_keys_id: usize,
@@ -372,49 +342,6 @@ pub(crate) fn shape_index_migrate_after_delete(
     inner.note_young_keys(new_keys_id as u64);
     inner.owned_indices.insert(new_keys_id, index);
     true
-}
-
-/// The receiver's current tombstone count, 0 when unshaped.
-pub(crate) unsafe fn object_shape_hole_count(obj: *const crate::object::ObjectHeader) -> u32 {
-    super::object_shape_descriptor(obj)
-        .map(|d| d.hole_count)
-        .unwrap_or(0)
-}
-
-/// Retire growth-era descriptors before an owned keys array changes CONTENT
-/// in place.
-///
-/// Same-address appends preserve every historical prefix, so their ShapeIds
-/// remain valid while the array grows. Compaction is different: shifting a
-/// middle key rewrites those prefixes. If the later publication merely drops
-/// the logical count, exact-facts interning can otherwise rediscover the old
-/// count-N id and let a stale IC read the pre-shift slot. The current id stays
-/// live until the successor is minted; every private historical id is removed
-/// from both reverse indices and the by-id table.
-pub(crate) unsafe fn retire_owned_shape_history(
-    obj: *const crate::object::ObjectHeader,
-    keys: *const super::ArrayHeader,
-) {
-    if obj.is_null() || keys.is_null() {
-        return;
-    }
-    let current = super::object_shape_stamp(obj);
-    let keys_addr = keys as u64;
-    let mut inner = crate::state::state().shapes.inner.borrow_mut();
-    let stale: Vec<LayoutWord> = inner
-        .owned_families
-        .get(&keys_addr)
-        .map(|ids| {
-            ids.as_slice()
-                .iter()
-                .copied()
-                .filter(|&id| id != current)
-                .collect()
-        })
-        .unwrap_or_default();
-    for id in stale {
-        super::remove_descriptor_and_reverse_indices(&mut inner, id);
-    }
 }
 
 /// The inline/overflow boundary a live count implies: slot `i` is inline iff
@@ -677,99 +604,6 @@ pub(crate) unsafe fn rekey_stable_tombstone_shape_after_squeeze(
     Some(new_id)
 }
 
-/// Publish the successor shape for an O(1) hole-delete on `obj`'s CURRENT
-/// keys array: same address, same surviving slots, one more tombstone.
-///
-/// This helper is now reached by the squeeze, after it has compacted slots.
-/// [`publish_object_shape_delete_transition`] handles ordinary deletes.
-/// The stable-tombstone path can preserve the ShapeId when the squeezed
-/// layout admits it; otherwise this mints a process-unique generation.
-///
-/// Returns the successor id, or 0 when the object is not stamped/shaped —
-/// the caller falls back to the compacting delete.
-///
-/// (This doc block lived in `shapes.rs` after the function moved here, where
-/// it documented nothing.)
-pub(crate) unsafe fn publish_object_shape_holes(
-    obj: *mut crate::object::ObjectHeader,
-    hole_count: u32,
-) -> u32 {
-    if obj.is_null() || !super::shape_word_is_writable(obj) {
-        return 0;
-    }
-    let Some(current) = super::object_shape_descriptor(obj) else {
-        return 0;
-    };
-    // A hole delete is a STRUCTURAL change to the layout, so the Array-subclass
-    // named-prefix proof must go — it is the one identity that deliberately
-    // survives a ShapeId change, and a stale one lets a cached slot for the
-    // deleted key still be served. Every other transition publisher clears it;
-    // this one and its stable-tombstone sibling did not.
-    if let Some(id) = try_update_stable_tombstone_shape(
-        obj,
-        current.keys as usize as *mut super::ArrayHeader,
-        current.logical_key_count,
-        current.live_inline_slot_count,
-        hole_count,
-    ) {
-        return id;
-    }
-    let generation = super::SHAPE_SEMANTIC_NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    if generation == 0 {
-        super::shape_id_exhausted_abort();
-    }
-    // The key count comes from the ARRAY, not the lineage: the O(1) hole
-    // delete leaves the length untouched (array == lineage), but the squeeze
-    // shrinks it in place before republishing — carrying the lineage count
-    // there left a descriptor disagreeing with the authoritative keys edge,
-    // which the very next parity assert caught (#9108: reserved_floor
-    // at-scale SIGABRT took the whole suite down behind it).
-    let keys_ptr = current.keys as usize as *mut super::ArrayHeader;
-    let logical_key_count = crate::array::keys_array_len_capped_to_capacity(keys_ptr) as u32;
-    let id = super::publish_shape_result(super::shape_descriptor_ensure_with_holes(
-        keys_ptr,
-        logical_key_count,
-        current.live_inline_slot_count,
-        generation,
-        super::store_kind::mint_kind(current.object_kind, obj),
-        hole_count,
-        current.proto_id,
-        super::receiver_facts_of_current(obj, &current),
-        None,
-    ));
-    // #9200 THE FIX: stamp through the carrier-note funnel. This publish is
-    // the one that minted a fresh (old_carrier=false) descriptor for an
-    // already-promoted receiver and then RETIRED the armed predecessor in the
-    // keys-address sweep below — leaving the receiver's nursery-young keys
-    // array with no root a minor can see. The evacuating minor then swept the
-    // keys array while live, `prune_dead_shape_keys` dropped this descriptor,
-    // and the receiver came back shapeless (`Object.keys()` empty, fixed-slot
-    // reads undefined — the #9200 gap fixture's exact wrong answer).
-    super::stamp_object_shape_id_with_carrier_note(obj, id);
-    // Retire the predecessor. Its keys array is OWNED (the tombstone path is
-    // gated on that), so this object is the only carrier of the old stamp and
-    // the id becomes unreachable the moment the header word above is written:
-    // stale IC tokens already miss on the stamp compare, and
-    // `shape_descriptor_for_word` of a removed id is `None`. Without this, a
-    // delete-churn loop minted one descriptor per delete against ONE stable
-    // address forever — the reverse-index Vec under that address grew by one
-    // per delete and every later publish walked it, which measured as a 26x
-    // slowdown (2.06 s → 53.6 s) on `bench_populated_delete` before this
-    // line existed.
-    //
-    // Sweep EVERY other id for this keys address, not just the direct
-    // predecessor: the delete-then-re-add cycle publishes an id on the
-    // APPEND side too, and nothing else retires those — the post-trace
-    // dead-key pruning only fires when the keys ARRAY dies, and this
-    // array lives at a stable address for the object's whole life.
-    // Retiring only the predecessor halved the descriptor pile-up
-    // (53.6 s → 25.1 s on the churn benchmark) but ids still accumulated
-    // one per iteration from the append publish.
-    retire_family_except(current.keys, id);
-    super::debug_assert_object_shape_parity(obj);
-    id.0
-}
-
 /// Semantic generation for a DELETE edge, as a PURE function of the
 /// transition: the predecessor's identity, the deleted key, and the slot the
 /// delete vacates.
@@ -817,8 +651,7 @@ pub(super) fn delete_transition_generation(
 
 /// Retire every descriptor indexed under `keys` other than `keep`.
 ///
-/// Extracted from [`publish_object_shape_holes`], which is where the rule was
-/// established: the tombstone lanes are gated on an OWNED keys array, so the
+/// The tombstone lanes are gated on an OWNED keys array, so the
 /// publishing receiver is the only carrier of every other id under that
 /// address and the ids become unreachable the moment its header word names
 /// `keep`. A stale IC token already misses on the stamp compare and
@@ -876,8 +709,7 @@ fn retire_family_except(keys: u64, keep: LayoutWord) {
 /// The DELETE edge of the shape transition graph:
 /// `(predecessor ShapeId, deleted key, vacated slot) -> successor ShapeId`.
 ///
-/// Unlike [`publish_object_shape_holes`], this NEVER hands back the
-/// predecessor. `delete` must move the shape word, because that is what makes
+/// This NEVER hands back the predecessor. `delete` must move the shape word, because that is what makes
 /// a `(shape, key)` cache entry primed for the deleted key unable to hit
 /// afterwards — and therefore what lets a shape hit prove that the slot it
 /// names is LIVE. Today the emitted read path proves that with a per-read

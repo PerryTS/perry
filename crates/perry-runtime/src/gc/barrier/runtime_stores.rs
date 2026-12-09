@@ -64,48 +64,6 @@ pub(crate) fn runtime_store_external_jsvalue_slot(
     runtime_store_external_heap_word_slot(parent_user, slot_addr, value_bits);
 }
 
-pub(crate) fn runtime_write_barrier_external_slot_span(
-    parent_addr: usize,
-    first_slot_addr: usize,
-    slot_count: usize,
-) {
-    if !write_barriers_enabled() {
-        return;
-    }
-    dirty_external_slot_span(parent_addr, first_slot_addr, slot_count);
-}
-
-pub(crate) fn dirty_external_slot_span(
-    parent_addr: usize,
-    first_slot_addr: usize,
-    slot_count: usize,
-) {
-    if parent_addr < GC_HEADER_SIZE || first_slot_addr == 0 || slot_count == 0 {
-        return;
-    }
-    if crate::value::addr_class::realm::is_image_object(parent_addr) {
-        // An image parent's coverage is its cell (`gc::image_cells`).
-        super::super::image_cells::remember_image_cell(parent_addr);
-        return;
-    }
-    if !barrier_parent_needs_remembering(parent_addr) {
-        return;
-    }
-    let Some(bytes) = slot_count.checked_mul(std::mem::size_of::<u64>()) else {
-        return;
-    };
-    let Some(last_byte) = first_slot_addr.checked_add(bytes.saturating_sub(1)) else {
-        return;
-    };
-    bump_write_barrier_trace_counter(BarrierTraceCounter::ConservativeParentSpanMarks);
-    let header_addr = parent_addr - GC_HEADER_SIZE;
-    let first_page = crate::arena::generation_page_for_addr(first_slot_addr);
-    let last_page = crate::arena::generation_page_for_addr(last_byte);
-    for page in first_page..=last_page {
-        mark_dirty_external_slot_page(header_addr, page);
-    }
-}
-
 pub(crate) fn remembered_dirty_page_count() -> usize {
     EXTERNAL_DIRTY_SLOT_PAGES.with(|external| external.borrow().len())
 }

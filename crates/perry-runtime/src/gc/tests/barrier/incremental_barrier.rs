@@ -6,17 +6,6 @@
 
 use super::*;
 
-fn assert_marked_user_ptr(ptr: usize, label: &str) {
-    unsafe {
-        let header = header_from_user_ptr(ptr as *const u8);
-        assert_ne!(
-            u8::from(crate::gc::mark_state::is_marked(header)),
-            0,
-            "{label} should be marked by the active incremental barrier"
-        );
-    }
-}
-
 fn mark_user_ptr(ptr: usize) {
     unsafe {
         let header = header_from_user_ptr(ptr as *const u8);

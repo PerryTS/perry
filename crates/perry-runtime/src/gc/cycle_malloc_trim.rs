@@ -103,13 +103,14 @@ pub(crate) fn owe_purge_after_restart() {
 }
 
 /// The host post-trace's half: purge if a restart owes it, then disarm.
+#[cfg(feature = "external-gc")]
 pub(crate) fn pay_restart_purge() {
     if RESTART_PURGE_OWED.with(|owed| owed.replace(false)) {
         let _ = run_allocator_purge(true, true);
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native-host-objects"))]
 pub(crate) fn restart_purge_owed() -> bool {
     RESTART_PURGE_OWED.with(Cell::get)
 }
