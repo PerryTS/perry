@@ -342,16 +342,16 @@ fn gc_safepoint_moving_minor_collect(due: impl FnOnce() -> Option<BudgetedGcTrig
                 return true;
             }
             // R-ARM-OWNS (TRIGFULL1 v2, rows 1-3): open the budgeted full here
-            // for the arm that owes it (its opening minor runs at this precise
-            // point); the synchronous full below only when none may open. At
+            // for an arm that owes it ahead of its threshold (its opening minor
+            // runs at this precise point); else the synchronous full below. At
             // the pump's outermost boundary the burst arms are asked too.
             let mut owed = super::budgeted::FullOwed::now(
                 super::super::allocation_pacing::BurstBoundaryGuard::active(),
             );
-            // R-LIMIT-ASKED (a): an old reclaim an allocation point (or memory
-            // pressure) deferred here is owed NOW: it was due where it was
-            // deferred, so its arm is at its threshold (H = 0) and the open is
-            // the drain, as the synchronous full was.
+            // An old reclaim an allocation point (or memory pressure) deferred
+            // here is owed NOW: it was due where it was deferred, so its arm
+            // is at its threshold (H = 0) and the synchronous full below runs
+            // (R-AT-THRESHOLD-IS-SYNC).
             if GC_OLD_RECLAIM_PENDING.with(TriggerInput::get) {
                 owed.headroom = 0;
             }
