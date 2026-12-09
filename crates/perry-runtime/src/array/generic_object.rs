@@ -219,7 +219,7 @@ pub(super) fn arg_at(args_ptr: *const f64, args_len: usize, i: usize) -> f64 {
 }
 
 /// Roots the call's arguments: `args_ptr` is a raw buffer no collection rewrites.
-fn root_args<'s>(
+pub(super) fn root_args<'s>(
     scope: &'s crate::gc::RuntimeHandleScope,
     args_ptr: *const f64,
     args_len: usize,
