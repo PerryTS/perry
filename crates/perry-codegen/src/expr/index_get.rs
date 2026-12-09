@@ -40,6 +40,9 @@ use super::{
     TypedFeedbackContract, TypedFeedbackKind,
 };
 
+pub(crate) mod arguments_rep;
+#[cfg(test)]
+mod arguments_rep_tests;
 pub(crate) mod array_rep;
 mod const_array;
 pub(crate) mod descriptor_read;
@@ -776,11 +779,17 @@ pub(crate) fn lower_unknown_local_index_get_for_number_context(
         return Ok(None);
     }
     // #7640 section B: receiver live across an unconstrained index.
+    let args_rep = arguments_rep::picked(ctx, object);
     rooting::with_operands_rooted(ctx, &[object, index], |ctx, vals| {
         let (obj_box, idx_d) = (vals[0].clone(), vals[1].clone());
-        Ok(Some(lower_inline_dyn_typed_array_get(
-            ctx, &obj_box, &idx_d, true,
-        )))
+        // R-ARGS-REP: an arguments-only receiver reads its birth layout
+        // first (a hit only on a Number word); the miss is the site below.
+        let arm = args_rep.then(|| arguments_rep::begin_index(ctx, &obj_box, &idx_d, index, true));
+        let v = lower_inline_dyn_typed_array_get(ctx, &obj_box, &idx_d, true);
+        Ok(Some(match arm {
+            Some(arm) => arguments_rep::finish(ctx, arm, &v),
+            None => v,
+        }))
     })
 }
 
@@ -1502,9 +1511,16 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 recv_unknown && !index_is_static_string_or_symbol && declared_array_claim;
             let recv_unknown = recv_unknown && !claimed_array;
             if recv_unknown && !index_is_static_string_or_symbol {
+                let args_rep = arguments_rep::picked(ctx, object);
                 // #7640 section B: receiver live across an unconstrained index.
                 return rooting::with_operands_rooted(ctx, &[object, index], |ctx, vals| {
                     let (obj_box, idx_d) = (vals[0].clone(), vals[1].clone());
+                    // R-ARGS-REP: the birth-layout arm first, the miss below.
+                    if args_rep {
+                        let arm = arguments_rep::begin_index(ctx, &obj_box, &idx_d, index, false);
+                        let v = symbol_ic::lower_unknown_key_get(ctx, &obj_box, &idx_d);
+                        return Ok(arguments_rep::finish(ctx, arm, &v));
+                    }
                     // #5525 follow-up: guarded inline typed-array element load at the
                     // access site (cache probe + bounds check + direct slot load),
                     // falling back to `js_dyn_index_get` on any guard miss. Removes
