@@ -62,7 +62,7 @@ pub extern "C" fn perry_promise_resolve_value_v1(promise: *mut super::Promise, v
 }
 
 type ExceptionReporter = extern "C" fn(u64, u64);
-thread_local! {
+crate::perry_thread_local! {
     // Code and lifecycle bits only; no managed values are retained here.
     static EXCEPTION_REPORTER: std::cell::Cell<Option<ExceptionReporter>> = const { std::cell::Cell::new(None) };
     static DISCARDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
