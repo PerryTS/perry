@@ -11,7 +11,9 @@ mod search_collation;
 use compare::collator_compare_order;
 pub(crate) use compare::CollatorCompareOptions;
 mod icu;
-use icu::{icu_component_parts, icu_components, icu_style, icu_style_parts};
+use icu::{
+    icu_component_parts, icu_components, icu_numeric_time_parts, icu_style, icu_style_parts,
+};
 mod icu_full;
 #[cfg(all(test, feature = "intl-datetime"))]
 mod locale_time_tests;
@@ -151,6 +153,9 @@ fn fallback_parts_with_dtf_obj(
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> Vec<(&'static str, String)> {
     use crate::temporal::TemporalKind::*;
+    if let Some(parts) = icu_numeric_time_parts(obj, ms, temporal_kind) {
+        return parts;
+    }
     let secs = dtf_zone_local_secs(obj, (ms as i64).div_euclid(1000), temporal_kind);
     let (year, month, day, hour, minute, second) = crate::date::timestamp_to_components(secs);
     let mi = month.saturating_sub(1).min(11) as usize;
@@ -1231,6 +1236,9 @@ fn fallback_format_with_dtf_obj(
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> String {
     use crate::temporal::TemporalKind::*;
+    if let Some(parts) = icu_numeric_time_parts(obj, ms, temporal_kind) {
+        return parts.into_iter().map(|(_, value)| value).collect();
+    }
     let secs = dtf_zone_local_secs(obj, (ms as i64).div_euclid(1000), temporal_kind);
     let (year, month, day, hour, minute, second) = crate::date::timestamp_to_components(secs);
 

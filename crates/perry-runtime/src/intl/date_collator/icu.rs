@@ -159,3 +159,70 @@ pub(super) fn icu_components(
 fn join(parts: Vec<(&'static str, String)>) -> String {
     parts.into_iter().map(|(_, value)| value).collect()
 }
+
+/// Typed parts for a `Date` value whose component format has an hour field,
+/// or a numeric Y/M/D date with an era, on the locale's CLDR data
+/// (`icu_dtf::format_numeric_time_parts`). `None` keeps the hand-assembled
+/// formatter: Temporal values, styles, weekday, spelled or partial dates,
+/// dayPeriod, fractional seconds and non-Gregorian calendars.
+#[cfg(feature = "intl-datetime")]
+pub(super) fn icu_numeric_time_parts(
+    obj: *const super::ObjectHeader,
+    ms: f64,
+    temporal_kind: Option<crate::temporal::TemporalKind>,
+) -> Option<Vec<(&'static str, String)>> {
+    use super::super::icu_dtf::{self, NumericTimeReq};
+    use super::*;
+    let s = |key: &str| get_string_field(obj, key);
+    if temporal_kind.is_some()
+        || s(KEY_CALENDAR).is_some_and(|c| c != "gregory")
+        || [KEY_DATE_STYLE, KEY_TIME_STYLE, KEY_WEEKDAY, KEY_DAY_PERIOD]
+            .iter()
+            .any(|key| s(key).is_some())
+        || get_number_field(obj, KEY_FRACTIONAL).is_some()
+    {
+        return None;
+    }
+    let (year_opt, month_opt, day_opt) = (s(KEY_YEAR), s(KEY_MONTH), s(KEY_DAY));
+    let numeric_date = [&year_opt, &month_opt, &day_opt]
+        .iter()
+        .all(|v| v.as_deref() == Some("numeric"));
+    let any_date = year_opt.is_some() || month_opt.is_some() || day_opt.is_some();
+    let era = s(KEY_ERA);
+    if (any_date && !numeric_date) || (era.is_some() && !numeric_date) {
+        return None;
+    }
+    let locale = s(KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
+    let hour12 = {
+        let v = JSValue::from_bits(get_field(obj, KEY_HOUR12).to_bits());
+        v.is_bool().then(|| v.as_bool())
+    };
+    let hour_cycle = icu_dtf::resolve_hour_cycle(&locale, hour12, s(KEY_HOUR_CYCLE).as_deref());
+    let secs = dtf_zone_local_secs(obj, (ms as i64).div_euclid(1000), None);
+    let (year, month, day, hour, minute, second) = crate::date::timestamp_to_components(secs);
+    let (hour_opt, minute_opt, second_opt) = (s(KEY_HOUR), s(KEY_MINUTE), s(KEY_SECOND));
+    icu_dtf::format_numeric_time_parts(&NumericTimeReq {
+        locale: &locale,
+        year,
+        month: month as u8,
+        day: day as u8,
+        hour: hour as u8,
+        minute: minute as u8,
+        second: second as u8,
+        numeric_date,
+        era_style: era.as_deref(),
+        hour_style: hour_opt.as_deref(),
+        minute_style: minute_opt.as_deref(),
+        second_style: second_opt.as_deref(),
+        hour_cycle,
+    })
+}
+
+#[cfg(not(feature = "intl-datetime"))]
+pub(super) fn icu_numeric_time_parts(
+    _obj: *const super::ObjectHeader,
+    _ms: f64,
+    _temporal_kind: Option<crate::temporal::TemporalKind>,
+) -> Option<Vec<(&'static str, String)>> {
+    None
+}
