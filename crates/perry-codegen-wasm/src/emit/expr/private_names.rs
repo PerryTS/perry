@@ -21,8 +21,10 @@ pub(in crate::emit) fn private_member_by_source_name(expr: &Expr) -> Option<Expr
             _ => None,
         }
     }
-    let mut renamed = expr.clone();
-    match &mut renamed {
+    // The guarded property, found by reference: almost every expression emitted passes
+    // through here, and cloning each one's subtree at every level of the recursive
+    // emission would copy a deep expression quadratically.
+    let (object, property) = match expr {
         Expr::PropertyGet {
             object, property, ..
         }
@@ -31,19 +33,33 @@ pub(in crate::emit) fn private_member_by_source_name(expr: &Expr) -> Option<Expr
         }
         | Expr::PropertyUpdate {
             object, property, ..
-        } => *property = source_name(object, property)?,
+        } => (object.as_ref(), property),
         // A destructuring target (`[this.#x] = xs`).
-        Expr::PutValueSet { target, key, .. } => match key.as_mut() {
-            Expr::String(property) => *property = source_name(target, property)?,
+        Expr::PutValueSet { target, key, .. } => match key.as_ref() {
+            Expr::String(property) => (target.as_ref(), property),
             _ => return None,
         },
-        Expr::Call { callee, .. } | Expr::CallSpread { callee, .. } => match callee.as_mut() {
+        Expr::Call { callee, .. } | Expr::CallSpread { callee, .. } => match callee.as_ref() {
             Expr::PropertyGet {
                 object, property, ..
-            } => *property = source_name(object, property)?,
+            } => (object.as_ref(), property),
             _ => return None,
         },
         _ => return None,
+    };
+    let name = source_name(object, property)?;
+    let mut renamed = expr.clone();
+    match &mut renamed {
+        Expr::PropertyGet { property, .. }
+        | Expr::PropertySet { property, .. }
+        | Expr::PropertyUpdate { property, .. } => *property = name,
+        Expr::PutValueSet { key, .. } => **key = Expr::String(name),
+        Expr::Call { callee, .. } | Expr::CallSpread { callee, .. } => {
+            if let Expr::PropertyGet { property, .. } = callee.as_mut() {
+                *property = name;
+            }
+        }
+        _ => {}
     }
     Some(renamed)
 }
