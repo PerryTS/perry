@@ -752,7 +752,9 @@ fn observe_tokens(m: &Model, v: &mut Verdicts) {
             // Rule R-FAM: a family summary is read as each member it denotes.
             TokKind::BuiltinFn(Native::Family(_)) => {
                 for n in crate::builtins::summary_natives(m, t as Tok) {
-                    let &Native::Member { identity, .. } = n else { continue };
+                    let &Native::Member { identity, .. } = n else {
+                        continue;
+                    };
                     if let Some(e) = ix.entries.get(identity) {
                         v.mark(e.own, || format!("L2:{identity} is read (family summary)"));
                         v.mark(e.births & !e.own, || {
@@ -771,7 +773,10 @@ fn observe_tokens(m: &Model, v: &mut Verdicts) {
         // A birth in a body the program never runs is no birth: generation
         // made the template, the solve never activated its maker (that body
         // is live by its text, L3).
-        if m.tmpl_fn.get(&(i as crate::model::TmplId)).is_some_and(|&f| m.fn_inert(f)) {
+        if m.tmpl_fn
+            .get(&(i as crate::model::TmplId))
+            .is_some_and(|&f| m.fn_inert(f))
+        {
             continue;
         }
         if let TmplKind::BObj { what, .. } = tm.kind {

@@ -91,9 +91,18 @@ pub(super) extern "C" fn ns_readable_on(
     let proto = super::stream_prototype_value("Stream");
     let on = scope.root_nanbox_f64(crate::runtime_state_key!(b"on").read_value(proto));
     let call = crate::runtime_state_key!(b"call").read_value(on.get_nanbox_f64());
-    let args = [stream.get_nanbox_f64(), event.get_nanbox_f64(), cb.get_nanbox_f64()];
+    let args = [
+        stream.get_nanbox_f64(),
+        event.get_nanbox_f64(),
+        cb.get_nanbox_f64(),
+    ];
     let result = scope.root_nanbox_f64(unsafe {
-        crate::closure::native_call_value_this(call, crate::closure::JsThis::from_f64(on.get_nanbox_f64()), args.as_ptr(), args.len())
+        crate::closure::native_call_value_this(
+            call,
+            crate::closure::JsThis::from_f64(on.get_nanbox_f64()),
+            args.as_ptr(),
+            args.len(),
+        )
     });
     listener_added(stream.get_nanbox_f64(), event.get_nanbox_f64());
     result.get_nanbox_f64()
@@ -127,7 +136,12 @@ pub(super) extern "C" fn ns_prepend_once_listener2(
     cb: f64,
 ) -> f64 {
     let stream = super::emitter_this_value(closure, this);
-    register_once(stream, event, cb, crate::runtime_state_key!(b"prependListener"))
+    register_once(
+        stream,
+        event,
+        cb,
+        crate::runtime_state_key!(b"prependListener"),
+    )
 }
 
 pub(super) extern "C" fn ns_remove_listener2(
@@ -187,7 +201,12 @@ pub extern "C" fn js_node_stream_method_prepend_once_listener(
     cb: f64,
 ) -> f64 {
     let stream = super::stream_value_from_handle(stream_handle);
-    register_once(stream, event, cb, crate::runtime_state_key!(b"prependListener"))
+    register_once(
+        stream,
+        event,
+        cb,
+        crate::runtime_state_key!(b"prependListener"),
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -722,14 +741,21 @@ pub(super) fn keeps_removed_keys(target: f64) -> bool {
 }
 
 pub(crate) fn set_shape_mode(target: f64, on: bool) {
-    use crate::object::runtime_layouts::{runtime_symbol_value, EVENT_EMITTER, NP_SYMBOL_SHAPE_MODE};
+    use crate::object::runtime_layouts::{
+        runtime_symbol_value, EVENT_EMITTER, NP_SYMBOL_SHAPE_MODE,
+    };
     use crate::object::slot_value::{Bool, LayoutKey, SlotValue};
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     let key = runtime_symbol_value(&NP_SYMBOL_SHAPE_MODE);
     let value: <EVENT_EMITTER::NP_SYMBOL_SHAPE_MODE as LayoutKey>::Value = Bool(on);
     unsafe {
-        crate::symbol::set_symbol_property_with_strictness(target.get_nanbox_f64(), key, value.bits(), 1);
+        crate::symbol::set_symbol_property_with_strictness(
+            target.get_nanbox_f64(),
+            key,
+            value.bits(),
+            1,
+        );
     }
 }
 
@@ -799,10 +825,14 @@ pub(crate) fn init_event_emitter_state_with_presence(
 ) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
-    let events_key = scope.root_string_ptr(crate::string::intern_ascii_literal(EVENTS_KEY) as *mut crate::StringHeader);
-    let events_on = |holder: f64| events_key.with_const_ptr(|key| {
-        crate::object::field_get_set::js_object_get_field_value(holder.to_bits() as i64, key, 0)
-    });
+    let events_key = scope.root_string_ptr(
+        crate::string::intern_ascii_literal(EVENTS_KEY) as *mut crate::StringHeader
+    );
+    let events_on = |holder: f64| {
+        events_key.with_const_ptr(|key| {
+            crate::object::field_get_set::js_object_get_field_value(holder.to_bits() as i64, key, 0)
+        })
+    };
     let reset = is_undefined(events_on(target.get_nanbox_f64())) || {
         let own = scope.root_nanbox_f64(events_on(target.get_nanbox_f64()));
         let proto = crate::object::js_object_get_prototype_of(target.get_nanbox_f64());
@@ -1010,7 +1040,11 @@ fn register_once(
     let event = scope.root_nanbox_f64(event);
     let cb = scope.root_nanbox_f64(cb);
     let method = scope.root_nanbox_f64(get_named(target.get_nanbox_f64(), key));
-    let wrapper = once_wrap(target.get_nanbox_f64(), event.get_nanbox_f64(), cb.get_nanbox_f64());
+    let wrapper = once_wrap(
+        target.get_nanbox_f64(),
+        event.get_nanbox_f64(),
+        cb.get_nanbox_f64(),
+    );
     let args = [event.get_nanbox_f64(), wrapper];
     unsafe {
         crate::closure::native_call_value_this(
@@ -1040,21 +1074,41 @@ fn register_listener(stream: f64, event: f64, cb: f64, prepend: bool) {
     let existing = if is_undefined(events.get_nanbox_f64()) {
         events.set_nanbox_f64(new_events_object());
         set_named(target.get_nanbox_f64(), events_key, events.get_nanbox_f64());
-        set_named(target.get_nanbox_f64(), crate::runtime_state_key!(EVENTS_COUNT_KEY), 0.0);
+        set_named(
+            target.get_nanbox_f64(),
+            crate::runtime_state_key!(EVENTS_COUNT_KEY),
+            0.0,
+        );
         undefined_value()
     } else {
-        if !is_undefined(get_event_named(events.get_nanbox_f64(), crate::runtime_state_key!(b"newListener"))) {
-            let emit = scope.root_nanbox_f64(get_named(target.get_nanbox_f64(), crate::runtime_state_key!(b"emit")));
-            let original = get_named(stored.get_nanbox_f64(), crate::runtime_state_key!(b"listener"));
-            let announced = scope.root_nanbox_f64(if is_undefined(original) || original.to_bits() == crate::value::TAG_NULL {
-                stored.get_nanbox_f64()
-            } else {
-                original
-            });
+        if !is_undefined(get_event_named(
+            events.get_nanbox_f64(),
+            crate::runtime_state_key!(b"newListener"),
+        )) {
+            let emit = scope.root_nanbox_f64(get_named(
+                target.get_nanbox_f64(),
+                crate::runtime_state_key!(b"emit"),
+            ));
+            let original = get_named(
+                stored.get_nanbox_f64(),
+                crate::runtime_state_key!(b"listener"),
+            );
+            let announced = scope.root_nanbox_f64(
+                if is_undefined(original) || original.to_bits() == crate::value::TAG_NULL {
+                    stored.get_nanbox_f64()
+                } else {
+                    original
+                },
+            );
             let meta = name_key(b"newListener");
             let args = [meta, event.get_nanbox_f64(), announced.get_nanbox_f64()];
             unsafe {
-                crate::closure::native_call_value_this(emit.get_nanbox_f64(), crate::closure::JsThis::from_f64(target.get_nanbox_f64()), args.as_ptr(), args.len());
+                crate::closure::native_call_value_this(
+                    emit.get_nanbox_f64(),
+                    crate::closure::JsThis::from_f64(target.get_nanbox_f64()),
+                    args.as_ptr(),
+                    args.len(),
+                );
             }
             events.set_nanbox_f64(get_named(target.get_nanbox_f64(), events_key));
         }
@@ -1078,7 +1132,6 @@ fn register_listener(stream: f64, event: f64, cb: f64, prepend: bool) {
             prepend,
         );
     }
-
 }
 
 /// A stream starts flowing (`data`) or reading (`readable`) once it has a
@@ -1223,11 +1276,13 @@ fn array_clone(arr: f64) -> f64 {
     if n.fract() == 0.0 && (2.0..=6.0).contains(&n) {
         let mut items = Vec::with_capacity(n as usize);
         for i in 0..n as u32 {
-            items.push(scope.root_nanbox_f64(crate::object::js_object_get_index_polymorphic(
-                crate::value::addr_class::number_receiver_for_dispatch(arr.get_nanbox_f64())
-                    .to_bits() as i64,
-                i as f64,
-            )));
+            items.push(
+                scope.root_nanbox_f64(crate::object::js_object_get_index_polymorphic(
+                    crate::value::addr_class::number_receiver_for_dispatch(arr.get_nanbox_f64())
+                        .to_bits() as i64,
+                    i as f64,
+                )),
+            );
         }
         let mut copy = crate::array::js_array_alloc(items.len() as u32);
         for item in &items {
@@ -1334,7 +1389,8 @@ fn heal_moved_list(events: f64, event: f64, old: f64, new: f64) {
             return;
         };
         // SAFETY: `own_data_slot` resolved `slot` on the live map.
-        let held = unsafe { crate::object::field_get_set::object_field_at_with_live(obj, slot, live) };
+        let held =
+            unsafe { crate::object::field_get_set::object_field_at_with_live(obj, slot, live) };
         if held.bits() == old.to_bits() {
             // SAFETY: the same slot; the store funnel runs the barrier.
             unsafe {
@@ -1412,7 +1468,10 @@ fn warn_listener_limit(target: f64, event: f64, list: f64, max: f64) {
         template_text(max.get_nanbox_f64())
     );
     // The count property in Node's warning options evaluates a separate Get.
-    let len = scope.root_nanbox_f64(get_named(list.get_nanbox_f64(), crate::runtime_state_key!(b"length")));
+    let len = scope.root_nanbox_f64(get_named(
+        list.get_nanbox_f64(),
+        crate::runtime_state_key!(b"length"),
+    ));
     let message = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
     let warning = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
         crate::error::js_error_new_with_message(message) as i64,
@@ -1571,7 +1630,10 @@ pub(super) fn remove_stream_listener_for_event(stream: f64, event: f64, cb: f64)
     let target = scope.root_nanbox_f64(stream);
     let event = scope.root_nanbox_f64(event);
     let cb = scope.root_nanbox_f64(cb);
-    let events = scope.root_nanbox_f64(get_named(target.get_nanbox_f64(), crate::runtime_state_key!(EVENTS_KEY)));
+    let events = scope.root_nanbox_f64(get_named(
+        target.get_nanbox_f64(),
+        crate::runtime_state_key!(EVENTS_KEY),
+    ));
     if is_undefined(events.get_nanbox_f64()) {
         return false;
     }
@@ -1585,18 +1647,40 @@ pub(super) fn remove_stream_listener_for_event(stream: f64, event: f64, cb: f64)
     {
         adjust_events_count(target.get_nanbox_f64(), CountChange::SubtractOne);
         if keeps_removed_keys(target.get_nanbox_f64()) {
-            set_key(events.get_nanbox_f64(), event.get_nanbox_f64(), undefined_value());
-        } else if get_named(target.get_nanbox_f64(), crate::runtime_state_key!(EVENTS_COUNT_KEY)) == 0.0 {
+            set_key(
+                events.get_nanbox_f64(),
+                event.get_nanbox_f64(),
+                undefined_value(),
+            );
+        } else if get_named(
+            target.get_nanbox_f64(),
+            crate::runtime_state_key!(EVENTS_COUNT_KEY),
+        ) == 0.0
+        {
             let empty = new_events_object();
-            set_named(target.get_nanbox_f64(), crate::runtime_state_key!(EVENTS_KEY), empty);
+            set_named(
+                target.get_nanbox_f64(),
+                crate::runtime_state_key!(EVENTS_KEY),
+                empty,
+            );
         } else {
             crate::object::delete_dynamic_value(events.get_nanbox_f64(), event.get_nanbox_f64());
         }
-        if !is_undefined(get_event_named(events.get_nanbox_f64(), crate::runtime_state_key!(b"removeListener"))) {
+        if !is_undefined(get_event_named(
+            events.get_nanbox_f64(),
+            crate::runtime_state_key!(b"removeListener"),
+        )) {
             let value = get_named(list.get_nanbox_f64(), original);
-            let announced = scope.root_nanbox_f64(if crate::value::js_is_truthy(value) != 0 { value } else { cb.get_nanbox_f64() });
+            let announced = scope.root_nanbox_f64(if crate::value::js_is_truthy(value) != 0 {
+                value
+            } else {
+                cb.get_nanbox_f64()
+            });
             let meta = name_key(b"removeListener");
-            emit_via_method(target.get_nanbox_f64(), &[meta, event.get_nanbox_f64(), announced.get_nanbox_f64()]);
+            emit_via_method(
+                target.get_nanbox_f64(),
+                &[meta, event.get_nanbox_f64(), announced.get_nanbox_f64()],
+            );
         }
         return true;
     }
@@ -1616,7 +1700,9 @@ pub(super) fn remove_stream_listener_for_event(stream: f64, event: f64, cb: f64)
             return false;
         }
         let item = crate::value::js_dyn_index_get(list.get_nanbox_f64(), position);
-        if item.to_bits() == cb.get_nanbox_u64() || get_named(item, original).to_bits() == cb.get_nanbox_u64() {
+        if item.to_bits() == cb.get_nanbox_u64()
+            || get_named(item, original).to_bits() == cb.get_nanbox_u64()
+        {
             break;
         }
         position -= 1.0;
@@ -1626,7 +1712,10 @@ pub(super) fn remove_stream_listener_for_event(stream: f64, event: f64, cb: f64)
     } else {
         // Node's spliceOne reads the length on every iteration and calls
         // the receiver's pop after shifting the remaining entries.
-        while crate::builtins::js_rel_lt(position + 1.0, get_named(list.get_nanbox_f64(), length)).to_bits() == crate::value::TAG_TRUE {
+        while crate::builtins::js_rel_lt(position + 1.0, get_named(list.get_nanbox_f64(), length))
+            .to_bits()
+            == crate::value::TAG_TRUE
+        {
             let next = crate::value::js_dyn_index_get(list.get_nanbox_f64(), position + 1.0);
             crate::value::js_dyn_index_set_strict(list.get_nanbox_f64(), position, next, 1);
             position += 1.0;
@@ -1635,7 +1724,12 @@ pub(super) fn remove_stream_listener_for_event(stream: f64, event: f64, cb: f64)
     };
     let method = get_named(list.get_nanbox_f64(), method);
     unsafe {
-        crate::closure::native_call_value_this(method, crate::closure::JsThis::from_f64(list.get_nanbox_f64()), std::ptr::null(), 0);
+        crate::closure::native_call_value_this(
+            method,
+            crate::closure::JsThis::from_f64(list.get_nanbox_f64()),
+            std::ptr::null(),
+            0,
+        );
     }
     if get_named(list.get_nanbox_f64(), length) == 1.0 {
         let survivor = crate::value::js_dyn_index_get(list.get_nanbox_f64(), 0.0);
@@ -1932,7 +2026,12 @@ fn write_capture(
     let value = scope.root_nanbox_f64(value.bits());
     let key = runtime_symbol_value(&NP_SYMBOL_K_CAPTURE);
     unsafe {
-        crate::symbol::set_symbol_property_with_strictness(target.get_nanbox_f64(), key, value.get_nanbox_f64(), 1);
+        crate::symbol::set_symbol_property_with_strictness(
+            target.get_nanbox_f64(),
+            key,
+            value.get_nanbox_f64(),
+            1,
+        );
     }
 }
 
@@ -1961,9 +2060,16 @@ pub(crate) fn init_event_emitter_capture(target: f64, options: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     let options = scope.root_nanbox_f64(options);
-    let read = || get_named(options.get_nanbox_f64(), crate::runtime_state_key!(b"captureRejections"));
-    if matches!(options.get_nanbox_u64(), super::TAG_NULL | super::TAG_UNDEFINED)
-        || crate::value::js_is_truthy(read()) == 0
+    let read = || {
+        get_named(
+            options.get_nanbox_f64(),
+            crate::runtime_state_key!(b"captureRejections"),
+        )
+    };
+    if matches!(
+        options.get_nanbox_u64(),
+        super::TAG_NULL | super::TAG_UNDEFINED
+    ) || crate::value::js_is_truthy(read()) == 0
     {
         let default = capture_default::read_default();
         write_capture(target.get_nanbox_f64(), Or::B(default));

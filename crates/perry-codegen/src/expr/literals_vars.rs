@@ -377,14 +377,7 @@ fn persistent_binding(ctx: &FnCtx<'_>, id: u32) -> bool {
 fn is_set_method_name(name: &str) -> bool {
     matches!(
         name,
-        "has"
-            | "add"
-            | "delete"
-            | "clear"
-            | "forEach"
-            | "entries"
-            | "values"
-            | "keys"
+        "has" | "add" | "delete" | "clear" | "forEach" | "entries" | "values" | "keys"
     )
 }
 
@@ -1595,13 +1588,7 @@ pub(crate) fn bind_lowered_value_to_local(
             if ctx.fixed_generator_state {
                 let pointer_free =
                     super::helpers::expr_produces_non_pointer_bits_by_construction(ctx, value);
-                store_generator_state_slot(
-                    ctx,
-                    &closure_ptr,
-                    capture_idx,
-                    v,
-                    pointer_free,
-                )?;
+                store_generator_state_slot(ctx, &closure_ptr, capture_idx, v, pointer_free)?;
             } else {
                 ctx.block().call_void(
                     "js_closure_set_capture_bits",

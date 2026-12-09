@@ -1018,7 +1018,11 @@ fn get_field_by_name_past_data_probe(
                 if crate::promise::subclass_backing_promise(boxed).is_some() {
                     #[cfg(feature = "native-host-objects")]
                     let method = if crate::gc::host_active() {
-                        Some(super::super::global_this::host_promise_intrinsics::property(boxed, name))
+                        Some(
+                            super::super::global_this::host_promise_intrinsics::property(
+                                boxed, name,
+                            ),
+                        )
                     } else {
                         crate::promise::promise_proto_method(name)
                     };

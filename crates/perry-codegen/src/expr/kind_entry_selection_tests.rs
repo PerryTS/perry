@@ -12,7 +12,8 @@ const M: u32 = 1;
 const R: u32 = 2;
 
 fn local(id: u32, mutable: bool, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),
@@ -106,7 +107,8 @@ fn an_unconstructed_map_clear_tests_its_brand_and_calls_on_a_miss() {
     let ir = ir_for(
         "kind_entry_unconstructed_size",
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: M,
                 name: format!("v{M}"),

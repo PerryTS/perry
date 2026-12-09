@@ -91,7 +91,11 @@ pub fn program_shadow_writes_key() -> String {
 }
 
 fn shadow_writes() -> Option<std::sync::Arc<ShadowWritesMap>> {
-    PROGRAM_SHADOW_WRITES.read().unwrap().as_ref().map(|(w, _)| w.clone())
+    PROGRAM_SHADOW_WRITES
+        .read()
+        .unwrap()
+        .as_ref()
+        .map(|(w, _)| w.clone())
 }
 
 /// GUARDS3: why a lookup of `method` along `chain` (prototype class ids,

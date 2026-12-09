@@ -133,10 +133,7 @@ fn slice(
 ) -> Vec<NodeId> {
     let fi = &m.funcs[f as usize];
     let ok = |y: NodeId| {
-        y != NO_NODE
-            && m.node_fn[y as usize] == f
-            && y != fi.args_all
-            && !pinned.contains(&y)
+        y != NO_NODE && m.node_fn[y as usize] == f && y != fi.args_all && !pinned.contains(&y)
     };
     let dead_arm = |h: NodeId, c: &Cons| match c {
         Cons::Guard { from, dst, .. } => {
@@ -1474,7 +1471,9 @@ fn keyed_param(
         // key.
         for (_, cs) in &s.calls {
             if cs.spread.iter().any(|x| k.contains(x))
-                || cs.spread_pos.is_some_and(|sp| k.contains(&sp.src) || k.contains(&sp.joined))
+                || cs
+                    .spread_pos
+                    .is_some_and(|sp| k.contains(&sp.src) || k.contains(&sp.joined))
                 || k.contains(&cs.ret)
                 || k.contains(&cs.region)
             {

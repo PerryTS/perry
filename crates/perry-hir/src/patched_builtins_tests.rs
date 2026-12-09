@@ -476,7 +476,10 @@ fn reachable_namespace_call_binds_its_intrinsic() {
         "#,
     );
     let r = init_of(&m, 0);
-    assert!(!r.contains("NamespacePatched") && r.contains("MathMax"), "{r}");
+    assert!(
+        !r.contains("NamespacePatched") && r.contains("MathMax"),
+        "{r}"
+    );
     let k = init_of(&m, 1);
     assert!(!k.contains("NamespacePatched"), "{k}");
     assert_eq!(init_of(&m, 2), "String(\"function\")");

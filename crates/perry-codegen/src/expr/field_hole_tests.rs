@@ -35,7 +35,11 @@ fn compile(source: &str, name: &str) -> String {
 fn maker_bodies(ir: &str) -> String {
     ir.split("\ndefine ")
         .skip(1)
-        .filter(|f| f.lines().next().is_some_and(|l| l.contains("__mk(") || l.contains("__mk$")))
+        .filter(|f| {
+            f.lines()
+                .next()
+                .is_some_and(|l| l.contains("__mk(") || l.contains("__mk$"))
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -70,7 +74,10 @@ fn assert_not_birth(source: &str, name: &str) {
     let stores = count_labels(&ir, "l2i.gate.");
     let arms = count_labels(&ir, "l2i.satb_scalar.") + count_labels(&ir, "l2i.satb_numeric.")
         - count_labels(&ir, "l2i.satb_numeric.gate.");
-    assert!(stores > 0, "{name}: the fixture must reach the family run stores");
+    assert!(
+        stores > 0,
+        "{name}: the fixture must reach the family run stores"
+    );
     assert_eq!(
         arms, stores,
         "{name}: a phase not provably from birth keeps the marking arm on every run store"
@@ -81,7 +88,10 @@ fn assert_not_birth(source: &str, name: &str) {
 #[test]
 fn birth_phase_fills_holes_without_a_marking_arm() {
     let ir = maker_bodies(&birth_ir());
-    assert!(ir.contains("l2i.gate"), "the inline `new` site reaches the run stores");
+    assert!(
+        ir.contains("l2i.gate"),
+        "the inline `new` site reaches the run stores"
+    );
     assert!(
         ir.contains("l2b.gc_bookkeeping."),
         "the pointer-carrying field keeps its obligations call under l2b"

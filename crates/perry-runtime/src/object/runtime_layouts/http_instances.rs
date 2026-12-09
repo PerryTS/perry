@@ -308,30 +308,102 @@ runtime_layout!(INCOMING_MESSAGE, 0x53490009, 0, &raw const INCOMING_MESSAGE_PRO
 
 // node:http.Server stores its HTTP options, calls net.Server, then installs
 // the request and transport listeners and its remaining fields.
-runtime_atom!(HS_ATOM_MAX_HEADER_SIZE, "maxHeaderSize", "6d617848656164657253697a65");
-runtime_atom!(HS_ATOM_INSECURE_HTTP_PARSER, "insecureHTTPParser", "696e73656375726548545450506172736572");
-runtime_atom!(HS_ATOM_HTTP_VALIDATION, "httpValidation", "6874747056616c69646174696f6e");
-runtime_atom!(HS_ATOM_REQUEST_TIMEOUT, "requestTimeout", "7265717565737454696d656f7574");
-runtime_atom!(HS_ATOM_HEADERS_TIMEOUT, "headersTimeout", "6865616465727354696d656f7574");
-runtime_atom!(HS_ATOM_KEEP_ALIVE_TIMEOUT, "keepAliveTimeout", "6b656570416c69766554696d656f7574");
-runtime_atom!(HS_ATOM_KEEP_ALIVE_TIMEOUT_BUFFER, "keepAliveTimeoutBuffer", "6b656570416c69766554696d656f7574427566666572");
-runtime_atom!(HS_ATOM_CONNECTIONS_CHECKING_INTERVAL, "connectionsCheckingInterval", "636f6e6e656374696f6e73436865636b696e67496e74657276616c");
-runtime_atom!(HS_ATOM_REQUIRE_HOST_HEADER, "requireHostHeader", "72657175697265486f7374486561646572");
-runtime_atom!(HS_ATOM_REJECT_NON_STANDARD_BODY_WRITES, "rejectNonStandardBodyWrites", "72656a6563744e6f6e5374616e64617264426f6479577269746573");
-runtime_atom!(HS_ATOM_SHOULD_UPGRADE_CALLBACK, "shouldUpgradeCallback", "73686f756c645570677261646543616c6c6261636b");
-runtime_atom!(HS_ATOM_U_CONNECTIONS, "_connections", "5f636f6e6e656374696f6e73");
+runtime_atom!(
+    HS_ATOM_MAX_HEADER_SIZE,
+    "maxHeaderSize",
+    "6d617848656164657253697a65"
+);
+runtime_atom!(
+    HS_ATOM_INSECURE_HTTP_PARSER,
+    "insecureHTTPParser",
+    "696e73656375726548545450506172736572"
+);
+runtime_atom!(
+    HS_ATOM_HTTP_VALIDATION,
+    "httpValidation",
+    "6874747056616c69646174696f6e"
+);
+runtime_atom!(
+    HS_ATOM_REQUEST_TIMEOUT,
+    "requestTimeout",
+    "7265717565737454696d656f7574"
+);
+runtime_atom!(
+    HS_ATOM_HEADERS_TIMEOUT,
+    "headersTimeout",
+    "6865616465727354696d656f7574"
+);
+runtime_atom!(
+    HS_ATOM_KEEP_ALIVE_TIMEOUT,
+    "keepAliveTimeout",
+    "6b656570416c69766554696d656f7574"
+);
+runtime_atom!(
+    HS_ATOM_KEEP_ALIVE_TIMEOUT_BUFFER,
+    "keepAliveTimeoutBuffer",
+    "6b656570416c69766554696d656f7574427566666572"
+);
+runtime_atom!(
+    HS_ATOM_CONNECTIONS_CHECKING_INTERVAL,
+    "connectionsCheckingInterval",
+    "636f6e6e656374696f6e73436865636b696e67496e74657276616c"
+);
+runtime_atom!(
+    HS_ATOM_REQUIRE_HOST_HEADER,
+    "requireHostHeader",
+    "72657175697265486f7374486561646572"
+);
+runtime_atom!(
+    HS_ATOM_REJECT_NON_STANDARD_BODY_WRITES,
+    "rejectNonStandardBodyWrites",
+    "72656a6563744e6f6e5374616e64617264426f6479577269746573"
+);
+runtime_atom!(
+    HS_ATOM_SHOULD_UPGRADE_CALLBACK,
+    "shouldUpgradeCallback",
+    "73686f756c645570677261646543616c6c6261636b"
+);
+runtime_atom!(
+    HS_ATOM_U_CONNECTIONS,
+    "_connections",
+    "5f636f6e6e656374696f6e73"
+);
 runtime_atom!(HS_ATOM_U_HANDLE, "_handle", "5f68616e646c65");
-runtime_atom!(HS_ATOM_U_USING_WORKERS, "_usingWorkers", "5f7573696e67576f726b657273");
+runtime_atom!(
+    HS_ATOM_U_USING_WORKERS,
+    "_usingWorkers",
+    "5f7573696e67576f726b657273"
+);
 runtime_atom!(HS_ATOM_U_WORKERS, "_workers", "5f776f726b657273");
 runtime_atom!(HS_ATOM_U_UNREF, "_unref", "5f756e726566");
-runtime_atom!(HS_ATOM_U_LISTENING_ID, "_listeningId", "5f6c697374656e696e674964");
-runtime_atom!(HS_ATOM_PAUSE_ON_CONNECT, "pauseOnConnect", "70617573654f6e436f6e6e656374");
+runtime_atom!(
+    HS_ATOM_U_LISTENING_ID,
+    "_listeningId",
+    "5f6c697374656e696e674964"
+);
+runtime_atom!(
+    HS_ATOM_PAUSE_ON_CONNECT,
+    "pauseOnConnect",
+    "70617573654f6e436f6e6e656374"
+);
 runtime_atom!(HS_ATOM_NO_DELAY, "noDelay", "6e6f44656c6179");
 runtime_atom!(reuse HS_ATOM_HIGH_WATER_MARK, "highWaterMark", "6869676857617465724d61726b");
-runtime_atom!(HS_ATOM_HTTP_ALLOW_HALF_OPEN, "httpAllowHalfOpen", "68747470416c6c6f7748616c664f70656e");
+runtime_atom!(
+    HS_ATOM_HTTP_ALLOW_HALF_OPEN,
+    "httpAllowHalfOpen",
+    "68747470416c6c6f7748616c664f70656e"
+);
 runtime_atom!(HS_ATOM_TIMEOUT, "timeout", "74696d656f7574");
-runtime_atom!(HS_ATOM_MAX_HEADERS_COUNT, "maxHeadersCount", "6d617848656164657273436f756e74");
-runtime_atom!(HS_ATOM_MAX_REQUESTS_PER_SOCKET, "maxRequestsPerSocket", "6d61785265717565737473506572536f636b6574");
+runtime_atom!(
+    HS_ATOM_MAX_HEADERS_COUNT,
+    "maxHeadersCount",
+    "6d617848656164657273436f756e74"
+);
+runtime_atom!(
+    HS_ATOM_MAX_REQUESTS_PER_SOCKET,
+    "maxRequestsPerSocket",
+    "6d61785265717565737473506572536f636b6574"
+);
 
 runtime_atom!(reuse HS_ATOM_KEEP_ALIVE, "keepAlive", "6b656570416c697665");
 runtime_atom!(reuse HS_ATOM_KEEP_ALIVE_INITIAL_DELAY, "keepAliveInitialDelay", "6b656570416c697665496e697469616c44656c6179");

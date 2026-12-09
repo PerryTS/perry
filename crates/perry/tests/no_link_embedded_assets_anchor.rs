@@ -10,7 +10,14 @@ fn compile_no_link(dir: &Path, output_type: &str) {
     std::fs::write(dir.join("main.ts"), "console.log(1);\n").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_perry"))
         .current_dir(dir)
-        .args(["compile", "main.ts", "-o", "out", "--no-auto-optimize", "--no-link"])
+        .args([
+            "compile",
+            "main.ts",
+            "-o",
+            "out",
+            "--no-auto-optimize",
+            "--no-link",
+        ])
         .args(["--output-type", output_type])
         .env("PERRY_NO_CACHE", "1")
         .output()
@@ -28,13 +35,18 @@ fn staticlib_no_link_defines_the_anchor_with_zero_assets() {
     compile_no_link(dir.path(), "staticlib");
     assert!(dir.path().join("_perry_feature_installs.o").exists());
     let object = dir.path().join("__perry_embedded_assets.o");
-    assert!(object.exists(), "the embedded-assets object must be emitted");
+    assert!(
+        object.exists(),
+        "the embedded-assets object must be emitted"
+    );
     let nm = Command::new("nm").arg(&object).output().expect("run nm");
     let text = String::from_utf8_lossy(&nm.stdout);
     assert!(
         text.lines().any(|l| {
             l.contains("perry_embedded_assets_link_anchor")
-                && l.split_whitespace().nth(1).is_some_and(|t| t.eq_ignore_ascii_case("t"))
+                && l.split_whitespace()
+                    .nth(1)
+                    .is_some_and(|t| t.eq_ignore_ascii_case("t"))
         }),
         "anchor must be defined:\n{text}"
     );

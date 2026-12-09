@@ -193,7 +193,10 @@ fn written_exec_split_capture_call_is_dead() {
          console.log(f(\"abc\", /b/));\n";
     for per_unit in [false, true] {
         let v = verdict_at(&facts_of(src, per_unit), src, "return x()", "()");
-        assert!(matches!(v, Verdict::Dead), "per_unit={per_unit} return x() .(): {v:?}");
+        assert!(
+            matches!(v, Verdict::Dead),
+            "per_unit={per_unit} return x() .(): {v:?}"
+        );
     }
 }
 

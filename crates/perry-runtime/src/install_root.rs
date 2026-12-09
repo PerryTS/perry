@@ -175,7 +175,10 @@ mod tests {
     #[test]
     fn unmarked_text_is_returned_as_is() {
         let here = unmarked_text_is_returned_as_is as *const u8;
-        assert!(matches!(resolve("/srv/app/main.js", here), Cow::Borrowed(_)));
+        assert!(matches!(
+            resolve("/srv/app/main.js", here),
+            Cow::Borrowed(_)
+        ));
     }
 
     #[test]

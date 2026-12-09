@@ -35,9 +35,18 @@ fn witness_proven(pf: &ProgramFacts) -> bool {
 #[test]
 fn deleted_key_keeps_native_chain() {
     let cases = [
-        ("(() => { const a: any = [1, 2]; delete a[0]; return a; })()", "v instanceof Array"),
-        ("(() => { const d: any = new Date(0); d.z = 1; delete d.z; return d; })()", "v instanceof Date"),
-        ("(() => { const e: any = new Error(\"m\"); delete e.stack; return e; })()", "v instanceof Error"),
+        (
+            "(() => { const a: any = [1, 2]; delete a[0]; return a; })()",
+            "v instanceof Array",
+        ),
+        (
+            "(() => { const d: any = new Date(0); d.z = 1; delete d.z; return d; })()",
+            "v instanceof Date",
+        ),
+        (
+            "(() => { const e: any = new Error(\"m\"); delete e.stack; return e; })()",
+            "v instanceof Error",
+        ),
     ];
     let bad: Vec<_> = cases
         .iter()

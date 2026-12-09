@@ -34,8 +34,16 @@ fn iterating_a_buffer_runs_no_method() {
         let y = site(&pf, "y");
         // The one object receiver is Q; a nullish TypeError arm of `o.m(b)`'s
         // read may sit beside it, named but not an object receiver.
-        let objects: Vec<_> = y.receivers.iter().filter(|r| !r.starts_with("primitive:")).collect();
-        assert!(!y.top && objects == ["t.ts:Q"], "{buffer}\n{}", pf.dump_text());
+        let objects: Vec<_> = y
+            .receivers
+            .iter()
+            .filter(|r| !r.starts_with("primitive:"))
+            .collect();
+        assert!(
+            !y.top && objects == ["t.ts:Q"],
+            "{buffer}\n{}",
+            pf.dump_text()
+        );
         // A DataView loop also binds a symbol primitive (no family): that
         // site stays `No`, outside this fix.
         if !buffer.starts_with("new DataView") {

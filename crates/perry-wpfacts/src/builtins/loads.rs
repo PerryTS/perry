@@ -187,9 +187,17 @@ pub(super) fn family_member(
         // The collection table describes several prototypes. OrdinaryGet
         // reaches null for a sibling's key (e.g. Set.get). Own fields and
         // program writes to the prototype are supplied by the caller.
-        Some(_) if fam == Family::Collection && realm_chain_start(what).is_some_and(|start| {
-            matches!(members::realm_chain_find(start, &name), members::RealmFind::Absent)
-        }) => m.add_prim(dst, prim::UNDEF),
+        Some(_)
+            if fam == Family::Collection
+                && realm_chain_start(what).is_some_and(|start| {
+                    matches!(
+                        members::realm_chain_find(start, &name),
+                        members::RealmFind::Absent
+                    )
+                }) =>
+        {
+            m.add_prim(dst, prim::UNDEF)
+        }
         // An accessor of the realm (a getter the model lists as a method):
         // the getter's result, never the getter or a method.
         Some(Mem::Fn) if realm_accessor(m, fam, what, &name) => {
@@ -309,7 +317,10 @@ fn wrap_proto_on() -> bool {
 /// primitive's builtin prototype by its own token (`builtin_proto_tok`).
 fn wrapper_proto_tok(m: &mut Model, p: &str) -> Tok {
     let ns = p.strip_suffix(".prototype").and_then(super::ns_by_name);
-    match ns.filter(|ns| *ns != BuiltinNs::Object).and_then(|ns| builtin_proto_tok(m, ns)) {
+    match ns
+        .filter(|ns| *ns != BuiltinNs::Object)
+        .and_then(|ns| builtin_proto_tok(m, ns))
+    {
         Some(t) => t,
         None => m.tok(TokKind::ObjectProto),
     }
@@ -329,12 +340,7 @@ pub(crate) fn family_proto_tok(m: &mut Model, fam: Family, what: Option<&str>) -
     }
     match fam {
         Family::Object => return None,
-        Family::Box
-            if !matches!(
-                what.map(members::box_chain),
-                Some(members::BoxChain::Array)
-            ) =>
-        {
+        Family::Box if !matches!(what.map(members::box_chain), Some(members::BoxChain::Array)) => {
             return None
         }
         _ => {}
@@ -566,11 +572,16 @@ fn realm_chain_load(
                 // An inherited data property holds the function declared on its
                 // actual holder, including aliases. Ordinary receiver and
                 // prototype stores still reach the load through its field edges.
-                if let Some(identity) = m.declarations.named(holder.name, m)
+                if let Some(identity) = m
+                    .declarations
+                    .named(holder.name, m)
                     .and_then(|h| m.declarations.property(h, name, m))
                     .and_then(|property| property.native)
                 {
-                    let f = m.tok(TokKind::BuiltinFn(Native::Member { identity, holder: None }));
+                    let f = m.tok(TokKind::BuiltinFn(Native::Member {
+                        identity,
+                        holder: None,
+                    }));
                     m.add_tok(dst, f);
                     return true;
                 }
@@ -996,7 +1007,9 @@ pub(super) fn descriptor_key_matches(
     if let Some(name) = p.key.strip_prefix("@for:") {
         return m.key_may_name_str(key, &format!("{}{name}", crate::model::SF_PREFIX));
     }
-    p.key.strip_prefix("@@").is_some_and(|s| m.key_may_name_str(key, &format!("{WK_PREFIX}{s}")))
+    p.key
+        .strip_prefix("@@")
+        .is_some_and(|s| m.key_may_name_str(key, &format!("{WK_PREFIX}{s}")))
 }
 
 /// Project the holder's own data slots, including the program's later
@@ -1004,7 +1017,9 @@ pub(super) fn descriptor_key_matches(
 /// never invokes it. An unrepresented value keeps the ordinary unknown arm.
 pub(crate) fn prototype_descriptor_data(m: &mut Model, t: Tok, key: Key, dst: NodeId) -> bool {
     use perry_hir::realm_manifest::RealmOwnValue as V;
-    let Some(entry) = descriptor_prototype(m, t) else { return false };
+    let Some(entry) = descriptor_prototype(m, t) else {
+        return false;
+    };
     let mut complete = true;
     for p in entry.own {
         if !descriptor_key_matches(m, key, p) || matches!(p.value, V::Accessor { .. }) {
@@ -1029,8 +1044,12 @@ fn declared_data_value(
         m.add_prim(dst, bits);
         return true;
     }
-    let V::Reference(name) = p.value else { return false };
-    let Some(value) = members::realm_entry(name) else { return false };
+    let V::Reference(name) = p.value else {
+        return false;
+    };
+    let Some(value) = members::realm_entry(name) else {
+        return false;
+    };
     let token = match value.kind {
         K::Prototype => realm_proto_tok(m, value.name),
         K::Function | K::Method | K::Constructor => m.tok(TokKind::BuiltinFn(Native::Member {
@@ -1705,12 +1724,19 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
     }
     if let TokKind::Builtin(BuiltinNs::Module(module)) = m.toks[t as usize] {
         let module = module.strip_prefix("node:").unwrap_or(module);
-        for &(from, property, ctor_module, ctor_member, slot) in perry_realm_table::NAMESPACE_FORWARDS {
+        for &(from, property, ctor_module, ctor_member, slot) in
+            perry_realm_table::NAMESPACE_FORWARDS
+        {
             if from == module && m.key_may_name_str(key, property) {
                 let ns = node_module_ns(ctor_module).expect("forwarded constructor's module");
-                let identity = m.namespace_property(ns, ctor_member)
-                    .and_then(|p| p.native).expect("forwarded constructor's realm identity");
-                let ctor = m.tok(TokKind::BuiltinFn(Native::Member { identity, holder: None }));
+                let identity = m
+                    .namespace_property(ns, ctor_member)
+                    .and_then(|p| p.native)
+                    .expect("forwarded constructor's realm identity");
+                let ctor = m.tok(TokKind::BuiltinFn(Native::Member {
+                    identity,
+                    holder: None,
+                }));
                 let a = m.atom(slot);
                 let value = m.member_value(ctor, Key::Named(a));
                 m.edge(value, dst);
@@ -1950,7 +1976,10 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 let identity = super::effects::native_value("%RequireResolve%")
                     .expect("perry-runtime declares require.resolve at its body")
                     .name;
-                let f = m.tok(TokKind::BuiltinFn(Native::Member { identity, holder: None }));
+                let f = m.tok(TokKind::BuiltinFn(Native::Member {
+                    identity,
+                    holder: None,
+                }));
                 m.add_tok(dst, f);
             }
             _ if hostval_load(m, t, "require", key, name.as_deref(), dst) => {}
@@ -2595,4 +2624,3 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
         TokKind::Proxy(p) => m.proxy_get_into(p, key, NO_NODE, dst),
     }
 }
-

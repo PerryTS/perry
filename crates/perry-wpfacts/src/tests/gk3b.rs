@@ -413,7 +413,11 @@ fn gd_any_key_store_through_top_writes_no_global() {
     ] {
         let src = gd_src(body);
         let pf = facts_mods(&[("main", &src)]);
-        assert!(gd_known(&pf), "{body}: Math is the intrinsic\n{}", pf.dump_text());
+        assert!(
+            gd_known(&pf),
+            "{body}: Math is the intrinsic\n{}",
+            pf.dump_text()
+        );
         let named = body.replace("u[k]", "(globalThis as any)[k]");
         let src = gd_src(&named);
         let pf = facts_mods(&[("main", &src)]);

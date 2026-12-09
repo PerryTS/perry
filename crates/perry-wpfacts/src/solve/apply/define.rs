@@ -214,7 +214,9 @@ impl Model {
                         // the intrinsic's own value beside it. No other key
                         // is written and no accessor is installed (rule D1),
                         // so no any-key write of the prototype (`mark_hard`).
-                        TokKind::NativeProto(..) if data && !crate::solve::numeric_key(&self.atoms[key as usize]) => {
+                        TokKind::NativeProto(..)
+                            if data && !crate::solve::numeric_key(&self.atoms[key as usize]) =>
+                        {
                             self.enum_lost_widen(t);
                             self.virt_revoke(t, Some(key));
                             self.reshape(Some(key));
@@ -397,13 +399,17 @@ impl Model {
                     match self.toks[t as usize] {
                         // A function handed to a reflecting runtime helper:
                         // it may be called back with anything.
-                        TokKind::Func(_, _) if matches!(proto, Protocol::Any | Protocol::Callback) => {
+                        TokKind::Func(_, _)
+                            if matches!(proto, Protocol::Any | Protocol::Callback) =>
+                        {
                             self.escape(t, reason)
                         }
                         // A bound function: the call runs its target's
                         // [[Call]] (`Cons::BoundCall` on the target node);
                         // its other keys are the touch of the bound value.
-                        TokKind::Bound(b) if matches!(proto, Protocol::Any | Protocol::Callback) => {
+                        TokKind::Bound(b)
+                            if matches!(proto, Protocol::Any | Protocol::Callback) =>
+                        {
                             let target = self.bound[b as usize].0;
                             self.bound_call(target, t, reason);
                             self.implicit(t, reason, proto, region);

@@ -63,15 +63,36 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                 if matches!(ns, BuiltinNs::Map | BuiltinNs::WeakMap) {
                     // Entries `[key, value]`: the collection holds both.
                     let ek = m.elem_key();
-                    m.cons(vals, Cons::Load { key: ek, dst: fa, region: m.thrown });
+                    m.cons(
+                        vals,
+                        Cons::Load {
+                            key: ek,
+                            dst: fa,
+                            region: m.thrown,
+                        },
+                    );
                     // AddEntriesFromIterable (24.1.1.2 step 4.f, 24.3.1.1):
                     // the value is Get(entry, "1") of each entry object.
                     let one = Key::Named(m.atom("1"));
                     let mv = m.map_vals(c);
-                    m.cons(vals, Cons::Load { key: one, dst: mv, region: m.thrown });
+                    m.cons(
+                        vals,
+                        Cons::Load {
+                            key: one,
+                            dst: mv,
+                            region: m.thrown,
+                        },
+                    );
                     let zero = Key::Named(m.atom("0"));
                     let mk = m.map_keys(c);
-                    m.cons(vals, Cons::Load { key: zero, dst: mk, region: m.thrown });
+                    m.cons(
+                        vals,
+                        Cons::Load {
+                            key: zero,
+                            dst: mk,
+                            region: m.thrown,
+                        },
+                    );
                 } else {
                     m.edge(vals, fa);
                 }

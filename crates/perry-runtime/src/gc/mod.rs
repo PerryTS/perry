@@ -35,8 +35,8 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-mod types;
 pub(crate) mod mark_state;
+mod types;
 pub use types::*;
 mod byte_store_placement;
 #[cfg(feature = "external-gc")]
@@ -45,18 +45,23 @@ mod external;
 #[cfg(test)]
 pub(crate) use external::test_host::{enter_test_realm, install_test_host, test_creation_realm};
 #[cfg(feature = "external-gc")]
-pub(crate) use external::{host_note_external_bytes, host_active, host_classify, HostClass, host_owns_payload, host_weak_collections_enabled, host_weak_key_is_valid, host_allocate, host_reallocate, host_collect, host_header, host_liveness, host_array_growth_prepare, host_array_growth_transfer};
+pub(crate) use external::{
+    host_active, host_allocate, host_array_growth_prepare, host_array_growth_transfer,
+    host_classify, host_collect, host_header, host_liveness, host_note_external_bytes,
+    host_owns_payload, host_reallocate, host_weak_collections_enabled, host_weak_key_is_valid,
+    HostClass,
+};
 mod json_defer;
 mod policy;
 pub(crate) use json_defer::JsonParseAllocation;
+/// Arms the precise-safepoint poll for owed work (queued native releases).
+pub(crate) use policy::arm_precise_safepoint;
 #[cfg(test)]
 pub(crate) use policy::gc_runtime_safepoint;
 pub(crate) use policy::note_young_leaf_born_old;
 /// The one writer of `GC_SAFEPOINT_PENDING` — it also keeps the poll's global
 /// arming shadow in step. See `gc/poll_arm.rs`.
 pub(crate) use policy::set_safepoint_pending;
-/// Arms the precise-safepoint poll for owed work (queued native releases).
-pub(crate) use policy::arm_precise_safepoint;
 #[cfg(test)]
 pub(crate) use policy::young_generation_holds_a_nursery;
 pub use policy::*;
@@ -86,11 +91,11 @@ pub use idle_reclaim::{
     idle_reclaim_attempts, idle_reclaim_backoff_shift, idle_reclaim_completions,
     idle_reclaim_elapsed_starts, idle_reclaim_enabled_from_value, idle_reclaim_freed_bytes,
     idle_reclaim_old_reclaimed_bytes, idle_reclaim_park_owed_starts, idle_reclaim_post_purges,
-    idle_reclaim_productive,
-    idle_reclaim_slices, idle_reclaim_start_blocked, idle_reclaim_work_capped, idle_reclaim_yields,
-    IDLE_RECLAIM_MAX_BACKOFF_SHIFT, IDLE_RECLAIM_MAX_WORK_MS_PER_SECOND,
-    IDLE_RECLAIM_MIN_INTERVAL_MS, IDLE_RECLAIM_PRODUCTIVE_MIN_BYTES, IDLE_RECLAIM_PRODUCTIVE_PCT,
-    IDLE_RECLAIM_QUIET_MS, IDLE_RECLAIM_REARM_MS, IDLE_RECLAIM_SLICE_US,
+    idle_reclaim_productive, idle_reclaim_slices, idle_reclaim_start_blocked,
+    idle_reclaim_work_capped, idle_reclaim_yields, IDLE_RECLAIM_MAX_BACKOFF_SHIFT,
+    IDLE_RECLAIM_MAX_WORK_MS_PER_SECOND, IDLE_RECLAIM_MIN_INTERVAL_MS,
+    IDLE_RECLAIM_PRODUCTIVE_MIN_BYTES, IDLE_RECLAIM_PRODUCTIVE_PCT, IDLE_RECLAIM_QUIET_MS,
+    IDLE_RECLAIM_REARM_MS, IDLE_RECLAIM_SLICE_US,
 };
 pub(crate) use idle_reclaim::{park_hook as idle_reclaim_park_hook, ParkVerdict};
 pub(crate) mod diagnostic_hooks;
@@ -229,8 +234,8 @@ pub(crate) use dead_owner::{
 mod old_free;
 use old_free::*;
 pub(crate) use old_free::{
-    old_free_bytes, old_free_filter_range, old_free_take, old_free_take_promoted,
-    old_free_take_collecting_holder,
+    old_free_bytes, old_free_filter_range, old_free_take, old_free_take_collecting_holder,
+    old_free_take_promoted,
 };
 mod tenuring;
 use tenuring::*;
@@ -356,7 +361,9 @@ pub fn native_payload_test_collect_full() {
 
 pub(super) fn gc_collect_minor_with_trigger(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
     #[cfg(feature = "external-gc")]
-    if let Some(outcome) = host_collect() { return outcome; }
+    if let Some(outcome) = host_collect() {
+        return outcome;
+    }
 
     // Build the stack-map index if it is still owed. This is the chokepoint:
     // every collection funnels through one of these three entries, and here
@@ -407,7 +414,9 @@ pub(super) enum FallbackMoves {
 /// the caller a collection that cannot compact — the #6946 argument).
 pub(super) fn gc_collect_compacting_minor(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
     #[cfg(feature = "external-gc")]
-    if let Some(outcome) = host_collect() { return outcome; }
+    if let Some(outcome) = host_collect() {
+        return outcome;
+    }
 
     roots::ensure_stack_maps_built();
     diagnostic_hooks::before_collection();
@@ -443,7 +452,9 @@ pub(super) enum FullEscalation {
 /// collection the knob promises rather than a full sweep that moves nothing.
 pub(super) fn gc_collect_forced_evacuating_minor(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
     #[cfg(feature = "external-gc")]
-    if let Some(outcome) = host_collect() { return outcome; }
+    if let Some(outcome) = host_collect() {
+        return outcome;
+    }
 
     // Build the stack-map index if it is still owed. This is the chokepoint:
     // every collection funnels through one of these three entries, and here
@@ -974,7 +985,9 @@ pub(crate) fn test_collect_synchronous_full_trace() {
 
 fn gc_collect_full_mark_sweep_with_trigger(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
     #[cfg(feature = "external-gc")]
-    if let Some(outcome) = host_collect() { return outcome; }
+    if let Some(outcome) = host_collect() {
+        return outcome;
+    }
 
     crate::snap_funnel!(Gc);
     // Build the stack-map index if it is still owed. This is the chokepoint:
@@ -1504,7 +1517,9 @@ pub fn gc_init() {
     // All scanner registration above is shared with host heaps. Their typed
     // allocation callbacks do not use the standalone inline allocator cursor.
     #[cfg(feature = "external-gc")]
-    if host_active() { return; }
+    if host_active() {
+        return;
+    }
     // Establish ThreadHeap before generated code on this thread can read its
     // exported allocator cursor. Worker agents enter through gc_init too.
     crate::arena::js_inline_arena_state();

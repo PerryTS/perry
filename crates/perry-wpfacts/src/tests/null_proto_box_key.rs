@@ -49,7 +49,9 @@ fn a_value_stored_on_the_groups_object_is_read() {
     for b in uses() {
         let b = format!("if (m) m.groups[k] = external();\n{b}");
         // `external` (undeclared) is the unseen module's.
-        let src = unseen(&format!("{PRE}\nconst o: any = new Svc();\n{b}\nconsole.log(g(o));\n"));
+        let src = unseen(&format!(
+            "{PRE}\nconst o: any = new Svc();\n{b}\nconsole.log(g(o));\n"
+        ));
         let pf = facts(&src);
         assert!(matches!(site(&pf, "marker").verdict, Verdict::No(_)), "{b}");
     }

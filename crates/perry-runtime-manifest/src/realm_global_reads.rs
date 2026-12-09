@@ -61,7 +61,10 @@ struct Spec {
     module_arg: Option<usize>,
 }
 
-const GLOBAL_READS: Spec = Spec { readers: READERS, module_arg: None };
+const GLOBAL_READS: Spec = Spec {
+    readers: READERS,
+    module_arg: None,
+};
 
 /// PROCON5 (owner 2026-11-24 RTREAD, extended to the host objects the realm
 /// declares): the members of a native-module namespace (`console`, `util`,
@@ -77,9 +80,14 @@ const GLOBAL_READS: Spec = Spec { readers: READERS, module_arg: None };
 /// (owner 2026-11-23: the runtime acts on a handed value per its builtin
 /// contract), so it names no run-time member (`GlobalReads::handed`).
 /// Each name is `module.key`.
-const NAMESPACE_READERS: &[(&str, usize)] =
-    &[("js_native_module_property_by_name", 2), ("native_module_property_by_name_impl", 2)];
-const NAMESPACE_READS: Spec = Spec { readers: NAMESPACE_READERS, module_arg: Some(0) };
+const NAMESPACE_READERS: &[(&str, usize)] = &[
+    ("js_native_module_property_by_name", 2),
+    ("native_module_property_by_name_impl", 2),
+];
+const NAMESPACE_READS: Spec = Spec {
+    readers: NAMESPACE_READERS,
+    module_arg: Some(0),
+};
 
 struct Param {
     name: String,
@@ -180,8 +188,12 @@ fn skipped(ts: &[Token<'_>]) -> Vec<(usize, usize)> {
             i = end + 1;
             continue;
         }
-        if ts[i].text == "use" && (i == 0 || matches!(ts[i - 1].text, ";" | "}" | "{" | "]" | "pub" | ")")) {
-            let end = (i..ts.len()).find(|&j| ts[j].text == ";").unwrap_or(ts.len() - 1);
+        if ts[i].text == "use"
+            && (i == 0 || matches!(ts[i - 1].text, ";" | "}" | "{" | "]" | "pub" | ")"))
+        {
+            let end = (i..ts.len())
+                .find(|&j| ts[j].text == ";")
+                .unwrap_or(ts.len() - 1);
             out.push((i, end));
             i = end + 1;
             continue;
@@ -212,16 +224,25 @@ fn functions(file: usize, ts: &[Token<'_>], skip: &[(usize, usize)], out: &mut V
         let Some(open) = (after..ts.len()).find(|&j| ts[j].text == "(") else {
             continue;
         };
-        let Some(pclose) = close(ts, open) else { continue };
+        let Some(pclose) = close(ts, open) else {
+            continue;
+        };
         let mut params = Vec::new();
         for (a, b) in split0(ts, open + 1, pclose, ",") {
-            let Some(colon) = (a..b).find(|&j| ts[j].text == ":") else { continue };
+            let Some(colon) = (a..b).find(|&j| ts[j].text == ":") else {
+                continue;
+            };
             let p = ts[colon - 1].text;
             if p == "self" {
                 continue;
             }
-            let value = ts[colon + 1..b].iter().any(|t| VALUE_TYPES.contains(&t.text));
-            params.push(Param { name: p.to_string(), value });
+            let value = ts[colon + 1..b]
+                .iter()
+                .any(|t| VALUE_TYPES.contains(&t.text));
+            params.push(Param {
+                name: p.to_string(),
+                value,
+            });
         }
         let Some(bopen) = (pclose..ts.len()).find(|&j| matches!(ts[j].text, "{" | ";")) else {
             continue;
@@ -229,9 +250,19 @@ fn functions(file: usize, ts: &[Token<'_>], skip: &[(usize, usize)], out: &mut V
         if ts[bopen].text == ";" {
             continue;
         }
-        let Some(bclose) = close(ts, bopen) else { continue };
-        let abi = ts[i.saturating_sub(4)..i].iter().any(|t| t.text == "extern");
-        out.push(Func { file, name, params, body: (bopen, bclose), abi });
+        let Some(bclose) = close(ts, bopen) else {
+            continue;
+        };
+        let abi = ts[i.saturating_sub(4)..i]
+            .iter()
+            .any(|t| t.text == "extern");
+        out.push(Func {
+            file,
+            name,
+            params,
+            body: (bopen, bclose),
+            abi,
+        });
     }
 }
 
@@ -294,7 +325,11 @@ impl Kind {
             (x @ Some(_), None) | (None, x @ Some(_)) => x.clone(),
             (None, None) => None,
         };
-        Kind { direct: self.direct || o.direct, guard: self.guard.union(&o.guard).cloned().collect(), derived }
+        Kind {
+            direct: self.direct || o.direct,
+            guard: self.guard.union(&o.guard).cloned().collect(),
+            derived,
+        }
     }
     /// The names a caller selects with an argument of value `lits`, and
     /// whether some path names one the extraction cannot know.
@@ -334,13 +369,25 @@ struct Cx<'s> {
     by_name: BTreeMap<String, Vec<usize>>,
 }
 
-const DIVERGE: &[&str] = &["unreachable", "panic", "return", "continue", "break", "todo", "unimplemented"];
+const DIVERGE: &[&str] = &[
+    "unreachable",
+    "panic",
+    "return",
+    "continue",
+    "break",
+    "todo",
+    "unimplemented",
+];
 
 impl<'s> Cx<'s> {
     fn line(&self, file: usize, i: usize) -> String {
         let src = &self.srcs[file];
         let at = self.toks[file][i].start;
-        format!("{}:{}", src.path.display(), src.text[..at].matches('\n').count() + 1)
+        format!(
+            "{}:{}",
+            src.path.display(),
+            src.text[..at].matches('\n').count() + 1
+        )
     }
 
     fn param(&self, f: usize, id: &str) -> Option<usize> {
@@ -392,7 +439,9 @@ impl<'s> Cx<'s> {
                 continue;
             }
             let Some(mc) = close(ts, m + 2) else { continue };
-            let Some(args) = arguments(ts, m + 2) else { continue };
+            let Some(args) = arguments(ts, m + 2) else {
+                continue;
+            };
             if args.len() != 2 {
                 continue;
             }
@@ -401,7 +450,10 @@ impl<'s> Cx<'s> {
                 None
             } else if ts[s0].text == "(" && close(ts, s0) == Some(s1 - 1) {
                 let elems = split0(ts, s0 + 1, s1 - 1, ",");
-                match elems.iter().position(|&(a, b)| b == a + 1 && ts[a].text == id) {
+                match elems
+                    .iter()
+                    .position(|&(a, b)| b == a + 1 && ts[a].text == id)
+                {
                     Some(k) => Some((k, elems.len())),
                     None => continue,
                 }
@@ -441,13 +493,18 @@ impl<'s> Cx<'s> {
                 continue;
             }
             // The guarded region: the `if` block or the arm's value.
-            let Some(stop) = find0(ts, mc + 1, b1, |t| matches!(t, "{" | "=>" | "||" | ";" | ",")) else {
+            let Some(stop) = find0(ts, mc + 1, b1, |t| {
+                matches!(t, "{" | "=>" | "||" | ";" | ",")
+            }) else {
                 continue;
             };
             let region = match ts[stop].text {
                 "{" => (stop, close(ts, stop)?),
                 "=>" if ts[stop + 1].text == "{" => (stop + 1, close(ts, stop + 1)?),
-                "=>" => (stop + 1, find0(ts, stop + 1, b1, |t| t == ",").unwrap_or(b1)),
+                "=>" => (
+                    stop + 1,
+                    find0(ts, stop + 1, b1, |t| t == ",").unwrap_or(b1),
+                ),
                 _ => continue,
             };
             if region.0 < at && at < region.1 {
@@ -488,7 +545,10 @@ impl<'s> Cx<'s> {
         let t = &ts[a];
         if b == a + 1 {
             if let Some(s) = &t.string {
-                return Some(Val { lits: [s.clone()].into(), ..Val::default() });
+                return Some(Val {
+                    lits: [s.clone()].into(),
+                    ..Val::default()
+                });
             }
             let id = t.text;
             if id == "None" {
@@ -502,21 +562,38 @@ impl<'s> Cx<'s> {
                     return None;
                 }
                 if let Some(lits) = self.guard(f, a, id) {
-                    return Some(Val { lits, deps: [p].into(), guard: true, ..Val::default() });
+                    return Some(Val {
+                        lits,
+                        deps: [p].into(),
+                        guard: true,
+                        ..Val::default()
+                    });
                 }
-                return Some(Val { direct: Some(p), ..Val::default() });
+                return Some(Val {
+                    direct: Some(p),
+                    ..Val::default()
+                });
             }
             if self.fs[f].abi && id.chars().all(|c| c.is_ascii_uppercase() || c == '_') {
-                return Some(Val { abi_static: true, ..Val::default() });
+                return Some(Val {
+                    abi_static: true,
+                    ..Val::default()
+                });
             }
             return None;
         }
         // A field of a parameter: the parameter selects it.
         if b == a + 3 && ts[a + 1].text == "." {
             let p = self.param(f, t.text)?;
-            return (!self.fs[f].params[p].value).then(|| Val { deps: [p].into(), ..Val::default() });
+            return (!self.fs[f].params[p].value).then(|| Val {
+                deps: [p].into(),
+                ..Val::default()
+            });
         }
-        if matches!(t.text, "Some" | "Ok") && ts[a + 1].text == "(" && close(ts, a + 1) == Some(b - 1) {
+        if matches!(t.text, "Some" | "Ok")
+            && ts[a + 1].text == "("
+            && close(ts, a + 1) == Some(b - 1)
+        {
             return self.eval(f, a + 2, b - 1, seen);
         }
         if t.text == "unsafe" && ts[a + 1].text == "{" && close(ts, a + 1) == Some(b - 1) {
@@ -530,26 +607,39 @@ impl<'s> Cx<'s> {
             if close(ts, open) != Some(b - 1) {
                 return None;
             }
-            let mut v = Val { deps: self.deps(f, a + 1, open), ..Val::default() };
+            let mut v = Val {
+                deps: self.deps(f, a + 1, open),
+                ..Val::default()
+            };
             let mut k = open + 1;
             while let Some(arrow) = find0(ts, k, b - 1, |t| t == "=>") {
                 let (x, y) = if ts[arrow + 1].text == "{" {
                     let c = close(ts, arrow + 1)?;
                     (arrow + 1, c + 1)
                 } else {
-                    (arrow + 1, find0(ts, arrow + 1, b - 1, |t| t == ",").unwrap_or(b - 1))
+                    (
+                        arrow + 1,
+                        find0(ts, arrow + 1, b - 1, |t| t == ",").unwrap_or(b - 1),
+                    )
                 };
                 if !DIVERGE.contains(&ts[x].text) {
                     v = v.join(self.eval(f, x, y, seen)?);
                 }
-                k = if y < b - 1 && ts[y].text == "," { y + 1 } else { y };
+                k = if y < b - 1 && ts[y].text == "," {
+                    y + 1
+                } else {
+                    y
+                };
             }
             return Some(v);
         }
         if t.text == "if" {
             let open = find0(ts, a + 1, b, |t| t == "{")?;
             let c = close(ts, open)?;
-            let mut v = Val { deps: self.deps(f, a + 1, open), ..Val::default() };
+            let mut v = Val {
+                deps: self.deps(f, a + 1, open),
+                ..Val::default()
+            };
             v = v.join(self.block(f, open, c, seen)?);
             if c + 1 >= b || ts[c + 1].text != "else" {
                 return None;
@@ -566,14 +656,20 @@ impl<'s> Cx<'s> {
                 if (j - a) % 2 == 1 {
                     ts[j].text == "::"
                 } else {
-                    ts[j].text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                    ts[j]
+                        .text
+                        .starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
                 }
             });
             if !path_ok || (open - a) % 2 == 0 {
                 return None;
             }
             let lits = self.returns(&ts[open - 1].text.to_string(), seen)?;
-            return Some(Val { lits, deps: self.deps(f, open + 1, b - 1), ..Val::default() });
+            return Some(Val {
+                lits,
+                deps: self.deps(f, open + 1, b - 1),
+                ..Val::default()
+            });
         }
         None
     }
@@ -591,7 +687,10 @@ impl<'s> Cx<'s> {
                 return None;
             }
             let kw = ts[start].text;
-            if !matches!(kw, "if" | "match" | "for" | "while" | "loop" | "unsafe" | "{") {
+            if !matches!(
+                kw,
+                "if" | "match" | "for" | "while" | "loop" | "unsafe" | "{"
+            ) {
                 break;
             }
             let mut end = if kw == "{" {
@@ -702,7 +801,8 @@ fn sources(runtime_src: &Path) -> Result<Vec<Src>, String> {
     let srcs: Vec<Src> = paths
         .into_iter()
         .map(|path| {
-            let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let text =
+                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             println!("cargo:rerun-if-changed={}", path.display());
             Ok(Src { path, text })
         })
@@ -751,7 +851,13 @@ fn extract(srcs: &[Src], spec: &Spec) -> Result<GlobalReads, String> {
     for (k, f) in fs.iter().enumerate() {
         by_name.entry(f.name.clone()).or_default().push(k);
     }
-    let cx = Cx { srcs, toks, fs, owners, by_name };
+    let cx = Cx {
+        srcs,
+        toks,
+        fs,
+        owners,
+        by_name,
+    };
     let (toks, fs, owners) = (&cx.toks, &cx.fs, &cx.owners);
     // References of each function name: the function they occur in (None:
     // outside every body, a table or static).
@@ -773,7 +879,8 @@ fn extract(srcs: &[Src], spec: &Spec) -> Result<GlobalReads, String> {
             .filter(|(n, r)| {
                 !setup.contains(*n)
                     && !r.is_empty()
-                    && r.iter().all(|o| o.is_some_and(|o| setup.contains(fs[o].name.as_str())))
+                    && r.iter()
+                        .all(|o| o.is_some_and(|o| setup.contains(fs[o].name.as_str())))
             })
             .map(|(n, _)| *n)
             .collect();
@@ -792,7 +899,19 @@ fn extract(srcs: &[Src], spec: &Spec) -> Result<GlobalReads, String> {
     let mut readers: BTreeMap<String, (usize, Kind, Module)> = spec
         .readers
         .iter()
-        .map(|&(n, i)| (n.to_string(), (i, Kind { direct: true, ..Kind::default() }, base_module.clone())))
+        .map(|&(n, i)| {
+            (
+                n.to_string(),
+                (
+                    i,
+                    Kind {
+                        direct: true,
+                        ..Kind::default()
+                    },
+                    base_module.clone(),
+                ),
+            )
+        })
         .collect();
     let mut work: Vec<String> = readers.keys().cloned().collect();
     let mut done = BTreeSet::new();
@@ -825,7 +944,10 @@ fn extract(srcs: &[Src], spec: &Spec) -> Result<GlobalReads, String> {
                     }
                 }
                 let Some(o) = owners[k][i] else {
-                    errors.push(format!("{}: reader `{r}` outside a function", cx.line(k, i)));
+                    errors.push(format!(
+                        "{}: reader `{r}` outside a function",
+                        cx.line(k, i)
+                    ));
                     continue;
                 };
                 let f = &fs[o];
@@ -848,10 +970,27 @@ fn extract(srcs: &[Src], spec: &Spec) -> Result<GlobalReads, String> {
                             // callers are scanned.
                             continue;
                         }
-                        let v = args.as_ref().and_then(|a| a.get(*m).copied()).and_then(|(a, b)| cx.eval(o, a, b, &mut Vec::new()));
+                        let v = args
+                            .as_ref()
+                            .and_then(|a| a.get(*m).copied())
+                            .and_then(|(a, b)| cx.eval(o, a, b, &mut Vec::new()));
                         match v {
-                            Some(v) if v.direct.is_none() && v.deps.is_empty() && !v.abi_static && !v.lits.is_empty() => Module::Lits(v.lits),
-                            Some(v) if v.deps.is_empty() && !v.abi_static && v.direct.is_some() && !f.abi => Module::Param(v.direct.unwrap()),
+                            Some(v)
+                                if v.direct.is_none()
+                                    && v.deps.is_empty()
+                                    && !v.abi_static
+                                    && !v.lits.is_empty() =>
+                            {
+                                Module::Lits(v.lits)
+                            }
+                            Some(v)
+                                if v.deps.is_empty()
+                                    && !v.abi_static
+                                    && v.direct.is_some()
+                                    && !f.abi =>
+                            {
+                                Module::Param(v.direct.unwrap())
+                            }
                             _ => {
                                 // The module of a value the runtime holds.
                                 out.handed.insert(f.name.clone());
@@ -870,12 +1009,16 @@ fn extract(srcs: &[Src], spec: &Spec) -> Result<GlobalReads, String> {
                 let val = arg.and_then(|(a, b)| {
                     cx.eval(o, a, b, &mut Vec::new()).or_else(|| {
                         let deps = cx.deps_deep(o, a, b, 0);
-                        (!deps.is_empty()).then(|| Val { deps, ..Val::default() })
+                        (!deps.is_empty()).then(|| Val {
+                            deps,
+                            ..Val::default()
+                        })
                     })
                 });
                 let carried = kind.clone();
                 let module_here = module.clone();
-                let fail = |out: &mut GlobalReads, errors: &mut Vec<String>| match &module_here {
+                let fail = |out: &mut GlobalReads, errors: &mut Vec<String>| {
+                    match &module_here {
                     // A member of a module the runtime names, under a key
                     // the extraction cannot name: any member of it (`*`).
                     Module::Lits(ms) => {
@@ -887,48 +1030,69 @@ fn extract(srcs: &[Src], spec: &Spec) -> Result<GlobalReads, String> {
                         "{}: cannot name the global `{r}` reads (a literal, a value selected by literals, or a parameter)",
                         cx.line(k, i)
                     )),
+                }
                 };
-                let name_here = |out: &mut GlobalReads, errors: &mut Vec<String>, lits: &BTreeSet<String>| {
-                    let (names, unknown) = carried.names(lits);
-                    if unknown {
-                        fail(out, errors);
-                    }
-                    let full: Vec<String> = match &module_here {
-                        Module::None => names.into_iter().collect(),
-                        Module::Lits(ms) => ms.iter().flat_map(|m| names.iter().map(move |n| format!("{m}.{n}"))).collect(),
-                        Module::Param(_) => {
-                            errors.push(format!("{}: the module is a parameter, the member is not", cx.line(k, i)));
-                            Vec::new()
+                let name_here =
+                    |out: &mut GlobalReads, errors: &mut Vec<String>, lits: &BTreeSet<String>| {
+                        let (names, unknown) = carried.names(lits);
+                        if unknown {
+                            fail(out, errors);
+                        }
+                        let full: Vec<String> = match &module_here {
+                            Module::None => names.into_iter().collect(),
+                            Module::Lits(ms) => ms
+                                .iter()
+                                .flat_map(|m| names.iter().map(move |n| format!("{m}.{n}")))
+                                .collect(),
+                            Module::Param(_) => {
+                                errors.push(format!(
+                                    "{}: the module is a parameter, the member is not",
+                                    cx.line(k, i)
+                                ));
+                                Vec::new()
+                            }
+                        };
+                        for n in full {
+                            out.names.entry(n).or_default().insert(cx.line(k, i));
                         }
                     };
-                    for n in full {
-                        out.names.entry(n).or_default().insert(cx.line(k, i));
-                    }
-                };
                 // In an extern ABI entry, a name computed from any parameter
                 // (a JS value too: `console[k]`'s key) is compiled code's
                 // pick (B).
-                if val.is_none() && f.abi && arg.is_some_and(|(a, b)| !cx.params_deep(o, a, b, 0).is_empty()) {
+                if val.is_none()
+                    && f.abi
+                    && arg.is_some_and(|(a, b)| !cx.params_deep(o, a, b, 0).is_empty())
+                {
                     abi(&mut out, f, carried.all().as_ref());
                     continue;
                 }
                 let Some(v) = val else {
                     // The caller picks a value the extraction cannot read.
                     match carried.all() {
-                        Some(l) if !carried.direct && carried.guard.is_empty() => name_here(&mut out, &mut errors, &l),
+                        Some(l) if !carried.direct && carried.guard.is_empty() => {
+                            name_here(&mut out, &mut errors, &l)
+                        }
                         _ => fail(&mut out, &mut errors),
                     }
                     continue;
                 };
                 if v.abi_static || (f.abi && (v.direct.is_some() || !v.deps.is_empty())) {
                     // Compiled code picks the name through this entry (B).
-                    let lits = carried.all().or_else(|| (!v.lits.is_empty()).then(|| v.lits.clone()));
+                    let lits = carried
+                        .all()
+                        .or_else(|| (!v.lits.is_empty()).then(|| v.lits.clone()));
                     abi(&mut out, f, lits.as_ref());
                     continue;
                 }
-                let dep = v.direct.or_else(|| (v.deps.len() == 1).then(|| *v.deps.iter().next().unwrap()));
+                let dep = v
+                    .direct
+                    .or_else(|| (v.deps.len() == 1).then(|| *v.deps.iter().next().unwrap()));
                 if v.deps.len() > 1 || (v.direct.is_some() && !v.deps.is_empty()) {
-                    errors.push(format!("{}: `{}` selects the global by two parameters", cx.line(k, i), f.name));
+                    errors.push(format!(
+                        "{}: `{}` selects the global by two parameters",
+                        cx.line(k, i),
+                        f.name
+                    ));
                     continue;
                 }
                 let Some(p) = dep else {
@@ -946,7 +1110,11 @@ fn extract(srcs: &[Src], spec: &Spec) -> Result<GlobalReads, String> {
                         guard.extend(v.lits.iter().cloned());
                     }
                     guard.extend(v.lits.intersection(&carried.guard).cloned());
-                    Kind { direct: false, guard, derived: carried.derived.clone() }
+                    Kind {
+                        direct: false,
+                        guard,
+                        derived: carried.derived.clone(),
+                    }
                 } else {
                     // `p` selects the value: every name its paths can be.
                     let (names, unknown) = carried.names(&v.lits);
@@ -957,20 +1125,33 @@ fn extract(srcs: &[Src], spec: &Spec) -> Result<GlobalReads, String> {
                         l.extend(carried.guard.iter().cloned());
                         Some(l)
                     };
-                    Kind { derived: Some(derived), ..Kind::default() }
+                    Kind {
+                        derived: Some(derived),
+                        ..Kind::default()
+                    }
                 };
                 let (merged, module) = match readers.get(&f.name) {
                     None => (new_kind, module_here),
                     Some((q, _, _)) if *q != p => {
-                        errors.push(format!("{}: `{}` reads two parameters", cx.line(k, i), f.name));
+                        errors.push(format!(
+                            "{}: `{}` reads two parameters",
+                            cx.line(k, i),
+                            f.name
+                        ));
                         continue;
                     }
                     Some((_, old, old_m)) => {
                         let m = match (old_m, &module_here) {
                             (a, b) if a == b => a.clone(),
-                            (Module::Lits(a), Module::Lits(b)) => Module::Lits(a.union(b).cloned().collect()),
+                            (Module::Lits(a), Module::Lits(b)) => {
+                                Module::Lits(a.union(b).cloned().collect())
+                            }
                             _ => {
-                                errors.push(format!("{}: `{}` reads modules two ways", cx.line(k, i), f.name));
+                                errors.push(format!(
+                                    "{}: `{}` reads modules two ways",
+                                    cx.line(k, i),
+                                    f.name
+                                ));
                                 continue;
                             }
                         };
@@ -993,7 +1174,10 @@ fn extract(srcs: &[Src], spec: &Spec) -> Result<GlobalReads, String> {
             let defs = &cx.by_name[&r];
             if defs.iter().all(|&g| generated.contains(&fs[g].file)) {
                 let carried = readers[&r].1.all();
-                let e = out.abi_readers.entry(format!("{r} (generated callers)")).or_default();
+                let e = out
+                    .abi_readers
+                    .entry(format!("{r} (generated callers)"))
+                    .or_default();
                 match carried {
                     Some(l) => e.extend(l),
                     None => {
@@ -1001,7 +1185,9 @@ fn extract(srcs: &[Src], spec: &Spec) -> Result<GlobalReads, String> {
                     }
                 }
             } else {
-                errors.push(format!("runtime reader `{r}` has no call site in the scanned runtime"));
+                errors.push(format!(
+                    "runtime reader `{r}` has no call site in the scanned runtime"
+                ));
             }
         }
     }
@@ -1026,7 +1212,10 @@ mod tests {
     fn run(files: &[(&str, &str)]) -> Result<GlobalReads, String> {
         let srcs: Vec<Src> = files
             .iter()
-            .map(|(p, t)| Src { path: PathBuf::from(p), text: t.to_string() })
+            .map(|(p, t)| Src {
+                path: PathBuf::from(p),
+                text: t.to_string(),
+            })
             .collect();
         read_sources(&srcs)
     }
@@ -1044,7 +1233,17 @@ mod tests {
         );
         let r = run(&[("x.rs", &src)]).unwrap();
         let names: Vec<&str> = r.names.keys().map(String::as_str).collect();
-        assert_eq!(names, ["Buffer", "Date", "MessageChannel", "MessagePort", "Temporal", "WebAssembly"]);
+        assert_eq!(
+            names,
+            [
+                "Buffer",
+                "Date",
+                "MessageChannel",
+                "MessagePort",
+                "Temporal",
+                "WebAssembly"
+            ]
+        );
     }
 
     #[test]
@@ -1102,17 +1301,30 @@ mod tests {
              unsafe fn vt_get(obj: *const u8, key_ptr: *const u8) -> f64 { let module_name = name_of(obj); non_own(&module_name, key_ptr, 3) }\n\
              fn sys(v: f64) { let n = lookup(v); unsafe { util_member(n); } }\n\
              #[unsafe(no_mangle)] pub extern \"C\" fn js_console_method_by_value(key: f64) -> f64 { let name = content(key); unsafe { js_native_module_property_by_name(b\"console\".as_ptr(), 7, name.as_ptr(), name.len()) } }\n";
-        let srcs = vec![Src { path: PathBuf::from("x.rs"), text: src.to_string() }];
+        let srcs = vec![Src {
+            path: PathBuf::from("x.rs"),
+            text: src.to_string(),
+        }];
         let r = extract(&srcs, &NAMESPACE_READS).unwrap();
-        assert_eq!(r.names.keys().collect::<Vec<_>>(), ["fs.constants", "util.*", "util.format"]);
+        assert_eq!(
+            r.names.keys().collect::<Vec<_>>(),
+            ["fs.constants", "util.*", "util.format"]
+        );
         assert!(r.handed.contains("vt_get"), "{:?}", r.handed);
-        assert!(r.abi_readers.contains_key("js_console_method_by_value"), "{:?}", r.abi_readers);
+        assert!(
+            r.abi_readers.contains_key("js_console_method_by_value"),
+            "{:?}",
+            r.abi_readers
+        );
     }
 
     #[test]
     fn an_unnameable_read_stops_the_build() {
         let src = format!("{READER}fn a(v: f64) {{ let n = lookup(v); builtin_value_core(n); }}\nfn b() {{ builtin_value_core(\"Temporal\"); }}\n");
         let e = run(&[("x.rs", &src)]).unwrap_err();
-        assert!(e.contains("x.rs:3: cannot name the global `builtin_value_core` reads"), "{e}");
+        assert!(
+            e.contains("x.rs:3: cannot name the global `builtin_value_core` reads"),
+            "{e}"
+        );
     }
 }

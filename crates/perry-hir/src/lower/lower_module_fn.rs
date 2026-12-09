@@ -222,7 +222,8 @@ fn reflect_script_var_update_expr(
             // then restore the expression result.
             let temp_id = *next_local_id;
             *next_local_id += 1;
-            temp_decls.push(Stmt::Let { lexical: false,
+            temp_decls.push(Stmt::Let {
+                lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: temp_id,
                 name: format!("__perry_script_var_postfix_{temp_id}"),
@@ -1051,7 +1052,8 @@ pub fn lower_module_full_with_browser_context(
                 if module_var_binding_names.contains(&func_name) {
                     ctx.var_hoisted_ids.insert(local_id);
                 }
-                module.init.push(Stmt::Let { lexical: false,
+                module.init.push(Stmt::Let {
+                    lexical: false,
                     byte_offset: fn_decl.function.span.lo.0,
                     id: local_id,
                     name: func_name.clone(),
@@ -1282,7 +1284,8 @@ pub fn lower_module_full_with_browser_context(
                 // in an `undefined` constant and never observes the write.
                 // The nested `Stmt::Let` later reuses this slot via the
                 // redeclaration → LocalSet path in codegen's lower_let.
-                module.init.push(Stmt::Let { lexical: false,
+                module.init.push(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id,
                     name,
@@ -1366,7 +1369,8 @@ pub fn lower_module_full_with_browser_context(
             if matches!(init, Expr::Undefined) {
                 module.annexb_global_undefined_names.push(name.clone());
             }
-            module.init.push(Stmt::Let { lexical: false,
+            module.init.push(Stmt::Let {
+                lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id,
                 name: name.clone(),
@@ -1711,7 +1715,8 @@ pub fn lower_module_full_with_browser_context(
                 if ctx.with_sloppy_implicit_ids.contains_key(id) {
                     with_implicit_unset_let(*id, name.clone())
                 } else {
-                    Stmt::Let { lexical: false,
+                    Stmt::Let {
+                        lexical: false,
                         byte_offset: 0, /*HPOS*/
                         id: *id,
                         name: name.clone(),
@@ -1732,7 +1737,8 @@ pub fn lower_module_full_with_browser_context(
         // rooted in module storage and initialized before source statements.
         module.init.insert(
             0,
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: require_offset,
                 id,
                 name: format!("__perry_import_meta_require_{id}"),

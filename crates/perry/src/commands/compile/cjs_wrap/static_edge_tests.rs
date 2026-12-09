@@ -223,15 +223,29 @@ fn the_require_function_switches_on_the_specifier() {
     let source = wrapped(
         "const { EventEmitter } = require('node:events');\nconst x = require('./x.cjs');\nmodule.exports = [EventEmitter, x];\n",
     );
-    let start = source.find("function require(specifier) {").expect("require function");
-    let end = start + source[start..].find("const __perry_cjs_resolve").expect("resolve after require");
+    let start = source
+        .find("function require(specifier) {")
+        .expect("require function");
+    let end = start
+        + source[start..]
+            .find("const __perry_cjs_resolve")
+            .expect("resolve after require");
     let body = &source[start..end];
     assert!(body.contains("switch (specifier) {"), "{body}");
-    assert!(body.contains("case 'node:events': { return _req_0; }"), "{body}");
-    assert!(body.contains("case \"./x.cjs\": return __perry_require_static_"), "{body}");
+    assert!(
+        body.contains("case 'node:events': { return _req_0; }"),
+        "{body}"
+    );
+    assert!(
+        body.contains("case \"./x.cjs\": return __perry_require_static_"),
+        "{body}"
+    );
     assert!(body.contains("default:"), "{body}");
     // Only the empty-specifier check tests it outside the switch.
     assert_eq!(body.matches("if (specifier ===").count(), 1, "{body}");
     let after_default = &body[body.find("default:").unwrap()..];
-    assert!(after_default.contains("__perry_cjs_require_computed(specifier"), "{body}");
+    assert!(
+        after_default.contains("__perry_cjs_require_computed(specifier"),
+        "{body}"
+    );
 }

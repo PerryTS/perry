@@ -8,7 +8,7 @@
 //! `local_wall_clock_to_utc`) lives in the parent and is reached via
 //! `super::` (a child module can see its ancestor's private items).
 
-use super::{make_utc_ms, time_clip, local_wall_clock_to_utc};
+use super::{local_wall_clock_to_utc, make_utc_ms, time_clip};
 
 /// Parse a date string into a millisecond timestamp (UTC). Returns NaN for
 /// unrecognized input. Implements the well-defined subset of the Date Time

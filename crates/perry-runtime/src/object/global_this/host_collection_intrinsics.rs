@@ -485,17 +485,19 @@ pub extern "C" fn perry_host_collection_constructor_new_v1(
                 false,
             );
         }
-        for (entry, captures_proto) in crate::object::collection_proto_thunks::native_collection_methods()
-            .filter(|(entry, _)| entry.family == family)
+        for (entry, captures_proto) in
+            crate::object::collection_proto_thunks::native_collection_methods()
+                .filter(|(entry, _)| entry.family == family)
         {
-            let method = scope.root_nanbox_f64(super::host_core_intrinsics::factory_function_with_capture(
-                entry.name,
-                entry.info,
-                entry.length,
-                false,
-                function.get_nanbox_u64(),
-                captures_proto.then(|| prototype.get_nanbox_u64()),
-            ));
+            let method =
+                scope.root_nanbox_f64(super::host_core_intrinsics::factory_function_with_capture(
+                    entry.name,
+                    entry.info,
+                    entry.length,
+                    false,
+                    function.get_nanbox_u64(),
+                    captures_proto.then(|| prototype.get_nanbox_u64()),
+                ));
             define_data(
                 prototype.get_nanbox_u64(),
                 entry.name,

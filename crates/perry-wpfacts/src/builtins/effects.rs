@@ -54,8 +54,8 @@ use super::collections::cb_call_spread_in;
 use super::*;
 use crate::pts::FxHashMap;
 use perry_hir::realm_manifest::{
-    RealmCloneOf, RealmEffect, RealmEntry, RealmField, RealmFreshField, RealmFormatArgs, RealmKind, RealmOperand, RealmOwnValue, RealmPrim,
-    RealmProtocol, RealmSlot, RealmSlotRoot, RealmSlotStep,
+    RealmCloneOf, RealmEffect, RealmEntry, RealmField, RealmFormatArgs, RealmFreshField, RealmKind,
+    RealmOperand, RealmOwnValue, RealmPrim, RealmProtocol, RealmSlot, RealmSlotRoot, RealmSlotStep,
 };
 use std::borrow::Cow;
 use std::sync::OnceLock;
@@ -194,12 +194,18 @@ pub(crate) fn construct_layout(identity: &str) -> Option<ConstructLayout> {
                 fields, optional, ..
             } => {
                 for f in fields.iter() {
-                    if matches!(f, RealmFreshField::Accessor { .. }) && !accessors.contains(&f.key()) {
+                    if matches!(f, RealmFreshField::Accessor { .. })
+                        && !accessors.contains(&f.key())
+                    {
                         accessors.push(f.key());
                     }
                 }
                 let own: Vec<_> = fields.iter().map(RealmFreshField::key).collect();
-                let sure = own.iter().copied().filter(|k| !optional.iter().any(|o| o == k)).collect();
+                let sure = own
+                    .iter()
+                    .copied()
+                    .filter(|k| !optional.iter().any(|o| o == k))
+                    .collect();
                 (own, sure)
             }
             _ => (Vec::new(), Vec::new()),
@@ -289,14 +295,22 @@ fn result_need(effects: &[RealmEffect], ctor: bool) -> u32 {
             } => elems
                 .iter()
                 .map(operand)
-                .chain(fields.iter().filter_map(RealmFreshField::data).chain(slots.iter()).map(|f| operand(&f.value)))
+                .chain(
+                    fields
+                        .iter()
+                        .filter_map(RealmFreshField::data)
+                        .chain(slots.iter())
+                        .map(|f| operand(&f.value)),
+                )
                 .fold(0, |a, b| a | b),
             RealmOperand::Promise { value, reject } => value
                 .iter()
                 .chain(reject.iter())
                 .map(|v| operand(v))
                 .fold(0, |a, b| a | b),
-            RealmOperand::Species { of, args, elems, .. } => {
+            RealmOperand::Species {
+                of, args, elems, ..
+            } => {
                 slot(of)
                     | args
                         .iter()
@@ -304,7 +318,9 @@ fn result_need(effects: &[RealmEffect], ctor: bool) -> u32 {
                         .chain(elems.iter().map(slot))
                         .fold(0, |a, b| a | b)
             }
-            RealmOperand::Array { items: us, .. } | RealmOperand::Union(us) | RealmOperand::Or(us) => us.iter().map(operand).fold(0, |a, b| a | b),
+            RealmOperand::Array { items: us, .. }
+            | RealmOperand::Union(us)
+            | RealmOperand::Or(us) => us.iter().map(operand).fold(0, |a, b| a | b),
             _ => ALL,
         }
     }
@@ -327,9 +343,10 @@ fn declares_result(effects: &[RealmEffect]) -> bool {
 
 fn names_root(effects: &[RealmEffect], root: RealmSlotRoot) -> bool {
     let slot = |s: &RealmSlot| {
-        s.root == root || s.steps.iter().any(|st| {
-            matches!(st, RealmSlotStep::FieldArg(i) if root == RealmSlotRoot::Arg(*i))
-        })
+        s.root == root
+            || s.steps.iter().any(
+                |st| matches!(st, RealmSlotStep::FieldArg(i) if root == RealmSlotRoot::Arg(*i)),
+            )
     };
     effects
         .iter()
@@ -353,7 +370,8 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
             } => {
                 elems.iter().any(|e| operand(e, slot, this_tok))
                     || fields
-                        .iter().filter_map(RealmFreshField::data)
+                        .iter()
+                        .filter_map(RealmFreshField::data)
                         .chain(slots.iter())
                         .any(|f| operand(&f.value, slot, this_tok))
             }
@@ -363,13 +381,17 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
                 .any(|v| operand(v, slot, this_tok)),
             RealmOperand::Native(_) | RealmOperand::Namespace(_) => false,
             // A species slot names `this` (`interpretable`).
-            RealmOperand::Species { of, args, elems, .. } => {
+            RealmOperand::Species {
+                of, args, elems, ..
+            } => {
                 this_tok
                     || slot(of)
                     || args.iter().any(|a| operand(a, slot, this_tok))
                     || elems.iter().any(slot)
             }
-            RealmOperand::Array { items: us, .. } | RealmOperand::Union(us) | RealmOperand::Or(us) => us.iter().any(|u| operand(u, slot, this_tok)),
+            RealmOperand::Array { items: us, .. }
+            | RealmOperand::Union(us)
+            | RealmOperand::Or(us) => us.iter().any(|u| operand(u, slot, this_tok)),
             // BoundFunctionCreate binds the receiver.
             RealmOperand::Bound => this_tok,
             RealmOperand::Json
@@ -379,9 +401,7 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
             | RealmOperand::Clone(RealmCloneOf::Any(_)) => false,
             RealmOperand::Is { slot: s, .. }
             | RealmOperand::Spread(s)
-            | RealmOperand::Clone(RealmCloneOf::Slot(s)) => {
-                slot(s)
-            }
+            | RealmOperand::Clone(RealmCloneOf::Slot(s)) => slot(s),
             // The tag argument `arg` (HOSTSURF §1.4.4).
             RealmOperand::FreshByTag { arg, .. } => slot(&RealmSlot {
                 root: RealmSlotRoot::Arg(*arg),
@@ -399,9 +419,15 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
     match e {
         RealmEffect::Choose(block) => block.iter().any(|e| effect_names(e, slot, this_tok)),
         RealmEffect::Bind(o) | RealmEffect::Yield(o) => operand(o),
-        RealmEffect::SameObject { left, right } | RealmEffect::StrictEqual { left, right } | RealmEffect::GreaterThan { left, right } => slot(left) || slot(right),
-        RealmEffect::IsInteger { slot: s, .. } | RealmEffect::NumericStep { slot: s, .. } => slot(s),
-        RealmEffect::When { effects, .. } => effects.iter().any(|e| effect_names(e, slot, this_tok)),
+        RealmEffect::SameObject { left, right }
+        | RealmEffect::StrictEqual { left, right }
+        | RealmEffect::GreaterThan { left, right } => slot(left) || slot(right),
+        RealmEffect::IsInteger { slot: s, .. } | RealmEffect::NumericStep { slot: s, .. } => {
+            slot(s)
+        }
+        RealmEffect::When { effects, .. } => {
+            effects.iter().any(|e| effect_names(e, slot, this_tok))
+        }
         RealmEffect::GetOnce(s) => slot(s),
         RealmEffect::Reads(ss) => ss.iter().any(slot),
         RealmEffect::UtilFormat(RealmFormatArgs::Rest(rest)) => slot(&RealmSlot {
@@ -409,9 +435,9 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
             steps: Cow::Borrowed(&[]),
         }),
         RealmEffect::Coerce { slot: s, .. } => slot(s),
-        RealmEffect::Calls { callee, this, args, .. } => {
-            slot(callee) || operand(this) || args.iter().any(operand)
-        }
+        RealmEffect::Calls {
+            callee, this, args, ..
+        } => slot(callee) || operand(this) || args.iter().any(operand),
         RealmEffect::Stores { src, dst, .. } => operand(src) || slot(dst),
         RealmEffect::SetsProto { obj, proto } => slot(obj) || slot(proto),
         RealmEffect::Escapes(s)
@@ -440,7 +466,9 @@ fn set_data(s: &RealmSlot) -> bool {
 /// `species(this, ...)` (made from the token).
 fn token_dependent(e: &RealmEffect) -> bool {
     let elems = |s: &RealmSlot| {
-        set_data(s) || (s.root == RealmSlotRoot::This && matches!(s.steps.first(), Some(RealmSlotStep::Elems)))
+        set_data(s)
+            || (s.root == RealmSlotRoot::This
+                && matches!(s.steps.first(), Some(RealmSlotStep::Elems)))
     };
     fn returns_this(o: &RealmOperand) -> bool {
         match o {
@@ -458,7 +486,8 @@ fn token_dependent(e: &RealmEffect) -> bool {
                 && !matches!(
                     dst.steps.last(),
                     Some(
-                        RealmSlotStep::Field(_) | RealmSlotStep::FieldSymbol(_)
+                        RealmSlotStep::Field(_)
+                            | RealmSlotStep::FieldSymbol(_)
                             | RealmSlotStep::FieldArg(_)
                             | RealmSlotStep::Internal(_)
                             | RealmSlotStep::StrKey
@@ -516,7 +545,10 @@ pub(crate) fn declared_receiver_method(identity: &str) -> Option<&'static RealmE
         return names_this(e.effects).then_some(e);
     }
     if let Some(&entry) = index().2.get(identity) {
-        return (interpretable(entry.effects) && names_this(entry.effects) && !names_callee(entry.effects)).then_some(entry);
+        return (interpretable(entry.effects)
+            && names_this(entry.effects)
+            && !names_callee(entry.effects))
+        .then_some(entry);
     }
     let (owner, key) = identity.rsplit_once('.')?;
     if key.starts_with('<') {
@@ -562,7 +594,9 @@ pub(crate) fn declared_initializer(identity: &str) -> Option<&'static RealmEntry
 }
 
 pub(crate) fn run_initializer(m: &mut Model, entry: &'static RealmEntry, call: CallId, inst: Tok) {
-    run_some(m, entry, Some(inst), None, None, call, None, &|e| !matches!(e, RealmEffect::Returns(_)));
+    run_some(m, entry, Some(inst), None, None, call, None, &|e| {
+        !matches!(e, RealmEffect::Returns(_))
+    });
 }
 
 /// The declaration of getter `key` of `proto` (`AbortController.prototype`,
@@ -646,13 +680,22 @@ pub(super) fn declared_setter(proto: &str, key: &str) -> Option<&'static RealmEn
     e.effects
         .iter()
         .all(|f| match f {
-            RealmEffect::Stores { src: RealmOperand::Slot(src), dst, .. } => {
+            RealmEffect::Stores {
+                src: RealmOperand::Slot(src),
+                dst,
+                ..
+            } => {
                 src.root == RealmSlotRoot::Arg(0)
                     && src.steps.is_empty()
                     && dst.root == RealmSlotRoot::This
                     && !dst.steps.is_empty()
                     && dst.steps.iter().all(|st| {
-                        matches!(st, RealmSlotStep::Field(_) | RealmSlotStep::FieldSymbol(_) | RealmSlotStep::Internal(_))
+                        matches!(
+                            st,
+                            RealmSlotStep::Field(_)
+                                | RealmSlotStep::FieldSymbol(_)
+                                | RealmSlotStep::Internal(_)
+                        )
                     })
             }
             RealmEffect::Returns(RealmOperand::Prim(_)) => true,
@@ -680,7 +723,14 @@ pub(super) fn setter_store(m: &mut Model, e: &'static RealmEntry, t: Tok, src: N
         for st in inner {
             let key = step_key(m, st);
             let next = m.node_l("native-set");
-            m.cons(at, Cons::Load { key, dst: next, region: m.thrown });
+            m.cons(
+                at,
+                Cons::Load {
+                    key,
+                    dst: next,
+                    region: m.thrown,
+                },
+            );
             at = next;
         }
         let key = step_key(m, last);
@@ -737,13 +787,23 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             (s.root, &s.steps[..]),
             (_, [])
                 | (
-                    RealmSlotRoot::This | RealmSlotRoot::Arg(_) | RealmSlotRoot::Callee | RealmSlotRoot::Returned(_) | RealmSlotRoot::Local(_),
+                    RealmSlotRoot::This
+                        | RealmSlotRoot::Arg(_)
+                        | RealmSlotRoot::Callee
+                        | RealmSlotRoot::Returned(_)
+                        | RealmSlotRoot::Local(_),
                     [_, ..]
                 )
         ) || (s.root == RealmSlotRoot::Result
-            && s.steps
-                .iter()
-                .all(|st| matches!(st, RealmSlotStep::Field(_) | RealmSlotStep::FieldSymbol(_) | RealmSlotStep::FieldArg(_) | RealmSlotStep::Internal(_))))
+            && s.steps.iter().all(|st| {
+                matches!(
+                    st,
+                    RealmSlotStep::Field(_)
+                        | RealmSlotStep::FieldSymbol(_)
+                        | RealmSlotStep::FieldArg(_)
+                        | RealmSlotStep::Internal(_)
+                )
+            }))
     }
     fn operand(o: &RealmOperand) -> bool {
         operand_in(o, false)
@@ -766,14 +826,24 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             } => {
                 (match (&proto[..], elems.is_empty(), fields.is_empty()) {
                     (_, true, true) => true,
-                    ("Array.prototype" | "perry-realm:Array.prototype" | "Set.prototype" | "perry-realm:Set.prototype", _, true) => elems.iter().all(operand),
+                    (
+                        "Array.prototype"
+                        | "perry-realm:Array.prototype"
+                        | "Set.prototype"
+                        | "perry-realm:Set.prototype",
+                        _,
+                        true,
+                    ) => elems.iter().all(operand),
                     ("Array.prototype" | "perry-realm:Array.prototype", _, false) => false,
                     // An ordinary object, or another prototype's object
                     // with own data fields (a PerformanceMark's `name`,
                     // `entryType`, `startTime`, `duration`).
                     (_, true, false) => fields.iter().all(|f| match f {
                         RealmFreshField::Data(f) => operand_in(&f.value, true),
-                        RealmFreshField::Accessor { accessor, .. } => accessor.get.iter().chain(&accessor.set)
+                        RealmFreshField::Accessor { accessor, .. } => accessor
+                            .get
+                            .iter()
+                            .chain(&accessor.set)
                             .all(|p| native_value(p).is_some()),
                     }),
                     _ => false,
@@ -796,8 +866,12 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
                 fields.iter().all(|f| operand_in(&f.value, true))
             }
             RealmOperand::Array { items, .. } => items.iter().all(operand),
-            RealmOperand::Union(us) | RealmOperand::Or(us) => us.iter().all(|u| operand_in(u, field)),
-            RealmOperand::Json | RealmOperand::Unknown | RealmOperand::Clone(RealmCloneOf::Any(_)) => true,
+            RealmOperand::Union(us) | RealmOperand::Or(us) => {
+                us.iter().all(|u| operand_in(u, field))
+            }
+            RealmOperand::Json
+            | RealmOperand::Unknown
+            | RealmOperand::Clone(RealmCloneOf::Any(_)) => true,
             // The one runtime Error token: an object of its own template.
             RealmOperand::RuntimeError => true,
             // No value at all: a whole result only (the manifest's check).
@@ -814,15 +888,19 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
         && effects.iter().all(|e| match e {
             RealmEffect::Choose(block) => interpretable(block),
             RealmEffect::Bind(o) | RealmEffect::Yield(o) => operand(o),
-            RealmEffect::SameObject { left, right } | RealmEffect::StrictEqual { left, right } | RealmEffect::GreaterThan { left, right } => slot(left) && slot(right),
-            RealmEffect::IsInteger { slot: s, .. } | RealmEffect::NumericStep { slot: s, .. } => slot(s),
+            RealmEffect::SameObject { left, right }
+            | RealmEffect::StrictEqual { left, right }
+            | RealmEffect::GreaterThan { left, right } => slot(left) && slot(right),
+            RealmEffect::IsInteger { slot: s, .. } | RealmEffect::NumericStep { slot: s, .. } => {
+                slot(s)
+            }
             RealmEffect::When { effects, .. } => interpretable(effects),
             RealmEffect::GetOnce(s) => slot(s),
             RealmEffect::Reads(ss) => ss.iter().all(slot),
             RealmEffect::Coerce { slot: s, .. } => slot(s),
-            RealmEffect::Calls { callee, this, args, .. } => {
-                slot(callee) && operand(this) && args.iter().all(operand)
-            }
+            RealmEffect::Calls {
+                callee, this, args, ..
+            } => slot(callee) && operand(this) && args.iter().all(operand),
             RealmEffect::Stores { src, dst, .. } => operand(src) && slot(dst),
             RealmEffect::SetsProto { obj, proto } => slot(obj) && slot(proto),
             RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh => true,
@@ -833,7 +911,9 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             RealmEffect::Escapes(s) => slot(s),
             RealmEffect::AsyncResource(s) => slot(s),
             RealmEffect::Returns(RealmOperand::Bound) => true,
-            RealmEffect::Returns(RealmOperand::Species { of, args, elems, .. }) => {
+            RealmEffect::Returns(RealmOperand::Species {
+                of, args, elems, ..
+            }) => {
                 of.root == RealmSlotRoot::This
                     && of.steps.is_empty()
                     && args.iter().all(operand)
@@ -964,10 +1044,17 @@ impl Run {
         let mut v = Vals::default();
         match r {
             RealmSlotRoot::This => v.nodes.push(self.recv(m)),
-            RealmSlotRoot::LastArg if self.c.spread.is_empty() => v.nodes.extend(self.c.args.last()),
+            RealmSlotRoot::LastArg if self.c.spread.is_empty() => {
+                v.nodes.extend(self.c.args.last())
+            }
             RealmSlotRoot::LastArg => {
-                let raw = m.spread_view_source.get(&self.call).copied().unwrap_or(self.call);
-                v.nodes.push(m.project_argument(raw, crate::model::ArgumentPosition::Last));
+                let raw = m
+                    .spread_view_source
+                    .get(&self.call)
+                    .copied()
+                    .unwrap_or(self.call);
+                v.nodes
+                    .push(m.project_argument(raw, crate::model::ArgumentPosition::Last));
             }
             // Spread positions are not kept: with a spread argument,
             // argument `i` is a direct argument at index `i` or before, or
@@ -1074,11 +1161,24 @@ impl Run {
             // A field: [[Get]] of the key on each value (a spread list's
             // elements included), which runs its getter with the value as
             // `this`.
-            (r, [st @ (RealmSlotStep::Field(_) | RealmSlotStep::FieldSymbol(_) | RealmSlotStep::Internal(_) | RealmSlotStep::StrKey)]) => {
+            (
+                r,
+                [st @ (RealmSlotStep::Field(_)
+                | RealmSlotStep::FieldSymbol(_)
+                | RealmSlotStep::Internal(_)
+                | RealmSlotStep::StrKey)],
+            ) => {
                 let key = step_key(m, st);
                 let dst = m.node_l("native-get");
                 for n in self.root(m, r).nodes {
-                    m.cons(n, Cons::Load { key, dst, region: m.thrown });
+                    m.cons(
+                        n,
+                        Cons::Load {
+                            key,
+                            dst,
+                            region: m.thrown,
+                        },
+                    );
                 }
                 Vals {
                     nodes: vec![dst],
@@ -1124,15 +1224,26 @@ impl Run {
                         nodes: vec![],
                         spread: vec![n],
                     },
-                    RealmSlotStep::FieldArg(_) | RealmSlotStep::Iterated | RealmSlotStep::OwnValues | RealmSlotStep::Proto => {
+                    RealmSlotStep::FieldArg(_)
+                    | RealmSlotStep::Iterated
+                    | RealmSlotStep::OwnValues
+                    | RealmSlotStep::Proto => {
                         unreachable!("a value step is taken above")
                     }
-                    st @ (RealmSlotStep::Field(_) | RealmSlotStep::FieldSymbol(_)
+                    st @ (RealmSlotStep::Field(_)
+                    | RealmSlotStep::FieldSymbol(_)
                     | RealmSlotStep::Internal(_)
                     | RealmSlotStep::StrKey) => {
                         let key = step_key(m, st);
                         let dst = m.node_l("native-get");
-                        m.cons(n, Cons::Load { key, dst, region: m.thrown });
+                        m.cons(
+                            n,
+                            Cons::Load {
+                                key,
+                                dst,
+                                region: m.thrown,
+                            },
+                        );
                         Vals {
                             nodes: vec![dst],
                             spread: vec![],
@@ -1191,7 +1302,14 @@ impl Run {
         if m.chan_sabotage {
             m.ordinary_channel_reads.insert(dst);
         }
-        m.cons(base, Cons::Load { key, dst, region: m.thrown });
+        m.cons(
+            base,
+            Cons::Load {
+                key,
+                dst,
+                region: m.thrown,
+            },
+        );
         Some(dst)
     }
 
@@ -1232,12 +1350,20 @@ impl Run {
                     nodes: vec![self.proto_of(m, base)],
                     spread: vec![],
                 },
-                st @ (RealmSlotStep::Field(_) | RealmSlotStep::FieldSymbol(_)
+                st @ (RealmSlotStep::Field(_)
+                | RealmSlotStep::FieldSymbol(_)
                 | RealmSlotStep::Internal(_)
                 | RealmSlotStep::StrKey) => {
                     let key = step_key(m, st);
                     let dst = m.node_l("native-get");
-                    m.cons(base, Cons::Load { key, dst, region: m.thrown });
+                    m.cons(
+                        base,
+                        Cons::Load {
+                            key,
+                            dst,
+                            region: m.thrown,
+                        },
+                    );
                     Vals {
                         nodes: vec![dst],
                         spread: vec![],
@@ -1249,7 +1375,10 @@ impl Run {
     }
 
     fn argument_key(&mut self, m: &mut Model, i: u8) -> NodeId {
-        let arg = RealmSlot { root: RealmSlotRoot::Arg(i), steps: Cow::Borrowed(&[]) };
+        let arg = RealmSlot {
+            root: RealmSlotRoot::Arg(i),
+            steps: Cow::Borrowed(&[]),
+        };
         let idx = self.operand(m, &RealmOperand::Slot(arg));
         super::reflect_statics::to_property_key(m, idx);
         idx
@@ -1258,8 +1387,21 @@ impl Run {
     fn load_argument_key(&mut self, m: &mut Model, base: NodeId, i: u8) -> Vals {
         let idx = self.argument_key(m, i);
         let dst = m.node_l("native-get");
-        m.cons(base, Cons::IdxLoad { idx, dst, shape: 0, enumerable: false, kept: false, region: m.thrown });
-        Vals { nodes: vec![dst], spread: vec![] }
+        m.cons(
+            base,
+            Cons::IdxLoad {
+                idx,
+                dst,
+                shape: 0,
+                enumerable: false,
+                kept: false,
+                region: m.thrown,
+            },
+        );
+        Vals {
+            nodes: vec![dst],
+            spread: vec![],
+        }
     }
 
     /// `proto(n)`: ToObject of `n`'s values (ECMA-262 7.1.18: a primitive's
@@ -1282,7 +1424,13 @@ impl Run {
             RealmSlotStep::Iterated => super::collections::iterate(m, self.call, n),
             RealmSlotStep::OwnValues => {
                 let dst = m.node_l("native-own-values");
-                m.cons(n, Cons::OwnValues { dst, region: m.thrown });
+                m.cons(
+                    n,
+                    Cons::OwnValues {
+                        dst,
+                        region: m.thrown,
+                    },
+                );
                 dst
             }
             _ => unreachable!("value_step takes a value step"),
@@ -1384,7 +1532,13 @@ impl Run {
                 m.tok_src(f, "native-fn")
             }
             RealmOperand::Array { site, items } => {
-                let t = super::call_effects::site_births::declared_array(m, self.call, self.name, *site, items.len());
+                let t = super::call_effects::site_births::declared_array(
+                    m,
+                    self.call,
+                    self.name,
+                    *site,
+                    items.len(),
+                );
                 for (i, item) in items.iter().enumerate() {
                     let v = self.operand(m, item);
                     let dst = m.index_slot(t, i as u32);
@@ -1557,7 +1711,9 @@ impl Run {
                 own = true;
                 p
             }
-            Cow::Owned(p) if p == "Array.prototype" || p == "perry-realm:Array.prototype" => "Array",
+            Cow::Owned(p) if p == "Array.prototype" || p == "perry-realm:Array.prototype" => {
+                "Array"
+            }
             Cow::Owned(p) if p == "perry-realm:Object.prototype" => "hostrecord",
             // A provider's prototype (HOSTSURF §2.2): its own entry's name.
             Cow::Owned(p) if crate::host::current().is_some_and(|h| h.entry(p).is_some()) => {
@@ -1622,7 +1778,11 @@ impl Run {
                     let v = self.held(m, &f.value, out);
                     m.edge(v, at);
                 }
-                RealmFreshField::Accessor { accessor, enumerable, .. } => {
+                RealmFreshField::Accessor {
+                    accessor,
+                    enumerable,
+                    ..
+                } => {
                     m.add_accessor_atom(key);
                     for (setter, half) in [(false, &accessor.get), (true, &accessor.set)] {
                         if let Some(path) = half {
@@ -1650,7 +1810,13 @@ impl Run {
                     self.events_field(m, out, at, u);
                 }
             }
-            RealmOperand::Fresh { proto, elems, fields, slots, optional } => {
+            RealmOperand::Fresh {
+                proto,
+                elems,
+                fields,
+                slots,
+                optional,
+            } => {
                 let map = self.fresh(m, proto, elems, fields, optional, false);
                 self.slots(m, map, slots);
                 native_protocol::ee_events_birth(m, self.call, out, map);
@@ -1887,7 +2053,10 @@ impl Run {
             // The call returns no value on any path: it throws (a realm
             // TypeError, THROWN-REALM's), so nothing reaches the result.
             RealmOperand::Never => {}
-            RealmOperand::Integer(_) | RealmOperand::Array { .. } | RealmOperand::Is { .. } | RealmOperand::Global => {
+            RealmOperand::Integer(_)
+            | RealmOperand::Array { .. }
+            | RealmOperand::Is { .. }
+            | RealmOperand::Global => {
                 let n = self.operand(m, o);
                 m.edge(n, self.c.ret);
             }
@@ -1937,7 +2106,9 @@ impl Run {
                         m.arr_copy_len(out, t);
                         out
                     }
-                    None => self.fresh(m, &Cow::Borrowed("Array.prototype"), &elems, &[], &[], true),
+                    None => {
+                        self.fresh(m, &Cow::Borrowed("Array.prototype"), &elems, &[], &[], true)
+                    }
                 };
                 if let Some(t) = self.t {
                     let args = args.iter().map(|a| self.operand(m, a)).collect();
@@ -2019,10 +2190,20 @@ fn flow(m: &mut Model, v: &Vals, dst: NodeId) {
 /// results (`returned(n)`) both halves could name runs whole per token.
 pub(crate) fn run_native(m: &mut Model, entry: &'static RealmEntry, t: Tok, call: CallId) {
     let dependent = entry.effects.iter().any(token_dependent);
-    let calls = entry
-        .effects
-        .iter()
-        .any(|e| matches!(e, RealmEffect::Calls { .. } | RealmEffect::GetOnce(_) | RealmEffect::Choose(_) | RealmEffect::Bind(_) | RealmEffect::SameObject { .. } | RealmEffect::StrictEqual { .. } | RealmEffect::GreaterThan { .. } | RealmEffect::IsInteger { .. } | RealmEffect::NumericStep { .. }));
+    let calls = entry.effects.iter().any(|e| {
+        matches!(
+            e,
+            RealmEffect::Calls { .. }
+                | RealmEffect::GetOnce(_)
+                | RealmEffect::Choose(_)
+                | RealmEffect::Bind(_)
+                | RealmEffect::SameObject { .. }
+                | RealmEffect::StrictEqual { .. }
+                | RealmEffect::GreaterThan { .. }
+                | RealmEffect::IsInteger { .. }
+                | RealmEffect::NumericStep { .. }
+        )
+    });
     if dependent && calls {
         return run(m, entry, Some(t), None, call, None);
     }
@@ -2039,7 +2220,9 @@ pub(crate) fn run_native(m: &mut Model, entry: &'static RealmEntry, t: Tok, call
     };
     m.add_tok(recv, t);
     if made {
-        run_some(m, entry, None, Some(recv), None, call, None, &|e| !token_dependent(e));
+        run_some(m, entry, None, Some(recv), None, call, None, &|e| {
+            !token_dependent(e)
+        });
     }
     if dependent {
         run_some(m, entry, Some(t), None, None, call, None, &token_dependent);
@@ -2091,7 +2274,12 @@ pub(crate) fn run_super_construct(
 /// `this` and `result` the object made, `inst` (a fresh platform object of
 /// `I.prototype` at `call`, or the instance under construction), which is
 /// the call's result.
-pub(crate) fn run_host_construct(m: &mut Model, entry: &'static RealmEntry, call: CallId, inst: Tok) {
+pub(crate) fn run_host_construct(
+    m: &mut Model,
+    entry: &'static RealmEntry,
+    call: CallId,
+    inst: Tok,
+) {
     run(m, entry, Some(inst), None, call, Some(inst));
     ret_tok(m, call, inst);
 }
@@ -2126,7 +2314,17 @@ fn run_some(
     new_target: Option<Tok>,
     pick: &dyn Fn(&RealmEffect) -> bool,
 ) {
-    run_in(m, entry, t, recv, callee, call, new_target, pick, Vec::new())
+    run_in(
+        m,
+        entry,
+        t,
+        recv,
+        callee,
+        call,
+        new_target,
+        pick,
+        Vec::new(),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2182,4 +2380,3 @@ impl DeclaredArm {
         });
     }
 }
-

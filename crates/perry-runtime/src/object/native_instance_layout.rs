@@ -247,7 +247,10 @@ pub(crate) unsafe fn alloc_on_layout(
 ///
 /// # Safety
 /// The registered layout names a node prototype family.
-pub(crate) unsafe fn alloc_for_ordinary_set(proto: f64, layout: *const PerryLayoutDesc) -> Option<*mut ObjectHeader> {
+pub(crate) unsafe fn alloc_for_ordinary_set(
+    proto: f64,
+    layout: *const PerryLayoutDesc,
+) -> Option<*mut ObjectHeader> {
     let identity = crate::object::shapes::identity_prototype_word((*(*layout).proto).serial);
     (identity == proto.to_bits()).then(|| crate::object::layout_desc::perry_alloc_layout(layout))
 }

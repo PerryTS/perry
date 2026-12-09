@@ -6,8 +6,8 @@
 //! `Object.create(Object.getPrototypeOf(r))` of such a result finds no
 //! `emit`: it throws a TypeError and `x` reaches no code (pino `this.emit`
 //! on @pinojs/redact clones). `PERRY_FACTS_STRRX=0`: off.
-use super::*;
 use super::call_shadow::call_of;
+use super::*;
 
 const SRC: &str = r#"class H { v: number; constructor(v: number) { this.v = v; } }
 function clone(v: any) { return Object.create(Object.getPrototypeOf(v)); }

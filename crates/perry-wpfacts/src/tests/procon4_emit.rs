@@ -38,7 +38,8 @@ fn process_emit_calls_the_listeners_with_the_arguments() {
     let pf = facts(src);
     let v = field(tmpl(&pf, "H"), "v");
     assert!(
-        !v.kind.top && v.kind.objs.iter().any(|o| o.ends_with(":V"))
+        !v.kind.top
+            && v.kind.objs.iter().any(|o| o.ends_with(":V"))
             && !v.kind.objs.iter().any(|o| o.ends_with(":Other")),
         "{:?}\n{}",
         v.kind,

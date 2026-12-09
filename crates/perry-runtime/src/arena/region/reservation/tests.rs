@@ -214,12 +214,7 @@ fn owner_classifiers_project_without_remote_snapshots() {
             (HeapSpace::Old, HeapGeneration::Old),
             (HeapSpace::PromotedYoung, HeapGeneration::Old),
         ] {
-            assert!(set_space(
-                base,
-                TWO_UNITS,
-                space,
-                Some(starts as usize)
-            ));
+            assert!(set_space(base, TWO_UNITS, space, Some(starts as usize)));
             SNAPSHOT_READS.store(0, SeqCst);
             for addr in [base, base + ALIGN + 8, base + TWO_UNITS - 1] {
                 assert_eq!(

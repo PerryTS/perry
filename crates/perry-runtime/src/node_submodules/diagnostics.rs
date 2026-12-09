@@ -1319,10 +1319,7 @@ pub(crate) fn run_stores_method_closure(id: i64) -> f64 {
 /// arguments (#3086). The fixed seven-argument `cast7` entrypoint used
 /// previously ignored `position` and dropped extra arguments.
 pub(crate) fn trace_callback_method_closure(id: i64) -> f64 {
-    let c = js_closure_alloc(
-        diagnostics_trace::diag_trace_callback_info(),
-        1,
-    );
+    let c = js_closure_alloc(diagnostics_trace::diag_trace_callback_info(), 1);
     crate::closure::closure_set_capture_word(c, 0, id);
     boxed_ptr(c)
 }
@@ -1546,34 +1543,22 @@ pub(crate) extern "C" fn thunk_diag_tracing_channel(
     set_field_value(
         obj,
         "subscribe",
-        method_closure(
-            diagnostics_trace::diag_trace_subscribe_info(),
-            id,
-        ),
+        method_closure(diagnostics_trace::diag_trace_subscribe_info(), id),
     );
     set_field_value(
         obj,
         "unsubscribe",
-        method_closure(
-            diagnostics_trace::diag_trace_unsubscribe_info(),
-            id,
-        ),
+        method_closure(diagnostics_trace::diag_trace_unsubscribe_info(), id),
     );
     set_field_value(
         obj,
         "traceSync",
-        method_closure(
-            diagnostics_trace::diag_trace_sync_info(),
-            id,
-        ),
+        method_closure(diagnostics_trace::diag_trace_sync_info(), id),
     );
     set_field_value(
         obj,
         "tracePromise",
-        method_closure(
-            diagnostics_trace::diag_trace_promise_info(),
-            id,
-        ),
+        method_closure(diagnostics_trace::diag_trace_promise_info(), id),
     );
     set_field_value(obj, "traceCallback", trace_callback_method_closure(id));
     DIAG_TRACES.with(|m| {

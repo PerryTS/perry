@@ -50,7 +50,8 @@ fn ranges(src: &str) -> HashMap<String, Option<(i64, i64)>> {
 
 fn n_of(src: &str) -> Option<(i64, i64)> {
     let r = ranges(src);
-    *r.get("n").unwrap_or_else(|| panic!("no binding n in {r:?}"))
+    *r.get("n")
+        .unwrap_or_else(|| panic!("no binding n in {r:?}"))
 }
 
 fn admits(r: Option<(i64, i64)>, v: i64) -> bool {

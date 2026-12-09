@@ -137,12 +137,21 @@ fn falsy_left_primitives_stay() {
         if what == "an object or null" {
             // `v` is "s" or `null`: the string's native member, and `null`
             // names the call's TypeError arm (GetV's ToObject throws, 7.3.2).
-            let arms: Vec<_> = pf.sites.iter().filter(|s| s.key == "trim" && s.is_call).collect();
+            let arms: Vec<_> = pf
+                .sites
+                .iter()
+                .filter(|s| s.key == "trim" && s.is_call)
+                .collect();
             assert!(
                 native(&pf, "trim")
-                    && arms.iter().all(|s| s.receivers.iter().any(|r| r == "primitive:null (TypeError)")),
+                    && arms.iter().all(|s| s
+                        .receivers
+                        .iter()
+                        .any(|r| r == "primitive:null (TypeError)")),
                 "{what}: {:?}\n{}",
-                arms.iter().map(|s| (&s.verdict, &s.receivers)).collect::<Vec<_>>(),
+                arms.iter()
+                    .map(|s| (&s.verdict, &s.receivers))
+                    .collect::<Vec<_>>(),
                 pf.dump_text()
             );
             continue;

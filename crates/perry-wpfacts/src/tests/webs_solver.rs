@@ -24,7 +24,9 @@ fn find_let(ss: &[perry_hir::Stmt], name: &str, out: &mut Vec<u32>) {
                 out.push(*id);
             }
         }
-        crate::r#gen::webs::for_child_stmts(s, &mut |c| find_let(std::slice::from_ref(c), name, out));
+        crate::r#gen::webs::for_child_stmts(s, &mut |c| {
+            find_let(std::slice::from_ref(c), name, out)
+        });
     }
 }
 
@@ -54,14 +56,29 @@ fn prims(src: &str, name: &str) -> u16 {
 #[track_caller]
 fn sees(src: &str, name: &str, want: u16) {
     let p = prims(src, name);
-    assert_eq!(p & want, want, "{name} misses a value: prims {}", prim::name(p));
+    assert_eq!(
+        p & want,
+        want,
+        "{name} misses a value: prims {}",
+        prim::name(p)
+    );
 }
 
 #[track_caller]
 fn sees_only(src: &str, name: &str, want: u16, not: u16) {
     let p = prims(src, name);
-    assert_eq!(p & want, want, "{name} misses a value: prims {}", prim::name(p));
-    assert_eq!(p & not, 0, "{name} sees another web's value: prims {}", prim::name(p));
+    assert_eq!(
+        p & want,
+        want,
+        "{name} misses a value: prims {}",
+        prim::name(p)
+    );
+    assert_eq!(
+        p & not,
+        0,
+        "{name} sees another web's value: prims {}",
+        prim::name(p)
+    );
 }
 
 const TAIL: &str = "void (x = null); const z = x; sink(z);";
@@ -236,7 +253,12 @@ fn web_mapped_arguments_excluded() {
        function f(a) { void (a = 1); arguments[0] = 's'; const r = a; sink(r); a = null; const z = a; sink(z); }
        f(true);";
     let p = probe(src, "t.js", "r").prims;
-    assert_eq!(p & (prim::NUM | prim::STR), prim::NUM | prim::STR, "prims {}", prim::name(p));
+    assert_eq!(
+        p & (prim::NUM | prim::STR),
+        prim::NUM | prim::STR,
+        "prims {}",
+        prim::name(p)
+    );
 }
 
 // ── the react-dom-server fixtures ─────────────────────────────────────
@@ -257,7 +279,12 @@ fn rds_render_element_type_read() {
          renderElement({{}}, {{ keyPath: null }}, null, 'div', {{ children: 7, revealOrder: 'forwards' }}, null);\n"
     );
     let p = probe(&src, "t.js", "pr");
-    assert_eq!(p.prims & prim::STR, 0, "the argument reaches: prims {}", prim::name(p.prims));
+    assert_eq!(
+        p.prims & prim::STR,
+        0,
+        "the argument reaches: prims {}",
+        prim::name(p.prims)
+    );
 }
 
 /// getIteratorFn: after `maybeIterable = …` the read sees the method the
@@ -275,7 +302,11 @@ fn rds_get_iterator_fn_read() {
          getIteratorFn(new Box());\n"
     );
     let p = probe(&src, "t.js", "pr");
-    assert!(p.class_ids.is_empty(), "the argument object reaches: classes {:?}", p.class_ids);
+    assert!(
+        p.class_ids.is_empty(),
+        "the argument object reaches: classes {:?}",
+        p.class_ids
+    );
 }
 
 /// renderSuspenseListRows: `i` is a row index, then (`i = rows[n]`) a
@@ -288,12 +319,21 @@ fn rds_suspense_list_rows_index_read() {
     let at = "node = rows[i];";
     assert_eq!(src.matches(at).count(), 2, "two `{at}`");
     let cut = src.rfind(at).unwrap();
-    let src = format!("{}node = rows[probe(i)];{}", &src[..cut], &src[cut + at.len()..]);
+    let src = format!(
+        "{}node = rows[probe(i)];{}",
+        &src[..cut],
+        &src[cut + at.len()..]
+    );
     let src = format!(
         "{src}{PROBE_FN}\
          renderSuspenseListRows({{}}, {{ replay: {{ slots: {{}} }}, keyPath: null }}, null, ['r0', 'r1'], 'forwards');\n\
          renderSuspenseListRows({{}}, {{ replay: null, blockedSegment: {{ children: [], chunks: [] }}, keyPath: null }}, null, ['r0', 'r1'], 'backwards');\n"
     );
     let p = probe(&src, "t.js", "pr");
-    assert_eq!(p.prims & prim::STR, 0, "a row reaches the index: prims {}", prim::name(p.prims));
+    assert_eq!(
+        p.prims & prim::STR,
+        0,
+        "a row reaches the index: prims {}",
+        prim::name(p.prims)
+    );
 }

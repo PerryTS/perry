@@ -472,7 +472,10 @@ pub(crate) mod darwin_tsd {
 /// owner test reads it on its hit path, which must stay a leaf: the address
 /// of a `thread_local!` is a general-dynamic TLS access there, a call to the
 /// register allocator even where the link relaxes it.
-#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 #[inline(always)]
 pub(crate) fn thread_identity() -> usize {
     unsafe extern "llvm-intrinsic" {
@@ -485,7 +488,10 @@ pub(crate) fn thread_identity() -> usize {
 
 /// [`thread_identity`] where the thread pointer has no intrinsic lowering:
 /// the address of existing const TLS storage.
-#[cfg(all(target_os = "linux", not(any(target_arch = "x86_64", target_arch = "aarch64"))))]
+#[cfg(all(
+    target_os = "linux",
+    not(any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 #[inline(always)]
 pub(crate) fn thread_identity() -> usize {
     HOT.with(|cell| cell.get() as usize)

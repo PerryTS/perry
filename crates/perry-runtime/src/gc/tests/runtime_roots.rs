@@ -289,7 +289,8 @@ fn test_forwarding_does_not_disturb_other_flags() {
     unsafe {
         let hdr = header_from_user_ptr(user) as *mut GcHeader;
         // Set a few unrelated flags.
-        (*hdr).gc_flags |= GC_FLAG_TENURED | GC_FLAG_HAS_SURVIVED; crate::gc::mark_state::set_marked(hdr as *mut GcHeader);
+        (*hdr).gc_flags |= GC_FLAG_TENURED | GC_FLAG_HAS_SURVIVED;
+        crate::gc::mark_state::set_marked(hdr as *mut GcHeader);
         let before = (*hdr).gc_flags;
         set_forwarding_address(hdr, old);
         let after = (*hdr).gc_flags;

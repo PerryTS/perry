@@ -469,8 +469,8 @@ pub(crate) fn emit_write_barrier_slot_value_and_generation_tested(
     let generation_idx = ctx.new_block(&format!("{}.barrier.maybe", stem));
     let barrier_idx = ctx.new_block(&format!("{}.barrier", stem));
     let done_idx = ctx.new_block(&format!("{}.barrier.done", stem));
-    let numeric_idx = (store == SlotStore::Overwrite)
-        .then(|| ctx.new_block(&format!("{stem}.satb_numeric")));
+    let numeric_idx =
+        (store == SlotStore::Overwrite).then(|| ctx.new_block(&format!("{stem}.satb_numeric")));
     let generation_label = ctx.block_label(generation_idx);
     let barrier_label = ctx.block_label(barrier_idx);
     let done_label = ctx.block_label(done_idx);
@@ -487,7 +487,14 @@ pub(crate) fn emit_write_barrier_slot_value_and_generation_tested(
         blk.cond_br(&needed, &barrier_label, &done_label);
     }
     if let Some(numeric_idx) = numeric_idx {
-        emit_satb_numeric_arm(ctx, numeric_idx, parent_handle, &barrier_label, &done_label, stem);
+        emit_satb_numeric_arm(
+            ctx,
+            numeric_idx,
+            parent_handle,
+            &barrier_label,
+            &done_label,
+            stem,
+        );
     }
     ctx.current_block = barrier_idx;
     {
@@ -567,7 +574,14 @@ pub(crate) fn emit_satb_numeric_overwrite_barrier(
     let barrier_label = ctx.block_label(barrier_idx);
     let done_label = ctx.block_label(done_idx);
     ctx.block().br(&numeric_label);
-    emit_satb_numeric_arm(ctx, numeric_idx, parent_handle, &barrier_label, &done_label, stem);
+    emit_satb_numeric_arm(
+        ctx,
+        numeric_idx,
+        parent_handle,
+        &barrier_label,
+        &done_label,
+        stem,
+    );
     ctx.current_block = barrier_idx;
     {
         let blk = ctx.block();

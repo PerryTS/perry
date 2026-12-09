@@ -86,8 +86,7 @@ fn unlocked_member_reads_stay_open() {
     let (_, top, r) = reads_top("Object.prototype.constructor");
     assert!(!top, "Object.prototype.constructor: {r}");
     assert_eq!(
-        r,
-        "[\"builtin:Object\", \"t.ts:Svc\"] 0x0 OwnDataOrAbsent",
+        r, "[\"builtin:Object\", \"t.ts:Svc\"] 0x0 OwnDataOrAbsent",
         "Object.prototype.constructor"
     );
 }

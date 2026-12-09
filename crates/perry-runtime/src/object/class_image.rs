@@ -878,7 +878,10 @@ mod catalog_only_image_tests {
             count: 1,
             ..PerryProgramTableV1::EMPTY
         }));
-        assert!(!is_catalog_only_image(PerryLayoutImageV1 { program: seeded, ..runtime }));
+        assert!(!is_catalog_only_image(PerryLayoutImageV1 {
+            program: seeded,
+            ..runtime
+        }));
         assert!(!is_catalog_only_image(PerryLayoutImageV1 {
             family_count: runtime.family_count + 1,
             ..dynamic

@@ -44,11 +44,20 @@ fn sonic_boom_open_sequence_creates_no_unknown_value() {
 #[test]
 fn the_error_code_is_the_runtime_errors_own_primitive() {
     let pf = facts(SONIC);
-    let code = pf.sites.iter().filter(|s| s.key == "code").collect::<Vec<_>>();
+    let code = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == "code")
+        .collect::<Vec<_>>();
     assert!(!code.is_empty(), "{}", pf.dump_text());
     for s in code {
         assert!(!s.top, "{}", pf.dump_text());
-        assert!(s.receivers.iter().any(|r| r.contains("runtime:Error")), "{:?}\n{}", s.receivers, pf.dump_text());
+        assert!(
+            s.receivers.iter().any(|r| r.contains("runtime:Error")),
+            "{:?}\n{}",
+            s.receivers,
+            pf.dump_text()
+        );
     }
     assert!(!field(tmpl(&pf, "P"), "x").readonly, "{}", pf.dump_text());
     assert!(!site(&pf, "toFixed").top, "{}", pf.dump_text());

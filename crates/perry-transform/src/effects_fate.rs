@@ -69,8 +69,8 @@
 
 use std::collections::HashMap;
 
-use perry_hir::types::{FuncId, LocalId};
 use perry_hir::folded_call::{FoldedCall, Receiver};
+use perry_hir::types::{FuncId, LocalId};
 use perry_hir::{Class, CompareOp, Expr, Function, Stmt, UnaryOp};
 
 /// See the module comment.
@@ -438,7 +438,11 @@ impl Fates {
     /// The fates of every unit's functions and classes, solved together
     /// (calls across units are edges of one call graph), with `seeds`: the
     /// declared fates of bodies no unit defines, read as given.
-    pub fn compute_units(units: &[Unit<'_>], proof: &dyn FateProof, seeds: Vec<(FnKey, FnFates)>) -> Self {
+    pub fn compute_units(
+        units: &[Unit<'_>],
+        proof: &dyn FateProof,
+        seeds: Vec<(FnKey, FnFates)>,
+    ) -> Self {
         let mut construction = HashMap::new();
         let mut bodies: Vec<(FnKey, &Function)> = Vec::new();
         let mut literal: std::collections::HashSet<FnKey> = std::collections::HashSet::new();
@@ -458,7 +462,12 @@ impl Fates {
                     bodies.push((fn_key(u.unit, ctor.id), ctor));
                 }
                 bodies.extend(class.methods.iter().map(|m| (fn_key(u.unit, m.id), m)));
-                bodies.extend(class.static_methods.iter().map(|m| (fn_key(u.unit, m.id), m)));
+                bodies.extend(
+                    class
+                        .static_methods
+                        .iter()
+                        .map(|m| (fn_key(u.unit, m.id), m)),
+                );
                 let plain = class.extends.is_none()
                     && class.extends_name.is_none()
                     && class.native_extends.is_none()
@@ -476,8 +485,11 @@ impl Fates {
             by_fn: HashMap::new(),
             construction,
         };
-        let index: HashMap<FnKey, usize> =
-            bodies.iter().enumerate().map(|(i, (k, _))| (*k, i)).collect();
+        let index: HashMap<FnKey, usize> = bodies
+            .iter()
+            .enumerate()
+            .map(|(i, (k, _))| (*k, i))
+            .collect();
         // A second body with one id cannot be told apart from the first.
         if index.len() != bodies.len() {
             return fates;

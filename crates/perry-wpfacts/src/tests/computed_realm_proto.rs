@@ -73,7 +73,11 @@ fn computed_key_reads_the_declared_inherited_methods() {
         let pts = m.nodes[named as usize].pts.to_sorted();
         assert!(!pts.is_empty(), "{name}");
         for t in pts {
-            assert!(m.nodes[computed as usize].pts.contains_tok(t), "{name}: {:?}", m.toks[t as usize]);
+            assert!(
+                m.nodes[computed as usize].pts.contains_tok(t),
+                "{name}: {:?}",
+                m.toks[t as usize]
+            );
         }
     }
 }

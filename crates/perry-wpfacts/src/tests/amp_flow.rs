@@ -11,8 +11,8 @@
 //! every ⊤ creation is recorded, and `record` computes FwdReach from the
 //! seeds over the model's edges (`succ`) and the result rules' dsts.
 use super::*;
-use crate::r#gen::Gen;
 use crate::model::{Cons, Model, NodeId, TOP};
+use crate::r#gen::Gen;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -68,14 +68,21 @@ pub(crate) fn record(g: &Gen) {
         let node = &m.nodes[n as usize];
         let mut next: Vec<NodeId> = node.succ.clone();
         next.extend(node.cons.iter().filter_map(|c| result_dst(m, c)));
-        work.extend(next.into_iter().filter(|&d| (d as usize) < m.nodes.len() && !reach[d as usize]));
+        work.extend(
+            next.into_iter()
+                .filter(|&d| (d as usize) < m.nodes.len() && !reach[d as usize]),
+        );
     }
     let top_nodes_outside = (0..m.nodes.len())
         .filter(|&n| !reach[n] && n as NodeId != m.top_tok_node && m.nodes[n].pts.contains_tok(TOP))
         .count();
     let mut in_reach = BTreeMap::new();
     for s in g.read_sites.iter().chain(g.store_sites.iter()) {
-        let k = (s.byte_offset, m.atoms[s.key as usize].to_string(), s.is_call);
+        let k = (
+            s.byte_offset,
+            m.atoms[s.key as usize].to_string(),
+            s.is_call,
+        );
         let r = (s.recv as usize) < reach.len() && reach[s.recv as usize];
         *in_reach.entry(k).or_insert(false) |= r;
     }
@@ -84,13 +91,29 @@ pub(crate) fn record(g: &Gen) {
     let violations = arrivals
         .iter()
         .filter(|a| a.class != 1)
-        .filter(|a| !(a.class == 2 && a.rule.is_some_and(|(_, c)| result_dst(m, &c) == Some(a.node))))
+        .filter(|a| {
+            !(a.class == 2
+                && a.rule
+                    .is_some_and(|(_, c)| result_dst(m, &c) == Some(a.node)))
+        })
         .map(|a| {
             let rule = a.rule.map_or("-", |(_, c)| c.kind_name());
-            format!("class={} rule={rule} {}:{} {}", a.class, a.at.file(), a.at.line(), a.what)
+            format!(
+                "class={} rule={rule} {}:{} {}",
+                a.class,
+                a.at.file(),
+                a.at.line(),
+                a.what
+            )
         })
         .collect();
-    LAST.with_borrow_mut(|l| *l = Some(Flow { violations, in_reach, top_nodes_outside }));
+    LAST.with_borrow_mut(|l| {
+        *l = Some(Flow {
+            violations,
+            in_reach,
+            top_nodes_outside,
+        })
+    });
 }
 
 fn run(src: &str) -> (ProgramFacts, Flow) {
@@ -170,9 +193,17 @@ fn check(seed: &str) -> (Vec<String>, Vec<String>, Flow) {
 
 fn assert_flow_only(seed: &str) {
     let (_, outside, f) = check(seed);
-    assert!(outside.is_empty(), "{seed}: {} sites changed outside FwdReach(seed): {outside:#?}", outside.len());
+    assert!(
+        outside.is_empty(),
+        "{seed}: {} sites changed outside FwdReach(seed): {outside:#?}",
+        outside.len()
+    );
     let v = violations(&f);
-    assert!(v.is_empty(), "{seed}: {} ⊤ creations other than a result rule: {v:#?}", v.len());
+    assert!(
+        v.is_empty(),
+        "{seed}: {} ⊤ creations other than a result rule: {v:#?}",
+        v.len()
+    );
 }
 
 /// F1: a ⊤ callee given a class instance (open until AMP-RESOLVE resolves
@@ -207,5 +238,9 @@ fn f4_top_call() {
 fn f8_typeof_of_a_computed_global_read() {
     let (changed, _, _) =
         check("const gv = (globalThis as any)[\"x\" + Math.random()];\nconsole.log(typeof gv);");
-    assert!(changed.is_empty(), "the m2 shape changed {} program sites: {changed:#?}", changed.len());
+    assert!(
+        changed.is_empty(),
+        "the m2 shape changed {} program sites: {changed:#?}",
+        changed.len()
+    );
 }

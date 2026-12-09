@@ -100,9 +100,9 @@ mod limits;
 mod linker;
 mod memory;
 mod module;
-mod reftype;
 #[cfg(feature = "perry-native-trace")]
 pub mod perry_native_trace;
+mod reftype;
 mod store;
 mod table;
 mod value;
@@ -112,29 +112,11 @@ mod core {
     #[cfg(feature = "simd")]
     pub use wasmi_core::simd;
     pub use wasmi_core::{
-        hint,
-        wasm,
-        DecodeUntypedSlice,
-        ElementSegment as CoreElementSegment,
-        EncodeUntypedSlice,
-        Fuel,
-        FuelCostsProvider,
-        FuncType as CoreFuncType,
-        Global as CoreGlobal,
-        IndexType,
-        LimiterError,
-        Memory as CoreMemory,
-        MemoryType as CoreMemoryType,
-        MemoryTypeBuilder as CoreMemoryTypeBuilder,
-        ReadAs,
-        ResourceLimiterRef,
-        Table as CoreTable,
-        TableType as CoreTableType,
-        Typed,
-        TypedVal,
-        UntypedError,
-        UntypedVal,
-        WriteAs,
+        hint, wasm, DecodeUntypedSlice, ElementSegment as CoreElementSegment, EncodeUntypedSlice,
+        Fuel, FuelCostsProvider, FuncType as CoreFuncType, Global as CoreGlobal, IndexType,
+        LimiterError, Memory as CoreMemory, MemoryType as CoreMemoryType,
+        MemoryTypeBuilder as CoreMemoryTypeBuilder, ReadAs, ResourceLimiterRef, Table as CoreTable,
+        TableType as CoreTableType, Typed, TypedVal, UntypedError, UntypedVal, WriteAs,
     };
 }
 
@@ -161,29 +143,13 @@ pub mod errors {
 
 pub use self::{
     engine::{
-        CompilationMode,
-        Config,
-        EnforcedLimits,
-        Engine,
-        EngineWeak,
-        ResumableCall,
-        ResumableCallHostTrap,
-        ResumableCallOutOfFuel,
-        TypedResumableCall,
-        TypedResumableCallHostTrap,
-        TypedResumableCallOutOfFuel,
+        CompilationMode, Config, EnforcedLimits, Engine, EngineWeak, ResumableCall,
+        ResumableCallHostTrap, ResumableCallOutOfFuel, TypedResumableCall,
+        TypedResumableCallHostTrap, TypedResumableCallOutOfFuel,
     },
     error::Error,
     func::{
-        Caller,
-        Func,
-        FuncType,
-        IntoFunc,
-        TypedFunc,
-        WasmParams,
-        WasmResults,
-        WasmRet,
-        WasmTy,
+        Caller, Func, FuncType, IntoFunc, TypedFunc, WasmParams, WasmResults, WasmRet, WasmTy,
         WasmTyList,
     },
     global::Global,
@@ -192,14 +158,8 @@ pub use self::{
     linker::Linker,
     memory::{Memory, MemoryType, MemoryTypeBuilder},
     module::{
-        CustomSection,
-        CustomSectionsIter,
-        ExportType,
-        ImportType,
-        Module,
-        ModuleExportsIter,
-        ModuleImportsIter,
-        Read,
+        CustomSection, CustomSectionsIter, ExportType, ImportType, Module, ModuleExportsIter,
+        ModuleImportsIter, Read,
     },
     reftype::{ExternRef, Ref},
     store::{AsContext, AsContextMut, CallHook, Store, StoreContext, StoreContextMut},
@@ -214,6 +174,6 @@ use self::{
     store::Stored,
     table::{ElementSegment, ElementSegmentIdx, TableIdx},
 };
+pub use wasmi_core::{GlobalType, Mutability, ResourceLimiter, TrapCode, ValType, F32, F64, V128};
 #[cfg(feature = "perry-native-memory")]
 pub use wasmi_core::{NativeMemoryLease, NativeMemoryObserver};
-pub use wasmi_core::{GlobalType, Mutability, ResourceLimiter, TrapCode, ValType, F32, F64, V128};

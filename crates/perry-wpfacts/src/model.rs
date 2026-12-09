@@ -232,7 +232,10 @@ pub mod guard {
             NOT_CALLABLE => p::ALL,
             // A primitive right-hand side throws (InstanceofOperator step
             // 1): it selects no false side.
-            NOT_BUFFER_CTOR | NOT_SHARED_BUFFER_CTOR | NOT_ERROR_CTOR | NOT_ARRAY_CTOR
+            NOT_BUFFER_CTOR
+            | NOT_SHARED_BUFFER_CTOR
+            | NOT_ERROR_CTOR
+            | NOT_ARRAY_CTOR
             | NOT_DATE_CTOR => 0,
             // ECMA-262 7.2.16 IsStrictlyEqual with a Boolean constant: only
             // that Boolean is (`IS_*`); every other value is not (`NOT_*`).
@@ -257,7 +260,13 @@ pub mod guard {
     pub fn objects(test: u8) -> bool {
         matches!(
             test,
-            NOT_UNDEF | NOT_NULLISH | TRUTHY | NOT_STR | NOT_FALSE | NOT_TRUE | NOT_NULL
+            NOT_UNDEF
+                | NOT_NULLISH
+                | TRUTHY
+                | NOT_STR
+                | NOT_FALSE
+                | NOT_TRUE
+                | NOT_NULL
                 | NOT_SYMBOL
         )
     }
@@ -928,7 +937,11 @@ pub enum OwnCopy {
     /// value is the descriptor of its key; a Get of the key returns `got`
     /// (the descriptors' values, and what their getters return called with
     /// `this` = the objects of node `this`).
-    Define { o: NodeId, got: NodeId, this: NodeId },
+    Define {
+        o: NodeId,
+        got: NodeId,
+        this: NodeId,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -1001,9 +1014,14 @@ impl CallSite {
     /// An explicit operand may move right when an earlier spread yields.
     /// Synthesized lists without provenance admit every such shift.
     pub fn has_shifted_args(&self) -> bool {
-        !self.args.is_empty() && !self.spread.is_empty() && self.spread_pos.is_none()
+        !self.args.is_empty()
+            && !self.spread.is_empty()
+            && self.spread_pos.is_none()
             && (self.ordered_spreads.is_empty()
-                || self.ordered_spreads.iter().any(|op| op.before < self.args.len()))
+                || self
+                    .ordered_spreads
+                    .iter()
+                    .any(|op| op.before < self.args.len()))
     }
 
     /// Argument position `i` as a builtin model reads it (ECMA-262 13.3.8.1
@@ -1706,7 +1724,8 @@ pub const WK_HAS_INSTANCE: &str = "@@__perry_wk_hasInstance";
 pub const WK_TO_STRING_TAG: &str = "@@__perry_wk_toStringTag";
 /// The ordered lookups of ToPrimitive followed by Object.prototype.toString.
 /// ObjTagProbe uses each position to interpret its result.
-pub(crate) const OBJECT_TAG_KEYS: [&str; 4] = [WK_TO_PRIMITIVE, "toString", "valueOf", WK_TO_STRING_TAG];
+pub(crate) const OBJECT_TAG_KEYS: [&str; 4] =
+    [WK_TO_PRIMITIVE, "toString", "valueOf", WK_TO_STRING_TAG];
 /// A class's `[util.inspect.custom]()` as HIR names it (perry-hir
 /// lower_decl/class_members.rs); the formatter calls it by that name
 /// (`class_method_slot_target`, perry-runtime builtins/formatting.rs).
@@ -1721,8 +1740,8 @@ pub enum GuardWake {
 }
 
 mod node_constraints;
-pub use node_constraints::NodeConstraints;
 pub use cons::*;
+pub use node_constraints::NodeConstraints;
 pub mod range;
 pub use range::{Iv, RangeOp, Rg};
 

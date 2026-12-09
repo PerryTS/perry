@@ -24,10 +24,7 @@ fn a_prototype_change_writes_no_own_field() {
         let k = v(&src);
         eprintln!("{name} {k:?}");
         assert!(
-            !k.top
-                && k.funcs == 0
-                && k.builtin_objs == 0
-                && k.prims & crate::model::prim::STR == 0,
+            !k.top && k.funcs == 0 && k.builtin_objs == 0 && k.prims & crate::model::prim::STR == 0,
             "{name} {k:?}"
         );
     }

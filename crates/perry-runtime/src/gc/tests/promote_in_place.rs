@@ -14,13 +14,12 @@
 
 use super::super::promote_in_place::{
     clear_young_survival_for_tests, first_cycle_promotion_holds_up, note_untraced_promotion,
-    parse_promote_in_place, promoted_dead_bytes_since_full, seed_promoted_dead_bytes_for_tests,
-    old_holes_take_a_nursery_with, seed_untraced_promoted_bytes_for_tests,
-    seed_young_survival_for_tests, should_attempt_first_cycle_promotion,
-    test_set_old_holes_bytes, untraced_promotion_budget_bytes,
-    untraced_promotion_budget_with, InPlacePromotionTestGuard, PROMOTED_DEAD_BUDGET_BYTES,
-    PROMOTE_SURVIVAL_THRESHOLD_PERMILLE, UNTRACED_PROMOTION_BUDGET_BYTES,
-    UNTRACED_PROMOTION_SURVIVAL_PERMILLE,
+    old_holes_take_a_nursery_with, parse_promote_in_place, promoted_dead_bytes_since_full,
+    seed_promoted_dead_bytes_for_tests, seed_untraced_promoted_bytes_for_tests,
+    seed_young_survival_for_tests, should_attempt_first_cycle_promotion, test_set_old_holes_bytes,
+    untraced_promotion_budget_bytes, untraced_promotion_budget_with, InPlacePromotionTestGuard,
+    PROMOTED_DEAD_BUDGET_BYTES, PROMOTE_SURVIVAL_THRESHOLD_PERMILLE,
+    UNTRACED_PROMOTION_BUDGET_BYTES, UNTRACED_PROMOTION_SURVIVAL_PERMILLE,
 };
 use super::super::*;
 use super::support::*;
@@ -304,7 +303,10 @@ fn a_stationary_fully_live_predictor_still_charges_implied_dead_bytes() {
 #[test]
 #[cfg(target_pointer_width = "64")]
 fn the_untraced_promotion_budget_is_fixed_and_scales_to_the_heap_budget() {
-    assert_eq!(untraced_promotion_budget_with(None), UNTRACED_PROMOTION_BUDGET_BYTES);
+    assert_eq!(
+        untraced_promotion_budget_with(None),
+        UNTRACED_PROMOTION_BUDGET_BYTES
+    );
     let budget = 64 * 1024 * 1024;
     assert_eq!(
         untraced_promotion_budget_with(Some(budget)),
@@ -796,8 +798,14 @@ fn a_rolled_back_first_cycle_attempt_keeps_the_old_slots_bit() {
     );
     assert!(!trace.copying_nursery.in_place_promotion);
     let after = (unsafe { *fields } & POINTER_MASK) as usize;
-    assert_ne!(after, child, "the old slot must be rewritten to the survivor's new address");
-    assert!(crate::arena::pointer_in_nursery(after), "the survivor was evacuated, still young");
+    assert_ne!(
+        after, child,
+        "the old slot must be rewritten to the survivor's new address"
+    );
+    assert!(
+        crate::arena::pointer_in_nursery(after),
+        "the survivor was evacuated, still young"
+    );
     assert!(
         crate::arena::remembered_slot_is_set(fields as usize),
         "the slot still names a young child: its bit stays"
@@ -1248,7 +1256,10 @@ fn the_cycle_ending_an_untraced_run_evacuates_when_it_cannot_roll_back() {
     // A young large array, rooted: the measuring cycle's rollback precondition fails.
     let big = crate::array::js_array_alloc(200_000);
     js_shadow_slot_set(0, ptr_bits(big as usize));
-    assert!(crate::arena::young_large_in_use_bytes() > 0, "fixture: a young large object");
+    assert!(
+        crate::arena::young_large_in_use_bytes() > 0,
+        "fixture: a young large object"
+    );
     young_churn(256, 1024);
     let old_before = crate::arena::old_gen_in_use_bytes();
     let second = collect_minor_trace(GcTriggerKind::Direct);

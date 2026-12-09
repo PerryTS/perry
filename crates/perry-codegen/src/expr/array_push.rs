@@ -1734,7 +1734,8 @@ mod receiver_order_tests {
             params: Vec::new(),
             return_type: Type::Any,
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 0,
                     name: "a".to_string(),
@@ -1888,7 +1889,8 @@ mod parent_gate_tests {
             params: Vec::new(),
             return_type: Type::Any,
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 0,
                     name: "a".to_string(),

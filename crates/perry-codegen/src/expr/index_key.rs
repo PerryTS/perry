@@ -554,7 +554,8 @@ mod tests {
         };
         let ir = read_ir(
             Expr::LocalGet(4),
-            vec![Stmt::Let { lexical: false,
+            vec![Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 4,
                 name: "c".into(),
@@ -589,7 +590,8 @@ mod tests {
             type_args: vec![],
             byte_offset: 0,
         };
-        let var = |init| Stmt::Let { lexical: false,
+        let var = |init| Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 4,
             name: "c".into(),
@@ -625,7 +627,8 @@ mod tests {
         let ir = read_ir(
             Expr::LocalGet(4),
             vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 4,
                     name: "c".into(),
@@ -677,7 +680,8 @@ mod tests {
         let ir = read_ir(
             Expr::LocalGet(4),
             vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 4,
                     name: "c".into(),
@@ -719,7 +723,8 @@ mod tests {
         };
         let ir = read_ir(
             Expr::LocalGet(2),
-            vec![Stmt::Let { lexical: false,
+            vec![Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "key".into(),
@@ -759,7 +764,8 @@ mod tests {
         read_ir(
             Expr::LocalGet(4),
             vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 5,
                     name: "origin".into(),
@@ -772,7 +778,8 @@ mod tests {
                         right: Box::new(Expr::Integer(127)),
                     }),
                 },
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 4,
                     name: "square".into(),

@@ -283,7 +283,11 @@ fn fallback_join_keeps_the_spellings_of_both_sides() {
     assert_eq!(m.atoms.len(), atoms);
 }
 fn texts(m: &Model, s: StrSet) -> Vec<String> {
-    let mut v: Vec<String> = m.str_atoms(s).iter().map(|&a| m.atoms[a as usize].clone()).collect();
+    let mut v: Vec<String> = m
+        .str_atoms(s)
+        .iter()
+        .map(|&a| m.atoms[a as usize].clone())
+        .collect();
     v.sort();
     v
 }
@@ -295,9 +299,16 @@ fn named_primitive_parts_are_their_texts() {
     let mut m = Model::default();
     let (p, a) = (m.atom("$p$"), m.atom("a"));
     let l = model_node(&mut m, vec![p], prim::STR);
-    let r = model_node(&mut m, vec![a], prim::STR | prim::UNDEF | prim::NULL | prim::BOOL | prim::SYMBOL);
+    let r = model_node(
+        &mut m,
+        vec![a],
+        prim::STR | prim::UNDEF | prim::NULL | prim::BOOL | prim::SYMBOL,
+    );
     let (s, _) = m.plus_strs(l, r);
-    assert_eq!(texts(&m, s), ["$p$a", "$p$false", "$p$null", "$p$true", "$p$undefined"]);
+    assert_eq!(
+        texts(&m, s),
+        ["$p$a", "$p$false", "$p$null", "$p$true", "$p$undefined"]
+    );
     let l2 = model_node(&mut m, vec![a], prim::STR | prim::UNDEF);
     let r2 = model_node(&mut m, vec![], prim::NULL);
     let (s, _) = m.plus_strs(l2, r2);
@@ -315,7 +326,10 @@ fn named_primitive_parts_are_their_texts() {
     let run = m.nodes[id as usize].strs | STRS_RUN;
     m.nodes[id as usize].strs = run;
     let (s, _) = m.plus_strs(l, id);
-    assert_eq!(texts(&m, s), ["$p$a", "$p$false", "$p$null", "$p$true", "$p$undefined"]);
+    assert_eq!(
+        texts(&m, s),
+        ["$p$a", "$p$false", "$p$null", "$p$true", "$p$undefined"]
+    );
     // A set a rule made with a text that is no literal (`s = s + x` in a
     // loop) stays rule M3's: no constant grows.
     let au = m.atom("aundefined");
@@ -327,5 +341,7 @@ fn named_primitive_parts_are_their_texts() {
     assert!(!texts(&m, s).iter().any(|t| t == "aundefinedundefined"));
     let num = model_node(&mut m, vec![a], prim::STR | prim::UNDEF | prim::NUM);
     let (s, _) = m.plus_strs(l, num);
-    assert!(texts(&m, s).iter().all(|t| m.atom_is_mark(m.atoms.iter().position(|x| x == t).unwrap() as Atom)));
+    assert!(texts(&m, s)
+        .iter()
+        .all(|t| m.atom_is_mark(m.atoms.iter().position(|x| x == t).unwrap() as Atom)));
 }

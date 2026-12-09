@@ -44,7 +44,13 @@ fn call_site_fields_of_a_method_call_are_proven() {
         console.log(sum(a[0]), names(b[0]));
     "#,
     );
-    for key in ["lineNumber", "columnNumber", "column", "functionName", "scriptId"] {
+    for key in [
+        "lineNumber",
+        "columnNumber",
+        "column",
+        "functionName",
+        "scriptId",
+    ] {
         assert!(!site(&pf, key).top, "{key}\n{}", pf.dump_text());
     }
 }

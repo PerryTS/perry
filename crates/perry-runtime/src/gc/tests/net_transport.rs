@@ -340,7 +340,8 @@ fn n1_a_handle_holding_payload_lives_until_its_closed_is_dispatched() {
     mark_mutable_registered_roots(&valid_ptrs);
     drain_incremental_mark_barrier_seeds(&valid_ptrs);
     assert_ne!(
-        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(owner_addr as *const u8)) } & GC_FLAG_MARKED,
+        unsafe { crate::gc::mark_state::flags(header_from_user_ptr(owner_addr as *const u8)) }
+            & GC_FLAG_MARKED,
         0,
         "the pinned cell must mark its otherwise unreferenced owner"
     );

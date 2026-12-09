@@ -1217,8 +1217,7 @@ pub extern "C" fn js_date_to_time_string(timestamp: f64) -> *mut crate::StringHe
     #[cfg(feature = "intl-full-data")]
     let s = format!(
         "{:02}:{:02}:{:02} GMT{}{:02}{:02} ({})",
-        hour, minute, second, sign, off_h, off_m,
-        zone_label
+        hour, minute, second, sign, off_h, off_m, zone_label
     );
     alloc_runtime_string(&s)
 }

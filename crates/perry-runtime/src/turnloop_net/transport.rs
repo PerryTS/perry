@@ -549,20 +549,31 @@ pub unsafe fn tcp_listen(
 /// handle. RR receives connected sockets on the listener's private channel.
 #[cfg(unix)]
 pub unsafe fn cluster_listen(
-    core: *mut TransportCore, link: OwnerLink, addr: SocketAddr, explicit_host: bool, backlog: u32,
+    core: *mut TransportCore,
+    link: OwnerLink,
+    addr: SocketAddr,
+    explicit_host: bool,
+    backlog: u32,
 ) -> NetResult<crate::cluster_sched::indexed::Registration> {
     let (c, name) = bind(core, link, "listen")?;
     idle_or(c, "listen")?;
     use crate::cluster_sched::indexed::ListenerDescriptor;
-    let (registration, descriptor, local) = crate::cluster_sched::indexed::Registration::open(addr, explicit_host, backlog)
-        .map_err(|e| errors::from_os(e.raw_os_error().unwrap_or(libc::EIO), "listen"))?;
+    let (registration, descriptor, local) =
+        crate::cluster_sched::indexed::Registration::open(addr, explicit_host, backlog)
+            .map_err(|e| errors::from_os(e.raw_os_error().unwrap_or(libc::EIO), "listen"))?;
     let result = with_driver(|driver| {
         let (detached, rr) = match descriptor {
-            ListenerDescriptor::ListeningSocket(fd) => (turnloop::Detached::from_listener_fd(fd), false),
-            ListenerDescriptor::AcceptedSocketChannel(fd) => (turnloop::Detached::from_fd(fd), true),
+            ListenerDescriptor::ListeningSocket(fd) => {
+                (turnloop::Detached::from_listener_fd(fd), false)
+            }
+            ListenerDescriptor::AcceptedSocketChannel(fd) => {
+                (turnloop::Detached::from_fd(fd), true)
+            }
         };
         let detached = detached.map_err(|e| map_error(e, "listen"))?;
-        let handle = driver.attach(detached, name.token(OP_ACCEPT)).map_err(|e| map_error(e, "listen"))?;
+        let handle = driver
+            .attach(detached, name.token(OP_ACCEPT))
+            .map_err(|e| map_error(e, "listen"))?;
         let accept = if rr {
             driver.recv_handle(handle, name.token(OP_ACCEPT))
         } else {
@@ -581,7 +592,8 @@ pub unsafe fn cluster_listen(
         census::note_submit(OP_ACCEPT);
         install(driver, c, link, entry);
         Ok(())
-    }).unwrap_or_else(|| Err(no_loop()));
+    })
+    .unwrap_or_else(|| Err(no_loop()));
     match result {
         Ok(()) => Ok(registration),
         Err(error) => {
@@ -2119,8 +2131,12 @@ unsafe fn dispatch_stream(
             };
             let route = c.route;
             let entry = c.entry.as_mut().expect("current listener has its handle");
-            let name = Name::Link { route, cell: link.0 };
-            let rearm = with_driver(|driver| driver.recv_handle(entry.handle, name.token(OP_ACCEPT)));
+            let name = Name::Link {
+                route,
+                cell: link.0,
+            };
+            let rearm =
+                with_driver(|driver| driver.recv_handle(entry.handle, name.token(OP_ACCEPT)));
             match rearm {
                 Some(Ok(op)) => entry.accept_op = Some(op),
                 Some(Err(error)) => {
@@ -2130,11 +2146,14 @@ unsafe fn dispatch_stream(
                 None => {}
             }
             let peer = with_driver(|driver| {
-                let turnloop::RawTransport::Fd(fd) = driver.raw_transport(conn).ok()? else { return None };
+                let turnloop::RawTransport::Fd(fd) = driver.raw_transport(conn).ok()? else {
+                    return None;
+                };
                 // SAFETY: the driver owns this connected socket throughout getsockname/getpeername.
                 let fd = unsafe { BorrowedFd::borrow_raw(fd) };
                 socket2::SockRef::from(&fd).peer_addr().ok()?.as_socket()
-            }).flatten();
+            })
+            .flatten();
             accepted(link, handle, conn, peer);
         }
         OpResult::PipeAccepted { conn } => accepted(link, handle, conn, None),

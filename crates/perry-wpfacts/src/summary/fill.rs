@@ -351,7 +351,8 @@ impl Model {
         let r = self.funcs[f as usize].rest?;
         let mut ts = Vec::new();
         self.nodes[r as usize].pts.sorted_into(&mut ts);
-        ts.into_iter()
-            .find(|&t| matches!(self.toks[t as usize], TokKind::Obj(tm, NO_CTX) if self.call_filled(tm)))
+        ts.into_iter().find(
+            |&t| matches!(self.toks[t as usize], TokKind::Obj(tm, NO_CTX) if self.call_filled(tm)),
+        )
     }
 }

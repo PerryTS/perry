@@ -23,7 +23,6 @@ extern "C" fn observe(bits: u64, mark: extern "C" fn(u64, *mut c_void), ctx: *mu
     true
 }
 
-
 thread_local! {
     static CALLS: Cell<usize> = const { Cell::new(0) };
 }
@@ -62,10 +61,17 @@ fn a_handle_dropped_during_incremental_marking_reaches_the_provider() {
     }
     assert!(!OBSERVED.with(Cell::get), "storing a handle offers nothing");
     unsafe {
-        js_write_barrier_slot(ptr_bits(parent as usize), fields as u64, 0x4045_0000_0000_0000);
+        js_write_barrier_slot(
+            ptr_bits(parent as usize),
+            fields as u64,
+            0x4045_0000_0000_0000,
+        );
         fields.write(0x4045_0000_0000_0000);
     }
-    assert!(!OBSERVED.with(Cell::get), "the dropped handle waits in the log");
+    assert!(
+        !OBSERVED.with(Cell::get),
+        "the dropped handle waits in the log"
+    );
     super::super::barrier::satb::satb_drain();
     assert!(
         OBSERVED.with(Cell::get),
@@ -230,7 +236,11 @@ fn pool_id_dropped_during_marking(sabotaged: bool) -> usize {
     crate::gc::js_write_barrier(ptr_bits(other as usize), ptr_bits(7));
     let at_store = POOL_CALLS.with(Cell::get);
     // Dropping it from the slot the snapshot saw: logged, offered at the drain.
-    crate::gc::js_write_barrier_slot(ptr_bits(parent as usize), fields as u64, 0x4045_0000_0000_0000);
+    crate::gc::js_write_barrier_slot(
+        ptr_bits(parent as usize),
+        fields as u64,
+        0x4045_0000_0000_0000,
+    );
     unsafe { fields.write(0x4045_0000_0000_0000) };
     satb_drain();
     SATB_LOG_SABOTAGED.with(|s| s.set(false));
@@ -282,7 +292,9 @@ fn provider_edges_obey_the_precise_jsvalue_contract() {
         mark_precise_root(PreciseRoot::JSValue(handle), &valid);
         assert!(OBSERVED.with(Cell::get), "the provider control must run");
         assert_eq!(
-            unsafe { crate::gc::mark_state::flags(header_from_user_ptr(target)) & GC_FLAG_MARKED != 0 },
+            unsafe {
+                crate::gc::mark_state::flags(header_from_user_ptr(target)) & GC_FLAG_MARKED != 0
+            },
             should_mark,
             "provider JSValue edges must decode their tag, not classify numeric bits"
         );

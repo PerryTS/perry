@@ -20,6 +20,8 @@ pub use stack::compiler_table as stack_frame_table;
 mod core_error;
 pub use core_error::compiler_table as core_error_own_table;
 
+#[path = "realm_builtin_loads.rs"]
+pub mod builtin_loads;
 #[path = "realm_colors.rs"]
 mod colors;
 #[path = "realm_derive.rs"]
@@ -30,6 +32,8 @@ pub mod effects;
 mod facts;
 #[path = "realm_families.rs"]
 mod families;
+#[path = "realm_global_reads.rs"]
+pub mod global_reads;
 #[path = "realm_hash.rs"]
 mod hash;
 #[path = "realm_imports.rs"]
@@ -54,10 +58,6 @@ mod record;
 mod symbols;
 #[path = "realm_throws.rs"]
 mod throws;
-#[path = "realm_builtin_loads.rs"]
-pub mod builtin_loads;
-#[path = "realm_global_reads.rs"]
-pub mod global_reads;
 #[path = "realm_typed_info.rs"]
 mod typed_info;
 
@@ -456,8 +456,10 @@ fn dispatch_arm(sources: &[(PathBuf, String)], module: &str, key: &str) -> Optio
     sources
         .iter()
         .filter(|(f, _)| {
-            f.components().any(|c| c.as_os_str() == "native_module_dispatch")
-                || f.file_name().is_some_and(|name| name == "native_dispatch.rs")
+            f.components()
+                .any(|c| c.as_os_str() == "native_module_dispatch")
+                || f.file_name()
+                    .is_some_and(|name| name == "native_dispatch.rs")
         })
         .find_map(|(_, s)| arm_text(s, s.find(&head)?))
 }
@@ -468,7 +470,10 @@ fn dispatch_arm(sources: &[(PathBuf, String)], module: &str, key: &str) -> Optio
 fn construct_arm(sources: &[(PathBuf, String)], module: &str, key: &str) -> Option<String> {
     let module = module.replace('/', "_");
     let dispatchers = [
-        (format!("fn {module}_native_construct("), format!("b{key:?} =>")),
+        (
+            format!("fn {module}_native_construct("),
+            format!("b{key:?} =>"),
+        ),
         (format!("fn nm_ctor_{module}("), format!("{key:?} =>")),
     ];
     dispatchers.iter().find_map(|(head, arm)| {
@@ -699,10 +704,18 @@ fn declarations_with_receivers(
                         let clauses = info::split(entry, ",");
                         if clauses.iter().any(|c| info::text(c) == "members=layout") {
                             let members = layout_birth::accessor_members(expression, layouts)?;
-                            let text = clauses.iter().map(|c| {
-                                let clause = info::text(c);
-                                if clause == "members=layout" { format!("members={{{members}}}") } else { clause }
-                            }).collect::<Vec<_>>().join(",");
+                            let text = clauses
+                                .iter()
+                                .map(|c| {
+                                    let clause = info::text(c);
+                                    if clause == "members=layout" {
+                                        format!("members={{{members}}}")
+                                    } else {
+                                        clause
+                                    }
+                                })
+                                .collect::<Vec<_>>()
+                                .join(",");
                             birth::birth_at(expression, &tokens(&text)?, source)?
                         } else {
                             birth::birth_at(expression, entry, source)?

@@ -400,7 +400,10 @@ pub struct ProbeSet<T> {
 
 impl<T> Default for ProbeSet<T> {
     fn default() -> Self {
-        ProbeSet { set: FxHashSet::default(), probes: Cell::new(0) }
+        ProbeSet {
+            set: FxHashSet::default(),
+            probes: Cell::new(0),
+        }
     }
 }
 

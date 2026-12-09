@@ -160,7 +160,13 @@ pub(crate) fn pn151_note(arm: &str, n: &str) {
 /// stored (`opaque_written`). A computed key reads each declared key it may
 /// spell by name, plus any written key (`STAR_KEY`), plus `undefined`. A key
 /// the declaration has but no arm models stays today's ⊤ (returns false).
-pub(super) fn pn151_ruleb_load(m: &mut Model, t: Tok, key: Key, name: Option<&str>, dst: NodeId) -> bool {
+pub(super) fn pn151_ruleb_load(
+    m: &mut Model,
+    t: Tok,
+    key: Key,
+    name: Option<&str>,
+    dst: NodeId,
+) -> bool {
     if m.unit_mode || m.native_shape(t).is_none() {
         return false;
     }
@@ -212,11 +218,19 @@ pub(super) fn pn151_ruleb_load(m: &mut Model, t: Tok, key: Key, name: Option<&st
 /// not own reads its prototype %Function.prototype%: that chain's member,
 /// `undefined` where none has the key, the opaque member once written. A
 /// computed key reads the own members above it may spell and that chain.
-pub(super) fn require_function_member(m: &mut Model, t: Tok, key: Key, name: Option<&str>, dst: NodeId) -> bool {
+pub(super) fn require_function_member(
+    m: &mut Model,
+    t: Tok,
+    key: Key,
+    name: Option<&str>,
+    dst: NodeId,
+) -> bool {
     if m.unit_mode {
         return false;
     }
-    let Some(proto) = members::realm_entry("Function.prototype") else { return false };
+    let Some(proto) = members::realm_entry("Function.prototype") else {
+        return false;
+    };
     match key {
         Key::Named(a) => hostval_member(m, t, proto, a, name.expect("named"), true, dst),
         Key::Any(_) => {
@@ -240,7 +254,9 @@ pub(super) fn require_coercion_member(m: &mut Model, t: Tok, key: Key, dst: Node
     if !crate::model::OBJECT_TAG_KEYS.contains(&name.as_str()) {
         return false;
     }
-    let Some(proto) = members::realm_entry("Function.prototype") else { return false };
+    let Some(proto) = members::realm_entry("Function.prototype") else {
+        return false;
+    };
     if !hostval_member(m, t, proto, a, &name, true, dst) {
         return false;
     }
@@ -408,7 +424,9 @@ pub(super) fn worker_descriptor_data(m: &mut Model, key: Key, dst: NodeId) {
     let realm = crate::native_effects::realm();
     let first = realm.partition_point(|entry| entry.name < WORKER_GLOBAL_PREFIX);
     for entry in &realm[first..] {
-        let Some(name) = entry.name.strip_prefix(WORKER_GLOBAL_PREFIX) else { break };
+        let Some(name) = entry.name.strip_prefix(WORKER_GLOBAL_PREFIX) else {
+            break;
+        };
         if m.key_may_name_str(key, name) {
             worker_global_member(m, name, dst);
         }
@@ -446,13 +464,14 @@ pub fn worker_global_member(m: &mut Model, n: &str, dst: NodeId) {
             m.add_tok(dst, t);
         }
         (K::Alias, _) if e.births == ["%Global%"] => m.add_tok(dst, g),
-        (K::Constant, Some(v)) => {
-            match realm_value_prim(v) {
-                Some(p) => m.add_prim(dst, p),
-                None => unreachable!("REALMVAL: {} holds no primitive ({v:?})", e.name),
-            }
-        }
-        _ => unreachable!("REALMVAL: Worker global member {} has no modelled value", e.name),
+        (K::Constant, Some(v)) => match realm_value_prim(v) {
+            Some(p) => m.add_prim(dst, p),
+            None => unreachable!("REALMVAL: {} holds no primitive ({v:?})", e.name),
+        },
+        _ => unreachable!(
+            "REALMVAL: Worker global member {} has no modelled value",
+            e.name
+        ),
     }
 }
 

@@ -1592,7 +1592,8 @@ impl<'a, 'g> Scan<'a, 'g> {
                         why = Some(R5Throw);
                     } else if self.captured.contains(&n) {
                         why = Some(R5StoreHeap("closure capture".into()));
-                    } else if !elem_of_arr && !self.format_arguments.contains(&n)
+                    } else if !elem_of_arr
+                        && !self.format_arguments.contains(&n)
                         && (other
                             || !ars.is_empty()
                             || recs.len() > 1

@@ -18,7 +18,9 @@ const PRE: &str = "class M { go() { return 1; } }\n";
 
 /// The values of `expr` at the end of `src`: receivers, primitives, ⊤.
 fn probe(src: &str, expr: &str) -> (Vec<String>, u16, bool) {
-    let pf = facts(&format!("{PRE}{src}\nconst __p: any = {expr};\n__p.probe();\n"));
+    let pf = facts(&format!(
+        "{PRE}{src}\nconst __p: any = {expr};\n__p.probe();\n"
+    ));
     let v: Vec<_> = pf
         .sites
         .iter()
@@ -28,11 +30,19 @@ fn probe(src: &str, expr: &str) -> (Vec<String>, u16, bool) {
     let mut r = Vec::new();
     let (mut p, mut top) = (0u16, false);
     for s in v {
-        r.extend(s.receivers.iter().filter(|x| !x.starts_with("primitive:")).cloned());
+        r.extend(
+            s.receivers
+                .iter()
+                .filter(|x| !x.starts_with("primitive:"))
+                .cloned(),
+        );
         p |= s.receiver_prims;
         top |= s.top;
     }
-    eprintln!("MSGPORT {expr}: recv {r:?} prims {} top {top}", prim::name(p));
+    eprintln!(
+        "MSGPORT {expr}: recv {r:?} prims {} top {top}",
+        prim::name(p)
+    );
     (r, p, top)
 }
 
@@ -55,22 +65,41 @@ fn msgport_onmessage_this_is_the_port_and_event_carries_the_clone() {
     let (r, _, top) = probe(WEB, "self_");
     assert!(is_port(&r) && !top, "{r:?}");
     let (r, _, top) = probe(WEB, "ev");
-    assert!(!top && !r.is_empty() && r.iter().all(|x| x.contains("MessageEvent")), "{r:?}");
+    assert!(
+        !top && !r.is_empty() && r.iter().all(|x| x.contains("MessageEvent")),
+        "{r:?}"
+    );
     let (r, _, top) = probe(WEB, "ev.target");
     assert!(is_port(&r) && !top, "{r:?}");
     // The clone: fresh objects mirroring the keys, never the source's M.
     let (r, _, top) = probe(WEB, "ev.data.a.m");
     assert!(!has_m(&r) && !top && !r.is_empty(), "{r:?}");
     let (_, p, top) = probe(WEB, "ev.data.a.n");
-    assert!(p & prim::NUM != 0 && p & prim::STR == 0 && !top, "{}", prim::name(p));
+    assert!(
+        p & prim::NUM != 0 && p & prim::STR == 0 && !top,
+        "{}",
+        prim::name(p)
+    );
     let (_, p, top) = probe(WEB, "ev.data.s");
-    assert!(p & prim::STR != 0 && p & prim::NUM == 0 && !top, "{}", prim::name(p));
+    assert!(
+        p & prim::STR != 0 && p & prim::NUM == 0 && !top,
+        "{}",
+        prim::name(p)
+    );
     // A function is never cloned (DataCloneError): no value under `f`.
     let (r, p, top) = probe(WEB, "ev.data.f");
-    assert!(r.is_empty() && !top && p == prim::UNDEF, "{r:?} {}", prim::name(p));
+    assert!(
+        r.is_empty() && !top && p == prim::UNDEF,
+        "{r:?} {}",
+        prim::name(p)
+    );
     // The M copy holds none of M's keys.
     let (r, p, top) = probe(WEB, "ev.data.a.m.zz");
-    assert!(r.is_empty() && !top && p == prim::UNDEF, "{r:?} {}", prim::name(p));
+    assert!(
+        r.is_empty() && !top && p == prim::UNDEF,
+        "{r:?} {}",
+        prim::name(p)
+    );
 }
 
 #[test]
@@ -99,7 +128,11 @@ const back: any = ch.port2.onmessage;
 ch.port1.postMessage(5);
 ";
     let (_, p, top) = probe(src, "ev.data");
-    assert!(p & prim::NUM != 0 && p & prim::STR == 0 && !top, "{}", prim::name(p));
+    assert!(
+        p & prim::NUM != 0 && p & prim::STR == 0 && !top,
+        "{}",
+        prim::name(p)
+    );
     let (r, _, top) = probe(src, "ev.currentTarget");
     assert!(is_port(&r) && !top, "{r:?}");
     let (r, _, top) = probe(src, "back");
@@ -120,5 +153,8 @@ const p1: any = channel.port1;
     let (r, _, top) = probe(src, "p1");
     assert!(is_port(&r) && !top, "{r:?}");
     let (r, _, top) = probe(src, "channel");
-    assert!(!top && r.iter().all(|x| x.contains("MessageChannel")), "{r:?}");
+    assert!(
+        !top && r.iter().all(|x| x.contains("MessageChannel")),
+        "{r:?}"
+    );
 }

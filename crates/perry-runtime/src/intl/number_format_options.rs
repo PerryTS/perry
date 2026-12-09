@@ -101,7 +101,9 @@ pub(crate) fn configure_number_format(obj: *mut ObjectHeader, locale: &str, opti
     if let Some(u) = &unit {
         if !is_well_formed_unit_identifier(u) {
             #[cfg(not(feature = "intl-full-data"))]
-            throw_range_error(&format!("Value {u} out of range for Intl.NumberFormat options property unit"));
+            throw_range_error(&format!(
+                "Value {u} out of range for Intl.NumberFormat options property unit"
+            ));
             #[cfg(feature = "intl-full-data")]
             throw_range_error(&format!(
                 "Invalid unit argument for Intl.NumberFormat() '{u}'"

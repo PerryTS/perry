@@ -72,7 +72,11 @@ fn string_value(text: &str) -> f64 {
 /// the server's message state then replaces the standalone one, and the
 /// parser's fields are [[Set]]s. Returns the object word. Allocates and runs
 /// program code: the caller holds no borrow and roots what it keeps.
-pub(crate) unsafe fn alloc_parsed_request(im: IncomingMessage, socket: f64, class: Option<f64>) -> f64 {
+pub(crate) unsafe fn alloc_parsed_request(
+    im: IncomingMessage,
+    socket: f64,
+    class: Option<f64>,
+) -> f64 {
     unsafe {
         let roots = TransientRootScope::enter();
         let socket = roots.root_nanbox(socket);
@@ -128,9 +132,9 @@ pub(crate) unsafe fn alloc_parsed_request(im: IncomingMessage, socket: f64, clas
                 method.get(),
             );
         }
-        let owner = roots.root_nanbox(js_node_http_incoming_message_create(
-            f64::from_bits(TAG_UNDEFINED),
-        ));
+        let owner = roots.root_nanbox(js_node_http_incoming_message_create(f64::from_bits(
+            TAG_UNDEFINED,
+        )));
         let bytes = retained_bytes(&im);
         if !payload::attach(owner.get(), &FAMILY, im, bytes) {
             return f64::from_bits(TAG_UNDEFINED);

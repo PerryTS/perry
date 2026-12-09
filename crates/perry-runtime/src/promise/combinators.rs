@@ -654,7 +654,12 @@ pub extern "C" fn js_promise_new_with_executor(
     let executor = executor_h
         .as_ref()
         .map_or_else(|| f64::from_bits(executor as u64), |h| h.get_nanbox_f64());
-    execute_promise_executor(promise_h.get_nanbox_f64(), executor, executor_is_closure, false)
+    execute_promise_executor(
+        promise_h.get_nanbox_f64(),
+        executor,
+        executor_is_closure,
+        false,
+    )
 }
 
 /// The Promise constructor's steps 8-11 on a promise that already exists:

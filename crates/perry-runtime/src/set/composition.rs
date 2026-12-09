@@ -19,7 +19,9 @@ fn get(object: &RuntimeHandle<'_>, name: &'static [u8]) -> f64 {
 fn call(method: &RuntimeHandle<'_>, object: &RuntimeHandle<'_>, args: &[f64]) -> f64 {
     unsafe {
         crate::object::native_call_method::call_function_with_explicit_this(
-            method.get_nanbox_f64(), object.get_nanbox_f64(), args,
+            method.get_nanbox_f64(),
+            object.get_nanbox_f64(),
+            args,
         )
     }
 }
@@ -47,7 +49,12 @@ impl<'a> SetRecord<'a> {
         };
         let has = method(b"has");
         let keys = method(b"keys");
-        Self { object, has, keys, size }
+        Self {
+            object,
+            has,
+            keys,
+            size,
+        }
     }
 
     fn has(&self, value: f64) -> bool {
@@ -76,9 +83,11 @@ impl Keys<'_> {
         if !crate::proxy::is_callable_function(self.next.get_nanbox_f64()) {
             crate::closure::throw_not_callable();
         }
-        let step = scope.root_nanbox_f64(crate::symbol::js_iterator_result_validate(
-            call(&self.next, &self.iter, &[]),
-        ));
+        let step = scope.root_nanbox_f64(crate::symbol::js_iterator_result_validate(call(
+            &self.next,
+            &self.iter,
+            &[],
+        )));
         (crate::value::js_is_truthy(get(&step, b"done")) == 0).then(|| get(&step, b"value"))
     }
 
@@ -196,7 +205,10 @@ pub extern "C-unwind" fn js_set_difference(set: *const SetHeader, other: f64) ->
 
 /// Symmetric difference, comparing each yielded key with the live receiver.
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn js_set_symmetric_difference(set: *const SetHeader, other: f64) -> *mut SetHeader {
+pub extern "C-unwind" fn js_set_symmetric_difference(
+    set: *const SetHeader,
+    other: f64,
+) -> *mut SetHeader {
     let scope = RuntimeHandleScope::new();
     let set = backing(&scope, set);
     let other = SetRecord::read(&scope, other);

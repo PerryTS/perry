@@ -13,7 +13,8 @@ fn runtime(method: &str, args: Vec<Expr>) -> Expr {
 }
 
 pub(super) fn ir() -> String {
-    let let_any = |id, init| Stmt::Let { lexical: false,
+    let let_any = |id, init| Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("frame{id}"),

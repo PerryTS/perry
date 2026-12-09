@@ -308,7 +308,8 @@ fn tenured_owner_still_in_the_nursery_is_pruned_on_a_minor() {
         .map(|owner| unsafe { header_from_user_ptr(owner as *const u8) as *mut GcHeader });
     unsafe {
         (*headers[0]).gc_flags |= GC_FLAG_TENURED;
-        (*headers[1]).gc_flags |= GC_FLAG_TENURED; crate::gc::mark_state::set_marked(headers[1] as *mut GcHeader);
+        (*headers[1]).gc_flags |= GC_FLAG_TENURED;
+        crate::gc::mark_state::set_marked(headers[1] as *mut GcHeader);
         (*headers[2]).gc_flags |= GC_FLAG_TENURED;
     }
 

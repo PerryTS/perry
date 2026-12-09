@@ -64,7 +64,10 @@ fn native_site(pf: &ProgramFacts) -> (u64, u64) {
 fn widened_native_runs_share_their_nodes() {
     let (lo, hi) = (64, 128);
     let full = (run(&receivers(lo), None), run(&receivers(hi), None));
-    let cut = (run(&receivers(lo), Some(1_000)), run(&receivers(hi), Some(1_000)));
+    let cut = (
+        run(&receivers(lo), Some(1_000)),
+        run(&receivers(hi), Some(1_000)),
+    );
     for pf in [&full.0, &full.1] {
         assert!(!pf.stats.widened && !pf.stats.aborted, "{:?}", pf.stats);
     }

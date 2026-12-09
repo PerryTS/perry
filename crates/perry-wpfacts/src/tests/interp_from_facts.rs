@@ -24,7 +24,9 @@ use super::*;
 /// and with `sources` a real source site in a body that runs.
 fn verdict(body: &str, sources: bool) -> Verdict {
     let body = match sources {
-        true => format!("{body}\nfunction run(s: string) {{ return eval(s); }} run(process.argv[2]);"),
+        true => {
+            format!("{body}\nfunction run(s: string) {{ return eval(s); }} run(process.argv[2]);")
+        }
         false => body.to_string(),
     };
     let src = format!(

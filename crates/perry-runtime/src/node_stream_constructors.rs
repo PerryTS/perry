@@ -440,9 +440,9 @@ mod builders;
 mod event_emitter_new;
 #[path = "node_stream_constructors/instance_birth.rs"]
 pub(crate) mod instance_birth;
-pub(crate) use event_emitter_new::{new_legacy_stream, own_prototype_by_bag};
 #[cfg(test)]
 pub(crate) use event_emitter_new::new_event_emitter;
+pub(crate) use event_emitter_new::{new_legacy_stream, own_prototype_by_bag};
 #[path = "node_stream_constructors/introspection.rs"]
 mod introspection;
 #[path = "node_stream_constructors/pipeline.rs"]

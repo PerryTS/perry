@@ -52,7 +52,11 @@ fn a_store_logs_the_dropped_word_only_while_a_full_cycle_marks() {
             js_write_barrier_slot(ptr_bits(parent as usize), fields.add(1) as u64, NUMBER);
             assert_eq!(satb_logged_for_tests(), vec![child_bits, child_bits]);
             satb_log_range(fields, 2);
-            assert_eq!(satb_logged_for_tests().len(), 4, "a range logs each pointer word");
+            assert_eq!(
+                satb_logged_for_tests().len(),
+                4,
+                "a range logs each pointer word"
+            );
         }
         // The cycle's end closes and empties the log.
         assert!(!satb_marking());
@@ -110,7 +114,8 @@ fn rewire_during_mark(sabotaged: bool) -> (bool, usize) {
                 window = true;
                 break;
             }
-            if state.phase() != GcCyclePhase::RootScan && state.phase() != GcCyclePhase::MarkPropagation
+            if state.phase() != GcCyclePhase::RootScan
+                && state.phase() != GcCyclePhase::MarkPropagation
                 && state.phase() != GcCyclePhase::BuildValidPointerSet
             {
                 break;
@@ -163,8 +168,14 @@ fn an_object_moved_from_an_unscanned_to_a_scanned_slot_survives_the_mark() {
 #[test]
 fn sabotaged_log_loses_the_moved_object_and_the_mark_verifier_sees_it() {
     let (kept, missing) = rewire_during_mark(true);
-    assert!(!kept, "with the log dropped nothing else keeps the moved object");
-    assert!(missing > 0, "PERRY_GC_VERIFY_MARK's probe must report the edge");
+    assert!(
+        !kept,
+        "with the log dropped nothing else keeps the moved object"
+    );
+    assert!(
+        missing > 0,
+        "PERRY_GC_VERIFY_MARK's probe must report the edge"
+    );
 }
 
 /// Weak storage grown during a cycle: the fresh storage is born above TAMS
@@ -199,18 +210,23 @@ fn weak_grow_during_mark(sabotaged: bool) -> bool {
             dead_f,
             f64::from_bits(ptr_bits(dead_value as usize)),
         );
-        let _ = crate::weakref::js_weakmap_set(map_f, f64::from_bits(keys[0]), f64::from_bits(NUMBER));
+        let _ =
+            crate::weakref::js_weakmap_set(map_f, f64::from_bits(keys[0]), f64::from_bits(NUMBER));
 
         let mut state = GcCycleState::new_full(trace_snapshot());
         state.set_progress_kind(GcProgressKind::NormalIncremental);
         state.step(GcWorkBudget::bounded(1));
-        assert!(satb_marking(), "premise: the first step takes the snapshot, the cycle marks");
+        assert!(
+            satb_marking(),
+            "premise: the first step takes the snapshot, the cycle marks"
+        );
 
         let before = crate::weakref::storage::owned_storage(map);
         EPHEMERON_DISCOVER_SABOTAGED.with(|s| s.set(sabotaged));
         let mut grown = false;
         for k in &keys[1..] {
-            let _ = crate::weakref::js_weakmap_set(map_f, f64::from_bits(*k), f64::from_bits(NUMBER));
+            let _ =
+                crate::weakref::js_weakmap_set(map_f, f64::from_bits(*k), f64::from_bits(NUMBER));
             if crate::weakref::storage::owned_storage(map) != before {
                 grown = true;
                 break;
@@ -248,10 +264,16 @@ fn weak_grow_during_mark(sabotaged: bool) -> bool {
 
 #[test]
 fn weak_storage_grown_during_mark_reaches_the_ephemeron_pass() {
-    assert!(weak_grow_during_mark(false), "the dead key's pair must be cleared");
+    assert!(
+        weak_grow_during_mark(false),
+        "the dead key's pair must be cleared"
+    );
 }
 
 #[test]
 fn sabotaged_discovery_leaves_the_dead_pair_in_grown_storage() {
-    assert!(!weak_grow_during_mark(true), "without discovery the grown table is never processed");
+    assert!(
+        !weak_grow_during_mark(true),
+        "without discovery the grown table is never processed"
+    );
 }

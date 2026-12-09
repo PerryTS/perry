@@ -198,7 +198,14 @@ impl<'a> Gen<'a> {
                             );
                         }
                         let this = crate::model::NO_NODE;
-                        self.m.cons(obj, Cons::OwnComputedKey { key: kn, val: vn, this });
+                        self.m.cons(
+                            obj,
+                            Cons::OwnComputedKey {
+                                key: kn,
+                                val: vn,
+                                this,
+                            },
+                        );
                         continue;
                     }
                     let vn = self.expr(fx, part.value());

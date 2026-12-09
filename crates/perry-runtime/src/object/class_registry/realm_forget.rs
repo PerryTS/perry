@@ -88,7 +88,9 @@ pub extern "C" fn perry_class_registry_forget_range_v1(begin: u32, end: u32) -> 
         }
         class_prototype_object_addr_index_rekey(addr, 0);
         // SAFETY: the registry held `addr` as a live root until the removal.
-        unsafe { super::construct::forget_birth_record_of_class(addr as *mut ObjectHeader, class_id) };
+        unsafe {
+            super::construct::forget_birth_record_of_class(addr as *mut ObjectHeader, class_id)
+        };
         retired.push(addr as *mut ObjectHeader);
     }
 
@@ -104,7 +106,8 @@ pub extern "C" fn perry_class_registry_forget_range_v1(begin: u32, end: u32) -> 
     forgotten +=
         CLASS_DYNAMIC_PARENT_VALUE.with(|table| remove_range_from_map(table, begin, end).len());
     forgotten += CLASS_OBJECT_VALUES.with(|table| remove_range_from_map(table, begin, end).len());
-    forgotten += crate::object::class_constructors::forget_class_capture_values_in_range(begin, end);
+    forgotten +=
+        crate::object::class_constructors::forget_class_capture_values_in_range(begin, end);
     forgotten += crate::object::class_env::forget_class_env_owners_in_range(begin, end);
 
     retired.sort_unstable();

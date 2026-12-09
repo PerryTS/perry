@@ -129,7 +129,9 @@ pub unsafe extern "C" fn js_ext_net_create_server(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_listen(handle: i64, port: f64, arg2: f64, arg3: f64) {
     let values = [port, arg2, arg3];
-    let len = values.iter().rposition(|v| !JsValue::from_bits(v.to_bits()).is_undefined())
+    let len = values
+        .iter()
+        .rposition(|v| !JsValue::from_bits(v.to_bits()).is_undefined())
         .map_or(0, |index| index + 1);
     payload_server::listen(payload_transport::boxed_addr(handle), &values[..len]);
 }
@@ -213,7 +215,8 @@ mod static_record_layout_tests {
         let _serial = crate::test_serial();
         perry_ffi::initialize_runtime_fixture();
         let roots = perry_ffi::TransientRootScope::enter();
-        let record = roots.root_addr(perry_ffi::runtime_layouts::RECORD_F20_0::alloc_record() as i64);
+        let record =
+            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F20_0::alloc_record() as i64);
         for slot in 0..4 {
             assert_eq!(
                 unsafe {

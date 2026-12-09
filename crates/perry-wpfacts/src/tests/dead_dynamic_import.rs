@@ -68,7 +68,8 @@ fn hirs(main: &str) -> Vec<(String, perry_hir::Module)> {
     .map(|(name, src)| {
         let path = format!("{name}.ts");
         let module = perry_parser::parse_typescript(src, &path).expect("parses");
-        let mut hir = super::foreign_bare(perry_hir::lower_module(&module, name, &path).expect("lowers"));
+        let mut hir =
+            super::foreign_bare(perry_hir::lower_module(&module, name, &path).expect("lowers"));
         let mut sites = 0;
         perry_hir::for_each_dynamic_import_mut(&mut hir, &mut |e| {
             if let perry_hir::Expr::DynamicImport { paths: p, .. } = e {
@@ -209,7 +210,8 @@ fn program_of(mods: &[(&str, &str)]) -> Vec<(String, perry_hir::Module)> {
         .map(|(name, src)| {
             let path = format!("{name}.ts");
             let module = perry_parser::parse_typescript(src, &path).expect("parses");
-            let mut hir = super::foreign_bare(perry_hir::lower_module(&module, name, &path).expect("lowers"));
+            let mut hir =
+                super::foreign_bare(perry_hir::lower_module(&module, name, &path).expect("lowers"));
             let mut specs = Vec::new();
             perry_hir::for_each_dynamic_import_mut(&mut hir, &mut |e| {
                 if let perry_hir::Expr::DynamicImport { paths, arg, .. } = e {
@@ -337,7 +339,8 @@ fn program(mods: &[(&str, &str, &[&str])]) -> Vec<(String, perry_hir::Module)> {
         .map(|(name, src, targets)| {
             let path = format!("{name}.ts");
             let module = perry_parser::parse_typescript(src, &path).expect("parses");
-            let mut hir = super::foreign_bare(perry_hir::lower_module(&module, name, &path).expect("lowers"));
+            let mut hir =
+                super::foreign_bare(perry_hir::lower_module(&module, name, &path).expect("lowers"));
             let mut next = targets.iter();
             perry_hir::for_each_dynamic_import_mut(&mut hir, &mut |e| {
                 if let perry_hir::Expr::DynamicImport { paths: p, .. } = e {

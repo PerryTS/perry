@@ -129,7 +129,6 @@ fn old_arena_bulk_capture_install_remembers_young_box() {
     assert_eq!(crate::r#box::js_box_get(current), 17.0);
 }
 
-
 #[test]
 fn small_birth_survives_collection_inside_allocation() {
     birth_survives_collection_inside_allocation(true);

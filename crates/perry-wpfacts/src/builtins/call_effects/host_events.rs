@@ -64,23 +64,64 @@ pub(crate) trait WorkerSite {
 pub(crate) fn worker_filename<S: WorkerSite>(s: &mut S, filename: NodeId, region: NodeId) {
     let m = s.model();
     let rf = m.reason("Worker filename");
-    m.cons(filename, Cons::Implicit { reason: rf, proto: Protocol::ToPrimitive, region });
+    m.cons(
+        filename,
+        Cons::Implicit {
+            reason: rf,
+            proto: Protocol::ToPrimitive,
+            region,
+        },
+    );
 }
 
 /// W-HOST: the `options` operand of `new Worker` (`worker_filename`).
 pub(crate) fn worker_options<S: WorkerSite>(s: &mut S, o: NodeId, region: NodeId) {
     let opt = s.node("load");
     let m = s.model();
-    m.cons(o, Cons::Load { key: Key::any(), dst: opt, region });
+    m.cons(
+        o,
+        Cons::Load {
+            key: Key::any(),
+            dst: opt,
+            region,
+        },
+    );
     let rc = m.reason("Worker option cloned");
-    m.cons(opt, Cons::Implicit { reason: rc, proto: Protocol::Clone, region });
+    m.cons(
+        opt,
+        Cons::Implicit {
+            reason: rc,
+            proto: Protocol::Clone,
+            region,
+        },
+    );
     let item = s.node("load");
     let m = s.model();
-    m.cons(opt, Cons::Load { key: Key::any(), dst: item, region });
+    m.cons(
+        opt,
+        Cons::Load {
+            key: Key::any(),
+            dst: item,
+            region,
+        },
+    );
     let rs = m.reason("Worker argv/env value");
-    m.cons(item, Cons::Implicit { reason: rs, proto: Protocol::ToPrimitive, region });
+    m.cons(
+        item,
+        Cons::Implicit {
+            reason: rs,
+            proto: Protocol::ToPrimitive,
+            region,
+        },
+    );
     let rb = m.reason("B3 transfer list");
-    m.cons(item, Cons::Hard { kind: Hard::B3Transfer, reason: rb });
+    m.cons(
+        item,
+        Cons::Hard {
+            kind: Hard::B3Transfer,
+            reason: rb,
+        },
+    );
 }
 
 /// W-HOST: what the host does with the fresh Worker `t` (node `w`), a
@@ -149,12 +190,16 @@ pub(crate) fn worker_host<S: WorkerSite>(
     m.add_tok(evn, mev);
     m.add_tok(evn, ev);
     let any = m.field_any(t);
-    for (i, k) in ["onmessage", "onerror", "onmessageerror"].into_iter().enumerate() {
+    for (i, k) in ["onmessage", "onerror", "onmessageerror"]
+        .into_iter()
+        .enumerate()
+    {
         let m = s.model();
         let a = m.atom(k);
         let f = m.field_r(t, a);
         let arg = s.node("tok");
-        s.model().add_tok(arg, if k == "onmessage" { mev } else { ev });
+        s.model()
+            .add_tok(arg, if k == "onmessage" { mev } else { ev });
         let id = s.host_call(ThisArg::Node(w), vec![arg], i as u32);
         let m = s.model();
         m.cons(f, Cons::Call { call: id });
@@ -243,7 +288,14 @@ pub(crate) fn worker_construct(m: &mut Model, call: CallId) {
     let mut options: Vec<NodeId> = c.args.get(1).copied().into_iter().collect();
     for &sp in &c.spread {
         let e = s.node("worker-spread-arg");
-        s.m.cons(sp, Cons::Load { key: Key::any(), dst: e, region: c.region });
+        s.m.cons(
+            sp,
+            Cons::Load {
+                key: Key::any(),
+                dst: e,
+                region: c.region,
+            },
+        );
         filenames.push(e);
         options.push(e);
     }

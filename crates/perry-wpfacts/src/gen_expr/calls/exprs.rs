@@ -1,9 +1,9 @@
 //! Call, spread-call and function-value expressions.
 
+use super::build::ArgItem;
 use crate::model::*;
 use crate::r#gen::{Fx, Gen};
 use perry_hir::{CallArg, Expr};
-use super::build::ArgItem;
 
 impl<'a> Gen<'a> {
     /// A call with a spread argument list `items`: `call` makes the call(s)
@@ -92,7 +92,8 @@ impl<'a> Gen<'a> {
                 // CallSpread's identity adds facts, a separate measured step.
                 let lit = match (callee.as_ref(), items.first()) {
                     (Expr::PropertyGet { .. } | Expr::IndexGet { .. }, Some(ArgItem::Plain(e))) => {
-                        self.const_property_key(fx.module, e).map(|key| self.m.atom(&key))
+                        self.const_property_key(fx.module, e)
+                            .map(|key| self.m.atom(&key))
                     }
                     _ => None,
                 };

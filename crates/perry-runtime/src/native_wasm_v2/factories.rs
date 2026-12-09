@@ -33,7 +33,13 @@ fn data_method(target: f64, name: &'static str, id: u8, function_proto: u64) {
         true,
     )
 }
-fn accessor(target: f64, name: &'static str, get: Option<u8>, set: Option<u8>, function_proto: u64) {
+fn accessor(
+    target: f64,
+    name: &'static str,
+    get: Option<u8>,
+    set: Option<u8>,
+    function_proto: u64,
+) {
     let scope = RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     let getter = scope.root_nanbox_f64(get.map_or_else(undefined, |id| method(id, function_proto)));

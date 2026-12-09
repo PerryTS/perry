@@ -6,7 +6,9 @@
 use super::*;
 
 pub fn remembered_set_size() -> usize {
-    remembered_dirty_page_count() + crate::arena::remembered_slot_count() + REMEMBERED_SET.with(|s| s.borrow().len())
+    remembered_dirty_page_count()
+        + crate::arena::remembered_slot_count()
+        + REMEMBERED_SET.with(|s| s.borrow().len())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
