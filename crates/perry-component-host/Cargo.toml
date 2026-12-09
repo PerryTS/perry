@@ -29,7 +29,7 @@ wasmtime = { version = "48.0.8", default-features = false, features = ["anyhow",
 
 # Reuse the OS randomness provider already selected by the workspace.
 getrandom = "0.4"
-cap-std = "3.4.6"
+cap-std = "4.0.3"
 cap-time-ext = "3.4.6"
 perry-component-io = { workspace = true, features = ["standalone"] }
 cap-fs-ext = "3.4.6"
