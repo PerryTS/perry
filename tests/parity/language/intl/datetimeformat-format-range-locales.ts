@@ -48,5 +48,8 @@ show("ko", { dateStyle: "medium", timeStyle: "short" }, H);
 show("en-US", { hour: "numeric", minute: "numeric", hourCycle: "h11" }, H);
 show("en-US", { hour: "numeric", minute: "numeric", hourCycle: "h24" }, H);
 show("ja", { hour: "numeric", minute: "numeric", hourCycle: "h12" }, H);
+show("de", { hour: "numeric", minute: "numeric", hourCycle: "h12" }, H);
+show("de", { hour: "numeric", minute: "numeric", hourCycle: "h11" }, H);
+show("ko", { hour: "numeric", minute: "numeric", hourCycle: "h23" }, H);
 show("en-US", { hour: "numeric", minute: "numeric", timeZone: "Asia/Kolkata" }, H);
 show("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "America/New_York" }, 6 * H);
