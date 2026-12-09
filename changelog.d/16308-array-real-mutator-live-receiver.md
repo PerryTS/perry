@@ -1,0 +1,1 @@
+`reverse`, `unshift` and `splice` on a frozen, sealed or non-extensible Array return (or report) the receiver from its root after an accessor collects, instead of a stale address; `concat` over an array-like receiver reads its arguments from roots (#15217).
