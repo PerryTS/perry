@@ -1897,18 +1897,6 @@
       "why": "AppConfig is pre-launch native UI configuration: Rust strings, dimensions, flags, and widget handles; it retains no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-visionos/src/pointer.rs",
-      "name": "INSTALLED",
-      "verdict": "not_a_gc_pointer",
-      "why": "Set of numeric widget handles whose native hook or behavior is installed; no JavaScript value is stored."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/pointer.rs",
-      "name": "RECOG_TO_HANDLE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-visionos/src/state.rs",
       "name": "MULTI_TEXT_BINDINGS",
       "verdict": "not_a_gc_pointer",
