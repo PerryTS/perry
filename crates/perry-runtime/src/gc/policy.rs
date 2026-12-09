@@ -23,7 +23,8 @@ pub(in crate::gc) use budgeted::{
 };
 #[cfg(test)]
 pub(in crate::gc) use budgeted::{
-    budgeted_test, test_assist_step, test_automatic_work_units_ceiling, test_mature_reading,
+    budgeted_test, test_assist_step, test_automatic_work_units_ceiling, test_charge_pacer,
+    test_full_reading_parts, test_mature_reading,
     test_open_full_goal, test_open_old_full_at_safepoint, test_open_full_pacer, test_set_full_bytes_per_work_unit,
 };
 pub use budgeted::{
