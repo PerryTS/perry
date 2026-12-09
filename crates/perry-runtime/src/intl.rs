@@ -1582,14 +1582,14 @@ fn make_instance_this(
     // ChainNumberFormat / ChainDateTimeFormat only (see `chain_legacy_constructed`):
     // Intl.Collator ignores its this-value, so it is deliberately excluded.
     if matches!(kind, KIND_NUMBER | KIND_DATE_TIME) {
-        if let Some(this_value) = closure_handle.with_const_ptr(|closure| {
-            ctor_guard::chain_legacy_constructed(
-                closure,
-                this_handle.get_nanbox_f64(),
-                instance,
-                new_target.get_nanbox_f64(),
-            )
-        }) {
+        let ctor =
+            closure_handle.with_const_ptr(|c: *const ClosureHeader| js_nanbox_pointer(c as i64));
+        if let Some(this_value) = ctor_guard::chain_legacy_constructed(
+            ctor,
+            this_handle.get_nanbox_f64(),
+            instance,
+            new_target.get_nanbox_f64(),
+        ) {
             return this_value;
         }
     }

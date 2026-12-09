@@ -193,8 +193,7 @@ pub(crate) unsafe fn intl_subclass_super(
 ///    prototype chain is not yet wired through `Intl.NumberFormat.prototype`
 ///    (Perry's class-registry parent edge only tracks class-id parents, and
 ///    Intl constructors are closures). Mirrors the Temporal brand-cell arm.
-/// 2. **Prototype walk** — OrdinaryHasInstance via
-///    `js_object_get_prototype_of`, covering direct instances and any subclass
+/// 2. **Prototype walk** — the shared OrdinaryHasInstance walk, covering direct instances and any subclass
 ///    whose `X.prototype` *is* linked to `Intl.<Ctor>.prototype`.
 ///
 /// Returns `None` when `type_ref` is not an Intl constructor (caller keeps its
@@ -225,50 +224,6 @@ pub(crate) fn intl_instanceof(value: f64, type_ref: f64) -> Option<bool> {
             return Some(true);
         }
     }
-    let jsval = JSValue::from_bits(type_ref.to_bits());
-    let closure = jsval.as_pointer::<u8>() as usize;
-    let proto = crate::closure::closure_get_dynamic_prop(closure, "prototype");
-    let target = proto_identity_addr(proto);
-    if target == 0 {
-        return Some(false);
-    }
     // Prototype-walk arm: direct instances (and any fully-linked subclass).
-    let mut cur = crate::object::js_object_get_prototype_of(value);
-    for _ in 0..64 {
-        if JSValue::from_bits(cur.to_bits()).is_null() {
-            return Some(false);
-        }
-        let cur_addr = proto_identity_addr(cur);
-        if cur_addr == 0 {
-            return Some(false);
-        }
-        if cur_addr == target {
-            return Some(true);
-        }
-        cur = crate::object::js_object_get_prototype_of(cur);
-    }
-    Some(false)
-}
-
-/// Normalize a value to its heap-pointer address for prototype identity
-/// comparison — a NaN-boxed `POINTER_TAG` value or a raw heap pointer both
-/// resolve to their address; any non-pointer / non-heap yields 0. Mirrors
-/// `object/instanceof.rs::proto_identity_addr` but routes the floor check
-/// through the canonical `is_plausible_heap_addr` predicate so handle-band
-/// rejection stays single-sourced.
-pub(super) fn proto_identity_addr(v: f64) -> usize {
-    let bits = v.to_bits();
-    let top16 = bits >> 48;
-    let addr = if top16 == 0x7FFD {
-        (bits & crate::value::POINTER_MASK) as usize
-    } else if top16 == 0 {
-        bits as usize
-    } else {
-        return 0;
-    };
-    if crate::value::addr_class::is_plausible_heap_addr(addr) {
-        addr
-    } else {
-        0
-    }
+    Some(crate::object::instanceof::ordinary_has_instance_prototype_walk(value, type_ref))
 }

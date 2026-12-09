@@ -56,46 +56,6 @@ pub(super) fn require_new_target(name: &str, new_target: f64) {
     }
 }
 
-/// True when `receiver`'s prototype chain contains `Ctor.prototype` — the
-/// `OrdinaryHasInstance(constructor, receiver)` test used by ChainNumberFormat /
-/// ChainDateTimeFormat. Walks the full runtime prototype chain via
-/// `js_object_get_prototype_of` (covering declared subclass prototypes in
-/// `CLASS_DECL_PROTOTYPE_OBJECTS`, `Object.create` prototypes, static
-/// prototypes, and Proxy `getPrototypeOf` traps), bounded to avoid a
-/// cyclic-proto hang and rooted across every step.
-fn receiver_on_constructor_chain(
-    scope: &crate::gc::RuntimeHandleScope,
-    receiver: &crate::gc::RuntimeHandle<'_>,
-    closure: *const ClosureHeader,
-) -> bool {
-    let ctor_proto = scope.root_nanbox_f64(crate::closure::closure_get_dynamic_prop(
-        closure as usize,
-        "prototype",
-    ));
-    if super::subclass::proto_identity_addr(ctor_proto.get_nanbox_f64()) == 0 {
-        return false;
-    }
-    let cur = scope.root_nanbox_f64(crate::object::js_object_get_prototype_of(
-        receiver.get_nanbox_f64(),
-    ));
-    for _ in 0..64 {
-        if JSValue::from_bits(cur.get_nanbox_u64()).is_null() {
-            return false;
-        }
-        let cur_addr = super::subclass::proto_identity_addr(cur.get_nanbox_f64());
-        if cur_addr == 0 {
-            return false;
-        }
-        let target = super::subclass::proto_identity_addr(ctor_proto.get_nanbox_f64());
-        if cur_addr == target {
-            return true;
-        }
-        let next = crate::object::js_object_get_prototype_of(cur.get_nanbox_f64());
-        cur.set_nanbox_f64(next);
-    }
-    false
-}
-
 /// ChainNumberFormat / ChainDateTimeFormat (ECMA-402 normative-optional): when a
 /// legacy Intl service constructor is invoked as a *plain function* (no `new`)
 /// whose `this` is an object on the constructor's prototype chain, define the
@@ -109,7 +69,7 @@ fn receiver_on_constructor_chain(
 /// (test262 `Collator/this-value-ignored.js`), so the caller must not invoke
 /// this for the Collator kind.
 pub(super) fn chain_legacy_constructed(
-    closure: *const ClosureHeader,
+    ctor: f64,
     this_value: f64,
     instance: f64,
     new_target: f64,
@@ -119,40 +79,37 @@ pub(super) fn chain_legacy_constructed(
     if new_target.to_bits() != crate::value::TAG_UNDEFINED {
         return None;
     }
-    let jv = JSValue::from_bits(this_value.to_bits());
-    // `this` must be an Object (OrdinaryHasInstance step 3).
-    if jv.is_null()
-        || jv.is_undefined()
-        || jv.is_bool()
-        || jv.is_any_string()
-        || jv.is_bigint()
-        || unsafe { crate::symbol::js_is_symbol(this_value) != 0 }
-        || !jv.is_pointer()
-    {
-        return None;
-    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let this_handle = scope.root_nanbox_f64(this_value);
     let inst_handle = scope.root_nanbox_f64(instance);
-    if !receiver_on_constructor_chain(&scope, &this_handle, closure) {
+    // `? OrdinaryHasInstance(ctor, this)`: false for a non-Object `this`.
+    if !crate::object::instanceof::ordinary_has_instance_prototype_walk(
+        this_handle.get_nanbox_f64(),
+        ctor,
+    ) {
         return None;
     }
     let fallback_sym = scope.root_nanbox_f64(crate::symbol::intl_legacy_constructed_symbol());
-    // Null-prototype descriptor: `decode_property_descriptor` reads inherited
-    // fields, so an `Object.prototype.get`/`set` would otherwise leak in.
-    // Not reachable today (built-in prototypes are add-locked in a compiled
-    // program); this keeps the descriptor independent of that lock.
-    let desc = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto_ordinary(4));
-    desc.with_mut_ptr(|d| super::set_field(d, "value", inst_handle.get_nanbox_f64()));
-    desc.with_mut_ptr(|d| super::set_field(d, "writable", super::bool_value(false)));
-    desc.with_mut_ptr(|d| super::set_field(d, "enumerable", super::bool_value(false)));
-    desc.with_mut_ptr(|d| super::set_field(d, "configurable", super::bool_value(false)));
-    let desc_val =
-        desc.with_mut_ptr(|d: *mut ObjectHeader| crate::value::js_nanbox_pointer(d as i64));
-    crate::object::js_object_define_property(
-        this_handle.get_nanbox_f64(),
-        fallback_sym.get_nanbox_f64(),
-        desc_val,
+    let desc = crate::object::object_ops::DescView::data(
+        &scope,
+        inst_handle.get_nanbox_f64(),
+        false,
+        false,
+        false,
     );
+    unsafe {
+        if !crate::object::object_ops::define_own_property_decoded(
+            &scope,
+            &this_handle,
+            &fallback_sym,
+            &desc,
+        ) {
+            crate::object::object_ops::throw_definition_rejected(
+                &scope,
+                &this_handle,
+                &fallback_sym,
+            );
+        }
+    }
     Some(this_handle.get_nanbox_f64())
 }

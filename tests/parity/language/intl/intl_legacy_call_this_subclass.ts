@@ -21,6 +21,17 @@ console.log(
   Object.getOwnPropertySymbols(f).length,
 );
 
+// [[FallbackSymbol]] is a non-writable, non-enumerable, non-configurable
+// data property holding the fresh NumberFormat.
+const fallback = Object.getOwnPropertyDescriptor(f, Object.getOwnPropertySymbols(f)[0])!;
+console.log(
+  "nf-fallback-desc:",
+  fallback.writable,
+  fallback.enumerable,
+  fallback.configurable,
+  fallback.value instanceof Intl.NumberFormat,
+);
+
 // Calling Intl.NumberFormat.call(f) a second time tries to redefine the
 // non-writable, non-configurable [[FallbackSymbol]] property and throws.
 try {
@@ -89,6 +100,25 @@ class MyCollator extends Intl.Collator {
 }
 const col = new MyCollator();
 console.log("collator-subclass:", col.same, Object.getPrototypeOf(col) === MyCollator.prototype);
+
+// A Proxy whose getPrototypeOf trap answers the constructor's prototype is
+// on the chain, so [[FallbackSymbol]] is defined through its defineProperty trap.
+const definedKeys: string[] = [];
+const onChain = new Proxy(
+  {},
+  {
+    getPrototypeOf() {
+      return Intl.NumberFormat.prototype;
+    },
+    defineProperty(target, key, desc) {
+      definedKeys.push(typeof key);
+      Object.defineProperty(target, key, desc);
+      return true;
+    },
+  },
+);
+const onChainRes = (Intl.NumberFormat as any).call(onChain, "de-DE");
+console.log("nf-proxy-chain:", onChainRes === onChain, definedKeys.join(","));
 
 // A Proxy receiver's getPrototypeOf trap runs during the chain check. When it
 // allocates enough to move the fresh instance and then answers null, the
