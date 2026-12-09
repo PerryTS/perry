@@ -1319,10 +1319,14 @@ pub unsafe extern "C" fn js_run_module_init_guarded(init_addr: i64, guard_addr: 
 
 /// Embedder FFI: forget this heap's guarded module-init records whose guard
 /// global lies in `[begin, end)` (see `PathModuleRegistry::forget_guarded_inits_in`).
+/// The module-global root registrations of slots in the range go with them:
+/// the restored slots are registered again by the next init, so each slot
+/// stays registered once.
 /// Call only after restoring those guards' image state, with no module of
 /// that image running. Returns the number of records forgotten.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_module_registry_forget_guarded_inits_v1(begin: usize, end: usize) -> usize {
+    crate::gc::forget_global_roots_in(begin, end);
     MODULE_PATH_REGISTRY.with(|registry| registry.forget_guarded_inits_in(begin, end))
 }
 

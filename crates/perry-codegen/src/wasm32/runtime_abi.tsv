@@ -4296,8 +4296,7 @@ js_symbol_well_known_async_iterator	f64
 js_symbol_well_known_iterator	f64	
 js_syntaxerror_new	ptr	ptr
 js_ta_read_receiver_is_kind	i32s	f64,i32s
-js_tagged_template_get_or_init	ptr	i64,ptr,ptr
-js_tagged_template_register_raw	ptr	ptr,ptr
+js_tagged_template_get_or_init	ptr	ptr,ptr,ptr
 js_tdz_suppress_begin	void	
 js_tdz_suppress_end	void	
 js_template_raw	i64	ptr

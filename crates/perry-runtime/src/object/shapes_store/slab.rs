@@ -862,6 +862,11 @@ impl ShapeSlab {
             + self.region.committed_bytes()
     }
 
+    /// The record Region's held OS pages.
+    pub(in super::super) fn region_pages(&self) -> usize {
+        self.region.committed_bytes() / self.region.page
+    }
+
     /// Allocated chunks (diagnostics).
     #[cfg(test)]
     pub(in super::super) fn chunk_count(&self) -> usize {
