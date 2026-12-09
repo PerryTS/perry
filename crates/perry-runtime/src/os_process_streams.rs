@@ -1835,8 +1835,24 @@ pub(crate) fn write_through_stream_override(fd: u8, text: impl FnOnce() -> Strin
     if obj == 0 {
         return false;
     }
-    let target = f64::from_bits(crate::value::JSValue::pointer(obj as *const u8).bits());
-    let write = crate::object::js_object_get_own_field_or_undef(target, b"write".as_ptr(), 5);
+    // A full property read, so an accessor-installed `write` runs its getter.
+    // Node reads `stream.write` inside console's try block, so a throwing
+    // getter is swallowed like a throwing `write`.
+    let key = crate::string::js_string_from_bytes(b"write".as_ptr(), 5);
+    let write = match crate::exception::catch_thrown(|| {
+        crate::object::js_object_get_field_by_name_f64(
+            obj as *const crate::object::ObjectHeader,
+            key,
+        )
+    }) {
+        Ok(write) => write,
+        Err(caught) => {
+            if crate::stack_guard::is_stack_overflow_error(caught.value()) {
+                crate::exception::rethrow_caught(caught);
+            }
+            return true;
+        }
+    };
     if crate::value::JSValue::from_bits(write.to_bits()).is_undefined() {
         return false;
     }

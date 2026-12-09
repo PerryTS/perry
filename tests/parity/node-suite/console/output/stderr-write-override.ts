@@ -51,10 +51,42 @@ try {
   escaped = "yes: " + (e as Error).message;
 }
 
+// A write installed as an accessor: console reads the property, so the
+// getter runs, and a throwing getter is swallowed like a throwing write.
+const viaGetter: string[] = [];
+Object.defineProperty(process.stderr, "write", {
+  configurable: true,
+  get() {
+    return (c: unknown) => {
+      viaGetter.push(String(c));
+      return true;
+    };
+  },
+});
+console.error("through a getter");
+Object.defineProperty(process.stderr, "write", {
+  configurable: true,
+  get() {
+    throw new Error("getter boom");
+  },
+});
+let getterEscaped = "no";
+try {
+  console.error("dropped by a throwing getter");
+} catch (e) {
+  getterEscaped = "yes: " + (e as Error).message;
+}
+Object.defineProperty(process.stderr, "write", {
+  configurable: true,
+  writable: true,
+  value: originalErr,
+});
+
 process.stdout.write = originalOut;
-process.stderr.write = originalErr;
 console.log("captured:", JSON.stringify(seen));
 console.log("this is process.stderr:", receiverIsStderr);
 console.log("stdout error handler:", stdoutHandler);
 console.log("nested:", JSON.stringify(nested));
 console.log("throw escaped console.error:", escaped);
+console.log("via getter:", JSON.stringify(viaGetter));
+console.log("getter throw escaped console.error:", getterEscaped);
