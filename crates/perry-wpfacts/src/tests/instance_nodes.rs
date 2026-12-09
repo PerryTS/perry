@@ -1,5 +1,8 @@
 //! Instance nodes (`bindings::BindingNodes`): a binding of a summarized
-//! body is its shared node and every instance copy of it.
+//! body is its shared node and every instance copy of it. Since rule
+//! R-OBS-BIRTH the shared node alone is sound (it observes every instance's
+//! birth); the negative control is `sharedalone`: instance nodes AND
+//! R-OBS-BIRTH off, the shared node holding the template token alone.
 
 use super::*;
 use crate::bindings::Rep;
@@ -57,7 +60,7 @@ fn local_in(pf: &ProgramFacts, src: &str, name: &str) -> crate::bindings::Bindin
 
 fn off() -> FactsConfig {
     FactsConfig {
-        sabotage: Some("instlit".into()),
+        sabotage: Some("sharedalone".into()),
         ..FactsConfig::default()
     }
 }
@@ -133,9 +136,9 @@ fn a_literal_only_read_keeps_its_birth_state() {
 
 #[test]
 fn the_shared_node_alone_claims_the_birth_state() {
-    // `PERRY_FACTS_SABOTAGE=instlit` (and `PERRY_FACTS_INSTANCE_NODES=0`)
-    // read the shared node alone, whose template token no push reaches:
-    // the wrong claim check mode must catch.
+    // `PERRY_FACTS_SABOTAGE=sharedalone` reads the shared node alone and
+    // without R-OBS-BIRTH, so it holds only the template token, which no
+    // push reaches: the wrong claim check mode must catch.
     let pf = facts_with(SRC, off());
     let b = local(&pf, SRC, "grown", "other");
     let Rep::Arr(r) = b.rep else {
@@ -149,7 +152,16 @@ fn the_shared_node_alone_claims_the_birth_state() {
 
 #[test]
 fn the_probe_names_the_locals_whose_copies_change_the_facts() {
-    let pf = facts_with(SRC, probed());
+    // With R-OBS-BIRTH on the shared node already holds every instance's
+    // token, so the copies change nothing here: the probe shows the
+    // difference with the rule off (`obsbirth`).
+    let pf = facts_with(
+        SRC,
+        FactsConfig {
+            sabotage: Some("obsbirth".into()),
+            ..probed()
+        },
+    );
     let lines: Vec<&String> = pf
         .rep_probe
         .iter()
@@ -240,7 +252,8 @@ fn a_literal_whose_slot_reaches_nothing_keeps_its_instance_copy() {
     if let Rep::Arr(r) = b.rep {
         assert!(!r.fixed && !r.im, "{r:?}");
     }
-    // The negative control reads the shared node alone and claims 3.
+    // The negative control reads the shared node alone, without
+    // R-OBS-BIRTH, and claims 3.
     let pf = facts_with(DROPPED, off());
     assert_eq!(local(&pf, DROPPED, "walk", "other").const_length, Some(3));
 }

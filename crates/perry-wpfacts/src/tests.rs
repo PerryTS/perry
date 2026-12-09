@@ -299,6 +299,7 @@ mod object_keys_enumerable_read;
 mod object_proto_constructor;
 mod object_proto_test;
 mod objproto_protocol;
+mod obs_birth;
 mod one_arm_assign;
 mod opaque_models;
 mod option_name_merge;
