@@ -133,6 +133,7 @@ mod shape_keys_descriptor_edge;
 mod shape_young_log_release;
 mod smoke;
 mod split_producer;
+mod stamped_shape_keys_satb;
 mod static_scan;
 mod static_seed_keys;
 mod step_bounds;
