@@ -1,0 +1,1 @@
+- hir: under native-frontend-host, `new` of a host Web class (URL, URLSearchParams, TextEncoder, events, ...) is typed Any and uses generic Get/Set/Call, so PerryCode Open Folder no longer navigates to .../undefined (NH-NEW-BRAND)
