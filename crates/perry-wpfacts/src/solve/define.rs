@@ -380,11 +380,60 @@ impl Model {
         }
     }
 
+    /// May node `n` (a descriptor's `get` or `set`) hold a function: ⊤, a
+    /// program function, or a callable builtin (`accessor_callable`)?
+    fn may_hold_callable(&self, n: NodeId) -> bool {
+        self.nodes[n as usize].pts.to_sorted().into_iter().any(|t| {
+            t == TOP
+                || matches!(
+                    self.toks[t as usize],
+                    TokKind::Func(..) | TokKind::Bound(_) | TokKind::ClassObj(_)
+                )
+                || crate::builtins::accessor_callable(self, t)
+        })
+    }
+
     /// GLOBK3: the old path of a computed-key define for receiver `t`: the
     /// define's holder node (one per define) takes `t`; on it E5 HARD, the
     /// `value` under any key, the get / set installed under the
     /// computed-key star, as `o` had before.
     pub(crate) fn define_any_old(&mut self, d: DefineAny, t: Tok) {
+        // PROCON4: a data descriptor (its `get` and `set` hold no function;
+        // the rule runs again as either grows) under a computed key on a
+        // host object whose own properties the realm declares
+        // (`builtins::realm_declares_own_props`: `console`, next's
+        // `Object.defineProperty(console, methodName, { value: wrapper })`)
+        // creates or replaces one own data property of that object with the
+        // descriptor's value (ECMA-262 20.1.2.4 -> 10.1.6.3
+        // ValidateAndApplyPropertyDescriptor) and writes nothing else: the
+        // store of `value` under any key, a write whose value the solver
+        // names (a read of a declared key takes the declared value and it).
+        // No accessor is installed, so no E5 HARD.
+        let host = !self.unit_mode
+            && !d.accessor
+            && !self.may_hold_callable(d.get)
+            && !self.may_hold_callable(d.set)
+            && matches!(self.toks[t as usize],
+                TokKind::Builtin(ns) if crate::builtins::realm_declares_own_props(ns));
+        if host {
+            if let Some(&h) = self.define_any_host.get(&d.id()) {
+                self.add_tok(h, t);
+                return;
+            }
+            let h = self.node_l("define-any-host");
+            self.define_any_host.insert(d.id(), h);
+            self.add_tok(h, t);
+            self.cons(
+                h,
+                Cons::Store {
+                    key: Key::any(),
+                    src: d.value,
+                    site: d.site,
+                    region: self.thrown,
+                },
+            );
+            return;
+        }
         if let Some(&h) = self.define_any_old.get(&d.id()) {
             self.add_tok(h, t);
             return;

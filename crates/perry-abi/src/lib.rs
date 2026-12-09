@@ -11,6 +11,8 @@ mod array_type;
 pub mod function_metadata;
 mod object_type;
 pub use function_metadata::*;
+mod function_definition;
+pub use function_definition::*;
 extern crate alloc;
 
 pub mod accessor_guards;
@@ -759,6 +761,12 @@ pub struct JsFunctionInfo {
     /// (the family's own keys, numbered from `1 + captures`). The collector
     /// traces captures plus these; a birth sizes and initializes both.
     pub own_slots: u16,
+    /// Former trailing padding, always zero.
+    reserved: u16,
+    /// Byte offset from this info to its definition tail
+    /// ([`FunctionDefinitionRecord`]), zero when it has none. Former trailing
+    /// padding: the size and every other offset are unchanged.
+    definition: i32,
 }
 
 // SAFETY: immutable after construction; the pointers are code addresses.
@@ -938,7 +946,12 @@ pub const JS_FUNCTION_INFO_SIZE_ILP32: usize = 64;
 const _: () = {
     assert!(core::mem::offset_of!(JsFunctionInfo, own_slots) == JS_FUNCTION_INFO_OWN_SLOTS_OFFSET);
     assert!(core::mem::size_of::<JsFunctionInfo>() == JS_FUNCTION_INFO_SIZE);
+    assert!(
+        core::mem::offset_of!(JsFunctionInfo, definition) == JS_FUNCTION_INFO_DEFINITION_OFFSET
+    );
 };
+/// The definition-tail offset word on LP64 (ILP32: 60), in the former padding.
+pub const JS_FUNCTION_INFO_DEFINITION_OFFSET: usize = 68;
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::size_of::<JsFunctionInfo>() == JS_FUNCTION_INFO_SIZE_ILP32);
 /// Former zero padding; nonzero records opt in to plain closure dispatch.
@@ -991,6 +1004,8 @@ impl JsFunctionInfo {
             plain_params: 0,
             versioned_boxed_mask: 0,
             own_slots: 0,
+            reserved: 0,
+            definition: 0,
         }
     }
 

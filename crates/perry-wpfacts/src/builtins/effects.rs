@@ -333,12 +333,13 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
             // BoundFunctionCreate binds the receiver.
             RealmOperand::Bound => this_tok,
             RealmOperand::Json | RealmOperand::Unknown | RealmOperand::Never => false,
-            RealmOperand::Is { slot: s, .. } => slot(s),
+            RealmOperand::Is { slot: s, .. } | RealmOperand::Spread(s) => slot(s),
             // The tag argument `arg` (HOSTSURF §1.4.4).
             RealmOperand::FreshByTag { arg, .. } => slot(&RealmSlot {
                 root: RealmSlotRoot::Arg(*arg),
                 steps: Cow::Borrowed(&[]),
             }),
+            RealmOperand::Global => false,
         }
     }
     let operand = |o: &RealmOperand| operand(o, slot, this_tok);
@@ -476,13 +477,27 @@ pub(super) fn declared_getter_results() -> bool {
 /// receiver `t`: its declaration runs as a member call's does (`run_native`,
 /// one evaluator of declared results), in the one getter call on `t`
 /// (`collections::getter_call`); a `fresh` result is born at that call.
-pub(super) fn getter_load(m: &mut Model, e: &'static RealmEntry, t: Tok, a: Atom, dst: NodeId) {
+///
+/// An `open` getter (HOSTSURF §2.5) is unknown code, never interpreted:
+/// the load reads the ⊤ seed that names it (`host::effects::unknown`),
+/// whether or not `PERRY_FACTS_STOP_ON_TOP` stops there. The realm chain
+/// finds it as a getter (a load of its key runs it), so every load path
+/// meets it here.
+pub(crate) fn getter_load(m: &mut Model, e: &'static RealmEntry, t: Tok, a: Atom, dst: NodeId) {
+    if declares_open(e.effects) {
+        return crate::host::effects::unknown(m, dst, e.name);
+    }
     let (call, made) = super::collections::getter_call(m, t, a);
     if made {
         run_native(m, e, t, call);
     }
     let ret = m.calls[call as usize].ret;
     m.edge(ret, dst);
+}
+
+/// The declaration is `open`: unknown code does what a call of it does.
+pub(crate) fn declares_open(effects: &[RealmEffect]) -> bool {
+    effects.iter().any(|e| matches!(e, RealmEffect::Open))
 }
 
 /// `src` stored through declared setter `e` of key `a` on receiver `t`
@@ -560,7 +575,11 @@ pub(super) fn declared(fam: Family, name: &str) -> Option<&'static RealmEntry> {
 /// The declaration of the native `owner.name` (`Function.prototype.bind`),
 /// when the runtime declares its effects in forms `run_native` runs.
 pub(super) fn declared_at(owner: &str, name: &str) -> Option<&'static RealmEntry> {
-    let e = *by_proto().get(owner)?.get(name)?;
+    let e = match by_proto().get(owner).and_then(|o| o.get(name)) {
+        Some(e) => *e,
+        // A provider's member (HOSTSURF §2.1): its entry `owner.name`.
+        None => crate::host::current()?.entry(&format!("{owner}.{name}"))?,
+    };
     (interpretable(e.effects) && !names_callee(e.effects)).then_some(e)
 }
 
@@ -572,10 +591,10 @@ pub(super) fn declared_at(owner: &str, name: &str) -> Option<&'static RealmEntry
 /// `islot` steps over the result (`field(islot(result, listeners), handleEvent)`).
 pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
     fn slot(s: &RealmSlot) -> bool {
-        // A provider pool is a host-surface root: the static realm names
-        // none, and run_native models host declarations from H2 on.
+        // A provider pool (HOSTSURF §1.4.1): the pool's node, under the
+        // compile's host table.
         if matches!(s.root, RealmSlotRoot::Pool(_)) {
-            return false;
+            return s.steps.is_empty() && crate::host::current().is_some();
         }
         matches!(
             (s.root, &s.steps[..]),
@@ -624,6 +643,7 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             // A host function value whose own declaration runs.
             RealmOperand::Native(path) => {
                 native_value(path).is_some_and(|e| field || !names_callee(e.effects))
+                    || crate::host::effects::is_birth(path)
             }
             // The realm's one namespace object of that path.
             RealmOperand::Namespace(path) => super::members::realm_entry(path)
@@ -633,9 +653,10 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             RealmOperand::Json | RealmOperand::Unknown => true,
             // No value at all: a whole result only (the manifest's check).
             RealmOperand::Never => true,
-            // Host-surface forms (HOSTSURF §1.4): the static realm declares
-            // none; run_native models them from H2 on.
-            RealmOperand::Is { .. } | RealmOperand::FreshByTag { .. } => false,
+            // Host-surface forms (HOSTSURF §1.4, `host::effects`); a spread
+            // is a calls argument only (the manifest's check).
+            RealmOperand::Is { slot: s, .. } | RealmOperand::Spread(s) => slot(s),
+            RealmOperand::FreshByTag { .. } | RealmOperand::Global => true,
         }
     }
     !effects.is_empty()
@@ -774,7 +795,7 @@ impl Run {
                 m.add_tok(n, f);
                 v.nodes.push(n);
             }
-            RealmSlotRoot::Pool(_) => unreachable!("interpretable() takes no pool root"),
+            RealmSlotRoot::Pool(p) => v.nodes.push(crate::host::effects::pool(m, p.0)),
         }
         v
     }
@@ -1041,6 +1062,9 @@ impl Run {
                 m.add_tok(n, t);
                 n
             }
+            RealmOperand::Native(path) if crate::host::effects::is_birth(path) => {
+                crate::host::effects::birth_node(m, path)
+            }
             RealmOperand::Native(path) => {
                 let identity = native_value(path)
                     .expect("interpretable() takes a realm native only")
@@ -1067,9 +1091,20 @@ impl Run {
             RealmOperand::Bound => unreachable!("interpretable() takes bound as a result only"),
             // The manifest admits `never` as a whole result only.
             RealmOperand::Never => unreachable!("never is a whole result only"),
-            RealmOperand::Is { .. } | RealmOperand::FreshByTag { .. } => {
-                unreachable!("interpretable() takes no host-surface form")
+            RealmOperand::Is { slot, .. } => match self.node(m, slot) {
+                Some(n) => crate::host::effects::is(m, n),
+                None => m.node_l("native-absent"),
+            },
+            RealmOperand::FreshByTag { arg, relation } => {
+                let out = m.node_l("native-fresh");
+                for p in crate::host::effects::tag_protos(m, self.call, *arg, relation) {
+                    let t = self.fresh(m, &Cow::Borrowed(p), &[], &[], false);
+                    m.add_tok(out, t);
+                }
+                out
             }
+            RealmOperand::Global => crate::host::effects::global_node(m),
+            RealmOperand::Spread(_) => unreachable!("a spread is a calls argument only"),
             // What JSON.parse makes (`builtins::json_value`).
             RealmOperand::Json => {
                 let n = m.node_l("native-json");
@@ -1136,6 +1171,12 @@ impl Run {
                 p
             }
             Cow::Owned(p) if p == "Array.prototype" => "Array",
+            Cow::Owned(p) if p == "perry-realm:Object.prototype" => "hostrecord",
+            // A provider's prototype (HOSTSURF §2.2): its own entry's name.
+            Cow::Owned(p) if crate::host::current().is_some_and(|h| h.entry(p).is_some()) => {
+                own = true;
+                crate::host::effects::host_proto(p)
+            }
             Cow::Owned(_) => "builtin",
         };
         // The call's result (`returns`) is born in the result's context
@@ -1239,6 +1280,34 @@ impl Run {
         p
     }
 
+    /// The callee's arguments from a call's last bare `rest(N)` or
+    /// `spread(slot)` (HOSTSURF decision c): `rest(N)` is this call's
+    /// arguments from N on, each at its own position, a spread still a
+    /// spread (`Model::args_from`); another slot's values are arrays whose
+    /// elements land in the callee's parameters from there on.
+    fn spread_into(
+        &mut self,
+        m: &mut Model,
+        s: &RealmSlot,
+        args: &mut Vec<NodeId>,
+        spread: &mut Vec<NodeId>,
+    ) {
+        match (s.root, &s.steps[..]) {
+            (RealmSlotRoot::Rest(i), []) => {
+                args.extend(self.c.args_from(i as usize).iter().copied());
+                spread.extend(self.c.spread.iter().copied());
+            }
+            _ => {
+                let v = self.slot(m, s);
+                spread.extend(v.nodes);
+                for n in v.spread {
+                    let e = spread_elems(m, n);
+                    spread.push(e);
+                }
+            }
+        }
+    }
+
     fn this_arg(&mut self, m: &mut Model, o: &RealmOperand) -> ThisArg {
         match o {
             RealmOperand::Prim(ps) if prim_bits(ps) == prim::UNDEF => ThisArg::Undef,
@@ -1317,9 +1386,17 @@ impl Run {
             // The call returns no value on any path: it throws (a realm
             // TypeError, THROWN-REALM's), so nothing reaches the result.
             RealmOperand::Never => {}
-            RealmOperand::Is { .. } | RealmOperand::FreshByTag { .. } => {
-                unreachable!("interpretable() takes no host-surface form")
+            RealmOperand::Is { .. } | RealmOperand::Global => {
+                let n = self.operand(m, o);
+                m.edge(n, self.c.ret);
             }
+            RealmOperand::FreshByTag { arg, relation } => {
+                for p in crate::host::effects::tag_protos(m, self.call, *arg, relation) {
+                    let t = self.fresh(m, &Cow::Borrowed(p), &[], &[], true);
+                    ret_tok(m, self.call, t);
+                }
+            }
+            RealmOperand::Spread(_) => unreachable!("a spread is a calls argument only"),
             // A constructor declaration never binds (`names_this`): a bound
             // function always has its receiver as the target.
             RealmOperand::Bound => {
@@ -1616,24 +1693,24 @@ fn run_some(
                 let ret = match run.node(m, callee) {
                     Some(cb) => {
                         let this = run.this_arg(m, this);
-                        // A bare `rest(N)` last: the call's arguments from N
-                        // on, each at its own position, a spread still a
-                        // spread (`Function.prototype.call`'s forwarding).
-                        let (args, forward) = match args.split_last() {
-                            Some((RealmOperand::Slot(s), init)) if s.steps.is_empty() => {
-                                match s.root {
-                                    RealmSlotRoot::Rest(i) => (init, Some(i as usize)),
-                                    _ => (&args[..], None),
-                                }
+                        // A last bare `rest(N)` (`Function.prototype.call`'s
+                        // forwarding) or `spread(slot)` (HOSTSURF decision c):
+                        // the callee's parameters from there read the call's
+                        // arguments from N on, or the slot's elements.
+                        let (args, last) = match args.split_last() {
+                            Some((RealmOperand::Slot(s), init))
+                                if s.steps.is_empty() && matches!(s.root, RealmSlotRoot::Rest(_)) =>
+                            {
+                                (init, Some(s))
                             }
+                            Some((RealmOperand::Spread(s), init)) => (init, Some(s)),
                             _ => (&args[..], None),
                         };
                         let mut args: Vec<NodeId> =
                             args.iter().map(|a| run.operand(m, a)).collect();
                         let mut spread = Vec::new();
-                        if let Some(i) = forward {
-                            args.extend(run.c.args_from(i).iter().copied());
-                            spread = run.c.spread.clone();
+                        if let Some(s) = last {
+                            run.spread_into(m, s, &mut args, &mut spread);
                         }
                         {
                             // A declared effect says nothing of when the

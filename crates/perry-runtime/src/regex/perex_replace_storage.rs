@@ -111,6 +111,13 @@ pub(super) fn call(
     memory: &MemoryBudget,
 ) -> Result<f64, EngineError> {
     if crate::proxy_hooks::proxy_is_proxy(method.get_nanbox_f64()) == 1 {
+        #[cfg(feature = "native-host-objects")]
+        if crate::gc::host_active() {
+            let mut arguments = Vec::new();
+            arguments.try_reserve_exact(args.len()).map_err(|_| StorageError::Allocation)?;
+            for index in 0..args.len() { arguments.push(args.get(index)); }
+            return dispatch::call_host(method, receiver, &arguments);
+        }
         return api::caught(|| {
             crate::proxy_hooks::proxy_apply(
                 method.get_nanbox_f64(),
@@ -136,18 +143,28 @@ pub(super) fn call(
         memory,
         slots.capacity().checked_mul(8).ok_or(StorageError::Limit)?,
     )?;
-    let result = api::caught(|| unsafe {
-        crate::closure::native_call_value_this(
-            method.get_nanbox_f64(),
-            crate::closure::JsThis::from_f64(receiver.get_nanbox_f64()),
-            slots.as_ptr().cast(),
-            slots.len(),
-        )
-    });
+    let result = call_slots(method, receiver, &slots);
     drop(reservation);
     drop(scope);
     drop(slots);
     result
+}
+
+/// A snapshot of the already registered mutable slots crosses the native
+/// boundary; native invocation roots its own copy before calling author code.
+/// No borrowed subject/program views cross this boundary, and the existing
+/// Perex reservation/charging stays in the operation that owns the slots.
+fn call_slots(
+    method: &RuntimeHandle<'_>, receiver: &RuntimeHandle<'_>,
+    slots: &[std::cell::UnsafeCell<f64>],
+) -> Result<f64, EngineError> {
+    api::caught(|| unsafe {
+        crate::closure::native_call_value_this(
+            method.get_nanbox_f64(),
+            crate::closure::JsThis::from_f64(receiver.get_nanbox_f64()),
+            slots.as_ptr().cast(), slots.len(),
+        )
+    })
 }
 
 /// Arguments for a replacer call, produced straight into shadow-stack slots.
@@ -216,14 +233,7 @@ pub(super) fn call_native(
         memory,
         slots.len().checked_mul(8).ok_or(StorageError::Limit)?,
     )?;
-    let result = api::caught(|| unsafe {
-        crate::closure::native_call_value_this(
-            method.get_nanbox_f64(),
-            crate::closure::JsThis::from_f64(receiver.get_nanbox_f64()),
-            slots.as_ptr().cast(),
-            slots.len(),
-        )
-    });
+    let result = call_slots(method, receiver, slots);
     drop(reservation);
     drop(scope);
     result

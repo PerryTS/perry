@@ -63,11 +63,11 @@ fn pulled(m: &mut Model, t: Tok, call: CallId) -> NodeId {
     let site = m.calls[call as usize].site;
     let run = m.call_run(call);
     let recv = m.node_l("generator-helper-this");
-    m.nodes[recv as usize].frame = run;
+    m.set_native_frame(recv, run);
     m.add_tok(recv, t);
     let sub = |m: &mut Model, name: &str| -> NodeId {
         let ret = m.node_l("generator-helper-step");
-        m.nodes[ret as usize].frame = run;
+        m.set_native_frame(ret, run);
         let c2 = m.solver_call(
             call,
             CallSite {
@@ -92,7 +92,7 @@ fn pulled(m: &mut Model, t: Tok, call: CallId) -> NodeId {
     // end (`toArray`, `forEach`, `reduce`); the others may stop early.
     let _ = sub(m, "return");
     let out = m.node_l("generator-helper-values");
-    m.nodes[out as usize].frame = run;
+    m.set_native_frame(out, run);
     let va = m.yield_key();
     m.cons(step, Cons::Load { key: va, dst: out });
     m.step_done(step);

@@ -81,7 +81,7 @@ impl ShapeRecord {
             .rollback_parent
             .store(parent.0, std::sync::atomic::Ordering::Relaxed);
     }
-    /// The weak delete edge for key position `position` (`ShapeExtras::delete_targets`),
+    /// The weak delete edge for key position `position` (`ShapeSteps::delete`),
     /// or 0 when none was written.
     #[inline]
     pub(in super::super) fn delete_target(&self, position: u32) -> LayoutWord {
@@ -92,9 +92,9 @@ impl ShapeRecord {
         let extras = unsafe { &*(self.extras as usize as *const ShapeExtras) };
         LayoutWord(
             extras
-                .delete_targets
+                .steps
                 .as_ref()
-                .and_then(|t| t.0.get(position as usize))
+                .and_then(|t| t.delete.get(position as usize))
                 .map_or(0, |w| w.load(std::sync::atomic::Ordering::Relaxed)),
         )
     }
@@ -119,14 +119,13 @@ impl ShapeRecord {
         }
         // SAFETY: this live record owns the extension.
         let extras = unsafe { &mut *(self.extras as usize as *mut ShapeExtras) };
-        let targets = extras.delete_targets.get_or_insert_with(|| {
-            Box::new(DeleteTargets(
-                (0..count)
-                    .map(|_| std::sync::atomic::AtomicU32::new(0))
-                    .collect(),
-            ))
-        });
-        targets.0[position as usize].store(target.0, std::sync::atomic::Ordering::Relaxed);
+        let steps = extras.steps.get_or_insert_with(Box::default);
+        if steps.delete.is_empty() {
+            steps.delete = (0..count)
+                .map(|_| std::sync::atomic::AtomicU32::new(0))
+                .collect();
+        }
+        steps.delete[position as usize].store(target.0, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub(in super::super) fn integrity_target(&self, level: usize) -> LayoutWord {

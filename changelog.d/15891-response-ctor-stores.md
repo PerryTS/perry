@@ -1,0 +1,1 @@
+ServerResponse birth: node's constructor stores fill the response layout's slots in one in-order run (one decision per run, no per-store key-order scan), and the second stores to keys the constructor created (`sendDate`, `_hasBody`) write their slot instead of going by name.

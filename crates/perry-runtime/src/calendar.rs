@@ -1,10 +1,57 @@
 //! Shared civil-time arithmetic and host/Intl zone projection.
+
+/// Query the optional native backend before any libc/tzdb fallback.
+#[cfg(feature = "native-host-objects")]
+fn native_zone_offset(tz: &str, secs: i64, local: bool) -> Option<i64> {
+    match crate::host_timezone::offset(tz, secs, local)? {
+        Ok(offset) => Some(offset),
+        Err(crate::host_timezone::UnknownZone) => {
+            // The host callback already returned and released its ICU owners.
+            let message = format!("Invalid time zone specified: {tz}");
+            let text = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
+            drop(message);
+            crate::exception::throw_core(crate::error::CoreError::range_error(text))
+        }
+    }
+}
+
+/// Convert a UTC timestamp (seconds) to local-time components through the
+/// installed native zone provider, else the platform's libc.
+pub(crate) fn timestamp_to_local_components(secs: i64) -> (i32, u32, u32, u32, u32, u32, i64) {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(offset) = native_zone_offset("", secs, false) {
+        let local = secs.checked_add(offset).expect("native timezone offset overflow");
+        let (y, m, d, h, mi, s) = timestamp_to_components(local);
+        return (y, m, d, h, mi, s, offset);
+    }
+    timestamp_to_local_components_platform(secs)
+}
+
+/// Interpret a local wall clock with the former offset at BOTH a DST gap and
+/// overlap. Shared by local constructors, setters and every offsetless parser.
+pub(crate) fn local_wall_clock_to_utc(local_ms: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if crate::host_timezone::installed()
+        && (!local_ms.is_finite() || local_ms.abs() > 8.64e15 + 86_400_000.0)
+    {
+        // No real zone offset can bring this into TimeClip range. Do not ask
+        // ICU to interpret an already-invalid date or a saturated i64 cast.
+        return f64::NAN;
+    }
+    let local_secs = (local_ms as i64).div_euclid(1000);
+    #[cfg(feature = "native-host-objects")]
+    if let Some(offset) = native_zone_offset("", local_secs, true) {
+        return local_ms - offset as f64 * 1000.0;
+    }
+    let offset = timestamp_to_local_components_platform(local_secs).6;
+    local_ms - offset as f64 * 1000.0
+}
 /// Convert a UTC timestamp (seconds) to local-time components.
 /// Returns (year, month [1-12], day, hour, minute, second, tz_offset_seconds).
 /// tz_offset_seconds is the number of seconds that need to be added to the
 /// UTC timestamp to get the local-time representation (i.e. local - UTC).
 #[cfg(unix)]
-pub(crate) fn timestamp_to_local_components(secs: i64) -> (i32, u32, u32, u32, u32, u32, i64) {
+fn timestamp_to_local_components_platform(secs: i64) -> (i32, u32, u32, u32, u32, u32, i64) {
     crate::effect!(host_read, tz);
     unsafe {
         let t: libc::time_t = secs as libc::time_t;
@@ -28,14 +75,14 @@ pub(crate) fn timestamp_to_local_components(secs: i64) -> (i32, u32, u32, u32, u
 /// WASI (#11377) has no time-zone database (wasi-libc's `localtime` is UTC),
 /// so local time is UTC with a zero offset.
 #[cfg(target_os = "wasi")]
-pub(crate) fn timestamp_to_local_components(secs: i64) -> (i32, u32, u32, u32, u32, u32, i64) {
+fn timestamp_to_local_components_platform(secs: i64) -> (i32, u32, u32, u32, u32, u32, i64) {
     crate::effect!(host_read, tz);
     let (y, m, d, h, mi, s) = timestamp_to_components(secs);
     (y, m, d, h, mi, s, 0)
 }
 
 #[cfg(windows)]
-pub(crate) fn timestamp_to_local_components(secs: i64) -> (i32, u32, u32, u32, u32, u32, i64) {
+fn timestamp_to_local_components_platform(secs: i64) -> (i32, u32, u32, u32, u32, u32, i64) {
     crate::effect!(host_read, tz);
     unsafe {
         let t: libc::time_t = secs as libc::time_t;
@@ -74,8 +121,13 @@ pub(crate) fn timestamp_to_local_components(secs: i64) -> (i32, u32, u32, u32, u
 /// Node returns from `Intl.DateTimeFormat().resolvedOptions().timeZone`. Honors
 /// the `TZ` environment variable first (like libc / Node), then the OS default
 /// via the `/etc/localtime` symlink; falls back to `"UTC"`. Cached for the
-/// process lifetime (the host zone doesn't change under us).
+/// process lifetime for the standalone fallback. An installed native provider
+/// uses its generation-invalidated host identifier cache instead.
 pub fn host_time_zone_name() -> &'static str {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(name) = crate::host_timezone::name() {
+        return name;
+    }
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
         return crate::snap_census::input_call("locale.time_zone", &format!("{:?}", ()), || {
@@ -219,6 +271,15 @@ fn compiled_zone_offset_seconds(tz: &str, secs: i64) -> Option<i64> {
 /// process-global state. Minimal builds without that feature retain the UTC
 /// fallback for non-host named zones.
 pub fn zone_offset_seconds(tz: &str, secs: i64) -> i64 {
+    #[cfg(feature = "native-host-objects")]
+    {
+        if let Some(offset) = parse_fixed_offset(tz) {
+            return offset;
+        }
+        if let Some(offset) = native_zone_offset(tz, secs, false) {
+            return offset;
+        }
+    }
     if tz.is_empty()
         || tz.eq_ignore_ascii_case("UTC")
         || tz.eq_ignore_ascii_case("GMT")

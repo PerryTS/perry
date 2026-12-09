@@ -28,8 +28,19 @@ impl ExecResult {
     }
 }
 
-pub(crate) fn require_object(value: f64) -> Result<(), EngineError> {
+pub(super) fn semantic_object(value: f64) -> bool {
     if crate::proxy::reflect_value_is_object(value) {
+        return true;
+    }
+    // Only a non-object miss reaches the host check: a class constructor value.
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return crate::object::class_ref_id(value).is_some();
+    }
+    false
+}
+pub(crate) fn require_object(value: f64) -> Result<(), EngineError> {
+    if semantic_object(value) {
         Ok(())
     } else {
         Err(EngineError::Type("RegExp operation requires an object"))
@@ -37,7 +48,7 @@ pub(crate) fn require_object(value: f64) -> Result<(), EngineError> {
 }
 
 pub(super) fn is_regexp(value: &RuntimeHandle<'_>) -> Result<bool, EngineError> {
-    if !crate::proxy::reflect_value_is_object(value.get_nanbox_f64()) {
+    if !semantic_object(value.get_nanbox_f64()) {
         return Ok(false);
     }
     let marker = get_symbol(value, "match")?;
@@ -100,6 +111,28 @@ pub(crate) fn call_one(
     })
 }
 
+/// The actual native provider owns invocation context and a caught completion.
+/// The existing handles plus its exact argument roots survive callback GC.
+#[cfg(feature = "native-host-objects")]
+pub(super) fn call_host(
+    method: &RuntimeHandle<'_>,
+    receiver: &RuntimeHandle<'_>,
+    arguments: &[f64],
+) -> Result<f64, EngineError> {
+    let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
+    crate::object::host_global::invoke_function(
+        method.get_nanbox_f64(),
+        receiver.get_nanbox_f64(),
+        arguments,
+    )
+    .map_err(|thrown| {
+        EngineError::Abrupt(
+            crate::exception::catch_thrown(|| crate::exception::throw_program_value(thrown))
+                .unwrap_err(),
+        )
+    })
+}
+
 #[cfg(test)]
 thread_local! {
     /// `Get(R, "exec")` lookups `execute` performed on this thread.
@@ -120,9 +153,40 @@ pub(crate) fn execute(
     poll: &mut impl FnMut() -> Result<(), EngineError>,
     reuse: Option<&api::Reuse<'_, '_>>,
 ) -> Result<Option<ExecResult>, EngineError> {
+    execute_owned(
+        receiver,
+        input,
+        materialize,
+        budget,
+        memory,
+        poll,
+        reuse,
+        None,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn execute_owned(
+    receiver: &RuntimeHandle<'_>,
+    input: &RuntimeHandle<'_>,
+    materialize: bool,
+    budget: &mut Budget,
+    memory: &MemoryBudget,
+    poll: &mut impl FnMut() -> Result<(), EngineError>,
+    reuse: Option<&api::Reuse<'_, '_>>,
+    owner: Option<&RuntimeHandle<'_>>,
+) -> Result<Option<ExecResult>, EngineError> {
     host::charge(budget, 1)?;
     if crate::object::regex_read_sites::exec_is_builtin(receiver.get_nanbox_f64()) {
-        return builtin(receiver, input, materialize, budget, memory, poll, reuse);
+        return builtin(
+            receiver,
+            input,
+            materialize,
+            budget,
+            memory,
+            poll,
+            reuse,
+            owner,
+        );
     }
     require_object(receiver.get_nanbox_f64())?;
     input.with_mut_ptr::<StringHeader, _>(|input| crate::string::js_string_addref(input));
@@ -139,7 +203,16 @@ pub(crate) fn execute(
             "RegExp builtin exec requires a RegExp receiver",
         ));
     }
-    builtin(receiver, input, materialize, budget, memory, poll, reuse)
+    builtin(
+        receiver,
+        input,
+        materialize,
+        budget,
+        memory,
+        poll,
+        reuse,
+        owner,
+    )
 }
 
 /// RegExpBuiltinExec on the validated RegExp `receiver` holds, over the
@@ -152,12 +225,35 @@ fn builtin(
     memory: &MemoryBudget,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
     reuse: Option<&api::Reuse<'_, '_>>,
+    owner: Option<&RuntimeHandle<'_>>,
 ) -> Result<Option<ExecResult>, EngineError> {
     let output = if materialize {
         api::ExecOutput::Object
     } else {
         api::ExecOutput::Test
     };
+    // The method owner is threaded only by native host thunks: it classifies.
+    #[cfg(feature = "native-host-objects")]
+    if let Some(owner) = owner {
+        let scope = RuntimeHandleScope::new();
+        let constructor = scope.root_nanbox_f64(api::caught(|| {
+            crate::object::global_this::host_regexp_intrinsics::owner_prototype(
+                owner.get_nanbox_f64(),
+                128,
+            )
+        })?);
+        return api::execute_rooted_observed(
+            receiver,
+            input,
+            output,
+            budget,
+            memory,
+            poll,
+            reuse,
+            Some(&constructor),
+        )
+        .map(|result| result.map(ExecResult::Builtin));
+    }
     api::execute_rooted(receiver, input, output, budget, memory, poll, reuse)
         .map(|result| result.map(ExecResult::Builtin))
 }
@@ -181,7 +277,7 @@ fn execute_override(
         if value.to_bits() == TAG_NULL {
             return Ok(Some(None));
         }
-        if !crate::proxy::reflect_value_is_object(value) {
+        if !semantic_object(value) {
             return Err(EngineError::Type(
                 "RegExp exec method must return an object or null",
             ));
@@ -211,7 +307,7 @@ pub(crate) fn to_string(value: &RuntimeHandle<'_>) -> Result<*mut StringHeader, 
         return Ok(string);
     }
     let scope = RuntimeHandleScope::new();
-    let primitive = if crate::proxy::reflect_value_is_object(value.get_nanbox_f64()) {
+    let primitive = if semantic_object(value.get_nanbox_f64()) {
         scope.root_nanbox_f64(to_primitive(value, true)?)
     } else {
         scope.root_nanbox_f64(value.get_nanbox_f64())
@@ -249,7 +345,7 @@ pub(crate) fn set_last_index(owner: &RuntimeHandle<'_>, value: f64) -> Result<()
 /// limits and lastIndex use this stricter abstract operation instead.
 pub(crate) fn to_number(value: &RuntimeHandle<'_>) -> Result<f64, EngineError> {
     let scope = RuntimeHandleScope::new();
-    let primitive = if crate::proxy::reflect_value_is_object(value.get_nanbox_f64()) {
+    let primitive = if semantic_object(value.get_nanbox_f64()) {
         scope.root_nanbox_f64(to_primitive(value, false)?)
     } else {
         scope.root_nanbox_f64(value.get_nanbox_f64())
@@ -281,7 +377,7 @@ fn to_primitive(value: &RuntimeHandle<'_>, string_hint: bool) -> Result<f64, Eng
         let hint = api::caught(|| crate::string::js_string_from_bytes(name.as_ptr(), 6))?;
         args.push(js_nanbox_string(hint as i64), &mut budget)?;
         let result = call(&method, value, &args, &memory)?;
-        if crate::proxy::reflect_value_is_object(result) {
+        if semantic_object(result) {
             return Err(EngineError::Type(
                 "Cannot convert object to primitive value",
             ));
@@ -299,7 +395,7 @@ fn to_primitive(value: &RuntimeHandle<'_>, string_hint: bool) -> Result<f64, Eng
         let method = local.root_nanbox_f64(get(value, name)?);
         if callable(&method)? {
             let result = call(&method, value, &args, &memory)?;
-            if !crate::proxy::reflect_value_is_object(result) {
+            if !semantic_object(result) {
                 return Ok(result);
             }
         }

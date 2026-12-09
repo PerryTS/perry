@@ -174,6 +174,10 @@ extern "C" fn date_to_json(
 /// shared implementation directly instead of bypassing the observable
 /// `Invoke(O, "toISOString")` step with `date::js_date_to_json`.
 pub(crate) fn date_to_json_value(this: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return super::global_this::host_language_intrinsics::date_json(this);
+    }
     let jsv = crate::value::JSValue::from_bits(this.to_bits());
     // ToObject(this): null / undefined throw a TypeError.
     if jsv.is_undefined() || jsv.is_null() {
@@ -311,6 +315,10 @@ extern "C" fn date_to_primitive(
         ),
     };
     // Step 5: OrdinaryToPrimitive(O, tryFirst).
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return unsafe { super::global_this::host_language_intrinsics::ordinary_to_primitive(this, try_string_first) };
+    }
     unsafe { crate::value::ordinary_to_primitive_for_toprimitive(this, try_string_first) }
 }
 
@@ -644,6 +652,16 @@ macro_rules! date_setter_thunk {
             rest: f64,
         ) -> f64 {
             let this = require_date_this(this);
+            #[cfg(feature = "native-host-objects")]
+            if crate::gc::host_active() {
+                let scope=crate::gc::RuntimeHandleScope::new();
+                let this=scope.root_nanbox_f64(this);
+                let rest=scope.root_nanbox_f64(rest);
+                let arguments=super::global_this::global_this_rest_array_values(rest.get_nanbox_f64());
+                let arguments:Vec<_>=arguments.iter().map(|&value|scope.root_nanbox_f64(value)).collect();
+                let arguments=crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&arguments);
+                return crate::date::js_date_apply_setter(this.get_nanbox_f64(),$is_utc,$field,arguments.as_ptr(),arguments.len() as i32);
+            }
             let args = super::global_this::global_this_rest_array_values(rest);
             crate::date_hook_slots::js_date_apply_setter(
                 this,
@@ -941,3 +959,64 @@ mod to_primitive_fast_path_tests {
         }
     }
 }
+
+/// Typed native publication reuses the current Date algorithms and their real
+/// fixed/rest ABIs. Each realm allocates fresh functions from these records.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_prototype_specs() -> [(&'static str, &'static crate::closure::JsFunctionInfo, u32); 42] {
+    const FLAGS: u32 = crate::closure::FN_BUILTIN | crate::closure::FN_STRICT | crate::closure::FN_NON_CONSTRUCTOR;
+    [
+
+        ("getTime", unsafe { &*crate::fn_info!(date_get_time, 0; with_flags(FLAGS)) }, 0),
+        ("valueOf", unsafe { &*crate::fn_info!(date_get_time, 0; with_flags(FLAGS)) }, 0),
+        ("getFullYear", unsafe { &*crate::fn_info!(date_get_full_year, 0; with_flags(FLAGS)) }, 0),
+        ("getMonth", unsafe { &*crate::fn_info!(date_get_month, 0; with_flags(FLAGS)) }, 0),
+        ("getDate", unsafe { &*crate::fn_info!(date_get_date, 0; with_flags(FLAGS)) }, 0),
+        ("getHours", unsafe { &*crate::fn_info!(date_get_hours, 0; with_flags(FLAGS)) }, 0),
+        ("getMinutes", unsafe { &*crate::fn_info!(date_get_minutes, 0; with_flags(FLAGS)) }, 0),
+        ("getSeconds", unsafe { &*crate::fn_info!(date_get_seconds, 0; with_flags(FLAGS)) }, 0),
+        ("getMilliseconds", unsafe { &*crate::fn_info!(date_get_milliseconds, 0; with_flags(FLAGS)) }, 0),
+        ("getDay", unsafe { &*crate::fn_info!(date_get_day, 0; with_flags(FLAGS)) }, 0),
+        ("getUTCFullYear", unsafe { &*crate::fn_info!(date_get_utc_full_year, 0; with_flags(FLAGS)) }, 0),
+        ("getUTCMonth", unsafe { &*crate::fn_info!(date_get_utc_month, 0; with_flags(FLAGS)) }, 0),
+        ("getUTCDate", unsafe { &*crate::fn_info!(date_get_utc_date, 0; with_flags(FLAGS)) }, 0),
+        ("getUTCHours", unsafe { &*crate::fn_info!(date_get_utc_hours, 0; with_flags(FLAGS)) }, 0),
+        ("getUTCMinutes", unsafe { &*crate::fn_info!(date_get_utc_minutes, 0; with_flags(FLAGS)) }, 0),
+        ("getUTCSeconds", unsafe { &*crate::fn_info!(date_get_utc_seconds, 0; with_flags(FLAGS)) }, 0),
+        ("getUTCMilliseconds", unsafe { &*crate::fn_info!(date_get_utc_milliseconds, 0; with_flags(FLAGS)) }, 0),
+        ("getUTCDay", unsafe { &*crate::fn_info!(date_get_utc_day, 0; with_flags(FLAGS)) }, 0),
+        ("getTimezoneOffset", unsafe { &*crate::fn_info!(date_get_timezone_offset, 0; with_flags(FLAGS)) }, 0),
+        ("getYear", unsafe { &*crate::fn_info!(date_get_year, 0; with_flags(FLAGS)) }, 0),
+        ("toISOString", unsafe { &*crate::fn_info!(date_to_iso_string, 0; with_flags(FLAGS)) }, 0),
+        ("toUTCString", unsafe { &*crate::fn_info!(date_to_utc_string, 0; with_flags(FLAGS)) }, 0),
+        ("toJSON", unsafe { &*crate::fn_info!(date_to_json, 0; with_declared(1), with_flags(FLAGS)) }, 1),
+        ("setTime", unsafe { &*crate::fn_info!(date_set_time, 1; with_rest(0), with_flags(FLAGS)) }, 1),
+        ("setFullYear", unsafe { &*crate::fn_info!(date_set_full_year, 1; with_rest(0), with_flags(FLAGS)) }, 3),
+        ("setMonth", unsafe { &*crate::fn_info!(date_set_month, 1; with_rest(0), with_flags(FLAGS)) }, 2),
+        ("setDate", unsafe { &*crate::fn_info!(date_set_date, 1; with_rest(0), with_flags(FLAGS)) }, 1),
+        ("setHours", unsafe { &*crate::fn_info!(date_set_hours, 1; with_rest(0), with_flags(FLAGS)) }, 4),
+        ("setMinutes", unsafe { &*crate::fn_info!(date_set_minutes, 1; with_rest(0), with_flags(FLAGS)) }, 3),
+        ("setSeconds", unsafe { &*crate::fn_info!(date_set_seconds, 1; with_rest(0), with_flags(FLAGS)) }, 2),
+        ("setMilliseconds", unsafe { &*crate::fn_info!(date_set_milliseconds, 1; with_rest(0), with_flags(FLAGS)) }, 1),
+        ("setYear", unsafe { &*crate::fn_info!(date_set_year, 1; with_rest(0), with_flags(FLAGS)) }, 1),
+        ("setUTCFullYear", unsafe { &*crate::fn_info!(date_set_utc_full_year, 1; with_rest(0), with_flags(FLAGS)) }, 3),
+        ("setUTCMonth", unsafe { &*crate::fn_info!(date_set_utc_month, 1; with_rest(0), with_flags(FLAGS)) }, 2),
+        ("setUTCDate", unsafe { &*crate::fn_info!(date_set_utc_date, 1; with_rest(0), with_flags(FLAGS)) }, 1),
+        ("setUTCHours", unsafe { &*crate::fn_info!(date_set_utc_hours, 1; with_rest(0), with_flags(FLAGS)) }, 4),
+        ("setUTCMinutes", unsafe { &*crate::fn_info!(date_set_utc_minutes, 1; with_rest(0), with_flags(FLAGS)) }, 3),
+        ("setUTCSeconds", unsafe { &*crate::fn_info!(date_set_utc_seconds, 1; with_rest(0), with_flags(FLAGS)) }, 2),
+        ("setUTCMilliseconds", unsafe { &*crate::fn_info!(date_set_utc_milliseconds, 1; with_rest(0), with_flags(FLAGS)) }, 1),
+        ("toLocaleString", unsafe { &*crate::fn_info!(date_to_locale_string_opts, 1; with_rest(0), with_flags(FLAGS)) }, 0),
+        ("toLocaleDateString", unsafe { &*crate::fn_info!(date_to_locale_date_string_opts, 1; with_rest(0), with_flags(FLAGS)) }, 0),
+        ("toLocaleTimeString", unsafe { &*crate::fn_info!(date_to_locale_time_string_opts, 1; with_rest(0), with_flags(FLAGS)) }, 0),
+    ]
+}
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_to_primitive_info() -> &'static crate::closure::JsFunctionInfo {
+    unsafe { &*crate::fn_info!(date_to_primitive, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_STRICT | crate::closure::FN_NON_CONSTRUCTOR)) }
+}
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_now_info() -> &'static crate::closure::JsFunctionInfo {
+    unsafe { &*crate::fn_info!(date_now_static, 0; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_STRICT | crate::closure::FN_NON_CONSTRUCTOR)) }
+}
+

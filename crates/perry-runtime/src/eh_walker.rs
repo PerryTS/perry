@@ -31,6 +31,7 @@
 
 use std::sync::{Mutex, OnceLock};
 
+use crate::eh_unwind_info::UnwindInfo;
 use gimli::{
     BaseAddresses, CfaRule, EhFrame, NativeEndian, RegisterRule, UnwindContext, UnwindSection,
 };
@@ -280,19 +281,15 @@ struct EhFrameImage {
     text_addr: u64,
     /// First address past `__text`; used to select the owning image for a PC.
     text_end: u64,
-    /// Sorted (function_start, function_end, fde_offset) index, built once.
+    /// Sorted (function_start, function_end, fde_offset) index, built once,
+    /// only for an image that has neither `__unwind_info` nor
+    /// `.eh_frame_hdr` (no linker-made index to search in place).
     fde_index: Vec<(u64, u64, gimli::EhFrameOffset)>,
-    /// Sorted (function_addr, compact encoding) — one entry per function,
-    /// flattened from `__unwind_info`'s second-level pages. On macOS this
-    /// is the AUTHORITATIVE index: functions expressible compactly have NO
-    /// .eh_frame FDE, and DWARF-mode entries carry their FDE's section
-    /// offset in the low 24 bits.
-    compact_index: Vec<(u64, u32)>,
-    /// Sorted (function_addr, lsda_addr) from the LSDA index arrays.
-    lsda_index: Vec<(u64, u64)>,
-    /// Runtime addresses of the indirect personality slots in compact-unwind
-    /// index order (encoding values use one-based indices).
-    personality_slots: Vec<u64>,
+    /// Mach-O: the image's `__unwind_info`, searched where dyld mapped it.
+    /// On macOS this is the AUTHORITATIVE index: functions expressible
+    /// compactly have NO .eh_frame FDE, and DWARF-mode entries carry their
+    /// FDE's section offset in the low 24 bits.
+    unwind_info: Option<UnwindInfo<'static>>,
     /// ELF: the image's `.eh_frame_hdr` (PT_GNU_EH_FRAME), whose sorted
     /// binary-search table is the FDE index — no walk over every FDE at
     /// startup (`fde_index` stays empty).
@@ -323,218 +320,6 @@ const CU_D_PAIRS: [(u32, usize); 4] = [
     (0x400, D0 + 4),
     (0x800, D0 + 6),
 ];
-
-/// Parse `__unwind_info` into flat sorted (function, encoding) + LSDA
-/// indexes. Mirrors the layout libunwind's UnwindCursor reads.
-#[cfg(any(test, target_os = "macos"))]
-fn parse_unwind_info(ui: &[u8], image_base: u64) -> (Vec<(u64, u32)>, Vec<(u64, u64)>, Vec<u64>) {
-    fn read_u16(bytes: &[u8], offset: usize) -> Option<u16> {
-        let end = offset.checked_add(2)?;
-        Some(u16::from_le_bytes(bytes.get(offset..end)?.try_into().ok()?))
-    }
-
-    fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-        let end = offset.checked_add(4)?;
-        Some(u32::from_le_bytes(bytes.get(offset..end)?.try_into().ok()?))
-    }
-
-    fn table_range(
-        bytes_len: usize,
-        offset: usize,
-        count: usize,
-        width: usize,
-    ) -> Option<std::ops::Range<usize>> {
-        let byte_len = count.checked_mul(width)?;
-        let end = offset.checked_add(byte_len)?;
-        (end <= bytes_len).then_some(offset..end)
-    }
-
-    // Every offset and count below comes from an untrusted Mach-O section.
-    // Parse transactionally: any invalid range discards all three indexes
-    // rather than publishing a valid-looking prefix from malformed metadata.
-    (|| -> Option<(Vec<(u64, u32)>, Vec<(u64, u64)>, Vec<u64>)> {
-        if ui.len() < 28 || read_u32(ui, 0)? != 1 {
-            return None;
-        }
-        let common_off = read_u32(ui, 4)? as usize;
-        let common_count = read_u32(ui, 8)? as usize;
-        let personality_off = read_u32(ui, 12)? as usize;
-        let personality_count = read_u32(ui, 16)? as usize;
-        let index_off = read_u32(ui, 20)? as usize;
-        let index_count = read_u32(ui, 24)? as usize;
-
-        let common_range = table_range(ui.len(), common_off, common_count, 4)?;
-        let mut common = Vec::with_capacity(common_count);
-        for offset in common_range.step_by(4) {
-            common.push(read_u32(ui, offset)?);
-        }
-
-        let personality_range = table_range(ui.len(), personality_off, personality_count, 4)?;
-        let mut personalities = Vec::with_capacity(personality_count);
-        // Each entry is an image-relative address of a GOT slot. The slot is
-        // rebound by dyld and contains the callable personality address.
-        for offset in personality_range.step_by(4) {
-            personalities.push(image_base.checked_add(read_u32(ui, offset)? as u64)?);
-        }
-
-        table_range(ui.len(), index_off, index_count, 12)?;
-        let mut funcs = Vec::new();
-        let mut lsdas = Vec::new();
-        for i in 0..index_count.saturating_sub(1) {
-            let entry = index_off.checked_add(i.checked_mul(12)?)?;
-            let next_entry = index_off.checked_add((i + 1).checked_mul(12)?)?;
-            let page_off = read_u32(ui, entry.checked_add(4)?)? as usize;
-            let lsda_start = read_u32(ui, entry.checked_add(8)?)? as usize;
-            let lsda_end = read_u32(ui, next_entry.checked_add(8)?)? as usize;
-            let lsda_len = lsda_end.checked_sub(lsda_start)?;
-            if lsda_len % 8 != 0 {
-                return None;
-            }
-            let lsda_range = table_range(ui.len(), lsda_start, lsda_len / 8, 8)?;
-            for offset in lsda_range.step_by(8) {
-                lsdas.push((
-                    image_base.checked_add(read_u32(ui, offset)? as u64)?,
-                    image_base.checked_add(read_u32(ui, offset.checked_add(4)?)? as u64)?,
-                ));
-            }
-
-            if page_off == 0 {
-                continue;
-            }
-            let kind = read_u32(ui, page_off)?;
-            match kind {
-                2 => {
-                    table_range(ui.len(), page_off, 1, 8)?;
-                    let entries_field = page_off.checked_add(4)?;
-                    let count_field = page_off.checked_add(6)?;
-                    let entries_offset =
-                        page_off.checked_add(read_u16(ui, entries_field)? as usize)?;
-                    let count = read_u16(ui, count_field)? as usize;
-                    let entries = table_range(ui.len(), entries_offset, count, 8)?;
-                    for offset in entries.step_by(8) {
-                        funcs.push((
-                            image_base.checked_add(read_u32(ui, offset)? as u64)?,
-                            read_u32(ui, offset.checked_add(4)?)?,
-                        ));
-                    }
-                }
-                3 => {
-                    table_range(ui.len(), page_off, 1, 12)?;
-                    let fn_base = read_u32(ui, entry)? as u64;
-                    let entries_field = page_off.checked_add(4)?;
-                    let entry_count_field = page_off.checked_add(6)?;
-                    let encodings_field = page_off.checked_add(8)?;
-                    let encoding_count_field = page_off.checked_add(10)?;
-                    let entries_offset =
-                        page_off.checked_add(read_u16(ui, entries_field)? as usize)?;
-                    let entry_count = read_u16(ui, entry_count_field)? as usize;
-                    let encodings_offset =
-                        page_off.checked_add(read_u16(ui, encodings_field)? as usize)?;
-                    let encoding_count = read_u16(ui, encoding_count_field)? as usize;
-                    let entries = table_range(ui.len(), entries_offset, entry_count, 4)?;
-                    let encodings = table_range(ui.len(), encodings_offset, encoding_count, 4)?;
-                    for offset in entries.step_by(4) {
-                        let raw = read_u32(ui, offset)?;
-                        let idx = (raw >> 24) as usize;
-                        let enc = if idx < common.len() {
-                            common[idx]
-                        } else {
-                            let local_idx = idx.checked_sub(common.len())?;
-                            if local_idx >= encoding_count {
-                                return None;
-                            }
-                            read_u32(ui, encodings.start.checked_add(local_idx.checked_mul(4)?)?)?
-                        };
-                        let function_offset = fn_base.checked_add((raw & 0x00FF_FFFF) as u64)?;
-                        funcs.push((image_base.checked_add(function_offset)?, enc));
-                    }
-                }
-                _ => return None,
-            }
-        }
-        crate::cold_sort::sort_by_u64_key(&mut funcs, |entry| entry.0);
-        crate::cold_sort::sort_by_u64_key(&mut lsdas, |entry| entry.0);
-        Some((funcs, lsdas, personalities))
-    })()
-    .unwrap_or_default()
-}
-
-#[cfg(test)]
-mod unwind_info_tests {
-    use super::parse_unwind_info;
-
-    fn put_u16(bytes: &mut [u8], offset: usize, value: u16) {
-        bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
-    }
-
-    fn put_u32(bytes: &mut [u8], offset: usize, value: u32) {
-        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-    }
-
-    fn assert_empty(parsed: (Vec<(u64, u32)>, Vec<(u64, u64)>, Vec<u64>)) {
-        assert!(parsed.0.is_empty());
-        assert!(parsed.1.is_empty());
-        assert!(parsed.2.is_empty());
-    }
-
-    fn regular_page() -> Vec<u8> {
-        let mut bytes = vec![0; 68];
-        put_u32(&mut bytes, 0, 1);
-        put_u32(&mut bytes, 4, 28); // common encodings, empty
-        put_u32(&mut bytes, 12, 28); // personalities, empty
-        put_u32(&mut bytes, 20, 28); // two first-level entries
-        put_u32(&mut bytes, 24, 2);
-        put_u32(&mut bytes, 32, 52); // regular second-level page
-        put_u32(&mut bytes, 36, 52); // empty LSDA range
-        put_u32(&mut bytes, 48, 52);
-        put_u32(&mut bytes, 52, 2); // regular page kind
-        put_u16(&mut bytes, 56, 8); // entries start after header
-        put_u16(&mut bytes, 58, 1);
-        put_u32(&mut bytes, 60, 0x10);
-        put_u32(&mut bytes, 64, 0x0400_0000);
-        bytes
-    }
-
-    #[test]
-    fn parses_a_valid_regular_page() {
-        let parsed = parse_unwind_info(&regular_page(), 0x1000);
-        assert_eq!(parsed.0, vec![(0x1010, 0x0400_0000)]);
-        assert!(parsed.1.is_empty());
-        assert!(parsed.2.is_empty());
-    }
-
-    #[test]
-    fn rejects_overflowing_header_table_ranges() {
-        let mut bytes = vec![0; 28];
-        put_u32(&mut bytes, 0, 1);
-        put_u32(&mut bytes, 4, u32::MAX);
-        put_u32(&mut bytes, 8, u32::MAX);
-        assert_empty(parse_unwind_info(&bytes, 0));
-    }
-
-    #[test]
-    fn rejects_out_of_bounds_first_level_index() {
-        let mut bytes = vec![0; 40];
-        put_u32(&mut bytes, 0, 1);
-        put_u32(&mut bytes, 4, 28);
-        put_u32(&mut bytes, 12, 28);
-        put_u32(&mut bytes, 20, 28);
-        put_u32(&mut bytes, 24, 2);
-        assert_empty(parse_unwind_info(&bytes, 0));
-    }
-
-    #[test]
-    fn rejects_out_of_bounds_lsda_and_page_ranges_transactionally() {
-        let mut bad_lsda = regular_page();
-        put_u32(&mut bad_lsda, 36, 80);
-        put_u32(&mut bad_lsda, 48, 88);
-        assert_empty(parse_unwind_info(&bad_lsda, 0));
-
-        let mut bad_page = regular_page();
-        put_u16(&mut bad_page, 58, 2);
-        assert_empty(parse_unwind_info(&bad_page, 0));
-    }
-}
 
 /// Mach-O (arm64 macOS). The compact-unwind decoding below is arm64's
 /// encoding, so Intel macOS reports no images (system unwinder).
@@ -586,11 +371,11 @@ fn find_eh_frame_images() -> Vec<EhFrameImage> {
             )
         };
         let bytes = unsafe { core::slice::from_raw_parts(eh as *const u8, size as usize) };
-        let (compact_index, lsda_index, personality_slots) = if ui.is_null() || usize_ == 0 {
-            (Vec::new(), Vec::new(), Vec::new())
+        let unwind_info = if ui.is_null() || usize_ == 0 {
+            None
         } else {
             let ui_bytes = unsafe { core::slice::from_raw_parts(ui as *const u8, usize_ as usize) };
-            parse_unwind_info(ui_bytes, hdr as u64)
+            UnwindInfo::new(ui_bytes, hdr as u64)
         };
         images.push(EhFrameImage {
             eh_frame_addr: eh as u64,
@@ -598,9 +383,7 @@ fn find_eh_frame_images() -> Vec<EhFrameImage> {
             text_addr: text as u64,
             text_end: (text as u64).saturating_add(tsize as u64),
             fde_index: Vec::new(),
-            compact_index,
-            lsda_index,
-            personality_slots,
+            unwind_info,
             hdr: None,
             hdr_addr: 0,
             #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
@@ -679,9 +462,7 @@ fn find_eh_frame_images() -> Vec<EhFrameImage> {
             text_addr: text.0,
             text_end: text.1,
             fde_index: Vec::new(),
-            compact_index: Vec::new(),
-            lsda_index: Vec::new(),
-            personality_slots: Vec::new(),
+            unwind_info: None,
             hdr: Some(parsed),
             hdr_addr,
             #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
@@ -897,11 +678,15 @@ impl Walker {
             let bases = BaseAddresses::default()
                 .set_eh_frame(image.eh_frame_addr)
                 .set_text(image.text_addr);
-            // Index every FDE once: (start, end, offset), sorted by start.
-            // ELF images index through .eh_frame_hdr, whose table
-            // entries are relative to the header itself.
-            if image.hdr.is_some() {
-                let bases = bases.set_eh_frame_hdr(image.hdr_addr);
+            // An image's own index is searched in place: ELF's
+            // .eh_frame_hdr (table entries relative to the header itself),
+            // Mach-O's __unwind_info (DWARF-mode entries name their FDE).
+            if image.hdr.is_some() || image.unwind_info.is_some() {
+                let bases = if image.hdr.is_some() {
+                    bases.set_eh_frame_hdr(image.hdr_addr)
+                } else {
+                    bases
+                };
                 images.push(WalkerImage {
                     image,
                     eh_frame,
@@ -909,6 +694,7 @@ impl Walker {
                 });
                 continue;
             }
+            // Neither: index every FDE once, (start, end, offset) by start.
             let mut entries = eh_frame.entries(&bases);
             let mut index = Vec::new();
             while let Ok(Some(entry)) = entries.next() {
@@ -1012,7 +798,7 @@ impl WalkerImage {
     fn decode_site(&self, pc: u64) -> Site {
         // Row and handler describe the same call site. Keep their common
         // FDE local; only the existing decoded Site survives this call.
-        if self.image.compact_index.is_empty() && self.image.hdr.is_some() {
+        if self.image.unwind_info.is_none() && self.image.hdr.is_some() {
             return match self.header_fde(pc) {
                 Ok(fde) => Site {
                     row: self.decode_fde_row(pc, &fde),
@@ -1034,13 +820,10 @@ impl WalkerImage {
         // Compact unwind is authoritative on macOS: FRAME/FRAMELESS
         // functions have no .eh_frame FDE at all, and DWARF-mode entries
         // carry their FDE's section offset.
-        if !self.image.compact_index.is_empty() {
-            let ci = &self.image.compact_index;
-            let pos = ci.partition_point(|e| e.0 <= pc);
-            if pos == 0 {
-                return diag_decline(pc, "below compact index");
-            }
-            let (_fstart, enc) = ci[pos - 1];
+        if let Some(unwind_info) = &self.image.unwind_info {
+            let Some((_fstart, enc)) = unwind_info.function_for(pc) else {
+                return diag_decline(pc, "no compact entry covers pc");
+            };
             return match enc & CU_MODE_MASK {
                 CU_MODE_FRAME => {
                     // stp fp, lr, [sp, #-16]!; mov fp, sp — CFA = fp+16;
@@ -1382,9 +1165,11 @@ impl WalkerImage {
 
     fn is_perry_personality(&self, encoding: u32) -> bool {
         let index = ((encoding & CU_PERSONALITY_MASK) >> CU_PERSONALITY_SHIFT) as usize;
-        let Some(&slot) = index
-            .checked_sub(1)
-            .and_then(|index| self.image.personality_slots.get(index))
+        let Some(slot) = self
+            .image
+            .unwind_info
+            .as_ref()
+            .and_then(|unwind_info| unwind_info.personality_slot(index))
         else {
             return false;
         };
@@ -1397,13 +1182,8 @@ impl WalkerImage {
         // covers FRAME/FRAMELESS `try` functions, which have no FDE at all
         // (89% of our functions are DWARF-mode, but the try-containing
         // ones are exactly the frame-shaped minority).
-        if !self.image.compact_index.is_empty() {
-            let ci = &self.image.compact_index;
-            let pos = ci.partition_point(|e| e.0 <= pc);
-            if pos == 0 {
-                return None;
-            }
-            let (fstart, encoding) = ci[pos - 1];
+        if let Some(unwind_info) = &self.image.unwind_info {
+            let (fstart, encoding) = unwind_info.function_for(pc)?;
             // A DWARF-mode entry may leave its personality index and LSDA
             // flag zero: Apple ld copies them into the compact word, ld64.lld
             // keeps them only in the FDE (CIE personality, FDE LSDA). Both
@@ -1422,18 +1202,7 @@ impl WalkerImage {
             if !self.is_perry_personality(encoding) {
                 return None;
             }
-            let li = &self.image.lsda_index;
-            let lpos = li.partition_point(|e| e.0 <= fstart);
-            if lpos == 0 {
-                return None;
-            }
-            let (lfunc, lsda) = li[lpos - 1];
-            // The LSDA array is per-function and sparse: an entry only
-            // belongs to this frame if it names this exact function.
-            if lfunc != fstart {
-                return None;
-            }
-            return Some((lsda, fstart));
+            return Some((unwind_info.lsda_for(fstart)?, fstart));
         }
         let fde = match self.image.hdr.as_ref() {
             Some(_) => self.header_fde(pc).ok()?,

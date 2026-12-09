@@ -18,7 +18,9 @@ const _: () = {
 };
 thread_local! {static ARRAY_GROWTH:Cell<Option<HostArrayGrowthV1>>=const{Cell::new(None)};}
 fn mutator() -> bool {
-    !TRACING.with(Cell::get) && PHASE.with(Cell::get) != 1 && STATE.with(|s| s.query.get()).is_none()
+    !TRACING.with(Cell::get)
+        && PHASE.with(Cell::get) != 1
+        && STATE.with(|s| s.query.get()).is_none()
 }
 pub(super) fn reset() {
     ARRAY_GROWTH.with(|slot| slot.set(None));

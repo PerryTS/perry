@@ -67,6 +67,14 @@ pub struct HostExtends {
     pub provider: String,
     /// Node names of that provider, as it writes them (`%Global%`).
     pub objects: Vec<String>,
+    /// Own keys of the extended objects whose base entry this provider's
+    /// own declaration takes the place of, for its target (feather's
+    /// window installers define `setTimeout`, `console`, ... before the
+    /// program's first instruction). Each must be an own key of the base
+    /// object and declared by this provider; any other collision stays an
+    /// error.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaces: Vec<String>,
 }
 
 /// How a member is called directly (§1.5).
@@ -463,6 +471,8 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                 name(interface, q);
             }
             RealmOperand::FreshByTag { relation, .. } => name(relation, q),
+            RealmOperand::Global => {}
+            RealmOperand::Spread(s) => slot(s, q),
         }
     }
     for e in effects {
@@ -625,7 +635,27 @@ fn surface(s: &HostSurface, index: &Index<'_>, err: &mut dyn FnMut(String)) {
     // nothing else (§1.1).
     let realm_global = format!("{REALM_PROVIDER}:{REALM_GLOBAL}");
     let mut extended = BTreeSet::new();
+    let mut replaced: BTreeSet<&str> = BTreeSet::new();
     for x in &s.extends {
+        for k in &x.replaces {
+            let base =
+                x.provider == REALM_PROVIDER && x.objects.iter().any(|o| index.realm.own_key(o, k));
+            if !base {
+                err(format!(
+                    "extends {}: replaces {k}, which is no own key of {:?}",
+                    x.provider, x.objects
+                ));
+            }
+            if !s.globals.iter().any(|g| g.key == *k) {
+                err(format!(
+                    "extends {}: replaces {k}, which this manifest does not declare",
+                    x.provider
+                ));
+            }
+            if !replaced.insert(k.as_str()) {
+                err(format!("extends {}: replaces {k} twice", x.provider));
+            }
+        }
         for o in &x.objects {
             let node = format!("{}:{o}", x.provider);
             let exists = if x.provider == REALM_PROVIDER {
@@ -679,7 +709,7 @@ fn surface(s: &HostSurface, index: &Index<'_>, err: &mut dyn FnMut(String)) {
         if !globals.insert(g.key.as_str()) {
             err(format!("{at}: key is declared twice"));
         }
-        if index.realm.own_key(REALM_GLOBAL, &g.key) {
+        if index.realm.own_key(REALM_GLOBAL, &g.key) && !replaced.contains(g.key.as_str()) {
             err(format!("{at}: already an own key of {realm_global}"));
         }
         member(s, &at, g, index, &scope, err);
@@ -932,7 +962,8 @@ mod tests {
             .contains(&name)
         }
         fn own_key(&self, name: &str, key: &str) -> bool {
-            name == REALM_GLOBAL && ["Object", "Array", "globalThis"].contains(&key)
+            name == REALM_GLOBAL
+                && ["Object", "Array", "globalThis", "console", "setTimeout"].contains(&key)
         }
     }
 
@@ -982,6 +1013,32 @@ mod tests {
         let tags = &s.tag_relations["test-dom:html-tags"];
         assert_eq!(tags.map["p"], "test-dom:HTMLParagraphElement");
         assert_eq!(tags.default, "test-dom:HTMLUnknownElement");
+    }
+
+    /// HOSTSURF decisions (a)-(c): a global that `replaces` a key of perry's
+    /// `%Global%` takes its place; `global` and a last-argument `spread`
+    /// are legal in a manifest's effects.
+    #[test]
+    fn a_replacing_global_and_the_timer_forms_load() {
+        let s = load_one(fixture!("valid-replaces.json")).unwrap();
+        assert_eq!(s[0].extends[0].replaces, ["setTimeout", "console"]);
+        let set_timeout = s[0].globals.iter().find(|g| g.key == "setTimeout").unwrap();
+        assert!(set_timeout.effects.iter().any(|e| matches!(
+            e,
+            RealmEffect::Calls { this: RealmOperand::Global, args, .. }
+                if matches!(args[..], [RealmOperand::Spread(_)])
+        )));
+    }
+
+    /// A runtime realm declaration names neither form.
+    #[test]
+    fn the_timer_forms_are_host_forms_only() {
+        let fx: Vec<RealmEffect> = serde_json::from_str(
+            r#"[{"calls":{"callee":{"root":{"arg":0}},"this":"global","args":[{"spread":{"root":{"rest":2}}}]}}]"#,
+        )
+        .unwrap();
+        let err = super::super::validate_effects("t", &fx, &|_| true).unwrap_err();
+        assert!(err.contains("global is a host-surface form"), "{err}");
     }
 
     /// A provider ships one manifest per target; a manifest for other
@@ -1034,6 +1091,22 @@ mod tests {
     fn every_rule_violation_is_a_load_error() {
         for ((file, text), want) in [
             (fixture!("invalid/unknown-field.json"), "unknown field"),
+            (
+                fixture!("invalid/replaces-not-base.json"),
+                "replaces fetch, which is no own key of",
+            ),
+            (
+                fixture!("invalid/replaces-undeclared.json"),
+                "replaces console, which this manifest does not declare",
+            ),
+            (
+                fixture!("invalid/replaces-missing.json"),
+                "perry-realm:%Global%.console: already an own key of perry-realm:%Global%",
+            ),
+            (
+                fixture!("invalid/spread-not-last.json"),
+                "spread(..) is legal only as the last argument of a calls",
+            ),
             (
                 fixture!("invalid/format.json"),
                 "expected \"host-surface-v1\"",

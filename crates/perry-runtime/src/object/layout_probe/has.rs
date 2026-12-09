@@ -120,8 +120,14 @@ unsafe fn family_walk<const OWN_ONLY: bool>(
     if OWN_ONLY {
         return absent;
     }
-    let Some(proto) = super::own_store::family_prototype(dir, c) else {
-        return -1;
+    let proto = match super::own_store::family_prototype(dir, c) {
+        Some(proto) => proto,
+        // Not born yet: past it by its declared layout, or decline.
+        None => match super::own_store::family_past_unborn(dir, c, key, hash) {
+            Some(super::own_store::Past::At(p)) => p,
+            Some(super::own_store::Past::End) => return absent,
+            None => return -1,
+        },
     };
     if exact && key & TAG_MASK == STRING_TAG {
         let desc = super::chain_glue::desc_of(proto);

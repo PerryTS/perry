@@ -583,6 +583,11 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "SERVER_RESPONSE_PROTOTYPE",
     "SPAWN_SYNC_RESULT",
     "SQLITE_COLUMN_METADATA",
+    "STREAM_EVENTS_DUPLEX",
+    "STREAM_EVENTS_OUTGOING",
+    "STREAM_EVENTS_READABLE",
+    "STREAM_EVENTS_WRITABLE",
+    "STREAM_ONCE_WRAPPER",
     "STREAM_PROTOTYPE",
     "TIMEOUT",
     "TRANSFORM",
@@ -748,7 +753,7 @@ mod tests {
     #[test]
     fn catalog_is_sorted_and_image_is_bounded() {
         assert!(NATIVE_LAYOUT_DESCRIPTORS.windows(2).all(|w| w[0] < w[1]));
-        assert_eq!(NATIVE_LAYOUT_ROWS, 131);
+        assert_eq!(NATIVE_LAYOUT_ROWS, 136);
         assert!(unsafe { PerryLayoutImageV1::RUNTIME.valid() });
         for (i, name) in NATIVE_LAYOUT_DESCRIPTORS.iter().enumerate() {
             assert_eq!(

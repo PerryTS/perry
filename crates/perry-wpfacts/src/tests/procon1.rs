@@ -96,21 +96,28 @@ fn the_listener_gets_the_event_arguments() {
 /// The listener runs with this = the process object, and a registration
 /// returns the process object: a read off either is no ⊤.
 #[test]
-fn this_and_the_result_are_the_process_object() {
+fn this_is_undefined_and_the_result_is_the_process_object() {
     for (decl, pre) in FORMS {
         let pf = facts(&format!(
-            r#"
+            r#""use strict";
             {decl}
             const r: any = {pre}once("exit", function (this: any) {{ console.log(this.pid); }});
             console.log(r.ppid);
         "#
         ));
-        for key in ["pid", "ppid"] {
+        // PROCON5: the listener runs with `this` undefined
+        // (`plain_call_receiver`): in strict code `this.pid` reads no object
+        // (sloppy code binds globalThis, 10.2.1.2 OrdinaryCallBindThis).
+        for (key, process) in [("pid", false), ("ppid", true)] {
             let rs = reads(&pf, key);
             assert!(!rs.is_empty(), "{pre}{key}: no read\n{}", pf.dump_text());
             for s in rs {
                 assert!(
-                    !s.top && s.receivers.iter().all(|r| r == "builtin:Process"),
+                    !s.top
+                        && match process {
+                            true => s.receivers.iter().all(|r| r == "builtin:Process"),
+                            false => s.receivers.is_empty(),
+                        },
                     "{pre}{key}: {:?} top={}\n{}",
                     s.receivers,
                     s.top,

@@ -110,6 +110,7 @@ fn ir_opts() -> CompileOptions {
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         program_has_worker: false,
         program_has_thread_agents: false,
         needs_stdlib: false,
@@ -212,8 +213,13 @@ fn ir_static(module: &Module) -> String {
 }
 
 fn ir_for_output_type(module: &Module, output_type: &str) -> String {
+    ir_for_image(module, output_type, false)
+}
+
+fn ir_for_image(module: &Module, output_type: &str, unloadable_image: bool) -> String {
     let mut opts = ir_opts();
     opts.output_type = output_type.to_string();
+    opts.unloadable_image = unloadable_image;
     String::from_utf8(compile_module(module, opts).expect("codegen should succeed"))
         .expect("LLVM IR should be UTF-8")
 }
@@ -595,33 +601,44 @@ fn concurrent_compiles_of_different_output_kinds_are_deterministic() {
 /// registry a `@.str.N` constant in THIS image's rodata, and neither registry
 /// has an unregister path. That is sound only while the image stays mapped.
 ///
-/// An executable qualifies. A `dylib` does not: perry compiles TypeScript to a
-/// plugin (`codegen/entry.rs` emits its `perry_plugin_abi_version` /
-/// `plugin_activate` shim) and `perry_plugin_unload` ends in `dlclose`, which
-/// unmaps that rodata underneath the borrowed entries — after which the next
-/// `fn.name` / `fn.toString()` / stack frame that resolved one would read
-/// unmapped memory, or, since the registries are address-keyed, whatever image
-/// was later mapped over the same range.
+/// An executable qualifies, and so does a staticlib: its host links it into
+/// the host's own image, which stays mapped. A `dylib` does not: perry
+/// compiles TypeScript to a plugin (`codegen/entry.rs` emits its
+/// `perry_plugin_abi_version` / `plugin_activate` shim) and
+/// `perry_plugin_unload` ends in `dlclose`, which unmaps that rodata
+/// underneath the borrowed entries — after which the next `fn.name` /
+/// `fn.toString()` / stack frame that resolved one would read unmapped
+/// memory, or, since the registries are address-keyed, whatever image was
+/// later mapped over the same range. A staticlib whose host can be unloaded
+/// says so with `--unloadable-image` and copies like a dylib.
 ///
-/// So the spelling must follow the output kind, in BOTH directions: losing the
-/// executable's `_static` silently restores the startup copy this optimisation
-/// removed, and losing the dylib's copy reintroduces the use-after-free.
+/// So the spelling must follow the image's lifetime, in BOTH directions:
+/// losing the permanent `_static` silently restores the startup copy of every
+/// name and source (MEM1: ~17.6 MB in a large staticlib app), and losing the
+/// unloadable copy reintroduces the use-after-free.
 #[test]
-fn registration_spelling_follows_output_kind() {
+fn registration_spelling_follows_image_lifetime() {
     let module = closure_display_module();
 
-    let executable = ir_for_output_type(&module, "executable");
-    assert!(
-        executable.contains("call void @js_register_function_metadata("),
-        "an executable outlives its own registry and must keep the borrow"
-    );
-    let executable_call = executable
-        .lines()
-        .find(|line| line.contains("call void @js_register_function_metadata("))
-        .unwrap();
-    assert!(executable_call.ends_with("i32 1)"));
-    for unloadable in ["dylib", "staticlib"] {
-        let ir = ir_for_output_type(&module, unloadable);
+    for permanent in ["executable", "staticlib"] {
+        let ir = ir_for_output_type(&module, permanent);
+        let calls: Vec<_> = ir
+            .lines()
+            .filter(|line| line.contains("call void @js_register_function_metadata("))
+            .collect();
+        assert_eq!(calls.len(), 1, "one owner per image");
+        assert!(
+            calls[0].ends_with("i32 1)"),
+            "{permanent} outlives its own registry and must keep the borrow"
+        );
+    }
+    for (output, unloadable_flag) in [("dylib", false), ("staticlib", true)] {
+        let ir = ir_for_image(&module, output, unloadable_flag);
+        let unloadable = if unloadable_flag {
+            "unloadable staticlib"
+        } else {
+            output
+        };
         let calls: Vec<_> = ir
             .lines()
             .filter(|line| line.contains("call void @js_register_function_metadata("))
@@ -672,11 +689,17 @@ fn retained_source_ranges_preserve_registrations_and_ownership() {
         module.class_source_text.insert(3, class.clone().into());
         module
     };
-    for output_type in ["executable", "dylib", "staticlib"] {
-        let emitted = ir_for_output_type(&make_module(), output_type);
+    for (output_type, unloadable) in [
+        ("executable", false),
+        ("dylib", false),
+        ("staticlib", false),
+        ("staticlib", true),
+    ] {
+        let permanent = output_type != "dylib" && !unloadable;
+        let emitted = ir_for_image(&make_module(), output_type, unloadable);
         assert_eq!(
             emitted,
-            ir_for_output_type(&make_module(), output_type),
+            ir_for_image(&make_module(), output_type, unloadable),
             "deterministic source globals and registrations"
         );
         let source_globals: Vec<_> = emitted
@@ -693,7 +716,7 @@ fn retained_source_ranges_preserve_registrations_and_ownership() {
             "retained text must live outside the ordinary literal section"
         );
         let base = source_globals[0].split_whitespace().next().unwrap();
-        let raw_blob = if output_type == "executable" {
+        let raw_blob = if permanent {
             format!("{inner}{method}{class}")
         } else {
             outer.clone()
@@ -703,11 +726,7 @@ fn retained_source_ranges_preserve_registrations_and_ownership() {
             .lines()
             .find(|line| line.contains("call void @js_register_function_metadata("))
             .unwrap();
-        assert!(owner.ends_with(if output_type == "executable" {
-            "i32 1)"
-        } else {
-            "i32 0)"
-        }));
+        assert!(owner.ends_with(if permanent { "i32 1)" } else { "i32 0)" }));
         for (symbol, source) in [
             (
                 "__perry_wrap_perry_fn_retained_source_ranges_ts__outer$info",
@@ -735,13 +754,12 @@ fn retained_source_ranges_preserve_registrations_and_ownership() {
                 info.contains("{ ptr, i32 } { ptr @__perry_function_metadata_"),
                 "explicit owner and ordinal: {info}"
             );
-            let source_pool = if output_type == "executable"
-                && source.len() > perry_abi::RETAINED_SOURCE_RAW_MAX_BYTES
-            {
-                ".perry.retained_source.deflate"
-            } else {
-                ".perry.retained_source"
-            };
+            let source_pool =
+                if permanent && source.len() > perry_abi::RETAINED_SOURCE_RAW_MAX_BYTES {
+                    ".perry.retained_source.deflate"
+                } else {
+                    ".perry.retained_source"
+                };
             assert!(info.contains(source_pool), "source pool: {info}");
             if source_pool.ends_with("deflate") {
                 continue;
@@ -758,9 +776,9 @@ fn retained_source_ranges_preserve_registrations_and_ownership() {
             );
         }
         // #11501: class source follows the same output-kind spelling as
-        // function source — borrowed by an executable, copied by an image
+        // function source — borrowed by a permanent image, copied by one
         // `dlclose` can unmap.
-        let class_register = if output_type == "executable" {
+        let class_register = if permanent {
             "js_register_class_source_static"
         } else {
             "js_register_class_source"
@@ -772,7 +790,7 @@ fn retained_source_ranges_preserve_registrations_and_ownership() {
         assert_eq!(class_calls.len(), 1);
         assert!(
             class_calls[0].contains(&format!("@{class_register}(")),
-            "{output_type} registered class source with the wrong ownership \
+            "{output_type} (unloadable: {unloadable}) registered class source with the wrong ownership \
              contract: {}",
             class_calls[0]
         );

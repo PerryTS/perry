@@ -612,8 +612,6 @@ pub(super) fn process_scheduled_resolves() -> i32 {
 pub extern "C" fn js_promise_new_with_executor(
     executor: *const crate::closure::ClosureHeader,
 ) -> *mut Promise {
-    use crate::closure::js_closure_call2;
-
     // #9587: the executor is ARBITRARY USER JS and it runs while this function
     // still owns the promise it is about to return. Claude Code's dialog helper
     // is the shape that exposed it:
@@ -651,21 +649,64 @@ pub extern "C" fn js_promise_new_with_executor(
     // never an object.
     let executor_is_closure = crate::closure::is_closure_ptr(executor as usize);
     let scope = crate::gc::RuntimeHandleScope::new();
-    let ptr_of = |h: &crate::gc::RuntimeHandle<'_>| -> i64 {
-        crate::value::js_nanbox_get_pointer(h.get_nanbox_f64())
-    };
     let executor_h = if executor_is_closure {
         Some(scope.root_nanbox_f64(crate::value::js_nanbox_pointer(executor as i64)))
     } else {
         None
     };
+    let promise_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(js_promise_new() as i64));
+    // A non-callable executor keeps its exact word: its call throws the
+    // TypeError of step 2 without the word being treated as a heap pointer.
+    let executor = executor_h
+        .as_ref()
+        .map_or_else(|| f64::from_bits(executor as u64), |h| h.get_nanbox_f64());
+    execute_promise_executor(promise_h.get_nanbox_f64(), executor, executor_is_closure, false)
+}
+
+/// The Promise constructor's steps 8-11 on a promise that already exists:
+/// the resolving pair with its shared [[AlreadyResolved]] record, the executor
+/// call, and the rejection of an abrupt completion. A native host realm runs
+/// them after it has installed the promise's creation-realm prototype; its
+/// executor is any callable (`general_callable`), called through the host.
+pub(crate) fn execute_promise_executor(
+    promise: f64,
+    executor: f64,
+    executor_is_closure: bool,
+    general_callable: bool,
+) -> *mut Promise {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let ptr_of = |h: &crate::gc::RuntimeHandle<'_>| -> i64 {
+        crate::value::js_nanbox_get_pointer(h.get_nanbox_f64())
+    };
+    let promise_h = scope.root_nanbox_f64(promise);
+    let executor_h = executor_is_closure.then(|| scope.root_nanbox_f64(executor));
     let rooted_executor = || -> *const crate::closure::ClosureHeader {
         match &executor_h {
             Some(h) => ptr_of(h) as *const crate::closure::ClosureHeader,
-            None => executor,
+            None => executor.to_bits() as usize as *const crate::closure::ClosureHeader,
         }
     };
-    let promise_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(js_promise_new() as i64));
+    let invoke_executor = |resolve: f64, reject: f64| -> f64 {
+        #[cfg(feature = "native-host-objects")]
+        if general_callable {
+            let args = [resolve, reject];
+            return unsafe {
+                crate::promise::host_calls::call_value_this(
+                    crate::value::js_nanbox_pointer(rooted_executor() as i64),
+                    crate::closure::plain_call_receiver(),
+                    args.as_ptr(),
+                    2,
+                )
+            };
+        }
+        let _ = general_callable;
+        crate::promise::host_calls::call2(
+            rooted_executor(),
+            crate::closure::plain_call_receiver(),
+            resolve,
+            reject,
+        )
+    };
 
     // Create the resolve/reject pair sharing a [[AlreadyResolved]] guard, so
     // calling one disables the other (27.2.1.3 CreateResolvingFunctions). The
@@ -692,14 +733,9 @@ pub extern "C" fn js_promise_new_with_executor(
         // shared [[AlreadyResolved]] guard makes a throw AFTER a resolve/reject a
         // no-op). test262 reject-via-abrupt / exception-after-resolve-in-executor.
         if let Err(reason) = combinator_catch_js(|| {
-            js_closure_call2(
-                rooted_executor(),
-                crate::closure::plain_call_receiver(),
-                resolve_h.get_nanbox_f64(),
-                reject_h.get_nanbox_f64(),
-            )
+            invoke_executor(resolve_h.get_nanbox_f64(), reject_h.get_nanbox_f64())
         }) {
-            crate::closure::js_closure_call1(
+            crate::promise::host_calls::call1(
                 ptr_of(&reject_h) as *mut crate::closure::ClosureHeader,
                 crate::closure::plain_call_receiver(),
                 reason,
@@ -707,7 +743,7 @@ pub extern "C" fn js_promise_new_with_executor(
         }
     } else {
         // Non-callable: preserve the prior synchronous TypeError (uncaught).
-        js_closure_call2(
+        crate::promise::host_calls::call2(
             rooted_executor(),
             crate::closure::plain_call_receiver(),
             resolve_h.get_nanbox_f64(),
@@ -1766,3 +1802,18 @@ mod tests;
 #[cfg(test)]
 #[path = "combinators_gc_tests.rs"]
 pub(super) mod gc_tests;
+
+// Exact current runtime endpoints and their real allocation capture layouts.
+#[cfg(feature = "native-host-jobs")]
+pub(crate) fn native_promise_internal_shape(code: *const u8, captures: u32) -> bool {
+    (code == promise_all_ordered_fulfill_handler as *const u8 && captures == 4)
+        || (code == promise_all_ordered_reject_handler as *const u8 && captures == 2)
+        || (code == promise_resolve_fn as *const u8 && matches!(captures, 1 | 2))
+        || (code == promise_reject_fn as *const u8 && matches!(captures, 1 | 2))
+        || (code == promise_race_resolve_handler as *const u8 && matches!(captures, 1))
+        || (code == promise_race_reject_handler as *const u8 && matches!(captures, 1))
+        || (code == promise_all_settled_fulfill_handler as *const u8 && matches!(captures, 4))
+        || (code == promise_all_settled_reject_handler as *const u8 && matches!(captures, 4))
+        || (code == promise_any_fulfill_handler as *const u8 && matches!(captures, 2))
+        || (code == promise_any_reject_handler as *const u8 && matches!(captures, 4))
+}

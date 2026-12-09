@@ -1622,6 +1622,10 @@ pub struct Node {
     /// A field node of a marker (its any-key, keyed and all-fields
     /// nodes): it holds the marker's reach markers as themselves.
     pub of_marker: bool,
+    /// NATIVE-SITE (widened): a node a builtin model made past the work
+    /// bound, shared by every run of the model at its call
+    /// (`Model::native_site`): it is of no run (`Model::set_native_frame`).
+    pub native_shared: bool,
     /// ENUM3: a field node whose key a store or a definition made an
     /// enumerable property of its object (`Model::field`); one only a read
     /// made (`Model::field_r`) is none until a write comes (ECMA-262
@@ -2933,6 +2937,14 @@ pub struct Model {
     /// The native call being dispatched: a value it hands to unknown code
     /// may run there, throwing into the call's region.
     pub cur_native_call: Option<CallId>,
+    /// NATIVE-SITE: the builtin model run in progress past the work bound
+    /// (`Model::with_native`): its call, and how many nodes it made so far
+    /// at each code position under `builtins/`.
+    pub native_site: Option<(CallId, FxHashMap<(&'static str, u32, u32), u32>)>,
+    /// NATIVE-SITE: the node the first widened run of a builtin model at a
+    /// call made at (code position, ordinal); the runs of later receivers
+    /// at the call make no node there, they join it.
+    pub native_site_nodes: FxHashMap<(CallId, &'static str, u32, u32, u32), NodeId>,
     /// The class objects unknown code can reach (escaped): a `Reflect.construct`
     /// whose target may be unknown constructs each of them (`Cons::ReflectNew` here).
     pub escaped_classes: NodeId,
@@ -3251,6 +3263,11 @@ pub struct Model {
     /// DEL-KEY: (key node, receiver node, constant) of a computed-key delete
     /// made by name per String constant of its key (`Cons::DeleteKeyed`).
     pub delete_keyed: crate::pts::FxHashSet<(NodeId, NodeId, Atom)>,
+    /// DEF-KEY: (key node, receiver or accessor node, constant, kind: 0 the
+    /// define, 2 / 3 the getter / setter install) of a computed-key define
+    /// made by name per String constant of its key (`Cons::DefineKeyed`,
+    /// `Cons::AccessorKeyed`).
+    pub define_keyed: crate::pts::FxHashSet<(NodeId, NodeId, Atom, u8)>,
     /// (key node, receiver node, value node, store site, index) a
     /// `StoreIndexed` store has been added for: `true` the index store,
     /// `false` the computed-key one. A shared body's replay has its own key
@@ -3339,6 +3356,10 @@ pub struct Model {
     /// [[Prototype]] `Navigator.prototype`), born once per model: what
     /// Node's `get navigator` on the global object returns.
     pub navigator: Option<Tok>,
+    /// HOSTSURF: each provider pool's node and each birth's tokens
+    /// (`host::effects`), made on first use.
+    pub host_pools: Vec<(&'static str, NodeId)>,
+    pub host_births: Vec<(&'static str, Vec<Tok>)>,
     /// What `require.cache` / `require.extensions` / `require.main` are at
     /// run time: the support module's cache and the extensions the runtime
     /// returned to it (`__perry_runtime.cjsInstall`), the runtime's own
@@ -3435,6 +3456,9 @@ pub struct Model {
     /// HARD), by `DefineAny::id`: two defines under one key node (one local
     /// key) each install their own descriptor.
     pub define_any_old: crate::pts::FxHashMap<(NodeId, NodeId), NodeId>,
+    /// PROCON4: the receiver node of a computed-key data define on a host
+    /// object whose own properties the realm declares, by `DefineAny::id`.
+    pub define_any_host: crate::pts::FxHashMap<(NodeId, NodeId), NodeId>,
     /// ToPropertyKey (7.1.19): the result node of ToPrimitive on a token
     /// (`implicit`); a computed key's object value stores under what its
     /// ToPrimitive returns (`Cons::StoreIndexed` on that node).

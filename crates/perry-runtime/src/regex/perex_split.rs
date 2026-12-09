@@ -89,6 +89,10 @@ fn forward_program<'s>(
     splitter: &RuntimeHandle<'_>,
     budget: &mut Budget,
 ) -> Option<BoundProgram<GcProgram<'s>>> {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return None;
+    }
     if constructor.is_some_and(|c| {
         !crate::object::regex_proto_thunks::is_intrinsic_regexp_constructor(c.get_nanbox_f64())
     }) {
@@ -284,19 +288,26 @@ fn canonical_split(
 }
 
 pub(crate) fn regexp(receiver: f64, argument: f64, limit_value: f64) -> Result<f64, EngineError> {
+    regexp_owned(receiver, argument, limit_value, None)
+}
+pub(crate) fn regexp_owned(
+    receiver: f64,
+    argument: f64,
+    limit_value: f64,
+    owner: Option<f64>,
+) -> Result<f64, EngineError> {
     dispatch::require_object(receiver)?;
     let scope = RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
+    let owner = owner.map(|owner| scope.root_nanbox_f64(owner));
     let argument = scope.root_nanbox_f64(argument);
     let limit_value = scope.root_nanbox_f64(limit_value);
     let input = text(&scope, &argument)?;
     if let Some(result) = canonical_split(&scope, &receiver, &input, &limit_value)? {
         return Ok(result);
     }
-    let constructor = match super::match_all::species(&receiver)? {
-        Some(v) => Some(scope.root_nanbox_f64(v)),
-        None => None,
-    };
+    let constructor = super::match_all::species_owned(&receiver, owner.as_ref())?
+        .map(|v| scope.root_nanbox_f64(v));
     let flags = scope.root_nanbox_f64(dispatch::get(&receiver, b"flags")?);
     let flags = text(&scope, &flags)?;
     let mut budget = Budget::new(api::WORK);
@@ -341,7 +352,7 @@ pub(crate) fn regexp(receiver: f64, argument: f64, limit_value: f64) -> Result<f
     }
     let size = length(&input);
     if size == 0 {
-        if dispatch::execute(
+        if dispatch::execute_owned(
             &splitter,
             &input,
             true,
@@ -349,6 +360,7 @@ pub(crate) fn regexp(receiver: f64, argument: f64, limit_value: f64) -> Result<f
             &memory,
             &mut host::poll,
             None,
+            owner.as_ref(),
         )?
         .is_none()
         {
@@ -376,7 +388,7 @@ pub(crate) fn regexp(receiver: f64, argument: f64, limit_value: f64) -> Result<f
     while q < size {
         let local = RuntimeHandleScope::new();
         dispatch::set_last_index(&splitter, q as f64)?;
-        let found = dispatch::execute(
+        let found = dispatch::execute_owned(
             &splitter,
             &input,
             true,
@@ -384,6 +396,7 @@ pub(crate) fn regexp(receiver: f64, argument: f64, limit_value: f64) -> Result<f
             &memory,
             &mut host::poll,
             Some(&reuse),
+            owner.as_ref(),
         )?;
         if let Some(found) = found {
             let found = local.root_nanbox_f64(found.object());
@@ -487,7 +500,7 @@ pub(crate) fn string(receiver: f64, separator: f64, limit_value: f64) -> Result<
             limit_value.get_nanbox_f64(),
         );
     }
-    if crate::proxy::reflect_value_is_object(separator.get_nanbox_f64()) {
+    if dispatch::semantic_object(separator.get_nanbox_f64()) {
         let method = scope.root_nanbox_f64(dispatch::get_symbol(&separator, "split")?);
         if !matches!(method.get_nanbox_f64().to_bits(), TAG_NULL | TAG_UNDEFINED) {
             if !callable(&method)? {

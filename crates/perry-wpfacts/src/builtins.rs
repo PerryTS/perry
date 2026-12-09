@@ -81,6 +81,7 @@ pub(crate) use effects::{
     declared_receiver_method, declared_static, declared_super_construct, run_construct,
     run_function, run_member, run_native, run_super_construct,
 };
+pub(crate) use effects::{getter_load, interpretable};
 pub(crate) use intrinsic::family::{declared_box, declared_family, native_described, NativeFamily};
 pub(crate) use intrinsic::locked_chain::{
     chain_holder, family_chain_lacks, function_chain_lacks, locked_chain_defines,
@@ -117,7 +118,7 @@ pub(super) use namespace_calls::modules::declaration_answers_keys;
 pub(crate) use namespace_calls::modules::{
     import_by_spec, require_by_spec, solved_namespace_call, worker_global_call,
 };
-pub(crate) use namespace_calls::statics::{process_emitter_call, process_listener_registered};
+pub(crate) use namespace_calls::statics::{process_emit, process_emitter_call, process_listener_registered};
 use namespace_calls::statics::{ns_method, ns_method_inner};
 use namespace_lookup::{builtin_module_names, node_module, same_builtin, vm_member};
 pub(crate) use namespace_lookup::{
@@ -140,6 +141,7 @@ pub(crate) use namespace_members::realm_accessors::{
     realm_proto_named, realm_proto_of, realm_proto_setter, realm_proto_setter_keys,
     realm_proto_value, realm_setter_store, RealmSetter,
 };
+pub(crate) use native_protocol::anon_tmpl;
 pub use native_protocol::sentinel_user_global;
 pub(crate) use native_protocol::{
     array_methods_writes, census_native_op_writes, census_native_written, typed_metadata_writes,
@@ -176,7 +178,7 @@ pub(crate) use proto_chain::links::{
 };
 pub(crate) use proto_chain::own_props::{
     bobj_may_be_array, is_collection, iterates_indices, ns_may_be_array, own_values_filled,
-    realm_born_without_own_props, realm_function_own_props_unenumerable,
+    realm_born_without_own_props, realm_declares_own_props, realm_function_own_props_unenumerable,
     realm_object_own_props_unenumerable, realm_own_props_unenumerable, wrapper_may_wrap_string,
     wrapper_own_props_are_stores,
 };
@@ -186,6 +188,7 @@ pub(crate) use proto_chain::seeds::{
 };
 pub use undeclared::{
     builtin_function, declared_data_global, global_object, global_store_escapes, native_may_be,
+    program_global_key,
     plain_namespace_own_store, realm_reads_store, undeclared,
 };
 

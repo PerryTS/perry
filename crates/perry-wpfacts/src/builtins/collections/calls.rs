@@ -11,7 +11,7 @@ pub(super) fn maybe_absent(m: &mut Model, c: &CallSite, n: NodeId) -> NodeId {
         return n;
     }
     let v = m.node_l("spread-arg-or-absent");
-    m.nodes[v as usize].frame = m.nodes[n as usize].frame;
+    m.set_native_frame(v, m.nodes[n as usize].frame);
     m.edge(n, v);
     m.add_prim(v, prim::UNDEF);
     v
@@ -71,7 +71,7 @@ pub(in crate::builtins) fn cb_call_spread_in(
     region: NodeId,
 ) -> NodeId {
     let ret = m.node_l("cb-ret");
-    m.nodes[ret as usize].frame = m.call_run(by);
+    m.set_native_frame(ret, m.call_run(by));
     let site = m.calls.len() as CallId;
     m.why_mint_by(site, by);
     m.chain_call(
@@ -119,7 +119,7 @@ pub(super) fn recv_call(
     let home = m.fam_home(t);
     let mk = |m: &mut Model, l: &'static str| {
         let n = m.node_l(l);
-        m.nodes[n as usize].frame = home;
+        m.set_native_frame(n, home);
         n
     };
     let args = (0..nargs).map(|_| mk(m, "recv-call-arg")).collect();
@@ -169,7 +169,7 @@ fn member_call(
     let home = m.fam_home(t);
     let mk = |m: &mut Model, l: &'static str| {
         let n = m.node_l(l);
-        m.nodes[n as usize].frame = home;
+        m.set_native_frame(n, home);
         n
     };
     if let Some(&c) = m.recv_calls.get(&(t, key, get)) {
@@ -218,7 +218,7 @@ pub(crate) fn method_call(
 ) -> NodeId {
     let a = m.atom(name);
     let ret = m.node_l("method-ret");
-    m.nodes[ret as usize].frame = m.call_run(call);
+    m.set_native_frame(ret, m.call_run(call));
     let site = m.calls.len() as CallId;
     let site = m.solver_call(
         call,

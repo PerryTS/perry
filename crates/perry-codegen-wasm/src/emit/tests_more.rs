@@ -1622,3 +1622,6 @@ mod web_layout;
 
 #[path = "string_table_tests.rs"]
 mod string_table;
+
+#[path = "host_coercion_tests.rs"]
+mod host_coercion;
