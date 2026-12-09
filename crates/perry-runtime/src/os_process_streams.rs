@@ -1792,6 +1792,61 @@ pub extern "C" fn js_process_stdin() -> f64 {
     })
 }
 
+/// The `write` own property of `process.stdout` when user code replaced it,
+/// else `None` (#15622). `None` without a lookup while `process.stdout` was
+/// never built, and `None` while the property is absent (deleted) or still
+/// the native stub. Any other value counts as an override, callable or not:
+/// Node's console calls it and swallows the `TypeError` a non-callable raises.
+#[cfg(not(feature = "ohos-napi"))]
+pub(crate) fn overridden_stdout_write() -> Option<f64> {
+    let obj = STDOUT_STREAM_SINGLETON.with(|slot| *slot.borrow());
+    if obj == 0 {
+        return None;
+    }
+    let stdout = f64::from_bits(crate::value::JSValue::pointer(obj as *const u8).bits());
+    let write = crate::object::js_object_get_own_field_or_undef(stdout, b"write".as_ptr(), 5);
+    if crate::value::JSValue::from_bits(write.to_bits()).is_undefined() {
+        return None;
+    }
+    let ptr = callable_closure_ptr(write);
+    let stub = process_stdout_write_stub as *const u8;
+    if ptr != 0 && unsafe { (*(ptr as *const crate::closure::ClosureHeader)).code() } == stub {
+        return None;
+    }
+    Some(write)
+}
+
+/// Call a user `process.stdout.write` once with `text`, `this` =
+/// `process.stdout`, as Node's global console does (#15622). Like Node's
+/// console (`kWriteToConsole`), an exception from `write` is swallowed, except
+/// a stack overflow, which is rethrown: a `write` that calls `console.log`
+/// unconditionally recurses until it overflows and that error reaches the
+/// caller. Re-entrancy otherwise needs no handling: a `write` that calls
+/// `console.log` gets a nested call of its own, as in Node.
+#[cfg(not(feature = "ohos-napi"))]
+pub(crate) fn call_stdout_write(write: f64, text: &str) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let write = scope.root_nanbox_f64(write);
+    let chunk = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+    let chunk = scope.root_nanbox_f64(f64::from_bits(
+        crate::value::JSValue::string_ptr(chunk).bits(),
+    ));
+    // The generic value call: closures, bound functions and proxies run,
+    // anything else throws the `TypeError` Node's console swallows.
+    let called = crate::exception::catch_thrown(|| unsafe {
+        crate::closure::call_value(
+            write.get_nanbox_f64(),
+            crate::closure::JsThis::from_f64(js_process_stdout()),
+            &[chunk.get_nanbox_f64()],
+        )
+    });
+    if let Err(caught) = called
+        && crate::stack_guard::is_stack_overflow_error(caught.value())
+    {
+        crate::exception::rethrow_caught(caught);
+    }
+}
+
 /// process.stdout -> stream object whose `.write(s)` writes `s` to fd 1.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_stdout() -> f64 {

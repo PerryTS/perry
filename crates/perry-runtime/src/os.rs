@@ -1124,6 +1124,8 @@ pub(crate) use process_streams::process_stdin_needs_pump;
 pub(crate) use process_streams::refresh_tty_stream_sizes;
 #[cfg(test)]
 pub(crate) use process_streams::test_set_stdin_data_listener;
+#[cfg(not(feature = "ohos-napi"))]
+pub(crate) use process_streams::{call_stdout_write, overridden_stdout_write};
 pub use process_streams::{
     disable_process_stdin_keypress_events, enable_process_stdin_keypress_events,
     ensure_process_stdin_reader, is_process_stdin_handle, js_process_stderr, js_process_stdin,

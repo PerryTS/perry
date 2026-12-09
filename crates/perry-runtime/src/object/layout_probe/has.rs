@@ -99,8 +99,9 @@ pub(crate) unsafe fn probe_has_walk(
 /// record: on an own family word, a compiled body's or a bound function's
 /// record lists every own key, its identity is the next hop (the chain
 /// continues there); off one, a compiled body whose own keys moved to its
-/// bag answers by its store ([`store_walk`]); else (a builtin body, a
-/// record that cannot say) the complete operation answers.
+/// bag or a built-in function object answers by its store ([`store_walk`],
+/// [`builtin_walk`]); else (a record that cannot say) the complete
+/// operation answers.
 #[cold]
 #[inline(never)]
 unsafe fn family_walk<const OWN_ONLY: bool>(
@@ -140,9 +141,9 @@ unsafe fn family_walk<const OWN_ONLY: bool>(
 /// [`family_walk`] off a family word: a compiled body's function object on
 /// a described Function shape with a bag answers by its store
 /// ([`super::own_store::store_has_own`]: the bag's keys and the `prototype`
-/// its slot holds), and its shape's identity is the next hop; anything else
-/// (another exotic, a builtin body, FunctionDictionary) leaves it to the
-/// complete operation.
+/// its slot holds), and its shape's identity is the next hop; a built-in
+/// body answers by [`builtin_walk`]; anything else (another exotic,
+/// FunctionDictionary) leaves it to the complete operation.
 #[cold]
 #[inline(never)]
 unsafe fn store_walk<const OWN_ONLY: bool>(
@@ -152,6 +153,15 @@ unsafe fn store_walk<const OWN_ONLY: bool>(
     hash: u64,
     exact: bool,
 ) -> i32 {
+    // A runtime body (no compiled code) is a built-in function object's:
+    // its own walk, chosen before this one sets up its frame. `cur` is a
+    // closure with a body (`maybe_store_closure`).
+    if (*(*cur.cast::<crate::closure::ClosureHeader>()).info).flags
+        & crate::codegen_abi::FN_COMPILED_BODY
+        == 0
+    {
+        return builtin_walk::<OWN_ONLY>(dir, cur, key, hash, exact);
+    }
     let absent = if exact { 0 } else { -1 };
     let Some(c) = super::own_store::described_store_closure(cur) else {
         return -1;
@@ -165,6 +175,46 @@ unsafe fn store_walk<const OWN_ONLY: bool>(
         return absent;
     }
     let proto = match super::own_store::store_next(dir, c, key, hash) {
+        Some(super::own_store::Past::At(p)) => p,
+        Some(super::own_store::Past::End) => return absent,
+        None => return -1,
+    };
+    walk_past_function(dir, proto, key, hash, exact)
+}
+
+/// [`store_walk`] for a function object that is no compiled store closure:
+/// a built-in function object (ECMA-262 clause 18: its store holds
+/// `length`, `name`, a constructor's `prototype` and its statics) answers by
+/// its store ([`super::own_store::builtin_store_closure`]) and its
+/// [[Prototype]] is the next hop ([`super::own_store::builtin_next`]);
+/// anything else (a bound function, a compiled body on FunctionDictionary,
+/// a built-in with a state record) leaves it to the complete operation.
+#[cold]
+#[inline(never)]
+unsafe fn builtin_walk<const OWN_ONLY: bool>(
+    dir: *const u8,
+    cur: *const ObjectHeader,
+    key: u64,
+    hash: u64,
+    exact: bool,
+) -> i32 {
+    let absent = if exact { 0 } else { -1 };
+    let Some(c) = super::own_store::builtin_store_closure(cur) else {
+        return -1;
+    };
+    match super::own_store::store_has_own(dir, c, key, hash) {
+        Ok(true) => return 1,
+        Ok(false) => {
+            if super::own_store::builtin_prototype_undecided(c, hash) {
+                return -1;
+            }
+        }
+        Err(()) => return -1,
+    }
+    if OWN_ONLY {
+        return absent;
+    }
+    let proto = match super::own_store::builtin_next(dir, c, key, hash) {
         Some(super::own_store::Past::At(p)) => p,
         Some(super::own_store::Past::End) => return absent,
         None => return -1,

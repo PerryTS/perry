@@ -107,8 +107,10 @@ fn native_member_host_free() {
 
 #[test]
 fn native_member_host_held_not_claimed() {
+    // K8 / P-N1 (owner 2026-11-23): a call of unknown code holds no realm in
+    // whole-program mode, so the host member stays claimed under HELD.
     let (_, held) = both(CONSOLE_LOG, "log", true);
-    assert!(!claimed(&held, "NativeMember"), "{held:?}");
+    assert!(claimed(&held, "NativeMember"), "{held:?}");
 }
 
 // T0Mono names a program body; unknown code holds the realm, not the
