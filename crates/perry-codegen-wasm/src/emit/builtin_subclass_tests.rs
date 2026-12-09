@@ -378,3 +378,21 @@ outer().then((v: any) => console.log(v), (e: any) => console.log("rejected", e.m
         "caught hi"
     );
 }
+
+// A false `instanceof` reads only the constructor's `prototype` (OrdinaryHasInstance),
+// never its `name`, in a sync and in an async body. Expected output is Node's.
+#[test]
+fn a_false_instanceof_does_not_read_the_constructor_name() {
+    assert_eq!(
+        run_web_source(
+            r#"
+Object.defineProperty(Map, "name", { get() { throw new Error("name read"); }, configurable: true });
+function chk(C: any, o: any) { try { return o instanceof C; } catch (e: any) { return "threw " + e.message; } }
+console.log(chk(Map, {}));
+async function a(C: any) { await 0; try { return ({}) instanceof C; } catch (e: any) { return "threw " + e.message; } }
+a(Map).then((v) => console.log(v));
+"#
+        ),
+        "false\nfalse"
+    );
+}

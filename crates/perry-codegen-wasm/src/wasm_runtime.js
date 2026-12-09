@@ -2115,6 +2115,14 @@ function __evaluationHasInstance(ctor, className, obj) {
   // An instance of the template made outside any evaluation belongs to its first.
   return __instanceClassOf(obj) === className ? __classTemplate(className).first === ctor : null;
 }
+// The global name of `ctor` when a user class extends that built-in, found by identity:
+// OrdinaryHasInstance reads only `prototype`, so no `name` getter runs.
+function __builtinParentName(ctor) {
+  for (const parent of Object.values(classParentTable)) {
+    if (parent && !__hasOwn(classCtorSlotTable, parent) && globalThis[parent] === ctor) return parent;
+  }
+  return undefined;
+}
 function __classEnvCaps(receiver, className) {
   const ev = __classEvaluationOf(receiver, className);
   return ev ? __evaluationOf(ev).caps : __classTemplate(className).slots;
@@ -3185,8 +3193,9 @@ const __memDispatch = {
       throw new TypeError("Right-hand side of 'instanceof' is not callable");
     }
     if (__reflectApply(__ordinaryHasInstance, ctor, [obj])) return true;
-    return obj !== null && typeof obj === 'object' && typeof ctor === 'function'
-      && globalThis[ctor.name] === ctor && __memDispatch.class_instanceof(obj, ctor.name) === 1;
+    if (obj === null || typeof obj !== 'object' || typeof ctor !== 'function') return false;
+    const name = __builtinParentName(ctor);
+    return name !== undefined && __memDispatch.class_instanceof(obj, name) === 1;
   },
   class_set_method: (classId, methodName, funcIdx, protoKind, length) => {
     const cls = String(classId);
