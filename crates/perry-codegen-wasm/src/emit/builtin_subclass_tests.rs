@@ -357,3 +357,24 @@ console.log(r);
         "true x"
     );
 }
+
+// A `[Symbol.hasInstance]` that throws inside an async body is caught by that body's own
+// `try`, also when the body starts under a caller's `try`. Expected output is Node's.
+#[test]
+fn a_throwing_has_instance_is_caught_in_its_async_body() {
+    assert_eq!(
+        run_web_source(
+            r#"
+const H: any = { [Symbol.hasInstance]: (o: any) => { throw new Error("hi"); } };
+async function g() {
+  let after = "no";
+  try { const r = ({}) instanceof H; after = "continued " + r; } catch (e: any) { return "caught " + e.message; }
+  return after;
+}
+function outer(): any { try { return g(); } catch (e: any) { return Promise.resolve("outer caught " + e.message); } }
+outer().then((v: any) => console.log(v), (e: any) => console.log("rejected", e.message));
+"#
+        ),
+        "caught hi"
+    );
+}

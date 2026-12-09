@@ -3171,7 +3171,12 @@ const __memDispatch = {
     // Read once, so a host `obj instanceof ctor`, which reads it again, is not used. A
     // host call cannot reach a compiled one.
     const own = ctor[Symbol.hasInstance];
-    if (__isPerryClosure(own)) return Boolean(__callClosureMethod(own, ctor, [obj]));
+    if (__isPerryClosure(own)) {
+      const result = __callClosureMethod(own, ctor, [obj]);
+      // Under an enclosing WASM `try` a throw is left pending: raise it here.
+      __memDispatch.propagate_exception(true);
+      return Boolean(result);
+    }
     if (own !== undefined && own !== null && own !== __ordinaryHasInstance) {
       if (typeof own !== 'function') throw new TypeError(`${typeof own} is not a function`);
       return Boolean(__reflectApply(own, ctor, [obj]));
