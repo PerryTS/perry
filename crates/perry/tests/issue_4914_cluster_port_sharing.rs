@@ -25,6 +25,7 @@
 //! The primary discovers a free port by binding port 0 once and closing it
 //! (the `listen(0)` shared-ephemeral-port round-trip itself is #4962).
 
+#[cfg(all(unix, not(target_os = "macos")))]
 #[path = "support/program.rs"]
 mod program;
 #[cfg(all(unix, not(target_os = "macos")))]

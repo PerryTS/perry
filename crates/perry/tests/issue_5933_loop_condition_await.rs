@@ -20,47 +20,9 @@
 //! All expected outputs are byte-for-byte what `node
 //! --experimental-strip-types` prints.
 
-use std::path::PathBuf;
-use std::process::Command;
-
-fn perry_bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_perry"))
-}
-
-fn compile_and_run(dir: &std::path::Path, source: &str) -> String {
-    let entry = dir.join("main.ts");
-    let output = dir.join("main_bin");
-    std::fs::write(&entry, source).expect("write entry");
-
-    let compile = Command::new(perry_bin())
-        .current_dir(dir)
-        .arg("compile")
-        .arg(&entry)
-        .arg("-o")
-        .arg(&output)
-        .arg("--no-cache")
-        .output()
-        .expect("run perry compile");
-    assert!(
-        compile.status.success(),
-        "perry compile failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&compile.stdout),
-        String::from_utf8_lossy(&compile.stderr)
-    );
-
-    let run = Command::new(&output)
-        .current_dir(dir)
-        .output()
-        .expect("run compiled binary");
-    assert!(
-        run.status.success(),
-        "compiled binary failed (exit {:?})\nstdout:\n{}\nstderr:\n{}",
-        run.status.code(),
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    String::from_utf8_lossy(&run.stdout).into_owned()
-}
+#[path = "support/program.rs"]
+mod program;
+use program::compile_and_run_no_cache;
 
 /// The canonical async drain loop: the awaited assignment-in-condition must
 /// re-await every iteration (pre-fix: one shift, then an infinite or empty
@@ -68,7 +30,7 @@ fn compile_and_run(dir: &std::path::Path, source: &str) -> String {
 #[test]
 fn while_await_assignment_condition_drains() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 async function drain() {
@@ -91,7 +53,7 @@ drain().then((r) => console.log("drain:", r));
 #[test]
 fn while_await_condition_reevaluates() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 let n = 0;
@@ -118,7 +80,7 @@ run();
 #[test]
 fn do_while_await_condition_and_continue() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 let c = 0;
@@ -144,7 +106,7 @@ run();
 #[test]
 fn for_await_condition() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 async function limit(i: number): Promise<boolean> {
@@ -169,7 +131,7 @@ run();
 #[test]
 fn for_await_update_with_continue() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 async function bump(i: number): Promise<number> {
@@ -195,7 +157,7 @@ run();
 #[test]
 fn generator_yield_in_while_condition() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 function* g() {
@@ -221,7 +183,7 @@ console.log(JSON.stringify(it.next("stop")));
 #[test]
 fn while_logical_right_await_condition() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 let calls = 0;
@@ -252,7 +214,7 @@ run(true);
 #[test]
 fn for_await_update_continue_inside_try_no_finally() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 async function bump(i: number): Promise<number> {
