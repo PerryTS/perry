@@ -119,6 +119,7 @@ impl Model {
                         TokKind::Func(f, _) => {
                             let tm = self.fn_inst_template(f);
                             let inst = self.tok(TokKind::Obj(tm, NO_CTX));
+                            self.fn_inst_proto_from(t, inst);
                             self.mark_hard(inst, Hard::E11ReflectConstruct, reason);
                         }
                         _ => {}

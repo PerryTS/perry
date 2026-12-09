@@ -2438,6 +2438,11 @@ pub struct Model {
     /// call the HIR lowers to its own construct (`Expr::ChildProcessSpawn`
     /// ...) fails closed again (`Gen::fail_closed`).
     pub spawn_off: bool,
+    /// Negative control (`PERRY_FACTS_FNBIRTH=0`, or
+    /// `PERRY_FACTS_SABOTAGE=fnbirth`): rule R-FN-BIRTH off, a nested
+    /// function value without outer terms is one template token
+    /// `Func(g, NO_CTX)` for every run of its enclosing body again.
+    pub fnbirth_off: bool,
     /// Negative control (`PERRY_FACTS_ARGSRUN=0`, or
     /// `PERRY_FACTS_SABOTAGE=argsrun`): rule R-ARGS-RUN off, the no-context
     /// run's rest array / `arguments` object is the template token again
