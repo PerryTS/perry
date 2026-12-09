@@ -112,6 +112,78 @@
       ]
     },
     {
+      "path": "crates/perry-runtime/src/object/host_structured_clone.rs",
+      "function": "host_owned",
+      "body_sha256": "0dac29c010c23ddae7821fc7c39c41202bc234869902f493ecc4db46d72f1d55",
+      "claim": "Reviewed 2026-12-09 (introduced by 3b01cd9e5d): only a STRING_TAG value is copied out of the executable image; every other value, an inline string included, is returned unchanged. An inline string carries its bytes in the NaN-box and has no payload for a RuntimeHeap to own, so the host can hold it as is.",
+      "rule": "mask-cast",
+      "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/object/host_structured_clone.rs",
+      "function": "host_owned",
+      "body_sha256": "0dac29c010c23ddae7821fc7c39c41202bc234869902f493ecc4db46d72f1d55",
+      "claim": "Reviewed 2026-12-09 (introduced by 3b01cd9e5d): only a STRING_TAG value is copied out of the executable image; every other value, an inline string included, is returned unchanged. An inline string carries its bytes in the NaN-box and has no payload for a RuntimeHeap to own, so the host can hold it as is.",
+      "rule": "heap-tag-only",
+      "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/object/host_structured_clone.rs",
+      "function": "string_bytes",
+      "body_sha256": "23e2f5f841adb8cf320d9dd5901e544aeb57ec902157b501c44307f698fe37e0",
+      "claim": "Reviewed 2026-12-09 (introduced by 3b01cd9e5d): its one runtime caller, perry_host_structured_error_new_v1, reads the name only to pick a kind through error_kind_for_name, whose shortest recognized name (\"URIError\") is 8 bytes. An inline name (at most SHORT_STRING_MAX_LEN = 5 bytes) returns None, falls back to \"Error\" and gets ERROR_KIND_ERROR, the kind error_kind_for_name gives every such name, so the result is the same either way.",
+      "rule": "mask-cast",
+      "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/object/host_structured_clone.rs",
+      "function": "string_bytes",
+      "body_sha256": "23e2f5f841adb8cf320d9dd5901e544aeb57ec902157b501c44307f698fe37e0",
+      "claim": "Reviewed 2026-12-09 (introduced by 3b01cd9e5d): its one runtime caller, perry_host_structured_error_new_v1, reads the name only to pick a kind through error_kind_for_name, whose shortest recognized name (\"URIError\") is 8 bytes. An inline name (at most SHORT_STRING_MAX_LEN = 5 bytes) returns None, falls back to \"Error\" and gets ERROR_KIND_ERROR, the kind error_kind_for_name gives every such name, so the result is the same either way.",
+      "rule": "heap-tag-only",
+      "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/string/alloc.rs",
+      "function": "addref_heap_string_bits",
+      "body_sha256": "75814d4ef06c687c74cfea211c65c01410ebab671aec5bba86b0d1788ff09158",
+      "claim": "Reviewed 2026-12-09 (introduced by b11abcb225): the inlined twin of js_string_addref_if_heap_string. The STRING_TAG test limits only js_string_addref, the alias demotion a heap string needs; an inline string has no header or refcount to demote, and the caller stores the value whatever this does.",
+      "rule": "mask-cast",
+      "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/string/alloc.rs",
+      "function": "addref_heap_string_bits",
+      "body_sha256": "75814d4ef06c687c74cfea211c65c01410ebab671aec5bba86b0d1788ff09158",
+      "claim": "Reviewed 2026-12-09 (introduced by b11abcb225): the inlined twin of js_string_addref_if_heap_string. The STRING_TAG test limits only js_string_addref, the alias demotion a heap string needs; an inline string has no header or refcount to demote, and the caller stores the value whatever this does.",
+      "rule": "heap-tag-only",
+      "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/object/layout_probe/own_store.rs",
+      "function": "store_has_own",
+      "body_sha256": "9c637a06571cea8100edacde4533be8a5b198cb968860ae582bb87fde106f6a9",
+      "claim": "Reviewed 2026-12-09 (introduced by aa3a217857): the cast is reached only when hash names \"prototype\" (9 bytes, longer than SHORT_STRING_MAX_LEN, so never an inline string). A key not tagged STRING_TAG returns Err(()), and both callers in layout_probe/has.rs map Err to -1, the complete [[HasProperty]] operation.",
+      "rule": "mask-cast",
+      "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/object/layout_probe/own_store.rs",
+      "function": "store_has_own",
+      "body_sha256": "9c637a06571cea8100edacde4533be8a5b198cb968860ae582bb87fde106f6a9",
+      "claim": "Reviewed 2026-12-09 (introduced by aa3a217857): the cast is reached only when hash names \"prototype\" (9 bytes, longer than SHORT_STRING_MAX_LEN, so never an inline string). A key not tagged STRING_TAG returns Err(()), and both callers in layout_probe/has.rs map Err to -1, the complete [[HasProperty]] operation.",
+      "rule": "heap-tag-only",
+      "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/string/tests_validated_flag.rs",
+      "function": "element",
+      "body_sha256": "1d038bba93f5ffd9730f308bd1d25efe4ae3fe443a17c746b45648802963fbfd",
+      "claim": "Reviewed 2026-12-09 (introduced by 0f072c6c05): a unit-test helper that asserts its element is a heap string before reading the header; an inline element fails the test loudly instead of being read as not-a-string.",
+      "rule": "heap-tag-only",
+      "support_files": []
+    },
+    {
       "path": "crates/perry-runtime/src/string/concat.rs",
       "function": "concat_chain_all_heap_strings_no_collect",
       "body_sha256": "3df53bd3070d380183c71198a4be91ea745458800040d98dcb0c809d43121f14",
