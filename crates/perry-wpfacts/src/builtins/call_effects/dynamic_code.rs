@@ -50,6 +50,15 @@ pub fn async_resource(m: &mut Model, n: NodeId, name: &'static str) {
     m.sink_node(n, r);
 }
 
+/// The generic arm of a namespace pair skips the original member
+/// (`Model::call_tok`); interpreted code that may run replaces the member
+/// where no solve sees it, so the call's result is unknown code's.
+pub(crate) fn interp_replaced_pair_call(m: &mut Model, call: CallId) {
+    m.with_native(call, |m, call| {
+        unknown_method(m, call, "namespace member replaced by interpreted code")
+    });
+}
+
 /// DECISIONS 235: interpreted code may run, from a real eval-like source
 /// site or a solved call or construct that may be the Function constructor
 /// (a ⊤ callee, the constructor token, the constructor given to unknown
@@ -61,6 +70,9 @@ pub fn interpreted_code_runs(m: &mut Model) {
         return;
     }
     m.interp_runs = true;
+    for call in std::mem::take(&mut m.ns_pair_replay) {
+        interp_replaced_pair_call(m, call);
+    }
     // It holds the global object (`Function('return this')()`, `this` of
     // indirect eval) and gives it to compiled code as ⊤: a store into ⊤ may
     // write any global and any built-in object (`global_in_top`).

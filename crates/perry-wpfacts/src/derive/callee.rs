@@ -110,9 +110,9 @@ pub(crate) fn namespace_callee(
     if m.unit_mode {
         return no("units mode: the facts-off rule decides");
     }
-    // CLOSED-WORLD PREMISE (owner 2026-11-14): unknown code that holds the
-    // realm is the runtime's natives, which replace no namespace member
-    // (owner decision 2026-11-18, R-GLOBAL step 3); an unseen module may.
+    // CLOSED-WORLD PREMISE: unknown code that holds the realm is the
+    // runtime's natives, which replace no namespace member (R-GLOBAL step 3);
+    // an unseen module may.
     // Interpreted code that may run can (`console.log = f`): no solve sees it.
     if m.interp_reachable() {
         return no("interpreted code may replace the member");

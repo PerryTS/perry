@@ -86,3 +86,29 @@ fn without_interpreted_code_a_namespace_member_stays_proven() {
         }
     }
 }
+
+/// What a namespace member call returns: the field `n` of `C` keeps it.
+fn result_is_top(call: &str, with_interp: bool) -> bool {
+    let eval = if with_interp {
+        "(0, eval)(process.argv[2] || '1');"
+    } else {
+        ""
+    };
+    let src = format!(
+        "class C {{ n: any; constructor() {{ this.n = 0; }} }}
+        const c = new C();
+        {eval}
+        c.n = {call};
+        console.log(c.n);"
+    );
+    let pf = solve(&src, with_interp);
+    field(tmpl(&pf, "C"), "n").kind.top
+}
+
+#[test]
+fn reachable_interpreted_code_may_replace_a_namespace_members_result() {
+    for call in ["JSON.stringify({})", "Math.abs(-1)"] {
+        assert!(result_is_top(call, true), "{call}");
+        assert!(!result_is_top(call, false), "{call}");
+    }
+}
