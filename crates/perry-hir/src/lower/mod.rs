@@ -154,7 +154,7 @@ mod jump_targets;
 pub(crate) use jump_targets::{jump_frame_kind, label_lowered_loop, JumpFrameKind};
 mod lowering_context;
 pub(crate) use lowering_context::{
-    LoweringContext, MixinFn, PrivKind, PrivMember, PrivateScope, WithEnvFrame,
+    DeferredNamedImport, LoweringContext, MixinFn, PrivKind, PrivMember, PrivateScope, WithEnvFrame,
 };
 
 mod locals;
@@ -217,6 +217,8 @@ mod late_assigned_client_request_tests;
 mod proxy_binding_tests;
 #[cfg(test)]
 mod reflect_metadata_install_tests;
+#[cfg(test)]
+mod shim_named_import_tests;
 #[cfg(test)]
 mod suspending_spread_tests;
 #[cfg(test)]

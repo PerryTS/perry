@@ -262,8 +262,3 @@ pub unsafe extern "C" fn js_fetch_get(url_ptr: i64) -> i64 {
 pub unsafe extern "C" fn js_fetch_post(url_ptr: i64, body_ptr: i64, _content_type_ptr: i64) -> i64 {
     js_fetch_with_options(url_ptr, 0, body_ptr, 0)
 }
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_fetch_text(url_ptr: i64) -> i64 {
-    js_fetch_with_options(url_ptr, 0, 0, 0)
-}

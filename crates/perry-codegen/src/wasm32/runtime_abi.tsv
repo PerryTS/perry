@@ -1543,7 +1543,6 @@ js_fetch_stream_start	f64	ptr,ptr,ptr,ptr
 js_fetch_stream_status	f64	f64
 js_fetch_take_pending_redirect	i32s	
 js_fetch_take_pending_signal	f64	
-js_fetch_text	ptr	ptr
 js_fetch_unwrap_handle	f64	f64
 js_fetch_with_options	ptr	ptr,ptr,ptr,ptr
 js_ffi_arg_ptr	i64	f64

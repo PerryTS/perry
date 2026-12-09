@@ -347,7 +347,7 @@ pub struct LoweringContext {
     /// local. Type-only native specifiers are otherwise dropped at import.
     pub(crate) ui_widget_type_aliases: HashMap<String, String>,
     /// A named import from a node-core module whose name is not a *value* export
-    /// of that module — `local -> (imported, raw_source, span)`.
+    /// of that module, or a name a bundled shim's manifest lacks.
     ///
     /// The overwhelmingly common cause is a TYPE name in a mixed import:
     /// `import { createCipheriv, BinaryLike } from "crypto"` — `BinaryLike` is a
@@ -363,7 +363,7 @@ pub struct LoweringContext {
     /// expression lowering, so reaching that point proves a genuine bad import
     /// (`import { nope } from "crypto"; nope()`), which still gets the original
     /// `U006` diagnostic and still diverges-from-Node-safely.
-    pub(crate) deferred_unknown_native_imports: HashMap<String, (String, String, swc_common::Span)>,
+    pub(crate) deferred_unknown_native_imports: HashMap<String, DeferredNamedImport>,
     /// Current class being lowered (for arrow function `this` capture)
     pub(crate) current_class: Option<String>,
     /// Function-scope depth at which `current_class`'s lexical inner binding
@@ -1346,4 +1346,18 @@ impl LoweringContext {
             .get(class_name)
             .map(|n| n.as_slice())
     }
+}
+
+/// A named native import bound to nothing, diagnosed at its first value use.
+#[derive(Clone)]
+pub(crate) enum DeferredNamedImport {
+    /// A node-core module has no value export by this name: `U006`, as Node.
+    MissingExport {
+        imported: String,
+        raw_source: String,
+        span: swc_common::Span,
+    },
+    /// A bundled shim's manifest lacks it: the #463 gate of the member form
+    /// `module.imported`, so both spellings report the same.
+    Unimplemented { module: String, imported: String },
 }

@@ -257,7 +257,28 @@ pub(crate) fn lower_module_decl(
                                 // expression lowering, so a genuine bad import still errors).
                                 ctx.deferred_unknown_native_imports.insert(
                                     local.clone(),
-                                    (imported.clone(), raw_source.clone(), named.span),
+                                    super::DeferredNamedImport::MissingExport {
+                                        imported: imported.clone(),
+                                        raw_source: raw_source.clone(),
+                                        span: named.span,
+                                    },
+                                );
+                                continue;
+                            }
+                            // `import { fetchText } from "node-fetch"`: a name the
+                            // shim's manifest lacks binds nothing either.
+                            if !is_node_core
+                                && imported != "default"
+                                && perry_api_manifest::module_has_any_entries(&source)
+                                && perry_api_manifest::module_has_symbol(&source, &imported)
+                                    .is_none()
+                            {
+                                ctx.deferred_unknown_native_imports.insert(
+                                    local.clone(),
+                                    super::DeferredNamedImport::Unimplemented {
+                                        module: source.clone(),
+                                        imported: imported.clone(),
+                                    },
                                 );
                                 continue;
                             }
