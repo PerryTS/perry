@@ -244,3 +244,50 @@ console.log(q.callP(), q.callQ(), q.name());
         "5 b true true false 0\nP Q #m"
     );
 }
+
+// An Error subclass whose constructor is synthesized for its fields (a private one, a
+// public one, one without initializer) forwards `new`'s arguments to Error, each
+// evaluated once, in a sync and an async body. Expected output is Node 26.12.1's.
+#[test]
+fn an_error_subclass_with_fields_evaluates_new_arguments_once() {
+    assert_eq!(
+        run_web_source(
+            r#"
+let n = 0;
+class E extends Error { #x = 1; }
+class F extends Error { code = 5; }
+class G extends Error { #y; }
+const e = new E("m" + ++n);
+const f = new F("f" + ++n);
+const g = new G("g" + ++n);
+console.log([n, e.message, f.message, f.code, g.message].join(","));
+async function main() {
+  await null;
+  let m = 0;
+  const e2 = new E("a" + ++m);
+  const f2 = new F("b" + ++m);
+  console.log([m, e2.message, f2.message].join(","));
+}
+main();
+"#
+        ),
+        "3,m1,f2,5,g3\n2,a1,b2"
+    );
+}
+
+// A public method whose computed key starts with `#` but is no private name keeps its
+// key and its name; a private method's name is its source name. Expected output is
+// Node 26.12.1's.
+#[test]
+fn a_public_hash_computed_method_keeps_its_key_and_name() {
+    assert_eq!(
+        run_web_source(
+            r##"
+class C { ["#x@y"]() { return 1; } static ["#s@t"]() { return 2; } #p() { return 3; } q() { return this.#p.name + this.#p(); } }
+const c: any = new C();
+console.log([c["#x@y"].name, (C as any)["#s@t"].name, c.q(), c["#x@y"](), (C as any)["#s@t"]()].join(","));
+"##
+        ),
+        "#x@y,#s@t,#p3,1,2"
+    );
+}

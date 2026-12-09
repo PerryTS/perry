@@ -18,6 +18,18 @@ pub(in crate::emit) fn private_instance_key(name: &str, class_name: &str) -> Str
     format!("{name}@{class_name}")
 }
 
+/// Whether class method `name` is a private method (`#m`). A private name is `#` and an
+/// identifier, so a public method whose computed key starts with `#` but is no identifier
+/// (`["#x@y"]() {}`) keeps its key.
+pub(in crate::emit) fn is_private_method_name(name: &str) -> bool {
+    name.strip_prefix('#').is_some_and(|id| {
+        !id.is_empty()
+            && id
+                .chars()
+                .all(|c| c == '_' || c == '$' || c.is_alphanumeric())
+    })
+}
+
 /// The name a private-name guard's member is stored under: `private_instance_key`
 /// for an instance element, the source name for a static one (`op` bit 2).
 pub(in crate::emit) fn private_stored_name(guard: &Expr) -> Option<String> {

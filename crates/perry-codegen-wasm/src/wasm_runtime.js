@@ -705,7 +705,7 @@ function buildImports() {
         const cls = getString(classId);
         const name = getString(methodName);
         if (!classMethodTable[cls]) classMethodTable[cls] = {};
-        classMethodTable[cls][name] = new __FnInfo(__privateSourceName(name), 0, protoKind, funcIdx);
+        classMethodTable[cls][name] = new __FnInfo(__privateSourceName(name, cls), 0, protoKind, funcIdx);
       },
       // class_call_method(handle, method_name_id, args_array_handle) -> result
       // method_name_id is a plain f64 string table index (not NaN-boxed).
@@ -1979,12 +1979,14 @@ function __hasPrivate(obj, name, className, kind, isStatic) {
   if (kind === 0) return __hasOwn(obj, `${name}@${className}`);
   return __memDispatch.class_instanceof(obj, className) === 1;
 }
-// A private instance element is stored as `#x@Class` (`private_instance_key`); its
-// `name` is `#x`.
-function __privateSourceName(key) {
-  if (typeof key !== 'string' || !key.startsWith('#')) return key;
-  const at = key.indexOf('@');
-  return at > 0 ? key.slice(0, at) : key;
+// A private instance method of `className` is stored as `#x@className`
+// (`private_instance_key`); its `name` is `#x`. Any other key, a public computed one
+// such as `"#x@y"` included, is its own name.
+function __privateSourceName(key, className) {
+  const suffix = `@${className}`;
+  if (typeof key !== 'string' || !key.startsWith('#') || !key.endsWith(suffix)) return key;
+  const head = key.slice(0, key.length - suffix.length);
+  return head.includes('@') ? key : head;
 }
 function __isComputedKeySlot(key) {
   return key.startsWith('__perry_computed_field_key_');
@@ -3258,7 +3260,7 @@ const __memDispatch = {
     const cls = String(classId);
     const name = String(methodName);
     if (!classMethodTable[cls]) classMethodTable[cls] = {};
-    classMethodTable[cls][name] = new __FnInfo(__privateSourceName(name), length, protoKind, funcIdx);
+    classMethodTable[cls][name] = new __FnInfo(__privateSourceName(name, cls), length, protoKind, funcIdx);
   },
   // A class value made before registration gets the method too.
   class_set_static_method: (classId, methodName, funcIdx, protoKind, length) => {
@@ -6967,15 +6969,15 @@ function __hostDescriptors(props) {
 // its `__hostKey` view, a nested array with the default conversion is joined the same
 // way, and an array already being joined is "", the host's cycle rule.
 const __joinStack = new Set();
-function __joinArray(arr, separator) {
-  if (!Array.isArray(arr)) return arr.join(separator);
 const __arrayToString = Array.prototype.toString;
 const __arrayJoin = Array.prototype.join;
+function __joinArray(arr, separator) {
+  if (!Array.isArray(arr)) return arr.join(separator);
   if (__joinStack.has(arr)) return '';
-  __joinStack.add(arr);
-  try {
   const len = arr.length;
   const sep = separator === undefined ? ',' : `${__hostKey(separator)}`;
+  __joinStack.add(arr);
+  try {
     let out = '';
     for (let k = 0; k < len; k++) {
       if (k > 0) out += sep;
@@ -6987,8 +6989,6 @@ const __arrayJoin = Array.prototype.join;
     __joinStack.delete(arr);
   }
 }
-
-// A value the host converts itself: a property key, or an operand of `String()`, a template
 // ToString of a join element. A nested array whose conversion is still the intrinsic
 // Array.prototype.toString (and so its join) is joined by __joinArray; any override, a
 // subclass's `toString` included, runs as the host would run it.
@@ -6999,6 +6999,8 @@ function __joinElement(v) {
   }
   return `${__hostKey(v)}`;
 }
+
+// A value the host converts itself: a property key, or an operand of `String()`, a template
 // or `+`. Perry closures are not callable by the host, so an object is handed over as a
 // view whose conversion methods run them.
 function __hostKey(key) {
@@ -7135,7 +7137,7 @@ function __classMethodValue(cls, mname, evaluation) {
   let fn = byName.get(mname);
   if (!fn || fn.funcIdx !== funcIdx) {
     fn = function (...args) { return __classMemberCall(funcIdx, evaluation, this, args); };
-    Object.defineProperty(fn, 'name', { value: __methodKeyName(__privateSourceName(mname)) });
+    Object.defineProperty(fn, 'name', { value: __methodKeyName(__privateSourceName(mname, cls)) });
     Object.defineProperty(fn, 'length', { value: info.length });
     __defineHidden(fn, 'funcIdx', funcIdx);
     __defineHidden(fn, 'captures', [TAG_UNDEFINED]);
