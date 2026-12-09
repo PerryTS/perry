@@ -47,7 +47,7 @@ thread_local! {
         const { RefCell::new(Vec::new()) };
 }
 
-pub(crate) fn scan_ios_background_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub(crate) fn scan_background_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     HANDLERS.with(|handlers| {
         for handler in handlers.borrow_mut().values_mut() {
             visitor.visit_nanbox_f64_slot(handler);

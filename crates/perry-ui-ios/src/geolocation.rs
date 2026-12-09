@@ -84,7 +84,7 @@ thread_local! {
     static DELEGATE_REGISTERED: RefCell<bool> = const { RefCell::new(false) };
 }
 
-pub(crate) fn scan_ios_geolocation_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub(crate) fn scan_geolocation_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     PENDING_ONE_SHOTS.with(|requests| {
         for request in requests.borrow_mut().values_mut() {
             visitor.visit_nanbox_f64_slot(&mut request.on_success);

@@ -46,7 +46,7 @@ thread_local! {
     static LAUNCH_URL: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
-pub(crate) fn scan_ios_deeplinks_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub(crate) fn scan_deeplinks_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     HANDLER.with(|slot| {
         if let Some(handler) = slot.borrow_mut().as_mut() {
             visitor.visit_nanbox_f64_slot(handler);
