@@ -7,9 +7,11 @@ pub mod bottom_nav;
 pub mod button;
 #[path = "../../../perry-ui-ios/src/widgets/canvas.rs"]
 pub mod canvas;
+#[path = "../../../perry-ui-ios/src/widgets/divider.rs"]
 pub mod divider;
 #[path = "../../../perry-ui-ios/src/widgets/form.rs"]
 pub mod form;
+#[path = "../../../perry-ui-ios/src/widgets/hstack.rs"]
 pub mod hstack;
 pub mod image;
 #[path = "../../../perry-ui-ios/src/widgets/map_view.rs"]
@@ -18,6 +20,7 @@ pub mod navstack;
 #[path = "../../../perry-ui-ios/src/widgets/padding.rs"]
 pub(crate) mod padding;
 pub mod picker;
+#[path = "../../../perry-ui-ios/src/widgets/progressview.rs"]
 pub mod progressview;
 pub mod scrollview;
 pub mod securefield;

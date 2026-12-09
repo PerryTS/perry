@@ -31,6 +31,7 @@ pub mod websocket;
 pub mod widgets;
 
 #[cfg(feature = "geisterhand")]
+#[path = "../../perry-ui-ios/src/geisterhand_style.rs"]
 pub mod geisterhand_style;
 
 /// Debug logging macro that writes to a file (NSLog/eprintln don't work reliably on iOS)
