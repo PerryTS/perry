@@ -1725,7 +1725,8 @@ function __closureHasInstance(closure, obj) {
   if (!__holdsProperties(obj)) return false;
   const proto = closure.prototype;
   if (!__holdsProperties(proto)) return false;
-  for (let p = __programPrototype(obj, Object.getPrototypeOf(obj)); p !== null; p = Object.getPrototypeOf(p)) {
+  // Each hop is the program's view: a closure further up the chain has its kind's prototype.
+  for (let p = __programPrototype(obj, Object.getPrototypeOf(obj)); p !== null; p = __programPrototype(p, Object.getPrototypeOf(p))) {
     if (p === proto) return true;
   }
   return false;

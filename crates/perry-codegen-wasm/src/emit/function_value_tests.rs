@@ -63,6 +63,29 @@ console.log(before.join(",") + " | " + [o instanceof C, later instanceof C, late
     );
 }
 
+// `instanceof` with a function value reads each hop of the left side's chain as the
+// program sees it, so a closure further up contributes its kind's prototype, not the
+// runtime's closure class. Expected output is Node's.
+#[test]
+fn instanceof_a_function_value_sees_each_closure_kind_prototype() {
+    assert_eq!(
+        run_web_source(
+            r#"
+async function A() {}
+function* G() {}
+function K() {}
+const L: any = function () {};
+(K as any).prototype = Object.getPrototypeOf(A);
+L.prototype = Object.getPrototypeOf(G);
+const o = Object.create(A);
+const deep = Object.create(Object.create(G));
+console.log([A instanceof K, o instanceof K, deep instanceof L, deep instanceof K, Object.create({}) instanceof K].join(","));
+"#
+        ),
+        "true,true,true,false,false"
+    );
+}
+
 // An imported function an async body uses as a value is the same function value a
 // synchronous body and its own module see: callable with numbers through a variable
 // or an argument, an async function included (#15302). Expected output is Node's.
