@@ -384,3 +384,27 @@ console.log(
         "true true true true"
     );
 }
+
+// A function proxy's trap answers are checked against the function's properties as
+// they are when the trap returns: `ownKeys` must list a declaration's non-configurable
+// `prototype` and a non-configurable key added after the proxy was made. Expected
+// output is Node's.
+#[test]
+fn a_function_proxy_checks_own_keys_against_the_function() {
+    assert_eq!(
+        run_web_source(
+            r#"
+function f() {}
+const g: any = () => 1;
+const show = (fn: () => any) => { try { return String(fn()); } catch (e: any) { return e.constructor.name + ": " + e.message; } };
+const pf: any = new Proxy(f, { ownKeys() { return []; } });
+const pg: any = new Proxy(g, { ownKeys() { return []; } });
+Object.defineProperty(g, "k", { value: 1, configurable: false });
+console.log(show(() => Reflect.ownKeys(pf)));
+console.log(show(() => Reflect.ownKeys(pg)));
+"#
+        ),
+        "TypeError: 'ownKeys' on proxy: trap result did not include 'prototype'\n\
+TypeError: 'ownKeys' on proxy: trap result did not include 'k'"
+    );
+}

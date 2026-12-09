@@ -1772,7 +1772,8 @@ function __proxyHandler(host, target, handler) {
         args.unshift(target);
         const result = isClosure ? __callClosureMethod(trap, handler, args) : __reflectApply(trap, handler, args);
         __memDispatch.propagate_exception(true);
-        if (host !== target && (key === 'defineProperty' || key === 'getOwnPropertyDescriptor')) __syncStandIn(host, target, args[1]);
+        if (host !== target && key === 'ownKeys') __syncStandInKeys(host, target);
+        else if (host !== target && __standInKeyTraps.has(key)) __syncStandIn(host, target, args[1]);
         return key === 'getOwnPropertyDescriptor' && __holdsProperties(result) ? __hostDescriptor(result) : result;
       };
     },
@@ -1791,6 +1792,14 @@ function __proxyStandIn(closure) {
 function __syncStandIn(standIn, closure, key) {
   const desc = Reflect.getOwnPropertyDescriptor(closure, key);
   if (desc && !desc.configurable) Reflect.defineProperty(standIn, key, desc);
+}
+// The traps whose answer about one key the host checks against the stand-in; `ownKeys`
+// is checked against every key, so each of the closure's keys is synced for it. Synced
+// after the trap runs, a property the closure gained or changed since the proxy was
+// made counts too.
+const __standInKeyTraps = new Set(['defineProperty', 'getOwnPropertyDescriptor', 'get', 'set', 'has', 'deleteProperty']);
+function __syncStandInKeys(standIn, closure) {
+  for (const key of __memDispatch.reflect_own_keys(closure)) __syncStandIn(standIn, closure, key);
 }
 // What a function's proxy does where its handler has no trap.
 function __proxyDefaults(target) {
