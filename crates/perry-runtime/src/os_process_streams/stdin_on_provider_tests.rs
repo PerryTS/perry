@@ -1,6 +1,6 @@
-use super::{STDIN_OFF_FN, STDIN_ON_FN, STDIN_REMOVE_ALL_FN, process_stdin_on};
-use std::sync::Mutex;
+use super::{process_stdin_on, STDIN_OFF_FN, STDIN_ON_FN, STDIN_REMOVE_ALL_FN};
 use std::sync::atomic::Ordering;
+use std::sync::Mutex;
 
 static REGISTERED: Mutex<Vec<(String, i64, i32)>> = Mutex::new(Vec::new());
 
@@ -19,12 +19,14 @@ fn on_registers_with_the_installed_provider() {
     let event = crate::string::js_string_from_bytes(b"end".as_ptr(), 3);
     let event = f64::from_bits(crate::value::JSValue::string_ptr(event).bits());
     let cb = f64::from_bits(crate::value::JSValue::pointer(0x1000 as *const u8).bits());
-    process_stdin_on(std::ptr::null(), crate::closure::JsThis::UNDEFINED, event, cb);
+    process_stdin_on(
+        std::ptr::null(),
+        crate::closure::JsThis::UNDEFINED,
+        event,
+        cb,
+    );
     for slot in [&STDIN_ON_FN, &STDIN_OFF_FN, &STDIN_REMOVE_ALL_FN] {
         slot.store(std::ptr::null_mut(), Ordering::Release);
     }
-    assert_eq!(
-        *REGISTERED.lock().unwrap(),
-        [("end".to_owned(), 0x1000, 0)]
-    );
+    assert_eq!(*REGISTERED.lock().unwrap(), [("end".to_owned(), 0x1000, 0)]);
 }
