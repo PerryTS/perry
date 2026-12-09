@@ -1716,6 +1716,19 @@ pub extern "C" fn js_perf_supported_entry_types() -> f64 {
     value
 }
 
+/// The image's run ended (`perry_image_restart_v1`): its timeline, its
+/// observers and the cached `performance` objects belong to the ended
+/// document. The next run builds its own in its realm.
+pub(crate) fn forget_image_run_entries() {
+    PERF_ENTRIES.with(|e| e.borrow_mut().clear());
+    OBSERVERS.with(|o| o.borrow_mut().clear());
+    CURRENT_LIST.with(|c| c.borrow_mut().clear());
+    FLUSH_SCHEDULED.with(|f| f.set(false));
+    for cell in [&PERFORMANCE_NS, &NODE_TIMING, &SUPPORTED_ENTRY_TYPES] {
+        cell.with(|c| c.set(0));
+    }
+}
+
 // ── GC root scanner ──────────────────────────────────────────────────────────
 /// Keep `detail` JSValues stored in the timeline + observer buffers, and the
 /// observer callbacks, alive across GC.

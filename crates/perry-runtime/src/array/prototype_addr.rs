@@ -747,6 +747,15 @@ pub(crate) fn note_array_prototype_intrinsic(addr: usize) {
     prototype_addrs()[ARRAY_PROTO_CACHE].set(addr);
 }
 
+/// The host realm whose `%Object.prototype%` / `%Array.prototype%` these
+/// rows named has ended: both rows are unresolved again
+/// (`perry_host_realm_end_v1`).
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn forget_host_realm_prototype_rows() {
+    prototype_addrs()[OBJECT_PROTO_CACHE].set(usize::MAX);
+    prototype_addrs()[ARRAY_PROTO_CACHE].set(usize::MAX);
+}
+
 /// **This realm's** `%Function.prototype%` address, or 0 while this thread
 /// has no `globalThis` yet (no intrinsic exists, so nothing can be it). See
 /// the row-2 note on [`prototype_addrs`] (#10497).

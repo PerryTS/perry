@@ -1089,11 +1089,17 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let blk = ctx.block();
             let cooked_handle = unbox_to_i64(blk, &cooked_box);
             let raw_handle = unbox_to_i64(blk, &raw_box);
-            let site_id = i64_literal(*site_id);
+            let _ = site_id;
+            // The site's template object lives in a zero-initialized word of
+            // the image's own writable data (thread-local when the program
+            // starts workers): an image restore resets it, and the runtime
+            // keeps no map ([[TemplateMap]] is per realm).
+            let site_word = super::emit_template_site_word(ctx);
+            let blk = ctx.block();
             let registered = blk.call(
                 I64,
                 "js_tagged_template_get_or_init",
-                &[(I64, &site_id), (I64, &cooked_handle), (I64, &raw_handle)],
+                &[(PTR, &site_word), (I64, &cooked_handle), (I64, &raw_handle)],
             );
             let boxed = nanbox_pointer_inline(blk, &registered);
             template_group.release(ctx);

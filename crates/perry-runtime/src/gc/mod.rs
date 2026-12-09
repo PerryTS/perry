@@ -43,7 +43,10 @@ mod byte_store_placement;
 mod external;
 #[cfg(feature = "external-gc")]
 #[cfg(test)]
-pub(crate) use external::test_host::{enter_test_realm, install_test_host, test_creation_realm};
+pub(crate) use external::test_host::{
+    enter_test_realm, forget_test_payloads, install_test_host, test_creation_realm,
+    test_host_owns, test_host_payloads,
+};
 #[cfg(feature = "external-gc")]
 pub(crate) use external::{
     host_active, host_allocate, host_array_growth_prepare, host_array_growth_transfer,
@@ -253,6 +256,9 @@ mod cycle;
 /// `malloc_trim` maintenance, split out of `cycle.rs` for the 2000-line cap.
 mod cycle_malloc_trim;
 use cycle::*;
+pub(crate) use cycle_malloc_trim::owe_purge_after_restart;
+#[cfg(test)]
+pub(crate) use cycle_malloc_trim::restart_purge_owed;
 #[cfg(any(target_vendor = "apple", windows, target_os = "linux"))]
 pub(crate) use cycle_malloc_trim::purge_allocator_on_region_growth;
 #[cfg(test)]
@@ -1277,7 +1283,6 @@ pub fn gc_init() {
     // intermittently, and why the from-space reporter blamed
     // `retired_by_minor=#0`.
     reg_scanner!(crate::builtins::arithmetic::scan_typeof_string_roots_mut);
-    reg_scanner!(crate::array::scan_template_raw_roots_mut);
     // #6981: the memoized `Array.prototype` / `Object.prototype` addresses in
     // `array::indexing`. Raw addresses of movable objects — a relocating cycle
     // that does not rewrite them leaves the hole/OOB read fallback comparing a
@@ -1986,7 +1991,9 @@ pub(crate) unsafe fn mark_shape_shared(user_ptr: *mut u8) {
 /// classification during a callback-free operation.
 ///
 /// # Safety
-/// `user_ptr` must point at the live payload of a Perry GC allocation.
+/// `user_ptr` must point at the live payload of a Perry GC allocation, or at a
+/// payload [`host_owns_payload`] accepts: host allocations carry the same
+/// `GcHeader` prefix.
 #[inline(always)]
 pub(crate) unsafe fn header_from_trusted_user_ptr(user_ptr: *const u8) -> *const GcHeader {
     layout::header_from_user_ptr(user_ptr)

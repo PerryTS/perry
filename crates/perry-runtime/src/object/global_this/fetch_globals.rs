@@ -302,6 +302,16 @@ pub extern "C" fn js_module_top_this() -> f64 {
     val
 }
 
+/// The image's run ended (`perry_image_restart_v1`): the next run's module
+/// top-level `this` is a fresh object of its realm. The cell's root
+/// registration goes with the value; the next first use registers it again.
+pub(crate) fn forget_module_top_this() {
+    if THREAD_MODULE_TOP_THIS.with(|c| c.replace(0)) != 0 {
+        let slot = THREAD_MODULE_TOP_THIS.with(|c| c.as_ptr() as usize);
+        crate::gc::forget_global_roots_in(slot, slot + 8);
+    }
+}
+
 /// Keepalive anchor: `js_module_top_this` is referenced only from
 /// codegen-generated `.o` files, so the auto-optimize whole-program LLVM
 /// rebuild would dead-strip it without this `#[used]` pin (see

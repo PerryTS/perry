@@ -88,6 +88,32 @@ fn record_test_malloc_trim_executed() {
 /// server with 23 fulls: 82 ms of reclaim pause and ~40k page faults).
 ///
 /// Kill switch: `PERRY_GC_MALLOC_PURGE=0` (also `off`/`false`).
+thread_local! {
+    /// A host's document restart (`perry_image_restart_v1`) owes one forced
+    /// purge: the host collection that follows frees what the restart
+    /// unhooked, and the end of that collection's post-trace returns every
+    /// free allocator page (`mi_collect(true)`) once. Ordinary host
+    /// collections keep the allocator's purge delay.
+    static RESTART_PURGE_OWED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The restart's half: the next host post-trace purges once.
+pub(crate) fn owe_purge_after_restart() {
+    RESTART_PURGE_OWED.with(|owed| owed.set(true));
+}
+
+/// The host post-trace's half: purge if a restart owes it, then disarm.
+pub(crate) fn pay_restart_purge() {
+    if RESTART_PURGE_OWED.with(|owed| owed.replace(false)) {
+        let _ = run_allocator_purge(true, true);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn restart_purge_owed() -> bool {
+    RESTART_PURGE_OWED.with(Cell::get)
+}
+
 #[inline(never)]
 pub(super) fn run_allocator_purge(major: bool, force: bool) -> MallocTrimOutcome {
     if !major {

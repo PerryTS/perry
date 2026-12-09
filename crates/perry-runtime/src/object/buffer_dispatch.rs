@@ -1208,38 +1208,21 @@ pub(crate) unsafe fn dispatch_builtin_buffer_method(
                 i32_num(crate::buffer::js_buffer_compare(buf_ptr, other))
             }
         }
+        // A plain `Uint8Array` (or a subclass instance) has
+        // `%TypedArray%.prototype`'s search methods: only a Number equal to an
+        // element matches, and the `fromIndex` is ToIntegerOrInfinity.
+        "indexOf" | "lastIndexOf" | "includes" if !crate::buffer::is_node_buffer(addr) => {
+            crate::object::typed_array_proto_thunks::dispatch_uint8_buffer_method(
+                addr,
+                method_name,
+                args,
+            )
+            .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED))
+        }
         "indexOf" | "lastIndexOf" | "includes" => {
             let len = i64::from(crate::buffer::store::raw_length(buf_ptr as usize));
             let last = method_name == "lastIndexOf";
-            let (start, enc) = if crate::buffer::is_node_buffer(addr) {
-                node_buffer_search_args(args, len, last)
-            } else {
-                // `%TypedArray%.prototype` search methods compare one element
-                // with `===` (SameValueZero for `includes`) and take no
-                // encoding, so only an integral number in 0..=255 can match.
-                let needle = JSValue::from_bits(arg_or_zero(0).to_bits());
-                let is_byte = needle.is_number() && {
-                    let n = needle.as_number();
-                    n.fract() == 0.0 && (0.0..=255.0).contains(&n)
-                };
-                if args.is_empty() || !is_byte {
-                    return if method_name == "includes" {
-                        i32_bool(0)
-                    } else {
-                        i32_num(-1)
-                    };
-                }
-                // ToIntegerOrInfinity, so a NaN `fromIndex` is 0; the cast
-                // truncates and saturates.
-                let start = if args.len() >= 2 {
-                    crate::builtins::js_number_coerce(args[1]) as i64
-                } else if last {
-                    len - 1
-                } else {
-                    0
-                };
-                (start, 0)
-            };
+            let (start, enc) = node_buffer_search_args(args, len, last);
             match method_name {
                 "indexOf" => {
                     crate::buffer::js_buffer_index_of_enc(buf_f64, arg_or_zero(0), start, enc)

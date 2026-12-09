@@ -287,10 +287,14 @@ pub unsafe extern "C" fn perry_gc_set_host(table: *const HostGC) -> u32 {
     STATE.with(|h| h.host.set(Some(*table)));
     1
 }
-pub(crate) fn host_allocate(size: usize, align: usize, kind: u8) -> Option<*mut u8> {
+/// A birth on the host heap. `birth` is the header kind, optionally with
+/// [`HOST_BIRTH_NO_REALM`]: the host receives the byte as given, the header
+/// gets the kind alone.
+pub(crate) fn host_allocate(size: usize, align: usize, birth: u8) -> Option<*mut u8> {
     if !host_active() {
         return None;
     }
+    let kind = birth & GC_TYPE_MAX;
     require_supported(kind);
     assert!(
         !external_bytes::callback_active(),
@@ -307,7 +311,7 @@ pub(crate) fn host_allocate(size: usize, align: usize, kind: u8) -> Option<*mut 
         "allocation during host trace"
     );
     let size_word = gc_header_size_word(size.checked_add(GC_HEADER_SIZE).unwrap());
-    let payload = unsafe { (host().allocate)(size, align.max(8), kind) };
+    let payload = unsafe { (host().allocate)(size, align.max(8), birth) };
     assert!(!payload.is_null());
     assert_eq!(payload as usize % align.max(8), 0);
     unsafe {
@@ -625,6 +629,7 @@ pub unsafe extern "C" fn perry_gc_host_post_trace_v3(
     super::dead_owner::prune_dead_owner_side_tables_host_post_trace(context, query);
     STATE.with(|q| q.query.set(None));
     super::full_trace::finish_full_trace();
+    super::cycle_malloc_trim::pay_restart_purge();
     PHASE.with(|p| p.set(2));
     1
 }

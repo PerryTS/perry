@@ -1313,10 +1313,6 @@ fn test_gc_init_mutable_scanner_families_rewrite_runtime_slots() {
     crate::regex::test_set_last_exec_groups(
         fixture.nursery_user as *mut crate::object::ObjectHeader,
     );
-    crate::array::test_seed_template_raw_roots(
-        fixture.nursery_user as *mut crate::array::ArrayHeader,
-        fixture.nursery_user as *mut crate::array::ArrayHeader,
-    );
     crate::object::test_seed_transition_cache_root(fixture.nursery_addr());
     crate::object::test_seed_object_cache_roots([fixture.nursery_bits; 7], fixture.nursery_i64());
 
@@ -1373,7 +1369,6 @@ fn test_gc_init_mutable_scanner_families_rewrite_runtime_slots() {
     async_hooks_mutable_root_scanner(&mut visitor);
     shape_cache_mutable_root_scanner(&mut visitor);
     crate::regex::scan_last_exec_groups_root_mut(&mut visitor);
-    crate::array::scan_template_raw_roots_mut(&mut visitor);
     transition_cache_mutable_root_scanner(&mut visitor);
     crate::object::scan_object_cache_roots_mut(&mut visitor);
     crate::object::scan_class_side_table_roots_mut(&mut visitor);
@@ -1447,10 +1442,6 @@ fn test_gc_init_mutable_scanner_families_rewrite_runtime_slots() {
         (fixture.old_addr(), fixture.old_addr())
     );
     assert_eq!(crate::regex::test_last_exec_groups(), fixture.old_addr());
-    assert_eq!(
-        crate::array::test_template_raw_roots(),
-        (fixture.old_addr(), fixture.old_addr())
-    );
     assert_eq!(
         crate::object::test_transition_cache_root(),
         fixture.old_addr()

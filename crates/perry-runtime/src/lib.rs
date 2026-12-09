@@ -239,6 +239,7 @@ pub mod math;
 pub mod messaging;
 pub mod mimalloc_os_tag;
 pub mod module_hooks;
+pub mod image_restart;
 pub mod module_require;
 pub mod native_abi;
 pub mod native_arena;
