@@ -49,3 +49,12 @@ console.log(inspect({ a: { b: { c: u } } }), inspect({ a: { b: u } }));
 console.log(inspect({ a: { b: u.entries() } }));
 console.log(format("%o", u.entries()));
 console.log(String(u), format("%s", u));
+
+// Controls and quotes inside the entries.
+console.log(inspect(new URLSearchParams([["a\x00", "b\x85'\""]])));
+
+// With customInspect off, Node's generic form: the tag beside the constructor.
+class Sub extends URLSearchParams {}
+console.log(inspect(new URLSearchParams("a=1"), { customInspect: false }));
+console.log(inspect(new Sub("a=1"), { customInspect: false }));
+console.log(inspect(new URLSearchParams("a=1").keys(), { customInspect: false }));

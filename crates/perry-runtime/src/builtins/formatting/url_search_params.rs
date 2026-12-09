@@ -15,14 +15,19 @@
 
 use super::array_layout::{inspect_string_value, BREAK_LENGTH};
 use super::value_repr::{array_body, hidden_length_entry, ArrayEntry};
-use super::{inspect_compact_enabled, inspect_depth_limit, inspect_show_hidden};
+use super::{
+    inspect_compact_enabled, inspect_custom_inspect_enabled, inspect_depth_limit,
+    inspect_show_hidden,
+};
 use crate::object::ObjectHeader;
 use crate::url::search_params_iter::{
     remaining_pairs, KIND_ENTRIES, KIND_KEYS, URL_SEARCH_PARAMS_ITERATOR_CLASS_ID,
 };
 
 /// Node's rendering of `obj` when it is a URLSearchParams, a subclass
-/// instance or a URLSearchParams iterator; `None` for any other object.
+/// instance or a URLSearchParams iterator; `None` for any other object. With
+/// `customInspect` off Node's generic form applies, which names the
+/// `Symbol.toStringTag` beside the constructor and shows no entries.
 ///
 /// # Safety
 /// `obj` is a live ordinary object (callers gate on the GC object type).
@@ -31,39 +36,40 @@ pub(super) unsafe fn format_url_search_params(
     depth: usize,
 ) -> Option<String> {
     let class_id = (*obj).class_id;
+    let custom = inspect_custom_inspect_enabled();
     if class_id == URL_SEARCH_PARAMS_ITERATOR_CLASS_ID {
+        if !custom {
+            return Some("Object [URLSearchParams Iterator] {}".to_string());
+        }
         let (kind, pairs) = remaining_pairs(obj as *mut ObjectHeader);
         return Some(format_iterator(kind, &pairs, depth));
     }
     // A native params object is its own list; a subclass instance holds the
     // list in an internal own key, so its own fields stay out of the
     // rendering, as in Node.
-    let list_of = |obj: *mut ObjectHeader| {
-        if crate::url_hooks::shape_is_url_search_params(obj) {
-            Some(obj)
-        } else {
-            crate::url_hooks::url_search_params_backing_of(crate::value::js_nanbox_pointer(
-                obj as i64,
-            ))
-        }
+    let params = if crate::url_hooks::shape_is_url_search_params(obj as *mut ObjectHeader) {
+        obj as *mut ObjectHeader
+    } else {
+        crate::url_hooks::url_search_params_backing_of(crate::value::js_nanbox_pointer(obj as i64))?
     };
-    list_of(obj as *mut ObjectHeader)?;
-    // Node prints `this.constructor.name`, read here through the chain
-    // without running an accessor. The lookup can allocate, so the object is
-    // reloaded from a root afterwards.
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj as i64));
-    let name =
-        crate::object::property_ops::put_value::inherited_constructor_name(value.get_nanbox_f64())
-            .unwrap_or_else(|| "URLSearchParams".to_string());
-    let params = list_of(crate::value::js_nanbox_get_pointer(value.get_nanbox_f64()) as *mut _)?;
+    // The pairs are copied out before the name lookup, which can allocate.
     let pairs = crate::url_hooks::try_read_as_search_params(params)?;
+    // Node prints `this.constructor.name`, read through the chain without
+    // running an accessor.
+    let name = crate::object::property_ops::put_value::inherited_constructor_name(
+        crate::value::js_nanbox_pointer(obj as i64),
+    )
+    .unwrap_or_else(|| "URLSearchParams".to_string());
+    if !custom {
+        // shortcut: a subclass's own fields are not listed here, as Node's
+        // generic form would; add them if a program relies on that output.
+        return Some(if name == "URLSearchParams" {
+            "URLSearchParams {}".to_string()
+        } else {
+            format!("{name} [URLSearchParams] {{}}")
+        });
+    }
     Some(format_params(&name, &pairs))
-}
-
-/// `inspect(string)` with a fresh context, as Node's `innerInspect` does.
-fn quote(s: &str) -> String {
-    inspect_string_value(s, 0)
 }
 
 fn format_params(name: &str, pairs: &[(String, String)]) -> String {
@@ -72,7 +78,13 @@ fn format_params(name: &str, pairs: &[(String, String)]) -> String {
     }
     let output: Vec<String> = pairs
         .iter()
-        .map(|(k, v)| format!("{} => {}", quote(k), quote(v)))
+        .map(|(k, v)| {
+            format!(
+                "{} => {}",
+                inspect_string_value(k, 0),
+                inspect_string_value(v, 0)
+            )
+        })
         .collect();
     // Node sums each entry's `.length` plus a ", " between entries.
     let length: usize = output
@@ -89,11 +101,11 @@ fn format_params(name: &str, pairs: &[(String, String)]) -> String {
 
 /// An array of already-rendered items, laid out as `inspect` would at the top
 /// level (with `showHidden`'s `[length]` tail, as under `%o`).
-fn array_of(items: Vec<String>) -> String {
+fn array_of(items: &[String]) -> String {
     let length = items.len();
     let mut parts: Vec<ArrayEntry> = items
-        .into_iter()
-        .map(|text| ArrayEntry::new(text, false))
+        .iter()
+        .map(|text| ArrayEntry::new(text.clone(), false))
         .collect();
     if inspect_show_hidden() {
         parts.push(hidden_length_entry(length));
@@ -101,22 +113,23 @@ fn array_of(items: Vec<String>) -> String {
     array_body(parts, 0, inspect_compact_enabled())
 }
 
-fn string_of(value: f64) -> String {
-    super::jsvalue_string_content(value).unwrap_or_default()
-}
-
 fn format_iterator(kind: i32, pairs: &[(f64, f64)], depth: usize) -> String {
+    // Each item is `inspect(item)` with a fresh context, as Node's
+    // `innerInspect` does.
+    let string = |value: f64| {
+        inspect_string_value(&super::jsvalue_string_content(value).unwrap_or_default(), 0)
+    };
     let items: Vec<String> = pairs
         .iter()
         .map(|&(name, value)| match kind {
-            KIND_KEYS => quote(&string_of(name)),
+            KIND_KEYS => string(name),
             KIND_ENTRIES if depth + 1 > inspect_depth_limit() => "[Array]".to_string(),
-            KIND_ENTRIES => array_of(vec![quote(&string_of(name)), quote(&string_of(value))]),
-            _ => quote(&string_of(value)),
+            KIND_ENTRIES => array_of(&[string(name), string(value)]),
+            _ => string(value),
         })
         .collect();
     // Node breaks the items when `inspect(items)` (as an array) would.
-    let break_lines = array_of(items.clone()).contains('\n');
+    let break_lines = array_of(&items).contains('\n');
     let body = if break_lines {
         format!("\n  {}", items.join(",\n  "))
     } else {

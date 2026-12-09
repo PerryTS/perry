@@ -28,3 +28,9 @@ fn a_double_quoted_key_escapes_control_characters() {
     );
     assert_eq!(format_inspect_property_key("'\u{1b}[31m"), "\"'\\x1B[31m\"");
 }
+
+#[test]
+fn a_key_with_both_quotes_takes_backticks() {
+    // Node 26.12.1: `util.inspect({ ["a'\"b"]: 1 })` is ``{ `a'"b`: 1 }``.
+    assert_eq!(format_inspect_property_key("a'\"b"), "`a'\"b`");
+}

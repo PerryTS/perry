@@ -1187,12 +1187,11 @@ unsafe fn format_object_as_json(
         if let Some(hook) = inspect_custom_hook(obj_ptr) {
             return run_inspect_custom_hook(hook, None, obj_ptr, depth);
         }
-        // Node's own `[util.inspect.custom]` on URLSearchParams and its
-        // iterator: a user-defined hook above still wins, and with
-        // `customInspect` off the generic rendering below applies.
-        if let Some(body) = url_search_params::format_url_search_params(obj_ptr, depth) {
-            return body;
-        }
+    }
+    // Node's own `[util.inspect.custom]` on URLSearchParams and its iterator;
+    // a user-defined hook above still wins.
+    if let Some(body) = url_search_params::format_url_search_params(obj_ptr, depth) {
+        return body;
     }
 
     let boxed_base = boxed_primitives::boxed_primitive_base_for_object(obj_ptr);
@@ -1736,28 +1735,6 @@ fn format_jsvalue_for_json(value: f64, depth: usize) -> String {
     }
 }
 
-/// Escape special characters in a string for display. Like node `strEscape`,
-/// the other C0 controls and `\x7F..\x9F` print as `\xHH` (#15734).
-fn escape_string(s: &str) -> String {
-    let mut result = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '\\' => result.push_str("\\\\"),
-            '\'' => result.push_str("\\'"),
-            '\u{8}' => result.push_str("\\b"),
-            '\u{c}' => result.push_str("\\f"),
-            '\n' => result.push_str("\\n"),
-            '\r' => result.push_str("\\r"),
-            '\t' => result.push_str("\\t"),
-            _ if (c as u32) < 0x20 || ('\u{7f}'..'\u{a0}').contains(&c) => {
-                result.push_str(&format!("\\x{:02X}", c as u32));
-            }
-            _ => result.push(c),
-        }
-    }
-    result
-}
-
 /// Render an own-property name the way Node's `util.inspect` does: the
 /// conservative ASCII identifier subset stays bare, while punctuation,
 /// whitespace, numeric-leading, and non-ASCII names are quoted. `$` is a
@@ -1773,30 +1750,7 @@ fn format_inspect_property_key(key: &str) -> String {
         return key.to_string();
     }
 
-    // Node prefers the delimiter that avoids an escape when exactly one kind
-    // of quote occurs in the key.
-    if key.contains('\'') && !key.contains('"') {
-        let escaped = key
-            .chars()
-            .flat_map(|c| match c {
-                '\\' => "\\\\".chars().collect::<Vec<_>>(),
-                '"' => "\\\"".chars().collect(),
-                '\u{8}' => "\\b".chars().collect(),
-                '\u{c}' => "\\f".chars().collect(),
-                '\n' => "\\n".chars().collect(),
-                '\r' => "\\r".chars().collect(),
-                '\t' => "\\t".chars().collect(),
-                // The same `\xHH` escapes as `escape_string` (#15734).
-                _ if (c as u32) < 0x20 || ('\u{7f}'..'\u{a0}').contains(&c) => {
-                    format!("\\x{:02X}", c as u32).chars().collect()
-                }
-                _ => vec![c],
-            })
-            .collect::<String>();
-        format!("\"{}\"", escaped)
-    } else {
-        format!("'{}'", escape_string(key))
-    }
+    array_layout::quote_inspect_string(key)
 }
 
 #[cfg(test)]

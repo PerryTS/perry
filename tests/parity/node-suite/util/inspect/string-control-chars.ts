@@ -12,3 +12,9 @@ console.log(JSON.stringify(inspect(new String("\x03"))));
 console.log(JSON.stringify(format("%o", "\x02")));
 // A key holding a single quote is double-quoted; its controls are escaped too.
 console.log(JSON.stringify(inspect({ "a'\x01": 1, "'\b\x1b[31m\x9f": 2 })));
+// Node picks the quote that avoids an escape: " for a single quote, a backtick
+// when both occur, and ' again when all three do.
+console.log(JSON.stringify(inspect("it's")), JSON.stringify(inspect("a'b\"c")));
+console.log(JSON.stringify(inspect("a`b'\"c${")));
+console.log(JSON.stringify(inspect(new String("it's"))), JSON.stringify(format("%o", "it's")));
+console.log(JSON.stringify(inspect({ "a'\"b": 1 })));
