@@ -66,7 +66,10 @@ fn f4_red_one_field_read_per_call() {
     let g = solved(&src);
     let n = count_label(&g, "native-get");
     assert!(n >= 4, "the fields are read: {n}");
-    assert!(n <= 16, "one read per (call, field step), not per (call, receiver): {n}");
+    assert!(
+        n <= 16,
+        "one read per (call, field step), not per (call, receiver): {n}"
+    );
 }
 
 #[test]
@@ -96,7 +99,10 @@ fn f4_keep_per_token_elems_store() {
         function h(x: any, v: any) { return Array.prototype.fill.call(x, v); }\n\
         h(a, fA); h(o, fB);\nconsole.log(a[0](), o[0]());\n";
     assert!(runs(src, "fA"), "the Array receiver's element is stored");
-    assert!(runs(src, "fB"), "the array-like receiver's element is stored");
+    assert!(
+        runs(src, "fB"),
+        "the array-like receiver's element is stored"
+    );
 }
 
 #[test]
@@ -105,6 +111,12 @@ fn f4_keep_per_token_elems_callback() {
         const o: any = { length: 1, 0: fB };\n\
         function h(x: any) { Array.prototype.forEach.call(x, (e: any) => console.log(e())); }\n\
         h([fA]); h(o);\n";
-    assert!(runs(src, "fA"), "the Array receiver's element reaches the callback");
-    assert!(runs(src, "fB"), "the array-like receiver's element reaches the callback");
+    assert!(
+        runs(src, "fA"),
+        "the Array receiver's element reaches the callback"
+    );
+    assert!(
+        runs(src, "fB"),
+        "the array-like receiver's element reaches the callback"
+    );
 }

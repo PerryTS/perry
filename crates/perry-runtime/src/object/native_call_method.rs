@@ -2559,10 +2559,12 @@ unsafe fn native_call_method_tower_keyed(
         if crate::promise::subclass_backing_promise(object()).is_some() {
             #[cfg(feature = "native-host-objects")]
             let method = if crate::gc::host_active() {
-                Some(crate::object::global_this::host_promise_intrinsics::property(
-                    object(),
-                    method_name,
-                ))
+                Some(
+                    crate::object::global_this::host_promise_intrinsics::property(
+                        object(),
+                        method_name,
+                    ),
+                )
             } else {
                 crate::promise::promise_proto_method(method_name)
             };

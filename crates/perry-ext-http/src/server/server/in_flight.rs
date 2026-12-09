@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use perry_ffi::TransientRootScope;
 
 use super::{
-    object_handle, owned_server_handles, with_base_server, with_base_server_mut,
-    exchanges, object, HttpPendingRequest,
+    exchanges, object, object_handle, owned_server_handles, with_base_server, with_base_server_mut,
+    HttpPendingRequest,
 };
 use crate::server::request::{close_incoming_message, retire_incoming_message};
 use crate::server::response::{is_legacy_response_handle, response_state};
@@ -43,12 +43,15 @@ impl InFlightRequest {
 
 impl InFlightRequest {
     pub(super) fn values(&self, owner: f64) -> (f64, f64) {
-        self.exchange_slot.map(|slot| exchanges::values(owner, slot))
+        self.exchange_slot
+            .map(|slot| exchanges::values(owner, slot))
             .unwrap_or((self.request, self.response))
     }
 
     pub(super) fn release(&self, owner: f64) {
-        if let Some(slot) = self.exchange_slot { exchanges::release(owner, slot); }
+        if let Some(slot) = self.exchange_slot {
+            exchanges::release(owner, slot);
+        }
     }
 
     pub(super) fn recycle_deadline(&self) -> Instant {
@@ -128,7 +131,11 @@ pub(crate) fn abort_disconnected_requests() {
     let mut aborted = Vec::new();
     let mut to_close = Vec::new();
     let mut servers = exchanges::owners(&roots);
-    servers.extend(owned_server_handles().into_iter().map(|id| roots.root_nanbox(object::value(id))));
+    servers.extend(
+        owned_server_handles()
+            .into_iter()
+            .map(|id| roots.root_nanbox(object::value(id))),
+    );
     for owner in servers {
         let server = object_handle(owner.get());
         let entries = with_base_server(server, |s| {
@@ -172,16 +179,22 @@ pub(crate) fn reap_in_flight_requests() {
     let mut to_close = Vec::new();
     let mut aborted = Vec::new();
     let mut servers = exchanges::owners(&roots);
-    servers.extend(owned_server_handles().into_iter().map(|id| roots.root_nanbox(object::value(id))));
+    servers.extend(
+        owned_server_handles()
+            .into_iter()
+            .map(|id| roots.root_nanbox(object::value(id))),
+    );
     for owner in servers {
         let mut index = 0;
         loop {
-            let Some(((request, response), deadline)) = with_base_server(object_handle(owner.get()), |s| {
-                s.in_flight
-                    .get(index)
-                    .map(|e| (e.values(owner.get()), e.recycle_deadline()))
-            })
-            .flatten() else {
+            let Some(((request, response), deadline)) =
+                with_base_server(object_handle(owner.get()), |s| {
+                    s.in_flight
+                        .get(index)
+                        .map(|e| (e.values(owner.get()), e.recycle_deadline()))
+                })
+                .flatten()
+            else {
                 break;
             };
             let response = roots.root_nanbox(response);
@@ -218,7 +231,9 @@ pub(crate) fn reap_in_flight_requests() {
             }
             let closed = crate::server::response::response_close_emitted(handle);
             if closed && (ended || peer_gone) {
-                if let Some(removed) = with_base_server_mut(object_handle(owner.get()), |s| s.in_flight.remove(index)) {
+                if let Some(removed) =
+                    with_base_server_mut(object_handle(owner.get()), |s| s.in_flight.remove(index))
+                {
                     removed.release(owner.get());
                 }
                 to_finalize.push((
@@ -284,7 +299,8 @@ pub(crate) fn finalize_or_park_request(pending: &HttpPendingRequest) {
         entry.request = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
         entry.response = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
     }
-    if with_base_server_mut(object_handle(owner.get()), move |s| s.in_flight.push(entry)).is_none() {
+    if with_base_server_mut(object_handle(owner.get()), move |s| s.in_flight.push(entry)).is_none()
+    {
         // The server is gone: destroy the actual response connection; it
         // must not invent a successful response for an unfinished handler.
         let connection = response_state(response)

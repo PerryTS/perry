@@ -95,7 +95,11 @@ fn url_absent_member_reads_undefined() {
         let x = field(tmpl(&pf, "H"), f).kind.clone();
         assert!(!x.top, "{f}: {x:?}");
         // The field starts as a Number (`= 0`); the read adds `undefined` only.
-        assert_eq!((x.prims & !prim::NUM, x.funcs, x.builtin_objs), (prim::UNDEF, 0, 0), "{f}: {x:?}");
+        assert_eq!(
+            (x.prims & !prim::NUM, x.funcs, x.builtin_objs),
+            (prim::UNDEF, 0, 0),
+            "{f}: {x:?}"
+        );
     }
     // A member Object.prototype holds is still that member.
     let h = field(tmpl(&pf, "H"), "h").kind.clone();

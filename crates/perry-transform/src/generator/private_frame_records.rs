@@ -235,7 +235,8 @@ mod tests {
             right: Box::new(Expr::Bool(true)),
         };
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 20,
                 name: "source_alias".into(),

@@ -99,9 +99,14 @@ fn one_summary_token_for_a_computed_array_prototype_read() {
     );
     let pf = facts(&src);
     let vals = chain_any_values();
-    let fam: Vec<&String> = vals.iter().filter(|n| n.starts_with("builtin-fn-family:")).collect();
-    let members: Vec<&String> =
-        vals.iter().filter(|n| n.starts_with("builtin-fn:Array.prototype.")).collect();
+    let fam: Vec<&String> = vals
+        .iter()
+        .filter(|n| n.starts_with("builtin-fn-family:"))
+        .collect();
+    let members: Vec<&String> = vals
+        .iter()
+        .filter(|n| n.starts_with("builtin-fn:Array.prototype."))
+        .collect();
     assert_eq!(fam.len(), 1, "{vals:?}\n{}", pf.dump_text());
     assert!(fam[0].starts_with("builtin-fn-family:Array"), "{vals:?}");
     assert!(members.is_empty(), "{members:?}");
@@ -167,9 +172,17 @@ fn a_call_runs_push_and_map_effects() {
     let pf = facts(&src);
     let d = pf.dump_text();
     let v1 = field(tmpl(&pf, "H1"), "v");
-    assert!(v1.kind.objs.iter().any(|o| o.ends_with(":P")), "{:?}\n{d}", v1.kind);
+    assert!(
+        v1.kind.objs.iter().any(|o| o.ends_with(":P")),
+        "{:?}\n{d}",
+        v1.kind
+    );
     let v2 = field(tmpl(&pf, "H2"), "v");
-    assert!(v2.kind.objs.iter().any(|o| o.ends_with(":Q")), "{:?}\n{d}", v2.kind);
+    assert!(
+        v2.kind.objs.iter().any(|o| o.ends_with(":Q")),
+        "{:?}\n{d}",
+        v2.kind
+    );
     // `push`, `map` and the rest declare their contracts: the summary's
     // call hands the argument to no unknown code.
     assert!(tmpl(&pf, "Q").escape.is_none(), "{d}");
@@ -188,9 +201,17 @@ fn member_reads_are_the_union() {
     let pf = facts(&src);
     let d = pf.dump_text();
     let n = field(tmpl(&pf, "S"), "n");
-    assert!(!n.kind.top && n.kind.prims & crate::model::prim::STR != 0, "{:?}\n{d}", n.kind);
+    assert!(
+        !n.kind.top && n.kind.prims & crate::model::prim::STR != 0,
+        "{:?}\n{d}",
+        n.kind
+    );
     let l = field(tmpl(&pf, "S"), "l");
-    assert!(!l.kind.top && l.kind.prims & crate::model::prim::NUM != 0, "{:?}\n{d}", l.kind);
+    assert!(
+        !l.kind.top && l.kind.prims & crate::model::prim::NUM != 0,
+        "{:?}\n{d}",
+        l.kind
+    );
 }
 
 /// Identity of a summary is "maybe": `f === Array.prototype.push` may be
@@ -212,7 +233,11 @@ fn identity_is_maybe() {
     let b = field(tmpl(&pf, "B"), "v");
     assert_eq!(b.kind.prims, crate::model::prim::BOOL, "{:?}\n{d}", b.kind);
     let h = field(tmpl(&pf, "H"), "v");
-    assert!(h.kind.objs.iter().any(|o| o.ends_with(":P")), "{:?}\n{d}", h.kind);
+    assert!(
+        h.kind.objs.iter().any(|o| o.ends_with(":P")),
+        "{:?}\n{d}",
+        h.kind
+    );
 }
 
 /// A write through the summary is seen by an exact read of a member, and a
@@ -235,9 +260,17 @@ fn writes_through_the_summary_and_the_member_meet() {
     let pf = facts(&src);
     let d = pf.dump_text();
     let v1 = field(tmpl(&pf, "H1"), "v");
-    assert!(v1.kind.objs.iter().any(|o| o.ends_with(":P")), "{:?}\n{d}", v1.kind);
+    assert!(
+        v1.kind.objs.iter().any(|o| o.ends_with(":P")),
+        "{:?}\n{d}",
+        v1.kind
+    );
     let v2 = field(tmpl(&pf, "H2"), "v");
-    assert!(v2.kind.objs.iter().any(|o| o.ends_with(":Q")), "{:?}\n{d}", v2.kind);
+    assert!(
+        v2.kind.objs.iter().any(|o| o.ends_with(":Q")),
+        "{:?}\n{d}",
+        v2.kind
+    );
 }
 
 /// A finite name set keeps the exact members: no summary.
@@ -252,7 +285,10 @@ fn a_finite_key_keeps_the_exact_members() {
     let vals = values_with_prefix("builtin-fn:Array.prototype.");
     assert_eq!(
         vals,
-        ["builtin-fn:Array.prototype.map", "builtin-fn:Array.prototype.push"],
+        [
+            "builtin-fn:Array.prototype.map",
+            "builtin-fn:Array.prototype.push"
+        ],
         "{}",
         pf.dump_text()
     );

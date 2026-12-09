@@ -299,7 +299,10 @@ impl ArenaSweepObjectsState {
         } else {
             self.block_has_live.clone()
         };
-        SweepBirthWindow { snapshots: self.block_snapshots.clone(), released_live }
+        SweepBirthWindow {
+            snapshots: self.block_snapshots.clone(),
+            released_live,
+        }
     }
 
     /// Sweep one whole block in a single pass (#10182). It visits exactly the
@@ -612,12 +615,15 @@ impl ArenaSweepObjectsState {
                 || crate::gc::never_move::promotes_now((*header).obj_type, (*header)._reserved)
             {
                 (*header).gc_flags =
-                    (flags | GC_FLAG_TENURED) & !GC_FLAG_HAS_SURVIVED & !GC_FLAG_MARKED; crate::gc::mark_state::clear_marked_in(marks, header);
+                    (flags | GC_FLAG_TENURED) & !GC_FLAG_HAS_SURVIVED & !GC_FLAG_MARKED;
+                crate::gc::mark_state::clear_marked_in(marks, header);
             } else {
-                (*header).gc_flags = (flags | GC_FLAG_HAS_SURVIVED) & !GC_FLAG_MARKED; crate::gc::mark_state::clear_marked_in(marks, header);
+                (*header).gc_flags = (flags | GC_FLAG_HAS_SURVIVED) & !GC_FLAG_MARKED;
+                crate::gc::mark_state::clear_marked_in(marks, header);
             }
         } else {
-            (*header).gc_flags = flags & !GC_FLAG_MARKED; crate::gc::mark_state::clear_marked_in(marks, header);
+            (*header).gc_flags = flags & !GC_FLAG_MARKED;
+            crate::gc::mark_state::clear_marked_in(marks, header);
         }
     }
 
@@ -640,7 +646,15 @@ impl ArenaSweepObjectsState {
             // safety window. It still pins the block, but it is proven dead and
             // therefore excluded from live-allocation accounting.
             let count_in_live_census = self.minor_sweep || flags & GC_FLAG_MARKED != 0;
-            self.keep_live_object(marks, header, block_idx, flags, false, false, count_in_live_census);
+            self.keep_live_object(
+                marks,
+                header,
+                block_idx,
+                flags,
+                false,
+                false,
+                count_in_live_census,
+            );
             if block_idx < self.resettable_general_n && !self.large_block(block_idx) {
                 self.retained_forwarded_stub_objects =
                     self.retained_forwarded_stub_objects.saturating_add(1);
@@ -665,7 +679,8 @@ impl ArenaSweepObjectsState {
         } else if !dead_old {
             invalidate_dead_young_arena_header(header);
         } else {
-            (*header).gc_flags = flags & !(GC_FLAG_FORWARDED | GC_FLAG_MARKED); crate::gc::mark_state::clear_marked_in(marks, header);
+            (*header).gc_flags = flags & !(GC_FLAG_FORWARDED | GC_FLAG_MARKED);
+            crate::gc::mark_state::clear_marked_in(marks, header);
         }
     }
 
@@ -750,7 +765,6 @@ unsafe fn invalidate_dead_young_arena_header(header: *mut GcHeader) {
     (*header)._reserved = 0;
 }
 
-
 /// The last leg of a sweep's walk. A budgeted cycle's sweep and reclaim
 /// slices interleave with the mutator, so headers are born after the sweep's
 /// block snapshot until the cycle completes; the snapshotted cursor never
@@ -768,16 +782,20 @@ impl SweepBirthWindow {
     /// `(live bytes, large live bytes)` born after the sweep's snapshot.
     pub(in crate::gc) fn walk_births(&self) -> (u64, u64) {
         let (mut live, mut large) = (0u64, 0u64);
-        crate::arena::for_each_header_born_after(&self.snapshots, &self.released_live, |header| unsafe {
-            if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
-                return;
-            }
-            let size = (*header).size as u64;
-            live += size;
-            if size >= super::LARGE_LIVE_MIN_BYTES {
-                large += size;
-            }
-        });
+        crate::arena::for_each_header_born_after(
+            &self.snapshots,
+            &self.released_live,
+            |header| unsafe {
+                if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
+                    return;
+                }
+                let size = (*header).size as u64;
+                live += size;
+                if size >= super::LARGE_LIVE_MIN_BYTES {
+                    large += size;
+                }
+            },
+        );
         (live, large)
     }
 }

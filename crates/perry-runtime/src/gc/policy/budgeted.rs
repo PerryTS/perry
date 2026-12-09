@@ -141,7 +141,10 @@ fn gc_start_budgeted_full_cycle(
             super::super::FallbackMoves::LowPause,
         );
         super::instruments::note_start_minor_duration(
-            minor_started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64,
+            minor_started
+                .elapsed()
+                .as_micros()
+                .min(u128::from(u64::MAX)) as u64,
         );
     }
     super::diagnostic_hooks::before_collection();
@@ -629,7 +632,10 @@ fn gc_budgeted_step_work_units_inner_with_progress(
     automatic: bool,
 ) -> GcStepReport {
     #[cfg(feature = "external-gc")]
-    assert!(!super::host_active(), "external-GC foundation: budgeted collector is not ported");
+    assert!(
+        !super::host_active(),
+        "external-GC foundation: budgeted collector is not ported"
+    );
     match gc_budgeted_poll(work_units, start_progress_kind, automatic) {
         BudgetedPoll::Stepped(report) => report,
         BudgetedPoll::NothingDue => gc_idle_step_result(),
@@ -810,8 +816,9 @@ fn gc_budgeted_start_or_step(
             // capped at the same ceiling, or is a reported synchronous drain
             // (`policy::gc_mutator_assist_work_units`). Explicit step APIs
             // retain exactly the budget their caller asked.
-            cycle.automatic_work_units =
-                work_units.saturating_mul(2).min(GC_AUTOMATIC_WORK_UNITS_CEILING);
+            cycle.automatic_work_units = work_units
+                .saturating_mul(2)
+                .min(GC_AUTOMATIC_WORK_UNITS_CEILING);
         }
         let step_us = step_started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
         super::instruments::note_budgeted_step_duration(
@@ -902,7 +909,10 @@ pub(crate) fn gc_boundary_safepoint_poll() -> bool {
 
 fn gc_runtime_safepoint_report() -> GcStepReport {
     #[cfg(feature = "external-gc")]
-    assert!(!super::host_active(), "external-GC foundation: budgeted safepoint API is not ported");
+    assert!(
+        !super::host_active(),
+        "external-GC foundation: budgeted safepoint API is not ported"
+    );
     let budget = gc_progress_contract().budget_for(GcProgressKind::NormalIncremental);
     let Some(work_units) = budget.work_units else {
         return gc_budgeted_status_result();

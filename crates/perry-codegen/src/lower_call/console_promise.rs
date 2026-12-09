@@ -1477,16 +1477,7 @@ fn is_collection_method_for_kind(kind: &str, method: &str) -> bool {
     match kind {
         "Map" => shared || matches!(method, "get" | "set" | "keys" | "values" | "entries"),
         "WeakMap" => matches!(method, "has" | "get" | "set" | "delete"),
-        "Set" => {
-            shared
-                || matches!(
-                    method,
-                    "add"
-                        | "keys"
-                        | "values"
-                        | "entries"
-                )
-        }
+        "Set" => shared || matches!(method, "add" | "keys" | "values" | "entries"),
         "WeakSet" => matches!(method, "has" | "add" | "delete"),
         _ => false,
     }

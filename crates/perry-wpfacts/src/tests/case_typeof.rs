@@ -48,13 +48,13 @@ fn clause_entered_by_fallthrough_keeps_the_object() {
     assert!(witness_escapes(&pf));
 }
 
-
 /// The pino asJson shape (both rules: the switch runs in an outlined
 /// for-in body, rule FORIN-NARROW): the "string" clause hands the String
 /// alone to `asString`, whose `str.slice` never runs on the object.
 #[test]
 fn pino_as_json_shape_hands_no_object() {
-    let pf = facts(r#"
+    let pf = facts(
+        r#"
         class Cell { witness = 1; }
         const o: any = Object.create(String.prototype);
         o.cell = new Cell();
@@ -90,6 +90,7 @@ fn pino_as_json_shape_hands_no_object() {
             return propStr;
         }
         console.log(asJson({ a: process.argv[2], b: o }), (o.cell as Cell).witness);
-    "#);
+    "#,
+    );
     assert!(!witness_escapes(&pf));
 }

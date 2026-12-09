@@ -152,7 +152,10 @@ pub(crate) fn closure_frame(
 ) -> String {
     let size = closure_size(ctx, words.len());
     let slot = if rooted && !unrooted_sabotage() {
-        assert!(words.len() as u64 <= FRAME_CAPTURE_WORDS, "frame closure capture cap");
+        assert!(
+            words.len() as u64 <= FRAME_CAPTURE_WORDS,
+            "frame closure capture cap"
+        );
         ctx.func.alloca_entry_root_record((size / 8) as usize).0
     } else {
         ctx.func.alloca_entry_bytes_aligned(size as u32, 8)
@@ -166,9 +169,7 @@ pub(crate) fn closure_frame(
 /// moving minor relocates must then fail; that proves it sees the roots.
 fn unrooted_sabotage() -> bool {
     static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *S.get_or_init(|| {
-        std::env::var("PERRY_FACTS_SABOTAGE").is_ok_and(|v| v == "frame-unrooted")
-    })
+    *S.get_or_init(|| std::env::var("PERRY_FACTS_SABOTAGE").is_ok_and(|v| v == "frame-unrooted"))
 }
 
 /// The most capture words a frame closure holds: wpfacts `frame_closures`
@@ -208,7 +209,10 @@ const HEADER_WORDS_INERT: bool = {
     }
     inert(gc_header) && shapes_inert && inert(0)
 };
-const _: () = assert!(HEADER_WORDS_INERT, "a frame closure header word decodes as a root");
+const _: () = assert!(
+    HEADER_WORDS_INERT,
+    "a frame closure header word decodes as a root"
+);
 
 /// Writes a closure cell's whole image at `raw` (its GcHeader word) and
 /// returns the user address as an `i64`: the heap birth's (`arena`: the

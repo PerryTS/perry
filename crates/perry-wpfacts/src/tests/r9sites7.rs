@@ -62,7 +62,8 @@ fn r9sites7_n2_keep_string_key() {
     // Rule R-FAM: under a key with no finite name set the members are the
     // chain's one summary value (`String.prototype/<n>#<i>`).
     assert!(
-        r.iter().any(|x| x == "String.prototype.at" || x.starts_with("String.prototype/")),
+        r.iter()
+            .any(|x| x == "String.prototype.at" || x.starts_with("String.prototype/")),
         "N2 lost a member: {r:?}"
     );
 }
@@ -92,7 +93,8 @@ fn r9sites7_n4_keep_mixed_key() {
     // Rule R-FAM: under a key with no finite name set the members are the
     // chain's one summary value (`String.prototype/<n>#<i>`).
     assert!(
-        r.iter().any(|x| x == "String.prototype.at" || x.starts_with("String.prototype/")),
+        r.iter()
+            .any(|x| x == "String.prototype.at" || x.starts_with("String.prototype/")),
         "N4 lost a member: {r:?}"
     );
 }

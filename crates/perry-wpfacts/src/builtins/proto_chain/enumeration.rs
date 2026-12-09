@@ -218,13 +218,13 @@ pub(crate) fn ordinary_box(m: &Model, t: Tok) -> bool {
 /// `PERRY_FACTS_ENUM_ERROR=0` turns it off.
 pub(crate) fn enum_free_instance(m: &Model, t: Tok) -> bool {
     matches!(m.toks[t as usize], TokKind::Obj(tm, _)
-        if matches!(m.tmpls[tm as usize].kind, TmplKind::BObj { what, site, .. }
-            if match members::bobj_family(what) {
-                Family::Collection | Family::Promise => true,
-                _ if matches!(what, "RegExp" | "Date") => true,
-                Family::Error => site != u32::MAX && enum_error(),
-                _ => false,
-            }))
+    if matches!(m.tmpls[tm as usize].kind, TmplKind::BObj { what, site, .. }
+        if match members::bobj_family(what) {
+            Family::Collection | Family::Promise => true,
+            _ if matches!(what, "RegExp" | "Date") => true,
+            Family::Error => site != u32::MAX && enum_error(),
+            _ => false,
+        }))
 }
 
 /// ENUM1: the intrinsic prototype of namespace `ns` holds no enumerable

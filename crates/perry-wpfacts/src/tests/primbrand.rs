@@ -62,7 +62,10 @@ fn a_regexp_or_collection_member_on_a_primitive_sinks_no_argument() {
         let src = case(f, this);
         let pf = facts(&src);
         if !proven(&pf, &src, "// SITE", "x") {
-            open.push(format!("{f} on {this}: {}", verdicts(&pf, &src, "// SITE", "x")));
+            open.push(format!(
+                "{f} on {this}: {}",
+                verdicts(&pf, &src, "// SITE", "x")
+            ));
         }
     }
     assert!(open.is_empty(), "{open:#?}");
@@ -116,7 +119,10 @@ fn error_to_string_on_a_primitive_throws_and_sinks_no_argument() {
         let src = case("Error.prototype.toString", this);
         let pf = facts(&src);
         if !proven(&pf, &src, "// SITE", "x") {
-            open.push(format!("on {this}: {}", verdicts(&pf, &src, "// SITE", "x")));
+            open.push(format!(
+                "on {this}: {}",
+                verdicts(&pf, &src, "// SITE", "x")
+            ));
         }
         let src = format!(
             "const g: any = Error.prototype.toString;\n\
@@ -126,7 +132,10 @@ fn error_to_string_on_a_primitive_throws_and_sinks_no_argument() {
         );
         let pf = facts(&src);
         if at(&pf, &src, "// SITE", "x").iter().any(|s| s.top) {
-            open.push(format!("caught on {this}: {}", verdicts(&pf, &src, "// SITE", "x")));
+            open.push(format!(
+                "caught on {this}: {}",
+                verdicts(&pf, &src, "// SITE", "x")
+            ));
         }
     }
     assert!(open.is_empty(), "{open:#?}");

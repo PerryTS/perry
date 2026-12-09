@@ -48,7 +48,9 @@ fn image_default() -> Environment {
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
-        .map_or(Environment::Os, |entries| Environment::Private(entries.clone()))
+        .map_or(Environment::Os, |entries| {
+            Environment::Private(entries.clone())
+        })
 }
 
 pub(super) fn current() -> Environment {

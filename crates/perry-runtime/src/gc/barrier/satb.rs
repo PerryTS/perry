@@ -18,7 +18,7 @@
 //!
 //! No other table: the chunk is the SATB buffer the design names.
 use std::cell::UnsafeCell;
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 
 /// Non-zero while some thread's full cycle is marking. Read by compiled code
 /// before a store that may drop a reference (`write_barrier.rs`).

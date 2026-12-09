@@ -972,10 +972,21 @@ pub fn cp_ipc_send_raw_json(handle: u64, json: &str) -> bool {
 
 /// Serialize the indexed listener reply and its descriptor with child IPC writes.
 #[cfg(unix)]
-pub(crate) fn cp_ipc_listener_reply(handle: u64, request: u64, result: i32, fd: Option<i32>, rr: bool) -> bool {
+pub(crate) fn cp_ipc_listener_reply(
+    handle: u64,
+    request: u64,
+    result: i32,
+    fd: Option<i32>,
+    rr: bool,
+) -> bool {
     let guard = cp_live_lock();
-    guard.as_ref().and_then(|map| map.get(&handle)).and_then(|child| child.ipc_send.as_ref())
-        .is_some_and(|socket| crate::cluster_sched::send_listener_reply(socket, request, result, fd, rr))
+    guard
+        .as_ref()
+        .and_then(|map| map.get(&handle))
+        .and_then(|child| child.ipc_send.as_ref())
+        .is_some_and(|socket| {
+            crate::cluster_sched::send_listener_reply(socket, request, result, fd, rr)
+        })
 }
 
 /// Pass a connection fd to a child over its IPC socketpair via `SCM_RIGHTS`

@@ -35,19 +35,25 @@ fn site_symbol_read_names_its_own_slot() {
                o[a] = 1;\n\
                o[b] = function () { return 0; };\n\
                console.log(new R(o[a]).v);\n");
-    assert!(!k.top && k.prims & prim::NUM != 0 && k.funcs == 0, "{}", k.desc());
+    assert!(
+        !k.top && k.prims & prim::NUM != 0 && k.funcs == 0,
+        "{}",
+        k.desc()
+    );
 }
 
 /// The identity travels with the value: through an object property and a
 /// `this` read in a method (pino's symbols module and `this[sym]`).
 #[test]
 fn site_symbol_identity_flows_through_a_record() {
-    let k = v("const syms = { ser: Symbol(\"ser\"), wr: Symbol(\"wr\") };\n\
+    let k = v(
+        "const syms = { ser: Symbol(\"ser\"), wr: Symbol(\"wr\") };\n\
                const { ser, wr } = syms;\n\
                const o: any = { get(this: any) { return this[ser]; } };\n\
                o[ser] = { x: 1 };\n\
                o[wr] = function () { return 0; };\n\
-               console.log(new R(o.get()).v);\n");
+               console.log(new R(o.get()).v);\n",
+    );
     assert!(!k.top && k.funcs == 0, "{}", k.desc());
 }
 
@@ -59,7 +65,11 @@ fn site_symbol_call_runs_its_own_method() {
                o[a] = function () { return 1; };\n\
                o[b] = function () { return \"s\"; };\n\
                console.log(new R(o[a]()).v);\n");
-    assert!(!k.top && k.prims & prim::NUM != 0 && k.prims & prim::STR == 0, "{}", k.desc());
+    assert!(
+        !k.top && k.prims & prim::NUM != 0 && k.prims & prim::STR == 0,
+        "{}",
+        k.desc()
+    );
 }
 
 /// A literal's computed members under site symbols (the source-ordered
@@ -69,20 +79,30 @@ fn literal_members_under_site_symbols_stay_apart() {
     let k = v("const a = Symbol(\"a\"); const b = Symbol(\"b\");\n\
                const p: any = { get x() { return 2; }, [a]: function () { return 1; }, [b]: function () { return \"s\"; } };\n\
                console.log(new R(p[a]()).v);\n");
-    assert!(!k.top && k.prims & prim::NUM != 0 && k.prims & prim::STR == 0, "{}", k.desc());
+    assert!(
+        !k.top && k.prims & prim::NUM != 0 && k.prims & prim::STR == 0,
+        "{}",
+        k.desc()
+    );
 }
 
 /// `Symbol.for("<lit>")` and a well-known symbol are keys apart from a
 /// site symbol's (20.4.2.2: the registry's one Symbol per String).
 #[test]
 fn registry_and_well_known_keys_stay_apart() {
-    let k = v("const a = Symbol(\"a\"); const f = Symbol.for(\"x\"); const t = Symbol.toStringTag;\n\
+    let k = v(
+        "const a = Symbol(\"a\"); const f = Symbol.for(\"x\"); const t = Symbol.toStringTag;\n\
                const o: any = {};\n\
                o[a] = 1;\n\
                o[f] = function () { return 0; };\n\
                o[t] = \"tag\";\n\
-               console.log(new R(o[a]).v);\n");
-    assert!(!k.top && k.funcs == 0 && k.prims & prim::STR == 0, "{}", k.desc());
+               console.log(new R(o[a]).v);\n",
+    );
+    assert!(
+        !k.top && k.funcs == 0 && k.prims & prim::STR == 0,
+        "{}",
+        k.desc()
+    );
 }
 
 /// Soundness: a Symbol of unknown identity (one `getOwnPropertySymbols`
@@ -109,7 +129,11 @@ fn site_run_twice_reads_both_values() {
                o[s1] = 1;\n\
                o[s2] = function () { return 0; };\n\
                console.log(new R(o[s1]).v);\n");
-    assert!(k.top || (k.prims & prim::NUM != 0 && k.funcs > 0), "{}", k.desc());
+    assert!(
+        k.top || (k.prims & prim::NUM != 0 && k.funcs > 0),
+        "{}",
+        k.desc()
+    );
 }
 
 /// Rule LIT-ACC-KEY: an object literal's `get [Symbol.toStringTag]()` is
@@ -130,8 +154,10 @@ fn literal_well_known_accessor_stays_on_its_key() {
 /// Soundness: the read under the accessor's own key still runs it.
 #[test]
 fn literal_well_known_accessor_runs_under_its_key() {
-    let k = v("const p: any = { get [Symbol.toStringTag]() { return \"Pino\"; } };\n\
+    let k = v(
+        "const p: any = { get [Symbol.toStringTag]() { return \"Pino\"; } };\n\
                const i: any = Object.create(p);\n\
-               console.log(new R(i[Symbol.toStringTag]).v);\n");
+               console.log(new R(i[Symbol.toStringTag]).v);\n",
+    );
     assert!(k.top || k.prims & prim::STR != 0, "{}", k.desc());
 }

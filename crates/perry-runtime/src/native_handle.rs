@@ -393,7 +393,10 @@ pub(crate) unsafe fn finalize_native_handle_for_gc(handle: *mut NativeHandleHead
         }
         let mut owed = Some(owed);
         let queued = DEFERRED_RELEASES.try_with(|queue| {
-            queue.0.borrow_mut().push_back(owed.take().expect("owed release"))
+            queue
+                .0
+                .borrow_mut()
+                .push_back(owed.take().expect("owed release"))
         });
         match (queued, owed) {
             (Ok(()), _) => crate::gc::arm_precise_safepoint(),
@@ -439,7 +442,10 @@ pub(crate) fn deferred_release_count() -> usize {
 /// Detach the cell's resource at most once and hand its [`OwedRelease`] to
 /// `run`: run in place (explicit release, thread teardown) or queued by a
 /// collection ([`finalize_native_handle_for_gc`]).
-unsafe fn release_once_with(handle: *mut NativeHandleHeader, run: impl FnOnce(OwedRelease)) -> bool {
+unsafe fn release_once_with(
+    handle: *mut NativeHandleHeader,
+    run: impl FnOnce(OwedRelease),
+) -> bool {
     if handle.is_null() || (*handle).finalized != 0 {
         return false;
     }
@@ -824,7 +830,6 @@ pub extern "C" fn js_native_handle_dispose(value: f64) -> i32 {
         }
     }
 }
-
 
 #[cfg(test)]
 mod tests {

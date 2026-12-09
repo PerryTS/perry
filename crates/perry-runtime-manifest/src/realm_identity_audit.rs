@@ -216,11 +216,15 @@ pub(crate) fn declares_identity(d: &Value) -> bool {
                 || e.get("same_object").is_some()
                 || e.get("strict_equal").is_some()
                 || e.get("choose").and_then(Value::array).is_some_and(declares)
-                || e.get("when").and_then(|arm| arm.get("effects"))
-                    .and_then(Value::array).is_some_and(declares)
+                || e.get("when")
+                    .and_then(|arm| arm.get("effects"))
+                    .and_then(Value::array)
+                    .is_some_and(declares)
         })
     }
-    d.get("effects").and_then(Value::array).is_some_and(declares)
+    d.get("effects")
+        .and_then(Value::array)
+        .is_some_and(declares)
 }
 
 #[cfg(test)]

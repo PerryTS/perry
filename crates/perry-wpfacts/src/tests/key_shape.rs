@@ -228,7 +228,9 @@ fn a_prototype_stop_keeps_other_string_symbol_and_numeric_keys() {
     }
     let lone = m.glob_shape(vec!["constructor".into()]);
     assert_eq!(m.remaining_keys(lone, &[ctor]), None);
-    let Key::Any(rest) = key else { panic!("expected computed remainder") };
+    let Key::Any(rest) = key else {
+        panic!("expected computed remainder")
+    };
     assert!(!m.shapes_meet(rest, lone));
     let sy = m.any_symbol_shape();
     assert!(m.shapes_meet(rest, sy));

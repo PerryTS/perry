@@ -15,8 +15,9 @@ const T_DOM: &str = include_str!("host_surface/t-dom.json");
 fn solve(src: &str, host: bool) -> (ProgramFacts, Vec<String>) {
     let mut cfg = FactsConfig::default();
     if host {
-        cfg.host =
-            Some(crate::host::load(&[("t-dom.json", T_DOM)], "macos").expect("the test provider loads"));
+        cfg.host = Some(
+            crate::host::load(&[("t-dom.json", T_DOM)], "macos").expect("the test provider loads"),
+        );
     }
     cfg.max_work.get_or_insert(50_000_000);
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
@@ -73,10 +74,18 @@ fn spread_of_provider_global_reads_declared_members() {
         let (pf, stops) = solve(&program(form, "document"), true);
         assert!(stops.is_empty(), "{form}: {stops:#?}");
         let v = &field(tmpl(&pf, "H"), "v").kind;
-        assert!(!v.top && v.builtin_objs > 0, "{form}: {v:?}\n{}", pf.dump_text());
+        assert!(
+            !v.top && v.builtin_objs > 0,
+            "{form}: {v:?}\n{}",
+            pf.dump_text()
+        );
         let (pf, stops) = solve(&program(form, "Node"), true);
         assert!(stops.is_empty(), "{form}: {stops:#?}");
         let v = &field(tmpl(&pf, "H"), "v").kind;
-        assert!(!v.top && v.objs.is_empty() && v.builtin_objs == 0 && v.funcs == 0, "{form}: {v:?}\n{}", pf.dump_text());
+        assert!(
+            !v.top && v.objs.is_empty() && v.builtin_objs == 0 && v.funcs == 0,
+            "{form}: {v:?}\n{}",
+            pf.dump_text()
+        );
     }
 }

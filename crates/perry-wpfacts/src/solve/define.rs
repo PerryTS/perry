@@ -281,8 +281,11 @@ impl Model {
                         }
                     }
                 }
-                false if d.desc == NO_NODE && self.exact_key_define_holder(t)
-                    && self.const_str_keys(d.key).is_some() => {
+                false
+                    if d.desc == NO_NODE
+                        && self.exact_key_define_holder(t)
+                        && self.const_str_keys(d.key).is_some() =>
+                {
                     for a in self.const_str_keys(d.key).unwrap() {
                         self.ordinary_define_part(d, t, Key::Named(a));
                     }
@@ -373,7 +376,8 @@ impl Model {
     }
 
     fn ordinary_symbol_holder(&self, t: Tok) -> bool {
-        !self.unit_mode && matches!(self.toks[t as usize], TokKind::Obj(tm, _)
+        !self.unit_mode
+            && matches!(self.toks[t as usize], TokKind::Obj(tm, _)
             if matches!(self.tmpls[tm as usize].kind,
                 TmplKind::Class { .. } | TmplKind::Lit { .. } | TmplKind::ObjCreate { .. } | TmplKind::FnInst { .. }))
     }
@@ -398,7 +402,10 @@ impl Model {
     fn exact_key_define_holder(&self, t: Tok) -> bool {
         self.ordinary_symbol_holder(t)
             || (!self.unit_mode
-                && matches!(self.toks[t as usize], TokKind::Proto(_) | TokKind::ClassObj(_)))
+                && matches!(
+                    self.toks[t as usize],
+                    TokKind::Proto(_) | TokKind::ClassObj(_)
+                ))
     }
 
     /// Rule DEF-SHAPE: `Object.defineProperty(o, k, d)` (direct or a value
@@ -472,16 +479,44 @@ impl Model {
         self.ordinary_def_holders.insert((d.id(), t, key), h);
         self.add_tok(h, t);
         match key {
-            Key::Any(_) => self.cons(h, Cons::Hard { kind: Hard::E5DefineProperty, reason: d.reason }),
+            Key::Any(_) => self.cons(
+                h,
+                Cons::Hard {
+                    kind: Hard::E5DefineProperty,
+                    reason: d.reason,
+                },
+            ),
             Key::Named(a) => {
-                self.cons(h, Cons::DefineKey { key: a, data: !d.accessor, reason: d.reason });
+                self.cons(
+                    h,
+                    Cons::DefineKey {
+                        key: a,
+                        data: !d.accessor,
+                        reason: d.reason,
+                    },
+                );
                 for (src, setter) in [(d.get, false), (d.set, true)] {
-                    self.cons(src, Cons::Accessor { holder: h, key: a, setter });
+                    self.cons(
+                        src,
+                        Cons::Accessor {
+                            holder: h,
+                            key: a,
+                            setter,
+                        },
+                    );
                 }
             }
         }
         if !d.accessor {
-            self.cons(h, Cons::Store { key, src: d.value, site: d.site, region: self.thrown });
+            self.cons(
+                h,
+                Cons::Store {
+                    key,
+                    src: d.value,
+                    site: d.site,
+                    region: self.thrown,
+                },
+            );
         }
     }
 
@@ -525,13 +560,27 @@ impl Model {
             }
             let h = self.node_l("named-define-holder");
             self.add_tok(h, g);
-            self.cons(h, Cons::DefineKey { key: a, data: !d.accessor, reason: d.reason });
+            self.cons(
+                h,
+                Cons::DefineKey {
+                    key: a,
+                    data: !d.accessor,
+                    reason: d.reason,
+                },
+            );
             if !d.accessor {
                 let field = crate::builtins::global_field(self, g, a);
                 self.edge(d.value, field);
             }
             for (f, setter) in [(d.get, false), (d.set, true)] {
-                self.cons(f, Cons::Accessor { holder: h, key: a, setter });
+                self.cons(
+                    f,
+                    Cons::Accessor {
+                        holder: h,
+                        key: a,
+                        setter,
+                    },
+                );
             }
         }
     }
@@ -544,7 +593,10 @@ impl Model {
         let (get, set) = match self.symbol_descriptors.get(&holder).copied() {
             Some(nodes) => nodes,
             None => {
-                let nodes = (self.node_l("global-symbol-getter"), self.node_l("global-symbol-setter"));
+                let nodes = (
+                    self.node_l("global-symbol-getter"),
+                    self.node_l("global-symbol-setter"),
+                );
                 self.symbol_descriptors.insert(holder, nodes);
                 // Demand recorded before the descriptor appeared.
                 for (origin, act) in self.symbol_uses.get(&holder).cloned().unwrap_or_default() {
@@ -590,13 +642,19 @@ impl Model {
     /// The access reaches this holder. OrdinaryGet and OrdinarySet use
     /// the original receiver, and keep the exception in the access's region.
     pub(super) fn symbol_access(&mut self, origin: Tok, holder: Tok, key: Key, act: ChainAct) {
-        if self.unit_mode || !(crate::builtins::global_object(self, holder) || self.ordinary_symbol_holder(holder))
+        if self.unit_mode
+            || !(crate::builtins::global_object(self, holder)
+                || self.ordinary_symbol_holder(holder))
             || !self.overlaps_global_symbol(key)
         {
             return;
         }
         let holder = self.symbol_holder(holder);
-        if !self.symbol_uses.entry(holder).or_default().insert((origin, act))
+        if !self
+            .symbol_uses
+            .entry(holder)
+            .or_default()
+            .insert((origin, act))
         {
             return;
         }
@@ -621,15 +679,28 @@ impl Model {
                 if !self.nodes[set as usize].pts.is_empty() {
                     self.store_live(src);
                 }
-                (set, vec![src], self.node_l("global-symbol-set-result"), region)
+                (
+                    set,
+                    vec![src],
+                    self.node_l("global-symbol-set-result"),
+                    region,
+                )
             }
         };
         let call = self.calls.len() as CallId;
         // Rule R-FRESH-ROOT: the origin's birth call is the call's program site.
         let site = self.tok_call_site(call, origin);
         self.calls.push(CallSite {
-            first_arg_fixed: false, spread_pos: None, this: ThisArg::Tok(origin),
-            args, spread: vec![], ordered_spreads: Vec::new(), ret, site, region, fwd_of: None,
+            first_arg_fixed: false,
+            spread_pos: None,
+            this: ThisArg::Tok(origin),
+            args,
+            spread: vec![],
+            ordered_spreads: Vec::new(),
+            ret,
+            site,
+            region,
+            fwd_of: None,
         });
         self.why_mint(call, Some(origin), u32::MAX);
         self.cons(callee, Cons::Call { call });
@@ -642,7 +713,14 @@ impl Model {
     /// has a receiver (OrdinaryGet step 7: Call(getter, Receiver)): a getter
     /// no Get reaches never runs, nor do its effects.
     pub(crate) fn getter_ret(&mut self, get: NodeId, this: NodeId, ret: NodeId, callee: NodeId) {
-        self.cons(this, Cons::Guard { test: crate::model::guard::TRUTHY, from: get, dst: callee });
+        self.cons(
+            this,
+            Cons::Guard {
+                test: crate::model::guard::TRUTHY,
+                from: get,
+                dst: callee,
+            },
+        );
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             ordered_spreads: Vec::new(),
@@ -781,7 +859,10 @@ impl Model {
     /// May node `n` (a descriptor's `get` or `set`) hold a function: ⊤, a
     /// program function, or a callable builtin (`accessor_callable`)?
     fn may_hold_callable(&self, n: NodeId) -> bool {
-        self.nodes[n as usize].pts.to_sorted().into_iter()
+        self.nodes[n as usize]
+            .pts
+            .to_sorted()
+            .into_iter()
             .any(|t| crate::builtins::accessor_callable(self, t))
     }
 
@@ -790,7 +871,6 @@ impl Model {
     /// `value` under any key, the get / set installed under the
     /// computed-key star, as `o` had before.
     pub(crate) fn define_any_old(&mut self, d: DefineAny, t: Tok) {
-
         // PROCON4: a data descriptor (its `get` and `set` hold no function;
         // the rule runs again as either grows) under a computed key on a
         // host object whose own properties the realm declares

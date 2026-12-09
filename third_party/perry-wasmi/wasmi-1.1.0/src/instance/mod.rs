@@ -1,26 +1,13 @@
 pub(crate) use self::builder::InstanceEntityBuilder;
 pub use self::exports::{Export, ExportsIter, Extern, ExternType};
 use super::{
-    engine::DedupFuncType,
-    AsContext,
-    Func,
-    Global,
-    Memory,
-    Module,
-    StoreContext,
-    Stored,
-    Table,
+    engine::DedupFuncType, AsContext, Func, Global, Memory, Module, StoreContext, Stored, Table,
 };
 use crate::{
     collections::{arena::ArenaIndex, Map},
     func::FuncError,
     memory::DataSegment,
-    AsContextMut,
-    ElementSegment,
-    Error,
-    TypedFunc,
-    WasmParams,
-    WasmResults,
+    AsContextMut, ElementSegment, Error, TypedFunc, WasmParams, WasmResults,
 };
 use alloc::{boxed::Box, sync::Arc};
 
@@ -51,7 +38,7 @@ impl ArenaIndex for InstanceIdx {
 #[derive(Debug)]
 pub struct InstanceEntity {
     initialized: bool,
-    #[cfg(feature="perry-native-trace")]
+    #[cfg(feature = "perry-native-trace")]
     perry_owner_context: Option<u64>,
     func_types: Arc<[DedupFuncType]>,
     tables: Box<[Table]>,
@@ -64,8 +51,10 @@ pub struct InstanceEntity {
 }
 
 impl InstanceEntity {
-    #[cfg(feature="perry-native-trace")]
-    pub(crate) fn perry_owner_context(&self)->Option<u64>{self.perry_owner_context}
+    #[cfg(feature = "perry-native-trace")]
+    pub(crate) fn perry_owner_context(&self) -> Option<u64> {
+        self.perry_owner_context
+    }
 
     /// Enumerates direct resource edges, including non-exported and passive state.
     #[cfg(feature = "perry-native-trace")]
@@ -74,19 +63,31 @@ impl InstanceEntity {
         mut visit: impl FnMut(crate::perry_native_trace::Resource),
     ) {
         use crate::perry_native_trace::Resource;
-        for &value in self.funcs.iter() { visit(Resource::Func(value)); }
-        for &value in self.tables.iter() { visit(Resource::Table(value)); }
-        for &value in self.globals.iter() { visit(Resource::Global(value)); }
-        for &value in self.memories.iter() { visit(Resource::Memory(value)); }
-        for &value in self.elem_segments.iter() { visit(Resource::ElementSegment(value)); }
-        for &value in self.data_segments.iter() { visit(Resource::DataSegment(value)); }
+        for &value in self.funcs.iter() {
+            visit(Resource::Func(value));
+        }
+        for &value in self.tables.iter() {
+            visit(Resource::Table(value));
+        }
+        for &value in self.globals.iter() {
+            visit(Resource::Global(value));
+        }
+        for &value in self.memories.iter() {
+            visit(Resource::Memory(value));
+        }
+        for &value in self.elem_segments.iter() {
+            visit(Resource::ElementSegment(value));
+        }
+        for &value in self.data_segments.iter() {
+            visit(Resource::DataSegment(value));
+        }
     }
 
     /// Creates an uninitialized [`InstanceEntity`].
     pub fn uninitialized() -> InstanceEntity {
         Self {
             initialized: false,
-            #[cfg(feature="perry-native-trace")]
+            #[cfg(feature = "perry-native-trace")]
             perry_owner_context: None,
             func_types: Arc::new([]),
             tables: [].into(),
@@ -215,12 +216,15 @@ impl Instance {
 
     /// Instantiates with an explicit opaque managed owner context installed
     /// BEFORE a start function executes. No ambient/TLS owner inference occurs.
-    #[cfg(feature="perry-native-trace")]
+    #[cfg(feature = "perry-native-trace")]
     pub fn new_with_perry_context(
-        store:impl AsContextMut,module:&Module,imports:&[Extern],context:u64,
-    )->Result<Instance,Error>{
-        assert_ne!(context,0,"native managed owner token must be explicit");
-        module.instantiate_with_perry_context(store,imports.iter().cloned(),context)
+        store: impl AsContextMut,
+        module: &Module,
+        imports: &[Extern],
+        context: u64,
+    ) -> Result<Instance, Error> {
+        assert_ne!(context, 0, "native managed owner token must be explicit");
+        module.instantiate_with_perry_context(store, imports.iter().cloned(), context)
     }
 
     /// Creates a new stored instance reference.

@@ -49,7 +49,8 @@ fn ranges(src: &str) -> HashMap<String, Option<(i64, i64)>> {
 /// The interval of binding `n`.
 fn n_of(src: &str) -> Option<(i64, i64)> {
     let r = ranges(src);
-    *r.get("n").unwrap_or_else(|| panic!("no binding n in {r:?}"))
+    *r.get("n")
+        .unwrap_or_else(|| panic!("no binding n in {r:?}"))
 }
 
 /// Does the interval admit `v`? (`None`: unbounded.)

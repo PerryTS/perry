@@ -553,9 +553,17 @@ pub(crate) fn native_specs() -> Vec<(&'static str, &'static crate::closure::JsFu
     const FLAGS: u32 =
         crate::closure::FN_BUILTIN | crate::closure::FN_STRICT | crate::closure::FN_NON_CONSTRUCTOR;
     let mut specs = native_generic_specs();
-    macro_rules! add { ($name:literal,$body:ident,$arity:tt,$length:literal) => {
-        specs.push(($name, unsafe { &*crate::fn_info!($body, $arity; with_declared($arity), with_flags(FLAGS)) }, $length));
-    } }
+    macro_rules! add {
+        ($name:literal,$body:ident,$arity:tt,$length:literal) => {
+            specs.push((
+                $name,
+                unsafe {
+                    &*crate::fn_info!($body, $arity; with_declared($arity), with_flags(FLAGS))
+                },
+                $length,
+            ));
+        };
+    }
     add!("at", string_proto_at_thunk, 1, 1);
     add!("charAt", string_proto_char_at_thunk, 1, 1);
     add!("charCodeAt", string_proto_char_code_at_thunk, 1, 1);

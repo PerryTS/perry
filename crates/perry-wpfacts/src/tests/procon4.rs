@@ -64,7 +64,12 @@ fn console_descriptor_patch_creates_no_top() {
 fn console_descriptor_value_is_the_declared_method() {
     let pf = facts(&format!("{PATCH}console.log(h.v, h.d);\n"));
     let v = field(tmpl(&pf, "H"), "v");
-    assert!(!v.kind.top && v.kind.funcs > 0, "{:?}\n{}", v.kind, pf.dump_text());
+    assert!(
+        !v.kind.top && v.kind.funcs > 0,
+        "{:?}\n{}",
+        v.kind,
+        pf.dump_text()
+    );
     let d = field(tmpl(&pf, "H"), "d");
     assert!(!d.kind.top, "{:?}\n{}", d.kind, pf.dump_text());
 }

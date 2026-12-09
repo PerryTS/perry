@@ -85,7 +85,6 @@ fn error_ctor_all_operands(
     Ok(Some(body))
 }
 
-
 mod helpers;
 mod member;
 mod non_ident;
@@ -104,7 +103,10 @@ pub(crate) use non_ident::lower_new_non_ident;
 
 /// Keep the resolved module property as the constructor operand of [[Construct]].
 fn lower_module_export_new(
-    ctx: &mut LoweringContext, expression: &ast::NewExpr, module: &str, export: &str,
+    ctx: &mut LoweringContext,
+    expression: &ast::NewExpr,
+    module: &str,
+    export: &str,
 ) -> Result<Expr> {
     let byte_offset = expression.span.lo.0;
     let callee = Box::new(Expr::PropertyGet {
@@ -116,11 +118,17 @@ fn lower_module_export_new(
     let args = expression.args.as_deref().unwrap_or_default();
     if args.iter().any(|arg| arg.spread.is_some()) {
         Ok(Expr::NewDynamicSpread {
-            callee, args: lower_new_spread_args(ctx, args)?, byte_offset, byte_end: 0,
+            callee,
+            args: lower_new_spread_args(ctx, args)?,
+            byte_offset,
+            byte_end: 0,
         })
     } else {
         Ok(Expr::NewDynamic {
-            callee, args: lower_optional_args(ctx, Some(args))?, byte_offset, byte_end: 0,
+            callee,
+            args: lower_optional_args(ctx, Some(args))?,
+            byte_offset,
+            byte_end: 0,
         })
     }
 }
@@ -328,7 +336,9 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             let export = match ctx.lookup_native_module(callee_name) {
                 Some(("events" | "node:events", Some("EventEmitter"))) => Some("EventEmitter"),
                 Some(("events" | "node:events", None | Some("default"))) => Some("default"),
-                _ if ctx.lookup_builtin_module_alias(callee_name) == Some("events") => Some("default"),
+                _ if ctx.lookup_builtin_module_alias(callee_name) == Some("events") => {
+                    Some("default")
+                }
                 _ => None,
             };
             if let Some(export) = export {

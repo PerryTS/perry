@@ -14,7 +14,10 @@ macro_rules! server_symbol {
 
 server_symbol!(js_http_server_incoming_key, NP_SYMBOL_HTTP_INCOMING_MESSAGE);
 server_symbol!(js_http_server_response_key, NP_SYMBOL_HTTP_SERVER_RESPONSE);
-server_symbol!(js_http_server_optimize_key, NP_SYMBOL_HTTP_OPTIMIZE_EMPTY_REQUESTS);
+server_symbol!(
+    js_http_server_optimize_key,
+    NP_SYMBOL_HTTP_OPTIMIZE_EMPTY_REQUESTS
+);
 server_symbol!(js_http_server_async_id_key, NP_SYMBOL_NET_ASYNC_ID);
 server_symbol!(js_http_server_unique_key, NP_SYMBOL_HTTP_UNIQUE_HEADERS);
 
@@ -43,9 +46,18 @@ macro_rules! argument_field {
     };
 }
 
-argument_field!(js_http_option_incoming_message, NP_SYMBOL_HTTP_INCOMING_MESSAGE);
-argument_field!(js_http_option_server_response, NP_SYMBOL_HTTP_SERVER_RESPONSE);
-argument_field!(js_http_option_should_upgrade, HS_ATOM_SHOULD_UPGRADE_CALLBACK);
+argument_field!(
+    js_http_option_incoming_message,
+    NP_SYMBOL_HTTP_INCOMING_MESSAGE
+);
+argument_field!(
+    js_http_option_server_response,
+    NP_SYMBOL_HTTP_SERVER_RESPONSE
+);
+argument_field!(
+    js_http_option_should_upgrade,
+    HS_ATOM_SHOULD_UPGRADE_CALLBACK
+);
 
 /// Allocate the server's declared slots. Constructor writes use ordinary
 /// strict Set throughout, including after a getter mutates the prototype.
@@ -53,7 +65,9 @@ argument_field!(js_http_option_should_upgrade, HS_ATOM_SHOULD_UPGRADE_CALLBACK);
 pub extern "C" fn js_node_http_server_birth() -> f64 {
     let ctor = super::bound_native_callable_export_value("http", "Server");
     let proto = super::js_function_prototype_value_for_read(ctor);
-    if let Some(obj) = unsafe { super::native_instance_layout::alloc_for_ordinary_set(proto, layouts::HTTP_SERVER::desc()) } {
+    if let Some(obj) = unsafe {
+        super::native_instance_layout::alloc_for_ordinary_set(proto, layouts::HTTP_SERVER::desc())
+    } {
         crate::value::js_nanbox_pointer(obj as i64)
     } else if crate::value::JSValue::from_bits(proto.to_bits()).is_reference() {
         super::js_object_create(proto)
@@ -71,14 +85,21 @@ pub extern "C" fn js_node_http_is_server_instance(receiver: f64) -> f64 {
 }
 
 pub(crate) extern "C" fn should_upgrade(
-    _: *const crate::closure::ClosureHeader, this: crate::closure::JsThis,
+    _: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
 ) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this.as_f64());
     let event = crate::value::nanbox_string_key(crate::string::intern_ascii_literal(b"upgrade"));
-    let count = unsafe { crate::runtime_state_key::js_runtime_state_key_call(
-        this.get_nanbox_f64(), b"listenerCount".as_ptr(), 13, &event, 1,
-    ) };
+    let count = unsafe {
+        crate::runtime_state_key::js_runtime_state_key_call(
+            this.get_nanbox_f64(),
+            b"listenerCount".as_ptr(),
+            13,
+            &event,
+            1,
+        )
+    };
     crate::builtins::arithmetic::js_rel_gt(count, 0.0)
 }
 

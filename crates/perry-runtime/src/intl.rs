@@ -73,47 +73,44 @@ mod number_format_options;
 mod numbering_system;
 use numbering_system::{is_well_formed_numbering_system, resolve_numbering_system};
 mod canon_aliases;
+#[cfg(feature = "intl-collation")]
+mod collator_locale;
+mod numeric_text;
 pub(crate) mod segmenter;
 #[cfg(feature = "intl-full-data")]
 mod segmenter_dict;
 pub mod segments_view;
-#[cfg(feature = "intl-collation")]
-mod collator_locale;
-mod numeric_text;
 use numeric_text::{format_number_parts, split_numeric_parts};
 #[cfg(feature = "intl-display-names")]
 mod cldr;
 #[cfg(feature = "intl-display-names")]
-mod static_rows;
-#[cfg(feature = "intl-display-names")]
 mod currency_data;
 #[cfg(feature = "intl-display-names")]
 mod display_names_data;
+#[cfg(all(test, feature = "intl-full-data"))]
+mod full_data_cases;
 #[cfg(feature = "intl-full-data")]
 mod list_data;
 #[cfg(feature = "intl-full-data")]
-mod relative_data;
-#[cfg(feature = "intl-full-data")]
 mod number_pattern;
-#[cfg(all(test, feature = "intl-full-data"))]
-mod full_data_cases;
+#[cfg(feature = "intl-full-data")]
+mod relative_data;
+#[cfg(feature = "intl-display-names")]
+mod static_rows;
 use canon_aliases::canonicalize_unicode_extension_types;
 
 #[cfg(feature = "intl-collation")]
 pub(crate) use date_collator::locale_compare_with_config;
 pub(crate) use date_collator::{
-    resolve_collator_locale, temporal_locale_string,
-    TemporalLocaleCtx,
-    temporal_locale_string_at,
+    resolve_collator_locale, temporal_locale_string, temporal_locale_string_at, TemporalLocaleCtx,
 };
 pub(crate) use list_relative_plural::{
     canonicalize_calendar_id, canonicalize_offset_time_zone, is_valid_offset_time_zone,
     list_format_parts,
 };
 pub(crate) use number_format::{
-    bigint_to_locale_string, captured_intl_object, nf_resolved_default,
-    number_parts_from_resolved, number_to_locale_string,
-    parts_to_js_array, this_intl_object,
+    bigint_to_locale_string, captured_intl_object, nf_resolved_default, number_parts_from_resolved,
+    number_to_locale_string, parts_to_js_array, this_intl_object,
 };
 pub(crate) use number_format_options::configure_number_format;
 pub(crate) use segmenter::normalize_granularity;
@@ -354,26 +351,24 @@ fn initialize_collator_options(
     // /`search` values, are a RangeError (the latter are only valid as a
     // `usage` selector, never an explicit collation). A valid value wins
     // over any `-u-co-` keyword; absent ⇒ fall back to the extension.
-    let collation_opt =
-        get_option_string_coerced(current_options(), "collation").map(|v| {
-            if !is_well_formed_numbering_system(&v) || v == "standard" || v == "search" {
-                throw_range_error(&format!(
-                    "Value {v} out of range for Intl options property collation"
-                ));
-            }
-            v
-        });
+    let collation_opt = get_option_string_coerced(current_options(), "collation").map(|v| {
+        if !is_well_formed_numbering_system(&v) || v == "standard" || v == "search" {
+            throw_range_error(&format!(
+                "Value {v} out of range for Intl options property collation"
+            ));
+        }
+        v
+    });
     let numeric_opt = get_bool_option(current_options(), "numeric");
-    let case_first_opt =
-        get_option_string_coerced(current_options(), "caseFirst").map(|v| {
-            if ["upper", "lower", "false"].contains(&v.as_str()) {
-                v
-            } else {
-                throw_range_error(&format!(
-                    "Value {v} out of range for Intl options property caseFirst"
-                ))
-            }
-        });
+    let case_first_opt = get_option_string_coerced(current_options(), "caseFirst").map(|v| {
+        if ["upper", "lower", "false"].contains(&v.as_str()) {
+            v
+        } else {
+            throw_range_error(&format!(
+                "Value {v} out of range for Intl options property caseFirst"
+            ))
+        }
+    });
     let sensitivity = enum_option_strict(
         current_options(),
         "sensitivity",

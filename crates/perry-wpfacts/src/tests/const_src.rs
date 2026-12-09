@@ -15,15 +15,20 @@ const T_DOM: &str = include_str!("host_surface/t-dom.json");
 /// setter calls its handler with a fresh MouseEvent (the R-FRESH-ROOT
 /// fixture: an `on*` handler setter, HTML 8.1.8.1, reduced).
 fn provider() -> &'static str {
-    let at = T_DOM.find(r#"{"key":"addEventListener""#).expect("addEventListener member");
+    let at = T_DOM
+        .find(r#"{"key":"addEventListener""#)
+        .expect("addEventListener member");
     let onping = r#"{"key":"onping","kind":"accessor","attributes":6,"get":{"entry":{"operation":"kGet_onping"},"effects":[{"returns":{"prim":["null"]}}],"throws":[]},"set":{"entry":{"operation":"kSet_onping"},"args":[{"idl":"any"}],"effects":[{"calls":{"callee":{"root":{"arg":0}},"this":{"slot":{"root":"this"}},"args":[{"fresh":{"proto":"MouseEvent.prototype"}}]}},{"returns":{"prim":["undefined"]}}],"throws":[]}},"#;
     Box::leak(format!("{}{onping}{}", &T_DOM[..at], &T_DOM[at..]).into_boxed_str())
 }
 
 fn solved(src: &str, off: bool) -> Model {
-    let host = crate::host::load(&[("t-dom.json", provider())], "macos").expect("the test provider loads");
+    let host =
+        crate::host::load(&[("t-dom.json", provider())], "macos").expect("the test provider loads");
     let _h = crate::host::table::install(Some(host));
-    let ast = Box::leak(Box::new(perry_parser::parse_typescript(src, "t.ts").unwrap()));
+    let ast = Box::leak(Box::new(
+        perry_parser::parse_typescript(src, "t.ts").unwrap(),
+    ));
     let hir = Box::leak(Box::new(perry_hir::lower_module(ast, "t", "t.ts").unwrap()));
     let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, false);
     g.m.max_work = 50_000_000;
@@ -65,8 +70,14 @@ fn fresh_nodes_per_event(m: &Model) -> (usize, usize) {
     let mut most = 0;
     let mut events = 0;
     for t in 0..m.toks.len() {
-        let TokKind::Obj(tm, c) = m.toks[t] else { continue };
-        if c == NO_CTX || !m.tmpls[tm as usize].display.contains("MouseEvent.prototype") {
+        let TokKind::Obj(tm, c) = m.toks[t] else {
+            continue;
+        };
+        if c == NO_CTX
+            || !m.tmpls[tm as usize]
+                .display
+                .contains("MouseEvent.prototype")
+        {
             continue;
         }
         events += 1;
@@ -84,7 +95,10 @@ fn a_born_token_is_one_source_node_across_runs() {
     let m = solved(&program(n), false);
     let (most, events) = fresh_nodes_per_event(&m);
     assert!(events >= 1, "the setter passes a MouseEvent");
-    assert_eq!(most, 1, "one native-fresh source node per MouseEvent token over {n} setter runs");
+    assert_eq!(
+        most, 1,
+        "one native-fresh source node per MouseEvent token over {n} setter runs"
+    );
     let num = (0..m.nodes.len()).filter(|&n| m.labels[n] == "num").count();
     assert!(num <= 1, "one `num` source node per primitive mask: {num}");
 }
@@ -93,7 +107,10 @@ fn a_born_token_is_one_source_node_across_runs() {
 fn sabotage_constsrc_makes_a_node_per_run() {
     let n = 12;
     let (most, _) = fresh_nodes_per_event(&solved(&program(n), true));
-    assert!(most >= n, "sabotaged: a native-fresh node per setter run ({n}): {most}");
+    assert!(
+        most >= n,
+        "sabotaged: a native-fresh node per setter run ({n}): {most}"
+    );
 }
 
 /// Facts of a program whose builtin calls take constant operands (fresh
@@ -113,9 +130,15 @@ fn facts_lines(off: bool) -> (Vec<String>, usize) {
         const xs = Array.from(ps, (p: P) => p.v + ps.indexOf(p));
         Promise.all(ps.map(g)).then((v) => console.log(v.length, es.length, r.done, xs[0], m.get("a")!.v));
     "#;
-    let cfg = crate::FactsConfig { sabotage: off.then(|| "constsrc".to_string()), ..Default::default() };
+    let cfg = crate::FactsConfig {
+        sabotage: off.then(|| "constsrc".to_string()),
+        ..Default::default()
+    };
     let dump = super::facts_with(src, cfg).dump_text();
-    let stats = dump.lines().find(|l| l.starts_with("# stats ")).expect("a stats line");
+    let stats = dump
+        .lines()
+        .find(|l| l.starts_with("# stats "))
+        .expect("a stats line");
     let nodes = stats
         .split_whitespace()
         .find_map(|w| w.strip_prefix("nodes="))
@@ -123,7 +146,11 @@ fn facts_lines(off: bool) -> (Vec<String>, usize) {
         .expect("a node count");
     let mut lines: Vec<String> = dump
         .lines()
-        .filter(|l| !["# stats ", "# sabotage ", "# roots "].iter().any(|p| l.starts_with(p)))
+        .filter(|l| {
+            !["# stats ", "# sabotage ", "# roots "]
+                .iter()
+                .any(|p| l.starts_with(p))
+        })
         .map(str::to_string)
         .collect();
     lines.sort();
@@ -139,7 +166,10 @@ fn facts_are_unchanged_by_the_shared_source() {
     let (off, off_nodes) = facts_lines(true);
     assert!(on.len() > 10, "the dump has facts:\n{}", on.join("\n"));
     assert_eq!(on, off, "R-CONST-SRC changes no fact");
-    assert!(on_nodes < off_nodes, "shared source nodes: {on_nodes} nodes on, {off_nodes} off");
+    assert!(
+        on_nodes < off_nodes,
+        "shared source nodes: {on_nodes} nodes on, {off_nodes} off"
+    );
 }
 
 /// The checked builds refuse an in-edge into a constant source node; with
@@ -150,7 +180,11 @@ fn an_edge_into_a_constant_source_is_refused() {
     let mut m = solved("console.log(1);", false);
     let t = m.tok(TokKind::ObjectProto);
     let src = m.tok_src(t, "native-fresh");
-    assert_eq!(m.tok_src(t, "native-fresh"), src, "one source node per token");
+    assert_eq!(
+        m.tok_src(t, "native-fresh"),
+        src,
+        "one source node per token"
+    );
     let other = m.node_l("other");
     m.edge(other, src);
 }

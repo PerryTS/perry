@@ -78,5 +78,8 @@ fn sabotage_accbfn_makes_every_name_run_the_getter() {
             ..Default::default()
         },
     );
-    assert!(v_of(&pf, "Other").top, "sabotage: gamma must read the any-key accessor");
+    assert!(
+        v_of(&pf, "Other").top,
+        "sabotage: gamma must read the any-key accessor"
+    );
 }

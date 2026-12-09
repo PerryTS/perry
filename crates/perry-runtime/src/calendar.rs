@@ -20,7 +20,9 @@ fn native_zone_offset(tz: &str, secs: i64, local: bool) -> Option<i64> {
 pub(crate) fn timestamp_to_local_components(secs: i64) -> (i32, u32, u32, u32, u32, u32, i64) {
     #[cfg(feature = "native-host-objects")]
     if let Some(offset) = native_zone_offset("", secs, false) {
-        let local = secs.checked_add(offset).expect("native timezone offset overflow");
+        let local = secs
+            .checked_add(offset)
+            .expect("native timezone offset overflow");
         let (y, m, d, h, mi, s) = timestamp_to_components(local);
         return (y, m, d, h, mi, s, offset);
     }

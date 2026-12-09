@@ -49,8 +49,16 @@ const LITERAL: &str = r#"
 fn a_literal_store_into_a_server_map_reaches_emit() {
     let src = format!("{PRELUDE}{LITERAL}");
     let pf = facts(&src);
-    assert!(exact(&pf, "a") && has(&pf, "a", "Ping"), "{:?}", field(tmpl(&pf, "Seen"), "a").kind);
-    assert!(!has(&pf, "a", "Pong"), "{:?}", field(tmpl(&pf, "Seen"), "a").kind);
+    assert!(
+        exact(&pf, "a") && has(&pf, "a", "Ping"),
+        "{:?}",
+        field(tmpl(&pf, "Seen"), "a").kind
+    );
+    assert!(
+        !has(&pf, "a", "Pong"),
+        "{:?}",
+        field(tmpl(&pf, "Seen"), "a").kind
+    );
     let stops = stop_blocks(&src);
     assert!(stops.is_empty(), "{stops:#?}");
 }
@@ -80,8 +88,16 @@ fn a_prepended_list_in_a_server_map_reaches_emit() {
         assert!(exact(&pf, f), "{f}: {:?}", field(tmpl(&pf, "Seen"), f).kind);
     }
     assert!(has(&pf, "a", "Ping") && has(&pf, "b", "Ping"));
-    assert!(has(&pf, "c", "Pong") && !has(&pf, "c", "Ping"), "{:?}", field(tmpl(&pf, "Seen"), "c").kind);
-    assert!(!has(&pf, "b", "Pong"), "{:?}", field(tmpl(&pf, "Seen"), "b").kind);
+    assert!(
+        has(&pf, "c", "Pong") && !has(&pf, "c", "Ping"),
+        "{:?}",
+        field(tmpl(&pf, "Seen"), "c").kind
+    );
+    assert!(
+        !has(&pf, "b", "Pong"),
+        "{:?}",
+        field(tmpl(&pf, "Seen"), "b").kind
+    );
     let stops = stop_blocks(&src);
     assert!(stops.is_empty(), "{stops:#?}");
 }
@@ -99,7 +115,11 @@ const COMPUTED: &str = r#"
 fn a_computed_store_into_a_server_map_reaches_emit() {
     let src = format!("{PRELUDE}{COMPUTED}");
     let pf = facts(&src);
-    assert!(exact(&pf, "a") && has(&pf, "a", "Ping"), "{:?}", field(tmpl(&pf, "Seen"), "a").kind);
+    assert!(
+        exact(&pf, "a") && has(&pf, "a", "Ping"),
+        "{:?}",
+        field(tmpl(&pf, "Seen"), "a").kind
+    );
     let stops = stop_blocks(&src);
     assert!(stops.is_empty(), "{stops:#?}");
 }
@@ -108,7 +128,8 @@ fn a_computed_store_into_a_server_map_reaches_emit() {
 /// holds a registered one (`server._events.ping === f`).
 #[test]
 fn queries_and_reads_see_both_kinds_of_listener() {
-    let src = format!(r#"{PRELUDE}
+    let src = format!(
+        r#"{PRELUDE}
         server._events.ping = (v: any) => {{ seen.a = v; }};
         server.on("pong", (v: any) => {{ seen.b = v; }});
         const l = server.listeners("ping")[0];
@@ -116,11 +137,24 @@ fn queries_and_reads_see_both_kinds_of_listener() {
         const h = server._events.pong;
         if (typeof h === "function") h(new Pong());
         console.log(seen.a, seen.b);
-    "#);
+    "#
+    );
     let pf = facts(&src);
-    assert!(exact(&pf, "a") && has(&pf, "a", "Ping"), "{:?}", field(tmpl(&pf, "Seen"), "a").kind);
-    assert!(exact(&pf, "b") && has(&pf, "b", "Pong"), "{:?}", field(tmpl(&pf, "Seen"), "b").kind);
-    assert!(!has(&pf, "b", "Ping"), "{:?}", field(tmpl(&pf, "Seen"), "b").kind);
+    assert!(
+        exact(&pf, "a") && has(&pf, "a", "Ping"),
+        "{:?}",
+        field(tmpl(&pf, "Seen"), "a").kind
+    );
+    assert!(
+        exact(&pf, "b") && has(&pf, "b", "Pong"),
+        "{:?}",
+        field(tmpl(&pf, "Seen"), "b").kind
+    );
+    assert!(
+        !has(&pf, "b", "Ping"),
+        "{:?}",
+        field(tmpl(&pf, "Seen"), "b").kind
+    );
 }
 
 /// An EventEmitter subclass instance (fixtures s1-s3): its `_events` is the
@@ -128,7 +162,8 @@ fn queries_and_reads_see_both_kinds_of_listener() {
 /// with what unknown code may pass; `emit` reaches it either way.
 #[test]
 fn a_store_into_a_subclass_map_reaches_emit() {
-    let pf = facts(r#"
+    let pf = facts(
+        r#"
         import { EventEmitter } from "events";
         class S extends EventEmitter {}
         class Ping {}
@@ -138,9 +173,13 @@ fn a_store_into_a_subclass_map_reaches_emit() {
         s._events.ping = (v: any) => { seen.a = v; };
         s.emit("ping", new Ping());
         console.log(seen.a);
-    "#);
+    "#,
+    );
     let k = &field(tmpl(&pf, "Seen"), "a").kind;
-    assert!(k.top || k.objs.iter().any(|o| o.ends_with(":Ping")), "{k:?}");
+    assert!(
+        k.top || k.objs.iter().any(|o| o.ends_with(":Ping")),
+        "{k:?}"
+    );
 }
 
 /// Node: past one listener `_events.ping` is node's list, and a program
@@ -149,7 +188,8 @@ fn a_store_into_a_subclass_map_reaches_emit() {
 /// the program's pair. Either write reaches `emit("ping")`.
 #[test]
 fn a_list_grown_or_stored_over_registered_listeners_reaches_emit() {
-    let src = format!(r#"{PRELUDE}
+    let src = format!(
+        r#"{PRELUDE}
         server.on("ping", (v: any) => {{ seen.b = v; }});
         server.on("ping", (v: any) => {{ seen.b = v; }});
         const ex = server._events.ping;
@@ -157,10 +197,15 @@ fn a_list_grown_or_stored_over_registered_listeners_reaches_emit() {
         else server._events.ping = [(v: any) => {{ seen.c = v; }}, ex];
         server.emit("ping", new Ping());
         console.log(seen.a, seen.b, seen.c);
-    "#);
+    "#
+    );
     let pf = facts(&src);
     for f in ["a", "b"] {
-        assert!(exact(&pf, f) && has(&pf, f, "Ping"), "{f}: {:?}", field(tmpl(&pf, "Seen"), f).kind);
+        assert!(
+            exact(&pf, f) && has(&pf, f, "Ping"),
+            "{f}: {:?}",
+            field(tmpl(&pf, "Seen"), f).kind
+        );
     }
     let stops = stop_blocks(&src);
     assert!(stops.is_empty(), "{stops:#?}");

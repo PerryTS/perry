@@ -756,10 +756,11 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
         }
         self.survivor_run = (0, 0);
         self.promoted_run = (0, 0);
-        for (start, end) in std::mem::take(&mut self.copy_runs)
-            .into_iter()
-            .chain(std::mem::take(&mut self.in_place_blocks).into_iter().map(|(b, s)| (b, b + s)))
-        {
+        for (start, end) in std::mem::take(&mut self.copy_runs).into_iter().chain(
+            std::mem::take(&mut self.in_place_blocks)
+                .into_iter()
+                .map(|(b, s)| (b, b + s)),
+        ) {
             crate::arena::MarkBits::of(start).clear_range(start, end);
         }
     }
@@ -1699,7 +1700,10 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     super::roots::stack_maps_publish_rewrite_walk_stats(&native_stack_walk);
     if DIAGNOSTICS {
         super::roots::stack_maps_native_slot_verify(untraced, &|addr| {
-            format!("{:?}", collector.heap.ptrs.classify(addr).map(|ptr| ptr.kind))
+            format!(
+                "{:?}",
+                collector.heap.ptrs.classify(addr).map(|ptr| ptr.kind)
+            )
         })
     };
     if let Some(diag) = phase_diag.as_mut().filter(|_| DIAGNOSTICS) {

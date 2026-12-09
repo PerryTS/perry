@@ -67,7 +67,13 @@ impl Model {
                         _ if summarized.is_some() => {
                             let name = summarized.expect("guarded");
                             self.with_native(call, |m, call| {
-                                crate::builtins::native_parent_ctor_named(m, name, Some(parent), call, origin)
+                                crate::builtins::native_parent_ctor_named(
+                                    m,
+                                    name,
+                                    Some(parent),
+                                    call,
+                                    origin,
+                                )
                             });
                         }
                         TokKind::ClassObj(tm) => {
@@ -88,7 +94,9 @@ impl Model {
                         // new.target's (`host::construct`). An unknown
                         // instance (⊤) is `this` already: the construct runs
                         // on its own object, which is sunk.
-                        TokKind::Obj(..) if crate::host::construct::entry(self, parent).is_some() => {
+                        TokKind::Obj(..)
+                            if crate::host::construct::entry(self, parent).is_some() =>
+                        {
                             let e = crate::host::construct::entry(self, parent).expect("guarded");
                             if crate::host::construct::open(e) {
                                 // As the unknown parent (`TokKind::Top`).

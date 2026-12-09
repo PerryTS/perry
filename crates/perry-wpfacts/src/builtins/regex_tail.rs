@@ -841,7 +841,9 @@ impl Model {
             if node.strs == STRS_NONE || node.strs == STRS_TOP {
                 return any(&tail);
             }
-            return tail.derived().into_iter()
+            return tail
+                .derived()
+                .into_iter()
                 .map(|g| (g, prim::STR | prim::UNDEF, crate::model::STRS_ALL))
                 .collect();
         }

@@ -19,7 +19,8 @@ use perry_hir::{Expr, Stmt};
 /// A constructed byte array. An erased Buffer annotation alone cannot
 /// establish that a checked read returns only a byte or undefined.
 fn buffer_local(id: u32) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: "buf".to_string(),
@@ -32,7 +33,8 @@ fn buffer_local(id: u32) -> Stmt {
 /// An `any` local, so a property get on it is neither numeric-proven nor
 /// allocation-free — exactly what forces the dynamic add and its rooting.
 fn any_local(id: u32, name: &str) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -53,7 +55,8 @@ fn packet_tag(id: u32) -> Expr {
 
 /// `<element read> + packet.tag`, bound to a local so nothing folds it away.
 fn dynamic_add_with_element_read(element: Expr, packet_id: u32) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 90,
         name: "next".to_string(),

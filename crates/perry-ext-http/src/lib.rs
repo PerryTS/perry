@@ -2019,7 +2019,8 @@ mod static_record_layout_tests {
     fn static_layout_binding_records_keep_all_declared_properties() {
         perry_ffi::initialize_runtime_fixture();
         let roots = perry_ffi::TransientRootScope::enter();
-        let record = roots.root_addr(perry_ffi::runtime_layouts::RECORD_F6_0::alloc_record() as i64);
+        let record =
+            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F6_0::alloc_record() as i64);
         for slot in 0..1 {
             assert_eq!(
                 unsafe {
@@ -2032,7 +2033,8 @@ mod static_record_layout_tests {
                 perry_ffi::JsValue::UNDEFINED.bits()
             );
         }
-        let record = roots.root_addr(perry_ffi::runtime_layouts::RECORD_F7_0::alloc_record() as i64);
+        let record =
+            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F7_0::alloc_record() as i64);
         for slot in 0..5 {
             assert_eq!(
                 unsafe {
@@ -2045,7 +2047,8 @@ mod static_record_layout_tests {
                 perry_ffi::JsValue::UNDEFINED.bits()
             );
         }
-        let record = roots.root_addr(perry_ffi::runtime_layouts::RECORD_F13_0::alloc_record() as i64);
+        let record =
+            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F13_0::alloc_record() as i64);
         for slot in 0..1 {
             assert_eq!(
                 unsafe {
@@ -2058,7 +2061,8 @@ mod static_record_layout_tests {
                 perry_ffi::JsValue::UNDEFINED.bits()
             );
         }
-        let record = roots.root_addr(perry_ffi::runtime_layouts::RECORD_F17_0::alloc_record() as i64);
+        let record =
+            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F17_0::alloc_record() as i64);
         for slot in 0..7 {
             assert_eq!(
                 unsafe {

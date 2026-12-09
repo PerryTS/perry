@@ -47,9 +47,11 @@ fn object_of(value: f64) -> *mut ObjectHeader {
 }
 
 fn identity_word(cid: u32) -> u64 {
-    crate::object::shapes::identity_word_slot(crate::object::shapes::PROTO_ID_CLASS | u64::from(cid))
-        .map(|slot| unsafe { *slot })
-        .unwrap_or(0)
+    crate::object::shapes::identity_word_slot(
+        crate::object::shapes::PROTO_ID_CLASS | u64::from(cid),
+    )
+    .map(|slot| unsafe { *slot })
+    .unwrap_or(0)
 }
 
 #[test]
@@ -95,7 +97,10 @@ fn a_forgotten_class_range_is_minted_afresh() {
         crate::value::TAG_UNDEFINED
     );
     // The displaced prototype took a semantic transition: no site trusts it.
-    assert_ne!(unsafe { crate::object::shapes::object_shape_stamp(proto_a) }, stamp_a);
+    assert_ne!(
+        unsafe { crate::object::shapes::object_shape_stamp(proto_a) },
+        stamp_a
+    );
 
     // The next use mints both again, with fresh prototypes holding the
     // declared method.
@@ -104,11 +109,17 @@ fn a_forgotten_class_range_is_minted_afresh() {
     let proto_a2 = object_of(class_decl_prototype_value(a));
     assert_ne!(proto_a2, proto_a);
     assert_eq!(class_decl_prototype_object(a), proto_a2);
-    assert_eq!(identity_word(a), crate::value::POINTER_TAG | proto_a2 as u64);
+    assert_eq!(
+        identity_word(a),
+        crate::value::POINTER_TAG | proto_a2 as u64
+    );
     assert_ne!(object_of(class_decl_prototype_value(b)), proto_b);
 
     // Outside the range nothing changed.
-    assert_eq!(crate::object::class_value::class_value_ptr(kept), class_kept);
+    assert_eq!(
+        crate::object::class_value::class_value_ptr(kept),
+        class_kept
+    );
     assert_eq!(class_decl_prototype_object(kept), proto_kept);
 
     // An empty or inverted range forgets nothing.

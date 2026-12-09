@@ -103,5 +103,8 @@ fn a_written_static_is_read_as_written() {
         console.log(r, s.length);
         console.log(/*A*/ o.k.m());";
     let (ok, v) = proven(src, "m", true);
-    assert!(ok && v.contains("T0Set"), "o.k.m() is K::m or the stored literal's m: {v}");
+    assert!(
+        ok && v.contains("T0Set"),
+        "o.k.m() is K::m or the stored literal's m: {v}"
+    );
 }

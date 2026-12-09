@@ -1186,7 +1186,8 @@ pub extern "C" fn js_fs_write_buffer_callback_options(
     // (`fs.write(fd, s, "utf8", cb)`, sonic-boom). It is no options object.
     if crate::value::JSValue::from_bits(buffer_value.to_bits()).is_any_string() {
         let bytes =
-            match crate::fs::write_string_sync_result(fd_value as i32, buffer_value, options_value) {
+            match crate::fs::write_string_sync_result(fd_value as i32, buffer_value, options_value)
+            {
                 Ok(bytes) => bytes,
                 Err(err) => {
                     let err_val = unsafe { build_fs_error_value_no_path(&err, "write") };

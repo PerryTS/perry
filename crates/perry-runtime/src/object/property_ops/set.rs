@@ -591,15 +591,15 @@ pub(crate) fn own_set_descriptor(target: f64, key: f64) -> Option<OwnSetDescript
     }
     #[cfg(feature = "native-host-objects")]
     if crate::gc::host_active() {
-        if let Some(error) =
-            crate::object::global_this::host_error_intrinsics::owned_error(target)
+        if let Some(error) = crate::object::global_this::host_error_intrinsics::owned_error(target)
         {
             if let Some(accessor) = crate::object::get_accessor_descriptor(obj_ptr, &key_name) {
                 return Some(OwnSetDescriptor::Accessor {
                     setter_bits: accessor.set,
                 });
             }
-            let builtin = unsafe { crate::error::js_error_has_builtin_own_property(error, &key_name) };
+            let builtin =
+                unsafe { crate::error::js_error_has_builtin_own_property(error, &key_name) };
             if builtin
                 || crate::object::exotic_expando::value_lookup(
                     crate::object::exotic_expando::ExoticKind::Error,
@@ -1009,7 +1009,10 @@ pub(crate) fn create_or_update_receiver_property(receiver: f64, key: f64, value:
         let key = scope.root_nanbox_f64(key);
         let value = scope.root_nanbox_f64(value);
         let existing = unsafe {
-            crate::object::descriptors::own_property(receiver.get_nanbox_f64(), key.get_nanbox_f64())
+            crate::object::descriptors::own_property(
+                receiver.get_nanbox_f64(),
+                key.get_nanbox_f64(),
+            )
         };
         let descriptor = if let Some(existing) = existing {
             let (_, flags) = unsafe { existing.value_and_flags() };

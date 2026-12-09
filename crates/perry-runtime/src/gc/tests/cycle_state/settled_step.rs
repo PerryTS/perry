@@ -8,4 +8,3 @@ extern "C" fn step(
 ) -> f64 {
     value
 }
-

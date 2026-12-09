@@ -77,7 +77,9 @@ fn class_capture_snapshot_keeps_the_dead_zone_undefined() {
     for s in sites_of(&pf, "length") {
         assert!(
             s.verdict == Verdict::OwnLength
-                && s.receivers.iter().any(|r| r == "primitive:undefined (TypeError)"),
+                && s.receivers
+                    .iter()
+                    .any(|r| r == "primitive:undefined (TypeError)"),
             "{:?}\n{}",
             s.verdict,
             pf.dump_text()

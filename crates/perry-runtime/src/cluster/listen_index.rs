@@ -2,10 +2,12 @@
 //! The private slot is the only owning edge to that GC-managed Map. Its
 //! entries contain the next index and a Set of live indices for one bind key.
 use super::{box_ptr, box_string};
-use crate::object::{js_object_alloc, js_object_get_field_by_name_f64, js_object_set_field_by_name};
-use crate::object::property_ops::set::create_data_property;
 use crate::gc::RuntimeHandleScope;
 use crate::map::{js_map_alloc, js_map_delete, js_map_get, js_map_set};
+use crate::object::property_ops::set::create_data_property;
+use crate::object::{
+    js_object_alloc, js_object_get_field_by_name_f64, js_object_set_field_by_name,
+};
 use crate::set::{js_set_add, js_set_alloc, js_set_delete, js_set_size};
 use crate::value::JSValue;
 
@@ -13,7 +15,9 @@ const NEXT_INDEX: &str = "nextIndex";
 const SET: &str = "set";
 
 fn pointer<T>(value: f64) -> *mut T {
-    JSValue::from_bits(value.to_bits()).as_pointer::<T>().cast_mut()
+    JSValue::from_bits(value.to_bits())
+        .as_pointer::<T>()
+        .cast_mut()
 }
 
 /// Install the module's private edge at birth, before it can be frozen or exposed.
@@ -39,7 +43,8 @@ pub(crate) fn initialize_module(module: f64) -> f64 {
 
 fn indexes() -> f64 {
     let module = crate::object::js_create_native_module_namespace(
-        b"cluster.default".as_ptr(), "cluster.default".len(),
+        b"cluster.default".as_ptr(),
+        "cluster.default".len(),
     );
     // The cached child namespace was initialized before publication.
     unsafe {
@@ -70,8 +75,16 @@ impl ListenIndex {
             let group = scope.root_nanbox_f64(box_ptr(js_object_alloc(0, 0).cast()));
             let live = scope.root_nanbox_f64(box_ptr(js_set_alloc(0).cast()));
             create_data_property(group.get_nanbox_f64(), next.get_nanbox_f64(), 0.0);
-            create_data_property(group.get_nanbox_f64(), set.get_nanbox_f64(), live.get_nanbox_f64());
-            js_map_set(pointer(table.get_nanbox_f64()), key.get_nanbox_f64(), group.get_nanbox_f64());
+            create_data_property(
+                group.get_nanbox_f64(),
+                set.get_nanbox_f64(),
+                live.get_nanbox_f64(),
+            );
+            js_map_set(
+                pointer(table.get_nanbox_f64()),
+                key.get_nanbox_f64(),
+                group.get_nanbox_f64(),
+            );
             group
         } else {
             scope.root_nanbox_f64(current)
@@ -79,7 +92,8 @@ impl ListenIndex {
         let next_key = || JSValue::from_bits(next.get_nanbox_u64()).as_string_ptr();
         let index = js_object_get_field_by_name_f64(pointer(group.get_nanbox_f64()), next_key());
         let live = js_object_get_field_by_name_f64(
-            pointer(group.get_nanbox_f64()), JSValue::from_bits(set.get_nanbox_u64()).as_string_ptr(),
+            pointer(group.get_nanbox_f64()),
+            JSValue::from_bits(set.get_nanbox_u64()).as_string_ptr(),
         );
         js_set_add(pointer(live), index);
         js_object_set_field_by_name(pointer(group.get_nanbox_f64()), next_key(), index + 1.0);
@@ -102,7 +116,8 @@ impl ListenIndex {
         let set = scope.root_nanbox_f64(box_string(SET));
         let group = js_map_get(pointer(table.get_nanbox_f64()), key.get_nanbox_f64());
         let live = scope.root_nanbox_f64(js_object_get_field_by_name_f64(
-            pointer(group), JSValue::from_bits(set.get_nanbox_u64()).as_string_ptr(),
+            pointer(group),
+            JSValue::from_bits(set.get_nanbox_u64()).as_string_ptr(),
         ));
         js_set_delete(pointer(live.get_nanbox_f64()), self.index);
         if js_set_size(pointer(live.get_nanbox_f64())) == 0 {

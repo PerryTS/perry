@@ -186,7 +186,14 @@ pub(crate) fn from_entries(m: &mut Model, it: NodeId, inner: NodeId, t: Tok) {
     // "__proto__"): an `Object.assign` of `t` Sets it (`Cons::OwnComputedKey`).
     let zero = Key::Named(m.atom("0"));
     let k = m.node_l("fromEntries key");
-    m.cons(it, Cons::Load { key: zero, dst: k, region: m.thrown });
+    m.cons(
+        it,
+        Cons::Load {
+            key: zero,
+            dst: k,
+            region: m.thrown,
+        },
+    );
     // 20.1.2.7 (CreateDataPropertyOrThrow of ToPropertyKey(k), 7.1.19): an
     // object key's `@@toPrimitive`, `toString` or `valueOf` runs.
     super::collections::to_prim(m, k, "fromEntries key ToPropertyKey");
@@ -353,7 +360,14 @@ fn define_value_call(m: &mut Model, call: CallId, o: NodeId, k: NodeId, desc: No
         m.edge(value, got);
         let callee = node(m, call, "b-desc-get-callee");
         m.getter_ret(get, this, got, callee);
-        m.cons(o, Cons::OwnComputedKey { key: k, val: got, this });
+        m.cons(
+            o,
+            Cons::OwnComputedKey {
+                key: k,
+                val: got,
+                this,
+            },
+        );
     }
 }
 

@@ -228,7 +228,8 @@ pub fn arena_start_fresh_general_block() {
                 let block = &arena.blocks[arena.current];
                 inline.data = block.data;
                 inline.offset = block.offset;
-                inline.size = super::inline::allocation_limit(block.data, block.offset, block.bump_end);
+                inline.size =
+                    super::inline::allocation_limit(block.data, block.offset, block.bump_end);
             }
         });
     });
@@ -262,7 +263,11 @@ pub(crate) fn refresh_inline_allocation_limit() {
         if !state.data.is_null() {
             let _ = ARENA.try_with(|a| {
                 let arena = &*(*a).get();
-                state.size = allocation_limit(state.data, state.offset, arena.blocks[arena.current].bump_end);
+                state.size = allocation_limit(
+                    state.data,
+                    state.offset,
+                    arena.blocks[arena.current].bump_end,
+                );
             });
         }
     });

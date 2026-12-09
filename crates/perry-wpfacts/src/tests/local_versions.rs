@@ -185,7 +185,10 @@ fn reactssr5_control_branch_write_after_the_comma_test_reaches_the_read() {
     let v = go_calls(&format!(
         "{CLASSES}function h() {{ let b: any; if (((b = new M()), json.c)) {{ if (json.e) b = new N(); b.go(); }} }}\nh();\n"
     ));
-    assert!(!mono(&v[0]), "the N written in the branch reaches b.go(): {v:?}");
+    assert!(
+        !mono(&v[0]),
+        "the N written in the branch reaches b.go(): {v:?}"
+    );
 }
 
 /// Control: after the `if`, a read sees every write (the comma test's and
@@ -195,7 +198,10 @@ fn reactssr5_control_read_after_the_if_keeps_both() {
     let v = go_calls(&format!(
         "{CLASSES}function h() {{ let b: any; if (((b = new M()), json.c)) {{ b = new N(); }} b.go(); }}\nh();\n"
     ));
-    assert!(!mono(&v[0]), "both writes reach the read after the if: {v:?}");
+    assert!(
+        !mono(&v[0]),
+        "both writes reach the read after the if: {v:?}"
+    );
 }
 
 /// Control: a write that is not a leading element of the test (inside a
@@ -353,7 +359,10 @@ fn red_accregion3_comma_statement_write_is_what_the_next_statements_read() {
     let v = go_calls(&format!(
         "{CLASSES}function h() {{ let b: any = new N(); if (json.a) {{ b.go(); }} ((b = new M()), json.c); b.go(); }}\nh();\n"
     ));
-    assert!(mono(&v[1]), "the read after the comma statement reads the M: {v:?}");
+    assert!(
+        mono(&v[1]),
+        "the read after the comma statement reads the M: {v:?}"
+    );
 }
 
 /// The comma expression as a declaration's initializer.
@@ -362,7 +371,10 @@ fn red_accregion3_comma_initializer_write_is_what_the_next_statements_read() {
     let v = go_calls(&format!(
         "{CLASSES}function h() {{ let b: any = new N(); if (json.a) {{ b.go(); }} const t = ((b = new M()), json.c); b.go(); }}\nh();\n"
     ));
-    assert!(mono(&v[1]), "the read after the declaration reads the M: {v:?}");
+    assert!(
+        mono(&v[1]),
+        "the read after the declaration reads the M: {v:?}"
+    );
 }
 
 /// The comma expression as a `for-in` head (the react-dom-server shape).

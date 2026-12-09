@@ -243,14 +243,18 @@ console.log(payload.n); // LOOKUP_N
 /// on a Proxy its `getPrototypeOf` trap (10.5.1).
 #[test]
 fn accessor_lookup_proxy_prototype_trap_keeps_its_real_effects() {
-    lookup_site(r#"
+    lookup_site(
+        r#"
 declare function external(x: unknown): void;
 class Payload { n = 1; }
 const payload = new Payload();
 const receiver = new Proxy({}, { getPrototypeOf(target) { external(payload); return null; } });
 receiver.__lookupGetter__("x");
 console.log(payload.n); // LOOKUP_N
-"#, false).unwrap();
+"#,
+        false,
+    )
+    .unwrap();
 }
 
 /// The `set` field of the descriptor the trap returns is what
@@ -272,7 +276,8 @@ console.log(payload.n); // LOOKUP_N
 /// target: its own getter is returned, and calling it runs it.
 #[test]
 fn accessor_lookup_proxy_without_traps_returns_the_target_getter() {
-    lookup_site(r#"
+    lookup_site(
+        r#"
 declare function external(x: unknown): void;
 class Payload { n = 1; }
 const payload = new Payload();
@@ -280,20 +285,27 @@ const receiver = new Proxy({ get x() { external(payload); return 0; } }, {});
 const g = receiver.__lookupGetter__("x");
 g();
 console.log(payload.n); // LOOKUP_N
-"#, false).unwrap();
+"#,
+        false,
+    )
+    .unwrap();
 }
 
 /// Without traps and without a getter on the target's chain, nothing runs.
 #[test]
 fn accessor_lookup_proxy_without_traps_runs_nothing() {
-    lookup_site(r#"
+    lookup_site(
+        r#"
 declare function external(x: unknown): void;
 class Payload { n = 1; }
 const payload = new Payload();
 const receiver = new Proxy({}, {});
 receiver.__lookupGetter__("x");
 console.log(payload.n); // LOOKUP_N
-"#, true).unwrap();
+"#,
+        true,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -532,7 +544,11 @@ fn on_chain(t: &str, h: &str, op: &str) -> String {
 #[test]
 fn accessor_lookup_proxy_on_the_chain_runs_its_descriptor_trap() {
     let h = "getOwnPropertyDescriptor(t: any, k: any) { external(payload); return undefined; }";
-    chain_site(&on_chain("{}", h, "receiver.__lookupGetter__(\"x\");"), false).unwrap();
+    chain_site(
+        &on_chain("{}", h, "receiver.__lookupGetter__(\"x\");"),
+        false,
+    )
+    .unwrap();
     // Not looked up: the trap does not run.
     chain_site(&on_chain("{}", h, ""), true).unwrap();
 }
@@ -540,20 +556,36 @@ fn accessor_lookup_proxy_on_the_chain_runs_its_descriptor_trap() {
 #[test]
 fn accessor_lookup_proxy_on_the_chain_runs_its_prototype_trap() {
     let h = "getPrototypeOf(t: any) { external(payload); return null; }";
-    chain_site(&on_chain("{}", h, "receiver.__lookupGetter__(\"x\");"), false).unwrap();
+    chain_site(
+        &on_chain("{}", h, "receiver.__lookupGetter__(\"x\");"),
+        false,
+    )
+    .unwrap();
 }
 
 #[test]
 fn accessor_lookup_proxy_on_the_chain_returns_the_trap_getter() {
     let h = "getOwnPropertyDescriptor(t: any, k: any) { return { get: () => external(payload), configurable: true }; }";
-    chain_site(&on_chain("{}", h, "const g = receiver.__lookupGetter__(\"x\");\ng();"), false).unwrap();
+    chain_site(
+        &on_chain("{}", h, "const g = receiver.__lookupGetter__(\"x\");\ng();"),
+        false,
+    )
+    .unwrap();
     // The getter returned, not called: nothing runs.
-    chain_site(&on_chain("{}", h, "receiver.__lookupGetter__(\"x\");"), true).unwrap();
+    chain_site(
+        &on_chain("{}", h, "receiver.__lookupGetter__(\"x\");"),
+        true,
+    )
+    .unwrap();
 }
 
 #[test]
 fn accessor_lookup_trapless_proxy_on_the_chain_runs_nothing() {
-    chain_site(&on_chain("{}", "", "receiver.__lookupGetter__(\"x\");"), true).unwrap();
+    chain_site(
+        &on_chain("{}", "", "receiver.__lookupGetter__(\"x\");"),
+        true,
+    )
+    .unwrap();
 }
 
 /// Without a trap the lookup forwards to the target (10.5.5 step 6,
@@ -561,7 +593,11 @@ fn accessor_lookup_trapless_proxy_on_the_chain_runs_nothing() {
 #[test]
 fn accessor_lookup_proxy_on_the_chain_forwards_to_the_target() {
     let t = "{ get x() { external(payload); return 1; } }";
-    chain_site(&on_chain(t, "", "const g = receiver.__lookupGetter__(\"x\");\ng();"), false).unwrap();
+    chain_site(
+        &on_chain(t, "", "const g = receiver.__lookupGetter__(\"x\");\ng();"),
+        false,
+    )
+    .unwrap();
     chain_site(&on_chain(t, "", "receiver.__lookupGetter__(\"x\");"), true).unwrap();
 }
 
@@ -588,11 +624,26 @@ fn accessor_lookup_proxy_on_the_chain_runs_no_get_trap() {
 #[test]
 fn ordinary_ops_reaching_a_proxy_on_the_chain_run_its_traps() {
     for (op, trap) in [
-        ("receiver.x;", "get(t: any, k: any, r: any) { external(payload); return 1; }"),
-        ("console.log(\"x\" in receiver);", "has(t: any, k: any) { external(payload); return true; }"),
-        ("receiver.x = 1;", "set(t: any, k: any, v: any, r: any) { external(payload); return true; }"),
-        ("const kk = String(Math.random());\nreceiver[kk];", "get(t: any, k: any, r: any) { external(payload); return 1; }"),
-        ("receiver.m();", "get(t: any, k: any, r: any) { return () => external(payload); }"),
+        (
+            "receiver.x;",
+            "get(t: any, k: any, r: any) { external(payload); return 1; }",
+        ),
+        (
+            "console.log(\"x\" in receiver);",
+            "has(t: any, k: any) { external(payload); return true; }",
+        ),
+        (
+            "receiver.x = 1;",
+            "set(t: any, k: any, v: any, r: any) { external(payload); return true; }",
+        ),
+        (
+            "const kk = String(Math.random());\nreceiver[kk];",
+            "get(t: any, k: any, r: any) { external(payload); return 1; }",
+        ),
+        (
+            "receiver.m();",
+            "get(t: any, k: any, r: any) { return () => external(payload); }",
+        ),
     ] {
         chain_site(&on_chain("{}", trap, op), false)
             .unwrap_or_else(|e| panic!("{op}: {}", &e[..e.len().min(400)]));

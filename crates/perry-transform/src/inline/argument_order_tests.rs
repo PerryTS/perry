@@ -77,7 +77,8 @@ fn census_storing(stored: Option<Expr>) -> WriteCensus {
         None => vec![Stmt::Expr(Expr::LocalGet(M))],
     };
     module.functions.push(function(BUMP, Vec::new(), body));
-    module.init.push(Stmt::Let { lexical: false,
+    module.init.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: M,
         name: "m".into(),
@@ -514,7 +515,8 @@ fn a_read_in_a_loop_that_runs_code_is_late() {
         left: Box::new(Expr::LocalGet(t)),
         right: Box::new(Expr::LocalGet(A)),
     };
-    let lets = Stmt::Let { lexical: false,
+    let lets = Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: t,
         name: "t".into(),

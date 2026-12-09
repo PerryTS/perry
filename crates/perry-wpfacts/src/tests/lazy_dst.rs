@@ -18,19 +18,24 @@ const T_DOM: &str = include_str!("host_surface/t-dom.json");
 /// (no `returns`, no `result`), and a `ping(cb)` method that calls its
 /// argument (no call runs when the argument is not passed).
 fn provider() -> &'static str {
-    let at = T_DOM.find(r#"{"key":"addEventListener""#).expect("addEventListener member");
+    let at = T_DOM
+        .find(r#"{"key":"addEventListener""#)
+        .expect("addEventListener member");
     let extra = r#"{"key":"onpong","kind":"accessor","attributes":6,"get":{"entry":{"operation":"kGet_onpong"},"effects":[{"returns":{"prim":["null"]}}],"throws":[]},"set":{"entry":{"operation":"kSet_onpong"},"args":[{"idl":"any"}],"effects":[{"calls":{"callee":{"root":{"arg":0}},"this":{"slot":{"root":"this"}},"args":[]}}],"throws":[]}},{"key":"ping","kind":"method","attributes":7,"length":1,"entry":{"operation":"kOp_ping"},"args":[{"name":"cb","idl":"any"}],"effects":[{"calls":{"callee":{"root":{"arg":0}},"this":{"slot":{"root":"this"}},"args":[]}}],"throws":[]},"#;
     Box::leak(format!("{}{extra}{}", &T_DOM[..at], &T_DOM[at..]).into_boxed_str())
 }
 
 fn host() -> crate::host::table::Installed {
-    let host = crate::host::load(&[("t-dom.json", provider())], "macos").expect("the test provider loads");
+    let host =
+        crate::host::load(&[("t-dom.json", provider())], "macos").expect("the test provider loads");
     crate::host::table::install(Some(host))
 }
 
 fn solved(src: &str, off: bool) -> Model {
     let _h = host();
-    let ast = Box::leak(Box::new(perry_parser::parse_typescript(src, "t.ts").unwrap()));
+    let ast = Box::leak(Box::new(
+        perry_parser::parse_typescript(src, "t.ts").unwrap(),
+    ));
     let hir = Box::leak(Box::new(perry_hir::lower_module(ast, "t", "t.ts").unwrap()));
     let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, false);
     g.m.max_work = 50_000_000;
@@ -83,16 +88,26 @@ fn unreached_results_make_no_node() {
     let on = solved(&program(n), false);
     let off = solved(&program(n), true);
     let (r_on, r_off) = (count(&on, "recv-call-ret"), count(&off, "recv-call-ret"));
-    assert!(r_on + n <= r_off, "a setter declaring no result shares the no-value source: {r_on} on, {r_off} off");
+    assert!(
+        r_on + n <= r_off,
+        "a setter declaring no result shares the no-value source: {r_on} on, {r_off} off"
+    );
     let (c_on, c_off) = (count(&on, "cb-ret"), count(&off, "cb-ret"));
-    assert!(c_on + n <= c_off, "an unpassed callback's result no operand names is not made: {c_on} on, {c_off} off");
+    assert!(
+        c_on + n <= c_off,
+        "an unpassed callback's result no operand names is not made: {c_on} on, {c_off} off"
+    );
     assert_eq!(count(&on, "no-value"), 1, "one no-value source");
 }
 
 #[test]
 fn stores_without_a_proxy_make_no_chain_set_nodes() {
     let m = solved(&program(4), false);
-    assert_eq!(count(&m, "chain-set-value") + count(&m, "chain-set-throw"), 0, "no Proxy on any chain");
+    assert_eq!(
+        count(&m, "chain-set-value") + count(&m, "chain-set-throw"),
+        0,
+        "no Proxy on any chain"
+    );
     assert!(!m.chain_set_nodes.is_empty(), "the stores were seen");
 }
 
@@ -100,9 +115,15 @@ fn stores_without_a_proxy_make_no_chain_set_nodes() {
 fn sabotage_lazydst_makes_the_helpers_up_front() {
     let n = 12;
     let m = solved(&program(n), true);
-    assert!(count(&m, "recv-call-ret") >= n, "a result node per setter call ({n})");
+    assert!(
+        count(&m, "recv-call-ret") >= n,
+        "a result node per setter call ({n})"
+    );
     assert!(count(&m, "cb-ret") >= n, "a cb-ret node per ping run ({n})");
-    assert!(count(&m, "chain-set-value") >= 1, "chain store nodes up front");
+    assert!(
+        count(&m, "chain-set-value") >= 1,
+        "chain store nodes up front"
+    );
 }
 
 /// Facts of a program with unread declared results, unpassed callbacks,
@@ -131,9 +152,15 @@ fn facts_lines(off: bool) -> (Vec<String>, usize) {
         console.log(mk(1), seen.length, trapped.length, o.x, q.y);
     "#;
     let _h = host();
-    let cfg = crate::FactsConfig { sabotage: off.then(|| "lazydst".to_string()), ..Default::default() };
+    let cfg = crate::FactsConfig {
+        sabotage: off.then(|| "lazydst".to_string()),
+        ..Default::default()
+    };
     let dump = super::facts_with(src, cfg).dump_text();
-    let stats = dump.lines().find(|l| l.starts_with("# stats ")).expect("a stats line");
+    let stats = dump
+        .lines()
+        .find(|l| l.starts_with("# stats "))
+        .expect("a stats line");
     let nodes = stats
         .split_whitespace()
         .find_map(|w| w.strip_prefix("nodes="))
@@ -141,7 +168,11 @@ fn facts_lines(off: bool) -> (Vec<String>, usize) {
         .expect("a node count");
     let mut lines: Vec<String> = dump
         .lines()
-        .filter(|l| !["# stats ", "# sabotage ", "# roots "].iter().any(|p| l.starts_with(p)))
+        .filter(|l| {
+            !["# stats ", "# sabotage ", "# roots "]
+                .iter()
+                .any(|p| l.starts_with(p))
+        })
         .map(str::to_string)
         .collect();
     lines.sort();
@@ -156,7 +187,10 @@ fn facts_are_unchanged_by_lazy_destinations() {
     let (off, off_nodes) = facts_lines(true);
     assert!(on.len() > 10, "the dump has facts:\n{}", on.join("\n"));
     assert_eq!(on, off, "R-LAZY-DST changes no fact");
-    assert!(on_nodes < off_nodes, "lazy destinations: {on_nodes} nodes on, {off_nodes} off");
+    assert!(
+        on_nodes < off_nodes,
+        "lazy destinations: {on_nodes} nodes on, {off_nodes} off"
+    );
 }
 
 /// The value stored through a receiver whose chain holds a Proxy reaches the
@@ -175,7 +209,9 @@ fn a_store_reaches_the_proxy_set_trap() {
         "#,
         false,
     );
-    let made: Vec<usize> = (0..m.nodes.len()).filter(|&n| m.labels[n] == "chain-set-value").collect();
+    let made: Vec<usize> = (0..m.nodes.len())
+        .filter(|&n| m.labels[n] == "chain-set-value")
+        .collect();
     assert!(!made.is_empty(), "made at the Proxy");
     assert!(
         made.iter().any(|&v| !m.nodes[v].pts.is_empty()),

@@ -32,7 +32,9 @@ fn reads(pf: &ProgramFacts, key: &str) -> Vec<String> {
 }
 
 fn proven(v: &[String]) -> bool {
-    !v.is_empty() && v.iter().all(|v| v.starts_with("T0Mono") || v.starts_with("T0Set"))
+    !v.is_empty()
+        && v.iter()
+            .all(|v| v.starts_with("T0Mono") || v.starts_with("T0Set"))
 }
 
 const CLS: &str = "class P { k = 1; j = 3; }\nclass Q { k = 2; j = 4; }\nconst p = new P();\n";
@@ -94,5 +96,8 @@ fn primb1_arguments_of_bound_target_sees_every_argument() {
         "{CLS}function h(this: any): number {{ return arguments[1].k; }}\nconst g: any = h.bind(null, p);\nconsole.log(g(new Q()));\n"
     );
     let v = reads(&one(&src), "k");
-    assert!(v.iter().any(|v| v.contains("Q")), "arguments[1] is Q: {v:?}");
+    assert!(
+        v.iter().any(|v| v.contains("Q")),
+        "arguments[1] is Q: {v:?}"
+    );
 }

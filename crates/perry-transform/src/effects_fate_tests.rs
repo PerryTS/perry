@@ -151,7 +151,8 @@ fn eq(l: Expr, r: Expr) -> Expr {
 }
 
 fn let_(id: u32, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("l{id}"),
@@ -1131,7 +1132,11 @@ fn framecl_a_parameter_only_called_is_dropped() {
 /// Through a never-written copy `let g = fn; g(x)` too.
 #[test]
 fn framecl_a_called_copy_is_dropped() {
-    let f1 = func(1, &[10], vec![let_(12, lg(10)), Stmt::Expr(call(lg(12), vec![]))]);
+    let f1 = func(
+        1,
+        &[10],
+        vec![let_(12, lg(10)), Stmt::Expr(call(lg(12), vec![]))],
+    );
     let f = fates(&[f1], &TestProof::default());
     assert!(f.of_fn(1).unwrap().params[0].proven_dropped());
 }
@@ -1142,9 +1147,16 @@ fn framecl_s1_s2_called_and_stored_keeps() {
     let f1 = func(
         1,
         &[10, 20],
-        vec![Stmt::Expr(call(lg(10), vec![])), Stmt::Expr(set(lg(20), "cb", lg(10)))],
+        vec![
+            Stmt::Expr(call(lg(10), vec![])),
+            Stmt::Expr(set(lg(20), "cb", lg(10))),
+        ],
     );
-    let f2 = func(2, &[10], vec![Stmt::Expr(call(lg(10), vec![])), push(lg(10))]);
+    let f2 = func(
+        2,
+        &[10],
+        vec![Stmt::Expr(call(lg(10), vec![])), push(lg(10))],
+    );
     let f = fates(&[f1, f2], &TestProof::default());
     assert_eq!(fate(&f, 1, 0), Fate::Kept);
     assert_eq!(fate(&f, 2, 0), Fate::Kept);
@@ -1153,7 +1165,11 @@ fn framecl_s1_s2_called_and_stored_keeps() {
 /// s3: called, then returned: not dropped.
 #[test]
 fn framecl_s3_called_and_returned_is_no_drop() {
-    let f1 = func(1, &[10], vec![Stmt::Expr(call(lg(10), vec![])), ret(lg(10))]);
+    let f1 = func(
+        1,
+        &[10],
+        vec![Stmt::Expr(call(lg(10), vec![])), ret(lg(10))],
+    );
     let f = fates(&[f1], &TestProof::default());
     assert_eq!(fate(&f, 1, 0), Fate::Returned);
 }
@@ -1174,10 +1190,26 @@ fn framecl_s5_async_callee_keeps() {
 /// (a member read of the function the proof does not answer).
 #[test]
 fn framecl_s6_s7_s12_member_uses_keep() {
-    let b = func(1, &[10], vec![Stmt::Expr(call(get(lg(10), "bind"), vec![lg(900)]))]);
-    let c = func(2, &[10], vec![Stmt::Expr(call(get(lg(10), "call"), vec![lg(900)]))]);
-    let k = func(3, &[10], vec![Stmt::Expr(set(lg(10), "k", Expr::Number(1.0)))]);
-    let n = func(4, &[10], vec![Stmt::Expr(call(lg(10), vec![])), ret(get(lg(10), "name"))]);
+    let b = func(
+        1,
+        &[10],
+        vec![Stmt::Expr(call(get(lg(10), "bind"), vec![lg(900)]))],
+    );
+    let c = func(
+        2,
+        &[10],
+        vec![Stmt::Expr(call(get(lg(10), "call"), vec![lg(900)]))],
+    );
+    let k = func(
+        3,
+        &[10],
+        vec![Stmt::Expr(set(lg(10), "k", Expr::Number(1.0)))],
+    );
+    let n = func(
+        4,
+        &[10],
+        vec![Stmt::Expr(call(lg(10), vec![])), ret(get(lg(10), "name"))],
+    );
     let f = fates(&[b, c, k, n], &TestProof::default());
     for id in 1..=4 {
         assert_eq!(fate(&f, id, 0), Fate::Kept, "body {id}");
@@ -1187,7 +1219,11 @@ fn framecl_s6_s7_s12_member_uses_keep() {
 /// s9: `throw fn` keeps.
 #[test]
 fn framecl_s9_throw_keeps() {
-    let f1 = func(1, &[10], vec![Stmt::Expr(call(lg(10), vec![])), Stmt::Throw(lg(10))]);
+    let f1 = func(
+        1,
+        &[10],
+        vec![Stmt::Expr(call(lg(10), vec![])), Stmt::Throw(lg(10))],
+    );
     let f = fates(&[f1], &TestProof::default());
     assert_eq!(fate(&f, 1, 0), Fate::Kept);
 }
@@ -1199,7 +1235,11 @@ fn framecl_captured_by_a_closure_keeps() {
     if let Expr::Closure { captures, .. } = &mut c {
         captures.push(10);
     }
-    let f1 = func(1, &[10], vec![Stmt::Expr(call(lg(10), vec![])), Stmt::Expr(c)]);
+    let f1 = func(
+        1,
+        &[10],
+        vec![Stmt::Expr(call(lg(10), vec![])), Stmt::Expr(c)],
+    );
     let f = fates(&[f1], &TestProof::default());
     assert_eq!(fate(&f, 1, 0), Fate::Kept);
 }
@@ -1210,23 +1250,37 @@ fn framecl_captured_by_a_closure_keeps() {
 #[test]
 fn framecl_s15_pass_on_and_recursion() {
     let each = func(2, &[20], vec![Stmt::Expr(call(lg(20), vec![]))]);
-    let outer = func(1, &[10], vec![Stmt::Expr(call(Expr::FuncRef(2), vec![lg(10)]))]);
+    let outer = func(
+        1,
+        &[10],
+        vec![Stmt::Expr(call(Expr::FuncRef(2), vec![lg(10)]))],
+    );
     let f = fates(&[outer.clone(), each.clone()], &TestProof::default());
     assert!(f.of_fn(1).unwrap().params[0].proven_dropped());
     // even/odd: each calls fn and hands it to the other.
     let even = func(
         3,
         &[30],
-        vec![Stmt::Expr(call(lg(30), vec![])), Stmt::Expr(call(Expr::FuncRef(4), vec![lg(30)]))],
+        vec![
+            Stmt::Expr(call(lg(30), vec![])),
+            Stmt::Expr(call(Expr::FuncRef(4), vec![lg(30)])),
+        ],
     );
-    let odd = func(4, &[40], vec![Stmt::Expr(call(Expr::FuncRef(3), vec![lg(40)]))]);
+    let odd = func(
+        4,
+        &[40],
+        vec![Stmt::Expr(call(Expr::FuncRef(3), vec![lg(40)]))],
+    );
     let f = fates(&[even.clone(), odd], &TestProof::default());
     assert!(f.of_fn(3).unwrap().params[0].proven_dropped());
     assert!(f.of_fn(4).unwrap().params[0].proven_dropped());
     let odd_keeps = func(
         4,
         &[40],
-        vec![Stmt::Expr(call(Expr::FuncRef(3), vec![lg(40)])), push(lg(40))],
+        vec![
+            Stmt::Expr(call(Expr::FuncRef(3), vec![lg(40)])),
+            push(lg(40)),
+        ],
     );
     let f = fates(&[even, odd_keeps], &TestProof::default());
     assert_eq!(fate(&f, 3, 0), Fate::Kept);
@@ -1241,8 +1295,14 @@ fn framecl_seeded_builtin_and_folded_call() {
     const KEEPS: FnKey = DROPS | 1;
     let seeds = || {
         vec![
-            (DROPS, FnFates::declared(vec![ParamFate::DROPPED], ParamFate::KEPT, ParamFate::KEPT)),
-            (KEEPS, FnFates::declared(vec![ParamFate::KEPT], ParamFate::KEPT, ParamFate::KEPT)),
+            (
+                DROPS,
+                FnFates::declared(vec![ParamFate::DROPPED], ParamFate::KEPT, ParamFate::KEPT),
+            ),
+            (
+                KEEPS,
+                FnFates::declared(vec![ParamFate::KEPT], ParamFate::KEPT, ParamFate::KEPT),
+            ),
         ]
     };
     let for_each = |cb: Expr| Expr::ArrayForEach {
@@ -1298,7 +1358,11 @@ fn framecl_units_keep_their_ids_apart() {
     }
     // unit 0, body 1: `useIt(fn) { Lib.each(fn) }`; unit 1, body 1: `each(fn) { fn() }`;
     // unit 1, body 2: `keep(fn) { kept.push(fn) }`.
-    let use_it = func(1, &[10], vec![Stmt::Expr(call(get(lg(900), "each"), vec![lg(10)]))]);
+    let use_it = func(
+        1,
+        &[10],
+        vec![Stmt::Expr(call(get(lg(900), "each"), vec![lg(10)]))],
+    );
     let each = func(1, &[10], vec![Stmt::Expr(call(lg(10), vec![]))]);
     let keep = func(2, &[10], vec![push(lg(10))]);
     let units = vec![

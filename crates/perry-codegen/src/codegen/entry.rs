@@ -155,12 +155,8 @@ pub(super) fn compile_module_entry(
     // with per-agent module state: a browser Script entry with no dependency
     // modules, started by its host once per worker agent through the browser
     // entry, never Perry's worker entry ABI.
-    let native_worker_image = is_native_worker_image(
-        llmod,
-        hir,
-        is_entry,
-        non_entry_module_prefixes.is_empty(),
-    );
+    let native_worker_image =
+        is_native_worker_image(llmod, hir, is_entry, non_entry_module_prefixes.is_empty());
     if browser_eval {
         anyhow::ensure!(
             cfg!(feature = "native-frontend-host"),
@@ -581,7 +577,11 @@ pub(super) fn compile_module_entry(
         };
         llmod.add_raw_global(format!(
             "@{layout_image} = {} constant {{ i32, i32, i32, i32, ptr }} {}, align 8",
-            if is_dylib && !dynamic_layouts { "" } else { "private" },
+            if is_dylib && !dynamic_layouts {
+                ""
+            } else {
+                "private"
+            },
             crate::layout_ordinals::current_plan().image_initializer()
         ));
         let layout_image_ref = format!("@{layout_image}");
@@ -596,7 +596,10 @@ pub(super) fn compile_module_entry(
                     .map_err(|error| anyhow::anyhow!("runtime layouts: {error}"))?
             }
             None => {
-                crate::codegen::realm_image::layouts::define_unreached_runtime_layouts(llmod, |_| false);
+                crate::codegen::realm_image::layouts::define_unreached_runtime_layouts(
+                    llmod,
+                    |_| false,
+                );
                 Vec::new()
             }
         };

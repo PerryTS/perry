@@ -16,7 +16,14 @@ pub(super) fn array_from(m: &mut Model, call: CallId, name: &str) {
         let it = iterate(m, call, vals);
         m.edge(it, fa);
         let ek = m.elem_key();
-        m.cons(vals, Cons::Load { key: ek, dst: fa, region: m.thrown });
+        m.cons(
+            vals,
+            Cons::Load {
+                key: ek,
+                dst: fa,
+                region: m.thrown,
+            },
+        );
     }
     // A map function is called with each element.
     if let Some(f) = arg(m, call, 1) {

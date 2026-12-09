@@ -37,7 +37,9 @@ impl Model {
                 self.atoms[key as usize].clone(),
                 dst
             ),
-            Cons::Load { key, dst, .. } => format!("Load key={:?} dst={:?}", self.packet_key(key), dst),
+            Cons::Load { key, dst, .. } => {
+                format!("Load key={:?} dst={:?}", self.packet_key(key), dst)
+            }
             Cons::OwnValues { dst, .. } => format!("OwnValues dst={:?}", dst),
             Cons::MapEntryAt { value, dst } => format!("MapEntryAt value={value} dst={dst:?}"),
             Cons::OwnKeys { dst } => format!("OwnKeys dst={:?}", dst),
@@ -47,10 +49,20 @@ impl Model {
             Cons::IndexHoleIn { key } => format!("IndexHoleIn {key}"),
             Cons::IndexKept => format!("IndexKept"),
             Cons::Identity { route } => format!("Identity route={}", route.name()),
-            Cons::SameObject { left, right, dst, same_binding, primitives } => format!("SameObject {left} {right} {dst} {same_binding} {primitives}"),
+            Cons::SameObject {
+                left,
+                right,
+                dst,
+                same_binding,
+                primitives,
+            } => format!("SameObject {left} {right} {dst} {same_binding} {primitives}"),
             Cons::GreaterThan { left, right, dst } => format!("GreaterThan {left} {right} {dst}"),
             Cons::IntegerEqual { value, dst } => format!("IntegerEqual {value} {dst}"),
-            Cons::ProxyArmTarget { owner, index, proxy } => format!("ProxyArmTarget {owner} {index} {proxy}"),
+            Cons::ProxyArmTarget {
+                owner,
+                index,
+                proxy,
+            } => format!("ProxyArmTarget {owner} {index} {proxy}"),
             Cons::DeclaredArm { index, kind, dst } => format!("DeclaredArm {index} {kind:?} {dst}"),
             Cons::Detached => format!("Detached"),
             Cons::WalkLive => format!("WalkLive"),
@@ -193,12 +205,16 @@ impl Model {
             Cons::CallableValues { dst } => format!("CallableValues dst={dst:?}"),
             Cons::StackOverride { dst } => format!("StackOverride dst={dst:?}"),
             Cons::NotObjectProto { dst } => format!("NotObjectProto dst={:?}", dst),
-            Cons::NotInstance { ns, hook, dst } => format!("NotInstance ns={ns:?} hook={:?} dst={:?}", hook, dst),
+            Cons::NotInstance { ns, hook, dst } => {
+                format!("NotInstance ns={ns:?} hook={:?} dst={:?}", hook, dst)
+            }
             Cons::NotBuffer { shared, dst } => {
                 format!("NotBuffer shared={shared} dst={:?}", dst)
             }
             Cons::Objects { dst } => format!("Objects dst={:?}", dst),
-            Cons::TypeofObject { function, dst } => format!("TypeofObject function={function} dst={:?}", dst),
+            Cons::TypeofObject { function, dst } => {
+                format!("TypeofObject function={function} dst={:?}", dst)
+            }
             Cons::Brand { proto, dst } => format!("Brand proto={proto:?} dst={:?}", dst),
             Cons::Hard { kind, reason } => format!(
                 "Hard kind={:?} reason={:?}",
@@ -339,7 +355,12 @@ impl Model {
                 self.packet_key(key),
                 act
             ),
-            Cons::ReflectRecv { target, idx, dst, region } => {
+            Cons::ReflectRecv {
+                target,
+                idx,
+                dst,
+                region,
+            } => {
                 format!("ReflectRecv target={target} idx={idx} dst={dst} region={region}")
             }
             Cons::SuperFrom { recv, key, act } => format!(
@@ -474,7 +495,9 @@ impl Model {
                     self.packet_shape(shape)
                 )
             }
-            Cons::IdxOwnKey { obj, dst, shape, .. } => format!(
+            Cons::IdxOwnKey {
+                obj, dst, shape, ..
+            } => format!(
                 "IdxOwnKey obj={:?} dst={:?} shape={:?}",
                 self.packet_token(obj, packet),
                 dst,

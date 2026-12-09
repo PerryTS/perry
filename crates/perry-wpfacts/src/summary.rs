@@ -477,7 +477,9 @@ pub(crate) fn free_births(s: &Summary) -> Vec<u8> {
     }
     let mut st = vec![RUN_FREE; n];
     for (h, c) in &s.cons {
-        let Cons::BirthField { src, .. } = *c else { continue };
+        let Cons::BirthField { src, .. } = *c else {
+            continue;
+        };
         let Some(h) = ix(*h) else { continue };
         st[h] = match ix(src) {
             _ if st[h] == 0 => 0,

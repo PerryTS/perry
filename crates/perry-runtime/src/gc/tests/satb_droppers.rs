@@ -60,13 +60,8 @@ unsafe fn cut_shift(h: usize, _x: u64) {
 }
 unsafe fn cut_copy_within(h: usize, _x: u64) {
     // [N, x, N].copyWithin(1, 2): x is overwritten by the last element.
-    let _ = crate::array::js_array_copy_within(
-        h as *mut crate::array::ArrayHeader,
-        1.0,
-        2.0,
-        0,
-        0.0,
-    );
+    let _ =
+        crate::array::js_array_copy_within(h as *mut crate::array::ArrayHeader, 1.0, 2.0, 0, 0.0);
 }
 unsafe fn make_map(x: u64) -> usize {
     let (map, _, _) = alloc_old_test_map(8);
@@ -74,7 +69,10 @@ unsafe fn make_map(x: u64) -> usize {
     map as usize
 }
 unsafe fn cut_map_delete(h: usize, _x: u64) {
-    assert_eq!(crate::map::js_map_delete(h as *mut crate::map::MapHeader, KEY), 1);
+    assert_eq!(
+        crate::map::js_map_delete(h as *mut crate::map::MapHeader, KEY),
+        1
+    );
 }
 unsafe fn cut_map_clear(h: usize, _x: u64) {
     crate::map::js_map_clear(h as *mut crate::map::MapHeader);
@@ -85,7 +83,10 @@ unsafe fn make_set(x: u64) -> usize {
     set as usize
 }
 unsafe fn cut_set_delete(h: usize, x: u64) {
-    assert_eq!(crate::set::js_set_delete(h as *mut crate::set::SetHeader, f64::from_bits(x)), 1);
+    assert_eq!(
+        crate::set::js_set_delete(h as *mut crate::set::SetHeader, f64::from_bits(x)),
+        1
+    );
 }
 unsafe fn cut_set_clear(h: usize, _x: u64) {
     crate::set::js_set_clear(h as *mut crate::set::SetHeader);
@@ -110,9 +111,20 @@ unsafe fn make_shaped(x: u64) -> usize {
     }
     crate::gc::layout_init_pointer_free(obj as *mut u8);
     crate::object::shapes::birth_publish_object_shape(obj, 2);
-    crate::object::js_object_set_field_by_name(obj, delete_key("sdel_a") as *mut _, f64::from_bits(x));
-    crate::object::js_object_set_field_by_name(obj, delete_key("sdel_b") as *mut _, f64::from_bits(NUMBER));
-    assert!(!crate::arena::pointer_in_nursery(obj as usize), "premise: old");
+    crate::object::js_object_set_field_by_name(
+        obj,
+        delete_key("sdel_a") as *mut _,
+        f64::from_bits(x),
+    );
+    crate::object::js_object_set_field_by_name(
+        obj,
+        delete_key("sdel_b") as *mut _,
+        f64::from_bits(NUMBER),
+    );
+    assert!(
+        !crate::arena::pointer_in_nursery(obj as usize),
+        "premise: old"
+    );
     obj as usize
 }
 unsafe fn cut_property_delete(h: usize, _x: u64) {
@@ -150,7 +162,11 @@ unsafe fn make_weakmap(x: u64) -> usize {
     WEAK_KEY.with(|c| c.set(k));
     let map = crate::weakref::js_weakmap_new();
     let map_bits = ptr_bits(map as usize);
-    let _ = crate::weakref::js_weakmap_set(f64::from_bits(map_bits), f64::from_bits(k), f64::from_bits(x));
+    let _ = crate::weakref::js_weakmap_set(
+        f64::from_bits(map_bits),
+        f64::from_bits(k),
+        f64::from_bits(x),
+    );
     map as usize
 }
 unsafe fn cut_weakmap_delete(h: usize, _x: u64) {
@@ -167,19 +183,71 @@ unsafe fn cut_weakmap_replace(h: usize, _x: u64) {
 }
 
 const DROPPERS: &[Dropper] = &[
-    Dropper { name: "array pop", make: make_array_last, cut: cut_pop },
-    Dropper { name: "array length = 1", make: make_array_last, cut: cut_length },
-    Dropper { name: "array length = 0", make: make_array_middle, cut: cut_length_zero },
-    Dropper { name: "array shift", make: make_array_first, cut: cut_shift },
-    Dropper { name: "array copyWithin", make: make_array_middle, cut: cut_copy_within },
-    Dropper { name: "Map delete", make: make_map, cut: cut_map_delete },
-    Dropper { name: "Map clear", make: make_map, cut: cut_map_clear },
-    Dropper { name: "Set delete", make: make_set, cut: cut_set_delete },
-    Dropper { name: "Set clear", make: make_set, cut: cut_set_clear },
-    Dropper { name: "property delete", make: make_shaped, cut: cut_property_delete },
-    Dropper { name: "numeric store site", make: make_shaped, cut: cut_numeric_store_site },
-    Dropper { name: "WeakMap delete", make: make_weakmap, cut: cut_weakmap_delete },
-    Dropper { name: "WeakMap value replace", make: make_weakmap, cut: cut_weakmap_replace },
+    Dropper {
+        name: "array pop",
+        make: make_array_last,
+        cut: cut_pop,
+    },
+    Dropper {
+        name: "array length = 1",
+        make: make_array_last,
+        cut: cut_length,
+    },
+    Dropper {
+        name: "array length = 0",
+        make: make_array_middle,
+        cut: cut_length_zero,
+    },
+    Dropper {
+        name: "array shift",
+        make: make_array_first,
+        cut: cut_shift,
+    },
+    Dropper {
+        name: "array copyWithin",
+        make: make_array_middle,
+        cut: cut_copy_within,
+    },
+    Dropper {
+        name: "Map delete",
+        make: make_map,
+        cut: cut_map_delete,
+    },
+    Dropper {
+        name: "Map clear",
+        make: make_map,
+        cut: cut_map_clear,
+    },
+    Dropper {
+        name: "Set delete",
+        make: make_set,
+        cut: cut_set_delete,
+    },
+    Dropper {
+        name: "Set clear",
+        make: make_set,
+        cut: cut_set_clear,
+    },
+    Dropper {
+        name: "property delete",
+        make: make_shaped,
+        cut: cut_property_delete,
+    },
+    Dropper {
+        name: "numeric store site",
+        make: make_shaped,
+        cut: cut_numeric_store_site,
+    },
+    Dropper {
+        name: "WeakMap delete",
+        make: make_weakmap,
+        cut: cut_weakmap_delete,
+    },
+    Dropper {
+        name: "WeakMap value replace",
+        make: make_weakmap,
+        cut: cut_weakmap_replace,
+    },
 ];
 
 /// (x kept, verifier missing edges) for one dropper.
@@ -226,7 +294,10 @@ fn drop_during_mark(dropper: &'static Dropper, sabotaged: bool) -> (bool, usize)
             state.step(GcWorkBudget::bounded(1));
         }
         let name = dropper.name;
-        assert!(window, "{name}: premise: `a` is traced while the holder is still white");
+        assert!(
+            window,
+            "{name}: premise: `a` is traced while the holder is still white"
+        );
         assert!(!is_marked(x as usize), "{name}: premise: `x` is white");
         assert!(satb_marking());
 
@@ -262,7 +333,11 @@ fn drop_during_mark(dropper: &'static Dropper, sabotaged: bool) -> (bool, usize)
 fn every_dropper_logs_the_reference_it_drops() {
     for dropper in DROPPERS {
         let (kept, missing) = drop_during_mark(dropper, false);
-        assert!(kept, "{}: the SATB log must keep the moved object", dropper.name);
+        assert!(
+            kept,
+            "{}: the SATB log must keep the moved object",
+            dropper.name
+        );
         assert_eq!(missing, 0, "{}", dropper.name);
     }
 }
@@ -271,7 +346,15 @@ fn every_dropper_logs_the_reference_it_drops() {
 fn every_dropper_with_the_log_sabotaged_loses_the_object() {
     for dropper in DROPPERS {
         let (kept, missing) = drop_during_mark(dropper, true);
-        assert!(!kept, "{}: with the log dropped nothing else keeps x", dropper.name);
-        assert!(missing > 0, "{}: the mark verifier must report the edge", dropper.name);
+        assert!(
+            !kept,
+            "{}: with the log dropped nothing else keeps x",
+            dropper.name
+        );
+        assert!(
+            missing > 0,
+            "{}: the mark verifier must report the edge",
+            dropper.name
+        );
     }
 }

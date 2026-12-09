@@ -122,9 +122,7 @@ fn chw4_keep_sunk_class_escapes() {
 #[test]
 fn chw4_keep_set_prototype_of_unknown_escapes() {
     let pf = run(
-        &format!(
-            "{VALUE_EXTENDS}\nObject.setPrototypeOf(A, unknown.p);"
-        ),
+        &format!("{VALUE_EXTENDS}\nObject.setPrototypeOf(A, unknown.p);"),
         "A",
     );
     assert!(
@@ -137,10 +135,7 @@ fn chw4_keep_set_prototype_of_unknown_escapes() {
 /// KEEP: a parent value unknown code supplies is ⊤ on the chain.
 #[test]
 fn chw4_keep_unknown_parent_escapes() {
-    let pf = run(
-        "const P: any = unknown.p;\nclass A extends P {}",
-        "A",
-    );
+    let pf = run("const P: any = unknown.p;\nclass A extends P {}", "A");
     assert!(
         matches!(probe_call(&pf), Verdict::No(_)),
         "{}",

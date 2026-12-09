@@ -151,7 +151,15 @@ pub unsafe fn attach_http_transport<T>(
     payload: T,
     bytes: usize,
 ) -> bool {
-    unsafe { attach_with(value, family, payload, bytes, js_perry_payload_attach_http_transport) }
+    unsafe {
+        attach_with(
+            value,
+            family,
+            payload,
+            bytes,
+            js_perry_payload_attach_http_transport,
+        )
+    }
 }
 
 unsafe fn attach_with<T>(

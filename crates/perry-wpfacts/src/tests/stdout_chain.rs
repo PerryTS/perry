@@ -28,12 +28,18 @@ fn absent_stream_member_reads_undefined_and_its_call_throws() {
     let pf = facts(SRC);
     for f in ["a", "b"] {
         let v = field(tmpl(&pf, "R"), f).kind.clone();
-        assert!(!v.top && v.funcs == 0 && v.objs.is_empty() && v.builtin_objs == 0, "{f}: {v:?}");
+        assert!(
+            !v.top && v.funcs == 0 && v.objs.is_empty() && v.builtin_objs == 0,
+            "{f}: {v:?}"
+        );
         assert_eq!(v.prims, prim::UNDEF, "{f}: {v:?}");
     }
     for f in ["c", "d"] {
         let v = field(tmpl(&pf, "R"), f).kind.clone();
-        assert!(!v.top && v.funcs == 0 && v.objs.is_empty() && v.prims == prim::NUM, "{f}: {v:?}");
+        assert!(
+            !v.top && v.funcs == 0 && v.objs.is_empty() && v.prims == prim::NUM,
+            "{f}: {v:?}"
+        );
     }
 }
 
@@ -41,7 +47,13 @@ fn absent_stream_member_reads_undefined_and_its_call_throws() {
 fn a_key_of_one_layout_reads_its_value_or_undefined() {
     let pf = facts(SRC);
     let tty = field(tmpl(&pf, "T"), "tty").kind.clone();
-    assert!(!tty.top && tty.prims & prim::UNDEF != 0 && tty.prims & prim::TRUE != 0, "{tty:?}");
+    assert!(
+        !tty.top && tty.prims & prim::UNDEF != 0 && tty.prims & prim::TRUE != 0,
+        "{tty:?}"
+    );
     let cols = field(tmpl(&pf, "T"), "cols").kind.clone();
-    assert!(!cols.top && cols.prims == prim::UNDEF | prim::NUM, "{cols:?}");
+    assert!(
+        !cols.top && cols.prims == prim::UNDEF | prim::NUM,
+        "{cols:?}"
+    );
 }

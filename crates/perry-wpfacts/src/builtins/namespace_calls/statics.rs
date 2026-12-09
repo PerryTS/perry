@@ -61,7 +61,10 @@ pub(crate) fn process_listener_registered(m: &mut Model, call: CallId) {
     // The event name: a constant first argument (`Model::call_lit`, its
     // ToString), else any event.
     let event = match c.spread.is_empty() {
-        true => m.call_lit.get(&call).map(|&a| m.atoms[a as usize].to_string()),
+        true => m
+            .call_lit
+            .get(&call)
+            .map(|&a| m.atoms[a as usize].to_string()),
         false => None,
     };
     let args = process_host_args(m, call, event.as_deref());
@@ -191,7 +194,15 @@ fn process_emitter(m: &mut Model, name: &str, call: CallId, event_may_be_error: 
     }
     let p = m.tok(TokKind::Builtin(BuiltinNs::Process));
     // Its listeners are the runtime's registry (`PROCESS_EMITTER`), no `_events`.
-    native_protocol::event_emitter_method(m, p, ThisArg::Undef, event_may_be_error, false, name, call)
+    native_protocol::event_emitter_method(
+        m,
+        p,
+        ThisArg::Undef,
+        event_may_be_error,
+        false,
+        name,
+        call,
+    )
 }
 
 /// The declaration of what a call of the process object's own method `name`
@@ -423,7 +434,13 @@ pub(in crate::builtins) fn ns_method_inner(
                 .flatten();
             host_call(m, ns, n, n, call, |m| match declared {
                 Some(e) => effects::run_function(m, e, call),
-                None => unknown_method_proto(m, call, &format!("argument of host {ns:?}.{n}"), None, true),
+                None => unknown_method_proto(
+                    m,
+                    call,
+                    &format!("argument of host {ns:?}.{n}"),
+                    None,
+                    true,
+                ),
             })
         }
         (BuiltinNs::Other, "setTimeout" | "setInterval" | "setImmediate" | "queueMicrotask") => {
@@ -574,7 +591,13 @@ pub(in crate::builtins) fn ns_method_inner(
             // Own enumerable values only (EnumerableOwnProperties): no
             // inherited member is among them.
             if let Some(o) = arg(m, call, 0) {
-                m.cons(o, Cons::OwnValues { dst: fa, region: m.thrown });
+                m.cons(
+                    o,
+                    Cons::OwnValues {
+                        dst: fa,
+                        region: m.thrown,
+                    },
+                );
             }
             m.add_prim(fa, prim::STR);
             ret_tok(m, call, arr);
@@ -596,7 +619,13 @@ pub(in crate::builtins) fn ns_method_inner(
                 let k0 = m.index_slot(pair, 0);
                 m.edge(ks, k0);
                 let vs = m.node_l("ownvalues");
-                m.cons(o, Cons::OwnValues { dst: vs, region: m.thrown });
+                m.cons(
+                    o,
+                    Cons::OwnValues {
+                        dst: vs,
+                        region: m.thrown,
+                    },
+                );
                 let v1 = m.index_slot(pair, 1);
                 m.edge(vs, v1);
                 m.add_tok(fa, pair);
@@ -737,7 +766,14 @@ pub(in crate::builtins) fn ns_method_inner(
             }
             let ek = m.elem_key();
             for &s in &c.spread {
-                m.cons(s, Cons::Load { key: ek, dst: subs, region: m.thrown });
+                m.cons(
+                    s,
+                    Cons::Load {
+                        key: ek,
+                        dst: subs,
+                        region: m.thrown,
+                    },
+                );
                 if c.args.is_empty() {
                     m.cons(
                         s,

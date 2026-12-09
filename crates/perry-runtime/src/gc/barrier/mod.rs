@@ -1070,13 +1070,27 @@ pub(in crate::gc) fn old_arena_slot_unrecorded(
     rs: *mut u64,
 ) {
     if !super::policy::gc_trace_known_off() {
-        return old_arena_slot_unrecorded_general(parent_addr, slot_addr, child_addr, base, words, rs);
+        return old_arena_slot_unrecorded_general(
+            parent_addr,
+            slot_addr,
+            child_addr,
+            base,
+            words,
+            rs,
+        );
     }
     match crate::arena::classify_heap_generation(child_addr) {
         crate::arena::HeapGeneration::Nursery => {}
         crate::arena::HeapGeneration::Old | crate::arena::HeapGeneration::Longlived => return,
         crate::arena::HeapGeneration::Unknown => {
-            return old_arena_slot_unrecorded_general(parent_addr, slot_addr, child_addr, base, words, rs);
+            return old_arena_slot_unrecorded_general(
+                parent_addr,
+                slot_addr,
+                child_addr,
+                base,
+                words,
+                rs,
+            );
         }
     }
     let header = (parent_addr - GC_HEADER_SIZE) as *mut GcHeader;
@@ -1087,9 +1101,17 @@ pub(in crate::gc) fn old_arena_slot_unrecorded(
     // `slot_takes_remembered_bit` without its weak-holder slot lookup (a
     // call): a weak holder parent takes the general path, which asks it.
     let start = header as usize;
-    let in_body = slot_addr >= start + GC_HEADER_SIZE && slot_addr < start + unsafe { (*header).size } as usize;
+    let in_body = slot_addr >= start + GC_HEADER_SIZE
+        && slot_addr < start + unsafe { (*header).size } as usize;
     if slot_addr == 0 || sabotaged || unsafe { crate::weakref::is_weak_holder_header(header) } {
-        return old_arena_slot_unrecorded_general(parent_addr, slot_addr, child_addr, base, words, rs);
+        return old_arena_slot_unrecorded_general(
+            parent_addr,
+            slot_addr,
+            child_addr,
+            base,
+            words,
+            rs,
+        );
     }
     if !in_body || !unsafe { parent_type_takes_remembered_bits(header) } {
         // `remember_old_arena_slot`'s owner form, the child already classified.
@@ -1122,7 +1144,14 @@ pub(in crate::gc) fn old_arena_array_slot_unrecorded(
         crate::arena::HeapGeneration::Nursery => {}
         crate::arena::HeapGeneration::Old | crate::arena::HeapGeneration::Longlived => return,
         crate::arena::HeapGeneration::Unknown => {
-            return old_arena_slot_unrecorded_general(parent_addr, slot_addr, child_addr, base, words, rs);
+            return old_arena_slot_unrecorded_general(
+                parent_addr,
+                slot_addr,
+                child_addr,
+                base,
+                words,
+                rs,
+            );
         }
     }
     #[cfg(test)]
@@ -1849,7 +1878,6 @@ pub(crate) fn runtime_compare_exchange_root_atomic_raw_i64(
     slot.compare_exchange(current, new, success, failure)
 }
 
-
 mod runtime_stores;
 pub(crate) use runtime_stores::*;
 
@@ -1868,9 +1896,7 @@ mod maintenance;
 // Remembered-set root marking (dirty-slot work + `RememberedSetRootMarkState`)
 // lives in a sibling module for the 2000-line file-size gate (#10750).
 mod remembered_mark;
-pub(super) use leaf::{
-    decode_raw_pointer_candidate, raw_child_needs_tracking,
-};
+pub(super) use leaf::{decode_raw_pointer_candidate, raw_child_needs_tracking};
 pub(super) use remembered_mark::{dirty_slot_ranges_for, RememberedSetRootMarkState};
 
 pub(super) use super::barrier_store::{barrier_child_prologue, barrier_remembering_active};

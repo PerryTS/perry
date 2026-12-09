@@ -1,7 +1,7 @@
 mod region_class;
 pub(crate) use region_class::{
-    classify_heap_generation, classify_heap_space_in_range, classify_heap_storage_in_range, classify_heap_storage_in_range_by,
-    classify_region_ownership, uniform_heap_generation,
+    classify_heap_generation, classify_heap_space_in_range, classify_heap_storage_in_range,
+    classify_heap_storage_in_range_by, classify_region_ownership, uniform_heap_generation,
 };
 mod maintenance;
 pub(crate) use maintenance::shrink_page_tables;

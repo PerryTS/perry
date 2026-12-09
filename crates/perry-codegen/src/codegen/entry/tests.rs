@@ -648,7 +648,8 @@ fn dylib_closures_keep_native_roots() {
     // lowering production never ships.
     let _native = crate::codegen::helpers::NativeRootsPin::native();
     let mut module = empty_module();
-    module.init.push(Stmt::Let { lexical: false,
+    module.init.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 0,
         name: "parse_query".to_string(),
@@ -661,7 +662,8 @@ fn dylib_closures_keep_native_roots() {
             params: Vec::new(),
             return_type: Type::Any,
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 2,
                     name: "result".to_string(),
@@ -905,18 +907,25 @@ fn native_worker_image_is_a_browser_script_with_agent_local_state() {
         .expect("LLVM IR should be UTF-8");
     assert!(ir.contains("define double @perry_module_eval_v2("), "{ir}");
     assert!(
-        ir.lines().any(|line| line.starts_with("@__perry_literals_ready_")
-            && line.contains("thread_local global")),
+        ir.lines()
+            .any(|line| line.starts_with("@__perry_literals_ready_")
+                && line.contains("thread_local global")),
         "literal preparation must be agent-local:\n{ir}"
     );
     assert!(!ir.contains("call void @js_worker_threads_register_entry"));
     // The application image owns the link's one feature-installs anchor.
-    assert!(!ir.contains(crate::stubs::FEATURE_INSTALLS_LINK_ANCHOR), "{ir}");
+    assert!(
+        !ir.contains(crate::stubs::FEATURE_INSTALLS_LINK_ANCHOR),
+        "{ir}"
+    );
 
     let mut module_goal = empty_module();
     module_goal.browser_code_type = Some(perry_hir::BrowserCodeType::Module);
     let mut opts = entry_opts("staticlib");
     opts.program_has_worker = true;
     let error = compile_module(&module_goal, opts).expect_err("a worker browser Module is refused");
-    assert!(format!("{error:#}").contains("worker/top-level-await/dynamic-import"), "{error:#}");
+    assert!(
+        format!("{error:#}").contains("worker/top-level-await/dynamic-import"),
+        "{error:#}"
+    );
 }

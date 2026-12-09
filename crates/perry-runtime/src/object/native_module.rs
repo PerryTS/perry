@@ -736,11 +736,28 @@ unsafe fn nm_ee_dynamic_super(
     let receiver = this.as_f64();
     match (module, method.as_str()) {
         ("events", "init") => Some(crate::node_stream::event_emitter_init(receiver, options())),
-        ("events", "EventEmitter") => Some(crate::node_stream::js_event_emitter_subclass_init(receiver, options())),
-        ("events", "EventEmitterAsyncResource") if crate::value::JSValue::from_bits(receiver.to_bits()).is_pointer() =>
-            Some(crate::node_stream::js_event_emitter_async_resource_subclass_init(receiver, options())),
-        ("stream", "Stream") if crate::value::JSValue::from_bits(receiver.to_bits()).is_pointer() =>
-            Some(crate::node_stream::js_event_emitter_subclass_init(receiver, options())),
+        ("events", "EventEmitter") => Some(crate::node_stream::js_event_emitter_subclass_init(
+            receiver,
+            options(),
+        )),
+        ("events", "EventEmitterAsyncResource")
+            if crate::value::JSValue::from_bits(receiver.to_bits()).is_pointer() =>
+        {
+            Some(
+                crate::node_stream::js_event_emitter_async_resource_subclass_init(
+                    receiver,
+                    options(),
+                ),
+            )
+        }
+        ("stream", "Stream")
+            if crate::value::JSValue::from_bits(receiver.to_bits()).is_pointer() =>
+        {
+            Some(crate::node_stream::js_event_emitter_subclass_init(
+                receiver,
+                options(),
+            ))
+        }
         _ => None,
     }
 }

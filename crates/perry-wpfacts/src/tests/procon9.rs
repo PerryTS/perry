@@ -46,9 +46,16 @@ const h = new H();
 #[test]
 fn module_prototype_require_read_sees_the_store() {
     for head in HEADS {
-        let pf = facts(&format!("{head}{HOOK}h.v = mod.prototype.require;\nconsole.log(h.v);\n"));
+        let pf = facts(&format!(
+            "{head}{HOOK}h.v = mod.prototype.require;\nconsole.log(h.v);\n"
+        ));
         let v = field(tmpl(&pf, "H"), "v");
-        assert!(!v.kind.top && v.kind.funcs > 0, "{head}: {:?}\n{}", v.kind, pf.dump_text());
+        assert!(
+            !v.kind.top && v.kind.funcs > 0,
+            "{head}: {:?}\n{}",
+            v.kind,
+            pf.dump_text()
+        );
     }
 }
 
@@ -68,7 +75,10 @@ fn module_prototype_descriptor_value_is_declared() {
         assert!(stops.is_empty(), "{head}: {stops:#?}");
         let pf = facts(&src);
         let v = &field(tmpl(&pf, "H"), "v").kind;
-        assert!(!v.top && (v.funcs > 0 || v.builtin_objs > 0), "{head}: {v:?}");
+        assert!(
+            !v.top && (v.funcs > 0 || v.builtin_objs > 0),
+            "{head}: {v:?}"
+        );
     }
 }
 
@@ -80,7 +90,6 @@ fn module_prototype_require_store_creates_no_top() {
         assert!(stops.is_empty(), "{head}: {stops:#?}");
     }
 }
-
 
 /// S4: the realm's own `Module.prototype.require` called with a receiver
 /// (the hook's `originalRequire.call(this, request)`): perry-runtime

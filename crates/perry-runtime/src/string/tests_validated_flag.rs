@@ -96,7 +96,8 @@ fn append_and_append_chain_recompute_the_proof_for_the_written_payload() {
 
 /// The string (not array) element `index` of `arr`, as a heap header.
 fn element(arr: *const crate::array::ArrayHeader, index: u32) -> *const StringHeader {
-    let value = crate::value::JSValue::from_bits(crate::array::js_array_get_f64(arr, index).to_bits());
+    let value =
+        crate::value::JSValue::from_bits(crate::array::js_array_get_f64(arr, index).to_bits());
     assert!(value.is_string(), "the test needs a heap string element");
     value.as_string_ptr()
 }
@@ -168,7 +169,10 @@ fn regex_capture_and_split_pieces_carry_the_proof() {
     let parts = js_string_split_regex_n(wide, semicolon, -1);
     let piece = element(parts, 1);
     assert!(carries(piece));
-    assert_eq!(unsafe { (*piece).flags } & STRING_FLAG_HAS_LONE_SURROGATES, 0);
+    assert_eq!(
+        unsafe { (*piece).flags } & STRING_FLAG_HAS_LONE_SURROGATES,
+        0
+    );
     let found = js_regexp_exec(any, wide);
     assert!(carries(element(found, 0)));
 }

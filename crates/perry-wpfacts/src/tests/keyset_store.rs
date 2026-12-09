@@ -31,7 +31,10 @@ fn receivers(src: &str, key: &str, marker: &str) -> (Vec<String>, bool, String) 
         .filter(|s| s.key == key && s.byte_offset >= at)
         .min_by_key(|s| s.byte_offset)
         .unwrap_or_else(|| panic!("site .{key} after {marker:?} in\n{}", pf.dump_text()));
-    eprintln!("KEYSET {key}@{marker}: {:?} top={} {:?}", s.receivers, s.top, s.verdict);
+    eprintln!(
+        "KEYSET {key}@{marker}: {:?} top={} {:?}",
+        s.receivers, s.top, s.verdict
+    );
     (s.receivers.clone(), s.top, pf.dump_text())
 }
 

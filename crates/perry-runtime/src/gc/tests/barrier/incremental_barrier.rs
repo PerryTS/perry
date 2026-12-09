@@ -51,11 +51,15 @@ fn test_incremental_barrier_marks_closure_capture_store() {
         crate::closure::js_closure_set_capture_ptr(closure, 0, new_child as i64);
         let logged = crate::gc::barrier::satb::satb_logged_for_tests();
         assert!(
-            logged.iter().any(|&w| w & crate::value::POINTER_MASK == old_child as u64),
+            logged
+                .iter()
+                .any(|&w| w & crate::value::POINTER_MASK == old_child as u64),
             "the capture store logs the child it drops"
         );
         assert!(
-            !logged.iter().any(|&w| w & crate::value::POINTER_MASK == new_child as u64),
+            !logged
+                .iter()
+                .any(|&w| w & crate::value::POINTER_MASK == new_child as u64),
             "SATB has no insertion half: the stored child is not logged"
         );
     }
@@ -113,5 +117,3 @@ fn test_store_outside_incremental_mark_keeps_generational_behavior_only() {
     clear_marks();
     remembered_set_clear();
 }
-
-

@@ -175,7 +175,8 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
             let backlog = crate::get_object_number_field(first.get(), "backlog")
                 .filter(|n| *n != 0.0)
                 .unwrap_or_else(backlog_arg);
-            let exclusive = crate::get_object_value_field(first.get(), "exclusive").is_some_and(|v| js_is_truthy(v) != 0);
+            let exclusive = crate::get_object_value_field(first.get(), "exclusive")
+                .is_some_and(|v| js_is_truthy(v) != 0);
             (path, host, port, backlog, exclusive)
         } else {
             let host = crate::jsvalue_to_owned_string(second.get());
@@ -228,11 +229,18 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
         let core = p::server_core(server).unwrap_or_else(super::payload_prototype::throw_miss);
         let result = match &path {
             #[cfg(unix)]
-            None if shared => tl::link_cluster_listen(&mut *core, server, requested_host.as_deref().unwrap_or(""), port as u16, backlog)
-                .map(|registration| {
-                    let payload = p::server_ptr(server).unwrap_or_else(super::payload_prototype::throw_miss);
-                    (*payload).ext.cluster = Some(registration);
-                }),
+            None if shared => tl::link_cluster_listen(
+                &mut *core,
+                server,
+                requested_host.as_deref().unwrap_or(""),
+                port as u16,
+                backlog,
+            )
+            .map(|registration| {
+                let payload =
+                    p::server_ptr(server).unwrap_or_else(super::payload_prototype::throw_miss);
+                (*payload).ext.cluster = Some(registration);
+            }),
             Some(path) => tl::link_pipe_listen(&mut *core, server, path, backlog),
             None => {
                 tl::link_tcp_listen(&mut *core, server, host, port as u16, backlog, false, true)
@@ -258,11 +266,19 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
     }
     #[cfg(unix)]
     if shared {
-        let local = unsafe { p::server_core(server).ok().and_then(|core| tl::link_local_address(&mut *core, server)) };
+        let local = unsafe {
+            p::server_core(server)
+                .ok()
+                .and_then(|core| tl::link_local_address(&mut *core, server))
+        };
         if let Some(local) = local {
             unsafe {
-                perry_cluster_worker_listening(local.address.as_ptr(), local.address.len() as u32,
-                    i32::from(local.port), local.family);
+                perry_cluster_worker_listening(
+                    local.address.as_ptr(),
+                    local.address.len() as u32,
+                    i32::from(local.port),
+                    local.family,
+                );
             }
         }
     }
@@ -488,8 +504,14 @@ pub(crate) fn close(owner: f64, callback: f64) -> f64 {
     #[cfg(unix)]
     {
         // Release after the driver accepted close, outside every payload borrow.
-        let token = unsafe { p::server_ptr(server).ok().and_then(|p| (*p).ext.cluster.take()) };
-        if let Some(token) = token { token.release(); }
+        let token = unsafe {
+            p::server_ptr(server)
+                .ok()
+                .and_then(|p| (*p).ext.cluster.take())
+        };
+        if let Some(token) = token {
+            token.release();
+        }
     }
     // SAFETY: The rooted owner retains these family-checked links; memory-only release follows the
     // native borrow, and owed completions retain their own cell references.

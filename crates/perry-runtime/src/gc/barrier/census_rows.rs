@@ -9,7 +9,11 @@ pub(crate) fn barrier_tables_census() -> Vec<crate::gc::census::SideTableRow> {
     let mut rows = Vec::new();
     // The slot bitmaps are block metadata (counted with the arena); this row
     // reports how many slots are recorded.
-    rows.push(("gc.remembered_slots", crate::arena::remembered_slot_count(), 0));
+    rows.push((
+        "gc.remembered_slots",
+        crate::arena::remembered_slot_count(),
+        0,
+    ));
     EXTERNAL_DIRTY_SLOT_PAGES.with(|m| {
         let m = m.borrow();
         let inner: usize = m.values().map(vec_bytes).sum();

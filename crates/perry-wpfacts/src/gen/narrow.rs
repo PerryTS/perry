@@ -405,10 +405,7 @@ impl<'a> Gen<'a> {
             .iter()
             .rev()
             .find(|n| {
-                n.mi == mi
-                    && n.id == id
-                    && fs.contains(&n.f)
-                    && (web.is_none() || n.web == web)
+                n.mi == mi && n.id == id && fs.contains(&n.f) && (web.is_none() || n.web == web)
             })
             .map(|n| if n.written { n.end } else { n.start })?;
         if cur != NO_FN && self.m.node_fn[n as usize] != cur {
@@ -1764,7 +1761,14 @@ impl<'a> Gen<'a> {
                 let len = self.tmp("narrow-length");
                 self.zs_carrier(len);
                 let key = crate::model::Key::Named(self.m.atom("length"));
-                self.m.cons(on, crate::model::Cons::Load { key, dst: len, region: self.region() });
+                self.m.cons(
+                    on,
+                    crate::model::Cons::Load {
+                        key,
+                        dst: len,
+                        region: self.region(),
+                    },
+                );
                 len
             }
         }
@@ -1951,7 +1955,13 @@ impl<'a> Gen<'a> {
                 Implied::Present(_, Presence::ObjectOr(mask)) => {
                     if typeof_call_on() {
                         let function = mask & crate::model::prim::NULL == 0;
-                        self.m.cons(src, Cons::TypeofObject { function, dst: start });
+                        self.m.cons(
+                            src,
+                            Cons::TypeofObject {
+                                function,
+                                dst: start,
+                            },
+                        );
                     } else {
                         self.m.cons(src, Cons::Objects { dst: start });
                     }
@@ -1971,7 +1981,14 @@ impl<'a> Gen<'a> {
                     let global = self.expr(fx, &Expr::GlobalGet(0));
                     let ctor = self.tmp("instanceof-ctor");
                     let key = Key::Named(self.m.atom(name));
-                    self.m.cons(global, Cons::Load { key, dst: ctor, region: self.region() });
+                    self.m.cons(
+                        global,
+                        Cons::Load {
+                            key,
+                            dst: ctor,
+                            region: self.region(),
+                        },
+                    );
                     let test = match shared {
                         true => crate::model::guard::NOT_SHARED_BUFFER_CTOR,
                         false => crate::model::guard::NOT_BUFFER_CTOR,
@@ -1993,7 +2010,14 @@ impl<'a> Gen<'a> {
                     let global = self.expr(fx, &Expr::GlobalGet(0));
                     let ctor = self.tmp("object-ctor");
                     let key = Key::Named(self.m.atom("Object"));
-                    self.m.cons(global, Cons::Load { key, dst: ctor, region: self.region() });
+                    self.m.cons(
+                        global,
+                        Cons::Load {
+                            key,
+                            dst: ctor,
+                            region: self.region(),
+                        },
+                    );
                     self.m.cons(
                         ctor,
                         Cons::Guard {
@@ -2013,11 +2037,32 @@ impl<'a> Gen<'a> {
                     let global = self.expr(fx, &Expr::GlobalGet(0));
                     let ctor = self.tmp("instanceof-ctor");
                     let key = Key::Named(self.m.atom(&format!("{ns:?}")));
-                    self.m.cons(global, Cons::Load { key, dst: ctor, region: self.region() });
+                    self.m.cons(
+                        global,
+                        Cons::Load {
+                            key,
+                            dst: ctor,
+                            region: self.region(),
+                        },
+                    );
                     let hook = self.tmp("instanceof-hook");
                     let hk = Key::Named(self.m.atom(crate::model::WK_HAS_INSTANCE));
-                    self.m.cons(ctor, Cons::Load { key: hk, dst: hook, region: self.region() });
-                    self.m.cons(src, Cons::NotInstance { ns, hook, dst: start });
+                    self.m.cons(
+                        ctor,
+                        Cons::Load {
+                            key: hk,
+                            dst: hook,
+                            region: self.region(),
+                        },
+                    );
+                    self.m.cons(
+                        src,
+                        Cons::NotInstance {
+                            ns,
+                            hook,
+                            dst: start,
+                        },
+                    );
                     let test = match ns {
                         BuiltinNs::Array => crate::model::guard::NOT_ARRAY_CTOR,
                         BuiltinNs::Date => crate::model::guard::NOT_DATE_CTOR,
@@ -2273,4 +2318,3 @@ impl<'a> Gen<'a> {
         }
     }
 }
-

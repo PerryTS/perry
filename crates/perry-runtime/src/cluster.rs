@@ -49,7 +49,9 @@ impl ClusterState {
     fn new() -> Self {
         Self {
             next_worker_id: 1,
-            default_policy: match crate::agent_state::env::std_var("NODE_CLUSTER_SCHED_POLICY").as_deref() {
+            default_policy: match crate::agent_state::env::std_var("NODE_CLUSTER_SCHED_POLICY")
+                .as_deref()
+            {
                 Ok("rr") => 2,
                 Ok("none") => 1,
                 _ if cfg!(windows) => 1,
@@ -200,7 +202,9 @@ pub fn cluster_property(property: &str) -> Option<f64> {
         "worker" => Some(TAG_UNDEFINED_F64),
         "workers" => Some(workers_value()),
         "settings" => Some(settings_value()),
-        "schedulingPolicy" => Some(CLUSTER_STATE.with(|state| state.borrow().default_policy as f64)),
+        "schedulingPolicy" => {
+            Some(CLUSTER_STATE.with(|state| state.borrow().default_policy as f64))
+        }
         "SCHED_RR" => Some(2.0),
         "SCHED_NONE" => Some(1.0),
         "_events" => Some(empty_object_value()),
@@ -995,7 +999,8 @@ fn is_self_worker_value(value: f64) -> bool {
 }
 
 fn apply_setup_primary(settings_arg: f64) {
-    let policy = CLUSTER_STATE.with(|state| state.borrow().primary_policy)
+    let policy = CLUSTER_STATE
+        .with(|state| state.borrow().primary_policy)
         .unwrap_or_else(scheduling_policy_value);
     if !matches!(policy, 1 | 2) {
         crate::fs::validate::throw_error_with_code(
@@ -1235,19 +1240,29 @@ pub(crate) fn consume_internal_message(worker: f64, message: f64) -> bool {
             "online" => mark_worker_online(worker.get_nanbox_f64()),
             #[cfg(unix)]
             "queryListener" | "closeListener" => {
-                let Some(handle) = worker_reactor_handle(worker.get_nanbox_f64()) else { return true };
+                let Some(handle) = worker_reactor_handle(worker.get_nanbox_f64()) else {
+                    return true;
+                };
                 let field = |key| value_to_string(get_field(message.get_nanbox_f64(), key));
-                let Some(key) = field(b"key") else { return true };
-                let Some(request) = field(b"request").and_then(|s| s.parse().ok()) else { return true };
+                let Some(key) = field(b"key") else {
+                    return true;
+                };
+                let Some(request) = field(b"request").and_then(|s| s.parse().ok()) else {
+                    return true;
+                };
                 if act == "closeListener" {
                     crate::cluster_sched::indexed::remove(handle, request, &key);
                 } else if let Some(address) = field(b"address").and_then(|s| s.parse().ok()) {
                     let backlog = number_field(message.get_nanbox_f64(), b"backlog") as u32;
                     let rr = !scheduling_policy_is_sched_none();
-                    crate::cluster_sched::indexed::query(handle, request, &key, address, backlog, rr);
+                    crate::cluster_sched::indexed::query(
+                        handle, request, &key, address, backlog, rr,
+                    );
                 }
             }
-            "queryServer" => primary_handle_query_server(worker.get_nanbox_f64(), message.get_nanbox_f64()),
+            "queryServer" => {
+                primary_handle_query_server(worker.get_nanbox_f64(), message.get_nanbox_f64())
+            }
             "listening" => {
                 // Worker reported a successful SO_REUSEPORT bind (#4914).
                 // Mirror Node: `worker.on('listening', address)` and
@@ -1259,8 +1274,15 @@ pub(crate) fn consume_internal_message(worker: f64, message: f64) -> bool {
                 }
                 let listening = box_string("listening");
                 set_field(worker.get_nanbox_f64(), b"__clusterState", listening);
-                emit(worker.get_nanbox_f64(), "listening", &[address.get_nanbox_f64()]);
-                cluster_emit_event("listening", &[worker.get_nanbox_f64(), address.get_nanbox_f64()]);
+                emit(
+                    worker.get_nanbox_f64(),
+                    "listening",
+                    &[address.get_nanbox_f64()],
+                );
+                cluster_emit_event(
+                    "listening",
+                    &[worker.get_nanbox_f64(), address.get_nanbox_f64()],
+                );
             }
             _ => {}
         }

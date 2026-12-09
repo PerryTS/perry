@@ -70,7 +70,8 @@ pub(crate) fn inline(
     };
     let param = &params[0];
     let id = param.id;
-    let mut steps = vec![Stmt::Let { lexical: false,
+    let mut steps = vec![Stmt::Let {
+        lexical: false,
         byte_offset: 0, /*HPOS*/
         id,
         name: param.name.clone(),

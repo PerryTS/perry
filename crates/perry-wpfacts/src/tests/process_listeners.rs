@@ -106,7 +106,10 @@ fn an_uncaught_exception_listener_reads_the_error_exactly() {
 #[test]
 fn the_rule_covers_every_event_the_runtime_emits_with_arguments() {
     fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
-        for e in std::fs::read_dir(dir).expect("reads the source dir").flatten() {
+        for e in std::fs::read_dir(dir)
+            .expect("reads the source dir")
+            .flatten()
+        {
             let p = e.path();
             if p.is_dir() {
                 walk(&p, out);
@@ -124,7 +127,9 @@ fn the_rule_covers_every_event_the_runtime_emits_with_arguments() {
         while let Some(i) = rest.find("emit_process_event(") {
             rest = &rest[i + "emit_process_event(".len()..];
             let t = rest.trim_start();
-            let Some(t) = t.strip_prefix('"') else { continue };
+            let Some(t) = t.strip_prefix('"') else {
+                continue;
+            };
             let name = &t[..t.find('"').unwrap()];
             let after = &t[name.len() + 1..];
             let args = after[..after.find(')').unwrap()].replace(char::is_whitespace, "");
@@ -139,7 +144,9 @@ fn the_rule_covers_every_event_the_runtime_emits_with_arguments() {
     let mut stdlib = Vec::new();
     walk(&root.join("perry-stdlib/src"), &mut stdlib);
     for s in &stdlib {
-        if s.contains("call_process_method(\n        b\"emit\"") || s.contains("call_process_method(b\"emit\"") {
+        if s.contains("call_process_method(\n        b\"emit\"")
+            || s.contains("call_process_method(b\"emit\"")
+        {
             let mut rest = s.as_str();
             while let Some(i) = rest.find("js_string_from_bytes(b\"") {
                 rest = &rest[i + "js_string_from_bytes(b\"".len()..];
