@@ -382,7 +382,7 @@ unsafe fn string_bytes(bits: u64) -> Option<Vec<u8>> {
     }
     let ptr = (bits & POINTER_MASK) as *const crate::string::StringHeader;
     let len = (*ptr).byte_len as usize;
-    let data = (ptr as *const u8).add(std::mem::size_of::<crate::string::StringHeader>());
+    let data = crate::string::string_data(ptr);
     Some(std::slice::from_raw_parts(data, len).to_vec())
 }
 

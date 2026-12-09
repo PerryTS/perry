@@ -229,7 +229,7 @@ unsafe fn string_header_to_owned(ptr: *const StringHeader) -> String {
     if ptr.is_null() {
         return String::new();
     }
-    let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
+    let data = crate::string::string_data(ptr);
     let len = (*ptr).byte_len as usize;
     String::from_utf8_lossy(std::slice::from_raw_parts(data, len)).into_owned()
 }
@@ -256,7 +256,7 @@ fn value_to_wtf8(value: f64) -> Vec<u8> {
         return Vec::new();
     }
     unsafe {
-        let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
+        let data = crate::string::string_data(ptr);
         std::slice::from_raw_parts(data, (*ptr).byte_len as usize).to_vec()
     }
 }
