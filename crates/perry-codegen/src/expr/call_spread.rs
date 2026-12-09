@@ -811,8 +811,8 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // Re-read below every allocation above: the slot is a mutable root
             // an evacuating cycle rewrites in place.
             let cb_box = callee_group.reread(ctx, cb_root)?;
-            let result = ctx.block().call(
-                DOUBLE,
+            let result = crate::lower_call::call_naming_callee(
+                ctx,
                 "js_closure_call_apply_with_spread",
                 &[
                     (DOUBLE, &cb_box),

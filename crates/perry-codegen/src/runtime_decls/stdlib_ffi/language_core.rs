@@ -142,6 +142,11 @@ pub(crate) fn declare_core(module: &mut LlModule) {
         DOUBLE,
         &[DOUBLE, I64, PTR, I64, I64],
     );
+    module.declare_function(
+        "js_closure_call_apply_with_spread_text",
+        DOUBLE,
+        &[DOUBLE, I64, PTR, I64, I64, PTR],
+    );
     module.declare_function("js_create_callback", DOUBLE, &[I64, I64, I64]);
 
     // ========== NaN-boxing / typeof / is_* ==========

@@ -2,7 +2,7 @@
 //!
 //! Split out of `dispatch.rs` to keep that module under the 2000-line cap.
 
-use super::dispatch::{throw_not_callable, throw_not_callable_named};
+use super::dispatch::throw_not_callable_named;
 
 /// Unbox a dynamic-call callee to its closure pointer, throwing
 /// `TypeError: value is not a function` when the value is not a heap
@@ -28,12 +28,23 @@ use super::dispatch::{throw_not_callable, throw_not_callable_named};
 /// `panic_cannot_unwind` and aborts the process.
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_closure_unbox_callee_checked(callee: f64) -> i64 {
+    js_closure_unbox_callee_checked_text(callee, std::ptr::null())
+}
+
+/// [`js_closure_unbox_callee_checked`] for a call site that names its callee:
+/// `callee_text` is null or a static NUL-terminated string the
+/// not-a-function TypeError prints (`f is not a function`).
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn js_closure_unbox_callee_checked_text(
+    callee: f64,
+    callee_text: *const std::ffi::c_char,
+) -> i64 {
     let bits = callee.to_bits();
     if !matches!(
         bits & crate::value::TAG_MASK,
         crate::value::POINTER_TAG | crate::value::HANDLE_TAG
     ) {
-        throw_not_callable();
+        throw_not_callable_named(callee_text);
     }
     (bits & crate::value::POINTER_MASK) as i64
 }
