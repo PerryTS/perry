@@ -723,8 +723,8 @@ fn emit_native_method_dispatch_generic(
         );
     }
     let (args_ptr, args_len_str) = emit_method_args_buffer(ctx, lowered_args);
-    ctx.block().call(
-        DOUBLE,
+    call_naming_callee(
+        ctx,
         "js_typed_feedback_native_call_method_by_id",
         &[
             (I64, &site_id),
@@ -734,6 +734,24 @@ fn emit_native_method_dispatch_generic(
             (I64, &args_len_str),
         ],
     )
+}
+
+/// Call the runtime `entry`, or its `_text` sibling with the pending callee
+/// text appended when this call site names its callee (`o.foo`), so the
+/// entry's not-a-function TypeError prints it.
+pub(crate) fn call_naming_callee(
+    ctx: &mut FnCtx<'_>,
+    entry: &str,
+    operands: &[(crate::types::LlvmType, &str)],
+) -> String {
+    let text = ctx.strings.pending_callee_text_operand();
+    if text == "null" {
+        return ctx.block().call(DOUBLE, entry, operands);
+    }
+    let mut operands = operands.to_vec();
+    operands.push((PTR, &text));
+    ctx.block()
+        .call(DOUBLE, &format!("{entry}_text"), &operands)
 }
 
 /// The `[N x double]` argument buffer the by-id dispatcher reads.

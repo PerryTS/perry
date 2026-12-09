@@ -460,6 +460,24 @@ pub unsafe extern "C-unwind" fn js_typed_feedback_native_call_method_by_id(
     )
 }
 
+/// [`js_typed_feedback_native_call_method_by_id`] for a call site that names
+/// its callee (`n.toFixd`): `callee_text` is null or a static NUL-terminated
+/// string the not-a-function TypeError prints.
+///
+/// # Safety
+/// As [`js_typed_feedback_native_call_method_by_id`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_typed_feedback_native_call_method_by_id_text(
+    site_id: u64,
+    object: f64,
+    method_id: i64,
+    args_ptr: *const f64,
+    args_len: usize,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
+    native_call_method_at_site_by_id(site_id, object, method_id, args_ptr, args_len, callee_text)
+}
+
 /// [`js_typed_feedback_native_call_method_by_id`] with the call site's callee text.
 pub(crate) unsafe fn native_call_method_at_site_by_id(
     site_id: u64,

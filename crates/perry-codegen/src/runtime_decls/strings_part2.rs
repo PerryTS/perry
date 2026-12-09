@@ -1008,6 +1008,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         DOUBLE,
         &[DOUBLE, PTR, I64, PTR, I64],
     );
+    module.declare_function(
+        "js_native_call_method_text",
+        DOUBLE,
+        &[DOUBLE, PTR, I64, PTR, I64, PTR],
+    );
     // #11394: same ABI; looks the method up first because the program writes
     // this name onto a builtin prototype.
     module.declare_function(
@@ -1066,6 +1071,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         "js_native_call_method_value",
         DOUBLE,
         &[DOUBLE, DOUBLE, PTR, I64],
+    );
+    module.declare_function(
+        "js_native_call_method_value_text",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, PTR, I64, PTR],
     );
     // Apply form of obj[key](...args): runtime-value key + args as a JS array
     // handle. Materialises the array and forwards to js_native_call_method_value

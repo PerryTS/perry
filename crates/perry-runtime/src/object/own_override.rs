@@ -418,8 +418,13 @@ unsafe fn authoritative_has_own_key(recv: f64, key: *mut crate::StringHeader) ->
 /// non-callable value must instead throw before the kind dispatcher runs.
 ///
 /// # Safety
-/// `recv` is any NaN-boxed value; `name` is this call's method name.
-pub(crate) unsafe fn own_user_method_value(recv: f64, name: &str) -> Option<f64> {
+/// `recv` is any NaN-boxed value; `name` is this call's method name and
+/// `callee_text` the callee its site wrote, which a not-callable throw prints.
+pub(crate) unsafe fn own_user_method_value(
+    recv: f64,
+    name: &str,
+    callee_text: Option<&str>,
+) -> Option<f64> {
     // Nothing anywhere has ever put a named property on a non-object cell, so
     // nothing can shadow. The flag the runtime's own builtin installs also arm
     // (#10697), so this reads exactly as it did before they stopped arming the
@@ -427,7 +432,7 @@ pub(crate) unsafe fn own_user_method_value(recv: f64, name: &str) -> Option<f64>
     if !OWN_NAMED_PROP_EVER.load(Ordering::Relaxed) {
         return None;
     }
-    resolve_own_user_method(recv, name)
+    resolve_own_user_method(recv, name, callee_text)
 }
 
 /// [`own_user_method_value`] without the global install arm, for a caller that
@@ -442,7 +447,7 @@ pub(crate) unsafe fn own_user_method_value(recv: f64, name: &str) -> Option<f64>
 ///
 /// # Safety
 /// As [`own_user_method_value`].
-unsafe fn resolve_own_user_method(recv: f64, name: &str) -> Option<f64> {
+unsafe fn resolve_own_user_method(recv: f64, name: &str, callee_text: Option<&str>) -> Option<f64> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let recv = scope.root_nanbox_f64(recv);
     let jsval = crate::JSValue::from_bits(recv.get_nanbox_u64());
@@ -487,11 +492,12 @@ unsafe fn resolve_own_user_method(recv: f64, name: &str) -> Option<f64> {
     if !crate::object::value_is_callable(value.get_nanbox_f64())
         && !crate::proxy_hooks::proxy_wraps_callable(value.get_nanbox_f64())
     {
+        let shown = callee_text.unwrap_or(name);
         crate::error::js_throw_type_error_not_a_function(
             std::ptr::null(),
             0,
-            name.as_ptr(),
-            name.len(),
+            shown.as_ptr(),
+            shown.len(),
         );
     }
     // A borrowed builtin (`m.get = Map.prototype.get`) must keep the native
@@ -533,9 +539,10 @@ unsafe fn resolve_own_user_method(recv: f64, name: &str) -> Option<f64> {
 pub(crate) unsafe fn call_own_user_method(
     recv: impl Fn() -> f64,
     name: &str,
+    callee_text: Option<&str>,
     args: impl FnOnce() -> Vec<f64>,
 ) -> Option<f64> {
-    let own = own_user_method_value(recv(), name)?;
+    let own = own_user_method_value(recv(), name, callee_text)?;
     // Neither reader allocates on the GC heap, so `own` is still live here;
     // `invoke_own_user_method` roots it before anything that can collect.
     Some(invoke_own_user_method(own, recv(), &args()))
@@ -834,7 +841,7 @@ unsafe fn push_or_own_declined(
     let value = scope.root_nanbox_f64(value);
     // Get: resolving the method may run an own accessor's getter, so nothing
     // below may hold a value read before it.
-    match resolve_own_user_method(recv.get_nanbox_f64(), "push") {
+    match resolve_own_user_method(recv.get_nanbox_f64(), "push", None) {
         Some(method) => {
             let method = scope.root_nanbox_f64(method);
             let result = invoke_own_user_method(
