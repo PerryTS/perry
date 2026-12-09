@@ -36,20 +36,22 @@ pub(super) fn push_locale_element(out: &mut Vec<String>, value: f64) {
 }
 
 /// If `value` is an `Intl.Locale` instance (its `[[InitializedLocale]]` slot,
-/// modeled by the `__intlKind == "Locale"` internal field) return its
-/// `[[Locale]]` tag string — the canonical `__localeFull` field. Per
+/// modeled by the `__intlKind == "Locale"` internal field in its slot record)
+/// return its `[[Locale]]` tag string — the canonical `__localeFull` field. Per
 /// CanonicalizeLocaleList, a Locale element contributes `.toString()`'s value
 /// *without invoking the (user-overridable) `toString` method*: the abstract op
 /// reads the internal slot directly. Also matches `class X extends Intl.Locale`
-/// subclass instances, which carry the copied brand fields (see
-/// `intl_subclass_super`).
+/// subclass instances, which share the slot record (see `intl_subclass_super`).
+/// An object without a slot record is never a Locale, whatever its own keys.
 pub(super) fn locale_instance_tag(value: f64) -> Option<String> {
-    let obj = object_ptr_from_value(value)?;
-    if get_string_field(obj, KEY_KIND).as_deref() != Some("Locale") {
+    let record = super::slot_record(object_ptr_from_value(value)?)?;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let slots = scope.root_raw_mut_ptr(record);
+    if super::get_string_field_from_raw_handle(&slots, KEY_KIND).as_deref() != Some("Locale") {
         return None;
     }
     // `__localeFull` — the constructor-canonicalized full tag.
-    get_string_field(obj, "__localeFull")
+    super::get_string_field_from_raw_handle(&slots, "__localeFull")
 }
 
 /// The compiled function pointers of every `Intl.*` service constructor thunk,
@@ -127,13 +129,13 @@ pub(crate) fn is_intl_constructor_value(parent_val: f64) -> bool {
 }
 
 /// `class X extends Intl.<Ctor>` super-call handling. An `Intl.*` service
-/// constructor allocates and returns a fresh branded object (internal
-/// `__intl*` fields plus own `format`/`resolvedOptions`/… methods) and does not
-/// mutate the implicit `this`; it also throws "requires 'new'" when
+/// constructor allocates and returns a fresh branded object (its slots in a
+/// slot record, or as hidden `__intl*` own fields plus own bound methods) and
+/// does not mutate the implicit `this`; it also throws "requires 'new'" when
 /// `new.target` is undefined. So when `parent_val` is an Intl constructor: set
 /// `new.target` to the parent for the duration of the construct (so the guard
 /// passes), run it, then copy every own field of the returned instance onto the
-/// subclass `this` — giving `this` the Intl brand and its bound methods.
+/// subclass `this` and share its slot record, giving `this` the Intl brand.
 /// Returns `true` when handled (mirrors `temporal_subclass_super`).
 ///
 /// # Safety
@@ -187,8 +189,8 @@ pub(crate) unsafe fn intl_subclass_super(
 ///
 /// Two recognition arms (#6960):
 ///
-/// 1. **Brand** — `intl_subclass_super` copies the constructor's `__intlKind`
-///    field onto the subclass `this`, so a `class X extends Intl.NumberFormat`
+/// 1. **Brand** — `intl_subclass_super` gives the subclass `this` the
+///    instance's `__intlKind` slot (shared record or copied field), so a `class X extends Intl.NumberFormat`
 ///    instance carries the same brand as a direct instance even when the
 ///    prototype chain is not yet wired through `Intl.NumberFormat.prototype`
 ///    (Perry's class-registry parent edge only tracks class-id parents, and
