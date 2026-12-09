@@ -102,6 +102,7 @@ pub(crate) fn prepare_ordered_class_computed_names(
             args: vec![member.key_expr.clone()],
             type_args: Vec::new(),
             byte_offset: member.function.byte_offset,
+            callee_text: None,
         };
         let mut resolved = member.clone();
         resolved.key_expr = to_property_key;
@@ -203,6 +204,7 @@ pub(crate) fn push_deduped_class_computed_keys(
                 args: vec![lowered],
                 type_args: Vec::new(),
                 byte_offset: key_ast.span().lo.0,
+                callee_text: None,
             }));
         }
     }

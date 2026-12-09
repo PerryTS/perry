@@ -291,6 +291,7 @@ fn loop_new_module_with(name: &str, f1_ty: Type, first: Expr, second: Expr) -> M
                 args: vec![Expr::LocalGet(20)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
         ],
     }];
@@ -361,6 +362,7 @@ pub(super) fn outlined_new_module(name: &str, f1_ty: Type, second: Expr) -> Modu
             args: vec![Expr::LocalGet(20)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ];
     module
@@ -595,6 +597,7 @@ fn imported_length_only_arguments_capability_uses_scalar_direct_abi() {
             args: vec![Expr::Integer(1), Expr::Integer(2)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ];
 

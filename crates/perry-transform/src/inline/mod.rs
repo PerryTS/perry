@@ -1173,6 +1173,7 @@ mod tests {
                     args: Vec::new(),
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             },
         ];
@@ -1318,6 +1319,7 @@ mod tests {
                     type_args: Vec::new(),
                     byte_offset: 0,
                     byte_end: 0,
+                    callee_text: None,
                 }),
             });
             module
@@ -1368,6 +1370,7 @@ mod tests {
                     args: Vec::new(),
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 }),
                 0,
             )],
@@ -1381,6 +1384,7 @@ mod tests {
                     args: Vec::new(),
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 }),
                 0,
             )],
@@ -1457,6 +1461,7 @@ mod tests {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
         };
         let mut caller_body = vec![Stmt::Expr(Expr::Integer(0)); MAX_INLINE_STMTS];
@@ -1552,6 +1557,7 @@ mod tests {
                     args: Vec::new(),
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 }),
                 0,
             )]
@@ -1598,6 +1604,7 @@ mod tests {
                     args: vec![Expr::Undefined],
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 }),
                 0,
             )],
@@ -1836,6 +1843,7 @@ mod tests {
                     args: Vec::new(),
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 }),
                 0,
             )],
@@ -1953,6 +1961,7 @@ mod tests {
                     args: Vec::new(),
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 },
                 Expr::Number(10.0),
             ],
@@ -2028,6 +2037,7 @@ mod tests {
                         args: Vec::new(),
                         type_args: Vec::new(),
                         byte_offset: 0,
+                        callee_text: None,
                     }),
                 },
                 Stmt::Return(
@@ -2087,6 +2097,7 @@ mod tests {
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }));
         module.local_source_spans.insert(original_id, span);
 

@@ -57,6 +57,7 @@ fn call_callback() -> Stmt {
         args: vec![],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     })
 }
 
@@ -95,6 +96,7 @@ fn unregistered_writes_and_intrinsics_resolve_per_access() {
                         args: vec![Expr::Integer(0)],
                         type_args: vec![],
                         byte_offset: 0,
+                        callee_text: None,
                     }
                 } else {
                     Expr::Uint8ArraySet {
@@ -213,6 +215,7 @@ fn loop_writes_register_before_local_initializers_and_callbacks() {
                         args: vec![],
                         type_args: vec![],
                         byte_offset: 0,
+                        callee_text: None,
                     }),
                 });
             }
@@ -408,6 +411,7 @@ fn shared_and_native_byte_views_take_the_runtime_arm() {
                             args: vec![Expr::LocalGet(1), Expr::LocalGet(3)],
                             type_args: vec![],
                             byte_offset: 0,
+                            callee_text: None,
                         }),
                         0,
                     ),

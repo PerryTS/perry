@@ -1866,6 +1866,7 @@ mod receiver_order_tests {
                 args: vec![Expr::Number(1.0)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             },
             7
         ));

@@ -138,6 +138,7 @@ pub(crate) fn state_method_call(state_id: u32, method: &str, args: Vec<Expr>) ->
         args,
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }
 }
 

@@ -58,7 +58,7 @@ pub(crate) struct HostState {
     pub(crate) host: Cell<Option<HostGC>>,
     pub(crate) query: Cell<Option<(*mut c_void, LivenessQuery)>>,
 }
-thread_local! {
+crate::perry_thread_local! {
     pub(crate) static STATE: HostState = const { HostState { host: Cell::new(None), query: Cell::new(None) } };
     static TRACING: Cell<bool> = const { Cell::new(false) };
     static EPOCH: Cell<u64> = const { Cell::new(0) };

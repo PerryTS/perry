@@ -274,6 +274,7 @@ fn prologue_stops_at_the_first_non_matching_statement() {
                     args: Vec::new(),
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 }),
                 user_this_assign("w", 2),
             ],

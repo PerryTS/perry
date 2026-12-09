@@ -1501,11 +1501,22 @@ fn lower_string_method_dispatch(
             // into the string pool so we can pass byte ptr + length
             // to the runtime helper (same shape #462 uses for
             // `js_throw_type_error_property_access`).
-            let kind_idx = ctx.strings.intern("string");
-            let kind_entry = ctx.strings.entry(kind_idx);
-            let kind_bytes_global = format!("@{}", kind_entry.bytes_global);
-            let kind_len_str = kind_entry.byte_len.to_string();
-            let prop_idx = ctx.strings.intern(property);
+            // A call site's callee text (`s.lengt`) names the whole callee, so
+            // it replaces both the kind label and the property.
+            let (kind_bytes_global, kind_len_str, property) =
+                match ctx.strings.pending_callee_text() {
+                    Some(text) => ("null".to_string(), "0".to_string(), text.to_string()),
+                    None => {
+                        let kind_idx = ctx.strings.intern("string");
+                        let kind_entry = ctx.strings.entry(kind_idx);
+                        (
+                            format!("@{}", kind_entry.bytes_global),
+                            kind_entry.byte_len.to_string(),
+                            property.to_string(),
+                        )
+                    }
+                };
+            let prop_idx = ctx.strings.intern(&property);
             let prop_entry = ctx.strings.entry(prop_idx);
             let prop_bytes_global = format!("@{}", prop_entry.bytes_global);
             let prop_len_str = prop_entry.byte_len.to_string();

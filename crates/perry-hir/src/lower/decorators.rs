@@ -217,6 +217,7 @@ fn append_method_decorator_init(
             ],
             type_args: Vec::new(),
             byte_offset: method.byte_offset,
+            callee_text: None,
         },
     )]);
     append_decorator_invocations(
@@ -288,6 +289,7 @@ fn append_decorator_invocations_inner(
                     args: dec.args.clone(),
                     type_args: Vec::new(),
                     byte_offset: dec.byte_offset,
+                    callee_text: None,
                 }),
             });
             callees.push((Expr::LocalGet(temp_id), dec.name.clone(), dec.byte_offset));
@@ -303,6 +305,7 @@ fn append_decorator_invocations_inner(
             args: invocation_args.clone(),
             type_args: Vec::new(),
             byte_offset: dec_offset,
+            callee_text: None,
         };
         match class_name_for_replacement_check {
             Some(class_name) => {
@@ -480,6 +483,7 @@ pub fn prepend_reflect_metadata_install(module: &mut Module) {
             args: vec![builtin_metadata_constructor("Reflect")],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     );
     for class in &mut module.classes {

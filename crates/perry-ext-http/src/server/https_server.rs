@@ -424,16 +424,16 @@ pub(crate) fn try_recv_pending_https_nonblocking(server_handle: i64) -> Option<H
     crate::server::turnloop_serve::take_pending(server_handle)
 }
 
-/// Dispatch one HTTPS pending request — fire `'request'` listeners,
-/// then the main handler. Same shape as `server::process_pending`
-/// (the per-server struct differs but the dispatch logic is
-/// identical). Per the issue #604 architectural change, we no
-/// longer block on the handler-returned Promise.
+/// Dispatch one HTTPS pending request — fire the main handler, then the
+/// `'request'` listeners, with one microtask checkpoint after all of them
+/// (as `http2_server::process_pending_h2`). Per the issue #604 architectural
+/// change, we no longer block on the handler-returned Promise.
 pub(crate) fn process_pending_https(mut pending: HttpPendingRequest) {
-    let req_f64 = pending.request;
-    // The response is rooted for the dispatch: every callback below can run
-    // a moving collection. The fresh word goes back before parking.
+    // The request and response are rooted for the dispatch: every callback
+    // below can run a moving collection. The fresh words go back before
+    // parking.
     let exchange_roots = perry_ffi::TransientRootScope::enter();
+    let req_root = exchange_roots.root_nanbox(pending.request);
     let res_root = exchange_roots.root_nanbox(pending.response);
     // #6710 — clear a possibly-recycled handle id's per-handle JS side tables
     // before the handler observes req/res (see process_pending in server.rs).
@@ -445,7 +445,7 @@ pub(crate) fn process_pending_https(mut pending: HttpPendingRequest) {
     }
     let res_root = exchange_roots.root_nanbox(crate::server::response::exchange_response(
         pending.server_handle,
-        req_f64,
+        req_root.get(),
         res_root.get(),
     ));
     // #4903 — Node invokes `'request'` listeners (and the `createServer`
@@ -491,14 +491,16 @@ pub(crate) fn process_pending_https(mut pending: HttpPendingRequest) {
                 if !closure.is_null() {
                     let _ = closure.call2(
                         perry_ffi::JsThis::from_f64(server_this),
-                        req_f64,
+                        req_root.get(),
                         res_root.get(),
                     );
                 }
-                js_promise_run_microtasks();
             }
         }
+        crate::server::server::deliver_heap_body(req_root.get());
+        unsafe { js_promise_run_microtasks() };
         pending.response = res_root.get();
+        pending.request = req_root.get();
         crate::server::server::finalize_or_park_request(&pending);
         return;
     }
@@ -509,11 +511,10 @@ pub(crate) fn process_pending_https(mut pending: HttpPendingRequest) {
             if !closure.is_null() {
                 let _ = closure.call2(
                     perry_ffi::JsThis::from_f64(server_this),
-                    req_f64,
+                    req_root.get(),
                     res_root.get(),
                 );
             }
-            js_promise_run_microtasks();
         }
     }
     for cb in &request_rooted {
@@ -527,19 +528,24 @@ pub(crate) fn process_pending_https(mut pending: HttpPendingRequest) {
             if !closure.is_null() {
                 let _ = closure.call2(
                     perry_ffi::JsThis::from_f64(server_this),
-                    req_f64,
+                    req_root.get(),
                     res_root.get(),
                 );
             }
-            js_promise_run_microtasks();
         }
     }
+    // Node emits `'request'` to the handler and every listener synchronously,
+    // and the parser pushes the body before any tick or microtask runs: one
+    // checkpoint after all of them, with the body delivered first.
+    crate::server::server::deliver_heap_body(req_root.get());
+    unsafe { js_promise_run_microtasks() };
     // #4728 — an async handler (outbound `fetch()`, `setTimeout`, `await`
     // chain) returns before `res.end()` runs. Finalize now if the response
     // is already flushed, otherwise park it for the reaper instead of
     // synthesizing a premature empty response and freeing the handles out
     // from under the pending work.
     pending.response = res_root.get();
+    pending.request = req_root.get();
     crate::server::server::finalize_or_park_request(&pending);
 }
 

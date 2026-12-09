@@ -515,6 +515,7 @@ mod tests {
             ],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }));
         let v = audit_module_egress(&m, "/repo/main.ts", &pats(&["api.example.com"]), false);
         assert_eq!(v.len(), 1);
@@ -540,6 +541,7 @@ mod tests {
             ],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }));
         let v = audit_module_egress(&m, "/repo/main.ts", &pats(&["api.example.com"]), false);
         assert!(v.is_empty());
@@ -559,6 +561,7 @@ mod tests {
             args: vec![Expr::LocalGet(0), Expr::Object(vec![])],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }));
         let v = audit_module_egress(&m, "/repo/main.ts", &pats(&["api.example.com"]), false);
         assert_eq!(v.len(), 1);
@@ -583,6 +586,7 @@ mod tests {
             args: vec![Expr::LocalGet(0), Expr::Object(vec![])],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }));
         let v = audit_module_egress(
             &m,
@@ -635,6 +639,7 @@ mod tests {
                 crate::CallArg::Spread(Expr::LocalGet(0)),
             ],
             type_args: vec![],
+            callee_text: None,
         }));
         assert!(
             audit_module_egress(&module, "/repo/main.ts", &pats(&["api.example.com"]), false)
@@ -647,6 +652,7 @@ mod tests {
             callee: Box::new(callee),
             args: vec![crate::CallArg::Spread(Expr::LocalGet(0))],
             type_args: vec![],
+            callee_text: None,
         }));
         let violations =
             audit_module_egress(&module, "/repo/main.ts", &pats(&["api.example.com"]), false);

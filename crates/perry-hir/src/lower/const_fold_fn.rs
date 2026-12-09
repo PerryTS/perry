@@ -1728,6 +1728,7 @@ fn build_eval_completion_iife(
         args: vec![],
         type_args: vec![],
         byte_offset: span.lo.0,
+        callee_text: None,
     }))
 }
 

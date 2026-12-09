@@ -55,6 +55,7 @@ fn ir(expr: Expr, extra: Vec<Stmt>) -> String {
         args: vec![Expr::Undefined],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }));
     let ir = String::from_utf8(
         compile_module(

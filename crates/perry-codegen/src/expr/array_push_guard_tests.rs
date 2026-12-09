@@ -243,6 +243,7 @@ fn push_module(elem: Type, value: Expr, classes: Vec<Class>) -> Module {
         args: vec![Expr::Number(1.0)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     })];
     m.init_kind = ModuleInitKind::Eager;
     m

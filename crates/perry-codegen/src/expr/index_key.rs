@@ -551,6 +551,7 @@ mod tests {
             args: vec![Expr::LocalGet(2)],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         };
         let ir = read_ir(
             Expr::LocalGet(4),
@@ -589,6 +590,7 @@ mod tests {
             args: vec![Expr::LocalGet(2)],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         };
         let var = |init| Stmt::Let {
             lexical: false,
@@ -623,6 +625,7 @@ mod tests {
             args: vec![Expr::LocalGet(2)],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         };
         let ir = read_ir(
             Expr::LocalGet(4),
@@ -676,6 +679,7 @@ mod tests {
             args: vec![Expr::LocalGet(2)],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         };
         let ir = read_ir(
             Expr::LocalGet(4),
@@ -720,6 +724,7 @@ mod tests {
             args: vec![Expr::Integer(0)],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         };
         let ir = read_ir(
             Expr::LocalGet(2),

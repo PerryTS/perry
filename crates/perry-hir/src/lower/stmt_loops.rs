@@ -41,6 +41,7 @@ fn async_iterator_method_call(iterable: Expr, byte_offset: u32) -> Expr {
         args: vec![],
         type_args: vec![],
         byte_offset,
+        callee_text: None,
     }
 }
 
@@ -630,6 +631,7 @@ fn lower_runtime_for_await_iterator(
         args: vec![],
         type_args: vec![],
         byte_offset: for_of_stmt.span.lo.0,
+        callee_text: None,
     };
     let next_call = Expr::Await(Box::new(raw_next_call), for_of_stmt.span.lo.0);
     module.init.push(Stmt::Let {
@@ -843,6 +845,7 @@ pub(super) fn lower_stmt_for_of_inner(
                 args: vec![],
                 type_args: vec![],
                 byte_offset: for_of_stmt.span.lo.0,
+                callee_text: None,
             }
         } else if is_readline_interface_for_await {
             // rl.iterator() -> readline async-iterator object; .next() then
@@ -895,6 +898,7 @@ pub(super) fn lower_stmt_for_of_inner(
             args: vec![],
             type_args: vec![],
             byte_offset: for_of_stmt.span.lo.0,
+            callee_text: None,
         };
         let next_call = if needs_await {
             Expr::Await(Box::new(raw_next_call), for_of_stmt.span.lo.0)

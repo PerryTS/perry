@@ -43,6 +43,9 @@ pub(crate) struct MethodKey<'a> {
     pub(crate) atom: *const crate::StringHeader,
     /// `key_bytes_hash(bytes)`, when the call site carries it.
     pub(crate) hash: Option<u64>,
+    /// The call's callee as its source spells it (`o.a.b`), a static
+    /// NUL-terminated string, or null. Decoded only when the call throws.
+    pub(crate) callee_text: *const std::ffi::c_char,
 }
 
 impl<'a> MethodKey<'a> {
@@ -53,7 +56,19 @@ impl<'a> MethodKey<'a> {
             text: None,
             atom: std::ptr::null(),
             hash: None,
+            callee_text: std::ptr::null(),
         }
+    }
+
+    /// The callee text a throwing call site names, if it passed one.
+    ///
+    /// # Safety
+    /// `callee_text` is null or a NUL-terminated string that outlives the call.
+    pub(crate) unsafe fn callee_text(&self) -> Option<&'static str> {
+        if self.callee_text.is_null() {
+            return None;
+        }
+        std::ffi::CStr::from_ptr(self.callee_text).to_str().ok()
     }
 
     /// The name as text: the proven `text`, else the bytes validated.

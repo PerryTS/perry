@@ -128,6 +128,7 @@ fn scoped_binding_shadows_module_global_only_inside_body_and_restores_outer() {
             args: vec![value],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         })
     };
     let inner = Expr::ScopedTemp {

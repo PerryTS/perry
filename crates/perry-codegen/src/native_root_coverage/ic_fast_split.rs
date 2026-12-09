@@ -146,6 +146,7 @@ fn split_module() -> Module {
                     args: vec![Expr::LocalGet(22)],
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 },
             ),
             Stmt::Return(

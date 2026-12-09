@@ -1189,6 +1189,7 @@ mod elision_tests {
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }));
         assert_eq!(arguments_elision(&params(false), &body), None);
         // Identity escapes.
@@ -1210,6 +1211,7 @@ mod elision_tests {
             type_args: Vec::new(),
             byte_offset: 0,
             byte_end: 0,
+            callee_text: None,
         }
     }
 
@@ -1270,6 +1272,7 @@ mod elision_tests {
                     type_args: Vec::new(),
                     byte_offset: 0,
                     byte_end: 0,
+                    callee_text: None,
                 }),
                 0,
             )],

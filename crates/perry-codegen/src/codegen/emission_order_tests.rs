@@ -432,6 +432,7 @@ fn dispatch_tower_module() -> Module {
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         })],
         is_async: false,
         is_generator: false,

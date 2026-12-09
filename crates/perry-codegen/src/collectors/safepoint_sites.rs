@@ -219,6 +219,7 @@ mod tests {
             args,
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }
     }
 

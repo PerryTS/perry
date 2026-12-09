@@ -308,6 +308,7 @@ fn arena_module(call_between: bool) -> Module {
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }));
     }
     make.push(store(1, "right", 4, Expr::LocalGet(3)));

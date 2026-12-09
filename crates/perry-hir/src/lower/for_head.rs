@@ -602,6 +602,7 @@ pub(crate) fn map_set_delete_safe_for_of(
             args,
             type_args: Vec::new(),
             byte_offset,
+            callee_text: None,
         }
     };
     // nx = cursor_next(coll, idx, ep); ep = epoch(coll); idx = nx; nx >= 0

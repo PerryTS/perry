@@ -529,6 +529,7 @@ mod tests {
             args: vec![Expr::String("https://x.com/y".into()), Expr::Object(vec![])],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }));
         let v = audit_module_capabilities(
             &m,

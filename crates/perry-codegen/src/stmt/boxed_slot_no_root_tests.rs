@@ -155,6 +155,7 @@ fn module_with_boxed_local() -> Module {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
             Stmt::Return(Some(Expr::LocalGet(PLAIN)), 0),
         ],

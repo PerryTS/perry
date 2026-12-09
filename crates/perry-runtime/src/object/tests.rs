@@ -1936,4 +1936,43 @@ fn buffer_own_key_comes_from_the_expando_table_not_the_object_walk() {
     );
 }
 
+/// A member call nothing resolves throws `<callee> is not a function`: the
+/// callee text the call site passed, else the bare method name.
+#[test]
+fn a_missing_method_call_prints_the_callee_text_its_site_passed() {
+    let _global = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let receiver = f64::from_bits(
+        crate::value::JSValue::pointer(crate::object::js_object_alloc(0, 0) as *const u8).bits(),
+    );
+    let name = b"foo";
+    for (callee_text, expected) in [
+        (c"o.a.foo".as_ptr(), "o.a.foo is not a function"),
+        (std::ptr::null(), "foo is not a function"),
+    ] {
+        let thrown = crate::exception::catch_js_throw(|| unsafe {
+            native_call_method::native_call_method_tower(
+                receiver,
+                name.as_ptr() as *const i8,
+                name.len(),
+                std::ptr::null(),
+                0,
+                callee_text,
+            )
+        })
+        .expect_err("a missing method must throw");
+        let message = unsafe {
+            let err =
+                crate::value::js_nanbox_get_pointer(thrown) as *const crate::error::ErrorHeader;
+            let text = (*err).message;
+            String::from_utf8_lossy(std::slice::from_raw_parts(
+                crate::string::string_data(text),
+                (*text).byte_len as usize,
+            ))
+            .into_owned()
+        };
+        assert_eq!(message, expected);
+    }
+}
+
 mod error_tag_collision;

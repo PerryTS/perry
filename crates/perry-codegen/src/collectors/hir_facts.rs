@@ -2402,6 +2402,7 @@ mod tests {
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }
     }
 
@@ -3174,6 +3175,7 @@ mod tests {
             args: vec![arg, Expr::Integer(0), Expr::Integer(100)],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         };
         // let src = undefined; src = obj.value;       (disqualified seed)
         // const xx = clamp3(src, 0, 100);             (clamp-admitted)

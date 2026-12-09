@@ -79,6 +79,7 @@ fn console_call(method: &str) -> Vec<Stmt> {
         args: vec![Expr::String("hello".to_string())],
         type_args: Vec::new(),
         byte_offset: SITE,
+        callee_text: None,
     })]
 }
 
@@ -92,6 +93,7 @@ fn console_spread_call(method: &str) -> Vec<Stmt> {
         ))],
         type_args: Vec::new(),
         byte_offset: SITE,
+        callee_text: None,
     })]
 }
 
@@ -214,6 +216,7 @@ fn native_dispatch_namespace_selection_matches_the_shared_predicate() {
             type_args: vec![],
             byte_offset: SITE,
             byte_end: 0,
+            callee_text: None,
         };
         let pair = Expr::Conditional {
             byte_offset: 0,
@@ -262,6 +265,7 @@ fn member_call(object: Expr, method: &str, args: Vec<Expr>) -> Vec<Stmt> {
         type_args: vec![],
         byte_offset: SITE,
         byte_end: SITE + 10,
+        callee_text: None,
     })]
 }
 
