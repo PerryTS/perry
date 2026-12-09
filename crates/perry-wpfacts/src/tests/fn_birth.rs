@@ -422,3 +422,39 @@ console.log(r.aa, b.ev().bb);"
     ));
     exact(&pf, "aa");
 }
+
+/// c22 three.js `WebGLTextures`: `verifyColorSpace` captures nothing of its
+/// maker's frame, so under R-FN-BIRTH it is a value of the maker's run and
+/// its siblings read it as an outer term. Their calls of it are still plain
+/// calls at two program sites: each runs its own run of `verify`
+/// (NESTED-SITE-RUN), not one run every caller shares (FNLOST1: the shared
+/// run gave `setTextureCube`'s images the 2D uploads' images and lost 9
+/// proven reads in three.module.js).
+#[test]
+fn sibling_calls_of_a_capture_free_function_keep_their_own_runs() {
+    let m = solved(
+        "class A { aa = 1; } class B { bb = 1; }
+function warn(...m: any[]) { console.log(...m); }
+function Textures(this: any) {
+  const big = { n: 0 };
+  function verify(texture: any, image: any) {
+    if (texture.isCompressed === true) return image;
+    if (texture.colorSpace !== 1) warn(\"color\");
+    return image;
+  }
+  function upload(t: any) { big.n++; return verify(t, t.image).aa; }
+  function uploadCube(t: any) { big.n++; return verify(t, t.image[0]).bb; }
+  this.upload = upload;
+  this.uploadCube = uploadCube;
+}
+const tx: any = new (Textures as any)();
+console.log(tx.upload({ image: new A(), colorSpace: 1 }), tx.uploadCube({ image: [new B()], colorSpace: 2 }));",
+    );
+    let g = m
+        .funcs
+        .iter()
+        .position(|fi| fi.name.contains(":verify#"))
+        .expect("verify");
+    let runs = m.sum.insts.iter().filter(|it| it.f as usize == g).count();
+    assert!(runs >= 2, "verify runs {runs}: one per call site");
+}
