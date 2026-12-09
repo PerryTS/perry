@@ -151,7 +151,9 @@ fn ids_are_numbers_and_emit_destroy_returns_this() {
     for key in ["q1", "q2"] {
         let s = site(&pf, key);
         assert!(
-            !s.top && s.receiver_values.is_empty() && s.receiver_prims & !(prim::NUM | prim::UNDEF) == 0,
+            !s.top
+                && s.receiver_values.is_empty()
+                && s.receiver_prims & !(prim::NUM | prim::UNDEF) == 0,
             ".{key}: {s:?}\n{}",
             pf.dump_text()
         );
@@ -174,7 +176,11 @@ fn own_run_in_async_scope_store_is_honored() {
     "#,
     );
     let s = site(&pf, "q");
-    assert!(s.receivers.iter().any(|r| r.ends_with(":X")), "{s:?}\n{}", pf.dump_text());
+    assert!(
+        s.receivers.iter().any(|r| r.ends_with(":X")),
+        "{s:?}\n{}",
+        pf.dump_text()
+    );
 }
 
 /// A program that stores onto the resource from code a hook may run: what
@@ -215,7 +221,11 @@ fn create_hook_reachable_makes_resources_escape() {
     for order in [true, false] {
         let hook = r#"require("async_hooks").createHook({ init(id: any, type: any, tid: any, res: any) { res.foo = { z1: 1 }; } }).enable();"#;
         let make = r#"const r: any = new (require("async_hooks").AsyncResource)("t"); console.log(r.foo.z1);"#;
-        let src = if order { format!("{hook}\n{make}") } else { format!("{make}\n{hook}") };
+        let src = if order {
+            format!("{hook}\n{make}")
+        } else {
+            format!("{make}\n{hook}")
+        };
         escapes(&facts(&src));
     }
 }

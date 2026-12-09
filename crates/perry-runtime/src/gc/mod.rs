@@ -44,8 +44,8 @@ mod external;
 #[cfg(feature = "external-gc")]
 #[cfg(test)]
 pub(crate) use external::test_host::{
-    enter_test_realm, forget_test_payloads, install_test_host, test_creation_realm,
-    test_host_owns, test_host_payloads,
+    enter_test_realm, forget_test_payloads, install_test_host, test_creation_realm, test_host_owns,
+    test_host_payloads,
 };
 #[cfg(feature = "external-gc")]
 pub(crate) use external::{
