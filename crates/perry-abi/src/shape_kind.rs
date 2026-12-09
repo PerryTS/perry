@@ -165,7 +165,9 @@ macro_rules! define_shape_object_kind {
                     ShapeObjectKind::Arguments => 13,
                     ShapeObjectKind::ArgumentsStrict => 14,
                     ShapeObjectKind::OrdinaryIndexed => 15,
-                    $($(#[$extra_meta])* ShapeObjectKind::$extra => {
+                    // The kind's attributes repeat here so a `#[cfg]` drops the
+                    // arm with the variant; its doc comment comes along too.
+                    $($(#[$extra_meta])* #[allow(unused_doc_comments)] ShapeObjectKind::$extra => {
                         const _: () = assert!($extra_code > 15, "extra shape kinds follow the shared codes");
                         $extra_code
                     })*
@@ -181,7 +183,7 @@ define_shape_object_kind!(pub);
 mod tests {
     mod extended {
         crate::define_shape_object_kind!(pub(crate), extra {
-            // An embedder-owned kind after the shared ones.
+            /// An embedder-owned kind after the shared ones.
             Hosted = 16,
         });
     }
@@ -202,28 +204,45 @@ mod tests {
     fn extra_kinds_leave_every_shared_kind_as_it_is() {
         use super::ShapeObjectKind as Shared;
         use extended::ShapeObjectKind as K;
+        // Exhaustive: a new shared kind does not compile here until it joins `kinds`.
+        let extended_of = |kind: Shared| match kind {
+            Shared::Ordinary => K::Ordinary,
+            Shared::Class => K::Class,
+            Shared::Function => K::Function,
+            Shared::FunctionDictionary => K::FunctionDictionary,
+            Shared::OrdinaryUnmarked => K::OrdinaryUnmarked,
+            Shared::OrdinaryNumericProof => K::OrdinaryNumericProof,
+            Shared::NativeNamespace => K::NativeNamespace,
+            Shared::FunctionBoundCall => K::FunctionBoundCall,
+            Shared::FunctionBoundApply => K::FunctionBoundApply,
+            Shared::FunctionBound => K::FunctionBound,
+            Shared::OrdinaryNativeAlias => K::OrdinaryNativeAlias,
+            Shared::CallableOrdinary => K::CallableOrdinary,
+            Shared::OrdinaryUnmarkedNativeAlias => K::OrdinaryUnmarkedNativeAlias,
+            Shared::Arguments => K::Arguments,
+            Shared::ArgumentsStrict => K::ArgumentsStrict,
+            Shared::OrdinaryIndexed => K::OrdinaryIndexed,
+        };
         let kinds = [
-            (Shared::Ordinary, K::Ordinary),
-            (Shared::Class, K::Class),
-            (Shared::Function, K::Function),
-            (Shared::FunctionDictionary, K::FunctionDictionary),
-            (Shared::OrdinaryUnmarked, K::OrdinaryUnmarked),
-            (Shared::OrdinaryNumericProof, K::OrdinaryNumericProof),
-            (Shared::NativeNamespace, K::NativeNamespace),
-            (Shared::FunctionBoundCall, K::FunctionBoundCall),
-            (Shared::FunctionBoundApply, K::FunctionBoundApply),
-            (Shared::FunctionBound, K::FunctionBound),
-            (Shared::OrdinaryNativeAlias, K::OrdinaryNativeAlias),
-            (Shared::CallableOrdinary, K::CallableOrdinary),
-            (
-                Shared::OrdinaryUnmarkedNativeAlias,
-                K::OrdinaryUnmarkedNativeAlias,
-            ),
-            (Shared::Arguments, K::Arguments),
-            (Shared::ArgumentsStrict, K::ArgumentsStrict),
-            (Shared::OrdinaryIndexed, K::OrdinaryIndexed),
+            Shared::Ordinary,
+            Shared::Class,
+            Shared::Function,
+            Shared::FunctionDictionary,
+            Shared::OrdinaryUnmarked,
+            Shared::OrdinaryNumericProof,
+            Shared::NativeNamespace,
+            Shared::FunctionBoundCall,
+            Shared::FunctionBoundApply,
+            Shared::FunctionBound,
+            Shared::OrdinaryNativeAlias,
+            Shared::CallableOrdinary,
+            Shared::OrdinaryUnmarkedNativeAlias,
+            Shared::Arguments,
+            Shared::ArgumentsStrict,
+            Shared::OrdinaryIndexed,
         ];
-        for (code, (shared, extended)) in (0..).zip(kinds) {
+        for (code, shared) in (0..).zip(kinds) {
+            let extended = extended_of(shared);
             assert_eq!(shared.code(), code);
             assert_eq!(extended.code(), code);
             assert_eq!(shared.is_ordinary_family(), extended.is_ordinary_family());
