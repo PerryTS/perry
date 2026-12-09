@@ -13,6 +13,8 @@ pub(crate) use compare::CollatorCompareOptions;
 mod icu;
 use icu::{icu_component_parts, icu_components, icu_style, icu_style_parts};
 mod icu_full;
+#[cfg(all(test, feature = "intl-datetime"))]
+mod locale_time_tests;
 
 /// ECMA-402 FormatDateTime / HandleDateTimeValue step 1: coerce the
 /// `format`/`formatToParts` argument to a TimeClip'd integer-millisecond value.
@@ -378,12 +380,14 @@ fn fallback_parts_with_dtf_obj(
             // Temporal type, emit Temporal-type-appropriate default parts.
             let era_opt_for_default = get_string_field(obj, KEY_ERA);
             if is_default || no_primary {
-                let append_era = |mut v: Vec<(&'static str, String)>, has_year: bool| {
+                // The era goes right after the date's `date_len` parts.
+                let append_era = |mut v: Vec<(&'static str, String)>, date_len: usize| {
                     if let Some(ref era_s) = era_opt_for_default {
-                        if has_year {
-                            v.push(("literal", " ".to_string()));
-                            v.push(("era", era_string(year, era_s.as_str()).to_string()));
-                        }
+                        let era = era_string(year, era_s.as_str()).to_string();
+                        v.splice(
+                            date_len..date_len,
+                            [("literal", " ".to_string()), ("era", era)],
+                        );
                     }
                     v
                 };
@@ -406,7 +410,7 @@ fn fallback_parts_with_dtf_obj(
                                 ("literal", " ".to_string()),
                                 ("dayPeriod", ampm.to_string()),
                             ],
-                            true,
+                            5,
                         );
                     }
                     Some(PlainTime) => {
@@ -435,7 +439,7 @@ fn fallback_parts_with_dtf_obj(
                                 ("literal", "/".to_string()),
                                 ("year", year.to_string()),
                             ],
-                            true,
+                            3,
                         );
                     }
                     _ => {}
@@ -601,6 +605,12 @@ fn build_parts_from_components(
         }
     }
 
+    // The era belongs to the date (`1/1/1970 AD, 12:00 AM`), not after the time.
+    if let (true, Some(era_s)) = (has_date, era_opt) {
+        parts.push(("literal", " ".to_string()));
+        parts.push(("era", era_string(year, era_s).to_string()));
+    }
+
     if has_date && has_time {
         parts.push(("literal", ", ".to_string()));
     }
@@ -669,18 +679,16 @@ fn build_parts_from_components(
         }
     }
 
-    // Era appended when requested and the DTF has date content, or when it is
-    // the only option (era-only DTF: just emit the era tag so callers like
-    // formatToParts can detect its presence via part.type === "era").
-    if let Some(era_s) = era_opt {
-        let has_date_content =
-            year_opt.is_some() || month_opt.is_some() || day_opt.is_some() || weekday_opt.is_some();
-        if has_date_content || (!has_date && !has_time) {
-            if !parts.is_empty() {
-                parts.push(("literal", " ".to_string()));
-            }
-            parts.push(("era", era_string(year, era_s).to_string()));
+    // Without a date field the era trails: after a weekday, or alone for an
+    // era-only DTF (so formatToParts still reports an `era` part).
+    if let Some(era_s) = era_opt
+        && !has_date
+        && (weekday_opt.is_some() || !has_time)
+    {
+        if !parts.is_empty() {
+            parts.push(("literal", " ".to_string()));
         }
+        parts.push(("era", era_string(year, era_s).to_string()));
     }
 
     if parts.is_empty() {
@@ -1094,6 +1102,12 @@ fn format_components(
         None
     };
 
+    // The era belongs to the date (`1/1/1970 AD, 12:00 AM`), not after the time.
+    let date_part = match (date_part, era_opt) {
+        (Some(d), Some(era_s)) => Some(format!("{} {}", d, era_string(year, era_s))),
+        (d, _) => d,
+    };
+
     let time_part = if has_time {
         // Compose only the requested components, colon-joined. The hour appears
         // *only* when `hour` was requested — a `{minute, second}`-only DTF must
@@ -1180,15 +1194,10 @@ fn format_components(
     } else {
         core
     };
-    // Append era when: (a) there are date/weekday fields, or (b) no fields at
-    // all (era-only DTF — the fallback date string already has date context).
+    // Without a date field the era trails: after a weekday, or after the
+    // fallback date string of an era-only DTF.
     if let Some(era_s) = era_opt {
-        if year_opt.is_some()
-            || month_opt.is_some()
-            || day_opt.is_some()
-            || weekday_opt.is_some()
-            || (!has_date && !has_time && weekday_opt.is_none())
-        {
+        if !has_date && (weekday_opt.is_some() || !has_time) {
             format!("{} {}", with_weekday, era_string(year, era_s))
         } else {
             with_weekday
