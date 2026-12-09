@@ -13,44 +13,9 @@
 //! prints `true` and the second segfaults (the harness reports the signal);
 //! the expected strings are node 26.8.1's.
 
-use std::path::PathBuf;
-use std::process::Command;
-
-fn perry_bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_perry"))
-}
-
-fn compile_and_run(dir: &std::path::Path, source: &str) -> String {
-    let entry = dir.join("main.ts");
-    let output = dir.join("main_bin");
-    std::fs::write(&entry, source).expect("write entry");
-    let compile = Command::new(perry_bin())
-        .current_dir(dir)
-        .arg("compile")
-        .arg(&entry)
-        .arg("-o")
-        .arg(&output)
-        .output()
-        .expect("run perry compile");
-    assert!(
-        compile.status.success(),
-        "perry compile failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&compile.stdout),
-        String::from_utf8_lossy(&compile.stderr)
-    );
-    let run = Command::new(&output)
-        .current_dir(dir)
-        .output()
-        .expect("run compiled binary");
-    assert!(
-        run.status.success(),
-        "compiled binary failed (a signal here is #10925's segfault)\nstatus: {:?}\nstdout:\n{}\nstderr:\n{}",
-        run.status,
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    String::from_utf8_lossy(&run.stdout).into_owned()
-}
+#[path = "support/program.rs"]
+mod program;
+use program::compile_and_run;
 
 /// Wrong value, no crash: kind byte 1 (`GC_TYPE_ARRAY`) planted in the tail of
 /// the first SAB made the second answer `Array.isArray(b) === true`.
