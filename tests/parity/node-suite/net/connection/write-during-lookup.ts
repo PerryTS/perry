@@ -31,6 +31,15 @@ const lookups: Record<string, any> = {
     ),
   fails: (_host: string, _options: any, callback: any) => setTimeout(() => callback(failure()), 5),
   failsNow: (_host: string, _options: any, callback: any) => callback(failure()),
+  // Node throws to the caller and leaves the socket connecting.
+  empty: (_host: string, _options: any, callback: any) =>
+    setTimeout(() => {
+      try {
+        callback(null, []);
+      } catch (err: any) {
+        console.log("empty threw", err.name);
+      }
+    }, 5),
   never: () => {},
 };
 
@@ -147,6 +156,15 @@ await attempt("destroy", "never", (socket, log, done) => {
 await attempt("destroy idle", "never", (socket, log) => {
   socket.destroy();
   setImmediate(() => log("immediate"));
+});
+
+// An empty answer leaves the write held until the socket is destroyed.
+await attempt("empty", "empty", (socket, log, done) => {
+  socket.write("x", done("write"));
+  setTimeout(() => {
+    log("still", socket.connecting, socket.pending, socket.writableLength);
+    socket.destroy();
+  }, 50);
 });
 
 // The lookup fails: each callback gets an error and the socket reports its own.
