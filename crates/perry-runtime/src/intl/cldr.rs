@@ -34,6 +34,24 @@ impl Table {
     pub(crate) fn get(&self, chain: &[String], key: &str) -> Option<&'static str> {
         chain.iter().find_map(|loc| self.get_exact(loc, key))
     }
+
+    /// The `(key, value)` rows of exactly `locale`, in key order.
+    #[cfg(feature = "intl-datetime")]
+    pub(crate) fn entries<'a>(
+        &'a self,
+        locale: &'a str,
+    ) -> impl Iterator<Item = (&'static str, &'static str)> + 'a {
+        let start = self
+            .0
+            .lower_bound(|line| line.split('\t').next().unwrap() < locale);
+        (start..self.0.len()).map_while(move |row| {
+            let (loc, rest) = self.0.get(row)?.split_once('\t')?;
+            if loc != locale {
+                return None;
+            }
+            rest.split_once('\t')
+        })
+    }
 }
 
 #[cfg(feature = "intl-full-data")]
