@@ -3000,9 +3000,7 @@ js_path_normalize	ptr	ptr
 js_path_parse	ptr	ptr
 js_path_relative	ptr	ptr,ptr
 js_path_relative_checked	ptr	f64,f64
-js_path_resolve	ptr	ptr
-js_path_resolve_join	ptr	ptr,ptr
-js_path_resolve_join_value	ptr	f64,f64
+js_path_resolve_values	ptr	ptr,i32u
 js_path_sep_get	ptr	
 js_path_to_namespaced_path	ptr	ptr
 js_path_to_namespaced_path_value	f64	f64
@@ -3021,9 +3019,7 @@ js_path_win32_normalize	ptr	ptr
 js_path_win32_parse	ptr	ptr
 js_path_win32_relative	ptr	ptr,ptr
 js_path_win32_relative_checked	ptr	f64,f64
-js_path_win32_resolve	ptr	ptr
-js_path_win32_resolve_join	ptr	ptr,ptr
-js_path_win32_resolve_join_value	ptr	f64,f64
+js_path_win32_resolve_values	ptr	ptr,i32u
 js_path_win32_sep_get	ptr	
 js_path_win32_to_namespaced_path	ptr	ptr
 js_path_win32_to_namespaced_path_value	f64	f64
@@ -3132,6 +3128,7 @@ js_perry_net_link_shutdown	i32s	ptr,usize,i64,ptr
 js_perry_net_link_snapshot_handle	i32s	ptr,usize,ptr
 js_perry_net_link_tcp_connect	i32s	ptr,usize,ptr,usize,i16u,i32s,ptr
 js_perry_net_link_tcp_connect_addrs	i32s	ptr,usize,ptr,usize,i32s,i32u,ptr
+js_perry_net_link_tcp_connect_pending	i32s	ptr,usize,ptr
 js_perry_net_link_tcp_listen	i32s	ptr,usize,ptr,usize,i16u,i32u,i32s,i32s,ptr
 js_perry_net_link_write	i32s	ptr,usize,ptr,usize,i64,ptr,ptr
 js_perry_net_live_handles	usize	
@@ -4300,8 +4297,7 @@ js_symbol_well_known_async_iterator	f64
 js_symbol_well_known_iterator	f64	
 js_syntaxerror_new	ptr	ptr
 js_ta_read_receiver_is_kind	i32s	f64,i32s
-js_tagged_template_get_or_init	ptr	i64,ptr,ptr
-js_tagged_template_register_raw	ptr	ptr,ptr
+js_tagged_template_get_or_init	ptr	ptr,ptr,ptr
 js_tdz_suppress_begin	void	
 js_tdz_suppress_end	void	
 js_template_raw	i64	ptr

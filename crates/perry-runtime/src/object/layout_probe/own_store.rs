@@ -731,10 +731,7 @@ pub(super) unsafe fn store_has_own(
     }
     let key = (key_bits & POINTER_MASK) as *const crate::StringHeader;
     if (*key).byte_len != 9
-        || std::slice::from_raw_parts(
-            (key as *const u8).add(std::mem::size_of::<crate::StringHeader>()),
-            9,
-        ) != b"prototype"
+        || std::slice::from_raw_parts(crate::string::string_data(key), 9) != b"prototype"
     {
         return Ok(false);
     }
@@ -1094,10 +1091,7 @@ unsafe fn function_own_intrinsic_keyed(
     }
     let key = (key_bits & POINTER_MASK) as *const crate::StringHeader;
     if (*key).byte_len as usize != text.len()
-        || std::slice::from_raw_parts(
-            (key as *const u8).add(std::mem::size_of::<crate::StringHeader>()),
-            text.len(),
-        ) != text
+        || std::slice::from_raw_parts(crate::string::string_data(key), text.len()) != text
     {
         return None;
     }

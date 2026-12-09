@@ -25,9 +25,9 @@ struct Frame {
     token: u64,
     roots: Vec<RootWord>,
 }
-thread_local! {
-    static NEXT:Cell<u64>=const {Cell::new(1)};
-    static FRAMES:RefCell<Vec<Frame>>=const {RefCell::new(Vec::new())};
+crate::perry_thread_local! {
+    static NEXT: Cell<u64> = const { Cell::new(1) };
+    static FRAMES: RefCell<Vec<Frame>> = const { RefCell::new(Vec::new()) };
 }
 unsafe fn incoming(pointer: *const RootWord, count: usize) -> Vec<RootWord> {
     assert!(crate::gc::host_active());

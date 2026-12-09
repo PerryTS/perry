@@ -422,6 +422,31 @@ pub(crate) fn arena_alloc_gc_collecting_holder(size: usize, align: usize, obj_ty
     user
 }
 
+/// A runtime-metadata birth with no ECMAScript creation realm: a canonical
+/// key list (shared by every realm that builds the layout) or a shared RegExp
+/// matcher data cell. A host receives the kind with
+/// [`crate::gc::HOST_BIRTH_NO_REALM`] and records no realm, so a layout a
+/// later document reuses never keeps the document that first built it alive.
+/// Off host this is the ordinary birth (`tenured`: old from birth).
+pub(crate) fn arena_alloc_gc_realmless(
+    size: usize,
+    align: usize,
+    obj_type: u8,
+    tenured: bool,
+) -> *mut u8 {
+    #[cfg(feature = "external-gc")]
+    if let Some(payload) =
+        crate::gc::host_allocate(size, align, obj_type | crate::gc::HOST_BIRTH_NO_REALM)
+    {
+        return payload;
+    }
+    if tenured {
+        arena_alloc_gc_old_born_tenured(size, align, obj_type)
+    } else {
+        arena_alloc_gc(size, align, obj_type)
+    }
+}
+
 /// The old-gen + born-tenured shape `arena_alloc_gc` hands a LARGE object, for
 /// a caller that wants it on size-independent grounds.
 ///

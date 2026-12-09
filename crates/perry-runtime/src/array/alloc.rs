@@ -427,7 +427,8 @@ fn alloc_key_list(
     };
     let bytes = array_byte_size(capacity as usize + reserve);
     let ptr = if canonical {
-        crate::arena::arena_alloc_gc_old_born_tenured(bytes, 8, crate::gc::GC_TYPE_ARRAY)
+        // Layout metadata, not an ECMAScript object: born with no realm.
+        crate::arena::arena_alloc_gc_realmless(bytes, 8, crate::gc::GC_TYPE_ARRAY, true)
     } else {
         arena_alloc_gc(bytes, 8, crate::gc::GC_TYPE_ARRAY)
     } as *mut ArrayHeader;

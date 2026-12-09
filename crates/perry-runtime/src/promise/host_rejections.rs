@@ -30,7 +30,7 @@ impl HostPromiseTrackerV1 {
         }
     }
 }
-thread_local! {
+crate::perry_thread_local! {
     static HOST: Cell<Option<HostPromiseTrackerV1>> = const { Cell::new(None) };
     static CALLBACK_DEPTH: Cell<u32> = const { Cell::new(0) };
 }

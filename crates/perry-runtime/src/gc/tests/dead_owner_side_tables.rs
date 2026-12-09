@@ -48,9 +48,7 @@ impl Drop for ArraySideTableTestGuard {
     fn drop(&mut self) {}
 }
 
-pub(super) fn register_array_side_table_scanners() {
-    gc_register_mutable_root_scanner(crate::array::scan_template_raw_roots_mut);
-}
+pub(super) fn register_array_side_table_scanners() {}
 
 /// Returns the live head: the first named property on a full fixture array
 /// grows it (`array/named_props.rs`).

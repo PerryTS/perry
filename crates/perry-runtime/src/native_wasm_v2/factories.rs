@@ -321,7 +321,7 @@ pub extern "C" fn perry_host_wasm_native_install_v2() -> bool {
     true
 }
 
-thread_local! {static INSTALLED:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+crate::perry_thread_local! {static INSTALLED:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
 pub(super) fn installed() -> bool {
     INSTALLED.with(std::cell::Cell::get)
 }

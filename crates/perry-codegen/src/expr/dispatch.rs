@@ -332,6 +332,8 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::ObjectEntries(..)
         | Expr::PathJoin(..)
         | Expr::PathWin32Join(..)
+        | Expr::PathResolve(..)
+        | Expr::PathResolveJoin(..)
         | Expr::PathWin32 { .. }
         | Expr::QueueMicrotask(..)
         | Expr::ProcessNextTick { .. }
@@ -382,7 +384,6 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::PathFormat(..)
         | Expr::PathToNamespacedPath(..)
         | Expr::PathMatchesGlob(..)
-        | Expr::PathResolveJoin(..)
         | Expr::ProcessVersion
         | Expr::ObjectHasOwn(..)
         | Expr::NumberIsNaN(..)
@@ -628,7 +629,6 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::BufferIsEncoding(..)
         | Expr::StaticPluginResolve(..)
         | Expr::PathNormalize(..)
-        | Expr::PathResolve(..)
         | Expr::ObjectCreate(..)
         | Expr::MathClz32(..)
         | Expr::FsReadFileSync(..)

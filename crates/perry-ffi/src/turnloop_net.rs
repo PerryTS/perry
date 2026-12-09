@@ -1149,6 +1149,11 @@ unsafe extern "C" {
         nodelay: i32,
         err: *mut RawNetError,
     ) -> i32;
+    fn js_perry_net_link_tcp_connect_pending(
+        core: *mut std::ffi::c_void,
+        link: usize,
+        err: *mut RawNetError,
+    ) -> i32;
     fn js_perry_net_link_tcp_connect_addrs(
         core: *mut std::ffi::c_void,
         link: usize,
@@ -1475,6 +1480,22 @@ pub fn link_tcp_connect(
         },
         {
             let _ = (core, link, host, port, nodelay);
+            Err(unavailable())
+        }
+    )
+}
+
+/// Begin a TCP connect whose addresses the binding is still resolving: writes
+/// and `end()` are held for the attempt [`link_tcp_connect_addrs`] starts.
+pub fn link_tcp_connect_pending(core: &mut TransportCore, link: OwnerLink) -> Result<(), NetError> {
+    runtime_call!(
+        {
+            link_call(|err| unsafe {
+                js_perry_net_link_tcp_connect_pending(core.raw(), link.raw(), err)
+            })
+        },
+        {
+            let _ = (core, link);
             Err(unavailable())
         }
     )

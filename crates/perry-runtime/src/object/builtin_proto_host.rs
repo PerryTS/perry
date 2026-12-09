@@ -40,14 +40,15 @@
 //! (state 1) a default prototype link is that cell; before publication and
 //! after withdrawal a default link resolves through the object's creation
 //! realm (the host's allocation metadata). Withdrawal leaves the cells naming
-//! the first realm, whose objects keep linking there.
+//! the first realm, whose objects keep linking there, until the realm ends.
 
 use super::builtin_proto::{seal_object_family, BuiltinProto, FAMILIES};
 use super::ObjectHeader;
 
 crate::perry_thread_local! {
-    /// 0: nothing published on this thread; 1: one realm published;
-    /// 2: withdrawn (every slot patched, for the rest of the thread's life).
+    /// 0: nothing published on this thread (or its realm ended); 1: one
+    /// realm published; 2: withdrawn (every slot patched until the realm
+    /// ends, [`perry_host_realm_end_v1`]).
     /// [`CELLS_BOUND`] is set with 1 when the thread realm's cells name the
     /// published realm's intrinsics ([`bind_thread_realm_cells`]).
     static HOST_REALM_PRISTINE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
@@ -162,10 +163,33 @@ pub unsafe extern "C" fn perry_host_realm_publish_pristine_v1(
     1
 }
 
-/// Withdraw every family on this thread for good (a second realm exists).
+/// Withdraw every family on this thread (a second realm exists) until the
+/// thread's realms end ([`perry_host_realm_end_v1`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_host_realm_withdraw_pristine_v1() {
     withdraw_all();
+}
+
+/// The thread's host realm has ended (the host disposed of it: a document
+/// realm at its image restore). Each "resolve once" cell that publication
+/// bound to that realm goes back to unresolved, so nothing of the dead realm
+/// stays reachable through the runtime: the thread realm's `%Object%` pair
+/// and its prototype rows, the agent's intrinsic and global binding slots, the
+/// cached `%Error%` and the JSON stringify `%Object.prototype%`. The state
+/// returns to 0: the next realm is under construction until it publishes, and
+/// as the thread's sole realm it binds the cells again (state 1).
+///
+/// Call it with no code of the ended realm on the stack.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_host_realm_end_v1() {
+    use std::sync::atomic::Ordering;
+    crate::object::OBJECT_INTRINSIC_PTR.store(0, Ordering::Release);
+    crate::object::OBJECT_INTRINSIC_PROTO_PTR.store(0, Ordering::Release);
+    crate::array::forget_host_realm_prototype_rows();
+    crate::agent_ptrs::forget_realm_slots();
+    crate::object::ERROR_CONSTRUCTOR_PTR.with(|cell| cell.set(0));
+    crate::json::CACHED_OBJECT_PROTO_BITS.with(|cell| cell.set(0));
+    HOST_REALM_PRISTINE.with(|state| state.set(0));
 }
 
 /// One realm is published on this thread (state 1) and the thread realm's
@@ -257,3 +281,7 @@ const _: () = assert!(BuiltinProto::String as usize == 3);
 #[cfg(test)]
 #[path = "builtin_proto_host_tests.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "native-host-objects"))]
+#[path = "host_realm_drop_tests.rs"]
+mod host_realm_drop_tests;
