@@ -267,8 +267,8 @@ fn pacer_reading() -> Option<(usize, usize, usize, usize, usize)> {
 /// whose reading `R` reached its limit (= its goal, where the arm that owes it
 /// would have run the synchronous full) is finished as the reported drain:
 /// that synchronous full, less the work already done. The limit is asked
-/// wherever `R` can pass it: at the open itself (an arm that opened at its
-/// threshold, `H = 0`, is at it), after each in-cycle minor, at each
+/// wherever `R` can pass it: at the open itself (only fulls opened ahead,
+/// `H > 0`, open: R-AT-THRESHOLD-IS-SYNC), after each in-cycle minor, at each
 /// allocation-point growth (arena block refill, large birth, malloc birth:
 /// `gc_check_trigger`), and at the external birth that crosses the headroom
 /// left (the birth step counter, re-armed at each ask that finds headroom).
@@ -415,6 +415,10 @@ pub(in crate::gc) mod budgeted_test {
         /// Sabotage: the limit is asked only after in-cycle minors (step 1),
         /// not at the open nor at the growth points between minors.
         pub(in crate::gc) static LIMIT_ASKED_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: an arm at its threshold (H = 0) opens a budgeted cycle
+        /// (step 1b) instead of its caller's synchronous full.
+        pub(in crate::gc) static AT_THRESHOLD_SYNC_SABOTAGED: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
         /// `by=limit` drains on this thread.
         pub(in crate::gc) static LIMIT_DRAINS: std::cell::Cell<u64> =
@@ -1021,14 +1025,16 @@ pub(in crate::gc) fn gc_park_try_start_old_reclaim() -> Option<&'static str> {
 /// the band, a pacing arm or the pending flag owes an old reclaim, open the
 /// budgeted full (opening minor included) instead of running a synchronous
 /// one; `owed` is the arm that owes it. Returns false when none may open here
-/// (a cycle is open, a start guard holds, the schedule forces the sync path):
-/// the caller keeps its synchronous full.
+/// (the arm is at its threshold, `H = 0`: R-AT-THRESHOLD-IS-SYNC; a cycle is
+/// open, a start guard holds, the schedule forces the sync path): the caller
+/// keeps its synchronous full.
 pub(in crate::gc) fn gc_safepoint_try_open_old_reclaim(owed: FullOwed) -> bool {
     #[cfg(test)]
     if budgeted_test::TRIG_OPEN_SABOTAGED.with(Cell::get) {
         return false;
     }
-    if gc_budgeted_cycle_active()
+    if !opens_ahead(owed)
+        || gc_budgeted_cycle_active()
         || gc_budgeted_start_blocked()
         || GC_OLD_RECLAIM_IN_PROGRESS.with(Cell::get)
         || super::schedule::budgeted_old_reclaim_forced()
@@ -1038,35 +1044,58 @@ pub(in crate::gc) fn gc_safepoint_try_open_old_reclaim(owed: FullOwed) -> bool {
     if !open_old_reclaim_full("safepoint", owed) {
         return false;
     }
-    // R-LIMIT-ASKED (a): an arm at its threshold (H = 0) is at the limit: the
-    // sync full runs here, through the cycle just opened.
+    // R-LIMIT-ASKED (a): the open asks its limit.
     ask_open_full_limit(LimitAsk::Safepoint);
     true
+}
+
+/// R-AT-THRESHOLD-IS-SYNC (TRIGFULL1 PR1): only a full opened ahead of the
+/// threshold of the arm that owes it (`H > 0`) is a budgeted cycle. An arm at
+/// its threshold (`H = 0`) is where its synchronous full runs: the opener does
+/// not open, and its caller runs that full.
+fn opens_ahead(owed: FullOwed) -> bool {
+    #[cfg(test)]
+    if budgeted_test::AT_THRESHOLD_SYNC_SABOTAGED.with(Cell::get) {
+        return true;
+    }
+    owed.headroom > 0
 }
 
 /// Row 6 of v2 §1a: a minor's escalation (promotion handoff, arena growth)
 /// opens the budgeted full instead of running a synchronous one; this minor
 /// is its opening minor (run here with the caller's copying and move policy).
-/// Returns the opening minor's outcome, or None when no full may open here.
+/// Returns the opening minor's outcome, or None when no full may open here
+/// (the band at its threshold included: R-AT-THRESHOLD-IS-SYNC). The minor's
+/// in-allocation flag is restored to `prev_in_alloc` only when it opens; on
+/// None the caller's synchronous full runs as on main.
 pub(in crate::gc) fn gc_minor_try_open_escalated_full(
     trigger_kind: GcTriggerKind,
     copying: super::super::CopyingFastPath,
     moves: super::super::FallbackMoves,
+    prev_in_alloc: u8,
 ) -> Option<GcCollectOutcome> {
-    if gc_budgeted_cycle_active()
-        || gc_budgeted_start_blocked()
+    let owed = FullOwed::band("escalation");
+    if !opens_ahead(owed)
+        || gc_budgeted_cycle_active()
         || GC_OLD_RECLAIM_IN_PROGRESS.with(Cell::get)
         || super::schedule::budgeted_old_reclaim_forced()
     {
         return None;
     }
     let _guard = BudgetedGcStepGuard::enter()?;
+    // The minor holds the in-allocation flag; the start guard reads the
+    // caller's own state. Blocked: the flag goes back as the minor held it.
+    super::super::cycle::restore_minor_in_alloc(prev_in_alloc);
+    if gc_budgeted_start_blocked() {
+        GC_FLAGS.with(|f| f.set(f.get() | GC_FLAG_IN_ALLOC));
+        return None;
+    }
     GC_TRIGGER_BUMPED.with(|c| c.set(false));
     let (cycle, outcome) = gc_start_budgeted_full_cycle_with(
         trigger_kind,
         BudgetedGcRebaseline::OldReclaim,
         GcProgressKind::NormalIncremental,
-        FullOwed::band("escalation"),
+        owed,
         OpeningMinor::Run { copying, moves },
     );
     install_old_full(cycle);
@@ -1085,7 +1114,10 @@ pub(in crate::gc) fn gc_safepoint_try_open_cohort_full(
     before: usize,
 ) -> bool {
     // The caller holds the old-reclaim reentry guard (it asked it first).
-    if gc_budgeted_cycle_active()
+    // A cohort at its bound is at its threshold (R-AT-THRESHOLD-IS-SYNC).
+    let owed = FullOwed { arm: "cohort", headroom: bound.saturating_sub(cohort) };
+    if !opens_ahead(owed)
+        || gc_budgeted_cycle_active()
         || gc_budgeted_start_blocked()
         || super::schedule::budgeted_old_reclaim_forced()
     {
@@ -1099,7 +1131,7 @@ pub(in crate::gc) fn gc_safepoint_try_open_cohort_full(
         GcTriggerKind::OldGenBytes,
         BudgetedGcRebaseline::OldReclaim,
         GcProgressKind::NormalIncremental,
-        FullOwed { arm: "cohort", headroom: bound.saturating_sub(cohort) },
+        owed,
         OpeningMinor::AlreadyRan,
     );
     cycle.cohort = Some((cohort, bound, before));

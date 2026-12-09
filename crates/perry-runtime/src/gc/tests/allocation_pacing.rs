@@ -83,9 +83,9 @@ fn an_owed_boundary_full_does_not_start_a_redundant_budgeted_minor() {
     finish_open_full();
     assert_eq!(
         GC_STATS.with(|stats| stats.borrow().collection_count) - before,
-        2,
-        "an owed full must not first pay for a nursery-only trace: the full and its opening \
-         minor; the burst arm is at its threshold (H = 0), so the open is the drain"
+        1,
+        "an owed full must not first pay for a nursery-only trace: the burst arm is at its \
+         threshold (H = 0), so the safepoint runs the synchronous full"
     );
     assert!(!policy::gc_budgeted_cycle_active());
     assert!(crate::arena::old_gen_in_use_bytes() < old_before - 16 * MIB);
