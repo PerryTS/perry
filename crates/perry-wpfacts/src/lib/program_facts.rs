@@ -578,6 +578,10 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
                     format!("site-fn={} maker=value-run", call_fn(site)),
                     u32::MAX,
                 ),
+                Some((site, Maker::Run(f))) => (
+                    format!("site-fn={} maker=run-of {}", call_fn(site), tdisp(f)),
+                    f,
+                ),
                 None => (format!("site-fn={} maker=-", call_fn(c)), u32::MAX),
             };
             let e = makers.entry((mkey, String::new())).or_default();
