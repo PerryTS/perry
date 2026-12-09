@@ -280,6 +280,13 @@ fn fn_chain_lacks(m: &Model, t: Tok, a: Atom, name: &str, seen: &mut Vec<Tok>) -
                         seen.push(p);
                         fn_chain_lacks(m, p, a, name, seen)
                     }
+                    // A built-in constructor parent (`extends Array`): its
+                    // described statics and constructor chain end at
+                    // %Function.prototype% without the key, and the program
+                    // never touched the key on it.
+                    TokKind::Builtin(ns) => {
+                        members::ns_ctor_lacks(*ns, name) && builtin_value_untouched(m, p, a)
+                    }
                     _ => false,
                 };
                 if !lacks {
