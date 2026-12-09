@@ -200,6 +200,32 @@ function copy() { Object.assign(o, s); }
 for (let i = 0; i < 40; i++) s["s" + i] = i;
 copy();
 "#),
+    // ORDERFIX3 cause B1: `globalThis[k] = true` with `k` a Symbol or any
+    // String. Under LIFO the key's Symbol and String arrived in one delta
+    // and `Cons::StoreIndexed` made one any-key store of their union: an
+    // unmodeled write of every global, so the `Map` read was ⊤ (FIFO, one
+    // kind per delta: the Symbol store and the any-String store, `Map` =
+    // the builtin or `true`, as node shows with `a Map`).
+    ("sym_or_str_global_key", r#"const holder: any = { xv: 0 };
+(() => { let k: any = Symbol.for("p");
+if (process.argv[2] === "a") k = process.argv[3];
+(() => { (globalThis as any)[k] = true; })(); })();
+const x: any = Map;
+holder.xv = x;
+console.log(holder.xv);
+"#),
+    // ORDERFIX3 cause B2: the program's own accessor on a program global
+    // key. Under LIFO the accessor was noted before the descriptor's data
+    // store, which then left the global's field for a native write and
+    // made the read ⊤ (FIFO: the field, then the accessor; node: `o`).
+    ("defglobal_accessor_before_store", r#"class H { v: any = 0; }
+class O { k: number = 1; }
+const h = new H();
+const o = new O();
+Object.defineProperties(globalThis, { wid: { get: () => o } });
+h.v = (globalThis as any).wid;
+console.log(h.v);
+"#),
     ("range_natives", r#"const arr = [1, 2, 3];
 let i = 0;
 for (let k = 0; k < 5; k++) i = i + 1;
