@@ -55,6 +55,8 @@ pub(super) fn build_stream_object_with_write(
             keys.extend_from_slice(b"listeners\0"); // field 23: EventEmitter.listeners()
             keys.extend_from_slice(b"readableFlowing\0"); // field 24: STDIN_FLOWING_FIELD
             keys.extend_from_slice(b"isPaused\0"); // field 25: Readable.isPaused()
+            keys.extend_from_slice(b"prependListener\0"); // field 26
+            keys.extend_from_slice(b"prependOnceListener\0"); // field 27
             (
                 if is_tty {
                     crate::tty::CLASS_ID_TTY_READ_STREAM
@@ -62,7 +64,7 @@ pub(super) fn build_stream_object_with_write(
                     0
                 },
                 keys,
-                26,
+                28,
                 Some(12),
             )
         } else if is_tty {
@@ -284,6 +286,18 @@ pub(super) fn build_stream_object_with_write(
             let is_paused =
                 stdin_native_method(crate::fn_info!(process_stdin_is_paused, 1), "isPaused", 0);
             js_object_set_field(obj, 25, JSValue::from_bits(is_paused.to_bits()));
+            let prepend = stdin_native_method(
+                crate::fn_info!(process_stdin_prepend_listener, 2; with_declared(2)),
+                "prependListener",
+                2,
+            );
+            js_object_set_field(obj, 26, JSValue::from_bits(prepend.to_bits()));
+            let prepend_once = stdin_native_method(
+                crate::fn_info!(process_stdin_prepend_once_listener, 2; with_declared(2)),
+                "prependOnceListener",
+                2,
+            );
+            js_object_set_field(obj, 27, JSValue::from_bits(prepend_once.to_bits()));
         } else {
             set_field_with_stub(start + 7, lifecycle); // destroy
         }

@@ -175,11 +175,11 @@ static STDIN_DATA_FLOWING: AtomicBool = AtomicBool::new(false);
 /// then drained 8 byte-chunks with an EMPTY callback list, silently discarding
 /// every keystroke. A shared list is observed identically from wherever the pump
 /// runs. (No GC scanner ever visited these, so sharing them changes no rooting.)
-static DATA_CALLBACKS: Mutex<Vec<i64>> = Mutex::new(Vec::new());
-static KEYPRESS_CALLBACKS: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+static DATA_CALLBACKS: Mutex<Vec<StdinListener>> = Mutex::new(Vec::new());
+static KEYPRESS_CALLBACKS: Mutex<Vec<StdinListener>> = Mutex::new(Vec::new());
 /// `on("readable")` — paused ("pull") mode: the listener takes no argument and
 /// the consumer pulls the bytes itself with `process.stdin.read()`.
-static READABLE_CALLBACKS: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+static READABLE_CALLBACKS: Mutex<Vec<StdinListener>> = Mutex::new(Vec::new());
 
 /// `process.stdin.on("end" | "close", …)` listeners.
 ///
@@ -194,7 +194,41 @@ static READABLE_CALLBACKS: Mutex<Vec<i64>> = Mutex::new(Vec::new());
 /// path never registers a second listener).
 ///
 /// A `Vec` keyed like DATA/READABLE_CALLBACKS, fired in registration order.
-static STDIN_END_CALLBACKS: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+static STDIN_END_CALLBACKS: Mutex<Vec<StdinListener>> = Mutex::new(Vec::new());
+
+/// One entry of the stdin listener lists above: the closure pointer and
+/// whether it was registered with `once`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct StdinListener {
+    pub(crate) cb: i64,
+    pub(crate) once: bool,
+}
+
+/// Add `cb` to `list` with the runtime's `STDIN_LISTENER_*` flags.
+fn add_stdin_listener(list: &Mutex<Vec<StdinListener>>, cb: i64, flags: i32) {
+    let entry = StdinListener {
+        cb,
+        once: flags & perry_runtime::os::STDIN_LISTENER_ONCE != 0,
+    };
+    if let Ok(mut v) = list.lock() {
+        if flags & perry_runtime::os::STDIN_LISTENER_PREPEND != 0 {
+            v.insert(0, entry);
+        } else {
+            v.push(entry);
+        }
+    }
+}
+
+/// Remove the `once` entry for `cb`, the closure about to run for an emit:
+/// Node's `once` wrapper removes itself before it calls the listener. `cb` is
+/// the pointer reloaded from the dispatch handle, which the GC scanner keeps
+/// equal to the list entry.
+pub(crate) fn remove_fired_once(list: &Mutex<Vec<StdinListener>>, cb: i64) {
+    let mut v = list.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(i) = v.iter().position(|l| l.once && l.cb == cb) {
+        v.remove(i);
+    }
+}
 
 /// True while at least one `process.stdin.on("readable", …)` listener is
 /// registered — Node's paused ("pull") mode, where bytes are buffered until the
@@ -284,10 +318,10 @@ fn ensure_stdin_listener_thread_exit_hook_registered() {
 /// as `removeListener` would (clearing the flowing / pull-mode mirrors when a
 /// list empties). Process-global locks only, one at a time.
 fn release_stdin_listeners_in_freed_ranges(freed: &perry_runtime::arena::thread_exit::FreedRanges) {
-    let prune = |list: &Mutex<Vec<i64>>| -> bool {
+    let prune = |list: &Mutex<Vec<StdinListener>>| -> bool {
         let mut list = list.lock().unwrap_or_else(|p| p.into_inner());
         let before = list.len();
-        list.retain(|cb| !freed.holds_i64(*cb));
+        list.retain(|l| !freed.holds_i64(l.cb));
         list.len() != before && list.is_empty()
     };
     if prune(&DATA_CALLBACKS) {
@@ -312,7 +346,7 @@ pub(crate) fn stdin_listener_registered_for_test(event: &str, cb: i64) -> bool {
         .iter()
         .position(|e| *e == event);
     let list = i.map_or(&STDIN_END_CALLBACKS, |i| lists[i]);
-    list.lock().unwrap().contains(&cb)
+    list.lock().unwrap().iter().any(|l| l.cb == cb)
 }
 
 fn scan_readline_roots_mut(visitor: &mut perry_runtime::gc::RuntimeRootVisitor<'_>) {
@@ -329,8 +363,8 @@ fn scan_readline_roots_mut(visitor: &mut perry_runtime::gc::RuntimeRootVisitor<'
         &STDIN_END_CALLBACKS,
     ] {
         let mut list = cbs.lock().unwrap_or_else(|p| p.into_inner());
-        for cb in list.iter_mut() {
-            visitor.visit_i64_slot(cb);
+        for listener in list.iter_mut() {
+            visitor.visit_i64_slot(&mut listener.cb);
         }
     }
     // Main-thread one-shot / persistent readline callbacks. `try_borrow_mut`
@@ -394,19 +428,15 @@ fn stdin_listener_snapshot(name_ptr: *const u8, name_len: usize) -> Vec<i64> {
     } else {
         std::str::from_utf8(unsafe { std::slice::from_raw_parts(name_ptr, name_len) }).unwrap_or("")
     };
-    let list: Vec<i64> = match name {
-        "data" => DATA_CALLBACKS.lock().map(|v| v.clone()).unwrap_or_default(),
-        "readable" => READABLE_CALLBACKS
-            .lock()
-            .map(|v| v.clone())
-            .unwrap_or_default(),
-        "keypress" => KEYPRESS_CALLBACKS
-            .lock()
-            .map(|v| v.clone())
-            .unwrap_or_default(),
-        _ => Vec::new(),
+    let list = match name {
+        "data" => &DATA_CALLBACKS,
+        "readable" => &READABLE_CALLBACKS,
+        "keypress" => &KEYPRESS_CALLBACKS,
+        _ => return Vec::new(),
     };
-    list
+    list.lock()
+        .map(|v| v.iter().map(|l| l.cb).collect())
+        .unwrap_or_default()
 }
 
 fn listener_array_from_snapshot(list: Vec<i64>) -> f64 {
@@ -472,7 +502,7 @@ extern "C" fn stdin_resume_op() {
 /// binding, e.g. `const {stdin} = props; stdin.addListener("readable", h)`).
 /// Registered with the runtime so both that form and codegen's direct
 /// `process.stdin.on(...)` extern land in this one registry.
-extern "C" fn stdin_on_op(name_ptr: *const u8, name_len: usize, cb: i64, _once: i32) {
+extern "C" fn stdin_on_op(name_ptr: *const u8, name_len: usize, cb: i64, flags: i32) {
     ensure_gc_scanner_registered();
     let name = if name_ptr.is_null() {
         ""
@@ -481,21 +511,15 @@ extern "C" fn stdin_on_op(name_ptr: *const u8, name_len: usize, cb: i64, _once: 
     };
     match name {
         "data" => {
-            if let Ok(mut v) = DATA_CALLBACKS.lock() {
-                v.push(cb);
-            }
+            add_stdin_listener(&DATA_CALLBACKS, cb, flags);
             STDIN_DATA_FLOWING.store(true, Ordering::Release);
         }
         "readable" => {
-            if let Ok(mut v) = READABLE_CALLBACKS.lock() {
-                v.push(cb);
-            }
+            add_stdin_listener(&READABLE_CALLBACKS, cb, flags);
             STDIN_PULL_MODE.store(true, Ordering::Release);
         }
         "keypress" => {
-            if let Ok(mut v) = KEYPRESS_CALLBACKS.lock() {
-                v.push(cb);
-            }
+            add_stdin_listener(&KEYPRESS_CALLBACKS, cb, flags);
         }
         // #8861: `end`/`close` MUST be handled here, not only in the syntactic
         // `js_readline_stdin_on` extern.
@@ -517,9 +541,7 @@ extern "C" fn stdin_on_op(name_ptr: *const u8, name_len: usize, cb: i64, _once: 
         // stays paused until a `data`/`readable` listener, `resume()`, `pipe()`
         // or `read()`), so it only arms the pump for when something else does.
         "end" | "close" => {
-            if let Ok(mut v) = STDIN_END_CALLBACKS.lock() {
-                v.push(cb);
-            }
+            add_stdin_listener(&STDIN_END_CALLBACKS, cb, flags);
             #[cfg(all(feature = "async-bridge", not(test)))]
             crate::common::async_bridge::ensure_pump_registered();
             return;
@@ -543,7 +565,7 @@ extern "C" fn stdin_off_op(name_ptr: *const u8, name_len: usize, cb: i64) {
     match name {
         "data" => {
             if let Ok(mut v) = DATA_CALLBACKS.lock() {
-                v.retain(|r| *r != cb);
+                v.retain(|r| r.cb != cb);
                 if v.is_empty() {
                     STDIN_DATA_FLOWING.store(false, Ordering::Release);
                 }
@@ -551,7 +573,7 @@ extern "C" fn stdin_off_op(name_ptr: *const u8, name_len: usize, cb: i64) {
         }
         "readable" => {
             if let Ok(mut v) = READABLE_CALLBACKS.lock() {
-                v.retain(|r| *r != cb);
+                v.retain(|r| r.cb != cb);
                 if v.is_empty() {
                     STDIN_PULL_MODE.store(false, Ordering::Release);
                 }
@@ -559,7 +581,7 @@ extern "C" fn stdin_off_op(name_ptr: *const u8, name_len: usize, cb: i64) {
         }
         "keypress" => {
             if let Ok(mut v) = KEYPRESS_CALLBACKS.lock() {
-                v.retain(|r| *r != cb);
+                v.retain(|r| r.cb != cb);
             }
         }
         // Mirror of the `end`/`close` arm in `stdin_on_op`. Without it a
@@ -568,7 +590,7 @@ extern "C" fn stdin_off_op(name_ptr: *const u8, name_len: usize, cb: i64) {
         // stale callback pointer.
         "end" | "close" => {
             if let Ok(mut v) = STDIN_END_CALLBACKS.lock() {
-                v.retain(|r| *r != cb);
+                v.retain(|r| r.cb != cb);
             }
             CLOSE_CALLBACK.with(|slot| {
                 let mut slot = slot.borrow_mut();
@@ -1694,9 +1716,7 @@ pub extern "C" fn js_readline_stdin_on(event_ptr: *const StringHeader, callback:
     perry_runtime::os::note_process_stdin_listener(&event);
     match event.as_str() {
         "data" => {
-            if let Ok(mut v) = DATA_CALLBACKS.lock() {
-                v.push(callback);
-            }
+            add_stdin_listener(&DATA_CALLBACKS, callback, 0);
             // A 'data' listener switches stdin into flowing mode (Node
             // auto-resumes on the first data listener). Tell the reader to
             // deliver cooked input as 'data' chunks even without raw mode.
@@ -1705,9 +1725,7 @@ pub extern "C" fn js_readline_stdin_on(event_ptr: *const StringHeader, callback:
             ensure_reader_started();
         }
         "keypress" => {
-            if let Ok(mut v) = KEYPRESS_CALLBACKS.lock() {
-                v.push(callback);
-            }
+            add_stdin_listener(&KEYPRESS_CALLBACKS, callback, 0);
             try_register_pump();
             ensure_reader_started();
         }
@@ -1718,9 +1736,7 @@ pub extern "C" fn js_readline_stdin_on(event_ptr: *const StringHeader, callback:
         // set STDIN_DATA_FLOWING: in paused mode the bytes are not pushed to a
         // listener, they are buffered until the consumer pulls them.
         "readable" => {
-            if let Ok(mut v) = READABLE_CALLBACKS.lock() {
-                v.push(callback);
-            }
+            add_stdin_listener(&READABLE_CALLBACKS, callback, 0);
             STDIN_PULL_MODE.store(true, Ordering::Release);
             try_register_pump();
             ensure_reader_started();
@@ -1729,9 +1745,7 @@ pub extern "C" fn js_readline_stdin_on(event_ptr: *const StringHeader, callback:
             // Node supports many `end` listeners; keep them all (see
             // STDIN_END_CALLBACKS). Registering one does not start reading:
             // `end` fires once another consumer drives stdin to EOF.
-            if let Ok(mut v) = STDIN_END_CALLBACKS.lock() {
-                v.push(callback);
-            }
+            add_stdin_listener(&STDIN_END_CALLBACKS, callback, 0);
             try_register_pump();
         }
         _ => {}
@@ -1751,7 +1765,7 @@ pub extern "C" fn js_readline_stdin_remove_listener(
     match event.as_str() {
         "readable" => {
             if let Ok(mut v) = READABLE_CALLBACKS.lock() {
-                v.retain(|registered| *registered != callback);
+                v.retain(|registered| registered.cb != callback);
                 if v.is_empty() {
                     STDIN_PULL_MODE.store(false, Ordering::Release);
                 }
@@ -1759,12 +1773,12 @@ pub extern "C" fn js_readline_stdin_remove_listener(
         }
         "end" | "close" => {
             if let Ok(mut v) = STDIN_END_CALLBACKS.lock() {
-                v.retain(|registered| *registered != callback);
+                v.retain(|registered| registered.cb != callback);
             }
         }
         "data" => {
             if let Ok(mut v) = DATA_CALLBACKS.lock() {
-                v.retain(|registered| *registered != callback);
+                v.retain(|registered| registered.cb != callback);
                 if v.is_empty() {
                     STDIN_DATA_FLOWING.store(false, Ordering::Release);
                 }
@@ -1772,7 +1786,7 @@ pub extern "C" fn js_readline_stdin_remove_listener(
         }
         "keypress" => {
             if let Ok(mut v) = KEYPRESS_CALLBACKS.lock() {
-                v.retain(|registered| *registered != callback);
+                v.retain(|registered| registered.cb != callback);
             }
         }
         _ => {}

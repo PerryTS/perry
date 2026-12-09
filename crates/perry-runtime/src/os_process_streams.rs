@@ -804,6 +804,11 @@ extern "C" fn process_stdin_set_encoding(
     stdin_this_value()
 }
 
+/// Flag bits of the `on` op registered below: a one-shot listener, and one
+/// that goes ahead of the listeners already registered for its event.
+pub const STDIN_LISTENER_ONCE: i32 = 1;
+pub const STDIN_LISTENER_PREPEND: i32 = 2;
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_register_stdin_listener_ops(
     on: extern "C" fn(*const u8, usize, i64, i32),
@@ -949,13 +954,9 @@ pub fn enable_process_stdin_keypress_events(callback: i64) {
     ensure_stdin_reader();
 }
 
-/// `process.stdin.addListener(event, cb)` / `.on(...)` reached as an object method.
-extern "C" fn process_stdin_add_listener(
-    closure: *const crate::closure::ClosureHeader,
-    this: crate::closure::JsThis,
-    event: f64,
-    callback: f64,
-) -> f64 {
+/// Register `callback` for `event` with `STDIN_LISTENER_*` `flags`: in
+/// readline's registry once it owns stdin, else on the runtime lists.
+fn add_stdin_listener(this: crate::closure::JsThis, event: f64, callback: f64, flags: i32) -> f64 {
     if !process_stdin_is_owned_here() {
         return stdin_this_value();
     }
@@ -964,33 +965,57 @@ extern "C" fn process_stdin_add_listener(
         let cb = stdin_callback_ptr(callback);
         if cb != 0 {
             note_process_stdin_listener(&name);
-            on(name.as_ptr(), name.len(), cb, 0);
+            on(name.as_ptr(), name.len(), cb, flags);
         }
         return stdin_this_value();
     }
-    process_stdin_on(closure, this, event, callback)
+    register_on_runtime_lists(event, callback, flags);
+    this.as_f64()
+}
+
+/// `process.stdin.addListener(event, cb)` reached as an object method.
+extern "C" fn process_stdin_add_listener(
+    _closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    event: f64,
+    callback: f64,
+) -> f64 {
+    add_stdin_listener(this, event, callback, 0)
 }
 
 /// `process.stdin.once(event, cb)` reached as an object method.
 extern "C" fn process_stdin_add_listener_once(
-    closure: *const crate::closure::ClosureHeader,
+    _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
     event: f64,
     callback: f64,
 ) -> f64 {
-    if !process_stdin_is_owned_here() {
-        return stdin_this_value();
-    }
-    if let Some((on, _, _)) = stdin_ops_provider() {
-        let name = stdin_event_name(event).unwrap_or_default();
-        let cb = stdin_callback_ptr(callback);
-        if cb != 0 {
-            note_process_stdin_listener(&name);
-            on(name.as_ptr(), name.len(), cb, 1);
-        }
-        return stdin_this_value();
-    }
-    process_stdin_once(closure, this, event, callback)
+    add_stdin_listener(this, event, callback, STDIN_LISTENER_ONCE)
+}
+
+/// `process.stdin.prependListener(event, cb)`.
+extern "C" fn process_stdin_prepend_listener(
+    _closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    event: f64,
+    callback: f64,
+) -> f64 {
+    add_stdin_listener(this, event, callback, STDIN_LISTENER_PREPEND)
+}
+
+/// `process.stdin.prependOnceListener(event, cb)`.
+extern "C" fn process_stdin_prepend_once_listener(
+    _closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    event: f64,
+    callback: f64,
+) -> f64 {
+    add_stdin_listener(
+        this,
+        event,
+        callback,
+        STDIN_LISTENER_ONCE | STDIN_LISTENER_PREPEND,
+    )
 }
 
 crate::realm_decl! { info // `process.stdin.removeListener(event, cb)` / `.off(...)`.
@@ -1277,6 +1302,7 @@ fn register_stdin_listener(
     persistent: &std::sync::Mutex<Vec<i64>>,
     once: &std::sync::Mutex<Vec<i64>>,
     is_once: bool,
+    prepend: bool,
 ) {
     let cb = stdin_callback_ptr(callback);
     if cb == 0 || !process_stdin_is_owned_here() {
@@ -1292,7 +1318,11 @@ fn register_stdin_listener(
                 // there.
                 if is_once || !l.contains(&cb) {
                     arm_stdin_listeners();
-                    l.push(cb);
+                    if prepend {
+                        l.insert(0, cb);
+                    } else {
+                        l.push(cb);
+                    }
                 }
             }
             // Only `data`/`readable` start reading: `end`/`close` listeners
@@ -1306,7 +1336,7 @@ fn register_stdin_listener(
     }
 }
 
-fn register_generic_stdin_keypress_listener(event: f64, callback: f64, once: bool) {
+fn register_generic_stdin_keypress_listener(event: f64, callback: f64, flags: i32) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stdin_this_value());
     let event = scope.root_nanbox_f64(event);
@@ -1315,103 +1345,58 @@ fn register_generic_stdin_keypress_listener(event: f64, callback: f64, once: boo
     if stream_raw == 0 {
         return;
     }
-    if once {
-        let _ = crate::node_stream::js_node_stream_method_once(
-            stream_raw,
-            event.get_nanbox_f64(),
-            callback.get_nanbox_f64(),
-        );
-    } else {
-        let _ = crate::node_stream::js_node_stream_method_on(
-            stream_raw,
-            event.get_nanbox_f64(),
-            callback.get_nanbox_f64(),
-        );
-    }
-}
-
-/// `process.stdin.on(event, cb)` — registers a persistent `data`/`readable`
-/// listener and starts the reader. Returns `this` so callers can chain.
-extern "C" fn process_stdin_on(
-    closure: *const crate::closure::ClosureHeader,
-    this: crate::closure::JsThis,
-    event: f64,
-    callback: f64,
-) -> f64 {
-    // Once readline owns the listener registry, the lists below are no longer
-    // drained, so `on` registers there like `addListener` (#15621).
-    if stdin_ops_provider().is_some() && stdin_event_name(event).as_deref() != Some("keypress") {
-        return process_stdin_add_listener(closure, this, event, callback);
-    }
-    // `data` vs `readable` is selected inside the helper by event name; both
-    // persistent registries are passed and the helper picks per event.
-    let cb = stdin_callback_ptr(callback);
-    if cb != 0 {
-        match stdin_event_name(event).as_deref() {
-            Some("data") => register_stdin_listener(
-                event,
-                callback,
-                &STDIN_DATA_LISTENERS,
-                &STDIN_DATA_ONCE,
-                false,
-            ),
-            Some("readable") => register_stdin_listener(
-                event,
-                callback,
-                &STDIN_READABLE_LISTENERS,
-                &STDIN_READABLE_ONCE,
-                false,
-            ),
-            Some("end") | Some("close") => register_stdin_listener(
-                event,
-                callback,
-                &STDIN_END_LISTENERS,
-                &STDIN_END_ONCE,
-                false,
-            ),
-            Some("keypress") => register_generic_stdin_keypress_listener(event, callback, false),
-            _ => {}
+    let register = match flags {
+        STDIN_LISTENER_ONCE => crate::node_stream::js_node_stream_method_once,
+        STDIN_LISTENER_PREPEND => crate::node_stream::js_node_stream_method_prepend_listener,
+        f if f == STDIN_LISTENER_ONCE | STDIN_LISTENER_PREPEND => {
+            crate::node_stream::js_node_stream_method_prepend_once_listener
         }
-    }
-    this.as_f64()
+        _ => crate::node_stream::js_node_stream_method_on,
+    };
+    let _ = register(
+        stream_raw,
+        event.get_nanbox_f64(),
+        callback.get_nanbox_f64(),
+    );
 }
 
-/// `process.stdin.once(event, cb)` — fires the listener exactly once.
-extern "C" fn process_stdin_once(
+/// `process.stdin.on(event, cb)` — registers a persistent listener and, for
+/// `data`/`readable`, starts the reader. Returns `this` so callers can chain.
+extern "C" fn process_stdin_on(
     _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
     event: f64,
     callback: f64,
 ) -> f64 {
-    let cb = stdin_callback_ptr(callback);
-    if cb != 0 {
-        match stdin_event_name(event).as_deref() {
-            Some("data") => register_stdin_listener(
-                event,
-                callback,
-                &STDIN_DATA_LISTENERS,
-                &STDIN_DATA_ONCE,
-                true,
-            ),
-            Some("readable") => register_stdin_listener(
-                event,
-                callback,
-                &STDIN_READABLE_LISTENERS,
-                &STDIN_READABLE_ONCE,
-                true,
-            ),
-            Some("end") | Some("close") => register_stdin_listener(
-                event,
-                callback,
-                &STDIN_END_LISTENERS,
-                &STDIN_END_ONCE,
-                true,
-            ),
-            Some("keypress") => register_generic_stdin_keypress_listener(event, callback, true),
-            _ => {}
-        }
+    // Once readline owns the listener registry, the runtime lists are no
+    // longer drained, so `on` registers there like `addListener` (#15621).
+    if stdin_ops_provider().is_some() && stdin_event_name(event).as_deref() != Some("keypress") {
+        return add_stdin_listener(this, event, callback, 0);
     }
+    register_on_runtime_lists(event, callback, 0);
     this.as_f64()
+}
+
+/// Register on the runtime's own lists, used while readline does not own
+/// stdin. A one-shot listener goes on its event's `*_ONCE` list, which fires
+/// after the persistent one, so `STDIN_LISTENER_PREPEND` orders a listener
+/// only within its own list.
+fn register_on_runtime_lists(event: f64, callback: f64, flags: i32) {
+    if stdin_callback_ptr(callback) == 0 {
+        return;
+    }
+    let once = flags & STDIN_LISTENER_ONCE != 0;
+    let prepend = flags & STDIN_LISTENER_PREPEND != 0;
+    let (persistent, once_list) = match stdin_event_name(event).as_deref() {
+        Some("data") => (&STDIN_DATA_LISTENERS, &STDIN_DATA_ONCE),
+        Some("readable") => (&STDIN_READABLE_LISTENERS, &STDIN_READABLE_ONCE),
+        Some("end") | Some("close") => (&STDIN_END_LISTENERS, &STDIN_END_ONCE),
+        Some("keypress") => {
+            return register_generic_stdin_keypress_listener(event, callback, flags)
+        }
+        _ => return,
+    };
+    register_stdin_listener(event, callback, persistent, once_list, once, prepend);
 }
 
 /// `process.stdin.read([size])` — returns buffered input as a string (stdin is

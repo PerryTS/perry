@@ -433,10 +433,16 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
             let callback_scope = perry_runtime::gc::RuntimeHandleScope::new();
             let callback_handles: Vec<_> = readable_callbacks
                 .iter()
-                .map(|cb| callback_scope.root_raw_const_ptr(*cb as *const ClosureHeader))
+                .map(|l| {
+                    let handle = callback_scope.root_raw_const_ptr(l.cb as *const ClosureHeader);
+                    (handle, l.once)
+                })
                 .collect();
-            for callback in callback_handles {
+            for (callback, once) in callback_handles {
                 let closure = callback.get_raw_const_ptr::<ClosureHeader>();
+                if once {
+                    remove_fired_once(&READABLE_CALLBACKS, closure as i64);
+                }
                 js_closure_call0(closure, perry_runtime::closure::plain_call_receiver());
                 fired += 1;
             }
@@ -460,14 +466,14 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
     // all allocate. Root these cloned callback snapshots because the mutable
     // registry scanner can only rewrite the original listener lists.
     let callback_scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let data_callback_handles: Vec<_> = data_callbacks
-        .iter()
-        .map(|cb| callback_scope.root_raw_const_ptr(*cb as *const ClosureHeader))
-        .collect();
-    let keypress_callback_handles: Vec<_> = keypress_callbacks
-        .iter()
-        .map(|cb| callback_scope.root_raw_const_ptr(*cb as *const ClosureHeader))
-        .collect();
+    // A `once` entry runs for the first emit only and is dropped from the
+    // snapshot after it.
+    let root = |l: &StdinListener| {
+        let handle = callback_scope.root_raw_const_ptr(l.cb as *const ClosureHeader);
+        (handle, l.once)
+    };
+    let mut data_callback_handles: Vec<_> = data_callbacks.iter().map(&root).collect();
+    let mut keypress_callback_handles: Vec<_> = keypress_callbacks.iter().map(&root).collect();
     for chunk in chunks {
         // #9490: decode ONCE per chunk, above the listener loop. The UTF-8
         // decoder is stateful; decoding per listener fed the same bytes
@@ -484,8 +490,11 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
             // string the remaining listeners still have to receive.
             let arg_scope = perry_runtime::gc::RuntimeHandleScope::new();
             let arg_handle = arg_scope.root_nanbox_f64(arg);
-            for callback in &data_callback_handles {
+            for (callback, once) in &data_callback_handles {
                 let closure = callback.get_raw_const_ptr::<ClosureHeader>();
+                if *once {
+                    remove_fired_once(&DATA_CALLBACKS, closure as i64);
+                }
                 js_closure_call1(
                     closure,
                     perry_runtime::closure::plain_call_receiver(),
@@ -493,12 +502,13 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
                 );
                 fired += 1;
             }
+            data_callback_handles.retain(|(_, once)| !once);
         }
         for key_chunk in perry_runtime::readline_helpers::split_keypress_chunks(&chunk) {
             let Some((name, ctrl, shift, meta, seq)) = parse_keypress(&key_chunk) else {
                 continue;
             };
-            for callback in &keypress_callback_handles {
+            for (callback, once) in &keypress_callback_handles {
                 // Root the sequence string across build_keypress_object's
                 // allocations (a moving minor GC there would leave arg1
                 // pointing at from-space).
@@ -508,6 +518,9 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
                     scope.root_nanbox_f64(f64::from_bits(JSValue::string_ptr(seq_str).bits()));
                 let arg2 = build_keypress_object(&name, ctrl, shift, meta, &seq);
                 let closure = callback.get_raw_const_ptr::<ClosureHeader>();
+                if *once {
+                    remove_fired_once(&KEYPRESS_CALLBACKS, closure as i64);
+                }
                 js_closure_call2(
                     closure,
                     perry_runtime::closure::plain_call_receiver(),
@@ -516,6 +529,7 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
                 );
                 fired += 1;
             }
+            keypress_callback_handles.retain(|(_, once)| !once);
         }
     }
 
@@ -604,13 +618,13 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
             // Every `process.stdin.on("end" | "close", …)` listener, in
             // registration order. Node fires all of them; the previous
             // single-slot storage kept only the last one registered.
-            let end_cbs: Vec<i64> = STDIN_END_CALLBACKS
+            let end_cbs = STDIN_END_CALLBACKS
                 .lock()
                 .map(|mut v| std::mem::take(&mut *v))
                 .unwrap_or_default();
-            for cb_i64 in end_cbs {
+            for listener in end_cbs {
                 js_closure_call0(
-                    cb_i64 as *const ClosureHeader,
+                    listener.cb as *const ClosureHeader,
                     perry_runtime::closure::plain_call_receiver(),
                 );
                 fired += 1;
