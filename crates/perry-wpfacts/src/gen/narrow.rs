@@ -51,6 +51,20 @@
 //! type (ECMA-262 13.5.3 typeof table, 7.2.15 IsStrictlyEqual of Strings).
 //! The other `typeof` results have no exact test; the false side implies
 //! nothing.
+//! Rule CASE-TYPEOF: in a `switch (typeof x)` clause (x a local) that only
+//! `case` tests of one String "string", "number", "boolean" or "undefined"
+//! select (`Gen::case_narrow`), `x` holds only values of that type, as
+//! rule T6 narrows `typeof x === s` (ECMA-262 14.12.2
+//! CaseClauseIsSelected). `PERRY_FACTS_CASE_TYPEOF=0` turns it off.
+//! Rule TYPEOF-OBJECT: `typeof x === "object"` true leaves `x` its objects
+//! and `null`, "function" its objects (13.5.3 typeof table: every other
+//! primitive type has its own result), also as a CASE-TYPEOF clause.
+//! `PERRY_FACTS_TYPEOF_OBJECT=0` turns it off.
+//! Rule TYPEOF-CALL: of the objects, "object" keeps those without [[Call]]
+//! and "function" those with it (13.5.3; `Cons::TypeofObject`). A value
+//! that passed `typeof x === "object"` is no function, so
+//! `Object.getPrototypeOf(x)` there is not `Function.prototype`.
+//! `PERRY_FACTS_TYPEOF_CALL=0` turns it off.
 //!
 //! The bound is a literal, a local, or a local's `length` (an Array's
 //! carries its length interval, `solve::arr_len`).
@@ -85,6 +99,9 @@
 use super::*;
 use perry_hir::{CompareOp, Expr, Stmt};
 
+mod typeof_da;
+pub use self::typeof_da::*;
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Narrow {
     mi: u32,
@@ -109,6 +126,19 @@ pub(crate) struct Narrow {
     /// Pushed by an assignment (`Gen::narrow_assigned`), not by a test:
     /// it implies no interval or presence of the local.
     assigned: bool,
+    /// Rule FOR-ASSIGN: the loop head of a counter its `for` init assigns
+    /// (`Gen::narrow_for`): every write of the local in the loop, the
+    /// update's too, reaches it (`narrowed_write`). `NO_NODE` otherwise.
+    head: NodeId,
+    /// Rule WEB (`gen/webs.rs`): the def-use web (with a node) of the
+    /// local's read the test saw (its start clips that web's node), or of
+    /// the def the version holds. `None`: no one such web (the local is not
+    /// split here; a def outside every web node: a dead def, one of a web
+    /// without a node; a test reading several webs). It applies to the
+    /// reads that see the local's node and to the reads of its own web; a
+    /// read of another web reads that web's node, which holds every def
+    /// reaching the read (a def of another web does not reach it).
+    web: Option<u32>,
 }
 
 impl Narrow {
@@ -168,6 +198,13 @@ fn writes(e: &Expr, id: u32) -> bool {
     matches!(e, Expr::LocalSet(l, _) | Expr::Update { id: l, .. } if *l == id)
 }
 
+/// Rule FOR-ASSIGN on (`PERRY_FACTS_FOR_ASSIGN=0`: a counter its `for` init
+/// assigns is narrowed from the local's node, the join of all its writes).
+fn for_assign_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_FOR_ASSIGN").as_deref() != Ok("0"))
+}
+
 impl<'a> Gen<'a> {
     /// Start narrowing the counter of a `for` loop (see the module docs);
     /// whether it did. Called after the test is walked, before the update
@@ -176,21 +213,29 @@ impl<'a> Gen<'a> {
         &mut self,
         fx: &Fx,
         init: Option<&Stmt>,
+        init_set: Option<(u32, u32, NodeId, Option<(NodeId, u8)>)>,
         condition: Option<&Expr>,
         update: Option<&Expr>,
         body: &[Stmt],
-    ) -> bool {
+    ) -> Option<u32> {
         if !self.int_ranges {
-            return false;
+            return None;
         }
-        let Some(Stmt::Let { id, .. }) = init else {
-            return false;
+        // The counter: declared by the init (`for (let i = a; ...)`), or
+        // (rule FOR-ASSIGN) assigned by it (`for (i = a; ...)`), its value
+        // node `init_set` (the init's write, `last_local_set`).
+        let (id, assigned) = match init {
+            Some(Stmt::Let { id, .. }) => (*id, None),
+            Some(Stmt::Expr(Expr::LocalSet(id, _))) if for_assign_on() => match init_set {
+                Some((m, l, vn, guard)) if m == fx.module && l == *id => (*id, Some((vn, guard))),
+                _ => return None,
+            },
+            _ => return None,
         };
-        let id = *id;
         // Every comparison of the counter the test implies (`implied`:
         // through `&&`, predicates, pure bound expressions).
         let Some(cond) = condition else {
-            return false;
+            return None;
         };
         let module: &'a perry_hir::Module = self.modules[fx.module as usize].1;
         let pred = |fid: u32| -> Option<Predicate<'a>> {
@@ -220,19 +265,68 @@ impl<'a> Gen<'a> {
             .map(|(_, k, b)| (k, b))
             .collect();
         if clips.is_empty() {
-            return false;
+            return None;
         }
         let closure = &mut |e: &Expr| matches!(e, Expr::Closure { .. });
         if body.iter().any(|s| stmt_has(s, closure))
             || update.is_some_and(|u| expr_has(u, closure))
             || expr_has(cond, closure)
         {
-            return false;
+            return None;
         }
         let mi = fx.module;
         let i = self.local(mi, id);
+        // Rule FOR-ASSIGN (ECMA-262 14.7.4.2 ForLoopEvaluation, 14.7.4.3
+        // ForBodyEvaluation): `for (i = a; c; u) B` runs `i = a`, then test,
+        // body and increment per iteration. Where no other code writes `i`
+        // while the loop runs (a local of this body no closure writes and no
+        // box holds, `scope_locals`; no closure in the loop, above; not a
+        // parameter a sloppy mapped `arguments` aliases, 10.4.4.7) and the
+        // test writes no `i`, an iteration starts with `a`'s value or the
+        // last write of `i` in the loop: the head joins those (the init's
+        // value here, the loop's writes in `narrowed_write`). The local's
+        // node, the join of every write of `i` in the body, stays what the
+        // reads after the loop see.
+        let mut head = NO_NODE;
+        if let Some((vn, guard)) = assigned {
+            let own = self
+                .narrow_scope
+                .as_ref()
+                .is_some_and(|(f, ls)| *f == fx.f && ls.contains(&id));
+            let mapped = self
+                .mapped_params
+                .as_ref()
+                .is_some_and(|(f, ps)| *f == fx.f && ps.contains(&id));
+            if !own || mapped || expr_has(cond, &mut |e| writes(e, id)) {
+                return None;
+            }
+            head = self.tmp("for-assign head");
+            self.zs_carrier(head);
+            match guard {
+                None => self.m.edge(vn, head),
+                Some((t, test)) => self.m.cons(
+                    t,
+                    Cons::Guard {
+                        test,
+                        from: vn,
+                        dst: head,
+                    },
+                ),
+            }
+            self.named_reads(i, &[head]);
+        }
+        // Rule WEB: the counter's web at the test. Where FOR-ASSIGN built a
+        // head (gated; simplified in WEB1 P4) the head stays the start.
+        let web = self.webs_read_in(mi, cond).get(&id).copied().flatten();
         // One clip per comparison, chained: the reads see their meet.
-        let mut start = i;
+        let mut start = if head != NO_NODE {
+            head
+        } else {
+            match web {
+                Some(k) => self.web_node(mi, id, k),
+                None => i,
+            }
+        };
         let mut below = None;
         let mut below_l = None;
         for (kind, bound) in clips {
@@ -262,8 +356,10 @@ impl<'a> Gen<'a> {
             below_length: below,
             below_local: below_l,
             assigned: false,
+            head,
+            web,
         });
-        true
+        Some(id)
     }
 
     /// Walking the update (`true`) or the body (`false`) of the `n`
@@ -297,14 +393,20 @@ impl<'a> Gen<'a> {
     /// enclosing function's local sees that function's narrowings, as its
     /// write reaches them (`narrowed_write`, `write_fns`), as a capture of
     /// the narrowed node.
-    pub(crate) fn narrowed_read(&mut self, mi: u32, id: u32) -> Option<NodeId> {
+    ///
+    /// `web`: the read's def-use web (rule WEB), `None` when the read sees
+    /// the local's node; only a narrowing of that same web applies to a
+    /// read of a web (`Narrow::web`).
+    pub(crate) fn narrowed_read(&mut self, mi: u32, id: u32, web: Option<u32>) -> Option<NodeId> {
         let cur = self.m.cur_fn;
         let fs = self.write_fns(cur);
         let n = self
             .narrow
             .iter()
             .rev()
-            .find(|n| n.mi == mi && n.id == id && fs.contains(&n.f))
+            .find(|n| {
+                n.mi == mi && n.id == id && fs.contains(&n.f) && (web.is_none() || n.web == web)
+            })
             .map(|n| if n.written { n.end } else { n.start })?;
         if cur != NO_FN && self.m.node_fn[n as usize] != cur {
             self.m.captures.insert((n, cur));
@@ -332,6 +434,14 @@ impl<'a> Gen<'a> {
                 n.end
             })
             .collect();
+        // Rule FOR-ASSIGN: a write in the loop of a counter its init assigns
+        // (the update's too) reaches the loop head.
+        let heads: Vec<NodeId> = self
+            .narrow
+            .iter()
+            .filter(|n| n.mi == mi && n.id == id && fs.contains(&n.f) && n.head != NO_NODE)
+            .map(|n| n.head)
+            .collect();
         // Rule DA: the write reaches the collector of every `if`/`switch`
         // being walked that writes the local on each normal completion.
         let cs: Vec<NodeId> = self
@@ -340,7 +450,7 @@ impl<'a> Gen<'a> {
             .filter(|c| c.0 == mi && c.1 == id && fs.contains(&c.2))
             .map(|c| c.3)
             .collect();
-        for e in ends.into_iter().chain(cs) {
+        for e in ends.into_iter().chain(heads).chain(cs) {
             if self.m.node_fn[e as usize] != cur {
                 self.m.captures.insert((e, cur));
             }
@@ -356,12 +466,38 @@ impl<'a> Gen<'a> {
             && self
                 .for_in_key
                 .iter()
-                .any(|&(_, _, k)| self.m.node_fn[k as usize] == f)
+                .any(|&(_, _, k, _)| self.m.node_fn[k as usize] == f)
         {
             f = self.m.funcs[f as usize].parent;
             fs.push(f);
         }
         fs
+    }
+
+    /// Rule FORIN-NARROW: whether the walked body `f` runs the statements
+    /// of the body whose narrowing scope is entered. An outlined for-in body
+    /// (`Gen::for_in_body`) is its own function but runs the enclosing
+    /// function's statements in place, once per key, as the loop does
+    /// (ECMA-262 14.7.5.7 ForIn/OfBodyEvaluation): a guard in it narrows the
+    /// enclosing body's locals as the same guard in a loop body does
+    /// (`write_fns`, as for its writes). `PERRY_FACTS_FORIN_NARROW=0` turns
+    /// it off: only the scope's own function narrows.
+    pub(crate) fn narrow_scope_covers(&self, f: crate::model::FnIdx) -> bool {
+        let Some((sf, _)) = self.narrow_scope.as_ref() else {
+            return false;
+        };
+        *sf == f || (forin_narrow_on() && self.write_fns(f).contains(sf))
+    }
+
+    /// The functions whose narrowings a nested loop walked in `f` may
+    /// write (`narrow_enter_loop`): `f`, and under FORIN-NARROW the bodies
+    /// an outlined for-in body runs the statements of (`write_fns`).
+    fn loop_fns(&self, f: crate::model::FnIdx) -> Vec<crate::model::FnIdx> {
+        if forin_narrow_on() {
+            self.write_fns(f)
+        } else {
+            vec![f]
+        }
     }
 
     /// Before walking a branch of an `if`: each narrowing's `written`.
@@ -380,10 +516,10 @@ impl<'a> Gen<'a> {
         if pre.is_empty() {
             return;
         }
-        let sabotage = self.leaving_write_sabotage;
-        if !sabotage && !(always_exits(branch) && jumps_leave(branch)) {
+        if self.branch_writes_reach_after(branch) {
             return;
         }
+        let sabotage = self.leaving_write_sabotage;
         let (f, jumps, tries) = (self.m.cur_fn, self.jumps, self.tries);
         for (n, w) in self.narrow.iter_mut().zip(pre) {
             if n.f == f && (sabotage || (n.jumps == jumps && n.tries == tries)) {
@@ -392,16 +528,29 @@ impl<'a> Gen<'a> {
         }
     }
 
+    /// The leaving-write rule's verdict on `branch` of an `if`: whether its
+    /// writes reach the reads after the `if` (module docs, "Writes on a
+    /// leaving path"). They do not when it always leaves and every way out
+    /// lands outside the narrowings' code (`jumps_leave`); under the
+    /// `leavingwrite` sabotage no branch's writes do. `narrow_leave` and
+    /// rule DA-G (`da_half`) both take this verdict.
+    pub(crate) fn branch_writes_reach_after(&self, branch: &[Stmt]) -> bool {
+        if !self.leaving_writes {
+            return true;
+        }
+        !self.leaving_write_sabotage && !(always_exits(branch) && jumps_leave(branch))
+    }
+
     /// Before walking a nested loop: a narrowed counter it writes is read
     /// through the end node inside it (a read there may follow the write).
     pub(crate) fn narrow_enter_loop(&mut self, s: &Stmt) {
         if self.narrow.is_empty() {
             return;
         }
-        let f = self.m.cur_fn;
+        let fs = self.loop_fns(self.m.cur_fn);
         for i in 0..self.narrow.len() {
             let n = self.narrow[i];
-            if n.f == f && !n.written && stmt_has(s, &mut |e| writes(e, n.id)) {
+            if fs.contains(&n.f) && !n.written && stmt_has(s, &mut |e| writes(e, n.id)) {
                 self.narrow[i].written = true;
             }
         }
@@ -410,7 +559,8 @@ impl<'a> Gen<'a> {
 
 /// The locals of a function body (its parameters and every `let` outside
 /// nested function bodies) that no code but the body itself can write: not
-/// captured mutably by a closure in it, not in a hoisted box.
+/// captured mutably by a closure in it, not in a hoisted box, not a
+/// parameter a mapped `arguments` object aliases (`mapped_params`).
 pub(crate) fn scope_locals(
     params: &[perry_hir::Param],
     body: &[Stmt],
@@ -420,9 +570,84 @@ pub(crate) fn scope_locals(
     for p in params {
         decl.insert(p.id);
     }
+    excl.extend(mapped_params(params));
     scan_stmts(body, &mut decl, &mut excl);
     decl.retain(|id| !excl.contains(id));
     decl
+}
+
+/// Rule ARGALIAS: the parameters a sloppy function with a simple parameter
+/// list binds to its `arguments` object (ECMA-262 10.4.4.7
+/// CreateMappedArgumentsObject; the HIR lists them in
+/// `ArgumentsObjectMeta::mapped_parameter_ids`). A write of `arguments[i]`
+/// (10.4.4.2 [[DefineOwnProperty]], 10.4.4.4 [[Set]]) writes the parameter
+/// at no write of it in the text: in the body, in a callee handed the
+/// object, or in any code the object escaped to. So no code point of the
+/// body is known to keep such a parameter unwritten, and none of its
+/// narrowings (guards, assignment versions, rule DA, the in-bounds proof)
+/// may hold. The parameter's own node takes every such write (`gen.rs`,
+/// the mapped edges). Strict code (10.4.4.6) and a non-simple parameter
+/// list map nothing; an arrow has no `arguments` of its own.
+/// `PERRY_FACTS_ARGALIAS=0` turns the rule off (sabotage).
+pub(crate) fn mapped_params(params: &[perry_hir::Param]) -> impl Iterator<Item = u32> + '_ {
+    params
+        .iter()
+        .filter_map(|p| p.arguments_object.as_ref())
+        .filter(|a| arg_alias_on() && !a.strict && a.simple_parameters)
+        .flat_map(|a| a.mapped_parameter_ids.iter().map(|&(_, l)| l))
+}
+
+fn arg_alias_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_ARGALIAS").as_deref() != Ok("0"))
+}
+
+/// Rule PARAM-ENTRY: the parameters of a body that get an entry version
+/// (`Gen::narrow_enter`): plain ones (no default, not rest, not
+/// `arguments`) the body writes, in its `scope_locals`. None when a sloppy
+/// mapped `arguments` aliases the parameters (ECMA-262 10.4.4.7: a write of
+/// `arguments[i]` writes the parameter at no write of it in the text).
+/// `PERRY_FACTS_PARAM_ENTRY=0` turns the rule off.
+pub(crate) fn entry_params(
+    params: &[perry_hir::Param],
+    body: &[Stmt],
+) -> crate::pts::FxHashSet<u32> {
+    let mut out = crate::pts::FxHashSet::default();
+    if !param_entry_on()
+        || params
+            .iter()
+            .any(|p| p.arguments_object.as_ref().is_some_and(|a| !a.strict))
+    {
+        return out;
+    }
+    let plain: crate::pts::FxHashSet<u32> = params
+        .iter()
+        .filter(|p| p.default.is_none() && !p.is_rest && p.arguments_object.is_none())
+        .map(|p| p.id)
+        .collect();
+    if plain.is_empty() {
+        return out;
+    }
+    for s in body {
+        let _ = stmt_has(s, &mut |e| {
+            if let Expr::LocalSet(l, _) | Expr::Update { id: l, .. } = e {
+                if plain.contains(l) {
+                    out.insert(*l);
+                }
+            }
+            false
+        });
+    }
+    if !out.is_empty() {
+        let ls = scope_locals(params, body);
+        out.retain(|id| ls.contains(id));
+    }
+    out
+}
+
+fn param_entry_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_PARAM_ENTRY").as_deref() != Ok("0"))
 }
 
 fn scan_stmts(
@@ -570,8 +795,11 @@ fn own_consts(ss: &[Stmt], out: &mut Vec<u32>) {
 /// captures (`Gen::narrow_consts`). `exit` restores the walk's state.
 pub(crate) struct Scope {
     saved: Option<(FnIdx, crate::pts::FxHashSet<u32>)>,
+    saved_mapped: Option<(FnIdx, crate::pts::FxHashSet<u32>)>,
     mi: u32,
     own: Vec<u32>,
+    /// The parameters' entry versions it pushed (rule PARAM-ENTRY).
+    entry: usize,
     /// The enclosing body's in-bounds state (`gen/in_bounds.rs`).
     in_bounds: (
         Option<super::in_bounds::BodyLocals>,
@@ -646,20 +874,55 @@ impl<'a> Gen<'a> {
             (f, ls)
         });
         let in_bounds = self.in_bounds_enter_body(f, params, body);
+        let saved = std::mem::replace(&mut self.narrow_scope, scope);
+        let mapped: crate::pts::FxHashSet<u32> = if params
+            .iter()
+            .any(|p| p.arguments_object.as_ref().is_some_and(|a| !a.strict))
+        {
+            params.iter().map(|p| p.id).collect()
+        } else {
+            Default::default()
+        };
+        let saved_mapped = std::mem::replace(&mut self.mapped_params, Some((f, mapped)));
+        // Rule PARAM-ENTRY: ECMA-262 10.2.11 FunctionDeclarationInstantiation
+        // binds each parameter to its argument (steps 24-26) before the
+        // body's first statement runs, so a parameter is a `let p = arg;`
+        // at the head of the body: until the body's first write of it on
+        // the way a read sees only what the calls pass (`register_fn` gives
+        // a parameter the body writes its own argument node), as after
+        // `narrow_assigned`'s statement write.
+        let mut entry = 0;
+        for p in params {
+            let Some(&a) = self.entry_args.get(&(mi, p.id)) else {
+                continue;
+            };
+            if self
+                .narrow_scope
+                .as_ref()
+                .is_some_and(|(sf, ls)| *sf == f && ls.contains(&p.id))
+            {
+                let web = self.def_web(mi, crate::r#gen::webs::Site::param(p), p.id);
+                entry += self.push_version(mi, p.id, f, a, None, web);
+            }
+        }
         Scope {
-            saved: std::mem::replace(&mut self.narrow_scope, scope),
+            saved,
+            saved_mapped,
             mi,
             own,
+            entry,
             in_bounds,
         }
     }
 
     pub(crate) fn narrow_exit_body(&mut self, s: Scope) {
+        self.narrow_pop(s.entry);
         self.in_bounds_exit_body(s.in_bounds);
         for &id in &s.own {
             self.narrow_consts.remove(&(s.mi, id));
         }
         self.narrow_scope = s.saved;
+        self.mapped_params = s.saved_mapped;
     }
 }
 
@@ -864,6 +1127,11 @@ pub(crate) enum Presence {
     /// Rule T6 (`Cons::TypeIs`): only the primitives of the mask, the one
     /// type whose `typeof` the guard compared with.
     TypeIs(u16),
+    /// Rule TYPEOF-OBJECT (`Cons::TypeofObject`, `Cons::TypeIs`): the
+    /// objects without [[Call]] ("object") or with it ("function", rule
+    /// TYPEOF-CALL), and of the primitives only those of the mask: `null`
+    /// for `typeof x === "object"`, none for "function".
+    ObjectOr(u16),
     /// `local.key` decided by a test of the read (`Cons::FieldTruthy`):
     /// rule G2 `guard::TRUTHY` (truthy), rule G1 `guard::IS_FALSE`/
     /// `NOT_FALSE`/`IS_TRUE`/`NOT_TRUE` (`=== false`/`true` decided). Neither
@@ -879,10 +1147,11 @@ pub(crate) enum Presence {
     /// holds the intrinsic constructor.
     NotObjectProto,
     /// Rule NOT-ERROR: `local instanceof Error` failed, the bare global
-    /// name (`Cons::NotError`): no value whose prototype chain surely
+    /// name (`Cons::NotInstance`): no value whose prototype chain surely
     /// reaches `%Error.prototype%`, while the global holds the intrinsic
-    /// constructor.
-    NotError,
+    /// constructor. Rule NOT-INSTANCE: the same for `Array` and `Date`
+    /// (`ns`).
+    NotInstance(crate::model::BuiltinNs),
     /// Rule RP2: `arrayRecordNeedsIterator(local)` true (`Cons::RecordEntry`):
     /// no Array the runtime takes the array arm for.
     RecordProtocol,
@@ -912,7 +1181,10 @@ fn needs_iterator_of(e: &Expr) -> Option<&Expr> {
             object: None,
             args,
             ..
-        } if module == "__perry_runtime" && method == "arrayRecordNeedsIterator" && args.len() == 1 => {
+        } if module == "__perry_runtime"
+            && method == "arrayRecordNeedsIterator"
+            && args.len() == 1 =>
+        {
             args.first()
         }
         _ => None,
@@ -1083,14 +1355,16 @@ fn implied<'p>(
         } if !positive => {
             // Rule NOT-ERROR: `Error` the same way; the runtime answers a
             // native Error by its brand and any other object by its chain
-            // (`Cons::NotError`).
+            // (`Cons::NotInstance`).
             let presence = match rhs.as_ref() {
                 Expr::PropertyGet {
                     object, property, ..
                 } if matches!(object.as_ref(), Expr::GlobalGet(0)) => match property.as_str() {
                     "ArrayBuffer" => Some(Presence::NotBuffer(false)),
                     "SharedArrayBuffer" => Some(Presence::NotBuffer(true)),
-                    "Error" => Some(Presence::NotError),
+                    "Error" => Some(Presence::NotInstance(BuiltinNs::Error)),
+                    "Array" if not_instance_on() => Some(Presence::NotInstance(BuiltinNs::Array)),
+                    "Date" if not_instance_on() => Some(Presence::NotInstance(BuiltinNs::Date)),
                     _ => None,
                 },
                 _ => None,
@@ -1107,7 +1381,9 @@ fn implied<'p>(
         // only when it is that object (7.2.15 step 1, 7.2.16 step 2). The
         // global's other values let every value through
         // (`guard::NOT_OBJECT_CTOR`).
-        Expr::Compare { op, left, right, .. } if object_prototype(left) || object_prototype(right) => {
+        Expr::Compare {
+            op, left, right, ..
+        } if object_prototype(left) || object_prototype(right) => {
             let x = if object_prototype(right) { left } else { right };
             let holds = matches!(
                 (op, positive),
@@ -1239,7 +1515,7 @@ fn implied<'p>(
             }
         }
         // Rule T6: `typeof local === s` true (`!==` false), `s` "string",
-        // "number", "boolean" or "undefined": the local holds a value of
+        // "number", "boolean", "symbol" or "undefined": the local holds a value of
         // that one type (13.5.3 typeof table; 7.2.15 IsStrictlyEqual of
         // Strings), through `&&` (13.13: the right operand runs only when
         // the left is true) like every guard here. The local's binding is
@@ -1252,11 +1528,11 @@ fn implied<'p>(
         } if (matches!(op, CompareOp::Eq) == positive)
             && typeof_local_mask(left, right).is_some() =>
         {
-            let Some((x, mask)) = typeof_local_mask(left, right) else {
+            let Some((x, presence)) = typeof_local_mask(left, right) else {
                 return;
             };
             if let Some(Bound::Local(id)) = bound_of(x, subst) {
-                out.push(Implied::Present(id, Presence::TypeIs(mask)));
+                out.push(Implied::Present(id, presence));
             }
         }
         // Rule T2: `host.key !== null` true (`=== null` false), `!==
@@ -1396,235 +1672,63 @@ pub(crate) const THIS_LOCAL: u32 = u32::MAX - 1;
 /// it is in scope in every body, the module's top level included.
 pub(crate) const GLOBAL_LOCAL: u32 = u32::MAX - 2;
 
-/// `this` is a narrowing host of rule G1 only (`this.f === b`), not of
-/// rule G2 (`if (this.f)`); `PERRY_WPF_THIS_HOST=all` makes it a host of
-/// both.
-/// Rule T7: `Object.prototype`, `Object` the bare global name (HIR:
-/// `PropertyGet { PropertyGet { GlobalGet(0), "Object" }, "prototype" }`).
-fn object_prototype(e: &Expr) -> bool {
-    match e {
-        Expr::PropertyGet {
-            object, property, ..
-        } if property == "prototype" => matches!(
-            object.as_ref(),
-            Expr::PropertyGet { object, property, .. }
-                if property == "Object" && matches!(object.as_ref(), Expr::GlobalGet(0))
-        ),
-        _ => false,
-    }
-}
-
-fn this_host_bool() -> bool {
-    !std::env::var("PERRY_WPF_THIS_HOST").is_ok_and(|v| v == "all")
-}
-
-/// The host of a field test `host.key`: a local, or `this` of the body the
-/// guard is in (`depth` 0: a predicate's `this` is its own call's). `this`
-/// is one value in one invocation of a function with its own `this` binding
-/// (ECMA-262 9.4.4 ResolveThisBinding; nothing assigns it).
-/// Rule G3: the guard test `=== e` true implies of the other operand: the
-/// type of the literal `e` (ECMA-262 7.2.16 step 1).
-pub(crate) fn literal_type_test(e: &Expr) -> Option<u8> {
-    use crate::model::guard;
-    match e {
-        Expr::String(_) => Some(guard::IS_STR),
-        Expr::Number(_) | Expr::Integer(_) => Some(guard::IS_NUM),
-        Expr::Null => Some(guard::IS_NULL),
-        Expr::Undefined => Some(guard::UNDEF),
-        _ => None,
-    }
-}
-
-/// Rule T5: `typeof NAME` (HIR: `typeof js_global_get_optional("NAME")`,
-/// a name with no binding) compared with the String "undefined" (either
-/// order): NAME.
-fn typeof_unbound_global<'e>(a: &'e Expr, b: &'e Expr) -> Option<&'e String> {
-    let ((Expr::TypeOf(o), Expr::String(s)) | (Expr::String(s), Expr::TypeOf(o))) = (a, b) else {
-        return None;
-    };
-    if s != "undefined" {
-        return None;
-    }
-    let (Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }) = o.as_ref()
-    else {
-        return None;
-    };
-    let Expr::ExternFuncRef { name, .. } = callee.as_ref() else {
-        return None;
-    };
-    match (name.as_str(), args.as_slice()) {
-        ("js_global_get_optional", [Expr::String(n)]) => Some(n),
-        _ => None,
-    }
-}
-
-/// Rule G4: `typeof host.key` compared with the String "number", "string"
-/// or "undefined" (either order): the host, the key and the G3 test of that
-/// type (ECMA-262 13.5.3: "number" iff a Number, "string" iff a String,
-/// "undefined" iff `undefined`). "object", "function", "boolean", "bigint"
-/// and "symbol" have no test that admits exactly their values: `None`.
-fn typeof_member_test<'e>(a: &'e Expr, b: &'e Expr) -> Option<(&'e Expr, &'e String, u8)> {
-    use crate::model::guard;
-    let ((Expr::TypeOf(o), Expr::String(s)) | (Expr::String(s), Expr::TypeOf(o))) = (a, b) else {
-        return None;
-    };
-    let Expr::PropertyGet {
-        object, property, ..
-    } = o.as_ref()
-    else {
-        return None;
-    };
-    let test = match s.as_str() {
-        "number" => guard::IS_NUM,
-        "string" => guard::IS_STR,
-        "undefined" => guard::UNDEF,
-        _ => return None,
-    };
-    Some((object.as_ref(), property, test))
-}
-
-/// R9READ6: a fact the left operand of `&&` (`||` false) implies still
-/// holds after the right operand ran (13.13: the right runs between the
-/// test and the code it guards): the right writes not the local (an
-/// assignment or update in it; a predicate body has none), and for a
-/// clip, whose bound may name other locals, writes no local at all.
-fn holds_past(f: &Implied, right: &Expr) -> bool {
-    match f {
-        Implied::Present(id, _) => !expr_has(right, &mut |e| writes(e, *id)),
-        _ => !expr_has(right, &mut |e| {
-            matches!(e, Expr::LocalSet(..) | Expr::Update { .. })
-        }),
-    }
-}
-
-/// Rule T6: `typeof x` (x a local read) compared with "string", "number",
-/// "boolean" or "undefined" (either order): `x` and the primitive mask of
-/// that type (13.5.3). "object", "function", "bigint", "symbol": `None`.
-fn typeof_local_mask<'e>(a: &'e Expr, b: &'e Expr) -> Option<(&'e Expr, u16)> {
-    use crate::model::prim;
-    let ((Expr::TypeOf(o), Expr::String(s)) | (Expr::String(s), Expr::TypeOf(o))) = (a, b) else {
-        return None;
-    };
-    if !matches!(o.as_ref(), Expr::LocalGet(_)) {
-        return None;
-    }
-    let mask = match s.as_str() {
-        "string" => prim::STR,
-        "number" => prim::NUM,
-        "boolean" => prim::BOOL,
-        "undefined" => prim::UNDEF,
-        _ => return None,
-    };
-    Some((o.as_ref(), mask))
-}
-
-/// A clause body that never completes normally into the next clause: its
-/// last statement leaves (the rule M1 test, `Stmt::Switch` in `walk`).
-fn case_leaves(c: &perry_hir::SwitchCase) -> bool {
-    matches!(
-        c.body.last(),
-        Some(
-            Stmt::Break
-                | Stmt::Continue
-                | Stmt::LabeledBreak(_)
-                | Stmt::LabeledContinue(_)
-                | Stmt::Return(_, _)
-                | Stmt::Throw(_)
-        )
-    )
-}
-
-fn host_of(e: &Expr, subst: &dyn Fn(u32) -> Option<Bound>, depth: u8) -> Option<u32> {
-    match e {
-        Expr::This if depth == 0 => Some(THIS_LOCAL),
-        _ => match bound_of(e, subst)? {
-            Bound::Local(id) => Some(id),
-            _ => None,
-        },
-    }
-}
-
-fn bound_of(e: &Expr, subst: &dyn Fn(u32) -> Option<Bound>) -> Option<Bound> {
-    use crate::model::RangeOp;
-    use perry_hir::BinaryOp;
-    let pair = |op: RangeOp, a: &Expr, b: &Expr| -> Option<Bound> {
-        let x = bound_of(a, subst)?;
-        let y = bound_of(b, subst)?;
-        (!matches!(x, Bound::Char(_)) && !matches!(y, Bound::Char(_)))
-            .then(|| Bound::Op(op, std::rc::Rc::new((x, Some(y)))))
-    };
-    match e {
-        Expr::Integer(v) => Some(Bound::Lit(*v as f64)),
-        Expr::Number(v) => Some(Bound::Lit(*v)),
-        Expr::String(s) => {
-            let c = crate::model::range::char_literal(s);
-            (!c.is_top()).then_some(Bound::Char(c.lo))
-        }
-        Expr::LocalGet(l) => subst(*l),
-        Expr::PropertyGet {
-            object, property, ..
-        } if property == "length" => match object.as_ref() {
-            Expr::LocalGet(o) => match subst(*o)? {
-                Bound::Local(x) => Some(Bound::Length(x)),
-                _ => None,
-            },
-            _ => None,
-        },
-        Expr::Binary {
-            op, left, right, ..
-        } => {
-            let op = match op {
-                BinaryOp::Add => RangeOp::Add,
-                BinaryOp::Sub => RangeOp::Sub,
-                BinaryOp::Mul => RangeOp::Mul,
-                BinaryOp::BitAnd => RangeOp::BitAnd,
-                BinaryOp::BitOr => RangeOp::BitOr,
-                BinaryOp::Shr => RangeOp::Shr,
-                _ => return None,
-            };
-            pair(op, left, right)
-        }
-        Expr::MathMin(xs) | Expr::MathMax(xs) if xs.len() == 2 => {
-            let op = if matches!(e, Expr::MathMin(_)) {
-                RangeOp::Min
-            } else {
-                RangeOp::Max
-            };
-            pair(op, &xs[0], &xs[1])
-        }
-        Expr::MathAbs(x) => {
-            let b = bound_of(x, subst)?;
-            (!matches!(b, Bound::Char(_)))
-                .then(|| Bound::Op(RangeOp::Abs, std::rc::Rc::new((b, None))))
-        }
-        _ => None,
-    }
-}
-
-/// A function whose body is one `return <expr>` and whose parameters are
-/// plain (no default, no rest, no destructuring capture).
-pub(crate) fn predicate_of(f: &perry_hir::Function) -> Option<Predicate<'_>> {
-    if f.is_async || f.is_generator || f.params.iter().any(|p| p.is_rest || p.default.is_some()) {
-        return None;
-    }
-    match f.body.as_slice() {
-        // A write in the expression would make a later read of a parameter
-        // no longer the argument.
-        [Stmt::Return(Some(e), _)]
-            if !expr_has(e, &mut |x| {
-                matches!(
-                    x,
-                    Expr::LocalSet(..) | Expr::Update { .. } | Expr::Closure { .. }
-                )
-            }) =>
-        {
-            Some((&f.params, e))
-        }
-        _ => None,
-    }
-}
-
 impl<'a> Gen<'a> {
+    /// Rule ASSERT-CALL: the expression statement `f(a0, .., an)` (`f` a
+    /// function declaration; a spread call is `CallSpread`, not taken) narrows, for the statements after
+    /// it, each argument that is a local as `if (C) throw` written here
+    /// would, for every leading guard `C` of `f` (`asserts_of`): the code
+    /// after the statement runs only when each `C` was false of the
+    /// argument values. How many narrowings to pop after the block.
+    pub(crate) fn narrow_asserts(&mut self, fx: &Fx, e: &Expr) -> usize {
+        if !self.guard_ranges && !self.guard_presence {
+            return 0;
+        }
+        let (Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }) = e else {
+            return 0;
+        };
+        let Expr::FuncRef(fid) = callee.as_ref() else {
+            return 0;
+        };
+        let module: &'a perry_hir::Module = self.modules[fx.module as usize].1;
+        let Some((params, guards)) = module
+            .functions
+            .iter()
+            .find(|f| f.id == *fid)
+            .and_then(asserts_of)
+        else {
+            return 0;
+        };
+        let here = |l: u32| Some(Bound::Local(l));
+        let actual: Vec<Option<Bound>> = args.iter().map(|a| bound_of(a, &here)).collect();
+        let inner = |id: u32| {
+            params
+                .iter()
+                .position(|p| p.id == id)
+                .and_then(|i| actual.get(i).cloned().flatten())
+        };
+        let pred = |fid: u32| -> Option<Predicate<'a>> {
+            module
+                .functions
+                .iter()
+                .find(|f| f.id == fid)
+                .and_then(predicate_of)
+        };
+        let mut facts = Vec::new();
+        for c in guards {
+            implied(c, false, &inner, &pred, 1, &mut facts);
+        }
+        // Only facts of the argument locals: a guard of the global object
+        // or of `this` held at the guard, and the callee's body runs on.
+        facts.retain(|x| {
+            let (Implied::Clip(id, ..) | Implied::Present(id, _)) = x;
+            actual
+                .iter()
+                .any(|a| matches!(a, Some(Bound::Local(l)) if l == id))
+        });
+        let webs = self.webs_read_in(fx.module, e);
+        self.narrow_facts_apply(fx, facts, None, &webs)
+    }
+
     /// The node of bound `b` as read here.
     fn bound_node(&mut self, mi: u32, b: Bound) -> NodeId {
         match b {
@@ -1648,16 +1752,23 @@ impl<'a> Gen<'a> {
                 self.str_literal(&s)
             }
             Bound::Local(l) => self
-                .narrowed_read(mi, l)
+                .narrowed_read(mi, l, None)
                 .unwrap_or_else(|| self.local(mi, l)),
             Bound::Length(o) => {
                 let on = self
-                    .narrowed_read(mi, o)
+                    .narrowed_read(mi, o, None)
                     .unwrap_or_else(|| self.local(mi, o));
                 let len = self.tmp("narrow-length");
                 self.zs_carrier(len);
                 let key = crate::model::Key::Named(self.m.atom("length"));
-                self.m.cons(on, crate::model::Cons::Load { key, dst: len });
+                self.m.cons(
+                    on,
+                    crate::model::Cons::Load {
+                        key,
+                        dst: len,
+                        region: self.region(),
+                    },
+                );
                 len
             }
         }
@@ -1682,9 +1793,6 @@ impl<'a> Gen<'a> {
         if !self.guard_ranges && !self.guard_presence {
             return 0;
         }
-        // The body being walked (`stmts` runs outside `stmt`'s `cur_fn`).
-        let f = fx.f;
-        let local_scope = self.narrow_scope.as_ref().is_some_and(|(sf, _)| *sf == f);
         let mut facts = Vec::new();
         let module: &'a perry_hir::Module = self.modules[fx.module as usize].1;
         let pred = |fid: u32| -> Option<Predicate<'a>> {
@@ -1702,6 +1810,41 @@ impl<'a> Gen<'a> {
             0,
             &mut facts,
         );
+        // Rule ALIAS-GUARD (`guard_aliases`): a fact of `v` holds of `x`,
+        // through a chain of such lets too.
+        let mut k = 0;
+        let cap = facts.len() * (1 + self.guard_aliases.len());
+        while k < facts.len().min(cap) {
+            let (Implied::Clip(v, ..) | Implied::Present(v, _)) = &facts[k];
+            let v = *v;
+            for &(a, x) in &self.guard_aliases {
+                if a != v || x == v {
+                    continue;
+                }
+                let f = match &facts[k] {
+                    Implied::Clip(_, kind, b) => Implied::Clip(x, *kind, b.clone()),
+                    Implied::Present(_, p) => Implied::Present(x, p.clone()),
+                };
+                facts.push(f);
+            }
+            k += 1;
+        }
+        let webs = self.webs_read_in(fx.module, cond);
+        self.narrow_facts_apply(fx, facts, skip, &webs)
+    }
+
+    /// Push the narrowings of `facts` (`narrow_guard`, `narrow_asserts`)
+    /// but those of local `skip`; how many to pop.
+    fn narrow_facts_apply(
+        &mut self,
+        fx: &Fx,
+        mut facts: Vec<Implied>,
+        skip: Option<u32>,
+        webs: &crate::pts::FxHashMap<u32, Option<u32>>,
+    ) -> usize {
+        // The body being walked (`stmts` runs outside `stmt`'s `cur_fn`).
+        let f = fx.f;
+        let local_scope = self.narrow_scope_covers(f);
         // Without guard ranges (`FactsConfig::no_guard_ranges`) no clip;
         // without guard presence (`FactsConfig::no_guard_presence`) no
         // presence.
@@ -1719,12 +1862,17 @@ impl<'a> Gen<'a> {
         }
         // Its nodes belong to the body (`stmts` calls this outside `stmt`).
         let prev = std::mem::replace(&mut self.m.cur_fn, f);
-        let pushed = self.narrow_guard_facts(fx, facts);
+        let pushed = self.narrow_guard_facts(fx, facts, webs);
         self.m.cur_fn = prev;
         pushed
     }
 
-    fn narrow_guard_facts(&mut self, fx: &Fx, facts: Vec<Implied>) -> usize {
+    fn narrow_guard_facts(
+        &mut self,
+        fx: &Fx,
+        facts: Vec<Implied>,
+        webs: &crate::pts::FxHashMap<u32, Option<u32>>,
+    ) -> usize {
         let f = fx.f;
         let mi = fx.module;
         let mut pushed = 0;
@@ -1749,14 +1897,19 @@ impl<'a> Gen<'a> {
             {
                 continue;
             }
-            let src = match self.narrowed_read(mi, id) {
+            // Rule WEB: the web of the local's reads in the test.
+            let web = webs.get(&id).copied().flatten();
+            let src = match self.narrowed_read(mi, id, web) {
                 Some(n) => n,
                 None if id == THIS_LOCAL => fx.this,
                 None if id == GLOBAL_LOCAL => {
                     let t = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                     self.tok_node(t)
                 }
-                None => self.local(mi, id),
+                None => match web {
+                    Some(k) => self.web_node(mi, id, k),
+                    None => self.local(mi, id),
+                },
             };
             let start = self.tmp("guard");
             self.zs_carrier(start);
@@ -1795,6 +1948,27 @@ impl<'a> Gen<'a> {
                 Implied::Present(_, Presence::TypeIs(mask)) => {
                     self.m.cons(src, Cons::TypeIs { mask, dst: start })
                 }
+                // Rule TYPEOF-OBJECT: the objects, and the primitives of
+                // the mask (`null` under "object").
+                // Rule TYPEOF-CALL: of the objects, those without [[Call]]
+                // ("object", `null` in the mask) or with it ("function").
+                Implied::Present(_, Presence::ObjectOr(mask)) => {
+                    if typeof_call_on() {
+                        let function = mask & crate::model::prim::NULL == 0;
+                        self.m.cons(
+                            src,
+                            Cons::TypeofObject {
+                                function,
+                                dst: start,
+                            },
+                        );
+                    } else {
+                        self.m.cons(src, Cons::Objects { dst: start });
+                    }
+                    if mask != 0 {
+                        self.m.cons(src, Cons::TypeIs { mask, dst: start });
+                    }
+                }
                 Implied::Present(_, Presence::NotBuffer(shared)) => {
                     self.m.cons(src, Cons::NotBuffer { shared, dst: start });
                     // The global's value (`globalThis.ArrayBuffer`, the
@@ -1807,7 +1981,14 @@ impl<'a> Gen<'a> {
                     let global = self.expr(fx, &Expr::GlobalGet(0));
                     let ctor = self.tmp("instanceof-ctor");
                     let key = Key::Named(self.m.atom(name));
-                    self.m.cons(global, Cons::Load { key, dst: ctor });
+                    self.m.cons(
+                        global,
+                        Cons::Load {
+                            key,
+                            dst: ctor,
+                            region: self.region(),
+                        },
+                    );
                     let test = match shared {
                         true => crate::model::guard::NOT_SHARED_BUFFER_CTOR,
                         false => crate::model::guard::NOT_BUFFER_CTOR,
@@ -1829,7 +2010,14 @@ impl<'a> Gen<'a> {
                     let global = self.expr(fx, &Expr::GlobalGet(0));
                     let ctor = self.tmp("object-ctor");
                     let key = Key::Named(self.m.atom("Object"));
-                    self.m.cons(global, Cons::Load { key, dst: ctor });
+                    self.m.cons(
+                        global,
+                        Cons::Load {
+                            key,
+                            dst: ctor,
+                            region: self.region(),
+                        },
+                    );
                     self.m.cons(
                         ctor,
                         Cons::Guard {
@@ -1839,25 +2027,51 @@ impl<'a> Gen<'a> {
                         },
                     );
                 }
-                Implied::Present(_, Presence::NotError) => {
+                Implied::Present(_, Presence::NotInstance(ns)) => {
                     // The global's value (`globalThis.Error`, the read the
                     // right-hand side makes): any value but the intrinsic
                     // constructor lets every value through. `hook`: what
                     // `GetMethod(Error, @@hasInstance)` may find (13.10.2
                     // step 2); a program-installed one lets every value
-                    // through as well (`Model::not_error_drops`).
+                    // through as well (`Model::not_instance_drops`).
                     let global = self.expr(fx, &Expr::GlobalGet(0));
                     let ctor = self.tmp("instanceof-ctor");
-                    let key = Key::Named(self.m.atom("Error"));
-                    self.m.cons(global, Cons::Load { key, dst: ctor });
+                    let key = Key::Named(self.m.atom(&format!("{ns:?}")));
+                    self.m.cons(
+                        global,
+                        Cons::Load {
+                            key,
+                            dst: ctor,
+                            region: self.region(),
+                        },
+                    );
                     let hook = self.tmp("instanceof-hook");
                     let hk = Key::Named(self.m.atom(crate::model::WK_HAS_INSTANCE));
-                    self.m.cons(ctor, Cons::Load { key: hk, dst: hook });
-                    self.m.cons(src, Cons::NotError { hook, dst: start });
+                    self.m.cons(
+                        ctor,
+                        Cons::Load {
+                            key: hk,
+                            dst: hook,
+                            region: self.region(),
+                        },
+                    );
+                    self.m.cons(
+                        src,
+                        Cons::NotInstance {
+                            ns,
+                            hook,
+                            dst: start,
+                        },
+                    );
+                    let test = match ns {
+                        BuiltinNs::Array => crate::model::guard::NOT_ARRAY_CTOR,
+                        BuiltinNs::Date => crate::model::guard::NOT_DATE_CTOR,
+                        _ => crate::model::guard::NOT_ERROR_CTOR,
+                    };
                     self.m.cons(
                         ctor,
                         Cons::Guard {
-                            test: crate::model::guard::NOT_ERROR_CTOR,
+                            test,
                             from: src,
                             dst: start,
                         },
@@ -1895,6 +2109,8 @@ impl<'a> Gen<'a> {
                 below_length: below,
                 below_local: below_l,
                 assigned: false,
+                head: NO_NODE,
+                web,
             });
             pushed += 1;
         }
@@ -1906,6 +2122,10 @@ impl<'a> Gen<'a> {
     /// by their tests (`j` first, or clause `j - 1` leaves), all `case`
     /// literals of one type (no `default`: 14.12.4 enters it when no test
     /// is equal), narrow as `disc === test_i` true; any other clause none.
+    /// Rule CASE-TYPEOF: `disc` may be `typeof local`; the clauses `j..=i`
+    /// then test one same String, "string", "number", "boolean" or
+    /// "undefined", and narrow as rule T6 (`typeof local === s` true), or
+    /// "object" or "function" (rule TYPEOF-OBJECT).
     pub(crate) fn case_narrow(
         &mut self,
         fx: &Fx,
@@ -1914,7 +2134,10 @@ impl<'a> Gen<'a> {
         i: usize,
         byte_offset: u32,
     ) -> usize {
-        if !matches!(disc, Expr::PropertyGet { .. }) {
+        // Rule CASE-TYPEOF: `switch (typeof local)` (`case_typeof_on`).
+        let by_typeof = case_typeof_on()
+            && matches!(disc, Expr::TypeOf(o) if matches!(o.as_ref(), Expr::LocalGet(_)));
+        if !matches!(disc, Expr::PropertyGet { .. }) && !by_typeof {
             return 0;
         }
         let mut j = i;
@@ -1923,6 +2146,22 @@ impl<'a> Gen<'a> {
         }
         if j > 0 && !case_leaves(&cases[j - 1]) {
             return 0;
+        }
+        // Under CASE-TYPEOF every test of the run is the same String, one of
+        // the `typeof` results rule T6 (or TYPEOF-OBJECT) narrows by: the clause is entered
+        // exactly when `typeof local === s` (14.12.2 CaseClauseIsSelected,
+        // 7.2.15 IsStrictlyEqual of Strings, 13.5.3 typeof table).
+        if by_typeof {
+            let Some(Expr::String(s)) = cases[i].test.as_ref() else {
+                return 0;
+            };
+            let same =
+                |c: &perry_hir::SwitchCase| matches!(&c.test, Some(Expr::String(t)) if t == s);
+            if !cases[j..=i].iter().all(same)
+                || typeof_local_mask(disc, cases[i].test.as_ref().unwrap()).is_none()
+            {
+                return 0;
+            }
         }
         let mut test = None;
         for c in &cases[j..=i] {
@@ -1993,16 +2232,33 @@ impl<'a> Gen<'a> {
         let Some((mi, id, vn, guard)) = self.last_local_set.take() else {
             return 0;
         };
+        let web = self.last_local_set_web.take();
         let direct = target == Some(id);
         if !direct
             || mi != fx.module
+            || !self.narrow_scope_covers(fx.f)
             || !self
                 .narrow_scope
                 .as_ref()
-                .is_some_and(|(f, ls)| *f == fx.f && ls.contains(&id))
+                .is_some_and(|(_, ls)| ls.contains(&id))
         {
             return 0;
         }
+        self.push_version(mi, id, fx.f, vn, guard, web)
+    }
+
+    /// A version of local `id` of body `f` holding `vn` (through `guard`):
+    /// the reads that follow see it until the next write of the local on
+    /// the way, then the end node. Whether it pushed one.
+    fn push_version(
+        &mut self,
+        mi: u32,
+        id: u32,
+        f: FnIdx,
+        vn: NodeId,
+        guard: Option<(NodeId, u8)>,
+        web: Option<u32>,
+    ) -> usize {
         // In an `if` branch the write reaches the local only when the test
         // can select the branch (`Fx::guard`): the start holds what the
         // write gives the local, through the same test. The version nodes
@@ -2011,7 +2267,7 @@ impl<'a> Gen<'a> {
         // `Model::cur_fn` is the caller's, so each summary run copies them
         // like the local's node and one run's version holds only that run's
         // value.
-        let prev = std::mem::replace(&mut self.m.cur_fn, fx.f);
+        let prev = std::mem::replace(&mut self.m.cur_fn, f);
         let start = self.tmp("assigned");
         self.zs_carrier(start);
         match guard {
@@ -2040,7 +2296,7 @@ impl<'a> Gen<'a> {
         self.narrow.push(Narrow {
             mi,
             id,
-            f: fx.f,
+            f,
             start,
             end,
             written: false,
@@ -2050,6 +2306,8 @@ impl<'a> Gen<'a> {
             below_length: None,
             below_local: None,
             assigned: true,
+            head: NO_NODE,
+            web,
         });
         1
     }
@@ -2058,184 +2316,5 @@ impl<'a> Gen<'a> {
         for _ in 0..k {
             self.narrow.pop();
         }
-    }
-}
-
-/// How a statement leaves for a local `x` (rule DA, `Gen::def_assign_begin`).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Da {
-    /// Every way out of it that lands at the statement after it has written
-    /// `x`, and it may land there.
-    Assigns,
-    /// It never lands at the statement after it: `return`, `throw`, an
-    /// unlabeled `continue`, or (outside the `switch` being judged) an
-    /// unlabeled `break`; they land past the statement list.
-    Exits,
-    /// It may complete normally without writing `x`.
-    Through,
-    /// It may land after the judged statement without writing `x` (a
-    /// `break` of the judged `switch`, any labeled jump).
-    Escape,
-}
-
-/// `ss` in order: the first statement that does not complete normally
-/// without writing `x` decides. `sw`: inside a clause of the judged
-/// `switch`, where an unlabeled `break` lands after it.
-fn da_list(ss: &[Stmt], x: u32, sw: bool) -> Da {
-    for s in ss {
-        match da_stmt(s, x, sw) {
-            Da::Through => {}
-            d => return d,
-        }
-    }
-    Da::Through
-}
-
-fn da_stmt(s: &Stmt, x: u32, sw: bool) -> Da {
-    match s {
-        Stmt::Expr(Expr::LocalSet(l, _)) if *l == x => Da::Assigns,
-        Stmt::Return(_, _) | Stmt::Throw(_) | Stmt::Continue => Da::Exits,
-        Stmt::Break if sw => Da::Escape,
-        Stmt::Break => Da::Exits,
-        Stmt::LabeledBreak(_) | Stmt::LabeledContinue(_) => Da::Escape,
-        Stmt::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            let a = da_list(then_branch, x, sw);
-            let b = else_branch
-                .as_deref()
-                .map_or(Da::Through, |e| da_list(e, x, sw));
-            match (a, b) {
-                (Da::Escape, _) | (_, Da::Escape) => Da::Escape,
-                (Da::Exits, Da::Exits) => Da::Exits,
-                (Da::Assigns | Da::Exits, Da::Assigns | Da::Exits) => Da::Assigns,
-                _ => Da::Through,
-            }
-        }
-        Stmt::Switch { cases, .. } => da_switch(cases, x),
-        // Any other statement is not followed inside: it may complete
-        // without writing `x`, and it escapes when a jump in it may land
-        // after the judged statement.
-        _ => {
-            let one = std::slice::from_ref(s);
-            if !jumps_leave(one) || (sw && breaks_out(one)) {
-                Da::Escape
-            } else {
-                Da::Through
-            }
-        }
-    }
-}
-
-/// A `switch` (ECMA-262 14.12.4): with a `default` clause every run enters
-/// some clause and runs the clauses from it on until a `break` (which lands
-/// after the `switch`) or an abrupt completion. Each entry decides like a
-/// statement list over the bodies from its clause on.
-fn da_switch(cases: &[perry_hir::SwitchCase], x: u32) -> Da {
-    if !cases.iter().all(|c| jumps_leave(&c.body)) {
-        return Da::Escape;
-    }
-    if !cases.iter().any(|c| c.test.is_none()) {
-        return Da::Through;
-    }
-    let mut all_exit = true;
-    for i in 0..cases.len() {
-        let mut d = Da::Through;
-        for s in cases[i..].iter().flat_map(|c| c.body.iter()) {
-            d = da_stmt(s, x, true);
-            if d != Da::Through {
-                break;
-            }
-        }
-        match d {
-            Da::Assigns => all_exit = false,
-            Da::Exits => {}
-            // A `break` of this switch, or falling off its end.
-            _ => return Da::Through,
-        }
-    }
-    if all_exit {
-        Da::Exits
-    } else {
-        Da::Assigns
-    }
-}
-
-impl<'a> Gen<'a> {
-    /// Rule DA (definite assignment). ECMA-262 14.2.2: the statement after
-    /// `s` in a statement list runs only when `s` completes normally (14.6
-    /// `if`, 14.12 `switch`); an arm that completes abruptly (14.14 `throw`,
-    /// `return`, a `break`/`continue` that lands past the list) never
-    /// reaches it. When every normal completion of the `if`/`switch` `s`
-    /// has run a write `x = e` of a local of the body being walked that no
-    /// other code can write (`scope_locals`), a read of `x` after `s`, until
-    /// the next write, holds a value one of the writes in `s` produced, and
-    /// never the value `x` held before `s` (a `let x;` declaration's
-    /// `undefined`, 14.3.1). Before `s` is walked: one collector node per
-    /// such local, which every write of it in `s` reaches
-    /// (`narrowed_write`); `def_assign_end` makes it the version after `s`.
-    /// Whether the local's own node holds the earlier values is unchanged.
-    pub(crate) fn def_assign_begin(&mut self, fx: &Fx, s: &Stmt) -> usize {
-        if !matches!(s, Stmt::If { .. } | Stmt::Switch { .. }) {
-            return 0;
-        }
-        let Some((f, scope)) = self.narrow_scope.as_ref() else {
-            return 0;
-        };
-        if *f != fx.f {
-            return 0;
-        }
-        let mut ids: Vec<u32> = Vec::new();
-        stmt_has(s, &mut |e| {
-            if let Expr::LocalSet(l, _) = e {
-                if scope.contains(l) && !ids.contains(l) {
-                    ids.push(*l);
-                }
-            }
-            false
-        });
-        ids.retain(|&x| da_stmt(s, x, false) == Da::Assigns);
-        let prev = std::mem::replace(&mut self.m.cur_fn, fx.f);
-        for &x in &ids {
-            let c = self.tmp("defassign");
-            self.zs_carrier(c);
-            self.def_collect.push((fx.module, x, fx.f, c));
-        }
-        self.m.cur_fn = prev;
-        ids.len()
-    }
-
-    /// After `s` (`def_assign_begin` pushed `k`): each collector becomes
-    /// the start of a version of its local for the rest of the list, as an
-    /// assignment's (`narrow_assigned`). How many it pushed.
-    pub(crate) fn def_assign_end(&mut self, fx: &Fx, k: usize) -> usize {
-        let at = self.def_collect.len() - k;
-        let done: Vec<_> = self.def_collect.drain(at..).collect();
-        let prev = std::mem::replace(&mut self.m.cur_fn, fx.f);
-        for &(mi, id, f, start) in &done {
-            let end = self.tmp("defassign-end");
-            self.zs_carrier(end);
-            self.m.edge(start, end);
-            let i = self.local(mi, id);
-            self.named_reads(i, &[start, end]);
-            self.narrow.push(Narrow {
-                mi,
-                id,
-                f,
-                start,
-                end,
-                written: false,
-                in_update: false,
-                jumps: self.jumps,
-                tries: self.tries,
-                below_length: None,
-                below_local: None,
-                assigned: true,
-            });
-        }
-        self.m.cur_fn = prev;
-        done.len()
     }
 }

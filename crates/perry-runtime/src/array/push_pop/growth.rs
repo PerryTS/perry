@@ -20,11 +20,26 @@ pub(in crate::array) unsafe fn install_array_growth_forwarding_with(
         return false;
     };
     let header = header.as_ptr();
-    if crate::gc_type_is_not_array!((*header).obj_type)
-        || (*header).gc_flags & gc::GC_FLAG_ARENA == 0
-    {
+    if crate::gc_type_is_not_array!((*header).obj_type) {
         return false;
     }
+    if (*header).gc_flags & gc::GC_FLAG_ARENA == 0 {
+        #[cfg(feature = "external-gc")]
+        if gc::host_active() {
+            gc::host_array_growth_transfer(old_user_addr, new_user_addr as usize);
+        } else {
+            return false;
+        }
+        #[cfg(not(feature = "external-gc"))]
+        return false;
+    }
+    // The backing becomes a growth stub: its words stop being slots while
+    // they still name the moved children, so their remembered bits go with it
+    // (the relocation already carried them to the replacement, or the replay
+    // re-derived them there). A bit left on a stub names a word no collector
+    // rewrites; once a full frees the child, the next minor would follow it
+    // into reused memory.
+    crate::arena::remembered_range_clear(header as usize, (*header).size as usize);
     gc::set_forwarding_address(header, new_user_addr);
     crate::array::forwarding::note_array_growth_stub();
     true
@@ -85,7 +100,9 @@ pub(super) unsafe fn try_extend_in_place(
     }
     let old_capacity = (*arr).capacity;
     debug_assert!(new_capacity > old_capacity);
-    if (*header).gc_flags & (gc::GC_FLAG_TENURED | gc::GC_FLAG_FORWARDED | gc::GC_FLAG_MARKED) != 0
+    if crate::gc::mark_state::flags(header)
+        & (gc::GC_FLAG_TENURED | gc::GC_FLAG_FORWARDED | gc::GC_FLAG_MARKED)
+        != 0
         || (*header).gc_flags & gc::GC_FLAG_ARENA == 0
     {
         return false;

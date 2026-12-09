@@ -156,6 +156,7 @@ fn http2_compat_pump_keeps_unfinished_response_alive() {
     let request = register_handle(String::from("request fixture"));
     let server_handle = register_handle(server::HttpServer::with_handler(0));
     let pending = server::HttpPendingRequest {
+        exchange_slot: None,
         server_handle,
         request: crate::server::request::handle_to_pointer_f64(request),
         response: crate::server::request::handle_to_pointer_f64(f.response),

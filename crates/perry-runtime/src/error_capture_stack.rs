@@ -83,3 +83,10 @@ pub(super) unsafe fn install_lazy_stack_accessor(target: f64) {
         crate::object::PropertyAttrs::new(true, false, true),
     );
 }
+
+/// The lazy `stack` getter `Error.captureStackTrace` installs (one capture:
+/// the frame payload) is a runtime built-in a native host admits.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn is_stack_accessor_closure(code: *const u8, captures: u32) -> bool {
+    code == error_stack_lazy_getter as *const u8 && captures == 1
+}

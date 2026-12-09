@@ -54,11 +54,6 @@ pub(super) fn hidden_ended_key() -> Slot {
 }
 
 #[inline]
-pub(super) fn hidden_capture_rejections_key() -> Slot {
-    STREAM_CAPTURE_REJECTIONS_KEY
-}
-
-#[inline]
 pub(super) fn hidden_write_key() -> Slot {
     WRITABLE_WRITE_KEY
 }

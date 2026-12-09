@@ -170,7 +170,7 @@ fn unvalidated_child(bits: u64) -> Option<usize> {
     (addr != 0).then_some(addr)
 }
 
-impl CopyingNurseryCollector {
+impl<const PAR: bool> CopyingNurseryCollector<PAR> {
     /// A canonical leaf has no rewrite slots. Keep it in the survivor/mark
     /// lists (which clear its mark and account for survival), but do not build
     /// an empty descriptor walk in the drain. Young forwarding hops are
@@ -264,7 +264,7 @@ impl CopyingNurseryCollector {
             }
             #[cfg(any(test, debug_assertions))]
             assert!(
-                self.ptrs.classify(addr).is_some(),
+                self.heap.ptrs.classify(addr).is_some(),
                 "a memoized raw address stopped classifying mid-cycle: {addr:#x}"
             );
             return Some((
@@ -273,7 +273,7 @@ impl CopyingNurseryCollector {
                 true,
             ));
         }
-        let ptr = self.ptrs.classify_inline(addr)?;
+        let ptr = self.heap.ptrs.classify_inline(addr)?;
         #[cfg(test)]
         if copy_decode_sabotage::forgetting(copy_decode_sabotage::RAW_MARK) {
             return None;
@@ -290,7 +290,7 @@ impl CopyingNurseryCollector {
     /// Out of line so the rare case does not grow the slot visit it sits in.
     #[inline(never)]
     fn revalidate_moved_raw(&self, bits: u64) -> Option<usize> {
-        self.ptrs.decode_bits(bits).map(|(addr, _, _)| addr)
+        self.heap.ptrs.decode_bits(bits).map(|(addr, _, _)| addr)
     }
 
     /// The dirty scan has already admitted an old or malloc parent and
@@ -313,7 +313,7 @@ impl CopyingNurseryCollector {
                 slot.slot
             ));
         }
-        let skip = self.skip_remembering;
+        let skip = self.heap.skip_remembering;
         self.visit_slot_core::<DIAGNOSTICS>(
             slot,
             parent_header,
@@ -321,6 +321,42 @@ impl CopyingNurseryCollector {
             move || !skip,
             move || external,
         );
+    }
+
+    /// A recorded old in-body slot (`arena::remembered_slots`), its bit already
+    /// taken by the walk: copy or forward the child, rewrite the word, and set
+    /// the bit again only while the word still names a child a minor must
+    /// keep (a nursery survivor or a tracked malloc object). A word that now
+    /// holds a number, an old object or a tenured child loses its bit here.
+    /// A bit is set only for a strong slot of a hook-free parent, so the visit
+    /// needs no owner.
+    pub(super) unsafe fn visit_remembered_bit_slot<const DIAGNOSTICS: bool>(
+        &mut self,
+        bits: crate::arena::RememberedBits,
+        slot: *mut u64,
+    ) {
+        let slot = GcMutableSlot::new(slot, None);
+        let word = slot.read();
+        let visited = self.visit_value_bits_child::<DIAGNOSTICS>(word);
+        if let Some((_, Some(new_bits), _)) = visited {
+            slot.write(new_bits);
+        }
+        if self.heap.skip_remembering {
+            return;
+        }
+        let child = match visited {
+            Some((_, Some(new_bits), true)) => self.revalidate_moved_raw(new_bits),
+            None => unvalidated_child(slot.read()),
+            other => other.map(|(addr, _, _)| addr).filter(|&addr| addr != 0),
+        };
+        #[cfg(test)]
+        let child =
+            child.filter(|_| !copy_decode_sabotage::forgetting(copy_decode_sabotage::CHILD));
+        if let Some(child_addr) = child {
+            if crate::gc::barrier::remembered_child_needs_tracking(child_addr) {
+                bits.set(slot.slot as usize);
+            }
+        }
     }
 
     /// A slot of a remembered realm-image cell (`gc::image_cells`): a root.
@@ -344,7 +380,7 @@ impl CopyingNurseryCollector {
         weak_holder: bool,
         external: bool,
     ) {
-        let skip_remembering = self.skip_remembering;
+        let skip_remembering = self.heap.skip_remembering;
         self.visit_slot_core::<DIAGNOSTICS>(
             GcMutableSlot::new(slot, None),
             parent_header,

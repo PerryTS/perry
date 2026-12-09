@@ -62,10 +62,10 @@ fn r9read9_n1_number_key_store_skips_named_key() {
     assert_eq!(row(&pf, "V", "name"), (0, true));
 }
 
-/// KEEP n2: the key is `String( n )`: a String may be any name.
+/// KEEP n2: the key is `String( s )` of a String `s`: itself (7.1.17), any name.
 #[test]
 fn r9read9_n2_string_key_kept() {
-    let pf = facts(&src("o[String(n)] = 7;"));
+    let pf = facts(&src("o[String(process.argv[2])] = 7;"));
     assert!(row(&pf, "V", "name").0 > 0);
 }
 

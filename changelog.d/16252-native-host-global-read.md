@@ -1,0 +1,1 @@
+- Native host builds: a bare `console`, `Symbol` or `Array` read now returns the host global's value instead of the runtime's own.

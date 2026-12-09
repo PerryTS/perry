@@ -66,7 +66,7 @@ fn full_root_counts_arm_cold_stores_without_marking_dead_owners_children() {
         let _window = UnarmedWindowGuard::open();
         let (_old, fields, young) = unsafe { born_old_parent_with_young_child() };
         let page = crate::arena::generation_page_for_addr(fields as usize);
-        assert!(!old_page_dirty_for(page));
+        assert!(!old_page_has_recorded_slot(page));
         if suppress_reconstruct {
             // Negative control: announce arming without recovering the store.
             arm_barrier_for_tests();
@@ -76,14 +76,15 @@ fn full_root_counts_arm_cold_stores_without_marking_dead_owners_children() {
         assert!(state.step(&valid, 1));
         assert_eq!(state.stats().newly_marked, 0);
         assert!(barrier_remembering_armed());
-        assert_eq!(old_page_dirty_for(page), !suppress_reconstruct);
+        assert_eq!(old_page_has_recorded_slot(page), !suppress_reconstruct);
         assert_eq!(
             remembered_reconstruct_census().reconstructs,
             u64::from(!suppress_reconstruct)
         );
         unsafe {
             assert_eq!(
-                (*header_from_user_ptr(young as *const u8)).gc_flags & GC_FLAG_MARKED,
+                crate::gc::mark_state::flags(header_from_user_ptr(young as *const u8))
+                    & GC_FLAG_MARKED,
                 0
             );
         }
@@ -119,7 +120,7 @@ fn test_7187_unarmed_barrier_logs_nothing_and_first_snapshot_reconstructs() {
          IS the lever, and a non-zero count here means it never engaged"
     );
     assert!(
-        !old_page_dirty_for(slot_page),
+        !old_page_has_recorded_slot(slot_page),
         "the written slot's old page must be undirtied while unarmed"
     );
     assert_eq!(remembered_reconstruct_census().reconstructs, 0);
@@ -140,7 +141,7 @@ fn test_7187_unarmed_barrier_logs_nothing_and_first_snapshot_reconstructs() {
          nothing, or looked for the wrong thing"
     );
     assert!(
-        old_page_dirty_for(slot_page),
+        old_page_has_recorded_slot(slot_page),
         "the reconstruct must cover the exact page the unarmed store skipped"
     );
     assert!(
@@ -163,7 +164,7 @@ fn test_7187_unarmed_barrier_logs_nothing_and_first_snapshot_reconstructs() {
     }
     js_write_barrier_slot(ptr_bits(_old), fields as u64, ptr_bits(young2));
     assert!(
-        old_page_dirty_for(slot_page),
+        old_page_has_recorded_slot(slot_page),
         "once armed, the barrier must log the edge without a reconstruct"
     );
     assert_eq!(
@@ -204,7 +205,7 @@ fn test_7187_without_the_reconstruct_the_unarmed_edge_is_uncovered() {
         "sabotage arm must actually suppress the reconstruct"
     );
     assert!(
-        !old_page_dirty_for(slot_page),
+        !old_page_has_recorded_slot(slot_page),
         "with the reconstruct suppressed the unarmed edge must stay uncovered \
          — if this page is dirty, something else is covering it and the \
          positive test above proves nothing"
@@ -216,7 +217,7 @@ fn test_7187_without_the_reconstruct_the_unarmed_edge_is_uncovered() {
     unsafe {
         let child_header = header_from_user_ptr(young as *const u8);
         assert_eq!(
-            (*child_header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(child_header)),
             0,
             "the young child must be UNMARKED without the reconstruct — this \
              is the sweep-a-live-object bug the reconstruct prevents"
@@ -307,7 +308,7 @@ fn test_11549_arming_walk_skips_nursery_blocks_and_recovers_the_edge() {
     let census = remembered_reconstruct_census();
     assert_eq!(census.reconstructs, 1);
     assert!(
-        old_page_dirty_for(slot_page),
+        old_page_has_recorded_slot(slot_page),
         "skipping nursery blocks must not lose the born-old parent's edge"
     );
     assert!(
@@ -343,7 +344,7 @@ fn test_11549_arming_walk_that_skips_old_blocks_loses_the_edge() {
     assert_eq!(census.reconstructs, 1, "the reconstruct must still run");
     assert_eq!(census.objects_walked, 0, "sabotage must skip every block");
     assert!(
-        !old_page_dirty_for(slot_page),
+        !old_page_has_recorded_slot(slot_page),
         "with every block skipped the edge must be uncovered — if the page is \
          dirty, something other than the walk covers it and the positive test \
          proves nothing"

@@ -20,8 +20,9 @@ pub(super) fn install_bound_instance_function(
     closure.with_mut_ptr(|closure| closure)
 }
 
-/// A built-in function bound to the Intl instance `obj` (its capture 0),
-/// named `name`, with `length` `arity`. Not installed anywhere.
+/// A built-in function holding `obj` in capture 0 (the Intl instance it is
+/// bound to, or `%Intl.Locale.prototype%` for `maximize`/`minimize`), named
+/// `name`, with `length` `arity`. Not installed anywhere.
 pub(super) fn bound_instance_function(
     obj: *mut ObjectHeader,
     name: &str,
@@ -85,11 +86,26 @@ pub(super) fn install_function(
     info: *const crate::closure::JsFunctionInfo,
     length: u32,
 ) -> f64 {
+    install_function_capturing(owner, name, info, length, None)
+}
+
+/// [`install_function`] whose closure captures `capture` (a number, so the
+/// capture holds no heap pointer).
+pub(super) fn install_function_capturing(
+    owner: *mut ObjectHeader,
+    name: &str,
+    info: *const crate::closure::JsFunctionInfo,
+    length: u32,
+    capture: Option<f64>,
+) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let owner = scope.root_raw_mut_ptr(owner);
-    let closure = crate::closure::js_closure_alloc(info, 0);
+    let closure = crate::closure::js_closure_alloc(info, u32::from(capture.is_some()));
     if closure.is_null() {
         return undefined();
+    }
+    if let Some(capture) = capture {
+        crate::closure::js_closure_set_capture_f64(closure, 0, capture);
     }
     let closure = scope.root_raw_mut_ptr(closure);
     closure.with_mut_ptr(|closure| crate::object::set_bound_native_closure_name(closure, name));

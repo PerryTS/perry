@@ -77,7 +77,11 @@ pub(crate) fn set_path_times_result(
     mtime: f64,
     nofollow: bool,
 ) -> Result<(), crate::error::CoreError> {
-    let c_path = match std::ffi::CString::new(path) {
+    let c_path = match std::ffi::CString::new(
+        crate::agent_state::os_path_str(path)
+            .to_string_lossy()
+            .into_owned(),
+    ) {
         Ok(s) => s,
         Err(_) => return Ok(()),
     };

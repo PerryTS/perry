@@ -212,7 +212,7 @@ impl Model {
             }
             Cons::CaseMap { dst, upper } => {
                 let strs = self.case_map_strs(n, upper);
-                let strs = self.run_born(strs);
+                let strs = self.generated_strs(strs);
                 self.add_s(dst, &[], prim::STR, strs);
             }
             _ => unreachable!(),

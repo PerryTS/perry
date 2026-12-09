@@ -28,6 +28,17 @@ pub(super) fn run(
         perry_transform::module_const_fold::run(hir_module);
     }
 
+    // `--source-root-target @entry`: every baked module path, folded or not,
+    // reaches the program with the run-time install root put in. After the
+    // fold, so a folded path literal is covered too.
+    if perry_hir::source_remap::fingerprint()
+        .is_some_and(|f| f.ends_with(perry_hir::source_remap::INSTALL_ROOT_MARK))
+    {
+        for hir_module in ctx.native_modules.values_mut() {
+            perry_transform::install_paths::resolve_install_paths(hir_module);
+        }
+    }
+
     // #9843: the segment-view for-of matcher's hit counter, taken here for
     // the same reason the HIR trace is taken here — this is the last point
     // before codegen, so the statements scanned are exactly the statements

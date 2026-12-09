@@ -1,4 +1,4 @@
-//! PRIVATE runtime counterpart, intended inside perry-runtime, not yet wired.
+//! Native WebAssembly active-call root scanner.
 //! Only temporary active-call root slots; no Store/JS/realm pointers in a
 //! permanent registry. Normal RuntimeRootVisitor scans these exact typed words.
 use crate::gc::RuntimeRootVisitor;
@@ -26,8 +26,8 @@ struct Frame {
     roots: Vec<RootWord>,
 }
 thread_local! {
-    static NEXT:Cell<u64>=const {Cell::new(1)};
-    static FRAMES:RefCell<Vec<Frame>>=const {RefCell::new(Vec::new())};
+    static NEXT: Cell<u64> = const { Cell::new(1) };
+    static FRAMES: RefCell<Vec<Frame>> = const { RefCell::new(Vec::new()) };
 }
 unsafe fn incoming(pointer: *const RootWord, count: usize) -> Vec<RootWord> {
     assert!(crate::gc::host_active());
@@ -40,13 +40,12 @@ unsafe fn incoming(pointer: *const RootWord, count: usize) -> Vec<RootWord> {
     for word in roots {
         assert_eq!(word.reserved, 0);
         match word.kind {
-            1 => crate::gc::runtime_write_barrier_root_nanbox(word.bits),
+            1 => {}
             2 => {
                 assert!(
                     crate::gc::host_owns_payload(word.bits as usize),
                     "native Wasm context must be exactly owned"
                 );
-                crate::gc::runtime_write_barrier_root_raw_ptr(word.bits as *const u8);
             }
             _ => panic!("invalid typed Wasm root kind"),
         }
@@ -99,7 +98,7 @@ pub(crate) static BRIDGE: CustodyV2 = CustodyV2 {
     end,
     note_bytes,
 };
-pub(crate) const SCANNER: &str = "crate::native_wasm::custody::scan";
+pub(crate) const SCANNER: &str = "crate::native_wasm_v2::custody::scan";
 pub(crate) fn scan(visitor: &mut RuntimeRootVisitor<'_>) {
     FRAMES.with(|frames| {
         for frame in frames.borrow_mut().iter_mut() {
@@ -129,7 +128,6 @@ pub(crate) fn retain_superseded(bits: u64) -> bool {
         let Some(outermost) = frames.first_mut() else {
             return false;
         };
-        crate::gc::runtime_write_barrier_root_nanbox(bits);
         outermost.roots.push(RootWord {
             kind: 1,
             reserved: 0,

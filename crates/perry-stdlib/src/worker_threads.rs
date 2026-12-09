@@ -7,7 +7,7 @@
 //! - parentPort.on('message', callback): Async stdin reader, dispatch on main thread
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{self, BufRead, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -46,6 +46,13 @@ mod port_transfer_tests;
 mod thread_values;
 #[cfg(test)]
 mod worker_constructor_tests;
+#[cfg(test)]
+unsafe fn install_messaging_for_test() {
+    unsafe extern "C" {
+        fn js_runtime_install_messaging();
+    }
+    unsafe { js_runtime_install_messaging() };
+}
 mod worker_error;
 #[cfg(test)]
 mod worker_error_tests;
@@ -113,10 +120,16 @@ thread_local! {
     static STDIN_READER_STARTED: RefCell<bool> = const { RefCell::new(false) };
     /// Whether stdin has reached EOF
     static STDIN_EOF: RefCell<bool> = const { RefCell::new(false) };
-    /// Same-process MessageChannel ports keyed by port id (#3157).
-    static MESSAGE_PORTS: RefCell<HashMap<u64, MessagePortState>> = RefCell::new(HashMap::new());
-    /// Same-process BroadcastChannel instances keyed by channel id.
-    static BROADCAST_CHANNELS: RefCell<HashMap<u64, BroadcastChannelState>> = RefCell::new(HashMap::new());
+    /// Same-process MessageChannel ports keyed by port id (#3157). Ids grow, so
+    /// the map iterates in creation order: the order the pump visits ports in.
+    static MESSAGE_PORTS: RefCell<BTreeMap<u64, MessagePortState>> = const { RefCell::new(BTreeMap::new()) };
+    /// Ports whose `close` event is due, in the order they began closing. The
+    /// lease travels with the id so the endpoint closes even if the port's
+    /// state left `MESSAGE_PORTS` first.
+    static CLOSING_PORTS: RefCell<Vec<(u64, Lease)>> = const { RefCell::new(Vec::new()) };
+    /// Same-process BroadcastChannel instances keyed by channel id, which the
+    /// pump visits in creation order.
+    static BROADCAST_CHANNELS: RefCell<BTreeMap<u64, BroadcastChannelState>> = const { RefCell::new(BTreeMap::new()) };
     /// Monotonic counter handing out BroadcastChannel ids.
     static NEXT_BROADCAST_ID: RefCell<u64> = const { RefCell::new(10_000) };
     /// Non-zero while running inside an in-process Worker thread.
@@ -149,13 +162,10 @@ struct MessagePortState {
     lease: Lease,
     /// NaN-boxed wrapper remains local to this agent.
     object_bits: u64,
-    /// Node-style `message` listeners registered through on()/once().
-    message_cbs: Vec<EventListener>,
-    /// Node-style `close` listeners registered through on()/once().
-    close_cbs: Vec<EventListener>,
-    /// `message` listeners registered through addEventListener().
+    /// The Web Worker global's `message` listeners (the port's own listeners,
+    /// node-style and EventTarget alike, live in its EventTarget list).
     message_event_cbs: Vec<EventListener>,
-    /// `close` listeners registered through addEventListener().
+    /// The Web Worker global's `close` listeners.
     close_event_cbs: Vec<EventListener>,
     /// Whether `.start()` (or a `message` listener) has been attached. Until a
     /// port is started, queued messages are not dispatched to the listener
@@ -184,6 +194,11 @@ impl MessagePortState {
     }
     fn pending(&self) -> bool {
         port_transport::pending(self.lease)
+    }
+    /// The peer closed, every queued message was read, and this port's own
+    /// `close` event is not queued yet.
+    fn peer_closed(&self) -> bool {
+        !self.close_seen && port_transport::closed(self.lease)
     }
 }
 static NEXT_PORT_ID: AtomicU64 = AtomicU64::new(100);
@@ -423,13 +438,6 @@ fn scan_environment_data_roots_mut(visitor: &mut perry_runtime::gc::RuntimeRootV
     MESSAGE_PORTS.with(|ports| {
         for state in ports.borrow_mut().values_mut() {
             visitor.visit_nanbox_u64_slot(&mut state.object_bits);
-            for listener in state
-                .message_cbs
-                .iter_mut()
-                .chain(state.close_cbs.iter_mut())
-            {
-                visitor.visit_nanbox_u64_slot(&mut listener.callback_bits);
-            }
             for listener in state
                 .message_event_cbs
                 .iter_mut()
@@ -741,19 +749,6 @@ fn listener_once(options: f64) -> bool {
         return false;
     };
     perry_runtime::value::js_is_truthy(get_object_field(options, "once")) != 0
-}
-
-/// Build a closure that captures a single f64 (the port id) in capture slot 0.
-/// The bound extern fn reads it back via `js_closure_get_capture_f64`.
-fn port_bound_closure(info: *const perry_runtime::closure::JsFunctionInfo, port_id: u64) -> f64 {
-    let closure = perry_runtime::closure::js_closure_alloc(info, 1);
-    perry_runtime::closure::js_closure_set_capture_f64(closure, 0, f64::from_bits(port_id));
-    f64::from_bits(JSValue::pointer(closure as *const u8).bits())
-}
-
-/// Read the captured port id from a port-method closure.
-fn port_id_from_closure(closure: *const ClosureHeader) -> u64 {
-    perry_runtime::closure::js_closure_get_capture_f64(closure, 0).to_bits()
 }
 
 fn string_coerce(value: f64) -> f64 {
@@ -1380,11 +1375,6 @@ pub extern "C" fn js_worker_threads_message_channel_new() -> f64 {
     );
     set_object_field(
         obj.get_raw_mut_ptr(),
-        "constructor",
-        get_global_constructor("MessageChannel"),
-    );
-    set_object_field(
-        obj.get_raw_mut_ptr(),
         "port1",
         port_values[0].get_nanbox_f64(),
     );
@@ -1715,8 +1705,9 @@ pub extern "C" fn js_worker_threads_post_message(data: f64, transfer: f64) -> f6
         return message_port::port_post_message(parent_port::id(), data, transfer);
     }
     let str_ptr = unsafe { js_json_stringify(data, 0) };
+    let mut out = perry_runtime::agent_state::stdio::stdout().lock();
     if str_ptr.is_null() {
-        let _ = writeln!(io::stdout(), "undefined");
+        let _ = writeln!(out, "undefined");
     } else {
         let content = unsafe {
             let len = (*str_ptr).byte_len as usize;
@@ -1724,8 +1715,8 @@ pub extern "C" fn js_worker_threads_post_message(data: f64, transfer: f64) -> f6
             let slice = std::slice::from_raw_parts(data_ptr, len);
             String::from_utf8_lossy(slice).into_owned()
         };
-        let _ = writeln!(io::stdout(), "{}", content);
-        let _ = io::stdout().flush();
+        let _ = writeln!(out, "{}", content);
+        let _ = out.flush();
     }
     js_undefined()
 }
@@ -1737,12 +1728,14 @@ pub extern "C" fn js_worker_threads_on(event_ptr: i64, callback: i64) -> f64 {
     if CURRENT_WORKER_ID.with(Cell::get) == 0 {
         start_stdin_reader();
     }
-    message_port::add_node_listener(
-        parent_port::id(),
+    let port = parent_port::worker_parent_port_object();
+    perry_runtime::event_target_hook_slots::add_node_style_listener(
+        port,
         f64::from_bits(event_ptr as u64),
         perry_runtime::value::js_nanbox_pointer(callback),
         false,
-    )
+    );
+    js_undefined()
 }
 
 // `#[used]` keepalive anchors (#3157/#3159) — these `#[unsafe(no_mangle)]` entry points

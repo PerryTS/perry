@@ -6,7 +6,9 @@
 use super::*;
 
 pub fn remembered_set_size() -> usize {
-    remembered_dirty_page_count() + REMEMBERED_SET.with(|s| s.borrow().len())
+    remembered_dirty_page_count()
+        + crate::arena::remembered_slot_count()
+        + REMEMBERED_SET.with(|s| s.borrow().len())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -17,7 +19,6 @@ pub(in crate::gc) struct MaintenanceClearStep {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RememberedSetClearSubphase {
-    DirtyOldPages,
     ExternalDirtySlots,
     FallbackHeaders,
     Done,
@@ -30,7 +31,7 @@ pub(in crate::gc) struct RememberedSetClearState {
 impl RememberedSetClearState {
     pub(in crate::gc) fn new() -> Self {
         Self {
-            subphase: RememberedSetClearSubphase::DirtyOldPages,
+            subphase: RememberedSetClearSubphase::ExternalDirtySlots,
         }
     }
 
@@ -42,18 +43,6 @@ impl RememberedSetClearState {
         let mut work_units = 0usize;
         loop {
             match self.subphase {
-                RememberedSetClearSubphase::DirtyOldPages => {
-                    if dirty_old_pages_empty() {
-                        self.subphase = RememberedSetClearSubphase::ExternalDirtySlots;
-                        continue;
-                    }
-                    if work_units == budget {
-                        break;
-                    }
-                    if clear_one_dirty_old_page() {
-                        work_units = work_units.saturating_add(1);
-                    }
-                }
                 RememberedSetClearSubphase::ExternalDirtySlots => {
                     if external_dirty_slot_headers_empty() {
                         self.subphase = RememberedSetClearSubphase::FallbackHeaders;
@@ -91,33 +80,6 @@ impl RememberedSetClearState {
             work_units,
         }
     }
-}
-
-fn dirty_old_pages_empty() -> bool {
-    DIRTY_OLD_PAGES.with(|s| s.borrow().is_empty())
-}
-
-/// The **sole** path that removes a page from `DIRTY_OLD_PAGES`. Every other
-/// touch of that set is an insert, a read, or the snapshot — which is why
-/// #7187 Phase B's cache needs exactly one invalidation point on this side.
-fn clear_one_dirty_old_page() -> bool {
-    DIRTY_OLD_PAGES.with(|s| {
-        let mut pages = s.borrow_mut();
-        let Some(page) = pages.iter().next().copied() else {
-            return false;
-        };
-        crate::arena::old_page_clear_dirty(page);
-        pages.remove(&page);
-        // DELIBERATELY redundant with `old_page_clear_dirty`, which invalidates
-        // too (#7187 Phase B rule 2). The cache's invariant has two halves and
-        // this line owns the modbuf one: an edit that stops the arena side from
-        // invalidating — or a page whose metadata entry no longer exists, so
-        // `old_page_clear_dirty` finds nothing to clear — must not silently
-        // leave the cache asserting a page this function just removed. The cost
-        // is one thread-local store on the cold clear path.
-        super::dirty_page_cache::invalidate();
-        true
-    })
 }
 
 fn external_dirty_slot_headers_empty() -> bool {
@@ -213,20 +175,18 @@ fn clear_one_conservative_pin() -> bool {
     })
 }
 
-/// Gen-GC Phase C: clear the remembered set. Will be called by
-/// minor GC after the rs-scan completes (Phase C3). Test-only
-/// for now to enable test isolation.
+/// Clear the owner-form remembered set (`EXTERNAL_DIRTY_SLOT_PAGES`, the
+/// fallback headers). Collectors call it after their scan and replay the
+/// owner entries they re-remembered. Slot bits are not cleared: each copying
+/// minor consumes and re-records them slot by slot.
 pub fn remembered_set_clear() {
     let mut state = RememberedSetClearState::new();
     while !state.step(usize::MAX) {}
 }
 
-/// #7035: is `addr`'s old page currently in the remembered set?
+/// #7035: is the old slot `addr` currently in the remembered set?
 pub(in crate::gc) fn dirty_now_for_addr(addr: usize) -> bool {
-    DIRTY_OLD_PAGES.with(|s| {
-        s.borrow()
-            .contains(&crate::arena::generation_page_for_addr(addr))
-    })
+    crate::arena::remembered_slot_is_set(addr)
 }
 
 /// #7035: was `addr`'s old page EVER dirtied? Distinguishes "barrier never ran"

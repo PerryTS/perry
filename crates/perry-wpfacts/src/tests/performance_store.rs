@@ -61,7 +61,7 @@ fn performance_read_after_store_sees_the_closure() {
 #[test]
 fn computed_key_store_onto_performance_still_escapes() {
     let pf = facts(&format!(
-        "{VEC}const k: string = String(Date.now() % 2 ? \"now\" : \"mark\");\n\
+        "{VEC}const k: string = String(process.argv[2]);\n\
          ((globalThis as any).performance as any)[k] = a;\n"
     ));
     assert!(!all_proven(&pf, "x"), "{}", pf.dump_text());

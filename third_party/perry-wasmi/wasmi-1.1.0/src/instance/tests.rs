@@ -1,19 +1,7 @@
 use super::*;
 use crate::{
-    error::ErrorKind,
-    module::InstantiationError,
-    Caller,
-    Engine,
-    ExternRef,
-    Func,
-    MemoryType,
-    Mutability,
-    Ref,
-    Store,
-    TableType,
-    TrapCode,
-    Val,
-    ValType,
+    error::ErrorKind, module::InstantiationError, Caller, Engine, ExternRef, Func, MemoryType,
+    Mutability, Ref, Store, TableType, TrapCode, Val, ValType,
 };
 
 #[test]

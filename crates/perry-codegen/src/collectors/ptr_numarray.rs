@@ -921,7 +921,8 @@ mod tests {
     }
 
     fn let_with(id: u32, ty: HirType, init: Expr) -> Stmt {
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id,
             name: "a".to_string(),

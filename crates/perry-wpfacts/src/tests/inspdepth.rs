@@ -131,7 +131,6 @@ fn control_a_hook_at_depth_four_does_not_run() {
     assert!(proven(&pf, "size"), "{}", pf.dump_text());
 }
 
-
 /// Control: a `Deep` that is never printed runs no hook.
 #[test]
 fn control_a_hook_nobody_prints_does_not_run() {

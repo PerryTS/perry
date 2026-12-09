@@ -74,6 +74,7 @@ impl<'a> Gen<'a> {
                     // A for-in run's key decides the stored key (FVA 4.3b).
                     let subj = self.enum_key_subject(fx, key);
                     let named = self.same_key_proto_src(fx, key, value);
+                    let copy = self.same_key_copy(fx, key, value);
                     for (o, what) in [(t, "putvalue"), (rv, "putvalue-receiver")] {
                         let site = self.store_site(fx.module, fx.f, what.into(), owner, false);
                         if let Some(nm) = named {
@@ -107,6 +108,7 @@ impl<'a> Gen<'a> {
                                 site,
                                 subj,
                                 region: self.region(),
+                                copy,
                             },
                         );
                     }

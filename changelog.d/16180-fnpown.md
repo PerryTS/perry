@@ -1,0 +1,1 @@
+- perf: functions whose own keys live in their property bag (generators, plain functions with expandos, async bodies) answer `in`, `hasOwnProperty` and reads from their bag and slot instead of the generic paths (fn.prototype own check -24%).

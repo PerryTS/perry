@@ -606,6 +606,7 @@ pub(crate) unsafe fn stamp_private_evaluation_brand(obj: *mut ObjectHeader, clas
         // A1_UNPROVEN: instance from a JS value, no type test (kind-A/B question for S0b-S0e).
         obj_handle.across_mut::<ObjectHeader, _>(|| crate::object::object_meta_ensure(crate::meta_obj_runtime_born!(obj), crate::object::MetaReason::EvalBrand));
     let brand = class_handle.get_nanbox_f64().to_bits();
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).private_evaluation_brand) as *const u64);
     (*meta).private_evaluation_brand = brand;
     crate::gc::runtime_write_barrier_slot(
         meta as usize,
@@ -1105,9 +1106,26 @@ pub(crate) unsafe fn private_element_set_on(
 /// semantics. In particular, inherited setters are bypassed and Proxy
 /// receivers observe `defineProperty`, not `set`.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_class_field_add(receiver: f64, key: f64, value: f64) -> f64 {
-    if unsafe { crate::object::layout_desc::family_define_field(receiver, key, value) } {
-        return family_holder_built(receiver, value);
+pub extern "C" fn js_class_field_add(mut receiver: f64, mut key: f64, mut value: f64) -> f64 {
+    use crate::object::layout_desc::{family_define_field, DefinedFill};
+    match unsafe { family_define_field(receiver, key, value) } {
+        DefinedFill::Filled => return family_holder_built(receiver, value),
+        DefinedFill::MoveLast { pos, slot } => {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let owner = scope.root_nanbox_f64(receiver);
+            let name = scope.root_nanbox_f64(key);
+            let field = scope.root_nanbox_f64(value);
+            let obj = (receiver.to_bits() & crate::value::POINTER_MASK) as *mut ObjectHeader;
+            let filled =
+                unsafe { crate::object::shapes::fill_last(obj, pos, slot, value.to_bits()) };
+            receiver = owner.get_nanbox_f64();
+            value = field.get_nanbox_f64();
+            if filled.is_ok() {
+                return family_holder_built(receiver, value);
+            }
+            key = name.get_nanbox_f64();
+        }
+        DefinedFill::Declined => {}
     }
     if unsafe { class_field_chain::try_define(receiver, key, value) } {
         return value;

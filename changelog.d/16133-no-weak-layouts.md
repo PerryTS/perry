@@ -1,0 +1,1 @@
+- fix(apple): Perry images no longer carry weak flat-namespace imports of `perry_runtime_layout_*` or `js_ext_net_nm_install` and no longer export runtime layout descriptors; absent ones are private nulls in the image, so no other image in the process can bind them.

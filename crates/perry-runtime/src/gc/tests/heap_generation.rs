@@ -175,7 +175,7 @@ fn forced_evacuating_minor() -> GcCycleTrace {
     let parent_header = unsafe { header_from_user_ptr(parent as *const u8) };
     let _dead = crate::arena::arena_alloc_gc_old(40, 8, GC_TYPE_STRING);
     unsafe {
-        (*parent_header).gc_flags |= GC_FLAG_MARKED;
+        crate::gc::mark_state::set_marked(parent_header);
     }
     let _ = sweep_with_age_bump(false);
     let _frame = js_shadow_frame_push(1);

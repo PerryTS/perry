@@ -138,7 +138,9 @@ fn an_alias_traces_and_rewrites_an_ordinary_target_in_both_stream_orders() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _no_stack = ConservativeScanDisabledGuard::new();
-    register_object_model_scanners();
+    // Writable initialization reads the live EventEmitter prototype in each
+    // iteration. Its realm caches must follow the first moving collection.
+    crate::gc::initialize_runtime_fixture();
     let scope = RuntimeHandleScope::new();
     for stream_first in [false, true] {
         let receiver = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));

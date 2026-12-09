@@ -6,7 +6,22 @@ impl Model {
     pub(crate) fn bind_summarized(&mut self, call: CallId, ft: Tok) {
         if !self.has_this_term(self.tok_fn(ft)) {
             self.bind_layout(call, ft, None, 0);
+        } else if self.fb_bind && !self.unit_mode && self.relays.contains_key(&call) {
+            self.fb_bind_run(call, ft);
         }
+    }
+
+    /// Rule FB-RECV-BIND (`Model::fb_bind`): a method call binds the run
+    /// of summarized `ft` once per (call, function): arguments and result
+    /// as any call's, its `this` term fed by `ft`'s lookup node (the
+    /// receivers every method lookup found `ft` on). In the fallback a run
+    /// is keyed by its call site, never by a receiver (`bind_layout`), so
+    /// the receivers are the run's inputs.
+    fn fb_bind_run(&mut self, call: CallId, ft: Tok) {
+        let src = self.fb_lookup_node(ft);
+        let saved = self.fb_run_this.replace(src);
+        self.bind_layout(call, ft, None, 0);
+        self.fb_run_this = saved;
     }
 
     /// Arguments and result of `call` into instance `inst`.
@@ -25,6 +40,7 @@ impl Model {
         let fparams = self.funcs[f as usize].params.clone();
         let c = call as usize;
         let nargs = self.calls[c].args.len();
+        let shifted = self.calls[c].has_shifted_args();
         // A hidden capture parameter holds its class environment slot,
         // not what the call passes (DECISIONS 117, 127).
         let caps: Vec<Option<NodeId>> =
@@ -84,6 +100,9 @@ impl Model {
             for &d in &dsts {
                 if let Some(env) = caps[i] {
                     self.edge(env, d);
+                } else if shifted {
+                    let a = self.argument_projection(call, i, false);
+                    self.edge(a, d);
                 } else if i < nargs {
                     let a = self.calls[c].args[i];
                     self.edge(a, d);
@@ -127,7 +146,17 @@ impl Model {
         let this_term = self.sum.insts[inst as usize].this;
         self.rest_front_watch(this_term, f);
         if rest != NO_NODE {
-            for i in first..nargs {
+            if shifted {
+                let tail = self.argument_projection(call, first, true);
+                for d in [rest_fa, merged].into_iter().flatten() {
+                    self.edge(tail, d);
+                }
+                if let Some(front) = merged_front {
+                    let a = self.argument_projection(call, first, false);
+                    self.edge(a, front);
+                }
+            }
+            for i in first..if shifted { first } else { nargs } {
                 let a = self.calls[c].args[i];
                 let d = match rest_fa {
                     Some(fa) => fa,
@@ -145,7 +174,7 @@ impl Model {
             }
         }
         let nspread = self.calls[c].spread.len();
-        for j in 0..nspread {
+        for j in 0..if shifted { 0 } else { nspread } {
             let s = self.calls[c].spread[j];
             let elems = self.node_l("spread-elems");
             let ek = self.elem_key();
@@ -154,6 +183,7 @@ impl Model {
                 Cons::Load {
                     key: ek,
                     dst: elems,
+                    region: self.thrown,
                 },
             );
             if let Some(fa) = rest_fa {

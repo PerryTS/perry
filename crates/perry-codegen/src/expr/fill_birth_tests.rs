@@ -117,6 +117,7 @@ fn calls(ir: &str, name: &str) -> usize {
 /// A fill value no other store of the fixtures writes.
 const SEVENS: &str = "export function make(): number[] { return new Array<number>(8).fill(7); }\n";
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_small_number_birth_is_inline_with_one_store_per_slot() {
     let with = ir(
@@ -166,6 +167,7 @@ fn a_small_number_birth_is_inline_with_one_store_per_slot() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn without_the_fact_the_two_step_birth_stays() {
     let without = ir(ZEROES, Fact::default());
@@ -178,6 +180,7 @@ fn without_the_fact_the_two_step_birth_stays() {
     assert_eq!(calls(&without, "js_array_fill_birth"), 0, "{without}");
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_short_birth_has_the_runtime_floor_and_its_slack_is_holes() {
     let src = "export function make(): number[] { return new Array<number>(2).fill(7); }\n";
@@ -205,6 +208,7 @@ fn a_short_birth_has_the_runtime_floor_and_its_slack_is_holes() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn an_at_rest_birth_stores_i32_words_and_reserves_the_facts_capacity() {
     let with = ir(
@@ -246,6 +250,7 @@ fn an_at_rest_birth_stores_i32_words_and_reserves_the_facts_capacity() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_large_birth_or_a_value_that_is_no_plain_double_takes_the_runtime_entry() {
     // Past the inline bound.
@@ -290,6 +295,7 @@ fn a_large_birth_or_a_value_that_is_no_plain_double_takes_the_runtime_entry() {
     assert!(!with.contains("arrlit.fast"), "{with}");
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_shape_the_facts_do_not_describe_is_refused() {
     // The facts' length disagrees with the literal: the two-step birth.

@@ -14,7 +14,7 @@ impl<'a> Gen<'a> {
     pub(crate) fn awaited(&mut self, v: NodeId) -> NodeId {
         let (out, rj) = self.awaited_r(v);
         let thrown = self.thrown;
-        if rj != thrown {
+        if rj != thrown && rj != self.m.caught {
             self.m.edge(rj, thrown);
         }
         out
@@ -34,9 +34,10 @@ impl<'a> Gen<'a> {
                 Cons::Load {
                     key: Key::Named(ra),
                     dst: thrown,
+                    region: self.region(),
                 },
             );
-            return (self.awaited_plain(v, out), thrown);
+            return (self.awaited_plain(v, out), self.m.caught);
         }
         let rj = self.tmp("await-rejected");
         let ra = crate::builtins::promise_reason_atom(&mut self.m);
@@ -45,6 +46,7 @@ impl<'a> Gen<'a> {
             Cons::Load {
                 key: Key::Named(ra),
                 dst: rj,
+                region: self.region(),
             },
         );
         // One rule with `builtins::adopt`: a value fulfils as itself only
@@ -56,6 +58,7 @@ impl<'a> Gen<'a> {
             Cons::Load {
                 key: Key::Named(pa),
                 dst: out,
+                region: self.region(),
             },
         );
         // Thenables: `then(resolve, reject)` with runtime resolvers.
@@ -95,6 +98,7 @@ impl<'a> Gen<'a> {
             Cons::Load {
                 key: Key::Named(pa),
                 dst: out,
+                region: self.region(),
             },
         );
         out
@@ -111,6 +115,7 @@ impl<'a> Gen<'a> {
             Cons::Load {
                 key: Key::Named(pa),
                 dst: out,
+                region: self.region(),
             },
         );
         let t = crate::builtins::plain_resolver(&mut self.m, out);
@@ -201,7 +206,14 @@ impl<'a> Gen<'a> {
     fn iterate_with(&mut self, v: NodeId, close: bool) -> (NodeId, NodeId) {
         let out = self.tmp("iterated");
         let ik = self.m.iter_key();
-        self.m.cons(v, Cons::Load { key: ik, dst: out });
+        self.m.cons(
+            v,
+            Cons::Load {
+                key: ik,
+                dst: out,
+                region: self.region(),
+            },
+        );
         let it = self.iterator_of(v);
         let na = self.m.atom("next");
         let r1 = self.mcall(it, Key::Named(na), vec![], vec![]);
@@ -219,8 +231,22 @@ impl<'a> Gen<'a> {
         );
         // Only results seen not done: `Model::yield_key`.
         let va = self.m.yield_key();
-        self.m.cons(r1, Cons::Load { key: va, dst: out });
-        self.m.cons(r2, Cons::Load { key: va, dst: out });
+        self.m.cons(
+            r1,
+            Cons::Load {
+                key: va,
+                dst: out,
+                region: self.region(),
+            },
+        );
+        self.m.cons(
+            r2,
+            Cons::Load {
+                key: va,
+                dst: out,
+                region: self.region(),
+            },
+        );
         self.step_done(r1);
         self.step_done(r2);
         if close {
@@ -270,6 +296,34 @@ impl<'a> Gen<'a> {
             let t = self.m.tok(TokKind::Func(f, NO_CTX));
             self.m.add_tok(out, t);
         }
+        out
+    }
+
+    /// GetIterator(v, async) (ECMA-262 7.4.3; the runtime's
+    /// `js_get_async_iterator`, what `for await` iterates): `v[@@asyncIterator]()`,
+    /// a protocol call whose result is the iterator; where `v` has none,
+    /// CreateAsyncFromSyncIterator(GetIterator(v, sync)) (27.1.6.1): a fresh
+    /// wrapper whose `next()` settles to a result whose value is the awaited
+    /// sync value (AsyncFromSyncIteratorContinue, 27.1.6.4: a rejection
+    /// rejects the step, which the loop's `await` throws, and closes the sync
+    /// iterator, the `return` call `iterate_closed` makes). The loop's
+    /// `await it.next()` and `.value` read are the program's own nodes.
+    pub(crate) fn async_iterator_of(&mut self, mi: u32, v: NodeId) -> NodeId {
+        let out = self.tmp("async-iterator");
+        let (pc, it) = self.new_call(ThisArg::Node(v), vec![], vec![]);
+        let wk = Key::Named(self.m.atom(crate::builtins::WK_ASYNC_ITERATOR));
+        self.m.protocol_calls.insert(pc);
+        self.m.rel(|| format!("protocolcall {pc}"));
+        self.m.cons(v, Cons::MCall { key: wk, call: pc });
+        self.m.edge(it, out);
+        let vals = self.iterate_closed(v);
+        let settled = self.awaited(vals);
+        let wrapper = self.new_iter_from(
+            mi,
+            crate::builtins::ASYNC_FROM_SYNC_ITERATOR_KIND,
+            &[settled],
+        );
+        self.m.edge(wrapper, out);
         out
     }
 

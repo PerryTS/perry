@@ -47,7 +47,7 @@ fn exists_sync_result_is_a_primitive() {
         ));
         let q = site(&pf, "q");
         assert!(
-            !q.top && q.receivers.is_empty(),
+            !q.top && q.receiver_values.is_empty(),
             "{import}\n{}",
             pf.dump_text()
         );

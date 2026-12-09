@@ -46,7 +46,10 @@ const SRC: &str = "const c = Math.random() > 0.5;\n\
 fn a_number_key_store_runs_no_named_setter() {
     let pf = one(&format!("{SRC}arr[i] = ta;\nconsole.log(sink.q);\n"));
     let v = sites(&pf, "q");
-    assert!(!v.is_empty() && v.iter().all(|v| !v.contains("TypedArray")), "{v:?}");
+    assert!(
+        !v.is_empty() && v.iter().all(|v| !v.contains("TypedArray")),
+        "{v:?}"
+    );
 }
 
 /// Control: the named store runs the setter.
@@ -54,7 +57,10 @@ fn a_number_key_store_runs_no_named_setter() {
 fn a_named_store_runs_the_setter() {
     let pf = one(&format!("{SRC}s.width = ta;\nconsole.log(sink.k1);\n"));
     let v = sites(&pf, "k1");
-    assert!(!v.is_empty() && v.iter().all(|v| v.contains("TypedArray")), "{v:?}");
+    assert!(
+        !v.is_empty() && v.iter().all(|v| v.contains("TypedArray")),
+        "{v:?}"
+    );
 }
 
 /// Control: a setter under a numeric name runs for a Number key.
@@ -62,5 +68,8 @@ fn a_named_store_runs_the_setter() {
 fn a_number_key_store_runs_a_numeric_setter() {
     let pf = one(&format!("{SRC}n[i] = ta;\nconsole.log(sink0.k2);\n"));
     let v = sites(&pf, "k2");
-    assert!(!v.is_empty() && v.iter().all(|v| v.contains("TypedArray")), "{v:?}");
+    assert!(
+        !v.is_empty() && v.iter().all(|v| v.contains("TypedArray")),
+        "{v:?}"
+    );
 }

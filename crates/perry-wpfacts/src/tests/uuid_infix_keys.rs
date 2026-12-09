@@ -51,7 +51,7 @@ fn prog(key: &str) -> String {
 #[test]
 fn dash_infix_key_reads_no_builtin_member() {
     let v = recv(&facts(&prog("root.uuid")));
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
@@ -112,13 +112,13 @@ fn dash_infix_or_absent_uuid_key_reads_no_builtin_member() {
     let v = recv(&facts(&prog(
         "(Math.random() < 0.5 ? root : ({} as any)).uuid",
     )));
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
 fn dash_infix_or_null_key_reads_no_builtin_member() {
     let v = recv(&facts(&prog("(Math.random() < 0.5 ? root.uuid : null)")));
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn literal_lut_prefix_key_reads_no_builtin_member() {
         "'bc', 'cd', 'db', 'bd'",
         "root.uuid",
     )));
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
@@ -166,7 +166,7 @@ fn literal_lut_prefix_upper_key_reads_no_builtin_member() {
         "'bc', 'cd', 'db', 'bd'",
         "root.uuid.toUpperCase()",
     )));
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
@@ -239,7 +239,7 @@ fn hex_prefix_key_reads_no_builtin_member() {
         "'0a', 'ff', '00', '09'",
         "root.uuid",
     )));
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
@@ -249,7 +249,7 @@ fn digit_prefix_key_reads_no_builtin_member() {
         "'10', '12', '13', '1e'",
         "root.uuid",
     )));
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 /// A plain object with a store under an unknown Number key (`numeric_field`). An Array
@@ -270,12 +270,14 @@ fn literal_lut_num_prog(lut: &str, key: &str) -> String {
 
 #[test]
 fn hex_prefix_key_reads_no_numeric_key() {
-    // `0a*`, `ff*`, `00*`, `09*` begin no ToString of a Number.
+    // `0a*`, `ff*`, `00*`, `09*` begin no ToString of a Number. The
+    // `undefined (TypeError)` arm is allowed: the memoize read after the
+    // `if` may read an absent key (10.1.8.1; flow-insensitive model).
     let v = recv(&facts(&literal_lut_num_prog(
         "'0a', 'ff', '00', '09'",
         "root.uuid",
     )));
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]

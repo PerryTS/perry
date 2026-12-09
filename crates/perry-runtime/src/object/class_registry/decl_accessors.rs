@@ -170,7 +170,7 @@ unsafe fn accessor_prototype(obj: *const ObjectHeader) -> Option<f64> {
     match sh::shape_proto_id(sh::object_shape_stamp(obj))? {
         sh::PROTO_ID_NULL => None,
         sh::PROTO_ID_DEFAULT => {
-            let addr = crate::array::object_prototype_addr_if_resolved();
+            let addr = crate::object::prototype_chain::realm_default_prototype_addr(obj as usize);
             (addr != 0 && addr != obj as usize)
                 .then(|| crate::value::js_nanbox_pointer(addr as i64))
         }

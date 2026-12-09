@@ -324,10 +324,10 @@ mod tests {
             assert_eq!(map.len(), oracle.len());
             assert_eq!(map.values().count(), oracle.len());
             for value in map.values_mut() {
-                value.dirty_slots = usize::MAX;
+                value.pinned_object_count = u32::MAX;
             }
             for &page in oracle.keys() {
-                assert_eq!(map.get(&page).unwrap().dirty_slots, usize::MAX);
+                assert_eq!(map.get(&page).unwrap().pinned_object_count, u32::MAX);
             }
         }
     }
@@ -467,14 +467,14 @@ mod batch_tests {
             let mut cursor = map.cursor();
             for round in 0..8 {
                 for page in (0..200).chain([usize::MAX, usize::MAX - 1, 7, 129, 0]) {
-                    cursor.get_or_insert(page).dirty_slots += round + 1;
-                    *oracle.entry(page).or_insert(0usize) += round + 1;
+                    cursor.get_or_insert(page).pinned_object_count += round + 1;
+                    *oracle.entry(page).or_insert(0u32) += round + 1;
                 }
             }
         }
         assert_eq!(
             map.iter()
-                .map(|(p, m)| (p, m.dirty_slots))
+                .map(|(p, m)| (p, m.pinned_object_count))
                 .collect::<BTreeMap<_, _>>(),
             oracle
         );
@@ -482,7 +482,7 @@ mod batch_tests {
         map.remove_pages(&[0, 63, 64, 129, usize::MAX]);
         let mut cursor = map.cursor();
         for page in [0, 63, 64, 129, usize::MAX] {
-            assert_eq!(cursor.get_or_insert(page).dirty_slots, 0);
+            assert_eq!(cursor.get_or_insert(page).pinned_object_count, 0);
         }
     }
 }

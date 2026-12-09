@@ -128,6 +128,11 @@ fn every_seed_text_has_a_cause() {
             }
         }
         for lit in seeds {
+            // `{} ...`, `{:?}`: a text built around another seed's reason
+            // or value (the `unksrc` diagnostics), checked as itself.
+            if lit.starts_with('{') && !lit.starts_with("{UNMODELED_OPERAND}") {
+                continue;
+            }
             // Verdict texts (`escape: {e}`) are checked by the verdict test.
             if ["escape: ", "hard: ", "chain: "]
                 .iter()
@@ -204,9 +209,14 @@ fn every_verdict_reason_has_a_cause() {
         let lit = &rest[..close];
         // Every literal a verdict or a lookup failure is built from.
         let before = &s[..at];
+        // An intrinsic-callee verdict (`IntrinsicCallee::No`, dump line
+        // `I ... no <why>`) is not a site verdict: the ledger does not
+        // classify it.
         let built = ["Err(", "No(", "Err(format!(", "No(format!("]
             .iter()
-            .any(|p| before.ends_with(p));
+            .any(|p| before.ends_with(p))
+            && !before.ends_with("IntrinsicCallee::No(format!(")
+            && !before.ends_with("IntrinsicCallee::No(");
         let reason = built
             || [
                 "receiver ",
@@ -224,6 +234,12 @@ fn every_verdict_reason_has_a_cause() {
             .iter()
             .any(|p| lit.starts_with(p));
         if !reason {
+            continue;
+        }
+        // A composite whose cause is its parts' (`store: {w}`,
+        // `{why} (escape: {e})`): the parts are literals checked here on
+        // their own.
+        if lit.strip_prefix("store: ").unwrap_or(lit).starts_with('{') {
             continue;
         }
         n += 1;
@@ -298,11 +314,13 @@ cause_test!(
 );
 cause_test!(
     unseen intrinsic_prototype_top_store,
+    // Owner 12-03: an any-key store `[g()] = v` no longer writes a builtin
+    // prototype; a defineProperty under an unknown key still does.
     "intrinsic-prototype-top-store",
     "property",
     "q",
     r#"
-        declare function external(x?: unknown): any;const g: any = external(); (Array.prototype as any)[g()] = g(); const m: any = ([1] as any).zz; console.log(m.q);"#
+        declare function external(x?: unknown): any;const g: any = external(); Object.defineProperty(Array.prototype, g(), { value: { q: 1 } }); const m: any = ([1] as any).zz; console.log(m.q);"#
 );
 /// A read on a ⊤ receiver names the receiver's own root, even when a key
 /// written onto a builtin prototype through ⊤ is also a member the primitive
@@ -385,26 +403,33 @@ cause_test!(
     r#"
         declare function external(x?: unknown): any;const g: any = external(); const o: any = {}; Object.defineProperty(o, "p", { get: g }); console.log(o.p.x);"#
 );
+// E9: `Proxy.revocable`'s target is reached only through traps, so its
+// fields are written by code the proxy runs. (`new Proxy(t, h)` is now
+// ProxyCreate, #16058: its traps are solved calls, and with a ⊤ handler the
+// read root is the unknown value, `external-input`.)
 cause_test!(
     reflective_operation,
     "reflective-operation",
     "property",
     "b",
-    r#"
-        declare function external(x?: unknown): any;const g: any = external(); const t = { a: { b: 1 } }; new Proxy(t, g()); console.log(t.a.b);"#
+    r#"const t = { a: { b: 1 } }; Proxy.revocable(t, {}); console.log(t.a.b);"#
 );
 
 verdict_test!(
     polymorphic_beyond_set,
     PolymorphicBeyondSet,
     "x",
-    r#"class A { x = 1; y = 2 } class B { y = 3; x = 4 } const o = Math.random() > 0.5 ? new A() : new B(); console.log(o.x);"#
+    // A read over receivers whose `x` slots differ is now `OwnDataOrAbsent`
+    // (each receiver's own data value); a store into them still needs one
+    // slot (`store: slots differ across the receiver set`).
+    r#"class A { y = 1; x = 2; } class B { x = 3; } const o: any = Math.random() > 0.5 ? new A() : new B(); o.x = 5;"#
 );
 verdict_test!(
     primitive_receiver,
     PrimitiveReceiver,
     "x",
-    r#"const a: any[] = []; console.log(a[0].x);"#
+    // `a[0].x` of an empty array now Throws (the hole reads `undefined`).
+    r#"const s: any = Symbol("s"); console.log(s.x);"#
 );
 verdict_test!(
     non_function_callee,
@@ -422,7 +447,9 @@ verdict_test!(
     accessor_key,
     AccessorKey,
     "x",
-    r#"class A { get x() { return 1; } } console.log(new A().x);"#
+    // A class getter read is now `AccessorGet` (a direct call of the one
+    // getter); a literal's getter still answers E25.
+    r#"const o = { get x() { return 1; } }; console.log(o.x);"#
 );
 verdict_test!(
     builtin_receiver,
@@ -434,7 +461,9 @@ verdict_test!(
     receiver_not_a_layout,
     ReceiverNotALayout,
     "q",
-    r#"console.log(JSON.parse("{}").q);"#
+    // A `JSON.parse` result is now a proven layout; a Map is a builtin
+    // object the facts do not describe as one.
+    r#"console.log((new Map() as any).q);"#
 );
 
 // Interpreted code: `Function.call` runs the Function constructor (E14).
@@ -516,33 +545,11 @@ fn every_hir_site_has_one_record() {
 
 /// The closed list of reasons a published value contract is unknown
 /// (`ValueContract::unknown_because` / `unknown_for`, dump field `why`).
-const UNKNOWN_WHY: &[&str] = &[
-    // DECISIONS 241: unknown code reached a function value: it may store
-    // anything under any own key (`ProgramFacts::fn_stores_out`).
-    "function-reached-unknown-code",
-    "unit-aborted",
-    "undescribed-store-value",
-    "undescribed-cell-write",
-    "global-written-by-unmodeled-code",
-    "array-escaped",
-    "binding-write-over-the-bound",
-    "opaque-receiver",
-    "top-value",
-    "escaped-function-without-contract",
-    "class-without-contract",
-    "argument-marker-reach",
-    "function-without-publication",
-    "top-argument",
-    "bound-function-argument",
-    "class-constructor-argument",
-    "prototype-argument",
-    "builtin-argument",
-    "module-namespace-argument",
-    "argument-value",
-    "parameter-marker",
-    "broken-layout",
-    "layout-without-contract",
-];
+/// Empty: the per-unit mode and its value-contract publication were retired
+/// (26b8c7112d removed every `unknown_because` / `unknown_for` site), so no
+/// source gives such a reason; the scan below keeps a new one from appearing
+/// unnamed.
+const UNKNOWN_WHY: &[&str] = &[];
 
 /// Every reason a source file gives (`unknown_because("..")`,
 /// `unknown_for("..")`, an `if` choosing between two literals) is in the

@@ -19,6 +19,12 @@ pub(crate) unsafe fn bound_method_source_func_ptr(closure: *const ClosureHeader)
         return None;
     }
 
+    #[cfg(feature = "native-host-objects")]
+    if let Some(method) =
+        crate::object::native_module::host_method::target(closure, &*(*closure).info)
+    {
+        return crate::object::class_method_value_target(method.to_bits()).map(|m| m.0);
+    }
     let method_name_ptr = js_closure_get_capture_ptr(closure, 1) as *const u8;
     if method_name_ptr == crate::object::SYMBOL_BOUND_METHOD_NAME.as_ptr() {
         if crate::closure::real_capture_count((*closure).capture_count) < 5 {
@@ -96,6 +102,17 @@ pub unsafe fn dispatch_bound_method(
     args: &[f64],
 ) -> f64 {
     let mut namespace_obj = js_closure_get_capture_f64(closure, 0);
+    #[cfg(feature = "native-host-objects")]
+    if let Some(target) =
+        crate::object::native_module::host_method::target(closure, &*(*closure).info)
+    {
+        let receiver = if crate::object::class_prototype_object_id(namespace_obj).is_some() {
+            this
+        } else {
+            JsThis::from_f64(namespace_obj)
+        };
+        return crate::closure::body_call::call_value(target, receiver, args);
+    }
     let method_name_ptr = js_closure_get_capture_ptr(closure, 1) as *const i8;
     let method_name_len = js_closure_get_capture_ptr(closure, 2) as usize;
     // Only the constructor info has a fourth class-identity capture. Ordinary
@@ -857,7 +874,6 @@ pub unsafe extern "C" fn js_function_bind(
                     receiver,
                     &[],
                 );
-                crate::gc::runtime_write_barrier_root_raw_ptr(bound);
                 return f64::from_bits(JSValue::pointer(bound as *mut u8).bits());
             }
         }
@@ -970,7 +986,6 @@ unsafe fn function_bind_observable(
             this_h.get_nanbox_f64().to_bits(),
             &args,
         );
-        crate::gc::runtime_write_barrier_root_raw_ptr(bound);
         return f64::from_bits(JSValue::pointer(bound as *mut u8).bits());
     }
     // HasOwnProperty(length), then Get(length), precede Get(name). A getter
@@ -1112,15 +1127,17 @@ unsafe fn function_bind_observable(
         bound
     };
     let bound_h = scope.root_raw_mut_ptr(bound);
-    let default_proto = crate::closure::shape::function_prototype_ptr_materialized();
+    let default_proto = crate::object::class_value::base_function_prototype(Some(
+        bound_h.with_mut_ptr(|bound: *mut ClosureHeader| bound as usize),
+    ))
+    .to_bits();
     let prototype = prototype_h.get_nanbox_f64().to_bits();
-    if prototype != JSValue::pointer(default_proto as *mut u8).bits() {
+    if prototype != default_proto {
         bound_h.with_mut_ptr(|bound: *mut ClosureHeader| {
             crate::closure::closure_set_static_prototype(bound as usize, prototype);
         });
     }
     let bound = bound_h.with_mut_ptr(|bound: *mut ClosureHeader| bound);
-    crate::gc::runtime_write_barrier_root_raw_ptr(bound as *const u8);
     f64::from_bits(JSValue::pointer(bound as *mut u8).bits())
 }
 
@@ -1180,7 +1197,6 @@ pub(crate) unsafe fn reify_function_method_value(receiver: f64, method: &'static
         crate::object::set_builtin_closure_length(closure as usize, len);
         crate::object::set_builtin_closure_non_constructable(closure as usize);
     }
-    crate::gc::runtime_write_barrier_root_raw_ptr(closure as *const u8);
     f64::from_bits(crate::value::JSValue::pointer(closure as *mut u8).bits())
 }
 

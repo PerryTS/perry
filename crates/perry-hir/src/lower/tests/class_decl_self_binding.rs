@@ -333,10 +333,19 @@ fn class_decl_self_binding_is_never_a_shared_cell() {
                 if name.starts_with("__perry_class_expr_capture_owner_"))
         })
         .collect();
-    assert!(!owners.is_empty(), "the self-binding owner is declared: {factory:?}");
+    assert!(
+        !owners.is_empty(),
+        "the self-binding owner is declared: {factory:?}"
+    );
     for owner in owners {
         assert!(
-            !matches!(owner, crate::ir::Stmt::Let { init: Some(crate::ir::Expr::Array(..)), .. }),
+            !matches!(
+                owner,
+                crate::ir::Stmt::Let {
+                    init: Some(crate::ir::Expr::Array(..)),
+                    ..
+                }
+            ),
             "the self-binding must hold the class, not a cell: {owner:?}"
         );
     }

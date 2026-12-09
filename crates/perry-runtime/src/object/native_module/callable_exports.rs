@@ -199,7 +199,6 @@ pub fn bound_native_callable_export_value(module_name: &str, property_name: &str
     // recursive materialization must reuse this exact constructor shape.
     NATIVE_CALLABLE_EXPORTS.with(|c| {
         c.borrow_mut().insert(key, value.get_nanbox_u64());
-        crate::gc::runtime_write_barrier_root_nanbox(value.get_nanbox_u64());
     });
 
     // Per-module prototype/statics decoration, routed through the attach
@@ -352,7 +351,6 @@ pub(crate) fn fs_namespace_descriptor_getter_value(property_name: &str) -> f64 {
 
     NATIVE_MODULE_ACCESSOR_EXPORTS.with(|c| {
         c.borrow_mut().insert(key, value.to_bits());
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     });
     value
 }
@@ -371,7 +369,6 @@ pub(crate) fn fs_namespace_descriptor_setter_value(property_name: &str) -> f64 {
 
     NATIVE_MODULE_ACCESSOR_EXPORTS.with(|c| {
         c.borrow_mut().insert(key, value.to_bits());
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     });
     value
 }
@@ -1119,7 +1116,6 @@ pub(crate) fn util_inspect_default_options_value() -> f64 {
 
         let value = native_object_value(obj);
         slot.set(value.to_bits());
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
         value
     })
 }
@@ -1146,7 +1142,6 @@ fn util_inspect_styles() -> f64 {
 
         let value = native_object_value(obj);
         slot.set(value.to_bits());
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
         value
     })
 }
@@ -1165,7 +1160,6 @@ fn util_inspect_colors() -> f64 {
 
         let value = native_object_value(obj);
         slot.set(value.to_bits());
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
         value
     })
 }
@@ -1223,7 +1217,6 @@ pub(crate) fn zlib_codes_object() -> f64 {
         super::super::js_object_freeze(obj.get_nanbox_f64());
         let value = obj.get_nanbox_f64();
         slot.set(value.to_bits());
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
         value
     })
 }
@@ -1237,7 +1230,6 @@ pub(crate) fn timers_promises_parent_namespace() -> f64 {
 
         let value = crate::node_submodules::commonjs_value("timers_promises");
         slot.set(value.to_bits());
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
         value
     })
 }
@@ -1417,7 +1409,6 @@ fn attach_tls_constructor_prototype(constructor_value: f64, constructor_name: &s
                 crate::value::js_nanbox_pointer(prototype_handle_ptr as i64)
             })
             .to_bits();
-        crate::gc::runtime_write_barrier_root_nanbox(bits);
         TLS_DERIVED_PROTOTYPES.with(|prototypes| {
             let mut prototypes = prototypes.borrow_mut();
             if !prototypes.iter().any(|(existing, _)| *existing == bits) {

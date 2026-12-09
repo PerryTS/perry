@@ -70,6 +70,24 @@ pub(crate) unsafe fn bag_holds(bag: *const ObjectHeader, key: &[u8]) -> bool {
     })
 }
 
+/// [`bag_holds`] for several keys, from one walk of `bag`'s key list. A null
+/// `bag` holds none.
+pub(crate) unsafe fn bag_holds_each<const N: usize>(
+    bag: *const ObjectHeader,
+    keys: [&[u8]; N],
+) -> [bool; N] {
+    if bag.is_null() {
+        return [false; N];
+    }
+    let list = crate::object::object_keys(bag);
+    crate::object::keys_find_slots_by_bytes_resolved(list, list.count(), keys).map(|slot| {
+        slot.is_some_and(|slot| {
+            crate::object::field_get_set::js_object_get_key_field(bag, slot).bits()
+                != crate::value::TAG_HOLE
+        })
+    })
+}
+
 pub(crate) unsafe fn bag_get(addr: usize, key: &str) -> Option<f64> {
     let obj = bag(addr);
     let slot = own_slot(obj, key.as_bytes())?;
@@ -122,6 +140,7 @@ pub(crate) unsafe fn bag_ensure(addr: usize) -> *mut ObjectHeader {
 
 unsafe fn attach_bag(cell: *mut BufferHeader, obj: *mut ObjectHeader) -> *mut ObjectHeader {
     let addr = cell as usize;
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*cell).link) as *const u64);
     // GC_STORE_AUDIT(BARRIERED): the sole raw-pointer child edge of a byte cell.
     (*cell).link = obj as usize;
     crate::gc::runtime_write_barrier_slot(

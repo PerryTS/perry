@@ -8,28 +8,53 @@ use windows_sys::Win32::System::Memory::{
     VirtualAlloc, VirtualFree, MEM_COMMIT, MEM_DECOMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE,
 };
 
-/// Commit granularity. Reservations themselves start on the 64 KiB
-/// allocation granularity.
-const PAGE: usize = 4096;
+/// Extent alignment. The system guarantees only the 64 KiB allocation
+/// granularity, so [`map`] places each reservation on an `ALIGN` boundary
+/// itself; the block's in-band metadata is found by masking with it.
+pub(super) const ALIGN: usize = 1024 * 1024;
 
-/// The owned extent of a `len`-byte region: whole pages.
+/// The owned extent of a `len`-byte region: whole alignment units.
 pub(super) fn extent(len: usize) -> Option<usize> {
     if len == 0 {
         return None;
     }
-    len.checked_add(PAGE - 1).map(|n| n & !(PAGE - 1))
+    len.checked_add(ALIGN - 1).map(|n| n & !(ALIGN - 1))
 }
 
-/// A fresh reservation of `extent` bytes, committed (demand-zero), or null
-/// when the system refuses the reservation or the commit charge.
+/// A fresh `ALIGN`-aligned reservation of `extent` bytes, committed
+/// (demand-zero), or null when the system refuses the reservation or the
+/// commit charge.
+///
+/// A reservation cannot be trimmed, so this reserves `extent + ALIGN` to find
+/// an aligned address, releases it and reserves exactly there. Another thread
+/// can take that range in between; the attempt is then repeated.
 pub(super) unsafe fn map(extent: usize) -> *mut u8 {
-    VirtualAlloc(
-        std::ptr::null(),
-        extent,
-        MEM_RESERVE | MEM_COMMIT,
-        PAGE_READWRITE,
-    )
-    .cast()
+    let Some(probe_len) = extent.checked_add(ALIGN) else {
+        return std::ptr::null_mut();
+    };
+    for _ in 0..16 {
+        let probe = VirtualAlloc(std::ptr::null(), probe_len, MEM_RESERVE, PAGE_READWRITE);
+        if probe.is_null() {
+            return std::ptr::null_mut();
+        }
+        let aligned = (probe as usize + ALIGN - 1) & !(ALIGN - 1);
+        assert_ne!(
+            VirtualFree(probe, 0, MEM_RELEASE),
+            0,
+            "region probe release failed"
+        );
+        let data = VirtualAlloc(
+            aligned as *const _,
+            extent,
+            MEM_RESERVE | MEM_COMMIT,
+            PAGE_READWRITE,
+        );
+        if !data.is_null() {
+            debug_assert_eq!(data as usize, aligned);
+            return data.cast();
+        }
+    }
+    std::ptr::null_mut()
 }
 
 /// Release the whole reservation `data` starts, committed or not.

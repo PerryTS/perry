@@ -1,0 +1,1 @@
+- perf(codegen): frame-born callback closures may now capture pointers (the captures live in the function's statepoint root record), and callees imported from another module resolve (havlak -13.7% peak RSS, -2.2% instructions; deltablue -12.6% peak RSS).

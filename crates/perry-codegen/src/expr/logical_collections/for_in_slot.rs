@@ -16,6 +16,13 @@
 //! absent optional key of a masked fact is never visited. An I32 lane word
 //! is never a for-in subject's (wpfacts keeps rest lanes to classes no
 //! dynamic-key reader reaches), and the bare null pointer is no slot value.
+//!
+//! A table fact (ENUMDYN: the receiver's own keys are its overflow table, as
+//! for an object whose keys were all added by computed name) is answered on
+//! the generic arm's way in, from the receiver's current table: entry
+//! `base + i` still holds `k` ([`emit_table_entry`]), the receiver plays no
+//! exotic role (no meta state flag) and the entry holds its own data value
+//! (no fixed-slot reference, no accessor): its value word is `o[k]`.
 
 use anyhow::Result;
 use perry_hir::Expr;
@@ -25,6 +32,162 @@ use crate::types::{DOUBLE, I32, I64, I8};
 
 /// `FACT_SLOTS` (bit 60 of the fact) as bit 28 of `fact >> 32`.
 const SLOTS_HI: u64 = 1 << 28;
+/// A table fact's bit (`FACT_SLOW`, bit 62) as bit 30 of `fact >> 32`.
+const TABLE_HI: u64 = 1 << 30;
+/// The fact's `n` field (bits 32..59) in `fact >> 32`.
+const N_MASK_HI: u64 = SLOTS_HI - 1;
+
+/// `i < n` of a table fact, as one compare on `hi = fact >> 32`:
+/// `hi & (TABLE_HI | N_MASK_HI)` is `2^30 + n` with the table bit and below
+/// `2^28` without it, so `i + 2^30 < it` holds exactly then (the counter is
+/// below 2^31). Answers the `i1`.
+pub(crate) fn emit_table_fact_covers(ctx: &mut FnCtx<'_>, hi: &str, i: &str) -> String {
+    let tn = ctx
+        .block()
+        .and(I64, hi, &(TABLE_HI | N_MASK_HI).to_string());
+    let it = ctx.block().add(I64, i, &TABLE_HI.to_string());
+    ctx.block().icmp_ult(I64, &it, &tn)
+}
+
+/// Continue in a fresh block when `cond` holds, else branch to `miss_l`.
+fn then_or(ctx: &mut FnCtx<'_>, cond: &str, miss_l: &str, name: &str) {
+    let next = ctx.new_block(name);
+    let next_l = ctx.block_label(next);
+    ctx.block().cond_br(cond, &next_l, miss_l);
+    ctx.current_block = next;
+}
+
+/// A table fact's entry (ENUMDYN), under `i < n` of the fact: the receiver
+/// `obj_v`'s CURRENT overflow table (its meta word's table, re-read here:
+/// growth and compaction replace it) holds the key `key_bits` at entry
+/// `base + i` (`base` the fact's low word) and has no hole, the answers of
+/// `ordinary_keys::key_live_by_fact`'s table arm. Every other answer branches
+/// to `miss_l`. Leaves the hit block current; answers the table's columns
+/// address (`ptr`), its capacity and the entry (`i64`s).
+pub(crate) fn emit_table_entry(
+    ctx: &mut FnCtx<'_>,
+    obj_v: &str,
+    fact: &str,
+    i: &str,
+    key_bits: &str,
+    miss_l: &str,
+) -> (String, String, String) {
+    use crate::runtime_abi as abi;
+    // `ObjectHeader.meta` is the header's last word.
+    let meta_off =
+        crate::target_layout::object_slot_base_bytes(ctx.target_triple, ctx.program_layouts.form())
+            - 8;
+    let obj_i = crate::expr::helpers::unbox_to_i64(ctx.block(), obj_v);
+    let obj_p = ctx.block().inttoptr(I64, &obj_i);
+    let meta_p = ctx.block().gep(I8, &obj_p, &[(I64, &meta_off.to_string())]);
+    let meta = ctx.block().load(I64, &meta_p);
+    let has_meta = ctx.block().icmp_ne(I64, &meta, "0");
+    then_or(ctx, &has_meta, miss_l, "forin.tbl.meta");
+    let meta_b = ctx.block().inttoptr(I64, &meta);
+    let t_p = ctx.block().gep(
+        I8,
+        &meta_b,
+        &[(I64, &abi::OBJECT_META_OVERFLOW_OFFSET.to_string())],
+    );
+    let t = ctx.block().load(I64, &t_p);
+    let has_t = ctx.block().icmp_ne(I64, &t, "0");
+    then_or(ctx, &has_t, miss_l, "forin.tbl.len");
+    let t_b = ctx.block().inttoptr(I64, &t);
+    let len_p = ctx.block().gep(
+        I8,
+        &t_b,
+        &[(I64, &abi::OVERFLOW_TABLE_LENGTH_OFFSET.to_string())],
+    );
+    let len = ctx.block().load(I32, &len_p);
+    let len = ctx.block().zext(I32, &len, I64);
+    let base = ctx.block().and(I64, fact, "4294967295");
+    let pos = ctx.block().add(I64, &base, i);
+    let in_len = ctx.block().icmp_ult(I64, &pos, &len);
+    then_or(ctx, &in_len, miss_l, "forin.tbl.sum");
+    let sum_p = ctx.block().gep(
+        I8,
+        &t_b,
+        &[(I64, &abi::OVERFLOW_TABLE_SUMMARY_OFFSET.to_string())],
+    );
+    let sum = ctx.block().load(I32, &sum_p);
+    let holes = ctx
+        .block()
+        .and(I32, &sum, &abi::OVERFLOW_SUMMARY_HOLES.to_string());
+    let no_holes = ctx.block().icmp_eq(I32, &holes, "0");
+    then_or(ctx, &no_holes, miss_l, "forin.tbl.key");
+    let cap_p = ctx.block().gep(
+        I8,
+        &t_b,
+        &[(I64, &abi::OVERFLOW_TABLE_CAPACITY_OFFSET.to_string())],
+    );
+    let cap = ctx.block().load(I32, &cap_p);
+    let cap = ctx.block().zext(I32, &cap, I64);
+    let cols = ctx.block().gep(
+        I8,
+        &t_b,
+        &[(I64, &abi::OVERFLOW_TABLE_COLUMNS_OFFSET.to_string())],
+    );
+    // The keys column starts `3 * capacity` words into the columns.
+    let cap3 = ctx.block().mul(I64, &cap, "3");
+    let kpos = ctx.block().add(I64, &cap3, &pos);
+    let key_p = ctx.block().gep(I64, &cols, &[(I64, &kpos)]);
+    let key = ctx.block().load(I64, &key_p);
+    let same = ctx.block().icmp_eq(I64, &key, key_bits);
+    then_or(ctx, &same, miss_l, "forin.tbl.hit");
+    (cols, cap, pos)
+}
+
+/// The table arm of the `o[k]` read (ENUMDYN): under a table fact covering
+/// the counter, entry `base + i` of the receiver's current table holds `k`
+/// and its own data value, on a receiver with no meta state flag; that
+/// value, else a branch to `miss_l`. Leaves the hit block current.
+fn emit_table_read(
+    ctx: &mut FnCtx<'_>,
+    obj_v: &str,
+    fact: &str,
+    i: &str,
+    key_v: &str,
+    miss_l: &str,
+) -> String {
+    use crate::runtime_abi as abi;
+    let hi = ctx.block().lshr(I64, fact, "32");
+    let covers = emit_table_fact_covers(ctx, &hi, i);
+    then_or(ctx, &covers, miss_l, "forin.slot.tbl");
+    let key_bits = ctx.block().bitcast_double_to_i64(key_v);
+    let (cols, cap, pos) = emit_table_entry(ctx, obj_v, fact, i, &key_bits, miss_l);
+    // A receiver in an exotic role (prototype, exotic read receiver, native
+    // alias, sealed intrinsic) takes the generic read.
+    let meta_off =
+        crate::target_layout::object_slot_base_bytes(ctx.target_triple, ctx.program_layouts.form())
+            - 8;
+    let obj_i = crate::expr::helpers::unbox_to_i64(ctx.block(), obj_v);
+    let obj_p = ctx.block().inttoptr(I64, &obj_i);
+    let meta_p = ctx.block().gep(I8, &obj_p, &[(I64, &meta_off.to_string())]);
+    let meta = ctx.block().load(I64, &meta_p);
+    let meta_b = ctx.block().inttoptr(I64, &meta);
+    let flags_p = ctx.block().gep(
+        I8,
+        &meta_b,
+        &[(I64, &abi::OBJECT_META_FLAGS_OFFSET.to_string())],
+    );
+    let flags = ctx.block().load(I64, &flags_p);
+    let state = ctx
+        .block()
+        .and(I64, &flags, &abi::OBJECT_META_STATE_FLAGS.to_string());
+    let plain = ctx.block().icmp_eq(I64, &state, "0");
+    then_or(ctx, &plain, miss_l, "forin.slot.tbl.attrs");
+    // The attributes column starts `capacity` words into the columns.
+    let apos = ctx.block().add(I64, &cap, &pos);
+    let attrs_p = ctx.block().gep(I64, &cols, &[(I64, &apos)]);
+    let attrs = ctx.block().load(I64, &attrs_p);
+    let not_own = ctx
+        .block()
+        .and(I64, &attrs, &abi::OVERFLOW_ENTRY_NOT_OWN_DATA.to_string());
+    let own = ctx.block().icmp_eq(I64, &not_own, "0");
+    then_or(ctx, &own, miss_l, "forin.slot.tbl.value");
+    let value_p = ctx.block().gep(DOUBLE, &cols, &[(I64, &pos)]);
+    ctx.block().load(DOUBLE, &value_p)
+}
 
 /// For-in head bindings a body read may name (DYNP2 R4).
 #[derive(Default)]
@@ -112,13 +275,17 @@ pub(crate) fn lower_slot_read(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option
     let on_slots = ctx.block().icmp_ult(I64, &ib, &sn);
     let word_b = ctx.new_block("forin.slot.word");
     let hit_b = ctx.new_block("forin.slot.hit");
+    let tbl_b = ctx.new_block("forin.slot.table");
     let gen_b = ctx.new_block("forin.slot.generic");
     let join_b = ctx.new_block("forin.slot.join");
     let word_l = ctx.block_label(word_b);
     let hit_l = ctx.block_label(hit_b);
+    let tbl_l = ctx.block_label(tbl_b);
     let gen_l = ctx.block_label(gen_b);
     let join_l = ctx.block_label(join_b);
-    ctx.block().cond_br(&on_slots, &word_l, &gen_l);
+    // A layout fact's miss is the generic read; every other fact first asks
+    // the table arm (a table fact's low word is no layout word).
+    ctx.block().cond_br(&on_slots, &word_l, &tbl_l);
     // The receiver's layout word is still the fact's word `W0`.
     ctx.current_block = word_b;
     let obj_v = crate::expr::lower_expr(ctx, object)?;
@@ -139,6 +306,13 @@ pub(crate) fn lower_slot_read(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option
     let hit_v = ctx.block().load(DOUBLE, &slot_p);
     let hit_end = ctx.block().label.clone();
     ctx.block().br(&join_l);
+    // ENUMDYN: a table fact's entry.
+    ctx.current_block = tbl_b;
+    let obj_tv = crate::expr::lower_expr(ctx, object)?;
+    let key_v = crate::expr::lower_expr(ctx, index)?;
+    let tbl_v = emit_table_read(ctx, &obj_tv, &fact, &i, &key_v, &gen_l);
+    let tbl_end = ctx.block().label.clone();
+    ctx.block().br(&join_l);
     // Every miss: the generic keyed read, lowered with this site's key
     // binding set aside so it does not take this arm again.
     ctx.current_block = gen_b;
@@ -155,6 +329,7 @@ pub(crate) fn lower_slot_read(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option
         DOUBLE,
         &[
             (hit_v.as_str(), hit_end.as_str()),
+            (tbl_v.as_str(), tbl_end.as_str()),
             (gen_v.as_str(), gen_end.as_str()),
         ],
     )))

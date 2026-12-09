@@ -186,7 +186,7 @@ unsafe fn plain_object_plan(header: *mut GcHeader) -> PlainObjectPlan {
     }
 }
 
-impl CopyingNurseryCollector {
+impl<const PAR: bool> CopyingNurseryCollector<PAR> {
     /// Scan an ordinary object through its [`PlainObjectPlan`]. `false` means
     /// nothing was done and the caller must take the generic walk.
     #[inline(always)]
@@ -201,7 +201,7 @@ impl CopyingNurseryCollector {
         // properties of the header alone, so asking them up front is the same
         // answer.
         let weak = weak_holder_fact(header);
-        let remembering = ParentRemembering::of(header, self.skip_remembering);
+        let remembering = ParentRemembering::of(header, self.heap.skip_remembering);
         // An object on a family layout is scanned from the plan its
         // descriptor carries (`static_scan`); every other object builds its
         // plan from the shape below.

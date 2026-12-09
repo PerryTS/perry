@@ -1355,20 +1355,14 @@ fn handle_constructor(handle: i64, fallback_name: &str) -> f64 {
 /// `out.constructor.name` reads "ServerResponse"/"IncomingMessage" the way
 /// the corpus outgoing-message tests expect (#4909).
 fn constructor_object(name: &str) -> f64 {
-    let _record_roots = perry_ffi::TransientRootScope::enter();
-    let obj = _record_roots.root_addr(
-        (unsafe {
-            perry_ffi::runtime_layouts::alloc_runtime_record(
-                perry_ffi::runtime_layouts::RECORD_F13_0::desc(),
-            )
-        }) as i64,
-    );
+    let record_roots = perry_ffi::TransientRootScope::enter();
+    let obj = perry_ffi::runtime_layouts::RECORD_F13_0::rooted_record(&record_roots);
     if (obj.get() as *mut perry_ffi::ObjectHeader).is_null() {
         return f64::from_bits(TAG_UNDEFINED);
     }
     let value = JsValue::from_string_ptr(alloc_string(name).as_raw());
     unsafe {
-        perry_ffi::runtime_layouts::init_runtime_field(&obj, 0, value);
+        obj.set(0, value);
     }
     f64::from_bits(
         JsValue::from_object_ptr((obj.get() as *mut perry_ffi::ObjectHeader) as *mut u8).bits(),

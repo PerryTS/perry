@@ -177,8 +177,14 @@ fn dynamic_code_puts_no_builtin_in_reach_of_a_top_store() {
 #[test]
 fn interpreted_code_replaces_no_console_member() {
     let pre = PRE.replace("arr[kk] = 1;", "");
-    let c = cases().into_iter().find(|c| c.what == "console.warn").unwrap();
-    for d in ["new Function(process.argv[4])();", "(0, eval)(process.argv[4]);"] {
+    let c = cases()
+        .into_iter()
+        .find(|c| c.what == "console.warn")
+        .unwrap();
+    for d in [
+        "new Function(process.argv[4])();",
+        "(0, eval)(process.argv[4]);",
+    ] {
         let src = format!("{pre}{d}\n{}\n", c.body);
         let pf = facts_with(&src, interp_cfg());
         assert!(proven(&pf, c.key), "{src}\n{}", pf.dump_text());
@@ -193,12 +199,15 @@ fn a_linked_interpreter_without_dynamic_code_hands_nothing() {
 }
 
 /// `Function('return this')()` folds to the global object (HIR
-/// `bare_builtins`): compiled code holds it, which hands nothing; handed
-/// to unknown code, every built-in object is in reach.
+/// `bare_builtins`): compiled code holds it, which hands nothing. Handed to
+/// unknown code it is still no reason to open a built-in object: P-N1
+/// (owner 2026-11-23, a value the analysis does not model is never the global
+/// object or a built-in) and the 2026-11-29 rule, so the store into ⊤ writes
+/// none (was: handed, every built-in object in reach).
 #[test]
 fn the_folded_global_object_is_handed_only_when_given() {
     check(None, "Function('return this')();", "", true);
-    check(None, "unknown.take2(Function('return this')());", "", false);
+    check(None, "unknown.take2(Function('return this')());", "", true);
 }
 
 /// A sloppy function unknown code calls with a nullish `this` sees the

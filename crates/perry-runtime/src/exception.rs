@@ -311,6 +311,12 @@ pub fn run_worker_body_caught<R>(f: impl FnOnce() -> R) -> Result<R, Caught> {
 /// On a worker thread, hand an uncaught exception to the worker's base trap
 /// (see [`run_worker_body`]); this does not return. On any other thread it
 /// returns and the caller ends the process.
+/// Whether this thread runs its JS under a worker base trap
+/// ([`run_worker_body`]): a `worker_threads` Worker or an embedded agent.
+pub(crate) fn in_worker_base() -> bool {
+    IN_WORKER_BASE.with(std::cell::Cell::get)
+}
+
 pub(crate) fn hand_to_worker_base(value: f64) {
     if !IN_WORKER_BASE.with(std::cell::Cell::get) {
         return;
@@ -374,6 +380,14 @@ fn exit_uncaught(value: f64) -> ! {
     print_uncaught(value);
     emit_uncaught_backtrace();
     crate::fs::perform_parked_at_exit();
+    if crate::agent_state::active() {
+        crate::agent_state::end_agent_here(status);
+        crate::agent_state::terminate_agent(
+            status,
+            crate::agent_state::PERRY_AGENT_FATAL_RUNTIME,
+            "uncaught exception off the agent's thread",
+        );
+    }
     std::process::exit(status);
 }
 
@@ -698,7 +712,7 @@ pub(crate) fn print_uncaught(value: f64) {
             // program declares (`class_id == 2 == OBJECT_TYPE_ERROR`) as an
             // Error and print `name`/`message`/`stack` out of its field slots.
             if unsafe { crate::error::ptr_is_native_error(ptr) } {
-                eprintln!("{}", unsafe {
+                crate::agent_eprintln!("{}", unsafe {
                     uncaught_native_error_report(ptr as *mut crate::error::ErrorHeader)
                 });
                 return;
@@ -723,20 +737,23 @@ pub(crate) fn print_uncaught(value: f64) {
                 let msg_str_ptr = crate::value::js_jsvalue_to_string(msg_val);
                 let msg_str = unsafe { string_header_to_string(msg_str_ptr) };
                 if !msg_str.is_empty() && msg_str != "undefined" {
-                    eprintln!("Uncaught exception: {}", msg_str);
+                    crate::agent_eprintln!("Uncaught exception: {}", msg_str);
                 } else {
                     let obj_str_ptr = crate::value::js_jsvalue_to_string(value);
                     let obj_str = unsafe { string_header_to_string(obj_str_ptr) };
                     if obj_str.is_empty() || obj_str == "[object Object]" {
-                        eprintln!("Uncaught exception: [object] (bits=0x{:016X})", bits);
+                        crate::agent_eprintln!(
+                            "Uncaught exception: [object] (bits=0x{:016X})",
+                            bits
+                        );
                     } else {
-                        eprintln!("Uncaught exception: {}", obj_str);
+                        crate::agent_eprintln!("Uncaught exception: {}", obj_str);
                     }
                 }
                 let stack_str_ptr = crate::value::js_jsvalue_to_string(stack_val);
                 let stack_str = unsafe { string_header_to_string(stack_str_ptr) };
                 if !stack_str.is_empty() && stack_str != "undefined" {
-                    eprintln!("{}", stack_str);
+                    crate::agent_eprintln!("{}", stack_str);
                 }
                 return;
             }
@@ -748,9 +765,9 @@ pub(crate) fn print_uncaught(value: f64) {
     let s_ptr = crate::value::js_jsvalue_to_string(value);
     let s = unsafe { string_header_to_string(s_ptr) };
     if s.is_empty() {
-        eprintln!("Uncaught exception: (bits=0x{:016X})", bits);
+        crate::agent_eprintln!("Uncaught exception: (bits=0x{:016X})", bits);
     } else {
-        eprintln!("Uncaught exception: {}", s);
+        crate::agent_eprintln!("Uncaught exception: {}", s);
     }
 }
 

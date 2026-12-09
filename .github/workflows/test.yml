@@ -887,6 +887,13 @@ jobs:
           python3 scripts/check_gc_env_knobs.py --self-test
           python3 scripts/check_gc_env_knobs.py
 
+      # An embedded agent (`perry_embedded_agent_run_v2`) owns its cwd, env and
+      # stdio through `perry_runtime::agent_state`; a direct std::env / std::io
+      # standard-stream use would read or change the host process's instead.
+      - name: Agent process-state audit
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check_agent_process_state.py
+
       # `this`-as-a-parameter lane, stage 0: every call of a JS function body
       # goes through one funnel per side (runtime `closure/body_call.rs`,
       # codegen `expr/body_call.rs`), so a body-ABI change is made in one place
@@ -1357,6 +1364,15 @@ jobs:
           fi
           echo "✅ API docs match the manifest."
 
+      # wpfacts models the runtime realm's own keys from a list generated out
+      # of the realm the runtime build emits (realm-v1.json). #15724 added
+      # three stream globals without regenerating it and nothing failed.
+      - name: Check wpfacts realm declared keys
+        if: ${{ !cancelled() }}
+        run: |
+          cargo check --locked -p perry-runtime --lib
+          realm=$(find target/debug/build -path '*perry-runtime*/out/realm-v1.json' -printf '%T@ %p\n' | sort -rn | head -n 1 | cut -d' ' -f2-)
+          python3 scripts/wpfacts_realm_declared_keys.py --check "$realm"
 
   clippy:
     needs: plan

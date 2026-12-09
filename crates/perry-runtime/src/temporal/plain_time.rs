@@ -25,8 +25,8 @@ fn time_field(args: &[f64], i: usize) -> i64 {
 /// `new Temporal.PlainTime(hour?, minute?, second?, ms?, µs?, ns?)`. Out-of-range
 /// fields saturate via `field_u8`/`field_u16` so `try_new` rejects them (an `as
 /// u8` cast on the raw i64 would *wrap* `256` back to `0` and accept it).
-pub fn construct(args: &[f64]) -> f64 {
-    dispatch::require_construct(TYPE_NAME);
+pub fn construct(closure: *const crate::closure::ClosureHeader, args: &[f64]) -> f64 {
+    dispatch::require_construct(closure, TYPE_NAME);
     wrap(ok_or_throw(PlainTime::try_new(
         field_u8(time_field(args, 0)),
         field_u8(time_field(args, 1)),

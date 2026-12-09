@@ -340,7 +340,7 @@ fn the_hole_purge_drops_only_the_excluded_pages() {
         "the byte counter follows the entries"
     );
     assert_eq!(
-        super::super::old_free::old_free_take_exact(kept_total, None),
+        super::super::old_free::old_free_take(kept_total, None),
         Some(kept_user),
         "and it must still be reusable"
     );

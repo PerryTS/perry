@@ -21,7 +21,7 @@ fn test_trace_array_marks_child() {
     let child_header = unsafe { header_from_user_ptr(child) };
     unsafe {
         assert_eq!(
-            (*child_header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(child_header)),
             0,
             "child should start unmarked before array tracing"
         );
@@ -44,7 +44,7 @@ fn test_trace_array_marks_child() {
 
     unsafe {
         assert_ne!(
-            (*child_header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(child_header)),
             0,
             "tracing the marked array should mark its child element"
         );
@@ -272,7 +272,7 @@ fn test_layout_mask_small_mixed_array_scans_exact_pointer_slot() {
     test_reset_trace_slot_reads();
     unsafe {
         trace_array(arr as *mut u8, &valid_ptrs, &mut worklist);
-        assert_ne!((*child_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(u8::from(crate::gc::mark_state::is_marked(child_header)), 0);
     }
     assert_eq!(test_trace_slot_reads(), 4);
 
@@ -339,12 +339,12 @@ fn test_pointer_store_restores_side_mask_from_stale_pointer_free() {
     unsafe {
         trace_array(arr as *mut u8, &valid_ptrs, &mut worklist);
         assert_ne!(
-            (*child0_h).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(child0_h)),
             0,
             "index 0 pointer must be traced"
         );
         assert_ne!(
-            (*child1_h).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(child1_h)),
             0,
             "index 1 pointer (stored under stale POINTER_FREE) must be traced"
         );
@@ -383,8 +383,14 @@ fn test_layout_mask_heap_conversion_keeps_sparse_words_zeroed() {
     test_reset_trace_slot_reads();
     unsafe {
         trace_array(arr as *mut u8, &valid_ptrs, &mut worklist);
-        assert_ne!((*first_child_header).gc_flags & GC_FLAG_MARKED, 0);
-        assert_ne!((*later_child_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(
+            u8::from(crate::gc::mark_state::is_marked(first_child_header)),
+            0
+        );
+        assert_ne!(
+            u8::from(crate::gc::mark_state::is_marked(later_child_header)),
+            0
+        );
     }
     assert_eq!(test_trace_slot_reads(), 66);
 
@@ -419,7 +425,10 @@ fn test_layout_mask_object_and_closure_slots() {
     test_reset_trace_slot_reads();
     unsafe {
         trace_object(obj as *mut u8, &valid_ptrs, &mut worklist);
-        assert_ne!((*object_child_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(
+            u8::from(crate::gc::mark_state::is_marked(object_child_header)),
+            0
+        );
     }
     assert_eq!(test_trace_slot_reads(), 1);
 
@@ -441,7 +450,10 @@ fn test_layout_mask_object_and_closure_slots() {
     test_reset_trace_slot_reads();
     unsafe {
         trace_closure(closure as *mut u8, &valid_ptrs, &mut worklist);
-        assert_ne!((*closure_child_header).gc_flags & GC_FLAG_MARKED, 0);
+        assert_ne!(
+            u8::from(crate::gc::mark_state::is_marked(closure_child_header)),
+            0
+        );
     }
     assert_eq!(test_trace_slot_reads(), 8);
 

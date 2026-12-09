@@ -129,6 +129,7 @@ pub(crate) mod field_rep;
 pub(crate) mod field_rep_store;
 pub(crate) mod key_attrs;
 pub(crate) mod key_view;
+pub mod slot_value;
 pub(crate) use census::object_tables_census;
 #[cfg(test)]
 mod bound_method_receiver_tests;
@@ -174,6 +175,8 @@ mod builtin_method;
 pub(crate) mod builtin_namespace;
 pub mod builtin_proto;
 mod builtin_proto_entries;
+#[cfg(feature = "native-host-objects")]
+pub mod builtin_proto_host;
 pub(crate) mod chain_desc;
 pub mod handle_expando;
 pub(crate) mod http_handle_prototype;
@@ -239,13 +242,18 @@ pub(crate) mod native_method_install;
 pub(crate) mod native_module;
 mod nm_namespace_hooks;
 pub(crate) use native_module::class_ref_id;
+#[cfg(feature = "native-host-objects")]
+pub use native_module::host_method::{
+    bound_method_authored_code_v1, existing_class_method_body_code_v2,
+    runtime_function_body_code_v1,
+};
 pub(crate) use native_module::install_native_module_vtable;
 pub(crate) use native_module::{class_instance_has_method, class_method_value_target};
 pub(crate) use native_module::{
     class_method_entry_source_func_ptr, class_method_home_id, SYMBOL_BOUND_METHOD_NAME,
 };
 mod native_module_crypto_key_object;
-mod native_module_crypto_random;
+pub mod native_module_crypto_random;
 mod native_module_dispatch;
 mod native_module_registry;
 pub(crate) use native_module_registry::install_readline_constructor_metadata;
@@ -266,6 +274,7 @@ mod literal_constructor;
 mod native_module_stream;
 pub(crate) mod native_this_alias;
 pub(crate) mod node_http_prototypes;
+mod node_http_server;
 mod object_literal_ops;
 pub(crate) mod object_ops;
 pub(crate) mod own_override;
@@ -384,8 +393,8 @@ pub use groupby::*;
 pub use instanceof::*;
 pub(crate) use iterator_prototypes::{
     attach_iterator_prototype, attach_wrap_for_valid_iterator_prototype,
-    call_overridden_iterator_next, iterator_next_property_owner, iterator_prototype_for_class_id,
-    ensure_url_search_params_iterator_prototype,
+    call_overridden_iterator_next, ensure_url_search_params_iterator_prototype,
+    iterator_next_property_owner, iterator_prototype_for_class_id,
     iterator_prototypes_materialized, iterator_step_method_is_builtin,
 };
 pub use namespace_create::*;
@@ -460,16 +469,16 @@ pub(crate) use this_binding::static_private_owner_depth;
 pub(crate) use this_binding::static_private_owner_push_at;
 pub(crate) use this_binding::{
     derived_super_binding_check_marks, derived_super_binding_len, derived_super_binding_truncate,
-    derived_super_binding_unwind_to, new_target_restore_after_throw,
-    scan_dispatch_binding_roots_mut, static_private_owner_check_marks,
+    derived_super_binding_unwind_to, new_target_restore_after_throw, own_new_target,
+    scan_dispatch_binding_roots_mut, set_construct_callee, static_private_owner_check_marks,
     static_private_owner_current, static_private_owner_pop, static_private_owner_push,
     static_private_owner_unwind_to, static_this_arm, static_this_arm_if_unarmed,
-    static_this_disarm, SuperNewTargetScope,
+    static_this_disarm, take_construct_callee, SuperNewTargetScope,
 };
 pub use this_binding::{
-    js_new_target_enter, js_new_target_get, js_new_target_leave, js_new_target_set,
-    js_static_this_arm_classref, js_static_this_arm_value, js_static_this_resolve,
-    js_static_this_resolve_class, js_this_coerce_sloppy,
+    js_new_target_enter, js_new_target_get, js_new_target_leave, js_new_target_own,
+    js_new_target_set, js_static_this_arm_classref, js_static_this_arm_value,
+    js_static_this_resolve, js_static_this_resolve_class, js_this_coerce_sloppy,
 };
 pub(crate) use to_string_tag::fetch_handle_constructor_value;
 pub(crate) use to_string_tag::typed_array_to_string_tag_name;
@@ -778,19 +787,12 @@ pub(crate) mod dynamic_key_read;
 pub(crate) mod read_stub;
 pub(crate) use keys_lookup::*;
 
-pub(crate) mod array_tail_transition;
-mod call_method_depth;
-#[cfg(test)]
-pub(crate) use call_method_depth::call_method_depth;
-#[cfg(test)]
-pub(crate) use call_method_depth::test_enter_catch_method;
 #[cfg(test)]
 mod a1_death_tests;
+pub(crate) mod array_tail_transition;
 pub(crate) mod header;
 pub(crate) use header::*;
 mod meta_accessors;
-use call_method_depth::CallMethodDepthGuard;
-pub(crate) use call_method_depth::{call_method_depth_check_marks, call_method_depth_unwind_to};
 pub(crate) use meta_accessors::*;
 
 /// Fast direct-mapped inline cache for class shape keys arrays.
@@ -938,7 +940,6 @@ fn shape_cache_insert(
         .shape_cache_overflow
         .borrow_mut()
         .insert(shape_id, (keys_array, runtime_shape_id.0, keys.count()));
-    crate::gc::runtime_write_barrier_root_raw_ptr(keys_array);
     shape_carriers::note_shape_id(runtime_shape_id);
     (live, keys)
 }
@@ -1694,7 +1695,6 @@ pub(crate) fn test_seed_shape_cache_root(shape_id: u32, keys_array: *mut ArrayHe
         let count = unsafe { ObjectKeys::owned(keys_array).count() };
         cache.insert(shape_id, (keys_array, 0, count));
     }
-    crate::gc::runtime_write_barrier_root_raw_ptr(keys_array);
 }
 
 // `is_valid_obj_ptr` moved to `value/addr_class.rs` (the centralized
@@ -2006,9 +2006,6 @@ pub(crate) mod property_ops;
 pub(crate) mod url_layout;
 
 #[cfg(any(test, target_os = "wasi"))]
-pub(crate) use call_method_depth::call_method_depth_restore_depth;
-
-#[cfg(any(test, target_os = "wasi"))]
 pub(crate) use this_binding::{
     derived_super_binding_restore_depth, static_private_owner_restore_depth,
 };
@@ -2027,9 +2024,9 @@ pub(crate) use native_call_method::namespace_override_restore_depth;
 // callback code pointers; managed state lives in ordinary object/closure fields or
 // in the traced native peer.
 #[cfg(feature = "native-host-objects")]
-mod shapes_native_host;
-#[cfg(feature = "native-host-objects")]
 pub(crate) mod host_objects;
+#[cfg(feature = "native-host-objects")]
+mod shapes_native_host;
 #[cfg(feature = "native-host-objects")]
 pub use host_objects::*;
 #[cfg(feature = "native-host-objects")]
@@ -2038,6 +2035,8 @@ pub(crate) mod host_mutation;
 pub use host_mutation::*;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_structure;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_structured_clone;
 #[cfg(feature = "native-host-objects")]
 pub use host_structure::*;
 #[cfg(feature = "native-host-objects")]

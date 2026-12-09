@@ -1176,7 +1176,8 @@ fn substitute_stmt(stmt: &Stmt, substitutions: &HashMap<String, Type>) -> Stmt {
             mutable,
             init,
             ..
-        } => Stmt::Let { lexical: false,
+        } => Stmt::Let {
+            lexical: false,
             byte_offset: 0, /*HPOS*/
             id: *id,
             name: name.clone(),

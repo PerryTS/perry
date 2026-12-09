@@ -231,9 +231,6 @@ pub(super) fn install_data(
 }
 
 fn retain_source(source: &RuntimeHandle<'_>, flags: CanonicalFlags) {
-    // Publication retains OriginalSource even on a content hit where this
-    // particular string has never been bound by HeapSubject before.
-    source.with_mut_ptr::<StringHeader, _>(|p| crate::string::js_string_addref(p));
     if crate::hot_diag::regex_on() {
         source.with_const_ptr::<StringHeader, _>(|p| {
             crate::hot_diag::regex_with(|d| {
@@ -286,7 +283,6 @@ fn compile_miss<'s>(
     // visited by scan_roots_mut. Stores/barriers do not collect.
     unsafe {
         source.with_mut_ptr::<StringHeader, _>(|p| {
-            crate::string::js_string_addref(p);
             crate::gc::runtime_store_root_raw_mut_ptr_slot(
                 &mut entry.source as *mut *const StringHeader as *mut *mut StringHeader,
                 p,

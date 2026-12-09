@@ -742,6 +742,7 @@ unsafe fn install_console_instance_state(
         crate::meta_obj_runtime_born!(obj),
         crate::object::MetaReason::RuntimeHandle,
     );
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
     (*meta).native_state = crate::value::JSValue::pointer(state.cast()).bits();
     crate::gc::runtime_write_barrier_slot(
         meta as usize,
@@ -1569,14 +1570,14 @@ fn emit_console_trace_stack() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_clear() {
-    use std::io::{IsTerminal as _, Write as _};
-    let term_is_dumb = std::env::var_os("TERM").is_some_and(|term| term == "dumb");
-    if std::io::stdout().is_terminal() && !term_is_dumb {
+    use std::io::Write as _;
+    let term_is_dumb = crate::agent_state::env::var_os("TERM").is_some_and(|term| term == "dumb");
+    if crate::agent_state::stdio::stdout().is_terminal() && !term_is_dumb {
         // The crate's `print!` (the #9402 error-dropping writer), then an
         // explicit flush: nothing else would ever flush a newline-less
         // fragment before `_exit`.
         print!("\x1b[1;1H\x1b[0J");
-        let _ = std::io::stdout().flush();
+        let _ = crate::agent_state::stdio::stdout().flush();
     }
 }
 

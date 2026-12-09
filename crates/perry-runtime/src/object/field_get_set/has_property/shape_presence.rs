@@ -98,7 +98,7 @@ pub(crate) unsafe fn own_position(
             return None;
         }
         if shape.object_kind != ShapeObjectKind::Ordinary
-            && obj as usize == crate::array::function_prototype_addr()
+            && crate::object::global_this::is_function_prototype_addr(obj as usize)
         {
             return None;
         }
@@ -150,7 +150,8 @@ pub(crate) unsafe fn first_possible_holder(
         let next = if pid == shapes::PROTO_ID_NULL {
             return ChainHolder::Absent;
         } else if pid == shapes::PROTO_ID_DEFAULT {
-            let prototype = crate::array::object_prototype_addr_if_resolved();
+            let prototype =
+                crate::object::prototype_chain::realm_default_prototype_addr(obj as usize);
             if prototype == 0 {
                 return ChainHolder::At(obj);
             }

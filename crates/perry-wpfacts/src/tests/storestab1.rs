@@ -47,7 +47,12 @@ const MAP: &str = "function props(): any { return {}; }\nconst p: any = props();
 #[test]
 fn storestab1_stores_onto_a_map_with_named_deletes_set_data() {
     let pf = one(&format!("{MAP}console.log(p.__version);\n"));
-    for k in ["__webglFramebuffer", "__version", "__boundDepthTexture", "__depthDisposeCallback"] {
+    for k in [
+        "__webglFramebuffer",
+        "__version",
+        "__boundDepthTexture",
+        "__depthDisposeCallback",
+    ] {
         let v = stores(&pf, k);
         assert!(known(&v), "{k}: a value-free mark keeps rule A: {v:?}");
     }
@@ -109,5 +114,8 @@ fn storestab1_a_chain_setter_keeps_refusing() {
     let src = "const proto: any = { set k(v: any) { console.log(v); } };\nfunction mk(): any { return Object.create(proto); }\nconst o: any = mk();\nfunction put(q: any): void { q.k = 1; }\nput(o);\nfunction del(q: any): void { delete q.j; }\ndel(o);\nconsole.log(o.k);\n";
     let pf = one(src);
     let v = stores(&pf, "k");
-    assert!(v.iter().all(|v| v != "KnownObjectStore"), "a setter runs: {v:?}");
+    assert!(
+        v.iter().all(|v| v != "KnownObjectStore"),
+        "a setter runs: {v:?}"
+    );
 }

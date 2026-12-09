@@ -54,10 +54,8 @@ fn a_timer_callback_through_bind_and_apply_terminates() {
 /// NewPromiseResolveThenableJob, HTML timers).
 #[test]
 fn a_thenable_whose_then_is_a_timer_terminates() {
-    let pf = whole(&src(
-        "const t: any = { then: setTimeout, keep: cb };
+    let pf = whole(&src("const t: any = { then: setTimeout, keep: cb };
          Promise.resolve(t).then(cb);
-         (async () => { await t; cb(); })();",
-    ));
+         (async () => { await t; cb(); })();"));
     assert!(kept(&pf), "{}", pf.dump_text());
 }

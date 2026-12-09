@@ -22,7 +22,11 @@ fn lower(src: &str) -> Module {
 
 /// The returned expression of function `name`.
 fn returned(m: &Module, name: &str) -> Expr {
-    let f = m.functions.iter().find(|f| f.name == name).expect("function");
+    let f = m
+        .functions
+        .iter()
+        .find(|f| f.name == name)
+        .expect("function");
     f.body
         .iter()
         .find_map(|s| match s {

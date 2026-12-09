@@ -103,7 +103,7 @@ pub(super) fn with<R>(f: impl FnOnce(&mut Table) -> R) -> Option<R> {
 /// address `addr`. Read between the full's mark propagation and its sweep.
 pub(super) fn full_alive(addr: usize) -> bool {
     unsafe { crate::value::addr_class::try_read_gc_header(addr) }
-        .is_some_and(|h| h.gc_flags & (crate::gc::GC_FLAG_MARKED | crate::gc::GC_FLAG_PINNED) != 0)
+        .is_some_and(|h| unsafe { crate::gc::mark_state::is_marked_or_pinned(h) })
 }
 
 /// Does a probe minor's reach decide "alive at the boundary" by itself? Only

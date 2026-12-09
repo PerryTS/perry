@@ -217,12 +217,13 @@ impl<'a> Gen<'a> {
             } else {
                 self.expr(fx, o)
             };
+            let ext = self.sync_region();
             self.m.cons(
                 v,
                 Cons::Implicit {
                     reason: r,
                     proto: Protocol::ToPrimitive,
-                    region: self.m.thrown,
+                    region: ext,
                 },
             );
             nodes.push(v);

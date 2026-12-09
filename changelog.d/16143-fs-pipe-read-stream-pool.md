@@ -1,0 +1,1 @@
+- `fs.createReadStream` over a pipe, socket or terminal (`{ fd }`) reads on the blocking pool instead of the JS thread, so timers, promise jobs and pending `fs.promises` work keep running while the other end is silent (an embedded Electron main agent answered `writeFile` only when its host sent the next frame).

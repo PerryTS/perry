@@ -36,8 +36,12 @@ console.log("end last", text.lastIndexOf("a", undefined, 3), text.lastIndexOf(99
 console.log("end number/view", text.indexOf(99, 0, 2), text.indexOf(99, 0, 3), text.indexOf(Buffer.from("ca"), 0, 4), text.indexOf(Buffer.from("ca"), 0, 3));
 console.log("end clamps", text.indexOf("b", -100, 2), text.indexOf("b", 0, -1), text.indexOf("c", 0, 1e10), text.indexOf("", 4, 2), text.indexOf("c", 0, 2.9));
 console.log("end + encoding", text.indexOf("6263", 0, 3, "hex"), text.indexOf("6263", 0, 2, "hex"), text.indexOf("c", 0, "latin1"), text.indexOf("c", "latin1", 2));
+console.log("end non-finite", text.indexOf("c", 0, NaN), text.indexOf("c", 0, Infinity), text.indexOf("c", 0, -Infinity), text.lastIndexOf("c", undefined, NaN), text.lastIndexOf("c", undefined, Infinity));
+console.log("start vs end", text.indexOf("c", -3, 4), text.indexOf("c", -4, 6), text.indexOf("c", 5, 2), text.lastIndexOf("c", 5, 2), text.lastIndexOf("c", 1, 6), text.lastIndexOf("bc", undefined, 5), text.lastIndexOf("bc", 3, 5));
+console.log("empty last", text.lastIndexOf("", -1, 3), text.lastIndexOf("", 2, 6), text.lastIndexOf("", 6, -1), text.indexOf("", 3, -1), text.indexOf("", 9, 9));
 const wide: any = Buffer.from("abab", "utf16le");
 console.log("end utf16le", wide.indexOf("b", 0, 4, "utf16le"), wide.indexOf("b", 0, 3, "utf16le"), wide.lastIndexOf("a", 7, 5, "utf16le"));
+console.log("end utf16le empty/view", wide.indexOf("", 5, 3, "utf16le"), wide.lastIndexOf("", 8, 3, "utf16le"), wide.indexOf(Buffer.from("b", "utf16le"), 0, 3, "utf16le"), wide.indexOf(Buffer.from("b", "utf16le"), 0, 4, "utf16le"), wide.lastIndexOf(Buffer.from("a", "utf16le"), undefined, 5, "utf16le"));
 
 const u8 = new Uint8Array([1, 2, 1, 3, 1]);
 const lastIndexOf: any = Buffer.prototype.lastIndexOf;

@@ -91,7 +91,11 @@ pub fn program_shadow_writes_key() -> String {
 }
 
 fn shadow_writes() -> Option<std::sync::Arc<ShadowWritesMap>> {
-    PROGRAM_SHADOW_WRITES.read().unwrap().as_ref().map(|(w, _)| w.clone())
+    PROGRAM_SHADOW_WRITES
+        .read()
+        .unwrap()
+        .as_ref()
+        .map(|(w, _)| w.clone())
 }
 
 /// GUARDS3: why a lookup of `method` along `chain` (prototype class ids,
@@ -928,7 +932,7 @@ pub(crate) fn lower_class_holder_read(
     if (crate::target_layout::target_is_ilp32(ctx.target_triple)
         && !crate::target_layout::wasm32_lowering(ctx.target_triple))
         || property == "__proto__"
-        || !crate::layout_desc::layouts_enabled("executable", ctx.target_triple)
+        || !crate::layout_desc::layouts_enabled(true, ctx.target_triple)
     {
         return None;
     }
@@ -1155,7 +1159,7 @@ pub(crate) fn iterator_member_site(
 ) -> Option<IteratorMemberSite> {
     if crate::target_layout::target_is_ilp32(ctx.target_triple)
         || ctx.target_triple.contains("wasm")
-        || !crate::layout_desc::layouts_enabled("executable", ctx.target_triple)
+        || !crate::layout_desc::layouts_enabled(true, ctx.target_triple)
     {
         return None;
     }
@@ -1507,6 +1511,9 @@ fn emit_holder_hit(
 struct RunClass {
     pick: Pick,
     slot_count: u32,
+    /// The slot of the property key before the run's (R-HOLES-TRAIL: it must
+    /// be present, or the run's first fill is past a hole).
+    prev: Option<u32>,
     later: Vec<u32>,
     chain: Vec<(u32, u32)>,
 }
@@ -1542,17 +1549,25 @@ fn run_class(
     // The properties the run may add (a private element is never one).
     let keys: Vec<&str> = family.keys.iter().filter_map(|(k, _)| k.name()).collect();
     let chain = crate::codegen::static_prototype::add_chain(ctx, name, &keys)?;
-    let later = if order_known {
-        Vec::new()
+    let (prev, later) = if order_known {
+        (None, Vec::new())
     } else {
-        family.keys[pos as usize..]
-            .iter()
-            .map(|(_, slot)| *slot)
-            .collect()
+        (
+            (pos as usize)
+                .checked_sub(1)
+                .and_then(|p| family.keys.get(p))
+                .filter(|(k, _)| k.name().is_some())
+                .map(|(_, slot)| *slot),
+            family.keys[pos as usize..]
+                .iter()
+                .map(|(_, slot)| *slot)
+                .collect(),
+        )
     };
     Some(RunClass {
         pick,
         slot_count: family.slot_count,
+        prev,
         later,
         chain,
     })
@@ -1591,7 +1606,7 @@ pub(crate) fn emit_family_run_proof(
 ) -> Option<(usize, usize)> {
     if crate::target_layout::target_is_ilp32(ctx.target_triple)
         || ctx.target_triple.contains("wasm")
-        || !crate::layout_desc::layouts_enabled("executable", ctx.target_triple)
+        || !crate::layout_desc::layouts_enabled(true, ctx.target_triple)
     {
         return None;
     }
@@ -1713,6 +1728,20 @@ pub(crate) fn emit_family_run_proof(
             blk.cond_br(&inline, &scan_l, &refused_l);
         }
         ctx.current_block = scan;
+        if let Some(slot) = group.class.prev {
+            let next = ctx.new_block("crun.prev");
+            let next_l = ctx.block_label(next);
+            let blk = ctx.block();
+            let sp = crate::expr::receiver_range::emit_field_ptr(
+                blk,
+                &biased,
+                header + 8 * i64::from(slot),
+            );
+            let v = blk.load(I64, &sp);
+            let hole = blk.icmp_eq(I64, &v, crate::nanbox::TAG_HOLE_I64);
+            blk.cond_br(&hole, &refused_l, &next_l);
+            ctx.current_block = next;
+        }
         if !group.class.later.is_empty() {
             let next = ctx.new_block("crun.scan");
             let next_l = ctx.block_label(next);

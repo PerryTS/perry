@@ -75,7 +75,7 @@ pub(crate) fn collect(g: &Gen) -> Vec<String> {
     let mut out = vec![format!(
         "{{\"record\":\"analysis\",\"aborted\":{},\"work\":{},\"maxWork\":{}}}",
         m.aborted,
-        m.work.get(),
+        m.work_total(),
         m.max_work
     )];
     let mut nodes = BTreeSet::new();
@@ -463,6 +463,7 @@ pub(crate) fn collect(g: &Gen) -> Vec<String> {
                             | BuiltinNs::Stdout
                             | BuiltinNs::Stderr
                             | BuiltinNs::Stdin
+                            | BuiltinNs::ReadlineStdinHandle
                             | BuiltinNs::GlobalThis
                             | BuiltinNs::Process
                             | BuiltinNs::Other

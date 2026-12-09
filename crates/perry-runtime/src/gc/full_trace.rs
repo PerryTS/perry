@@ -52,6 +52,19 @@ pub(crate) fn full_trace_active() -> bool {
     FULL_TRACE_ACTIVE.with(Cell::get)
 }
 
+/// Run a diagnostic heap walk with the full-trace flag down. The walk uses the
+/// collector's own slot enumeration, which in a full trace notes every receiver
+/// it reaches as a shape carrier. A verifier walk is not a trace: it also visits
+/// objects born after the snapshot, which the trace never reaches, and its notes
+/// would keep their descriptors alive past the post-trace prune it is checking.
+#[cfg(any(test, perry_check_contracts))]
+pub(super) fn outside_full_trace<R>(walk: impl FnOnce() -> R) -> R {
+    let active = FULL_TRACE_ACTIVE.with(|active| active.replace(false));
+    let result = walk();
+    FULL_TRACE_ACTIVE.with(|flag| flag.set(active));
+    result
+}
+
 // Provider callbacks use only C ABI data so separately linked stdlib images
 // participate in the host collector, just like mutable-root scanners.
 // Provider edges are JSValue words; the callback never accepts bare addresses.
@@ -293,8 +306,10 @@ pub extern "C" fn perry_ffi_gc_request_handle_collection() {
 // mark/ephemeron adapter and must never run against standalone ValidPointerSet.
 #[cfg(feature = "external-gc")]
 pub(super) fn external_foundation_begin() {
-    assert!(FETCH_TRACE.with(Cell::get).is_none() && POOL_TRACE.with(Cell::get).is_none(),
-        "external-GC foundation: native handle trace providers are not ported");
+    assert!(
+        FETCH_TRACE.with(Cell::get).is_none() && POOL_TRACE.with(Cell::get).is_none(),
+        "external-GC foundation: native handle trace providers are not ported"
+    );
     begin_full_trace();
 }
 

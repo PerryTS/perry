@@ -196,6 +196,8 @@ pub extern "C" fn js_runtime_install_compiled() {
     js_runtime_install_temporal();
     #[cfg(feature = "intl-datetime")]
     js_runtime_install_intl_datetime();
+    #[cfg(feature = "intl-display-names")]
+    js_runtime_install_intl_display_names();
     #[cfg(feature = "regex-engine")]
     js_runtime_install_regex_engine();
     #[cfg(feature = "regex-engine")]
@@ -378,6 +380,14 @@ pub extern "C" fn js_runtime_install_temporal() {
 pub extern "C" fn js_runtime_install_intl_datetime() {
     perry_install_once!({
         crate::date::install_compiled_tzdb();
+    });
+}
+
+#[cfg(feature = "intl-display-names")]
+#[unsafe(no_mangle)]
+pub extern "C" fn js_runtime_install_intl_display_names() {
+    perry_install_once!({
+        crate::intl::install_intl_display_names_feature();
     });
 }
 

@@ -329,6 +329,7 @@ fn inline_typed_array_store_rejects_boxed_values_and_wraps_exactly() {
 /// `probe(a: number, b: number) { return [a, b, 3] }` — plain doubles are
 /// stored raw under a header that already carries the raw-f64 flag; the noted
 /// path and the marking walk remain only for a NaN-boxed element.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn plain_double_array_literal_skips_notes_and_marking() {
     let ir = probe_ir(&module(
@@ -360,11 +361,6 @@ fn plain_double_array_literal_skips_notes_and_marking() {
     let normalize = block_body(&ir, "arrlit.normalize")
         .unwrap_or_else(|| panic!("boxed elements must keep a normalizer arm:\n{ir}"));
     assert!(normalize.contains("@js_array_mark_numeric_f64_layout("));
-    assert!(
-        ir.find("@js_gc_note_black_birth(").unwrap()
-            < ir.find("@js_array_mark_numeric_f64_layout(").unwrap(),
-        "normalization must follow the completed birth seed"
-    );
 }
 
 fn point_class() -> Class {

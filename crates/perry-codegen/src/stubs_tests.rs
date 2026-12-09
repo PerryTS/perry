@@ -56,6 +56,7 @@ fn elf_startup_registration_lands_in_init_array() {
             Some(&["js_stdlib_install_fastify".to_string()]),
             &[],
             1 << 26,
+            true,
             Some(target),
         )
         .expect("the installer unit compiles");
@@ -105,8 +106,13 @@ fn elf_startup_registration_lands_in_init_array() {
 /// the installer object defines the global anchor a staticlib entry calls.
 #[test]
 fn feature_installer_object_defines_its_link_anchor() {
-    let obj = generate_feature_installer_object(&[], None, &[], 0, Some("linux"))
+    let obj = generate_feature_installer_object(&[], None, &[], 0, true, Some("linux"))
         .expect("the installer unit compiles");
     let name = FEATURE_INSTALLS_LINK_ANCHOR.as_bytes();
     assert!(obj.windows(name.len()).any(|w| w == name));
+    // A native worker image is force-loaded beside the application image,
+    // which owns the one anchor: its installer object defines none.
+    let worker = generate_feature_installer_object(&[], None, &[], 0, false, Some("linux"))
+        .expect("the installer unit compiles");
+    assert!(!worker.windows(name.len()).any(|w| w == name));
 }

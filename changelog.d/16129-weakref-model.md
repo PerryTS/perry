@@ -1,0 +1,1 @@
+- wpfacts: `new WeakRef(t)` with the constructor reached as a value, and `WeakRef` subclasses, are modelled exactly (target slot, `deref`), not as an unknown constructor.

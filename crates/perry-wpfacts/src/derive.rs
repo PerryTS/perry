@@ -15,6 +15,7 @@ mod lookup;
 mod member_ops;
 pub(crate) mod native_calls;
 mod native_member;
+mod pure_read;
 mod site;
 mod store;
 mod template;
@@ -22,13 +23,11 @@ pub(crate) use absence::chain_absent;
 use absence::{
     absent_key, array_absent, beside_prims, builtin_protos_unwritten, class_absent,
     instance_absent, json_chain_array, json_own_or_absent, json_relink_closed, key_unwritten,
-    native_arm, native_own_free, not_unit_why, object_proto_unwritten, own_data_or_absent,
-    own_data_or_absent_tok, prim_absent,
+    native_arm, native_own_free, not_unit_why, object_proto_member, object_proto_unwritten,
+    own_data_or_absent, own_data_or_absent_tok, prim_absent,
 };
 pub(crate) use callee::namespace_callee;
-use callee::{
-    body_name, callee_set, intrinsic_callee, ns_call_binding, ns_export,
-};
+use callee::{body_name, callee_set, intrinsic_callee, ns_call_binding, ns_export};
 use closed_methods::closed_methods;
 pub(crate) use element::element_facts;
 pub(crate) use element::receiver_set;
@@ -39,6 +38,7 @@ pub(crate) use member_ops::member_op_facts;
 pub use native_calls::IntrinsicCallee;
 use native_member::host_member;
 pub(crate) use native_member::native_member;
+use pure_read::pure_read;
 use site::{
     accessor_one, accessor_verdict, indexed_length, may_own_data_key, nullish_arms, own_length,
     site_facts, AccOne,

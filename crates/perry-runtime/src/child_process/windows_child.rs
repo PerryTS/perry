@@ -11,32 +11,44 @@ use windows_sys::Win32::System::Threading::{
 
 use super::{windows_fork, CpStdio};
 
-pub(super) struct Child {
+pub(crate) struct Child {
     process: Process,
-    pub(super) stdin: Option<File>,
-    pub(super) stdout: Option<File>,
-    pub(super) stderr: Option<File>,
+    pub(crate) stdin: Option<File>,
+    pub(crate) stdout: Option<File>,
+    pub(crate) stderr: Option<File>,
 }
 
 enum Process {
     Std(std::process::Child),
-    Native { handle: OwnedHandle, pid: u32 },
+    Native {
+        handle: OwnedHandle,
+        pid: u32,
+    },
+    /// Claimed by an embedding host (`agent_state::spawn`): `handle`
+    /// duplicates the host's wait handle.
+    Hosted {
+        handle: OwnedHandle,
+        child: crate::agent_state::spawn::HostedChild,
+    },
 }
 
 impl AsRawHandle for Child {
     fn as_raw_handle(&self) -> RawHandle {
         match &self.process {
             Process::Std(child) => child.as_raw_handle(),
-            Process::Native { handle, .. } => handle.as_raw_handle(),
+            Process::Native { handle, .. } | Process::Hosted { handle, .. } => {
+                handle.as_raw_handle()
+            }
         }
     }
 }
 
 impl Child {
-    pub(super) fn id(&self) -> u32 {
+    pub(crate) fn id(&self) -> u32 {
         match &self.process {
             Process::Std(child) => child.id(),
             Process::Native { pid, .. } => *pid,
+            Process::Hosted { child, .. } => child.pid,
         }
     }
 
@@ -44,6 +56,12 @@ impl Child {
         let raw = self.as_raw_handle().cast();
         // SAFETY: this child owns the live process handle throughout both calls.
         match unsafe { WaitForSingleObject(raw, timeout) } {
+            0 if matches!(self.process, Process::Hosted { .. }) => {
+                let Process::Hosted { child, .. } = &self.process else {
+                    unreachable!()
+                };
+                Ok(Some(ExitStatus::from_raw(child.exit_code() as u32)))
+            }
             0 => {
                 let mut code = 0;
                 if unsafe { GetExitCodeProcess(raw, &mut code) } == 0 {
@@ -57,24 +75,24 @@ impl Child {
         }
     }
 
-    pub(super) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+    pub(crate) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         match &mut self.process {
             Process::Std(child) => child.try_wait(),
-            Process::Native { .. } => self.native_wait(0),
+            Process::Native { .. } | Process::Hosted { .. } => self.native_wait(0),
         }
     }
 
-    pub(super) fn wait(&mut self) -> io::Result<ExitStatus> {
+    pub(crate) fn wait(&mut self) -> io::Result<ExitStatus> {
         drop(self.stdin.take());
         match &mut self.process {
             Process::Std(child) => child.wait(),
-            Process::Native { .. } => self
+            Process::Native { .. } | Process::Hosted { .. } => self
                 .native_wait(INFINITE)?
                 .ok_or_else(|| io::Error::other("process wait completed without an exit status")),
         }
     }
 
-    pub(super) fn kill(&mut self) -> io::Result<()> {
+    pub(crate) fn kill(&mut self) -> io::Result<()> {
         match &mut self.process {
             Process::Std(child) => child.kill(),
             Process::Native { handle, .. } => {
@@ -83,6 +101,13 @@ impl Child {
                     Err(io::Error::last_os_error())
                 } else {
                     Ok(())
+                }
+            }
+            Process::Hosted { handle, .. } => {
+                match crate::agent_state::spawn::kill_by_handle(handle.as_raw_handle() as isize, 9)
+                {
+                    Some(true) => Ok(()),
+                    _ => Err(io::Error::from_raw_os_error(5)),
                 }
             }
         }
@@ -105,16 +130,15 @@ pub(super) fn spawn(
             clear_environment,
             detached,
         )?;
-        Ok(Child {
-            process: Process::Native {
-                handle: child.process,
-                pid: child.pid,
-            },
-            stdin: child.stdin,
-            stdout: child.stdout,
-            stderr: child.stderr,
-        })
+        Ok(from_fork_child(child))
     } else {
+        // An embedded agent offers the spawn to its host first (the argv0
+        // arm's `windows_fork::spawn` does the same).
+        if let Some((claimed, _)) =
+            windows_fork::offer_to_host(command, stdio, None, None, clear_environment)?
+        {
+            return Ok(from_fork_child(claimed));
+        }
         let mut child = command.spawn()?;
         let stdin = child.stdin.take().map(|p| File::from(OwnedHandle::from(p)));
         let stdout = child
@@ -131,5 +155,32 @@ pub(super) fn spawn(
             stdout,
             stderr,
         })
+    }
+}
+
+fn from_fork_child(child: windows_fork::WindowsForkChild) -> Child {
+    let windows_fork::WindowsForkChild {
+        process,
+        pid,
+        stdin,
+        stdout,
+        stderr,
+        hosted,
+    } = child;
+    let process = match hosted {
+        Some(child) => Process::Hosted {
+            handle: process,
+            child,
+        },
+        None => Process::Native {
+            handle: process,
+            pid,
+        },
+    };
+    Child {
+        process,
+        stdin,
+        stdout,
+        stderr,
     }
 }

@@ -82,8 +82,9 @@ realm_names! {
         "TextDecoderStream" "CompressionStream" "DecompressionStream" "ReadableStream"
         "ReadableStreamDefaultController" "ReadableStreamDefaultReader"
         "ReadableByteStreamController" "ReadableStreamBYOBReader" "ReadableStreamBYOBRequest"
-        "WritableStream" "TransformStream" "Navigator" "URL" "URLSearchParams" "URLPattern"
-        "EventTarget" "Crypto" "CryptoKey" "SubtleCrypto"
+        "WritableStream" "WritableStreamDefaultController" "WritableStreamDefaultWriter"
+        "TransformStream" "TransformStreamDefaultController" "Navigator" "URL" "URLSearchParams"
+        "URLPattern" "EventTarget" "Crypto" "CryptoKey" "SubtleCrypto"
         "FormData" "Blob" "File" "Headers"
         "Request" "Response" "MessageChannel" "MessagePort" "BroadcastChannel" "Storage"
         "WebSocket" "DisposableStack" "AsyncDisposableStack" "SuppressedError" "Iterator" "eval"
@@ -104,7 +105,7 @@ realm_names! {
 /// the compiler colours a declared data global the program reads at it (DYNP2
 /// step 5 rule 1: the read loads that slot of the global binding object an
 /// agent pointer slot names).
-pub const REALM_GLOBAL_KEYS: [&str; 136] = [
+pub const REALM_GLOBAL_KEYS: [&str; 139] = [
     "globalThis",
     "global",
     "Array",
@@ -160,7 +161,10 @@ pub const REALM_GLOBAL_KEYS: [&str; 136] = [
     "ReadableStreamBYOBReader",
     "ReadableStreamBYOBRequest",
     "WritableStream",
+    "WritableStreamDefaultController",
+    "WritableStreamDefaultWriter",
     "TransformStream",
+    "TransformStreamDefaultController",
     "Navigator",
     "URL",
     "URLSearchParams",

@@ -79,7 +79,8 @@ pub(super) fn budgeted_survivor_reclaim_accumulates_release_stats_across_slices(
             crate::gc::heap_generation::HeapChangeKind::Sweep,
         );
         for _ in 0..3 {
-            let ptr = arena_alloc_gc_survivor(BLOCK_SIZE, 8, GC_TYPE_STRING);
+            // One whole region each: two never share one oversized block.
+            let ptr = arena_alloc_gc_survivor(crate::arena::region::ALIGN, 8, GC_TYPE_STRING);
             assert!(!ptr.is_null());
         }
 

@@ -1,6 +1,14 @@
 //! Exact private engine C ABI. V1 operation table/layout remains unchanged.
 use std::ffi::{c_char, c_void};
-macro_rules! declarations { ($( $name:ident($($arg:ident:$ty:ty),*) -> $ret:ty; )*) => { unsafe extern "C" { $(pub(super) fn $name($($arg:$ty),*) -> $ret;)* } }; }
+macro_rules! declarations {
+    ($( $name:ident($($arg:ident: $ty:ty),*) -> $ret:ty; )*) => {
+        // The shared operations table includes entry points used by other hosts.
+        #[allow(dead_code)]
+        unsafe extern "C" {
+            $(pub(super) fn $name($($arg: $ty),*) -> $ret;)*
+        }
+    };
+}
 perry_abi::wasm_host_entry_points!(declarations);
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -43,17 +51,6 @@ unsafe extern "C" {
         kind: u32,
         context: *mut c_void,
         visit: unsafe extern "C" fn(*mut c_void, *const super::custody::RootWord, usize),
-    ) -> u32;
-    pub(super) fn perry_wasm_host_call_v2(
-        handle: *mut c_void,
-        kinds: *const u8,
-        bits: *const u64,
-        count: usize,
-        out_kinds: *mut u8,
-        out_bits: *mut u64,
-        capacity: usize,
-        out_count: *mut usize,
-        error: *mut *mut c_char,
     ) -> u32;
     /// perry_wasm_host_call_v2 without the callee graph snapshot: the caller
     /// keeps the callee owner's current edge bag (and superseded ones) alive.

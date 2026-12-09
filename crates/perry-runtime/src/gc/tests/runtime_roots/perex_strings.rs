@@ -16,7 +16,8 @@ fn subject<'s>(scope: &'s RuntimeHandleScope, bytes: &[u8]) -> BoundSubject<Heap
 // Independent standard-library UTF-16 decoder for expected result strings.
 fn expected_wtf8(units: &[u16]) -> (Vec<u8>, u32) {
     let mut bytes = Vec::new();
-    let mut flags = 0;
+    // The encoder writes canonical WTF-8: every capture carries the proof.
+    let mut flags = crate::string::STRING_FLAG_WTF8_VALIDATED;
     for point in char::decode_utf16(units.iter().copied()) {
         match point {
             Ok(ch) => bytes.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes()),
@@ -93,7 +94,7 @@ fn perex_capture_strings_preserve_every_half_pair_and_lone_surrogate() {
 /// Only initialized prefixes may be visible when the collector can run.
 fn live_output(capacity: usize) -> Option<usize> {
     let mut found = None;
-    let valid = build_valid_pointer_set();
+    let valid = heap_objects();
     crate::arena::arena_walk_objects(|header| unsafe {
         let gc = header as *const GcHeader;
         if (*gc).obj_type != GC_TYPE_STRING || (*gc).gc_flags & GC_FLAG_FORWARDED != 0 {
@@ -122,7 +123,8 @@ fn live_output(capacity: usize) -> Option<usize> {
         );
         let input = perex::input::Input::wtf8(bytes).unwrap();
         assert_eq!(input.len_utf16(), (*string).utf16_len as usize);
-        assert_eq!((*string).flags, 0);
+        // A published prefix is canonical WTF-8 and carries the proof.
+        assert_eq!((*string).flags, crate::string::STRING_FLAG_WTF8_VALIDATED);
         found = Some(address);
     });
     found
@@ -205,7 +207,7 @@ fn perex_capture_cancellation_and_limits_release_partial_output_roots() {
         assert!(budget.remaining() < 100_000);
         assert_eq!(RuntimeHandleScope::active_len_for_tests(), root_count);
         gc_collect_minor();
-        assert!(!build_valid_pointer_set().contains(&address.unwrap()));
+        assert!(!heap_objects().contains(&address.unwrap()));
         assert!(live_output(74).is_none());
     }
     // Enough work for the complete size pass, none for the allocated fill pass.
@@ -218,7 +220,7 @@ fn perex_capture_cancellation_and_limits_release_partial_output_roots() {
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), root_count);
     let unrooted = live_output(74).expect("failure must have reached output allocation");
     gc_collect_minor();
-    assert!(!build_valid_pointer_set().contains(&unrooted));
+    assert!(!heap_objects().contains(&unrooted));
     assert!(matches!(
         copy_span(&input, span, &mut Budget::new(1000), 73, 1, &mut || Ok(())),
         Err(EngineError::Storage(StorageError::Limit))

@@ -253,7 +253,7 @@ fn index_store(m: &Model, site: SiteId) -> bool {
 /// (module docs): its kind.
 fn use_of(m: &Model, c: &Cons, fill_recv: bool, reads: &FxHashSet<NodeId>) -> Option<String> {
     let ok = match *c {
-        Cons::Load { key, dst } => {
+        Cons::Load { key, dst, .. } => {
             matches!(key, crate::model::Key::Named(a) if m.atoms[a as usize] == "length")
                 || reads.contains(&dst)
         }
@@ -273,19 +273,24 @@ fn use_of(m: &Model, c: &Cons, fill_recv: bool, reads: &FxHashSet<NodeId>) -> Op
         | Cons::Defined { .. }
         | Cons::NotNullish { .. }
         | Cons::NotBuffer { .. }
+        | Cons::CallableValues { .. }
+        | Cons::StackOverride { .. }
         | Cons::NotObjectProto { .. }
-        | Cons::NotError { .. }
+        | Cons::NotInstance { .. }
         | Cons::NotRegExp { .. }
         | Cons::NotNull { .. }
         | Cons::RecordEntry { .. }
         | Cons::ArrayRecordEntry { .. }
         | Cons::SpreadOther { .. }
         | Cons::SpreadPosSrc { .. }
+        | Cons::EventsPart { .. }
         | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
         | Cons::NotUndefined { .. }
         | Cons::Falsy { .. }
         | Cons::Objects { .. }
+        | Cons::TypeofObject { .. }
+        | Cons::Brand { .. }
         | Cons::RetInto { .. }
         | Cons::ArgInto { .. } => true,
         // A callee: calling or constructing an Array throws before any
@@ -367,9 +372,7 @@ fn only(m: &Model, n: NodeId, cand: &FxHashSet<TmplId>, buf: &mut Vec<Tok>) -> b
 
 /// The templates admitted at rest, and why each other candidate was refused
 /// (module docs).
-pub(crate) fn admit(
-    g: &Gen<'_>,
-) -> (FxHashSet<TmplId>, FxHashMap<TmplId, String>) {
+pub(crate) fn admit(g: &Gen<'_>) -> (FxHashSet<TmplId>, FxHashMap<TmplId, String>) {
     let m = &g.m;
     let mut refused: FxHashMap<TmplId, String> = FxHashMap::default();
     let mut cand: FxHashSet<TmplId> = FxHashSet::default();
@@ -386,7 +389,7 @@ pub(crate) fn admit(
     let mut births: Vec<TmplId> = m
         .rest_fills
         .iter()
-        .filter_map(|f| m.site_tmpls.get(&(f.site, "Array", true)))
+        .filter_map(|f| m.site_tmpls.get(&(f.site, "Array", true, None)))
         .filter_map(|&t| m.tmpl_of(t))
         .collect();
     // The push-filled births (`push_fills`).
@@ -441,7 +444,7 @@ pub(crate) fn admit(
     // The use record (module docs).
     for (n, node) in m.nodes.iter().enumerate() {
         let n = n as NodeId;
-        for c in &node.cons {
+        for c in node.cons.iter() {
             if let Some(o) = object_use(m, c).filter(|o| !fill_recvs.contains(o)) {
                 let hit = held(m, o, &cand, &mut buf);
                 refuse(&mut cand, hit, c.kind_name());
@@ -624,7 +627,7 @@ pub(crate) fn export(g: &Gen<'_>, bindings: &mut [ModuleBindings]) {
                 // The capacity this birth reserves: its own template's.
                 let cap = m
                     .site_tmpls
-                    .get(&(f.site, "Array", true))
+                    .get(&(f.site, "Array", true, None))
                     .and_then(|&t| m.tmpl_of(t))
                     .filter(|tm| m.rest_tmpls.contains(tm))
                     .and_then(|tm| reserve(m, tm).ok().flatten());

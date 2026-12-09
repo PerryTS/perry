@@ -203,7 +203,6 @@ const NON_COLLECTING: &[&str] = &[
     // for `declare` vs `init`.
     "js_gc_note_slot_layout_aware",
     "js_write_barrier",
-    "js_write_barrier_root_nanbox",
     // Object model step 5: the unknown-receiver probe, proven `Leaf`.
     "perry_probe_family_method",
     "perry_probe_get",
@@ -212,6 +211,7 @@ const NON_COLLECTING: &[&str] = &[
     "perry_probe_get_keyed",
     "js_write_barrier_slot",
     "js_write_barrier_slot_validated_parent",
+    "js_write_barrier_slot_array_element",
     "js_slot_store_obligations",
     "js_write_barrier_birth_slots",
     "js_gc_register_global_root",
@@ -261,6 +261,7 @@ const NON_COLLECTING: &[&str] = &[
     "js_object_get_own_field_or_undef",
     "js_object_mark_class",
     "js_new_target_get",
+    "js_new_target_own",
     "js_new_target_set",
     "js_new_target_enter",
     "js_new_target_leave",

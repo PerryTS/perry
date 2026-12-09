@@ -270,16 +270,19 @@ fn a_write_stored_on_a_stream_or_its_prototype_is_called_by_console() {
             "console.warn(\"x\");",
             true,
         ),
-        // Rule OPROTO: perry's `process.stdout` is born with
-        // %Object.prototype% (runtime probe, OPROTO4), whose [[Prototype]]
-        // is null (ECMA-262 20.1.3): the store throws a TypeError before
-        // `w` is stored anywhere, so `console.debug` calls the stream's own
-        // `write`. Node's chain (`tty.WriteStream`) differs; the solver
-        // models perry's runtime.
+        // STDOUT-CHAIN: perry's `process.stdout` is one of two layouts
+        // (os_process_streams_build.rs `build_stream_object_with_write`).
+        // Off a TTY it is born with %Object.prototype%, whose [[Prototype]]
+        // is null (ECMA-262 20.1.3): the store throws a TypeError. On a TTY
+        // it is the TTY write stream, whose chain is the realm's
+        // `node:tty.WriteStream.prototype` -> `node:net.Socket.prototype`:
+        // the store succeeds and puts `w` on a builtin prototype (E20), as
+        // the `getPrototypeOf(process.stdout)` cases above do, so `w` is
+        // open to the code that may read it there.
         (
             "Object.getPrototypeOf(Object.getPrototypeOf(process.stdout)).write = w;",
             "console.debug(\"x\");",
-            false,
+            true,
         ),
     ] {
         let src = format!(

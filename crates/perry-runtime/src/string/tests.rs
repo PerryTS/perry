@@ -577,9 +577,10 @@ fn test_string_split() {
         assert_eq!(string_as_str(ptr0), "a");
         assert_eq!(string_as_str(ptr1), "b");
         assert_eq!(string_as_str(ptr2), "c");
-        assert_eq!((*ptr0).flags, 0);
-        assert_eq!((*ptr1).flags, 0);
-        assert_eq!((*ptr2).flags, 0);
+        // ASCII parts carry the encoding proof.
+        assert_eq!((*ptr0).flags, STRING_FLAG_WTF8_VALIDATED);
+        assert_eq!((*ptr1).flags, STRING_FLAG_WTF8_VALIDATED);
+        assert_eq!((*ptr2).flags, STRING_FLAG_WTF8_VALIDATED);
     }
 
     // A later non-pointer write must conservatively drop the specialized

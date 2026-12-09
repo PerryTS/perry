@@ -110,23 +110,28 @@ fn c4_member_redefined() {
     assert!(none_proven(&at(&pf, "cos", false)));
 }
 
-/// Unknown code holds the realm: `Math` is no replace-locked holder, so
-/// unknown code may replace `Math.cos` and the solve does not replay it.
-/// (A replace-locked holder, a builtin prototype's image key, keeps its
-/// claim: native_member.rs, `lock::refuses` lock.rs:97.)
+/// K8 (owner 2026-11-23): a call of unknown code holds no realm in
+/// whole-program mode (P-N1: unknown code writes no intrinsic member), so the
+/// read stays the namespace member. The controls that do replace it are
+/// c3/c4 (a program store, a defineProperty).
 #[test]
 fn c5_realm_held() {
     let pf = one("declare function sink(x: any): void;\nsink(0);\n\
          const cos = Math.cos;\nconsole.log(cos(1));\n");
-    assert!(none_proven(&at(&pf, "cos", false)));
+    let v = at(&pf, "cos", false);
+    assert!(all(&v, "NativeMember"), "{v:?}");
+    assert!(v.iter().all(|v| v.contains("builtin:Math")), "{v:?}");
     assert!(none_proven(&at(&pf, "all", true)) || at(&pf, "all", true).is_empty());
 }
 
-/// Interpreted code can name `Math` and write any member.
+/// P-EVAL and DEC 250 widened (owner 2026-11-29): interpreted code writes no
+/// builtin member, so the read stays the namespace member.
 #[test]
 fn c6_interpreted_code() {
     let pf = one("eval(process.argv[2]);\nconst cos = Math.cos;\nconsole.log(cos(1));\n");
-    assert!(none_proven(&at(&pf, "cos", false)));
+    let v = at(&pf, "cos", false);
+    assert!(all(&v, "NativeMember"), "{v:?}");
+    assert!(v.iter().all(|v| v.contains("builtin:Math")), "{v:?}");
 }
 
 /// The namespace mixed with a program object: two receivers, no claim.
@@ -146,5 +151,13 @@ fn c8_call_on_function_or_object() {
         "const f: any = process.argv[2] ? Array.prototype.slice : { call: () => 1 };\n\
          console.log(f.call([1, 2]));\n",
     );
-    assert!(none_proven(&at(&pf, "call", true)));
+    // `.call` on a builtin function or on a program object: one arm per
+    // receiver kind (PerKind), the builtin one named; nothing is a No.
+    let v = at(&pf, "call", true);
+    assert!(
+        v.len() == 1
+            && v[0].starts_with("PerKind [")
+            && v[0].contains("builtin-fn:Array.prototype.slice"),
+        "{v:?}"
+    );
 }

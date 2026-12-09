@@ -102,6 +102,7 @@ pub(crate) unsafe fn gc_element_slot_range(
 #[inline]
 pub(crate) unsafe fn note_array_slot(arr: *mut ArrayHeader, index: usize, value_bits: u64) {
     let value_bits = canonicalize_array_numeric_store_bits(arr, value_bits);
+    crate::gc::satb_pre_store(array_elements_ptr(arr).add(index) as *const u64);
     // GC_STORE_AUDIT(BARRIERED): shared helper notes layout and emits the array slot barrier below.
     std::ptr::write(array_elements_ptr(arr).add(index), value_bits);
     super::ek_note_slot(arr, index, value_bits);
@@ -133,6 +134,7 @@ pub(crate) unsafe fn note_array_slot_resolved_flags(
     let mut value_bits = value.to_bits();
     let slot_ptr = array_elements_ptr(arr).add(index);
     let old_bits = std::ptr::read(slot_ptr);
+    crate::gc::satb_pre_store(slot_ptr as *const u64);
     // GC_STORE_AUDIT(BARRIERED): resolved-flags helper notes layout and emits the array slot barrier below.
     std::ptr::write(slot_ptr, value_bits);
     super::ek_note_slot(arr, index, value_bits);
@@ -166,6 +168,7 @@ pub(crate) unsafe fn store_array_slot_resolved(
 ) -> u64 {
     let value = canonicalize_array_numeric_store_value_from_flags(flags, value);
     let value_bits = value.to_bits();
+    crate::gc::satb_pre_store(array_elements_ptr(arr).add(index) as *const u64);
     // GC_STORE_AUDIT(BARRIERED): the layout note and resolved slot barrier
     // below cover this resolved-head slot write.
     std::ptr::write(array_elements_ptr(arr).add(index), value_bits);
@@ -433,7 +436,7 @@ pub(crate) unsafe fn finish_array_dense_move_layout(
 
     if moved_count != 0 && moved_src != moved_dst.cast_const() && !pointer_free {
         let copied_bytes = moved_count * std::mem::size_of::<u64>();
-        if !crate::gc::relocate_moved_old_object_dirty_pages(
+        if !crate::gc::relocate_moved_old_object_remembered_slots(
             arr as usize,
             moved_src as usize,
             moved_dst as usize,

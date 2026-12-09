@@ -12,7 +12,7 @@ fn run_until(state: &mut GcCycleState, target: GcCyclePhase) {
 
 #[test]
 fn numbers_to_tagged_during_incremental_mark() {
-    let _gc = CopyingNurseryTestGuard::new(1);
+    let _gc = CopyingNurseryTestGuard::new(2);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let (array, slots) = unsafe { alloc_old_test_array(8) };
     unsafe {
@@ -20,6 +20,9 @@ fn numbers_to_tagged_during_incremental_mark() {
     }
     js_shadow_slot_set(0, ptr_bits(array as usize));
     let child = crate::string::js_string_from_bytes(b"incremental-child".as_ptr(), 17) as usize;
+    // GCCONC slice 3: what the mutator stores after the snapshot was reachable
+    // at it; the child is a stack root until the store.
+    js_shadow_slot_set(1, string_bits(child));
     let mut state = GcCycleState::new_full(GcTriggerSnapshot {
         kind: GcTriggerKind::Manual,
         steps_before: Some(GcStepSnapshot::current()),
@@ -28,6 +31,7 @@ fn numbers_to_tagged_during_incremental_mark() {
     // the production budgeted policy, including its late-store repair.
     state.set_progress_kind(GcProgressKind::NormalIncremental);
     run_until(&mut state, GcCyclePhase::BlockPersistence);
+    let child = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
     assert!(
         incremental_mark_barrier_active(),
         "this must be a live incremental mark"
@@ -35,7 +39,7 @@ fn numbers_to_tagged_during_incremental_mark() {
     unsafe {
         let owner_header = header_from_user_ptr(array.cast());
         assert_ne!(
-            (*owner_header).gc_flags & GC_FLAG_MARKED,
+            u8::from(crate::gc::mark_state::is_marked(owner_header)),
             0,
             "NUMBERS parent must already have been marked"
         );
@@ -44,8 +48,6 @@ fn numbers_to_tagged_during_incremental_mark() {
             0,
             "its earlier slice skipped the payload"
         );
-        // Keep the subject white even if recent-block persistence marked its block.
-        (*header_from_user_ptr(child as *const u8)).gc_flags &= !GC_FLAG_MARKED;
     }
     runtime_store_jsvalue_slot(
         array as usize,
@@ -53,12 +55,8 @@ fn numbers_to_tagged_during_incremental_mark() {
         1,
         string_bits(child),
     );
+    js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
     unsafe {
-        assert_ne!(
-            (*header_from_user_ptr(child as *const u8)).gc_flags & GC_FLAG_MARKED,
-            0,
-            "the child shade must cover a newly installed edge"
-        );
         assert_eq!(
             (*header_from_user_ptr(array.cast()))._reserved & GC_LAYOUT_STATE_MASK,
             GC_LAYOUT_UNKNOWN

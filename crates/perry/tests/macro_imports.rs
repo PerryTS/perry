@@ -449,3 +449,37 @@ fn graph_refinement_executes_build_time_code_once_per_compilation() {
     assert!(run.status.success(), "{}", diagnostics(&run));
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "2 1 1");
 }
+
+/// A collect-only compile still expands macros, and its runner child is a
+/// program the parent executes: the parent's PERRY_COLLECT_ONLY must not stop
+/// the child before it links.
+#[test]
+fn collect_only_parent_still_links_and_runs_the_macro_runner() {
+    let source = tempdir().unwrap();
+    let binaries = tempdir().unwrap();
+    fs::write(
+        source.path().join("main.ts"),
+        "import { seven } from './macro.ts' with { type: 'macro' };\nconsole.log(seven());\n",
+    )
+    .unwrap();
+    fs::write(
+        source.path().join("macro.ts"),
+        "export function seven() { return 7; }\n",
+    )
+    .unwrap();
+    let compiled = Command::new(env!("CARGO_BIN_EXE_perry"))
+        .args(["compile", "--no-codegen", "--no-cache"])
+        .arg("--cache-dir")
+        .arg(source.path().join("objects"))
+        .arg(source.path().join("main.ts"))
+        .arg("-o")
+        .arg(binaries.path().join("program"))
+        .env("PERRY_COLLECT_ONLY", "1")
+        .env_remove("PERRY_SOURCE_ROOT")
+        .env_remove("PERRY_SOURCE_ROOT_TARGET")
+        .env_remove("PERRY_FACTS_ONLY")
+        .env_remove("PERRY_FACTS_DUMP")
+        .output()
+        .unwrap();
+    assert!(compiled.status.success(), "{}", diagnostics(&compiled));
+}

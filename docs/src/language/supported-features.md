@@ -119,6 +119,12 @@ Perry compiles async functions to a state machine driven by its own event loop (
 
 ## Map and Set
 
+The Set methods `union`, `intersection`, `difference`, `symmetricDifference`,
+`isSubsetOf`, `isSupersetOf` and `isDisjointFrom` accept a set-like object
+with a numeric size and callable `has` and `keys` properties. A Map qualifies
+because its `keys()` iterator yields the keys used by `has()`. The four
+methods that return a Set use the method's own realm.
+
 ```typescript
 {{#include ../../examples/language/supported_features.ts:map-set}}
 ```

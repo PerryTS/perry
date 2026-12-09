@@ -14,8 +14,8 @@ fn wrap(ym: PlainYearMonth) -> f64 {
 }
 
 /// `new Temporal.PlainYearMonth(year, month, calendar?, referenceDay?)`.
-pub fn construct(args: &[f64]) -> f64 {
-    dispatch::require_construct(TYPE_NAME);
+pub fn construct(closure: *const crate::closure::ClosureHeader, args: &[f64]) -> f64 {
+    dispatch::require_construct(closure, TYPE_NAME);
     // Spec order: `ToIntegerWithTruncation(year)`, `…(month)`,
     // `ToTemporalCalendarIdentifier(calendar)`, then the reference ISO day
     // (defaults to 1). Real `ToNumber` observes `valueOf` and rejects

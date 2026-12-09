@@ -1,5 +1,5 @@
 //! Static runtime-record allocation through the shared descriptor ABI.
-use crate::{JsValue, ObjectHeader, TransientRootedAddr};
+use crate::{JsValue, ObjectHeader, TransientRootScope, TransientRootedAddr};
 
 /// Opaque address of a runtime-owned layout declaration.
 #[repr(C)]
@@ -9,7 +9,6 @@ pub struct RuntimeLayout {
 
 unsafe extern "C" {
     fn perry_runtime_image_result(handle: i64, width: f64, height: f64) -> i64;
-    fn perry_alloc_runtime_record(desc: *const RuntimeLayout) -> *mut ObjectHeader;
 }
 
 /// A runtime layout's descriptor, emitted by the compiler into each program
@@ -47,6 +46,31 @@ macro_rules! runtime_layout_refs {
                 ".weak perry_runtime_layout_", stringify!($name),
                 "\n.hidden perry_runtime_layout_", stringify!($name)
             ));
+            /// This constructor exists only while the layout permits raw record initialization.
+            #[inline]
+            pub fn alloc_record() -> *mut crate::ObjectHeader {
+                #[cfg(feature = "runtime-link")]
+                {
+                    crate::_perry_runtime_link::object::runtime_layouts::$name::alloc_record().cast()
+                }
+                #[cfg(not(feature = "runtime-link"))]
+                unsafe {
+                    unsafe extern "C" {
+                        #[link_name = concat!("perry_alloc_record_", stringify!($name))]
+                        fn allocate() -> *mut crate::ObjectHeader;
+                    }
+                    allocate()
+                }
+            }
+
+            /// Keep the record live while its field expressions allocate.
+            pub fn rooted_record(roots: &crate::TransientRootScope) -> super::UntypedRecord<'_> {
+                super::UntypedRecord {
+                    object: roots.root_addr(alloc_record() as i64),
+                    _scope: std::marker::PhantomData,
+                }
+            }
+
             /// The descriptor of this layout for a birth.
             #[inline(always)]
             pub fn desc() -> *const super::RuntimeLayout {
@@ -76,13 +100,11 @@ fn undefined_runtime_layout(name: &'static str) -> ! {
 runtime_layout_refs!(
     RECORD_V026,
     RECORD_F0_0,
-    RECORD_F3_0,
     RECORD_F6_0,
     RECORD_F7_0,
     RECORD_F13_0,
     RECORD_F17_0,
     RECORD_F20_0,
-    RECORD_F28_0,
     RECORD_F29_0,
     RECORD_F30_0,
     RECORD_F31_0,
@@ -140,21 +162,23 @@ runtime_layout_refs!(
     RECORD_Q468_3,
 );
 
-/// Allocate the declared record with every property present.
-///
-/// # Safety
-/// `desc` names one of this binary's registered runtime declarations.
-pub unsafe fn alloc_runtime_record(desc: *const RuntimeLayout) -> *mut ObjectHeader {
-    unsafe { perry_alloc_runtime_record(desc) }
+/// A fresh record whose declaration admits numeric field initialization.
+/// Only a layout-generated constructor can produce this root.
+pub struct UntypedRecord<'scope> {
+    object: TransientRootedAddr,
+    _scope: std::marker::PhantomData<&'scope TransientRootScope>,
 }
 
-/// Initialize a declared record slot after a value expression's allocations.
-///
-/// # Safety
-/// `object` is a raw-address root for a fresh fixed record with this slot.
-pub unsafe fn init_runtime_field(object: &TransientRootedAddr, slot: u32, value: JsValue) {
-    unsafe {
-        crate::js_object_set_field(object.get() as *mut ObjectHeader, slot, value);
+impl UntypedRecord<'_> {
+    /// Read the current address after any intervening collection.
+    pub fn get(&self) -> i64 {
+        self.object.get()
+    }
+
+    /// # Safety
+    /// The slot must belong to this record and the value must be live.
+    pub unsafe fn set(&self, slot: u32, value: JsValue) {
+        unsafe { crate::js_object_set_field(self.get() as *mut ObjectHeader, slot, value) };
     }
 }
 
@@ -166,7 +190,7 @@ mod tests {
     fn static_layout_ffi_record_imports_have_present_undefined_slots() {
         crate::_perry_runtime_link::gc::initialize_runtime_fixture();
         let roots = crate::TransientRootScope::enter();
-        let object = roots.root_addr(unsafe { alloc_runtime_record(RECORD_F17_0::desc()) } as i64);
+        let object = RECORD_F17_0::rooted_record(&roots);
         for slot in 0..5 {
             assert_eq!(
                 unsafe { crate::js_object_get_field(object.get() as *const ObjectHeader, slot) }
@@ -175,7 +199,7 @@ mod tests {
             );
         }
         unsafe {
-            init_runtime_field(&object, 0, crate::JsValue::from_number(17.0));
+            object.set(0, crate::JsValue::from_number(17.0));
         }
         assert_eq!(
             unsafe { crate::js_object_get_field(object.get() as *const ObjectHeader, 0) }.bits(),

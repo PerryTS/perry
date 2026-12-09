@@ -15,7 +15,8 @@ use crate::array::{
     js_array_alloc, js_array_get_f64, js_array_length, js_array_push_f64, ArrayHeader,
 };
 use crate::object::{
-    js_object_alloc_with_shape, js_object_get_field_by_name, js_object_set_field, ObjectHeader,
+    js_object_alloc, js_object_alloc_with_shape, js_object_get_field, js_object_set_field,
+    shaped_symbols::define_internal_slot, ObjectHeader,
 };
 use crate::value::{
     js_nanbox_get_pointer, JSValue, BIGINT_TAG, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK,
@@ -24,21 +25,24 @@ use std::cell::RefCell;
 
 pub(crate) mod operations;
 /// #7900: weak-to-strong READ barrier. See the module for the full argument.
-mod read_barrier;
+pub(crate) mod read_barrier;
 pub(crate) mod storage;
 pub use operations::{js_weakmap_delete, js_weakmap_get, js_weakmap_has, js_weakmap_set};
+/// Weak holders (WeakRef, finalization record and registry) on a host heap.
+#[cfg(feature = "external-gc")]
+pub(crate) mod host_holders;
 pub(crate) mod sliced;
 #[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(test)]
 mod trace_slot_tests;
+#[cfg(test)]
+mod weak_holder_slot_tests;
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
 
-const WEAKREF_SHAPE_ID: u32 = 0x7FFF_FE10;
-const FINREG_SHAPE_ID: u32 = 0x7FFF_FE11;
 const FINREG_RECORD_SHAPE_ID: u32 = 0x7FFF_FE14;
 /// Instance ids of `WeakRef` / `FinalizationRegistry`. They double as the ids
 /// `x instanceof WeakRef` compiles to (perry-codegen/src/expr/instance_misc1.rs),
@@ -48,9 +52,19 @@ pub const CLASS_ID_WEAKREF: u32 = 0xFFFF_0064;
 pub const CLASS_ID_FINALIZATION_REGISTRY: u32 = 0xFFFF_0065;
 pub const CLASS_ID_FINALIZATION_RECORD: u32 = 0xFFFF_002B;
 
+// Internal slots (ECMA-262 26.1.3 [[WeakRefTarget]], 26.2.3
+// [[CleanupCallback]] / [[Cells]]) are entries of the object's own layout
+// under PRIVATE runtime-symbol keys, the representation of every runtime
+// internal slot (`[[NativePayload]]`): a private entry is never a property,
+// so no property operation (keys, for-in, JSON, [[Get]], getOwnPropertyNames
+// / Symbols, copy, clone) sees it, while the layout keeps its storage slot. A
+// WeakRef and a FinalizationRegistry therefore own no property, as the
+// whole-program model assumes. They are the first keys of a newborn, so their
+// storage slots are the inline fields below, which the GC weak pass reads.
 const WEAKREF_TARGET_FIELD: usize = 0;
 const FINREG_CALLBACK_FIELD: usize = 0;
 const FINREG_ENTRIES_FIELD: usize = 1;
+
 const FINREG_RECORD_TARGET_FIELD: usize = 0;
 const FINREG_RECORD_TOKEN_FIELD: usize = 1;
 const FINREG_RECORD_HELD_FIELD: usize = 2;
@@ -98,6 +112,10 @@ pub(crate) fn weak_target_holders_allocated() -> bool {
 /// Register a freshly-allocated weak-target holder by its `ObjectHeader` user
 /// address (called at WeakRef / FinalizationRegistry allocation sites).
 fn weak_holder_register(holder: *const ObjectHeader) {
+    #[cfg(feature = "external-gc")]
+    if crate::gc::host_active() {
+        return;
+    }
     WEAK_HOLDERS.with(|holders| {
         holders.borrow_mut().insert(holder as usize);
     });
@@ -171,6 +189,12 @@ fn weakref_type_error(message: &str) -> ! {
 
 #[inline]
 pub(crate) fn is_valid_weak_target(value: f64) -> bool {
+    // A host that clears weak entries admits only keys its weak pass can
+    // classify: a host-owned cell or an immortal non-Symbol.for symbol.
+    #[cfg(feature = "external-gc")]
+    if crate::gc::host_weak_collections_enabled() {
+        return crate::gc::host_weak_key_is_valid(value.to_bits());
+    }
     // Every pointer identity is weakly holdable except a registered Symbol.
     // Class references need their registry proof only in the immediate lane.
     let bits = value.to_bits();
@@ -295,7 +319,7 @@ unsafe fn object_value_to_array(
 
 #[inline]
 unsafe fn header_is_live(header: *mut crate::gc::GcHeader) -> bool {
-    (*header).gc_flags & (crate::gc::GC_FLAG_MARKED | crate::gc::GC_FLAG_PINNED) != 0
+    crate::gc::mark_state::is_marked_or_pinned(header)
 }
 
 pub(crate) fn weak_target_should_clear(
@@ -438,8 +462,26 @@ unsafe fn is_weak_branded_target_trace_slot(
     }
 }
 
-/// Allocate a `WeakRef` wrapper object. The target is stored in a normal object
-/// field for relocation, but GC mark/remembered-set scans skip that field.
+/// Link the newborn weak holder `obj` to its realm's intrinsic prototype
+/// `proto` (%WeakRef.prototype% / %FinalizationRegistry.prototype%), as
+/// OrdinaryCreateFromConstructor does. The link is a recorded prototype word
+/// on the shape, so [[Get]], [[HasProperty]] and getPrototypeOf all walk the
+/// same chain: an instance linked only through its class id resolved an
+/// inherited `Object.prototype.toString` in [[HasProperty]] but not in
+/// [[Get]], and OrdinaryToPrimitive threw.
+fn link_realm_prototype(obj: &crate::gc::RuntimeHandle<'_>, proto: &crate::gc::RuntimeHandle<'_>) {
+    obj.with_mut_ptr::<ObjectHeader, _>(|ptr| {
+        crate::object::prototype_chain::object_link_class_default_prototype(
+            ptr as usize,
+            proto.get_nanbox_u64(),
+        )
+    });
+}
+
+/// Allocate a `WeakRef` wrapper object. The target is the internal slot
+/// [[WeakRefTarget]], storage slot `WEAKREF_TARGET_FIELD`: an inline field for
+/// relocation, which GC mark/remembered-set scans skip
+/// (`is_weak_branded_target_trace_slot`).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_weakref_new(target: f64) -> *mut ObjectHeader {
     if !is_valid_weak_target(target) {
@@ -448,19 +490,25 @@ pub extern "C" fn js_weakref_new(target: f64) -> *mut ObjectHeader {
 
     let scope = crate::gc::RuntimeHandleScope::new();
     let target_handle = scope.root_nanbox_f64(target);
-    let packed = b"__perry_wr_target\0";
-    let obj = js_object_alloc_with_shape(WEAKREF_SHAPE_ID, 1, packed.as_ptr(), packed.len() as u32);
-    js_object_set_field(
-        obj,
-        WEAKREF_TARGET_FIELD as u32,
-        JSValue::from_bits(target_handle.get_nanbox_u64()),
-    );
-    unsafe {
-        (*obj).class_id = CLASS_ID_WEAKREF;
-        crate::object::shapes::restamp_object_proto_id(obj);
-    }
-    weak_holder_register(obj);
-    obj
+    let proto = scope.root_nanbox_f64(crate::object::builtin_prototype_value("WeakRef"));
+    let obj = scope.root_raw_mut_ptr(js_object_alloc(CLASS_ID_WEAKREF, 0));
+    obj.with_mut_ptr::<ObjectHeader, _>(|obj| unsafe {
+        define_internal_slot(
+            obj,
+            &crate::object::runtime_layouts::NP_SYMBOL_WEAK_REF_TARGET,
+            target_handle.get_nanbox_u64(),
+        );
+    });
+    link_realm_prototype(&obj, &proto);
+    obj.with_mut_ptr::<ObjectHeader, _>(|obj| unsafe {
+        debug_assert_eq!(
+            object_field_bits(obj, WEAKREF_TARGET_FIELD),
+            target_handle.get_nanbox_u64(),
+            "[[WeakRefTarget]] is the first storage slot"
+        );
+    });
+    obj.with_mut_ptr(|obj| weak_holder_register(obj));
+    obj.with_mut_ptr(|obj| obj)
 }
 
 /// Return the wrapped value, or `undefined` after the weak target has been
@@ -482,8 +530,7 @@ pub extern "C" fn js_weakref_deref(weakref: f64) -> f64 {
     if ptr.is_null() {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    let key_ptr = crate::string::js_string_from_bytes(b"__perry_wr_target".as_ptr(), 17);
-    let val = js_object_get_field_by_name(ptr, key_ptr);
+    let val = js_object_get_field(ptr, WEAKREF_TARGET_FIELD as u32);
     if val.is_undefined() {
         f64::from_bits(TAG_UNDEFINED)
     } else {
@@ -503,33 +550,39 @@ pub extern "C" fn js_finreg_new(callback: f64) -> *mut ObjectHeader {
 
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback_handle = scope.root_nanbox_f64(callback);
-    // #1766: sentinel-name internal slots so `(fr as any).callback` /
-    // `.entries` return `undefined` like Node.
-    let packed = b"__perry_fr_callback\0__perry_fr_entries\0";
-    let obj = scope.root_raw_mut_ptr(js_object_alloc_with_shape(
-        FINREG_SHAPE_ID,
-        2,
-        packed.as_ptr(),
-        packed.len() as u32,
+    // #1766: internal slots, so `(fr as any).callback` / `.entries` are
+    // `undefined` and the registry owns no property, like Node.
+    let proto = scope.root_nanbox_f64(crate::object::builtin_prototype_value(
+        "FinalizationRegistry",
     ));
-    obj.with_mut_ptr(|obj| {
-        js_object_set_field(
+    let entries = scope.root_nanbox_u64(JSValue::array_ptr(js_array_alloc(0)).bits());
+    let obj = scope.root_raw_mut_ptr(js_object_alloc(CLASS_ID_FINALIZATION_REGISTRY, 0));
+    obj.with_mut_ptr::<ObjectHeader, _>(|obj| unsafe {
+        define_internal_slot(
             obj,
-            FINREG_CALLBACK_FIELD as u32,
-            JSValue::from_bits(callback_handle.get_nanbox_u64()),
-        )
-    });
-    let entries_arr = js_array_alloc(0);
-    obj.with_mut_ptr(|obj| {
-        js_object_set_field(
-            obj,
-            FINREG_ENTRIES_FIELD as u32,
-            JSValue::array_ptr(entries_arr),
-        )
+            &crate::object::runtime_layouts::NP_SYMBOL_CLEANUP_CALLBACK,
+            callback_handle.get_nanbox_u64(),
+        );
     });
     obj.with_mut_ptr::<ObjectHeader, _>(|obj| unsafe {
-        (*obj).class_id = CLASS_ID_FINALIZATION_REGISTRY;
-        crate::object::shapes::restamp_object_proto_id(obj);
+        define_internal_slot(
+            obj,
+            &crate::object::runtime_layouts::NP_SYMBOL_FINALIZATION_CELLS,
+            entries.get_nanbox_u64(),
+        );
+    });
+    link_realm_prototype(&obj, &proto);
+    obj.with_mut_ptr::<ObjectHeader, _>(|obj| unsafe {
+        debug_assert_eq!(
+            object_field_bits(obj, FINREG_CALLBACK_FIELD),
+            callback_handle.get_nanbox_u64(),
+            "[[CleanupCallback]] is the first storage slot"
+        );
+        debug_assert_eq!(
+            object_field_bits(obj, FINREG_ENTRIES_FIELD),
+            entries.get_nanbox_u64(),
+            "[[Cells]] is the second storage slot"
+        );
     });
     // #6182: the FinalizationRegistry itself is the registered holder (not its
     // per-`register()` records). The copied-minor weak pass dispatches on
@@ -541,6 +594,19 @@ pub extern "C" fn js_finreg_new(callback: f64) -> *mut ObjectHeader {
     // cheap no-op) and is pruned when it dies.
     obj.with_mut_ptr(|obj| weak_holder_register(obj));
     obj.with_mut_ptr(|obj| obj)
+}
+
+/// The registry's [[Cells]] list: the entries array in its internal slot,
+/// storage slot `FINREG_ENTRIES_FIELD` (null when the slot holds no array).
+///
+/// `registry` is a live `CLASS_ID_FINALIZATION_REGISTRY` object (brand-checked
+/// by the caller). Does not collect.
+fn finreg_entries_array(registry: *mut ObjectHeader) -> *mut ArrayHeader {
+    let entries = js_object_get_field(registry, FINREG_ENTRIES_FIELD as u32);
+    if !entries.is_pointer() {
+        return std::ptr::null_mut();
+    }
+    (entries.bits() & 0x0000_FFFF_FFFF_FFFF) as *mut ArrayHeader
 }
 
 fn js_finreg_record_new(target: f64, held: f64, token: f64) -> *mut ObjectHeader {
@@ -625,13 +691,8 @@ pub extern "C" fn js_finreg_register(registry: f64, target: f64, held: f64, toke
     );
     let record_val = f64::from_bits(JSValue::pointer(record as *const u8).bits());
     let record_handle = scope.root_nanbox_f64(record_val);
-    // #7341: `js_string_from_bytes` allocates; pair it with the registry re-read
-    // so the pre-collection `reg_ptr` is never nameable.
-    let (entries_key, reg_nanbox) = registry_handle
-        .across_nanbox(|| crate::string::js_string_from_bytes(b"__perry_fr_entries".as_ptr(), 18));
-    let reg_ptr = js_nanbox_get_pointer(reg_nanbox) as *mut ObjectHeader;
-    let entries_val = js_object_get_field_by_name(reg_ptr, entries_key);
-    let entries_ptr = (entries_val.bits() & 0x0000_FFFF_FFFF_FFFF) as *mut ArrayHeader;
+    let reg_ptr = js_nanbox_get_pointer(registry_handle.get_nanbox_f64()) as *mut ObjectHeader;
+    let entries_ptr = finreg_entries_array(reg_ptr);
     if entries_ptr.is_null() {
         return f64::from_bits(TAG_UNDEFINED);
     }
@@ -668,23 +729,17 @@ pub extern "C" fn js_finreg_unregister(registry: f64, token: f64) -> f64 {
     if reg_ptr.is_null() {
         return f64::from_bits(TAG_FALSE);
     }
-    let entries_key = crate::string::js_string_from_bytes(b"__perry_fr_entries".as_ptr(), 18);
-    let entries_val = js_object_get_field_by_name(reg_ptr, entries_key);
-    let entries_ptr = (entries_val.bits() & 0x0000_FFFF_FFFF_FFFF) as *mut ArrayHeader;
+    let entries_ptr = finreg_entries_array(reg_ptr);
     if entries_ptr.is_null() {
         return f64::from_bits(TAG_FALSE);
     }
     let len = js_array_length(entries_ptr) as usize;
     let mut found = false;
-    // Rebuild the entries array without matching records.
+    // Rebuild the entries array without matching records. The allocation may
+    // collect: re-read the registry and its entries from the handle.
     let new_arr_handle = scope.root_raw_mut_ptr(js_array_alloc(len as u32));
-    // #7341: `js_string_from_bytes` allocates; pair it with the registry re-read
-    // so the pre-collection `reg_ptr` is never nameable.
-    let (entries_key, reg_nanbox) = registry_handle
-        .across_nanbox(|| crate::string::js_string_from_bytes(b"__perry_fr_entries".as_ptr(), 18));
-    let reg_ptr = js_nanbox_get_pointer(reg_nanbox) as *mut ObjectHeader;
-    let entries_val = js_object_get_field_by_name(reg_ptr, entries_key);
-    let entries_ptr = (entries_val.bits() & 0x0000_FFFF_FFFF_FFFF) as *mut ArrayHeader;
+    let reg_ptr = js_nanbox_get_pointer(registry_handle.get_nanbox_f64()) as *mut ObjectHeader;
+    let entries_ptr = finreg_entries_array(reg_ptr);
     if entries_ptr.is_null() {
         return f64::from_bits(TAG_FALSE);
     }
@@ -1355,23 +1410,15 @@ fn remove_finalization_record_from_registry(registry: f64, record: f64) -> bool 
     if reg_ptr.is_null() {
         return false;
     }
-    let (entries_key, registry) = registry_handle
-        .across_nanbox(|| crate::string::js_string_from_bytes(b"__perry_fr_entries".as_ptr(), 18));
-    let reg_ptr = js_nanbox_get_pointer(registry) as *mut ObjectHeader;
-    let entries_val = js_object_get_field_by_name(reg_ptr, entries_key);
-    let entries_ptr = (entries_val.bits() & 0x0000_FFFF_FFFF_FFFF) as *mut ArrayHeader;
+    let entries_ptr = finreg_entries_array(reg_ptr);
     if entries_ptr.is_null() {
         return false;
     }
     let len = js_array_length(entries_ptr) as usize;
+    // The allocation may collect: re-read the registry and its entries.
     let new_arr_handle = scope.root_raw_mut_ptr(js_array_alloc(len as u32));
-    // #7341: `js_string_from_bytes` allocates; pair it with the registry re-read
-    // so the pre-collection `reg_ptr` is never nameable.
-    let (entries_key, reg_nanbox) = registry_handle
-        .across_nanbox(|| crate::string::js_string_from_bytes(b"__perry_fr_entries".as_ptr(), 18));
-    let reg_ptr = js_nanbox_get_pointer(reg_nanbox) as *mut ObjectHeader;
-    let entries_val = js_object_get_field_by_name(reg_ptr, entries_key);
-    let entries_ptr = (entries_val.bits() & 0x0000_FFFF_FFFF_FFFF) as *mut ArrayHeader;
+    let reg_ptr = js_nanbox_get_pointer(registry_handle.get_nanbox_f64()) as *mut ObjectHeader;
+    let entries_ptr = finreg_entries_array(reg_ptr);
     if entries_ptr.is_null() {
         return false;
     }
@@ -1418,11 +1465,23 @@ fn remove_finalization_record_from_registry(registry: f64, record: f64) -> bool 
 // `globalValue(() => new WeakMap())`) and dispatch .has/.get/.set/.delete/
 // .add through to these helpers. 0x27/0x28 are the next free slots after
 // CLASS_ID_BLOB (0x26). Issue #1757/#1758.
+/// Weak storage cells exist on a host heap only when the host clears them
+/// (version 3); refuse at construction rather than at the first entry.
+#[cfg(feature = "external-gc")]
+pub(crate) fn require_host_weak_collections() {
+    assert!(
+        !crate::gc::host_active() || crate::gc::host_weak_collections_enabled(),
+        "external-GC foundation: weak semantics require a host weak/ephemeron adapter"
+    );
+}
+
 pub const CLASS_ID_WEAKMAP: u32 = 0xFFFF_0027;
 pub const CLASS_ID_WEAKSET: u32 = 0xFFFF_0028;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_weakmap_new() -> *mut ObjectHeader {
+    #[cfg(feature = "external-gc")]
+    require_host_weak_collections();
     crate::object::object_alloc_branded(CLASS_ID_WEAKMAP)
 }
 
@@ -1539,6 +1598,8 @@ fn throw_invalid_weakset_value() -> ! {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_weakset_new() -> *mut ObjectHeader {
+    #[cfg(feature = "external-gc")]
+    require_host_weak_collections();
     crate::object::object_alloc_branded(CLASS_ID_WEAKSET)
 }
 

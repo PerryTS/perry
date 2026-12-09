@@ -1,0 +1,1 @@
+- - host surface: a host-surface-v1 manifest declares WebIDL legacy platform object indexed and named properties (`indexed` / `named` on `I.instance`); wpfacts models their getters, setters and deleters ([[Get]] incl. `coll[0]`, [[Set]], [[Delete]], own keys for Object.values / for-in / JSON), so `getElementsByClassName(..)[0].x` is a read of an Element, not a throw.

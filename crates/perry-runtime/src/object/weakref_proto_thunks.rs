@@ -297,7 +297,7 @@ pub(super) fn install_weakref_proto_methods(
             ipm(
                 proto_obj,
                 "deref",
-                crate::fn_info!(#[realm(WeakRef.prototype.deref)] export crate::object::weakref_proto_thunks::weakref_proto_deref_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+                crate::fn_info!(#[realm(WeakRef.prototype.deref, effects = { returns(islot(this, target)); returns(prim(undefined)) })] export crate::object::weakref_proto_thunks::weakref_proto_deref_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
                 0,
             );
         }

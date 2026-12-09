@@ -117,6 +117,7 @@ _CODEGEN_SRC = "crates/perry-codegen/src/"
 _CODEGEN_SUITES = [
     "app_window_config_options",
     "argless_builtin_extra_args",
+    "async_step_lexical_this",
     "class_field_store_pointer_test",
     "computed_method_entry_info",
     "class_keys_gc_root",

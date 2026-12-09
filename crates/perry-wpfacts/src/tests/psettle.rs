@@ -34,7 +34,10 @@ fn counts(src: &str) -> (usize, usize, usize) {
         .filter(|t| match t {
             TokKind::Obj(tm, _) => matches!(
                 m.tmpls[*tm as usize].kind,
-                TmplKind::BObj { what: "Promise", .. }
+                TmplKind::BObj {
+                    what: "Promise",
+                    ..
+                }
             ),
             _ => false,
         })

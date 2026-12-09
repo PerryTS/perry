@@ -128,6 +128,52 @@ impl ShapeRecord {
         steps.delete[position as usize].store(target.0, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// The weak fill-last edge for key position `position`
+    /// (`ShapeSteps::fill_last`), or 0 when none was written.
+    #[inline]
+    pub(in super::super) fn fill_last_target(&self, position: u32) -> LayoutWord {
+        if !self.has_boxed_extras() {
+            return LayoutWord(0);
+        }
+        // SAFETY: this live record owns the extension.
+        let extras = unsafe { &*(self.extras as usize as *const ShapeExtras) };
+        LayoutWord(
+            extras
+                .steps
+                .as_ref()
+                .and_then(|t| t.fill_last.get(position as usize))
+                .map_or(0, |w| w.load(std::sync::atomic::Ordering::Relaxed)),
+        )
+    }
+
+    /// Write the weak fill-last edge for key position `position` of this
+    /// `count`-key shape. Cold: the first out-of-order fill of that key from
+    /// this shape. As [`Self::note_delete_target`].
+    #[cold]
+    #[inline(never)]
+    pub(in super::super) fn note_fill_last_target(
+        &mut self,
+        position: u32,
+        count: u32,
+        target: LayoutWord,
+    ) {
+        debug_assert!(position < count);
+        if !self.has_boxed_extras() {
+            let parent = self.rollback_parent();
+            self.extras = new_extras(&[], &[]);
+            self.note_rollback_parent(parent);
+        }
+        // SAFETY: this live record owns the extension.
+        let extras = unsafe { &mut *(self.extras as usize as *mut ShapeExtras) };
+        let steps = extras.steps.get_or_insert_with(Box::default);
+        if steps.fill_last.is_empty() {
+            steps.fill_last = (0..count)
+                .map(|_| std::sync::atomic::AtomicU32::new(0))
+                .collect();
+        }
+        steps.fill_last[position as usize].store(target.0, std::sync::atomic::Ordering::Relaxed);
+    }
+
     pub(in super::super) fn integrity_target(&self, level: usize) -> LayoutWord {
         if !self.has_boxed_extras() {
             return LayoutWord(0);

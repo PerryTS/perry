@@ -73,12 +73,42 @@ fn a_spread_of_an_own_keys_array_copies_its_values() {
     assert!(verdicts("Object.keys(obj)", "{ a: obj, ...src }").1);
 }
 
-/// Sabotage twin: an Error's own properties are not in the model (nor a
-/// URLSearchParams object's): the copy stays ⊤.
+/// Sabotage twin: a URLSearchParams object's own properties are not in the
+/// model: the copy stays ⊤.
 #[test]
 fn a_spread_of_an_unmodelled_builtin_object_stays_unproven() {
-    assert!(!verdicts("new Error(\"e\")", "{ a: obj, ...src }").1);
+    assert!(!verdicts("new URLSearchParams()", "{ a: obj, ...src }").1);
     assert!(!verdicts("new URLSearchParams()", "Object.assign({ a: obj }, src)").1);
+}
+
+/// Rule ERR-OWN: an Error's `message`, `stack`, `cause` and `errors` are
+/// non-enumerable own properties (ECMA-262 20.5.1.1, 20.5.8.1, 20.5.7.1.1):
+/// a copy of it reads what the program stored on it, so nothing is called
+/// with `obj` (react-dom-server's setState queue `assign(state, partial)`).
+#[test]
+fn red_accregion4_a_spread_of_an_error_copies_its_stores_only() {
+    for e in [
+        "new Error(\"e\")",
+        "new TypeError(\"e\", { cause: obj })",
+        "Error(\"e\")",
+        "new AggregateError([obj], \"e\")",
+    ] {
+        assert!(verdicts(e, "{ a: obj, ...src }").1, "{e} spread");
+        assert!(
+            verdicts(e, "Object.assign({ a: obj }, src)").1,
+            "{e} assign"
+        );
+    }
+}
+
+/// Twin: a program store on an Error is an own enumerable property and is
+/// copied: the host function stored under `cb` is called with `obj`.
+#[test]
+fn a_program_store_on_an_error_is_copied() {
+    let e =
+        "(() => { const e: any = new Error(\"e\"); e.cb = (x: any) => external(x); return e; })()";
+    assert!(!verdicts(e, "{ a: obj, ...src }").1);
+    assert!(!verdicts(e, "Object.assign({ a: obj }, src)").1);
 }
 
 /// A Date or a Map is born with no own property (ECMA-262 21.4.2.1,
@@ -110,10 +140,7 @@ fn a_spread_of_an_unknown_value_stays_unproven() {
 /// may store a function under `cb`: the copy carries that unknown value.
 #[test]
 fn json_data_handed_to_unknown_code_stays_unproven() {
-    let source = format!(
-        "((x: any) => {{ external(x); return x; }})({})",
-        json()
-    );
+    let source = format!("((x: any) => {{ external(x); return x; }})({})", json());
     assert!(!verdicts(&source, "{ a: obj, ...src }").1);
 }
 
@@ -157,16 +184,18 @@ fn a_computed_key_write_into_json_data_is_copied() {
     assert!(!verdicts_unseen(&source, "Object.assign({ a: obj }, src)").1);
 }
 
-/// Sabotage twin: a primitive method's container (`"ab".match("a")`, an
-/// undescribed result) is born with an empty any key; its strings come from
-/// the load rule, not its fields. The copy's `o[0]` is a String at run
-/// time, so `(o[0] || obj).len()` is no call of `V::len` only.
+/// Sabotage twin: a primitive method's container (the result of a Date
+/// method the model does not describe, `toLocaleDateString`) is born with
+/// an empty any key; its strings come from the load rule, not its fields.
+/// A copy through its fields would hold nothing under `o[0]` and prove
+/// `(o[0] || obj).len()` a call of `V::len` alone; the container stays
+/// unknown, so the call is not proven.
 #[test]
 fn a_spread_of_a_primitive_method_result_keeps_its_strings() {
     let src = r#"
 class V { k = 1; len() { return this.k; } }
 const obj = new V();
-const s: any = "ab".match("a");
+const s: any = new Date(0).toLocaleDateString();
 const o: any = { ...s };
 const v = o[0] || obj;
 console.log(v.len());
@@ -241,7 +270,10 @@ fn a_spread_of_error_or_a_host_namespace_stays_unproven() {
     for ns in ["Error", "process"] {
         assert!(!verdicts(ns, "{ a: obj, ...src }").1, "spread of {ns}");
     }
-    assert!(verdicts("console", "{ a: obj, ...src }").1, "spread of console");
+    assert!(
+        verdicts("console", "{ a: obj, ...src }").1,
+        "spread of console"
+    );
 }
 
 /// A function the realm gives a namespace or prototype has no enumerable

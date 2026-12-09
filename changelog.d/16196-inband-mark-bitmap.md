@@ -1,0 +1,1 @@
+- perf(runtime): old-generation marks live in an in-band bitmap at the head of each block, the heap census pass is gone, and a full collection frees wholly dead blocks without visiting their objects (fullpause -22.7% instructions, median gc() pause -20.9%; redC -15% peak RSS; string_build -8.5% instructions).

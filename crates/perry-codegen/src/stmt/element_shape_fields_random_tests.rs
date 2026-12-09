@@ -84,7 +84,8 @@ fn benchmark_affine() -> Expr {
 
 /// `const index = cursor;`
 fn cursor_alias() -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: ALIAS_ID,
         name: "index".to_string(),
@@ -96,7 +97,8 @@ fn cursor_alias() -> Stmt {
 
 /// `const index = i % n;`
 fn modulo_index() -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: ALIAS_ID,
         name: "index".to_string(),
@@ -142,7 +144,8 @@ fn access_module(body: Vec<Stmt>) -> Module {
         ],
         return_type: Type::Number,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: SUM2_ID,
                 name: "sum".to_string(),
@@ -150,7 +153,8 @@ fn access_module(body: Vec<Stmt>) -> Module {
                 mutable: true,
                 init: Some(Expr::Integer(0)),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: CURSOR_ID,
                 name: "cursor".to_string(),
@@ -158,7 +162,8 @@ fn access_module(body: Vec<Stmt>) -> Module {
                 mutable: true,
                 init: Some(Expr::Integer(0)),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: LIMIT2_ID,
                 name: "limit".to_string(),
@@ -172,7 +177,8 @@ fn access_module(body: Vec<Stmt>) -> Module {
                 }),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let { lexical: false,
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: COUNTER2_ID,
                     name: "i".to_string(),

@@ -18,6 +18,7 @@ pub(super) fn emit(
     target: &Option<String>,
     verbose: u8,
     wasm_host_lib_resolved: &Option<PathBuf>,
+    native_worker_image: bool,
 ) -> Result<()> {
     {
         let (runtime_symbols, runtime_never) =
@@ -51,6 +52,7 @@ pub(super) fn emit(
             stdlib_symbols.as_deref(),
             &registrations,
             runtime_never,
+            !native_worker_image,
             target.as_deref(),
         )?;
         let installer_path = object_output_dir.join("_perry_feature_installs.o");

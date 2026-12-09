@@ -22,18 +22,27 @@ impl Model {
                     self.with_b(|m| builtins::runtime_global_event(m, call));
                 }
                 for &t in toks {
+                    if self.past_work_bound() {
+                        return;
+                    }
                     self.prov_tok(pv, t);
                     self.call_tok(call, t, None);
                 }
             }
             Cons::CallThis { call, this } => {
                 for &t in toks {
+                    if self.past_work_bound() {
+                        return;
+                    }
                     self.prov_tok(pv, t);
                     self.call_tok(call, t, Some(this));
                 }
             }
             Cons::New { call } => {
                 for &t in toks {
+                    if self.past_work_bound() {
+                        return;
+                    }
                     self.prov_tok(pv, t);
                     self.construct(call, t);
                 }
@@ -86,12 +95,22 @@ impl Model {
                     self.with_native(call, |m, call| builtins::prim_method(m, prim, key, call));
                 }
                 for &t in toks {
+                    // BOUND1 R-WORK: one receiver's call charges its own
+                    // steps past the replay's one per token: the bound is
+                    // checked per receiver (WBOUND), as in every receiver
+                    // loop of a call rule.
+                    if self.past_work_bound() {
+                        return;
+                    }
                     self.prov_tok(pv, t);
                     self.method_on(t, key, call);
                 }
             }
             Cons::Chain { origin, key, act } => {
                 for &p in toks {
+                    if self.past_work_bound() {
+                        return;
+                    }
                     self.prov_tok(pv, p);
                     self.chain_step(n, origin, p, key, act);
                 }

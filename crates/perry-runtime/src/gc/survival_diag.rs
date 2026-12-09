@@ -119,8 +119,10 @@ impl SurvivalDiag {
         self.drain_origin = self.worklist_origin.get(i).copied();
     }
 
+    /// The drain emptied the worklist: its origins go with it.
     pub(super) fn end_drain(&mut self) {
         self.drain_origin = None;
+        self.worklist_origin.clear();
     }
 
     /// One object of `obj_type` and `bytes` was copied (or promoted).

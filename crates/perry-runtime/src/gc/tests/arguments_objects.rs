@@ -341,7 +341,7 @@ fn unreachable_arguments_and_mapped_cell_cycle_is_reclaimed() {
     );
     js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
     gc_collect_inner();
-    let live = build_valid_pointer_set();
+    let live = heap_objects();
     assert!(!live.contains(&(moved_args as usize)));
     assert!(!live.contains(&moved_cell));
 }
@@ -409,7 +409,7 @@ fn old_arguments_owner_keeps_young_mapped_cell_across_copying_minor() {
         moved_cell, cell as usize,
         "the minor must copy the young cell and rewrite the mapping element"
     );
-    assert!(build_valid_pointer_set().contains(&moved_cell));
+    assert!(heap_objects().contains(&moved_cell));
     assert_eq!(get(owner, "7").bits(), 8.0f64.to_bits());
     js_object_set_field_by_name(owner, key("7"), 9.0);
     assert_eq!(

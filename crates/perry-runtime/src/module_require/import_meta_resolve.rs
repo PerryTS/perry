@@ -169,7 +169,7 @@ pub extern "C" fn js_import_meta_resolve(specifier: f64, parent: f64, fallback: 
         base.pop();
     }
     if !base.is_absolute() {
-        base = std::env::current_dir().unwrap_or_default().join(base);
+        base = crate::agent_state::cwd().unwrap_or_default().join(base);
     }
     let resolved = if specifier.starts_with("file:") {
         file_or_directory(&decode_path(&specifier), 0)

@@ -47,15 +47,6 @@ fn word_token(word: f64) -> *mut AsyncBoxActivation {
     ((word as u64) & !TOKEN_BIT) as *mut AsyncBoxActivation
 }
 
-#[inline]
-fn pointer_bits<T>(pointer: *const T) -> u64 {
-    if pointer.is_null() {
-        crate::value::TAG_UNDEFINED
-    } else {
-        crate::value::JSValue::pointer(pointer.cast()).bits()
-    }
-}
-
 /// The awaited promise can carry the activation in its reaction slot.
 #[inline]
 pub(super) fn can_attach(promise: *mut Promise) -> bool {
@@ -162,9 +153,6 @@ pub(super) fn enqueue_resume(
         let step = (*promise).on_fulfilled;
         let next = (*promise).next;
         // The queue is a scanned root; the slot stops naming step/next below.
-        crate::gc::runtime_write_barrier_root_nanbox(pointer_bits(step));
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
-        crate::gc::runtime_write_barrier_root_nanbox(pointer_bits(next));
         // The queued job owns one token reference until its dispatch releases it.
         crate::r#box::retain_async_box_activation(token);
         queue.enqueue_promise_job(Task::AsyncStep(

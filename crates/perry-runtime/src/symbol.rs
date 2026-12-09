@@ -413,20 +413,18 @@ pub(crate) fn test_symbol_registry_probe_count() -> u64 {
 // still works.
 static INTL_FALLBACK_SYMBOL: Mutex<Option<usize>> = Mutex::new(None);
 
-/// Exact immortal symbols accepted by CanBeHeldWeakly on a host heap: the
-/// well-known symbols and %Intl%.[[FallbackSymbol]]. Symbol.for symbols are
-/// excluded (spec). An address-membership proof first; only a registered
-/// symbol's own payload is read.
+/// Immortal symbols accepted by CanBeHeldWeakly on a host heap. The caller
+/// has ruled out host ownership, so a symbol cell here is a process-lifetime
+/// one: the leaked symbol space (well-known symbols, %Intl%.[[FallbackSymbol]],
+/// the runtime symbols of `persistent_symbol`) or the realm image. Symbol.for
+/// symbols are excluded (spec: KeyForSymbol is not undefined), by their own
+/// header flag. An address-membership proof precedes the payload read.
 #[cfg(feature = "external-gc")]
 pub(crate) fn is_permanent_weak_symbol_key(ptr: usize) -> bool {
-    if ptr == 0
-        || SYMBOL_REGISTRY.lock().unwrap().as_ref()
-            .is_some_and(|symbols| symbols.values().any(|&value| value == ptr))
-    {
-        return false;
-    }
-    is_well_known_symbol(ptr)
-        || INTL_FALLBACK_SYMBOL.lock().unwrap().is_some_and(|value| value == ptr)
+    (space::holds(ptr) || image_symbol_extent(ptr))
+        && unsafe { symbol_cell_at(ptr) }
+        && unsafe { (*(ptr as *const SymbolHeader)).registered } & perry_abi::SYMBOL_GLOBAL_REGISTRY
+            == 0
 }
 
 /// Return the process-wide `%Intl%.[[FallbackSymbol]]` as a NaN-boxed
@@ -485,6 +483,28 @@ pub fn is_registered_symbol(ptr: usize) -> bool {
     // whose header and payload lie inside the image.
     cell && unsafe { symbol_cell_at(ptr) }
 }
+
+/// Whether `bits` is a process-lifetime Symbol: a cell of the process
+/// immortal symbol space (every well-known, `Symbol.for`, Intl and runtime
+/// symbol) or a symbol cell of the realm image. A fresh `Symbol()` (a tracked
+/// heap cell), a non-pointer value and an unowned pointer word answer 0.
+/// Proven by where the cell lives, then its header, as [`is_registered_symbol`].
+#[cfg(feature = "native-host-objects")]
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_host_symbol_is_persistent_v1(bits: u64) -> i32 {
+    if bits & crate::value::TAG_MASK != crate::value::POINTER_TAG {
+        return 0;
+    }
+    let ptr = (bits & crate::value::POINTER_MASK) as usize;
+    let cell = space::holds(ptr) || image_symbol_extent(ptr);
+    // SAFETY: a cell start of the symbol space, or an aligned image address
+    // whose header and payload lie inside the image.
+    i32::from(cell && unsafe { symbol_cell_at(ptr) })
+}
+
+#[cfg(all(test, feature = "native-host-objects"))]
+#[path = "symbol/host_persistent_tests.rs"]
+mod host_persistent_tests;
 
 /// Could the raw word `ptr` be a symbol cell of the realm image? Its header
 /// and a whole symbol payload lie inside the image section, aligned: bounds

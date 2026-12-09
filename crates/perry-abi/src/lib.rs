@@ -142,7 +142,9 @@ pub const LAYOUT_INTEGRITY_NON_EXTENSIBLE: u8 = 0x04;
 /// the key is the field's qualified private name, never a property. A class
 /// family emits it with [`LAYOUT_KEY_OPTIONAL`]: the element is absent until
 /// the field's definition fills its slot.
-pub const LAYOUT_KEY_PRIVATE_FIELD: u8 = 0x42;
+pub const LAYOUT_KEY_PRIVATE_FIELD: u8 = LAYOUT_KEY_PRIVATE | LAYOUT_KEY_NON_ENUMERABLE;
+/// An entry reserved for runtime storage.
+pub const LAYOUT_KEY_PRIVATE: u8 = 0x40;
 
 /// `StaticAtom.kind` (OBJECT_MODEL_2026-10-13.md §6a): a string key.
 pub const ATOM_KIND_STRING: u8 = 0;
@@ -1207,6 +1209,21 @@ pub const OBJECT_META_STATE_FLAGS: u64 = 0xFF;
 /// `object::overflow::Table::summary` (a `u32`): the OR of every entry's
 /// attribute summary ever recorded.
 pub const OVERFLOW_TABLE_SUMMARY_OFFSET: usize = 20;
+/// `object::overflow::Table::length` (a `u32`): the entries in use.
+pub const OVERFLOW_TABLE_LENGTH_OFFSET: usize = 0;
+/// `object::overflow::Table::capacity` (a `u32`): the length of each column.
+pub const OVERFLOW_TABLE_CAPACITY_OFFSET: usize = 4;
+/// The first column (the values) after the table header; the attributes
+/// column starts `capacity` words later, the keys column `3 * capacity` words
+/// later (`overflow::value_at`, `attrs_at`, `keys_ptr`).
+pub const OVERFLOW_TABLE_COLUMNS_OFFSET: usize = 24;
+/// The summary bit `key_attrs::SUMMARY_HOLES`: some entry may be a hole.
+pub const OVERFLOW_SUMMARY_HOLES: u32 = 0x20;
+/// The attribute-word bits of an entry that does not hold its own data value:
+/// `SLOT_REF` (the value is a fixed slot's) and `key_attrs::ENTRY_ACCESSOR_MASK`.
+/// An entry with all of them clear holds the value of a data property in its
+/// value column word (`overflow::found_data_word`).
+pub const OVERFLOW_ENTRY_NOT_OWN_DATA: u64 = 0x138;
 /// The summary bits (`key_attrs::SUMMARY_ACCESSOR | SUMMARY_NON_WRITABLE |
 /// SUMMARY_PRIVATE`) that must be clear for "every entry of this table is a
 /// plain writable data property": then an own key's present fixed slot may be
@@ -1392,7 +1409,6 @@ pub struct WasmEhCheckpoint {
     pub shadow_len: u64,
     pub async_context: u64,
     pub temp_roots: u64,
-    pub call_method: u64,
     pub pump: u64,
     pub set_foreach: u64,
     pub map_foreach: u64,

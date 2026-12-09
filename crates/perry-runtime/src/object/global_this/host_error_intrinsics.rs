@@ -13,6 +13,8 @@ use crate::{
     value::JSValue,
 };
 
+mod extras;
+
 fn undefined() -> f64 {
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
@@ -40,6 +42,7 @@ pub(crate) fn identity_kind(identity: Identity) -> Option<u32> {
         Identity::SyntaxError => crate::error::ERROR_KIND_SYNTAX_ERROR,
         Identity::EvalError => crate::error::ERROR_KIND_EVAL_ERROR,
         Identity::URIError => crate::error::ERROR_KIND_URI_ERROR,
+        Identity::AggregateError => crate::error::ERROR_KIND_AGGREGATE_ERROR,
         _ => return None,
     })
 }
@@ -52,6 +55,7 @@ fn identity_for_kind(kind: u32) -> Identity {
         crate::error::ERROR_KIND_SYNTAX_ERROR => Identity::SyntaxError,
         crate::error::ERROR_KIND_EVAL_ERROR => Identity::EvalError,
         crate::error::ERROR_KIND_URI_ERROR => Identity::URIError,
+        crate::error::ERROR_KIND_AGGREGATE_ERROR => Identity::AggregateError,
         _ => fail(b"Unknown native Error constructor kind"),
     }
 }
@@ -60,10 +64,7 @@ pub(crate) fn is_constructor_identity(identity: Identity) -> bool {
 }
 fn invoke(function: f64, receiver: f64, arguments: &[f64]) -> f64 {
     let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
-    match crate::object::host_global::invoke_function(function, receiver, arguments) {
-        Ok(value) => value,
-        Err(reason) => crate::exception::throw_open(reason),
-    }
+    crate::object::host_global::call_function(function, receiver, arguments)
 }
 fn get(receiver: f64, name: &str) -> f64 {
     let scope = RuntimeHandleScope::new();
@@ -141,7 +142,14 @@ fn construct(kind: u32, new_target: f64, message: f64, options: f64) -> f64 {
         options.get_nanbox_f64(),
     )
 }
-fn construct_with_prototype_impl(kind: u32, prototype: f64, message: f64, options: f64) -> f64 {
+#[cfg(feature = "native-host-wasm")]
+pub(crate) use construct_with_prototype_impl as construct_with_prototype;
+pub(crate) fn construct_with_prototype_impl(
+    kind: u32,
+    prototype: f64,
+    message: f64,
+    options: f64,
+) -> f64 {
     let scope = RuntimeHandleScope::new();
     let prototype = scope.root_nanbox_f64(prototype);
     let message = scope.root_nanbox_f64(message);
@@ -184,6 +192,9 @@ fn construct_with_prototype_impl(kind: u32, prototype: f64, message: f64, option
 pub(crate) unsafe fn construct_direct(function: f64, args: &[f64], new_target: f64) -> Option<f64> {
     let identity = global_this_tables::constructor_identity(function)?;
     let kind = identity_kind(identity)?;
+    if kind == crate::error::ERROR_KIND_AGGREGATE_ERROR {
+        return Some(extras::construct_aggregate_args(new_target, args));
+    }
     Some(construct(
         kind,
         new_target,
@@ -216,6 +227,10 @@ extern "C" fn call(
     if !crate::gc::host_active() {
         // Keep the existing standalone declaration-call algorithm unchanged.
         return boxed(crate::error::js_error_new_kind_from_value(kind, message));
+    }
+    if kind == crate::error::ERROR_KIND_AGGREGATE_ERROR {
+        let arguments: Vec<f64> = arguments.iter().map(|arg| arg.get_nanbox_f64()).collect();
+        return extras::construct_aggregate_args(function.get_nanbox_f64(), &arguments);
     }
     construct(
         kind,
@@ -267,7 +282,7 @@ extern "C" fn to_string_method(_closure: *const ClosureHeader, this: JsThis) -> 
 }
 
 pub(crate) fn is_intrinsic_code(code: *const u8) -> bool {
-    code == to_string_method as *const u8
+    code == to_string_method as *const u8 || code == extras::capture_stack_trace_info().code
 }
 
 /// No family decision may read an Error payload before proving exact ownership.
@@ -294,8 +309,8 @@ pub(crate) fn owned_error(value: f64) -> Option<*mut crate::error::ErrorHeader> 
 pub(crate) fn default_prototype(value: f64) -> Option<f64> {
     let error = owned_error(value)?;
     let kind = unsafe { (*error).error_kind };
-    // AggregateError/DOMException are separate unpublished constructor families.
-    let family = if matches!(kind, 0 | 1 | 2 | 3 | 4 | 6 | 7) {
+    // DOMException is a separate platform family; AggregateError is family 22.
+    let family = if matches!(kind, 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7) {
         17 + kind
     } else {
         17
@@ -410,7 +425,7 @@ pub extern "C" fn perry_host_error_constructor_new_v1(
         define_data(
             value.get_nanbox_u64(),
             "length",
-            1.0f64.to_bits(),
+            extras::constructor_length(kind).to_bits(),
             false,
             false,
             true,
@@ -468,6 +483,7 @@ pub extern "C" fn perry_host_error_constructor_new_v1(
                 false,
                 true,
             );
+            extras::install_error_statics(value.get_nanbox_u64(), function.get_nanbox_u64());
         }
         value.get_nanbox_f64()
     }))

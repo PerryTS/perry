@@ -117,8 +117,8 @@ fn refresh<E: Copy>(
     set.epoch = epoch;
 }
 thread_local! {
-    static NEXT:Cell<u64>=const{Cell::new(1)};
-    static OWNERS:RefCell<OwnerSet<Entry>>=const{RefCell::new(OwnerSet::new())};
+    static NEXT: Cell<u64> = const { Cell::new(1) };
+    static OWNERS: RefCell<OwnerSet<Entry>> = const { RefCell::new(OwnerSet::new()) };
 }
 pub(crate) fn next_generation() -> u64 {
     NEXT.with(|next| {
@@ -315,7 +315,7 @@ mod tests {
             set.borrow_mut().register(id);
         }
         let visits = Cell::new(0usize);
-        let mut run = |epoch| {
+        let run = |epoch| {
             refresh(
                 &set,
                 Some(epoch),

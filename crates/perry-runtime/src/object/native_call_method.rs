@@ -1457,42 +1457,21 @@ unsafe fn native_call_method_tower_keyed(
             );
             let args = refreshed_args();
             let _boundary = super::prototype_chain::UserCodeResolutionBoundary::enter();
-            return match super::host_global::invoke_function(
-                method.get_nanbox_f64(),
-                object(),
-                &args,
-            ) {
-                Ok(value) => value,
-                Err(reason) => crate::exception::throw_open(reason),
-            };
+            return super::host_global::call_function(method.get_nanbox_f64(), object(), &args);
         }
         if super::host_date_properties::owned(object()).is_some() {
             let method = root_scope
                 .root_nanbox_f64(super::host_date_properties::property(object(), method_name));
             let args = refreshed_args();
             let _boundary = super::prototype_chain::UserCodeResolutionBoundary::enter();
-            return match super::host_global::invoke_function(
-                method.get_nanbox_f64(),
-                object(),
-                &args,
-            ) {
-                Ok(value) => value,
-                Err(reason) => crate::exception::throw_open(reason),
-            };
+            return super::host_global::call_function(method.get_nanbox_f64(), object(), &args);
         }
         if super::global_this::host_error_intrinsics::owned_error(object()).is_some() {
             let method = root_scope.root_nanbox_f64(
                 super::global_this::host_error_intrinsics::property(object(), method_name),
             );
             let args = refreshed_args();
-            return match super::host_global::invoke_function(
-                method.get_nanbox_f64(),
-                object(),
-                &args,
-            ) {
-                Ok(value) => value,
-                Err(reason) => crate::exception::throw_open(reason),
-            };
+            return super::host_global::call_function(method.get_nanbox_f64(), object(), &args);
         }
     }
 
@@ -1560,22 +1539,9 @@ unsafe fn native_call_method_tower_keyed(
             }
         }
     }
-    // RAII recursion depth guard: prevent stack overflow from circular module deps.
-    // The guard auto-decrements on drop, covering all ~20 return points in this function.
-    // When max depth is hit, return a pointer to a static empty object instead of undefined.
-    // This prevents crashes when callers NaN-unbox the result and dereference it as a pointer.
-    let _depth_guard = match CallMethodDepthGuard::enter(method_name) {
-        Some(g) => g,
-        None => {
-            crate::object::class_registry::report_dispatch_miss(
-                "call-method (recursion-depth guard)",
-                object(),
-                method_name,
-                "empty object",
-            );
-            return crate::object::null_stub_value();
-        }
-    };
+    // No dispatch depth limit: a method call at any depth performs its Get and
+    // Call (ECMA-262 13.3.6). Runaway recursion passes a compiled body prologue
+    // on every cycle and throws RangeError there (`crate::stack_guard`).
 
     // #6230: a native-module namespace object (globalThis.process, console, or an
     // imported node module) reached as a dynamic value — `const p = process;
@@ -1832,14 +1798,22 @@ unsafe fn native_call_method_tower_keyed(
             } else {
                 f64::from_bits(crate::value::TAG_UNDEFINED)
             };
-            if dyn_val.to_bits() != crate::value::TAG_UNDEFINED || override_read {
+            // A function whose [[Prototype]] chain ends in null through
+            // functions inherits nothing: the read above was its whole [[Get]],
+            // so a miss selects `undefined` (ECMA-262 10.1.8.1), and calling it
+            // throws. Only a miss asks the links; the intrinsic names proved
+            // theirs above.
+            let selected = dyn_val.to_bits() != crate::value::TAG_UNDEFINED
+                || override_read
+                || (!intrinsic_name && crate::closure::closure_chain_ends_in_null(raw_addr));
+            if selected {
                 let dyn_val = root_scope.root_nanbox_f64(dyn_val);
                 // The permissive value-call bridge returns undefined for
-                // nullish callees. A member invocation must instead reject a
-                // non-callable selected value. The prototype-object probe may
+                // nullish callees. A member invocation must instead reject
+                // every non-callable selected value, an own `null` included
+                // (ECMA-262 7.3.13 Call). The prototype-object probe may
                 // allocate, so keep the resolved method in a mutable root.
-                if override_read
-                    && !crate::proxy_hooks::proxy_wraps_callable(dyn_val.get_nanbox_f64())
+                if !crate::proxy_hooks::proxy_wraps_callable(dyn_val.get_nanbox_f64())
                     && !crate::object::is_function_prototype_object_value(dyn_val.get_nanbox_f64())
                 {
                     crate::error::js_throw_type_error_not_a_function(
@@ -2585,10 +2559,12 @@ unsafe fn native_call_method_tower_keyed(
         if crate::promise::subclass_backing_promise(object()).is_some() {
             #[cfg(feature = "native-host-objects")]
             let method = if crate::gc::host_active() {
-                Some(crate::object::global_this::host_promise_intrinsics::property(
-                    object(),
-                    method_name,
-                ))
+                Some(
+                    crate::object::global_this::host_promise_intrinsics::property(
+                        object(),
+                        method_name,
+                    ),
+                )
             } else {
                 crate::promise::promise_proto_method(method_name)
             };

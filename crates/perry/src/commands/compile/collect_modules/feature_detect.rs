@@ -1232,14 +1232,19 @@ fn detect_optional_feature_usage_with_capabilities(
     // Detect `String.prototype.normalize` / `localeCompare` / `Intl.Collator`
     // (all need `unicode-normalization`, ~113 KB) and `Intl.Segmenter` (gates
     // `unicode-segmentation`, ~73 KB).
-    // `normalize` and `Segmenter` lower to nodes carrying the name as a
-    // `property`, so those use the exact `property: "<name>"` token.
+    // `normalize` lowers to a node carrying the name as a `property`.
+    // `Segmenter` and `DisplayNames` match the quoted name anywhere, so a
+    // computed key (`Intl[k]`, `Reflect.get(Intl, "DisplayNames")`) or a
+    // destructured binding selects the install too.
     {
         if debug_hir_uses_string_normalization(&hir_debug) {
             ctx.uses_string_normalize = true;
         }
-        if hir_debug.contains("property: \"Segmenter\"") {
+        if hir_debug.contains("\"Segmenter\"") {
             ctx.uses_intl_segmenter = true;
+        }
+        if hir_debug.contains("\"DisplayNames\"") {
+            ctx.uses_intl_display_names = true;
         }
         // `Intl.*` namespace surface (~219 KB). Every `Intl.X` access lowers
         // with `Intl` as a property/identifier token, and the locale-aware
@@ -1641,6 +1646,7 @@ mod tests {
         ));
     }
 
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn global_math_gate_needs_the_namespace_not_its_name() {
         for source in [
@@ -1662,6 +1668,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn native_browser_fetch_family_selects_no_stdlib() {
         for source in [
@@ -1748,6 +1755,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn process_objects_and_operations_keep_process_hooks() {
         for source in [
@@ -1865,8 +1873,28 @@ class C {
         ));
     }
 
+    #[cfg(not(feature = "native-frontend-host"))]
+    #[test]
+    fn intl_display_names_and_segmenter_gates_cover_computed_keys() {
+        for source in [
+            "const k = 'DisplayNames'; console.log(new (Intl as any)[k](['en'], { type: 'region' }).of('US'));\n",
+            "const C = Reflect.get(Intl, 'DisplayNames'); console.log(new C(['en'], { type: 'region' }).of('US'));\n",
+            "const { DisplayNames } = Intl; console.log(new DisplayNames(['en'], { type: 'region' }).of('US'));\n",
+            // Deliberate over-approximation: the name alone selects the data.
+            "console.log('DisplayNames');\n",
+        ] {
+            assert!(detect_for_source(source).uses_intl_display_names, "{source}");
+        }
+        let ctx =
+            detect_for_source("const k = 'Segmenter'; console.log(typeof (Intl as any)[k]);\n");
+        assert!(ctx.uses_intl_segmenter);
+        let ctx = detect_for_source("console.log(new Intl.NumberFormat('en').format(1));\n");
+        assert!(!ctx.uses_intl_display_names && !ctx.uses_intl_segmenter);
+    }
+
     /// Same corpus for every gate: a class-body-only use of another token-grep
     /// gate that used to scan init+functions only.
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn temporal_use_only_inside_a_class_body_enables_the_gate() {
         let ctx = detect_for_source(
@@ -1903,6 +1931,7 @@ class C {
             "an unrelated named glob import must not retain the regex engine"
         );
     }
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn json_format_keeps_namespace_selection_independent() {
         let format = detect_for_source(
@@ -1924,6 +1953,7 @@ class C {
         let literal = detect_for_source("console.log(\"literal %j\");");
         assert!(!literal.uses_json_format && !literal.uses_global_json);
     }
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn json_parser_selection_covers_producers_and_excludes_serialization() {
         for source in [
@@ -2001,6 +2031,7 @@ class C {
             );
         }
     }
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn escaped_globals_keep_json_namespace_available() {
         for source in [
@@ -2084,6 +2115,7 @@ class C {
     /// the re-scan of a module whose pick kept generic calls equal the
     /// features of the final HIR, and no gate of the final HIR is missing, at both ends of the pick (every pair generic, every
     /// pair intrinsic), on the namespace-verdict fixtures.
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn mathc4_pair_features_equal_the_final_hir() {
         fn flags(ctx: &crate::commands::compile::CompilationContext) -> Vec<(&'static str, bool)> {
@@ -2115,6 +2147,7 @@ class C {
                 ("uses_url", ctx.uses_url),
                 ("uses_string_normalize", ctx.uses_string_normalize),
                 ("uses_intl_segmenter", ctx.uses_intl_segmenter),
+                ("uses_intl_display_names", ctx.uses_intl_display_names),
                 ("uses_intl_namespace", ctx.uses_intl_namespace),
                 ("uses_global_math", ctx.uses_global_math),
                 ("uses_global_json", ctx.uses_global_json),

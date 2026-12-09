@@ -590,9 +590,11 @@ unsafe fn tracked_gc_header_admitting(
             Some(header) => header,
             // A final-liveness Unknown cannot authorize any header read.
             None if crate::gc::host_liveness(addr).is_some() => return None,
-            // Outside collection, the immutable image registry remains a
-            // valid attribution source for executable string literals.
-            None => image::header(addr)?,
+            // Outside collection, the immutable images remain a valid
+            // attribution source: executable string literals, and the cells
+            // of the realm image (a static seed's key list, an image object),
+            // which no host heap owns.
+            None => image::header(addr).or_else(|| realm::header(addr))?,
         };
         return admit((*header.as_ptr()).obj_type).then_some(header);
     }
@@ -946,6 +948,15 @@ pub(crate) fn wasm_image_selftest() {
 
 #[path = "addr_class/image.rs"]
 mod image;
+
+/// Is `addr` an image string (the compiled program's or the runtime's)? The
+/// linker bounds are checked before any header is read, so a weak table entry
+/// needs no dereference of a host payload.
+#[cfg(feature = "external-gc")]
+pub(crate) fn is_static_string_address(addr: usize) -> bool {
+    // SAFETY: `header` validates the address against the image bounds first.
+    unsafe { image::header(addr).is_some() }
+}
 
 #[path = "addr_class/realm.rs"]
 pub(crate) mod realm;

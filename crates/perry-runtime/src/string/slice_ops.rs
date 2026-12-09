@@ -289,15 +289,13 @@ fn trim_impl(s: *const StringHeader, trim_start: bool, trim_end: bool) -> *mut S
                 crate::arena::HeapSpace::Unknown
             ))
     {
-        // Returning the receiver creates an alias. Do not leave a unique
-        // append buffer mutable. Foreign storage must still be copied because
-        // a GC root cannot extend the external owner's lifetime; a string
-        // image owns its address for the life of the executable, so a literal
-        // with nothing to trim stays that literal (and its atom: a Map keyed
-        // by `name.trim()` keeps the key's stored hash).
-        if unsafe { (*s).refcount } == 1 {
-            js_string_addref(s.cast_mut());
-        }
+        // Returning the receiver creates an alias: the receiver read that
+        // reached here marked an append target's string held. Foreign storage
+        // must still be copied because a GC root cannot extend the external
+        // owner's lifetime; a string image owns its address for the life of
+        // the executable, so a literal with nothing to trim stays that literal
+        // (and its atom: a Map keyed by `name.trim()` keeps the key's stored
+        // hash).
         return s.cast_mut();
     }
     // Count only removed edges. Recounting the retained payload would restore
@@ -305,9 +303,11 @@ fn trim_impl(s: *const StringHeader, trim_start: bool, trim_end: bool) -> *mut S
     let removed_units =
         compute_utf16_len_wtf8(&bytes[..start]) + compute_utf16_len_wtf8(&bytes[end..]);
     let utf16_len = unsafe { (*s).utf16_len }.saturating_sub(removed_units);
-    // Preserve the WTF-8 flag: trimming only removes well-formed whitespace, so
-    // any lone surrogate in the source survives into the result.
-    let flags = unsafe { (*s).flags } & STRING_FLAG_HAS_LONE_SURROGATES;
+    // Trimming only removes whole whitespace code points, so the cuts are on
+    // code point boundaries: the retained run keeps the source's encoding
+    // proof, and any lone surrogate in the source survives into the result.
+    let flags =
+        unsafe { (*s).flags } & (STRING_FLAG_WTF8_VALIDATED | STRING_FLAG_HAS_LONE_SURROGATES);
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = scope.root_string_ptr(s);
     // string_copy_range re-reads its rooted source AFTER allocating. Never

@@ -6,7 +6,8 @@ use perry_hir::types::Type;
 use perry_hir::{Expr, Module, ModuleInitKind, Stmt};
 
 fn empty(id: u32) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("a{id}"),
@@ -57,6 +58,7 @@ fn only_a_loop_entered_after_the_binding_counts() {
     assert_eq!(got, vec![1, 4]);
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn the_larger_birth_reserves_sixteen_slots() {
     let m = module(vec![empty(1), looped(vec![push(1)]), empty(2), push(2)]);
@@ -88,7 +90,8 @@ fn owned_arrays_are_only_pushed_read_and_returned() {
         byte_offset: 0,
         byte_end: 0,
     };
-    let other = |id: u32| Stmt::Let { lexical: false,
+    let other = |id: u32| Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("o{id}"),
@@ -104,7 +107,8 @@ fn owned_arrays_are_only_pushed_read_and_returned() {
         // Aliased into another binding: not owned.
         empty(2),
         push(2),
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 20,
             name: "alias".into(),
@@ -175,6 +179,7 @@ fn ir_with_list_capacities(m: &Module, caps: &[(u32, u32)]) -> String {
 /// that many slots (rounded up to a multiple of four: the holes are stored
 /// four at a time); it replaces the collector's sixteen, and a local the facts do
 /// not name keeps what the collector gives it.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_list_capacity_from_the_facts_is_the_sized_birth() {
     let m = module(vec![

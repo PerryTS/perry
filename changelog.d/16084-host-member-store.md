@@ -1,0 +1,1 @@
+- wpfacts: a program store of a declared writable member of a host-surface prototype (HTMLElement.prototype.focus) is a program write that program reads and calls see, not an escape to unknown code (HOST-MEMBER-STORE).

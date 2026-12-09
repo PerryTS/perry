@@ -139,6 +139,7 @@ fn empty_opts() -> CompileOptions {
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
         imported_func_synthetic_arguments: std::collections::HashSet::new(),
+        imported_func_rest_and_arguments: std::collections::HashSet::new(),
         imported_func_return_types: std::collections::HashMap::new(),
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
@@ -1319,7 +1320,8 @@ fn typed_feedback_guards_direct_closure_call_specialization() {
         Vec::new(),
         Type::Number,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "cb".to_string(),
@@ -1414,7 +1416,8 @@ fn typed_feedback_guards_numeric_array_push_specialization() {
         vec![],
         array_ty.clone(),
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "xs".to_string(),
@@ -1501,7 +1504,8 @@ fn typed_feedback_inline_array_writes_note_numeric_downgrade() {
         Vec::new(),
         Type::Any,
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "xs".to_string(),

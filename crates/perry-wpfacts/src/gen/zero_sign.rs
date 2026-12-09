@@ -80,12 +80,13 @@ impl<'a> Gen<'a> {
         let r = self.m.reason(why);
         for o in operands {
             let v = self.expr_zs(fx, o);
+            let ext = self.sync_region();
             self.m.cons(
                 v,
                 Cons::Implicit {
                     reason: r,
                     proto,
-                    region: self.m.thrown,
+                    region: ext,
                 },
             );
         }
@@ -167,7 +168,7 @@ impl Model {
                 h = h.wrapping_mul(0x100000001b3).wrapping_add(x);
             }
         }
-        (self.nodes.len(), self.calls.len(), self.work.get(), h)
+        (self.nodes.len(), self.calls.len(), self.work_total(), h)
     }
 
     /// Every argument of `call` is sign-observing, and so is every element

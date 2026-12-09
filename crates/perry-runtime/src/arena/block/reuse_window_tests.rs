@@ -165,7 +165,9 @@ fn collection_entry_discards_only_previously_idle_eden_pages_and_keeps_reuse_saf
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn idle_advice_state_fits_existing_arena_block_padding() {
-    assert_eq!(std::mem::size_of::<ArenaBlock>(), 48);
+    // 48 bytes plus the bump bound (`bump_end`) that keeps every header in
+    // the first region of its extent.
+    assert_eq!(std::mem::size_of::<ArenaBlock>(), 56);
 }
 
 #[cfg(target_os = "linux")]
@@ -265,6 +267,7 @@ fn idle_apple_block_reactivates_when_it_becomes_current() {
             data: super::super::region::map(kind, size),
             extent_kind: kind,
             size,
+            bump_end: crate::arena::bump_end_for(size),
             offset,
             object_starts: new_object_start_bitmap(size),
             dead_cycles: 0,
@@ -405,6 +408,7 @@ fn idle_windows_arena_blocks_keep_their_pages_until_they_leave_the_arena() {
             data: super::super::region::map(kind, size),
             extent_kind: kind,
             size,
+            bump_end: crate::arena::bump_end_for(size),
             offset: 0,
             object_starts: new_object_start_bitmap(size),
             dead_cycles: 1,

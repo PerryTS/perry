@@ -207,11 +207,11 @@ pub(crate) unsafe fn next_holder(
     match crate::object::shapes::shape_proto_id(crate::object::shapes::object_shape_stamp(obj)) {
         Some(PROTO_ID_NULL) => Ok(None),
         Some(PROTO_ID_DEFAULT) => {
-            if obj as usize == crate::array::object_prototype_addr_if_resolved() {
+            let p = crate::object::prototype_chain::realm_default_prototype_addr(obj as usize);
+            if obj as usize == p {
                 // `%Object.prototype%` is immutable-prototype: null.
                 return Ok(None);
             }
-            let p = crate::array::object_prototype_addr_if_resolved();
             if p == 0 {
                 Err(())
             } else {
@@ -719,7 +719,6 @@ pub(super) unsafe fn try_class_holder_fast_dispatch(
         return None;
     };
     let (closure, info) = compiled_user_method(value, body)?;
-    let _depth_guard = CallMethodDepthGuard::enter("")?;
     Some(crate::closure::call_compiled_body_this(
         closure,
         info,

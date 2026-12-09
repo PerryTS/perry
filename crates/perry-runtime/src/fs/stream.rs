@@ -1182,7 +1182,7 @@ mod read_turn;
 use read_turn::*;
 mod readable;
 pub(crate) use readable::is_read_stream_instance;
-use readable::{create_read_stream_with_state, read_stream_deliver_impl};
+use readable::{create_read_stream_with_state, deliver_read_outcome, read_stream_deliver_impl};
 #[cfg(test)]
 mod readable_tests;
 mod stream_errors;
@@ -1212,6 +1212,75 @@ pub(crate) extern "C" fn write_stream_close_impl(
     }
     maybe_close_stream(id, true);
     current_receiver_value(this)
+}
+
+/// The next read of a read stream over a pipe, socket or terminal: its
+/// `read(2)` waits for the other end, so it must not run on the JS thread
+/// (Node reads every fd on libuv's threadpool). Returns a duplicate of the fd,
+/// owned by the read, and the byte count; `None` for a regular file or a
+/// positional stream (`start`/`end`, read inline at its turn) and when there
+/// is nothing to read.
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+pub(super) fn stream_fd_read_request(id: usize) -> Option<(std::os::fd::OwnedFd, usize)> {
+    use std::os::fd::AsFd;
+    let (fd, amount) = STREAM_REGISTRY.with(|registry| {
+        let registry = registry.borrow();
+        let state = registry.get(&id)?;
+        if state.kind != StreamKind::Read || state.ended || state.destroyed || state.closed {
+            return None;
+        }
+        if state.start.is_some() || state.end.is_some() {
+            return None;
+        }
+        Some((state.fd?, state.high_water_mark.max(1)))
+    })?;
+    FD_REGISTRY.with(|registry| {
+        let registry = registry.borrow();
+        let file = registry.get(&fd)?.os_file()?;
+        if file.metadata().ok()?.file_type().is_file() {
+            return None;
+        }
+        let owned = file.as_fd().try_clone_to_owned().ok()?;
+        Some((owned, amount))
+    })
+}
+
+/// Runs on the blocking pool: one `read(2)` of at most `amount` bytes.
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+pub(super) fn read_owned_fd(fd: std::os::fd::OwnedFd, amount: usize) -> std::io::Result<Vec<u8>> {
+    let mut file = fs::File::from(fd);
+    let mut buffer = vec![0; amount];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(read) => {
+                buffer.truncate(read);
+                return Ok(buffer);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+/// The stream's side of a read that ran on the pool: its byte counts, then the
+/// chunk (`None` at end of file).
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+pub(super) fn finish_stream_fd_read(
+    id: usize,
+    result: std::io::Result<Vec<u8>>,
+) -> Result<Option<Vec<u8>>, FsReadFailure> {
+    let result = result.map_err(FsReadFailure::read)?;
+    if result.is_empty() {
+        return Ok(None);
+    }
+    if let Some(((), props)) = with_stream_props_mut(id, |state| {
+        state.position = state.position.saturating_add(result.len() as u64);
+        state.bytes_read = state.bytes_read.saturating_add(result.len() as u64);
+        Some(())
+    }) {
+        update_common_props(&props);
+    }
+    Ok(Some(result))
 }
 
 fn read_next_chunk(id: usize) -> Result<Option<Vec<u8>>, FsReadFailure> {

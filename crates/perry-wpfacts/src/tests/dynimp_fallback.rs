@@ -259,7 +259,6 @@ fn an_options_getter_throw_rejects_the_promise() {
 }
 
 #[test]
-#[ignore = "ACCREGION step 2: a Cons::Load carries no region yet, so a getter it runs still throws into THROWN"]
 fn an_options_getter_throw_skips_the_calls_catch() {
     let pf = program(OPTIONS_THROW, &[]);
     let how = one(&pf, "how");

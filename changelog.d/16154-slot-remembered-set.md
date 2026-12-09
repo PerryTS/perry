@@ -1,0 +1,1 @@
+- perf(runtime): the GC remembered set records old-to-young pointers per 8-byte slot instead of per 4 KB page, so minor collections scan only the slots that changed (gcstress -26% instructions, frame-phase longest pause 749 ms to 22 ms).

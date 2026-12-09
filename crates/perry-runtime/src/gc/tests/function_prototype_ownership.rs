@@ -31,7 +31,7 @@ fn default_prototype_is_not_a_class_side_table_root() {
     crate::object::scan_class_side_table_roots_mut(&mut RuntimeRootVisitor::for_mark(&valid));
     unsafe {
         assert_eq!(
-            (*header_from_user_ptr(addr as *const u8)).gc_flags & GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(header_from_user_ptr(addr as *const u8)) & GC_FLAG_MARKED,
             0,
             "a function prototype must not be a class registry root"
         );

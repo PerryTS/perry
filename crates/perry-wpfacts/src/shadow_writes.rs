@@ -111,11 +111,16 @@ pub(crate) fn shadow_writes(m: &Model) -> BTreeMap<u32, ShadowWrites> {
         // its member stops holding it.
         if m.hard.contains_key(&t) && (!m.hard_unseeded.contains(&t) || m.enum_lost.contains(&t)) {
             let (k, r) = m.hard[&t];
-            ShadowWrites::any(any, || format!("hard {} ({})", k.code(), m.reasons[r as usize]));
+            ShadowWrites::any(any, || {
+                format!("hard {} ({})", k.code(), m.reasons[r as usize])
+            });
         }
         if m.is_escaped_writer(t) {
             ShadowWrites::any(any, || {
-                format!("escaped writer ({})", m.writer_escape_why(t).unwrap_or_default())
+                format!(
+                    "escaped writer ({})",
+                    m.writer_escape_why(t).unwrap_or_default()
+                )
             });
         }
         if m.super_relink.contains(&t) || m.json_relink.contains(&t) {

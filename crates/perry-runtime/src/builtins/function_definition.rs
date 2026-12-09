@@ -40,8 +40,11 @@ pub unsafe extern "C" fn perry_function_definition_copy_v2(
     }
     unsafe { output.write(PerryFunctionDefinitionV1::default()) };
     let closure = crate::closure::clean_closure_ptr(function as *const ClosureHeader);
-    let Some(definition) = crate::closure::closure_info(closure).and_then(|info| info.definition())
-    else {
+    let info = crate::closure::closure_info(closure);
+    #[cfg(feature = "native-host-objects")]
+    let info = info
+        .and_then(|info| crate::object::native_module::host_method::definition_info(closure, info));
+    let Some(definition) = info.and_then(|info| info.definition()) else {
         return 1;
     };
     let (module_len, name_len) = (definition.module.len() as u32, definition.name.len() as u32);
@@ -70,6 +73,9 @@ pub unsafe extern "C" fn perry_function_definition_copy_v2(
     0
 }
 
+#[cfg(all(test, feature = "native-host-objects"))]
+mod method_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,7 +90,7 @@ mod tests {
     }
 
     /// An info with a definition tail laid out as codegen emits it.
-    fn image_info() -> &'static JsFunctionInfo {
+    pub(super) fn image_info() -> &'static JsFunctionInfo {
         let mut info = unsafe {
             JsFunctionInfo::from_code(crate::closure::body_call::native_noop0 as *const u8, 0)
         }

@@ -1,0 +1,1 @@
+- perf: an `arguments` object created from a plain dense argument bundle is built with stores only on the young allocation arm (no handle scopes, no old-generation carrier, no facts recompute); escaped-arguments cells drop 12-26% in instructions per iteration, every other birth takes the unchanged general path.

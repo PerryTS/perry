@@ -94,13 +94,19 @@ fn close_callback_uses_existing_once_listener_storage() {
             let mut ports = ports.borrow_mut();
             let state = ports.remove(&id).unwrap();
             assert!(state.closed() && state.close_pending);
-            assert_eq!(state.close_cbs.len(), 1);
-            assert!(state.close_cbs[0].once);
-            assert_eq!(
-                state.close_cbs[0].callback_bits,
-                callback.get_nanbox_f64().to_bits()
-            );
         });
+        // close(cb) registered cb as a once("close") listener on the port.
+        let listeners = unsafe {
+            perry_runtime::event_target_hook_slots::js_event_target_get_event_listeners(
+                port.get_raw_mut_ptr(),
+                js_string_from_bytes(b"close".as_ptr(), 5),
+            )
+        };
+        assert_eq!(perry_runtime::array::js_array_length(listeners), 1);
+        assert_eq!(
+            perry_runtime::array::js_array_get(listeners, 0).bits(),
+            callback.get_nanbox_f64().to_bits()
+        );
         perry_runtime::agent::retire_agent(agent);
     })
     .join()

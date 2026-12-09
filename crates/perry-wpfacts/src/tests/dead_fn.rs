@@ -214,7 +214,12 @@ console.warn('X.' + new C(), new A());
 }
 #[test]
 fn escaped_instance_is_any_string() {
-    let body = "const b = new B();
+    // `external` must be foreign code: a body-less `declare function`
+    // (`gen_call.rs` declared_extern). An undeclared name is a [[Get]] of
+    // the global object (REALMVAL; R-GLOBAL: no code writes it), so the call
+    // would throw and hand `b` to no one.
+    let body = "declare function external(x?: unknown): any;
+const b = new B();
 external(b);
 console.warn('X.' + b, new A());
 ";

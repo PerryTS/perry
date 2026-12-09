@@ -21,7 +21,6 @@ js_eh_handle_height	Leaf	no
 js_eh_pad_enter	Leaf	no
 js_event_loop_host_driven	Leaf	no
 js_gc_loop_safepoint	Reenters	no
-js_gc_note_black_birth	Leaf	no
 js_gc_note_slot_layout	Leaf	no
 js_gc_register_global_root	Leaf	no
 js_gc_safepoint	Reenters	no
@@ -62,6 +61,7 @@ js_typed_i32_arg_to_raw	Leaf	no
 js_write_barrier	Leaf	no
 js_write_barrier_birth_slots	Leaf	no
 js_write_barrier_slot	Leaf	no
+js_write_barrier_slot_array_element	Leaf	no
 js_write_barrier_slot_validated_parent	Leaf	no
 perry_alloc_layout	AllocOnly	no
 perry_alloc_literal_layout	Reenters	yes

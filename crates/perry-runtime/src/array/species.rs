@@ -67,7 +67,7 @@ unsafe fn read_constructor(original: f64) -> f64 {
             }
         }
     }
-    let key = crate::string::js_string_from_bytes(b"constructor".as_ptr(), 11);
+    let key = crate::string::static_key_atom(b"constructor");
     let key_v = f64::from_bits(JSValue::string_ptr(key).bits());
     crate::object::js_object_get_property_key(original, key_v)
 }
@@ -198,9 +198,13 @@ fn native_foreign_intrinsic_array(c: &mut f64, method_owner: Option<f64>) -> Opt
     let constructor = scope.root_nanbox_f64(*c);
     let method_owner = scope.root_nanbox_f64(method_owner);
     let prototype = crate::object::global_this::host_core_intrinsics::intrinsic_default_prototype;
-    let constructor_realm = scope.root_nanbox_f64(prototype(constructor.get_nanbox_f64(), 2).unwrap_or_else(
-        || crate::object::throw_object_type_error(b"Array constructor lacks creation-realm metadata"),
-    ));
+    let constructor_realm = scope.root_nanbox_f64(
+        prototype(constructor.get_nanbox_f64(), 2).unwrap_or_else(|| {
+            crate::object::throw_object_type_error(
+                b"Array constructor lacks creation-realm metadata",
+            )
+        }),
+    );
     let method_realm = prototype(method_owner.get_nanbox_f64(), 2).unwrap_or_else(|| {
         crate::object::throw_object_type_error(b"Array method lacks creation-realm metadata")
     });

@@ -564,7 +564,8 @@ fn infers_object_helper_runtime_values() {
 #[test]
 fn seeds_environment_from_module_declarations() {
     let mut module = Module::new("test");
-    module.init.push(Stmt::Let { lexical: false,
+    module.init.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 1,
         name: "value".to_string(),
@@ -644,7 +645,8 @@ fn seeds_contextual_class_and_enum_facts_from_module() {
         computed_members: vec![crate::ClassComputedMember {
             key_expr: Expr::String("values".into()),
             function: Function {
-                body: vec![Stmt::Let { lexical: false,
+                body: vec![Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 99,
                     name: "index".into(),

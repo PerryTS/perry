@@ -129,7 +129,10 @@ fn w3g_keep_sinks() {
         "(Function.prototype as any).zz = (x: any) => x;",
     ] {
         // owner 11-24: E20 carve-out dropped; the stored value escapes to the runtime per its contract, the realm is not held.
-        assert!(!held(&program(store)), "{store}: the value escapes, the realm is not held");
+        assert!(
+            !held(&program(store)),
+            "{store}: the value escapes, the realm is not held"
+        );
     }
     // owner 11-24: only names perry-runtime reads at run time make a global store escape; since 72ce74b350/ec0f0972b3/06245f1d0e the runtime uses the birth Error, so a program store under Error stays the program's.
     assert!(

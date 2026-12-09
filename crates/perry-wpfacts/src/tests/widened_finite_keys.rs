@@ -126,7 +126,9 @@ fn solved(src: &str) -> crate::model::Model {
     let ast = Box::leak(Box::new(
         perry_parser::parse_typescript(src, "t.ts").unwrap(),
     ));
-    let hir = Box::leak(Box::new(super::foreign_code(perry_hir::lower_module(ast, "t", "t.ts").unwrap())));
+    let hir = Box::leak(Box::new(super::foreign_code(
+        perry_hir::lower_module(ast, "t", "t.ts").unwrap(),
+    )));
     let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, false);
     g.m.max_work = 50_000_000;
     g.register_all();
@@ -140,7 +142,12 @@ fn solved(src: &str) -> crate::model::Model {
 
 /// A closure token of `g` in a context of lexical context `lay` and value
 /// chain `vc`, as `closure_tok` makes one.
-fn ctx_tok(m: &mut crate::model::Model, g: crate::model::FnIdx, lay: u32, vc: u32) -> crate::model::Tok {
+fn ctx_tok(
+    m: &mut crate::model::Model,
+    g: crate::model::FnIdx,
+    lay: u32,
+    vc: u32,
+) -> crate::model::Tok {
     let c = m.sum.ctx_nodes.len() as crate::model::CallId;
     m.sum.ctx_nodes.push(Vec::new());
     m.sum.ctx_lay.push(lay);
@@ -171,7 +178,10 @@ fn widened_key_merges_a_token_the_solve_made_a_context_for() {
     assert!(site < n_prog, "a kind-9 run is keyed by a template");
     // Every key the unbounded solve made is text-bounded.
     let keys: Vec<_> = m.sum.inst_key.keys().copied().collect();
-    for k in keys.iter().filter(|k| matches!(k.0, 0 | 7 | 9) && k.1 < n_prog) {
+    for k in keys
+        .iter()
+        .filter(|k| matches!(k.0, 0 | 7 | 9) && k.1 < n_prog)
+    {
         assert!(m.text_key((k.0, k.1, k.2)), "text key {k:?}");
     }
     let g = m.tok_fn(ft);

@@ -1,0 +1,1 @@
+- Tests: the Headers prototype declaration keys are checked in perry-stdlib, which installs those members; the runtime declaration test covers the builtins the runtime itself provides.

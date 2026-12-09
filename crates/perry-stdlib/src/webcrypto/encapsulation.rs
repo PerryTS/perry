@@ -157,30 +157,15 @@ unsafe fn object_with_two_buffers(first_bytes: &[u8], second_bytes: &[u8]) -> *m
     {
         return reject_with_dom_exception("OperationError", "The operation failed");
     }
-    let obj = scope.root_raw_mut_ptr(
-        perry_runtime::object::runtime_layouts::perry_alloc_runtime_record(
-            perry_runtime::object::runtime_layouts::RECORD_V026::desc(),
-        ),
-    );
-    if obj
-        .get_raw_mut_ptr::<perry_runtime::ObjectHeader>()
-        .is_null()
-    {
+    let mut fields = [
+        f64::from_bits(JSValue::pointer(first.get_raw_mut_ptr::<BufferHeader>().cast()).bits()),
+        f64::from_bits(JSValue::pointer(second.get_raw_mut_ptr::<BufferHeader>().cast()).bits()),
+    ];
+    let obj = perry_runtime::object::runtime_layouts::RECORD_V026::build_record(&mut fields);
+    if obj.is_null() {
         return reject_with_dom_exception("OperationError", "The operation failed");
     }
-    perry_runtime::object::runtime_layouts::init_runtime_field(
-        &obj,
-        0,
-        JSValue::pointer(first.get_raw_mut_ptr::<BufferHeader>().cast()),
-    );
-    perry_runtime::object::runtime_layouts::init_runtime_field(
-        &obj,
-        1,
-        JSValue::pointer(second.get_raw_mut_ptr::<BufferHeader>().cast()),
-    );
-    resolve_with_bits(
-        JSValue::pointer(obj.get_raw_mut_ptr::<perry_runtime::ObjectHeader>().cast()).bits(),
-    )
+    resolve_with_bits(JSValue::pointer(obj.cast()).bits())
 }
 
 unsafe fn import_shared_secret_key(

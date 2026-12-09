@@ -1,0 +1,36 @@
+# Sites that may use the process's own cwd/env/stdio although a program can run
+# as an embedded agent (scripts/check_agent_process_state.py).
+# <path>|<substring of the line>|<reason>
+crates/perry-runtime/src/os_process_stream_write.rs|let stdout = std::io::stdout();|stock fallback after the agent branch above it
+crates/perry-runtime/src/os_process_stream_write.rs|let stderr = std::io::stderr();|stock fallback after the agent branch above it
+crates/perry-runtime/src/os_process_streams.rs|match std::io::stdin().lock().read(&mut buf) {|wasm32-wasip1 only (no embedded agents there)
+crates/perry-runtime/src/pty/native.rs|io::stderr().lock(),|#[cfg(test)] diagnostic inside a macro
+crates/perry-runtime/src/fs/dir_glob_watch/watch_backend.rs|std::env::var_os(FORCE_POLL_ENV)|PERRY_FS_WATCH_POLL tuning switch (const name)
+crates/perry-runtime/src/dyn_eval/mod.rs|std::env::var_os(var)|PERRY_* dyn-eval knobs (names passed in)
+crates/perry-runtime/src/gc/mod.rs|std::env::var_os("RUST_MIN_STACK")|runtime thread stack floor for std's thread spawns (process-wide by nature)
+crates/perry-runtime/src/gc/mod.rs|std::env::set_var("RUST_MIN_STACK"|runtime thread stack floor for std's thread spawns (process-wide by nature)
+crates/perry-runtime/src/gc/mod.rs|env_flag_from_value(std::env::var(name)|PERRY_GC_* knobs (names passed in; scripts/check_gc_env_knobs.py)
+crates/perry-runtime/src/gc/mod.rs|env_default_on_from_value(std::env::var(name)|PERRY_GC_* knobs (names passed in; scripts/check_gc_env_knobs.py)
+crates/perry-runtime/src/gc/instruments.rs|std::env::var_os(knob)|PERRY_GC_* instrument knobs
+crates/perry-runtime/src/gc/instruments.rs|std::io::stderr(),|runtime diagnostic (host log)
+crates/perry-runtime/src/hot_diag.rs|std::env::var(name)|PERRY_HOT_* diagnostic knobs
+crates/perry-runtime/src/hot_diag.rs|std::io::stderr(),|runtime diagnostic (host log)
+crates/perry-runtime/src/entry_contracts.rs|std::io::stderr(),|runtime diagnostic (host log)
+crates/perry-runtime/src/value/nanbox.rs|std::io::stderr()|runtime fatal diagnostic (host log)
+crates/perry-runtime/src/test_support.rs|std::env::var_os(TEST_INVOKE)|libtest per-test process markers
+crates/perry-runtime/src/test_support.rs|std::env::var_os(EXPECT_PANIC_CALL)|libtest per-test process markers
+crates/perry-runtime/src/test_support.rs|std::env::var(EXPECT_PANIC_PRIOR)|libtest per-test process markers
+crates/perry-runtime/src/macos_bundle.rs|std::env::set_current_dir(&resources)|macOS .app bundle startup of a stock executable
+crates/perry-runtime/src/tui/hooks.rs|std::io::stdout()|perry/tui owns the console; not available to embedded agents
+crates/perry-runtime/src/tui/input.rs|std::io::stdin()|perry/tui owns the console; not available to embedded agents
+crates/perry-runtime/src/tui/render.rs|io::stdout()|perry/tui owns the console; not available to embedded agents
+crates/perry-runtime/src/tui/run.rs|std::io::stdout()|perry/tui owns the console; not available to embedded agents
+crates/perry-runtime/src/update_notify.rs|std::env::var(|perry CLI update notifier, not program state
+crates/perry-runtime/src/update_notify.rs|std::io::stderr()|perry CLI update notifier, not program state
+crates/perry-ext-http/src/client_turnloop/proxy.rs|std::env::var(|HTTP(S)_PROXY: ext-http has no perry-runtime dependency yet (embedded agents read the process env here)
+crates/perry-ext-http/src/lib.rs|std::env::var("NODE_USE_ENV_PROXY")|ext-http has no perry-runtime dependency yet (embedded agents read the process env here)
+crates/perry-runtime/src/process/environment.rs|std::env::|the OS block behind `Environment::Os` (an embedded program's threads resolve to its private block)
+crates/perry-runtime/src/child_process/windows_fork.rs|for (key, value) in std::env::vars_os() {|stock fallback after the private-environment branch (an embedded program always has one)
+crates/perry-runtime/src/wpfacts_check/life_measure.rs|std::env::var(name)|PERRY_* measurement knobs (names passed in)
+crates/perry-runtime/src/wpfacts_check/life_regions.rs|std::env::var(name)|PERRY_* measurement knobs (names passed in)
+crates/perry-runtime/src/intl/full_data_cases.rs|std::env::var(|#[cfg(test)] module (declared in intl.rs)

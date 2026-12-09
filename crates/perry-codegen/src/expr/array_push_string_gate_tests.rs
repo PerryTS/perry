@@ -1,9 +1,10 @@
 //! JST slice 3 (C): the pointer-push gate admits a heap string.
 //!
 //! An append of a heap string onto an all-pointers array at its append
-//! position makes the layout note, the numeric note and (for an already shared
-//! string) the demote provable no-ops. The test is one header test beside the
-//! value-tag test; anything that fails it takes today's full sequence.
+//! position makes the layout note and the numeric note provable no-ops. The
+//! test is one header test beside the value-tag test; anything that fails it
+//! takes today's full sequence. No arm marks the string held: a store never
+//! does (the compiled read of an append target does).
 
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module as HirModule, Stmt};
@@ -18,7 +19,8 @@ fn push_ir(value: Expr) -> String {
         params: Vec::new(),
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 0,
                 name: "a".to_string(),
@@ -84,11 +86,21 @@ fn block(ir: &str, prefix: &str) -> String {
     found.remove(0)
 }
 
-const NOTE_CALLS: [&str; 3] = [
-    "@js_string_addref_if_heap_string(",
-    "@js_gc_note_slot_layout(",
-    "@js_array_note_numeric_write(",
-];
+const NOTE_CALLS: [&str; 2] = ["@js_gc_note_slot_layout(", "@js_array_note_numeric_write("];
+
+const HELD_MARK: &str = "call void @js_string_addref_if_heap_string(";
+
+/// The admission branch: `br i1 %c, label %apush.pointer_layout.done...,
+/// label %apush.pointer_layout.bookkeeping...`.
+fn admission_branch(ir: &str) -> &str {
+    ir.lines()
+        .find(|line| {
+            line.contains("br i1")
+                && line.contains("label %apush.pointer_layout.done")
+                && line.contains("label %apush.pointer_layout.bookkeeping")
+        })
+        .unwrap_or_else(|| panic!("no admission branch:\n{ir}"))
+}
 
 #[test]
 fn a_string_push_has_one_header_test_and_no_note_calls_on_the_admitted_arm() {
@@ -101,32 +113,8 @@ fn a_string_push_has_one_header_test_and_no_note_calls_on_the_admitted_arm() {
         "exactly one header-layout mask test:\n{ir}"
     );
     assert_eq!(ir.matches(", 40960").count(), 1, "{ir}");
-    // The admitted arm: no notes and no demote call before the refcount test.
-    let fast = block(&ir, "apush.pointer_layout.fast");
-    for call in NOTE_CALLS {
-        assert!(
-            !fast.contains(call),
-            "admitted arm must not call {call}:\n{fast}"
-        );
-    }
-    let tag_arm = block(&ir, "apush.pointer_layout.str_addref");
-    for call in NOTE_CALLS {
-        assert!(
-            !tag_arm.contains(call),
-            "refcount arm must not call {call}:\n{tag_arm}"
-        );
-    }
-    assert!(
-        tag_arm.contains(", 12") && tag_arm.contains("load i32"),
-        "the string arm reads StringHeader.refcount (offset 12):\n{tag_arm}"
-    );
-    // The demote runs only for a not-yet-shared string.
-    let demote = block(&ir, "apush.pointer_layout.str_demote");
-    assert!(
-        demote.contains("@js_string_addref_if_heap_string("),
-        "{demote}"
-    );
-    assert!(!demote.contains("@js_gc_note_slot_layout("), "{demote}");
+    // The admitted value goes straight to the join.
+    admission_branch(&ir);
     // The slow arm is today's exact sequence.
     let slow = block(&ir, "apush.pointer_layout.bookkeeping");
     for call in NOTE_CALLS {
@@ -141,19 +129,13 @@ fn a_string_push_has_one_header_test_and_no_note_calls_on_the_admitted_arm() {
 }
 
 #[test]
-fn a_value_that_cannot_be_a_string_owes_no_string_arm() {
-    let ir = push_ir(Expr::Object(vec![("v".to_string(), Expr::Number(1.0))]));
-    assert!(
-        blocks_named(&ir, "apush.pointer_layout.str_addref").is_empty()
-            && blocks_named(&ir, "apush.pointer_layout.str_demote").is_empty()
-            && blocks_named(&ir, "apush.pointer_layout.fast").is_empty(),
-        "an object literal never owes the string demote, so no string arm:\n{ir}"
-    );
-    for slow in blocks_named(&ir, "apush.pointer_layout.bookkeeping") {
-        assert!(
-            !slow.contains("@js_string_addref_if_heap_string("),
-            "{slow}"
-        );
+fn no_push_marks_its_value_held() {
+    for value in [
+        Expr::String("x".to_string()),
+        Expr::Object(vec![("v".to_string(), Expr::Number(1.0))]),
+    ] {
+        let ir = push_ir(value);
+        assert!(!ir.contains(HELD_MARK), "{ir}");
     }
 }
 
@@ -170,10 +152,7 @@ fn def_of<'a>(ir: &'a str, reg: &str) -> &'a str {
 #[test]
 fn the_admission_branch_is_conditioned_on_the_header_proof() {
     let ir = push_ir(Expr::String("x".to_string()));
-    let branch = ir
-        .lines()
-        .find(|line| line.contains("br i1") && line.contains("label %apush.pointer_layout.fast"))
-        .unwrap_or_else(|| panic!("no branch into the admitted arm:\n{ir}"));
+    let branch = admission_branch(&ir);
     let condition = branch
         .split_whitespace()
         .nth(2)

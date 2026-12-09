@@ -65,6 +65,10 @@ pub(super) fn cp_win_kill(proc_handle: isize, signum: i32) -> bool {
     if proc_handle == 0 {
         return false; // spawn-time DuplicateHandle failed — nothing to act on
     }
+    // A child an embedding host claimed: the host delivers the signal.
+    if let Some(delivered) = crate::agent_state::spawn::kill_by_handle(proc_handle, signum) {
+        return delivered;
+    }
     let handle = proc_handle as HANDLE;
     if signum == 0 {
         let mut code: u32 = 0;

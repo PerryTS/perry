@@ -57,6 +57,8 @@ pub mod validate;
 pub(crate) mod view;
 #[cfg(test)]
 mod view_tests;
+#[cfg(feature = "native-host-wasm")]
+pub(crate) mod wasm_memory;
 
 // Canonical view-resolving span accessor. Every path that hands a raw data
 // pointer to native code routes through this so a Uint8Array view over an
@@ -105,8 +107,10 @@ pub use own_props::{
 // ---- Re-exports: resizable ArrayBuffer (#10873) ----
 pub use header::resizable_max_byte_length;
 pub(crate) use header::{resizable_info, set_resizable, ResizableInfo};
-#[cfg(any(test, feature = "native-host-objects"))]
+#[cfg(all(test, not(feature = "native-host-objects")))]
 pub(crate) use resizable::alloc_resizable_array_buffer;
+#[cfg(feature = "native-host-objects")]
+pub use resizable::alloc_resizable_array_buffer;
 pub(crate) use resizable::{
     array_buffer_resize, buffer_new_with_options, shared_array_buffer_grow,
 };
@@ -114,6 +118,8 @@ pub use resizable::{
     is_out_of_bounds_data_view, is_resizable_buffer, js_array_buffer_new_with_options,
     js_shared_array_buffer_new_with_options,
 };
+#[cfg(feature = "native-host-objects")]
+pub use view::host::is_length_tracking;
 
 // ---- Re-exports: #8149 integer-indexed-exotic discrimination ----
 // `ArrayBuffer` / `SharedArrayBuffer` / `DataView` share `BufferHeader` and the
@@ -174,7 +180,7 @@ pub use copy_bytes::js_buffer_copy_bytes_from;
 pub use copy_write::{js_buffer_copy, js_buffer_write, js_buffer_write_len};
 
 // ---- Re-exports: compare / search ----
-pub(crate) use cmp::{buffer_index_of_in, buffer_last_index_of_in};
+pub(crate) use cmp::{buffer_index_of_in, buffer_last_index_of_in, SEARCH_TO_END};
 pub use cmp::{
     js_buffer_compare, js_buffer_compare_range, js_buffer_equals, js_buffer_includes,
     js_buffer_includes_enc, js_buffer_index_of, js_buffer_index_of_enc, js_buffer_last_index_of,

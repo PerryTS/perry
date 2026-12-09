@@ -926,7 +926,12 @@ pub(crate) fn lower_member_tail(
                                 .find(|(_, lid, _)| lid == kid)
                                 .is_some_and(|(_, _, kty)| matches!(kty, Type::String))
                         );
+                    // A callee stays the property reference it is: its base
+                    // is the call's `this` (`u8[k](…)` with a method name in
+                    // `k` is a method call), so the byte read never stands
+                    // in for it.
                     if !key_is_string
+                        && !member_is_call_callee
                         && matches!(ty, Type::Named(n) if n == "Uint8Array" || n == "Buffer")
                     {
                         return Ok(Expr::Uint8ArrayGet {

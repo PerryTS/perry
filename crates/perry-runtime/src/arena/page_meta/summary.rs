@@ -5,7 +5,6 @@ pub(crate) fn old_page_summary() -> OldPageSummary {
     // this table an `allocated_bytes`/`object_count` update, so the summary
     // would under-report a mid-cycle promotion burst without the flush.
     flush_deferred_old_page_registrations();
-    let current_epoch = old_gen_page_dirty_epoch();
     OLD_GEN_PAGE_META.with(|meta| {
         let meta = meta.borrow();
         let mut summary = OldPageSummary {
@@ -37,11 +36,6 @@ pub(crate) fn old_page_summary() -> OldPageSummary {
             summary.pinned_object_count = summary
                 .pinned_object_count
                 .saturating_add(page_meta.pinned_object_count as usize);
-            let dirty_slots = page_meta.effective_dirty_slots(current_epoch);
-            if page_meta.dirty || dirty_slots > 0 {
-                summary.dirty_pages = summary.dirty_pages.saturating_add(1);
-            }
-            summary.dirty_slots = summary.dirty_slots.saturating_add(dirty_slots);
             if page_meta.live_bytes > 0 && page_meta.dead_bytes > 0 {
                 summary.fragmented_pages = summary.fragmented_pages.saturating_add(1);
             }

@@ -189,9 +189,11 @@ impl<'a> Gen<'a> {
                 // above binds `name` to `local` (ES 16.2.1.6.3
                 // ResolveExport), and `name` itself need not be a binding of
                 // the module (a CJS snapshot `__cjsexp_fetch as fetch`).
-                if self.exports_of(mi as usize).iter().any(
-                    |e| matches!(e, Export::Named { exported, .. } if exported == name),
-                ) {
+                if self
+                    .exports_of(mi as usize)
+                    .iter()
+                    .any(|e| matches!(e, Export::Named { exported, .. } if exported == name))
+                {
                     continue;
                 }
                 let a = self.m.atom(name);
