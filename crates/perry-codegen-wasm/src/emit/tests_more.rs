@@ -1622,3 +1622,6 @@ mod web_layout;
 
 #[path = "string_table_tests.rs"]
 mod string_table;
+
+#[path = "join_conversion_tests.rs"]
+mod join_conversion;
