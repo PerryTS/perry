@@ -191,3 +191,33 @@ console.log(c.post(), c.pre(), c.down(), c.add(), c.stat(), c.ro());
         "1,2 3,3 3,1,1 6,6 10,10,10 TypeError '#ro' was defined without a setter"
     );
 }
+
+// `++` / `--` on a private accessor applies ToNumeric to the getter's value once, as
+// the host's own update does: an object's `valueOf` closure runs once and its result is
+// stepped, and a string steps as a number. Expected output is Node's.
+#[test]
+fn private_accessor_updates_apply_to_numeric_once() {
+    assert_eq!(
+        run_web_source(
+            r#"
+let reads = 0;
+class C {
+  #v: any = "7";
+  get #g(): any { return this.#v; }
+  set #g(v: any) { this.#v = v; }
+  #w: any = { valueOf() { reads++; return 4; } };
+  get #h(): any { return this.#w; }
+  set #h(v: any) { this.#w = v; }
+  run() {
+    const d = this.#g--;
+    const e = this.#h++;
+    const f = --this.#h;
+    return [typeof d, d, this.#v, e, f, this.#w, reads].join(",");
+  }
+}
+console.log(new C().run());
+"#
+        ),
+        "number,7,6,4,4,4,1"
+    );
+}
