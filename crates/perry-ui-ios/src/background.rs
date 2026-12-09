@@ -7,7 +7,8 @@
 //! BEFORE `application:didFinishLaunchingWithOptions:` returns. Perry's
 //! `registerTask` is callable any time, so we keep a per-process registry
 //! and flush it from `PerryAppDelegate.did_finish_launching` via
-//! [`flush_pending_registrations`].
+//! [`flush_pending_registrations`]. visionOS is SwiftUI-hosted and has no such
+//! delegate: it flushes from `app_run` before the host enters UIApplicationMain.
 //!
 //! Identifiers MUST also appear in the bundle's
 //! `BGTaskSchedulerPermittedIdentifiers` Info.plist array — the OS rejects
