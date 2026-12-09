@@ -495,7 +495,7 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
             // needs the edge again.
             if crate::gc::barrier::remembered_child_needs_tracking(child_addr) {
                 self.sticky
-                    .remember_slot(parent_header, slot.slot, external());
+                    .remember_slot(parent_header, slot.slot, !slot.is_word() || external());
             }
         }
     }

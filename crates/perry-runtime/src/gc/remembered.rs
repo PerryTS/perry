@@ -39,7 +39,7 @@ pub(super) unsafe fn remember_mutable_old_to_young_slot(
     sticky.remember_slot(
         parent_header,
         slot,
-        slot_is_external_to(parent_header, slot),
+        !mutable_slot.is_word() || slot_is_external_to(parent_header, slot),
     );
     // Report the child's tracking requirement, not whether its page was new.
     // The repair diagnostic can count productive slots without decoding and
@@ -67,6 +67,7 @@ pub(super) unsafe fn remember_decoded_full_mark_slot(
     // through their owning descriptor, never as bare old pages (#7538).
     let start = parent_header as usize;
     let external = !old_parent
+        || !mutable_slot.is_word()
         || (slot as usize) < start
         || (slot as usize) >= start + (*parent_header).size as usize;
     #[cfg(test)]

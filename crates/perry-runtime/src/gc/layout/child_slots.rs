@@ -533,6 +533,23 @@ impl GcMutableSlot {
         self.pointer_width
     }
 
+    /// Is this slot an eight-byte word, so that it may carry a remembered
+    /// bit? A set bit is read back by the minor as an eight-byte JS value
+    /// with no descriptor (`barrier::slot_takes_remembered_bit`). A wasm32
+    /// machine pointer is four bytes, so it takes the owner form, whose
+    /// descriptor walk reads it at its own width.
+    #[inline(always)]
+    pub(in crate::gc) fn is_word(self) -> bool {
+        #[cfg(target_pointer_width = "32")]
+        {
+            !self.pointer_width
+        }
+        #[cfg(not(target_pointer_width = "32"))]
+        {
+            true
+        }
+    }
+
     #[inline(always)]
     pub(in crate::gc) unsafe fn read(self) -> u64 {
         #[cfg(target_pointer_width = "32")]

@@ -1006,6 +1006,7 @@ pub(super) fn write_barrier_slot_decoded(
         bump_write_barrier_trace_counter(BarrierTraceCounter::NonPointerParentSkips);
         return;
     }
+    let external_slot = external_slot || child_may_name_pointer_field(child);
     write_barrier_decoded_parent(parent_addr, slot_addr, child_addr, external_slot);
 }
 
@@ -1659,6 +1660,21 @@ pub(super) unsafe fn slot_takes_remembered_bit(header: *mut GcHeader, slot: usiz
         && slot < start + (*header).size as usize
         && parent_type_takes_remembered_bits(header)
         && !crate::weakref::is_weak_target_trace_slot(header, slot as *mut u64)
+}
+
+/// May the store of `child` have been into a four-byte machine-pointer field
+/// rather than an eight-byte JS value word? A remembered bit names an
+/// eight-byte word (see [`slot_takes_remembered_bit`]). On a 32-bit target
+/// the pointer fields of a GC header (`ObjectHeader::meta`,
+/// `ClosureHeader::props`, a Map's `store`, …) are four bytes: a bit there
+/// reads a neighbouring field as the word's other half, and the minor neither
+/// forwards the child nor keeps it reachable. Those stores carry an untagged
+/// address, and a NaN-boxed value never fits the field, so an untagged child
+/// takes the owner form there, whose descriptor walk reads each field at its
+/// own width. On a 64-bit target both kinds of slot are eight bytes.
+#[inline(always)]
+pub(in crate::gc) fn child_may_name_pointer_field(child: u64) -> bool {
+    cfg!(target_pointer_width = "32") && child & crate::value::TAG_MASK == 0
 }
 
 /// Record the old→young slot `slot_addr` of the old ARENA parent `parent_addr`
