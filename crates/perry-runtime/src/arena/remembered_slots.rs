@@ -148,7 +148,11 @@ pub(crate) unsafe fn sync_remembered_bitmap(starts: usize, space: HeapSpace) -> 
     if !matches!(space, HeapSpace::Old | HeapSpace::PromotedYoung) {
         #[cfg(debug_assertions)]
         if let Some(bits) = RememberedBits::from_starts(0, starts) {
-            debug_assert_eq!(bits.count(), 0, "a block left the old generation with recorded slots");
+            debug_assert_eq!(
+                bits.count(),
+                0,
+                "a block left the old generation with recorded slots"
+            );
         }
         release_remembered(starts);
         return std::ptr::null_mut();
@@ -598,7 +602,10 @@ pub(crate) fn old_block_bits() -> Vec<RememberedBits> {
 
 /// Total set bits over the old arena (diagnostics, census, tests).
 pub(crate) fn remembered_slot_count() -> usize {
-    old_block_bits().into_iter().map(|bits| unsafe { bits.count() }).sum()
+    old_block_bits()
+        .into_iter()
+        .map(|bits| unsafe { bits.count() })
+        .sum()
 }
 
 /// Drop every recorded slot (the young generation was promoted whole).
@@ -665,6 +672,10 @@ pub(crate) mod sabotage {
     pub(crate) const PROMOTE: u8 = 8;
     /// The clear of a dead old object's bits (`gc::oldgen::retire_dead_old_arena_header`).
     pub(crate) const DEATH: u8 = 16;
+    /// Not a bit producer: the copying minor's remembered walk drains its
+    /// grey list after every slot instead of once after the walk
+    /// (R-WALK-ONE-DRAIN, `gc::copying::run_copied_minor_attempt`).
+    pub(crate) const WALK_DRAIN: u8 = 32;
     thread_local! {
         static OFF: Cell<u8> = const { Cell::new(0) };
     }

@@ -134,7 +134,10 @@ pub(crate) unsafe fn flags_in(bits: Option<crate::arena::MarkBits>, header: *con
 /// # Safety
 /// As for [`flags_in`], and `header` is writable.
 #[inline(always)]
-pub(crate) unsafe fn set_marked_in(bits: Option<crate::arena::MarkBits>, header: *mut GcHeader) -> bool {
+pub(crate) unsafe fn set_marked_in(
+    bits: Option<crate::arena::MarkBits>,
+    header: *mut GcHeader,
+) -> bool {
     let flags = (*header).gc_flags;
     match bits {
         Some(bits) if flags & GC_FLAG_ARENA != 0 => bits.set(header as usize),

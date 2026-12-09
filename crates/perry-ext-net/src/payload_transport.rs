@@ -239,7 +239,12 @@ pub(crate) unsafe fn account_server(link: OwnerLink) {
         };
         let fields = (*payload).ext.path.as_ref().map_or(0, String::capacity);
         #[cfg(unix)]
-        let fields = fields + (*payload).ext.cluster.as_ref().map_or(0, |token| token.retained_bytes);
+        let fields = fields
+            + (*payload)
+                .ext
+                .cluster
+                .as_ref()
+                .map_or(0, |token| token.retained_bytes);
         let core = std::ptr::addr_of_mut!((*payload).core);
         let bytes = std::mem::size_of::<ServerPayload>()
             + fields

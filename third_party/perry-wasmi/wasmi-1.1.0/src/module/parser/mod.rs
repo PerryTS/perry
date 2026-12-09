@@ -3,35 +3,18 @@ use super::{
     global::Global,
     import::{FuncTypeIdx, Import},
     utils::FromWasmparser as _,
-    ElementSegment,
-    FuncIdx,
-    ModuleBuilder,
+    ElementSegment, FuncIdx, ModuleBuilder,
 };
 use crate::{
     engine::{EnforcedLimitsError, EngineFunc},
-    Engine,
-    Error,
-    FuncType,
-    MemoryType,
-    TableType,
+    Engine, Error, FuncType, MemoryType, TableType,
 };
 use alloc::boxed::Box;
 use core::ops::Range;
 use wasmparser::{
-    CustomSectionReader,
-    DataSectionReader,
-    ElementSectionReader,
-    Encoding,
-    ExportSectionReader,
-    FunctionBody,
-    FunctionSectionReader,
-    GlobalSectionReader,
-    ImportSectionReader,
-    MemorySectionReader,
-    Parser as WasmParser,
-    Payload,
-    TableSectionReader,
-    TypeSectionReader,
+    CustomSectionReader, DataSectionReader, ElementSectionReader, Encoding, ExportSectionReader,
+    FunctionBody, FunctionSectionReader, GlobalSectionReader, ImportSectionReader,
+    MemorySectionReader, Parser as WasmParser, Payload, TableSectionReader, TypeSectionReader,
     Validator,
 };
 

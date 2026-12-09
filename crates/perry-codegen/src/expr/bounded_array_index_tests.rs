@@ -70,7 +70,8 @@ fn module_ir(quiet: bool) -> String {
         type_args: Vec::new(),
         byte_offset: 0,
     }));
-    let counter = Stmt::Let { lexical: false,
+    let counter = Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: I,
         name: "i".to_string(),
@@ -121,7 +122,8 @@ fn module_ir(quiet: bool) -> String {
         }],
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: S,
                 name: "s".to_string(),

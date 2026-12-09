@@ -335,8 +335,7 @@ impl PathModuleRegistry {
             let mut state = self.lock();
             state.entries.retain(|key, entry| {
                 let guarded = entry.guard != 0 && begin <= entry.guard && entry.guard < end;
-                let keep = !guarded
-                    || matches!(entry.status, PathModuleStatus::Initializing(_));
+                let keep = !guarded || matches!(entry.status, PathModuleStatus::Initializing(_));
                 if !keep {
                     forgotten.push(key.clone());
                 }

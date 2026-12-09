@@ -48,7 +48,9 @@ pub(super) extern "C" fn read_stream_turn_impl(
                     crate::turnloop_pool::Delivery::Failed(_) => {
                         deliver_read_outcome(
                             id,
-                            Err(FsReadFailure::read(std::io::Error::from(std::io::ErrorKind::Other))),
+                            Err(FsReadFailure::read(std::io::Error::from(
+                                std::io::ErrorKind::Other,
+                            ))),
                         );
                     }
                     crate::turnloop_pool::Delivery::Cancelled => {}

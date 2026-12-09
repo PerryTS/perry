@@ -289,7 +289,9 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
 /// Remove existing logical objects' Socket edges before a worker heap is unmapped.
 /// The loop is already retired: this hook touches no JS, payload or driver.
 extern "C" fn retire_transport_edges(agent: u64) {
-    if agent == perry_ffi::agent_post::current_agent() { server::exchanges::clear(); }
+    if agent == perry_ffi::agent_post::current_agent() {
+        server::exchanges::clear();
+    }
     let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
     let clear_server = |server: &mut HttpServer| {
         if server.owner_agent == agent {
@@ -744,7 +746,11 @@ mod tests {
         unsafe { native_dispatch::js_ext_http_nm_install() };
         let guard = GcTestGuard::new();
         let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
-        let owner = guard.roots.root_nanbox_f64(server::js_node_http_create_server_with_options(undefined, undefined));
+        let owner = guard
+            .roots
+            .root_nanbox_f64(server::js_node_http_create_server_with_options(
+                undefined, undefined,
+            ));
         let handle = || server::object_handle(owner.get_nanbox_f64());
         assert!(server::object::state(handle()).is_some());
         assert!(perry_ext_net::native_transport::server_link(owner.get_nanbox_f64()).is_ok());

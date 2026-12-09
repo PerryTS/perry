@@ -59,7 +59,11 @@ impl Model {
 
     pub(crate) fn internal_read_atom(&self, key: Key, dst: NodeId) -> Option<Atom> {
         match key {
-            Key::Named(a) if self.is_internal_atom(a) && !self.ordinary_channel_reads.contains(&dst) => Some(a),
+            Key::Named(a)
+                if self.is_internal_atom(a) && !self.ordinary_channel_reads.contains(&dst) =>
+            {
+                Some(a)
+            }
             _ => None,
         }
     }
@@ -70,7 +74,8 @@ impl Model {
     /// THROWN always.
     pub(crate) fn read_region(&self) -> NodeId {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let on = *ON.get_or_init(|| std::env::var("PERRY_FACTS_LOADREGION").map_or(true, |v| v != "0"));
+        let on =
+            *ON.get_or_init(|| std::env::var("PERRY_FACTS_LOADREGION").map_or(true, |v| v != "0"));
         match self.load_region {
             Some(r) if on => r,
             _ => self.thrown,
@@ -323,8 +328,7 @@ impl Model {
         // key; what an own key holds reaches the read through its field.
         let chain_defined =
             matches!(key, Key::Named(a) if builtins::locked_chain_defines(self, t, a));
-        if !present && !private && !realm && !first && !ctor_proto && !chain_defined
-        {
+        if !present && !private && !realm && !first && !ctor_proto && !chain_defined {
             self.add_prim(dst, prim::UNDEF);
         }
         // What a closed marker's own load gives (its classes' chain through
@@ -650,7 +654,12 @@ impl Model {
         self.edge(f, dst);
         let cv = self.cv_recv(origin, t, Key::Named(a), true);
         self.edge(cv, dst);
-        self.accessor_walk(origin, t, Key::Named(a), ChainAct::Load(dst, self.read_region()));
+        self.accessor_walk(
+            origin,
+            t,
+            Key::Named(a),
+            ChainAct::Load(dst, self.read_region()),
+        );
     }
 
     /// Accessors run with the receiver as `this`. Named keys an accessor
@@ -847,7 +856,10 @@ impl Model {
         let Key::Any(s) = key else {
             return (!self.stops_at(q, key)).then_some(key);
         };
-        let stops: Vec<_> = self.stopping_members(q).iter().copied()
+        let stops: Vec<_> = self
+            .stopping_members(q)
+            .iter()
+            .copied()
             .filter(|&a| self.key_may_name(key, a))
             .collect();
         if stops.is_empty() {

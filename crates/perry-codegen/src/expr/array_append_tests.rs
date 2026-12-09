@@ -12,7 +12,8 @@ fn append_ir(ty: Type, value: Expr) -> String {
         params: Vec::new(),
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 0,
                 name: "a".to_string(),

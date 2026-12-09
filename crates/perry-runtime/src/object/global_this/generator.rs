@@ -1186,20 +1186,32 @@ pub(crate) fn generator_method_infos(
     if is_async {
         [
             // SAFETY: fn_info! yields a pointer to a static.
-            unsafe { &*crate::fn_info!(async_generator_proto_next_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)) },
+            unsafe {
+                &*crate::fn_info!(async_generator_proto_next_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN))
+            },
             // SAFETY: fn_info! yields a pointer to a static.
-            unsafe { &*crate::fn_info!(async_generator_proto_return_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)) },
+            unsafe {
+                &*crate::fn_info!(async_generator_proto_return_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN))
+            },
             // SAFETY: fn_info! yields a pointer to a static.
-            unsafe { &*crate::fn_info!(async_generator_proto_throw_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)) },
+            unsafe {
+                &*crate::fn_info!(async_generator_proto_throw_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN))
+            },
         ]
     } else {
         [
             // SAFETY: fn_info! yields a pointer to a static.
-            unsafe { &*crate::fn_info!(generator_proto_next_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)) },
+            unsafe {
+                &*crate::fn_info!(generator_proto_next_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN))
+            },
             // SAFETY: fn_info! yields a pointer to a static.
-            unsafe { &*crate::fn_info!(generator_proto_return_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)) },
+            unsafe {
+                &*crate::fn_info!(generator_proto_return_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN))
+            },
             // SAFETY: fn_info! yields a pointer to a static.
-            unsafe { &*crate::fn_info!(generator_proto_throw_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)) },
+            unsafe {
+                &*crate::fn_info!(generator_proto_throw_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN))
+            },
         ]
     }
 }

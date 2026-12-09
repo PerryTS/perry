@@ -1,7 +1,7 @@
 mod region_class;
 pub(crate) use region_class::{
     classify_heap_generation, classify_heap_space_in_range, classify_heap_storage_in_range,
-    classify_region_ownership, uniform_heap_generation,
+    classify_heap_storage_in_range_by, classify_region_ownership, uniform_heap_generation,
 };
 mod maintenance;
 pub(crate) use maintenance::shrink_page_tables;
@@ -1180,6 +1180,39 @@ pub(crate) fn arena_header_is_object_start(
     let word = slot / u64::BITS as usize;
     let bit = slot % u64::BITS as usize;
     unsafe { *bitmap.add(word) & (1u64 << bit) != 0 }
+}
+
+/// The highest object start at or below `header_addr` and at or above
+/// `floor` in the object-start `bitmap` of the range at `range_base`, read a
+/// bitmap word (64 granules) at a time.
+pub(crate) fn arena_object_start_at_or_below(
+    header_addr: usize,
+    floor: usize,
+    range_base: usize,
+    bitmap: *mut u64,
+) -> Option<usize> {
+    if bitmap.is_null() || header_addr < range_base {
+        return None;
+    }
+    let floor_slot = floor.saturating_sub(range_base) >> super::OBJECT_START_SHIFT;
+    let slot = (header_addr - range_base) >> super::OBJECT_START_SHIFT;
+    let bits = u64::BITS as usize;
+    let mut word = slot / bits;
+    // Bits at or below `slot` in its own word.
+    let mut mask = u64::MAX >> (bits - 1 - slot % bits);
+    loop {
+        let set = unsafe { *bitmap.add(word) } & mask;
+        if set != 0 {
+            let found = word * bits + (bits - 1 - set.leading_zeros() as usize);
+            return (found >= floor_slot)
+                .then(|| range_base + (found << super::OBJECT_START_SHIFT));
+        }
+        if word == 0 || word * bits <= floor_slot {
+            return None;
+        }
+        word -= 1;
+        mask = u64::MAX;
+    }
 }
 
 pub(crate) fn old_object_page_overlaps(

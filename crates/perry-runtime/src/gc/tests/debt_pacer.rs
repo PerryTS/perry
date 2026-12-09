@@ -773,7 +773,6 @@ fn manual_gc_drains_parked_budgeted_cycle_first() {
     }
 }
 
-
 /// #6228: array growth installs a PERMANENT forwarding stub at the old
 /// address; a stale pre-growth pointer held as the ONLY reference (the
 /// deforestation pass manufactures exactly this for direct calls) must keep
@@ -877,7 +876,9 @@ fn minor_sweep_retains_window_expired_growth_stub() {
     // slot on a non-dirty page.
     let target = unsafe { forwarding_address(stub_header) as usize };
     unsafe {
-        crate::gc::mark_state::set_marked(header_from_user_ptr(target as *const u8) as *mut GcHeader);
+        crate::gc::mark_state::set_marked(
+            header_from_user_ptr(target as *const u8) as *mut GcHeader
+        );
     }
     js_shadow_slot_set(0, ptr_bits(target));
 

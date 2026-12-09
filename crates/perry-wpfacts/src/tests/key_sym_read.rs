@@ -47,7 +47,11 @@ fn symbol_key_call_on_an_emitter_chain_keeps_its_receiver() {
     assert!(stops.is_empty(), "{stops:#?}");
     let pf = program(&src);
     let v = &field(tmpl(&pf, "R"), "v").kind;
-    assert!(!v.top && v.prims & crate::model::prim::NUM != 0, "{}", v.desc());
+    assert!(
+        !v.top && v.prims & crate::model::prim::NUM != 0,
+        "{}",
+        v.desc()
+    );
 }
 
 /// An inherited Symbol-keyed method is still found by a computed call
@@ -62,7 +66,11 @@ fn symbol_key_call_finds_an_inherited_symbol_method() {
     );
     let pf = program(&src);
     let v = &field(tmpl(&pf, "R"), "v").kind;
-    assert!(!v.top && v.prims & crate::model::prim::NUM != 0, "{}", v.desc());
+    assert!(
+        !v.top && v.prims & crate::model::prim::NUM != 0,
+        "{}",
+        v.desc()
+    );
 }
 
 /// A Symbols-only key reads no String member of a realm prototype: no
@@ -75,7 +83,11 @@ fn symbol_key_reads_no_string_member_of_a_realm_prototype() {
     );
     let pf = program(&src);
     let v = &field(tmpl(&pf, "R"), "v").kind;
-    assert!(!v.top && v.builtin_objs == 0 && v.funcs == 0, "{}", v.desc());
+    assert!(
+        !v.top && v.builtin_objs == 0 && v.funcs == 0,
+        "{}",
+        v.desc()
+    );
 }
 
 /// Control: a key that may be a String as well still reads the String

@@ -39,7 +39,9 @@ fn new_of_a_realm_constructor_value_is_new_by_name() {
         ("Map", ""),
         ("FinalizationRegistry", "() => {}"),
     ] {
-        let by_name = first_tops(&format!("const v: any = new {name}({args});\nconsole.log(typeof v);\n"));
+        let by_name = first_tops(&format!(
+            "const v: any = new {name}({args});\nconsole.log(typeof v);\n"
+        ));
         for form in [
             format!("const V: any = {name};\nconst v: any = new V({args});\nconsole.log(typeof v);\n"),
             format!("const V: any = (globalThis as any).{name};\nconst v: any = new V({args});\nconsole.log(typeof v);\n"),

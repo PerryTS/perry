@@ -35,7 +35,10 @@ fn a_dump_keeps_the_stop_naming_an_add_top_seed() {
     let src = "async function* g() { yield 1; }\nconsole.log(g());\n";
     let plain = first_stop(src, false);
     let dump = first_stop(src, true);
-    assert!(plain.0.contains("async/generator function result"), "{plain:?}");
+    assert!(
+        plain.0.contains("async/generator function result"),
+        "{plain:?}"
+    );
     assert!(!plain.1.contains("src/solve.rs"), "{plain:?}");
     assert_eq!(plain, dump);
 }

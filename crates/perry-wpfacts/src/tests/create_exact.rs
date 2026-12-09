@@ -75,6 +75,9 @@ fn a_null_prototype_create_reads_no_builtin_member() {
 #[test]
 fn an_object_prototype_create_reads_builtin_members() {
     for m in makers("Object.prototype") {
-        assert!(no_builtin_member(&m).is_err(), "{m}: no builtin member read");
+        assert!(
+            no_builtin_member(&m).is_err(),
+            "{m}: no builtin member read"
+        );
     }
 }

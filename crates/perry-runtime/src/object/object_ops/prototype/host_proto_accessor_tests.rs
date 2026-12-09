@@ -33,7 +33,8 @@ fn get_by_name(target: u64, name: &str) -> u64 {
     .bits()
 }
 fn has(target: u64, name: &str) -> bool {
-    crate::object::js_object_has_property(f64::from_bits(target), key_value(name)).to_bits() == TAG_TRUE
+    crate::object::js_object_has_property(f64::from_bits(target), key_value(name)).to_bits()
+        == TAG_TRUE
 }
 fn proto_of(value: u64) -> u64 {
     crate::object::js_object_get_prototype_of(f64::from_bits(value)).to_bits()
@@ -44,7 +45,9 @@ fn strings(array: *const crate::array::ArrayHeader) -> Vec<String> {
         .map(|i| {
             let v = crate::array::js_array_get_f64(array, i);
             let s = crate::value::js_nanbox_get_pointer(v) as *const crate::StringHeader;
-            let bytes = unsafe { std::slice::from_raw_parts(crate::string::string_data(s), (*s).byte_len as usize) };
+            let bytes = unsafe {
+                std::slice::from_raw_parts(crate::string::string_data(s), (*s).byte_len as usize)
+            };
             String::from_utf8_lossy(bytes).into_owned()
         })
         .collect()
@@ -54,7 +57,9 @@ fn for_in_keys(value: u64) -> Vec<String> {
     strings(crate::object::js_for_in_keys_value(f64::from_bits(value)))
 }
 fn object_keys(value: u64) -> Vec<String> {
-    strings(crate::object::js_object_keys((value & POINTER_MASK) as *const crate::ObjectHeader))
+    strings(crate::object::js_object_keys(
+        (value & POINTER_MASK) as *const crate::ObjectHeader,
+    ))
 }
 /// A literal `{ foo: 1, bar: 2 }` of the entered realm.
 fn literal() -> u64 {
@@ -65,11 +70,18 @@ fn literal() -> u64 {
 }
 
 #[cfg(feature = "native-host-objects")]
-extern "C" fn getter_42(_closure: *const crate::ClosureHeader, _this: crate::closure::JsThis) -> f64 {
+extern "C" fn getter_42(
+    _closure: *const crate::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
     42.0
 }
 #[cfg(feature = "native-host-objects")]
-extern "C" fn setter_noop(_closure: *const crate::ClosureHeader, _this: crate::closure::JsThis, _v: f64) -> f64 {
+extern "C" fn setter_noop(
+    _closure: *const crate::ClosureHeader,
+    _this: crate::closure::JsThis,
+    _v: f64,
+) -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -78,8 +90,14 @@ extern "C" fn setter_noop(_closure: *const crate::ClosureHeader, _this: crate::c
 fn define_accessor(target: u64, name: &str, enumerable: bool) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_u64(target);
-    let get = scope.root_nanbox_u64(boxed(crate::closure::js_closure_alloc(crate::fn_info!(getter_42, 0), 0) as *mut _));
-    let set = scope.root_nanbox_u64(boxed(crate::closure::js_closure_alloc(crate::fn_info!(setter_noop, 1), 0) as *mut _));
+    let get = scope
+        .root_nanbox_u64(boxed(
+            crate::closure::js_closure_alloc(crate::fn_info!(getter_42, 0), 0) as *mut _,
+        ));
+    let set = scope
+        .root_nanbox_u64(boxed(
+            crate::closure::js_closure_alloc(crate::fn_info!(setter_noop, 1), 0) as *mut _,
+        ));
     let bag = scope.root_nanbox_u64(boxed(crate::object::js_object_alloc(0, 4)));
     for (field, bits) in [
         ("get", get.get_nanbox_u64()),
@@ -104,8 +122,11 @@ fn define_accessor(target: u64, name: &str, enumerable: bool) {
 /// %Object.prototype% `proto` and a literal born in it; returns the failures.
 /// `inherited`: the enumerable keys the realm's %Object.prototype% already has.
 fn check_realm(stage: &str, proto: u64, inherited: &[&str], failures: &mut Vec<String>) {
-    let own_then_inherited: Vec<String> =
-        ["foo", "bar"].iter().chain(inherited).map(|k| k.to_string()).collect();
+    let own_then_inherited: Vec<String> = ["foo", "bar"]
+        .iter()
+        .chain(inherited)
+        .map(|k| k.to_string())
+        .collect();
     let scope = crate::gc::RuntimeHandleScope::new();
     let lit = scope.root_nanbox_u64(literal());
     let lit_bits = lit.get_nanbox_u64();
@@ -114,14 +135,29 @@ fn check_realm(stage: &str, proto: u64, inherited: &[&str], failures: &mut Vec<S
             failures.push(format!("{stage}: {what}"));
         }
     };
-    expect("literal links to the realm %Object.prototype%", proto_of(lit_bits) == proto);
+    expect(
+        "literal links to the realm %Object.prototype%",
+        proto_of(lit_bits) == proto,
+    );
     let keys = for_in_keys(lit_bits);
-    expect(&format!("for-in visits own keys and enumerable inherited ones, got {keys:?}"), keys == own_then_inherited);
-    expect("literal[\"__proto__\"] (Reflect.get) runs the getter", get(lit_bits, "__proto__") == proto);
-    expect("literal.__proto__ (named read) runs the getter", get_by_name(lit_bits, "__proto__") == proto);
+    expect(
+        &format!("for-in visits own keys and enumerable inherited ones, got {keys:?}"),
+        keys == own_then_inherited,
+    );
+    expect(
+        "literal[\"__proto__\"] (Reflect.get) runs the getter",
+        get(lit_bits, "__proto__") == proto,
+    );
+    expect(
+        "literal.__proto__ (named read) runs the getter",
+        get_by_name(lit_bits, "__proto__") == proto,
+    );
     expect("\"__proto__\" in literal", has(lit_bits, "__proto__"));
     expect("hasOwnProperty literal __proto__ is false", {
-        let own = crate::object::js_object_get_own_property_descriptor(f64::from_bits(lit_bits), key_value("__proto__"));
+        let own = crate::object::js_object_get_own_property_descriptor(
+            f64::from_bits(lit_bits),
+            key_value("__proto__"),
+        );
         own.to_bits() == TAG_UNDEFINED
     });
     let desc = scope.root_nanbox_f64(crate::object::js_object_get_own_property_descriptor(
@@ -129,11 +165,23 @@ fn check_realm(stage: &str, proto: u64, inherited: &[&str], failures: &mut Vec<S
         key_value("__proto__"),
     ));
     let desc_bits = desc.get_nanbox_u64();
-    expect("%Object.prototype% owns __proto__", desc_bits != TAG_UNDEFINED);
+    expect(
+        "%Object.prototype% owns __proto__",
+        desc_bits != TAG_UNDEFINED,
+    );
     if desc_bits != TAG_UNDEFINED {
-        expect("__proto__ is not enumerable", get(desc_bits, "enumerable") == TAG_FALSE);
-        expect("__proto__ is configurable", get(desc_bits, "configurable") == TAG_TRUE);
-        expect("__proto__ has no value field", get(desc_bits, "value") == TAG_UNDEFINED && !has(desc_bits, "value"));
+        expect(
+            "__proto__ is not enumerable",
+            get(desc_bits, "enumerable") == TAG_FALSE,
+        );
+        expect(
+            "__proto__ is configurable",
+            get(desc_bits, "configurable") == TAG_TRUE,
+        );
+        expect(
+            "__proto__ has no value field",
+            get(desc_bits, "value") == TAG_UNDEFINED && !has(desc_bits, "value"),
+        );
         let getter = get(desc_bits, "get");
         expect(
             "__proto__ getter is a function",
@@ -145,7 +193,10 @@ fn check_realm(stage: &str, proto: u64, inherited: &[&str], failures: &mut Vec<S
         });
     }
     let proto_keys = object_keys(proto);
-    expect(&format!("Object.keys(%Object.prototype%) is empty, got {proto_keys:?}"), !proto_keys.iter().any(|k| k == "__proto__"));
+    expect(
+        &format!("Object.keys(%Object.prototype%) is empty, got {proto_keys:?}"),
+        !proto_keys.iter().any(|k| k == "__proto__"),
+    );
     // `literal.__proto__ = other` runs the setter.
     let other = scope.root_nanbox_u64(boxed(crate::object::js_object_alloc(0, 0)));
     let target = scope.root_nanbox_u64(literal());
@@ -154,8 +205,14 @@ fn check_realm(stage: &str, proto: u64, inherited: &[&str], failures: &mut Vec<S
         key("__proto__"),
         other.get_nanbox_f64(),
     );
-    expect("literal.__proto__ = other sets the prototype", proto_of(target.get_nanbox_u64()) == other.get_nanbox_u64());
-    expect("literal.__proto__ = other adds no own key", object_keys(target.get_nanbox_u64()) == ["foo", "bar"]);
+    expect(
+        "literal.__proto__ = other sets the prototype",
+        proto_of(target.get_nanbox_u64()) == other.get_nanbox_u64(),
+    );
+    expect(
+        "literal.__proto__ = other adds no own key",
+        object_keys(target.get_nanbox_u64()) == ["foo", "bar"],
+    );
 }
 
 /// Program accessors on the realm's %Object.prototype%, one hidden and one
@@ -173,14 +230,26 @@ fn check_program_accessors(stage: &str, proto: u64, failures: &mut Vec<String>) 
         }
     };
     let keys = for_in_keys(lit_bits);
-    expect(&format!("for-in skips the hidden accessor and visits the shown one, got {keys:?}"), keys == ["foo", "bar", "shownAcc"]);
+    expect(
+        &format!("for-in skips the hidden accessor and visits the shown one, got {keys:?}"),
+        keys == ["foo", "bar", "shownAcc"],
+    );
     for name in ["hiddenAcc", "shownAcc"] {
-        expect(&format!("literal[{name}] (Reflect.get) runs the getter"), get(lit_bits, name) == 42f64.to_bits());
-        expect(&format!("literal.{name} (named read) runs the getter"), get_by_name(lit_bits, name) == 42f64.to_bits());
+        expect(
+            &format!("literal[{name}] (Reflect.get) runs the getter"),
+            get(lit_bits, name) == 42f64.to_bits(),
+        );
+        expect(
+            &format!("literal.{name} (named read) runs the getter"),
+            get_by_name(lit_bits, name) == 42f64.to_bits(),
+        );
         expect(&format!("{name} in literal"), has(lit_bits, name));
     }
     let proto_keys = object_keys(proto);
-    expect(&format!("Object.keys(%Object.prototype%) = [shownAcc], got {proto_keys:?}"), proto_keys == ["shownAcc"]);
+    expect(
+        &format!("Object.keys(%Object.prototype%) = [shownAcc], got {proto_keys:?}"),
+        proto_keys == ["shownAcc"],
+    );
 }
 
 /// Control: the runtime's own realm (no host).
@@ -221,7 +290,11 @@ mod host {
             2 => a,
             _ => TAG_UNDEFINED,
         };
-        HostObjectResult { status: 0, reserved: 0, bits }
+        HostObjectResult {
+            status: 0,
+            reserved: 0,
+            bits,
+        }
     }
 
     fn object(parent: u64) -> u64 {

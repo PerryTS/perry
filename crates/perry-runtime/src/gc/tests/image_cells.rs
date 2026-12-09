@@ -1033,7 +1033,10 @@ mod under_a_host_heap {
         // Past the 1 KB floor under which JSON.parse skips the tape path.
         let json = format!(
             "[{}]",
-            (0..2000).map(|i| (i * 10).to_string()).collect::<Vec<_>>().join(",")
+            (0..2000)
+                .map(|i| (i * 10).to_string())
+                .collect::<Vec<_>>()
+                .join(",")
         );
         let text = crate::string::js_string_from_bytes(json.as_ptr(), json.len() as u32);
         let value = unsafe { crate::json::js_json_parse(text) };

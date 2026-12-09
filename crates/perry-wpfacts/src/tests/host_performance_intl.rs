@@ -201,7 +201,13 @@ fn node_timing_reads_its_getters_declared_entry() {
     "#,
     );
     no_host_top(&pf);
-    for key in ["nodeTiming", "bootstrapComplete", "uvMetricsInfo", "loopCount", "v"] {
+    for key in [
+        "nodeTiming",
+        "bootstrapComplete",
+        "uvMetricsInfo",
+        "loopCount",
+        "v",
+    ] {
         assert!(!site_top(&pf, key), "{key}: {}", pf.dump_text());
     }
     assert!(!esc(&pf, "R"), "{}", pf.dump_text());

@@ -135,11 +135,7 @@ pub(crate) extern "C" fn js_dom_exception_subclass_init(
     )
 }
 static JS_EVENT_NEW: Hook<extern "C" fn(f64, f64, u32) -> *mut ObjectHeader> = Hook::empty();
-pub extern "C" fn js_event_new(
-    type_value: f64,
-    options: f64,
-    argc: u32,
-) -> *mut ObjectHeader {
+pub extern "C" fn js_event_new(type_value: f64, options: f64, argc: u32) -> *mut ObjectHeader {
     JS_EVENT_NEW.get().map_or_else(
         || std::ptr::null_mut(),
         |run| run(type_value, options, argc),
@@ -403,7 +399,12 @@ pub fn message_listener_count(target: *mut ObjectHeader) -> usize {
 }
 // NodeEventTarget over the one EventTarget listener list (node-style records).
 static ADD_NODE_STYLE_LISTENER: Hook<fn(*mut ObjectHeader, f64, f64, bool)> = Hook::empty();
-pub fn add_node_style_listener(target: *mut ObjectHeader, type_value: f64, listener: f64, once: bool) {
+pub fn add_node_style_listener(
+    target: *mut ObjectHeader,
+    type_value: f64,
+    listener: f64,
+    once: bool,
+) {
     if let Some(run) = ADD_NODE_STYLE_LISTENER.get() {
         run(target, type_value, listener, once);
     }
@@ -416,7 +417,9 @@ pub fn remove_listener_value(target: *mut ObjectHeader, type_value: f64, listene
 }
 static LISTENER_COUNT: Hook<fn(*mut ObjectHeader, f64) -> usize> = Hook::empty();
 pub fn listener_count(target: *mut ObjectHeader, type_value: f64) -> usize {
-    LISTENER_COUNT.get().map_or(0, |run| run(target, type_value))
+    LISTENER_COUNT
+        .get()
+        .map_or(0, |run| run(target, type_value))
 }
 static EVENT_NAMES: Hook<fn(*mut ObjectHeader) -> f64> = Hook::empty();
 pub fn event_names(target: *mut ObjectHeader) -> f64 {

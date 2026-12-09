@@ -383,8 +383,14 @@ fn test_layout_mask_heap_conversion_keeps_sparse_words_zeroed() {
     test_reset_trace_slot_reads();
     unsafe {
         trace_array(arr as *mut u8, &valid_ptrs, &mut worklist);
-        assert_ne!(u8::from(crate::gc::mark_state::is_marked(first_child_header)), 0);
-        assert_ne!(u8::from(crate::gc::mark_state::is_marked(later_child_header)), 0);
+        assert_ne!(
+            u8::from(crate::gc::mark_state::is_marked(first_child_header)),
+            0
+        );
+        assert_ne!(
+            u8::from(crate::gc::mark_state::is_marked(later_child_header)),
+            0
+        );
     }
     assert_eq!(test_trace_slot_reads(), 66);
 
@@ -419,7 +425,10 @@ fn test_layout_mask_object_and_closure_slots() {
     test_reset_trace_slot_reads();
     unsafe {
         trace_object(obj as *mut u8, &valid_ptrs, &mut worklist);
-        assert_ne!(u8::from(crate::gc::mark_state::is_marked(object_child_header)), 0);
+        assert_ne!(
+            u8::from(crate::gc::mark_state::is_marked(object_child_header)),
+            0
+        );
     }
     assert_eq!(test_trace_slot_reads(), 1);
 
@@ -441,7 +450,10 @@ fn test_layout_mask_object_and_closure_slots() {
     test_reset_trace_slot_reads();
     unsafe {
         trace_closure(closure as *mut u8, &valid_ptrs, &mut worklist);
-        assert_ne!(u8::from(crate::gc::mark_state::is_marked(closure_child_header)), 0);
+        assert_ne!(
+            u8::from(crate::gc::mark_state::is_marked(closure_child_header)),
+            0
+        );
     }
     assert_eq!(test_trace_slot_reads(), 8);
 

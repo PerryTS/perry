@@ -53,8 +53,7 @@ fn prog(body: &str, pre: &str) -> String {
 
 // Decision 217 runs the legacy setter for a key known to name it. The
 // non-callable value distinguishes the copied source from this evidence.
-const ENUM_PROTO: &str =
-    "Object.defineProperty(other, '__proto__', {value: 0, enumerable: true});";
+const ENUM_PROTO: &str = "Object.defineProperty(other, '__proto__', {value: 0, enumerable: true});";
 
 /// The same key local in the read and the store: the prototype given
 /// to dst is `src["__proto__"]` (a JSON value, or an enumerable member
@@ -172,7 +171,10 @@ fn keep_skinroot13_array_ordinary_read_keeps_accessor() {
 fn keep_skinroot13_forin_path_gate_open_is_wide() {
     let unnamed = prog("dst[name] = o.s[name];", "const o: any = { s: src };")
         .replace("for (const name in src)", "for (const name in o.s)");
-    for body in [unnamed.clone(), unnamed.replace("dst[name] =", "o.s = o; dst[name] =")] {
+    for body in [
+        unnamed.clone(),
+        unnamed.replace("dst[name] =", "o.s = o; dst[name] ="),
+    ] {
         let k = kept(&whole(&body));
         assert!(!k.top && k.funcs == 0 && k.objs.is_empty(), "{k:?}");
     }
@@ -229,7 +231,11 @@ fn enumerable_named_keys_on_index_and_collection_subjects() {
                 for (const k in subject) {{ dst[k] = subject[k]; }}");
             let facts = kept(&whole(&prog("", &code)));
             assert!(!facts.top, "{birth} {enumerable}: {facts:?}");
-            assert_eq!(facts.funcs, usize::from(enumerable), "{birth} {enumerable}: {facts:?}");
+            assert_eq!(
+                facts.funcs,
+                usize::from(enumerable),
+                "{birth} {enumerable}: {facts:?}"
+            );
         }
     }
 }
@@ -239,12 +245,14 @@ fn enumerable_named_keys_on_index_and_collection_subjects() {
 #[test]
 fn reading_a_native_function_field_keeps_it_out_of_enumeration() {
     for enumerable in [false, true] {
-        let pre = format!("const so: any = {{ a: 1 }};
+        let pre = format!(
+            "const so: any = {{ a: 1 }};
             Object.defineProperty(so, '__proto__', {{ value: g, enumerable: {enumerable} }});
             const proto = Object.getPrototypeOf(Object);
             console.log(proto === Function.prototype);
             const subject: any = process.argv.length > 3 ? so : Object;
-            for (const k in subject) {{ dst[k] = g; }}");
+            for (const k in subject) {{ dst[k] = g; }}"
+        );
         let facts = kept(&whole(&prog("", &pre)));
         assert!(!facts.top, "{facts:?}");
         assert_eq!(facts.funcs, usize::from(enumerable), "{facts:?}");

@@ -75,7 +75,11 @@ case!(
     true,
     "const s: any = external(); take(h[s]);"
 );
-case!(control_native_unknown_string_reads_method, true, "const s: any = external(); Array.prototype.forEach.call([h], (v: any) => take(v[s]));");
+case!(
+    control_native_unknown_string_reads_method,
+    true,
+    "const s: any = external(); Array.prototype.forEach.call([h], (v: any) => take(v[s]));"
+);
 case!(
     control_index_field_read,
     true,

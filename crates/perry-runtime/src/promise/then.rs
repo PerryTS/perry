@@ -1819,10 +1819,12 @@ pub unsafe fn js_promise_bound_method(_promise: *mut Promise, property: &str) ->
             !_promise.is_null(),
             "native Promise method lookup requires its actual receiver"
         );
-        return Some(crate::object::global_this::host_promise_intrinsics::property(
-            crate::value::js_nanbox_pointer(_promise as i64),
-            property,
-        ));
+        return Some(
+            crate::object::global_this::host_promise_intrinsics::property(
+                crate::value::js_nanbox_pointer(_promise as i64),
+                property,
+            ),
+        );
     }
     if !matches!(property, "then" | "catch" | "finally") {
         return None;

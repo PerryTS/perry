@@ -126,12 +126,20 @@ fn unknown_descriptor_seeds() {
 
     // byRoot[a.uuid] can read the writable Object.prototype.constructor
     // (DEC 250). Its replacement in the unseen module can be any value.
-    let reads: Vec<_> = pf.sites.iter().filter(|s| s.key == "p" && !s.is_call).collect();
+    let reads: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == "p" && !s.is_call)
+        .collect();
     assert_eq!(reads.len(), 2);
     for s in reads {
         assert!(s.top, "p at {}", s.byte_offset);
         assert_eq!(s.receiver_prims, prim::ALL, "p at {}", s.byte_offset);
-        assert!(s.receivers.iter().any(|r| r == "t.ts:B"), "{:?}", s.receivers);
+        assert!(
+            s.receivers.iter().any(|r| r == "t.ts:B"),
+            "{:?}",
+            s.receivers
+        );
     }
 }
 

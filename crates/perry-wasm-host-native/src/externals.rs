@@ -80,7 +80,10 @@ pub extern "C" fn perry_wasm_host_global_set(handle: *mut c_void, kind: u8, bits
         return 0;
     };
     let value = val_from_kind_bits(kind, bits);
-    host_runtime::with_generation(extern_generation(handle), |runtime| global.set(&mut runtime.store, value).is_ok() as i32).unwrap_or(0)
+    host_runtime::with_generation(extern_generation(handle), |runtime| {
+        global.set(&mut runtime.store, value).is_ok() as i32
+    })
+    .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
@@ -170,15 +173,19 @@ pub(crate) fn table_value_for_store(
         ValType::ExternRef => {
             native_gc::publish_js(bits);
             Some(Val::from(ExternRef::new(&mut store, bits)))
-        },
+        }
         ValType::FuncRef => match extern_in(external, generation) {
             Some(Extern::Func(function)) => {
                 if native_gc::installed() {
-                    let words=native_gc::snapshot(&store,wasmi::perry_native_trace::Resource::Func(function)).ok()?;
+                    let words = native_gc::snapshot(
+                        &store,
+                        wasmi::perry_native_trace::Resource::Func(function),
+                    )
+                    .ok()?;
                     native_gc::publish(&words);
                 }
                 Some(Val::FuncRef(Ref::Val(function)))
-            },
+            }
             _ => None,
         },
         _ => None,
@@ -190,8 +197,10 @@ pub extern "C" fn perry_wasm_host_table_len(handle: *mut c_void) -> usize {
     let Some(table) = table_from_handle(handle) else {
         return usize::MAX;
     };
-    host_runtime::with_generation(extern_generation(handle), |runtime| usize::try_from(table.size(&runtime.store)).unwrap_or(usize::MAX))
-        .unwrap_or(usize::MAX)
+    host_runtime::with_generation(extern_generation(handle), |runtime| {
+        usize::try_from(table.size(&runtime.store)).unwrap_or(usize::MAX)
+    })
+    .unwrap_or(usize::MAX)
 }
 
 #[unsafe(no_mangle)]
@@ -247,8 +256,14 @@ pub extern "C" fn perry_wasm_host_table_set(
         return 0;
     };
     host_runtime::with_generation(extern_generation(handle), |runtime| {
-        let Some(value) = table_value_for_store(extern_generation(handle), &mut runtime.store, table, bits, is_null, external)
-        else {
+        let Some(value) = table_value_for_store(
+            extern_generation(handle),
+            &mut runtime.store,
+            table,
+            bits,
+            is_null,
+            external,
+        ) else {
             return 0;
         };
         table.set(&mut runtime.store, index as u64, value).is_ok() as i32
@@ -272,8 +287,14 @@ pub extern "C" fn perry_wasm_host_table_grow(
         return 0;
     };
     host_runtime::with_generation(extern_generation(handle), |runtime| {
-        let Some(value) = table_value_for_store(extern_generation(handle), &mut runtime.store, table, bits, is_null, external)
-        else {
+        let Some(value) = table_value_for_store(
+            extern_generation(handle),
+            &mut runtime.store,
+            table,
+            bits,
+            is_null,
+            external,
+        ) else {
             return 0;
         };
         let Ok(old_len) = table.grow(&mut runtime.store, delta as u64, value) else {
@@ -293,7 +314,10 @@ pub extern "C" fn perry_wasm_host_func_arity(handle: *mut c_void) -> usize {
     let Some(Extern::Func(function)) = extern_from_handle(handle) else {
         return usize::MAX;
     };
-    host_runtime::with_generation(extern_generation(handle), |runtime| function.ty(&runtime.store).params().len()).unwrap_or(usize::MAX)
+    host_runtime::with_generation(extern_generation(handle), |runtime| {
+        function.ty(&runtime.store).params().len()
+    })
+    .unwrap_or(usize::MAX)
 }
 
 /// Invoke a function obtained from a funcref table. This is the generic
@@ -325,63 +349,66 @@ pub extern "C" fn perry_wasm_host_func_call(
         );
         return 0;
     };
-    let call_result = host_runtime::with_generation(extern_generation(handle), |runtime| -> Result<Vec<(u8, u64)>, WasmHostError> {
-        let ty = function.ty(&runtime.store);
-        if ty.params().len() != arg_count {
-            return Err(WasmHostError::Runtime(format!(
-                "table function: arity mismatch (expects {}, got {arg_count})",
-                ty.params().len()
-            )));
-        }
-        let kinds = unsafe { slice::from_raw_parts(arg_kinds, arg_count) };
-        let bits = unsafe { slice::from_raw_parts(arg_bits, arg_count) };
-        let mut args = Vec::with_capacity(arg_count);
-        for ((kind, bits), expected) in kinds
-            .iter()
-            .copied()
-            .zip(bits.iter().copied())
-            .zip(ty.params().iter().copied())
-        {
-            let value = match kind {
-                WASM_VAL_KIND_I32 => WasmVal::I32(bits as i32),
-                WASM_VAL_KIND_I64 => WasmVal::I64(bits as i64),
-                WASM_VAL_KIND_F32 => WasmVal::F32(f32::from_bits(bits as u32)),
-                WASM_VAL_KIND_F64 => WasmVal::F64(f64::from_bits(bits)),
-                other => {
-                    return Err(WasmHostError::UnsupportedSignature(format!(
-                        "arg kind {other}"
-                    )))
-                }
-            };
-            let Some(value) = coerce_numeric_value(value, expected) else {
-                return Err(WasmHostError::UnsupportedSignature(format!(
-                    "table function: unsupported parameter type {expected:?}"
+    let call_result = host_runtime::with_generation(
+        extern_generation(handle),
+        |runtime| -> Result<Vec<(u8, u64)>, WasmHostError> {
+            let ty = function.ty(&runtime.store);
+            if ty.params().len() != arg_count {
+                return Err(WasmHostError::Runtime(format!(
+                    "table function: arity mismatch (expects {}, got {arg_count})",
+                    ty.params().len()
                 )));
-            };
-            args.push(value);
-        }
-        if ty.results().len() > out_capacity {
-            return Err(WasmHostError::UnsupportedSignature(format!(
-                "table function: {} results exceed host capacity {out_capacity}",
-                ty.results().len()
-            )));
-        }
-        let mut results: Vec<Val> = ty.results().iter().copied().map(Val::default).collect();
-        function
-            .call(&mut runtime.store, &args, &mut results)
-            .map_err(|error| WasmHostError::Runtime(error.to_string()))?;
-        results
-            .iter()
-            .map(|value| {
-                val_kind_bits(value).ok_or_else(|| {
-                    WasmHostError::UnsupportedSignature(format!(
-                        "table function: unsupported result type {:?}",
-                        value.ty()
-                    ))
+            }
+            let kinds = unsafe { slice::from_raw_parts(arg_kinds, arg_count) };
+            let bits = unsafe { slice::from_raw_parts(arg_bits, arg_count) };
+            let mut args = Vec::with_capacity(arg_count);
+            for ((kind, bits), expected) in kinds
+                .iter()
+                .copied()
+                .zip(bits.iter().copied())
+                .zip(ty.params().iter().copied())
+            {
+                let value = match kind {
+                    WASM_VAL_KIND_I32 => WasmVal::I32(bits as i32),
+                    WASM_VAL_KIND_I64 => WasmVal::I64(bits as i64),
+                    WASM_VAL_KIND_F32 => WasmVal::F32(f32::from_bits(bits as u32)),
+                    WASM_VAL_KIND_F64 => WasmVal::F64(f64::from_bits(bits)),
+                    other => {
+                        return Err(WasmHostError::UnsupportedSignature(format!(
+                            "arg kind {other}"
+                        )))
+                    }
+                };
+                let Some(value) = coerce_numeric_value(value, expected) else {
+                    return Err(WasmHostError::UnsupportedSignature(format!(
+                        "table function: unsupported parameter type {expected:?}"
+                    )));
+                };
+                args.push(value);
+            }
+            if ty.results().len() > out_capacity {
+                return Err(WasmHostError::UnsupportedSignature(format!(
+                    "table function: {} results exceed host capacity {out_capacity}",
+                    ty.results().len()
+                )));
+            }
+            let mut results: Vec<Val> = ty.results().iter().copied().map(Val::default).collect();
+            function
+                .call(&mut runtime.store, &args, &mut results)
+                .map_err(|error| WasmHostError::Runtime(error.to_string()))?;
+            results
+                .iter()
+                .map(|value| {
+                    val_kind_bits(value).ok_or_else(|| {
+                        WasmHostError::UnsupportedSignature(format!(
+                            "table function: unsupported result type {:?}",
+                            value.ty()
+                        ))
+                    })
                 })
-            })
-            .collect()
-    })
+                .collect()
+        },
+    )
     .unwrap_or_else(|| {
         Err(WasmHostError::Runtime(
             "host runtime is already in use".into(),

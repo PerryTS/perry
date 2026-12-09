@@ -140,7 +140,12 @@ fn entry_target_follows_the_image_at_run_time() {
     let (project, entry) = write_project(tmp.path());
     compile_and_run(
         &entry,
-        &["--source-root", project.to_str().unwrap(), "--source-root-target", "@entry"],
+        &[
+            "--source-root",
+            project.to_str().unwrap(),
+            "--source-root-target",
+            "@entry",
+        ],
         &[],
     );
     let binary = entry.with_file_name("main_bin");
@@ -164,7 +169,9 @@ fn entry_target_follows_the_image_at_run_time() {
             std::fs::set_permissions(&installed, std::fs::Permissions::from_mode(0o755))
                 .expect("make the installed binary executable");
         }
-        let run = Command::new(&installed).output().expect("run installed binary");
+        let run = Command::new(&installed)
+            .output()
+            .expect("run installed binary");
         assert!(
             run.status.success(),
             "installed binary failed\nstdout:\n{}\nstderr:\n{}",

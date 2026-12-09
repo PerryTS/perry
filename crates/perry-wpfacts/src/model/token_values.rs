@@ -28,7 +28,11 @@ impl TokenValues {
     }
 
     pub fn push(&mut self, kind: TokKind, shape: Option<usize>) {
-        self.0.push(TokenValue { kind, shape, src: NO_NODE });
+        self.0.push(TokenValue {
+            kind,
+            shape,
+            src: NO_NODE,
+        });
     }
 
     pub fn shape(&self, t: Tok) -> Option<usize> {

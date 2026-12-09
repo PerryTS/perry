@@ -220,7 +220,10 @@ fn sabotaged_parent_gate_strands_a_young_child_the_shipped_gate_keeps() {
     // `alloc_old_test_object` calls `arena_alloc_gc_old` directly and does NOT
     // set the bit — production old-gen objects always carry it (pinned by
     // `every_old_gen_birth_path_sets_tenured`), so set it here to model one.
-    unsafe { (*old_header).gc_flags |= GC_FLAG_TENURED; crate::gc::mark_state::set_marked(old_header as *mut GcHeader) };
+    unsafe {
+        (*old_header).gc_flags |= GC_FLAG_TENURED;
+        crate::gc::mark_state::set_marked(old_header as *mut GcHeader)
+    };
     let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     assert!(
         unsafe {
@@ -251,7 +254,10 @@ fn sabotaged_parent_gate_strands_a_young_child_the_shipped_gate_keeps() {
     clear_marks();
     let (old_obj2, fields2) = unsafe { alloc_old_test_object(1) };
     let old_header2 = unsafe { header_from_user_ptr(old_obj2 as *const u8) };
-    unsafe { (*old_header2).gc_flags |= GC_FLAG_TENURED; crate::gc::mark_state::set_marked(old_header2 as *mut GcHeader) };
+    unsafe {
+        (*old_header2).gc_flags |= GC_FLAG_TENURED;
+        crate::gc::mark_state::set_marked(old_header2 as *mut GcHeader)
+    };
     let young2 = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     assert!(
         !unsafe { gated_slot_store(old_obj2, fields2, ptr_bits(young2), never_needs_remembering) },
@@ -305,8 +311,15 @@ fn sabotaged_parent_gate_strands_a_young_child_the_shipped_gate_keeps() {
 #[test]
 fn a_live_cycle_does_not_force_the_call_for_a_young_parent() {
     let nursery_parent_flags = GC_FLAG_ARENA;
-    assert_eq!(nursery_parent_flags & GC_FLAG_TENURED, 0, "the fixture must be a non-tenured parent");
-    assert!(!codegen_parent_may_need_remembering(nursery_parent_flags, 0));
+    assert_eq!(
+        nursery_parent_flags & GC_FLAG_TENURED,
+        0,
+        "the fixture must be a non-tenured parent"
+    );
+    assert!(!codegen_parent_may_need_remembering(
+        nursery_parent_flags,
+        0
+    ));
     assert!(
         !codegen_parent_may_need_remembering(nursery_parent_flags, 1),
         "a live cycle must not force the call for a young parent (R-YOUNG-ROOT)"
@@ -386,8 +399,14 @@ fn the_runtime_twin_skips_a_young_parent_while_an_incremental_cycle_is_live() {
         crate::gc::PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT.load(Ordering::Relaxed),
     );
     crate::gc::PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT.fetch_sub(1, Ordering::Relaxed);
-    assert!(!twin, "a live cycle must not force the call for a nursery parent");
-    assert_eq!(twin, codegen_answer, "the runtime twin and the emitted gate must agree");
+    assert!(
+        !twin,
+        "a live cycle must not force the call for a nursery parent"
+    );
+    assert_eq!(
+        twin, codegen_answer,
+        "the runtime twin and the emitted gate must agree"
+    );
 }
 
 /// **Did this code run?** The gate is only worth anything if the real

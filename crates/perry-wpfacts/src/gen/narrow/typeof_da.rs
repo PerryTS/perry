@@ -67,7 +67,10 @@ pub(super) fn typeof_unbound_global<'e>(a: &'e Expr, b: &'e Expr) -> Option<&'e 
 /// type (ECMA-262 13.5.3: "number" iff a Number, "string" iff a String,
 /// "undefined" iff `undefined`). "object", "function", "boolean", "bigint"
 /// and "symbol" have no test that admits exactly their values: `None`.
-pub(super) fn typeof_member_test<'e>(a: &'e Expr, b: &'e Expr) -> Option<(&'e Expr, &'e String, u8)> {
+pub(super) fn typeof_member_test<'e>(
+    a: &'e Expr,
+    b: &'e Expr,
+) -> Option<(&'e Expr, &'e String, u8)> {
     use crate::model::guard;
     let ((Expr::TypeOf(o), Expr::String(s)) | (Expr::String(s), Expr::TypeOf(o))) = (a, b) else {
         return None;

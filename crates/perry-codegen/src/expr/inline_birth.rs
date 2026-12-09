@@ -81,10 +81,7 @@ mod tests {
         let lp64 = crate::target_layout::inline_arena_layout("x86_64-unknown-linux-gnu");
         assert_eq!((lp64.offset, lp64.limit), (8, 16));
         let ilp32 = crate::target_layout::inline_arena_layout("wasm32-wasip2");
-        for (name, value) in [
-            ("OFFSET", ilp32.offset),
-            ("SIZE", ilp32.limit),
-        ] {
+        for (name, value) in [("OFFSET", ilp32.offset), ("SIZE", ilp32.limit)] {
             assert!(
                 runtime.contains(&format!(
                     "pub const INLINE_{name}_OFFSET_ILP32: usize = {value};"

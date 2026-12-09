@@ -145,11 +145,7 @@ fn a_key_outside_the_image_stays_open() {
         "(gen() as any).forEach((s: any) => console.log(g(s)));",
     );
     assert!(proven(&v), "{r:?} {v:?}");
-    assert_eq!(
-        r,
-        ["t.ts:Svc", "primitive:undefined (TypeError)"],
-        "{v:?}"
-    );
+    assert_eq!(r, ["t.ts:Svc", "primitive:undefined (TypeError)"], "{v:?}");
 }
 
 /// node: prints `4`. Control: the program's own `next` on the generator

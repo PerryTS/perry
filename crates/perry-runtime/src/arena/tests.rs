@@ -1349,14 +1349,19 @@ fn allocation_failure_recovery_drains_mismatched_pooled_blocks() {
 fn oversized_block_starts_nothing_past_its_first_region() {
     let mut block = crate::arena::block::reserve_arena_block(BLOCK_SIZE + 1);
     assert!(block.size > BLOCK_SIZE);
-    let large = block.alloc(BLOCK_SIZE + 8, 8).expect("the large object fits");
+    let large = block
+        .alloc(BLOCK_SIZE + 8, 8)
+        .expect("the large object fits");
     assert_eq!(large, block.data);
     assert!(block.offset > BLOCK_SIZE && block.offset < block.size);
     assert!(
         block.alloc(64, 8).is_none(),
         "a second header would sit past the extent's in-band bitmap"
     );
-    assert!(crate::arena::inline::allocation_limit(block.data, block.offset, block.bump_end) <= BLOCK_SIZE);
+    assert!(
+        crate::arena::inline::allocation_limit(block.data, block.offset, block.bump_end)
+            <= BLOCK_SIZE
+    );
     unsafe { crate::arena::region::unmap(block.data, block.size) };
 }
 
@@ -1369,7 +1374,9 @@ fn oversized_block_starts_nothing_past_its_first_region() {
 fn oversized_block_sabotaged_bump_end_trips_the_first_region_assertion() {
     let mut block = crate::arena::block::reserve_arena_block(BLOCK_SIZE + 1);
     block.bump_end = block.size;
-    block.alloc(BLOCK_SIZE + 8, 8).expect("the large object fits");
+    block
+        .alloc(BLOCK_SIZE + 8, 8)
+        .expect("the large object fits");
     // Leaks the extent: the panic is the point.
     let _ = block.alloc(64, 8);
 }

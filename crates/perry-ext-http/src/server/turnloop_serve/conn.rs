@@ -592,7 +592,9 @@ fn decode_step(c: &mut Conn) -> Step {
                     // instead of `'request'` — but only when a listener
                     // exists; with none it is served as an ordinary
                     // request, which is #4973's rule.
-                    Some(building) if building.upgrade && has_upgrade_listener(c.server.address()) => {
+                    Some(building)
+                        if building.upgrade && has_upgrade_listener(c.server.address()) =>
+                    {
                         c.paused = true;
                         Step::Upgrade(building)
                     }
@@ -654,14 +656,20 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Step>) {
                     .unwrap_or(0.0);
                 // node's `new server[kIncomingMessage](socket)`.
                 let roots = perry_ffi::TransientRootScope::enter();
-                let Some(server) = with_conn(id, |c| c.server) else { return };
+                let Some(server) = with_conn(id, |c| c.server) else {
+                    return;
+                };
                 let request_class = match server {
                     ServerOwner::Http(_) => {
-                        let owner = roots.root_nanbox(crate::server::server::object::value(server.address()));
+                        let owner = roots
+                            .root_nanbox(crate::server::server::object::value(server.address()));
                         Some(crate::server::server::object::message_class(&owner, false))
                     }
-                    ServerOwner::Legacy(id) => with_base_server(id, |s| s.request_class)
-                        .filter(|value| perry_ffi::JsValue::from_bits(value.to_bits()).is_pointer()),
+                    ServerOwner::Legacy(id) => {
+                        with_base_server(id, |s| s.request_class).filter(|value| {
+                            perry_ffi::JsValue::from_bits(value.to_bits()).is_pointer()
+                        })
+                    }
                 };
                 let req = roots.root_nanbox(unsafe {
                     crate::server::request_payload::alloc_parsed_request(
@@ -838,10 +846,13 @@ fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> bool {
     };
     let server_closing = match c.server {
         ServerOwner::Http(link) => !net::is_listening(link),
-        ServerOwner::Legacy(id) => with_base_server(id, |server| !server.listening).unwrap_or(false),
+        ServerOwner::Legacy(id) => {
+            with_base_server(id, |server| !server.listening).unwrap_or(false)
+        }
     };
     let max_requests =
-        with_base_server(c.server.address(), |server| server.max_requests_per_socket).unwrap_or(0.0);
+        with_base_server(c.server.address(), |server| server.max_requests_per_socket)
+            .unwrap_or(0.0);
     let over_quota = max_requests > 0.0 && c.requests as f64 >= max_requests;
     let default_connection = if server_closing || over_quota {
         Some("close".to_string())
@@ -1253,13 +1264,16 @@ fn bad_request(conn_id: &RootedSocket, error: turnloop_http::Error) {
 /// Node's `socketOnError`: a `'clientError'` listener takes the socket over;
 /// without one the default answer goes out and the connection closes.
 fn fail(conn_id: &RootedSocket, code: &str, kind: ClientErrorKind, read_ended: bool) {
-    let Some(server) = with_conn(conn_id, |c| c.server) else { return };
+    let Some(server) = with_conn(conn_id, |c| c.server) else {
+        return;
+    };
     let listening = match server {
         // The pump invokes the live receiver's emit and observes its result.
         ServerOwner::Http(_) => true,
         ServerOwner::Legacy(id) => with_base_server(id, |s| {
             crate::server::server::server_has_event_listener(s, "clientError")
-        }).unwrap_or(false),
+        })
+        .unwrap_or(false),
     };
     if !listening || net::set_route(conn_id.value(), net::ROUTE).is_err() {
         answer_and_close(conn_id, code);
@@ -1280,10 +1294,20 @@ fn queue_client_error(
     use crate::server::server::{exchanges, object, object_handle};
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(object::value(server_handle));
-    let slot = object::state(server_handle).map(|_| exchanges::save(owner, conn_id.value(), f64::from_bits(JsValue::UNDEFINED.bits())));
+    let slot = object::state(server_handle).map(|_| {
+        exchanges::save(
+            owner,
+            conn_id.value(),
+            f64::from_bits(JsValue::UNDEFINED.bits()),
+        )
+    });
     let error = ClientError {
         exchange_slot: slot,
-        socket: if slot.is_some() { f64::from_bits(JsValue::UNDEFINED.bits()) } else { conn_id.value() },
+        socket: if slot.is_some() {
+            f64::from_bits(JsValue::UNDEFINED.bits())
+        } else {
+            conn_id.value()
+        },
         code: code.to_string(),
         kind,
         read_ended,

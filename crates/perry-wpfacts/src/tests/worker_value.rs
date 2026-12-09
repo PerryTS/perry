@@ -44,11 +44,9 @@ fn destructured_require_constructs_the_host_worker() {
 
 #[test]
 fn namespace_member_constructs_the_host_worker() {
-    let v = v(
-        r#"const wt = require("node:worker_threads");
+    let v = v(r#"const wt = require("node:worker_threads");
         const W: any = wt.Worker;
         const w: any = new W(String(process.argv[2]));
-        "#,
-    );
+        "#);
     assert!(worker_only(&v) && v.builtin_objs >= 1, "{v:?}");
 }

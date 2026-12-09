@@ -518,7 +518,8 @@ mod tests {
     use perry_hir::types::Type;
 
     fn let_int(id: u32, v: i64) -> Stmt {
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id,
             name: format!("v{id}"),
@@ -636,7 +637,8 @@ mod tests {
     #[test]
     fn rejects_non_literal_init() {
         let stmts = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "a".into(),

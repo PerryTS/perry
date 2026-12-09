@@ -32,50 +32,49 @@ pub(in crate::gc) fn scan_remembered_dirty_slots_copying<const DIAGNOSTICS: bool
         snapshot.external_dirty_entries.len() + snapshot.fallback_headers.len(),
     );
 
-    let mut scan_header =
-        |header: *mut GcHeader, stats: &mut RememberedSetTraceStats| unsafe {
-            if header.is_null() || !seen_headers.insert(header as usize) {
-                return;
+    let mut scan_header = |header: *mut GcHeader, stats: &mut RememberedSetTraceStats| unsafe {
+        if header.is_null() || !seen_headers.insert(header as usize) {
+            return;
+        }
+        let arena_parent = plausible_gc_header(header, true);
+        let malloc_parent = !arena_parent && plausible_gc_header(header, false);
+        if !arena_parent && !malloc_parent {
+            return;
+        }
+        let user = (header as *mut u8).add(GC_HEADER_SIZE) as usize;
+        if arena_parent
+            && !matches!(
+                crate::arena::classify_heap_generation(user),
+                crate::arena::HeapGeneration::Old
+            )
+        {
+            return;
+        }
+        stats.old_objects_considered += 1;
+        stats.valid_roots += 1;
+        stats.dirty_objects_scanned += 1;
+        let mut changed = false;
+        let mut visit_slot =
+            |slot: GcMutableSlot, external: bool, stats: &mut RememberedSetTraceStats| {
+                let before = slot.read();
+                visit(slot, header, external, stats);
+                changed |= slot.read() != before;
+            };
+        let complete = scan_dirty_object_slots::<DIAGNOSTICS>(
+            header,
+            &snapshot.dirty_pages,
+            stats,
+            &mut visit_slot,
+        );
+        if complete {
+            if let Some(covered) = covered.as_deref_mut() {
+                covered.insert(header as usize);
             }
-            let arena_parent = plausible_gc_header(header, true);
-            let malloc_parent = !arena_parent && plausible_gc_header(header, false);
-            if !arena_parent && !malloc_parent {
-                return;
-            }
-            let user = (header as *mut u8).add(GC_HEADER_SIZE) as usize;
-            if arena_parent
-                && !matches!(
-                    crate::arena::classify_heap_generation(user),
-                    crate::arena::HeapGeneration::Old
-                )
-            {
-                return;
-            }
-            stats.old_objects_considered += 1;
-            stats.valid_roots += 1;
-            stats.dirty_objects_scanned += 1;
-            let mut changed = false;
-            let mut visit_slot =
-                |slot: GcMutableSlot, external: bool, stats: &mut RememberedSetTraceStats| {
-                    let before = slot.read();
-                    visit(slot, header, external, stats);
-                    changed |= slot.read() != before;
-                };
-            let complete = scan_dirty_object_slots::<DIAGNOSTICS>(
-                header,
-                &snapshot.dirty_pages,
-                stats,
-                &mut visit_slot,
-            );
-            if complete {
-                if let Some(covered) = covered.as_deref_mut() {
-                    covered.insert(header as usize);
-                }
-            }
-            if changed {
-                run_gc_rewrite_hook((*header).obj_type, user);
-            }
-        };
+        }
+        if changed {
+            run_gc_rewrite_hook((*header).obj_type, user);
+        }
+    };
 
     for &(_, header_addr) in &snapshot.external_dirty_entries {
         scan_header(header_addr as *mut GcHeader, &mut stats);
@@ -86,7 +85,12 @@ pub(in crate::gc) fn scan_remembered_dirty_slots_copying<const DIAGNOSTICS: bool
     if peek_bits {
         for_each_remembered_slot(|slot| {
             stats.dirty_slots_scanned += 1;
-            visit(GcMutableSlot::new(slot, None), std::ptr::null_mut(), false, &mut stats);
+            visit(
+                GcMutableSlot::new(slot, None),
+                std::ptr::null_mut(),
+                false,
+                &mut stats,
+            );
         });
     }
     #[cfg(any(test, debug_assertions))]

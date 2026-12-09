@@ -1179,7 +1179,12 @@ impl Census<'_> {
         } = e
         {
             if census {
-                self.frame_row(&key, *func_id, captures, *captures_this || *captures_new_target);
+                self.frame_row(
+                    &key,
+                    *func_id,
+                    captures,
+                    *captures_this || *captures_new_target,
+                );
             }
         }
         if !measured {
@@ -1216,10 +1221,14 @@ impl Census<'_> {
             ("frame", false) => "S2",
             _ => "-",
         };
-        self.m.frame.lock().expect("census frame").push_str(&format!(
-            "{key}\t{verdict}\t{slice}\t{}\t{targets}\n",
-            captures.len()
-        ));
+        self.m
+            .frame
+            .lock()
+            .expect("census frame")
+            .push_str(&format!(
+                "{key}\t{verdict}\t{slice}\t{}\t{targets}\n",
+                captures.len()
+            ));
     }
 
     fn next_ordinal(&mut self) -> u32 {
@@ -1514,7 +1523,11 @@ impl Census<'_> {
                 for (i, a) in args.iter().enumerate() {
                     let fate = fn_id.map(|f| {
                         let name = self.m.names.get(&f).map(String::as_str);
-                        super::life_claims::planted(name, i, self.m.fates.call_arg(&[u64::from(f)], i))
+                        super::life_claims::planted(
+                            name,
+                            i,
+                            self.m.fates.call_arg(&[u64::from(f)], i),
+                        )
                     });
                     let side = sides::call_side(self.m, this_fn, callee, i);
                     let saved = self.call_site.take();

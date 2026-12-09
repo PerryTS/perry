@@ -78,7 +78,9 @@ pub struct WorkerReservation {
 /// The application image's row space as a dynamic-layout image needs it
 /// (the `--native-layout-bands` receipt): the application's whole family
 /// block, and the two disjoint absolute row ranges its worker images own.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LayoutBands {
     /// The application header's family block (its own families plus the
@@ -428,10 +430,15 @@ mod tests {
     #[test]
     fn only_a_row_owning_image_names_the_seed_table() {
         let mut plan = ProgramLayoutOrdinals::assign(native_inputs(), Vec::new()).unwrap();
-        assert!(plan.image_initializer().ends_with(", ptr @perry_static_seeds }"));
+        assert!(plan
+            .image_initializer()
+            .ends_with(", ptr @perry_static_seeds }"));
         plan.dynamic_layouts = true;
         let image = plan.image_initializer();
-        assert!(image.ends_with(", ptr @perry_empty_program_table }"), "{image}");
+        assert!(
+            image.ends_with(", ptr @perry_empty_program_table }"),
+            "{image}"
+        );
         assert!(!image.contains("perry_static_seeds"));
     }
 
@@ -490,10 +497,12 @@ mod tests {
     /// application header's family block, so one family test covers both.
     #[test]
     fn app_and_worker_images_own_disjoint_rows_and_one_family_block() {
-        let reserved = WorkerReservation { rows: 6, families: 4 };
-        let app =
-            ProgramLayoutOrdinals::assign_reserved(native_inputs(), app_inputs(), reserved)
-                .unwrap();
+        let reserved = WorkerReservation {
+            rows: 6,
+            families: 4,
+        };
+        let app = ProgramLayoutOrdinals::assign_reserved(native_inputs(), app_inputs(), reserved)
+            .unwrap();
         let plain = ProgramLayoutOrdinals::assign(native_inputs(), app_inputs()).unwrap();
         // The application's own families keep their rows; its other rows move
         // up by the reserved families.
@@ -513,21 +522,31 @@ mod tests {
             bands,
         )
         .unwrap();
-        let in_family =
-            |row: u32| row.wrapping_sub(app.family_first) < app.family_count;
-        let app_rows: Vec<u32> = ["app_a", "app_b", "app_c"].iter().map(|s| row_of(&app, s)).collect();
-        let worker_rows: Vec<u32> =
-            ["w_a", "w_b", "w_c", "w_d"].iter().map(|s| row_of(&worker, s)).collect();
+        let in_family = |row: u32| row.wrapping_sub(app.family_first) < app.family_count;
+        let app_rows: Vec<u32> = ["app_a", "app_b", "app_c"]
+            .iter()
+            .map(|s| row_of(&app, s))
+            .collect();
+        let worker_rows: Vec<u32> = ["w_a", "w_b", "w_c", "w_d"]
+            .iter()
+            .map(|s| row_of(&worker, s))
+            .collect();
         for r in &worker_rows {
             assert!(!app_rows.contains(r) && *r < app.static_rows());
         }
         for family in &worker_rows[..3] {
-            assert!(in_family(*family), "worker family row {family} outside the family block");
+            assert!(
+                in_family(*family),
+                "worker family row {family} outside the family block"
+            );
         }
         assert!(!in_family(worker_rows[3]) && worker_rows[3] >= bands.worker_other_first);
         assert!(app_rows[..2].iter().all(|r| in_family(*r)) && !in_family(app_rows[2]));
         // The worker tests the application's family block in generated code.
-        assert_eq!((worker.family_first, worker.family_count), (app.family_first, app.family_count));
+        assert_eq!(
+            (worker.family_first, worker.family_count),
+            (app.family_first, app.family_count)
+        );
         // Header: a worker image is catalog-only; the application's names the
         // whole reserved space.
         assert!(worker.image_initializer().contains(&format!(
@@ -550,25 +569,37 @@ mod tests {
         let app = ProgramLayoutOrdinals::assign_reserved(
             native_inputs(),
             app_inputs(),
-            WorkerReservation { rows: 3, families: 1 },
+            WorkerReservation {
+                rows: 3,
+                families: 1,
+            },
         )
         .unwrap();
         let two_families = [
             input("w_a", LayoutRole::ClassFamily, 0),
             input("w_b", LayoutRole::ClassFamily, 0),
         ];
-        let err = ProgramLayoutOrdinals::assign_in_bands(native_inputs(), two_families, app.bands())
-            .unwrap_err();
-        assert!(err.contains("needs 2 static class-family") && err.contains("reserved 1"), "{err}");
-        let three_other = (0..3).map(|i| input(&format!("o{i}"), LayoutRole::OtherStatic, 0));
         let err =
-            ProgramLayoutOrdinals::assign_in_bands(native_inputs(), three_other, app.bands())
+            ProgramLayoutOrdinals::assign_in_bands(native_inputs(), two_families, app.bands())
                 .unwrap_err();
-        assert!(err.contains("needs 3 other static") && err.contains("reserved 2"), "{err}");
+        assert!(
+            err.contains("needs 2 static class-family") && err.contains("reserved 1"),
+            "{err}"
+        );
+        let three_other = (0..3).map(|i| input(&format!("o{i}"), LayoutRole::OtherStatic, 0));
+        let err = ProgramLayoutOrdinals::assign_in_bands(native_inputs(), three_other, app.bands())
+            .unwrap_err();
+        assert!(
+            err.contains("needs 3 other static") && err.contains("reserved 2"),
+            "{err}"
+        );
         assert!(ProgramLayoutOrdinals::assign_reserved(
             native_inputs(),
             app_inputs(),
-            WorkerReservation { rows: 1, families: 2 },
+            WorkerReservation {
+                rows: 1,
+                families: 2
+            },
         )
         .is_err());
     }
@@ -586,7 +617,10 @@ mod tests {
         .unwrap();
         assert_eq!(plain, none);
         assert_eq!(plain.image_initializer(), none.image_initializer());
-        assert_eq!(plain.bands().worker_family_count + plain.bands().worker_other_count, 0);
+        assert_eq!(
+            plain.bands().worker_family_count + plain.bands().worker_other_count,
+            0
+        );
     }
 
     #[test]

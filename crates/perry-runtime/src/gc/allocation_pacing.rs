@@ -338,7 +338,11 @@ pub(super) fn owed_at_park() -> Option<&'static str> {
         lead
     });
     #[cfg(test)]
-    let lead = if PARK_LEAD_SABOTAGED.with(Cell::get) { Lead::default() } else { lead };
+    let lead = if PARK_LEAD_SABOTAGED.with(Cell::get) {
+        Lead::default()
+    } else {
+        lead
+    };
     due_arm(|| pressure, true, lead)
 }
 
@@ -426,7 +430,13 @@ pub(super) fn test_debt_view() -> (usize, usize, usize, usize, usize) {
     sample_arena();
     ACCOUNT.with(|account| {
         let d = account.0.get();
-        (d.allocated, d.large, d.burst, d.live_after_full, PROCESS_DEBT.load(Ordering::Relaxed))
+        (
+            d.allocated,
+            d.large,
+            d.burst,
+            d.live_after_full,
+            PROCESS_DEBT.load(Ordering::Relaxed),
+        )
     })
 }
 

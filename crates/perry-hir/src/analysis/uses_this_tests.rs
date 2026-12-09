@@ -7,7 +7,8 @@ fn statement_expression_positions_preserve_lexical_bindings() {
     for expr in [Expr::This, Expr::NewTarget] {
         let leaf = || vec![Stmt::Expr(expr.clone())];
         let cases = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 0,
                 name: "x".into(),
@@ -151,7 +152,8 @@ fn statement_leaves_have_no_lexical_binding_dependency() {
         Stmt::PreallocateBoxes(vec![]),
         Stmt::PreallocateTdzBoxes(vec![]),
         Stmt::ReleaseBoxes(vec![]),
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 0,
             name: "x".into(),

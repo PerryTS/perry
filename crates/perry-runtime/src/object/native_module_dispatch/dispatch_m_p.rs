@@ -115,6 +115,9 @@ pub(crate) unsafe fn nm_dispatch_net(ctx: &NmCtx, module_name: &str, method_name
         // Sockets, servers and the IP helpers live in perry-ext-net, which registers
         // this dispatcher from its `net` namespace install (#10429).
         ("net", name) if net_export_routes_to_provider(name) => net_provider_dispatch(ctx, name),
+        ("net", "isIP") => crate::net_validate::js_net_is_ip(arg(0)),
+        ("net", "isIPv4") => crate::net_validate::js_net_is_ipv4(arg(0)),
+        ("net", "isIPv6") => crate::net_validate::js_net_is_ipv6(arg(0)),
         ("net", "_normalizeArgs") => crate::net_validate::js_net_normalize_args(arg(0)),
         ("net", "_createServerHandle") => crate::net_validate::js_net_create_server_handle_stub(
             arg(0),
@@ -141,9 +144,6 @@ fn net_export_routes_to_provider(name: &str) -> bool {
             | "Server"
             | "Socket"
             | "Stream"
-            | "isIP"
-            | "isIPv4"
-            | "isIPv6"
             | "getDefaultAutoSelectFamily"
             | "setDefaultAutoSelectFamily"
             | "getDefaultAutoSelectFamilyAttemptTimeout"
@@ -478,7 +478,9 @@ pub(crate) unsafe fn nm_dispatch_path(ctx: &NmCtx, module_name: &str, method_nam
         // themselves platform-dispatching; the closure-based arms select the
         // family with `cfg!(windows)`.
         ("path", "dirname") => str_to_f64(crate::path::js_path_dirname(require_path_str_ptr(0))),
-        ("path", "basename") => str_to_f64(crate::path::path_basename_args(path_args, cfg!(windows))),
+        ("path", "basename") => {
+            str_to_f64(crate::path::path_basename_args(path_args, cfg!(windows)))
+        }
         ("path", "extname") => str_to_f64(crate::path::js_path_extname(require_path_str_ptr(0))),
         ("path", "normalize") => {
             str_to_f64(crate::path::js_path_normalize(require_path_str_ptr(0)))
@@ -960,9 +962,6 @@ mod net_provider_dispatch_tests {
             "Server",
             "Socket",
             "Stream",
-            "isIP",
-            "isIPv4",
-            "isIPv6",
             "getDefaultAutoSelectFamily",
             "setDefaultAutoSelectFamilyAttemptTimeout",
             "BlockList",
@@ -982,9 +981,17 @@ mod net_provider_dispatch_tests {
         assert_eq!(unsafe { ctor("net", "connect", args.as_ptr(), 0) }, None);
         assert_eq!(take_last_call(), None);
 
+        // The address tests are the runtime's own: ToString(undefined) is
+        // "undefined", no address.
+        let got = unsafe { dispatch_native_module_method(ns, "isIP", args.as_ptr(), 1) };
+        assert_eq!(got, 0.0);
+        let got = unsafe { dispatch_native_module_method(ns, "isIPv4", args.as_ptr(), 1) };
+        assert_eq!(got.to_bits(), crate::value::TAG_FALSE);
+        assert_eq!(take_last_call(), None);
+
         // No provider linked: the value forms stay `undefined`.
         crate::value::JS_NATIVE_NET_DISPATCH.store(std::ptr::null_mut(), Ordering::SeqCst);
-        let got = unsafe { dispatch_native_module_method(ns, "isIP", args.as_ptr(), 1) };
+        let got = unsafe { dispatch_native_module_method(ns, "connect", args.as_ptr(), 1) };
         assert_eq!(got.to_bits(), crate::value::TAG_UNDEFINED);
         assert_eq!(take_last_call(), None);
     }

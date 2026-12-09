@@ -629,16 +629,20 @@ fn old_free_take_class(
         // SAFETY: every listed hole is in a mapped old block.
         unsafe {
             m.borrow_mut()
-                .take_fit(total_size, collecting_holder, |header, size| match excluded_pages {
-                    None => true,
-                    // Mid-defrag: never a hole that touches a page being
-                    // evacuated (its remainder stays listed for this pass).
-                    Some(excluded) => {
-                        let first = crate::arena::generation_page_for_addr(header);
-                        let last = crate::arena::generation_page_for_addr(header + size - 1);
-                        !(first..=last).any(|page| excluded.contains(&page))
-                    }
-                })
+                .take_fit(
+                    total_size,
+                    collecting_holder,
+                    |header, size| match excluded_pages {
+                        None => true,
+                        // Mid-defrag: never a hole that touches a page being
+                        // evacuated (its remainder stays listed for this pass).
+                        Some(excluded) => {
+                            let first = crate::arena::generation_page_for_addr(header);
+                            let last = crate::arena::generation_page_for_addr(header + size - 1);
+                            !(first..=last).any(|page| excluded.contains(&page))
+                        }
+                    },
+                )
         }
     })?;
     OLD_FREE_BYTES.with(|c| c.set(c.get().saturating_sub(hole_size)));
@@ -648,7 +652,11 @@ fn old_free_take_class(
         let rest = hole - GC_HEADER_SIZE + total_size;
         // SAFETY: the rest of a hole just unlinked.
         unsafe { write_hole_header(rest, hole_size - total_size) };
-        old_free_list(rest + GC_HEADER_SIZE, hole_size - total_size, collecting_holder);
+        old_free_list(
+            rest + GC_HEADER_SIZE,
+            hole_size - total_size,
+            collecting_holder,
+        );
     }
     old_free_sync_nonempty();
     Some(hole)

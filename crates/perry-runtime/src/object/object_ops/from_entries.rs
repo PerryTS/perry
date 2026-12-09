@@ -221,9 +221,7 @@ pub extern "C" fn js_object_from_entries(entries_value: f64) -> f64 {
             // `Object.prototype` accessor for the key does not run. That is the
             // computed-key definition of an object literal.
             crate::object::js_object_literal_set_computed(
-                crate::value::js_nanbox_pointer(
-                    obj_handle.get_raw_mut_ptr::<ObjectHeader>() as i64,
-                ),
+                crate::value::js_nanbox_pointer(obj_handle.get_raw_mut_ptr::<ObjectHeader>() as i64),
                 key_val,
                 val_handle.get_nanbox_f64(),
             );

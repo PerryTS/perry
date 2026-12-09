@@ -18,7 +18,10 @@ use super::host_core_intrinsics::{completion, define_data, factory_function, pro
 use crate::{
     closure::{ClosureHeader, JsFunctionInfo, JsThis},
     gc::RuntimeHandleScope,
-    object::{host_objects::HostObjectResult, js_object_alloc, js_object_get_field, js_object_set_field, ObjectHeader},
+    object::{
+        host_objects::HostObjectResult, js_object_alloc, js_object_get_field, js_object_set_field,
+        ObjectHeader,
+    },
     value::{JSValue, POINTER_MASK, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED},
 };
 
@@ -59,10 +62,20 @@ fn text(value: &str) -> f64 {
     ) as i64)
 }
 fn field(object: f64, index: u32) -> f64 {
-    f64::from_bits(js_object_get_field((object.to_bits() & POINTER_MASK) as *const ObjectHeader, index).bits())
+    f64::from_bits(
+        js_object_get_field(
+            (object.to_bits() & POINTER_MASK) as *const ObjectHeader,
+            index,
+        )
+        .bits(),
+    )
 }
 fn set_field(object: f64, index: u32, value: f64) {
-    js_object_set_field((object.to_bits() & POINTER_MASK) as *mut ObjectHeader, index, JSValue::from_bits(value.to_bits()));
+    js_object_set_field(
+        (object.to_bits() & POINTER_MASK) as *mut ObjectHeader,
+        index,
+        JSValue::from_bits(value.to_bits()),
+    );
 }
 fn has_class(value: f64, class_id: u32) -> bool {
     let jv = JSValue::from_bits(value.to_bits());
@@ -108,11 +121,16 @@ fn storage_append(owner: f64, key: f64, index: f64) {
         if !storage.is_null() {
             if let Some((_, entry)) = (*storage).find(key.get_nanbox_u64()) {
                 let list = scope.root_raw_mut_ptr(array_raw(f64::from_bits((*entry).value)));
-                list.set_raw_mut_ptr(crate::array::js_array_push_f64(list.get_raw_mut_ptr(), index));
+                list.set_raw_mut_ptr(crate::array::js_array_push_f64(
+                    list.get_raw_mut_ptr(),
+                    index,
+                ));
                 // The push may have reallocated the list: store it back.
                 let object = (owner.get_nanbox_u64() & POINTER_MASK) as *mut ObjectHeader;
                 let storage = crate::weakref::storage::owned_storage(object);
-                let (_, entry) = (*storage).find(key.get_nanbox_u64()).expect("entry survives push");
+                let (_, entry) = (*storage)
+                    .find(key.get_nanbox_u64())
+                    .expect("entry survives push");
                 let bits = array_value(list.get_raw_mut_ptr()).to_bits();
                 crate::weakref::read_barrier::weak_read_barrier(bits);
                 (*entry).value = bits;
@@ -121,7 +139,10 @@ fn storage_append(owner: f64, key: f64, index: f64) {
             }
         }
         let list = scope.root_raw_mut_ptr(crate::array::js_array_alloc(1));
-        list.set_raw_mut_ptr(crate::array::js_array_push_f64(list.get_raw_mut_ptr(), index));
+        list.set_raw_mut_ptr(crate::array::js_array_push_f64(
+            list.get_raw_mut_ptr(),
+            index,
+        ));
         let mut storage = crate::weakref::storage::owned_storage(
             (owner.get_nanbox_u64() & POINTER_MASK) as *mut ObjectHeader,
         );
@@ -152,7 +173,10 @@ fn storage_take(owner: f64, key: f64) -> Option<f64> {
 /// `new FinalizationRegistry(cleanupCallback)` after the host resolved the
 /// prototype from NewTarget and checked IsCallable(cleanupCallback).
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_host_finalization_registry_new_v1(prototype: u64, cleanup: u64) -> HostObjectResult {
+pub extern "C" fn perry_host_finalization_registry_new_v1(
+    prototype: u64,
+    cleanup: u64,
+) -> HostObjectResult {
     let scope = RuntimeHandleScope::new();
     let prototype = scope.root_nanbox_u64(prototype);
     let cleanup = scope.root_nanbox_u64(cleanup);
@@ -161,7 +185,10 @@ pub extern "C" fn perry_host_finalization_registry_new_v1(prototype: u64, cleanu
         if !crate::object::value_is_callable(cleanup.get_nanbox_f64()) {
             type_error("FinalizationRegistry: cleanup must be callable");
         }
-        let registry = scope.root_raw_mut_ptr(js_object_alloc(FINALIZATION_REGISTRY_CLASS_ID, REGISTRY_FIELDS));
+        let registry = scope.root_raw_mut_ptr(js_object_alloc(
+            FINALIZATION_REGISTRY_CLASS_ID,
+            REGISTRY_FIELDS,
+        ));
         crate::object::shaped_symbols::define_internal_slots(&registry, &REGISTRY_SLOTS);
         crate::object::prototype_chain::object_set_static_prototype(
             registry.get_raw_mut_ptr::<ObjectHeader>() as usize,
@@ -169,10 +196,15 @@ pub extern "C" fn perry_host_finalization_registry_new_v1(prototype: u64, cleanu
         );
         let cells = scope.root_raw_mut_ptr(crate::array::js_array_alloc(0));
         let tokens = scope.root_raw_mut_ptr(js_object_alloc(TOKEN_TABLE_CLASS_ID, 0));
-        let value = crate::value::js_nanbox_pointer(registry.get_raw_mut_ptr::<ObjectHeader>() as i64);
+        let value =
+            crate::value::js_nanbox_pointer(registry.get_raw_mut_ptr::<ObjectHeader>() as i64);
         set_field(value, F_CLEANUP, cleanup.get_nanbox_f64());
         set_field(value, F_CELLS, array_value(cells.get_raw_mut_ptr()));
-        set_field(value, F_TOKENS, crate::value::js_nanbox_pointer(tokens.get_raw_mut_ptr::<ObjectHeader>() as i64));
+        set_field(
+            value,
+            F_TOKENS,
+            crate::value::js_nanbox_pointer(tokens.get_raw_mut_ptr::<ObjectHeader>() as i64),
+        );
         crate::value::js_nanbox_pointer(registry.get_raw_mut_ptr::<ObjectHeader>() as i64)
     }))
 }
@@ -210,9 +242,19 @@ fn finalization_registry_register(this: f64, target: f64, held: f64, token: f64)
     let token = scope.root_nanbox_f64(token);
     let cells = scope.root_raw_mut_ptr(array_raw(field(this.get_nanbox_f64(), F_CELLS)));
     let index = crate::array::js_array_length(cells.get_raw_mut_ptr()) as f64 / 2.0;
-    cells.set_raw_mut_ptr(crate::array::js_array_push_f64(cells.get_raw_mut_ptr(), held.get_nanbox_f64()));
-    cells.set_raw_mut_ptr(crate::array::js_array_push_f64(cells.get_raw_mut_ptr(), CELL_LIVE));
-    set_field(this.get_nanbox_f64(), F_CELLS, array_value(cells.get_raw_mut_ptr()));
+    cells.set_raw_mut_ptr(crate::array::js_array_push_f64(
+        cells.get_raw_mut_ptr(),
+        held.get_nanbox_f64(),
+    ));
+    cells.set_raw_mut_ptr(crate::array::js_array_push_f64(
+        cells.get_raw_mut_ptr(),
+        CELL_LIVE,
+    ));
+    set_field(
+        this.get_nanbox_f64(),
+        F_CELLS,
+        array_value(cells.get_raw_mut_ptr()),
+    );
     storage_append(this.get_nanbox_f64(), target.get_nanbox_f64(), index);
     if has_token {
         let tokens = field(this.get_nanbox_f64(), F_TOKENS);
@@ -251,7 +293,9 @@ fn finalization_registry_unregister(this: f64, token: f64) -> f64 {
 /// as an array, marking those cells empty (CleanupFinalizationRegistry's
 /// cell selection). The host calls [[CleanupCallback]] with each.
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_host_finalization_registry_take_cleared_v1(registry: u64) -> HostObjectResult {
+pub extern "C" fn perry_host_finalization_registry_take_cleared_v1(
+    registry: u64,
+) -> HostObjectResult {
     let scope = RuntimeHandleScope::new();
     let registry = scope.root_nanbox_u64(registry);
     completion(protected(|| {
@@ -262,7 +306,9 @@ pub extern "C" fn perry_host_finalization_registry_take_cleared_v1(registry: u64
         // Cells still named by a live target's entry.
         let mut referenced = vec![false; count as usize];
         unsafe {
-            let storage = crate::weakref::storage::owned_storage((r.to_bits() & POINTER_MASK) as *const ObjectHeader);
+            let storage = crate::weakref::storage::owned_storage(
+                (r.to_bits() & POINTER_MASK) as *const ObjectHeader,
+            );
             if !storage.is_null() {
                 for slot in 0..(*storage).len {
                     let entry = (*storage).entries().add(slot as usize);
@@ -303,7 +349,13 @@ pub extern "C" fn perry_host_finalization_registry_cleanup_v1(registry: u64) -> 
     field(r, F_CLEANUP).to_bits()
 }
 
-extern "C" fn register_thunk(_c: *const ClosureHeader, this: JsThis, target: f64, held: f64, token: f64) -> f64 {
+extern "C" fn register_thunk(
+    _c: *const ClosureHeader,
+    this: JsThis,
+    target: f64,
+    held: f64,
+    token: f64,
+) -> f64 {
     finalization_registry_register(this.as_f64(), target, held, token)
 }
 extern "C" fn unregister_thunk(_c: *const ClosureHeader, this: JsThis, token: f64) -> f64 {
@@ -324,18 +376,36 @@ pub(crate) fn is_method_info(info: &JsFunctionInfo) -> bool {
 /// Populate %FinalizationRegistry.prototype%: register, unregister and
 /// @@toStringTag (`constructor` is installed with the constructor).
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_host_finalization_registry_install_v1(prototype: u64, function_proto: u64) -> HostObjectResult {
+pub extern "C" fn perry_host_finalization_registry_install_v1(
+    prototype: u64,
+    function_proto: u64,
+) -> HostObjectResult {
     let scope = RuntimeHandleScope::new();
     let prototype = scope.root_nanbox_u64(prototype);
     let function = scope.root_nanbox_u64(function_proto);
     completion(protected(|| {
         for (name, info, length) in methods() {
-            let method = scope.root_nanbox_f64(factory_function(name, info, length, false, function.get_nanbox_u64()));
-            define_data(prototype.get_nanbox_u64(), name, method.get_nanbox_u64(), true, false, true);
+            let method = scope.root_nanbox_f64(factory_function(
+                name,
+                info,
+                length,
+                false,
+                function.get_nanbox_u64(),
+            ));
+            define_data(
+                prototype.get_nanbox_u64(),
+                name,
+                method.get_nanbox_u64(),
+                true,
+                false,
+                true,
+            );
         }
         let tag = scope.root_nanbox_f64(text("FinalizationRegistry"));
         let descriptor = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-        let bits = crate::value::js_nanbox_pointer(descriptor.get_raw_mut_ptr::<ObjectHeader>() as i64).to_bits();
+        let bits =
+            crate::value::js_nanbox_pointer(descriptor.get_raw_mut_ptr::<ObjectHeader>() as i64)
+                .to_bits();
         for (name, value) in [
             ("value", tag.get_nanbox_u64()),
             ("writable", TAG_FALSE),

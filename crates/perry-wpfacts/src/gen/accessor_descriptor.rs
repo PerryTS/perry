@@ -8,8 +8,14 @@ impl<'a> Gen<'a> {
     pub(super) fn non_enumerable_literal(&self, mi: u32, d: &Expr) -> bool {
         let classes = match d {
             Expr::New { class_name, .. } => {
-                let Some(c) = self.modules[mi as usize].1.classes.iter().find(|c| &c.name == class_name)
-                else { return false };
+                let Some(c) = self.modules[mi as usize]
+                    .1
+                    .classes
+                    .iter()
+                    .find(|c| &c.name == class_name)
+                else {
+                    return false;
+                };
                 std::slice::from_ref(c)
             }
             Expr::Object(_) => &[],
@@ -17,7 +23,10 @@ impl<'a> Gen<'a> {
         };
         let shapes = crate::ctor_phase::plain_shapes(classes);
         crate::ctor_phase::literal_parts(&shapes, d).is_some_and(|fields| {
-            fields.iter().rev().find(|(k, _)| *k == "enumerable")
+            fields
+                .iter()
+                .rev()
+                .find(|(k, _)| *k == "enumerable")
                 .is_some_and(|(_, e)| matches!(e, Expr::Bool(false)))
                 && perry_hir::descriptor::literal_descriptor_attrs(&fields).is_some()
         })

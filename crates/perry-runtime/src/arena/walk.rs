@@ -827,7 +827,9 @@ pub(crate) fn young_allocation_census() -> (usize, usize) {
 /// and the longlived arena, parsed as the allocator laid them out. The flag
 /// says the header is in the longlived arena. The callback must not allocate
 /// from these arenas (it runs while their block lists are borrowed).
-pub(crate) fn for_each_young_region_header(mut callback: impl FnMut(*mut crate::gc::GcHeader, bool)) {
+pub(crate) fn for_each_young_region_header(
+    mut callback: impl FnMut(*mut crate::gc::GcHeader, bool),
+) {
     sync_inline_arena_state();
     let callback = &mut callback;
     ARENA.with(|arena| {
@@ -1183,7 +1185,8 @@ pub(crate) fn old_arena_walk_all_headers_listing_holes(
                     break;
                 }
                 let header = unsafe { data.add(aligned) } as *const GcHeader;
-                let (total_size, obj_type) = unsafe { ((*header).size as usize, (*header).obj_type) };
+                let (total_size, obj_type) =
+                    unsafe { ((*header).size as usize, (*header).obj_type) };
                 if total_size == 0 || total_size > block.size {
                     break;
                 }

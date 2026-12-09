@@ -330,10 +330,14 @@ mod source_equivalence_tests {
         );
         let _: unsafe fn(*mut ObjectHeader, *mut ClosureHeader) = Getter::install_pair;
         let _: unsafe fn(*mut ObjectHeader, *mut ClosureHeader) = Setter::install_pair;
-        let _: unsafe fn(*mut ObjectHeader, *mut ClosureHeader, *mut ClosureHeader) = Both::install_pair;
+        let _: unsafe fn(*mut ObjectHeader, *mut ClosureHeader, *mut ClosureHeader) =
+            Both::install_pair;
         assert_eq!(runtime_layout!(@entry_attrs [(accessor(get = "G"))] 2), 26);
         assert_eq!(runtime_layout!(@entry_attrs [(accessor(set = "S"))] 4), 44);
-        assert_eq!(runtime_layout!(@entry_attrs [(accessor(set = "S", get = "G"))] 2), 58);
+        assert_eq!(
+            runtime_layout!(@entry_attrs [(accessor(set = "S", get = "G"))] 2),
+            58
+        );
     }
 
     #[test]

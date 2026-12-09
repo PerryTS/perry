@@ -107,11 +107,9 @@ fn symkey1_symbol_for_let_in_a_closure_keeps_global_reads() {
 /// the read of `Map` takes the stored `true` (G2), and no unknown value.
 #[test]
 fn symkey1_reassigned_let_in_a_closure_stays_any_key() {
-    let k = xv(
-        "(() => { let k: any = Symbol.for(\"p\");\n\
+    let k = xv("(() => { let k: any = Symbol.for(\"p\");\n\
          if (process.argv[2] === \"a\") k = process.argv[3];\n\
-         (() => { (globalThis as any)[k] = true; })(); })(); const x: any = Map;",
-    );
+         (() => { (globalThis as any)[k] = true; })(); })(); const x: any = Map;");
     assert!(!k.0 && k.3.contains("true"), "{}", k.3);
 }
 
@@ -164,7 +162,8 @@ fn symkey1_string_key_still_writes_the_name() {
 /// Next's bundle as the facts lowering has it: `rf` is a `let` in a closure
 /// initialized with the pair `NamespacePatched(Symbol) ?
 /// globalThis.Symbol.for("next-patch") : Symbol.for("next-patch")`.
-const NEXT_PATCH: &str = "(() => { (() => { let rp = new Set([1]), rf = Symbol.for(\"next-patch\");\n\
+const NEXT_PATCH: &str =
+    "(() => { (() => { let rp = new Set([1]), rf = Symbol.for(\"next-patch\");\n\
      function ry() { if ((globalThis as any)[rf]) return rp;\n\
      const n = function () { (globalThis as any)[rf] = !0; }; n(); return rp; }\n\
      ry(); })(); })();";

@@ -177,11 +177,15 @@ pub(crate) fn emit_static_store_ic_bookkeeping(
         return;
     }
     // A scalar with a site never reaches the out-of-line call.
-    let book_idx = (!(scalar && site.is_some()))
-        .then(|| ctx.new_block(&format!("{stem}.gc_bookkeeping")));
+    let book_idx =
+        (!(scalar && site.is_some())).then(|| ctx.new_block(&format!("{stem}.gc_bookkeeping")));
     let done_idx = ctx.new_block(&format!("{stem}.gc_bookkeeping.done"));
     let arm_idx = (!init).then(|| {
-        let arm = if scalar { "satb_scalar" } else { "satb_numeric" };
+        let arm = if scalar {
+            "satb_scalar"
+        } else {
+            "satb_numeric"
+        };
         ctx.new_block(&format!("{stem}.{arm}"))
     });
     let book_label = book_idx.map(|idx| ctx.block_label(idx));
@@ -194,7 +198,9 @@ pub(crate) fn emit_static_store_ic_bookkeeping(
             blk.br(&not_pointer_label);
         } else {
             let may_carry_pointer = emit_may_carry_heap_pointer_check(blk, &value_bits);
-            let book_label = book_label.as_deref().expect("a non-scalar store has the call");
+            let book_label = book_label
+                .as_deref()
+                .expect("a non-scalar store has the call");
             blk.cond_br(&may_carry_pointer, book_label, &not_pointer_label);
         }
     }

@@ -23,7 +23,8 @@ pub(super) fn method(m: &mut Model, np: Tok, native: &str, origin: Tok, name: &s
     });
     match born {
         Some(born) if !native_written(m, np, a) => {
-            m.native_missing.push((np, a, NativeMiss::Call(origin, call)));
+            m.native_missing
+                .push((np, a, NativeMiss::Call(origin, call)));
             realm_born_method(m, origin, born, name, call, &why)
         }
         _ => unknown_method(m, call, &why),

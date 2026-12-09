@@ -102,7 +102,12 @@ fn unresolved_import_runs_no_code_and_binds_true() {
     assert_eq!(s.f.len(), 2);
     for (i, (toks, p)) in s.f.iter().enumerate() {
         assert!(toks.is_empty(), "import {i} binds no object: {toks:?}");
-        assert_eq!(*p, prim::TRUE, "import {i} binds exactly `true`: {}", prim::name(*p));
+        assert_eq!(
+            *p,
+            prim::TRUE,
+            "import {i} binds exactly `true`: {}",
+            prim::name(*p)
+        );
     }
     assert!(
         !s.tops.iter().any(|t| t.contains("missing")),

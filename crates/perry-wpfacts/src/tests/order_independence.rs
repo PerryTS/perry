@@ -42,7 +42,9 @@ console.log(x.a);
 /// re-run list.
 const FIXTURES: &[(&str, &str)] = &[
     ("f2", F2),
-    ("c1", r#"function cloneU(src: any): any {
+    (
+        "c1",
+        r#"function cloneU(src: any): any {
   const dst: any = {};
   for (const u in src) {
     dst[u] = {};
@@ -53,8 +55,11 @@ const FIXTURES: &[(&str, &str)] = &[
 const x: any = cloneU({ a: {} });
 cloneU({ b: {} });
 console.log(x.a);
-"#),
-    ("a1", r#"function cloneU(src: any): any {
+"#,
+    ),
+    (
+        "a1",
+        r#"function cloneU(src: any): any {
   const dst: any = {};
   for (const u in src) {
     dst[u] = {};
@@ -67,8 +72,11 @@ for (let i = 0; i < 3; i++) cur = cloneU(cur);
 const m: any = { uniforms: cloneU({ shadow: { value: null } }) };
 m.uniforms.shadow.value = 5;
 console.log(cur.a.value, cur.b.value, m.uniforms.shadow.value);
-"#),
-    ("a2", r#"function cloneU(src: any): any {
+"#,
+    ),
+    (
+        "a2",
+        r#"function cloneU(src: any): any {
   const dst: any = {};
   for (const u in src) dst[u] = {};
   return dst;
@@ -77,8 +85,11 @@ let cur: any = { a: 1 };
 cur = cloneU(cur);
 cur = cloneU(cur);
 console.log(cur.a);
-"#),
-    ("b1", r#"function cloneU(src: any): any {
+"#,
+    ),
+    (
+        "b1",
+        r#"function cloneU(src: any): any {
   const dst: any = {};
   for (const u in src) {
     dst[u] = {};
@@ -90,8 +101,11 @@ let cur: any = { a: { value: 1 } };
 cur = cloneU(cur);
 const m: any = { uniforms: cloneU({ shadow: { value: null } }) };
 console.log(cur.a.value, m.uniforms.shadow.value);
-"#),
-    ("d5", r#"function cloneU(src: any): any {
+"#,
+    ),
+    (
+        "d5",
+        r#"function cloneU(src: any): any {
   const dst: any = {};
   for (const u in src) {
     dst[u] = {};
@@ -104,8 +118,11 @@ cur = cloneU(cur);
 const m: any = { uniforms: cloneU({ shadow: { value: null } }) };
 m.uniforms.shadow.value = 5;
 console.log(cur.a.value, cur.b.value, m.uniforms.shadow.value);
-"#),
-    ("e2", r#"function cloneU(src: any): any {
+"#,
+    ),
+    (
+        "e2",
+        r#"function cloneU(src: any): any {
   const dst: any = {};
   for (const u in src) {
     dst[u] = {};
@@ -117,8 +134,11 @@ let cur: any = { a: { value: 1 } };
 cur = cloneU(cur);
 const m: any = { uniforms: cloneU({ shadow: 1 }) };
 console.log(cur.a.value, m.uniforms.shadow);
-"#),
-    ("f4", r#"function cloneU(src: any): any {
+"#,
+    ),
+    (
+        "f4",
+        r#"function cloneU(src: any): any {
   const dst: any = {};
   for (const u in src) {
     dst[u] = {};
@@ -129,9 +149,12 @@ console.log(cur.a.value, m.uniforms.shadow);
 const x: any = cloneU({ a: {} });
 cloneU({ b: {} });
 console.log(x.a);
-"#),
+"#,
+    ),
     // DefineKeyed (+ its StoreKeyed): a data define per for-in key.
-    ("define_keyed", r#"function cloneD(src: any): any {
+    (
+        "define_keyed",
+        r#"function cloneD(src: any): any {
   const dst: any = {};
   for (const u in src) {
     Object.defineProperty(dst, u, { value: {}, enumerable: true, configurable: true, writable: true });
@@ -142,9 +165,12 @@ console.log(x.a);
 const x: any = cloneD({ a: {} });
 cloneD({ b: {} });
 console.log(x.a);
-"#),
+"#,
+    ),
     // AccessorKeyed: a getter per for-in key.
-    ("accessor_keyed", r#"function cloneG(src: any): any {
+    (
+        "accessor_keyed",
+        r#"function cloneG(src: any): any {
   const dst: any = {};
   for (const u in src) {
     Object.defineProperty(dst, u, { get() { return {}; }, enumerable: true, configurable: true });
@@ -155,9 +181,12 @@ console.log(x.a);
 const x: any = cloneG({ a: {} });
 cloneG({ b: {} });
 console.log(x.a);
-"#),
+"#,
+    ),
     // DeleteKeyed: a delete per for-in key (node: `undefined 1`).
-    ("delete_keyed", r#"function drop(src: any): any {
+    (
+        "delete_keyed",
+        r#"function drop(src: any): any {
   const dst: any = { a: 1, b: 1 };
   for (const u in src) {
     delete dst[u];
@@ -168,10 +197,13 @@ console.log(x.a);
 const x: any = drop({ a: {} });
 drop({ b: {} });
 console.log(x.a, x.b);
-"#),
+"#,
+    ),
     // DefineAnyKey and IdxKeyCall: a parameter key whose constants arrive
     // one call at a time.
-    ("define_any_key_call", r#"function def(o: any, k: string) {
+    (
+        "define_any_key_call",
+        r#"function def(o: any, k: string) {
   Object.defineProperty(o, k, { value: {}, enumerable: true, configurable: true, writable: true });
 }
 const d: any = {};
@@ -180,59 +212,75 @@ def(d, "b");
 function pick(o: any, k: string): any { return o[k](); }
 const o: any = { a() { return 1; }, b() { return "s"; } };
 console.log(d.a, d.b, pick(o, "a"), pick(o, "b"));
-"#),
+"#,
+    ),
     // GreaterThan / IntegerEqual / SameObject / DeclaredArm: natives that
     // compare or narrow a Number whose interval grows in a loop.
     // ORDERFIX2 cause A: `"s" + i` reads the interval of `i` (`Cons::Plus`,
     // `plus_strs`); under LIFO the interval grew after the first run and,
     // without `Plus` in `carries_range`, the key stayed `"s0"`: no shaped
     // store, so the copy never met the setter `s20` (its body inactive).
-    ("plus_range_setter", r#"function hit(v: number) { console.log("set", v); }
+    (
+        "plus_range_setter",
+        r#"function hit(v: number) { console.log("set", v); }
 const o: any = Object.create({ set s20(v: number) { hit(v); } });
 const s: any = {}; for (let i = 0; i < 40; i++) s["s" + i] = i;
 Object.assign(o, s);
-"#),
-    ("plus_range_setter_late_copy", r#"function hit(v: number) { console.log("set", v); }
+"#,
+    ),
+    (
+        "plus_range_setter_late_copy",
+        r#"function hit(v: number) { console.log("set", v); }
 class W { set s20(v: number) { hit(v); } }
 const o: any = new W();
 const s: any = {};
 function copy() { Object.assign(o, s); }
 for (let i = 0; i < 40; i++) s["s" + i] = i;
 copy();
-"#),
+"#,
+    ),
     // ORDERFIX3 cause B1: `globalThis[k] = true` with `k` a Symbol or any
     // String. Under LIFO the key's Symbol and String arrived in one delta
     // and `Cons::StoreIndexed` made one any-key store of their union: an
     // unmodeled write of every global, so the `Map` read was ⊤ (FIFO, one
     // kind per delta: the Symbol store and the any-String store, `Map` =
     // the builtin or `true`, as node shows with `a Map`).
-    ("sym_or_str_global_key", r#"const holder: any = { xv: 0 };
+    (
+        "sym_or_str_global_key",
+        r#"const holder: any = { xv: 0 };
 (() => { let k: any = Symbol.for("p");
 if (process.argv[2] === "a") k = process.argv[3];
 (() => { (globalThis as any)[k] = true; })(); })();
 const x: any = Map;
 holder.xv = x;
 console.log(holder.xv);
-"#),
+"#,
+    ),
     // ORDERFIX3 cause B2: the program's own accessor on a program global
     // key. Under LIFO the accessor was noted before the descriptor's data
     // store, which then left the global's field for a native write and
     // made the read ⊤ (FIFO: the field, then the accessor; node: `o`).
-    ("defglobal_accessor_before_store", r#"class H { v: any = 0; }
+    (
+        "defglobal_accessor_before_store",
+        r#"class H { v: any = 0; }
 class O { k: number = 1; }
 const h = new H();
 const o = new O();
 Object.defineProperties(globalThis, { wid: { get: () => o } });
 h.v = (globalThis as any).wid;
 console.log(h.v);
-"#),
-    ("range_natives", r#"const arr = [1, 2, 3];
+"#,
+    ),
+    (
+        "range_natives",
+        r#"const arr = [1, 2, 3];
 let i = 0;
 for (let k = 0; k < 5; k++) i = i + 1;
 let s = "a";
 for (let k = 0; k < 3; k++) s = s + "b";
 console.log(arr.at(i), Number.isInteger(i), Object.is(i, 3), arr.indexOf(i), arr.slice(i), s.padStart(i, s), [s].includes(s));
-"#),
+"#,
+    ),
 ];
 
 fn solve_in(src: &str, order: WlOrder, sabotage: Option<&str>) -> String {
@@ -376,10 +424,17 @@ fn first_diff(a: &str, b: &str) -> String {
 fn facts_do_not_depend_on_the_worklist_order() {
     for (name, src) in FIXTURES {
         let fifo = solve_in(src, WlOrder::Fifo, None);
-        assert!(fifo.lines().any(|l| l.starts_with("S ")), "{name}: no sites");
+        assert!(
+            fifo.lines().any(|l| l.starts_with("S ")),
+            "{name}: no sites"
+        );
         for order in &ORDERS[1..] {
             let other = solve_in(src, *order, None);
-            assert!(fifo == other, "{name}: FIFO and {order:?} differ\n{}", first_diff(&fifo, &other));
+            assert!(
+                fifo == other,
+                "{name}: FIFO and {order:?} differ\n{}",
+                first_diff(&fifo, &other)
+            );
         }
     }
 }
@@ -398,7 +453,10 @@ fn f2_stores_every_key_under_lifo() {
     // Node prints `{}`: `dst.a` holds the object `dst[u] = {}` stores.
     for order in ORDERS {
         let a = dst_a(&solve_in(F2, order, None));
-        assert!(a.contains("kind=undef|obj{") || a.contains("kind=obj{"), "{order:?}: {a}");
+        assert!(
+            a.contains("kind=undef|obj{") || a.contains("kind=obj{"),
+            "{order:?}: {a}"
+        );
         assert!(!a.contains("writers=0/0"), "{order:?}: {a}");
     }
 }
@@ -408,5 +466,8 @@ fn f2_loses_the_store_without_the_rerun() {
     // Negative control: the re-run lists as they were (`rerunlists`) lose
     // the second constant's store under LIFO: `dst.a` is never written.
     let a = dst_a(&solve_in(F2, WlOrder::Lifo, Some("rerunlists")));
-    assert!(a.contains("writers=0/0") && a.contains("kind=undef "), "{a}");
+    assert!(
+        a.contains("writers=0/0") && a.contains("kind=undef "),
+        "{a}"
+    );
 }

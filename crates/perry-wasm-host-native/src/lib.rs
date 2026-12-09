@@ -25,8 +25,8 @@ use wasmi::{
 
 mod host_runtime;
 pub mod native_gc;
-pub mod native_v2;
 pub mod native_resources;
+pub mod native_v2;
 use host_runtime::with_host_runtime;
 
 /// Numeric WebAssembly value used by the public Rust call API. JavaScript
@@ -535,7 +535,9 @@ fn instantiate_with_import_callbacks(
                         }
                     }
                     if native_gc::installed() {
-                        return Err(wasmi::Error::new("native WebAssembly import abrupt completion"));
+                        return Err(wasmi::Error::new(
+                            "native WebAssembly import abrupt completion",
+                        ));
                     }
                     for result in results {
                         *result = Val::default(result.ty());
@@ -658,8 +660,11 @@ fn call_resolved_export(
     let mut native_custody = None;
     let call_result = host_runtime::with_generation(inst.inner.generation, |runtime| {
         if native_gc::installed() {
-            let roots = native_gc::snapshot(&runtime.store, wasmi::perry_native_trace::Resource::Instance(inst.inner.instance))
-                .map_err(|error| wasmi::Error::new(error.to_string()))?;
+            let roots = native_gc::snapshot(
+                &runtime.store,
+                wasmi::perry_native_trace::Resource::Instance(inst.inner.instance),
+            )
+            .map_err(|error| wasmi::Error::new(error.to_string()))?;
             native_custody = native_gc::CallGuard::enter(&roots);
         }
         begin_instance_call(inst, &runtime.store);
@@ -824,7 +829,10 @@ pub extern "C" fn perry_wasm_host_module_new(
     }
     let slice = unsafe { slice::from_raw_parts(bytes, len) };
     match compile(slice) {
-        Ok(m) => { m.0.generation.handle_created(0); Box::into_raw(Box::new(m)) },
+        Ok(m) => {
+            m.0.generation.handle_created(0);
+            Box::into_raw(Box::new(m))
+        }
         Err(e) => {
             capture_err(out_err, e);
             std::ptr::null_mut()
@@ -1066,7 +1074,10 @@ pub extern "C" fn perry_wasm_host_instance_new(
         import_resolver,
         import_context,
     ) {
-        Ok(i) => { i.inner.generation.handle_created(1); Box::into_raw(Box::new(i)) },
+        Ok(i) => {
+            i.inner.generation.handle_created(1);
+            Box::into_raw(Box::new(i))
+        }
         Err(e) => {
             capture_err(out_err, e);
             std::ptr::null_mut()
@@ -1103,7 +1114,8 @@ pub extern "C" fn perry_wasm_host_instance_drop(inst: *mut WasmInstanceHandle) {
 
 /// A handle for an external of the store the innermost host operation uses.
 pub(crate) fn extern_handle(item: Extern) -> *mut c_void {
-    let generation = host_runtime::active().expect("an external is wrapped inside a host operation");
+    let generation =
+        host_runtime::active().expect("an external is wrapped inside a host operation");
     extern_handle_in(item, generation)
 }
 
@@ -2090,9 +2102,9 @@ mod reclaim_tests;
 #[cfg(test)]
 mod reentrancy_tests;
 #[cfg(test)]
-mod shared_import_tests;
-#[cfg(test)]
 mod ref_epoch_tests;
+#[cfg(test)]
+mod shared_import_tests;
 
 mod store_generations;
 pub use store_generations::*;
@@ -2101,8 +2113,15 @@ pub use store_generations::*;
 /// This rejects a live handle or active callback instead of dropping its Store.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_agent_finish_v2() -> i32 {
-    if !native_gc::quiescent() || !host_runtime::all_idle() || ACTIVE_INSTANCE_TABLES.with(|s|!s.borrow().is_empty()) { return 0; }
-    if !host_runtime::reset_agent() { return 0; }
+    if !native_gc::quiescent()
+        || !host_runtime::all_idle()
+        || ACTIVE_INSTANCE_TABLES.with(|s| !s.borrow().is_empty())
+    {
+        return 0;
+    }
+    if !host_runtime::reset_agent() {
+        return 0;
+    }
     native_gc::reset_accounting();
     1
 }

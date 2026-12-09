@@ -209,7 +209,8 @@ impl Model {
                 // digits, never a non-digit name. Its store is the `DIGITS`
                 // key's (`store_into`), whatever else the key holds.
                 let digits = prim & prim::BIGINT != 0;
-                let any = not_str || (prim & prim::STR != 0 && strs_unrestricted(strs)) || any_prefix;
+                let any =
+                    not_str || (prim & prim::STR != 0 && strs_unrestricted(strs)) || any_prefix;
                 // An Any store under no shape or the any-String shape (this
                 // pop's or an earlier one's) is every name's.
                 if shape == 0
@@ -274,7 +275,9 @@ impl Model {
                     }
                 } else if sym_part {
                     if self.index_store_done.insert((n, o, src, site, 6)) {
-                        if self.prov.is_some() && crate::provenance::env("PERRY_FACTS_WHY_SYMREAD").is_some() {
+                        if self.prov.is_some()
+                            && crate::provenance::env("PERRY_FACTS_WHY_SYMREAD").is_some()
+                        {
                             eprintln!(
                                 "WHY SYMSTORE n{n} [{}|{}] obj=t{o} src=n{src} syms={} work={}",
                                 self.labels.get(n as usize).copied().unwrap_or("?"),

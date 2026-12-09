@@ -463,7 +463,9 @@ pub fn validate_event_listener(listener: f64, add: bool) -> bool {
             let kind = if value.is_null() { "null" } else { "undefined" };
             let scope = crate::gc::RuntimeHandleScope::new();
             let message = scope.root_nanbox_f64(crate::value::js_nanbox_string(
-                crate::string::js_string_from_str(&format!("addEventListener called with {kind} which has no effect.")) as i64,
+                crate::string::js_string_from_str(&format!(
+                    "addEventListener called with {kind} which has no effect."
+                )) as i64,
             ));
             let name = scope.root_nanbox_f64(crate::value::js_nanbox_string(
                 crate::string::js_string_from_str("AddEventListenerArgumentTypeWarning") as i64,
@@ -482,18 +484,23 @@ pub fn validate_event_listener(listener: f64, add: bool) -> bool {
     true
 }
 
-
 /// Report a Node HTTP constructor type mismatch using the shared JS-string renderer.
 ///
 /// # Safety
 /// Both byte ranges must be valid UTF-8 for the duration of this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_invalid_arg_type(
-    value: f64, name: *const u8, name_len: usize, expected: *const u8, expected_len: usize,
+    value: f64,
+    name: *const u8,
+    name_len: usize,
+    expected: *const u8,
+    expected_len: usize,
 ) -> ! {
     // SAFETY: callers pass static UTF-8 literals from the constructor.
     let name = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(name, name_len)) };
-    let expected = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(expected, expected_len)) };
+    let expected = unsafe {
+        std::str::from_utf8_unchecked(std::slice::from_raw_parts(expected, expected_len))
+    };
     throw_invalid_arg_type(name, expected, value)
 }
 
@@ -507,37 +514,38 @@ pub extern "C" fn js_http_check_validation_mode(value: f64, parser_was_set: bool
     };
     let reason = match mode.as_deref() {
         Some("strict" | "relaxed" | "insecure") if !parser_was_set => return,
-        Some("strict" | "relaxed" | "insecure") => "cannot be used together with options.insecureHTTPParser",
+        Some("strict" | "relaxed" | "insecure") => {
+            "cannot be used together with options.insecureHTTPParser"
+        }
         _ => "must be one of: 'strict', 'relaxed', 'insecure'",
     };
     // ERR_INVALID_ARG_VALUE truncates inspect()'s output in UTF-16 code units.
     // Keep the result as a JS string: the slice may end on an unpaired surrogate.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let inspected = crate::builtins::js_util_inspect(
-        value,
-        f64::from_bits(crate::value::TAG_UNDEFINED),
-    );
+    let inspected =
+        crate::builtins::js_util_inspect(value, f64::from_bits(crate::value::TAG_UNDEFINED));
     let inspected = scope.root_nanbox_f64(inspected);
-    let text = scope.root_string_ptr(
-        crate::value::js_get_string_pointer_unified(inspected.get_nanbox_f64())
-            as *const crate::StringHeader,
-    );
+    let text = scope.root_string_ptr(crate::value::js_get_string_pointer_unified(
+        inspected.get_nanbox_f64(),
+    ) as *const crate::StringHeader);
     let text = if text.with_const_ptr(|s| crate::string::js_string_length(s)) > 128 {
-        let start = scope.root_string_ptr(
-            text.with_const_ptr(|s| crate::string::js_string_slice(s, 0, 128)),
-        );
+        let start = scope
+            .root_string_ptr(text.with_const_ptr(|s| crate::string::js_string_slice(s, 0, 128)));
         let dots = scope.root_string_ptr(received::received_text("..."));
-        scope.root_string_ptr(start.with_const_ptr(|a| {
-            dots.with_const_ptr(|b| crate::string::js_string_concat(a, b))
-        }))
+        scope.root_string_ptr(
+            start
+                .with_const_ptr(|a| dots.with_const_ptr(|b| crate::string::js_string_concat(a, b))),
+        )
     } else {
         text
     };
     let prefix = format!("The property 'options.httpValidation' {reason}. Received ");
     let prefix = scope.root_string_ptr(received::received_text(&prefix));
-    let message = scope.root_string_ptr(prefix.with_const_ptr(|a| {
-        text.with_const_ptr(|b| crate::string::js_string_concat(a, b))
-    }));
+    let message =
+        scope
+            .root_string_ptr(prefix.with_const_ptr(|a| {
+                text.with_const_ptr(|b| crate::string::js_string_concat(a, b))
+            }));
     message.with_mut_ptr(|s| {
         crate::node_submodules::register_error_code_pub(s, "ERR_INVALID_ARG_VALUE")
     });
@@ -547,7 +555,11 @@ pub extern "C" fn js_http_check_validation_mode(value: f64, parser_was_set: bool
 /// Report headersTimeout exceeding a positive requestTimeout.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_headers_timeout_range(value: f64) -> ! {
-    throw_out_of_range("headersTimeout", "<= requestTimeout", &format_range_received(value))
+    throw_out_of_range(
+        "headersTimeout",
+        "<= requestTimeout",
+        &format_range_received(value),
+    )
 }
 
 #[cfg(test)]
@@ -557,19 +569,23 @@ mod http_tests {
     #[test]
     fn parser_mode_error_slices_inspection_in_utf16() {
         let scope = crate::gc::RuntimeHandleScope::new();
-        let value = scope.root_nanbox_f64(received::received_key(&format!("{}😀", "x".repeat(126))));
+        let value =
+            scope.root_nanbox_f64(received::received_key(&format!("{}😀", "x".repeat(126))));
         let error = crate::exception::catch_js_throw(|| {
             js_http_check_validation_mode(value.get_nanbox_f64(), false);
-        }).expect_err("the invalid parser mode must throw");
+        })
+        .expect_err("the invalid parser mode must throw");
         let error = scope.root_nanbox_f64(error);
         let message = received::received_property(error.get_nanbox_f64(), "message");
         let message = scope.root_nanbox_f64(message);
-        let text = scope.root_string_ptr(
-            crate::value::js_get_string_pointer_unified(message.get_nanbox_f64()) as *const crate::StringHeader,
-        );
+        let text = scope.root_string_ptr(crate::value::js_get_string_pointer_unified(
+            message.get_nanbox_f64(),
+        ) as *const crate::StringHeader);
         let suffix: Vec<u16> = text.with_const_ptr(|s| {
             let len = crate::string::js_string_length(s) as i32;
-            (len - 4..len).map(|i| crate::string::js_string_char_code_at(s, i) as u16).collect()
+            (len - 4..len)
+                .map(|i| crate::string::js_string_char_code_at(s, i) as u16)
+                .collect()
         });
         assert_eq!(suffix, [0xd83d, 0x2e, 0x2e, 0x2e]);
     }

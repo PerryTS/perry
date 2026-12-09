@@ -1360,7 +1360,8 @@ mod define_get_accessor_tests {
             anon_shape_class(702, DESC_SHAPE, desc_fields),
         ];
         m.init = vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "o".to_string(),

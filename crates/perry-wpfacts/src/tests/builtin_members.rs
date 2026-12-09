@@ -189,7 +189,11 @@ fn a_store_into_top_writes_the_intrinsics_under_its_key() {
     let named = "t.inner = function () { return 1; };";
     // Control: the same write onto the builtin itself is still a member.
     {
-        let src = body("0", "(String.prototype as any).inner = function () { return 1; };", "\"text\"");
+        let src = body(
+            "0",
+            "(String.prototype as any).inner = function () { return 1; };",
+            "\"text\"",
+        );
         let pf = facts(&src);
         assert!(!proven(&pf, "m"), "{src}\n{}", pf.dump_text());
     }
@@ -422,7 +426,8 @@ fn a_runtime_global_function_called_on_the_global_object_hands_nothing() {
     // P-N1 excludes the global object from the store through unknown.value,
     // even after an unknown replacement receives the global object.
     let opaque = "(globalThis as any).gc = unknown.f;";
-    let w = "(globalThis as any).gc = function (this: any) { this.__perry_t_held = unknown.value; };";
+    let w =
+        "(globalThis as any).gc = function (this: any) { this.__perry_t_held = unknown.value; };";
     for (src, want) in [
         (body("", ""), true),
         (body(opaque, ""), true),
@@ -513,8 +518,11 @@ fn a_store_into_top_replaces_a_described_member_under_its_key() {
         // realm-declared global itself. (Was: the open control.) A direct
         // eval stays open: it runs in the module's scope (ECMA-262 19.2.1.1
         // PerformEval, `js_eval_in_scope`) and reaches `mp` itself.
-        [("eval(process.argv[4]);", true), ("new Function(process.argv[4])();", false)]
-            .map(|(d, scope)| ("Map", format!("{d} {computed}"), true, scope)),
+        [
+            ("eval(process.argv[4]);", true),
+            ("new Function(process.argv[4])();", false),
+        ]
+        .map(|(d, scope)| ("Map", format!("{d} {computed}"), true, scope)),
     );
     for (hand, w, dynamic, open) in cases {
         let w = w.as_str();

@@ -368,7 +368,9 @@ impl<'scope> GcProgram<'scope> {
         // stay current for the whole store.
         self.root.with_const_ptr::<u8, _>(|program| {
             receiver.with_mut_ptr::<super::RegExpData, _>(|receiver| unsafe {
-                crate::gc::satb_pre_store(std::ptr::addr_of!((*receiver).perex_program) as *const u64);
+                crate::gc::satb_pre_store(
+                    std::ptr::addr_of!((*receiver).perex_program) as *const u64
+                );
                 (*receiver).perex_program = program;
                 crate::gc::runtime_write_barrier_gc_slot(
                     receiver as usize,

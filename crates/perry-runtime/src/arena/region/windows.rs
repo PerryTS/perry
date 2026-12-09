@@ -38,7 +38,11 @@ pub(super) unsafe fn map(extent: usize) -> *mut u8 {
             return std::ptr::null_mut();
         }
         let aligned = (probe as usize + ALIGN - 1) & !(ALIGN - 1);
-        assert_ne!(VirtualFree(probe, 0, MEM_RELEASE), 0, "region probe release failed");
+        assert_ne!(
+            VirtualFree(probe, 0, MEM_RELEASE),
+            0,
+            "region probe release failed"
+        );
         let data = VirtualAlloc(
             aligned as *const _,
             extent,

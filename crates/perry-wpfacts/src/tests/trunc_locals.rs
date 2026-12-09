@@ -65,7 +65,11 @@ fn mixer(body: &str, ret: &str) -> String {
 #[test]
 fn reads_only_by_truncation_admit_the_mixer_locals() {
     let (t, reps) = trunc(&mixer("", "k + e"));
-    assert_eq!(t, BTreeSet::from(["d".to_string(), "h".to_string()]), "{reps:?}");
+    assert_eq!(
+        t,
+        BTreeSet::from(["d".to_string(), "h".to_string()]),
+        "{reps:?}"
+    );
     assert_eq!(reps["d"], Rep::I32, "{reps:?}");
     assert_eq!(reps["h"], Rep::I32, "{reps:?}");
     assert_eq!(reps["e"], Rep::I32, "{reps:?}");

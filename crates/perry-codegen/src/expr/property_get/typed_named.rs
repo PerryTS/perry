@@ -35,9 +35,10 @@ use super::*;
 /// load is emitted.
 pub(crate) fn emit_named_props_pristine(ctx: &mut FnCtx<'_>) -> String {
     if ctx.wpfacts.typed_metadata_unwritten {
-        crate::verify_facts::consumed(crate::verify_facts::Fact::IndexedMetadata, || {
-            serde_json::json!({"typed_metadata":"unwritten"})
-        });
+        crate::verify_facts::consumed(
+            crate::verify_facts::Fact::IndexedMetadata,
+            || serde_json::json!({"typed_metadata":"unwritten"}),
+        );
         return "true".to_string();
     }
     let blk = ctx.block();

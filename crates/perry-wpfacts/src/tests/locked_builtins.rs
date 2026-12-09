@@ -114,10 +114,16 @@ fn a_store_through_top_still_writes_what_the_lock_leaves_open() {
 #[test]
 fn a_constructor_written_through_top_shadows_no_prototype_constructor() {
     let body = "const a: any = [1]; const p: any = { x: 1 }; const C: any = a.constructor; C(p); return p.x;";
-    let pf = one(&program("ext.constructor = function (p: any) { p.x = 'w'; };", body));
+    let pf = one(&program(
+        "ext.constructor = function (p: any) { p.x = 'w'; };",
+        body,
+    ));
     let v = verdicts(&pf, "x", false);
     assert_eq!(v.len(), 2, "{v:?}");
-    assert!(matches!(v[0], Verdict::No(_)), "store site never runs: {v:?}");
+    assert!(
+        matches!(v[0], Verdict::No(_)),
+        "store site never runs: {v:?}"
+    );
     assert!(!matches!(v[1], Verdict::No(_)), "{v:?}\n{}", pf.dump_text());
 }
 

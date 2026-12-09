@@ -25,7 +25,8 @@ fn ir_of(m: &Module) -> String {
 }
 
 fn local(id: u32, ty: Type, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("k2c_{id}"),

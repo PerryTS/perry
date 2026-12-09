@@ -195,7 +195,10 @@ fn activation_bounds() -> (u64, u64) {
         return (DEFAULT_MAX_WORK * 100, 1_000_000_000);
     }
     let (work, pts) = precise_bounds();
-    (env_count("PERRY_DYNAMIC_REACH_MAX_WORK").unwrap_or(work), pts)
+    (
+        env_count("PERRY_DYNAMIC_REACH_MAX_WORK").unwrap_or(work),
+        pts,
+    )
 }
 
 #[cfg(test)]
@@ -421,7 +424,12 @@ pub(crate) fn run(
     }
     let elapsed = started.elapsed().as_secs_f64() * 1000.0;
     if std::env::var_os("PERRY_LIFE_CENSUS").is_some_and(|v| !v.is_empty()) {
-        let frame = pf.frame_closures.sites.iter().filter(|s| s.verdict == "frame").count();
+        let frame = pf
+            .frame_closures
+            .sites
+            .iter()
+            .filter(|s| s.verdict == "frame")
+            .count();
         eprintln!(
             "perry: wpfacts: frame fates: {} argument closures, {} frame, {:.1} ms",
             pf.frame_closures.sites.len(),
@@ -532,13 +540,17 @@ pub(crate) fn run(
         // NXINTERP1: what the driver publishes per module (every binding:
         // no fact is withheld for interpreted code, owner rule 2026-11-29).
         let (ms, qr, lr) = pf.bindings.iter().fold((0, 0, 0), |(a, b, c), mb| {
-            (a + mb.method_sites.len(), b + mb.quiet_reads.len(), c + mb.locals.len())
+            (
+                a + mb.method_sites.len(),
+                b + mb.quiet_reads.len(),
+                c + mb.locals.len(),
+            )
         });
         eprintln!(
             "perry: wpfacts: published {ms} method sites, {qr} quiet reads, {lr} local records{}",
-            pf.interp
-                .as_deref()
-                .map_or(String::new(), |w| format!(" (interpreted code may run: {w})"))
+            pf.interp.as_deref().map_or(String::new(), |w| format!(
+                " (interpreted code may run: {w})"
+            ))
         );
         eprintln!(
             "perry: wpfacts: {} sites rest on the native-extern assumption",
@@ -762,7 +774,12 @@ fn elision_for(
         ..Default::default()
     };
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
-        for s in pf.frame_closures.sites.iter().filter(|s| s.module as usize == module) {
+        for s in pf
+            .frame_closures
+            .sites
+            .iter()
+            .filter(|s| s.module as usize == module)
+        {
             out.frame_closures
                 .insert(s.func_id, (s.verdict.clone(), s.targets.clone()));
         }
@@ -842,10 +859,9 @@ fn elision_for(
     // iteration facts for every program (the for-of gap tests that replace
     // an iterator, `next` or `return` must fail).
     let iteration_sabotage = pf.sabotage.as_deref() == Some("array-iteration-unwritten");
-    out.array_iteration_unwritten =
-        iteration_sabotage || pf.array_iteration_written.is_none();
-    out.array_iterator_close_unwritten = iteration_sabotage
-        || pf.array_iterator_close_written.is_none();
+    out.array_iteration_unwritten = iteration_sabotage || pf.array_iteration_written.is_none();
+    out.array_iterator_close_unwritten =
+        iteration_sabotage || pf.array_iterator_close_written.is_none();
     out.fnproto_borrow_unwritten = pf.fnproto_borrow_written.is_none() || unchecked;
     // The method calls proven to read their intrinsic member.
     // INTERP PREMISE (owner 2026-11-29): interpreted code writes no builtin
@@ -877,11 +893,8 @@ fn elision_for(
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
         // ACCBUILD2 P3: the named sites proven to call one accessor.
         // Every record at an offset must agree, or the offset is left out.
-        let mut refused: std::collections::BTreeSet<(
-            u32,
-            String,
-            perry_codegen::AccessorKind,
-        )> = Default::default();
+        let mut refused: std::collections::BTreeSet<(u32, String, perry_codegen::AccessorKind)> =
+            Default::default();
         for s in pf
             .sites
             .iter()
@@ -915,9 +928,7 @@ fn elision_for(
             // is never an ordinary read's record, nor the reverse.
             let kind = match s.access {
                 perry_wpfacts::derive::Access::Set { .. } => perry_codegen::AccessorKind::Set,
-                perry_wpfacts::derive::Access::UpdateGet => {
-                    perry_codegen::AccessorKind::UpdateGet
-                }
+                perry_wpfacts::derive::Access::UpdateGet => perry_codegen::AccessorKind::UpdateGet,
                 perry_wpfacts::derive::Access::Read => perry_codegen::AccessorKind::Get,
             };
             let map = &mut out.accessors;
@@ -1263,11 +1274,7 @@ fn elision_for(
     // receiver that may be a primitive, `undefined`, `null` or top keeps the
     // site (no nullish arm here). Interpreted code may write any member
     // (decision 150): as the method calls, only without the guard word.
-    if let Some(module) = pf
-        .module_paths
-        .iter()
-        .position(|p| p == path)
-    {
+    if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
         let mut refused: std::collections::BTreeSet<(u32, String)> = Default::default();
         for s in pf
             .sites
@@ -1296,11 +1303,7 @@ fn elision_for(
     }
     // The method calls closed over declared methods; a record proving less
     // leaves its offset out.
-    if let Some(module) = pf
-        .module_paths
-        .iter()
-        .position(|p| p == path)
-    {
+    if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
         let mut refused: std::collections::BTreeSet<(u32, String)> = Default::default();
         for s in pf
             .sites

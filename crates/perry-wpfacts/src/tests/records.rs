@@ -239,8 +239,13 @@ fn a_retaining_native_rejects() {
 #[test]
 fn displaying_a_record_does_not_admit_a_retaining_use() {
     admitted("console.log(u);");
-    let r = rejected("console.log(u); const m = new Map<number, unknown>(); m.set(1, u); console.log(m.size);");
-    assert!(r.starts_with("R5StoreHeap(") || r.starts_with("R5Native("), "{r}");
+    let r = rejected(
+        "console.log(u); const m = new Map<number, unknown>(); m.set(1, u); console.log(m.size);",
+    );
+    assert!(
+        r.starts_with("R5StoreHeap(") || r.starts_with("R5Native("),
+        "{r}"
+    );
 }
 
 const XS: &str = "const xs: { a: number; b: boolean }[] = [];\nxs.push(u);\n";

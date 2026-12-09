@@ -797,7 +797,9 @@ fn frame_birth(
     if pointer_free {
         Some(FrameBirth::Plain)
     } else {
-        ctx.func.root_records_admitted().then_some(FrameBirth::Rooted)
+        ctx.func
+            .root_records_admitted()
+            .then_some(FrameBirth::Rooted)
     }
 }
 

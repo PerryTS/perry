@@ -23,7 +23,8 @@ fn function(body: Vec<Stmt>) -> Function {
 }
 
 fn bind(id: u32, ty: Type, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),

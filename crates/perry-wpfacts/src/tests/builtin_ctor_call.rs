@@ -86,7 +86,9 @@ fn thenables(k: &str) -> Vec<String> {
     let t = format!("const t: any = {{ then: pick({k}), v: o }};");
     vec![
         format!("{t} Promise.resolve(t).then((x: any) => external(x), (e: any) => 0);"),
-        format!("{t} Promise.resolve(1).then(() => t).then((x: any) => external(x), (e: any) => 0);"),
+        format!(
+            "{t} Promise.resolve(1).then(() => t).then((x: any) => external(x), (e: any) => 0);"
+        ),
         format!("{t} Promise.all([t, 1]).then((x: any) => external(x), (e: any) => 0);"),
         format!("{t} new Promise((r: any) => r(t)).then((x: any) => external(x), (e: any) => 0);"),
         format!("{t} (async () => {{ try {{ await t; }} catch (e) {{}} }})();"),

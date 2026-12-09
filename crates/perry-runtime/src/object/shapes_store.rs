@@ -273,8 +273,12 @@ const RECORD_KIND_MAX_CODE: u32 = 16;
 const _: () = assert!(RECORD_KIND_MAX_CODE <= 31);
 /// The kind field. Bit 22 is part of it only in a build with a code past 15,
 /// so a build without embedder kinds tests and decodes exactly bits 8-11.
-const RECORD_KIND_MASK: u32 =
-    RECORD_KIND_LOW_MASK | if RECORD_KIND_MAX_CODE > 15 { RECORD_KIND_HIGH } else { 0 };
+const RECORD_KIND_MASK: u32 = RECORD_KIND_LOW_MASK
+    | if RECORD_KIND_MAX_CODE > 15 {
+        RECORD_KIND_HIGH
+    } else {
+        0
+    };
 /// `kind_codes_round_trip` pins the encoding independently of record width.
 #[inline(always)]
 const fn record_kind_bits(code: u32) -> u32 {
@@ -291,7 +295,8 @@ const fn record_kind_code(word: u32) -> u32 {
     }
 }
 const _: () = assert!(record_kind_bits(RECORD_KIND_MAX_CODE) & !RECORD_KIND_MASK == 0);
-const _: () = assert!(record_kind_code(record_kind_bits(RECORD_KIND_MAX_CODE)) == RECORD_KIND_MAX_CODE);
+const _: () =
+    assert!(record_kind_code(record_kind_bits(RECORD_KIND_MAX_CODE)) == RECORD_KIND_MAX_CODE);
 /// Charter step 3: the summary of the attributes the shape's keys carry —
 /// what the chain store check and every per-key reader ask FIRST, so a shape
 /// whose keys are all default answers without touching its keys. Derived

@@ -249,7 +249,12 @@ impl Model {
     /// other key may name any key (`None`: E5 HARD on `o`, the accessors
     /// under every key), once. The node only grows: the named defines made
     /// before stay.
-    pub(in crate::solve) fn keyed_names(&mut self, n: NodeId, x: NodeId, kind: u8) -> Vec<Option<Atom>> {
+    pub(in crate::solve) fn keyed_names(
+        &mut self,
+        n: NodeId,
+        x: NodeId,
+        kind: u8,
+    ) -> Vec<Option<Atom>> {
         if let Some(&a) = self.key_nodes.get(&n) {
             return match self.keyed_done.insert((n, x, kind)) {
                 true => vec![Some(a)],
@@ -385,7 +390,11 @@ impl Model {
             .native_writes
             .range((t, None)..=(t, Some(Atom::MAX)))
             .filter(|(_, w)| {
-                w.opaque || w.accessor || !w.stored.is_empty() || !w.getters.is_empty() || !w.setters.is_empty()
+                w.opaque
+                    || w.accessor
+                    || !w.stored.is_empty()
+                    || !w.getters.is_empty()
+                    || !w.setters.is_empty()
             })
             .map(|(&(_, k), _)| k)
             .collect();
@@ -393,11 +402,25 @@ impl Model {
             self.enum_delete_written(t, k);
         }
         let w = self.enum_key_watch(t);
-        self.cons(w, Cons::DeleteEnumWhen { t, key: None, reason });
+        self.cons(
+            w,
+            Cons::DeleteEnumWhen {
+                t,
+                key: None,
+                reason,
+            },
+        );
         if !self.enum_obj(t) {
             let w = self.node_l("enum-delete-top-written");
             builtins::enum_top_written_any(self, t, w);
-            self.cons(w, Cons::DeleteEnumWhen { t, key: None, reason });
+            self.cons(
+                w,
+                Cons::DeleteEnumWhen {
+                    t,
+                    key: None,
+                    reason,
+                },
+            );
         }
     }
 
@@ -1452,7 +1475,8 @@ impl Model {
             Key::Any(_) => false,
         };
         if let TokKind::Obj(tm, ctx) = self.toks[t as usize]
-            && !realm_set && matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { .. })
+            && !realm_set
+            && matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { .. })
         {
             self.builtin_property_writes
                 .entry(tm)
@@ -1694,7 +1718,10 @@ impl Model {
 
     fn non_enumerable_define(&self, site: SiteId) -> bool {
         self.hidden_data_defines.contains(&site)
-            || self.stores.get(site as usize).and_then(|s| s.define_attrs)
+            || self
+                .stores
+                .get(site as usize)
+                .and_then(|s| s.define_attrs)
                 .is_some_and(|attrs| attrs & perry_abi::LAYOUT_KEY_NON_ENUMERABLE != 0)
     }
 

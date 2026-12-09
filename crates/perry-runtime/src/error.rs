@@ -1183,7 +1183,9 @@ pub(crate) unsafe fn forget_builtin_payload(error: *mut ErrorHeader, key: &str) 
     crate::gc::runtime_store_gc_heap_word_slot(error as usize, pointer_slot, 0);
     if key == "stack" {
         crate::gc::runtime_store_gc_heap_word_slot(
-            error as usize, std::ptr::addr_of_mut!((*error).frames) as usize, 0,
+            error as usize,
+            std::ptr::addr_of_mut!((*error).frames) as usize,
+            0,
         );
     }
 }
@@ -2001,7 +2003,9 @@ pub(crate) use stack_frames::{
 mod subclass_stack;
 pub use subclass_stack::js_error_subclass_capture_stack;
 #[cfg(feature = "native-host-objects")]
-pub(crate) use {capture_stack::is_stack_accessor_closure, subclass_stack::is_subclass_stack_accessor_closure};
+pub(crate) use {
+    capture_stack::is_stack_accessor_closure, subclass_stack::is_subclass_stack_accessor_closure,
+};
 
 #[cfg(test)]
 #[path = "error_tostring_tests.rs"]

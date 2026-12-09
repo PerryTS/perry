@@ -118,62 +118,86 @@ fn set_result(
     closure: *const ClosureHeader,
     set: *const crate::set::SetHeader,
     other: f64,
-    operation: extern "C-unwind" fn(*const crate::set::SetHeader, f64) -> *mut crate::set::SetHeader,
+    operation: extern "C-unwind" fn(
+        *const crate::set::SetHeader,
+        f64,
+    ) -> *mut crate::set::SetHeader,
 ) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let proto = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 0));
     let result = scope.root_raw_mut_ptr(operation(set, other));
     crate::object::prototype_chain::object_link_created_prototype(
-        result.get_raw_mut_ptr::<crate::set::SetHeader>() as usize, proto.get_nanbox_u64(),
+        result.get_raw_mut_ptr::<crate::set::SetHeader>() as usize,
+        proto.get_nanbox_u64(),
     );
     crate::value::js_nanbox_pointer(result.get_raw_mut_ptr::<crate::set::SetHeader>() as i64)
 }
 
 pub(crate) extern "C-unwind" fn union(
-    closure: *const ClosureHeader, this: JsThis, other: f64,
+    closure: *const ClosureHeader,
+    this: JsThis,
+    other: f64,
 ) -> f64 {
     let set = super::set_receiver_or_throw(this, "union");
     set_result(closure, set, other, crate::set::js_set_union)
 }
 
 pub(crate) extern "C-unwind" fn intersection(
-    closure: *const ClosureHeader, this: JsThis, other: f64,
+    closure: *const ClosureHeader,
+    this: JsThis,
+    other: f64,
 ) -> f64 {
     let set = super::set_receiver_or_throw(this, "intersection");
     set_result(closure, set, other, crate::set::js_set_intersection)
 }
 
 pub(crate) extern "C-unwind" fn difference(
-    closure: *const ClosureHeader, this: JsThis, other: f64,
+    closure: *const ClosureHeader,
+    this: JsThis,
+    other: f64,
 ) -> f64 {
     let set = super::set_receiver_or_throw(this, "difference");
     set_result(closure, set, other, crate::set::js_set_difference)
 }
 
 pub(crate) extern "C-unwind" fn symmetric_difference(
-    closure: *const ClosureHeader, this: JsThis, other: f64,
+    closure: *const ClosureHeader,
+    this: JsThis,
+    other: f64,
 ) -> f64 {
     let set = super::set_receiver_or_throw(this, "symmetricDifference");
     set_result(closure, set, other, crate::set::js_set_symmetric_difference)
 }
 
 pub(crate) extern "C-unwind" fn is_subset_of(
-    _closure: *const ClosureHeader, this: JsThis, other: f64,
+    _closure: *const ClosureHeader,
+    this: JsThis,
+    other: f64,
 ) -> f64 {
     let set = super::set_receiver_or_throw(this, "isSubsetOf");
-    f64::from_bits(crate::value::JSValue::bool(crate::set::js_set_is_subset_of(set, other) != 0).bits())
+    f64::from_bits(
+        crate::value::JSValue::bool(crate::set::js_set_is_subset_of(set, other) != 0).bits(),
+    )
 }
 
 pub(crate) extern "C-unwind" fn is_superset_of(
-    _closure: *const ClosureHeader, this: JsThis, other: f64,
+    _closure: *const ClosureHeader,
+    this: JsThis,
+    other: f64,
 ) -> f64 {
     let set = super::set_receiver_or_throw(this, "isSupersetOf");
-    f64::from_bits(crate::value::JSValue::bool(crate::set::js_set_is_superset_of(set, other) != 0).bits())
+    f64::from_bits(
+        crate::value::JSValue::bool(crate::set::js_set_is_superset_of(set, other) != 0).bits(),
+    )
 }
 
 pub(crate) extern "C-unwind" fn is_disjoint_from(
-    _closure: *const ClosureHeader, this: JsThis, other: f64,
+    _closure: *const ClosureHeader,
+    this: JsThis,
+    other: f64,
 ) -> f64 {
     let set = super::set_receiver_or_throw(this, "isDisjointFrom");
-    f64::from_bits(crate::value::JSValue::bool(crate::set::js_set_is_disjoint_from(set, other) != 0).bits())
+    f64::from_bits(
+        crate::value::JSValue::bool(crate::set::js_set_is_disjoint_from(set, other) != 0).bits(),
+    )
 }

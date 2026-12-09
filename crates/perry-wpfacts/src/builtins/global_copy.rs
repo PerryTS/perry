@@ -68,7 +68,9 @@ pub(crate) fn global_own_copy(m: &mut Model, s: Tok, d: Tok, any: NodeId, site: 
     native_protocol::global_any_read_key(m, Key::any(), any);
     let star = m.atom(crate::STAR_KEY);
     if native_protocol::global_value_stored(m, s, star) {
-        m.add_top(any, |_| "spread of the global object written under some key by unmodeled code".into());
+        m.add_top(any, |_| {
+            "spread of the global object written under some key by unmodeled code".into()
+        });
         m.add_prim(any, prim::ALL);
     } else {
         let f = m.node_l("spread-global-unnamed");

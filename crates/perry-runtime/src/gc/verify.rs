@@ -370,7 +370,12 @@ fn verify_old_to_young_edges_collect_from(every_parent: bool) -> OldYoungEdgeVer
         ..OldYoungEdgeVerifyStats::default()
     };
     crate::arena::old_arena_walk_objects(|hp| unsafe {
-        verify_old_young_parent_slots_covered(&snapshot, &mut stats, hp as *mut GcHeader, every_parent);
+        verify_old_young_parent_slots_covered(
+            &snapshot,
+            &mut stats,
+            hp as *mut GcHeader,
+            every_parent,
+        );
     });
     for header in malloc_headers_for_verification() {
         unsafe {
@@ -1133,11 +1138,7 @@ pub(super) fn verify_remembered_dirty_ranges(verifier: EvacuationVerifier<'_>) {
         verify_header(header as *mut GcHeader);
     }
     for_each_remembered_slot(|slot| unsafe {
-        verify_mutable_slot(
-            GcMutableSlot::new(slot, None),
-            verifier,
-            "remembered slots",
-        );
+        verify_mutable_slot(GcMutableSlot::new(slot, None), verifier, "remembered slots");
     });
 
     for header_addr in snapshot.fallback_headers {

@@ -76,6 +76,15 @@ pub(crate) fn create_exact_rule() -> bool {
 /// exactly known keys defines each key by its descriptor, a named
 /// definition, not one under a computed key. `PERRY_FACTS_CREATEPROPS=0`:
 /// off (every property under a computed key, as before).
+/// Rule U8-OWN: a computed-key DefineOwnProperty / CreateDataProperty
+/// records its key and value as an own computed key of the object
+/// (`Cons::OwnComputedKey`), and spread / props copies carry them
+/// (`Model::own_copy_into`). `PERRY_FACTS_U8OWN=0`: off (sabotage arm).
+pub(crate) fn u8own_rule() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_U8OWN").as_deref() != Ok("0"))
+}
+
 pub(crate) fn create_props_rule() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("PERRY_FACTS_CREATEPROPS").as_deref() != Ok("0"))
@@ -105,6 +114,19 @@ pub(crate) fn define_all(
             },
         );
     }
+    // Rule U8-OWN: what a Get of a key the map defines returns.
+    let got = m.node_l("defineProperties own value");
+    m.own(got);
+    m.edge(value, got);
+    // An accessor descriptor's getter runs when a copy of `on` Gets the key,
+    // with `this` = the copied object (`Cons::OwnComputedKey`).
+    let this = m.node_l("defineProperties own getter this");
+    m.own(this);
+    if u8own_rule() {
+        let callee = m.node_l("defineProperties own getter callee");
+        m.own(callee);
+        m.getter_ret(dget, this, got, callee);
+    }
     m.cons(
         pn,
         Cons::DefineAll {
@@ -113,6 +135,8 @@ pub(crate) fn define_all(
             value,
             site,
             reason,
+            got,
+            this,
         },
     );
 }
@@ -162,13 +186,27 @@ pub(crate) fn from_entries(m: &mut Model, it: NodeId, inner: NodeId, t: Tok) {
     // "__proto__"): an `Object.assign` of `t` Sets it (`Cons::OwnComputedKey`).
     let zero = Key::Named(m.atom("0"));
     let k = m.node_l("fromEntries key");
-    m.cons(it, Cons::Load { key: zero, dst: k, region: m.thrown });
+    m.cons(
+        it,
+        Cons::Load {
+            key: zero,
+            dst: k,
+            region: m.thrown,
+        },
+    );
     // 20.1.2.7 (CreateDataPropertyOrThrow of ToPropertyKey(k), 7.1.19): an
     // object key's `@@toPrimitive`, `toString` or `valueOf` runs.
     super::collections::to_prim(m, k, "fromEntries key ToPropertyKey");
     let o = m.node_l("fromEntries object");
     m.add_tok(o, t);
-    m.cons(o, Cons::OwnComputedKey { key: k, val: inner });
+    m.cons(
+        o,
+        Cons::OwnComputedKey {
+            key: k,
+            val: inner,
+            this: NO_NODE,
+        },
+    );
 }
 
 /// `groupBy`: the key `k` the callback returned (ToPropertyKey) and the
@@ -312,6 +350,24 @@ fn define_value_call(m: &mut Model, call: CallId, o: NodeId, k: NodeId, desc: No
     };
     for n in [o, k, get, set] {
         m.cons(n, c);
+    }
+    // Rule U8-OWN: DefinePropertyOrThrow (20.1.2.4, Reflect 28.1.3) makes
+    // an own key `k` of `o`; a Get of it returns the descriptor's value or
+    // what its getter returns (10.1.8.1).
+    if u8own_rule() {
+        let got = node(m, call, "b-desc-get-value");
+        let this = node(m, call, "b-desc-get-this");
+        m.edge(value, got);
+        let callee = node(m, call, "b-desc-get-callee");
+        m.getter_ret(get, this, got, callee);
+        m.cons(
+            o,
+            Cons::OwnComputedKey {
+                key: k,
+                val: got,
+                this,
+            },
+        );
     }
 }
 

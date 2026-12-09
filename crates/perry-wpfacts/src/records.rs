@@ -229,6 +229,8 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
     match c {
         // `k in o` (no flow; before PROXY2 it made no constraint at all).
         Cons::HasProp { .. } | Cons::Detached => Allowed,
+        // FB-WALK-SITE: copies nothing; the site edges it makes are edges.
+        Cons::WalkLive => Allowed,
         // The site node of an eval-like source holds the global object only.
         Cons::InterpRuns { .. } => Allowed,
         Cons::OwnProp { .. } | Cons::DeleteIdx { .. } | Cons::Meta { .. } => Allowed,
@@ -405,7 +407,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::JsonCopy { .. }
         | Cons::SpreadFrom { .. }
         | Cons::OwnComputedKey { .. }
-        | Cons::ProtoKeySet { .. }
+        | Cons::OwnProtoKey { .. }
         | Cons::IterNext { .. }
         | Cons::FromArrayLike { .. }
         | Cons::ForInBody { .. }
@@ -1590,7 +1592,8 @@ impl<'a, 'g> Scan<'a, 'g> {
                         why = Some(R5Throw);
                     } else if self.captured.contains(&n) {
                         why = Some(R5StoreHeap("closure capture".into()));
-                    } else if !elem_of_arr && !self.format_arguments.contains(&n)
+                    } else if !elem_of_arr
+                        && !self.format_arguments.contains(&n)
                         && (other
                             || !ars.is_empty()
                             || recs.len() > 1

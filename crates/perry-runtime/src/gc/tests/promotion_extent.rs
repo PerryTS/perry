@@ -42,11 +42,19 @@ fn listed_consistent() -> Vec<(usize, usize)> {
     for &(user, size) in &listed {
         assert!(seen.insert(user), "hole {user:#x} is listed twice");
         let (header, header_size) = old_test_header_and_size(user);
-        assert_eq!(unsafe { (*header).obj_type }, 0, "a listed hole must read dead");
+        assert_eq!(
+            unsafe { (*header).obj_type },
+            0,
+            "a listed hole must read dead"
+        );
         assert_eq!(header_size, size, "a hole must sit on its own size's chain");
         bytes += size;
     }
-    assert_eq!(old_free_bytes(), bytes, "the byte counter follows the chains");
+    assert_eq!(
+        old_free_bytes(),
+        bytes,
+        "the byte counter follows the chains"
+    );
     listed
 }
 
@@ -89,7 +97,11 @@ fn a_fully_live_minor_promotes_into_whole_extents_not_per_object_holes() {
     }
     assert_eq!(large_dead.len(), 2);
     for &user in &live {
-        unsafe { crate::gc::mark_state::set_marked(header_from_user_ptr(user as *const u8) as *mut GcHeader) };
+        unsafe {
+            crate::gc::mark_state::set_marked(
+                header_from_user_ptr(user as *const u8) as *mut GcHeader
+            )
+        };
     }
     crate::arena::old_pages_begin_gc_cycle();
     let _ = sweep_with_age_bump_and_old_reclaim(false, true);
@@ -115,7 +127,8 @@ fn a_fully_live_minor_promotes_into_whole_extents_not_per_object_holes() {
             assert!(crate::arena::pointer_in_nursery(s as usize));
             if i < YOUNG_LIVE {
                 array = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::array::ArrayHeader;
-                array = crate::array::js_array_push_f64(array, f64::from_bits(ptr_bits(s as usize)));
+                array =
+                    crate::array::js_array_push_f64(array, f64::from_bits(ptr_bits(s as usize)));
                 js_shadow_slot_set(0, ptr_bits(array as usize));
             }
         }
@@ -123,7 +136,10 @@ fn a_fully_live_minor_promotes_into_whole_extents_not_per_object_holes() {
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert!(!trace.copying_nursery.in_place_promotion, "premise: the minor evacuates");
+    assert!(
+        !trace.copying_nursery.in_place_promotion,
+        "premise: the minor evacuates"
+    );
     assert!(trace.copying_nursery.promoted_objects as usize >= YOUNG_LIVE);
     assert_eq!(
         promotion_extent_for_test().0,
@@ -138,10 +154,17 @@ fn a_fully_live_minor_promotes_into_whole_extents_not_per_object_holes() {
             .map(|i| (crate::array::js_array_get_f64(array, i).to_bits() & POINTER_MASK) as usize)
             .collect()
     };
-    let in_large = |header: usize| large_holes.iter().position(|&(lo, hi)| header >= lo && header < hi);
+    let in_large = |header: usize| {
+        large_holes
+            .iter()
+            .position(|&(lo, hi)| header >= lo && header < hi)
+    };
     let mut placed: Vec<usize> = Vec::new();
     for &s in &survivors {
-        assert!(!crate::arena::pointer_in_nursery(s), "survivor {s:#x} was promoted");
+        assert!(
+            !crate::arena::pointer_in_nursery(s),
+            "survivor {s:#x} was promoted"
+        );
         let header = header_of(s);
         assert!(
             in_large(header).is_some(),
@@ -191,13 +214,19 @@ fn the_promotion_extent_lists_its_rest_and_yields_to_block_filters() {
     let hole = old_string(12_000);
     let tail = old_string(SMALL_PAYLOAD);
     for user in [anchor, tail] {
-        unsafe { crate::gc::mark_state::set_marked(header_from_user_ptr(user as *const u8) as *mut GcHeader) };
+        unsafe {
+            crate::gc::mark_state::set_marked(
+                header_from_user_ptr(user as *const u8) as *mut GcHeader
+            )
+        };
     }
     let _ = sweep_with_age_bump_and_old_reclaim(false, true);
     let before = listed_consistent();
     let bytes_before = old_free_bytes();
     assert!(
-        before.iter().any(|&(user, size)| user == hole && before.iter().all(|&(_, s)| s <= size)),
+        before
+            .iter()
+            .any(|&(user, size)| user == hole && before.iter().all(|&(_, s)| s <= size)),
         "premise: the swept hole is the largest listed"
     );
 
@@ -211,7 +240,11 @@ fn the_promotion_extent_lists_its_rest_and_yields_to_block_filters() {
         let a = crate::arena::arena_alloc_gc_promoted(100, 8, GC_TYPE_STRING, false) as usize;
         let b = crate::arena::arena_alloc_gc_promoted(100, 8, GC_TYPE_STRING, false) as usize;
         assert_eq!(a, hole, "the extent starts at the largest hole");
-        assert_eq!(header_of(b), header_of(a) + total_of(a), "promotions are bumps");
+        assert_eq!(
+            header_of(b),
+            header_of(a) + total_of(a),
+            "promotions are bumps"
+        );
         assert_eq!(
             old_free_bytes(),
             bytes_before - hole_total,
@@ -219,8 +252,15 @@ fn the_promotion_extent_lists_its_rest_and_yields_to_block_filters() {
         );
         promoted += total_of(a) + total_of(b);
         let (cursor, end) = promotion_extent_for_test();
-        assert_eq!(unsafe { (*(cursor as *const GcHeader)).obj_type }, 0, "the rest parses as a hole");
-        assert_eq!(unsafe { (*(cursor as *const GcHeader)).size } as usize, end - cursor);
+        assert_eq!(
+            unsafe { (*(cursor as *const GcHeader)).obj_type },
+            0,
+            "the rest parses as a hole"
+        );
+        assert_eq!(
+            unsafe { (*(cursor as *const GcHeader)).size } as usize,
+            end - cursor
+        );
     }
     let (cursor, end) = promotion_extent_for_test();
     assert_eq!(cursor, end, "closed");
@@ -238,14 +278,24 @@ fn the_promotion_extent_lists_its_rest_and_yields_to_block_filters() {
         let (cursor, end) = promotion_extent_for_test();
         assert!(end > cursor && header_of(c) < cursor);
         crate::gc::old_free_filter_range(cursor, end - cursor);
-        assert_eq!(promotion_extent_for_test(), (0, 0), "the filter forgets the extent");
+        assert_eq!(
+            promotion_extent_for_test(),
+            (0, 0),
+            "the filter forgets the extent"
+        );
         let listed = listed_consistent();
         assert!(
-            listed.iter().all(|&(user, _)| user != cursor + GC_HEADER_SIZE),
+            listed
+                .iter()
+                .all(|&(user, _)| user != cursor + GC_HEADER_SIZE),
             "a filtered extent's rest is not listed"
         );
     }
     let listed = listed_consistent();
-    assert_eq!(listed.len(), before.len() - 1, "nothing is listed twice or stale");
+    assert_eq!(
+        listed.len(),
+        before.len() - 1,
+        "nothing is listed twice or stale"
+    );
     old_free_reset_for_test();
 }

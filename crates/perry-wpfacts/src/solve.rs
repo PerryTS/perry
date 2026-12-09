@@ -11,8 +11,8 @@
 mod accessor_lookup;
 mod accessors;
 mod copy;
-mod forin_copy;
 mod define;
+mod forin_copy;
 mod lookup;
 pub(crate) mod map_vals;
 mod not_error;
@@ -43,8 +43,8 @@ pub(crate) mod proxy;
 #[path = "solve/store.rs"]
 mod store;
 
-mod escape;
 mod descriptor;
+mod escape;
 mod fields;
 mod has_prop;
 mod json_pos;
@@ -148,7 +148,14 @@ impl Model {
     /// Symbol expression's own identity.
     #[track_caller]
     #[inline(always)]
-    pub(crate) fn add_sy(&mut self, n: NodeId, toks: &[Tok], prim: u16, strs: StrSet, syms: StrSet) {
+    pub(crate) fn add_sy(
+        &mut self,
+        n: NodeId,
+        toks: &[Tok],
+        prim: u16,
+        strs: StrSet,
+        syms: StrSet,
+    ) {
         #[cfg(test)]
         if self.packet_emit(crate::summary::packet::Emission::Seed(
             n,
@@ -174,13 +181,24 @@ impl Model {
     pub(crate) fn bound_reason(&self) -> String {
         let mut r = Vec::new();
         if self.max_work != 0 && self.work_total() > self.max_work {
-            r.push(format!("max_work (work {} > {})", self.work_total(), self.max_work));
+            r.push(format!(
+                "max_work (work {} > {})",
+                self.work_total(),
+                self.max_work
+            ));
         }
         if self.max_nodes != 0 && self.nodes.len() > self.max_nodes {
-            r.push(format!("max_nodes (nodes {} > {})", self.nodes.len(), self.max_nodes));
+            r.push(format!(
+                "max_nodes (nodes {} > {})",
+                self.nodes.len(),
+                self.max_nodes
+            ));
         }
         if self.max_pts != 0 && self.pts_entries > self.max_pts {
-            r.push(format!("max_pts (pts {} > {})", self.pts_entries, self.max_pts));
+            r.push(format!(
+                "max_pts (pts {} > {})",
+                self.pts_entries, self.max_pts
+            ));
         }
         format!(
             "{}; work {} nodes {} pts {}",
@@ -350,7 +368,12 @@ impl Model {
                     .to_sorted()
                     .into_iter()
                     .filter(|&t| {
-                        escaped_beside_top(&self.esc_writer_bits, &self.param_marker, &self.arg_bits, t)
+                        escaped_beside_top(
+                            &self.esc_writer_bits,
+                            &self.param_marker,
+                            &self.arg_bits,
+                            t,
+                        )
                     })
                     .collect();
                 self.ledger_again_beside_top(n, &gone);
@@ -597,7 +620,10 @@ impl Model {
     /// `n` first.
     fn ledger_again_beside_top(&mut self, n: NodeId, toks: &[Tok]) {
         if let Some(h) = self.k3_held.as_mut() {
-            let fs = toks.iter().copied().filter(|&t| matches!(self.toks[t as usize], TokKind::Func(..)));
+            let fs = toks
+                .iter()
+                .copied()
+                .filter(|&t| matches!(self.toks[t as usize], TokKind::Func(..)));
             h.entry(n).or_default().extend(fs);
         }
         let sinks: Vec<(u32, Option<Tok>)> = self.nodes[n as usize]
@@ -616,7 +642,12 @@ impl Model {
             let root = l.enter_sink(n);
             for &t in toks {
                 if retained != Some(t)
-                    && escaped_beside_top(&self.esc_writer_bits, &self.param_marker, &self.arg_bits, t)
+                    && escaped_beside_top(
+                        &self.esc_writer_bits,
+                        &self.param_marker,
+                        &self.arg_bits,
+                        t,
+                    )
                 {
                     l.again(t, reason, std::panic::Location::caller());
                 }
@@ -876,8 +907,11 @@ impl Model {
     }
 
     pub(crate) fn declared_arm(
-        &mut self, n: NodeId, kind: perry_hir::realm_manifest::RealmArmKind,
-        dst: NodeId, frame: builtins::DeclaredArm,
+        &mut self,
+        n: NodeId,
+        kind: perry_hir::realm_manifest::RealmArmKind,
+        dst: NodeId,
+        frame: builtins::DeclaredArm,
     ) {
         let index = self.nodes[n as usize].cons.len() as u32;
         let rule = Cons::DeclaredArm { index, kind, dst };
@@ -885,7 +919,12 @@ impl Model {
     }
 
     #[track_caller]
-    fn attach_constraint(&mut self, n: NodeId, mut c: Cons, frame: Option<Box<(Cons, builtins::DeclaredArm)>>) {
+    fn attach_constraint(
+        &mut self,
+        n: NodeId,
+        mut c: Cons,
+        frame: Option<Box<(Cons, builtins::DeclaredArm)>>,
+    ) {
         // THROW-EXTENT: a protocol call a native requests runs during that
         // native's call (`Model::extent_region`).
         if let Cons::Implicit { region, .. } = &mut c {
@@ -908,7 +947,12 @@ impl Model {
     }
 
     #[track_caller]
-    fn cons_untagged(&mut self, n: NodeId, c: Cons, frame: Option<Box<(Cons, builtins::DeclaredArm)>>) {
+    fn cons_untagged(
+        &mut self,
+        n: NodeId,
+        c: Cons,
+        frame: Option<Box<(Cons, builtins::DeclaredArm)>>,
+    ) {
         #[cfg(test)]
         if self.packet_emit(crate::summary::packet::Emission::Rule(n, c)) {
             return;
@@ -1051,7 +1095,10 @@ impl Model {
         if self.foreign_rule(n) {
             let f = self.cur_fn;
             let a = self.act.as_mut().unwrap();
-            a.foreign.entry(f).or_default().push(crate::model::Foreign::Cons(n, ci, c, false));
+            a.foreign
+                .entry(f)
+                .or_default()
+                .push(crate::model::Foreign::Cons(n, ci, c, false));
             return;
         }
         self.own_refuted_cons(n, c);
@@ -1230,9 +1277,7 @@ impl Model {
                             self.add_tok(n, pt);
                         }
                     }
-                    None => {
-                        self.seed_chain(n, t, objproto)
-                    }
+                    None => self.seed_chain(n, t, objproto),
                 },
             },
             TokKind::Proto(tm) => match (
@@ -1325,9 +1370,7 @@ impl Model {
             }
             // Rule OPROTO (M1): a builtin-made receiver's chain starts at
             // its exact intrinsic prototype (`builtins::intrinsic_proto_seeds`).
-            TokKind::Func(_, _)
-            | TokKind::BuiltinFn(_)
-            | TokKind::Builtin(_) => {
+            TokKind::Func(_, _) | TokKind::BuiltinFn(_) | TokKind::Builtin(_) => {
                 self.seed_chain(n, t, objproto)
             }
             TokKind::ClassObj(tm) => match self.tmpls[tm as usize].parent {
@@ -1351,14 +1394,19 @@ impl Model {
                                     let mn = self.node_l("native-parent-module");
                                     self.add_tok(mn, mt);
                                     let key = Key::Named(self.atom(&name));
-                                    self.cons(mn, Cons::Load { key, dst: n, region: self.read_region() });
+                                    self.cons(
+                                        mn,
+                                        Cons::Load {
+                                            key,
+                                            dst: n,
+                                            region: self.read_region(),
+                                        },
+                                    );
                                 }
                                 None => self.add_tok(n, objproto),
                             }
                         }
-                        _ => {
-                            self.seed_chain(n, t, objproto)
-                        }
+                        _ => self.seed_chain(n, t, objproto),
                     },
                 },
             },
@@ -1386,7 +1434,16 @@ impl Model {
     /// the family read a receiver of the builtin's kind makes, which sees
     /// every write of a builtin prototype (`intrinsic_miss`).
     fn native_proto_alias(&mut self, c: &Cons, toks: Tokens<'_>) -> Option<Vec<Tok>> {
-        if matches!(c, Cons::DeclaredArm { .. } | Cons::SameObject { .. } | Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::ProxyArmTarget { .. } | Cons::Load { .. } | Cons::MCall { .. }) {
+        if matches!(
+            c,
+            Cons::DeclaredArm { .. }
+                | Cons::SameObject { .. }
+                | Cons::GreaterThan { .. }
+                | Cons::IntegerEqual { .. }
+                | Cons::ProxyArmTarget { .. }
+                | Cons::Load { .. }
+                | Cons::MCall { .. }
+        ) {
             return None;
         }
         let mut native = false;
@@ -1399,8 +1456,9 @@ impl Model {
                 // that pass it ask it under its identity
                 // (`builtins::intrinsic_miss_on`).
                 // An own descriptor observes only the declared holder.
-                TokKind::NativeProto(..) if matches!(c, Cons::OwnDescriptor { .. })
-                    && builtins::descriptor_prototype(self, *t).is_some() => {}
+                TokKind::NativeProto(..)
+                    if matches!(c, Cons::OwnDescriptor { .. })
+                        && builtins::descriptor_prototype(self, *t).is_some() => {}
                 TokKind::NativeProto(..) if builtins::realm_proto_of(self, *t).is_some() => {}
                 TokKind::NativeProto(..) => native = true,
                 _ => {}

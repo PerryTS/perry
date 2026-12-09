@@ -451,7 +451,9 @@ fn terminal_prototype_matches_id(identity: u64, target: f64, value: f64) -> Opti
     match identity {
         crate::object::shapes::PROTO_ID_NULL => Some(false),
         crate::object::shapes::PROTO_ID_DEFAULT => {
-            let object_prototype = crate::object::prototype_chain::realm_default_prototype_addr(proto_identity_addr(value));
+            let object_prototype = crate::object::prototype_chain::realm_default_prototype_addr(
+                proto_identity_addr(value),
+            );
             (object_prototype != 0).then(|| proto_identity_addr(target) == object_prototype)
         }
         _ => unreachable!(),

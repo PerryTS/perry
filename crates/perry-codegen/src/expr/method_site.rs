@@ -1006,12 +1006,8 @@ pub(crate) fn emit_method_site(
         ctx.current_block = idx;
         let blk = ctx.block();
         let map = crate::expr::unbox_to_i64(blk, recv_box);
-        let r = crate::lower_call::property_get::emit_map_kind_entry(
-            blk,
-            property,
-            &map,
-            lowered_args,
-        );
+        let r =
+            crate::lower_call::property_get::emit_map_kind_entry(blk, property, &map, lowered_args);
         let end = blk.label.clone();
         blk.br(&merge_l);
         results.push((r, end));

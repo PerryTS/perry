@@ -1626,7 +1626,9 @@ pub extern "C" fn js_readline_get_cursor_pos(handle: i64) -> i64 {
     let (cols, rows) =
         with_interface(handle, |state| (state.cursor_cols, state.cursor_rows)).unwrap_or((0, 0));
     let mut fields = [cols as f64, rows as f64];
-    unsafe { perry_runtime::object::runtime_layouts::RECORD_F568_0::build_record(&mut fields) as i64 }
+    unsafe {
+        perry_runtime::object::runtime_layouts::RECORD_F568_0::build_record(&mut fields) as i64
+    }
 }
 
 #[unsafe(no_mangle)]

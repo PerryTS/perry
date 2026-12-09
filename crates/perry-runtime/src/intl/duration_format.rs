@@ -313,7 +313,8 @@ pub(super) fn configure(obj: *mut ObjectHeader, options: f64) {
 
 /// The own instance methods (name, info, length). Their infos are the exact
 /// records a native host authenticates (`intl::host_auth`).
-pub(crate) fn instance_methods() -> [(&'static str, *const crate::closure::JsFunctionInfo, u32); 3] {
+pub(crate) fn instance_methods() -> [(&'static str, *const crate::closure::JsFunctionInfo, u32); 3]
+{
     [
         ("format", crate::fn_info!(#[realm(Intl.DurationFormat.prototype.format)] format_thunk, 1; with_declared(1)), 1),
         ("formatToParts", crate::fn_info!(#[realm(Intl.DurationFormat.prototype.formatToParts)] to_parts_thunk, 1; with_declared(1)), 1),
@@ -840,7 +841,11 @@ fn partition(obj: *const ObjectHeader, vals: &[f64]) -> Vec<DfPart> {
         .iter()
         .map(|parts| parts.iter().map(|p| p.value.as_str()).collect())
         .collect();
-    let list_locale = if cfg!(feature = "intl-full-data") { &locale } else { "en-US" };
+    let list_locale = if cfg!(feature = "intl-full-data") {
+        &locale
+    } else {
+        "en-US"
+    };
     let lf_parts = super::list_format_parts(list_locale, &strings, "unit", &list_style);
 
     let mut flattened: Vec<DfPart> = Vec::new();

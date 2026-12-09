@@ -178,13 +178,17 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
         let arg = |n: usize| args.get(n);
         let handle = match (module, method) {
             ("bun", "serve") => super::bun_server::js_bun_serve(arg(0)),
-            ("http", "createServer") => return super::js_node_http_create_server_with_options(arg(0), arg(1)),
+            ("http", "createServer") => {
+                return super::js_node_http_create_server_with_options(arg(0), arg(1))
+            }
             ("http", "Server") => return super::js_node_http_server_new(arg(0), arg(1)),
             ("http", "#Server.prototype") => {
                 super::server::object::install_prototype(arg(0));
                 return arg(0);
             }
-            ("http", "#Server.call") => return super::server::object::call_server(arg(0), arg(1), arg(2)),
+            ("http", "#Server.call") => {
+                return super::server::object::call_server(arg(0), arg(1), arg(2))
+            }
             ("http", "OutgoingMessage" | "IncomingMessage" | "ServerResponse") => {
                 http_native_construct(method, args)
             }
