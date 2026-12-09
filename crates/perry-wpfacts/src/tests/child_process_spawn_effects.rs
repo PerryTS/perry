@@ -169,7 +169,8 @@ fn spawn_args_elements_are_to_stringed() {
 /// R4: spawnSync's result is a fresh record: `status` a Number or null
 /// (the read also sees undefined today: the record's field read keeps the
 /// absent arm; node always sets `status`),
-/// `stdout` a string, a Buffer, null or undefined, `output` an Array.
+/// `stdout` a string, a Buffer, null or undefined, `output` an Array or null
+/// (a failed spawn has `output: null`; the absent-field arm shows as undefined).
 #[test]
 fn spawn_sync_result_fields_have_their_kinds() {
     let pf = facts(
@@ -198,7 +199,13 @@ fn spawn_sync_result_fields_have_their_kinds() {
     );
     let qa = site(&pf, "qa");
     assert!(
-        !qa.top && !qa.receivers.is_empty() && qa.receivers.iter().all(|r| r.contains("Array")),
+        !qa.top
+            && qa.receivers.iter().any(|r| r.contains("Array"))
+            && qa.receivers.iter().all(|r| {
+                r.contains("Array")
+                    || r.starts_with("primitive:null")
+                    || r.starts_with("primitive:undefined")
+            }),
         "{qa:?}"
     );
 }
