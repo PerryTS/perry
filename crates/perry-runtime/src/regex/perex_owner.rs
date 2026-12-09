@@ -98,6 +98,7 @@ unsafe fn install_cache<'a>(cell: *mut ProgramCell, words: usize) -> &'a mut [u3
         // word before it reads it, so new storage is only reset (one word),
         // not zeroed: the collector never reads a leaf's payload.
         perex::dfa::reset(storage);
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*cell).dfa) as *const u64);
         // GC_STORE_AUDIT(BARRIERED): the cell's one traced edge; the barrier follows.
         std::ptr::addr_of_mut!((*cell).dfa).write(leaf);
         crate::gc::runtime_write_barrier_gc_slot(
@@ -367,6 +368,9 @@ impl<'scope> GcProgram<'scope> {
         // stay current for the whole store.
         self.root.with_const_ptr::<u8, _>(|program| {
             receiver.with_mut_ptr::<super::RegExpData, _>(|receiver| unsafe {
+                crate::gc::satb_pre_store(
+                    std::ptr::addr_of!((*receiver).perex_program) as *const u64
+                );
                 (*receiver).perex_program = program;
                 crate::gc::runtime_write_barrier_gc_slot(
                     receiver as usize,

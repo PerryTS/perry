@@ -7,9 +7,9 @@
 //! receiver is its `this` or a parameter (all, and those whose receiver
 //! holds ⊤). Nothing here changes a verdict.
 
-use crate::r#gen::Gen;
 use crate::model::{NodeId, Tok, TokKind};
 use crate::pts::{FxHashMap, FxHashSet};
+use crate::r#gen::Gen;
 use std::fmt::Write as _;
 
 pub(crate) fn write(g: &Gen) {
@@ -96,7 +96,10 @@ pub(crate) fn write(g: &Gen) {
         };
         let fi = &m.funcs[f as usize];
         let homes = held.get(&t).cloned().unwrap_or_default();
-        let mut keys: Vec<&str> = homes.iter().map(|&(_, a)| m.atoms[a as usize].as_str()).collect();
+        let mut keys: Vec<&str> = homes
+            .iter()
+            .map(|&(_, a)| m.atoms[a as usize].as_str())
+            .collect();
         keys.sort();
         keys.dedup();
         let mut fam: FxHashSet<Tok> = FxHashSet::default();
@@ -114,13 +117,19 @@ pub(crate) fn write(g: &Gen) {
             m.reasons[r as usize].replace('\t', " "),
             m.is_escaped_writer(t) as u8,
             fi.lexical_this as u8,
-            if keys.is_empty() { "-".to_string() } else { keys.join(",") },
+            if keys.is_empty() {
+                "-".to_string()
+            } else {
+                keys.join(",")
+            },
             fam.len(),
             s[0],
             s[1],
             s[2],
             s[3],
-            m.writer_escape_why(t).unwrap_or_default().replace('\t', " "),
+            m.writer_escape_why(t)
+                .unwrap_or_default()
+                .replace('\t', " "),
         );
     }
     let _ = std::fs::write(path, out);

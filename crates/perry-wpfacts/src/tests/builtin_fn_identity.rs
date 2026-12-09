@@ -25,7 +25,12 @@ fn verdict(src: &str, marker: &str, key: &str, proven: bool) {
 }
 
 fn effect(f: &str, alias: &str, change: &str, call: &str, proven: bool) {
-    verdict(&effect_src(f, alias, change, call), "// OBSERVE", "field", proven);
+    verdict(
+        &effect_src(f, alias, change, call),
+        "// OBSERVE",
+        "field",
+        proven,
+    );
 }
 
 fn effect_src(f: &str, alias: &str, change: &str, call: &str) -> String {
@@ -81,7 +86,11 @@ fn anonymous_native_replacement_reaches_each_identified_function() {
     }
     // OrdinaryGet on the array's chain cannot find Set.prototype.keys.
     prototypes("new Set().keys", array_member, true);
-    prototypes("new Set().keys", "new Set()[process.argv[2] ?? 'keys']", false);
+    prototypes(
+        "new Set().keys",
+        "new Set()[process.argv[2] ?? 'keys']",
+        false,
+    );
 }
 
 #[test]
@@ -189,7 +198,11 @@ fn anonymous_native_getter_and_exposure_reach_identified_values() {
         ("Object.prototype.hasOwnProperty", array_member, false),
         ("Array.prototype.map", array_member, false),
         ("new Set().keys", array_member, true),
-        ("new Set().keys", "new Set()[process.argv[2] ?? 'keys']", false),
+        (
+            "new Set().keys",
+            "new Set()[process.argv[2] ?? 'keys']",
+            false,
+        ),
     ] {
         effect(
             f,
@@ -557,10 +570,7 @@ fn restoring_the_declared_global_value_does_not_expose_its_members() {
         // world, owner 2026-11-14) keeps its members: that code never writes
         // an intrinsic (owner premise 2026-11-19), so `Object.keys` is the
         // intrinsic one and `load` is never called.
-        (
-            "(globalThis as any).Object=Object; external(Object);",
-            true,
-        ),
+        ("(globalThis as any).Object=Object; external(Object);", true),
     ] {
         let src = format!(
             r#"
@@ -669,7 +679,9 @@ fn inherited_namespace_function_values_keep_distinct_identities() {
         let v: Vec<_> = pf
             .sites
             .iter()
-            .filter(|s| !s.is_call && s.key == "field" && (start..end as u32).contains(&s.byte_offset))
+            .filter(|s| {
+                !s.is_call && s.key == "field" && (start..end as u32).contains(&s.byte_offset)
+            })
             .map(|s| s.verdict.clone())
             .collect();
         assert_eq!(v, vec![Verdict::Throws], "{holder}");
@@ -678,7 +690,10 @@ fn inherited_namespace_function_values_keep_distinct_identities() {
 
 #[test]
 fn inherited_typed_array_statics_have_one_identity_per_function() {
-    for (member, expected) in [("Int8Array.from", Verdict::T0Set), ("Uint8Array.of", Verdict::Throws)] {
+    for (member, expected) in [
+        ("Int8Array.from", Verdict::T0Mono),
+        ("Uint8Array.of", Verdict::Throws),
+    ] {
         let src = format!(
             r#"
             const f:any=Uint8Array.from;
@@ -688,7 +703,9 @@ fn inherited_typed_array_statics_have_one_identity_per_function() {
         "#
         );
         let pf = facts(&src);
-        let reads: Vec<_> = pf.sites.iter()
+        let reads: Vec<_> = pf
+            .sites
+            .iter()
             .filter(|s| s.key == "field" && !s.access.is_store())
             .map(|s| &s.verdict)
             .collect();

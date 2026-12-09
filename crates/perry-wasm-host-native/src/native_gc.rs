@@ -47,10 +47,17 @@ pub unsafe extern "C" fn perry_wasm_host_install_custody_v2(
     if table.version != 2 || table.size as usize != std::mem::size_of::<NativeWasmCustodyV2>() {
         return 0;
     }
-    if !BRIDGE.with(|slot| match slot.get(){Some(old)=>std::ptr::eq(old,table),None=>true}) {return 0}
-    if !super::host_runtime::install_memory_observer(&MEMORY_OBSERVER) {return 0}
-    BRIDGE.with(|slot|slot.set(Some(table)));
-    PHYSICAL_OBSERVER.with(|flag|flag.set(true));
+    if !BRIDGE.with(|slot| match slot.get() {
+        Some(old) => std::ptr::eq(old, table),
+        None => true,
+    }) {
+        return 0;
+    }
+    if !super::host_runtime::install_memory_observer(&MEMORY_OBSERVER) {
+        return 0;
+    }
+    BRIDGE.with(|slot| slot.set(Some(table)));
+    PHYSICAL_OBSERVER.with(|flag| flag.set(true));
     1
 }
 
@@ -154,7 +161,9 @@ pub(super) fn account(generation: super::host_runtime::Gen, ctx: impl AsContext)
     if !installed() {
         return;
     }
-    if PHYSICAL_OBSERVER.with(Cell::get) {return}
+    if PHYSICAL_OBSERVER.with(Cell::get) {
+        return;
+    }
     let bytes = ctx.as_context().perry_memory_bytes();
     let old = generation.accounted_replace(bytes);
     ACCOUNTED_BYTES.with(|total| total.set(total.get() + bytes - old));
@@ -178,9 +187,15 @@ pub(super) fn release_store_bytes(bytes: usize) {
     }
 }
 pub(super) fn reset_accounting() {
-    if PHYSICAL_OBSERVER.with(|flag|flag.replace(false)) {
-        ACCOUNTED_BYTES.with(|bytes|assert_eq!(bytes.get(),0,"physical engine leases outlive Store shutdown"));
-        return
+    if PHYSICAL_OBSERVER.with(|flag| flag.replace(false)) {
+        ACCOUNTED_BYTES.with(|bytes| {
+            assert_eq!(
+                bytes.get(),
+                0,
+                "physical engine leases outlive Store shutdown"
+            )
+        });
+        return;
     }
     ACCOUNTED_BYTES.with(|previous| {
         let old = previous.replace(0);
@@ -192,24 +207,60 @@ pub(super) fn reset_accounting() {
 
 /// Deferred instance table operations must acquire their typed root custody
 /// BEFORE returning to JS, not only later when the pending mutation is applied.
-pub(super) fn retain_pending_table_input(instance:&WasmInstanceHandle,name:&str,bits:u64,is_null:i32,external:*mut c_void)->bool{
-    if !installed(){return true}
-    super::host_runtime::with_generation(instance.inner.generation,|runtime|{
-        let Some(table)=instance.inner.instance.get_table(&runtime.store,name) else{return false};
-        if is_null!=0{return true}
-        match table.ty(&runtime.store).element(){
-            ValType::ExternRef=>{publish_js(bits);true}
-            ValType::FuncRef=>match extern_in(external,instance.inner.generation){
-                Some(Extern::Func(function))=>match snapshot(&runtime.store,Resource::Func(function)){Ok(words)=>{publish(&words);true},Err(_)=>false},
-                _=>false,
-            },
-            _=>false,
+pub(super) fn retain_pending_table_input(
+    instance: &WasmInstanceHandle,
+    name: &str,
+    bits: u64,
+    is_null: i32,
+    external: *mut c_void,
+) -> bool {
+    if !installed() {
+        return true;
+    }
+    super::host_runtime::with_generation(instance.inner.generation, |runtime| {
+        let Some(table) = instance.inner.instance.get_table(&runtime.store, name) else {
+            return false;
+        };
+        if is_null != 0 {
+            return true;
         }
-    }).unwrap_or(false)
+        match table.ty(&runtime.store).element() {
+            ValType::ExternRef => {
+                publish_js(bits);
+                true
+            }
+            ValType::FuncRef => match extern_in(external, instance.inner.generation) {
+                Some(Extern::Func(function)) => {
+                    match snapshot(&runtime.store, Resource::Func(function)) {
+                        Ok(words) => {
+                            publish(&words);
+                            true
+                        }
+                        Err(_) => false,
+                    }
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    })
+    .unwrap_or(false)
 }
 
-unsafe extern "C" fn note_physical(allocated:usize,freed:usize){
- ACCOUNTED_BYTES.with(|bytes|bytes.set(bytes.get().checked_add(allocated).and_then(|n|n.checked_sub(freed)).expect("engine physical memory accounting")));
- if let Some(table)=BRIDGE.with(|slot|slot.get()){(table.note_bytes)(allocated,freed)}
+unsafe extern "C" fn note_physical(allocated: usize, freed: usize) {
+    ACCOUNTED_BYTES.with(|bytes| {
+        bytes.set(
+            bytes
+                .get()
+                .checked_add(allocated)
+                .and_then(|n| n.checked_sub(freed))
+                .expect("engine physical memory accounting"),
+        )
+    });
+    if let Some(table) = BRIDGE.with(|slot| slot.get()) {
+        (table.note_bytes)(allocated, freed)
+    }
 }
-static MEMORY_OBSERVER:wasmi::NativeMemoryObserver=wasmi::NativeMemoryObserver{note_bytes:note_physical};
+static MEMORY_OBSERVER: wasmi::NativeMemoryObserver = wasmi::NativeMemoryObserver {
+    note_bytes: note_physical,
+};

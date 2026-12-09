@@ -496,9 +496,16 @@ pub fn extract_initial_object_exports(source: &str) -> Vec<String> {
     .expect("exports alias write regex");
     let alias: Vec<String> = alias_re
         .captures_iter(source)
-        .filter_map(|c| c.get(1).or_else(|| c.get(2)).map(|m| m.as_str().to_string()))
+        .filter_map(|c| {
+            c.get(1)
+                .or_else(|| c.get(2))
+                .map(|m| m.as_str().to_string())
+        })
         .collect();
-    stored.into_iter().filter(|name| alias.contains(name)).collect()
+    stored
+        .into_iter()
+        .filter(|name| alias.contains(name))
+        .collect()
 }
 
 /// True when this module provably puts its own top-level binding `name` on

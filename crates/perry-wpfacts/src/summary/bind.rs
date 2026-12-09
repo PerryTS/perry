@@ -399,6 +399,11 @@ impl Model {
         let inst = self.instance_v(key, val);
         let it = self.sum.insts[inst as usize].this;
         if it != NO_NODE {
+            // FB-RECV-BIND: a method call's run takes its receivers from
+            // the function's lookup node (`fb_bind_run`).
+            if let Some(src) = self.fb_run_this {
+                self.edge(src, it);
+            }
             if let Some(t) = x {
                 self.add_tok(it, t);
             }

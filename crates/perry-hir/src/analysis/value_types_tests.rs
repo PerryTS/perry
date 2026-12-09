@@ -111,6 +111,7 @@ fn uses_environment_for_local_and_function_return_types() {
         args: vec![],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     };
     assert_eq!(infer_expr_type(&call, &env), Type::Boolean);
 }
@@ -186,6 +187,7 @@ fn can_use_external_function_return_facts() {
         args: vec![],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     };
 
     assert_eq!(infer_expr_type(&call, &facts), Type::String);
@@ -200,6 +202,7 @@ fn can_use_external_function_return_facts() {
         args: vec![],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     };
     let facts = ExternFacts {
         returns: HashMap::from([("maybeCount".to_string(), Type::Any)]),
@@ -564,7 +567,8 @@ fn infers_object_helper_runtime_values() {
 #[test]
 fn seeds_environment_from_module_declarations() {
     let mut module = Module::new("test");
-    module.init.push(Stmt::Let { lexical: false,
+    module.init.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 1,
         name: "value".to_string(),
@@ -644,7 +648,8 @@ fn seeds_contextual_class_and_enum_facts_from_module() {
         computed_members: vec![crate::ClassComputedMember {
             key_expr: Expr::String("values".into()),
             function: Function {
-                body: vec![Stmt::Let { lexical: false,
+                body: vec![Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 99,
                     name: "index".into(),
@@ -829,6 +834,7 @@ fn infers_named_class_and_interface_property_facts() {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             },
             &env,
         ),
@@ -881,6 +887,7 @@ fn infers_named_class_and_interface_property_facts() {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             },
             &env,
         ),

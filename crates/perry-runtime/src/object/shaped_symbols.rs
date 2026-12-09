@@ -82,7 +82,7 @@ pub(crate) unsafe fn own_private(obj: *const ObjectHeader, symbol: usize) -> Opt
 /// listed optional with `entry` (so the hole is its absence), its slot is
 /// inline and still the hole, and no later symbol key is present (filling it
 /// keeps the key order OrdinaryOwnPropertyKeys states:
-/// `layout_desc::later_late_key_present`). One slot store; the object stays
+/// `layout_desc::fill_out_of_order`). One slot store; the object stays
 /// on its layout. `false`, having changed nothing, otherwise.
 ///
 /// # Safety
@@ -107,8 +107,9 @@ pub(crate) unsafe fn fill_listed_hole(
     if slot >= object_inline_capacity(obj)
         || object_key_field_at_with_keys(obj, keys.arr(), index, live).bits()
             != crate::value::TAG_HOLE
-        || super::layout_desc::later_late_key_present(
+        || super::layout_desc::fill_out_of_order(
             obj,
+            super::shapes::object_shape_record(obj).map_or(0, |r| r.enum_facts()),
             keys.arr(),
             keys.count(),
             index,
@@ -189,8 +190,9 @@ pub(crate) unsafe fn define_on(
                 )
                 .bits();
                 let later = word == crate::value::TAG_HOLE
-                    && super::layout_desc::later_late_key_present(
+                    && super::layout_desc::fill_out_of_order(
                         current,
+                        super::shapes::object_shape_record(current).map_or(0, |r| r.enum_facts()),
                         keys.arr(),
                         keys.count(),
                         index,

@@ -60,7 +60,9 @@ console.log(m.run());
 }
 
 /// (b) control: a member under a protocol key the runtime reads on `B`
-/// (`toString`) is still handed to the runtime.
+/// (`toString`) is still handed to the runtime. The give is explicit: with
+/// `{}[k]` under a random key `b` is always undefined (a random numeric text
+/// names no member) and nothing is given (TESTRULE1 B2, P-N1).
 #[test]
 fn a_protocol_member_of_a_given_prototype_escapes() {
     let (hit, pf) = runs(
@@ -71,12 +73,9 @@ class T {
   constructor() { this.inStr = 1; }
   toString() { hit(); return "t"; }
 }
-const k = String(Math.random());
-const k2 = String(Math.random());
-const b: any = ({} as any)[k];
 const t = new T();
-if (b !== undefined) b[k2] = t;
-console.log(t.inStr);
+Object.setPrototypeOf(Object, t);
+console.log(String(Object), t.inStr);
 "#,
         "hit",
     );

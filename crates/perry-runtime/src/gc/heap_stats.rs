@@ -108,8 +108,8 @@ pub(crate) fn heap_stats() -> HeapStats {
 /// `heapUsed`, not of these two.
 pub(crate) fn memory_usage_external() -> (u64, u64) {
     let shared = crate::shared_sab::current_thread_backing_bytes();
-    let array_buffers = crate::buffer::store::layout::array_buffer_backing_bytes()
-        .saturating_add(shared);
+    let array_buffers =
+        crate::buffer::store::layout::array_buffer_backing_bytes().saturating_add(shared);
     let external = (policy::external_side_live_bytes() as u64)
         .saturating_add(shared)
         .max(array_buffers);

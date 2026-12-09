@@ -469,6 +469,12 @@ pub(crate) enum FieldInitMode {
     /// which may reference state set by the parent body (e.g.
     /// `enumValues = this.config.enumValues` in drizzle's PgText). Refs #420.
     SelfOnly,
+    /// `SelfOnly` for a base class (no heritage of any kind) at the inline
+    /// `new` site that just allocated the instance, with no code run on it
+    /// since (R-FIELD-HOLE, /root/GCCONC3/DESIGN_p4_fieldhole.md): its field
+    /// definitions open a run whose stores fill birth holes
+    /// (`layout_read::FamilyRun::from_birth`).
+    Birth,
     /// Issue #631-followup: apply fields for the chain root → `stop_at`
     /// (inclusive). Used in the no-own-ctor path BEFORE the inherited-
     /// ctor body runs, so only the inherited-ctor class's chain has its
@@ -696,7 +702,7 @@ pub(crate) fn apply_field_initializers_recursive(
             // (#11120, `ctor_super_reruns_parent_ctor`).
             staged_before_ctor_body(ctx, &chain, class_name)
         }
-        FieldInitMode::SelfOnly => {
+        FieldInitMode::SelfOnly | FieldInitMode::Birth => {
             if let Some(last) = chain.last().cloned() {
                 vec![last]
             } else {
@@ -798,6 +804,16 @@ pub(crate) fn apply_field_initializers_recursive(
             .get(class_name)
             .is_some_and(|c| !c.is_imported_stub());
     let mut defined = false;
+    // R-FIELD-HOLE: the birth phase is the base class's own, alone.
+    let mut birth = mode == FieldInitMode::Birth
+        && chain.len() == 1
+        && ctx.classes.get(class_name).is_some_and(|c| {
+            c.extends.is_none()
+                && c.extends_name.is_none()
+                && c.native_extends.is_none()
+                && c.extends_expr.is_none()
+                && !c.is_imported_stub()
+        });
     for class_name_in_chain in chain {
         if crate::verify_facts::enabled() {
             crate::verify_facts::body_entry(
@@ -983,6 +999,9 @@ pub(crate) fn apply_field_initializers_recursive(
         // I32 at rest (PR C): the lanes follow definitions this call emits.
         let defines_any = !init_pairs.is_empty();
         for (prop, init_expr, is_private, computed) in init_pairs {
+            // A definition keeps the birth property only as a run store whose
+            // value runs no user code (below); every other kind ends it.
+            let field_birth = std::mem::take(&mut birth);
             // Computed-key fields reuse the PropertyKey resolved once during
             // ClassDefinitionEvaluation. DefineField uses CreateDataProperty
             // semantics (including Proxy [[DefineOwnProperty]]), not
@@ -1152,8 +1171,16 @@ pub(crate) fn apply_field_initializers_recursive(
             // check also proves the chain does not intercept the key, which
             // DefineField never consults: a refusal only costs the runtime's
             // definition below.
-            let plan =
-                crate::expr::layout_read::field_run_plan(ctx, &prop, &init_expr, &mut field_run);
+            let plan = crate::expr::layout_read::field_run_plan(
+                ctx,
+                &prop,
+                &init_expr,
+                &mut field_run,
+                field_birth,
+            );
+            let keeps_birth = plan
+                .as_ref()
+                .is_some_and(|p| p.value != crate::expr::layout_read::RunValue::Runs);
             let value = lower_expr(ctx, &init_expr)?;
             let this_val = ctx
                 .this_stack
@@ -1191,6 +1218,7 @@ pub(crate) fn apply_field_initializers_recursive(
             if let Some(fill) = fill {
                 crate::expr::layout_read::finish_store(ctx, fill, &value, &defined);
             }
+            birth = field_birth && keeps_birth;
         }
 
         defined |= defines_any;

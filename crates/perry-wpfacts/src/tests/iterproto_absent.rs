@@ -56,10 +56,18 @@ fn iter_facts(src: &str) -> ProgramFacts {
 fn a_key_no_iterator_prototype_owns_is_no_callee() {
     let bad: Vec<String> = KINDS
         .iter()
-        .flat_map(|it| [("call", it, clone_src(it)), ("read", it, clone_read_src(it))])
+        .flat_map(|it| {
+            [
+                ("call", it, clone_src(it)),
+                ("read", it, clone_read_src(it)),
+            ]
+        })
         .filter_map(|(how, it, src)| {
             let pf = iter_facts(&src);
-            tmpl(&pf, "H").escape.as_ref().map(|e| format!("{it} ({how}): {e:?}"))
+            tmpl(&pf, "H")
+                .escape
+                .as_ref()
+                .map(|e| format!("{it} ({how}): {e:?}"))
         })
         .collect();
     assert!(bad.is_empty(), "{bad:#?}");
@@ -85,6 +93,10 @@ fn a_key_written_onto_iterator_prototype_is_the_written_member() {
         r#"Object.getPrototypeOf(""[Symbol.iterator]())"#,
     ] {
         let pf = iter_facts(&WRITTEN.replace("HOLDER", holder));
-        assert!(tmpl(&pf, "H").escape.is_some(), "{holder}: {}", pf.dump_text());
+        assert!(
+            tmpl(&pf, "H").escape.is_some(),
+            "{holder}: {}",
+            pf.dump_text()
+        );
     }
 }

@@ -471,7 +471,6 @@ fn class_value_mint(class_id: u32) -> *mut ClosureHeader {
     }
     // SAFETY: the slot is this agent's table entry for `class_id`.
     unsafe { *class_value_slot(class_id) = ptr };
-    crate::gc::runtime_write_barrier_root_raw_ptr(ptr as *const u8);
     // Still inside the no-collect scope: the own-property object and its
     // keys allocate.
     for key in INTRINSIC_OWN_DATA_KEYS {
@@ -1128,6 +1127,7 @@ pub(crate) fn class_decl_prototype_link_store(
     // young `proto` for the next minor and shades it for an incremental mark.
     unsafe {
         let slot = prototype_link_slot(closure);
+        crate::gc::satb_pre_store(slot as *const u64);
         *slot = bits;
         crate::gc::runtime_write_barrier_slot(closure as usize, slot as usize, bits);
     }
@@ -1449,6 +1449,7 @@ pub(crate) unsafe fn constructor_parent_store(closure: *mut ClosureHeader, bits:
     if *slot == bits {
         return;
     }
+    crate::gc::satb_pre_store(slot as *const u64);
     *slot = bits;
     crate::gc::runtime_write_barrier_slot(closure as usize, slot as usize, bits);
     // An inherited static call's existing proof includes this parent link.

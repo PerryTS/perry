@@ -165,7 +165,8 @@ fn emitted_ir(module: Module) -> String {
 }
 
 fn number_let(id: u32, name: &str, mutable: bool, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -212,7 +213,8 @@ fn proven_string_literal_length_is_numeric_but_annotations_are_not_proofs() {
         "literal_length_proof_unit.ts",
         Vec::new(),
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 10,
                 name: "label".to_string(),
@@ -245,7 +247,8 @@ fn proven_string_literal_length_is_numeric_but_annotations_are_not_proofs() {
         "false_literal_annotation_length_unit.ts",
         vec![typed_param(2, "source", Type::Any)],
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 10,
                 name: "label".to_string(),
@@ -266,7 +269,8 @@ fn proven_string_literal_length_is_numeric_but_annotations_are_not_proofs() {
         "reassigned_literal_length_unit.ts",
         vec![typed_param(2, "source", Type::Any)],
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 10,
                 name: "label".to_string(),
@@ -722,6 +726,7 @@ fn char_code_at(recv: Expr, index: Expr) -> Expr {
         args: vec![index],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -731,7 +736,8 @@ fn hash_loop_ir(param_ty: Type) -> String {
     let (params, mut body) = if matches!(param_ty, Type::String) {
         (
             Vec::new(),
-            vec![Stmt::Let { lexical: false,
+            vec![Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "s".to_string(),
@@ -925,7 +931,8 @@ mod symbol_keyed_element_reads {
     }
 
     fn array_of_numbers(id: u32) -> Stmt {
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id,
             name: "a".to_string(),
@@ -958,7 +965,8 @@ mod symbol_keyed_element_reads {
             Vec::new(),
             vec![
                 array_of_numbers(1),
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 2,
                     name: "sym".to_string(),
@@ -966,7 +974,8 @@ mod symbol_keyed_element_reads {
                     mutable: false,
                     init: Some(Expr::WellKnownSymbol("iterator")),
                 },
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 3,
                     name: "f".to_string(),
@@ -1019,7 +1028,8 @@ mod symbol_keyed_element_reads {
             Vec::new(),
             vec![
                 array_of_numbers(1),
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 2,
                     name: "i".to_string(),
@@ -1027,7 +1037,8 @@ mod symbol_keyed_element_reads {
                     mutable: false,
                     init: Some(Expr::Integer(0)),
                 },
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 3,
                     name: "v".to_string(),
@@ -1065,7 +1076,8 @@ mod number_result_tests;
 /// with `u8` an annotated `Uint8Array` parameter and `s` declared `ty`.
 fn char_code_at_byte_store_ir(ty: Type, init: Expr) -> String {
     let body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 2,
             name: "s".to_string(),

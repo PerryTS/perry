@@ -260,11 +260,7 @@ fn decl_refusal(c: &perry_hir::Class) -> Option<&'static str> {
 }
 
 /// Why template `t` cannot have I32 lanes, if it cannot (module docs).
-fn tmpl_refusal(
-    g: &Gen<'_>,
-    t: &TemplateFacts,
-    extended: &FxHashSet<u32>,
-) -> Option<&'static str> {
+fn tmpl_refusal(g: &Gen<'_>, t: &TemplateFacts, extended: &FxHashSet<u32>) -> Option<&'static str> {
     let m = &g.m;
     if t.escape.is_some() {
         return Some("escaped");
@@ -312,6 +308,10 @@ fn field_refusal(f: &crate::derive::FieldFacts) -> Option<&'static str> {
     if !f.definite || f.declared || f.reserved || !f.data_field {
         return Some("not a definite data field");
     }
+    // Its stores keep the checked route (`FieldFacts::adds_past_hole`).
+    if f.adds_past_hole {
+        return Some("an add may pass an absent earlier key");
+    }
     match f.slot {
         Some(s) if s < 32 => None,
         Some(_) => Some("slot past the lane word"),
@@ -322,10 +322,7 @@ fn field_refusal(f: &crate::derive::FieldFacts) -> Option<&'static str> {
 /// Admit the I32 field lanes (module docs): set `FieldFacts::rest` on every
 /// admitted field. Returns the probe lines (`# rest lane`), one per I32-rep
 /// field of a class template.
-pub(crate) fn admit(
-    g: &Gen<'_>,
-    templates: &mut [TemplateFacts],
-) -> Vec<String> {
+pub(crate) fn admit(g: &Gen<'_>, templates: &mut [TemplateFacts]) -> Vec<String> {
     let m = &g.m;
     if !m.rest_fields || m.aborted || m.unit_mode {
         return Vec::new();

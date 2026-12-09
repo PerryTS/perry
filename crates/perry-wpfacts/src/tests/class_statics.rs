@@ -57,8 +57,11 @@ fn a_static_method_stored_after_its_definition_is_not_constant() {
         pf.dump_text()
     );
     assert!(
+        // The `.of =` store is a known-object store (15.7.14: a static is a
+        // writable own data property); the READS stay unproven (TESTRULE1 B7).
         sites(&pf, "of")
             .iter()
+            .filter(|s| !s.access.is_store())
             .all(|s| s.verdict == Verdict::No("not a constant static of the class (3.4)".into())),
         "{}",
         pf.dump_text()
@@ -74,7 +77,11 @@ fn a_class_reaching_unknown_code_or_deleted_from_has_no_constant_statics() {
             &format!("{extra} console.log(useIt(Pk));"),
         );
         // `external` (undeclared) is the unseen module's.
-        let src = if extra.starts_with("external") { unseen(&src) } else { src };
+        let src = if extra.starts_with("external") {
+            unseen(&src)
+        } else {
+            src
+        };
         let pf = facts(&src);
         assert!(
             tmpl(&pf, "Pk").statics.is_empty(),
@@ -186,6 +193,10 @@ fn a_static_method_stays_unproven_when_it_can_be_deleted_or_the_class_escapes() 
         "if (g) g[k] = 1; if (Date.now() < 0) delete (Tracker as any).with;",
     ));
     assert!(!proven(&pf, "with"), "{}", pf.dump_text());
-    let pf = facts(&tracker("if (g) { g[k] = 1; g.cb = Tracker; }"));
+    // Handed to unknown code (a ⊤ value: the call of a global chosen by argv),
+    // the class may be rewritten there.
+    let pf = facts(&tracker(
+        "const g2: any = (globalThis as any)[process.argv[2]](); g2.cb = Tracker;",
+    ));
     assert!(!proven(&pf, "with"), "{}", pf.dump_text());
 }

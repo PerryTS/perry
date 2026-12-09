@@ -31,7 +31,9 @@ function debounce(delay: number) {\n\
 }\n";
 
 fn sites<'a>(pf: &'a ProgramFacts, src: &str, marker: &str, key: &str) -> Vec<&'a SiteFacts> {
-    let m = src.find(marker).unwrap_or_else(|| panic!("marker {marker}"));
+    let m = src
+        .find(marker)
+        .unwrap_or_else(|| panic!("marker {marker}"));
     let start = src[..m].rfind('\n').map_or(0, |i| i + 1) as u32;
     let s: Vec<_> = (pf.sites.iter())
         .filter(|s| !s.is_call && s.key == key && (start..m as u32).contains(&s.byte_offset))

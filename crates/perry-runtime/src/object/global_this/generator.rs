@@ -350,6 +350,36 @@ pub(crate) fn generator_function_prototype_of(closure_ptr: usize) -> Option<f64>
     if let Some(existing) = closure_h.with_const_ptr::<crate::closure::ClosureHeader, _>(own) {
         return Some(existing);
     }
+    // Unmaterialized, on a cell born with the original's own slot: the
+    // original in both own slots, on its family word (no bag, no shape
+    // change).
+    let slotted = closure_h.with_const_ptr::<crate::closure::ClosureHeader, _>(|closure| unsafe {
+        let original = crate::closure::props::original_prototype_slot(closure as usize);
+        (!original.is_null()).then(|| *original)
+    });
+    if let Some(held) = slotted {
+        let original = if held == crate::value::TAG_HOLE {
+            closure_h.with_const_ptr::<crate::closure::ClosureHeader, _>(|closure| {
+                generator_original_prototype(closure as usize)
+            })
+        } else {
+            f64::from_bits(held)
+        };
+        if !crate::value::JSValue::from_bits(original.to_bits()).is_pointer() {
+            return None;
+        }
+        let original = scope.root_nanbox_f64(original);
+        closure_h.with_const_ptr::<crate::closure::ClosureHeader, _>(|closure| unsafe {
+            crate::closure::props::generator_original_into_slots(
+                closure as usize,
+                original.get_nanbox_f64(),
+            );
+        });
+        if let Some(existing) = closure_h.with_const_ptr::<crate::closure::ClosureHeader, _>(own) {
+            return Some(existing);
+        }
+        return Some(original.get_nanbox_f64());
+    }
     // Unmaterialized: the function has no bag yet. Its bag is born with the
     // declared slot holding the original prototype (`closure::props`).
     let born = closure_h.with_const_ptr::<crate::closure::ClosureHeader, _>(|closure| unsafe {
@@ -1186,20 +1216,32 @@ pub(crate) fn generator_method_infos(
     if is_async {
         [
             // SAFETY: fn_info! yields a pointer to a static.
-            unsafe { &*crate::fn_info!(async_generator_proto_next_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)) },
+            unsafe {
+                &*crate::fn_info!(async_generator_proto_next_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN))
+            },
             // SAFETY: fn_info! yields a pointer to a static.
-            unsafe { &*crate::fn_info!(async_generator_proto_return_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)) },
+            unsafe {
+                &*crate::fn_info!(async_generator_proto_return_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN))
+            },
             // SAFETY: fn_info! yields a pointer to a static.
-            unsafe { &*crate::fn_info!(async_generator_proto_throw_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)) },
+            unsafe {
+                &*crate::fn_info!(async_generator_proto_throw_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN))
+            },
         ]
     } else {
         [
             // SAFETY: fn_info! yields a pointer to a static.
-            unsafe { &*crate::fn_info!(generator_proto_next_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)) },
+            unsafe {
+                &*crate::fn_info!(generator_proto_next_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN))
+            },
             // SAFETY: fn_info! yields a pointer to a static.
-            unsafe { &*crate::fn_info!(generator_proto_return_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)) },
+            unsafe {
+                &*crate::fn_info!(generator_proto_return_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN))
+            },
             // SAFETY: fn_info! yields a pointer to a static.
-            unsafe { &*crate::fn_info!(generator_proto_throw_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)) },
+            unsafe {
+                &*crate::fn_info!(generator_proto_throw_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN))
+            },
         ]
     }
 }

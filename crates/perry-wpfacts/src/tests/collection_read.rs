@@ -1,6 +1,6 @@
 //! A collection's intrinsic members come from its own prototype chain.
 use crate::builtins::tok_load;
-use crate::model::{Key, Native, TokKind, prim};
+use crate::model::{prim, Key, Native, TokKind};
 use crate::r#gen::Gen;
 
 #[test]
@@ -30,19 +30,31 @@ fn reads_resolve_on_the_concrete_collection_chain() {
     m.solve();
     assert!(!m.aborted);
     let opaque = m.tok(TokKind::BuiltinFn(Native::Any));
-    assert!(!m.nodes[set_any].pts.contains_tok(opaque), "computed Set read admitted an opaque function");
+    assert!(
+        !m.nodes[set_any].pts.contains_tok(opaque),
+        "computed Set read admitted an opaque function"
+    );
     for n in [set_get, weak_size] {
         assert!(m.nodes[n].pts.is_empty());
         assert_eq!(m.nodes[n].prim, prim::UNDEF);
     }
     assert_eq!(m.nodes[set_size].prim, prim::NUM);
-    for (n, identity) in [(set_any, "Set.prototype.has"), (map_get, "Map.prototype.get"), (value_of, "Object.prototype.valueOf")] {
-        let f = m.tok(TokKind::BuiltinFn(Native::Member { identity, holder: None }));
+    for (n, identity) in [
+        (set_any, "Set.prototype.has"),
+        (map_get, "Map.prototype.get"),
+        (value_of, "Object.prototype.valueOf"),
+    ] {
+        let f = m.tok(TokKind::BuiltinFn(Native::Member {
+            identity,
+            holder: None,
+        }));
         // Rule R-FAM: under an unknown key the member is the family
         // summary that denotes it.
         let summarized = m.nodes[n].pts.to_sorted().into_iter().any(|t| {
-            crate::builtins::summary_natives(&m, t)
-                .contains(&Native::Member { identity, holder: None })
+            crate::builtins::summary_natives(&m, t).contains(&Native::Member {
+                identity,
+                holder: None,
+            })
         });
         assert!(m.nodes[n].pts.contains_tok(f) || summarized, "{identity}");
     }

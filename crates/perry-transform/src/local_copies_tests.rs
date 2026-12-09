@@ -33,7 +33,8 @@ fn function(body: Vec<Stmt>) -> Function {
 }
 
 fn alias(id: u32, src: u32) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),
@@ -113,6 +114,7 @@ fn discarded_assignments_keep_effectful_rhs_and_storage() {
         args: vec![],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     };
     unchanged(function(vec![alias(2, 1), set(2, call), ret(1)]));
     // An assignment nested in another expression also needs the declaration.
@@ -217,6 +219,7 @@ fn effectful_use_keeps_evaluation_order_but_loses_the_alias() {
         args: vec![Expr::LocalGet(2)],
         type_args: vec![],
         byte_offset: 17,
+        callee_text: None,
     };
     let f = optimize(function(vec![alias(2, 1), Stmt::Return(Some(call), 0)]));
     assert_eq!(f.body.len(), 1);

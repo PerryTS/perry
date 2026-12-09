@@ -91,7 +91,8 @@ fn scalar_loop(poison: Option<Expr>) -> String {
     };
     assert!(class.is_literal_shape());
     let mut body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "o".into(),

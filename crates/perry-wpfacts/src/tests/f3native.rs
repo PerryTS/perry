@@ -65,7 +65,10 @@ fn f3_red_one_tostringtag_read_per_call() {
     let g = solved(&sites(4, "Object.prototype.toString.call(x)"));
     let n = count_label(&g, "tostringtag-read");
     assert!(n >= 1, "the tag is read: {n}");
-    assert!(n <= 8, "one @@toStringTag read per call, not per (call, receiver): {n}");
+    assert!(
+        n <= 8,
+        "one @@toStringTag read per call, not per (call, receiver): {n}"
+    );
 }
 
 #[test]
@@ -73,7 +76,10 @@ fn f3_red_one_string_body_per_call() {
     let g = solved(&sites(4, "String.prototype.split.call(x, x)"));
     let n = count_label(&g, "split separator");
     assert!(n >= 1, "split runs: {n}");
-    assert!(n <= 8, "one split body per (call, function), not per receiver: {n}");
+    assert!(
+        n <= 8,
+        "one split body per (call, function), not per receiver: {n}"
+    );
 }
 
 #[test]

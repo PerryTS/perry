@@ -14,8 +14,8 @@
 
 use perry_hir::ir::*;
 use perry_hir::source_remap::is_install_relative;
-use perry_hir::walker::walk_expr_children_mut;
 use perry_hir::types::Type;
+use perry_hir::walker::walk_expr_children_mut;
 
 /// Rewrite every mark-carrying literal and property name of `module`.
 pub fn resolve_install_paths(module: &mut Module) {
@@ -27,7 +27,11 @@ pub fn resolve_install_paths(module: &mut Module) {
         if let Some(extends) = class.extends_expr.as_mut() {
             visit(extends);
         }
-        for field in class.fields.iter_mut().chain(class.static_fields.iter_mut()) {
+        for field in class
+            .fields
+            .iter_mut()
+            .chain(class.static_fields.iter_mut())
+        {
             if let Some(init) = field.init.as_mut() {
                 visit(init);
             }
@@ -64,6 +68,7 @@ fn install_path(literal: String) -> Expr {
         type_args: Vec::new(),
         byte_offset: 0,
         byte_end: 0,
+        callee_text: None,
     }
 }
 
@@ -220,7 +225,12 @@ mod tests {
             byte_end: 9,
         };
         resolve_expr(&mut get);
-        let Expr::IndexGet { index, byte_offset: 3, .. } = &get else {
+        let Expr::IndexGet {
+            index,
+            byte_offset: 3,
+            ..
+        } = &get
+        else {
             panic!("a marked key is a computed access: {get:?}");
         };
         assert!(is_install_call(index, &path));
@@ -230,7 +240,9 @@ mod tests {
             Stmt::Expr(Expr::String("/srv".into())),
         ];
         walk_stmts(&mut stmts, &mut resolve_expr);
-        let [Stmt::Expr(first), Stmt::Expr(second)] = stmts.as_slice() else { unreachable!() };
+        let [Stmt::Expr(first), Stmt::Expr(second)] = stmts.as_slice() else {
+            unreachable!()
+        };
         assert!(is_install_call(first, &path));
         assert!(matches!(second, Expr::String(s) if s == "/srv"));
     }

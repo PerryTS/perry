@@ -836,7 +836,7 @@ pub(in crate::derive) fn judge(
                 .unwrap_or(top_recv);
             match callee_set(m, runtime, &ts, p, top_node) {
                 Ok(t) => {
-                    let one = t.len() == 1 && receivers.len() == 1;
+                    let one = t.len() == 1 && one_object_receiver(&receivers);
                     targets = t;
                     if one {
                         Verdict::T0Mono
@@ -862,7 +862,7 @@ pub(in crate::derive) fn judge(
         None if own_or_absent > 0 => Verdict::OwnDataOrAbsent,
         None if statics > 0 && !slots.is_empty() => Verdict::PerKind,
         None if statics > 0 => {
-            if receivers.len() == 1 {
+            if one_object_receiver(&receivers) {
                 Verdict::T0Mono
             } else {
                 Verdict::T0Set
@@ -871,7 +871,7 @@ pub(in crate::derive) fn judge(
         None => {
             let first = slots.first().copied().flatten();
             if slots.iter().all(|s| *s == first) {
-                if receivers.len() == 1 {
+                if one_object_receiver(&receivers) {
                     Verdict::T0Mono
                 } else {
                     Verdict::T0Set
@@ -894,4 +894,15 @@ pub(in crate::derive) fn judge(
         (v, _) => v,
     };
     (receivers, top, verdict, fixed_shape, targets)
+}
+
+/// The nullish TypeError arm (13.3.2.1, 7.3.2 GetV) stays in the receiver
+/// list but is not an object receiver: T0Mono vs T0Set is decided by the
+/// object receivers alone (the same suffix test as lengths.rs).
+pub(in crate::derive) fn one_object_receiver(receivers: &[String]) -> bool {
+    receivers
+        .iter()
+        .filter(|r| !r.ends_with("(TypeError)"))
+        .count()
+        == 1
 }

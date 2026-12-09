@@ -364,9 +364,9 @@ pub(crate) fn proves_static(ctx: &FnCtx<'_>, cid: u32, key: &str) -> bool {
 /// definition.
 pub(crate) fn facts_static(facts: &crate::codegen::ElisionFacts, cid: u32, key: &str) -> bool {
     facts
-            .class_statics
-            .get(&cid)
-            .is_some_and(|ks| ks.iter().any(|k| k == key))
+        .class_statics
+        .get(&cid)
+        .is_some_and(|ks| ks.iter().any(|k| k == key))
 }
 
 /// The class id of a receiver the facts prove one of their classes: one
@@ -538,6 +538,15 @@ pub(crate) fn facts_store(
     facts_read(facts, recv, property)?;
     if recv.checked {
         return Err("guarded field proof is read-only; store/update needs checked semantics");
+    }
+    // R-HOLES-TRAIL: an add of the key may come while an earlier key is
+    // absent; the checked route orders it (`FactsField::adds_past_hole`).
+    if recv
+        .class_ids
+        .iter()
+        .any(|&cid| facts.field(cid, property).is_some_and(|f| f.adds_past_hole))
+    {
+        return Err("an add of the key may pass an absent earlier key: checked route orders it");
     }
     Ok(())
 }

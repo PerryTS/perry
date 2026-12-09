@@ -19,6 +19,7 @@ fn field(key: &str, slot: u32) -> FactsField {
         ta_kind: None,
         declared: false,
         reserved: false,
+        adds_past_hole: false,
         fns: vec![],
         classes: vec![],
         nullable: false,

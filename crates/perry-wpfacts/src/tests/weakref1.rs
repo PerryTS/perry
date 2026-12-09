@@ -40,7 +40,10 @@ fn exact_reads(src: &str, key: &str, class: &str, undef: bool) {
     assert!(!rs.is_empty(), "no read of {key}\n{}", pf.dump_text());
     let tail = format!(":{class}");
     for s in rs {
-        let has_undef = s.receivers.iter().any(|r| r.starts_with("primitive:undefined"));
+        let has_undef = s
+            .receivers
+            .iter()
+            .any(|r| r.starts_with("primitive:undefined"));
         assert!(
             !s.top
                 && s.receivers.iter().any(|r| r.ends_with(&tail))

@@ -153,7 +153,10 @@ fn declared_own_getter(
     use perry_hir::realm_manifest::RealmOwnValue;
     let entry = members::realm_entry(identity)?;
     let own = entry.own.iter().find(|p| members::realm_key_is(p, name))?;
-    let RealmOwnValue::Accessor { get: Some(getter), .. } = own.value else {
+    let RealmOwnValue::Accessor {
+        get: Some(getter), ..
+    } = own.value
+    else {
         return None;
     };
     let (owner, key) = getter.rsplit_once('.')?;

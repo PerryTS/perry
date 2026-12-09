@@ -121,6 +121,7 @@ pub(crate) unsafe fn set_elements_head(obj: *mut ObjectHeader, elements: *mut Ar
     // A1_UNPROVEN: record-first: layout word of the Array-subclass instance (kind-A/B question for S0f).
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
     debug_assert!(!meta.is_null());
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).elements) as *const u64);
     // GC_STORE_AUDIT(BARRIERED): meta-record child edge, stored exactly as
     // `reserve_object_spill` stores `spill`.
     (*meta).elements = elements as u64;
@@ -276,7 +277,8 @@ impl ElementsView {
 
 /// Byte offset of an arguments object's first element from its user pointer:
 /// object header (16) plus the three named slots (length, callee, @@iterator).
-pub(crate) const ARGUMENTS_ELEMENTS_OFFSET: usize = 16 + 3 * 8;
+/// One definition, shared with the codegen read arm (`perry-abi`).
+pub(crate) use crate::codegen_abi::ARGUMENTS_ELEMENTS_OFFSET;
 
 /// Is `obj` (an object whose header carries `OBJ_FLAG_ARGUMENTS`) laid out
 /// with inline elements, i.e. on one of the two arguments kinds?

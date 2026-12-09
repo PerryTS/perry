@@ -278,7 +278,8 @@ fn rewrite_run(run: &mut [Stmt], next_local_id: &mut LocalId) -> Vec<(usize, Stm
         *next_local_id += 1;
         hoists.push((
             at,
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id,
                 name: format!("__perry_cse_{}_{}", key.1, id),
@@ -703,6 +704,7 @@ mod tests {
                 args: vec![],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             }),
             diverging("kind", "str"),
         ];
@@ -904,6 +906,7 @@ mod tests {
                 args: vec![],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             }),
             diverging("kind", "num"),
             diverging("kind", "str"),
@@ -926,6 +929,7 @@ mod tests {
             args: vec![],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         })];
         let m = accessor_module(fn_with(body));
         assert!(module_defines_accessors(&m));
@@ -942,6 +946,7 @@ mod tests {
                 args: vec![],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             }))),
             condition: None,
             update: None,

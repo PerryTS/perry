@@ -3,23 +3,6 @@
 //! private helpers (`parse_posix_components`, `string_to_js`, the win32
 //! inners, …) are directly accessible.
 
-#[test]
-fn win32_rooted_resolve_join_keeps_explicit_device() {
-    use super::*;
-    let _suppress = crate::gc::GcSuppressScope::new();
-    for (base, rooted, expected) in [
-        (r"D:\base", r"\leaf", r"D:\leaf"),
-        (r"\\server\share\base", r"\leaf", r"\\server\share\leaf"),
-        (r"D:\base", r"E:\leaf", r"E:\leaf"),
-    ] {
-        let result = js_path_win32_resolve_join(string_to_js(base), string_to_js(rooted));
-        assert_eq!(
-            unsafe { string_from_header(result) }.as_deref(),
-            Some(expected)
-        );
-    }
-}
-
 mod posix_parse_tests {
     use super::super::parse_posix_components;
 
@@ -225,6 +208,17 @@ fn matches_glob_answers_like_minimatch() {
         (false, "a", "@(?(a)|b)", true),
         (false, "c", "@(?(a)|b)c", true),
         (false, "", "*(?(a)|b)", true),
+        (false, "x(@(a)", "?(@(a)", true),
+        (false, "xa", "?(@(a)", false),
+        (false, "?(@()", "?(@()", true),
+        (false, "+(@(a|b)", "+(@(a|b)", true),
+        (false, "a", "!(a)@()", false),
+        (false, "b", "!(a)@()", false),
+        (false, "", "!(a)@()", false),
+        (false, ")", "!()@()", false),
+        (false, "bc", "!(a)@()c", true),
+        (false, "q.x", "!(a)@(?x)", false),
+        (false, "\u{1F600}", "[\u{1F600}-x]", false),
     ] {
         let (subject_ptr, pattern_ptr) = (string_to_js(subject), string_to_js(pattern));
         let got = if win32 {
@@ -257,6 +251,21 @@ fn matches_glob_answers_like_minimatch() {
         js_path_posix_matches_glob(string_to_js(&unclosed), string_to_js(&unclosed)),
         1
     );
+    // Extglobs that adopt their whole arm flatten into one group, however deep.
+    for (kind, depth) in [
+        ("@(", 127),
+        ("@(", 128),
+        ("@(", 999),
+        ("+(", 999),
+        ("*(", 999),
+    ] {
+        let deep = format!("{}a{}", kind.repeat(depth), ")".repeat(depth));
+        assert_eq!(
+            js_path_posix_matches_glob(string_to_js("a"), string_to_js(&deep)),
+            1,
+            "{kind} x{depth}"
+        );
+    }
     // A range past f64's maximum expands to `Infinity`, as JavaScript prints it.
     let nines = "9".repeat(310);
     assert_eq!(
@@ -544,8 +553,6 @@ mod posix_pinned_tests {
         // even when the runtime is built for Windows.
         assert_eq!(js_path_posix_is_absolute(s("C:\\x")), 0);
         assert_eq!(js_path_posix_is_absolute(s("relative")), 0);
-        assert_eq!(read(js_path_posix_resolve_join(s("/a"), s("b"))), "/a/b");
-        assert_eq!(read(js_path_posix_resolve_join(s("a"), s("/b"))), "/b");
         assert_eq!(read(js_path_posix_relative(s("/a/b"), s("/a/c"))), "../c");
     }
 
@@ -613,7 +620,12 @@ mod platform_default_tests {
         assert_eq!(js_path_is_absolute(s("C:x")), 0);
         assert_eq!(js_path_is_absolute(s("x")), 0);
 
-        assert_eq!(read(js_path_resolve(s("C:\\a\\..\\b"))), "C:\\b");
+        assert_eq!(
+            read(super::super::resolve::resolve_values(&[
+                crate::value::js_nanbox_string(s("C:\\a\\..\\b") as i64),
+            ])),
+            "C:\\b"
+        );
         assert_eq!(
             read(js_path_relative(s("C:\\a\\b"), s("C:\\a\\c"))),
             "..\\c"

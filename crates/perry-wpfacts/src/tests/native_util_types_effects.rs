@@ -40,7 +40,7 @@ fn is_array_buffer_view_keeps_its_argument_and_returns_a_boolean() {
         );
         let q = site(&pf, "q");
         assert!(
-            !q.top && q.receivers.is_empty(),
+            !q.top && q.receiver_values.is_empty(),
             "{import}\n{}",
             pf.dump_text()
         );
@@ -58,7 +58,11 @@ fn every_declared_brand_predicate_returns_a_boolean() {
     ] {
         let pf = passed("import * as t from \"util/types\";", &format!("t.{p}"));
         let q = site(&pf, "q");
-        assert!(!q.top && q.receivers.is_empty(), "{p}\n{}", pf.dump_text());
+        assert!(
+            !q.top && q.receiver_values.is_empty(),
+            "{p}\n{}",
+            pf.dump_text()
+        );
     }
 }
 

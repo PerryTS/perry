@@ -573,6 +573,7 @@ fn set_dynamic_table_barrier(
     value: f64,
 ) -> f64 {
     let bits = crate::object::layout_probe::store_bits(value);
+    unsafe { crate::gc::satb_pre_store(address) };
     // GC_STORE_AUDIT(BARRIERED): the table owns this value word.
     unsafe { *address = bits };
     crate::gc::runtime_write_barrier_slot(t as usize, address as usize, bits);

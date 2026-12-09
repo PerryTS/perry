@@ -185,7 +185,7 @@ pub extern "C" fn js_object_from_entries(entries_value: f64) -> f64 {
         let arr_ptr = object_from_entries_materialize_entries(entries_value);
         let length = crate::array::js_array_length(arr_ptr) as usize;
 
-        // #6943: `js_string_coerce` on an entry key allocates for every
+        // #6943: the entry key coercion (ToPropertyKey) allocates for every
         // non-heap-string shape and runs a user `toString` / `valueOf` for an
         // object key, so it can trigger a GC that **evacuates**. The result
         // object (the receiver), `val_val` (the value being written INTO it)
@@ -214,13 +214,15 @@ pub extern "C" fn js_object_from_entries(entries_value: f64) -> f64 {
             );
             let (key_val, val_val) = object_from_entries_entry_values(entry_val);
             val_handle.set_nanbox_f64(val_val);
-            let key_str = crate::builtins::js_string_coerce(key_val);
-            if key_str.is_null() {
-                continue;
-            }
-            js_object_set_field_by_name(
-                obj_handle.get_raw_mut_ptr::<ObjectHeader>(),
-                key_str,
+            // ECMA-262 20.1.2.7: each entry is CreateDataPropertyOnObject
+            // (ToPropertyKey, then CreateDataPropertyOrThrow), never [[Set]]:
+            // a `"__proto__"` key is an own data property and leaves the
+            // result's [[Prototype]] alone, a symbol key stays a symbol, and an
+            // `Object.prototype` accessor for the key does not run. That is the
+            // computed-key definition of an object literal.
+            crate::object::js_object_literal_set_computed(
+                crate::value::js_nanbox_pointer(obj_handle.get_raw_mut_ptr::<ObjectHeader>() as i64),
+                key_val,
                 val_handle.get_nanbox_f64(),
             );
         }

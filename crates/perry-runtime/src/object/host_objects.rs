@@ -30,7 +30,7 @@ type Get = extern "C" fn(u64, u64, u64) -> HostObjectResult;
 type GetOwnDescriptor = extern "C" fn(u64, u64) -> HostObjectResult;
 type OwnKeys = extern "C" fn(u64) -> HostObjectResult;
 type DefineData = extern "C" fn(u64, u64, u64, u32) -> HostObjectResult;
-thread_local! {
+crate::perry_thread_local! {
     // A process-lifetime code pointer, never a managed value or retaining edge.
     static DEFINE: std::cell::Cell<Option<Define>> = const { std::cell::Cell::new(None) };
     static GET: std::cell::Cell<Option<Get>> = const { std::cell::Cell::new(None) };
@@ -149,7 +149,8 @@ pub(crate) unsafe fn root_native_property_key<'scope>(
         let header = (bits & crate::value::POINTER_MASK) as *const crate::StringHeader;
         if !header.is_null() && crate::string::is_property_atom(header) {
             let len = (*header).byte_len as usize;
-            let bytes = std::slice::from_raw_parts(crate::string::string_data(header), len).to_vec();
+            let bytes =
+                std::slice::from_raw_parts(crate::string::string_data(header), len).to_vec();
             let owned = crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
             return scope.root_nanbox_f64(crate::value::js_nanbox_string(owned as i64));
         }
@@ -229,7 +230,8 @@ pub(crate) fn own_keys_native(receiver: f64, mode: u32) -> f64 {
         let count = crate::array::js_array_length(
             (source.get_nanbox_u64() & crate::value::POINTER_MASK) as *const crate::ArrayHeader,
         );
-        output.set_nanbox_u64(crate::value::POINTER_TAG | crate::array::js_array_alloc(count) as u64);
+        output
+            .set_nanbox_u64(crate::value::POINTER_TAG | crate::array::js_array_alloc(count) as u64);
         let key = scope.root_nanbox_u64(crate::value::TAG_UNDEFINED);
         let mut strings = std::collections::HashSet::new();
         let mut symbols = std::collections::HashSet::new();
@@ -539,8 +541,7 @@ fn native_object(receiver: *const ObjectHeader) -> Option<*const ObjectHeader> {
     }
     let object = raw as *const ObjectHeader;
     unsafe {
-        let header =
-            (raw as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
+        let header = crate::gc::header_from_trusted_user_ptr(raw as *const u8);
         if (*header).obj_type != crate::gc::GC_TYPE_OBJECT
             || ((*header).size as usize)
                 < crate::gc::GC_HEADER_SIZE + std::mem::size_of::<ObjectHeader>()
@@ -568,8 +569,7 @@ pub extern "C" fn perry_host_object_is_ordinary_v1(receiver: u64) -> bool {
         return false;
     }
     unsafe {
-        let header =
-            (raw as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
+        let header = crate::gc::header_from_trusted_user_ptr(raw as *const u8);
         if ((*header).size as usize)
             < crate::gc::GC_HEADER_SIZE + std::mem::size_of::<ObjectHeader>()
         {
@@ -610,7 +610,9 @@ pub(crate) fn get_key(target: f64, key: f64, receiver: f64) -> Option<f64> {
     let target = scope.root_nanbox_f64(target);
     let receiver = scope.root_nanbox_f64(receiver);
     let key = scope.root_nanbox_f64(key);
-    let key = unsafe { root_native_property_key(&scope, super::js_to_property_key(key.get_nanbox_f64())) };
+    let key = unsafe {
+        root_native_property_key(&scope, super::js_to_property_key(key.get_nanbox_f64()))
+    };
     let result = callback(
         target.get_nanbox_u64(),
         key.get_nanbox_u64(),
@@ -683,8 +685,7 @@ unsafe fn native_function_metadata(
         return false;
     }
     unsafe {
-        let header =
-            (raw as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
+        let header = crate::gc::header_from_trusted_user_ptr(raw as *const u8);
         if (*header).obj_type != crate::gc::GC_TYPE_CLOSURE
             || ((*header).size as usize)
                 < crate::gc::GC_HEADER_SIZE + std::mem::size_of::<crate::closure::ClosureHeader>()

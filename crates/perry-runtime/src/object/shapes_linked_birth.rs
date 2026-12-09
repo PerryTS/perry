@@ -103,6 +103,7 @@ pub(crate) unsafe fn stamp_linked_final_shape_requested(
     };
     if !crate::meta_read!(crate::meta_obj_from_kind!(obj as *mut _, proto_id)).is_null() {
         let meta = crate::meta_read!(crate::meta_obj_from_kind!(obj as *mut _, proto_id));
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).prototype) as *const u64);
         (*meta).prototype = proto_bits;
         // GC_STORE_AUDIT(BARRIERED): the meta may have promoted while the
         // holder was marked. Its prototype slot must be rewritten by minors.
@@ -131,7 +132,8 @@ pub(crate) unsafe fn declaration_parent_identity(
     }
     let pid = record.proto_id;
     let parent = if pid == PROTO_ID_DEFAULT {
-        crate::object::prototype_chain::realm_default_prototype_addr(obj as usize) as *const crate::object::ObjectHeader
+        crate::object::prototype_chain::realm_default_prototype_addr(obj as usize)
+            as *const crate::object::ObjectHeader
     } else if (PROTO_ID_CLASS..PROTO_ID_MIXED).contains(&pid) {
         let word = crate::object::class_holder_word_selected(pid as u32);
         let value = crate::JSValue::from_bits(word);

@@ -64,8 +64,7 @@ pub(crate) fn note_dead_blocks_reclaimed(blocks: u64, bytes: u64) {
     GC_STATS.with(|stats| {
         let mut stats = stats.borrow_mut();
         stats.dead_blocks_reclaimed = stats.dead_blocks_reclaimed.saturating_add(blocks);
-        stats.dead_block_bytes_reclaimed =
-            stats.dead_block_bytes_reclaimed.saturating_add(bytes);
+        stats.dead_block_bytes_reclaimed = stats.dead_block_bytes_reclaimed.saturating_add(bytes);
     });
 }
 

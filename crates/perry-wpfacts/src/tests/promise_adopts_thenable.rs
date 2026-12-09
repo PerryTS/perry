@@ -139,11 +139,24 @@ fn unknown_value_stays_open() {
 
 fn assert_method_call(site: &SiteFacts, verdict: Verdict, receivers: &[&str], target: &str) {
     assert_eq!(site.verdict, verdict, "{:?}", site.receivers);
-    assert_eq!(site.receivers.len(), receivers.len(), "{:?}", site.receivers);
+    assert_eq!(
+        site.receivers.len(),
+        receivers.len(),
+        "{:?}",
+        site.receivers
+    );
     for expected in receivers {
-        assert!(site.receivers.iter().any(|r| r == *expected), "{:?}", site.receivers);
+        assert!(
+            site.receivers.iter().any(|r| r == *expected),
+            "{:?}",
+            site.receivers
+        );
     }
-    assert!(matches!(site.targets.as_slice(), [name] if name.starts_with(target)), "{:?}", site.targets);
+    assert!(
+        matches!(site.targets.as_slice(), [name] if name.starts_with(target)),
+        "{:?}",
+        site.targets
+    );
 }
 
 #[test]
@@ -154,11 +167,22 @@ fn public_result_property_and_fulfilment_reach_separate_methods() {
         p.then((value: any) => value.m());
         p["[[PromiseResult]]"].m();
     "#);
-    let mut calls: Vec<_> = pf.sites.iter().filter(|s| s.key == "m" && s.is_call).collect();
+    let mut calls: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == "m" && s.is_call)
+        .collect();
     calls.sort_by_key(|s| s.byte_offset);
-    let [settled, property] = calls.as_slice() else { panic!("{} sites", calls.len()) };
+    let [settled, property] = calls.as_slice() else {
+        panic!("{} sites", calls.len())
+    };
     assert_method_call(settled, Verdict::T0Mono, &["t.ts:T"], "t.ts:T::m#");
-    assert_method_call(property, Verdict::T0Set, &["t.ts:U", "primitive:undefined (TypeError)"], "t.ts:U::m#");
+    assert_method_call(
+        property,
+        Verdict::T0Mono,
+        &["t.ts:U", "primitive:undefined (TypeError)"],
+        "t.ts:U::m#",
+    );
 }
 
 #[test]
@@ -167,9 +191,20 @@ fn an_explicitly_fulfilled_undefined_keeps_the_type_error_arm() {
         Promise.resolve(process.argv.length > 2 ? new T() : undefined)
             .then((value: any) => value.m());
     "#);
-    let calls: Vec<_> = pf.sites.iter().filter(|s| s.key == "m" && s.is_call).collect();
-    let [site] = calls.as_slice() else { panic!("{} sites", calls.len()) };
-    assert_method_call(site, Verdict::T0Set, &["t.ts:T", "primitive:undefined (TypeError)"], "t.ts:T::m#");
+    let calls: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == "m" && s.is_call)
+        .collect();
+    let [site] = calls.as_slice() else {
+        panic!("{} sites", calls.len())
+    };
+    assert_method_call(
+        site,
+        Verdict::T0Mono,
+        &["t.ts:T", "primitive:undefined (TypeError)"],
+        "t.ts:T::m#",
+    );
 }
 
 #[test]
@@ -178,12 +213,28 @@ fn adopting_a_proxy_reads_then_without_loading_a_public_result_property() {
         const view = new Proxy({}, { get() { return new U(); } });
         Promise.resolve(view).then((value: any) => value.seen);
     "#);
-    let calls: Vec<_> = pf.sites.iter().filter(|s| s.key == "seen" && !s.is_call).collect();
-    let [site] = calls.as_slice() else { panic!("{} sites", calls.len()) };
+    let calls: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == "seen" && !s.is_call)
+        .collect();
+    let [site] = calls.as_slice() else {
+        panic!("{} sites", calls.len())
+    };
     // Get(view, "then") returns a non-callable U. The promise fulfils
     // with the proxy itself (27.2.1.3.2), which runs the get trap at seen.
-    assert!(!site.top && site.receivers.len() == 1, "{:?} {:?}", site.verdict, site.receivers);
-    assert!(matches!(site.verdict, Verdict::ProxyTrap), "{:?} {:?}", site.verdict, site.receivers);
+    assert!(
+        !site.top && site.receivers.len() == 1,
+        "{:?} {:?}",
+        site.verdict,
+        site.receivers
+    );
+    assert!(
+        matches!(site.verdict, Verdict::ProxyTrap),
+        "{:?} {:?}",
+        site.verdict,
+        site.receivers
+    );
 }
 
 #[test]
@@ -199,10 +250,24 @@ fn an_inherited_result_spelling_is_only_an_ordinary_getter() {
         other["[[PromiseResult]]"].m();
     "#);
     let call = |key| {
-        let sites: Vec<_> = pf.sites.iter().filter(|s| s.key == key && s.is_call).collect();
+        let sites: Vec<_> = pf
+            .sites
+            .iter()
+            .filter(|s| s.key == key && s.is_call)
+            .collect();
         assert_eq!(sites.len(), 1, "{key}");
         sites[0]
     };
-    assert_method_call(call("own"), Verdict::T0Mono, &["t.ts:Holder"], "t.ts:Holder::own#");
-    assert_method_call(call("m"), Verdict::T0Set, &["t.ts:U", "primitive:undefined (TypeError)"], "t.ts:U::m#");
+    assert_method_call(
+        call("own"),
+        Verdict::T0Mono,
+        &["t.ts:Holder"],
+        "t.ts:Holder::own#",
+    );
+    assert_method_call(
+        call("m"),
+        Verdict::T0Mono,
+        &["t.ts:U", "primitive:undefined (TypeError)"],
+        "t.ts:U::m#",
+    );
 }

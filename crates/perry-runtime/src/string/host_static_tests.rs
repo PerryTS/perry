@@ -18,6 +18,9 @@ fn image_and_empty_strings_are_static_everything_else_is_not() {
     assert_eq!(perry_host_string_is_static_v1(1.5f64.to_bits()), 0);
     let sym = crate::symbol::js_symbol_well_known_iterator().to_bits();
     assert_eq!(perry_host_string_is_static_v1(sym), 0);
-    assert_eq!(perry_host_string_is_static_v1(STRING_TAG | (0x1234_5678_9abc & POINTER_MASK)), 0);
+    assert_eq!(
+        perry_host_string_is_static_v1(STRING_TAG | (0x1234_5678_9abc & POINTER_MASK)),
+        0
+    );
     assert_eq!(perry_host_string_is_static_v1(STRING_TAG), 0);
 }

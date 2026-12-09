@@ -373,6 +373,7 @@ pub(crate) fn lower_new_member_native(
                     args: Vec::new(),
                     type_args: Vec::new(),
                     byte_offset: new_byte_offset,
+                    callee_text: None,
                 });
                 return Ok(Some(Expr::Sequence(exprs)));
             }
@@ -469,7 +470,11 @@ pub(crate) fn lower_new_member_native(
             }
             let events_alias = ctx.lookup_builtin_module_alias(module_alias) == Some("events");
             if prop_ident.sym == "EventEmitter"
-                && (events_alias || matches!(ctx.lookup_native_module(module_alias), Some(("events" | "node:events", _))))
+                && (events_alias
+                    || matches!(
+                        ctx.lookup_native_module(module_alias),
+                        Some(("events" | "node:events", _))
+                    ))
             {
                 return lower_module_export_new(ctx, new_expr, "events", "EventEmitter").map(Some);
             }

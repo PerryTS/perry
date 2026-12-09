@@ -160,11 +160,14 @@ pub(crate) fn factory_function_with_capture(
     let proto = scope.root_nanbox_u64(function_proto);
     let capture = capture.map(|v| scope.root_nanbox_u64(v));
     let function = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
-        info, u32::from(capture.is_some()),
+        info,
+        u32::from(capture.is_some()),
     ));
     if let Some(value) = capture {
         crate::closure::js_closure_set_capture_bits(
-            function.get_raw_mut_ptr(), 0, value.get_nanbox_u64(),
+            function.get_raw_mut_ptr(),
+            0,
+            value.get_nanbox_u64(),
         );
     }
     let raw = || function.get_raw_mut_ptr::<ClosureHeader>();
@@ -663,9 +666,7 @@ pub(crate) fn creation_realm_object_prototype(owner: usize) -> Option<usize> {
 
 #[inline(never)]
 fn creation_realm_object_prototype_called(owner: usize) -> Option<usize> {
-    if owner == 0
-        || PROTOTYPE_PROVIDER.load(Ordering::Acquire).is_null()
-    {
+    if owner == 0 || PROTOTYPE_PROVIDER.load(Ordering::Acquire).is_null() {
         return None;
     }
     let value = intrinsic_default_prototype(crate::value::js_nanbox_pointer(owner as i64), 0)?;

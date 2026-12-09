@@ -1189,6 +1189,7 @@ mod elision_tests {
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }));
         assert_eq!(arguments_elision(&params(false), &body), None);
         // Identity escapes.
@@ -1210,6 +1211,7 @@ mod elision_tests {
             type_args: Vec::new(),
             byte_offset: 0,
             byte_end: 0,
+            callee_text: None,
         }
     }
 
@@ -1270,6 +1272,7 @@ mod elision_tests {
                     type_args: Vec::new(),
                     byte_offset: 0,
                     byte_end: 0,
+                    callee_text: None,
                 }),
                 0,
             )],
@@ -1307,7 +1310,8 @@ mod elision_tests {
         );
         // `var a = 5` re-declaring the parameter reuses its id.
         assert_eq!(
-            with(Stmt::Let { lexical: false,
+            with(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: A,
                 name: "a".to_string(),

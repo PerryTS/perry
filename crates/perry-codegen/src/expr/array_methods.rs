@@ -291,13 +291,6 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let result = blk.call(I64, "js_path_normalize", &[(I64, &p_handle)]);
             Ok(nanbox_string_inline(blk, &result))
         }
-        Expr::PathResolve(p) => {
-            let p_box = lower_expr(ctx, p)?;
-            let blk = ctx.block();
-            let p_handle = blk.call(I64, "js_path_arg_header", &[(DOUBLE, &p_box)]);
-            let result = blk.call(I64, "js_path_resolve", &[(I64, &p_handle)]);
-            Ok(nanbox_string_inline(blk, &result))
-        }
         Expr::ObjectCreate(p, props) => {
             // Object model step 1: a `const a = Object.create(P)` family's birth.
             if let Some(add) = crate::layout_desc::create_families::create_site(ctx, expr) {

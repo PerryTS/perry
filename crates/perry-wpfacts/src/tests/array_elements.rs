@@ -138,10 +138,11 @@ fn a_method_call_on_an_element_of_a_vector_of_vectors_is_proven() {
         console.log(words.at(0));"
     ));
     // `r.at(i)` may read a hole of the store (`holds_or_hole`): the call
-    // is proven over M and the throwing `undefined` arm, a set of two.
+    // is proven over M and the throwing `undefined` arm; the TypeError arm is
+    // no object receiver, so one object receiver: T0Mono.
     holds_or_hole(&pf, "hit", &["M"]);
     for s in sites(&pf, "hit") {
-        assert_eq!(s.verdict, Verdict::T0Set, "{}", pf.dump_text());
+        assert_eq!(s.verdict, Verdict::T0Mono, "{}", pf.dump_text());
     }
     holds_or_hole(&pf, "p", &["M"]);
     let m = tmpl(&pf, "M");

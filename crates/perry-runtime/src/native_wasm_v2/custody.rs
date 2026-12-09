@@ -25,9 +25,9 @@ struct Frame {
     token: u64,
     roots: Vec<RootWord>,
 }
-thread_local! {
-    static NEXT:Cell<u64>=const {Cell::new(1)};
-    static FRAMES:RefCell<Vec<Frame>>=const {RefCell::new(Vec::new())};
+crate::perry_thread_local! {
+    static NEXT: Cell<u64> = const { Cell::new(1) };
+    static FRAMES: RefCell<Vec<Frame>> = const { RefCell::new(Vec::new()) };
 }
 unsafe fn incoming(pointer: *const RootWord, count: usize) -> Vec<RootWord> {
     assert!(crate::gc::host_active());
@@ -40,13 +40,12 @@ unsafe fn incoming(pointer: *const RootWord, count: usize) -> Vec<RootWord> {
     for word in roots {
         assert_eq!(word.reserved, 0);
         match word.kind {
-            1 => crate::gc::runtime_write_barrier_root_nanbox(word.bits),
+            1 => {}
             2 => {
                 assert!(
                     crate::gc::host_owns_payload(word.bits as usize),
                     "native Wasm context must be exactly owned"
                 );
-                crate::gc::runtime_write_barrier_root_raw_ptr(word.bits as *const u8);
             }
             _ => panic!("invalid typed Wasm root kind"),
         }
@@ -129,7 +128,6 @@ pub(crate) fn retain_superseded(bits: u64) -> bool {
         let Some(outermost) = frames.first_mut() else {
             return false;
         };
-        crate::gc::runtime_write_barrier_root_nanbox(bits);
         outermost.roots.push(RootWord {
             kind: 1,
             reserved: 0,

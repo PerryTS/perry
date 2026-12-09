@@ -223,27 +223,36 @@ pub(crate) const ASYNC_RESOURCE_CLASS_ID: u32 = crate::native_class_ids::ASYNC_R
 /// next one after the `perry/tui` family's `0x240B..=0x2410`).
 pub(crate) const ASYNC_HOOK_CLASS_ID: u32 = crate::native_class_ids::ASYNC_HOOK;
 
+// R-ASYNCRES (node lib/async_hooks.js): `runInAsyncScope(fn, thisArg, ...args)`
+// is `ReflectApply(fn, thisArg, args)` between the before/after hooks, which
+// get only numeric ids; it returns fn's result (undefined when the receiver
+// is no AsyncResource: `js_async_resource_run_in_async_scope` returns before
+// the call). `asyncId` / `triggerAsyncId` read the receiver's ids (a Number,
+// undefined on another object); `emitDestroy` hands the destroy hooks the id
+// and returns `this`. `bind` reads `this.runInAsyncScope` when the bound
+// function runs (`bind_deferred_receiver`), which no declaration says: it
+// stays undeclared, as the static `AsyncResource.bind` does.
 pub(crate) fn install_async_resource_prototype(
     proto: &mut crate::native_payload::PayloadPrototype,
 ) {
     proto.method(
         "runInAsyncScope",
-        crate::fn_info!(#[realm("node:async_hooks.AsyncResource.prototype.runInAsyncScope")] export crate::async_hooks::resource_methods::async_resource_run_thunk, 3; with_rest(2), with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
+        crate::fn_info!(#[realm("node:async_hooks.AsyncResource.prototype.runInAsyncScope", effects = { calls(arg(0), this = arg(1), args = [rest(2)]); returns(returned(0) | prim(undefined)) })] export crate::async_hooks::resource_methods::async_resource_run_thunk, 3; with_rest(2), with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
         2,
     );
     proto.method(
         "emitDestroy",
-        crate::fn_info!(#[realm("node:async_hooks.AsyncResource.prototype.emitDestroy")] export crate::async_hooks::resource_methods::async_resource_destroy_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+        crate::fn_info!(#[realm("node:async_hooks.AsyncResource.prototype.emitDestroy", effects = { returns(this) })] export crate::async_hooks::resource_methods::async_resource_destroy_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
         0,
     );
     proto.method(
         "asyncId",
-        crate::fn_info!(#[realm("node:async_hooks.AsyncResource.prototype.asyncId")] export crate::async_hooks::resource_methods::async_resource_id_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+        crate::fn_info!(#[realm("node:async_hooks.AsyncResource.prototype.asyncId", effects = { returns(prim(num | undefined)) })] export crate::async_hooks::resource_methods::async_resource_id_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
         0,
     );
     proto.method(
         "triggerAsyncId",
-        crate::fn_info!(#[realm("node:async_hooks.AsyncResource.prototype.triggerAsyncId")] export crate::async_hooks::resource_methods::async_resource_trigger_id_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+        crate::fn_info!(#[realm("node:async_hooks.AsyncResource.prototype.triggerAsyncId", effects = { returns(prim(num | undefined)) })] export crate::async_hooks::resource_methods::async_resource_trigger_id_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
         0,
     );
     proto.method(
@@ -395,7 +404,6 @@ pub extern "C" fn js_async_hooks_execution_async_resource() -> f64 {
     let obj = crate::object::js_object_alloc(0, 0);
     let value = crate::value::js_nanbox_pointer(obj as i64);
     TOP_LEVEL_RESOURCE.store(value.to_bits(), Ordering::Release);
-    crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     value
 }
 
@@ -485,7 +493,6 @@ pub fn js_async_hooks_async_wrap_providers() -> f64 {
     let value = crate::value::js_nanbox_pointer(obj as i64);
     let value = crate::object::js_object_freeze(value);
     ASYNC_WRAP_PROVIDERS.store(value.to_bits(), Ordering::Release);
-    crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     value
 }
 
@@ -1155,13 +1162,7 @@ fn before_with_kind(async_id: u64, trigger_async_id: u64, is_promise: bool, reso
         ));
     });
     CURRENT_EXECUTION_ID.with(|c| c.set(async_id));
-    if resource_state::get(async_id).is_some() {
-        crate::gc::runtime_write_barrier_root_nanbox(POINTER_TAG | async_id);
-    }
     CURRENT_EXECUTION_RESOURCE.with(|c| c.set(resource));
-    if JSValue::from_bits(resource).is_pointer() {
-        crate::gc::runtime_write_barrier_root_nanbox(resource);
-    }
     CURRENT_TRIGGER_ID.with(|c| c.set(trigger_async_id));
     // The public id is fixed now: a hook may collect, and the id it reports
     // must not be re-derived from the token afterwards.
@@ -1371,6 +1372,10 @@ pub fn drain_gc_destroy_queue() -> i32 {
     count
 }
 
+// R-ASYNCRES: `new AsyncResource(type, options)` (node lib/async_hooks.js): reads
+// options.triggerAsyncId and options.requireManualDestroy, makes an instance of the
+// canonical prototype and hands it to every enabled hook init (`async_resource`).
+crate::realm_decl! { "node:async_hooks.AsyncResource", effects = { reads(field(arg(1), triggerAsyncId)); reads(field(arg(1), requireManualDestroy)); stores(fresh); async_resource(result); returns(fresh("node:async_hooks.AsyncResource.prototype")) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_async_resource_new(type_value: f64, options: f64) -> f64 {
     new_async_resource_with_public_value(type_value, options, None)

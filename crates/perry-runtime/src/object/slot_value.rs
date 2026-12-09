@@ -16,7 +16,11 @@ pub trait LayoutKey: super::runtime_layouts::key_seal::Sealed {
 
 /// Initialize a key on a live object born on its declaring layout.
 pub(crate) unsafe fn init_key<K: LayoutKey>(object: *mut super::ObjectHeader, value: K::Value) {
-    super::js_object_set_field(object, K::SLOT, crate::JSValue::from_bits(value.bits().to_bits()));
+    super::js_object_set_field(
+        object,
+        K::SLOT,
+        crate::JSValue::from_bits(value.bits().to_bits()),
+    );
 }
 
 /// A value of a declared slot type, as the NaN-boxed word stored.
@@ -49,7 +53,9 @@ pub enum Never {}
 pub struct Arg<const N: usize>(f64);
 /// The named property of a constructor argument.
 pub struct ArgumentProperty<const N: usize, K>(f64, std::marker::PhantomData<K>);
-pub trait ArgumentKey { const NAME: &'static [u8]; }
+pub trait ArgumentKey {
+    const NAME: &'static [u8];
+}
 
 impl<const N: usize, K: ArgumentKey> ArgumentProperty<N, K> {
     pub(crate) fn read(scope: &crate::gc::RuntimeHandleScope, arg: f64) -> Self {
@@ -57,11 +63,16 @@ impl<const N: usize, K: ArgumentKey> ArgumentProperty<N, K> {
         let key = crate::string::intern_ascii_literal(K::NAME);
         let key = crate::value::nanbox_string_key(key);
         let target = target.get_nanbox_f64();
-        Self(crate::proxy::js_reflect_get(target, key, target), std::marker::PhantomData)
+        Self(
+            crate::proxy::js_reflect_get(target, key, target),
+            std::marker::PhantomData,
+        )
     }
 }
 impl<const N: usize, K> SlotValue for ArgumentProperty<N, K> {
-    fn bits(self) -> f64 { self.0 }
+    fn bits(self) -> f64 {
+        self.0
+    }
 }
 
 /// A Get of a runtime symbol on a constructor's live prototype. The atom
@@ -73,14 +84,19 @@ impl<const INDEX: u32> PrototypeSymbol<INDEX> {
         let scope = crate::gc::RuntimeHandleScope::new();
         let prototype = scope.root_nanbox_f64(prototype);
         let key = super::runtime_layouts::symbol_value_at::<INDEX>();
-        Self(crate::object::native_module::constructor_shapes::capture_property_get(
-            prototype.get_nanbox_f64(), key,
-        ))
+        Self(
+            crate::object::native_module::constructor_shapes::capture_property_get(
+                prototype.get_nanbox_f64(),
+                key,
+            ),
+        )
     }
 }
 
 impl<const INDEX: u32> SlotValue for PrototypeSymbol<INDEX> {
-    fn bits(self) -> f64 { self.0 }
+    fn bits(self) -> f64 {
+        self.0
+    }
 }
 
 /// `fresh(..)` / `born(..)`: an object the runtime made for the slot;

@@ -8,12 +8,19 @@ fn off_host_the_default_link_is_the_thread_pair() {
         .stack_size(16 << 20)
         .spawn(|| {
             let (_, proto) = crate::object::ensure_object_intrinsics();
-            let object = crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64).to_bits();
+            let object =
+                crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64)
+                    .to_bits();
             assert_eq!(
-                crate::object::prototype_chain::realm_default_prototype_addr((object & crate::value::POINTER_MASK) as usize),
+                crate::object::prototype_chain::realm_default_prototype_addr(
+                    (object & crate::value::POINTER_MASK) as usize
+                ),
                 proto as usize
             );
-            assert_eq!(crate::object::js_object_get_prototype_of(f64::from_bits(object)).to_bits(), crate::value::js_nanbox_pointer(proto as i64).to_bits());
+            assert_eq!(
+                crate::object::js_object_get_prototype_of(f64::from_bits(object)).to_bits(),
+                crate::value::js_nanbox_pointer(proto as i64).to_bits()
+            );
         })
         .unwrap()
         .join()
@@ -34,7 +41,8 @@ mod host {
     /// Calls into the test host's realm provider (every kind).
     static PROVIDER_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     /// Of those, calls for a `%Object.prototype%` (kind 0).
-    static OBJECT_KIND_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static OBJECT_KIND_CALLS: std::sync::atomic::AtomicUsize =
+        std::sync::atomic::AtomicUsize::new(0);
     fn provider_calls() -> usize {
         PROVIDER_CALLS.load(std::sync::atomic::Ordering::SeqCst)
     }
@@ -54,7 +62,11 @@ mod host {
                 _ => TAG_UNDEFINED,
             }
         });
-        HostObjectResult { status: 0, reserved: 0, bits }
+        HostObjectResult {
+            status: 0,
+            reserved: 0,
+            bits,
+        }
     }
 
     fn object(parent: u64) -> u64 {
@@ -101,14 +113,19 @@ mod host {
         let function_proto = scope.root_nanbox_u64(object(object_proto.get_nanbox_u64()));
         // %Array.prototype% is an Array exotic, as in a real realm.
         let array_raw = crate::array::js_array_alloc(0);
-        crate::object::prototype_chain::object_set_static_prototype(array_raw as usize, object_proto.get_nanbox_u64());
-        let array_proto = scope.root_nanbox_u64(crate::value::js_nanbox_pointer(array_raw as i64).to_bits());
-        let result = super::super::global_this::host_core_intrinsics::perry_host_core_constructor_new_v1(
-            0,
+        crate::object::prototype_chain::object_set_static_prototype(
+            array_raw as usize,
             object_proto.get_nanbox_u64(),
-            function_proto.get_nanbox_u64(),
-            array_proto.get_nanbox_u64(),
         );
+        let array_proto =
+            scope.root_nanbox_u64(crate::value::js_nanbox_pointer(array_raw as i64).to_bits());
+        let result =
+            super::super::global_this::host_core_intrinsics::perry_host_core_constructor_new_v1(
+                0,
+                object_proto.get_nanbox_u64(),
+                function_proto.get_nanbox_u64(),
+                array_proto.get_nanbox_u64(),
+            );
         assert_eq!(result.status, 0, "realm {index} %Object%");
         let ctor = scope.root_nanbox_u64(result.bits);
         crate::object::js_object_set_field_by_name(
@@ -135,15 +152,24 @@ mod host {
             }
         };
         expect("getPrototypeOf", proto_of(value) == object_proto);
-        expect("Reflect.get inherited member", get(value, "realmMark") == (realm as f64).to_bits());
-        expect("get by name inherited member", get_by_name(value, "realmMark") == (realm as f64).to_bits());
+        expect(
+            "Reflect.get inherited member",
+            get(value, "realmMark") == (realm as f64).to_bits(),
+        );
+        expect(
+            "get by name inherited member",
+            get_by_name(value, "realmMark") == (realm as f64).to_bits(),
+        );
         expect("in", has(value, "realmMark"));
         expect("constructor", get(value, "constructor") == ctor);
         let instance = crate::object::instanceof::js_instanceof_dynamic(
             f64::from_bits(value),
             f64::from_bits(ctor),
         );
-        expect("instanceof %Object%", instance.to_bits() == crate::value::JSValue::bool(true).bits());
+        expect(
+            "instanceof %Object%",
+            instance.to_bits() == crate::value::JSValue::bool(true).bits(),
+        );
     }
 
     extern "C" fn plain_function(
@@ -164,10 +190,14 @@ mod host {
         })
         .map(|_| ())
         .map_err(|thrown| {
-            let err = crate::value::js_nanbox_get_pointer(thrown) as *const crate::error::ErrorHeader;
+            let err =
+                crate::value::js_nanbox_get_pointer(thrown) as *const crate::error::ErrorHeader;
             let message = unsafe { (*err).message };
             let bytes = unsafe {
-                std::slice::from_raw_parts(crate::string::string_data(message), (*message).byte_len as usize)
+                std::slice::from_raw_parts(
+                    crate::string::string_data(message),
+                    (*message).byte_len as usize,
+                )
             };
             String::from_utf8_lossy(bytes).into_owned()
         })
@@ -176,17 +206,31 @@ mod host {
     /// The program's births in the entered realm: literals (`{}`, `{a}` on one
     /// literal shape shared by every realm), `new Object()`, `Object()`,
     /// `JSON.parse("{}")`.
-    fn births(realm: u32, scope: &crate::gc::RuntimeHandleScope) -> Vec<(String, crate::gc::RuntimeHandle)> {
+    fn births(
+        realm: u32,
+        scope: &crate::gc::RuntimeHandleScope,
+    ) -> Vec<(String, crate::gc::RuntimeHandle)> {
         crate::gc::enter_test_realm(realm);
         let ctor = REALMS.with(|r| r.borrow()[realm as usize - 1].3);
         let empty = || crate::value::js_nanbox_pointer(crate::array::js_array_alloc(0) as i64);
         let text = crate::string::js_string_from_bytes(b"{}".as_ptr(), 2);
         let born: Vec<(&str, u64)> = vec![
-            ("js_object_alloc", boxed(crate::object::js_object_alloc(0, 0))),
-            ("js_object_alloc_plain", boxed(crate::object::js_object_alloc_plain(2))),
+            (
+                "js_object_alloc",
+                boxed(crate::object::js_object_alloc(0, 0)),
+            ),
+            (
+                "js_object_alloc_plain",
+                boxed(crate::object::js_object_alloc_plain(2)),
+            ),
             (
                 "js_object_alloc_with_shape",
-                boxed(crate::object::js_object_alloc_with_shape(0x0B7E_A101, 1, b"a\0".as_ptr(), 2)),
+                boxed(crate::object::js_object_alloc_with_shape(
+                    0x0B7E_A101,
+                    1,
+                    b"a\0".as_ptr(),
+                    2,
+                )),
             ),
             (
                 "new Object()",
@@ -206,10 +250,18 @@ mod host {
                 )
                 .to_bits(),
             ),
-            ("JSON.parse", unsafe { crate::json::js_json_parse(text) }.bits()),
+            (
+                "JSON.parse",
+                unsafe { crate::json::js_json_parse(text) }.bits(),
+            ),
         ];
         born.into_iter()
-            .map(|(label, value)| (format!("realm {realm} {label}"), scope.root_nanbox_u64(value)))
+            .map(|(label, value)| {
+                (
+                    format!("realm {realm} {label}"),
+                    scope.root_nanbox_u64(value),
+                )
+            })
             .collect()
     }
 
@@ -220,7 +272,12 @@ mod host {
     ) {
         for (realm, list) in objects {
             for (label, value) in list {
-                check_ordinary(&format!("{stage}: {label}"), value.get_nanbox_u64(), *realm, failures);
+                check_ordinary(
+                    &format!("{stage}: {label}"),
+                    value.get_nanbox_u64(),
+                    *realm,
+                    failures,
+                );
             }
         }
     }
@@ -249,7 +306,9 @@ mod host {
         let proto = crate::object::class_registry::class_decl_prototype_value(cid).to_bits();
         let object_proto = REALMS.with(|r| r.borrow()[realm as usize - 1].0);
         if proto_of(proto) != object_proto {
-            failures.push(format!("{stage}: class {cid:#x} prototype parent is not realm {realm} %Object.prototype%"));
+            failures.push(format!(
+                "{stage}: class {cid:#x} prototype parent is not realm {realm} %Object.prototype%"
+            ));
         }
     }
 
@@ -264,7 +323,9 @@ mod host {
             && proto_of(result.bits) == TAG_NULL
             && !has(result.bits, "realmMark");
         if !ok {
-            failures.push(format!("{stage}: null-proto ordinary birth reports a prototype"));
+            failures.push(format!(
+                "{stage}: null-proto ordinary birth reports a prototype"
+            ));
         }
     }
 

@@ -39,9 +39,8 @@ const P: &str = "const EventEmitter = require(\"node:events\");\n\
 /// precision gap of instances of a constructor function, not of `inherits`.)
 #[test]
 fn emit_through_an_inherited_emitter_calls_the_listener() {
-    let src = format!(
-        "{P}s.on(\"x\", (a: any) => {{ console.log(new R(a).v); }});\ns.emit(\"x\", 7);\n"
-    );
+    let src =
+        format!("{P}s.on(\"x\", (a: any) => {{ console.log(new R(a).v); }});\ns.emit(\"x\", 7);\n");
     let stops = stop_blocks(&src);
     assert!(stops.is_empty(), "{stops:#?}");
     let pf = program(&src);

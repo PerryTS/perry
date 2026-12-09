@@ -359,7 +359,8 @@ pub(super) fn lower_nested_fn_decl(
         is_generator: fn_decl.function.is_generator,
         is_strict,
     };
-    result.push(Stmt::Let { lexical: false,
+    result.push(Stmt::Let {
+        lexical: false,
         byte_offset: fn_decl.function.span.lo.0,
         id: local_id,
         name: func_name,

@@ -216,7 +216,8 @@ const SUM: u32 = 2;
 const I: u32 = 3;
 
 fn let_stmt(id: u32, name: &str, ty: Type, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -418,6 +419,7 @@ fn a_call_in_the_body_keeps_the_back_edge_poll() {
                 args: vec![Expr::Number(1.0)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             })],
         ),
     );

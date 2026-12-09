@@ -79,7 +79,10 @@ fn gs2_spelled_global_behind_typeof_function_is_dropped() {
          const h = g[\"on\" + ty];\n\
          if (typeof h === \"function\") h.call(g, q);\nq.m();\n"
     );
-    assert!(mono(&calls(&src, "m")), "the global object is not \"function\"");
+    assert!(
+        mono(&calls(&src, "m")),
+        "the global object is not \"function\""
+    );
 }
 
 /// KEEP: a fully unknown key reads every own field of the global object.

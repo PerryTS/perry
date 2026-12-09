@@ -50,7 +50,8 @@ fn sum_function() -> Function {
         params: vec![param(ARR, "a"), param(N, "n")],
         return_type: Type::Number,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: S,
                 name: "s".to_string(),
@@ -59,7 +60,8 @@ fn sum_function() -> Function {
                 init: Some(Expr::Integer(0)),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let { lexical: false,
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: I,
                     name: "i".to_string(),
@@ -110,7 +112,8 @@ fn module_with_len(name: &str, len: Expr) -> Module {
     let mut module = Module::new(name);
     module.functions.push(sum_function());
     module.init = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "a".to_string(),
@@ -127,6 +130,7 @@ fn module_with_len(name: &str, len: Expr) -> Module {
             args: vec![Expr::LocalGet(1), Expr::Integer(1 << 20)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ];
     module

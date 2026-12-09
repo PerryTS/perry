@@ -350,12 +350,29 @@ unsafe fn uint8_set(addr: usize, index: usize, value: u8) {
     );
 }
 
-unsafe fn uint8_alloc_like(source_addr: usize, len: usize) -> *mut crate::buffer::BufferHeader {
+/// The species default for `map` and `filter`: a `Buffer` stays a `Buffer`.
+unsafe fn uint8_alloc_keep_brand(
+    source_addr: usize,
+    len: usize,
+) -> *mut crate::buffer::BufferHeader {
     let brand = if crate::buffer::is_uint8array_buffer(source_addr) {
         crate::buffer::bytes::Brand::Uint8Array
     } else {
         crate::buffer::bytes::Brand::Buffer
     };
+    uint8_alloc(brand, len)
+}
+
+/// TypedArrayCreateSameType (`with`, `toReversed`, `toSorted`) builds the
+/// intrinsic `Uint8Array`, even from a `Buffer` receiver (#16110).
+unsafe fn uint8_alloc_same_type(len: usize) -> *mut crate::buffer::BufferHeader {
+    uint8_alloc(crate::buffer::bytes::Brand::Uint8Array, len)
+}
+
+unsafe fn uint8_alloc(
+    brand: crate::buffer::bytes::Brand,
+    len: usize,
+) -> *mut crate::buffer::BufferHeader {
     let (value, pin) =
         crate::buffer::bytes::new_bytes(brand, len, crate::buffer::bytes::Init::Uninit);
     drop(pin);
@@ -433,7 +450,7 @@ unsafe fn uint8_species_slice(
 
 unsafe fn uint8_copy_to_new(source_addr: usize) -> *mut crate::buffer::BufferHeader {
     let len = uint8_len(source_addr);
-    let out = uint8_alloc_like(source_addr, len);
+    let out = uint8_alloc_same_type(len);
     for i in 0..len {
         uint8_set(out as usize, i, uint8_get(source_addr, i));
     }
@@ -516,6 +533,9 @@ fn uint8_from_index(args: &[f64], len: usize) -> usize {
     }
 }
 
+/// `%TypedArray%.prototype.lastIndexOf` steps 5-8: an ABSENT `fromIndex`
+/// starts at the last element; a present one is ToIntegerOrInfinity, so an
+/// explicit `undefined` or `NaN` is index 0.
 fn uint8_last_from_index(args: &[f64], len: usize) -> Option<usize> {
     if len == 0 {
         return None;
@@ -523,10 +543,6 @@ fn uint8_last_from_index(args: &[f64], len: usize) -> Option<usize> {
     let Some(value) = args.get(1).copied() else {
         return Some(len - 1);
     };
-    let js_value = crate::value::JSValue::from_bits(value.to_bits());
-    if is_undefined_arg(value) || (js_value.is_number() && js_value.to_number().is_nan()) {
-        return Some(len - 1);
-    }
     let n = to_integer_or_infinity(value);
     if n == f64::NEG_INFINITY {
         return None;
@@ -543,48 +559,63 @@ fn uint8_last_from_index(args: &[f64], len: usize) -> Option<usize> {
     (index >= 0).then_some(index as usize)
 }
 
-unsafe fn uint8_index_of(addr: usize, args: &[f64]) -> f64 {
+/// `indexOf` / `includes` scan range `(start, end, len)`.
+/// ToIntegerOrInfinity(fromIndex) runs before any needle comparison, so a
+/// `valueOf` on the offset runs even when no byte can match. That `valueOf`
+/// can shrink or detach the buffer: `end` is the length after it, while
+/// `len` stays the length read first, which bounds the spec's loop.
+unsafe fn uint8_forward_range(addr: usize, args: &[f64]) -> Option<(usize, usize, usize)> {
     let len = uint8_len(addr);
-    let needle = match args.first().copied().and_then(uint8_search_needle) {
-        Some(needle) => needle,
-        None => return -1.0,
-    };
-    for i in uint8_from_index(args, len)..len {
-        if uint8_get(addr, i) == needle {
-            return i as f64;
-        }
+    if len == 0 {
+        return None;
     }
-    -1.0
+    let start = uint8_from_index(args, len);
+    Some((start, len.min(uint8_len(addr)), len))
+}
+
+unsafe fn uint8_index_of(addr: usize, args: &[f64]) -> f64 {
+    // An index past `end` fails HasProperty, so it never matches.
+    let Some((start, end, _)) = uint8_forward_range(addr, args) else {
+        return -1.0;
+    };
+    let Some(needle) = args.first().copied().and_then(uint8_search_needle) else {
+        return -1.0;
+    };
+    (start..end)
+        .find(|&i| uint8_get(addr, i) == needle)
+        .map_or(-1.0, |i| i as f64)
 }
 
 unsafe fn uint8_last_index_of(addr: usize, args: &[f64]) -> f64 {
-    let needle = match args.first().copied().and_then(uint8_search_needle) {
-        Some(needle) => needle,
-        None => return -1.0,
-    };
+    // `uint8_last_from_index` short-circuits on `len == 0` and converts
+    // `fromIndex` before the needle is checked; the scan starts below the
+    // length that conversion may have shrunk.
     let Some(start) = uint8_last_from_index(args, uint8_len(addr)) else {
         return -1.0;
     };
-    for i in (0..=start).rev() {
-        if uint8_get(addr, i) == needle {
-            return i as f64;
-        }
-    }
-    -1.0
+    let Some(needle) = args.first().copied().and_then(uint8_search_needle) else {
+        return -1.0;
+    };
+    let Some(last) = uint8_len(addr).checked_sub(1) else {
+        return -1.0;
+    };
+    (0..=start.min(last))
+        .rev()
+        .find(|&i| uint8_get(addr, i) == needle)
+        .map_or(-1.0, |i| i as f64)
 }
 
 unsafe fn uint8_includes(addr: usize, args: &[f64]) -> f64 {
-    let len = uint8_len(addr);
-    let needle = match args.first().copied().and_then(uint8_search_needle) {
-        Some(needle) => needle,
-        None => return bool_value(false),
+    let Some((start, end, len)) = uint8_forward_range(addr, args) else {
+        return bool_value(false);
     };
-    for i in uint8_from_index(args, len)..len {
-        if uint8_get(addr, i) == needle {
-            return bool_value(true);
-        }
-    }
-    bool_value(false)
+    let Some(needle) = args.first().copied().and_then(uint8_search_needle) else {
+        // `includes` reads with [[Get]], so an index the buffer lost reads
+        // `undefined` and matches an `undefined` needle.
+        let undefined_needle = args.first().is_none_or(|&v| is_undefined_arg(v));
+        return bool_value(undefined_needle && start.max(end) < len);
+    };
+    bool_value((start..end).any(|i| uint8_get(addr, i) == needle))
 }
 
 /// `%TypedArray%.prototype.toString` of a plain `Uint8Array` (brand
@@ -978,12 +1009,13 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
                 }
                 return Some(made.get_nanbox_f64());
             }
-            // `uint8_alloc_like` allocates, so the receiver read is
+            // `uint8_alloc_keep_brand` allocates, so the receiver read is
             // sequenced AFTER it.
             // Keep the fresh output live while the callback can run a full
             // mark-sweep. Unlike a copying minor, the full collector can
             // reclaim an old-arena Buffer that exists only in a Rust local.
-            let out = RootedUint8Buffer::new(&scope, uint8_alloc_like(recv.live().0, len) as usize);
+            let out =
+                RootedUint8Buffer::new(&scope, uint8_alloc_keep_brand(recv.live().0, len) as usize);
             let (addr, receiver) = recv.live();
             let out_addr = out.live().0;
             for i in 0..len {
@@ -1023,7 +1055,7 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
                 }
                 return Some(made.get_nanbox_f64());
             }
-            let out = uint8_alloc_like(recv.live().0, kept.len());
+            let out = uint8_alloc_keep_brand(recv.live().0, kept.len());
             for (i, value) in kept.into_iter().enumerate() {
                 uint8_set(out as usize, i, value);
             }
@@ -1214,7 +1246,7 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
             }
         }
         "toReversed" => {
-            let out = uint8_alloc_like(recv.live().0, len);
+            let out = uint8_alloc_same_type(len);
             let (addr, _) = recv.live();
             for i in 0..len {
                 uint8_set(out as usize, i, uint8_get(addr, len - 1 - i));
@@ -1230,7 +1262,7 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
             let Some(index) = index.filter(|&i| i < uint8_len(recv.live().0)) else {
                 crate::typedarray_hook_slots::throw_range_error(b"Invalid typed array index");
             };
-            let out = uint8_alloc_like(recv.live().0, len);
+            let out = uint8_alloc_same_type(len);
             let (addr, _) = recv.live();
             let live_len = uint8_len(addr);
             for i in 0..len {

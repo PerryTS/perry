@@ -15,7 +15,7 @@ use crate::closure::JsFunctionInfo;
 /// their `supportedLocalesOf`, prototype methods and getters, and the
 /// per-instance (bound) methods.
 #[rustfmt::skip]
-pub(crate) fn infos() -> [*const JsFunctionInfo; 93] {
+pub(crate) fn infos() -> [*const JsFunctionInfo; 83] {
     let [format, to_parts, resolved] = super::duration_format::instance_methods();
     [
         crate::fn_info!(import crate::intl::number_format::number_format_bound_format_thunk, 1; with_declared(1)),
@@ -73,16 +73,6 @@ pub(crate) fn infos() -> [*const JsFunctionInfo; 93] {
         crate::fn_info!(import crate::intl::supported_locales_of_thunk, 1; with_rest(0)),
         crate::fn_info!(import crate::intl::list_relative_plural::plural_rules_bound_select_thunk, 1; with_declared(1)),
         crate::fn_info!(import crate::intl::list_relative_plural::plural_rules_bound_resolved_options_thunk, 0; with_declared(0)),
-        crate::fn_info!(import crate::intl::locale::locale_bound_to_string, 0; with_declared(0)),
-        crate::fn_info!(import crate::intl::locale::locale_bound_maximize, 0; with_declared(0)),
-        crate::fn_info!(import crate::intl::locale::locale_bound_minimize, 0; with_declared(0)),
-        crate::fn_info!(import crate::intl::locale::locale_bound_get_calendars, 0; with_declared(0)),
-        crate::fn_info!(import crate::intl::locale::locale_bound_get_collations, 0; with_declared(0)),
-        crate::fn_info!(import crate::intl::locale::locale_bound_get_hour_cycles, 0; with_declared(0)),
-        crate::fn_info!(import crate::intl::locale::locale_bound_get_numbering_systems, 0; with_declared(0)),
-        crate::fn_info!(import crate::intl::locale::locale_bound_get_time_zones, 0; with_declared(0)),
-        crate::fn_info!(import crate::intl::locale::locale_bound_get_text_info, 0; with_declared(0)),
-        crate::fn_info!(import crate::intl::locale::locale_bound_get_week_info, 0; with_declared(0)),
         crate::fn_info!(import crate::intl::locale::locale_constructor_thunk, 1; with_rest(0)),
         crate::fn_info!(import crate::intl::locale::locale_to_string_thunk, 0; with_declared(0)),
         crate::fn_info!(import crate::intl::locale::locale_maximize_thunk, 0; with_declared(0)),

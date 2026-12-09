@@ -48,7 +48,8 @@ fn sum_lengths_ir_with(tree: Expr) -> String {
         Stmt::Expr(Expr::LocalSet(4, Box::new(bin(Expr::LocalGet(4), tree)))),
     ];
     let body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 4,
             name: "h".into(),
@@ -57,7 +58,8 @@ fn sum_lengths_ir_with(tree: Expr) -> String {
             init: Some(Expr::Integer(0)),
         },
         Stmt::For {
-            init: Some(Box::new(Stmt::Let { lexical: false,
+            init: Some(Box::new(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 5,
                 name: "k".into(),
@@ -131,6 +133,7 @@ fn nested_string_length_inputs_retain_live_property_reads() {
         args: vec![],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     };
     for tree in [
         left_leaning_lengths(),

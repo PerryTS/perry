@@ -20,6 +20,7 @@ fn equals_at(site: u32, left_id: u32, right_id: u32) -> Expr {
         args: vec![local(right_id)],
         type_args: Vec::new(),
         byte_offset: site,
+        callee_text: None,
     }
 }
 

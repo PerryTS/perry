@@ -758,8 +758,14 @@ impl<'a> Gen<'a> {
         let mut m = Model::default();
         m.finite_fallback = finite_fallback;
         m.widened = finite_fallback;
-        m.fb_recv = finite_fallback
-            && std::env::var("PERRY_FACTS_FBRECV").ok().as_deref() != Some("0");
+        m.fb_recv =
+            finite_fallback && std::env::var("PERRY_FACTS_FBRECV").ok().as_deref() != Some("0");
+        m.fb_bind =
+            finite_fallback && std::env::var("PERRY_FACTS_FBBIND").ok().as_deref() != Some("0");
+        m.fb_one_run =
+            finite_fallback && std::env::var("PERRY_FACTS_FBONERUN").ok().as_deref() != Some("0");
+        m.fb_walk =
+            finite_fallback && std::env::var("PERRY_FACTS_FBWALK").ok().as_deref() != Some("0");
         m.cur_fn = NO_FN;
         m.explain = explain;
         if crate::hold_ledger::on() {
@@ -1655,6 +1661,7 @@ impl<'a> Gen<'a> {
             ctor: None,
             native_parent: c.native_extends.clone(),
             accessor_keys: accessor_keys.clone(),
+            named_writes: false,
             has_computed_members: named
                 .iter()
                 .zip(&method_named)
@@ -2510,6 +2517,7 @@ impl<'a> Gen<'a> {
             native_parent: None,
             accessor_keys: vec![],
             has_computed_members: false,
+            named_writes: false,
             field_init: None,
             proto_members: vec![],
             parent_value: None,
@@ -2563,6 +2571,7 @@ impl<'a> Gen<'a> {
             native_parent: None,
             accessor_keys: vec![],
             has_computed_members: false,
+            named_writes: false,
             field_init: None,
             proto_members: vec![],
             parent_value: None,

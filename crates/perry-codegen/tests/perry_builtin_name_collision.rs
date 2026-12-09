@@ -128,6 +128,7 @@ fn call_extern(name: &str, args: Vec<Expr>) -> Stmt {
         args,
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     })
 }
 

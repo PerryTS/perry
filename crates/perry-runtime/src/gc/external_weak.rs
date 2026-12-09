@@ -13,8 +13,10 @@ pub struct PerryEphemeronV2 {
     pub reserved: u32,
 }
 type EphemeronEmit = unsafe extern "C" fn(*mut c_void, *const PerryEphemeronV2);
-const _: () = assert!(std::mem::size_of::<PerryEphemeronV2>() == 2 * std::mem::size_of::<usize>() + 8);
-const _: () = assert!(std::mem::offset_of!(PerryEphemeronV2, key_kind) == 2 * std::mem::size_of::<usize>());
+const _: () =
+    assert!(std::mem::size_of::<PerryEphemeronV2>() == 2 * std::mem::size_of::<usize>() + 8);
+const _: () =
+    assert!(std::mem::offset_of!(PerryEphemeronV2, key_kind) == 2 * std::mem::size_of::<usize>());
 const _: () = assert!(std::mem::align_of::<PerryEphemeronV2>() == std::mem::align_of::<usize>());
 
 enum WeakKey {
@@ -79,7 +81,8 @@ unsafe fn table(payload: *mut u8) -> Option<*mut WeakStorage> {
     }
     let table = payload.cast::<WeakStorage>();
     let capacity = (*table).capacity;
-    let bytes = (capacity as usize).checked_mul(crate::weakref::storage::BYTES_PER_SLOT)?
+    let bytes = (capacity as usize)
+        .checked_mul(crate::weakref::storage::BYTES_PER_SLOT)?
         .checked_add(std::mem::size_of::<WeakStorage>())?;
     (capacity >= 4
         && capacity.is_power_of_two()
@@ -108,7 +111,12 @@ unsafe fn visit_weak_holder(header: *mut GcHeader, context: *mut c_void, emit: E
                     None => return,
                 }
             };
-        let record = PerryEphemeronV2 { key_candidate, value_candidate, key_kind, reserved: 0 };
+        let record = PerryEphemeronV2 {
+            key_candidate,
+            value_candidate,
+            key_kind,
+            reserved: 0,
+        };
         emit(context, &record);
     });
 }
@@ -170,7 +178,7 @@ pub unsafe extern "C" fn perry_gc_visit_weak_collection_v2(
     1
 }
 
-thread_local! {
+crate::perry_thread_local! {
     /// Advances whenever a collection unlinks a dead weak key on this thread.
     static WEAK_CLEARED_EPOCH: Cell<u64> = const { Cell::new(0) };
 }
@@ -205,7 +213,10 @@ pub unsafe extern "C" fn perry_gc_clear_dead_weak_collection_v2(
     let Some(query) = query else {
         return 2;
     };
-    if payload.is_null() || !host_owns_payload(payload as usize) || query(context, payload as usize) != 1 {
+    if payload.is_null()
+        || !host_owns_payload(payload as usize)
+        || query(context, payload as usize) != 1
+    {
         return 2;
     }
     let header = header_from_user_ptr(payload);

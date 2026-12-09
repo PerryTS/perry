@@ -233,7 +233,10 @@ pub enum RealmOperand {
     Integer(i32),
     Slot(RealmSlot),
     /// An array literal in the declaration, with its source offset and elements in order.
-    Array { site: usize, items: Cow<'static, [RealmOperand]> },
+    Array {
+        site: usize,
+        items: Cow<'static, [RealmOperand]>,
+    },
     Fresh {
         proto: Cow<'static, str>,
         #[serde(default)]
@@ -448,22 +451,41 @@ pub enum RealmEffect {
     /// Bind one property read, reused through local(N) in this invocation.
     GetOnce(RealmSlot),
     /// Compare object identity. A primitive operand cannot be the same object.
-    SameObject { left: RealmSlot, right: RealmSlot },
+    SameObject {
+        left: RealmSlot,
+        right: RealmSlot,
+    },
     /// JavaScript strict equality, also comparing primitive values.
-    StrictEqual { left: RealmSlot, right: RealmSlot },
+    StrictEqual {
+        left: RealmSlot,
+        right: RealmSlot,
+    },
     /// JavaScript relational comparison, including ToPrimitive of both operands.
-    GreaterThan { left: RealmSlot, right: RealmSlot },
+    GreaterThan {
+        left: RealmSlot,
+        right: RealmSlot,
+    },
     /// Compare a bound value with an integer literal, using strict equality.
-    IsInteger { slot: RealmSlot, value: i32 },
+    IsInteger {
+        slot: RealmSlot,
+        value: i32,
+    },
     /// Evaluate an operand once and retain its result in this lexical block.
     Bind(RealmOperand),
     /// Bind the union of the yields of reachable paths in a lexical block.
     Choose(Cow<'static, [RealmEffect]>),
     Yield(RealmOperand),
     /// ToNumeric followed by a step of one in the same numeric type.
-    NumericStep { slot: RealmSlot, increment: bool },
+    NumericStep {
+        slot: RealmSlot,
+        increment: bool,
+    },
     /// On a matching value of local(N), evaluate the nested effects with that binding narrowed.
-    When { local: u8, kind: RealmArmKind, effects: Cow<'static, [RealmEffect]> },
+    When {
+        local: u8,
+        kind: RealmArmKind,
+        effects: Cow<'static, [RealmEffect]>,
+    },
     /// Reads properties of the slots (ordinary [[Get]], [[HasProperty]]),
     /// which may run the program's getters and Proxy traps on them; retains
     /// nothing and calls no function-valued slot as a callback.
@@ -529,7 +551,10 @@ pub enum RealmEffect {
     /// ECMA-262 20.1.2.23, [[SetPrototypeOf]] 10.1.2), which reads and
     /// calls nothing. A later lookup on such an object continues at
     /// `proto`.
-    SetsProto { obj: RealmSlot, proto: RealmSlot },
+    SetsProto {
+        obj: RealmSlot,
+        proto: RealmSlot,
+    },
     /// Hands the slot's values to code no declaration describes
     /// (`performance.mark`'s `detail`): they escape, and what they reach.
     Escapes(RealmSlot),
@@ -612,9 +637,9 @@ impl RealmOperand {
             Self::Prim(kinds) if kinds.is_empty() => {
                 Err(format!("{at}: prim() names no primitive kind"))
             }
-            Self::Str(s) if !representable_string_literal(s) => {
-                Err(format!("{at}: str({s:?}) uses a reserved model key spelling"))
-            }
+            Self::Str(s) if !representable_string_literal(s) => Err(format!(
+                "{at}: str({s:?}) uses a reserved model key spelling"
+            )),
             Self::Integer(_) | Self::Prim(_) | Self::Str(_) => Ok(()),
             Self::Slot(slot) => slot.validate(at),
             Self::Bound | Self::Json | Self::Unknown | Self::RuntimeError => Ok(()),
@@ -635,15 +660,22 @@ impl RealmOperand {
                 slots,
                 optional,
             } => {
-                if let Some(k) = optional.iter().find(|k| !fields.iter().any(|f| f.key() == k.as_ref())) {
-                    return Err(format!("{at}: optional key {k} is no field of the fresh object"));
+                if let Some(k) = optional
+                    .iter()
+                    .find(|k| !fields.iter().any(|f| f.key() == k.as_ref()))
+                {
+                    return Err(format!(
+                        "{at}: optional key {k} is no field of the fresh object"
+                    ));
                 }
                 if proto != "null" && !names(proto) {
                     return Err(format!(
                         "{at}: fresh object prototype {proto} is not a realm node"
                     ));
                 }
-                if fields.iter().any(|f| f.key().is_empty()) || slots.iter().any(|f| f.key.is_empty()) {
+                if fields.iter().any(|f| f.key().is_empty())
+                    || slots.iter().any(|f| f.key.is_empty())
+                {
                     return Err(format!("{at}: fresh field key is empty"));
                 }
                 for f in fields.iter() {
@@ -652,13 +684,16 @@ impl RealmOperand {
                             return Err(format!("{at}: accessor needs a getter or setter"));
                         }
                         for path in accessor.get.iter().chain(&accessor.set) {
-                            if !names(path) { return Err(format!("{at}: unknown accessor function {path}")); }
+                            if !names(path) {
+                                return Err(format!("{at}: unknown accessor function {path}"));
+                            }
                         }
                     }
                 }
                 elems.iter().try_for_each(|e| e.validate(at, names))?;
                 fields
-                    .iter().filter_map(RealmFreshField::data)
+                    .iter()
+                    .filter_map(RealmFreshField::data)
                     .chain(slots.iter())
                     .try_for_each(|f| f.value.validate(at, names))
             }
@@ -683,7 +718,9 @@ impl RealmOperand {
                 }
                 Ok(())
             }
-            Self::Species { of, args, elems, .. } => {
+            Self::Species {
+                of, args, elems, ..
+            } => {
                 of.validate(at)?;
                 args.iter().try_for_each(|a| a.validate(at, names))?;
                 elems.iter().try_for_each(|slot| slot.validate(at))
@@ -712,7 +749,9 @@ impl RealmOperand {
                         return Err(format!("{at}: interned field key is empty"));
                     }
                     let flat = match &f.value {
-                        Self::Union(us) => us.iter().all(|u| matches!(u, Self::Prim(_) | Self::Str(_) | Self::Native(_))),
+                        Self::Union(us) => us
+                            .iter()
+                            .all(|u| matches!(u, Self::Prim(_) | Self::Str(_) | Self::Native(_))),
                         v => matches!(v, Self::Prim(_) | Self::Str(_) | Self::Native(_)),
                     };
                     if !flat {
@@ -855,7 +894,8 @@ fn host_forms(
             } => {
                 each(&elems[..])?;
                 fields
-                    .iter().filter_map(RealmFreshField::data)
+                    .iter()
+                    .filter_map(RealmFreshField::data)
                     .chain(slots.iter())
                     .try_for_each(|f| operand(at, host, &f.value, slot))
             }
@@ -863,12 +903,16 @@ fn host_forms(
                 each(&value[..])?;
                 each(&reject[..])
             }
-            RealmOperand::Species { of, args, elems, .. } => {
+            RealmOperand::Species {
+                of, args, elems, ..
+            } => {
                 slot(of)?;
                 each(&args[..])?;
                 elems.iter().try_for_each(slot)
             }
-            RealmOperand::Array { items: members, .. } | RealmOperand::Union(members) => each(&members[..]),
+            RealmOperand::Array { items: members, .. } | RealmOperand::Union(members) => {
+                each(&members[..])
+            }
             RealmOperand::Or(members) if members.len() == 2 => each(&members[..]),
             RealmOperand::Or(_) => Err(format!("{at}: or(a, b) takes exactly two operands")),
             RealmOperand::Is { slot: s, interface } => {
@@ -907,19 +951,32 @@ fn host_forms(
         RealmEffect::UtilFormat(_) => Ok(()),
         RealmEffect::Bind(value) | RealmEffect::Yield(value) => operand(value),
         RealmEffect::Choose(block) => host_forms(at, block, host),
-        RealmEffect::SameObject { left, right } | RealmEffect::StrictEqual { left, right } | RealmEffect::GreaterThan { left, right } => { slot(left)?; slot(right) }
-        RealmEffect::IsInteger { slot: s, .. } | RealmEffect::NumericStep { slot: s, .. } => slot(s),
+        RealmEffect::SameObject { left, right }
+        | RealmEffect::StrictEqual { left, right }
+        | RealmEffect::GreaterThan { left, right } => {
+            slot(left)?;
+            slot(right)
+        }
+        RealmEffect::IsInteger { slot: s, .. } | RealmEffect::NumericStep { slot: s, .. } => {
+            slot(s)
+        }
         RealmEffect::When { effects, .. } => host_forms(at, effects, host),
         RealmEffect::Reads(slots) => slots.iter().try_for_each(slot),
         RealmEffect::Coerce { slot: s, .. } | RealmEffect::GetOnce(s) => slot(s),
-        RealmEffect::Calls { callee, this, args, .. } => {
+        RealmEffect::Calls {
+            callee, this, args, ..
+        } => {
             slot(callee)?;
             operand(this)?;
             args.iter()
                 .enumerate()
                 .try_for_each(|(i, o)| arg(i, args.len(), o))
         }
-        RealmEffect::Stores { src, dst, interface } => {
+        RealmEffect::Stores {
+            src,
+            dst,
+            interface,
+        } => {
             if let Some(i) = interface {
                 form(at, host, "stores(.., interface)", i, |h, n| h.interface(n))?;
             }
@@ -948,23 +1005,41 @@ pub fn validate_realm_wide<'a>(
     decls: impl Iterator<Item = (&'a str, &'a [RealmEffect])>,
 ) -> Result<(), String> {
     use std::collections::BTreeMap;
-    fn operand<'a>(o: &'a RealmOperand, slots: &mut Vec<&'a RealmSlot>, ints: &mut Vec<&'a RealmOperand>) {
+    fn operand<'a>(
+        o: &'a RealmOperand,
+        slots: &mut Vec<&'a RealmSlot>,
+        ints: &mut Vec<&'a RealmOperand>,
+    ) {
         match o {
             RealmOperand::Slot(s) | RealmOperand::Spread(s) => slots.push(s),
             RealmOperand::Is { slot, .. } => slots.push(slot),
-            RealmOperand::Species { of, args, elems, .. } => {
+            RealmOperand::Species {
+                of, args, elems, ..
+            } => {
                 slots.push(of);
                 slots.extend(elems.iter());
                 args.iter().for_each(|a| operand(a, slots, ints));
             }
-            RealmOperand::Fresh { elems, fields, slots: ss, .. } => {
+            RealmOperand::Fresh {
+                elems,
+                fields,
+                slots: ss,
+                ..
+            } => {
                 elems.iter().for_each(|e| operand(e, slots, ints));
-                fields.iter().filter_map(RealmFreshField::data).chain(ss.iter()).for_each(|f| operand(&f.value, slots, ints));
+                fields
+                    .iter()
+                    .filter_map(RealmFreshField::data)
+                    .chain(ss.iter())
+                    .for_each(|f| operand(&f.value, slots, ints));
             }
-            RealmOperand::Promise { value, reject } => {
-                value.iter().chain(reject.iter()).for_each(|v| operand(v, slots, ints))
-            }
-            RealmOperand::Array { items: us, .. } | RealmOperand::Union(us) | RealmOperand::Or(us) => us.iter().for_each(|u| operand(u, slots, ints)),
+            RealmOperand::Promise { value, reject } => value
+                .iter()
+                .chain(reject.iter())
+                .for_each(|v| operand(v, slots, ints)),
+            RealmOperand::Array { items: us, .. }
+            | RealmOperand::Union(us)
+            | RealmOperand::Or(us) => us.iter().for_each(|u| operand(u, slots, ints)),
             RealmOperand::Interned { .. } => ints.push(o),
             _ => {}
         }
@@ -978,10 +1053,16 @@ pub fn validate_realm_wide<'a>(
         let mut pending = effects.iter().collect::<Vec<_>>();
         while let Some(e) = pending.pop() {
             match e {
-                RealmEffect::Bind(value) | RealmEffect::Yield(value) => operand(value, &mut slots, &mut ints),
+                RealmEffect::Bind(value) | RealmEffect::Yield(value) => {
+                    operand(value, &mut slots, &mut ints)
+                }
                 RealmEffect::Choose(block) => pending.extend(block.iter()),
-                RealmEffect::SameObject { left, right } | RealmEffect::StrictEqual { left, right } | RealmEffect::GreaterThan { left, right } => slots.extend([left, right]),
-                RealmEffect::IsInteger { slot, .. } | RealmEffect::NumericStep { slot, .. } => slots.push(slot),
+                RealmEffect::SameObject { left, right }
+                | RealmEffect::StrictEqual { left, right }
+                | RealmEffect::GreaterThan { left, right } => slots.extend([left, right]),
+                RealmEffect::IsInteger { slot, .. } | RealmEffect::NumericStep { slot, .. } => {
+                    slots.push(slot)
+                }
                 RealmEffect::When { effects, .. } => pending.extend(effects.iter()),
                 RealmEffect::Stores { src, dst, .. } => {
                     operand(src, &mut slots, &mut ints);
@@ -997,12 +1078,16 @@ pub fn validate_realm_wide<'a>(
                 | RealmEffect::AsyncResource(slot)
                 | RealmEffect::StoresBytes(slot)
                 | RealmEffect::Identity(slot) => slots.push(slot),
-                RealmEffect::Calls { callee, this, args, .. } => {
+                RealmEffect::Calls {
+                    callee, this, args, ..
+                } => {
                     slots.push(callee);
                     operand(this, &mut slots, &mut ints);
                     args.iter().for_each(|a| operand(a, &mut slots, &mut ints));
                 }
-                RealmEffect::Returns(o) | RealmEffect::Throws(o) => operand(o, &mut slots, &mut ints),
+                RealmEffect::Returns(o) | RealmEffect::Throws(o) => {
+                    operand(o, &mut slots, &mut ints)
+                }
                 RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh | RealmEffect::Open => {}
             }
         }
@@ -1012,7 +1097,9 @@ pub fn validate_realm_wide<'a>(
             }
         }
         for i in ints {
-            let RealmOperand::Interned { family, fields, .. } = i else { unreachable!() };
+            let RealmOperand::Interned { family, fields, .. } = i else {
+                unreachable!()
+            };
             match families.get(&family[..]) {
                 Some((first, f)) if *f != &fields[..] => {
                     return Err(format!(
@@ -1028,12 +1115,16 @@ pub fn validate_realm_wide<'a>(
     }
     for (p, at) in stored.iter().filter(|(p, _)| runtime_pool(p)) {
         if !used.contains_key(p) {
-            return Err(format!("{at}: pool({p}) is stored into but no declaration uses it"));
+            return Err(format!(
+                "{at}: pool({p}) is stored into but no declaration uses it"
+            ));
         }
     }
     for (p, at) in used.iter().filter(|(p, _)| runtime_pool(p)) {
         if !stored.contains_key(p) {
-            return Err(format!("{at}: pool({p}) is used but no declaration stores into it"));
+            return Err(format!(
+                "{at}: pool({p}) is used but no declaration stores into it"
+            ));
         }
     }
     Ok(())
@@ -1056,7 +1147,9 @@ fn effect_shapes(
     effect_block(at, effects, names, 0, 0, false, &mut literals)?;
     literals.sort_unstable();
     if literals.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(format!("{at}: two array literals have the same declaration site"));
+        return Err(format!(
+            "{at}: two array literals have the same declaration site"
+        ));
     }
     Ok(())
 }
@@ -1070,7 +1163,11 @@ fn effect_block(
     in_choice: bool,
     literals: &mut Vec<usize>,
 ) -> Result<(), String> {
-    if in_choice && effects.iter().any(|e| matches!(e, RealmEffect::Open | RealmEffect::Returns(_))) {
+    if in_choice
+        && effects
+            .iter()
+            .any(|e| matches!(e, RealmEffect::Open | RealmEffect::Returns(_)))
+    {
         return Err(format!("{at}: choose takes executable effects and yields"));
     }
     if effects.len() > 1 && effects.iter().any(|e| matches!(e, RealmEffect::Open)) {
@@ -1078,14 +1175,17 @@ fn effect_block(
             "{at}: `open` cannot be combined with other effects"
         ));
     }
-    let calls = prior_calls + effects
-        .iter()
-        .filter(|e| matches!(e, RealmEffect::Calls { .. }))
-        .count();
+    let calls = prior_calls
+        + effects
+            .iter()
+            .filter(|e| matches!(e, RealmEffect::Calls { .. }))
+            .count();
     let locals = std::cell::Cell::new(bound);
     let mut preceding_calls = prior_calls;
     let value = |slot: &RealmSlot| match slot.root {
-        RealmSlotRoot::Local(i) if usize::from(i) >= locals.get() => Err(format!("{at}: local({i}) has no preceding get_once")),
+        RealmSlotRoot::Local(i) if usize::from(i) >= locals.get() => {
+            Err(format!("{at}: local({i}) has no preceding get_once"))
+        }
         RealmSlotRoot::Native(RealmName(n)) if !names(n) => {
             Err(format!("{at}: native({n}) is not a declared realm node"))
         }
@@ -1098,9 +1198,9 @@ fn effect_block(
         RealmSlotRoot::Thrown(n) if usize::from(n) >= calls => Err(format!(
             "{at}: `thrown({n})` names no declared call ({calls} declared)"
         )),
-        RealmSlotRoot::Thrown(n) if !slot.steps.is_empty() => Err(format!(
-            "{at}: `thrown({n})` takes no step"
-        )),
+        RealmSlotRoot::Thrown(n) if !slot.steps.is_empty() => {
+            Err(format!("{at}: `thrown({n})` takes no step"))
+        }
         _ => slot.validate(at),
     };
     let not_result = |slot: &RealmSlot| match slot.root {
@@ -1126,7 +1226,9 @@ fn effect_block(
             | RealmOperand::Namespace(_)
             | RealmOperand::Interned { .. }
             | RealmOperand::Clone(RealmCloneOf::Any(_)) => {}
-            RealmOperand::Slot(slot) | RealmOperand::Clone(RealmCloneOf::Slot(slot)) => out.push(slot),
+            RealmOperand::Slot(slot) | RealmOperand::Clone(RealmCloneOf::Slot(slot)) => {
+                out.push(slot)
+            }
             RealmOperand::Fresh {
                 elems,
                 fields,
@@ -1135,7 +1237,8 @@ fn effect_block(
             } => {
                 elems.iter().for_each(|e| inputs(e, out, literals));
                 fields
-                    .iter().filter_map(RealmFreshField::data)
+                    .iter()
+                    .filter_map(RealmFreshField::data)
                     .chain(slots.iter())
                     .for_each(|f| inputs(&f.value, out, literals));
             }
@@ -1145,7 +1248,9 @@ fn effect_block(
                     .chain(reject.iter())
                     .for_each(|v| inputs(v, out, literals));
             }
-            RealmOperand::Species { of, args, elems, .. } => {
+            RealmOperand::Species {
+                of, args, elems, ..
+            } => {
                 out.push(of);
                 args.iter().for_each(|a| inputs(a, out, literals));
                 out.extend(elems.iter());
@@ -1154,7 +1259,9 @@ fn effect_block(
                 literals.push(*site);
                 items.iter().for_each(|item| inputs(item, out, literals));
             }
-            RealmOperand::Union(members) | RealmOperand::Or(members) => members.iter().for_each(|m| inputs(m, out, literals)),
+            RealmOperand::Union(members) | RealmOperand::Or(members) => {
+                members.iter().for_each(|m| inputs(m, out, literals))
+            }
             RealmOperand::Is { slot, .. } => out.push(slot),
             // An argument: an input of the call, as `arg(i)` always is.
             RealmOperand::FreshByTag { .. } | RealmOperand::Global => {}
@@ -1172,7 +1279,11 @@ fn effect_block(
         // A protocol may Get or Call a property of the object returned by
         // an earlier callback (GetIteratorFromMethod captures its next).
         let read_or_call = |s: &RealmSlot| match s.root {
-            RealmSlotRoot::Returned(n) if !s.steps.is_empty() && usize::from(n) < previous_calls => value(s),
+            RealmSlotRoot::Returned(n)
+                if !s.steps.is_empty() && usize::from(n) < previous_calls =>
+            {
+                value(s)
+            }
             _ => not_result(s),
         };
         match effect {
@@ -1187,7 +1298,15 @@ fn effect_block(
                 if !block.iter().any(yields) {
                     return Err(format!("{at}: choose requires a yield"));
                 }
-                effect_block(at, block, names, locals.get(), preceding_calls, true, literals)?;
+                effect_block(
+                    at,
+                    block,
+                    names,
+                    locals.get(),
+                    preceding_calls,
+                    true,
+                    literals,
+                )?;
                 locals.set(locals.get() + 1);
             }
             RealmEffect::Yield(o) if in_choice => operand(o, literals)?,
@@ -1196,7 +1315,9 @@ fn effect_block(
                 operand(o, literals)?;
                 locals.set(locals.get() + 1);
             }
-            RealmEffect::SameObject { left, right } | RealmEffect::StrictEqual { left, right } | RealmEffect::GreaterThan { left, right } => {
+            RealmEffect::SameObject { left, right }
+            | RealmEffect::StrictEqual { left, right }
+            | RealmEffect::GreaterThan { left, right } => {
                 value(left)?;
                 value(right)?;
                 locals.set(locals.get() + 1);
@@ -1205,17 +1326,42 @@ fn effect_block(
                 value(slot)?;
                 locals.set(locals.get() + 1);
             }
-            RealmEffect::When { local, effects: arm, .. } => {
+            RealmEffect::When {
+                local,
+                effects: arm,
+                ..
+            } => {
                 if usize::from(*local) >= locals.get() {
-                    return Err(format!("{at}: when requires a preceding get_once for local({local})"));
+                    return Err(format!(
+                        "{at}: when requires a preceding get_once for local({local})"
+                    ));
                 }
-                if arm.is_empty() || arm.iter().any(|e| matches!(e, RealmEffect::Open | RealmEffect::Returns(_))) {
+                if arm.is_empty()
+                    || arm
+                        .iter()
+                        .any(|e| matches!(e, RealmEffect::Open | RealmEffect::Returns(_)))
+                {
                     return Err(format!("{at}: a when arm must declare executable effects"));
                 }
-                effect_block(at, arm, names, locals.get(), preceding_calls, in_choice, literals)?;
+                effect_block(
+                    at,
+                    arm,
+                    names,
+                    locals.get(),
+                    preceding_calls,
+                    in_choice,
+                    literals,
+                )?;
             }
             RealmEffect::GetOnce(s) => {
-                if !matches!(s.steps.last(), Some(RealmSlotStep::Field(_) | RealmSlotStep::FieldArg(_) | RealmSlotStep::FieldSymbol(_))) {
+                if !matches!(
+                    s.steps.last(),
+                    Some(
+                        RealmSlotStep::Field(_)
+                            | RealmSlotStep::FieldArg(_)
+                            | RealmSlotStep::FieldSymbol(_)
+                    )
+                ) {
                     return Err(format!("{at}: get_once requires a property read"));
                 }
                 value(s)?;
@@ -1229,24 +1375,39 @@ fn effect_block(
             }
             // A call's result may be coerced (sort: ToNumber of the comparator's result).
             RealmEffect::Coerce { slot, .. } => value(slot)?,
-            RealmEffect::Calls { callee, this, args, if_callable, construct, .. } => {
+            RealmEffect::Calls {
+                callee,
+                this,
+                args,
+                if_callable,
+                construct,
+                ..
+            } => {
                 preceding_calls += 1;
-                if *construct && (if_callable.is_some()
-                    || !matches!(this, RealmOperand::Prim(p) if **p == [RealmPrim::Undefined]))
+                if *construct
+                    && (if_callable.is_some()
+                        || !matches!(this, RealmOperand::Prim(p) if **p == [RealmPrim::Undefined]))
                 {
-                    return Err(format!("{at}: constructs(..) takes no receiver or if_callable"));
+                    return Err(format!(
+                        "{at}: constructs(..) takes no receiver or if_callable"
+                    ));
                 }
                 if let Some(i) = if_callable {
                     // A registration on the receiver, or on the object the
                     // call makes (`createServer(h)`: `result.on("request", h)`).
-                    let receiver_method = matches!(callee.root, RealmSlotRoot::This | RealmSlotRoot::Result)
-                        && matches!(&*callee.steps, [RealmSlotStep::Field(_)]);
+                    let receiver_method =
+                        matches!(callee.root, RealmSlotRoot::This | RealmSlotRoot::Result)
+                            && matches!(&*callee.steps, [RealmSlotStep::Field(_)]);
                     let plain_args = args.iter().all(|arg| match arg {
                         RealmOperand::Prim(_) | RealmOperand::Str(_) => true,
-                        RealmOperand::Slot(s) => s.steps.is_empty() && matches!(s.root, RealmSlotRoot::Arg(_) | RealmSlotRoot::LastArg),
+                        RealmOperand::Slot(s) => {
+                            s.steps.is_empty()
+                                && matches!(s.root, RealmSlotRoot::Arg(_) | RealmSlotRoot::LastArg)
+                        }
                         _ => false,
                     });
-                    if !receiver_method || !plain_args
+                    if !receiver_method
+                        || !plain_args
                         || !matches!(this, RealmOperand::Slot(s) if s.root == callee.root && s.steps.is_empty())
                         || !matches!(args.get(usize::from(*i)), Some(RealmOperand::Slot(s)) if s.steps.is_empty())
                     {
@@ -1299,7 +1460,11 @@ fn effect_block(
                     })
                 })?;
             }
-            RealmEffect::Stores { src, dst, interface } => {
+            RealmEffect::Stores {
+                src,
+                dst,
+                interface,
+            } => {
                 if interface.as_deref() == Some("") {
                     return Err(format!("{at}: stores(..) names an empty interface"));
                 }
@@ -1307,14 +1472,20 @@ fn effect_block(
                 // keeps the watcher it returns, which a later call on the
                 // same path returns again).
                 match src {
-                    RealmOperand::Slot(s) if s.root == RealmSlotRoot::Result && s.steps.is_empty() => s.validate(at)?,
+                    RealmOperand::Slot(s)
+                        if s.root == RealmSlotRoot::Result && s.steps.is_empty() =>
+                    {
+                        s.validate(at)?
+                    }
                     other => operand(other, literals)?,
                 }
                 // Into the object an earlier `constructs` (or call) made
                 // (the parser's [[Set]]s on node's constructed request).
                 let into_made = matches!(dst.root, RealmSlotRoot::Returned(n) if usize::from(n) < previous_calls)
                     && !dst.steps.is_empty();
-                if let (RealmSlotRoot::Returned(n) | RealmSlotRoot::Thrown(n), false) = (dst.root, into_made) {
+                if let (RealmSlotRoot::Returned(n) | RealmSlotRoot::Thrown(n), false) =
+                    (dst.root, into_made)
+                {
                     return Err(format!(
                         "{at}: `returned({n})` / `thrown({n})` is a value, not a store destination"
                     ));
@@ -1327,7 +1498,9 @@ fn effect_block(
                 }
                 dst.validate(at)?;
                 if dst.steps.contains(&RealmSlotStep::Proto) {
-                    return Err(format!("{at}: `proto(..)` is a value, not a store destination"));
+                    return Err(format!(
+                        "{at}: `proto(..)` is a value, not a store destination"
+                    ));
                 }
             }
             // Both are inputs of the call: values, never its result.
@@ -1353,14 +1526,20 @@ fn effect_block(
             // A constructor can compare a field of the object it is building.
             // The field's value is the identity operand, even for native super.
             RealmEffect::Identity(slot)
-                if slot.root == RealmSlotRoot::Result && !slot.steps.is_empty()
-                    && slot.steps.iter().all(|s| matches!(s, RealmSlotStep::Field(_))) =>
+                if slot.root == RealmSlotRoot::Result
+                    && !slot.steps.is_empty()
+                    && slot
+                        .steps
+                        .iter()
+                        .all(|s| matches!(s, RealmSlotStep::Field(_))) =>
             {
                 slot.validate(at)?;
             }
             RealmEffect::Identity(slot) => read_or_call(slot)?,
             // The runtime hands over the object it made and returns.
-            RealmEffect::AsyncResource(slot) if matches!(slot.root, RealmSlotRoot::Local(_)) => value(slot)?,
+            RealmEffect::AsyncResource(slot) if matches!(slot.root, RealmSlotRoot::Local(_)) => {
+                value(slot)?
+            }
             RealmEffect::AsyncResource(slot) => slot.validate(at)?,
             RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh | RealmEffect::Open => {}
         }
@@ -1608,7 +1787,10 @@ mod operand_tests {
 
     #[test]
     fn bound_reads_must_precede_their_uses_and_array_sites_are_distinct() {
-        let local = |i| RealmSlot { root: RealmSlotRoot::Local(i), steps: Cow::Borrowed(&[]) };
+        let local = |i| RealmSlot {
+            root: RealmSlotRoot::Local(i),
+            steps: Cow::Borrowed(&[]),
+        };
         let get = RealmEffect::GetOnce(RealmSlot {
             root: RealmSlotRoot::This,
             steps: vec![RealmSlotStep::Field("list".into())].into(),
@@ -1617,8 +1799,14 @@ mod operand_tests {
         assert!(validate_effects("f", &[get.clone(), result(0)], &|_| true).is_ok());
         assert!(validate_effects("f", &[result(0), get.clone()], &|_| true).is_err());
         assert!(validate_effects("f", &[get, result(1)], &|_| true).is_err());
-        let array = RealmOperand::Array { site: 2, items: Cow::Borrowed(&[]) };
-        let nested = RealmOperand::Array { site: 2, items: vec![array].into() };
+        let array = RealmOperand::Array {
+            site: 2,
+            items: Cow::Borrowed(&[]),
+        };
+        let nested = RealmOperand::Array {
+            site: 2,
+            items: vec![array].into(),
+        };
         assert!(validate_effects("f", &[RealmEffect::Returns(nested)], &|_| true).is_err());
     }
 
@@ -1641,7 +1829,8 @@ mod operand_tests {
         }
         let field: RealmEffect = serde_json::from_str(
             r#"{"identity":{"root":"result","steps":[{"field":"state"},{"field":"value"}]}}"#,
-        ).unwrap();
+        )
+        .unwrap();
         validate_effects("t", &[field], &names).unwrap();
         let e: RealmEffect =
             serde_json::from_str(r#"{"identity":{"root":{"arg":0},"steps":["elems"]}}"#).unwrap();
@@ -1681,7 +1870,10 @@ mod operand_tests {
             assert_eq!(serde_json::to_string(&got).unwrap(), text);
         }
         let any: RealmOperand = serde_json::from_str(r#"{"clone":"any"}"#).unwrap();
-        assert_eq!(any, RealmOperand::Clone(RealmCloneOf::Any(Cow::Borrowed(&[]))));
+        assert_eq!(
+            any,
+            RealmOperand::Clone(RealmCloneOf::Any(Cow::Borrowed(&[])))
+        );
         assert!(super::emit::effects("p::", &[RealmEffect::Returns(any)])
             .contains("p::RealmOperand::Clone(p::RealmCloneOf::Any("));
         assert!(serde_json::from_str::<RealmOperand>(r#"{"clone":"all"}"#).is_err());
@@ -1690,7 +1882,13 @@ mod operand_tests {
             r#"{"coerce":{"slot":{"root":{"arg":0},"steps":[]},"protocol":"clone"}}"#,
         )
         .unwrap();
-        assert!(matches!(e, RealmEffect::Coerce { protocol: RealmProtocol::Clone, .. }));
+        assert!(matches!(
+            e,
+            RealmEffect::Coerce {
+                protocol: RealmProtocol::Clone,
+                ..
+            }
+        ));
     }
 
     /// `fresh(null)`: OrdinaryObjectCreate(null) (ECMA-262 10.1.12), an
@@ -1752,7 +1950,13 @@ mod operand_tests {
             brands[0],
             RealmEffect::Stores { interface: Some(ref i), .. } if i == "toy:Element"
         ));
-        assert!(matches!(keeps[0], RealmEffect::Stores { interface: None, .. }));
+        assert!(matches!(
+            keeps[0],
+            RealmEffect::Stores {
+                interface: None,
+                ..
+            }
+        ));
         assert!(!serde_json::to_string(&keeps).unwrap().contains("interface"));
         assert!(matches!(
             keeps[0],

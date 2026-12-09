@@ -1443,7 +1443,13 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
         Some(e) => {
             let blanked: String = source[e.window.0..e.stmt.1]
                 .chars()
-                .map(|c| if c == '\n' { "\n".to_string() } else { " ".repeat(c.len_utf8()) })
+                .map(|c| {
+                    if c == '\n' {
+                        "\n".to_string()
+                    } else {
+                        " ".repeat(c.len_utf8())
+                    }
+                })
                 .collect();
             let mut body = body_for_iife;
             body.replace_range(e.window.0..e.stmt.1, &blanked);

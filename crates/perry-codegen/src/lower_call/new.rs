@@ -942,6 +942,7 @@ fn lower_new_impl_inner<'a>(
                         &field_addr,
                         &child_bits,
                         "ctor_prologue",
+                        crate::expr::SlotStore::Init,
                     );
                 }
             }
@@ -1303,7 +1304,9 @@ fn lower_new_impl_inner<'a>(
         // Base class — no super(), apply own fields now (before body).
         // Proved birth fills have already defined its bare fields; repeating
         // those definitions would add stores and retire numeric birth lanes.
-        apply_field_initializers_recursive(ctx, class_name, FieldInitMode::SelfOnly)?;
+        // Nothing has run on the instance since this site allocated it: the
+        // birth phase (R-FIELD-HOLE; `field_init` re-checks the heritage).
+        apply_field_initializers_recursive(ctx, class_name, FieldInitMode::Birth)?;
     }
 
     // If there's a constructor, inline its body. We allocate slots for

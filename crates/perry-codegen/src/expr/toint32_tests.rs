@@ -53,6 +53,7 @@ fn f_bodies(target: Option<&str>, body: Vec<Stmt>, keep: impl Fn(&str) -> bool) 
         args: vec![Expr::Number(1.5)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
     module.functions.push(Function {
         byte_offset: 0,
@@ -244,7 +245,8 @@ fn a_toint32_result_enters_an_i32_slot_without_a_second_conversion() {
     // expression's value) is converted back for the slot store. That second
     // conversion is the identity and must not open a second diamond.
     let body = vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: H,
             name: "h".to_string(),
@@ -279,7 +281,8 @@ fn a_toint32_result_enters_an_i32_slot_without_a_second_conversion() {
 const F: u32 = 3;
 
 fn let_number(id: u32, name: &str, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -367,6 +370,7 @@ fn polling_loop_bodies(with_continue: bool, as_for: bool) -> Vec<String> {
         args: vec![arg],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     };
     let condition = cmp(CompareOp::Lt, call(Expr::LocalGet(H)), Expr::Integer(3));
     let mut body = Vec::new();

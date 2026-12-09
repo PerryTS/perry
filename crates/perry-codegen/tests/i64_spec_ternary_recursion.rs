@@ -138,6 +138,7 @@ fn ternary_recursive_fn(id: u32, name: &str, base: Expr) -> Function {
                     }],
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             }),
             0,

@@ -5,9 +5,8 @@
 //! `use` lines.
 
 use super::barrier::{
-    bump_write_barrier_trace_counter, decode_heap_addr, incremental_mark_barrier_value,
-    malloc_gc_parent_addr, write_barrier_decoded_parent, write_barrier_slot_decoded,
-    write_barriers_enabled,
+    bump_write_barrier_trace_counter, decode_heap_addr, malloc_gc_parent_addr,
+    write_barrier_decoded_parent, write_barrier_slot_decoded, write_barriers_enabled,
 };
 use super::barrier_arming::barrier_remembering_armed;
 use super::telemetry::BarrierTraceCounter;
@@ -48,7 +47,6 @@ pub(crate) fn runtime_write_barrier_slot(parent_addr: usize, slot_addr: usize, c
         return;
     }
     if !write_barriers_enabled() {
-        incremental_mark_barrier_value(child_bits);
         return;
     }
     write_barrier_slot_decoded(parent_addr, slot_addr, child_bits, false);
@@ -90,6 +88,7 @@ pub(crate) fn runtime_store_jsvalue_slot_layout_deferred(
     value_bits: u64,
 ) -> bool {
     unsafe {
+        super::barrier::satb_pre_store(slot_addr as *const u64);
         std::ptr::write(slot_addr as *mut u64, value_bits);
     }
     // The slot write above already requires a live parent; consume its
@@ -125,6 +124,7 @@ pub(crate) fn runtime_store_jsvalue_slot(
     value_bits: u64,
 ) {
     unsafe {
+        super::barrier::satb_pre_store(slot_addr as *const u64);
         std::ptr::write(slot_addr as *mut u64, value_bits);
     }
     layout_note_slot(parent_user, slot_index, value_bits);
@@ -140,7 +140,8 @@ pub(crate) fn runtime_shade_external_edge(value_bits: u64) {
     if barrier_scalar_child_skips(value_bits) {
         return;
     }
-    let _ = incremental_mark_barrier_value(value_bits);
+    // GCCONC slice 3: a record edge is written once, at the record's birth;
+    // the value was reachable at the snapshot or born after it. Nothing owed.
 }
 
 pub(crate) fn runtime_write_barrier_external_slot(
@@ -152,7 +153,6 @@ pub(crate) fn runtime_write_barrier_external_slot(
         return;
     }
     if !write_barriers_enabled() {
-        incremental_mark_barrier_value(child_bits);
         return;
     }
     write_barrier_slot_decoded(parent_addr, slot_addr, child_bits, true);
@@ -163,7 +163,6 @@ pub(crate) fn runtime_write_barrier_gc_slot(parent_addr: usize, slot_addr: usize
         return;
     }
     if !write_barriers_enabled() {
-        incremental_mark_barrier_value(child_bits);
         return;
     }
     let Some(child_addr) = barrier_child_prologue(child_bits) else {
@@ -212,9 +211,6 @@ pub(crate) unsafe fn runtime_write_barrier_newborn_slots(
     slot_count: usize,
 ) {
     if !write_barriers_enabled() {
-        for i in 0..slot_count {
-            incremental_mark_barrier_value(*slots.add(i));
-        }
         return;
     }
     let parent_is_malloc_gc = matches!(
@@ -246,6 +242,11 @@ pub(crate) unsafe fn runtime_write_barrier_newborn_slots(
 /// scanning every arena block.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_write_barrier_slot(parent: u64, slot_addr: u64, child: u64) {
+    // SATB: called before the store, so the slot still holds the word the
+    // store drops. A zero slot names no single word (page-fallback form).
+    if slot_addr != 0 {
+        unsafe { super::barrier::satb_pre_store(slot_addr as *const u64) };
+    }
     write_barrier_slot_inner(parent, slot_addr as usize, child, false);
 }
 
@@ -255,15 +256,23 @@ pub extern "C" fn js_write_barrier_slot(parent: u64, slot_addr: u64, child: u64)
 macro_rules! validated_parent_hit_test {
     ($parent_user:ident, $slot_addr:ident, $child:ident, $miss:path) => {{
         let (parent_user, slot_addr, child) = ($parent_user, $slot_addr, $child);
+        // SATB pre-store half: one byte load while no cycle marks; the log
+        // itself is out of line (`satb::satb_log_slot`).
+        unsafe { super::barrier::satb_pre_store(slot_addr as *const u64) };
         let tag = child & TAG_MASK;
         if tag != POINTER_TAG && tag != STRING_TAG && tag != BIGINT_TAG {
             // `decode_heap_addr`'s non-heap arms: a double that cannot be an
             // address and the inline tags (short string, internal word,
             // primitive) owe nothing; a handle, an address-shaped word or a
             // traced store take the general path.
-            let address_shaped =
-                tag < 0x7FF8_0000_0000_0000 && (child >> 48) == 0 && child >= 0x10000 && child & 0x7 == 0;
-            if address_shaped || tag == crate::value::HANDLE_TAG || !super::policy::gc_trace_known_off() {
+            let address_shaped = tag < 0x7FF8_0000_0000_0000
+                && (child >> 48) == 0
+                && child >= 0x10000
+                && child & 0x7 == 0;
+            if address_shaped
+                || tag == crate::value::HANDLE_TAG
+                || !super::policy::gc_trace_known_off()
+            {
                 become validated_parent_store_general(parent_user, slot_addr, child);
             }
             return;
@@ -322,7 +331,12 @@ pub extern "C" fn js_write_barrier_slot_validated_parent(
     slot_addr: u64,
     child: u64,
 ) {
-    validated_parent_hit_test!(parent_user, slot_addr, child, super::barrier::old_arena_slot_unrecorded)
+    validated_parent_hit_test!(
+        parent_user,
+        slot_addr,
+        child,
+        super::barrier::old_arena_slot_unrecorded
+    )
 }
 
 /// [`js_write_barrier_slot_validated_parent`] for an array ELEMENT store the
@@ -336,8 +350,17 @@ pub extern "C" fn js_write_barrier_slot_validated_parent(
 /// ([`old_arena_array_slot_unrecorded`](super::barrier::old_arena_array_slot_unrecorded)).
 /// The hit test and every other path are those of the validated-parent entry.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_write_barrier_slot_array_element(parent_user: u64, slot_addr: u64, child: u64) {
-    validated_parent_hit_test!(parent_user, slot_addr, child, super::barrier::old_arena_array_slot_unrecorded)
+pub extern "C" fn js_write_barrier_slot_array_element(
+    parent_user: u64,
+    slot_addr: u64,
+    child: u64,
+) {
+    validated_parent_hit_test!(
+        parent_user,
+        slot_addr,
+        child,
+        super::barrier::old_arena_array_slot_unrecorded
+    )
 }
 
 /// [`js_write_barrier_slot_validated_parent`] outside its hit test: the
@@ -359,7 +382,12 @@ extern "C" fn validated_parent_store_general(parent_user: u64, slot_addr: u64, c
     // An owned old arena parent: its block descriptor gives the bitmap, and a
     // repeated store into one old slot answers from the slot's own bit.
     if let Some(bits) = crate::arena::remembered_bits_for_old(parent_user as usize) {
-        super::barrier::old_arena_parent_store(bits, parent_user as usize, slot_addr as usize, child_addr);
+        super::barrier::old_arena_parent_store(
+            bits,
+            parent_user as usize,
+            slot_addr as usize,
+            child_addr,
+        );
         return;
     }
     write_barrier_decoded_parent(parent_user as usize, slot_addr as usize, child_addr, false);
@@ -466,15 +494,19 @@ pub(super) fn barrier_child_prologue(child: u64) -> Option<usize> {
     let child_addr = decode_heap_addr(child);
     bump_write_barrier_trace_counter(BarrierTraceCounter::Calls);
     if child_addr == 0 {
-        // A native id names no heap object but owns traced provider edges: an
-        // in-progress incremental cycle must still see it stored.
-        if child & crate::value::TAG_MASK == crate::value::HANDLE_TAG {
-            incremental_mark_barrier_value(child);
-        }
+        // A native id names no heap object. Its store needs no offer either
+        // (GCCONC slice 3): an id a slot held at the snapshot is logged when
+        // that slot is overwritten (`satb_log_value` keeps HANDLE_TAG words)
+        // and offered when the log drains.
         bump_write_barrier_trace_counter(BarrierTraceCounter::NonPointerChildSkips);
         return None;
     }
-    incremental_mark_barrier_value(child);
+    // Pool and fetch ids are pointer-tagged words in the handle band. Their
+    // store needs no offer (GCCONC slice 3): an id a slot held at the snapshot
+    // is logged when that slot is overwritten (`satb_log_value` keeps
+    // pointer-tagged words) and offered to its provider when the log drains;
+    // an id born after the snapshot is never decided by the running trace
+    // (both providers' young-id rule).
     Some(child_addr)
 }
 
@@ -546,12 +578,11 @@ pub(super) fn barrier_remembering_active() -> bool {
 ///     proof (#7501) — a header that a collection promoted between its
 ///     allocation and this store reads TENURED here and takes the full
 ///     barrier.
-///   * **`PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT == 0`** ⇒ no thread has
-///     an incremental mark barrier installed, which is what makes it legal to
-///     skip the SATB/insertion shading as well
-///     ([`incremental_mark_barrier_globally_idle`]). Shading is not a
-///     generational question and must never be dropped while a cycle is live,
-///     so a non-zero count sends the store down the ordinary path.
+///   * **While a cycle marks, too** (GCCONC slice 3, R-YOUNG-ROOT): such a
+///     parent owes no SATB log, because the snapshot pause covered the young
+///     space's contents (`barrier::shade_young_root_region`) and whatever is
+///     stored into it later was born after the snapshot or read from the
+///     snapshot graph. No insertion shading exists any more.
 ///
 /// # Safety
 ///
@@ -561,9 +592,6 @@ pub(super) fn barrier_remembering_active() -> bool {
 /// places on its caller.
 #[inline]
 pub(crate) unsafe fn newborn_parent_needs_barrier(parent_addr: usize) -> bool {
-    if !super::barrier::incremental_mark_barrier_globally_idle() {
-        return true;
-    }
     parent_flags_may_need_remembering(
         (*super::layout::header_from_user_ptr(parent_addr as *const u8)).gc_flags,
     )

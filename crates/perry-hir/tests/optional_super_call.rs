@@ -7,8 +7,8 @@ use perry_parser::parse_typescript_with_cache;
 
 fn lowered(src: &str) -> String {
     let mut cache = SourceCache::new();
-    let parsed = parse_typescript_with_cache(src, "optional_super_call.js", &mut cache)
-        .expect("parse");
+    let parsed =
+        parse_typescript_with_cache(src, "optional_super_call.js", &mut cache).expect("parse");
     let module = lower_module(&parsed.module, "test", "optional_super_call.js").expect("lower");
     format!("{module:?}")
 }

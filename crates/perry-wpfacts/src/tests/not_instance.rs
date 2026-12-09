@@ -58,7 +58,11 @@ fn failed_instanceof_drops_arrays_and_dates() {
 /// constructor keeps the Array and the Date.
 #[test]
 fn failed_instanceof_of_another_ctor_keeps_them() {
-    for (m, t) in [("[1, 2]", "v instanceof Date"), ("new Date(0)", "v instanceof Array"), ("[1, 2]", "v instanceof Map")] {
+    for (m, t) in [
+        ("[1, 2]", "v instanceof Date"),
+        ("new Date(0)", "v instanceof Array"),
+        ("[1, 2]", "v instanceof Map"),
+    ] {
         assert!(!witness_proven(&facts(&src(m, t))), "{m} / {t}");
     }
 }

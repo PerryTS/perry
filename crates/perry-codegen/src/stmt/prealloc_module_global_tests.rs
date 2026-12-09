@@ -126,7 +126,8 @@ fn emit(m: &Module) -> String {
 /// bound to a closure that both reads and writes the block's `const`, placed
 /// AHEAD of that const's own declaration.
 fn hoisted_writer(fn_local: u32, target: u32) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: fn_local,
         name: "t".to_string(),
@@ -179,7 +180,8 @@ fn module_with_hoisted_block_fn(prealloc: bool) -> Module {
         init.push(Stmt::PreallocateBoxes(vec![1]));
     }
     init.push(hoisted_writer(0, 1));
-    init.push(Stmt::Let { lexical: false,
+    init.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 1,
         name: "events".to_string(),
@@ -193,6 +195,7 @@ fn module_with_hoisted_block_fn(prealloc: bool) -> Module {
         args: vec![Expr::Integer(1)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
     m.init = init;
     m.init_kind = ModuleInitKind::Eager;
@@ -296,7 +299,8 @@ fn a_function_local_prealloc_still_gets_its_box() {
     let inner = vec![
         Stmt::PreallocateBoxes(vec![11]),
         hoisted_writer(10, 11),
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 11,
             name: "events".to_string(),
@@ -310,6 +314,7 @@ fn a_function_local_prealloc_still_gets_its_box() {
             args: vec![Expr::Integer(1)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ];
     m.init = vec![Stmt::Expr(Expr::Call {
@@ -335,6 +340,7 @@ fn a_function_local_prealloc_still_gets_its_box() {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     })];
     m.init_kind = ModuleInitKind::Eager;
     let ir = emit(&m);

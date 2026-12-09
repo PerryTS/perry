@@ -124,7 +124,9 @@ fn malloc_sweep_pauses_mid_list_and_eventually_frees_dead_malloc() {
     );
     unsafe {
         init_test_closure(live_malloc);
-        crate::gc::mark_state::set_marked(header_from_user_ptr(live_malloc as *const u8) as *mut GcHeader);
+        crate::gc::mark_state::set_marked(
+            header_from_user_ptr(live_malloc as *const u8) as *mut GcHeader
+        );
     }
     let dead_headers = allocate_dead_malloc_churn_headers(32);
 

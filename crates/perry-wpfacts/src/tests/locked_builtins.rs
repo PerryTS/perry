@@ -106,6 +106,27 @@ fn a_store_through_top_still_writes_what_the_lock_leaves_open() {
     }
 }
 
+/// `constructor` written through ⊤ is the GLOBAL object's own key (`ext` is
+/// the value of a global chosen by argv): it cannot shadow
+/// `Array.prototype.constructor`, so `a.constructor` is still `Array`, `C(p)`
+/// keeps `p`, and the final read of `p.x` is proven (TESTRULE1 B3, probe p3).
+/// The store site inside the function that never runs stays unproven.
+#[test]
+fn a_constructor_written_through_top_shadows_no_prototype_constructor() {
+    let body = "const a: any = [1]; const p: any = { x: 1 }; const C: any = a.constructor; C(p); return p.x;";
+    let pf = one(&program(
+        "ext.constructor = function (p: any) { p.x = 'w'; };",
+        body,
+    ));
+    let v = verdicts(&pf, "x", false);
+    assert_eq!(v.len(), 2, "{v:?}");
+    assert!(
+        matches!(v[0], Verdict::No(_)),
+        "store site never runs: {v:?}"
+    );
+    assert!(!matches!(v[1], Verdict::No(_)), "{v:?}\n{}", pf.dump_text());
+}
+
 /// Soundness arm: a plain object, a class prototype or an `arguments`
 /// object whose prototype the program sets to `Array.prototype` (literal
 /// `__proto__`, `Object.setPrototypeOf`) passes an add-open prototype, so a

@@ -18,9 +18,9 @@
 //!   (`10/25/2026, EDT`), as ICU's skeleton split does.
 
 use super::*;
-use icu_datetime::NoCalendarFormatter;
 use icu_datetime::fieldsets::builder::ZoneStyle;
 use icu_datetime::input::ZonedDateTime;
+use icu_datetime::NoCalendarFormatter;
 use icu_time::zone::{UtcOffset, ZoneNameTimestamp};
 use icu_time::{TimeZone, TimeZoneInfo};
 

@@ -266,6 +266,14 @@ pub extern "C" fn js_array_splice(
             let tail_start = start_idx + actual_delete;
             let tail_len = len as u32 - tail_start;
 
+            // GCCONC slice 3 (SATB): the deleted run leaves the object (the
+            // tail move or the inserted items overwrite it, or the truncation
+            // below vacates it). The removed-elements array is a birth, which
+            // the cycle does not scan: log the run first.
+            crate::gc::satb_log_range(
+                elements_ptr.add(start_idx as usize) as *const u64,
+                actual_delete as usize,
+            );
             if items_count != actual_delete && tail_len > 0 {
                 // Need to shift the tail
                 let src = elements_ptr.add(tail_start as usize);

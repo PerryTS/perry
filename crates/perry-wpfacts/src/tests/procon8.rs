@@ -99,7 +99,9 @@ fn computed_global_store_then_read_sees_the_value() {
 #[test]
 fn computed_global_read_after_setter_store_sees_the_value() {
     let r = "(globalThis as any)[String(Date.now())]";
-    let src = format!("{DEFINE}(globalThis as any).WebSocket = new Other();\nh.v = {r};\nconsole.log(h.v);\n");
+    let src = format!(
+        "{DEFINE}(globalThis as any).WebSocket = new Other();\nh.v = {r};\nconsole.log(h.v);\n"
+    );
     let stops = stop_blocks(&src);
     assert!(stops.is_empty(), "{stops:#?}");
     let pf = facts(&src);

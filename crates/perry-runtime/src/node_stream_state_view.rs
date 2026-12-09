@@ -11,9 +11,9 @@
 //! A state's traced native_state edge names its stream; no hidden string key
 //! affects reflection or JSON. Prototype accessors project the private flags.
 use super::*;
+use crate::object::runtime_layouts::{READABLE_STATE_PROTO, WRITABLE_STATE_PROTO};
 use crate::object::{AccessorDescriptor, ObjectHeader, PropertyAttrs};
 use std::cell::{Cell, RefCell};
-use crate::object::runtime_layouts::{READABLE_STATE_PROTO, WRITABLE_STATE_PROTO};
 
 pub(super) const STREAM_CLOSE_EMITTED_KEY: Slot = Slot::CloseEmitted;
 
@@ -51,23 +51,91 @@ enum ReadableField {
 }
 
 const READABLE_FIELDS: &[(&str, ReadableField, PairWriter)] = &[
-    ("objectMode", ReadableField::ObjectMode, READABLE_STATE_PROTO::A0::with_rooted_pair),
-    ("pipesCount", ReadableField::PipesCount, READABLE_STATE_PROTO::A1::with_rooted_pair),
-    ("flowing", ReadableField::Flowing, READABLE_STATE_PROTO::A2::with_rooted_pair),
-    ("ended", ReadableField::Ended, READABLE_STATE_PROTO::A3::with_rooted_pair),
-    ("endEmitted", ReadableField::EndEmitted, READABLE_STATE_PROTO::A4::with_rooted_pair),
-    ("readableListening", ReadableField::ReadableListening, READABLE_STATE_PROTO::A5::with_rooted_pair),
-    ("resumeScheduled", ReadableField::ResumeScheduled, READABLE_STATE_PROTO::A6::with_rooted_pair),
-    ("errorEmitted", ReadableField::ErrorEmitted, READABLE_STATE_PROTO::A7::with_rooted_pair),
-    ("emitClose", ReadableField::EmitClose, READABLE_STATE_PROTO::A8::with_rooted_pair),
-    ("autoDestroy", ReadableField::AutoDestroy, READABLE_STATE_PROTO::A9::with_rooted_pair),
-    ("destroyed", ReadableField::Destroyed, READABLE_STATE_PROTO::A10::with_rooted_pair),
-    ("closed", ReadableField::Closed, READABLE_STATE_PROTO::A11::with_rooted_pair),
-    ("closeEmitted", ReadableField::CloseEmitted, READABLE_STATE_PROTO::A12::with_rooted_pair),
-    ("dataEmitted", ReadableField::DataEmitted, READABLE_STATE_PROTO::A13::with_rooted_pair),
-    ("errored", ReadableField::Errored, READABLE_STATE_PROTO::A14::with_rooted_pair),
-    ("encoding", ReadableField::Encoding, READABLE_STATE_PROTO::A15::with_rooted_pair),
-    ("readingMore", ReadableField::ReadingMore, READABLE_STATE_PROTO::A60::with_rooted_pair),
+    (
+        "objectMode",
+        ReadableField::ObjectMode,
+        READABLE_STATE_PROTO::A0::with_rooted_pair,
+    ),
+    (
+        "pipesCount",
+        ReadableField::PipesCount,
+        READABLE_STATE_PROTO::A1::with_rooted_pair,
+    ),
+    (
+        "flowing",
+        ReadableField::Flowing,
+        READABLE_STATE_PROTO::A2::with_rooted_pair,
+    ),
+    (
+        "ended",
+        ReadableField::Ended,
+        READABLE_STATE_PROTO::A3::with_rooted_pair,
+    ),
+    (
+        "endEmitted",
+        ReadableField::EndEmitted,
+        READABLE_STATE_PROTO::A4::with_rooted_pair,
+    ),
+    (
+        "readableListening",
+        ReadableField::ReadableListening,
+        READABLE_STATE_PROTO::A5::with_rooted_pair,
+    ),
+    (
+        "resumeScheduled",
+        ReadableField::ResumeScheduled,
+        READABLE_STATE_PROTO::A6::with_rooted_pair,
+    ),
+    (
+        "errorEmitted",
+        ReadableField::ErrorEmitted,
+        READABLE_STATE_PROTO::A7::with_rooted_pair,
+    ),
+    (
+        "emitClose",
+        ReadableField::EmitClose,
+        READABLE_STATE_PROTO::A8::with_rooted_pair,
+    ),
+    (
+        "autoDestroy",
+        ReadableField::AutoDestroy,
+        READABLE_STATE_PROTO::A9::with_rooted_pair,
+    ),
+    (
+        "destroyed",
+        ReadableField::Destroyed,
+        READABLE_STATE_PROTO::A10::with_rooted_pair,
+    ),
+    (
+        "closed",
+        ReadableField::Closed,
+        READABLE_STATE_PROTO::A11::with_rooted_pair,
+    ),
+    (
+        "closeEmitted",
+        ReadableField::CloseEmitted,
+        READABLE_STATE_PROTO::A12::with_rooted_pair,
+    ),
+    (
+        "dataEmitted",
+        ReadableField::DataEmitted,
+        READABLE_STATE_PROTO::A13::with_rooted_pair,
+    ),
+    (
+        "errored",
+        ReadableField::Errored,
+        READABLE_STATE_PROTO::A14::with_rooted_pair,
+    ),
+    (
+        "encoding",
+        ReadableField::Encoding,
+        READABLE_STATE_PROTO::A15::with_rooted_pair,
+    ),
+    (
+        "readingMore",
+        ReadableField::ReadingMore,
+        READABLE_STATE_PROTO::A60::with_rooted_pair,
+    ),
 ];
 
 /// `WritableState.prototype` accessors.
@@ -93,22 +161,86 @@ enum WritableField {
 }
 
 const WRITABLE_FIELDS: &[(&str, WritableField, PairWriter)] = &[
-    ("objectMode", WritableField::ObjectMode, WRITABLE_STATE_PROTO::A0::with_rooted_pair),
-    ("finalCalled", WritableField::FinalCalled, WRITABLE_STATE_PROTO::A16::with_rooted_pair),
-    ("needDrain", WritableField::NeedDrain, WRITABLE_STATE_PROTO::A17::with_rooted_pair),
-    ("ending", WritableField::Ending, WRITABLE_STATE_PROTO::A18::with_rooted_pair),
-    ("ended", WritableField::Ended, WRITABLE_STATE_PROTO::A3::with_rooted_pair),
-    ("finished", WritableField::Finished, WRITABLE_STATE_PROTO::A19::with_rooted_pair),
-    ("destroyed", WritableField::Destroyed, WRITABLE_STATE_PROTO::A10::with_rooted_pair),
-    ("decodeStrings", WritableField::DecodeStrings, WRITABLE_STATE_PROTO::A20::with_rooted_pair),
-    ("errorEmitted", WritableField::ErrorEmitted, WRITABLE_STATE_PROTO::A7::with_rooted_pair),
-    ("emitClose", WritableField::EmitClose, WRITABLE_STATE_PROTO::A8::with_rooted_pair),
-    ("autoDestroy", WritableField::AutoDestroy, WRITABLE_STATE_PROTO::A9::with_rooted_pair),
-    ("closed", WritableField::Closed, WRITABLE_STATE_PROTO::A11::with_rooted_pair),
-    ("closeEmitted", WritableField::CloseEmitted, WRITABLE_STATE_PROTO::A12::with_rooted_pair),
-    ("errored", WritableField::Errored, WRITABLE_STATE_PROTO::A14::with_rooted_pair),
-    ("defaultEncoding", WritableField::DefaultEncoding, WRITABLE_STATE_PROTO::A21::with_rooted_pair),
-    ("writable", WritableField::Writable, WRITABLE_STATE_PROTO::A22::with_rooted_pair),
+    (
+        "objectMode",
+        WritableField::ObjectMode,
+        WRITABLE_STATE_PROTO::A0::with_rooted_pair,
+    ),
+    (
+        "finalCalled",
+        WritableField::FinalCalled,
+        WRITABLE_STATE_PROTO::A16::with_rooted_pair,
+    ),
+    (
+        "needDrain",
+        WritableField::NeedDrain,
+        WRITABLE_STATE_PROTO::A17::with_rooted_pair,
+    ),
+    (
+        "ending",
+        WritableField::Ending,
+        WRITABLE_STATE_PROTO::A18::with_rooted_pair,
+    ),
+    (
+        "ended",
+        WritableField::Ended,
+        WRITABLE_STATE_PROTO::A3::with_rooted_pair,
+    ),
+    (
+        "finished",
+        WritableField::Finished,
+        WRITABLE_STATE_PROTO::A19::with_rooted_pair,
+    ),
+    (
+        "destroyed",
+        WritableField::Destroyed,
+        WRITABLE_STATE_PROTO::A10::with_rooted_pair,
+    ),
+    (
+        "decodeStrings",
+        WritableField::DecodeStrings,
+        WRITABLE_STATE_PROTO::A20::with_rooted_pair,
+    ),
+    (
+        "errorEmitted",
+        WritableField::ErrorEmitted,
+        WRITABLE_STATE_PROTO::A7::with_rooted_pair,
+    ),
+    (
+        "emitClose",
+        WritableField::EmitClose,
+        WRITABLE_STATE_PROTO::A8::with_rooted_pair,
+    ),
+    (
+        "autoDestroy",
+        WritableField::AutoDestroy,
+        WRITABLE_STATE_PROTO::A9::with_rooted_pair,
+    ),
+    (
+        "closed",
+        WritableField::Closed,
+        WRITABLE_STATE_PROTO::A11::with_rooted_pair,
+    ),
+    (
+        "closeEmitted",
+        WritableField::CloseEmitted,
+        WRITABLE_STATE_PROTO::A12::with_rooted_pair,
+    ),
+    (
+        "errored",
+        WritableField::Errored,
+        WRITABLE_STATE_PROTO::A14::with_rooted_pair,
+    ),
+    (
+        "defaultEncoding",
+        WritableField::DefaultEncoding,
+        WRITABLE_STATE_PROTO::A21::with_rooted_pair,
+    ),
+    (
+        "writable",
+        WritableField::Writable,
+        WRITABLE_STATE_PROTO::A22::with_rooted_pair,
+    ),
 ];
 
 crate::perry_thread_local! {
@@ -283,11 +415,17 @@ fn state_get(kind: usize, closure: *const ClosureHeader, this: crate::closure::J
     }
 }
 
-extern "C" fn readable_state_get(closure: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
+extern "C" fn readable_state_get(
+    closure: *const ClosureHeader,
+    this: crate::closure::JsThis,
+) -> f64 {
     state_get(READABLE_KIND, closure, this)
 }
 
-extern "C" fn writable_state_get(closure: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
+extern "C" fn writable_state_get(
+    closure: *const ClosureHeader,
+    this: crate::closure::JsThis,
+) -> f64 {
     state_get(WRITABLE_KIND, closure, this)
 }
 
@@ -334,14 +472,24 @@ fn state_proto(kind: usize) -> f64 {
     }
     ensure_state_proto_scanner();
     let proto_obj = if kind == READABLE_KIND {
-        unsafe { crate::realm_decl! { birth crate::object::layout_desc::alloc_layout_prototype(crate::object::runtime_layouts::READABLE_STATE_PROTO::desc(), 0); realm { "%ReadableStatePrototype%", members = layout; } } }
+        unsafe {
+            crate::realm_decl! { birth crate::object::layout_desc::alloc_layout_prototype(crate::object::runtime_layouts::READABLE_STATE_PROTO::desc(), 0); realm { "%ReadableStatePrototype%", members = layout; } }
+        }
     } else {
-        unsafe { crate::realm_decl! { birth crate::object::layout_desc::perry_alloc_layout(crate::object::runtime_layouts::WRITABLE_STATE_PROTO::desc()); realm { "%WritableStatePrototype%", members = layout; } } }
+        unsafe {
+            crate::realm_decl! { birth crate::object::layout_desc::perry_alloc_layout(crate::object::runtime_layouts::WRITABLE_STATE_PROTO::desc()); realm { "%WritableStatePrototype%", members = layout; } }
+        }
     };
     let fields: Vec<(&str, u8, PairWriter)> = if kind == READABLE_KIND {
-        READABLE_FIELDS.iter().map(|(n, f, write)| (*n, *f as u8, *write)).collect()
+        READABLE_FIELDS
+            .iter()
+            .map(|(n, f, write)| (*n, *f as u8, *write))
+            .collect()
     } else {
-        WRITABLE_FIELDS.iter().map(|(n, f, write)| (*n, *f as u8, *write)).collect()
+        WRITABLE_FIELDS
+            .iter()
+            .map(|(n, f, write)| (*n, *f as u8, *write))
+            .collect()
     };
     let proto_bits = crate::value::js_nanbox_pointer(proto_obj as i64).to_bits();
     // Publish before the accessor installs allocate: from here on the cache
@@ -371,16 +519,23 @@ fn state_proto(kind: usize) -> f64 {
             closure
         };
         unsafe {
-            write(&|| capture(get_info), &|| capture(set_info), &|descriptor, attrs, install| {
-                if kind == READABLE_KIND {
-                    install(current_proto());
-                } else {
-                    crate::object::descriptor_state::with_fresh_accessor_property(
-                        current_proto() as usize, name.as_bytes(), &descriptor, attrs,
-                        |_| install(current_proto()),
-                    );
-                }
-            });
+            write(
+                &|| capture(get_info),
+                &|| capture(set_info),
+                &|descriptor, attrs, install| {
+                    if kind == READABLE_KIND {
+                        install(current_proto());
+                    } else {
+                        crate::object::descriptor_state::with_fresh_accessor_property(
+                            current_proto() as usize,
+                            name.as_bytes(),
+                            &descriptor,
+                            attrs,
+                            |_| install(current_proto()),
+                        );
+                    }
+                },
+            );
         }
     }
     let proto = f64::from_bits(STATE_PROTOS.with(|protos| protos.borrow()[kind]));
@@ -391,8 +546,7 @@ fn state_proto(kind: usize) -> f64 {
     // its accessors are the runtime's (`native_instance_layout::sealed_chain`,
     // [`set_reading_more_on_sealed_state`]). `%WritableStatePrototype%` is
     // named only.
-    let proto_obj =
-        crate::value::js_nanbox_get_pointer(proto) as *mut crate::object::ObjectHeader;
+    let proto_obj = crate::value::js_nanbox_get_pointer(proto) as *mut crate::object::ObjectHeader;
     unsafe {
         if kind == READABLE_KIND {
             crate::object::runtime_layouts::NodePrototype::of(
@@ -512,6 +666,7 @@ fn install_state_view(stream: f64, kind: usize, property: crate::runtime_state_k
     let owner = stream.get_nanbox_u64();
     // The existing MetaOnly visitor traces every pointer-tagged native_state.
     unsafe {
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
         (*meta).native_state = owner;
         crate::gc::runtime_write_barrier_slot(
             meta as usize,
@@ -528,10 +683,12 @@ fn install_state_view(stream: f64, kind: usize, property: crate::runtime_state_k
             StateData::ReadableChunks,
             buffer.get_nanbox_f64(),
         );
-        let hwm = super::state_record::constructor_data(stream.get_nanbox_f64(), StateData::ReadableHwm)
-            .unwrap_or(default_hwm(false));
-        let pipes = super::state_record::constructor_data(stream.get_nanbox_f64(), StateData::Pipes)
-            .unwrap_or(f64::from_bits(TAG_UNDEFINED));
+        let hwm =
+            super::state_record::constructor_data(stream.get_nanbox_f64(), StateData::ReadableHwm)
+                .unwrap_or(default_hwm(false));
+        let pipes =
+            super::state_record::constructor_data(stream.get_nanbox_f64(), StateData::Pipes)
+                .unwrap_or(f64::from_bits(TAG_UNDEFINED));
         let obj = object_ptr_from_value(view.get_nanbox_f64()).unwrap();
         // SAFETY: this branch allocated the READABLE_STATE view above.
         unsafe {
@@ -551,8 +708,9 @@ fn install_state_view(stream: f64, kind: usize, property: crate::runtime_state_k
         callback.with_mut_ptr::<ClosureHeader, _>(|c| {
             js_closure_set_capture_f64(c, 0, stream.get_nanbox_f64())
         });
-        let hwm = super::state_record::constructor_data(stream.get_nanbox_f64(), StateData::WritableHwm)
-            .unwrap_or(default_hwm(false));
+        let hwm =
+            super::state_record::constructor_data(stream.get_nanbox_f64(), StateData::WritableHwm)
+                .unwrap_or(default_hwm(false));
         let onwrite = callback.with_mut_ptr::<ClosureHeader, _>(|p| box_pointer(p.cast()));
         let obj = object_ptr_from_value(view.get_nanbox_f64()).unwrap();
         // SAFETY: this branch allocated the WRITABLE_STATE view above.
@@ -624,12 +782,18 @@ mod layout_tests {
             (
                 READABLE_KIND,
                 crate::object::runtime_layouts::READABLE_STATE_PROTO::desc(),
-                READABLE_FIELDS.iter().map(|(n, _, _)| *n).collect::<Vec<_>>(),
+                READABLE_FIELDS
+                    .iter()
+                    .map(|(n, _, _)| *n)
+                    .collect::<Vec<_>>(),
             ),
             (
                 WRITABLE_KIND,
                 crate::object::runtime_layouts::WRITABLE_STATE_PROTO::desc(),
-                WRITABLE_FIELDS.iter().map(|(n, _, _)| *n).collect::<Vec<_>>(),
+                WRITABLE_FIELDS
+                    .iter()
+                    .map(|(n, _, _)| *n)
+                    .collect::<Vec<_>>(),
             ),
         ] {
             let proto = scope.root_nanbox_f64(state_proto(kind));
@@ -661,21 +825,42 @@ mod layout_tests {
             let holder = crate::object::js_object_get_prototype_of(state.get_nanbox_f64());
             assert_eq!(holder.to_bits(), proto.get_nanbox_u64());
             for name in fields {
-                let key = crate::value::nanbox_string_key(crate::string::intern_ascii_literal(name.as_bytes()));
-                let desc = scope.root_nanbox_f64(crate::object::js_object_get_own_property_descriptor(
-                    proto.get_nanbox_f64(), key,
+                let key = crate::value::nanbox_string_key(crate::string::intern_ascii_literal(
+                    name.as_bytes(),
                 ));
-                for (half, present) in [(crate::runtime_state_key!(b"get"), true), (crate::runtime_state_key!(b"set"), name != "pipesCount")] {
+                let desc =
+                    scope.root_nanbox_f64(crate::object::js_object_get_own_property_descriptor(
+                        proto.get_nanbox_f64(),
+                        key,
+                    ));
+                for (half, present) in [
+                    (crate::runtime_state_key!(b"get"), true),
+                    (crate::runtime_state_key!(b"set"), name != "pipesCount"),
+                ] {
                     let closure = half.read_value(desc.get_nanbox_f64());
                     if !present {
                         assert_eq!(closure.to_bits(), TAG_UNDEFINED, "{name} setter");
                         continue;
                     }
                     assert!(is_callable_value(closure), "{name}");
-                    assert_eq!(captured_field(raw_ptr_from_value(closure) as *const ClosureHeader, kind), Some(name));
+                    assert_eq!(
+                        captured_field(raw_ptr_from_value(closure) as *const ClosureHeader, kind),
+                        Some(name)
+                    );
                 }
-                assert_eq!(crate::runtime_state_key!(b"enumerable").read_value(desc.get_nanbox_f64()).to_bits(), TAG_FALSE);
-                assert_eq!(crate::runtime_state_key!(b"configurable").read_value(desc.get_nanbox_f64()).to_bits(), TAG_FALSE, "{name}");
+                assert_eq!(
+                    crate::runtime_state_key!(b"enumerable")
+                        .read_value(desc.get_nanbox_f64())
+                        .to_bits(),
+                    TAG_FALSE
+                );
+                assert_eq!(
+                    crate::runtime_state_key!(b"configurable")
+                        .read_value(desc.get_nanbox_f64())
+                        .to_bits(),
+                    TAG_FALSE,
+                    "{name}"
+                );
             }
             crate::gc::js_gc_collect();
             assert_eq!(proto.get_nanbox_u64(), state_proto(kind).to_bits());

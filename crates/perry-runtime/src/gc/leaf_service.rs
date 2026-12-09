@@ -422,7 +422,9 @@ mod tests {
                 crate::arena::HeapGeneration::Old
             );
             assert_eq!(
-                u8::from(crate::gc::mark_state::is_marked(header_from_user_ptr(live as *const u8))),
+                u8::from(crate::gc::mark_state::is_marked(header_from_user_ptr(
+                    live as *const u8
+                ))),
                 0
             );
         })

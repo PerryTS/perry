@@ -1312,7 +1312,11 @@ impl ReadOption<'_> {
             crate::runtime_state_key!(b"_read"),
             self.0.get_nanbox_f64()
         );
-        set_hidden_value(stream.get_nanbox_f64(), hidden_read_key(), self.0.get_nanbox_f64());
+        set_hidden_value(
+            stream.get_nanbox_f64(),
+            hidden_read_key(),
+            self.0.get_nanbox_f64(),
+        );
     }
 }
 pub(super) fn write_callback_from_options(opts: &RuntimeHandle<'_>) -> Option<f64> {

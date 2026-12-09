@@ -713,7 +713,8 @@ mod tests {
     }
 
     fn let_stmt(id: u32, name: &str, init: Expr) -> Stmt {
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id,
             name: name.to_string(),
@@ -726,7 +727,8 @@ mod tests {
     /// `const <name> = <init>;` — `mutable: false`, which is what the template
     /// emits for `require` and `__cjs_module` and what R1 requires.
     fn let_const(id: u32, name: &str, init: Expr) -> Stmt {
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id,
             name: name.to_string(),
@@ -809,6 +811,7 @@ mod tests {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             },
         ));
         module
@@ -903,6 +906,7 @@ mod tests {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             },
         ];
         for init in inits {

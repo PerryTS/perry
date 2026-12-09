@@ -227,6 +227,7 @@ pub(crate) unsafe fn install_bag(ptr: usize, bag: *mut ObjectHeader) {
     // all". It now has one, so it leaves that state (#7630's tag-checked
     // `UNKNOWN`, the state a pointer capture store would also produce).
     crate::gc::layout_note_closure_edge_installed(ptr as *mut u8);
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*closure).props) as *const u64);
     // GC_STORE_AUDIT(BARRIERED): header raw-pointer edge store + object-slot
     // barrier, mirroring `object_meta_ensure`'s `meta` install.
     (*closure).props = bag;
@@ -292,14 +293,30 @@ unsafe fn bag_born<const ROOM: u32>(ptr: usize, entries: &[(&str, f64)], attrs: 
             crate::object::PropertyAttrs::new(false, false, true).bits,
         );
         // A generator function also declares `prototype` (writable,
-        // non-enumerable, non-configurable): its bag is born with the slot
-        // and its original prototype object, so the slot is a fact of the
-        // function's keyed shape, never a later key-add or attribute edit.
-        // Its original prototype also stays in the bag's private
-        // `[[GeneratorPrototype]]` slot, which no later write of `prototype`
-        // replaces: an instance born before the bag names the original
-        // through its owner (`generator_state::generator_record_prototype_word`).
-        let generator = closure_has_generator_body(ptr as *const ClosureHeader);
+        // non-enumerable, non-configurable), and keeps its original
+        // prototype where no later write of `prototype` replaces it: an
+        // instance born before the bag names the original through its owner
+        // (`generator_state::generator_record_prototype_word`). A cell born
+        // with the original's own slot keeps both in its slots (born here
+        // when not yet; a `prototype` this birth defines goes to the bag as
+        // a plain function's does), and its bag holds `length` and `name`.
+        // A cell born without it gets the key and the private
+        // `[[GeneratorPrototype]]` entry in its bag, with the original.
+        let slotted = closure_has_generator_body(ptr as *const ClosureHeader)
+            && !original_prototype_slot(ptr).is_null();
+        if slotted && *original_prototype_slot(ptr) == crate::value::TAG_HOLE {
+            let original = crate::object::generator_original_prototype(ptr);
+            if crate::value::JSValue::from_bits(original.to_bits()).is_pointer() {
+                own_slot_store(ptr, 1, original.to_bits());
+            }
+        }
+        if slotted && !entries.iter().any(|(key, _)| *key == "prototype") {
+            let original = *original_prototype_slot(ptr);
+            if original != crate::value::TAG_HOLE {
+                generator_original_into_slots(ptr, f64::from_bits(original));
+            }
+        }
+        let generator = closure_has_generator_body(ptr as *const ClosureHeader) && !slotted;
         let count = if generator { 4 } else { 2 };
         let original_key = crate::object::generator_original_prototype_key();
         let names = [
@@ -483,6 +500,52 @@ pub(crate) unsafe fn prototype_slot(ptr: usize) -> *mut u64 {
         .add(super::real_capture_count((*c).capture_count) as usize)
 }
 
+/// A generator function's second own slot: its original prototype, which a
+/// later `prototype` write does not replace (the hole: not made yet). Null
+/// for a cell born without it (its bag's private entry holds the original).
+///
+/// # Safety
+/// `ptr` is a proven, live closure cell.
+#[inline(always)]
+pub(crate) unsafe fn original_prototype_slot(ptr: usize) -> *mut u64 {
+    let c = ptr as *mut super::ClosureHeader;
+    if super::alloc::closure_own_slot_count(c) < 2 {
+        return std::ptr::null_mut();
+    }
+    prototype_slot(ptr).add(1)
+}
+
+/// Store `bits` in own slot `index` of the function, with the collector's
+/// barriers.
+///
+/// # Safety
+/// `ptr` is a proven, live closure cell born with own slot `index`.
+unsafe fn own_slot_store(ptr: usize, index: usize, bits: u64) {
+    let c = ptr as *mut super::ClosureHeader;
+    let at = super::real_capture_count((*c).capture_count) as usize + index;
+    let slot = super::alloc::closure_capture_slots_mut(c).add(at);
+    crate::gc::satb_pre_store(slot as *const u64);
+    *slot = bits;
+    super::alloc::note_closure_capture_slot(c, at, bits);
+}
+
+/// A generator function born with [`original_prototype_slot`] takes its
+/// original prototype `original`: into that slot when it is a hole, and into
+/// its `prototype` slot when that is a hole and its bag does not hold the key.
+/// It stays on its family word: no bag, no shape change.
+///
+/// # Safety
+/// `ptr` is a proven, live closure cell with [`original_prototype_slot`].
+pub(crate) unsafe fn generator_original_into_slots(ptr: usize, original: f64) {
+    debug_assert!(!original_prototype_slot(ptr).is_null());
+    if *original_prototype_slot(ptr) == crate::value::TAG_HOLE {
+        own_slot_store(ptr, 1, original.to_bits());
+    }
+    if *prototype_slot(ptr) == crate::value::TAG_HOLE && !bag_holds_prototype(ptr) {
+        own_slot_store(ptr, 0, original.to_bits());
+    }
+}
+
 /// The function's materialized `prototype` held in its slot (a hole: not
 /// made yet, or given up to the bag by a redefinition).
 ///
@@ -532,9 +595,11 @@ pub(crate) unsafe fn prototype_slot_take(ptr: usize) -> Option<f64> {
 
 /// Store `prototype` in the function's slot: false (nothing stored) when it
 /// has no slot, its bag holds the key (a redefinition with other attributes
-/// moved it there), or it is a generator whose original prototype is not
-/// born yet: the caller's bag birth keeps that original for the instances
-/// born before this store.
+/// moved it there), or it is a generator born without the original's own
+/// slot whose original prototype is not born yet: the caller's bag birth
+/// keeps that original in the bag's private entry for the instances born
+/// before this store. A generator born with that slot births its original
+/// there first ([`generator_original_born`]); the store then takes slot 0.
 ///
 /// # Safety
 /// `ptr` is a proven, live closure cell.
@@ -545,17 +610,47 @@ pub(crate) unsafe fn prototype_slot_store(ptr: usize, value: f64) -> bool {
     }
     if *slot == crate::value::TAG_HOLE
         && (bag_holds_prototype(ptr)
-            || closure_has_generator_body(ptr as *const ClosureHeader) && !has_store(ptr))
+            || closure_has_generator_body(ptr as *const ClosureHeader)
+                && !generator_original_born(ptr))
     {
         return false;
     }
     let c = ptr as *mut super::ClosureHeader;
+    crate::gc::satb_pre_store(slot as *const u64);
     *slot = value.to_bits();
     super::alloc::note_closure_capture_slot(
         c,
         super::real_capture_count((*c).capture_count) as usize,
         value.to_bits(),
     );
+    true
+}
+
+/// Is generator function `ptr`'s original prototype born, so a write of
+/// `prototype` leaves it to the instances born before the write? A cell born
+/// with the original's own slot births it there now when not yet (the write
+/// then takes slot 0, no bag); a cell born without it keeps the original in
+/// its bag's private entry: born with the bag.
+///
+/// # Safety
+/// `ptr` is a proven, live closure cell.
+#[cold]
+#[inline(never)]
+unsafe fn generator_original_born(ptr: usize) -> bool {
+    let original = original_prototype_slot(ptr);
+    if original.is_null() {
+        return has_store(ptr);
+    }
+    if *original == crate::value::TAG_HOLE {
+        // The raw cell address and the caller's value are held across the
+        // original's allocation.
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let born = crate::object::generator_original_prototype(ptr);
+        if !crate::value::JSValue::from_bits(born.to_bits()).is_pointer() {
+            return false;
+        }
+        own_slot_store(ptr, 1, born.to_bits());
+    }
     true
 }
 
@@ -1003,6 +1098,7 @@ unsafe fn state_ensure(ptr: usize) -> Option<*mut ObjectHeader> {
     let state = crate::object::js_object_alloc_null_proto(0, 0);
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(bag as *mut _));
     let boxed = crate::value::js_nanbox_pointer(state as i64).to_bits();
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).expando) as *const u64);
     // GC_STORE_AUDIT(BARRIERED): metadata-record slot store + object barrier.
     (*meta).expando = boxed;
     crate::gc::runtime_write_barrier_slot(
@@ -1479,6 +1575,7 @@ pub(crate) unsafe fn seal_to_layout(
     if !crate::meta_read!(crate::meta_obj_runtime_born!(old as *mut _)).is_null() {
         let state = (*crate::meta_read!(crate::meta_obj_runtime_born!(old as *mut _))).expando;
         let meta = crate::meta_read!(crate::meta_obj_runtime_born!(bag as *mut _));
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).expando) as *const u64);
         // GC_STORE_AUDIT(BARRIERED): metadata-record child edge.
         (*meta).expando = state;
         crate::gc::runtime_write_barrier_slot(

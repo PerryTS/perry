@@ -69,8 +69,10 @@ fn module_ir(quiet: bool) -> String {
         args: vec![Expr::Array(vec![Expr::Integer(1), Expr::Integer(2)], None)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
-    let counter = Stmt::Let { lexical: false,
+    let counter = Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: I,
         name: "i".to_string(),
@@ -121,7 +123,8 @@ fn module_ir(quiet: bool) -> String {
         }],
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: S,
                 name: "s".to_string(),

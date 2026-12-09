@@ -214,7 +214,10 @@ pub(crate) unsafe fn ordinary_to_primitive_with_invoker(
             return time;
         }
         let method_handle = scope.root_nanbox_f64(method);
-        let result = invoke(method_handle.get_nanbox_f64(), value_handle.get_nanbox_f64());
+        let result = invoke(
+            method_handle.get_nanbox_f64(),
+            value_handle.get_nanbox_f64(),
+        );
         if is_primitive_value(result) {
             return result;
         }

@@ -723,8 +723,8 @@ fn emit_native_method_dispatch_generic(
         );
     }
     let (args_ptr, args_len_str) = emit_method_args_buffer(ctx, lowered_args);
-    ctx.block().call(
-        DOUBLE,
+    call_naming_callee(
+        ctx,
         "js_typed_feedback_native_call_method_by_id",
         &[
             (I64, &site_id),
@@ -734,6 +734,24 @@ fn emit_native_method_dispatch_generic(
             (I64, &args_len_str),
         ],
     )
+}
+
+/// Call the runtime `entry`, or its `_text` sibling with the pending callee
+/// text appended when this call site names its callee (`o.foo`), so the
+/// entry's not-a-function TypeError prints it.
+pub(crate) fn call_naming_callee(
+    ctx: &mut FnCtx<'_>,
+    entry: &str,
+    operands: &[(crate::types::LlvmType, &str)],
+) -> String {
+    let text = ctx.strings.pending_callee_text_operand();
+    if text == "null" {
+        return ctx.block().call(DOUBLE, entry, operands);
+    }
+    let mut operands = operands.to_vec();
+    operands.push((PTR, &text));
+    ctx.block()
+        .call(DOUBLE, &format!("{entry}_text"), &operands)
 }
 
 /// The `[N x double]` argument buffer the by-id dispatcher reads.
@@ -1477,16 +1495,7 @@ fn is_collection_method_for_kind(kind: &str, method: &str) -> bool {
     match kind {
         "Map" => shared || matches!(method, "get" | "set" | "keys" | "values" | "entries"),
         "WeakMap" => matches!(method, "has" | "get" | "set" | "delete"),
-        "Set" => {
-            shared
-                || matches!(
-                    method,
-                    "add"
-                        | "keys"
-                        | "values"
-                        | "entries"
-                )
-        }
+        "Set" => shared || matches!(method, "add" | "keys" | "values" | "entries"),
         "WeakSet" => matches!(method, "has" | "add" | "delete"),
         _ => false,
     }
@@ -1895,11 +1904,22 @@ fn lower_closure_call_rooted<'a>(
     // option, because its throw is observable and the spec evaluates arguments
     // before it.
     let closure_handle = match method_recv {
-        Some(ref this_val) => ctx.block().call(
-            I64,
-            "js_closure_unbox_callee_checked_rebind",
-            &[(DOUBLE, &recv_box), (DOUBLE, this_val)],
-        ),
+        Some(ref this_val) => {
+            let text = ctx.strings.pending_callee_text_operand();
+            if text == "null" {
+                ctx.block().call(
+                    I64,
+                    "js_closure_unbox_callee_checked_rebind",
+                    &[(DOUBLE, &recv_box), (DOUBLE, this_val)],
+                )
+            } else {
+                ctx.block().call(
+                    I64,
+                    "js_closure_unbox_callee_checked_rebind_text",
+                    &[(DOUBLE, &recv_box), (DOUBLE, this_val), (PTR, &text)],
+                )
+            }
+        }
         // S2: the POINTER_TAG hit is inline; only a non-callable value calls
         // (and throws from) the checked unbox. See `ic_fast_split.rs`.
         None => crate::expr::ic_fast_split::emit_checked_callee_unbox(ctx, &recv_box),

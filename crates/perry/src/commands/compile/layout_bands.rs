@@ -18,7 +18,10 @@ pub(super) enum Mode {
 }
 
 pub(super) fn request(args: &CompileArgs) -> Result<Mode> {
-    let (rows, families) = (args.native_layout_worker_rows, args.native_layout_worker_families);
+    let (rows, families) = (
+        args.native_layout_worker_rows,
+        args.native_layout_worker_families,
+    );
     let bands = args.native_layout_bands.as_ref();
     if rows == 0 && families == 0 {
         return match (args.native_dynamic_layouts, bands) {

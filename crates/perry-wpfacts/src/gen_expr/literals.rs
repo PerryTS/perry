@@ -50,6 +50,7 @@ impl<'a> Gen<'a> {
             native_parent: None,
             accessor_keys: vec![],
             has_computed_members: false,
+            named_writes: false,
             field_init: None,
             proto_members: vec![],
             parent_value: None,
@@ -197,7 +198,15 @@ impl<'a> Gen<'a> {
                                 },
                             );
                         }
-                        self.m.cons(obj, Cons::OwnComputedKey { key: kn, val: vn });
+                        let this = crate::model::NO_NODE;
+                        self.m.cons(
+                            obj,
+                            Cons::OwnComputedKey {
+                                key: kn,
+                                val: vn,
+                                this,
+                            },
+                        );
                         continue;
                     }
                     let vn = self.expr(fx, part.value());
@@ -275,9 +284,20 @@ impl<'a> Gen<'a> {
                 let t = self.m.tok(TokKind::Obj(tm, NO_CTX));
                 let fa = self.m.field_any(t);
                 let mut vs = Vec::with_capacity(elems.len());
-                for el in elems {
+                // Rule LIT-POS: ArrayAccumulation (ECMA-262 13.2.4.1)
+                // defines element i at index i, so a literal with no hole
+                // and no spread (`Expr::Array`) is born with its indices:
+                // element i is in slot i (`index_slot`), which flows into
+                // the elements. Every write that is not index-exact, a move
+                // of its elements or its escape merges the slots
+                // (`index_slots_merge`).
+                for (i, el) in elems.iter().enumerate() {
                     let v = self.expr_zs(fx, el);
                     self.m.edge(v, fa);
+                    if !self.m.litpos_off {
+                        let s = self.m.index_slot(t, i as u32);
+                        self.m.edge(v, s);
+                    }
                     vs.push(v);
                 }
                 let n = self.tok_node(t);

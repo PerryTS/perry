@@ -48,9 +48,7 @@ impl Drop for ArraySideTableTestGuard {
     fn drop(&mut self) {}
 }
 
-pub(super) fn register_array_side_table_scanners() {
-    gc_register_mutable_root_scanner(crate::array::scan_template_raw_roots_mut);
-}
+pub(super) fn register_array_side_table_scanners() {}
 
 /// Returns the live head: the first named property on a full fixture array
 /// grows it (`array/named_props.rs`).
@@ -308,7 +306,8 @@ fn tenured_owner_still_in_the_nursery_is_pruned_on_a_minor() {
         .map(|owner| unsafe { header_from_user_ptr(owner as *const u8) as *mut GcHeader });
     unsafe {
         (*headers[0]).gc_flags |= GC_FLAG_TENURED;
-        (*headers[1]).gc_flags |= GC_FLAG_TENURED; crate::gc::mark_state::set_marked(headers[1] as *mut GcHeader);
+        (*headers[1]).gc_flags |= GC_FLAG_TENURED;
+        crate::gc::mark_state::set_marked(headers[1] as *mut GcHeader);
         (*headers[2]).gc_flags |= GC_FLAG_TENURED;
     }
 

@@ -511,7 +511,9 @@ pub extern "C" fn js_register_global_headers_prototype(f: HeadersPrototypeInstal
 /// checks them.)
 #[cfg(test)]
 pub(crate) fn headers_prototype_provider_linked() -> bool {
-    !GLOBAL_HEADERS_PROTOTYPE_INSTALL.load(Ordering::Acquire).is_null()
+    !GLOBAL_HEADERS_PROTOTYPE_INSTALL
+        .load(Ordering::Acquire)
+        .is_null()
 }
 
 /// Install the provider's `Headers.prototype` members on `proto`.

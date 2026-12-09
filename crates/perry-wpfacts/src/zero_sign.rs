@@ -180,6 +180,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::Raise { .. } | Cons::HandRaise { .. }
         | Cons::Identity { .. }
         | Cons::Detached
+        | Cons::WalkLive
         | Cons::HasProp { .. }
         | Cons::OwnProp { .. }
         | Cons::DeleteIdx { .. }
@@ -201,7 +202,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::Spread { .. }
         | Cons::SpreadFrom { .. }
         | Cons::OwnComputedKey { .. }
-        | Cons::ProtoKeySet { .. }
+        | Cons::OwnProtoKey { .. }
         | Cons::IterNext { .. }
         | Cons::FromArrayLike { .. }
         | Cons::IndexHole

@@ -1492,9 +1492,7 @@ pub extern "C" fn js_os_cpus() -> *mut ArrayHeader {
 
     fn build_times_object(times: CpuTimes) -> *mut ObjectHeader {
         let mut values = [times.user, times.nice, times.sys, times.idle, times.irq];
-        unsafe {
-            crate::object::runtime_layouts::RECORD_F412_0::build_record(&mut values)
-        }
+        unsafe { crate::object::runtime_layouts::RECORD_F412_0::build_record(&mut values) }
     }
 
     fn build_cpu_object(info: CpuInfo) -> *mut ObjectHeader {

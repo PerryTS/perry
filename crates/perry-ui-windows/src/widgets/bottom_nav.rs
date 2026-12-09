@@ -414,7 +414,12 @@ fn apply_selection_style(handle: i64) {
     let (buttons, selected) = NAVS.with(|n| {
         n.borrow()
             .get(&handle)
-            .map(|e| (e.items.iter().map(|i| i.btn_hwnd).collect::<Vec<_>>(), e.selected))
+            .map(|e| {
+                (
+                    e.items.iter().map(|i| i.btn_hwnd).collect::<Vec<_>>(),
+                    e.selected,
+                )
+            })
             .unwrap_or_default()
     });
     let Some(first) = buttons.first().copied() else {
@@ -426,9 +431,18 @@ fn apply_selection_style(handle: i64) {
         }
         unsafe {
             let current = SendMessageW(first, WM_GETFONT, None, None).0;
-            let base = if current != 0 { HGDIOBJ(current as *mut _) } else { GetStockObject(DEFAULT_GUI_FONT) };
+            let base = if current != 0 {
+                HGDIOBJ(current as *mut _)
+            } else {
+                GetStockObject(DEFAULT_GUI_FONT)
+            };
             let mut lf = LOGFONTW::default();
-            if GetObjectW(base, std::mem::size_of::<LOGFONTW>() as i32, Some(&mut lf as *mut _ as *mut _)) == 0 {
+            if GetObjectW(
+                base,
+                std::mem::size_of::<LOGFONTW>() as i32,
+                Some(&mut lf as *mut _ as *mut _),
+            ) == 0
+            {
                 return None;
             }
             lf.lfWeight = 400;
@@ -449,7 +463,12 @@ fn apply_selection_style(handle: i64) {
     for (i, btn) in buttons.iter().enumerate() {
         let font = if i as i64 == selected { bold } else { regular };
         unsafe {
-            SendMessageW(*btn, WM_SETFONT, Some(WPARAM(HFONT(font as *mut _).0 as usize)), Some(LPARAM(1)));
+            SendMessageW(
+                *btn,
+                WM_SETFONT,
+                Some(WPARAM(HFONT(font as *mut _).0 as usize)),
+                Some(LPARAM(1)),
+            );
         }
     }
 }

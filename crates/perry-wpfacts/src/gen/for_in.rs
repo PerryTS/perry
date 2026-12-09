@@ -135,11 +135,14 @@ fn for_in_shape<'s>(
 /// `LocalSet` the loop runs before the body).
 fn head_bind(s: &Stmt, assign: bool) -> Option<(u32, u32)> {
     let (id, init) = match s {
-        Stmt::Let { id, init: Some(e), .. } => (*id, e),
+        Stmt::Let {
+            id, init: Some(e), ..
+        } => (*id, e),
         Stmt::Expr(Expr::LocalSet(id, e)) if assign => (*id, e.as_ref()),
         _ => return None,
     };
-    let (Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }) = init else {
+    let (Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }) = init
+    else {
         return None;
     };
     match (object.as_ref(), index.as_ref()) {
@@ -323,8 +326,7 @@ fn defining_loops<'s>(body: &'s [Stmt]) -> Vec<(&'s Expr, ForIn<'s>)> {
                 init: Some(Expr::ForInKeys(of)),
                 ..
             }, Stmt::Let {
-                init: Some(bound),
-                ..
+                init: Some(bound), ..
             }, Stmt::For { body: fb, .. }] = w
             else {
                 continue;
@@ -332,7 +334,8 @@ fn defining_loops<'s>(body: &'s [Stmt]) -> Vec<(&'s Expr, ForIn<'s>)> {
             if !matches!(of.as_ref(), Expr::LocalGet(o) if o == obj) || !bounds_by(bound, *keys) {
                 continue;
             }
-            let Some(f) = for_in_shape(fb, |k| (k == *keys).then_some((*obj, KeyList::ForIn))) else {
+            let Some(f) = for_in_shape(fb, |k| (k == *keys).then_some((*obj, KeyList::ForIn)))
+            else {
                 continue;
             };
             let mut defines = false;
@@ -363,7 +366,9 @@ impl<'a> Gen<'a> {
         }
         let keys_of = |k| self.for_in_keys_of.get(&(mi, k)).copied();
         let f = for_in_shape(body, keys_of).or_else(|| {
-            for_of_keys_shape(body, keys_of, |a, i| self.for_of_walks.contains(&(mi, a, i)))
+            for_of_keys_shape(body, keys_of, |a, i| {
+                self.for_of_walks.contains(&(mi, a, i))
+            })
         })?;
         if self.unstable_locals(mi).contains(&f.key)
             || body_writes(f.body, f.key)
@@ -600,7 +605,9 @@ impl<'a> Gen<'a> {
             return None;
         }
         let src_written = src.is_some_and(|s| w.contains(&s));
-        let root_ok = path.as_ref().is_some_and(|p| p.root.is_none_or(|r| !w.contains(&r)));
+        let root_ok = path
+            .as_ref()
+            .is_some_and(|p| p.root.is_none_or(|r| !w.contains(&r)));
         let held = src.is_some_and(|s| !src_written || self.enum_src_held(fx, s, body));
         match (src, path) {
             (Some(src), _) if held => Some((mi, key, EnumSubject::Local(src))),
@@ -934,9 +941,9 @@ impl<'a> Gen<'a> {
     /// under every key.
     pub(crate) fn same_key_copy(&mut self, fx: &Fx, key: &Expr, value: &Expr) -> Option<SameKey> {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !*ON.get_or_init(|| {
-            std::env::var_os("PERRY_FACTS_FORIN_SAMEKEY").is_none_or(|v| v != "0")
-        }) {
+        if !*ON
+            .get_or_init(|| std::env::var_os("PERRY_FACTS_FORIN_SAMEKEY").is_none_or(|v| v != "0"))
+        {
             return None;
         }
         let Expr::LocalGet(k) = key else { return None };
@@ -1006,7 +1013,12 @@ impl<'a> Gen<'a> {
         let mut k = crate::pts::FxHashSet::default();
         if head_assign() {
             self.walked(mi as usize).each_stmt(&mut |s| {
-                if let Stmt::Let { id, init: Some(Expr::ForInKeys(_)), .. } = s {
+                if let Stmt::Let {
+                    id,
+                    init: Some(Expr::ForInKeys(_)),
+                    ..
+                } = s
+                {
                     k.insert(*id);
                 }
             });
@@ -1069,7 +1081,10 @@ impl<'a> Gen<'a> {
         if fi.parent == NO_FN && fi.func_id == u32::MAX {
             return false;
         }
-        if self.view.is_some_and(|v| v.foreign_locals.contains_key(&src)) {
+        if self
+            .view
+            .is_some_and(|v| v.foreign_locals.contains_key(&src))
+        {
             return false;
         }
         match self.mods[mi as usize].locals.get(&src) {

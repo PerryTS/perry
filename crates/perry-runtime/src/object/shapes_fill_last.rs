@@ -21,6 +21,15 @@
 //! are never reused, so a present id is the record the edge named. Only
 //! orders a program uses are minted: one per (S, p).
 //!
+//! A TRAILING list (`shapes_store::EF_TRAIL`, R-HOLES-TRAIL) keeps its
+//! present optional keys a prefix of its optional positions, so its fills are
+//! out of order only past the hole at `p - 1`. That hole moves last instead
+//! (the same `S --(fill-last p - 1)--> S'` edge) and the key fills its own
+//! slot: S' lists the present keys in S's order, then `p`, then the holes.
+//! S' keeps every slot, so it is slot-permuted and never trailing. No edge
+//! ever names a trailing record (a cycle of moves can rebuild a family list
+//! itself): such a mint takes the overflow.
+//!
 //! Admission: a shaped ordinary-layout receiver on its unshadowed word, no
 //! overflow table, no integrity level, not a marked prototype (its writes
 //! report through the overflow's shadow bit), no pending lane deprecation,
@@ -48,19 +57,37 @@ pub(crate) unsafe fn fill_last(
     slot: u32,
     value: u64,
 ) -> Result<(), (*mut crate::object::ObjectHeader, u64)> {
-    let Some(from) = admitted(obj, pos, slot) else {
+    // The position that moves last: `pos`, or on a trailing list the hole
+    // before it (EF_SLOTS: its slot is its position).
+    let moved = match object_shape_record(obj) {
+        Some(r)
+            if r.enum_facts() & super::shapes_store::EF_TRAIL != 0
+                && pos != 0
+                && slot < crate::object::object_inline_capacity(obj)
+                && *(obj as *const u8)
+                    .add(std::mem::size_of::<crate::object::ObjectHeader>())
+                    .cast::<u64>()
+                    .add(pos as usize - 1)
+                    == crate::value::TAG_HOLE =>
+        {
+            pos - 1
+        }
+        _ => pos,
+    };
+    let moved_slot = if moved == pos { slot } else { moved };
+    let Some(from) = admitted(obj, moved, moved_slot) else {
         return Err((obj, value));
     };
     let Some(record) = ShapeSlab::agent_record_for_word_present(from) else {
         return Err((obj, value));
     };
     let (mut obj, mut value) = (obj, value);
-    let mut to = (*record).fill_last_target(pos);
+    let mut to = (*record).fill_last_target(moved);
     if to == LayoutWord(0) || ShapeSlab::agent_record_for_word_present(to).is_none() {
-        let (minted, moved, moved_value) = mint_fill_last_target(obj, value, from, pos);
-        obj = moved;
+        let (minted, moved_obj, moved_value) = mint_fill_last_target(obj, value, from, moved);
+        obj = moved_obj;
         value = moved_value;
-        if object_shape_stamp(obj) != from {
+        if object_shape_stamp(obj) != from || minted == LayoutWord(0) {
             return Err((obj, value));
         }
         to = minted;
@@ -116,7 +143,8 @@ unsafe fn admitted(
 }
 
 /// Mint S' = `from`'s list with key position `p` moved last and write the
-/// edge on `from`. Cold: once per (S, p) while S' lives. Allocates (the
+/// edge on `from`; `LayoutWord(0)` (no edge) when S' is a trailing record.
+/// Cold: once per (S, p) while S' lives. Allocates (the
 /// canonical key list), so `obj` and `value` are rooted and handed back at
 /// their new addresses.
 #[cold]
@@ -156,7 +184,15 @@ unsafe fn mint_fill_last_target(
         None,
         0,
     ));
-    if let Some(record) = ShapeSlab::agent_record_for_word_present(from) {
+    let to = match ShapeSlab::agent_record_for_word_present(to) {
+        Some(target) if (*target).enum_facts() & super::shapes_store::EF_TRAIL != 0 => {
+            LayoutWord(0)
+        }
+        _ => to,
+    };
+    if to != LayoutWord(0)
+        && let Some(record) = ShapeSlab::agent_record_for_word_present(from)
+    {
         (*record).note_fill_last_target(p, d.logical_key_count, to);
     }
     (to, obj, value_h.get_nanbox_u64())

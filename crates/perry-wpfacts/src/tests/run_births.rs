@@ -7,11 +7,13 @@
 //! run's arguments, stays per site. `PERRY_FACTS_SABOTAGE=runimage` restores
 //! the per-site births: the fold tests go red.
 
-use crate::model::{Model, TokKind, NO_CTX};
 use crate::model::prim;
+use crate::model::{Model, TokKind, NO_CTX};
 
 fn solved(src: &str, sabotage: bool) -> Model {
-    let ast = Box::leak(Box::new(perry_parser::parse_typescript(src, "t.ts").unwrap()));
+    let ast = Box::leak(Box::new(
+        perry_parser::parse_typescript(src, "t.ts").unwrap(),
+    ));
     let hir = Box::leak(Box::new(perry_hir::lower_module(ast, "t", "t.ts").unwrap()));
     let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, false);
     g.m.max_work = 5_000_000;
@@ -56,8 +58,14 @@ fn lookup(n: usize) -> String {
             .replace("CTOR", "E"),
     );
     for i in 0..n {
-        let v = if i % 2 == 0 { format!("\"m{i}\"") } else { format!("{i}") };
-        s.push_str(&format!("console.log(localize({{ k{i}: {v} }}, \"k{i}\", {i}));\n"));
+        let v = if i % 2 == 0 {
+            format!("\"m{i}\"")
+        } else {
+            format!("{i}")
+        };
+        s.push_str(&format!(
+            "console.log(localize({{ k{i}: {v} }}, \"k{i}\", {i}));\n"
+        ));
     }
     s
 }
@@ -67,7 +75,11 @@ fn a_run_free_error_in_per_site_runs_is_one_object() {
     let n = 12;
     let m = solved(&lookup(n), false);
     let e = toks(&m, "Error@");
-    assert_eq!(e.len(), 1, "one constructed Error token for {n} callers: {e:?}");
+    assert_eq!(
+        e.len(),
+        1,
+        "one constructed Error token for {n} callers: {e:?}"
+    );
 }
 
 #[test]
@@ -75,7 +87,11 @@ fn sabotage_runimage_births_an_error_per_caller() {
     let n = 12;
     let m = solved(&lookup(n), true);
     let e = toks(&m, "Error@");
-    assert!(e.len() >= n, "sabotaged: one constructed Error per caller ({n}), got {}", e.len());
+    assert!(
+        e.len() >= n,
+        "sabotaged: one constructed Error per caller ({n}), got {}",
+        e.len()
+    );
 }
 
 /// The `_format` replace of workbench.js: a regex literal in a rest
@@ -98,7 +114,11 @@ fn a_regex_literal_in_per_site_runs_is_one_object() {
     let on = toks(&solved(&format(n), false), "t.ts:RegExp#");
     assert_eq!(on.len(), 1, "one RegExp token for {n} callers: {on:?}");
     let off = toks(&solved(&format(n), true), "t.ts:RegExp#");
-    assert!(off.len() >= n, "sabotaged: one RegExp per caller ({n}), got {}", off.len());
+    assert!(
+        off.len() >= n,
+        "sabotaged: one RegExp per caller ({n}), got {}",
+        off.len()
+    );
 }
 
 /// A rest array holds the run's arguments: one per call site, each holding
@@ -120,7 +140,9 @@ fn a_rest_array_stays_per_site() {
         .collect();
     assert!(rest.len() >= 3, "a rest array per site: {rest:?}");
     for t in rest {
-        let Some(&f) = m.field_any.get(&t) else { continue };
+        let Some(&f) = m.field_any.get(&t) else {
+            continue;
+        };
         let classes: std::collections::BTreeSet<String> = m.nodes[f as usize]
             .pts
             .to_sorted()
@@ -130,7 +152,10 @@ fn a_rest_array_stays_per_site() {
                 _ => None,
             })
             .collect();
-        assert!(classes.len() <= 1, "rest array {t} holds one site's argument: {classes:?}");
+        assert!(
+            classes.len() <= 1,
+            "rest array {t} holds one site's argument: {classes:?}"
+        );
     }
 }
 
@@ -148,8 +173,12 @@ fn a_literal_of_run_arguments_stays_per_site() {
     let lits: Vec<u32> = (0..m.toks.len() as u32)
         .filter(|&t| match m.toks[t as usize] {
             TokKind::Obj(tm, c) => {
-                c != NO_CTX && m.fields.keys().any(|&(o, a)| o == t && m.atoms[a as usize] == "v")
-                    && !m.tmpls[tm as usize].display.starts_with("A") && !m.tmpls[tm as usize].display.starts_with("B")
+                c != NO_CTX
+                    && m.fields
+                        .keys()
+                        .any(|&(o, a)| o == t && m.atoms[a as usize] == "v")
+                    && !m.tmpls[tm as usize].display.starts_with("A")
+                    && !m.tmpls[tm as usize].display.starts_with("B")
             }
             _ => false,
         })
@@ -175,5 +204,8 @@ fn writes_after_birth_meet_on_the_folded_error() {
     let code = m.atoms.iter().position(|a| a == "code").expect("atom code") as u32;
     let f = m.fields[&(e[0], code)];
     let p = m.nodes[f as usize].prim;
-    assert!(p & prim::NUM != 0 && p & prim::STR != 0, "code is number|string: {p:#x}");
+    assert!(
+        p & prim::NUM != 0 && p & prim::STR != 0,
+        "code is number|string: {p:#x}"
+    );
 }

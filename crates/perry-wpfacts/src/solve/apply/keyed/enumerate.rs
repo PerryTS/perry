@@ -182,7 +182,13 @@ impl Model {
             }
             Cons::DescriptorKey { object, fields } => {
                 for key in self.descriptor_keys(n) {
-                    self.cons(object, Cons::OwnDescriptor { key: Some(key), fields });
+                    self.cons(
+                        object,
+                        Cons::OwnDescriptor {
+                            key: Some(key),
+                            fields,
+                        },
+                    );
                 }
             }
             Cons::ForInMeet { other, src, gate } => {
@@ -221,7 +227,9 @@ impl Model {
                     self.prim_own_load(prim, key, dst);
                 }
             }
-            Cons::IdxOwnKey { obj, dst, shape, .. } => self.idx_own_key(n, obj, dst, shape, toks, prim),
+            Cons::IdxOwnKey {
+                obj, dst, shape, ..
+            } => self.idx_own_key(n, obj, dst, shape, toks, prim),
             // Refutation markers have their own replay path, not value deltas.
             Cons::OwnGate { .. } => {}
             Cons::OwnTest { dst, at } => self.own_test(dst, at, toks),
@@ -247,18 +255,13 @@ impl Model {
             self.enum_read_prim(idx, prim, key, dst);
         } else if prim != 0 {
             match self.key_nodes.get(&idx) {
-                Some(&a) => {
-                    self.with_b(|m| builtins::prim_load(m, prim, Key::Named(a), dst))
-                }
+                Some(&a) => self.with_b(|m| builtins::prim_load(m, prim, Key::Named(a), dst)),
                 None => {
                     let p = prim & !(prim::NULL | prim::UNDEF);
                     if p != 0
-                        && self.idx_done.insert((
-                            idx,
-                            TOP,
-                            dst,
-                            crate::model::IDX_PRIM_KEY | p,
-                        ))
+                        && self
+                            .idx_done
+                            .insert((idx, TOP, dst, crate::model::IDX_PRIM_KEY | p))
                     {
                         self.cons(
                             idx,

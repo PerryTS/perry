@@ -461,7 +461,9 @@ fn program_module_linked(rule: &Rule, spell: &[Vec<&str>]) -> bool {
         return true;
     };
     let prefix = format!("{module}::");
-    spell.iter().any(|names| names.iter().any(|s| s.starts_with(&prefix)))
+    spell
+        .iter()
+        .any(|names| names.iter().any(|s| s.starts_with(&prefix)))
 }
 fn match_any<'a>(rules: &[&'a Rule], spell: &[&str]) -> Option<&'a Rule> {
     rules

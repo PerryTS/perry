@@ -355,11 +355,7 @@ mod proxy_subject_tests {
         crate::object::field_get_set::has_property::js_in_operator(target, key)
     }
 
-    fn set_fn(
-        handler: *mut ObjectHeader,
-        name: &str,
-        info: *const crate::closure::JsFunctionInfo,
-    ) {
+    fn set_fn(handler: *mut ObjectHeader, name: &str, info: *const crate::closure::JsFunctionInfo) {
         let callback = crate::closure::js_closure_alloc(info, 0);
         let v = f64::from_bits(JSValue::pointer(callback as *const u8).bits());
         crate::object::js_object_set_field_by_name(handler, s(name), v);
@@ -376,8 +372,16 @@ mod proxy_subject_tests {
         }
         let handler = crate::object::js_object_alloc(0, 0);
         set_fn(handler, "ownKeys", crate::fn_info!(own_keys_trap, 1));
-        set_fn(handler, "getOwnPropertyDescriptor", crate::fn_info!(gopd_trap, 2));
-        set_fn(handler, "getPrototypeOf", crate::fn_info!(get_proto_trap, 1));
+        set_fn(
+            handler,
+            "getOwnPropertyDescriptor",
+            crate::fn_info!(gopd_trap, 2),
+        );
+        set_fn(
+            handler,
+            "getPrototypeOf",
+            crate::fn_info!(get_proto_trap, 1),
+        );
         set_fn(handler, "has", crate::fn_info!(has_trap, 2));
         let hv = f64::from_bits(JSValue::object_ptr(handler as *mut u8).bits());
         let proxy = crate::proxy_hooks::proxy_new(tv, hv);

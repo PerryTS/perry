@@ -213,7 +213,7 @@ impl Model {
                 self.prof_mark(NO_NODE, "late escapes");
                 self.prune_late_escaped();
             }
-            let Some(n) = self.wl.pop_front() else {
+            let Some(n) = self.wl_pop() else {
                 if self.sum.pending.is_empty()
                     && self.marker_links.is_empty()
                     && self.act.as_ref().is_none_or(|a| a.woken.is_empty())
@@ -392,13 +392,14 @@ impl Model {
             for i in 0..ncons {
                 let c = self.nodes[n as usize].cons[i];
                 let mut p = dprim;
-                if !meta_only || c.carries_range() {
+                let dropped = self.rerun_sabotage && c.rerun_added();
+                if !meta_only || (c.carries_range() && !dropped) {
                     p |= rprim;
                 }
-                if dstrs && c.carries_strs() {
+                if dstrs && c.carries_strs() && !dropped {
                     p |= prim::STR;
                 }
-                if dsyms && c.carries_syms() {
+                if dsyms && c.carries_syms() && !dropped {
                     p |= prim::SYMBOL;
                 }
                 if meta_only && p == 0 {
@@ -426,5 +427,33 @@ impl Model {
         }
         #[cfg(debug_assertions)]
         self.assert_shadowed_complete();
+    }
+}
+
+impl Model {
+    /// The next node off the worklist, in `wl_order`: FIFO unless a test
+    /// (`FactsConfig::wl_order`) or `PERRY_FACTS_ORDER` asks for another.
+    /// The fixpoint is the same under every order (`tests::order_independence`).
+    fn wl_pop(&mut self) -> Option<NodeId> {
+        match self.wl_order {
+            crate::model::WlOrder::Fifo => self.wl.pop_front(),
+            crate::model::WlOrder::Lifo => self.wl.pop_back(),
+            crate::model::WlOrder::Shuffle(seed) => {
+                if self.wl.is_empty() {
+                    return None;
+                }
+                // xorshift64, seeded once per solve: one seed, one order.
+                let mut x = self.wl_rng;
+                if x == 0 {
+                    x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+                }
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                self.wl_rng = x;
+                let i = (x % self.wl.len() as u64) as usize;
+                self.wl.swap_remove_back(i)
+            }
+        }
     }
 }

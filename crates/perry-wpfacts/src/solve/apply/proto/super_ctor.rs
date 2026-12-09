@@ -67,7 +67,13 @@ impl Model {
                         _ if summarized.is_some() => {
                             let name = summarized.expect("guarded");
                             self.with_native(call, |m, call| {
-                                crate::builtins::native_parent_ctor_named(m, name, Some(parent), call, origin)
+                                crate::builtins::native_parent_ctor_named(
+                                    m,
+                                    name,
+                                    Some(parent),
+                                    call,
+                                    origin,
+                                )
                             });
                         }
                         TokKind::ClassObj(tm) => {
@@ -88,7 +94,9 @@ impl Model {
                         // new.target's (`host::construct`). An unknown
                         // instance (⊤) is `this` already: the construct runs
                         // on its own object, which is sunk.
-                        TokKind::Obj(..) if crate::host::construct::entry(self, parent).is_some() => {
+                        TokKind::Obj(..)
+                            if crate::host::construct::entry(self, parent).is_some() =>
+                        {
                             let e = crate::host::construct::entry(self, parent).expect("guarded");
                             if crate::host::construct::open(e) {
                                 // As the unknown parent (`TokKind::Top`).
@@ -196,7 +204,13 @@ impl Model {
                         continue;
                     }
                     let f = match key {
-                        Key::Named(a) => self.field(t, a),
+                        // An index slot of the literal (rule LIT-POS) is
+                        // born as one: it flows into the elements and
+                        // merges with them if the token is merged.
+                        Key::Named(a) => match self.index_slot_atom(a) {
+                            Some(i) => self.index_slot(t, i),
+                            None => self.field(t, a),
+                        },
                         // A birth's `Key::Any` is the literal's elements
                         // (summary/build.rs): the element slot, never an
                         // array's named-key node.

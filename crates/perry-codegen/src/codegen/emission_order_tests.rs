@@ -239,7 +239,8 @@ fn closure_display_module() -> Module {
     let mut m = empty_module("emission_order_names.ts");
     for k in 0..N {
         let func_id = 100 + k;
-        m.init.push(Stmt::Let { lexical: false,
+        m.init.push(Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 900 + k,
             name: format!("_f{:02}", k),
@@ -431,6 +432,7 @@ fn dispatch_tower_module() -> Module {
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         })],
         is_async: false,
         is_generator: false,

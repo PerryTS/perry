@@ -221,25 +221,31 @@ extern "C" fn call(
     let identity = global_this_tables::constructor_identity(function.get_nanbox_f64())
         .expect("Error call requires its immutable constructor declaration");
     let kind = identity_kind(identity).expect("Error call declaration kind");
-    let message = arguments
-        .first()
-        .map_or_else(undefined, |arg| arg.get_nanbox_f64());
-    if !crate::gc::host_active() {
-        // Keep the existing standalone declaration-call algorithm unchanged.
-        return boxed(crate::error::js_error_new_kind_from_value(kind, message));
-    }
+    let arg = |index: usize| {
+        arguments
+            .get(index)
+            .map_or_else(undefined, |arg| arg.get_nanbox_f64())
+    };
+    let standalone = !crate::gc::host_active();
     if kind == crate::error::ERROR_KIND_AGGREGATE_ERROR {
+        if standalone {
+            return boxed(crate::error::js_aggregateerror_new_full(
+                arg(0),
+                arg(1),
+                arg(2),
+            ));
+        }
         let arguments: Vec<f64> = arguments.iter().map(|arg| arg.get_nanbox_f64()).collect();
         return extras::construct_aggregate_args(function.get_nanbox_f64(), &arguments);
     }
-    construct(
-        kind,
-        function.get_nanbox_f64(),
-        message,
-        arguments
-            .get(1)
-            .map_or_else(undefined, |arg| arg.get_nanbox_f64()),
-    )
+    if standalone {
+        return boxed(crate::error::js_error_new_kind_with_options_from_value(
+            kind,
+            arg(0),
+            arg(1),
+        ));
+    }
+    construct(kind, function.get_nanbox_f64(), arg(0), arg(1))
 }
 
 pub(crate) const fn call_info() -> *const JsFunctionInfo {
@@ -487,4 +493,82 @@ pub extern "C" fn perry_host_error_constructor_new_v1(
         }
         value.get_nanbox_f64()
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn standalone_call_preserves_cause_for_all_error_kinds() {
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        assert!(!crate::gc::host_active());
+        let scope = RuntimeHandleScope::new();
+
+        let kinds = [
+            (Identity::Error, crate::error::ERROR_KIND_ERROR),
+            (Identity::TypeError, crate::error::ERROR_KIND_TYPE_ERROR),
+            (Identity::RangeError, crate::error::ERROR_KIND_RANGE_ERROR),
+            (
+                Identity::ReferenceError,
+                crate::error::ERROR_KIND_REFERENCE_ERROR,
+            ),
+            (Identity::SyntaxError, crate::error::ERROR_KIND_SYNTAX_ERROR),
+            (Identity::EvalError, crate::error::ERROR_KIND_EVAL_ERROR),
+            (Identity::URIError, crate::error::ERROR_KIND_URI_ERROR),
+        ];
+
+        let opts_with_cause = scope.root_nanbox_f64(boxed(crate::object::js_object_alloc(0, 0)));
+        let cause_key = scope.root_nanbox_f64(text("cause"));
+        crate::object::js_object_set_field_by_name(
+            (opts_with_cause.get_nanbox_u64() & crate::value::POINTER_MASK)
+                as *mut crate::object::ObjectHeader,
+            (cause_key.get_nanbox_u64() & crate::value::POINTER_MASK)
+                as *const crate::string::StringHeader,
+            42.0,
+        );
+
+        let opts_empty = scope.root_nanbox_f64(boxed(crate::object::js_object_alloc(0, 0)));
+        let msg = scope.root_nanbox_f64(text("m"));
+
+        for (identity, expected_kind) in kinds {
+            let ctor =
+                scope.root_raw_mut_ptr(global_this_tables::alloc_builtin_constructor(identity));
+
+            let args = [msg.get_nanbox_f64(), opts_with_cause.get_nanbox_f64()];
+            let result = call(
+                ctor.get_raw_mut_ptr::<ClosureHeader>(),
+                JsThis::from_f64(undefined()),
+                args.as_ptr(),
+                args.len(),
+            );
+            let err =
+                (result.to_bits() & crate::value::POINTER_MASK) as *mut crate::error::ErrorHeader;
+            unsafe {
+                assert_eq!((*err).error_kind, expected_kind);
+                assert!(
+                    crate::error::js_error_has_builtin_own_property(err, "cause"),
+                    "{:?} call without host must preserve options.cause",
+                    identity
+                );
+                assert_eq!((*err).cause.to_bits(), 42.0_f64.to_bits());
+            }
+
+            let args_empty = [msg.get_nanbox_f64(), opts_empty.get_nanbox_f64()];
+            let result_empty = call(
+                ctor.get_raw_mut_ptr::<ClosureHeader>(),
+                JsThis::from_f64(undefined()),
+                args_empty.as_ptr(),
+                args_empty.len(),
+            );
+            let err_empty = (result_empty.to_bits() & crate::value::POINTER_MASK)
+                as *mut crate::error::ErrorHeader;
+            unsafe {
+                assert!(!crate::error::js_error_has_builtin_own_property(
+                    err_empty, "cause"
+                ));
+            }
+        }
+    }
 }

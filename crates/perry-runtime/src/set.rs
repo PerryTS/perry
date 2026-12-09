@@ -1605,6 +1605,8 @@ pub extern "C" fn js_set_clear(set: *mut SetHeader) {
             // cursor must restart at 0 to see what is appended next (spec:
             // [[SetData]] is emptied in place, later adds are visited), so
             // record it as a squeeze of the whole extent.
+            // GCCONC slice 3 (SATB): the whole extent leaves the set.
+            crate::gc::satb_log_range(elements_ptr_mut(set) as *const u64, extent as usize);
             (*set).used = 0;
             if !(*set).store.is_null() {
                 (*(*set).store).used = (*set).used as usize;
@@ -2036,10 +2038,12 @@ static KEEP_SET_SYMDIFF: extern "C-unwind" fn(*const SetHeader, f64) -> *mut Set
 static KEEP_SET_IS_SUBSET: extern "C-unwind" fn(*const SetHeader, f64) -> i32 = js_set_is_subset_of;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_SET_IS_SUPERSET: extern "C-unwind" fn(*const SetHeader, f64) -> i32 = js_set_is_superset_of;
+static KEEP_SET_IS_SUPERSET: extern "C-unwind" fn(*const SetHeader, f64) -> i32 =
+    js_set_is_superset_of;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_SET_IS_DISJOINT: extern "C-unwind" fn(*const SetHeader, f64) -> i32 = js_set_is_disjoint_from;
+static KEEP_SET_IS_DISJOINT: extern "C-unwind" fn(*const SetHeader, f64) -> i32 =
+    js_set_is_disjoint_from;
 
 #[cfg(test)]
 mod tests {
@@ -2107,7 +2111,11 @@ mod tests {
         let b = js_set_alloc(4);
         js_set_add(b, 2.0);
         let forged = f64::from_bits(b as u64);
-        for number in [forged, f64::from_bits(0x1000_0000), -f64::from_bits(0x1000_0000)] {
+        for number in [
+            forged,
+            f64::from_bits(0x1000_0000),
+            -f64::from_bits(0x1000_0000),
+        ] {
             assert!(crate::exception::catch_js_throw(|| js_set_union(a, number)).is_err());
         }
         let u = js_set_union(a, as_other(b));

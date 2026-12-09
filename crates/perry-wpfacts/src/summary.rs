@@ -55,6 +55,11 @@ pub enum Maker {
     /// No maker object: a run keyed by a value (`Inst::vc`), the run's
     /// own lexical context.
     Val,
+    /// Rule R-ARGS-RUN: the run no site, object or value keys (the
+    /// no-context run) of function value `Tok` (`Inst::tok`): its rest array
+    /// or `arguments` object is born per (template, function value), a real
+    /// join token, never shared with another function value's run.
+    Run(Tok),
 }
 /// No value chain: the lexical context is the layout's alone (`Inst::vc`).
 pub const NO_VC: u32 = u32::MAX;
@@ -437,8 +442,9 @@ pub(crate) const RUN_FREE_OUTER: u8 = 2;
 
 /// Per literal birth of `s`: `RUN_FREE`, `RUN_FREE_OUTER` or 0 (a value of
 /// the run's own frame). Decided from the summary alone, so the same for
-/// every run of it. A rest array is written by the call's binding, not at
-/// its birth: `fill_instance` never takes it for run-free (8.6.3).
+/// every run of it. A rest array or an `arguments` object is written by the
+/// call's binding, not at its birth: `fill_instance` never takes it for
+/// run-free (8.6.3, 10.4.4.6/10.4.4.7; `call_filled`).
 pub(crate) fn free_births(s: &Summary) -> Vec<u8> {
     let n = s.nslots as usize;
     let ix = |x: NodeId| (x != NO_NODE && x & SLOT != 0).then(|| (x & !SLOT) as usize);
@@ -476,7 +482,9 @@ pub(crate) fn free_births(s: &Summary) -> Vec<u8> {
     }
     let mut st = vec![RUN_FREE; n];
     for (h, c) in &s.cons {
-        let Cons::BirthField { src, .. } = *c else { continue };
+        let Cons::BirthField { src, .. } = *c else {
+            continue;
+        };
         let Some(h) = ix(*h) else { continue };
         st[h] = match ix(src) {
             _ if st[h] == 0 => 0,

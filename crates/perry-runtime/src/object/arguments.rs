@@ -184,6 +184,7 @@ unsafe fn box_of_word(word: u64) -> Option<*mut crate::r#box::Box> {
 #[inline]
 unsafe fn store_element_word(obj: *mut ObjectHeader, slot: *mut u64, bits: u64) {
     // GC_STORE_AUDIT(BARRIERED): element word of a live object; the slot barrier follows.
+    crate::gc::satb_pre_store(slot as *const u64);
     slot.write(bits);
     crate::gc::runtime_write_barrier_slot(obj as usize, slot as usize, bits);
 }
@@ -994,10 +995,13 @@ pub(crate) unsafe fn arguments_born_length(obj: *const ObjectHeader) -> Option<f
     Some(born_arguments_length_value(obj))
 }
 
-/// Named slot 0 (`length`) of an arguments object on its birth layout.
+/// Named slot 0 (`length`) of an arguments object on its birth layout: the
+/// first slot behind the header, at the offset the codegen read arm bakes in.
 unsafe fn born_arguments_length_value(obj: *const ObjectHeader) -> f64 {
-    *(crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj as *mut ObjectHeader)).cast::<f64>())
+    *((obj as usize + crate::codegen_abi::ARGUMENTS_LENGTH_OFFSET) as *const f64)
 }
+const _: () =
+    assert!(crate::codegen_abi::ARGUMENTS_LENGTH_OFFSET == core::mem::size_of::<ObjectHeader>());
 
 /// Borrow the caller's unchanged list after the exact layout proof. A mapped
 /// list must read its cells instead. The borrower enters the callee before

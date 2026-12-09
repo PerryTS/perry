@@ -107,12 +107,16 @@ fn lex_tt(s: &str, i: &mut usize) -> Option<Option<Tt>> {
                 *i += n;
                 return Some(Some(Tt::Lit(rest[..n].to_string())));
             }
-            let n = 1 + rest[1..].find(|c: char| !word_char(c)).unwrap_or(rest.len() - 1);
+            let n = 1 + rest[1..]
+                .find(|c: char| !word_char(c))
+                .unwrap_or(rest.len() - 1);
             *i += n;
             Some(Some(Tt::Word(rest[..n].to_string())))
         }
         '$' if rest[1..].starts_with(word_char) => {
-            let n = 1 + rest[1..].find(|c: char| !word_char(c)).unwrap_or(rest.len() - 1);
+            let n = 1 + rest[1..]
+                .find(|c: char| !word_char(c))
+                .unwrap_or(rest.len() - 1);
             *i += n;
             Some(Some(Tt::Var(rest[1..n].to_string())))
         }
@@ -123,13 +127,22 @@ fn lex_tt(s: &str, i: &mut usize) -> Option<Option<Tt>> {
                 && rest[n..].starts_with(['"', '#'])
             {
                 let raw = rest[..n].contains('r');
-                let m = if raw { raw_len(rest, n) } else { string_len(rest, n) };
+                let m = if raw {
+                    raw_len(rest, n)
+                } else {
+                    string_len(rest, n)
+                };
                 *i += m;
                 return Some(Some(Tt::Lit(rest[..m].to_string())));
             }
             // A number with a fraction (`1.5`).
-            if c.is_ascii_digit() && rest[n..].starts_with('.') && rest[n + 1..].starts_with(|c: char| c.is_ascii_digit()) {
-                n += 1 + rest[n + 1..].find(|c: char| !word_char(c)).unwrap_or(rest.len() - n - 1);
+            if c.is_ascii_digit()
+                && rest[n..].starts_with('.')
+                && rest[n + 1..].starts_with(|c: char| c.is_ascii_digit())
+            {
+                n += 1 + rest[n + 1..]
+                    .find(|c: char| !word_char(c))
+                    .unwrap_or(rest.len() - n - 1);
             }
             *i += n;
             Some(Some(Tt::Word(rest[..n].to_string())))
@@ -241,7 +254,10 @@ fn fragment(frag: &str, inp: &[Tt], at: &mut usize) -> Option<Vec<Tt>> {
             let neg = matches!(inp.get(*at), Some(Tt::Punct('-'))) as usize;
             match inp.get(*at + neg) {
                 Some(Tt::Lit(_)) => {}
-                Some(Tt::Word(w)) if w.starts_with(|c: char| c.is_ascii_digit()) || w == "true" || w == "false" => {}
+                Some(Tt::Word(w))
+                    if w.starts_with(|c: char| c.is_ascii_digit())
+                        || w == "true"
+                        || w == "false" => {}
                 _ => return None,
             }
             let got = inp[*at..*at + neg + 1].to_vec();
@@ -269,7 +285,9 @@ fn fragment(frag: &str, inp: &[Tt], at: &mut usize) -> Option<Vec<Tt>> {
             while let Some(t) = inp.get(*at) {
                 match t {
                     Tt::Punct(',' | ';') if depth == 0 => break,
-                    Tt::Punct('=') if depth == 0 && inp.get(*at + 1) == Some(&Tt::Punct('>')) => break,
+                    Tt::Punct('=') if depth == 0 && inp.get(*at + 1) == Some(&Tt::Punct('>')) => {
+                        break
+                    }
                     Tt::Punct('<') if angles => depth += 1,
                     Tt::Punct('>') if angles => depth -= 1,
                     _ => {}
@@ -411,7 +429,9 @@ fn transcribe<'a>(body: &[Tt], scope: &[&'a Binds], out: &mut String) {
 fn defines_fn(ts: &[Tt]) -> bool {
     ts.windows(2)
         .any(|w| matches!(w, [Tt::Word(f), Tt::Var(_)] if f == "fn"))
-        || ts.iter().any(|t| matches!(t, Tt::Group(_, inner) if defines_fn(inner)))
+        || ts
+            .iter()
+            .any(|t| matches!(t, Tt::Group(_, inner) if defines_fn(inner)))
 }
 
 /// The `macro_rules!` definitions of `text` that define functions by a
@@ -432,9 +452,17 @@ fn definitions(text: &str) -> Vec<(String, Vec<Rule>)> {
         let mut parsed = Vec::new();
         let mut r = 0;
         while r < rules.len() {
-            if let (Some(Tt::Group(_, m)), Some(Tt::Punct('=')), Some(Tt::Punct('>')), Some(Tt::Group(_, t))) =
-                (rules.get(r), rules.get(r + 1), rules.get(r + 2), rules.get(r + 3))
-            {
+            if let (
+                Some(Tt::Group(_, m)),
+                Some(Tt::Punct('=')),
+                Some(Tt::Punct('>')),
+                Some(Tt::Group(_, t)),
+            ) = (
+                rules.get(r),
+                rules.get(r + 1),
+                rules.get(r + 2),
+                rules.get(r + 3),
+            ) {
                 parsed.push((m.clone(), t.clone()));
                 r += 4;
             } else {
@@ -514,8 +542,17 @@ mod tests {
                    bodies! { fetch_a => \"a\", info!(#[x(\"y\")] a::b, 0), fetch_b => \"b\", info!(z), }\n";
         let got = expansions(&[src.to_string()]);
         assert_eq!(got.len(), 2, "{got:?}");
-        assert!(got[0].contains("fn get_href(this:f64)->f64{read(\"href\",this,crate::URL_HREF)}"), "{got:?}");
-        assert!(got[1].contains("fn fetch_a(t:f64)->f64{fetch(t,\"a\")}"), "{got:?}");
-        assert!(got[1].contains("fn fetch_b(t:f64)->f64{fetch(t,\"b\")}"), "{got:?}");
+        assert!(
+            got[0].contains("fn get_href(this:f64)->f64{read(\"href\",this,crate::URL_HREF)}"),
+            "{got:?}"
+        );
+        assert!(
+            got[1].contains("fn fetch_a(t:f64)->f64{fetch(t,\"a\")}"),
+            "{got:?}"
+        );
+        assert!(
+            got[1].contains("fn fetch_b(t:f64)->f64{fetch(t,\"b\")}"),
+            "{got:?}"
+        );
     }
 }

@@ -53,11 +53,9 @@ fn an_unwritten_key_beside_a_getter_reads_absent() {
 /// Control: the getter is under the read key.
 #[test]
 fn a_getter_under_the_read_key_is_not_own_data() {
-    let pf = one(
-        "const c = Math.random() > 0.5;\n\
+    let pf = one("const c = Math.random() > 0.5;\n\
          class B { y: number; constructor() { this.y = 0; } get k(): number { return this.y; } }\n\
-         const b: any = new B();\nif (c) b.z = 1;\nconsole.log(b.k);\n",
-    );
+         const b: any = new B();\nif (c) b.z = 1;\nconsole.log(b.k);\n");
     let v = sites(&pf, "k", false);
     assert!(!v.is_empty() && v.iter().all(|v| v != OWN), "{v:?}");
 }
@@ -65,12 +63,10 @@ fn a_getter_under_the_read_key_is_not_own_data() {
 /// Control: the parent class has the getter under the read key.
 #[test]
 fn a_parent_getter_under_the_read_key_is_not_own_data() {
-    let pf = one(
-        "const c = Math.random() > 0.5;\n\
+    let pf = one("const c = Math.random() > 0.5;\n\
          class P { get k(): number { return 1; } }\n\
          class B extends P { y: number; constructor() { super(); this.y = 0; } }\n\
-         const b: any = new B();\nif (c) b.z = 1;\nconsole.log(b.k);\n",
-    );
+         const b: any = new B();\nif (c) b.z = 1;\nconsole.log(b.k);\n");
     let v = sites(&pf, "k", false);
     assert!(!v.is_empty() && v.iter().all(|v| v != OWN), "{v:?}");
 }

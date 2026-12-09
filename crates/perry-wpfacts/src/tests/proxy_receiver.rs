@@ -6,12 +6,16 @@
 use super::*;
 
 fn reached(facts: &ProgramFacts, key: &str) -> bool {
-    facts.sites.iter().any(|s| s.key == key && !s.receivers.is_empty() && s.verdict != Verdict::Dead)
+    facts
+        .sites
+        .iter()
+        .any(|s| s.key == key && !s.receivers.is_empty() && s.verdict != Verdict::Dead)
 }
 
 #[test]
 fn a_forwarding_get_trap_keeps_its_receiver_known() {
-    let facts = facts(r#"
+    let facts = facts(
+        r#"
         const marks = { getterThis: 0, unrelated: 0 };
         const target = {
             get value() { marks.getterThis; return this; },
@@ -22,7 +26,8 @@ fn a_forwarding_get_trap_keeps_its_receiver_known() {
         });
         const seen = p.value;
         seen.probe;
-    "#);
+    "#,
+    );
     assert!(reached(&facts, "getterThis"));
     for site in &facts.sites {
         assert!(!site.top, "{site:?}");
@@ -31,7 +36,8 @@ fn a_forwarding_get_trap_keeps_its_receiver_known() {
 
 #[test]
 fn push_on_a_proxy_runs_its_get_and_set_traps() {
-    let facts = facts(r#"
+    let facts = facts(
+        r#"
         const marks = { lengthTrap: 0, setTrap: 0, hasTrap: 0 };
         const p = new Proxy({ length: 0 }, {
             get(t, key, receiver) { if (key === "length") marks.lengthTrap; return Reflect.get(t, key, receiver); },
@@ -40,7 +46,8 @@ fn push_on_a_proxy_runs_its_get_and_set_traps() {
         });
         const n = Array.prototype.push.call(p, 1);
         n.toFixed;
-    "#);
+    "#,
+    );
     assert!(reached(&facts, "lengthTrap"));
     assert!(reached(&facts, "setTrap"));
     // 23.1.3.23 runs no HasProperty.
@@ -56,7 +63,8 @@ fn push_on_a_proxy_runs_its_get_and_set_traps() {
 /// arm's object.
 #[test]
 fn a_get_traps_symbol_arm_answers_only_symbol_keys() {
-    let facts = facts(r#"
+    let facts = facts(
+        r#"
         const fromArm = { armObject: 1 };
         const fromTarget = { targetObject: 1 };
         const sym = Symbol("emitting");
@@ -70,7 +78,8 @@ fn a_get_traps_symbol_arm_answers_only_symbol_keys() {
         bySymbol.symbolRead;
         const byName = p.length;
         byName.lengthRead;
-    "#);
+    "#,
+    );
     let by_name = site(&facts, "lengthRead");
     assert_eq!(by_name.receiver_values.len(), 1, "{by_name:?}");
     let by_symbol = site(&facts, "symbolRead");

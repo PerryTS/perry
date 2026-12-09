@@ -366,6 +366,28 @@ pub unsafe extern "C-unwind" fn js_typed_feedback_native_call_method(
     args_ptr: *const f64,
     args_len: usize,
 ) -> f64 {
+    native_call_method_at_site(
+        site_id,
+        object,
+        method_name_ptr,
+        method_name_len,
+        args_ptr,
+        args_len,
+        std::ptr::null(),
+    )
+}
+
+/// [`js_typed_feedback_native_call_method`] for a call site that names its
+/// callee: `callee_text` is null or a static NUL-terminated string.
+pub(crate) unsafe fn native_call_method_at_site(
+    site_id: u64,
+    object: f64,
+    method_name_ptr: *const i8,
+    method_name_len: usize,
+    args_ptr: *const f64,
+    args_len: usize,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     let bits = object.to_bits();
     let object_addr = boxed_method_receiver_addr(bits);
     let (shape_id, class_id, gc_type) = object_shape(object_addr);
@@ -410,12 +432,13 @@ pub unsafe extern "C-unwind" fn js_typed_feedback_native_call_method(
             return value;
         }
     }
-    crate::object::js_native_call_method(
+    crate::object::native_call_method::native_call_method_tower(
         object,
         method_name_ptr,
         method_name_len,
         args_ptr,
         args_len,
+        callee_text,
     )
 }
 
@@ -427,18 +450,56 @@ pub unsafe extern "C-unwind" fn js_typed_feedback_native_call_method_by_id(
     args_ptr: *const f64,
     args_len: usize,
 ) -> f64 {
+    native_call_method_at_site_by_id(
+        site_id,
+        object,
+        method_id,
+        args_ptr,
+        args_len,
+        std::ptr::null(),
+    )
+}
+
+/// [`js_typed_feedback_native_call_method_by_id`] for a call site that names
+/// its callee (`n.toFixd`): `callee_text` is null or a static NUL-terminated
+/// string the not-a-function TypeError prints.
+///
+/// # Safety
+/// As [`js_typed_feedback_native_call_method_by_id`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_typed_feedback_native_call_method_by_id_text(
+    site_id: u64,
+    object: f64,
+    method_id: i64,
+    args_ptr: *const f64,
+    args_len: usize,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
+    native_call_method_at_site_by_id(site_id, object, method_id, args_ptr, args_len, callee_text)
+}
+
+/// [`js_typed_feedback_native_call_method_by_id`] with the call site's callee text.
+pub(crate) unsafe fn native_call_method_at_site_by_id(
+    site_id: u64,
+    object: f64,
+    method_id: i64,
+    args_ptr: *const f64,
+    args_len: usize,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     let Some(name_ref) = crate::string::perry_string_ref_from_dispatch_id(method_id, &mut scratch)
     else {
         return f64::from_bits(TAG_UNDEFINED);
     };
-    js_typed_feedback_native_call_method(
+    native_call_method_at_site(
         site_id,
         object,
         name_ref.ptr as *const i8,
         name_ref.len,
         args_ptr,
         args_len,
+        callee_text,
     )
 }
 

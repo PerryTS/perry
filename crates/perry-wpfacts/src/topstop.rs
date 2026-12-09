@@ -104,7 +104,14 @@ pub struct StopTop {
     pub(crate) edge_pos: FxHashMap<u64, (u32, u32)>,
     /// A copy edge made with no program position, keyed as `edge_pos`: the
     /// solver line that made it, the rule being applied and the phase.
-    pub(crate) edge_at: FxHashMap<u64, (&'static Location<'static>, Option<(NodeId, Cons)>, &'static str)>,
+    pub(crate) edge_at: FxHashMap<
+        u64,
+        (
+            &'static Location<'static>,
+            Option<(NodeId, Cons)>,
+            &'static str,
+        ),
+    >,
     /// Shared operations: what each is, and its callers' positions (program
     /// positions or `(SHARED, id)` of the shared operation that asked).
     pub(crate) shared: Vec<(String, Vec<(u32, u32)>)>,
@@ -139,7 +146,16 @@ pub struct StopTop {
     /// Under `topfrom`: the first arrival of ⊤ in each node: its sender
     /// (`cur_src`), the reason named, the rule running, the solver line,
     /// the origin `add_top` names and the escape that runs (if any).
-    top_from: FxHashMap<NodeId, (NodeId, u32, Option<(NodeId, Cons)>, &'static Location<'static>, String)>,
+    top_from: FxHashMap<
+        NodeId,
+        (
+            NodeId,
+            u32,
+            Option<(NodeId, Cons)>,
+            &'static Location<'static>,
+            String,
+        ),
+    >,
     /// Tests (`tests::amp_flow`): every ⊤ creation is recorded here and the
     /// solve goes on (nothing printed, no exit).
     #[cfg(test)]
@@ -205,7 +221,10 @@ pub fn take_captured() -> Vec<String> {
 pub(crate) fn locate(src: &[u8], o: usize) -> (usize, usize, usize) {
     let o = o.min(src.len());
     let line = 1 + src[..o].iter().filter(|&&c| c == b'\n').count();
-    let ls = src[..o].iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1);
+    let ls = src[..o]
+        .iter()
+        .rposition(|&c| c == b'\n')
+        .map_or(0, |i| i + 1);
     (line, 1 + o - ls, ls)
 }
 
@@ -808,7 +827,9 @@ impl Model {
                 "  nopos:   from {} ({} values); made at {at} in phase {phase}{}\n",
                 self.node_words(a),
                 self.nodes[a as usize].pts.len(),
-                rule.map_or(String::new(), |(rn, c)| format!(", rule {c:?} on node {rn}"))
+                rule.map_or(String::new(), |(rn, c)| format!(
+                    ", rule {c:?} on node {rn}"
+                ))
             ));
         }
     }
@@ -831,7 +852,10 @@ impl Model {
         if s.topfrom {
             let (src, why) = (self.cur_src, self.cur_why);
             if !s.top_from.contains_key(&n) {
-                let mut o = s.why.clone().map_or(String::new(), |w| format!(" origin \"{w}\""));
+                let mut o = s
+                    .why
+                    .clone()
+                    .map_or(String::new(), |w| format!(" origin \"{w}\""));
                 if let Some((t, r, sink)) = s.esc.last().copied() {
                     o += &format!(
                         " during escape of {} ({}) on node {sink} `{}`",
@@ -935,7 +959,13 @@ impl Model {
                 Some(t) => format!("{rule_name} ({t})"),
                 None => rule_name,
             };
-            f.push(FlowArrival { class, node: n, rule: rule_any, what, at });
+            f.push(FlowArrival {
+                class,
+                node: n,
+                rule: rule_any,
+                what,
+                at,
+            });
             return;
         }
         if s.class & class == 0 {
@@ -1219,13 +1249,26 @@ impl Model {
             };
             let (src, why, rule, at) = (*src, *why, *rule, *at);
             let p = self.node_program_pos(cur);
-            let w = if why != u32::MAX { self.reason_text(why) } else { String::new() };
-            let r = rule.map_or(String::new(), |(rn, c)| format!(" rule {} on {rn}", c.kind_name()));
+            let w = if why != u32::MAX {
+                self.reason_text(why)
+            } else {
+                String::new()
+            };
+            let r = rule.map_or(String::new(), |(rn, c)| {
+                format!(" rule {} on {rn}", c.kind_name())
+            });
             out += &format!(
                 "\n    top-from: node {cur} `{}` at {} <- {}{r} [{w}]{o} ({}:{})",
                 self.labels[cur as usize],
                 self.pos_text(p),
-                if src == NO_NODE { "NO_NODE".to_string() } else { format!("{src} `{}`", self.labels.get(src as usize).copied().unwrap_or("?")) },
+                if src == NO_NODE {
+                    "NO_NODE".to_string()
+                } else {
+                    format!(
+                        "{src} `{}`",
+                        self.labels.get(src as usize).copied().unwrap_or("?")
+                    )
+                },
                 at.file(),
                 at.line()
             );
@@ -1301,7 +1344,13 @@ impl Model {
         #[cfg(test)]
         if let Some(f) = s.flow.as_mut() {
             let rule = s.rule;
-            f.push(FlowArrival { class: 4, node: NO_NODE, rule, what: what.to_string(), at });
+            f.push(FlowArrival {
+                class: 4,
+                node: NO_NODE,
+                rule,
+                what: what.to_string(),
+                at,
+            });
             return;
         }
         if s.done || s.class & 4 == 0 {
@@ -1401,7 +1450,11 @@ impl Model {
         seen.insert(n);
         while let Some(b) = q.pop_front() {
             for &a in preds.get(&b).map_or(&[][..], |v| &v[..]) {
-                let p = s.edge_pos.get(&((a as u64) << 32 | b as u64)).copied().unwrap_or(NOPOS);
+                let p = s
+                    .edge_pos
+                    .get(&((a as u64) << 32 | b as u64))
+                    .copied()
+                    .unwrap_or(NOPOS);
                 if p != NOPOS {
                     return p;
                 }

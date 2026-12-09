@@ -404,7 +404,8 @@ pub(crate) unsafe fn dynamic_own_or_absent(
         return Some(DynamicKeyVerdict::Absent(0));
     }
     let w = walk(recv, name, false)?;
-    let object_prototype = crate::object::prototype_chain::realm_default_prototype_addr(recv as usize);
+    let object_prototype =
+        crate::object::prototype_chain::realm_default_prototype_addr(recv as usize);
     (w.slot.is_none() && w.depth == 1 && object_prototype != 0 && w.holder == object_prototype)
         .then_some(DynamicKeyVerdict::Absent(w.holder_shape.0))
 }

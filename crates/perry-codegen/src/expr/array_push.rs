@@ -1734,7 +1734,8 @@ mod receiver_order_tests {
             params: Vec::new(),
             return_type: Type::Any,
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 0,
                     name: "a".to_string(),
@@ -1865,6 +1866,7 @@ mod receiver_order_tests {
                 args: vec![Expr::Number(1.0)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             },
             7
         ));
@@ -1888,7 +1890,8 @@ mod parent_gate_tests {
             params: Vec::new(),
             return_type: Type::Any,
             body: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 0,
                     name: "a".to_string(),
@@ -1987,8 +1990,7 @@ mod parent_gate_tests {
     }
 
     /// Follow the `cond_br`'s condition back to its definition and require it to
-    /// be the `or` of a `GC_FLAG_TENURED | GC_FLAG_ARENA` header test and the incremental-count
-    /// test.
+    /// be the `GC_FLAG_TENURED | GC_FLAG_ARENA` header test (R-YOUNG-ROOT: no cycle count).
     ///
     /// Checking only that the IR *contains* `and i8 …, 34` and the global's name
     /// is not enough, and this is not hypothetical: replacing the `or` with a
@@ -2010,42 +2012,20 @@ mod parent_gate_tests {
             .lines()
             .find(|l| l.trim_start().starts_with(&format!("{cond} = ")))
             .unwrap_or_else(|| panic!("no definition of {cond} in:\n{ir}"));
+        // R-YOUNG-ROOT (GCCONC slice 3): the condition is the header test
+        // alone; a young parent owes no SATB log while a cycle marks.
         assert!(
-            def.contains("or i1"),
-            "the gate's branch condition must be the OR of both clauses, not {def:?} — a \
-             condition that is not an `or` of the two tests is a gate that never skips"
-        );
-        let mut operands = def
-            .split("or i1 ")
-            .nth(1)
-            .expect("or operands")
-            .split(", ")
-            .map(str::trim);
-        let tenured = operands.next().expect("tenured operand");
-        let incremental = operands.next().expect("incremental operand");
-        let def_of = |name: &str| {
-            ir.lines()
-                .find(|l| l.trim_start().starts_with(&format!("{name} = ")))
-                .unwrap_or_else(|| panic!("no definition of {name} in:\n{ir}"))
-                .to_string()
-        };
-        assert!(
-            def_of(tenured).contains("icmp ne i8"),
-            "the first clause must be the parent's header-byte test, got {:?}",
-            def_of(tenured)
-        );
-        assert!(
-            def_of(incremental).contains("icmp ne i32"),
-            "the second clause must be the incremental-count test, got {:?}",
-            def_of(incremental)
+            def.contains("icmp ne i8") && def.trim_end().ends_with(", 2"),
+            "the gate's branch condition must be the parent's header-byte test \
+             `gc_flags & (TENURED | ARENA) != ARENA`, not {def:?}"
         );
         assert!(
             ir.contains("and i8") && ir.contains(", 34"),
             "the header test must mask GC_FLAG_TENURED | GC_FLAG_ARENA (0x22):\n{ir}"
         );
         assert!(
-            ir.contains("@PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT"),
-            "dropping the incremental clause would skip the insertion barrier's shading:\n{ir}"
+            !ir.contains("@PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT"),
+            "the gate still reads the cycle count:\n{ir}"
         );
     }
 

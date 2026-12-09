@@ -44,6 +44,26 @@ pub(super) unsafe fn value_slot_is_enabled(
         || crate::symbol::is_well_known_symbol(barrier::decode_heap_addr(key))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Sabotage switch for the weak-growth fixture: the store barrier skips
+    /// the ephemeron discovery of the table it publishes into.
+    pub(in crate::gc) static EPHEMERON_DISCOVER_SABOTAGED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+#[inline(always)]
+fn discover_sabotaged() -> bool {
+    #[cfg(test)]
+    {
+        EPHEMERON_DISCOVER_SABOTAGED.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
+}
+
 /// Publishing a weak pair owes generational coverage and conditional work,
 /// never unconditional insertion shading. In particular, growth copies old
 /// weak pairs whose keys are not live mutator arguments.
@@ -51,8 +71,12 @@ pub(crate) unsafe fn weak_collection_store_barrier(
     table: *mut WeakStorage,
     entry: *mut crate::weakref::storage::Entry,
 ) {
+    // A table born in the cycle (growth copies every pair into fresh storage)
+    // is above TAMS: implicitly marked, never traced, so only this discovery
+    // brings it to the ephemeron pass.
     if !incremental_mark_barrier_globally_idle()
         && !hot_incremental_mark_valid_ptrs().get().is_null()
+        && !discover_sabotaged()
     {
         discover(header_from_user_ptr(table.cast()));
     }
@@ -216,7 +240,7 @@ impl Ephemerons {
     }
 }
 
-impl CopyingNurseryCollector {
+impl<const PAR: bool> CopyingNurseryCollector<PAR> {
     /// Values are copied only after their key is live through another edge.
     pub(super) unsafe fn shade_ephemerons<const DIAGNOSTICS: bool>(&mut self) {
         self.ephemerons.absorb();
@@ -239,7 +263,10 @@ impl CopyingNurseryCollector {
                     (*entry).key = bits;
                 }
                 if (*entry).key != crate::value::TAG_UNDEFINED
-                    && !crate::weakref::weak_target_should_clear_copied((*entry).key, &self.ptrs)
+                    && !crate::weakref::weak_target_should_clear_copied(
+                        (*entry).key,
+                        &self.heap.ptrs,
+                    )
                 {
                     // Bypass the weak-slot skip for this proven conditional edge.
                     self.visit_slot_with_weak_fact::<DIAGNOSTICS>(
@@ -262,7 +289,7 @@ impl CopyingNurseryCollector {
                 if (*entry).key == crate::value::TAG_UNDEFINED {
                     continue;
                 }
-                if crate::weakref::weak_target_should_clear_copied((*entry).key, &self.ptrs) {
+                if crate::weakref::weak_target_should_clear_copied((*entry).key, &self.heap.ptrs) {
                     (*entry).key = crate::value::TAG_UNDEFINED;
                     (*entry).value = crate::value::TAG_UNDEFINED;
                 } else {
@@ -272,7 +299,7 @@ impl CopyingNurseryCollector {
                     if let Some(bits) = self.rewrite_value_bits((*entry).value) {
                         (*entry).value = bits;
                     }
-                    if !self.skip_remembering {
+                    if !self.heap.skip_remembering {
                         remember_evacuated_old_to_young_slot(
                             &mut self.sticky,
                             header,

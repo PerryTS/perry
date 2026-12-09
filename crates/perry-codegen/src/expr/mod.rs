@@ -25,6 +25,26 @@ pub(crate) fn emit_class_value(blk: &mut LlBlock, class_id: u32) -> String {
     )
 }
 
+/// A tagged-template call site's word: a zero-initialized pointer-sized global
+/// of the image's writable data (thread-local when the program starts
+/// workers, so each agent keeps its own template object). The runtime fills
+/// it with the site's template object and registers it as a global root
+/// (`js_tagged_template_get_or_init`); an image restore resets it. Returns
+/// the word's address operand.
+pub(crate) fn emit_template_site_word(ctx: &mut FnCtx<'_>) -> String {
+    let site = ctx.ic_site_counter;
+    ctx.ic_site_counter += 1;
+    let slot = format!("@{}_template", inline_cache_global_name(ctx, site));
+    let tls = if ctx.program_has_worker {
+        "thread_local "
+    } else {
+        ""
+    };
+    ctx.typed_parse_rodata
+        .push(format!("{slot} = private {tls}global i64 0, align 8"));
+    slot
+}
+
 /// [`emit_class_value`] behind a per-site cache: a zero-initialised global
 /// (thread-local when the program starts workers, so each agent caches its
 /// own class object) holds the NaN-boxed value after the first use. The object
@@ -246,7 +266,7 @@ pub(crate) use write_barrier::{
     emit_write_barrier_slot_generation_tested, emit_write_barrier_slot_on_block,
     emit_write_barrier_slot_value_and_generation_tested, lower_array_super_init,
     lower_event_emitter_async_resource_subclass_init, lower_event_emitter_subclass_init,
-    lower_node_stream_super_init, lower_stream_super_init, EVENT_EMITTER_INIT_KEYS,
+    lower_node_stream_super_init, lower_stream_super_init, SlotStore, EVENT_EMITTER_INIT_KEYS,
 };
 
 // Issue #1098 phase 3: the `FnCtx` definition stays in this trunk, but its
@@ -278,6 +298,8 @@ mod ek_prefix_tests;
 mod entry_block_alloca_tests;
 #[cfg(test)]
 mod family_guard_tests;
+#[cfg(test)]
+mod field_hole_tests;
 #[cfg(test)]
 mod hit_path_access_tests;
 #[cfg(test)]
@@ -318,6 +340,8 @@ mod issue7628_rooting_tests;
 mod readonly_collection_tests;
 #[cfg(test)]
 mod regex_literal_tests;
+#[cfg(test)]
+mod tagged_template_site_tests;
 pub(crate) mod shadow_slot;
 #[cfg(test)]
 mod slice7_rooting_tests;
@@ -2886,10 +2910,7 @@ pub(crate) fn load_inline_arena_state(ctx: &mut FnCtx<'_>) -> String {
             let state = blk.load(PTR, &state_ptr);
             let data = blk.load(PTR, &state);
             let data_initialised = blk.icmp_ne(PTR, &data, "null");
-            let birth_field = blk.gep(I8, &state, &[(I64, inline_birth::BIRTH_FLAGS_OFFSET)]);
-            let birth_address = blk.load(PTR, &birth_field);
-            let birth_initialised = blk.icmp_ne(PTR, &birth_address, "null");
-            let initialised = blk.and(crate::types::I1, &data_initialised, &birth_initialised);
+            let initialised = data_initialised;
             blk.cond_br(&initialised, &ready_label, &slow_label);
             state
         };

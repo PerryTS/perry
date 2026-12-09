@@ -100,7 +100,10 @@ fn a_mapped_arguments_write_reaches_every_narrowed_read() {
             missing.push(tag);
         }
     }
-    assert!(missing.is_empty(), "the written value is missing at {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "the written value is missing at {missing:?}"
+    );
 }
 
 /// Strict code, a non-simple parameter list and an arrow's own parameter
@@ -138,7 +141,10 @@ fn a_mapped_write_withdraws_the_in_bounds_read() {
         ..Default::default()
     };
     let d = sloppy(BOUNDS, cfg).dump_text();
-    let lines: Vec<&str> = d.lines().filter(|l| l.starts_with("# inbounds_read ")).collect();
+    let lines: Vec<&str> = d
+        .lines()
+        .filter(|l| l.starts_with("# inbounds_read "))
+        .collect();
     eprintln!("{lines:#?}");
     let kept = lines.iter().filter(|l| l.contains(" kept=1")).count();
     assert_eq!(kept, 1, "{lines:#?}");
@@ -153,9 +159,13 @@ fn an_unmapped_arguments_write_does_not_reach_the_parameter() {
     let pf = sloppy(SRC, FactsConfig::default());
     let r = receivers(&pf, "n3");
     eprintln!("n3: {r:?}");
-    assert!(r.iter().any(|x| x.contains("t.cts:Foo")), "n3: receivers {r:?}");
     assert!(
-        !r.iter().any(|x| x.contains("t.cts:Obj") || x.starts_with("fn:")),
+        r.iter().any(|x| x.contains("t.cts:Foo")),
+        "n3: receivers {r:?}"
+    );
+    assert!(
+        !r.iter()
+            .any(|x| x.contains("t.cts:Obj") || x.starts_with("fn:")),
         "n3: receivers {r:?}"
     );
 }

@@ -557,6 +557,7 @@ fn proxy_function_apply_uses_argument_validation_bridge() {
             args: vec![allocating("receiver"), allocating("array_like")],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         })],
     );
     require_call_line(&ir, "js_function_apply_proxy");

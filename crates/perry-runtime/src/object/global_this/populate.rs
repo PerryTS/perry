@@ -498,7 +498,7 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
         }
         let (info, arity, enumerable) = match name {
             "eval" => (
-                crate::fn_info!(#[realm(eval)] export crate::object::global_this::fetch_globals::global_this_eval_thunk, 1; with_name("eval"), with_declared(1)),
+                crate::fn_info!(#[realm(eval)] export crate::object::global_this::fetch_globals::global_this_eval_thunk, 1; with_name("eval"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
                 false,
             ),
@@ -561,60 +561,60 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             // Non-enumerable (a debug/diagnostic global). The optional `force`
             // arg is accepted (arity 1) but ignored — Perry's gc is full.
             "gc" => (
-                crate::fn_info!(#[realm(gc)] export crate::object::global_this::builtin_thunks::global_this_gc_thunk, 1; with_name("gc"), with_declared(1)),
+                crate::fn_info!(#[realm(gc)] export crate::object::global_this::builtin_thunks::global_this_gc_thunk, 1; with_name("gc"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
                 false,
             ),
             // #2905: standard global helper functions.
             "parseInt" => (
-                crate::fn_info!(#[realm(parseInt)] export crate::object::global_this::builtin_thunks::global_this_parse_int_thunk, 2; with_name("parseInt"), with_declared(2)),
+                crate::fn_info!(#[realm(parseInt)] export crate::object::global_this::builtin_thunks::global_this_parse_int_thunk, 2; with_name("parseInt"), with_declared(2), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                 2,
                 false,
             ),
             "parseFloat" => (
-                crate::fn_info!(#[realm(parseFloat)] export crate::object::global_this::builtin_thunks::global_this_parse_float_thunk, 1; with_name("parseFloat"), with_declared(1)),
+                crate::fn_info!(#[realm(parseFloat)] export crate::object::global_this::builtin_thunks::global_this_parse_float_thunk, 1; with_name("parseFloat"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
                 false,
             ),
             "isNaN" => (
-                crate::fn_info!(#[realm(isNaN)] export crate::object::global_this::builtin_thunks::global_this_is_nan_thunk, 1; with_name("isNaN"), with_declared(1)),
+                crate::fn_info!(#[realm(isNaN)] export crate::object::global_this::builtin_thunks::global_this_is_nan_thunk, 1; with_name("isNaN"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
                 false,
             ),
             "isFinite" => (
-                crate::fn_info!(#[realm(isFinite)] export crate::object::global_this::builtin_thunks::global_this_is_finite_thunk, 1; with_name("isFinite"), with_declared(1)),
+                crate::fn_info!(#[realm(isFinite)] export crate::object::global_this::builtin_thunks::global_this_is_finite_thunk, 1; with_name("isFinite"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
                 false,
             ),
             "encodeURI" => (
-                crate::fn_info!(#[realm(encodeURI)] export crate::object::global_this::builtin_thunks::global_this_encode_uri_thunk, 1; with_name("encodeURI"), with_declared(1)),
+                crate::fn_info!(#[realm(encodeURI)] export crate::object::global_this::builtin_thunks::global_this_encode_uri_thunk, 1; with_name("encodeURI"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
                 false,
             ),
             "decodeURI" => (
-                crate::fn_info!(#[realm(decodeURI)] export crate::object::global_this::builtin_thunks::global_this_decode_uri_thunk, 1; with_name("decodeURI"), with_declared(1)),
+                crate::fn_info!(#[realm(decodeURI)] export crate::object::global_this::builtin_thunks::global_this_decode_uri_thunk, 1; with_name("decodeURI"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
                 false,
             ),
             "encodeURIComponent" => (
-                crate::fn_info!(#[realm(encodeURIComponent)] export crate::object::global_this::builtin_thunks::global_this_encode_uri_component_thunk, 1; with_name("encodeURIComponent"), with_declared(1)),
+                crate::fn_info!(#[realm(encodeURIComponent)] export crate::object::global_this::builtin_thunks::global_this_encode_uri_component_thunk, 1; with_name("encodeURIComponent"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
                 false,
             ),
             "decodeURIComponent" => (
-                crate::fn_info!(#[realm(decodeURIComponent)] export crate::object::global_this::builtin_thunks::global_this_decode_uri_component_thunk, 1; with_name("decodeURIComponent"), with_declared(1)),
+                crate::fn_info!(#[realm(decodeURIComponent)] export crate::object::global_this::builtin_thunks::global_this_decode_uri_component_thunk, 1; with_name("decodeURIComponent"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
                 false,
             ),
             // #4511: legacy escape/unescape (ES Annex B).
             // #4511: legacy escape/unescape (ES Annex B).
             "escape" => (
-                crate::fn_info!(#[realm(escape)] export crate::object::global_this::builtin_thunks::global_this_escape_thunk, 1; with_name("escape"), with_declared(1)),
+                crate::fn_info!(#[realm(escape)] export crate::object::global_this::builtin_thunks::global_this_escape_thunk, 1; with_name("escape"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
                 false,
             ),
             "unescape" => (
-                crate::fn_info!(#[realm(unescape)] export crate::object::global_this::builtin_thunks::global_this_unescape_thunk, 1; with_name("unescape"), with_declared(1)),
+                crate::fn_info!(#[realm(unescape)] export crate::object::global_this::builtin_thunks::global_this_unescape_thunk, 1; with_name("unescape"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
                 false,
             ),
@@ -625,15 +625,22 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             continue;
         }
         super::super::native_module::set_builtin_closure_length(closure_ptr as usize, arity);
-        // Every global helper installed here (parseInt/parseFloat/isNaN/
-        // isFinite/{en,de}codeURI{,Component}/escape/unescape/setTimeout/…) is a
-        // built-in *non-constructor* function: per spec it has no `.prototype`
-        // (reads back `undefined`) and `new fn()` throws a TypeError. Mark the
-        // closure so the `new`/`.prototype` paths honor that — otherwise these
-        // functions defaulted to an ordinary `.prototype` object and silently
-        // accepted `new` (test262 built-ins/{decodeURI,isNaN,parseFloat,…}
-        // */A5.6/A5.7/A2.6/A2.7/A7.6/A7.7).
-        super::super::native_module::set_builtin_closure_non_constructable(closure_ptr as usize);
+        // The ECMA-262 global functions (eval, parseInt/parseFloat/isNaN/
+        // isFinite/{en,de}codeURI{,Component}, Annex B escape/unescape) and
+        // `gc` are built-in *non-constructor* functions: no `.prototype`
+        // (reads back `undefined`) and `new fn()` throws a TypeError (test262
+        // built-ins/{decodeURI,isNaN,parseFloat,…}/A5.6/A5.7/A2.6/A2.7/A7.6/
+        // A7.7). Their declarations carry FN_NON_CONSTRUCTOR, and the closure
+        // takes the non-constructor shape from that record. Node's host
+        // functions (setTimeout, queueMicrotask, structuredClone, fetch, …)
+        // are ordinary functions there, each with its own `prototype`; their
+        // declarations do not carry the flag.
+        // SAFETY: `info` is the declaration's static image record.
+        if unsafe { (*info).flags } & crate::closure::FN_NON_CONSTRUCTOR != 0 {
+            super::super::native_module::set_builtin_closure_non_constructable(
+                closure_ptr as usize,
+            );
+        }
         let name_bytes = name.as_bytes();
         let name_key = super::global_name_key(name_bytes);
         let fn_value = crate::value::js_nanbox_pointer(closure_ptr as i64);

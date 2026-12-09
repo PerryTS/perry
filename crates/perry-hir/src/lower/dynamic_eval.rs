@@ -77,7 +77,8 @@ pub(crate) fn enter_function(
     let id = ctx.define_local("__perry_eval_scope".to_string(), Type::Any);
     ctx.push_with_env_at(id, mark);
     ctx.dynamic_eval_scopes.push((id, mark));
-    Some(Stmt::Let { lexical: false,
+    Some(Stmt::Let {
+        lexical: false,
         byte_offset: 0, /*HPOS*/
         id,
         name: "__perry_eval_scope".to_string(),
@@ -311,6 +312,7 @@ pub(crate) fn lower(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Result<E
         ],
         type_args: Vec::new(),
         byte_offset: crate::lower::call_token(call),
+        callee_text: None,
     };
     // Extra eval arguments are evaluated, though only the first is source.
     // ScopedTemp keeps the first argument live while the extras run.
@@ -330,6 +332,7 @@ pub(crate) fn lower(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Result<E
         callee,
         type_args,
         byte_offset,
+        callee_text,
         ..
     } = result
     else {
@@ -343,6 +346,7 @@ pub(crate) fn lower(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Result<E
         args: eval_args,
         type_args,
         byte_offset,
+        callee_text,
     });
     Ok(Expr::ScopedTemp {
         id,

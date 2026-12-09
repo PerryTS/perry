@@ -138,7 +138,8 @@ fn cursor_bodies(ll: &str) -> Vec<&str> {
 #[test]
 fn array_record_cursor_increment_keeps_full_unsigned_range() {
     let ll = ir_body(vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 3,
             name: "__idx_3".into(),
@@ -245,7 +246,8 @@ fn array_record_boolean_condition_stays_boolean_through_control_flow() {
 #[test]
 fn array_record_local_flow_preserves_numeric_cursor_and_boolean_entry() {
     let ll = ir_body(vec![
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 3,
             name: "__idx_3".into(),
@@ -253,7 +255,8 @@ fn array_record_local_flow_preserves_numeric_cursor_and_boolean_entry() {
             mutable: true,
             init: Some(runtime("arrayRecordIndex", vec![Expr::Integer(0)])),
         },
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 4,
             name: "record_mode".into(),
@@ -481,7 +484,8 @@ fn stack_record_ir_from(fused: bool, param_source: bool) -> String {
         left: Box::new(Expr::LocalGet(4)),
         right: Box::new(Expr::Bool(true)),
     };
-    let local = |id, ty, init| Stmt::Let { lexical: false,
+    let local = |id, ty, init| Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: format!("record_{id}"),
@@ -605,7 +609,8 @@ fn stack_record_ir_from(fused: bool, param_source: bool) -> String {
                     )),
                 )),
                 Stmt::Expr(Expr::LocalSet(9, Box::new(Expr::Number(1.0)))),
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: 10,
                     name: "element".into(),
@@ -631,6 +636,7 @@ fn stack_record_ir_from(fused: bool, param_source: bool) -> String {
                         args: vec![],
                         type_args: vec![],
                         byte_offset: 0,
+                        callee_text: None,
                     })],
                     else_branch: None,
                 },

@@ -22,9 +22,9 @@ fn copy_within(view: f64, args: &[f64]) -> f64 {
     let key = crate::value::TAG_UNDEFINED;
     unsafe {
         match *args {
-            [t] => js_bm_copyWithin1(site, view, key, 0, t),
-            [t, s] => js_bm_copyWithin2(site, view, key, 0, t, s),
-            [t, s, e] => js_bm_copyWithin3(site, view, key, 0, t, s, e),
+            [t] => js_bm_copyWithin1(site, view, key, 0, t, std::ptr::null()),
+            [t, s] => js_bm_copyWithin2(site, view, key, 0, t, s, std::ptr::null()),
+            [t, s, e] => js_bm_copyWithin3(site, view, key, 0, t, s, e, std::ptr::null()),
             _ => unreachable!(),
         }
     }

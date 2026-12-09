@@ -73,6 +73,7 @@ fn recursive_module(lhs: Expr, rhs: Expr) -> Module {
                         args: vec![lhs],
                         type_args: Vec::new(),
                         byte_offset: 0,
+                        callee_text: None,
                     }),
                     right: Box::new(Expr::Call {
                         byte_end: 0,
@@ -80,6 +81,7 @@ fn recursive_module(lhs: Expr, rhs: Expr) -> Module {
                         args: vec![rhs],
                         type_args: Vec::new(),
                         byte_offset: 0,
+                        callee_text: None,
                     }),
                 }),
             }),
@@ -103,6 +105,7 @@ fn recursive_module(lhs: Expr, rhs: Expr) -> Module {
         args: vec![Expr::Integer(40)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
     module
 }
@@ -114,7 +117,8 @@ fn recursive_module(lhs: Expr, rhs: Expr) -> Module {
 fn guarded_recursive_module(lhs: Expr, rhs: Expr) -> Module {
     let mut module = recursive_module(lhs, rhs);
     module.init.clear();
-    module.init.push(Stmt::Let { lexical: false,
+    module.init.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 20,
         name: "k".to_string(),
@@ -128,6 +132,7 @@ fn guarded_recursive_module(lhs: Expr, rhs: Expr) -> Module {
         args: vec![Expr::LocalGet(20)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
     module
 }
@@ -188,6 +193,7 @@ fn bigint_capable_guarded_recursive_module() -> Module {
                     ],
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             }),
             0,
@@ -210,6 +216,7 @@ fn bigint_capable_guarded_recursive_module() -> Module {
         args: vec![Expr::Undefined, Expr::Undefined],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
     module
 }
@@ -325,6 +332,7 @@ fn an_unproven_local_recursive_argument_keeps_the_boxed_call() {
                 args: vec![Expr::Integer(3)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
             right: Box::new(Expr::Integer(1)),
         },
@@ -491,6 +499,7 @@ fn integer_contract_handles_unary_forcing_and_three_recursive_edges() {
         args: vec![arith(BinaryOp::Sub, step)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     };
     let Stmt::Return(
         Some(Expr::Conditional {

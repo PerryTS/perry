@@ -17,11 +17,25 @@ const WK: &str = collections::WK_PREFIX;
 pub(super) fn intl_locales(m: &mut Model, l: NodeId) {
     let len = m.node_l("intl-locales-length");
     let key = Key::Named(m.atom("length"));
-    m.cons(l, Cons::Load { key, dst: len, region: m.thrown });
+    m.cons(
+        l,
+        Cons::Load {
+            key,
+            dst: len,
+            region: m.thrown,
+        },
+    );
     to_prim(m, len, "locale list length");
     let e = m.node_l("intl-locales-elem");
     let key = m.elem_key();
-    m.cons(l, Cons::Load { key, dst: e, region: m.thrown });
+    m.cons(
+        l,
+        Cons::Load {
+            key,
+            dst: e,
+            region: m.thrown,
+        },
+    );
     to_prim(m, e, "locale list element");
 }
 
@@ -32,7 +46,14 @@ pub(super) fn intl_options(m: &mut Model, o: NodeId, keys: &[&str]) {
     for k in keys {
         let v = m.node_l("intl-option");
         let key = Key::Named(m.atom(k));
-        m.cons(o, Cons::Load { key, dst: v, region: m.thrown });
+        m.cons(
+            o,
+            Cons::Load {
+                key,
+                dst: v,
+                region: m.thrown,
+            },
+        );
         to_prim(m, v, "Intl option");
     }
 }
@@ -91,7 +112,14 @@ pub(super) fn coerce_operands(m: &mut Model, call: CallId, why: &str) {
     for &sp in &c.spread {
         let e = m.node_l("coerced-spread-elem");
         let key = m.elem_key();
-        m.cons(sp, Cons::Load { key, dst: e, region: m.thrown });
+        m.cons(
+            sp,
+            Cons::Load {
+                key,
+                dst: e,
+                region: m.thrown,
+            },
+        );
         to_prim(m, e, why);
     }
 }
@@ -314,7 +342,14 @@ fn positions(m: &mut Model, c: &CallSite) -> Vec<NodeId> {
         .map(|&sp| {
             let e = m.node_l("spread-operand");
             let key = m.elem_key();
-            m.cons(sp, Cons::Load { key, dst: e, region: m.thrown });
+            m.cons(
+                sp,
+                Cons::Load {
+                    key,
+                    dst: e,
+                    region: m.thrown,
+                },
+            );
             e
         })
         .collect();

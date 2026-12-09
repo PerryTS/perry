@@ -509,6 +509,7 @@ pub(crate) fn ensure_record(stream: f64) -> bool {
     obj.with_mut_ptr::<ObjectHeader, _>(|o| unsafe {
         // A1_UNPROVEN: record-first: stream object layout word (kind-A/B question for S0f).
         let meta = crate::meta_read!(crate::meta_obj_runtime_born!(o as *mut _));
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
         (*meta).native_state = record_word;
         crate::gc::runtime_write_barrier_slot(
             meta as usize,

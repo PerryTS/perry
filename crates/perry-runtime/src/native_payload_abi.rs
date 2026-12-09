@@ -106,10 +106,12 @@ unsafe fn family_cell(
             && crate::native_handle::cell_vtable(cell)? as *const _ == family.vtable)
             .then_some(cell)
     };
-    crate::native_payload::payload_cell_of_value(value).and_then(matches).or_else(|| {
-        let state = transport::http_transport_record(value, family)?;
-        crate::native_payload::payload_cell_of_value(state).and_then(matches)
-    })
+    crate::native_payload::payload_cell_of_value(value)
+        .and_then(matches)
+        .or_else(|| {
+            let state = transport::http_transport_record(value, family)?;
+            crate::native_payload::payload_cell_of_value(state).and_then(matches)
+        })
 }
 
 /// Allocate on the binding's canonical constructor prototype, using the same

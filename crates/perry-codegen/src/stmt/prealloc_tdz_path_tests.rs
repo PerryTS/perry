@@ -60,11 +60,13 @@ fn tdz_finally_allocates_on_normal_and_exception_paths() {
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         })],
         catch: None,
         finally: Some(vec![
             Stmt::PreallocateTdzBoxes(vec![10]),
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 10,
                 name: "value".into(),

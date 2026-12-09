@@ -22,7 +22,8 @@ pub fn set_dyn_eval(m: &mut Model, why: &str) {
 
 /// An async_hooks hook may be enabled: a reached call may be the native
 /// `createHook` (its token is a callee there), or interpreted code may run
-/// (DECISIONS 150). Each value declared `async_resource`, made before or
+/// (DECISIONS 150). A reached call of the native `executionAsyncResource`
+/// hands the program the current resource as an unknown value: the same. Each value declared `async_resource`, made before or
 /// after in the solve, goes to the hook's `init`.
 pub fn async_hook_may_run(m: &mut Model, why: &str) {
     if m.async_hooks.is_some() {
@@ -165,7 +166,9 @@ pub(crate) fn dynamic_function(m: &mut Model, call: CallId, skip: usize, why: &s
         let c = &m.calls[call as usize];
         (c.ret, c.region)
     };
-    m.add_top(ret, |_| "a function of interpreted code the Function constructor made".into());
+    m.add_top(ret, |_| {
+        "a function of interpreted code the Function constructor made".into()
+    });
     let err = m.runtime_error();
     m.add_tok(region, err);
     true
@@ -187,7 +190,9 @@ pub(crate) fn indirect_eval(m: &mut Model, call: CallId) -> bool {
     if let Some(&a) = c.args.first() {
         m.edge(a, c.ret);
     }
-    m.add_top(c.ret, |_| "E14 indirect eval: the completion of interpreted code".into());
+    m.add_top(c.ret, |_| {
+        "E14 indirect eval: the completion of interpreted code".into()
+    });
     m.add_prim(c.ret, prim::ALL);
     true
 }

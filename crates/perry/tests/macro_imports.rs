@@ -462,7 +462,11 @@ fn collect_only_parent_still_links_and_runs_the_macro_runner() {
         "import { seven } from './macro.ts' with { type: 'macro' };\nconsole.log(seven());\n",
     )
     .unwrap();
-    fs::write(source.path().join("macro.ts"), "export function seven() { return 7; }\n").unwrap();
+    fs::write(
+        source.path().join("macro.ts"),
+        "export function seven() { return 7; }\n",
+    )
+    .unwrap();
     let compiled = Command::new(env!("CARGO_BIN_EXE_perry"))
         .args(["compile", "--no-codegen", "--no-cache"])
         .arg("--cache-dir")

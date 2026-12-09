@@ -30,7 +30,6 @@ fn module_cjs_extension_function(name: &str) -> f64 {
 
 fn store_module_cjs_root(slot: &Cell<u64>, value: f64) -> f64 {
     slot.set(value.to_bits());
-    crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     value
 }
 

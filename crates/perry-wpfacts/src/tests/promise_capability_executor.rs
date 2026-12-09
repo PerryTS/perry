@@ -197,5 +197,10 @@ fn a_finally_capability_gets_what_the_species_then_returns() {
     "#,
     ));
     let st = site(&pf, "sv");
-    assert!(!st.top && st.receivers.len() == 2, "{:?}\n{}", st.receivers, pf.dump_text());
+    assert!(
+        !st.top && st.receivers.len() == 2,
+        "{:?}\n{}",
+        st.receivers,
+        pf.dump_text()
+    );
 }

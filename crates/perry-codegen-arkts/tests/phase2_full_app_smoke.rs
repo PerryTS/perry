@@ -144,7 +144,8 @@ fn full_phase2_app_emits_canonical_arkui() {
     // --- Phase 2 v6: state<T>(0) for reactive counter ---
     // let counter = state(0);
     let counter_id: LocalId = 100;
-    m.init.push(Stmt::Let { lexical: false,
+    m.init.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: counter_id,
         name: "counter".to_string(),
@@ -181,6 +182,7 @@ fn full_phase2_app_emits_canonical_arkui() {
         args: vec![],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     };
 
     // --- Phase 2 v6 + v5: Button with state.set + inline style ---
@@ -196,6 +198,7 @@ fn full_phase2_app_emits_canonical_arkui() {
         args: vec![Expr::Number(1.0)],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     })];
     let inc_button = nmc(
         "Button",
@@ -552,7 +555,8 @@ fn full_phase2_app_emits_canonical_arkui() {
 fn minimal_counter_app_emits_clean_page() {
     let mut m = empty_module();
     let counter_id: LocalId = 100;
-    m.init.push(Stmt::Let { lexical: false,
+    m.init.push(Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: counter_id,
         name: "c".to_string(),
@@ -584,6 +588,7 @@ fn minimal_counter_app_emits_clean_page() {
                     args: vec![],
                     type_args: vec![],
                     byte_offset: 0,
+                    callee_text: None,
                 },
                 nmc(
                     "Button",

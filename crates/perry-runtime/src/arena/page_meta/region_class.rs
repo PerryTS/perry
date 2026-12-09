@@ -94,10 +94,22 @@ pub(crate) fn uniform_heap_generation(base: usize, end: usize) -> Option<HeapGen
 pub(crate) fn classify_heap_storage_in_range(
     addr: usize,
 ) -> Option<(HeapSpace, usize, *mut u64, bool)> {
+    classify_heap_storage_in_range_by(addr, crate::tls_hot::thread_identity())
+}
+
+/// [`classify_heap_storage_in_range`] for the heap of `owner` (R-HEAP-CONTEXT).
+/// The page-table fallback (non-Linux, tests) is the calling thread's.
+#[inline(always)]
+pub(crate) fn classify_heap_storage_in_range_by(
+    addr: usize,
+    owner: usize,
+) -> Option<(HeapSpace, usize, *mut u64, bool)> {
     #[cfg(target_os = "linux")]
-    if let Some(found) = crate::arena::region::reservation::owned_storage(addr) {
+    if let Some(found) = crate::arena::region::reservation::owned_storage_by(addr, owner) {
         return Some(found);
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = owner;
     #[cfg(all(target_os = "linux", not(test)))]
     {
         None

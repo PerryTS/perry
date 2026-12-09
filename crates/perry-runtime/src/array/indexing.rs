@@ -300,6 +300,27 @@ pub extern "C" fn js_array_length_leaf(arr: *const ArrayHeader) -> i64 {
     }
 }
 
+/// R-LEN-FWD: `value.length` for an Array value, also one whose binding still
+/// names the stub its storage left when it grew (#233). An Array's `length`
+/// is an own data property (ECMA-262 10.4.2) that no accessor or prototype
+/// shadows, so it is the live head's header length. The head comes from the
+/// shared resolver (`clean_arr_ptr`, which follows the forwarding chain);
+/// `None` for any other value, or a head the plain lane cannot serve (a
+/// sparse length past its store), which keeps the generic `Get`.
+pub(crate) fn array_value_length(value: f64) -> Option<f64> {
+    let bits = value.to_bits();
+    let header = crate::value::addr_class::pointer_value_header(bits)?;
+    if crate::gc_type_is_not_array!(header.obj_type) {
+        return None;
+    }
+    let live = clean_arr_ptr(bits as *const ArrayHeader);
+    if live.is_null() {
+        return None;
+    }
+    let tagged = live as u64 | crate::value::POINTER_TAG;
+    array_length_fast_lane(tagged as *const ArrayHeader).map(f64::from)
+}
+
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_ARRAY_LENGTH_LEAF: extern "C" fn(*const ArrayHeader) -> i64 = js_array_length_leaf;
@@ -1544,6 +1565,7 @@ pub(crate) fn try_strict_dense_index_set(
         {
             #[cfg(test)]
             STRICT_DENSE_POINTER_OVERWRITE_HITS.with(|hits| hits.set(hits.get().wrapping_add(1)));
+            crate::gc::satb_pre_store(slot as *const u64);
             // GC_STORE_AUDIT(BARRIERED): old and new are constructively
             // pointer-bearing, so the slot mask is unchanged. Maintain the
             // independent element proof and the mandatory generational/SATB

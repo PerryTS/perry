@@ -148,7 +148,8 @@ pub(crate) fn emit_stream_event_rooted(
             dispatch_listener(stream_h, event_h, arg_handles, &callback, is_error);
             index += 1.0;
         }
-    }).map_err(|error| error.root(scope));
+    })
+    .map_err(|error| error.root(scope));
     listener_array::step_emitting(&list, false);
     if let Err(error) = outcome {
         crate::exception::rethrow_caught(error.caught());

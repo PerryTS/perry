@@ -555,6 +555,7 @@ fn sync_delegate_call(route: &DelegationRoute, name: &str, value: LocalId) -> Ex
         args: vec![Expr::LocalGet(route.iter_id), Expr::LocalGet(value)],
         type_args: vec![],
         byte_offset: route.byte_offset,
+        callee_text: None,
     })
 }
 
@@ -594,7 +595,8 @@ pub(crate) fn build_yield_star_return_routes(
         };
 
         // let __m = iterator.return;
-        let read_method = Stmt::Let { lexical: false,
+        let read_method = Stmt::Let {
+            lexical: false,
             byte_offset: 0, /*HPOS*/
             id: m_id,
             name: "__yield_star_ret_m".to_string(),
@@ -635,7 +637,8 @@ pub(crate) fn build_yield_star_return_routes(
             else_branch: None,
         };
         // let __r = await __m.call(iterator, v);
-        let call_ret = Stmt::Let { lexical: false,
+        let call_ret = Stmt::Let {
+            lexical: false,
             byte_offset: 0, /*HPOS*/
             id: r_id,
             name: "__yield_star_ret_r".to_string(),
@@ -716,7 +719,8 @@ pub(crate) fn build_yield_star_return_routes(
                     }),
                 ))];
             }
-            let call_ret = Stmt::Let { lexical: false,
+            let call_ret = Stmt::Let {
+                lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: r_id,
                 name: "__yield_star_ret_r".to_string(),
@@ -867,7 +871,8 @@ pub(crate) fn build_yield_star_throw_routes(
         };
 
         // let __m = iterator.throw;
-        let read_method = Stmt::Let { lexical: false,
+        let read_method = Stmt::Let {
+            lexical: false,
             byte_offset: 0, /*HPOS*/
             id: m_id,
             name: "__yield_star_throw_m".to_string(),
@@ -889,7 +894,8 @@ pub(crate) fn build_yield_star_throw_routes(
         //       if (Type(__ic) is not Object) throw new TypeError(...);
         //   }
         //   throw new TypeError("The iterator does not provide a 'throw' method");
-        let read_return = Stmt::Let { lexical: false,
+        let read_return = Stmt::Let {
+            lexical: false,
             byte_offset: 0, /*HPOS*/
             id: ret_m_id,
             name: "__yield_star_close_m".to_string(),
@@ -920,7 +926,8 @@ pub(crate) fn build_yield_star_throw_routes(
                 }),
             },
             then_branch: vec![
-                Stmt::Let { lexical: false,
+                Stmt::Let {
+                    lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: ic_id,
                     name: "__yield_star_close_r".to_string(),

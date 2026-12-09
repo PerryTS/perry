@@ -742,6 +742,7 @@ unsafe fn install_console_instance_state(
         crate::meta_obj_runtime_born!(obj),
         crate::object::MetaReason::RuntimeHandle,
     );
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
     (*meta).native_state = crate::value::JSValue::pointer(state.cast()).bits();
     crate::gc::runtime_write_barrier_slot(
         meta as usize,

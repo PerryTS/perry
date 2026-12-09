@@ -36,7 +36,6 @@ pub(crate) fn class(
     rep: u64,
     leaf: bool,
 ) -> String {
-    let arena = crate::target_layout::inline_arena_layout(ctx.target_triple);
     publish(
         ctx,
         CLASS,
@@ -57,15 +56,8 @@ slow:
   br label %init
 init:
   %base = phi ptr [ %raw, %entry ], [ %allocated, %slow ]
-  %flag_field = getelementptr i8, ptr %state, i64 {flags_at}
-  %flag_address = load ptr, ptr %flag_field
-  %flags = load volatile i8, ptr %flag_address
-  %wide_flags = zext i8 %flags to i64
-  %color = shl i64 %wide_flags, 8
-  %born = or i64 %packed, %color
-  %born_image = insertelement <2 x i64> %image, i64 %born, i32 0
   ; GC_STORE_AUDIT(INIT): fresh unpublished header and meta.
-  store <2 x i64> %born_image, ptr %base, align 8
+  store <2 x i64> %image, ptr %base, align 8
   %meta = getelementptr i8, ptr %base, i64 16
   store i64 0, ptr %meta
   %slots_bytes = sub i64 %size, 24
@@ -99,12 +91,6 @@ rep_fill:
   %typed_more = and i1 %lanes_more, %slots_more
   br i1 %typed_more, label %rep_fill, label %ready
 ready:
-  %active = icmp ne i8 %flags, 0
-  br i1 %active, label %seed, label %done
-seed:
-  %seed_field = getelementptr i8, ptr %state, i64 {seeds_at}
-  %seeds = load ptr, ptr %seed_field
-  call void @js_gc_note_black_birth(ptr %base, ptr %seeds)
   br label %done
 done:
   %user = getelementptr i8, ptr %base, i64 8
@@ -112,14 +98,12 @@ done:
   ret i64 %handle
 "#,
             undefined = crate::nanbox::TAG_UNDEFINED_I64,
-            flags_at = arena.flags,
-            seeds_at = arena.seeds,
         ),
     );
     let rep = rep.to_string();
     let args = [(PTR, raw), (PTR, state), ("<2 x i64>", image), (I64, &rep)];
     // A non-null raw pointer proves the helper cannot take its allocating
-    // branch. Its remaining initialization/color/seed operations are leaf.
+    // branch. Its remaining initialization operations are leaf.
     if leaf {
         ctx.block().call_gc_leaf(I64, CLASS, &args)
     } else {
@@ -142,7 +126,7 @@ pub(crate) fn empty_array(ctx: &mut FnCtx<'_>) -> String {
 
 /// The body of [`SIZED`]: [`EMPTY`]'s, with the size, the capacity word and
 /// the hole stores computed from `%slots` (a multiple of four).
-fn sized_body(arena: &crate::target_layout::InlineArenaLayout) -> String {
+fn sized_body() -> String {
     use crate::target_layout::{ARRAY_HEADER_SIZE_BYTES, GC_HEADER_SIZE_BYTES};
     const SLOT0: u64 = GC_HEADER_SIZE_BYTES + ARRAY_HEADER_SIZE_BYTES;
     format!(
@@ -156,16 +140,10 @@ slow:
   br label %init
 init:
   %base = phi ptr [ %raw, %entry ], [ %allocated, %slow ]
-  %flag_field = getelementptr i8, ptr %state, i64 {flags_at}
-  %flag_address = load ptr, ptr %flag_field
-  %flags = load volatile i8, ptr %flag_address
-  %wide_flags = zext i8 %flags to i64
-  %color = shl i64 %wide_flags, 8
   %size_word = shl i64 %total, 32
   %sized = or i64 %size_word, {born_low}
-  %born = or i64 %sized, %color
   ; GC_STORE_AUDIT(INIT): header, length/capacity and every hole slot.
-  store i64 %born, ptr %base
+  store i64 %sized, ptr %base
   %array = getelementptr i8, ptr %base, i64 8
   %capacity_word = shl i64 %slots, 32
   store i64 %capacity_word, ptr %array
@@ -187,12 +165,6 @@ fill:
   %more = icmp ult i64 %next, %slots
   br i1 %more, label %fill, label %filled
 filled:
-  %active = icmp ne i8 %flags, 0
-  br i1 %active, label %seed, label %done
-seed:
-  %seed_field = getelementptr i8, ptr %state, i64 {seeds_at}
-  %seeds = load ptr, ptr %seed_field
-  call void @js_gc_note_black_birth(ptr %base, ptr %seeds)
   br label %done
 done:
   %handle = ptrtoint ptr %array to i64
@@ -203,8 +175,6 @@ done:
         // The header word of a birth with no slots: its size is added.
         born_low = crate::target_layout::inline_array_birth_gc_packed(0) & 0xffff_ffff,
         hole = crate::nanbox::TAG_HOLE,
-        flags_at = arena.flags,
-        seeds_at = arena.seeds,
     )
 }
 
@@ -252,7 +222,7 @@ fn empty_array_with(ctx: &mut FnCtx<'_>, helper: &str, slots: u64) -> String {
         params.push((I64, "%slots".into()));
     }
     let body = if sized {
-        sized_body(&arena)
+        sized_body()
     } else {
         format!(
             r#"
@@ -263,27 +233,15 @@ slow:
   br label %init
 init:
   %base = phi ptr [ %raw, %entry ], [ %allocated, %slow ]
-  %flag_field = getelementptr i8, ptr %state, i64 {flags_at}
-  %flag_address = load ptr, ptr %flag_field
-  %flags = load volatile i8, ptr %flag_address
-  %wide_flags = zext i8 %flags to i64
-  %color = shl i64 %wide_flags, 8
-  %born = or i64 {born}, %color
   ; GC_STORE_AUDIT(INIT): header, length/capacity and every hole slot.
-  store i64 %born, ptr %base
+  store i64 {born}, ptr %base
   %array = getelementptr i8, ptr %base, i64 8
   store i64 {capacity_word}, ptr %array
   %named = getelementptr i8, ptr %base, i64 16
   store ptr null, ptr %named
   %ek = getelementptr i8, ptr %base, i64 {ek}
   store i64 0, ptr %ek
-{holes}  %active = icmp ne i8 %flags, 0
-  br i1 %active, label %seed, label %done
-seed:
-  %seed_field = getelementptr i8, ptr %state, i64 {seeds_at}
-  %seeds = load ptr, ptr %seed_field
-  call void @js_gc_note_black_birth(ptr %base, ptr %seeds)
-  br label %done
+{holes}  br label %done
 done:
   %handle = ptrtoint ptr %array to i64
   ret i64 %handle
@@ -291,8 +249,6 @@ done:
             ek = EK_OFFSET,
             // Length 0 in the low word, capacity in the high word.
             capacity_word = slots << 32,
-            flags_at = arena.flags,
-            seeds_at = arena.seeds,
         )
     };
     publish(ctx, helper, params, body);

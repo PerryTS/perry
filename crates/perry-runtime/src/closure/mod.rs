@@ -88,8 +88,8 @@ pub use dispatch::{
     js_closure_call12, js_closure_call13, js_closure_call14, js_closure_call15, js_closure_call16,
     js_closure_call2, js_closure_call3, js_closure_call4, js_closure_call5, js_closure_call6,
     js_closure_call7, js_closure_call8, js_closure_call9, js_closure_call_apply_with_spread,
-    js_closure_call_array, js_function_bind, js_native_call_value, throw_not_callable, DirectCall1,
-    DirectCall2, DirectCall3, DirectCall4,
+    js_closure_call_array, js_function_bind, js_native_call_value, throw_not_callable,
+    throw_not_callable_named, DirectCall1, DirectCall2, DirectCall3, DirectCall4,
 };
 pub use unbox::{js_closure_unbox_callee_checked, js_closure_unbox_callee_checked_rebind};
 
@@ -99,8 +99,9 @@ pub(crate) use dynamic_props::{
     function_prototype_inherited_get,
 };
 pub(crate) use dynamic_props::{
-    closure_define_data_with_attrs, closure_define_data_with_attrs_bytes,
-    closure_define_first_props_with_attrs, closure_install_born_bag,
+    closure_chain_ends_in_null, closure_define_data_with_attrs,
+    closure_define_data_with_attrs_bytes, closure_define_first_props_with_attrs,
+    closure_install_born_bag,
 };
 pub use dynamic_props::{
     closure_define_dynamic_prop, closure_define_first_props, closure_delete_own_dynamic_prop,

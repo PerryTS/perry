@@ -1436,7 +1436,9 @@ pub(super) fn pause_step_json(step: GcPauseStepTrace) -> serde_json::Value {
             "configured_work_budget": progress_budget.work_units,
             "soft_pause_target_us": progress_budget.pause_us,
             "ordinary_budgeted": step.progress_kind.is_budgeted(),
-            "ordinary_pause_stats_include": step.progress_kind.is_budgeted(),
+            // The snapshot and the minor fallback's mark are atomic slices
+            // (no work budget): reported, not counted as ordinary steps.
+            "ordinary_pause_stats_include": step.progress_kind.is_budgeted() && step.work_units.is_some(),
             "within_soft_pause_target": within_soft_pause_target,
         },
     })

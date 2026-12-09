@@ -541,6 +541,20 @@ pub(crate) struct LayoutRead {
     run: Option<RunOut>,
 }
 
+impl LayoutRead {
+    /// An arm whose hit is `hit_value`, produced in `hit_label`, which
+    /// branches to `merge_idx` (the native-host global binding probe,
+    /// `property_get/host_binding_read.rs`).
+    pub(crate) fn hit(hit_value: String, hit_label: String, merge_idx: usize) -> Self {
+        LayoutRead {
+            hit_value,
+            hit_label,
+            merge_idx,
+            run: None,
+        }
+    }
+}
+
 /// The (mask bit, slot) when `property` is read through the 2c arm.
 pub(crate) fn admitted(ctx: &FnCtx<'_>, property: &str) -> Option<(u32, u32)> {
     if property == "length" || property == "size" || property.bytes().all(|b| b.is_ascii_digit()) {
@@ -1126,20 +1140,21 @@ pub(crate) fn begin_store(
     blk.cond_br(&hole, &miss_label, &hit_label);
 
     ctx.current_block = hit_idx;
-    // GC_STORE_AUDIT(BARRIERED): the bookkeeping below classifies the stored
-    // bits exactly as the store site's hit does.
+    let handle = crate::expr::receiver_range::emit_handle(ctx.block(), &biased);
+    crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
+        ctx,
+        &handle,
+        &slot_ptr,
+        value_double,
+        value_bits,
+        "l2s",
+        value_is_scalar,
+        Some(&miss_label),
+        crate::expr::SlotStore::Overwrite,
+    );
+    // GC_STORE_AUDIT(BARRIERED): the bookkeeping above classified the stored
+    // bits exactly as the store site's hit does, before the store.
     ctx.block().store(DOUBLE, value_double, &slot_ptr);
-    if !value_is_scalar {
-        let handle = crate::expr::receiver_range::emit_handle(ctx.block(), &biased);
-        crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
-            ctx,
-            &handle,
-            &slot_ptr,
-            value_double,
-            value_bits,
-            "l2s",
-        );
-    }
     let hit_end = ctx.block_label(ctx.current_block);
     ctx.block().br(&merge_label);
     ctx.current_block = miss_idx;
@@ -1171,6 +1186,9 @@ pub(crate) struct RunArm {
     /// proved the receiver at the constructor's own birth layout, so the store
     /// tests no family word.
     pub function_off: Option<u64>,
+    /// R-FIELD-HOLE: the store writes a slot still holding its birth hole
+    /// ([`FamilyRun::from_birth`]): `SlotStore::Init`, no marking arm.
+    pub from_birth: bool,
 }
 
 /// A constructor run in flight in the innermost constructor body
@@ -1180,6 +1198,13 @@ pub(crate) struct RunArm {
 pub(crate) struct FamilyRun {
     pub ok: String,
     pub last_pos: u32,
+    /// R-FIELD-HOLE (/root/GCCONC3/DESIGN_p4_fieldhole.md): the run began at
+    /// the first field definition of a base class's own phase on the instance
+    /// its `new` site just allocated (`FieldInitMode::Birth`), and every store
+    /// since was a run store of a later key whose value runs no user code. No
+    /// code but the run's stores has written the instance, so every key past
+    /// `last_pos` still holds its birth hole.
+    pub from_birth: bool,
 }
 
 /// What evaluating a constructor store's value may do, given the run's check
@@ -1279,6 +1304,10 @@ pub(crate) struct RunPlan {
     pub value: RunValue,
     /// The run this store continues, taken from the body.
     pub run_in: Option<FamilyRun>,
+    /// R-FIELD-HOLE: the store is a field definition of the birth phase
+    /// (`FieldInitMode::Birth`) and no code but the phase's run stores has run
+    /// since the instance's allocation (`lower_call::field_init`).
+    pub birth: bool,
 }
 
 /// The run plan of `this.<property> = value` in the innermost constructor
@@ -1306,18 +1335,23 @@ pub(crate) fn family_run_plan(
 /// A base class's fields are defined at its constructor's entry, before the
 /// body exists: their run is the phase's own, kept in `local`, and ends with
 /// the phase. Inside a body (a derived class's fields, at its `super()`) it
-/// is the body's run.
+/// is the body's run. `birth`: the definition is of the birth phase and no
+/// code but the phase's run stores ran since the allocation ([`RunPlan::birth`]).
 pub(crate) fn field_run_plan(
     ctx: &mut FnCtx<'_>,
     property: &str,
     value: &Expr,
     local: &mut Option<FamilyRun>,
+    birth: bool,
 ) -> Option<RunPlan> {
-    if !ctx.inline_ctor_return.is_empty() {
-        return family_run_plan(ctx, property, value);
-    }
-    let mut plan = run_target(ctx, property, value)?;
-    plan.run_in = local.take();
+    let mut plan = if !ctx.inline_ctor_return.is_empty() {
+        family_run_plan(ctx, property, value)?
+    } else {
+        let mut plan = run_target(ctx, property, value)?;
+        plan.run_in = local.take();
+        plan
+    };
+    plan.birth = birth;
     Some(plan)
 }
 
@@ -1380,6 +1414,7 @@ fn run_target(ctx: &mut FnCtx<'_>, property: &str, value: &Expr) -> Option<RunPl
         slot,
         value,
         run_in: None,
+        birth: false,
     })
 }
 
@@ -1438,6 +1473,17 @@ fn run_arm(
         .and_then(|b| b.bind_watch.take())
         .flatten()
         .filter(|b| dominates(ctx, b));
+    // R-FIELD-HOLE: a fresh check of the birth phase opens a from-birth run
+    // at the phase's first store, or past every key the phase's from-birth
+    // run stored (a Free value whose own control flow hid the run's check:
+    // no code ran, so every later key is still a hole). A bind value opens
+    // none: unwatched, its `bind` may be user code.
+    let opens_birth = plan.birth
+        && plan.value == RunValue::Free
+        && plan
+            .run_in
+            .as_ref()
+            .is_none_or(|r| r.from_birth && plan.pos > r.last_pos);
     let run_in = plan
         .run_in
         .filter(|r| plan.value != RunValue::Runs && dominates(ctx, &r.ok));
@@ -1446,6 +1492,7 @@ fn run_arm(
         (RunValue::Bind, Some(r)) => watched.map(|b| FamilyRun {
             ok: ctx.block().and(crate::types::I1, &r.ok, &b),
             last_pos: r.last_pos,
+            from_birth: r.from_birth,
         }),
         _ => None,
     };
@@ -1453,14 +1500,18 @@ fn run_arm(
         // A key the run already passed: the site stores it (an overwrite,
         // or an out-of-order add the store probe orders), the run goes on.
         Some(r) if plan.pos <= r.last_pos => (r, false),
-        Some(r) => (
+        // R-HOLES-TRAIL: the run continues only to the next key position; a
+        // store past a gap takes a fresh check (the key before it may be a
+        // hole, and a fill past a hole is out of order).
+        Some(r) if plan.pos == r.last_pos + 1 => (
             FamilyRun {
                 ok: r.ok,
                 last_pos: plan.pos,
+                from_birth: r.from_birth && plan.birth,
             },
             true,
         ),
-        None => {
+        _ => {
             crate::expr::note_site("case2c-run-check");
             let (dir, _key_bits, hash) = crate::expr::method_site::emit_site_key(ctx, property);
             // PLAN 3c: the site proves the run from the receiver's class and
@@ -1543,6 +1594,7 @@ fn run_arm(
                 FamilyRun {
                     ok,
                     last_pos: plan.pos,
+                    from_birth: opens_birth,
                 },
                 true,
             )
@@ -1553,6 +1605,7 @@ fn run_arm(
         slot: plan.slot,
         key: property.to_owned(),
         function_off: None,
+        from_birth: run.from_birth,
     });
     (out, run)
 }
@@ -1672,20 +1725,27 @@ pub(crate) fn begin_family_init_store(
     blk.br(&hit_label);
 
     ctx.current_block = hit_idx;
-    // GC_STORE_AUDIT(BARRIERED): the bookkeeping below classifies the stored
-    // bits exactly as the store site's hit does.
+    let handle = crate::expr::receiver_range::emit_handle(ctx.block(), &recv.biased);
+    // R-FIELD-HOLE: a from-birth field definition overwrites its birth hole.
+    let (stem, store) = if arm.from_birth {
+        ("l2b", crate::expr::SlotStore::Init)
+    } else {
+        ("l2i", crate::expr::SlotStore::Overwrite)
+    };
+    crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
+        ctx,
+        &handle,
+        &slot_ptr,
+        value_double,
+        value_bits,
+        stem,
+        value_is_scalar,
+        Some(&miss_label),
+        store,
+    );
+    // GC_STORE_AUDIT(BARRIERED): the bookkeeping above classified the stored
+    // bits exactly as the store site's hit does, before the store.
     ctx.block().store(DOUBLE, value_double, &slot_ptr);
-    if !value_is_scalar {
-        let handle = crate::expr::receiver_range::emit_handle(ctx.block(), &recv.biased);
-        crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
-            ctx,
-            &handle,
-            &slot_ptr,
-            value_double,
-            value_bits,
-            "l2i",
-        );
-    }
     let hit_end = ctx.block_label(ctx.current_block);
     let merge_label = ctx.block_label(merge_idx);
     ctx.block().br(&merge_label);

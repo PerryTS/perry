@@ -34,6 +34,26 @@ pub(crate) fn is_realm_accessor(identity: &str) -> bool {
 /// (`__proto__`), a string (`flags`), or a host value no receiver decides
 /// (the lazy global getters return a host module object): ⊤.
 pub(crate) fn realm_accessor_call(m: &mut Model, r: Option<Tok>, call: CallId) {
+    let n = realm_accessor_run(m, call, r.is_some());
+    if let (Some(n), Some(r)) = (n, r) {
+        realm_accessor_recv(m, n, r, call);
+    }
+}
+
+/// Receiver `r` of a realm accessor's run at `call` whose `this` node is
+/// `n` (`realm_accessor_run`): `this` is read, its prototype read and
+/// replaced, and @@species returns it.
+pub(crate) fn realm_accessor_recv(m: &mut Model, n: NodeId, r: Tok, call: CallId) {
+    let ret = m.calls[call as usize].ret;
+    m.add_tok(n, r);
+    m.add_tok(ret, r);
+}
+
+/// The steps of a realm accessor's call (`realm_accessor_call`), with its
+/// `this` node when the call has a receiver (`this`). No step branches on
+/// which receiver: every receiver of the call can share one `this` node
+/// (rule FB-ONE-RUN, `Model::fb_one_run`).
+pub(crate) fn realm_accessor_run(m: &mut Model, call: CallId, this: bool) -> Option<NodeId> {
     let c = m.calls[call as usize].clone();
     m.add_prim(c.ret, prim::ALL);
     m.add_top(c.ret, |_| "result of a realm accessor: a host value".into());
@@ -44,7 +64,14 @@ pub(crate) fn realm_accessor_call(m: &mut Model, r: Option<Tok>, call: CallId) {
     }
     for &s in &c.spread {
         let key = m.elem_key();
-        m.cons(s, Cons::Load { key, dst: v, region: m.thrown });
+        m.cons(
+            s,
+            Cons::Load {
+                key,
+                dst: v,
+                region: m.thrown,
+            },
+        );
     }
     if has_arg {
         let reason = m.reason("ToString of a realm setter argument");
@@ -57,12 +84,10 @@ pub(crate) fn realm_accessor_call(m: &mut Model, r: Option<Tok>, call: CallId) {
             },
         );
     }
-    let Some(r) = r else {
-        return;
-    };
+    if !this {
+        return None;
+    }
     let n = m.node_l("realm-accessor-this");
-    m.add_tok(n, r);
-    m.add_tok(c.ret, r);
     // `RegExp.prototype.flags` [[Get]]s the flag keys of `this` (program
     // getters run on it) and only applies ToBoolean to them (22.2.6.4): the
     // values reach no result.
@@ -98,6 +123,7 @@ pub(crate) fn realm_accessor_call(m: &mut Model, r: Option<Tok>, call: CallId) {
             },
         );
     }
+    Some(n)
 }
 
 /// B.2.2.4/5 with a primitive `this` (ECMA-262 7.1.18 ToObject): the
@@ -188,7 +214,13 @@ pub(crate) fn annexb_lookup(m: &mut Model, origin: Option<Tok>, call: CallId, se
 /// Native member descriptions do not distinguish data from accessor descriptors.
 /// A described member can therefore return an unknown function; its value and
 /// unrelated member functions are never read or invoked by a descriptor query.
-pub(crate) fn lookup_own_native_descriptor(m: &mut Model, holder: Tok, key: Key, dst: NodeId, setter: bool) {
+pub(crate) fn lookup_own_native_descriptor(
+    m: &mut Model,
+    holder: Tok,
+    key: Key,
+    dst: NodeId,
+    setter: bool,
+) {
     use perry_hir::realm_manifest::RealmOwnValue;
     if super::global_object(m, holder) && crate::host::current().is_some() {
         m.add_top(dst, |_| "own accessor of a provider global".into());
@@ -196,21 +228,32 @@ pub(crate) fn lookup_own_native_descriptor(m: &mut Model, holder: Tok, key: Key,
     }
     if let Some(entry) = loads::descriptor_prototype(m, holder) {
         for p in entry.own {
-            let RealmOwnValue::Accessor { get, set } = p.value else { continue };
+            let RealmOwnValue::Accessor { get, set } = p.value else {
+                continue;
+            };
             if loads::descriptor_key_matches(m, key, p) {
                 if let Some(identity) = if setter { set } else { get } {
-                    let f = m.tok(TokKind::BuiltinFn(Native::Member { identity, holder: None }));
+                    let f = m.tok(TokKind::BuiltinFn(Native::Member {
+                        identity,
+                        holder: None,
+                    }));
                     m.add_tok(dst, f);
                 }
             }
         }
-        let part = if setter { DescriptorPart::Setter } else { DescriptorPart::Getter };
+        let part = if setter {
+            DescriptorPart::Setter
+        } else {
+            DescriptorPart::Getter
+        };
         return super::native_protocol::observe_descriptor_writes(m, holder, key, dst, part);
     }
     let own = match m.toks[holder as usize] {
         _ if super::global_object(m, holder) => members::realm_entry("%Global%").map(|e| e.own),
         TokKind::Builtin(ns) => members::realm_declared_own(ns),
-        TokKind::BuiltinFn(Native::Member { identity, .. }) => members::realm_entry(identity).map(|e| e.own),
+        TokKind::BuiltinFn(Native::Member { identity, .. }) => {
+            members::realm_entry(identity).map(|e| e.own)
+        }
         _ => None,
     };
     let Some(own) = own else {
@@ -242,12 +285,15 @@ fn lookup_accessor_writes(m: &mut Model, holder: Tok, key: Key, dst: NodeId, set
         }
         Key::Any(shape) => {
             let star = m.atom(crate::STAR_KEY);
-            let unknown = super::native_protocol::shaped_accessor_writes(m, holder, star, shape, dst, setter);
+            let unknown =
+                super::native_protocol::shaped_accessor_writes(m, holder, star, shape, dst, setter);
             (star, NativeMiss::ShapedLookup(dst, setter, shape), unknown)
         }
     };
     if unknown {
-        m.add_top(dst, |_| "accessor descriptor of a written intrinsic key".into());
+        m.add_top(dst, |_| {
+            "accessor descriptor of a written intrinsic key".into()
+        });
     } else {
         m.native_missing.push((holder, a, miss));
     }

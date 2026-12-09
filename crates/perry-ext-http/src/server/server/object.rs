@@ -2,11 +2,16 @@
 //! HTTP's native state belongs to a private child of the same receiver.
 use super::{constructor, object_handle, HttpServer};
 use perry_ext_net::native_transport as net;
-use perry_ffi::{native_payload as payload, native_stream, JsThis, JsValue, RawClosureHeader, TransientRootScope};
+use perry_ffi::{
+    native_payload as payload, native_stream, JsThis, JsValue, RawClosureHeader, TransientRootScope,
+};
 
 static VTABLE: native_stream::PayloadVTable = native_stream::payload_vtable::<HttpServer>(None);
 static FAMILY: payload::PayloadFamily = payload::PayloadFamily::new::<HttpServer>(
-    perry_ffi::native_class_ids::HTTP_SERVER_STATE, "HttpServerState", false, &VTABLE,
+    perry_ffi::native_class_ids::HTTP_SERVER_STATE,
+    "HttpServerState",
+    false,
+    &VTABLE,
 );
 
 unsafe extern "C" {
@@ -19,7 +24,9 @@ unsafe extern "C" {
 
 }
 
-fn undefined() -> f64 { f64::from_bits(JsValue::UNDEFINED.bits()) }
+fn undefined() -> f64 {
+    f64::from_bits(JsValue::UNDEFINED.bits())
+}
 
 pub(crate) fn value(addr: i64) -> f64 {
     f64::from_bits(JsValue::from_object_ptr(addr as *mut u8).bits())
@@ -39,7 +46,11 @@ pub(crate) fn state(addr: i64) -> Option<*mut HttpServer> {
 
 pub(crate) fn message_class(owner: &perry_ffi::TransientRootedNanbox, response: bool) -> f64 {
     unsafe {
-        let key = if response { constructor::js_http_server_response_key() } else { constructor::js_http_server_incoming_key() };
+        let key = if response {
+            constructor::js_http_server_response_key()
+        } else {
+            constructor::js_http_server_incoming_key()
+        };
         constructor::js_reflect_get(owner.get(), key, owner.get())
     }
 }
@@ -58,7 +69,9 @@ pub(in crate::server) fn call_server(receiver: f64, first: f64, second: f64) -> 
     let owner = scope.root_nanbox(receiver);
     let first = scope.root_nanbox(first);
     let second = scope.root_nanbox(second);
-    if !JsValue::from_bits(unsafe { js_node_http_is_server_instance(owner.get()) }.to_bits()).to_bool() {
+    if !JsValue::from_bits(unsafe { js_node_http_is_server_instance(owner.get()) }.to_bits())
+        .to_bool()
+    {
         return new_server(first.get(), second.get());
     }
     init(owner.get(), first.get(), second.get());
@@ -71,34 +84,64 @@ fn closure(info: &'static perry_ffi::JsFunctionInfo) -> f64 {
 
 fn init(owner: f64, first: f64, second: f64) {
     super::ensure_gc_scanner_registered();
-    constructor::with_options(owner, first, second, |owner, mut state, listener, options| {
-        let scope = TransientRootScope::enter();
-        let child = scope.root_nanbox(unsafe { js_node_http_server_state_create(owner.value()) });
-        if let Some(existing) = unsafe { payload::get_attached::<HttpServer>(child.get(), &VTABLE) } {
-            // Outstanding work retains its native queue metadata and traced child slots.
-            std::mem::swap(&mut existing.pending, &mut state.pending);
-            std::mem::swap(&mut existing.in_flight, &mut state.in_flight);
-            std::mem::swap(&mut existing.pending_client_errors, &mut state.pending_client_errors);
-            std::mem::swap(&mut existing.free_exchange_slots, &mut state.free_exchange_slots);
-            state.next_exchange_slot = existing.next_exchange_slot;
-            *existing = state;
-        } else if !unsafe { payload::attach(child.get(), &FAMILY, state, std::mem::size_of::<HttpServer>()) } {
-            unsafe { js_throw_type_error_immutable_write(1, b"_handle".as_ptr(), 7) };
-        }
-        if !net::init_http_server(owner.value()) {
-            unsafe { js_throw_type_error_immutable_write(1, b"_handle".as_ptr(), 7) };
-        }
-        if unsafe { js_is_truthy(listener.get()) } != 0 {
-            owner.on("request", listener.get());
-        }
-        owner.set("httpAllowHalfOpen", f64::from_bits(JsValue::FALSE.bits()));
-        owner.on("connection", closure(perry_ffi::js_function_info!(connection, 1)));
-        owner.on("listening", closure(perry_ffi::js_function_info!(listening, 0)));
-        owner.set("timeout", 0.0);
-        owner.set("maxHeadersCount", f64::from_bits(JsValue::NULL.bits()));
-        owner.set("maxRequestsPerSocket", 0.0);
-        owner.symbol(constructor::js_http_server_unique_key, options.unique_headers());
-    });
+    constructor::with_options(
+        owner,
+        first,
+        second,
+        |owner, mut state, listener, options| {
+            let scope = TransientRootScope::enter();
+            let child =
+                scope.root_nanbox(unsafe { js_node_http_server_state_create(owner.value()) });
+            if let Some(existing) =
+                unsafe { payload::get_attached::<HttpServer>(child.get(), &VTABLE) }
+            {
+                // Outstanding work retains its native queue metadata and traced child slots.
+                std::mem::swap(&mut existing.pending, &mut state.pending);
+                std::mem::swap(&mut existing.in_flight, &mut state.in_flight);
+                std::mem::swap(
+                    &mut existing.pending_client_errors,
+                    &mut state.pending_client_errors,
+                );
+                std::mem::swap(
+                    &mut existing.free_exchange_slots,
+                    &mut state.free_exchange_slots,
+                );
+                state.next_exchange_slot = existing.next_exchange_slot;
+                *existing = state;
+            } else if !unsafe {
+                payload::attach(
+                    child.get(),
+                    &FAMILY,
+                    state,
+                    std::mem::size_of::<HttpServer>(),
+                )
+            } {
+                unsafe { js_throw_type_error_immutable_write(1, b"_handle".as_ptr(), 7) };
+            }
+            if !net::init_http_server(owner.value()) {
+                unsafe { js_throw_type_error_immutable_write(1, b"_handle".as_ptr(), 7) };
+            }
+            if unsafe { js_is_truthy(listener.get()) } != 0 {
+                owner.on("request", listener.get());
+            }
+            owner.set("httpAllowHalfOpen", f64::from_bits(JsValue::FALSE.bits()));
+            owner.on(
+                "connection",
+                closure(perry_ffi::js_function_info!(connection, 1)),
+            );
+            owner.on(
+                "listening",
+                closure(perry_ffi::js_function_info!(listening, 0)),
+            );
+            owner.set("timeout", 0.0);
+            owner.set("maxHeadersCount", f64::from_bits(JsValue::NULL.bits()));
+            owner.set("maxRequestsPerSocket", 0.0);
+            owner.symbol(
+                constructor::js_http_server_unique_key,
+                options.unique_headers(),
+            );
+        },
+    );
 }
 
 unsafe extern "C" fn connection(_: *const RawClosureHeader, this: JsThis, socket: f64) -> f64 {
@@ -129,7 +172,12 @@ unsafe extern "C" fn close_idle(_: *const RawClosureHeader, this: JsThis) -> f64
     undefined()
 }
 
-unsafe extern "C" fn set_timeout(_: *const RawClosureHeader, this: JsThis, msecs: f64, cb: f64) -> f64 {
+unsafe extern "C" fn set_timeout(
+    _: *const RawClosureHeader,
+    this: JsThis,
+    msecs: f64,
+    cb: f64,
+) -> f64 {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(this.as_f64());
     let cb = scope.root_nanbox(cb);

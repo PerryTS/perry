@@ -101,6 +101,7 @@ fn reader_site_ir(name: &str, proven: &[u32]) -> String {
                 args: vec![int(0)],
                 type_args: Vec::new(),
                 byte_offset: SITE,
+                callee_text: None,
             }),
             Stmt::Return(Some(int(0)), 0),
         ],

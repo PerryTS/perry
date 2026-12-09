@@ -502,3 +502,79 @@ fn statics2_socket_address_parse_rejects_non_strings() {
         );
     }
 }
+
+/// The address class `net.isIP` reports for `s`: 4 (an IPv4 dotted quad),
+/// 6 (an IPv6 address, optionally with a `%zone`), else 0.
+pub fn classify_ip(s: &str) -> i32 {
+    if is_ipv4_str(s) {
+        4
+    } else if is_ipv6_str(s) {
+        6
+    } else {
+        0
+    }
+}
+
+/// `classify_ip` over the UTF-8 text `text[..len]`, for perry-ext-net's
+/// sockets (it links the runtime by symbol).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_net_classify_ip(text: *const u8, len: usize) -> i32 {
+    let bytes = unsafe { std::slice::from_raw_parts(text, len) };
+    std::str::from_utf8(bytes).map_or(0, classify_ip)
+}
+
+fn is_ipv4_str(s: &str) -> bool {
+    s.parse::<std::net::Ipv4Addr>().is_ok()
+}
+
+fn is_ipv6_str(s: &str) -> bool {
+    if s.contains('[') || s.contains(']') {
+        return false;
+    }
+    let address = match s.split_once('%') {
+        Some((address, zone)) => {
+            if zone.is_empty()
+                || zone.contains('%')
+                || !zone
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b':'))
+            {
+                return false;
+            }
+            address
+        }
+        None => s,
+    };
+    address.parse::<std::net::Ipv6Addr>().is_ok()
+}
+
+/// ToString(input) (ECMA-262 7.1.17): node's address tests run
+/// `RegExpPrototypeExec` on the input, which converts it (a Symbol throws a
+/// TypeError; an object runs its ToPrimitive with hint string).
+fn ip_input_text(input: f64) -> String {
+    let text = crate::builtins::js_template_string_coerce(input);
+    crate::value::boxed_text::get_string_content(crate::value::js_nanbox_string(text as i64))
+}
+
+// `net.isIP(input)` (node lib/internal/net.js isIP): ToString of the input,
+// which may run its `@@toPrimitive` / `toString` / `valueOf` (a Symbol, or an
+// object with neither callable, is a TypeError); then 0, 4 or 6. It keeps
+// nothing and calls nothing else.
+crate::realm_decl! { "node:net.isIP", effects = { coerce(arg(0), ToPrimitive); throws(fresh(TypeError.prototype)); returns(prim(num)) } }
+#[unsafe(no_mangle)]
+pub extern "C" fn js_net_is_ip(input: f64) -> f64 {
+    f64::from_bits(JSValue::number(classify_ip(&ip_input_text(input)) as f64).bits())
+}
+
+// `net.isIPv4(input)` / `net.isIPv6(input)`: the same ToString, then a Boolean.
+crate::realm_decl! { "node:net.isIPv4", effects = { coerce(arg(0), ToPrimitive); throws(fresh(TypeError.prototype)); returns(prim(bool)) } }
+#[unsafe(no_mangle)]
+pub extern "C" fn js_net_is_ipv4(input: f64) -> f64 {
+    f64::from_bits(JSValue::bool(is_ipv4_str(&ip_input_text(input))).bits())
+}
+
+crate::realm_decl! { "node:net.isIPv6", effects = { coerce(arg(0), ToPrimitive); throws(fresh(TypeError.prototype)); returns(prim(bool)) } }
+#[unsafe(no_mangle)]
+pub extern "C" fn js_net_is_ipv6(input: f64) -> f64 {
+    f64::from_bits(JSValue::bool(is_ipv6_str(&ip_input_text(input))).bits())
+}

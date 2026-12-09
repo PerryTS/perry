@@ -185,6 +185,7 @@ pub(super) fn try_imported_module_dispatch(
                         args: Vec::new(),
                         type_args: Vec::new(),
                         byte_offset: crate::lower::call_token(call),
+                        callee_text: None,
                     });
                     return Ok(Ok(Expr::Sequence(exprs)));
                 }
@@ -261,6 +262,7 @@ pub(super) fn try_imported_module_dispatch(
                             args: call_args,
                             type_args: Vec::new(),
                             byte_offset: crate::lower::call_token(call),
+                            callee_text: None,
                         }));
                     }
                     if imported_callable {

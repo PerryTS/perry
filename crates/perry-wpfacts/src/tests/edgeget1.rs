@@ -24,7 +24,10 @@ fn reads_class(pf: &ProgramFacts, key: &str, class: &str) {
     assert!(!v.is_empty(), "no {key} read\n{}", pf.dump_text());
     for s in v {
         assert!(
-            !s.top && s.receivers.iter().any(|r| r.ends_with(&format!(":{class}"))),
+            !s.top
+                && s.receivers
+                    .iter()
+                    .any(|r| r.ends_with(&format!(":{class}"))),
             "{key}: {:?} top={}\n{}",
             s.receivers,
             s.top,

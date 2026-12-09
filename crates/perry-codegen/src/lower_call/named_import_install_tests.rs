@@ -27,6 +27,7 @@ fn compile_lookup(module_name: &str, property: &str) -> String {
                 ],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
             0,
         )],

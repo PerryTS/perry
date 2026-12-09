@@ -191,7 +191,8 @@ fn ir_for(name: &str, init: Vec<Stmt>) -> String {
 }
 
 fn let_stmt(id: u32, name: &str, init: Expr) -> Stmt {
-    Stmt::Let { lexical: false,
+    Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -229,6 +230,7 @@ fn console_log(args: Vec<Expr>) -> Stmt {
         args,
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     })
 }
 
@@ -435,7 +437,8 @@ fn numeric_only_scalar_replaced_array_emits_no_rooting() {
 #[test]
 fn scalar_replaced_split_parts_are_bound() {
     let _pin = NativeRootsPin::shadow();
-    let source = Stmt::Let { lexical: false,
+    let source = Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 1,
         name: "s".to_string(),
@@ -454,6 +457,7 @@ fn scalar_replaced_split_parts_are_bound() {
         args: vec![Expr::String(",".to_string())],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     };
     let ir = ir_for(
         "scalar_split_parts.ts",

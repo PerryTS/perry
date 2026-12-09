@@ -400,7 +400,7 @@ pub fn terminate_agent(code: i32, kind: u32, message: &str) -> ! {
 
 /// The `perry_embedded_agent_run_v2` call running on this thread (0: none).
 static NEXT_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-std::thread_local! {
+crate::perry_thread_local! {
     static CURRENT_RUN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 /// The run that entered this image's program first.

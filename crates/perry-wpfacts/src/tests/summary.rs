@@ -403,10 +403,7 @@ fn interrupted_solve_exports_incomplete_body_reach() {
         "interruption cannot export negative reach proofs"
     );
     let full = facts(&src);
-    assert!(
-        full.stats.pts_entries > 8,
-        "the full graph is not empty"
-    );
+    assert!(full.stats.pts_entries > 8, "the full graph is not empty");
     assert!(full.body_reach.complete);
     assert!(!full.body_reach.bodies.is_empty());
     for s in &full.sites {

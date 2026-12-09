@@ -64,11 +64,18 @@ unsafe fn plant_and_collect(owing: Owing) -> Outcome {
             owing_block = Some(block);
         }
     }
-    assert!(blocks.len() >= 4, "premise: the plant spans blocks: {}", blocks.len());
+    assert!(
+        blocks.len() >= 4,
+        "premise: the plant spans blocks: {}",
+        blocks.len()
+    );
     // The first and last block may also hold objects allocated before.
     let interior = blocks[1..blocks.len() - 1].to_vec();
     if let Some(block) = owing_block {
-        assert!(interior.contains(&block), "premise: the owing object is interior");
+        assert!(
+            interior.contains(&block),
+            "premise: the owing object is interior"
+        );
     }
     let before = dead_blocks::dead_blocks_reclaimed();
     let _ = GcCycleState::new_full(trace_snapshot()).run_to_completion();
@@ -89,8 +96,7 @@ fn on_fresh_thread(owing: Owing, sabotaged: bool) -> Outcome {
         let _scan = ConservativeScanDisabledGuard::new();
         reset_global_roots();
         let _roots = ShadowAndGlobalRootResetGuard;
-        let _sabotage =
-            sabotaged.then(|| sabotage::Guard::arm(sabotage::FORGET_PER_OBJECT_SWEEP));
+        let _sabotage = sabotaged.then(|| sabotage::Guard::arm(sabotage::FORGET_PER_OBJECT_SWEEP));
         unsafe { plant_and_collect(owing) }
     })
     .join()
@@ -119,7 +125,10 @@ fn a_dead_block_with_an_object_owing_sweep_work_is_still_visited() {
             "the block of a finalize-hook or pinned object was reclaimed unvisited"
         );
         for block in outcome.interior.iter().filter(|&&b| b != owing_block) {
-            assert!(outcome.reclaimed.contains(block), "premise: neighbour {block:#x} reclaimed");
+            assert!(
+                outcome.reclaimed.contains(block),
+                "premise: neighbour {block:#x} reclaimed"
+            );
         }
     }
 }

@@ -16,7 +16,8 @@ fn receiver_identity_after_a_collecting_call_uses_the_relocated_root() {
     let module = crate::temp_root_coverage::module_with_init(
         "byte_identity_root",
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "view".into(),
@@ -37,6 +38,7 @@ fn receiver_identity_after_a_collecting_call_uses_the_relocated_root() {
                         args: vec![],
                         type_args: vec![],
                         byte_offset: 0,
+                        callee_text: None,
                     }),
                     read(),
                 ],
@@ -98,7 +100,8 @@ fn a_pure_lexical_binding_refreshes_the_byte_proof_on_every_iteration() {
     let module = crate::temp_root_coverage::module_with_init(
         "byte_pure_binding",
         vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "owner".into(),
@@ -109,7 +112,8 @@ fn a_pure_lexical_binding_refreshes_the_byte_proof_on_every_iteration() {
                     arg: Some(Box::new(Expr::Integer(64))),
                 }),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "views".into(),
@@ -120,7 +124,8 @@ fn a_pure_lexical_binding_refreshes_the_byte_proof_on_every_iteration() {
             Stmt::While {
                 condition: Expr::Bool(true),
                 body: vec![
-                    Stmt::Let { lexical: false,
+                    Stmt::Let {
+                        lexical: false,
                         byte_offset: 0,
                         id: 1,
                         name: "view".into(),

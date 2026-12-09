@@ -275,6 +275,22 @@ impl LlModule {
     /// is linked into: the table is referenced `hidden`. Marks every function
     /// the module defines; the mark is a function attribute, so each emitted
     /// unit states it in its own IR.
+    /// The runtime's GC marking byte (`@PERRY_GC_SATB_MARKING`) binds inside
+    /// this image: the declaration becomes `external hidden global`, so the
+    /// SATB gate of an unproven store is one RIP-relative compare with memory
+    /// and its branch, the owner-approved two instructions, instead of a GOT
+    /// load (which the linker relaxes to a `mov` of the address), the compare
+    /// and the branch. Only for an image the runtime archive is linked into:
+    /// the fact [`Self::use_local_exec_tls`] rests on.
+    pub(crate) fn bind_gc_marking_flag_here(&mut self) {
+        const DECL: &str = "@PERRY_GC_SATB_MARKING = external global i8";
+        for line in &mut self.globals {
+            if line == DECL {
+                *line = "@PERRY_GC_SATB_MARKING = external hidden global i8".to_string();
+            }
+        }
+    }
+
     pub(crate) fn read_nanbox_operands_from_runtime(&mut self) {
         for f in &mut self.functions {
             f.nanbox_operands = true;

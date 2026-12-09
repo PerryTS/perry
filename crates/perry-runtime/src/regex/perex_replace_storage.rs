@@ -217,14 +217,16 @@ fn proxy_call(
 /// No borrowed subject/program views cross this boundary, and the existing
 /// Perex reservation/charging stays in the operation that owns the slots.
 fn call_slots(
-    method: &RuntimeHandle<'_>, receiver: &RuntimeHandle<'_>,
+    method: &RuntimeHandle<'_>,
+    receiver: &RuntimeHandle<'_>,
     slots: &[std::cell::UnsafeCell<f64>],
 ) -> Result<f64, EngineError> {
     api::caught(|| unsafe {
         crate::closure::native_call_value_this(
             method.get_nanbox_f64(),
             crate::closure::JsThis::from_f64(receiver.get_nanbox_f64()),
-            slots.as_ptr().cast(), slots.len(),
+            slots.as_ptr().cast(),
+            slots.len(),
         )
     })
 }
@@ -280,7 +282,6 @@ impl NativeArgs {
         unsafe {
             *self.slots[index].get() = value;
         }
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
     }
 
     pub(super) fn cells(&self) -> &[std::cell::UnsafeCell<f64>] {

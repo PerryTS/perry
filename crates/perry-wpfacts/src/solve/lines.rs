@@ -85,11 +85,23 @@ impl Model {
                 "overridethis {n} {tmpl} {} {reason}",
                 self.key_name(Key::Named(*key))
             ),
-            Cons::SameObject { left, right, dst, same_binding, primitives } => format!("sameobject {left} {right} {dst} {same_binding} {primitives}"),
+            Cons::SameObject {
+                left,
+                right,
+                dst,
+                same_binding,
+                primitives,
+            } => format!("sameobject {left} {right} {dst} {same_binding} {primitives}"),
             Cons::GreaterThan { left, right, dst } => format!("greaterthan {left} {right} {dst}"),
             Cons::IntegerEqual { value, dst } => format!("integerequal {n} {value} {dst}"),
-            Cons::ProxyArmTarget { owner, index, proxy } => format!("proxyarmtarget {n} {owner} {index} {proxy}"),
-            Cons::DeclaredArm { index, kind, dst } => format!("declaredarm {n} {index} {kind:?} {dst}"),
+            Cons::ProxyArmTarget {
+                owner,
+                index,
+                proxy,
+            } => format!("proxyarmtarget {n} {owner} {index} {proxy}"),
+            Cons::DeclaredArm { index, kind, dst } => {
+                format!("declaredarm {n} {index} {kind:?} {dst}")
+            }
             Cons::Guard { test, from, dst } => format!("guard {n} {test} {from} {dst}"),
             Cons::Defined { dst } => format!("defined {n} {dst}"),
             Cons::NotNullish { dst } => format!("notnullish {n} {dst}"),
@@ -122,7 +134,9 @@ impl Model {
                 reason.map_or(-1, |r| r as i64)
             ),
             Cons::RequireSpec { call } => format!("requirespec {n} {call}"),
-            Cons::ImportSpec { call, loaders } => format!("importspec {n} {call} {}", *loaders as u8),
+            Cons::ImportSpec { call, loaders } => {
+                format!("importspec {n} {call} {}", *loaders as u8)
+            }
             Cons::TopIfTop { dst, reason } => format!("topiftop {n} {dst} {reason}"),
             Cons::Hard { kind, reason } => format!("hard {n} {} {reason}", kind.code()),
             Cons::DeleteKey { key, reason } => {
@@ -146,6 +160,7 @@ impl Model {
                 value,
                 site,
                 reason,
+                ..
             } => format!("defineall {n} {o} {descs} {value} {site} {reason}"),
             Cons::DefineDesc {
                 o,
@@ -212,7 +227,9 @@ impl Model {
             Cons::SuperFrom { recv, key, act } => {
                 format!("superfrom {n} {recv} {} {act:?}", self.key_name(*key))
             }
-            Cons::ReflectRecv { target, idx, dst, .. } => format!("reflectrecv {n} {target} {idx} {dst}"),
+            Cons::ReflectRecv {
+                target, idx, dst, ..
+            } => format!("reflectrecv {n} {target} {idx} {dst}"),
             Cons::SuperCtor { class, call } => format!("superctor {n} {class} {call}"),
             Cons::SuperCtorParent {
                 class,
@@ -287,7 +304,9 @@ impl Model {
             Cons::EnumChain { dst, of, .. } => format!("enumchain {n} {of} {dst}"),
             Cons::EnumLoad { dst, .. } => format!("enumload {n} {dst}"),
             Cons::ForInAcc { probe, .. } => format!("forinacc {n} {probe}"),
-            Cons::DescriptorKey { object, fields } => format!("descriptorkey {n} {object} {fields:?}"),
+            Cons::DescriptorKey { object, fields } => {
+                format!("descriptorkey {n} {object} {fields:?}")
+            }
             Cons::ForInMeet { other, gate, .. } => format!("forinmeet {n} {other} {gate}"),
             Cons::IdxKey { obj, dst, .. } => format!("idxkey {n} {obj} {dst}"),
             Cons::ElemUndef { obj, key, dst } => format!("elemundef {n} {obj} {key} {dst}"),
@@ -315,7 +334,9 @@ impl Model {
             } => format!("deletekeyed {n} {o} {reason} {}", *enum_subject as u8),
             Cons::DeleteEnum { reason } => format!("deleteenum {n} {reason}"),
             Cons::DeleteSym { reason } => format!("deletesym {n} {reason}"),
-            Cons::DeleteEnumWhen { t, key, reason } => format!("deleteenumwhen {n} {t} {key:?} {reason}"),
+            Cons::DeleteEnumWhen { t, key, reason } => {
+                format!("deleteenumwhen {n} {t} {key:?} {reason}")
+            }
             Cons::StoreKeyed {
                 o, src, site, subj, ..
             } => {
@@ -348,14 +369,17 @@ impl Model {
             Cons::RetInto { call, run } => format!("retinto {n} {call} {run}"),
             Cons::ArgInto { call, run, i } => format!("arginto {n} {call} {run} {i}"),
             Cons::Spread { into, site } => format!("spread {n} {into} {site}"),
-            Cons::JsonCopy { dst, site, arr, at } => format!("jsoncopy {n} {dst} {site} {arr} {at}"),
-            Cons::SpreadFrom { src, site, .. } => format!("spreadfrom {n} {src} {site}"),
-            Cons::OwnComputedKey { key, val } => format!("owncomputedkey {n} {key} {val}"),
-            Cons::ProtoKeySet { target, val, site } => {
-                format!("protokeyset {n} {target} {val} {site}")
+            Cons::JsonCopy { dst, site, arr, at } => {
+                format!("jsoncopy {n} {dst} {site} {arr} {at}")
             }
+            Cons::SpreadFrom { src, site, .. } => format!("spreadfrom {n} {src} {site}"),
+            Cons::OwnComputedKey { key, val, this } => {
+                format!("owncomputedkey {n} {key} {val} {this}")
+            }
+            Cons::OwnProtoKey { obj, val, this } => format!("ownprotokey {n} {obj} {val} {this}"),
             Cons::ThisInst { call, ft } => format!("thisinst {n} {call} {ft}"),
             Cons::NativeThis { call, f } => format!("nativethis {n} {call} {f}"),
+            Cons::WalkLive => format!("walklive {n}"),
             Cons::BuiltinCallee => format!("builtincallee {n}"),
             Cons::ProxyCallee { p } => format!("proxycallee {n} {p}"),
             Cons::HolderStep { key, pass, stop } => {

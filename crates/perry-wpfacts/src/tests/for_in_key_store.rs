@@ -211,7 +211,10 @@ fn for_in_same_key_copy_keeps_each_key() {
          console.log(r.v, r1.other);",
     );
     let k = field(tmpl(&pf, "R"), "v").kind.clone();
-    assert!(!k.top, "a named read on the copy took another key's value: {k:?}");
+    assert!(
+        !k.top,
+        "a named read on the copy took another key's value: {k:?}"
+    );
     assert!(k.objs.iter().any(|o| o.ends_with(":K")), "r1.label {k:?}");
 }
 
@@ -236,7 +239,10 @@ fn for_in_same_key_copy_keeps_unknown_keys() {
          console.log(r.v, new R(u.label).v);",
     );
     let k = field(tmpl(&pf, "R"), "v").kind.clone();
-    assert!(k.objs.iter().any(|o| o.ends_with(":K")), "unknown-key value lost: {k:?}");
+    assert!(
+        k.objs.iter().any(|o| o.ends_with(":K")),
+        "unknown-key value lost: {k:?}"
+    );
     assert!(k.top, "unknown code's object under a name: {k:?}");
 }
 
@@ -271,11 +277,25 @@ fn for_in_head_assign_copy_keeps_each_key() {
     );
     let r = field(tmpl(&pf, "R"), "v").kind.clone();
     assert!(!r.top, "{r:?}");
-    assert!(r.objs.iter().any(|o| o.ends_with(":K")), "p.color lost K: {r:?}");
-    assert_eq!(r.objs.len(), 1, "p.color took another key's value or a Number member: {r:?}");
-    assert_eq!((r.funcs, r.builtin_objs), (0, 0), "p.color holds a Number's chain members: {r:?}");
+    assert!(
+        r.objs.iter().any(|o| o.ends_with(":K")),
+        "p.color lost K: {r:?}"
+    );
+    assert_eq!(
+        r.objs.len(),
+        1,
+        "p.color took another key's value or a Number member: {r:?}"
+    );
+    assert_eq!(
+        (r.funcs, r.builtin_objs),
+        (0, 0),
+        "p.color holds a Number's chain members: {r:?}"
+    );
     let q = field(tmpl(&pf, "Q"), "v").kind.clone();
-    assert!(!q.objs.iter().any(|o| o.ends_with(":K")), "p.label took color's value: {q:?}");
+    assert!(
+        !q.objs.iter().any(|o| o.ends_with(":K")),
+        "p.label took color's value: {q:?}"
+    );
 }
 
 /// FORIN-SAMEKEY-ENUM: the copy `np[p] = C[p]` in `for (p in C)` whose
@@ -317,7 +337,11 @@ fn for_in_narrowed_subject_copy_reads_enumerable_keys() {
     assert!(!r.top, "{r:?}");
     assert!(r.objs.iter().any(|o| o.ends_with(":K")), "lost K: {r:?}");
     assert_eq!(r.objs.len(), 1, "a copy took another value: {r:?}");
-    assert_eq!((r.funcs, r.builtin_objs), (0, 0), "a primitive subject copied its prototype members: {r:?}");
+    assert_eq!(
+        (r.funcs, r.builtin_objs),
+        (0, 0),
+        "a primitive subject copied its prototype members: {r:?}"
+    );
 }
 
 /// Rule ENUM-ERROR: a for-in copy over an Error (a language one, one the
@@ -359,8 +383,16 @@ fn for_in_error_subject_copy_reads_enumerable_keys() {
     let r = field(tmpl(&pf, "R"), "v").kind.clone();
     assert!(!r.top, "{r:?}");
     assert!(r.objs.iter().any(|o| o.ends_with(":K")), "lost K: {r:?}");
-    assert_eq!(r.objs.len(), 1, "a copy took a non-enumerable value (cause): {r:?}");
+    assert_eq!(
+        r.objs.len(),
+        1,
+        "a copy took a non-enumerable value (cause): {r:?}"
+    );
     // The one builtin object is the core error's `requireStack` array
     // (R-CEOWN), an enumerable own key of a failed require's error in Node.
-    assert_eq!((r.funcs, r.builtin_objs), (0, 1), "an Error subject copied its chain's members: {r:?}");
+    assert_eq!(
+        (r.funcs, r.builtin_objs),
+        (0, 1),
+        "an Error subject copied its chain's members: {r:?}"
+    );
 }

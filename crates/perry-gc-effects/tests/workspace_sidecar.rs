@@ -123,7 +123,6 @@ const PINNED_LEAF: &[&str] = &[
     "js_string_compare",
     "js_gc_temp_root_push",
     "js_write_barrier",
-    "js_write_barrier_root_nanbox",
     "js_gc_register_global_root",
     "js_object_get_class_id",
     "js_closure_get_capture_bits",
@@ -258,13 +257,6 @@ fn workspace_sidecar_pins_the_runtime_facts_codegen_relies_on() {
     ] {
         assert_eq!(effect(&t, name), Effect::Unknown, "{name}");
     }
-
-    // js_gc_register_global_root's entire body is that barrier plus a TLS
-    // Vec::push; they cannot have different GC effects.
-    assert_eq!(
-        effect(&t, "js_gc_register_global_root"),
-        effect(&t, "js_write_barrier_root_heap_word")
-    );
 }
 
 /// The box/closure family's containment in the root-dominance checker's

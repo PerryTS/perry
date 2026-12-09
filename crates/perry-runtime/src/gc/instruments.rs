@@ -366,8 +366,18 @@ pub fn budgeted_step_nursery_cap_deferrals() -> u64 {
 // exercised the sliced path at all, however green it looks.
 // ---------------------------------------------------------------------------
 
-/// Longest single `cycle.state.step(...)` observed, microseconds.
+/// Longest single SLICED `cycle.state.step(...)` (a finite work budget),
+/// stored as `us << 8 | phase code` (`GcCyclePhase::ffi_code` of the phase the
+/// step began in), so the maximum carries the phase that paid it.
 static STEP_MAX_US: Counter = Counter::new();
+/// Longest single UNBOUNDED step, the same encoding: a phase finished in one
+/// go, by `gc_drain_active_budgeted_cycle` (a synchronous collection, the next
+/// minor included, finishes the open cycle first) or an explicit unlimited
+/// request. Not a budgeted step at all: a heap-sized pause must not hide in
+/// the sliced maximum, nor the sliced maximum behind it.
+static DRAIN_STEP_MAX_US: Counter = Counter::new();
+/// Longest minor that opened a budgeted full cycle (GCCONC slice 3).
+static START_MINOR_MAX_US: Counter = Counter::new();
 /// Longest single ATOMIC final-remark (root re-scan + transitive drain).
 ///
 /// Deliberately a separate number from `STEP_MAX_US`: final remark is an
@@ -375,6 +385,8 @@ static STEP_MAX_US: Counter = Counter::new();
 /// graph, not by the step budget. Folding it into the general maximum would let
 /// a heap-sized pause hide behind "the collector's worst step".
 static REMARK_MAX_US: Counter = Counter::new();
+/// Longest snapshot step (pointer set + root scan in one pause).
+static SNAPSHOT_MAX_US: Counter = Counter::new();
 static REMARK_COUNT: Counter = Counter::new();
 /// FinalizationRegistry records scanned during weak processing.
 static WEAK_RECORDS: Counter = Counter::new();
@@ -393,11 +405,29 @@ fn bump_max(slot: &Counter, value: u64) {
     slot.raise_to(value);
 }
 
-/// Record one budgeted step's wall duration.
+/// Record one budgeted step's wall duration, the phase it began in and
+/// whether its budget was unbounded (a drain).
 #[inline]
-pub(crate) fn note_budgeted_step_duration(us: u64) {
-    bump_max(&STEP_MAX_US, us);
+pub(crate) fn note_budgeted_step_duration(us: u64, phase_code: u32, unbounded: bool) {
+    let slot = if unbounded {
+        &DRAIN_STEP_MAX_US
+    } else {
+        &STEP_MAX_US
+    };
+    bump_max(slot, us.saturating_mul(256) | u64::from(phase_code & 0xff));
     STEP_TOTAL_US.add(us);
+}
+
+/// Record the cycle-opening minor's wall duration.
+#[inline]
+pub(crate) fn note_start_minor_duration(us: u64) {
+    bump_max(&START_MINOR_MAX_US, us);
+}
+
+/// Record one snapshot step's wall duration.
+#[inline]
+pub(crate) fn note_snapshot_duration(us: u64) {
+    bump_max(&SNAPSHOT_MAX_US, us);
 }
 
 /// Record one atomic final-remark's wall duration.
@@ -486,9 +516,34 @@ pub(crate) fn note_weak_registry_atomic_finish() {
     WEAK_REGISTRY_ATOMIC_FINISHES.add(1);
 }
 
-/// Longest single budgeted step, microseconds.
+/// Longest single sliced budgeted step, microseconds.
 pub fn step_max_us() -> u64 {
-    STEP_MAX_US.get()
+    STEP_MAX_US.get() >> 8
+}
+
+/// The phase (`GcCyclePhase::ffi_code`) the longest sliced step began in.
+pub fn step_max_phase() -> u64 {
+    STEP_MAX_US.get() & 0xff
+}
+
+/// Longest cycle-opening minor, microseconds.
+pub fn start_minor_max_us() -> u64 {
+    START_MINOR_MAX_US.get()
+}
+
+/// Longest single unbounded step (a drain), microseconds.
+pub fn drain_step_max_us() -> u64 {
+    DRAIN_STEP_MAX_US.get() >> 8
+}
+
+/// The phase the longest unbounded step began in.
+pub fn drain_step_max_phase() -> u64 {
+    DRAIN_STEP_MAX_US.get() & 0xff
+}
+
+/// Longest snapshot step (pointer set + root scan), microseconds.
+pub fn snapshot_max_us() -> u64 {
+    SNAPSHOT_MAX_US.get()
 }
 
 /// Longest single atomic final remark, microseconds.

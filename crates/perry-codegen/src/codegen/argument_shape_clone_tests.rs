@@ -122,7 +122,8 @@ fn fixture() -> Module {
         .classes
         .push(class(2, "Registry", vec![], vec![read]));
     module.init.extend([
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 10,
             name: "registry".to_string(),
@@ -137,7 +138,8 @@ fn fixture() -> Module {
                 cap_args_appended: 0,
             }),
         },
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 11,
             name: "entity".to_string(),
@@ -163,6 +165,7 @@ fn fixture() -> Module {
             args: vec![Expr::LocalGet(11)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ]);
     module
@@ -501,6 +504,7 @@ fn forwarded_clone_parameter_retains_runtime_guard_and_fallback() {
                 args: vec![Expr::LocalGet(entity_param)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
         ],
     );

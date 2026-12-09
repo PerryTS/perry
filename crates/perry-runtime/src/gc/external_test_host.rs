@@ -25,7 +25,39 @@ pub(crate) fn test_creation_realm(payload: usize) -> u32 {
     CREATION_REALM.with(|realms| realms.borrow().get(&payload).copied().unwrap_or(0))
 }
 
-unsafe extern "C" fn allocate(size: usize, align: usize, _kind: u8) -> *mut u8 {
+/// The kinds a browser host stamps with the entered realm (Feather
+/// `CaptureAllocationRealm`): ECMAScript objects. Strings, symbols, bigints
+/// and runtime metadata records have no creation realm, and neither has a
+/// birth whose kind byte carries [`crate::gc::HOST_BIRTH_NO_REALM`].
+fn host_stamps_realm(kind: u8) -> bool {
+    matches!(
+        kind,
+        1 | 2 | 4 | 5 | 7..=12 | 14..=18 | 20 | 64..=75 | 78 | 96..=107 | 109 | 110
+    )
+}
+
+/// Forget `payloads` as the host's (a reclaimed allocation): `owns` answers 0
+/// from now on. The memory is never reused by the test host.
+pub(crate) fn forget_test_payloads(payloads: &[usize]) {
+    OWNED.with(|owned| {
+        let mut owned = owned.borrow_mut();
+        for payload in payloads {
+            owned.remove(payload);
+        }
+    });
+}
+
+/// Every payload the test host owns now.
+pub(crate) fn test_host_payloads() -> Vec<usize> {
+    OWNED.with(|owned| owned.borrow().iter().copied().collect())
+}
+
+/// Whether the test host owns `payload` (a live allocation).
+pub(crate) fn test_host_owns(payload: usize) -> bool {
+    OWNED.with(|owned| owned.borrow().contains(&payload))
+}
+
+unsafe extern "C" fn allocate(size: usize, align: usize, kind: u8) -> *mut u8 {
     let align = align.max(GC_HEADER_SIZE).max(16);
     let layout = std::alloc::Layout::from_size_align(size + align, align).unwrap();
     let base = std::alloc::alloc_zeroed(layout);
@@ -33,7 +65,7 @@ unsafe extern "C" fn allocate(size: usize, align: usize, _kind: u8) -> *mut u8 {
     let payload = base.add(align);
     OWNED.with(|owned| owned.borrow_mut().insert(payload as usize));
     let realm = CURRENT_REALM.with(|current| current.get());
-    if realm != 0 {
+    if realm != 0 && host_stamps_realm(kind) {
         CREATION_REALM.with(|realms| realms.borrow_mut().insert(payload as usize, realm));
     }
     payload
@@ -84,7 +116,10 @@ pub(crate) fn install_test_host() {
         transfer: Some(transfer),
         identity: Some(identity),
     };
-    assert_eq!(unsafe { array_growth::perry_gc_set_host_array_growth_v1(&growth) }, 1);
+    assert_eq!(
+        unsafe { array_growth::perry_gc_set_host_array_growth_v1(&growth) },
+        1
+    );
     let bytes = HostExternalBytesV1 {
         version: 1,
         size: std::mem::size_of::<HostExternalBytesV1>() as u32,

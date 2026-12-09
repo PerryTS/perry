@@ -83,8 +83,7 @@ impl<'a> Gen<'a> {
                 }
                 self.narrowed_write(mi, *id, vn);
                 self.last_local_set = Some((mi, *id, vn, fx.guard));
-                self.last_local_set_web =
-                    self.def_web(mi, crate::r#gen::webs::Site::expr(e), *id);
+                self.last_local_set_web = self.def_web(mi, crate::r#gen::webs::Site::expr(e), *id);
                 vn
             }
             Expr::ScopedTemp { id, value, body } => {

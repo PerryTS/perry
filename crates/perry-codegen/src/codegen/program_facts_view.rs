@@ -75,6 +75,10 @@ pub struct FactsField {
     /// presence is not. A read pairs the load with the hole compare; stores
     /// stay on the checked route (filling the hole adds the key).
     pub reserved: bool,
+    /// R-HOLES-TRAIL (wpfacts `FieldFacts::adds_past_hole`): an earlier
+    /// birth key may be absent when this key is added, so a store keeps the
+    /// checked route, which orders the add. A read keeps the slot.
+    pub adds_past_hole: bool,
     /// The field holds only these bodies of this module (FVA): a call
     /// through it is a call of them. Empty when it may hold anything else.
     pub fns: Vec<FactsBody>,
@@ -421,6 +425,10 @@ pub struct ElisionFacts {
     /// Local id → it holds only strings and ordinary Arrays: `x.length` is a
     /// Number.
     pub length_number_inputs: std::collections::BTreeSet<u32>,
+    /// Locals whose every value is an `arguments` object (wpfacts
+    /// `BindingFacts::args_only`): their `x.length` and `x[i]` reads take
+    /// the arm the birth word guards (`expr::index_get::arguments_rep`).
+    pub arguments_locals: std::collections::BTreeSet<u32>,
     /// Local id → the one constant `length` of every value it holds: each
     /// is a program Array literal whose birth length never moves (wpfacts
     /// `BindingFacts::const_length`).
@@ -739,6 +747,7 @@ impl ElisionFacts {
             && self.int32_inputs.is_empty()
             && self.local_reps.is_empty()
             && self.length_number_inputs.is_empty()
+            && self.arguments_locals.is_empty()
             && self.const_length_inputs.is_empty()
             && self.immutable_arrays.is_empty()
             && self.boolean_locals.is_empty()

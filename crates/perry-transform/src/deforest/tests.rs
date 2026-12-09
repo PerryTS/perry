@@ -14,7 +14,8 @@ fn detects_simple_producer() {
         params: vec![],
         return_type: Type::Array(Box::new(Type::Number)),
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 10,
                 name: "out".to_string(),
@@ -64,6 +65,7 @@ fn rejects_producer_with_out_passed_to_call() {
         args: vec![Expr::LocalGet(10)],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     });
     assert!(analyze_producer(&func).is_none());
 }
@@ -99,7 +101,8 @@ fn synthetic_out_params_are_assigned_by_function_id() {
     let mut first = make_simple_producer();
     first.id = 2;
     first.name = "second".to_string();
-    first.body[0] = Stmt::Let { lexical: false,
+    first.body[0] = Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id: 20,
         name: "out2".to_string(),
@@ -175,7 +178,8 @@ fn rejects_producer_called_inside_closure() {
         return_type: Type::Number,
         body: vec![
             // const v = helper();
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 30,
                 name: "v".to_string(),
@@ -187,6 +191,7 @@ fn rejects_producer_called_inside_closure() {
                     args: vec![],
                     type_args: vec![],
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             },
             // return v.length;
@@ -220,7 +225,8 @@ fn rejects_producer_called_inside_closure() {
         params: vec![],
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 31,
                 name: "generate".to_string(),
@@ -276,7 +282,8 @@ fn still_deforests_when_caller_is_not_a_closure() {
         type_params: vec![],
         params: vec![],
         return_type: Type::Any,
-        body: vec![Stmt::Let { lexical: false,
+        body: vec![Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 30,
             name: "v".to_string(),
@@ -288,6 +295,7 @@ fn still_deforests_when_caller_is_not_a_closure() {
                 args: vec![],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             }),
         }],
         is_async: false,
@@ -343,7 +351,8 @@ fn deforests_producer_called_from_class_method() {
         params: vec![],
         return_type: Type::Number,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 30,
                 name: "v".to_string(),
@@ -355,6 +364,7 @@ fn deforests_producer_called_from_class_method() {
                     args: vec![],
                     type_args: vec![],
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             },
             Stmt::Return(
@@ -491,7 +501,8 @@ fn producer_and_plain_caller() -> Module {
         params: vec![],
         return_type: Type::Array(Box::new(Type::Number)),
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 30,
                 name: "v".to_string(),
@@ -503,6 +514,7 @@ fn producer_and_plain_caller() -> Module {
                     args: vec![],
                     type_args: vec![],
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             },
             Stmt::Return(Some(Expr::LocalGet(30)), 0),
@@ -616,7 +628,8 @@ fn rejects_deforest_when_class_method_uses_super() {
         return_type: Type::Any,
         body: vec![
             // const v = helper();
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 30,
                 name: "v".to_string(),
@@ -628,6 +641,7 @@ fn rejects_deforest_when_class_method_uses_super() {
                     args: vec![],
                     type_args: vec![],
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             },
             // return super.foo;
@@ -715,7 +729,8 @@ fn still_deforests_when_method_has_no_super() {
         params: vec![],
         return_type: Type::Any,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 30,
                 name: "v".to_string(),
@@ -727,6 +742,7 @@ fn still_deforests_when_method_has_no_super() {
                     args: vec![],
                     type_args: vec![],
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             },
             Stmt::Return(
@@ -879,7 +895,8 @@ fn the_recursive_fuse_inside_a_producer_body_counts() {
     // }
     producer.body.insert(
         2,
-        Stmt::Let { lexical: false,
+        Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 40,
             name: "child".to_string(),
@@ -891,13 +908,15 @@ fn the_recursive_fuse_inside_a_producer_body_counts() {
                 args: vec![],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             }),
         },
     );
     producer.body.insert(
         3,
         Stmt::For {
-            init: Some(Box::new(Stmt::Let { lexical: false,
+            init: Some(Box::new(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 41,
                 name: "j".to_string(),
@@ -970,7 +989,8 @@ fn fuse_consumer(id: FuncId, producer: FuncId, base: LocalId) -> Function {
         params: vec![],
         return_type: Type::Number,
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: outer,
                 name: "outer".to_string(),
@@ -978,7 +998,8 @@ fn fuse_consumer(id: FuncId, producer: FuncId, base: LocalId) -> Function {
                 mutable: false,
                 init: Some(Expr::Array(vec![], None)),
             },
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: child,
                 name: "child".to_string(),
@@ -990,10 +1011,12 @@ fn fuse_consumer(id: FuncId, producer: FuncId, base: LocalId) -> Function {
                     args: vec![],
                     type_args: vec![],
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let { lexical: false,
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
                     byte_offset: 0,
                     id: j,
                     name: "j".to_string(),
@@ -1050,7 +1073,8 @@ fn make_simple_producer() -> Function {
         params: vec![],
         return_type: Type::Array(Box::new(Type::Number)),
         body: vec![
-            Stmt::Let { lexical: false,
+            Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 10,
                 name: "out".to_string(),

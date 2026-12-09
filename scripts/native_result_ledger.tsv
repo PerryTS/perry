@@ -51,7 +51,6 @@ js_node_http2_create_secure_server	NR_HANDLE_ID	crates/perry-ext-http/src/server
 js_node_http2_create_server	NR_HANDLE_ID	crates/perry-ext-http/src/server/http2_server.rs	i64
 js_node_http2_get_packed_settings	NR_GCPTR	crates/perry-ext-http/src/server/http2_settings.rs	*mut BufferHeader
 js_node_http2_server_listen	NR_HANDLE_ID	crates/perry-ext-http/src/server/http2_server.rs	i64
-js_node_http_create_server_with_options	NR_HANDLE_ID	crates/perry-ext-http/src/server/server.rs	i64
 js_node_http_im_pause_self	NR_GCPTR	crates/perry-ext-http/src/server/request.rs	i64
 js_node_http_im_resume_self	NR_GCPTR	crates/perry-ext-http/src/server/request.rs	i64
 js_node_http_im_set_timeout	NR_GCPTR	crates/perry-ext-http/src/server/request.rs	i64
@@ -60,10 +59,6 @@ js_node_http_res_set_header_self	NR_GCPTR	crates/perry-ext-http/src/server/respo
 js_node_http_res_set_headers	NR_GCPTR	crates/perry-ext-http/src/server/response.rs	i64
 js_node_http_res_set_timeout	NR_GCPTR	crates/perry-ext-http/src/server/response.rs	i64
 js_node_http_res_write_head	NR_GCPTR	crates/perry-ext-http/src/server/response.rs	i64
-js_node_http_server_listen	NR_HANDLE_ID	crates/perry-ext-http/src/server/server.rs	i64
-js_node_http_server_ref	NR_HANDLE_ID	crates/perry-ext-http/src/server/server.rs	i64
-js_node_http_server_set_timeout_method	NR_HANDLE_ID	crates/perry-ext-http/src/server/server.rs	i64
-js_node_http_server_unref	NR_HANDLE_ID	crates/perry-ext-http/src/server/server.rs	i64
 js_node_https_create_server	NR_HANDLE_ID	crates/perry-ext-http/src/server/https_server.rs	i64
 js_node_https_server_listen	NR_HANDLE_ID	crates/perry-ext-http/src/server/https_server.rs	i64
 js_node_https_server_ref	NR_HANDLE_ID	crates/perry-ext-http/src/server/https_server.rs	i64

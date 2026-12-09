@@ -125,9 +125,8 @@ fn literal_store_and_read_meet_by_key() {
              console.log(a.p);
              const b: any = get(2);
              console.log(b.p);";
-    let classes = |r: &Vec<String>| -> Vec<String> {
-        r.iter().filter(|x| x.len() == 1).cloned().collect()
-    };
+    let classes =
+        |r: &Vec<String>| -> Vec<String> { r.iter().filter(|x| x.len() == 1).cloned().collect() };
     let got: Vec<Vec<String>> = per_read(&facts(s)).iter().map(classes).collect();
     assert_eq!(got, vec![names(&["A"]), names(&["B"])], "{s}");
     let u = format!("{s}\n put(Number(process.argv[2]), new C());");
@@ -218,7 +217,11 @@ fn ncc(iife: bool, tryfin: bool) -> String {
          const y: any = new Y();
          console.log(y.p);"
     );
-    let body = if iife { format!("(() => {{ {body} }})();") } else { body };
+    let body = if iife {
+        format!("(() => {{ {body} }})();")
+    } else {
+        body
+    };
     format!("class A {{ p = 1; }}\n class B {{ p = 2; }}\n {body}")
 }
 
