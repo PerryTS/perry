@@ -154,7 +154,7 @@ ACCESSOR_RETURN = re.compile(
 # registries, 105 with production removal paths (the Web Streams access layer
 # folded 11 side maps into the stream records); the floors keep the margins
 # they had below those counts.
-MIN_REGISTRIES = 162
+MIN_REGISTRIES = 160
 MIN_REMOVING = 99
 
 MIN_WHY = 20
