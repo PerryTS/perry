@@ -183,6 +183,23 @@ console.log(d.a, d.b, pick(o, "a"), pick(o, "b"));
 "#),
     // GreaterThan / IntegerEqual / SameObject / DeclaredArm: natives that
     // compare or narrow a Number whose interval grows in a loop.
+    // ORDERFIX2 cause A: `"s" + i` reads the interval of `i` (`Cons::Plus`,
+    // `plus_strs`); under LIFO the interval grew after the first run and,
+    // without `Plus` in `carries_range`, the key stayed `"s0"`: no shaped
+    // store, so the copy never met the setter `s20` (its body inactive).
+    ("plus_range_setter", r#"function hit(v: number) { console.log("set", v); }
+const o: any = Object.create({ set s20(v: number) { hit(v); } });
+const s: any = {}; for (let i = 0; i < 40; i++) s["s" + i] = i;
+Object.assign(o, s);
+"#),
+    ("plus_range_setter_late_copy", r#"function hit(v: number) { console.log("set", v); }
+class W { set s20(v: number) { hit(v); } }
+const o: any = new W();
+const s: any = {};
+function copy() { Object.assign(o, s); }
+for (let i = 0; i < 40; i++) s["s" + i] = i;
+copy();
+"#),
     ("range_natives", r#"const arr = [1, 2, 3];
 let i = 0;
 for (let k = 0; k < 5; k++) i = i + 1;

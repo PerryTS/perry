@@ -1440,11 +1440,15 @@ impl Cons {
     /// interval grows, so the interval it delivered keeps covering the
     /// host's and a comparison sees every Number its operands may hold
     /// (`GreaterThan`, `IntegerEqual`, `SameObject` read their operands'
-    /// intervals; `DeclaredArm` copies its host's).
+    /// intervals; `DeclaredArm` copies its host's). `Plus` reads both
+    /// operands' intervals for the text of a Number (`plus_strs`:
+    /// `"s" + i` is `"s0"` while `i` is `[0,0]`, every `"s<digits>"` once
+    /// it grows; `"_" + x` may hold `.` once `x` may be fractional).
     pub fn carries_range(&self) -> bool {
         matches!(
             self,
             Cons::Range { .. }
+                | Cons::Plus { .. }
                 | Cons::GreaterThan { .. }
                 | Cons::IntegerEqual { .. }
                 | Cons::SameObject { .. }
