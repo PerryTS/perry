@@ -1,0 +1,1 @@
+Three runtime string reads (`intl.rs`, structured clone, the layout-probe own-store key compare) take the payload pointer from `string_data` instead of open-coding the `StringHeader` offset, and the string payload-access baseline drops to 317.
