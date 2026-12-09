@@ -44,6 +44,12 @@ fn a_wrapped_static_callee_keeps_its_namespace() {
 }
 
 #[test]
+fn a_module_function_shadowing_the_namespace_keeps_its_binding() {
+    let out = hir("function JSON() {}\nexport const r = (JSON.stringify as any)([1]);");
+    assert!(!out.contains("object: GlobalGet(0), property: \"JSON\""));
+}
+
+#[test]
 fn an_unwrapped_static_call_keeps_its_intrinsic() {
     assert!(hir("export const r = Array.isArray([]);").contains("ArrayIsArray"));
     assert!(hir("(console.log as any)(1);").contains("object: GlobalGet(0), property: \"log\""));

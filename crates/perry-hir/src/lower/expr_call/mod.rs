@@ -101,10 +101,12 @@ pub(super) fn call_has_spread_arg(call: &ast::CallExpr) -> bool {
     call.args.iter().any(|arg| arg.spread.is_some())
 }
 
-/// The callee of a call to a built-in static that no intrinsic arm takes: a spread
-/// call (`JSON.stringify(...xs)`, `Array.of(...xs)`, `Reflect.has(...xs)`), or a
-/// callee inside parentheses or a TS-only wrapper (`(Array.isArray)(x)`,
-/// `(Math.max as any)(1, 2)`, `JSON.parse!(s)`).
+/// The callee of a built-in static call that the member-shaped call paths do not
+/// take: a spread call (`JSON.stringify(...xs)`, `Array.of(...xs)`,
+/// `Reflect.has(...xs)`), or a callee inside parentheses or a TS-only wrapper
+/// (`(Array.isArray)(x)`, `(Math.max as any)(1, 2)`, `JSON.parse!(s)`). A direct
+/// non-spread `Ns.method(x)` keeps the collapsed shape: the intrinsic arms and
+/// codegen's member-call path dispatch it on the namespace.
 ///
 /// In member-object position a built-in namespace collapses to the intrinsic
 /// static surface `PropertyGet { GlobalGet(0), method }` — the receiver is
@@ -142,7 +144,7 @@ fn restore_builtin_static_receiver(
         Some(name)
             if !matches!(name, "console" | "globalThis" | "global")
                 && crate::analysis::is_builtin_global_value_name(name)
-                && ctx.lookup_local(name).is_none() =>
+                && !ctx.shadows_unqualified_global(name) =>
         {
             Box::new(Expr::PropertyGet {
                 byte_end: 0,
@@ -954,20 +956,9 @@ use borrowed_call::borrowed_call_folds;
 /// The callee is a member expression, possibly under parens and TS-only
 /// wrappers (`(o.f)(x)`, `(o.f as any)(x)`, `o.f!(x)`, `o.f<T>(x)`), which
 /// lower straight to their operand: the only callee shape whose immediate
-/// sub-lowering is the callee member `lowering_call_callee` names.
+/// sub-lowering is the callee member `lowering_call_callee` names. Shares
+/// `unwrap_call_callee_ts_wrappers` with `restore_builtin_static_receiver`: the
+/// member-tail collapse and the receiver restore must see the same wrappers.
 fn callee_is_member_position(e: &ast::Expr) -> bool {
-    let mut cur = e;
-    loop {
-        match cur {
-            ast::Expr::Member(_) => return true,
-            ast::Expr::Paren(x) => cur = &x.expr,
-            ast::Expr::TsAs(x) => cur = &x.expr,
-            ast::Expr::TsNonNull(x) => cur = &x.expr,
-            ast::Expr::TsSatisfies(x) => cur = &x.expr,
-            ast::Expr::TsTypeAssertion(x) => cur = &x.expr,
-            ast::Expr::TsConstAssertion(x) => cur = &x.expr,
-            ast::Expr::TsInstantiation(x) => cur = &x.expr,
-            _ => return false,
-        }
-    }
+    matches!(unwrap_call_callee_ts_wrappers(e), ast::Expr::Member(_))
 }

@@ -30,6 +30,8 @@ show("type arguments", () => (Array.of<number>)(1, 2).length);
 show("type arguments, as", () => (Object.values<number> as any)({ a: 3 }).length);
 show("type arguments, spread", () => (Array.of<number>)(...[1, 2, 5]).length);
 show("spread", () => (Math.max as any)(...[1, 2, 5]));
+show("optional call", () => (Math.max as any)?.(1, 2));
+show("optional call, direct", () => Array.isArray?.([]));
 show("console.log", () => (console.log as any)("logged"));
 (Promise.resolve as any)(4).then((v: number) => console.log("Promise.resolve", v));
 function shadowed(Math: any) { return (Math.max as any)(1, 2); }
