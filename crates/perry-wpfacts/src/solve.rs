@@ -967,32 +967,26 @@ impl Model {
         // too; it is a consumer of a watched cell. A rule of an inert
         // body's foreign node waits for the activation, which replays what
         // it recorded.
-        if !self.foreign_rule(n) {
-            let next = self.nodes[n as usize].cons.len() as u32;
-            match self.cons_seen.entry((n, c)) {
-                std::collections::hash_map::Entry::Occupied(e) => {
-                    let ci = *e.get();
-                    match self.clause {
-                        Some((f, m)) if self.cur_fn == f => {
-                            if let Some(r) = self.cons_reach.get_mut(&(n, ci)) {
-                                *r |= m;
-                            }
-                        }
-                        _ => {
-                            self.cons_reach.remove(&(n, ci));
+        let member = !self.foreign_rule(n);
+        if member {
+            if let Some(ci) = self.nodes[n as usize].cons.find(&c) {
+                match self.clause {
+                    Some((f, m)) if self.cur_fn == f => {
+                        if let Some(r) = self.cons_reach.get_mut(&(n, ci)) {
+                            *r |= m;
                         }
                     }
-                    if let Some(region) = self.gen_region.filter(|_| Self::may_run_code(&c)) {
-                        self.cons(n, Cons::Raise { region });
+                    _ => {
+                        self.cons_reach.remove(&(n, ci));
                     }
-                    if !self.cell_watch.is_empty() && self.cell_watch.remove(&n) {
-                        self.cell_woken.push(n);
-                    }
-                    return;
                 }
-                std::collections::hash_map::Entry::Vacant(e) => {
-                    e.insert(next);
+                if let Some(region) = self.gen_region.filter(|_| Self::may_run_code(&c)) {
+                    self.cons(n, Cons::Raise { region });
                 }
+                if !self.cell_watch.is_empty() && self.cell_watch.remove(&n) {
+                    self.cell_woken.push(n);
+                }
+                return;
             }
         }
         self.stats_cons += 1;
@@ -1064,7 +1058,12 @@ impl Model {
         if let Cons::HandRaise { region } = c {
             *self.hand_raise.entry((n, region)).or_default() += 1;
         }
-        self.nodes[n as usize].cons.push(c, frame);
+        let rules = &mut self.nodes[n as usize].cons;
+        if member {
+            rules.insert(c, frame);
+        } else {
+            rules.set_aside(c, frame);
+        }
         let ci = self.nodes[n as usize].cons.len() as u32 - 1;
         if let Some(s) = self.stop_top.as_mut() {
             let p = s.cur_pos();
