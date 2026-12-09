@@ -63,7 +63,7 @@ SUPPORT = RUNTIME_SRC / "gc" / "tests" / "support.rs"
 RESET_FN = "reset_copying_nursery_runtime_test_state"
 # The number of statics that classify; lower it only in the change that deletes
 # a classified static.
-CLASSIFIED_FLOOR = 55
+CLASSIFIED_FLOOR = 59
 
 # name -> issue that blocks converting it. An entry matching nothing FAILS.
 ALLOWLIST = {
@@ -347,13 +347,14 @@ def audit(sources: dict, support_text: str, allowlist: dict, out=sys.stdout, flo
                 "the gate cannot classify what it clears." % (helper, RESET_FN)
             )
             continue
-        # Follow one level of same-file accessor calls. `test_clear_closure_
-        # side_tables` names no static at all — it goes through
-        # `get_closure_props()` — so a body-only scan classified it as "no
-        # storage" and would not have noticed CLOSURE_PROPS reverting.
+        # Follow one level of same-file calls. A helper that delegates names no
+        # static itself (`test_clear_closure_side_tables` goes through
+        # `get_closure_props()`, `test_clear_singleton_closure_caches` through
+        # `perry_closure_forget_singletons_v1()`), so a body-only scan reads it
+        # as "no storage" and misses its tables reverting.
         bodies = [helper_body]
-        for callee in sorted(set(re.findall(r"\b(get_[a-z0-9_]+)\s*\(", helper_body))):
-            callee_path, callee_body = find_fn_body({path: code_sources[path]}, callee)
+        for callee in sorted(set(re.findall(r"\b([a-z_][a-z0-9_]*)\s*\(", helper_body))):
+            callee_path, callee_body = find_fn_body({path: code_sources.get(path, helper_body)}, callee)
             if callee_body:
                 bodies.append(callee_body)
         idents = sorted(set().union(*(referenced_idents(body) for body in bodies)))
