@@ -100,10 +100,7 @@ pub(super) fn try_module_class_static(
                         // `NativeMethodCall` without recursing through
                         // lower_member. Without this, `crypto.subtle.encrypt(...)`
                         // built cleanly and silently returned undefined.
-                        if perry_api_manifest::module_has_any_entries(module_name)
-                            && perry_api_manifest::module_has_symbol(module_name, class_name)
-                                .is_none()
-                        {
+                        if perry_api_manifest::module_lacks_member(module_name, class_name) {
                             let module_name = module_name.to_string();
                             return Ok(Ok(super::super::unimpl_hints::gate_unimplemented_member(
                                 ctx,
