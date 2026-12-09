@@ -2031,8 +2031,10 @@ impl WasmModuleEmitter {
 /// JS for a member `++`/`--` update (`o.p++`, `++o[k]`, ...).
 /// The receiver (and key) pass as arguments to a synchronous arrow so each evaluates
 /// once in source order and any `await` inside them stays in the enclosing async body.
-/// Running JS's own `++`/`--` on `target` keeps prefix/postfix results, ToNumeric,
-/// accessors, key conversion, and strict-mode write errors aligned with JS.
+/// The member is read once and written once, as JS does, so accessors, key conversion
+/// and strict-mode write errors are JS's. JS's own `++`/`--` runs on the read value's
+/// `__hostKey` view, which keeps prefix/postfix results and ToNumeric (BigInt included)
+/// and runs a `valueOf` / `toString` that is a Perry closure, which the host cannot call.
 fn emit_js_member_update(
     params: &str,
     target: &str,
@@ -2046,15 +2048,15 @@ fn emit_js_member_update(
         _ => "++",
     };
     let update = if prefix {
-        format!("{op_str}{target}")
+        format!("{op_str}__v")
     } else {
-        format!("{target}{op_str}")
+        format!("__v{op_str}")
     };
-    if strict {
-        format!("(({params}) => {{ \"use strict\"; return fromJsValue({update}); }})({args})")
-    } else {
-        format!("(({params}) => fromJsValue({update}))({args})")
-    }
+    let directive = if strict { "\"use strict\"; " } else { "" };
+    format!(
+        "(({params}) => {{ {directive}let __v = __hostKey({target}); const __r = {update}; \
+         {target} = __v; return fromJsValue(__r); }})({args})"
+    )
 }
 
 /// NaN-boxed call arguments as a comma-separated list of JS values.

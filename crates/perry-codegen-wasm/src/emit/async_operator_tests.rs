@@ -398,3 +398,30 @@ run().then(null, (e) => console.log("threw " + e.message));
         "0,2,2,0,0,0,2,2,5,4,9,9,5,5,5\n2 3 2 obj:p|obj:i|key:i|toStr|toStr\n10 12 12 get|set:11|get|set:12\n5,6,NaN,NaN,0,1,1,2,0,-1,NaN,NaN\n1,1,2,20\nok:1:1 TypeError TypeError"
     );
 }
+
+// A member `++`/`--` in an async body converts an object value whose `valueOf` /
+// `toString` is a compiled closure, reading and writing the member
+// once (an accessor's getter and setter run once each). Expected output is Node 26.12.1's.
+#[test]
+fn async_body_member_update_runs_a_closure_conversion_method() {
+    assert_eq!(
+        run_web_source(
+            r#"
+async function run() {
+  await null;
+  const o: any = { valueOf: () => 2 };
+  const a: any = { x: o, y: { toString: () => "7" } };
+  const r1 = a.x++;
+  const k = "y";
+  const r2 = ++a[k];
+  let log: string[] = [];
+  const acc: any = { get v() { log.push("get"); return { valueOf: () => 5 }; }, set v(n: any) { log.push("set:" + n); } };
+  const r4 = acc.v++;
+  console.log([r1, a.x, r2, a.y, r4, log.join("|")].join(","));
+}
+run().then(null, (e) => console.log("threw " + e.message));
+"#
+        ),
+        "2,3,8,8,5,get|set:6"
+    );
+}
