@@ -89,9 +89,10 @@ fn collapsed_english_range(start: &[Part], end: &[Part]) -> Option<Vec<RangePart
     }
 
     // An interval that varies only in its time fields shares the rest of its
-    // prefix: `8/4/2021, 12:30 AM – 11:30 PM`. A day period both endpoints
-    // share is written once, after the end time (`12:00 – 1:00 AM`), unless
-    // the pattern shows seconds, which CLDR gives no interval pattern.
+    // prefix: `8/4/2021, 12:30 AM – 11:30 PM`. A day period or time zone name
+    // both endpoints share is written once, after the end time
+    // (`12:00 – 1:00 AM UTC`), unless the pattern shows seconds, which CLDR
+    // gives no interval pattern.
     // The time itself is never split: `12:00 – 12:30 AM`, not `12:00 – 30 AM`.
     let is_time = |part: &Part| {
         matches!(
@@ -108,35 +109,36 @@ fn collapsed_english_range(start: &[Part], end: &[Part]) -> Option<Vec<RangePart
         .min(time_start);
     let prefix = &start[..prefix_len];
     let varying = || start[prefix_len..].iter().chain(&end[prefix_len..]);
-    let only_time_varies = varying().all(|part| is_time(part) || part.0 == "literal");
+    let only_time_varies =
+        varying().all(|part| is_time(part) || matches!(part.0, "literal" | "timeZoneName"));
     let has_time_suffix = varying().any(|part| is_time(part) && part.0 != "dayPeriod");
     if only_time_varies && has_time_suffix {
-        let shared_period = match (start, end) {
-            ([.., sp, (sty, sv)], [.., ep, (ety, ev)])
-                if *sty == "dayPeriod"
-                    && *ety == "dayPeriod"
-                    && sv == ev
-                    && sp == ep
-                    && !start.iter().any(|part| part.0 == "second") =>
-            {
-                2
-            }
-            _ => 0,
+        let shared_suffix = if start.iter().any(|part| part.0 == "second") {
+            0
+        } else {
+            start
+                .iter()
+                .rev()
+                .zip(end.iter().rev())
+                .take_while(|(a, b)| {
+                    a == b && matches!(a.0, "literal" | "dayPeriod" | "timeZoneName")
+                })
+                .count()
         };
         let mut out = Vec::new();
         append_tagged(&mut out, prefix, "shared");
         append_tagged(
             &mut out,
-            &start[prefix_len..start.len() - shared_period],
+            &start[prefix_len..start.len() - shared_suffix],
             "startRange",
         );
         out.push(("literal", RANGE_SEPARATOR.to_string(), "shared"));
         append_tagged(
             &mut out,
-            &end[prefix_len..end.len() - shared_period],
+            &end[prefix_len..end.len() - shared_suffix],
             "endRange",
         );
-        append_tagged(&mut out, &start[start.len() - shared_period..], "shared");
+        append_tagged(&mut out, &start[start.len() - shared_suffix..], "shared");
         return Some(out);
     }
     None
