@@ -222,7 +222,7 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || w.strip_prefix("argument of ").is_some_and(|r| r.contains('.') && !r.contains(' '))
             || starts("argument of unmodeled runtime entry")
             || starts("argument of runtime glue")
-            || (starts("argument of host ") && w.ends_with(" (kept by the stream)"))
+            || (starts("argument of host ") && w.ends_with(" (beside foreign code)"))
             || starts("result of unmodeled runtime entry")
             || starts("result of runtime glue")
             || starts("Array.prototype method on an array-like")

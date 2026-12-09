@@ -15,7 +15,7 @@
 
 use super::generator::*;
 use super::generator_state::{
-    birth_prototype_holder, classify_prototype, generator_prototype_bits, record_birth_shape,
+    birth_prototype_holder, classify_prototype, default_prototype_bits, owner_ptr, record_birth_shape,
     shape_held_birth_shape_for, Holder, PROTO_SLOT, STATE_READ,
 };
 use super::*;
@@ -225,8 +225,8 @@ pub extern "C" fn js_async_generator_create(step: f64, owner: *const ClosureHead
                 generator_function_prototype_of(owner as usize)
             });
             match proto {
-                Some(value) => classify_prototype(value, true),
-                None => Holder::Record(generator_prototype_bits(true)),
+                Some(value) => classify_prototype(owner_ptr(&owner), value, true),
+                None => Holder::Record(default_prototype_bits(owner_ptr(&owner), true)),
             }
         }
         other => other,
@@ -586,3 +586,13 @@ fn boxed_promise(promise: *mut Promise) -> f64 {
 #[cfg(test)]
 #[path = "async_generator_state_tests.rs"]
 mod tests;
+
+/// The async generator step completions parked on a Promise are runtime
+/// Promise continuations (exact code and capture count) under a host queue.
+#[cfg(feature = "native-host-jobs")]
+pub(crate) fn native_promise_internal_shape(code: *const u8, captures: u32) -> bool {
+    captures == 2
+        && (code == async_generator_complete_step as *const u8
+            || code == async_generator_return_step_fulfill as *const u8
+            || code == async_generator_return_step_reject as *const u8)
+}

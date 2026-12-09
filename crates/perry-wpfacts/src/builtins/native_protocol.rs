@@ -99,6 +99,10 @@ pub fn native_parent_ctor_named(m: &mut Model, name: &str, call: CallId, inst: T
     }
     let site = m.anon_birth_site(&format!("{name} constructor"));
     if error_family {
+        // The subclass initializer also installs a formatter-reading getter.
+        // Its runtime reads can reach the hook independently of captureStackTrace.
+        let reason = m.reason("Error subclass stack accessor may invoke the formatter");
+        stack_hook_escape(m, reason);
         error_parent_args(m, call, inst, site);
     }
     for k in native_parent_keys(name) {
@@ -327,6 +331,68 @@ pub fn native_accessor_known(m: &mut Model, np: Tok, a: Atom, dst: NodeId, sette
     }
 }
 
+/// Native replay is indexed by the wildcard atom. Inspect only write
+/// entries whose keys can reach this particular computed lookup.
+pub(super) fn shaped_accessor_writes(
+    m: &mut Model, holder: Tok, star: Atom, shape: KeyShapeId, dst: NodeId, setter: bool,
+) -> bool {
+    if realm_replaced(m, holder, star) {
+        return true;
+    }
+    for entry in written_entries(m, holder, star, false) {
+        if entry.1.is_some_and(|a| a != star && !m.key_may_name(Key::Any(shape), a)) {
+            continue;
+        }
+        let write = &m.native_writes[&entry];
+        if write.accessor {
+            return true;
+        }
+        let functions = if setter { write.setters.clone() } else { write.getters.clone() };
+        for f in functions {
+            m.add_tok(dst, f);
+        }
+    }
+    false
+}
+
+/// A descriptor's data field observes writes of values through either
+/// global alias or an unknown receiver. A known accessor supplies no value.
+fn descriptor_data_writes(m: &mut Model, t: Tok, a: Atom, key: Key, dst: NodeId) -> bool {
+    if realm_replaced(m, t, a) {
+        return true;
+    }
+    for entry in written_entries(m, t, a, false) {
+        if entry.1.is_some_and(|k| m.atoms[k as usize] != crate::STAR_KEY && !m.key_may_name(key, k)
+            && m.atoms[k as usize] != crate::PROGRAM_GLOBAL_KEY && m.atoms[k as usize] != crate::model::NUM_KEY) {
+            continue;
+        }
+        let write = &m.native_writes[&entry];
+        if write.opaque {
+            return true;
+        }
+        for src in write.stored.clone() {
+            m.edge(src, dst);
+        }
+    }
+    false
+}
+
+pub(super) fn global_descriptor_data(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
+    for ns in [BuiltinNs::GlobalThis, BuiltinNs::Other] {
+        let g = m.tok(TokKind::Builtin(ns));
+        let f = m.key_fields(g, key);
+        m.edge(f, dst);
+    }
+    global_any_read_key(m, key, dst);
+    let a = match key { Key::Named(a) => a, Key::Any(_) => m.atom(crate::STAR_KEY) };
+    let miss = NativeMiss::OwnData(dst, key);
+    if descriptor_data_writes(m, t, a, key, dst) {
+        answer_opaque(m, t, a, miss);
+    } else {
+        m.native_missing.push((t, a, miss));
+    }
+}
+
 /// May the global object's key `a` (`np` the global object or the HIR
 /// global sentinel) hold a value its field ([`global_field`]) does not
 /// carry? A program store under the named key puts its value in that
@@ -348,13 +414,11 @@ pub fn global_value_written(m: &Model, np: Tok, a: Atom) -> bool {
 /// included, it can only make the binding absent. True: a writer that may
 /// have stored a value (a store, a define, an accessor, a prototype) may
 /// have written the key: the read takes ⊤ as before.
+/// The program's own known accessor (DEFGLOBAL) stores no value: the read
+/// runs its getter (ECMA-262 10.1.8.1 OrdinaryGet), so it does not count.
 pub fn global_value_stored(m: &Model, np: Tok, a: Atom) -> bool {
     let (top, own) = written_by(m, np, a, true, &|w| {
-        w.opaque
-            || !w.stored.is_empty()
-            || w.accessor
-            || !w.getters.is_empty()
-            || !w.setters.is_empty()
+        w.opaque || !w.stored.is_empty() || w.accessor
     });
     top || own
 }
@@ -945,6 +1009,9 @@ fn note_write(
     if fresh {
         m.census_opener(t, k, what, None);
     }
+    if fresh && k.is_none() && t != TOP {
+        m.anykey_trace(t, what);
+    }
     let r = m.reason(&format!("native prototype may be written: {what} on {on}"));
     let w = m
         .native_writes
@@ -1398,6 +1465,8 @@ fn replay_pending(m: &mut Model, by: Option<(Tok, Option<Atom>)>) {
                     stored
                 }
                 NativeMiss::New(_) => native_value_written(m, np, a),
+                NativeMiss::OwnData(dst, key) => descriptor_data_writes(m, np, a, key, dst),
+                NativeMiss::ShapedLookup(dst, setter, shape) => shaped_accessor_writes(m, np, a, shape, dst, setter),
                 NativeMiss::Lookup(dst, setter) => {
                     let unknown = native_accessor_written(m, np, a);
                     if !unknown {
@@ -1557,6 +1626,7 @@ pub(super) fn answer_stored(m: &mut Model, np: Tok, a: Atom, miss: NativeMiss) -
                 (crate::summary::MK_WRITTEN_PRIM, a, p as u32),
                 Some(w),
                 crate::model::CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: crate::model::ThisArg::Node(this),
@@ -1600,10 +1670,14 @@ fn answer_opaque(m: &mut Model, np: Tok, a: Atom, miss: NativeMiss) {
             old
         });
     match miss {
-        NativeMiss::Lookup(dst, _) => {
+        NativeMiss::Lookup(dst, _) | NativeMiss::ShapedLookup(dst, _, _) => {
             m.add_top(dst, |_| {
                 "accessor descriptor of a written intrinsic key".into()
             });
+        }
+        NativeMiss::OwnData(dst, _) => {
+            m.add_top(dst, |_| "own descriptor value of a written global key".into());
+            m.add_prim(dst, prim::ALL);
         }
         NativeMiss::Load(dst) => {
             if cliffc_diag() && !m.shared_replay {
@@ -2591,6 +2665,7 @@ pub(crate) fn event_emitter_method(
                 0,
                 fl,
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: listener_this,

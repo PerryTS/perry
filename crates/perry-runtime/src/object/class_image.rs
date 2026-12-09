@@ -727,7 +727,7 @@ pub(crate) fn bind_layout_image(image: crate::codegen_abi::PerryLayoutImageV1) {
     });
     assert!(
         stored || *bound == image,
-        "repeated module initialization changed the layout image"
+        "repeated module initialization changed the layout image (a host must bind the program's image with js_gc_init_with_layouts(&perry_program_layout_image_v1) before js_gc_init or any runtime state)"
     );
 }
 pub(crate) fn layout_image() -> crate::codegen_abi::PerryLayoutImageV1 {

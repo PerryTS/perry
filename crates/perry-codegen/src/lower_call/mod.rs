@@ -68,6 +68,7 @@ mod ctor_prologue_stores;
 mod ctor_return_publish_tests;
 mod dataview_intrinsic;
 mod early_branches;
+pub(crate) use early_branches::lower_computed_key_call;
 mod extern_func;
 mod extern_timers;
 mod field_init;
@@ -444,6 +445,27 @@ pub(crate) struct RestBundle {
     pub from: usize,
     /// Emit `js_array_mark_arguments_object` over the finished array.
     pub mark_arguments_object: bool,
+}
+
+/// The fixed-parameter count and bundles for a callee with a trailing `...rest`.
+/// When the synthesized `arguments` slot follows that rest (`rest_and_arguments`),
+/// it takes a second bundle over every argument, as `func_ref.rs` does.
+pub(crate) fn rest_param_bundles(
+    declared_count: usize,
+    rest_and_arguments: bool,
+) -> (usize, Vec<RestBundle>) {
+    let fixed_count = declared_count.saturating_sub(if rest_and_arguments { 2 } else { 1 });
+    let mut bundles = vec![RestBundle {
+        from: fixed_count,
+        mark_arguments_object: false,
+    }];
+    if rest_and_arguments {
+        bundles.push(RestBundle {
+            from: 0,
+            mark_arguments_object: false,
+        });
+    }
+    (fixed_count, bundles)
 }
 
 /// #7154: lower a rest/`arguments` call's argument list with every value

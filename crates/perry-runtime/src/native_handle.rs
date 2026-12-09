@@ -221,10 +221,18 @@ unsafe fn native_handle_new(
     debug_name_ptr: *const u8,
     debug_name_len: i64,
     callbacks: bool,
+    #[cfg(feature = "native-host-wasm")] permitted: bool,
 ) -> f64 {
-    // No native handle family is admitted on a host-owned heap yet.
-    #[cfg(feature = "external-gc")]
-    assert!(!crate::gc::host_active(), "native handle family not admitted");
+    #[cfg(feature = "native-host-wasm")]
+    assert!(
+        !crate::gc::host_active() || permitted,
+        "native handle family not admitted"
+    );
+    #[cfg(all(feature = "external-gc", not(feature = "native-host-wasm")))]
+    assert!(
+        !crate::gc::host_active(),
+        "native handle family not admitted"
+    );
 
     let ptr_value = resource_ptr as *mut c_void;
     let stored_ownership = if ptr_value.is_null() {
@@ -487,6 +495,8 @@ pub(crate) unsafe fn native_handle_new_rust_payload(
         debug_name.as_ptr(),
         debug_name.len() as i64,
         callbacks,
+        #[cfg(feature = "native-host-wasm")]
+        crate::native_wasm_v2::owned_resource::permits(type_id, vtable, callbacks),
     );
     let cell = crate::value::JSValue::from_bits(value.to_bits()).as_pointer::<NativeHandleHeader>()
         as *mut NativeHandleHeader;
@@ -665,6 +675,8 @@ pub extern "C" fn js_native_handle_new_owned(
             debug_name_ptr,
             debug_name_len,
             false,
+            #[cfg(feature = "native-host-wasm")]
+            false,
         )
     }
 }
@@ -690,6 +702,8 @@ pub extern "C" fn js_native_handle_new_borrowed(
             ptr::null_mut(),
             debug_name_ptr,
             debug_name_len,
+            false,
+            #[cfg(feature = "native-host-wasm")]
             false,
         )
     }

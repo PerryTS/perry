@@ -173,6 +173,8 @@ pub(crate) use global_this::{
 mod builtin_method;
 pub(crate) mod builtin_namespace;
 pub mod builtin_proto;
+#[cfg(feature = "native-host-objects")]
+pub mod builtin_proto_host;
 mod builtin_proto_entries;
 pub(crate) mod chain_desc;
 pub mod handle_expando;
@@ -249,7 +251,7 @@ pub(crate) use native_module::{
     class_method_entry_source_func_ptr, class_method_home_id, SYMBOL_BOUND_METHOD_NAME,
 };
 mod native_module_crypto_key_object;
-mod native_module_crypto_random;
+pub mod native_module_crypto_random;
 mod native_module_dispatch;
 mod native_module_registry;
 pub(crate) use native_module_registry::install_readline_constructor_metadata;
@@ -465,10 +467,10 @@ pub(crate) use this_binding::static_private_owner_push_at;
 pub(crate) use this_binding::{
     derived_super_binding_check_marks, derived_super_binding_len, derived_super_binding_truncate,
     derived_super_binding_unwind_to, new_target_restore_after_throw,
-    scan_dispatch_binding_roots_mut, static_private_owner_check_marks,
+    scan_dispatch_binding_roots_mut, set_construct_callee, static_private_owner_check_marks,
     static_private_owner_current, static_private_owner_pop, static_private_owner_push,
     static_private_owner_unwind_to, static_this_arm, static_this_arm_if_unarmed,
-    static_this_disarm, SuperNewTargetScope,
+    static_this_disarm, take_construct_callee, SuperNewTargetScope,
 };
 pub use this_binding::{
     js_new_target_enter, js_new_target_get, js_new_target_leave, js_new_target_set,
@@ -783,18 +785,11 @@ pub(crate) mod read_stub;
 pub(crate) use keys_lookup::*;
 
 pub(crate) mod array_tail_transition;
-mod call_method_depth;
-#[cfg(test)]
-pub(crate) use call_method_depth::call_method_depth;
-#[cfg(test)]
-pub(crate) use call_method_depth::test_enter_catch_method;
 #[cfg(test)]
 mod a1_death_tests;
 pub(crate) mod header;
 pub(crate) use header::*;
 mod meta_accessors;
-use call_method_depth::CallMethodDepthGuard;
-pub(crate) use call_method_depth::{call_method_depth_check_marks, call_method_depth_unwind_to};
 pub(crate) use meta_accessors::*;
 
 /// Fast direct-mapped inline cache for class shape keys arrays.
@@ -2010,9 +2005,6 @@ pub(crate) mod property_ops;
 pub(crate) mod url_layout;
 
 #[cfg(any(test, target_os = "wasi"))]
-pub(crate) use call_method_depth::call_method_depth_restore_depth;
-
-#[cfg(any(test, target_os = "wasi"))]
 pub(crate) use this_binding::{
     derived_super_binding_restore_depth, static_private_owner_restore_depth,
 };
@@ -2042,6 +2034,8 @@ pub(crate) mod host_mutation;
 pub use host_mutation::*;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_structure;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_structured_clone;
 #[cfg(feature = "native-host-objects")]
 pub use host_structure::*;
 #[cfg(feature = "native-host-objects")]

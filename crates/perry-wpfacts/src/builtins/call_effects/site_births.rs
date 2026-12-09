@@ -11,6 +11,15 @@ pub(in crate::builtins) fn site_tmpl(m: &mut Model, call: CallId, what: &'static
 /// `site_tmpl` for the object `call` returns, and nothing else holds
 /// first, whose contents come from the call operands `need`: born in
 /// `Model::birth_ctx_result`'s context (rule SINKBIRTH).
+/// Rule NEWNATIVE: the object `new F(..)` of a constructible native
+/// function `F` allocates before its body runs (ECMA-262 10.2.2
+/// [[Construct]] step 3: OrdinaryCreateFromConstructor, an ordinary
+/// object; perry-runtime's generic construct of a native closure), born at
+/// `call`. Its prototype is given apart (`Get(newTarget, "prototype")`).
+pub(crate) fn native_new_instance(m: &mut Model, call: CallId) -> Tok {
+    site_tmpl(m, call, "hostrecord")
+}
+
 pub(crate) fn site_tmpl_result(m: &mut Model, call: CallId, what: &'static str, need: u32) -> Tok {
     site_tmpl_in(m, call, what, Some(need))
 }
@@ -136,7 +145,7 @@ pub(in crate::builtins) fn site_new_array(m: &mut Model, call: CallId) -> Tok {
     let site = m.calls[call as usize].site;
     let birth = m.arr_len_at_site.get(&site).copied().unwrap_or_default();
     let reps = m.array_reps;
-    let hole_free = reps && (birth.hole_free || m.arr_dense_sabotage);
+    let hole_free = reps && (birth.hole_free || birth.one_elem || m.arr_dense_sabotage);
     site_tmpl_born(m, call, "Array", hole_free, reps)
 }
 
@@ -145,7 +154,7 @@ pub(in crate::builtins) fn site_new_array(m: &mut Model, call: CallId) -> Tok {
 /// (`const f = c ? Array : JSON.parse; f(s)`) births one template per
 /// kind, so a lazy JSON array never shares the plain `Array` birth's
 /// template, and only a plain birth ever makes or finds a plain template.
-pub(in crate::builtins) fn site_tmpl_born(
+pub(crate) fn site_tmpl_born(
     m: &mut Model,
     call: CallId,
     what: &'static str,
@@ -168,6 +177,7 @@ fn site_template(
     hole_free: bool,
     plain: bool,
 ) -> TmplId {
+    let site = if m.finite_fallback { m.fallback_origin(site) } else { site };
     let key = (site, what, plain);
     if let Some(&t) = m.site_tmpls.get(&key) {
         return m.tmpl_of(t).expect("site template");

@@ -473,6 +473,11 @@ impl RealmManifest {
                 }
             }
         }
+        validate_realm_wide(
+            self.declarations
+                .iter()
+                .map(|d| (d.name.as_str(), &d.effects[..])),
+        )?;
         self.validate_namespace_values()
     }
 
@@ -504,6 +509,7 @@ impl RealmManifest {
                 | O::Slot(_)
                 | O::Native(_)
                 | O::Namespace(_)
+                | O::Interned { .. }
                 | O::Bound
                 | O::Json
                 | O::Never

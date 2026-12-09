@@ -9,6 +9,7 @@
 //! table and every lookup is perry's alone.
 
 pub(crate) mod effects;
+pub(crate) mod format;
 pub mod table;
 pub(crate) mod verdict;
 

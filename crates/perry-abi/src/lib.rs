@@ -1392,7 +1392,6 @@ pub struct WasmEhCheckpoint {
     pub shadow_len: u64,
     pub async_context: u64,
     pub temp_roots: u64,
-    pub call_method: u64,
     pub pump: u64,
     pub set_foreach: u64,
     pub map_foreach: u64,

@@ -21,6 +21,10 @@ pub(crate) fn pool(m: &mut Model, name: &'static str) -> NodeId {
     }
     let n = m.node_l("host-pool");
     m.host_pools.push((name, n));
+    // The runtime realm's own pool (`node:<module>:<what>`) has no births.
+    if perry_hir::realm_manifest::runtime_pool(name) {
+        return n;
+    }
     for b in table().births.iter().filter(|b| b.pools.contains(&name)) {
         for t in birth(m, b.name) {
             m.add_tok(n, t);

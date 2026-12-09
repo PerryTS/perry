@@ -16,6 +16,9 @@ mod array_growth;
 pub(crate) use array_growth::{host_array_growth_prepare,host_array_growth_transfer};
 #[path = "external_bytes.rs"]
 mod external_bytes;
+#[cfg(test)]
+#[path = "external_test_host.rs"]
+pub(crate) mod test_host;
 pub(crate) use external_bytes::host_note_external_bytes;
 #[cfg(test)]
 pub(crate) use external_bytes::{perry_gc_set_host_external_bytes_v1, HostExternalBytesV1};
@@ -146,7 +149,8 @@ fn supported(kind: u8) -> bool {
             | GC_TYPE_I32_BOX
             | GC_TYPE_BOOL_BOX
             | GC_TYPE_SCOPE
-    ) || (cfg!(feature = "native-host-objects")
+    ) || (cfg!(feature = "native-host-wasm") && kind == GC_TYPE_NATIVE_HANDLE)
+        || (cfg!(feature = "native-host-objects")
         // Current collection headers own GC stores and ObjectMeta edges. Store
         // growth publishes a fresh allocation under the existing suppression
         // callback; no relocation or general host realloc is enabled here.
@@ -286,6 +290,12 @@ pub(crate) fn host_allocate(size: usize, align: usize, kind: u8) -> Option<*mut 
         (*header).obj_type = kind;
         (*header).gc_flags = 0;
         (*header)._reserved = 0;
+        // A host Array inherits its creation realm's prototype. The existing
+        // per-array indexed-access guards must follow that chain for holes.
+        #[cfg(feature = "native-host-objects")]
+        if kind == GC_TYPE_ARRAY {
+            (*header)._reserved |= GC_ARRAY_CUSTOM_PROTO;
+        }
         (*header).size = size_word;
     }
     Some(payload)
@@ -358,6 +368,12 @@ pub unsafe extern "C" fn perry_gc_visit_object_edges(
     assert_eq!((host().owns_payload)(payload as usize), 1);
     let header = header_from_user_ptr(payload);
     require_supported((*header).obj_type);
+    #[cfg(feature = "native-host-wasm")]
+    if (*header).obj_type == GC_TYPE_NATIVE_HANDLE {
+        assert!(
+            crate::native_wasm_v2::owned_resource::current_generation(payload.cast()).is_some()
+        );
+    }
     if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
         visit(ctx, forwarding_address(header) as usize);
         return;
@@ -495,6 +511,12 @@ pub unsafe extern "C" fn perry_gc_finalize_object(payload: *mut u8) {
         supported(kind),
         "external-GC foundation: unsupported finalize kind {kind}"
     );
+    #[cfg(feature = "native-host-wasm")]
+    if kind == GC_TYPE_NATIVE_HANDLE {
+        assert!(
+            crate::native_wasm_v2::owned_resource::current_generation(payload.cast()).is_some()
+        );
+    }
     layout_clear_for_ptr(payload as usize);
     // Same sequence as the old-generation sweep: the finalize hook also
     // clears the payload's dead-owner side tables (ErrorSideTables).

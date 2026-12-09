@@ -23,13 +23,19 @@ impl Model {
     /// Run `f` as the native `native` dispatched at `call`: a value it hands
     /// to unknown code may run there, throwing into the call's region
     /// (`Model::cur_native_call`); a STOP report names the native.
+    /// `recv`: the receiver the native runs on, when one token (NATIVE-RUN:
+    /// a runtime object's run keeps its own widened nodes).
     pub(crate) fn native_frame<R>(
         &mut self,
         call: CallId,
         native: Option<Tok>,
+        recv: Option<Tok>,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         let prev = self.cur_native_call.replace(call);
+        if let Some(t) = native {
+            self.native_callees.push((call, t, recv));
+        }
         let pushed = native.is_some_and(|t| {
             self.stop_top
                 .as_mut()
@@ -41,6 +47,9 @@ impl Model {
             if let Some(s) = self.stop_top.as_mut() {
                 s.natives.pop();
             }
+        }
+        if native.is_some() {
+            self.native_callees.pop();
         }
         self.cur_native_call = prev;
         r
@@ -118,7 +127,9 @@ impl Model {
         } else {
             call
         };
-        let native = self.native_frame(call, Some(t), |m| m.native_call(call, t, this_tok));
+        let native = self.native_frame(call, Some(t), this_tok, |m| {
+            m.native_call(call, t, this_tok)
+        });
         if native {
             return;
         }
@@ -200,13 +211,20 @@ impl Model {
                 if let Some(s) = m.stop_top.as_mut() {
                     s.natives.push((call, t));
                 }
+                m.native_callees.push((call, t, this_tok));
                 builtins::call_builtin_ns(m, ns, call);
+                m.native_callees.pop();
                 if let Some(s) = m.stop_top.as_mut() {
                     s.natives.pop();
                 }
                 m.cur_native_call = pc;
                 m.cur_this = prev;
             }),
+            // The intrinsic Function prototype has [[Call]] and returns
+            // undefined regardless of its receiver or arguments (20.2.3).
+            TokKind::NativeProto(_, Some(BuiltinNs::Function)) => {
+                self.add_prim(self.calls[call as usize].ret, prim::UNDEF);
+            }
             TokKind::Obj(_, _)
             | TokKind::Proto(_)
             | TokKind::ObjectProto
@@ -236,14 +254,11 @@ impl Model {
     /// A parameter marker stands for the caller's values (one may be a
     /// function), so it is none.
     pub(crate) fn no_call_tok(&self, t: Tok) -> bool {
-        matches!(
-            self.toks[t as usize],
-            TokKind::Obj(_, _)
-                | TokKind::Proto(_)
-                | TokKind::ObjectProto
-                | TokKind::NativeProto(..)
-                | TokKind::ModNs(_)
-        ) && !self.is_marker(t)
+        match self.toks[t as usize] {
+            TokKind::NativeProto(_, Some(BuiltinNs::Function)) => false,
+            TokKind::NativeProto(..) | TokKind::ModNs(_) => !self.is_marker(t),
+            _ => builtins::never_callable(self, t),
+        }
     }
 
     /// The own parameters marker `t` stands for (DECISIONS 140): its
@@ -540,7 +555,21 @@ impl Model {
         let caps: Vec<Option<NodeId>> = (0..nparams)
             .map(|i| self.capture_param(f as FnIdx, i))
             .collect();
-        for i in 0..nargs {
+        let shifted = self.calls[c].has_shifted_args();
+        if shifted {
+            for (i, &cap) in caps.iter().enumerate() {
+                let arg = cap.unwrap_or_else(|| self.argument_projection(call, i, false));
+                self.edge(arg, self.funcs[f].params[i]);
+            }
+            for (arr, first) in [(rest, nparams), (args_obj, 0)] {
+                if let Some(arr) = arr {
+                    let tail = self.argument_projection(call, first, true);
+                    let dst = self.rest_elem_node(arr, None);
+                    self.edge(tail, dst);
+                }
+            }
+        }
+        for i in 0..if shifted { 0 } else { nargs } {
             let a = self.calls[c].args[i];
             if i < nparams {
                 let p = self.funcs[f].params[i];
@@ -560,7 +589,7 @@ impl Model {
             }
         }
         // Missing arguments are undefined.
-        for i in nargs..nparams {
+        for i in (if shifted { nparams } else { nargs })..nparams {
             let p = self.funcs[f].params[i];
             match caps[i] {
                 Some(env) => self.edge(env, p),
@@ -568,7 +597,7 @@ impl Model {
             }
         }
         let nspread = self.calls[c].spread.len();
-        for j in 0..nspread {
+        for j in 0..if shifted { 0 } else { nspread } {
             let s = self.calls[c].spread[j];
             // Spread arrays: their elements may be any parameter. A spread
             // yields elements, never a method a computed key could name.
@@ -638,7 +667,7 @@ impl Model {
         let c = call as usize;
         if self.funcs[f as usize].foreign_params
             || self.ctor_calls.contains(&call)
-            || !self.calls[c].spread.is_empty()
+            || (!self.calls[c].spread.is_empty() && !self.calls[c].has_shifted_args())
             || i >= self.funcs[f as usize].params.len()
             || self.capture_param(f, i).is_some()
         {
@@ -646,7 +675,10 @@ impl Model {
         }
         let cret = self.calls[c].ret;
         self.rel(|| format!("retparam {call} {f} {i}"));
-        match self.calls[c].args.get(i).copied() {
+        let arg = if self.calls[c].has_shifted_args() {
+            Some(self.argument_projection(call, i, false))
+        } else { self.calls[c].args.get(i).copied() };
+        match arg {
             Some(a) => self.edge(a, cret),
             None => self.add_prim(cret, prim::UNDEF),
         }
@@ -673,11 +705,12 @@ impl Model {
             (crate::summary::MK_BOUND_CALL, b, 0),
             None,
             CallSite {
+                ordered_spreads: Vec::new(),
                 first_arg_fixed: false,
                 spread_pos: None,
                 this: ThisArg::Node(bthis),
                 args,
-                spread: c.spread.clone(),
+                spread: self.bound_list_spread.get(&b).copied().into_iter().chain(c.spread.iter().copied()).collect(),
                 ret: c.ret,
                 site: c.site,
                 region: self.calls[call as usize].region,
@@ -715,6 +748,7 @@ impl Model {
         let ret = self.node_l("bound-ret");
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: if k != 0 {
@@ -723,7 +757,7 @@ impl Model {
                 ThisArg::Node(bthis)
             },
             args: bargs,
-            spread: vec![arr, sp],
+            spread: [arr, sp].into_iter().chain(self.bound_list_spread.get(&b).copied()).collect(),
             ret,
             site: 0,
             region: self.thrown,
@@ -821,6 +855,7 @@ impl Model {
             CallSite {
                 // No spread leads the list: `args[0]` is still the call's
                 // own first argument, and the view says so.
+                ordered_spreads: Vec::new(),
                 first_arg_fixed: fixed == 1,
                 spread_pos: None,
                 this: c.this.clone(),
@@ -832,6 +867,7 @@ impl Model {
                 fwd_of: None,
             },
         );
+        self.spread_view_source.insert(v, call);
         self.spread_view.insert(call, v);
         self.spread_view.insert(v, v);
         // A view of a solver-made bound call is solver-made too: a bound
@@ -1008,6 +1044,13 @@ impl Model {
         } else {
             call
         };
+        // Finite fallback: a birth context is a program call or `BORN`
+        // (`fallback_origin`), whichever call (a forwarded Proxy construct,
+        // a made call) the birth happened under.
+        let call = match call {
+            _ if self.finite_fallback && (call as usize) < self.calls.len() => self.fallback_origin(call),
+            _ => call,
+        };
         let k = TokKind::Obj(tm, call);
         if let Some(&t) = self.tok_index.get(&k) {
             return t;
@@ -1129,15 +1172,69 @@ impl Model {
             // A realm constructor whose declaration says what `new` does
             // (declared at the body its dispatch arm calls): the declaration
             // runs, as for a global constructor by name. Any value of it
-            // (`const S = inspector.Session; new S()`) is that constructor.
+            // (`const S = inspector.Session; new S()`, `const FR =
+            // global.FinalizationRegistry; new FR(cb)`) is that constructor:
+            // perry-runtime constructs a global constructor's value with the
+            // factory its by-name form calls (class_registry/construct/
+            // builtin.rs, builtin_alias_construct.rs).
             TokKind::BuiltinFn(Native::Member { identity, .. })
-                if !self.unit_mode && builtins::declared_construct(identity).is_some() =>
+                if !self.unit_mode && builtins::declared_super_construct(identity).is_some() =>
             {
-                let e = builtins::declared_construct(identity).expect("guarded");
+                let e = builtins::declared_super_construct(identity).expect("guarded");
                 self.diagnostic_callee(call, t);
                 self.with_native(call, |m, call| builtins::run_construct(m, e, call));
             }
+            // Rule NEWNATIVE: a constructible native function whose body the
+            // runtime declares without naming `this` or the callee
+            // (`constructible = true`, `Error.prepareStackTrace`): `new`
+            // allocates an ordinary object with prototype `Get(F,
+            // "prototype")` (ECMA-262 10.2.2 steps 3, 10.1.13), runs the
+            // declared body, and yields the body's object result, else that
+            // object (step 10-12).
+            TokKind::BuiltinFn(Native::Member { identity, holder: None })
+                if !self.unit_mode
+                    && builtins::native_constructible(self, t)
+                    && builtins::declared_static(identity).is_some() =>
+            {
+                let e = builtins::declared_static(identity).expect("guarded");
+                self.diagnostic_callee(call, t);
+                let inst = builtins::native_new_instance(self, call);
+                let held = self.node_l("native-new-instance");
+                self.add_tok(held, inst);
+                let pr = self.new_target_proto(call, t);
+                self.cons(held, Cons::ProtoFrom { src: pr });
+                self.add_tok(c.ret, inst);
+                let made = self.node_l("native-new-body-result");
+                if let Some(call2) = self.solver_call_keyed(
+                    call,
+                    (crate::summary::MK_NATIVE_NEW, t, 0),
+                    None,
+                    CallSite {
+                        ret: made,
+                        this: ThisArg::Tok(inst),
+                        ..c.clone()
+                    },
+                ) {
+                    self.with_native(call2, |m, call2| builtins::run_function(m, e, call2));
+                    self.cons(made, Cons::Objects { dst: c.ret });
+                }
+            }
             TokKind::Top | TokKind::BuiltinFn(_) => {
+                // The realm's own global constructor as a value
+                // (`new util.TextEncoder()`: node:util's export is the
+                // global's value): its [[Construct]] is the intrinsic's, the
+                // one `new TextEncoder()` runs (`construct_realm`).
+                if let TokKind::BuiltinFn(Native::Member { identity, holder: None }) =
+                    self.toks[t as usize]
+                {
+                    if !self.unit_mode && builtins::realm_global_constructor(identity) {
+                        self.diagnostic_callee(call, t);
+                        self.with_native(call, |m, call| {
+                            builtins::construct_realm(m, identity, call, false)
+                        });
+                        return;
+                    }
+                }
                 if t == TOP {
                     self.top_calls += 1;
                 }
@@ -1178,8 +1275,8 @@ impl Model {
                 if t == TOP {
                     self.add_tok(c.ret, TOP);
                 } else {
-                    self.add_top(c.ret, |_| {
-                        "`new` of an opaque builtin function value".into()
+                    self.add_top(c.ret, |m| {
+                        format!("`new` of an opaque builtin function value {}", m.tok_name(t))
                     });
                 }
             }
@@ -1197,11 +1294,12 @@ impl Model {
                     (crate::summary::MK_BOUND_NEW, b, 0),
                     None,
                     CallSite {
+                        ordered_spreads: Vec::new(),
                         first_arg_fixed: false,
                         spread_pos: None,
                         this: ThisArg::Undef,
                         args,
-                        spread: c.spread.clone(),
+                        spread: self.bound_list_spread.get(&b).copied().into_iter().chain(c.spread.iter().copied()).collect(),
                         ret: c.ret,
                         site: c.site,
                         region: self.calls[call as usize].region,
@@ -1248,11 +1346,12 @@ impl Model {
                     (crate::summary::MK_BOUND_NEW_PROGRAM, b, 0),
                     None,
                     CallSite {
+                        ordered_spreads: Vec::new(),
                         first_arg_fixed: false,
                         spread_pos: None,
                         this: ThisArg::Undef,
                         args,
-                        spread: c.spread.clone(),
+                        spread: self.bound_list_spread.get(&b).copied().into_iter().chain(c.spread.iter().copied()).collect(),
                         ret: c.ret,
                         site: c.site,
                         region: self.calls[call as usize].region,

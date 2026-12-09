@@ -116,9 +116,18 @@ impl Model {
         }
     }
     /// What of `src` a prototype change gives: its objects (⊤ included) and
-    /// `null`, never another primitive ([`Cons::ProtoObjects`]).
+    /// `null`, never another primitive ([`Cons::ProtoObjects`]). One node per
+    /// `src` (DESIGN key 8: a node only on a new key): the filter is a
+    /// function of `src` alone, and a prototype change runs once per
+    /// receiver token and again per re-run, so a node per run was a new
+    /// node, a new constraint and a new `(src, proto)` pair each time,
+    /// without end.
     pub(in crate::solve) fn proto_objects(&mut self, src: NodeId) -> NodeId {
+        if let Some(&objs) = self.proto_objects_of.get(&src) {
+            return objs;
+        }
         let objs = self.node_l("given-prototype-objects");
+        self.proto_objects_of.insert(src, objs);
         self.cons(src, Cons::ProtoObjects { dst: objs });
         objs
     }

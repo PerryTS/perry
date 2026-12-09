@@ -7,8 +7,6 @@ use crate::native_handle::NativeHandleHeader;
 use std::ffi::c_void;
 pub(crate) const TYPE_ID: u64 = 0x1179_8efb_4213_c8b0;
 const IMPORTS: u32 = 0;
-const MEMORY: u32 = 1;
-const BUFFER: u32 = 2;
 const SNAPSHOT: u32 = 3;
 const ABRUPT: u32 = 4;
 const HAS_ABRUPT: u32 = 5;
@@ -66,7 +64,7 @@ unsafe fn set(cell: *mut NativeHandleHeader, slot: u32, value: f64) {
     crate::array::js_array_set_f64(bag(cell), slot, value);
 }
 unsafe fn get(cell: *mut NativeHandleHeader, slot: u32) -> f64 {
-    crate::array::js_array_get_f64(bag(cell), slot)
+    super::common::private_slot(bag(cell), slot)
 }
 /// Create an owning CLOSED resource cell first, so a start import can use its
 /// stable context token before the instance's native handle has been returned.

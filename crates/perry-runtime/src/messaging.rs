@@ -12,7 +12,9 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::Mutex;
 
 mod broadcast_operations;
+mod node_event_target;
 mod port_operations;
+pub(crate) use node_event_target::node_event_target_prototype;
 pub mod port_transfer;
 #[cfg(test)]
 mod port_transfer_tests;
@@ -142,13 +144,12 @@ fn install_method(
 struct PortState {
     lease: port_transport::Lease,
     owner: crate::agent::AgentId,
-    /// A port is "started" once `onmessage` is assigned or `.start()` runs.
+    /// A port is "started" once a `message` listener is added or `.start()` runs.
     started: bool,
     refed: bool,
-    /// The current `onmessage` handler value (callable or null/undefined).
-    onmessage: f64,
-    /// `addEventListener("message", fn)` listeners (closure values).
-    listeners: Vec<f64>,
+    /// Whether the port had a `message` listener at the last count (node refs
+    /// and starts a port on its first listener, unrefs it after the last).
+    has_listeners: bool,
 }
 
 /// Consume the runtime transport's existing inbox without scheduling delivery.
@@ -213,13 +214,6 @@ pub fn port_states_root_scanner_mut(visitor: &mut crate::gc::RuntimeRootVisitor<
     };
 
     let agent = crate::agent::current_agent();
-    for state in map.values_mut().filter(|state| state.owner == agent) {
-        visitor.visit_nanbox_f64_slot(&mut state.onmessage);
-        for l in state.listeners.iter_mut() {
-            visitor.visit_nanbox_f64_slot(l);
-        }
-    }
-
     // Rewrite any keys whose port object was evacuated so the entry stays
     // reachable under its new address. Collect first to avoid mutating the map
     // while its key iterator is borrowed.
@@ -250,12 +244,7 @@ pub(crate) fn release_port_states_in_freed_ranges(freed: &crate::arena::thread_e
         };
         let mut removed = Vec::new();
         map.retain(|&port, state| {
-            let keep = !freed.contains(port)
-                && !freed.holds_value(state.onmessage)
-                && !state
-                    .listeners
-                    .iter()
-                    .any(|&value| freed.holds_value(value));
+            let keep = !freed.contains(port);
             if !keep {
                 removed.push(state.lease);
             }
@@ -332,9 +321,7 @@ fn adopt_runtime_port(lease: port_transport::Lease) -> f64 {
     register_runtime_pump();
     let scope = crate::gc::RuntimeHandleScope::new();
     let object = scope.root_raw_mut_ptr(message_port_object_with_id(0));
-    object.with_mut_ptr(install_port_methods);
-    let prototype = constructor_prototype("MessagePort");
-    object.with_mut_ptr(|object| set_object_prototype(object, prototype));
+    object.with_mut_ptr(init_port_object);
     let address = object.with_mut_ptr::<ObjectHeader, _>(|object| object as usize);
     with_port_states(|map| {
         map.insert(
@@ -372,6 +359,9 @@ extern "C" fn runtime_ports_active() -> i32 {
     })
 }
 extern "C" fn pump_runtime_ports() -> i32 {
+    if !crate::timer::timers_phase_has_run() {
+        return 0;
+    }
     let addresses = with_port_states(|map| {
         map.iter()
             .filter_map(|(&address, state)| {
@@ -382,100 +372,111 @@ extern "C" fn pump_runtime_ports() -> i32 {
             })
             .collect::<Vec<_>>()
     });
-    let count = addresses.len() as i32;
+    let mut count = 0;
     for address in addresses {
-        deliver_one_message(
-            std::ptr::null(),
-            crate::closure::JsThis::from_f64(js_undefined()),
-            crate::value::js_nanbox_pointer(address as i64),
-        );
+        // Node drains a port in one turn, including what its listeners post
+        // meanwhile (MessagePort::OnMessage), with a microtask checkpoint after
+        // each message.
+        for _ in 0..PORT_DRAIN_LIMIT {
+            if !deliver_one_message(address) {
+                break;
+            }
+            count += 1;
+            crate::promise::microtasks::run_poll_callback_checkpoint();
+        }
     }
     count
 }
 
-fn value_is_callable(value: f64) -> bool {
-    let jv = JSValue::from_bits(value.to_bits());
-    if !jv.is_pointer() {
-        return false;
-    }
-    let ptr = crate::value::js_nanbox_get_pointer(value) as usize;
-    ptr != 0 && crate::closure::is_closure_ptr(ptr)
-}
+/// Node's per-turn bound on one port's drain beyond its initial queue.
+const PORT_DRAIN_LIMIT: usize = 1000;
 
-fn invoke_message_handler(handler: f64, event: f64, port_box: f64) {
-    if !value_is_callable(handler) {
-        return;
-    }
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let handler_h = scope.root_nanbox_f64(handler);
-    let event_h = scope.root_nanbox_f64(event);
-    let port_h = scope.root_nanbox_f64(port_box);
-    crate::event_target_hook_slots::with_message_event_dispatch(
-        event_h.get_nanbox_f64(),
-        port_h.get_nanbox_f64(),
-        || unsafe {
-            let args = [event_h.get_nanbox_f64()];
-            let _ = crate::closure::native_call_value_this(
-                handler_h.get_nanbox_f64(),
-                crate::closure::JsThis::from_f64(port_h.get_nanbox_f64()),
-                args.as_ptr(),
-                args.len(),
-            );
-        },
-    );
-}
-
-/// Macrotask body: deliver exactly one queued message to `port_box`'s port.
-/// Scheduled via `setImmediate`, so the event loop pumps it; chains naturally
-/// because a handler that posts again schedules a fresh macrotask.
-extern "C" fn deliver_one_message(
-    _closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    port_box: f64,
-) -> f64 {
-    let port_ptr = crate::value::js_nanbox_get_pointer(port_box) as usize;
-    if port_ptr == 0 {
-        return js_undefined();
-    }
-
-    let Some((lease, handler, listeners)) = with_port_states(|map| {
+/// Deliver one queued message: the port's `message` listeners in registration
+/// order, node-style ones with the data, the others (the `onmessage` handler
+/// among them) with a MessageEvent (node's kHybridDispatch).
+fn deliver_one_message(port_ptr: usize) -> bool {
+    let Some(lease) = with_port_states(|map| {
         let state = map.get(&port_ptr)?;
-        (state.owner == crate::agent::current_agent() && state.started)
-            .then(|| (state.lease, state.onmessage, state.listeners.clone()))
+        (state.owner == crate::agent::current_agent() && state.started).then_some(state.lease)
     }) else {
-        return js_undefined();
+        return false;
     };
-    // Deserialization can collect; root the owner-heap snapshots first.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let port = scope.root_nanbox_f64(port_box);
-    let handler = scope.root_nanbox_f64(handler);
-    let listeners: Vec<_> = listeners
-        .into_iter()
-        .map(|v| scope.root_nanbox_f64(v))
-        .collect();
+    let port = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(port_ptr as i64));
     let Some(message) = port_transport::receive(lease) else {
-        return js_undefined();
+        return false;
     };
     let (data, ports) = unsafe { crate::thread::deserialize_message(&message, true) };
-    let data_h = scope.root_nanbox_u64(data);
+    let data = scope.root_nanbox_u64(data);
     let ports = scope.root_nanbox_u64(ports);
-    let event = crate::event_target_hook_slots::node_message_event(
-        data_h.get_nanbox_f64(),
-        Some(ports.get_nanbox_f64()),
+    let make_event = || {
+        crate::event_target_hook_slots::node_message_event(
+            data.get_nanbox_f64(),
+            Some(ports.get_nanbox_f64()),
+        )
+    };
+    let message_type = scope.root_nanbox_f64(crate::value::js_nanbox_string(key("message") as i64));
+    crate::event_target_hook_slots::hybrid_dispatch(
+        crate::value::js_nanbox_get_pointer(port.get_nanbox_f64()) as *mut ObjectHeader,
+        message_type.get_nanbox_f64(),
+        data.get_nanbox_f64(),
+        &make_event,
     );
-    let event_h = scope.root_nanbox_f64(event);
+    true
+}
 
-    invoke_message_handler(
-        handler.get_nanbox_f64(),
-        event_h.get_nanbox_f64(),
-        port.get_nanbox_f64(),
-    );
-    for listener in listeners {
-        invoke_message_handler(
-            listener.get_nanbox_f64(),
-            event_h.get_nanbox_f64(),
-            port.get_nanbox_f64(),
+/// Recount after a listener change: the first `message` listener references
+/// and starts the port, removing the last one unreferences it.
+fn update_listener_refs(state: &mut PortState, total: usize) {
+    if total > 0 && !state.has_listeners {
+        state.has_listeners = true;
+        if port_transport::alive(state.lease) {
+            state.refed = true;
+            state.started = true;
+        }
+    } else if total == 0 && state.has_listeners {
+        state.has_listeners = false;
+        state.refed = false;
+    }
+}
+
+pub(crate) fn message_listeners_changed(target: *mut ObjectHeader) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let port = scope.root_nanbox_f64(boxed_object(target));
+    let Some(id) = message_port_id(port.get_nanbox_f64()) else {
+        return;
+    };
+    let count = crate::event_target_hook_slots::message_listener_count(target);
+    if id != 0 {
+        port_operations::dispatch_validated(
+            port_operations::MessagePortOperation::ListenersChanged,
+            crate::closure::JsThis::from_f64(port.get_nanbox_f64()),
+            id,
+            count as f64,
+            js_undefined(),
         );
+        return;
+    }
+    with_port_states(|map| {
+        if let Some(state) = map.get_mut(&(target as usize)) {
+            update_listener_refs(state, count);
+        }
+    });
+}
+
+/// The runtime-only port's listener-count change (the count is in `type_value`).
+fn runtime_node_operation(
+    operation: port_operations::MessagePortOperation,
+    port: usize,
+    type_value: f64,
+    _value: f64,
+) -> f64 {
+    if matches!(operation, port_operations::MessagePortOperation::ListenersChanged) {
+        with_port_states(|map| {
+            if let Some(state) = map.get_mut(&port) {
+                update_listener_refs(state, type_value as usize);
+            }
+        });
     }
     js_undefined()
 }
@@ -529,135 +530,10 @@ extern "C" fn port_close(_closure: *const ClosureHeader, this: crate::closure::J
     js_undefined()
 }
 
-/// `port.onmessage` getter — return the stored handler (null if unset).
-extern "C" fn port_onmessage_get(
-    _closure: *const ClosureHeader,
-    this: crate::closure::JsThis,
-) -> f64 {
-    let self_ptr = this_port_ptr(this);
-    if self_ptr == 0 {
-        return js_null();
-    }
-    with_port_states(|map| map.get(&self_ptr).map(|s| s.onmessage).unwrap_or(js_null()))
-}
-
-/// `port.onmessage` setter — store the handler and (per HTML) implicitly
-/// start the port, flushing any queued messages.
-extern "C" fn port_onmessage_set(
-    _closure: *const ClosureHeader,
-    this: crate::closure::JsThis,
-    value: f64,
-) -> f64 {
-    let self_ptr = this_port_ptr(this);
-    if self_ptr == 0 {
-        return js_undefined();
-    }
-    with_port_states(|map| {
-        if let Some(state) = map.get_mut(&self_ptr) {
-            if port_transport::alive(state.lease) {
-                state.onmessage = value;
-                state.refed = value_is_callable(value);
-            }
-        }
-    });
-    start_port(self_ptr);
-    js_undefined()
-}
-
-extern "C" fn port_add_event_listener(
-    _closure: *const ClosureHeader,
-    this: crate::closure::JsThis,
-    type_value: f64,
-    listener: f64,
-) -> f64 {
-    let self_ptr = this_port_ptr(this);
-    if self_ptr == 0 || !is_message_type(type_value) || !value_is_callable(listener) {
-        return js_undefined();
-    }
-    let mut newly_started = false;
-    with_port_states(|map| {
-        let Some(state) = map.get_mut(&self_ptr) else {
-            return;
-        };
-        if !port_transport::alive(state.lease) {
-            return;
-        }
-        if !state
-            .listeners
-            .iter()
-            .any(|l| l.to_bits() == listener.to_bits())
-        {
-            state.listeners.push(listener);
-        }
-        if !state.started && port_transport::alive(state.lease) {
-            newly_started = true;
-        }
-    });
-    // Adding a "message" listener also starts the port (Node/HTML: a port is
-    // implicitly started once it has a message consumer).
-    if newly_started {
-        start_port(self_ptr);
-    }
-    js_undefined()
-}
-
-extern "C" fn port_remove_event_listener(
-    _closure: *const ClosureHeader,
-    this: crate::closure::JsThis,
-    type_value: f64,
-    listener: f64,
-) -> f64 {
-    let self_ptr = this_port_ptr(this);
-    if self_ptr == 0 || !is_message_type(type_value) {
-        return js_undefined();
-    }
-    with_port_states(|map| {
-        if let Some(state) = map.get_mut(&self_ptr) {
-            state
-                .listeners
-                .retain(|l| l.to_bits() != listener.to_bits());
-        }
-    });
-    js_undefined()
-}
-
 fn is_message_type(type_value: f64) -> bool {
     crate::node_submodules::diagnostics::decode_string_value(type_value)
         .map(|s| s == "message")
         .unwrap_or(false)
-}
-
-/// Install the delivery-capable method set + onmessage accessor on a port.
-fn install_port_methods(obj: *mut ObjectHeader) {
-    port_operations::install_core_methods(obj);
-    install_method(
-        obj,
-        "addEventListener",
-        crate::fn_info!(port_add_event_listener, 2; with_declared(2)),
-        2,
-    );
-    install_method(
-        obj,
-        "removeEventListener",
-        crate::fn_info!(port_remove_event_listener, 2; with_declared(2)),
-        2,
-    );
-    set_field(obj, "onmessageerror", js_null());
-
-    // `onmessage` as a getter/setter so assignment starts the port + flushes.
-    let getter = closure_value(
-        crate::fn_info!(port_onmessage_get, 0; with_declared(0)),
-        "get onmessage",
-        0,
-    );
-    let setter = closure_value(
-        crate::fn_info!(port_onmessage_set, 1; with_declared(1)),
-        "set onmessage",
-        1,
-    );
-    let obj_box = boxed_object(obj);
-    let key_box = f64::from_bits(JSValue::string_ptr(key("onmessage")).bits());
-    object::js_object_define_accessor(obj_box, key_box, getter, setter);
 }
 
 /// Install the Node-shaped prototype members for the three messaging
@@ -676,9 +552,8 @@ pub fn populate_messaging_prototype(builtin_name: &str, proto: *mut ObjectHeader
 
     match builtin_name {
         "MessagePort" => {
+            // onmessage/onmessageerror are accessors (event_target::prototype).
             port_operations::install_core_methods(proto);
-            set_field(proto, "onmessage", js_null());
-            set_field(proto, "onmessageerror", js_null());
         }
         "MessageChannel" => {}
         "BroadcastChannel" => {
@@ -691,13 +566,23 @@ pub fn populate_messaging_prototype(builtin_name: &str, proto: *mut ObjectHeader
     object::set_intrinsic_to_string_tag(proto, builtin_name);
 }
 
-fn message_port_object() -> *mut ObjectHeader {
-    let obj = message_port_object_with_id(0);
+/// A port carries only `[[MessagePortId]]` and its EventTarget state; every
+/// member lives on `MessagePort.prototype` and its parents (node's shape).
+pub fn init_port_object(object: *mut ObjectHeader) {
+    crate::feature_hooks::js_runtime_install_event_target();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let object = scope.root_raw_mut_ptr(object);
     let proto = constructor_prototype("MessagePort");
-    set_object_prototype(obj, proto);
-    set_field(obj, "constructor", get_global_constructor("MessagePort"));
-    install_port_methods(obj);
-    obj
+    object.with_mut_ptr(|object| set_object_prototype(object, proto));
+    object.with_mut_ptr(|object| crate::event_target_hook_slots::initialize_target(object, false));
+    node_event_target::setup_port_referencing(object.get_raw_mut_ptr());
+}
+
+fn message_port_object() -> *mut ObjectHeader {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let object = scope.root_raw_mut_ptr(message_port_object_with_id(0));
+    object.with_mut_ptr(init_port_object);
+    object.with_mut_ptr(|object| object)
 }
 
 #[unsafe(no_mangle)]
@@ -719,7 +604,6 @@ pub fn same_thread_message_channel_new_for_test() -> f64 {
 fn same_thread_message_channel_new() -> f64 {
     let obj = object::js_object_alloc(0, 0);
     set_object_prototype(obj, constructor_prototype("MessageChannel"));
-    set_field(obj, "constructor", get_global_constructor("MessageChannel"));
     let port1 = message_port_object();
     let port2 = message_port_object();
     entangle_ports(port1, port2);

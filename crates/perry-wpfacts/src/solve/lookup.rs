@@ -65,6 +65,7 @@ impl Model {
         )) {
             return;
         }
+        self.symbol_access(origin, t, key, ChainAct::Load(dst, self.thrown));
         self.mark_use(t, crate::model::MARK_READ);
         // A class private field on an object this unit does not own: what
         // the class's code stored (`private_field`).
@@ -188,6 +189,15 @@ impl Model {
             if self.is_constructor_key(key) {
                 let f = self.tok(TokKind::Builtin(BuiltinNs::Function));
                 self.add_tok(dst, f);
+                // ⊤ may be a native small handle (a registered native's
+                // result: `readline.createInterface`, a server). Its
+                // `constructor` read is the handle readers' (perry-runtime
+                // ic_miss.rs, get_field_by_name_tail.rs,
+                // http_handle_prototype.rs `constructor_or_stub`): the
+                // registered constructor or dispatcher value, else the
+                // realm's one empty stub object (`null_stub_value`).
+                let stub = builtins::unresolved_namespace(self);
+                self.add_tok(dst, stub);
             }
             return;
         }
@@ -266,7 +276,11 @@ impl Model {
         // key; what an own key holds reaches the read through its field.
         let chain_defined =
             matches!(key, Key::Named(a) if builtins::locked_chain_defines(self, t, a));
-        if !present && !private && !realm && !first && !ctor_proto && !chain_defined {
+        // Rule CHAN (`effects::Run::channel`): an internal slot handed to
+        // a declared callback holds what the declarations store there.
+        let channel = self.channel_reads.contains(&dst);
+        if !present && !private && !realm && !first && !ctor_proto && !chain_defined && !channel
+        {
             self.add_prim(dst, prim::UNDEF);
         }
         // What a closed marker's own load gives (its classes' chain through
@@ -379,9 +393,15 @@ impl Model {
             self.accessor_hit(origin, t, Key::any(), act);
             // An ordinary object a builtin made finds `Object.prototype`'s
             // members in `tok_load`; a prototype the program gave it
-            // (`Object.setPrototypeOf`) is on its chain: its values.
+            // (`Object.setPrototypeOf`) is on its chain: its values and,
+            // where it is a builtin object (a builtin function, a builtin
+            // prototype), that object's members and its own chain's
+            // (ECMA-262 10.1.8.1 OrdinaryGet walks every link): with
+            // `Object.prototype.valueOf` the prototype of a `JSON.parse`
+            // record, `rec[k]` may be `Function.prototype.call`. The birth
+            // chain's builtin links add what `tok_load` read already.
             if crate::builtins::ordinary_box(self, t) || crate::builtins::array_chain(self, t) {
-                let cv = self.cv_recv(origin, t, key, false);
+                let cv = self.cv_recv(origin, t, key, true);
                 self.edge(cv, dst);
             }
             return;
@@ -396,6 +416,19 @@ impl Model {
         // realm global (`realm`, REALM-PRESENT): the global object's own
         // property, which `tok_load` read with every write that can reach it.
         if let Key::Named(a) = key {
+            if realm && builtins::global_object(self, t) {
+                // DEFGLOBAL: the program's own accessor under the declared
+                // key (`Object.defineProperty(globalThis, "navigator",
+                // { get })`, 10.1.6.3) replaced that own property: the read
+                // runs its getter with the global object as `this`
+                // (10.1.8.1 step 7), now or once it is installed later in
+                // the solve (`accessor_installed` replays `visits`).
+                // `tok_load` no longer counts it as an unmodeled write
+                // (`global_value_stored`).
+                let act = ChainAct::Load(dst, self.thrown);
+                self.visits.entry(t).or_default().insert((origin, key, act));
+                self.accessor_hit(origin, t, key, act);
+            }
             if builtins::namespace_owns(self, t, a) || realm {
                 return;
             }
@@ -574,6 +607,14 @@ impl Model {
     /// may be defined under walk the chain per receiver; computed keys
     /// visit, through the prototype closure, only holders with accessors.
     pub(crate) fn accessor_walk(&mut self, origin: Tok, t: Tok, key: Key, act: ChainAct) {
+        self.symbol_access(origin, t, key, act);
+        if !self.symbol_descriptors.is_empty() {
+            if let Key::Named(a) = key {
+                if !self.accessor_atoms.contains(&a) && self.overlaps_global_symbol(key) {
+                    self.add_accessor_atom(a);
+                }
+            }
+        }
         // A computed key keeps its shape: a [[Get]]/[[Set]] of key P runs
         // only an accessor defined under P (ECMA-262 10.1.8.1 OrdinaryGet,
         // 10.1.9.2 OrdinarySetWithOwnDescriptor), so on a holder the shape

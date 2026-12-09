@@ -1110,6 +1110,7 @@ pub extern "C" fn js_date_to_string(timestamp: f64) -> *mut crate::StringHeader 
     let abs_off = tz_offset.abs();
     let off_h = abs_off / 3600;
     let off_m = (abs_off % 3600) / 60;
+    #[cfg(not(feature = "intl-full-data"))]
     let s = format!(
         "{} {} {:02} {} {:02}:{:02}:{:02} GMT{}{:02}{:02} (local)",
         WEEKDAY_NAMES[dow],
@@ -1122,6 +1123,24 @@ pub extern "C" fn js_date_to_string(timestamp: f64) -> *mut crate::StringHeader 
         sign,
         off_h,
         off_m
+    );
+    #[cfg(feature = "intl-full-data")]
+    let zone_label = crate::intl::icu_dtf::zone_name("en-US", host_time_zone_name(), secs, "long")
+        .unwrap_or_else(|| "local".into());
+    #[cfg(feature = "intl-full-data")]
+    let s = format!(
+        "{} {} {:02} {} {:02}:{:02}:{:02} GMT{}{:02}{:02} ({})",
+        WEEKDAY_NAMES[dow],
+        MONTH_NAMES[(month - 1) as usize],
+        day,
+        format_year(year),
+        hour,
+        minute,
+        second,
+        sign,
+        off_h,
+        off_m,
+        zone_label
     );
     alloc_runtime_string(&s)
 }
@@ -1187,9 +1206,19 @@ pub extern "C" fn js_date_to_time_string(timestamp: f64) -> *mut crate::StringHe
     let abs_off = tz_offset.abs();
     let off_h = abs_off / 3600;
     let off_m = (abs_off % 3600) / 60;
+    #[cfg(not(feature = "intl-full-data"))]
     let s = format!(
         "{:02}:{:02}:{:02} GMT{}{:02}{:02} (local)",
         hour, minute, second, sign, off_h, off_m
+    );
+    #[cfg(feature = "intl-full-data")]
+    let zone_label = crate::intl::icu_dtf::zone_name("en-US", host_time_zone_name(), secs, "long")
+        .unwrap_or_else(|| "local".into());
+    #[cfg(feature = "intl-full-data")]
+    let s = format!(
+        "{:02}:{:02}:{:02} GMT{}{:02}{:02} ({})",
+        hour, minute, second, sign, off_h, off_m,
+        zone_label
     );
     alloc_runtime_string(&s)
 }

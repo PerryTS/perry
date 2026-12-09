@@ -928,8 +928,8 @@ mod shapes_ordinary_dir;
 #[cfg(test)]
 pub(crate) use shapes_ordinary_dir::slot_guess_confirmed;
 pub(crate) use shapes_ordinary_dir::{
-    dir_atoms, ordinary_dir_addr, plain_positional_key_words, publish_agent_atoms,
-    retract_agent_atoms,
+    coloured_intrinsic_member, dir_atoms, ordinary_dir_addr, plain_positional_key_words,
+    publish_agent_atoms, retract_agent_atoms,
 };
 
 /// Byte equality without a libc call for the short keys property names are.
@@ -7140,7 +7140,16 @@ pub(crate) fn publish_static_record(
             .slab_mut()
             .publish_static(request.identity, request.word, record)
     }
-    .unwrap_or_else(|error| panic!("static layout publication mismatch: {request:?}: {error:?}"));
+    .unwrap_or_else(|error| {
+        if request.word.row().0 >= super::class_image::agent_layout_image().static_rows {
+            panic!(
+                "program layout image not bound before runtime state (host must call js_gc_init_with_layouts(&perry_program_layout_image_v1)): {request:?}: row {} >= {} static rows",
+                request.word.row().0,
+                super::class_image::agent_layout_image().static_rows
+            );
+        }
+        panic!("static layout publication mismatch: {request:?}: {error:?}")
+    });
     if table.slab().len() != before {
         let mut inner = table.inner.borrow_mut();
         inner.facts_push_front_fresh(facts, published.word);

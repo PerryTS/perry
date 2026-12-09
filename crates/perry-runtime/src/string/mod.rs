@@ -144,6 +144,8 @@ mod utf8_if_valid_tests;
 pub(crate) mod wtf8;
 
 #[cfg(test)]
+mod append_holders_tests;
+#[cfg(test)]
 mod case_tests;
 #[cfg(test)]
 mod length_cap_tests;
@@ -170,6 +172,7 @@ mod tests_wtf8_collation;
 // Explicit named re-exports — preserve the original `crate::string::*`
 // surface 1:1. NO glob re-exports.
 pub(crate) use alloc::js_string_from_utf8_if_valid;
+pub(crate) use alloc::addref_heap_string_bits;
 pub use alloc::{
     js_string_addref, js_string_addref_if_heap_string, js_string_builder_new, js_string_from_bytes,
     js_string_from_bytes_longlived, js_string_from_bytes_with_capacity, js_string_from_wtf8_bytes,
@@ -274,7 +277,7 @@ pub(crate) use intern::test_evict_interned;
 pub(crate) use intern::IMAGE_ATOM_FLAGS;
 pub(crate) use intern::INTERN_MAX_BYTE_LEN;
 pub(crate) use intern::{
-    atom_colour, atom_for_key, atom_lookup, reserve_static_atoms, seed_static_atom, set_atom_colour,
+    agent_atoms_born, atom_colour, atom_for_key, atom_lookup, set_atom_colour,
 };
 #[cfg(test)]
 pub(crate) use intern::{test_clear_intern_table, test_init_string_bytes, test_intern_slot_ptr};

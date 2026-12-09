@@ -79,6 +79,7 @@ pub(in crate::builtins) fn cb_call_spread_in(
         0,
         cb,
         CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this,
@@ -130,6 +131,7 @@ pub(super) fn recv_call(
         key,
         target,
         CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this,
@@ -179,6 +181,7 @@ fn member_call(
     let ret = mk(m, "recv-call-ret");
     let call = m.calls.len() as CallId;
     m.calls.push(CallSite {
+        ordered_spreads: Vec::new(),
         first_arg_fixed: false,
         spread_pos: None,
         this,
@@ -223,6 +226,7 @@ pub(crate) fn method_call(
     let site = m.solver_call(
         call,
         CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: ThisArg::Node(recv),

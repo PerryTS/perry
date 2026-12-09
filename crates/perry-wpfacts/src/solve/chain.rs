@@ -208,6 +208,7 @@ impl Model {
     /// One step of a per-receiver accessor walk: prototype `p` of `origin`.
     /// (Values and methods come from the shared chain nodes `cv`/`cp`.)
     pub fn chain_step(&mut self, pn: NodeId, origin: Tok, p: Tok, key: Key, act: ChainAct) {
+        self.symbol_access(origin, p, key, act);
         if let ChainAct::Lookup { dst, setter } = act {
             self.lookup_holder(origin, p, key, dst, setter);
             return;
@@ -326,7 +327,7 @@ impl Model {
                 // what it hands to unknown code raises into the call's region.
                 let native = builtins::proto_native(self, start, key);
                 self.with_native(call, |m, call| {
-                    m.native_frame(call, native, |m| {
+                    m.native_frame(call, native, Some(start), |m| {
                         builtins::proto_method(m, start, origin, key, call)
                     })
                 });

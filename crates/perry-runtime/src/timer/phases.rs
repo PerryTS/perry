@@ -47,11 +47,24 @@ use super::{
     PROFILE_PROMISE_TIMERS_FIRED,
 };
 
+crate::perry_thread_local! {
+    static TIMERS_PHASE_RAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// True once this thread's loop has entered a timers phase. Node delivers a
+/// MessagePort's messages in the poll phase of a loop iteration, after that
+/// iteration's due timers; the pump that runs before the loop's first
+/// iteration delivers none.
+pub fn timers_phase_has_run() -> bool {
+    TIMERS_PHASE_RAN.with(std::cell::Cell::get)
+}
+
 /// Node's **timers** phase: every entry whose deadline has passed, in deadline
 /// order, with same-deadline entries in creation order.
 ///
 /// Returns how many entries ran.
 pub(crate) fn run_timers_phase() -> i32 {
+    TIMERS_PHASE_RAN.with(|ran| ran.set(true));
     // First turn of the codegen event loop — `nodeTiming.loopStart` stops being
     // the "not started" sentinel here.
     crate::perf_hook_slots::note_event_loop_start();

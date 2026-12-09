@@ -330,6 +330,7 @@ pub struct CompileOptions {
     /// `arguments` rest. The cross-module call bundles ALL args into it (not
     /// just trailing), matching `arguments.length` semantics.
     pub imported_func_synthetic_arguments: std::collections::HashSet<String>,
+    pub imported_func_rest_and_arguments: std::collections::HashSet<String>,
     /// Imported function return types, keyed by local function name.
     pub imported_func_return_types: std::collections::HashMap<String, perry_hir::types::Type>,
     /// Names of imports that are exported VARIABLES (not functions). Bare keys
@@ -577,8 +578,19 @@ impl CompileOptions {
     /// host's own image, unless that image can be unloaded
     /// (`--unloadable-image`). A dylib plugin can be `dlclose`d
     /// (`perry_plugin_unload`), so its metadata is copied at registration.
+    ///
+    /// Image literals, layout descriptors and the shadow-name descriptor are
+    /// emitted exactly for a permanent image: each names image strings as the
+    /// atoms of their spellings, which the runtime's atom table holds from
+    /// its birth (`string::intern` birth).
     pub fn permanent_image(&self) -> bool {
-        self.output_type != "dylib" && !self.unloadable_image
+        Self::image_is_permanent(&self.output_type, self.unloadable_image)
+    }
+
+    /// [`Self::permanent_image`] from the two options it reads, for a caller
+    /// (the driver's static seed unit) that holds no `CompileOptions`.
+    pub fn image_is_permanent(output_type: &str, unloadable_image: bool) -> bool {
+        output_type != "dylib" && !unloadable_image
     }
 }
 
@@ -1022,6 +1034,7 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// `arguments` rest. The cross-module call bundles ALL args into it (not
     /// just trailing), matching `arguments.length` semantics.
     pub imported_func_synthetic_arguments: std::collections::HashSet<String>,
+    pub imported_func_rest_and_arguments: std::collections::HashSet<String>,
     pub imported_func_return_types: std::collections::HashMap<String, perry_hir::types::Type>,
     /// Refs #915 (gap 3 / #321 follow-up): function ids in THIS module
     /// whose body unconditionally returns a `ClassRef` (or transitively

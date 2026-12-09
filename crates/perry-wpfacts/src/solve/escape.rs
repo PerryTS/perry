@@ -96,6 +96,9 @@ impl Model {
 
     #[track_caller]
     pub fn escape(&mut self, t: Tok, reason: u32) {
+        if self.hands_no_one(reason) {
+            return;
+        }
         if self.ledger.is_none() {
             return self.escape_at(t, reason);
         }
@@ -118,7 +121,18 @@ impl Model {
         }
     }
 
+    /// An escape that happens only beside foreign code, in a program
+    /// without foreign code (`Model::foreign_only_reason`).
+    fn hands_no_one(&self, reason: u32) -> bool {
+        !self.foreign_only_reasons.is_empty()
+            && !self.foreign_code()
+            && self.foreign_only_reasons.contains(&reason)
+    }
+
     fn escape_at(&mut self, t: Tok, reason: u32) {
+        if self.hands_no_one(reason) {
+            return;
+        }
         if self.foreign_reason == Some(reason) || self.foreign_call_reasons.contains(&reason) {
             crate::builtins::note_foreign_holds(self);
         }
@@ -1060,6 +1074,7 @@ impl Model {
         }
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: ThisArg::Undef,
@@ -1124,6 +1139,7 @@ impl Model {
         self.add_prim(args_n, prim::ALL);
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: ThisArg::Undef,
@@ -1300,6 +1316,9 @@ impl Model {
         // beyond any contract too (DECISIONS 203), its contract functions
         // included (`escape`).
         let reason = self.beyond_contract(reason);
+        if matches!(self.toks[t as usize], TokKind::BuiltinFn(Native::StackGetter(_))) {
+            builtins::stack_hook_escape(self, reason);
+        }
         self.mark_escape_why(t, &|m: &Self| match m
             .diagnostic
             .as_ref()
@@ -1484,6 +1503,7 @@ impl Model {
                 self.add_prim(args_n, prim::ALL);
                 let call = self.calls.len() as CallId;
                 self.calls.push(CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: ThisArg::Undef,
@@ -1527,7 +1547,8 @@ impl Model {
             TokKind::Proxy(p) if !up => self.proxy_escape(p, reason),
             TokKind::Bound(b) => {
                 let (target, bthis, bargs) = self.bound[b as usize].clone();
-                for n in [target, bthis].into_iter().chain(bargs) {
+                let spread = self.bound_list_spread.get(&b).copied();
+                for n in [target, bthis].into_iter().chain(bargs).chain(spread) {
                     self.sink_node(n, reason);
                 }
             }

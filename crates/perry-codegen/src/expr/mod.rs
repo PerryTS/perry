@@ -186,8 +186,8 @@ pub(crate) use helpers::{
     emit_string_addref_if_heap_string, expr_has_numeric_pointer_free_array_layout,
     expr_produces_fresh_heap_allocation, expr_produces_non_pointer_bits_by_construction,
     is_global_this_builtin_name, lower_expr_with_expected_type, lower_js_args_array,
-    store_needs_string_addref, unbox_ffi_str_arg, unbox_pointer_or_null, unbox_str_handle,
-    unbox_to_i64,
+    store_may_alias_local_string, store_needs_string_addref, unbox_ffi_str_arg,
+    unbox_pointer_or_null, unbox_str_handle, unbox_to_i64,
 };
 pub(crate) use i32_fast_path::temps as i32_temps;
 pub(crate) use i32_fast_path::{
@@ -1038,6 +1038,7 @@ pub(crate) struct FnCtx<'a> {
     /// #1816 — imported functions whose trailing param is the synthesized
     /// `arguments` rest; the cross-module call bundles ALL args into it.
     pub imported_func_synthetic_arguments: &'a std::collections::HashSet<String>,
+    pub imported_func_rest_and_arguments: &'a std::collections::HashSet<String>,
     /// Imported function return types, keyed by local function name.
     /// Used for type-aware dispatch on cross-module call results.
     pub imported_func_return_types: &'a std::collections::HashMap<String, perry_hir::types::Type>,

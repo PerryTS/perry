@@ -119,6 +119,11 @@ pub(super) fn try_lower_scalar_replaced_new(
                             })?;
                         if let Some(slot) = slot {
                             ctx.block().store(DOUBLE, &arg_val, &slot);
+                            // The field slot is a second holder of a string
+                            // argument: end its sole-owner state.
+                            if crate::expr::store_may_alias_local_string(ctx, arg) {
+                                crate::expr::emit_string_addref_if_heap_string(ctx, &arg_val);
+                            }
                             // #6968: anonymous-shape scalar replacement stores
                             // constructor arguments straight into per-field
                             // allocas — same unrooted-heap-value hole.

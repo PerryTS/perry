@@ -211,7 +211,7 @@ impl<'a> Gen<'a> {
                 let kn = self.expr(fx, k);
                 self.to_property_key(kn);
                 // A for-in run's key is the one property described.
-                let key = self.for_in_key_of(mi, k).unwrap_or(NO_NODE);
+                let key = self.for_in_key_of(mi, k).unwrap_or(kn);
                 let d = self.descriptor_of(mi, on, key);
                 // 20.1.2.8 / 28.1.7: an absent property gives `undefined`.
                 self.m.add_prim(d, prim::UNDEF);
@@ -806,8 +806,7 @@ impl<'a> Gen<'a> {
                 self.m.add_tok(p, TOP);
                 p
             }
-            Expr::WebCryptoDigest { .. }
-            | Expr::WebCryptoImportKey { .. }
+            Expr::WebCryptoImportKey { .. }
             | Expr::WebCryptoExportKey { .. }
             | Expr::WebCryptoSign { .. }
             | Expr::WebCryptoVerify { .. }
@@ -865,6 +864,30 @@ impl<'a> Gen<'a> {
             | Expr::WorkerNew { is_eval: true, .. } => {
                 let name = variant_name(e);
                 self.fail_closed(fx, e, &name)
+            }
+            // CASCADE F3: `crypto.subtle.digest(algorithm, data)`
+            // (perry-stdlib webcrypto/digest.rs `js_webcrypto_digest`). The
+            // algorithm is a String, or an object whose `name` the runtime
+            // reads (`extract_hash_algo`: one [[Get]] of `name`, no
+            // coercion). The data's bytes are copied (`bytes_from_jsvalue`:
+            // a String's, a Buffer's or a typed array's payload; anything
+            // else is no bytes): no key of it is read, nothing of it is
+            // kept. The result is a fresh Promise that settles with a fresh
+            // Uint8Array of the digest (`alloc_uint8array_from_slice`) or
+            // rejects with a fresh DOMException (`reject_with_dom_exception`).
+            // No operand is written or handed to other code.
+            Expr::WebCryptoDigest { algo, data } => {
+                let a = self.expr(fx, algo);
+                let name = self.m.atom("name");
+                let _ = self.load(a, Key::Named(name));
+                let _ = self.expr(fx, data);
+                let (t, n) = self.bobj(mi, "TypedArray");
+                let fa = self.m.field_any(t);
+                self.m.add_prim(fa, prim::NUM);
+                let (p, reason) = self.promise_of_r(mi, n);
+                let (_, ex) = self.bobj(mi, "DOMException");
+                self.m.edge(ex, reason);
+                p
             }
             // `new Worker(filename, options)` (node:worker_threads Worker;
             // an eval-mode Worker runs JS SOURCE and stays unmodeled above:

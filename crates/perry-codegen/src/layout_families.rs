@@ -1930,6 +1930,13 @@ fn colouring(modules: &[&HirModule]) -> ProgramLayouts {
                 .or_default() += 1;
         }
     }
+    // A prototype contributes one layout for each of its named own reads.
+    // The usual site ranking and slot vote also account for user layouts.
+    for key in reads.keys() {
+        if let Some(slot) = perry_abi::realm_own_member_slot(key) {
+            *positions.entry(key).or_default().entry(slot).or_default() += 1;
+        }
+    }
     for (k, n) in &global_reads {
         if let Some(pos) = perry_abi::realm_data_global(k) {
             *positions

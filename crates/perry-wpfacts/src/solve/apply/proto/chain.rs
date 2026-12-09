@@ -94,6 +94,7 @@ impl Model {
             }
             Cons::AnyAccessors { origin, key, act } => {
                 for &q in toks {
+                    self.symbol_access(origin, q, key, act);
                     if q != TOP {
                         self.any_walk_holders
                             .entry(q)
@@ -122,7 +123,7 @@ impl Model {
                         // as its dispatch does (`Model::native_frame`).
                         let native = builtins::proto_native(self, q, key);
                         self.with_native(call, |m, call| {
-                            m.native_frame(call, native, |m| {
+                            m.native_frame(call, native, Some(q), |m| {
                                 builtins::proto_method(m, q, origin, key, call)
                             })
                         });

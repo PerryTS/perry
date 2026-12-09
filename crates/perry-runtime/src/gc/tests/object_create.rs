@@ -7,6 +7,10 @@ use crate::object::*;
 fn object_create_does_not_register_classes_or_invalidate_existing_caches() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    // An agent's first prototype mark builds the complete %Object.prototype%;
+    // that build is its own, not an Object.create's.
+    let (_, object_prototype) = crate::object::global_this::ensure_object_intrinsics();
+    assert!(!object_prototype.is_null());
     let proto = js_object_alloc(0, 0);
     let bits = ptr_bits(proto as usize);
     let next_id = NEXT_SYNTHETIC_CLASS_ID.load(std::sync::atomic::Ordering::Relaxed);

@@ -43,6 +43,7 @@ fn species(m: &mut Model, t: Tok, call: CallId, args: Vec<NodeId>) {
     let made = m.solver_call(
         call,
         CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: ThisArg::Undef,
@@ -276,6 +277,7 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
                 0,
                 elem,
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: ThisArg::Node(elem),
@@ -308,6 +310,7 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
                 0,
                 recv,
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: ThisArg::Node(recv),

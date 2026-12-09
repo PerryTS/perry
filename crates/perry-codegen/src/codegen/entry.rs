@@ -137,6 +137,9 @@ pub(super) fn compile_module_entry(
     closure_rest_params: &HashMap<u32, usize>,
     cross_module: &CrossModuleCtx,
     output_type: &str,
+    // [`super::CompileOptions::permanent_image`]: whether the namespace has a
+    // layout (`layout_desc::namespace_layout`).
+    permanent_image: bool,
     // Issue #100: parallel-to-`cross_module.namespace_entries` list of
     // `(string_constant_global_name, byte_len)` for each export-key.
     // The populator emits one `getelementptr` per key into the stack
@@ -213,6 +216,7 @@ pub(super) fn compile_module_entry(
             closure_rest_params,
             cross_module,
             output_type,
+            permanent_image,
             namespace_key_globals,
         )?;
     }
@@ -541,10 +545,21 @@ pub(super) fn compile_module_entry(
             Vec::new()
         };
         llmod.add_raw_global("@perry_static_seeds = external constant i8".to_string());
+        // A library image names its layout image with a stable external symbol
+        // (`perry_program_layout_image_v1`): a host that initializes the runtime
+        // before `perry_module_init` binds it with `js_gc_init_with_layouts`
+        // before any runtime state exists. An executable keeps it private.
+        let layout_image = if is_dylib {
+            "perry_program_layout_image_v1"
+        } else {
+            "perry_layout_image"
+        };
         llmod.add_raw_global(format!(
-            "@perry_layout_image = private constant {{ i32, i32, i32, i32, ptr }} {}, align 8",
+            "@{layout_image} = {} constant {{ i32, i32, i32, i32, ptr }} {}, align 8",
+            if is_dylib { "" } else { "private" },
             crate::layout_ordinals::current_plan().image_initializer()
         ));
+        let layout_image_ref = format!("@{layout_image}");
         // WRT step 1: the realm image's test fixture (a compile-time knob).
         let realm_fixture = crate::codegen::realm_image::test_fixture_requested()
             .then(|| crate::codegen::realm_image::emit_test_fixture(llmod));
@@ -654,7 +669,10 @@ pub(super) fn compile_module_entry(
                 };
                 blk.call_void("js_realm_two_phase", &[(I32, poison)]);
             }
-            blk.call_void("js_gc_init_with_layouts", &[(PTR, "@perry_layout_image")]);
+            blk.call_void(
+                "js_gc_init_with_layouts",
+                &[(PTR, layout_image_ref.as_str())],
+            );
             blk.call_void(
                 "perry_array_iteration_init",
                 &[(
@@ -1188,6 +1206,7 @@ pub(super) fn compile_module_entry(
             imported_func_param_counts: &cross_module.imported_func_param_counts,
             imported_func_has_rest: &cross_module.imported_func_has_rest,
             imported_func_synthetic_arguments: &cross_module.imported_func_synthetic_arguments,
+            imported_func_rest_and_arguments: &cross_module.imported_func_rest_and_arguments,
             method_param_counts: &cross_module.method_param_counts,
             method_has_rest: &cross_module.method_has_rest,
             method_has_synthetic_arguments: &cross_module.method_has_synthetic_arguments,
@@ -1489,7 +1508,7 @@ pub(super) fn compile_module_entry(
                     &cross_module.namespace_entries,
                     namespace_key_globals,
                     module_prefix,
-                    output_type,
+                    permanent_image,
                     cross_module.namespace_adopts_cjs_exports,
                 );
             }
@@ -1522,7 +1541,7 @@ pub(super) fn compile_module_entry(
                     &cross_module.namespace_entries,
                     namespace_key_globals,
                     module_prefix,
-                    output_type,
+                    permanent_image,
                     cross_module.namespace_adopts_cjs_exports,
                 );
             }

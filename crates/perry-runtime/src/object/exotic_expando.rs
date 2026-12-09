@@ -146,6 +146,10 @@ pub(crate) fn value_store(_kind: ExoticKind, addr: usize, key: &str, bits: u64) 
     // gauntlet was chosen to approximate.
     crate::object::own_override::note_exotic_named_prop_install(addr);
     expando_store(addr, key, bits);
+    #[cfg(feature = "native-host-objects")]
+    if _kind == ExoticKind::Error && crate::gc::host_active() {
+        unsafe { crate::error::forget_builtin_payload(addr as *mut _, key); }
+    }
 }
 
 pub(crate) fn value_lookup(_kind: ExoticKind, addr: usize, key: &str) -> Option<u64> {
@@ -343,6 +347,10 @@ pub(crate) fn exotic_own_keys(kind: ExoticKind, addr: usize, enumerable_only: bo
             }
         }
     }
+    #[cfg(feature = "native-host-objects")]
+    if kind == ExoticKind::Error && crate::gc::host_active() {
+        return host_error_keys::collect(addr, keys, enumerable_only);
+    }
     if enumerable_only {
         keys.retain(|k| {
             super::get_property_attrs(addr, k)
@@ -485,6 +493,10 @@ pub(crate) unsafe fn exotic_define_own_property(
             },
         };
         super::set_accessor_descriptor(addr, name.to_string(), merged);
+        #[cfg(feature = "native-host-objects")]
+        if kind == ExoticKind::Error && crate::gc::host_active() {
+            crate::error::forget_builtin_payload(addr as *mut _, name);
+        }
         // The accessor pair has replaced the data in the same holder slot.
         super::set_property_attrs(
             addr,
@@ -656,3 +668,7 @@ pub(crate) unsafe fn property_bag_ensure(addr: usize) -> *mut super::ObjectHeade
     assert!(crate::value::addr_class::try_read_tracked_gc_header(addr).is_some());
     super::cell_expando_ensure(addr).expect("exotic cell must own a metadata edge")
 }
+
+#[cfg(feature = "native-host-objects")]
+#[path = "host_error_keys.rs"]
+mod host_error_keys;

@@ -596,6 +596,25 @@ impl Model {
         self.edge(src, n);
     }
 
+    /// Rule BD-A: a constructor on `tm`'s chain defined `a` at birth
+    /// (`Model::birth_attrs` is keyed by the defining class's template, and
+    /// a subclass instance runs its parent's constructor on itself): the
+    /// descriptor's attributes, not a plain slot, decide a [[Set]] of `a`
+    /// (10.1.9.2 OrdinarySetWithOwnDescriptor step 2.a).
+    pub(crate) fn birth_defined(&self, tm: TmplId, a: Atom) -> bool {
+        if self.birth_attrs.is_empty() {
+            return false;
+        }
+        let mut cur = Some(tm);
+        while let Some(c) = cur {
+            if self.birth_attrs.contains_key(&(c, a)) {
+                return true;
+            }
+            cur = self.tmpls[c as usize].parent;
+        }
+        false
+    }
+
     /// Rule BD-A: `a` is a birth key of `tm` (definite) that a constructor
     /// on its chain defined non-writable and non-configurable
     /// (`Model::birth_attrs`).
@@ -822,6 +841,11 @@ impl Model {
             };
             self.note_shared(SharedWrite::Store(s, k));
         }
+        if builtins::global_object(self, t) && !self.own_define_site(site) {
+            let origin = self.store_recv.unwrap_or(t);
+            let region = self.store_region.unwrap_or(self.thrown);
+            self.symbol_access(origin, t, key, ChainAct::Store(src, region));
+        }
         // GLOBK G2: a store on the global object under a String key the
         // solver cannot name (a nonzero key shape never names a symbol;
         // `Cons::StoreIndexed`) creates or replaces one string-named own
@@ -841,8 +865,8 @@ impl Model {
             if (shape != 0 || num_only)
                 && !theirs
                 && !self.unit_mode
-                && !self.global_any_off
                 && builtins::global_object(self, t)
+                && (!self.global_any_off || self.symbol_only_shape(shape))
                 && !self.key_names_known_str(key, "__proto__")
             {
                 let (ga, replay) = if num_only {
@@ -851,7 +875,11 @@ impl Model {
                     (builtins::global_any_field(self, shape), key)
                 };
                 self.edge(src, ga);
-                self.global_any_stores.push((t, replay, src, site));
+                // G2's native global lookup reads a String name. Its replay
+                // cannot consume a property whose key is always a Symbol.
+                if !self.symbol_only_shape(shape) {
+                    self.global_any_stores.push((t, replay, src, site));
+                }
                 return;
             }
         }

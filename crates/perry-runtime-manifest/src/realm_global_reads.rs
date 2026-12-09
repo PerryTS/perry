@@ -1016,6 +1016,9 @@ fn extract(srcs: &[Src], spec: &Spec) -> Result<GlobalReads, String> {
     Ok(out)
 }
 
+#[path = "realm_birth_holds.rs"]
+pub mod birth_holds;
+
 #[cfg(test)]
 mod tests {
     use super::*;

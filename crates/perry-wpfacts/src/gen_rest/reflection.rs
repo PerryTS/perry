@@ -173,6 +173,9 @@ impl<'a> Gen<'a> {
                     },
                 );
                 let rv = self.expr(fx, receiver);
+                // Runtime code touches the receiver (`Any`); the program code
+                // that sees it, the getters and a Proxy target's get trap, runs
+                // with it as `this` below (`Cons::SuperFrom`).
                 let rr = self.m.reason("Reflect.get receiver (getters)");
                 self.m.cons(
                     rv,

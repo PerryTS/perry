@@ -707,7 +707,7 @@ unsafe fn native_function_metadata(
     let root = scope.root_nanbox_u64(value);
     let closure = (root.get_nanbox_f64().to_bits() & 0x0000ffffffffffff)
         as *mut crate::closure::ClosureHeader;
-    super::native_module::set_bound_native_closure_metadata(closure, name, length);
+    unsafe { super::host_global::initialize_native_binding(closure, name, length) };
     if !constructable {
         super::native_module::set_builtin_closure_non_constructable(
             (root.get_nanbox_u64() & crate::value::POINTER_MASK) as usize,

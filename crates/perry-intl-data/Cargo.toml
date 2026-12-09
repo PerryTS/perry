@@ -1,0 +1,24 @@
+[package]
+name = "perry-intl-data"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Generated locale tables for Perry’s optional Intl runtime"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+default = []
+full = []
+collation = ["dep:icu_collator", "dep:icu_collections", "dep:icu_locale_fallback", "dep:icu_provider", "dep:zerovec", "icu_provider/baked"]
+
+[dependencies]
+icu_collator = { version = "2", default-features = false, features = ["compiled_data"], optional = true }
+icu_collections = { version = "~2.3", default-features = false, optional = true }
+icu_locale_fallback = { version = "~2.3", default-features = false, features = ["compiled_data"], optional = true }
+icu_provider = { version = "2", default-features = false, optional = true }
+zerovec = { version = "0.11", default-features = false, optional = true }

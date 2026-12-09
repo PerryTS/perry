@@ -269,11 +269,34 @@ pub(in crate::builtins) fn ns_method_inner(
     {
         return;
     }
+    if identified && ns == BuiltinNs::Process && name == "getBuiltinModule" {
+        if let Some(atom) = m.call_lit.get(&call).copied() {
+            let specifier = m.atoms[atom as usize].clone();
+            let ret = m.calls[call as usize].ret;
+            if builtin_resolver_result(m, &specifier, ret) {
+                return;
+            }
+            // Any other supported builtin: process.rs builtin_module_value
+            // gives cjs_default.rs native_module_get_builtin_module_value,
+            // the module's namespace object (`builtin_module_tok`, as a
+            // `require` of the literal names it).
+            let name = perry_realm_table::supported_builtin_module_name(&specifier);
+            if let Some(t) = name.and_then(|n| builtin_module_tok(m, n)) {
+                m.add_tok(ret, t);
+                return;
+            }
+        }
+    }
     if ns == BuiltinNs::Process && process_emitter_call(m, name, call) {
         return;
     }
     // VALUE-CALL-MODELS: the eight Object statics run the direct call's steps.
     if object_statics::value_call(m, ns, name, call) {
+        return;
+    }
+    // REFLAPPLY: so do the Reflect statics the HIR lowers to their own
+    // expressions by name (`apply`, `construct`, `get`, `set`, ...).
+    if reflect_statics::value_call(m, ns, name, call) {
         return;
     }
     match (ns, name) {
@@ -661,32 +684,11 @@ pub(in crate::builtins) fn ns_method_inner(
             BuiltinNs::Error | BuiltinNs::NativeError(_) | BuiltinNs::AggregateError,
             "captureStackTrace",
         ) => {
-            // E21: a writer of `stack` on the target. The runtime installs a
-            // lazy `stack` GETTER (`install_lazy_stack_accessor`), an
-            // accessor definition like `defineProperty` (E5): the slot no
-            // longer holds the value, so the target is HARD.
-            if let Some(o) = arg(m, call, 0) {
-                let r = m.reason("E21 Error.captureStackTrace installs a stack accessor");
-                m.cons(
-                    o,
-                    Cons::Hard {
-                        kind: Hard::E5DefineProperty,
-                        reason: r,
-                    },
-                );
-                let a = m.atom("stack");
-                let s = m.node_l("stack");
-                m.add_prim(s, prim::STR);
-                let site = m.anon_post_site("Error.captureStackTrace");
-                m.cons(
-                    o,
-                    Cons::Store {
-                        key: Key::Named(a),
-                        src: s,
-                        site,
-                        region: m.thrown,
-                    },
-                );
+            if let Some(target) = arg(m, call, 0) {
+                m.cons(target, Cons::CaptureStack { call });
+            } else {
+                let err = m.runtime_error();
+                m.add_tok(m.calls[call as usize].region, err);
             }
             ret_prim(m, call, prim::UNDEF);
         }

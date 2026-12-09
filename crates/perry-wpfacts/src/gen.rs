@@ -345,6 +345,10 @@ pub struct Gen<'a> {
     /// Rule DA collectors of the `if`/`switch` statements being walked
     /// (module, local, function body, node): `narrow::Gen::def_assign_begin`.
     pub(crate) def_collect: Vec<(u32, u32, FnIdx, NodeId)>,
+    /// The one argument of the `new Array(x)` being walked is never a
+    /// Number (`Gen::expr_construct`, `never_number`): taken by
+    /// `new_builtin`.
+    pub(crate) new_array_elem: bool,
     /// In-bounds index stores (`gen/in_bounds.rs`).
     pub(crate) in_bounds: in_bounds::InBounds,
     /// The function body being walked and its locals a guard may narrow
@@ -367,6 +371,7 @@ pub struct Gen<'a> {
     /// argument no spread precedes (`CallSite::first_arg_fixed`): a call
     /// made with exactly these is fixed when it is made, before a builtin
     /// model (the console formatter, `builtin_args_view`) reads it.
+    pub(crate) spread_operand: std::collections::HashMap<NodeId, crate::model::SpreadOperand>,
     pub(crate) fixed_spreads: Option<Vec<NodeId>>,
     /// Rule SPREAD-POS: the positional reads of a last spread, by its
     /// spread node (`call_args`); `new_call` puts them on the call.
@@ -698,7 +703,7 @@ impl<'a> Gen<'a> {
     }
 
     pub fn new(modules: Vec<(&'a str, &'a Module)>, relations: bool, explain: bool) -> Self {
-        Self::new_observed(modules, relations, explain, false)
+        Self::new_observed(modules, relations, explain, false, false)
     }
 
     pub(crate) fn new_observed(
@@ -706,8 +711,11 @@ impl<'a> Gen<'a> {
         relations: bool,
         explain: bool,
         birth_census: bool,
+        finite_fallback: bool,
     ) -> Self {
         let mut m = Model::default();
+        m.finite_fallback = finite_fallback;
+        m.widened = finite_fallback;
         m.cur_fn = NO_FN;
         m.explain = explain;
         if crate::hold_ledger::on() {
@@ -882,12 +890,14 @@ impl<'a> Gen<'a> {
             code_unit_arg: false,
             narrow: Vec::new(),
             def_collect: Vec::new(),
+            new_array_elem: false,
             in_bounds: Default::default(),
             narrow_scope: None,
             narrow_consts: Default::default(),
             call_args_at: Vec::new(),
             call_results_at: Vec::new(),
             call_kinds_at: Vec::new(),
+            spread_operand: Default::default(),
             fixed_spreads: None,
             spread_pos_of: Default::default(),
             list_births: Vec::new(),
@@ -2092,17 +2102,57 @@ impl<'a> Gen<'a> {
                     );
                     self.seed_cell(&key, pv);
                 }
+                // The class is defined only where its definition runs, and
+                // that definition evaluates the heritage there
+                // (`RegisterClassParentDynamic`, a class expression's
+                // evaluated parent): a definition in a body not walked yet
+                // (an inactive CommonJS factory, DECISIONS 225) feeds the
+                // parent value when its body activates, and one that never
+                // runs defines no class. Nothing is unknown here.
+                None if self.parent_evaluated_in_body(mi, tm) => {}
                 None => {
                     let r = self
                         .m
                         .reason("E11 class with a dynamic/unresolved `extends`");
-                    self.m.add_top(pv, |_| "unresolved `extends`".into());
+                    let what = format!(
+                        "{}:{}",
+                        self.mods[mi as usize].path_short(),
+                        cname.as_deref().unwrap_or("<anonymous class>")
+                    );
+                    self.m.add_top(pv, move |_| {
+                        format!("unresolved `extends` of {what} (heritage {name:?})")
+                    });
                     let inst = self.m.tok(TokKind::Obj(tm, NO_CTX));
                     self.m.escape(inst, r);
                     self.m.mark_hard(inst, Hard::E11ReflectConstruct, r);
                 }
             }
         }
+    }
+
+    /// Does module `mi` evaluate the heritage of class `tm` at its
+    /// definition (`RegisterClassParentDynamic`, or a class expression with
+    /// an evaluated parent) in some body, so that the walk of that body
+    /// feeds the parent value (`feed_parent`)?
+    fn parent_evaluated_in_body(&mut self, mi: u32, tm: TmplId) -> bool {
+        let mut names: Vec<String> = Vec::new();
+        let module = self.modules[mi as usize].1;
+        perry_hir::tdz_check::for_each_module_expr(module, &mut |e| match e {
+            perry_hir::Expr::RegisterClassParentDynamic { class_name, .. } => {
+                names.push(class_name.clone())
+            }
+            perry_hir::Expr::ClassExprFresh {
+                template,
+                evaluated_parent: Some(_),
+                ..
+            } => names.push(template.clone()),
+            _ => {}
+        });
+        names.sort_unstable();
+        names.dedup();
+        names
+            .into_iter()
+            .any(|n| self.resolve_class_name(mi, &n) == Some(tm))
     }
 
     /// The key accessor `name` of class `c` is held under: a private one

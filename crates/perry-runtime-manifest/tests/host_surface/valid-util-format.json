@@ -1,0 +1,16 @@
+{
+  "format": "host-surface-v1",
+  "provider": "console-test",
+  "build": "fixture",
+  "targets": ["native-browser"],
+  "binding": {"abi": "perry-binding-call-v1", "kind": "function-endpoint", "endpoint": "dispatch", "shim": "dispatch_shim"},
+  "objects": [{
+    "name": "console", "interface": "console", "parent": "perry-realm:Object.prototype", "complete": true,
+    "members": [{
+      "key": "error", "kind": "method", "attributes": 7, "length": 0,
+      "entry": {"operation": "error"},
+      "effects": [{"util_format": {"rest": 0}}, {"returns": {"prim": ["undefined"]}}],
+      "throws": []
+    }]
+  }]
+}

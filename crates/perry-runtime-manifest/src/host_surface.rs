@@ -471,6 +471,10 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                 name(interface, q);
             }
             RealmOperand::FreshByTag { relation, .. } => name(relation, q),
+            RealmOperand::Interned { fields, .. } => fields
+                .to_mut()
+                .iter_mut()
+                .for_each(|f| operand(&mut f.value, q)),
             RealmOperand::Global => {}
             RealmOperand::Spread(s) => slot(s, q),
         }
@@ -493,7 +497,7 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                 slot(dst, q);
             }
             RealmEffect::Returns(o) => operand(o, q),
-            RealmEffect::StoresFresh | RealmEffect::Open => {}
+            RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh | RealmEffect::Open => {}
         }
     }
 }
@@ -976,7 +980,7 @@ mod tests {
         };
     }
 
-    fn load_one(f: (&str, &str)) -> Result<Vec<HostSurface>, Vec<String>> {
+    pub(super) fn load_one(f: (&str, &str)) -> Result<Vec<HostSurface>, Vec<String>> {
         load(&[f], "native-browser", &Realm)
     }
 
@@ -1307,3 +1311,7 @@ mod tests {
         load_one(fixture!("feather-draft-slice-main.json")).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "host_surface_format_tests.rs"]
+mod format_tests;

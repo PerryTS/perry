@@ -70,6 +70,7 @@ pub(super) fn build(
         imported_return_types,
         imported_has_rest,
         imported_synthetic_arguments,
+        imported_rest_and_arguments,
         imported_vars,
     } = routes;
     // Type aliases from all modules
@@ -167,6 +168,7 @@ pub(super) fn build(
         imported_func_param_counts: imported_param_counts,
         imported_func_has_rest: imported_has_rest,
         imported_func_synthetic_arguments: imported_synthetic_arguments,
+        imported_func_rest_and_arguments: imported_rest_and_arguments,
         imported_func_return_types: imported_return_types,
         imported_vars,
 

@@ -177,6 +177,13 @@ impl<'a> Gen<'a> {
                         "on" | "once" | "addListener" | "prependListener" | "prependOnceListener"
                     );
                     let (call, ret) = self.new_call(ThisArg::Undef, a.clone(), vec![]);
+                    if method == "getBuiltinModule" {
+                        if let Some(Expr::String(specifier)) = args.first() {
+                            if crate::builtins::builtin_resolver_result(&mut self.m, specifier, ret) {
+                                process_ret = Some(ret);
+                            }
+                        }
+                    }
                     if on {
                         crate::builtins::process_listener_registered(&mut self.m, call);
                     }
@@ -382,6 +389,23 @@ impl<'a> Gen<'a> {
                     let (call, ret) = self.new_call(ThisArg::Undef, vec![], vec![]);
                     self.m.cons(callee, Cons::Call { call });
                     ret
+                } else if let Some((recv, t)) = o.zip(
+                    object
+                        .is_some()
+                        .then(|| self.native_method_callee(module, method))
+                        .flatten(),
+                ) {
+                    // The HIR's fold of the call `recv.k(..)` of a realm body
+                    // method (`res.arrayBuffer()` on a Response): codegen
+                    // calls the method's runtime body on the receiver,
+                    // whatever the program stored under the key (it lowers
+                    // no argument: the arguments' own effects are a
+                    // superset). The call runs the method's declaration with
+                    // the receiver as `this`.
+                    let callee = self.tok_node(t);
+                    let (call, ret) = self.new_call(ThisArg::Node(recv), a, vec![]);
+                    self.m.cons(callee, Cons::Call { call });
+                    ret
                 } else {
                     if module == "vm" || module == "node:vm" {
                         self.interp_site("E14 node:vm");
@@ -534,15 +558,14 @@ impl<'a> Gen<'a> {
             | Expr::RegExpExecGroups
             | Expr::ForInKeys(..)
             | Expr::TaggedTemplateStrings { .. }
-            | Expr::TemplateRaw(..)
-            | Expr::CryptoRandomBytes(..) => {
+            | Expr::TemplateRaw(..) => {
                 // Own keys and enumeration run no lookup; the others read
                 // elements or dispatch through `@@split` / `@@match`.
                 let proto = match e {
                     Expr::ForInKeys(..) => Protocol::OwnKeys,
                     // path.parse(p) ToString's its argument (validated as a
-                    // string); crypto.randomBytes(n) validates a number.
-                    Expr::PathParse(..) | Expr::CryptoRandomBytes(..) => Protocol::ToPrimitive,
+                    // string).
+                    Expr::PathParse(..) => Protocol::ToPrimitive,
                     _ => Protocol::Any,
                 };
                 // The cooked strings of a tagged template are read, not coerced.
@@ -700,8 +723,6 @@ impl<'a> Gen<'a> {
             | Expr::PathMatchesGlob(..)
             | Expr::PathResolveJoin(..)
             | Expr::PathWin32Join(..)
-            | Expr::SymbolFor(..)
-            | Expr::WellKnownSymbol(..)
             | Expr::SymbolKeyFor(..)
             | Expr::SymbolDescription(..)
             | Expr::RegExpEscape(..)
@@ -753,6 +774,17 @@ impl<'a> Gen<'a> {
                     Protocol::ToPrimitive,
                 )
             }
+            // Rule SYMKEY-VAL: `Symbol.for(key)` is a Symbol (ECMA-262
+            // 20.4.2.2: ToString(key), then the registry's Symbol for that
+            // String, made if absent), and a well-known symbol is one; the
+            // operand is converted as above, and the result is no String.
+            Expr::SymbolFor(..) | Expr::WellKnownSymbol(..) => self.prim_kids(
+                fx,
+                e,
+                prim::SYMBOL,
+                "primitive builtin operand",
+                Protocol::ToPrimitive,
+            ),
             // `Symbol(d)` is a Symbol (ECMA-262 20.4.1.1: ToString of `d`
             // unless undefined).
             // Rule PXINV: [[IsExtensible]] of the operand (20.1.2.16,
@@ -849,6 +881,14 @@ impl<'a> Gen<'a> {
                 self.declared_member_call(fx, member, &[path])
                     .expect("an fs path member is declared at its runtime body")
             }
+            // `crypto.randomBytes(size)` the HIR names directly: codegen calls
+            // `js_crypto_random_bytes_buffer`, the body of the member's
+            // one-argument form, whose effects are declared at the runtime
+            // body its dispatch arm calls. The HIR variant is that member's
+            // call.
+            Expr::CryptoRandomBytes(size) => self
+                .declared_member_call(fx, "node:crypto.randomBytes", &[size])
+                .expect("crypto.randomBytes is declared at its runtime body"),
             Expr::MapClear(map) => {
                 let recv = self.expr(fx, map);
                 let name = self.m.atom("clear");

@@ -306,24 +306,19 @@ pub(super) fn configure(obj: *mut ObjectHeader, options: f64) {
     // We install them as own instance properties (Perry's method dispatch resolves
     // own properties) but back them with the implicit-`this` thunks, so a
     // detached call lands on an undefined receiver and `RequireInternalSlot` throws.
-    super::install_function_from_handle(
-        &obj_handle,
-        "format",
-        crate::fn_info!(#[realm(Intl.DurationFormat.prototype.format)] format_thunk, 1; with_declared(1)),
-        1,
-    );
-    super::install_function_from_handle(
-        &obj_handle,
-        "formatToParts",
-        crate::fn_info!(#[realm(Intl.DurationFormat.prototype.formatToParts)] to_parts_thunk, 1; with_declared(1)),
-        1,
-    );
-    super::install_function_from_handle(
-        &obj_handle,
-        "resolvedOptions",
-        crate::fn_info!(#[realm(Intl.DurationFormat.prototype.resolvedOptions)] resolved_options_thunk, 0; with_declared(0)),
-        0,
-    );
+    for (name, info, length) in instance_methods() {
+        super::install_function_from_handle(&obj_handle, name, info, length);
+    }
+}
+
+/// The own instance methods (name, info, length). Their infos are the exact
+/// records a native host authenticates (`intl::host_auth`).
+pub(crate) fn instance_methods() -> [(&'static str, *const crate::closure::JsFunctionInfo, u32); 3] {
+    [
+        ("format", crate::fn_info!(#[realm(Intl.DurationFormat.prototype.format)] format_thunk, 1; with_declared(1)), 1),
+        ("formatToParts", crate::fn_info!(#[realm(Intl.DurationFormat.prototype.formatToParts)] to_parts_thunk, 1; with_declared(1)), 1),
+        ("resolvedOptions", crate::fn_info!(#[realm(Intl.DurationFormat.prototype.resolvedOptions)] resolved_options_thunk, 0; with_declared(0)), 0),
+    ]
 }
 
 // ---- resolvedOptions -------------------------------------------------------
@@ -703,6 +698,21 @@ fn next_style(obj: *const ObjectHeader, idx: usize) -> String {
         .unwrap_or_default()
 }
 
+/// The locale's CLDR time separator (`:` in the default data).
+fn time_separator(locale: &str, numbering: &str) -> String {
+    #[cfg(feature = "intl-full-data")]
+    {
+        super::number_pattern::NumberData::new(locale, numbering)
+            .symbol("timeSeparator")
+            .to_string()
+    }
+    #[cfg(not(feature = "intl-full-data"))]
+    {
+        let _ = (locale, numbering);
+        ":".to_string()
+    }
+}
+
 /// `PartitionDurationFormatPattern`: render the validated duration to a flat part
 /// list. Routes every numeric value through [`super::number_parts_from_resolved`] and
 /// joins the per-unit strings with [`super::list_format_parts`].
@@ -779,33 +789,42 @@ fn partition(obj: *const ObjectHeader, vals: &[f64]) -> Vec<DfPart> {
 
             let nf_parts = super::number_parts_from_resolved(&r, value);
 
-            if !need_separator {
-                let list: Vec<DfPart> = nf_parts
-                    .into_iter()
-                    .map(|(ty, v)| DfPart {
-                        ty,
-                        value: v,
-                        unit: Some(nf_unit),
-                    })
-                    .collect();
-                if style == "2-digit" || style == "numeric" {
-                    need_separator = true;
-                }
-                result.push(list);
-            } else if let Some(list) = result.last_mut() {
-                list.push(DfPart {
-                    ty: "literal",
-                    value: ":".to_string(),
-                    unit: None,
-                });
-                for (ty, v) in nf_parts {
+            let separator = time_separator(&locale, &numbering);
+            match result.last_mut().filter(|_| need_separator) {
+                Some(list) => {
                     list.push(DfPart {
-                        ty,
-                        value: v,
-                        unit: Some(nf_unit),
+                        ty: "literal",
+                        value: separator,
+                        unit: None,
                     });
+                    for (ty, v) in nf_parts {
+                        list.push(DfPart {
+                            ty,
+                            value: v,
+                            unit: Some(nf_unit),
+                        });
+                    }
+                }
+                None => {
+                    let list: Vec<DfPart> = nf_parts
+                        .into_iter()
+                        .map(|(ty, v)| DfPart {
+                            ty,
+                            value: v,
+                            unit: Some(nf_unit),
+                        })
+                        .collect();
+                    result.push(list);
                 }
             }
+            if style == "2-digit" || style == "numeric" {
+                need_separator = true;
+            }
+        } else if cfg!(feature = "intl-full-data") && (style == "2-digit" || style == "numeric") {
+            // V8 (Electron 44): a numeric unit hidden by `<unit>Display: "auto"`
+            // still makes the next numeric unit join the previous element with
+            // the time separator (`1 day:00:00.005`).
+            need_separator = true;
         }
 
         if done {
@@ -821,10 +840,8 @@ fn partition(obj: *const ObjectHeader, vals: &[f64]) -> Vec<DfPart> {
         .iter()
         .map(|parts| parts.iter().map(|p| p.value.as_str()).collect())
         .collect();
-    // DurationFormat historically used the base (en-US) list separators; pass
-    // "en-US" explicitly to preserve that output (locale-specific duration list
-    // patterns are out of scope here).
-    let lf_parts = super::list_format_parts("en-US", &strings, "unit", &list_style);
+    let list_locale = if cfg!(feature = "intl-full-data") { &locale } else { "en-US" };
+    let lf_parts = super::list_format_parts(list_locale, &strings, "unit", &list_style);
 
     let mut flattened: Vec<DfPart> = Vec::new();
     let mut elem = 0usize;
@@ -902,13 +919,10 @@ pub(super) extern "C" fn constructor_thunk(
     rest: f64,
 ) -> f64 {
     // `Intl.DurationFormat` is `[[Construct]]`-only: a bare call is a TypeError.
-    if crate::object::js_new_target_get().to_bits() == crate::value::TAG_UNDEFINED {
-        throw_type_error("Constructor Intl.DurationFormat requires 'new'");
-    }
-    super::make_instance(
-        closure,
+    super::constructor_thunks::construct_only_instance(
+        "DurationFormat",
         super::KIND_DURATION_FORMAT,
-        super::rest_arg(rest, 0),
-        super::rest_arg(rest, 1),
+        closure,
+        rest,
     )
 }

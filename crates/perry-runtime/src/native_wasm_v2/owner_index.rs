@@ -315,7 +315,7 @@ mod tests {
             set.borrow_mut().register(id);
         }
         let visits = Cell::new(0usize);
-        let mut run = |epoch| {
+        let run = |epoch| {
             refresh(
                 &set,
                 Some(epoch),

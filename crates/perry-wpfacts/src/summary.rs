@@ -71,6 +71,12 @@ pub const MK_FN_APPLY: u8 = 9;
 pub const MK_WRITTEN_PRIM: u8 = 10;
 /// `super(...)` into a realm constructor (`Cons::SuperCtorParent`).
 pub const MK_SUPER_BUILTIN: u8 = 11;
+/// `new` of a constructible native function: its body's run (rule NEWNATIVE).
+pub const MK_NATIVE_NEW: u8 = 12;
+/// A call of `Reflect.apply` / `Reflect.construct` as a value
+/// (`builtins::reflect_statics`).
+pub const MK_REFLECT_APPLY: u8 = 13;
+pub const MK_REFLECT_CONSTRUCT: u8 = 14;
 /// A closure context key for a closure whose captured cells are its
 /// creator's context's (`CAP_OUTER`): the creator's context id with this
 /// bit. Lexical contexts never set it (kinds stop at 7 << 28).
@@ -542,6 +548,7 @@ impl Model {
                 | Cons::Fulfil { dst }
                 | Cons::Falsy { dst }
                 | Cons::NotBuffer { dst, .. }
+                | Cons::StackOverride { dst }
                 | Cons::NotObjectProto { dst }
                 | Cons::NotError { dst, .. }
                 | Cons::NotRegExp { dst }

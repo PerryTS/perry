@@ -177,7 +177,7 @@ pub(in crate::derive) fn value_free_sets(
         && !m.is_escaped(t)
         && m.writer_escape_why(t).is_none()
         && (!m.hard.contains_key(&t) || m.hard_unseeded.contains(&t))
-        && !m.birth_attrs.contains_key(&(tm, a))
+        && !m.birth_defined(tm, a)
         && m.defined_keys.get(&tm).is_none_or(|ks| !ks.contains(&a))
         && !m.super_relink.contains(&t)
         && !m.accessors.contains_key(&(t, a))

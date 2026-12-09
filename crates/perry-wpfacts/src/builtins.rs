@@ -14,20 +14,29 @@
 use crate::model::*;
 
 mod accessor_lookup;
+mod buffer_statics;
 mod call_effects;
 mod collections;
 mod constructors;
 mod effects;
 mod gen_members;
+mod global_copy;
+pub(crate) use global_copy::{global_copy_declared, global_own_copy, global_tokens};
 mod intrinsic;
 mod loads;
 pub(crate) mod members;
 mod methods;
 mod namespace_calls;
 mod namespace_lookup;
+mod builtin_resolver;
+pub(crate) use buffer_statics::{buffer_static_call, folded_static as buffer_folded_static, BufferStatic};
+pub(crate) use builtin_resolver::builtin_resolver_result;
 mod namespace_members;
 mod native_protocol;
 pub(crate) mod object_statics;
+mod reflect_statics;
+mod stack;
+pub(crate) use stack::{capture_stack_on, stack_frame_result, stack_get, stack_hook_escape};
 mod promise_settle;
 mod proto_chain;
 mod realm_declared;
@@ -42,7 +51,7 @@ pub(crate) mod effects_for_tests {
 }
 
 pub(crate) use accessor_lookup::{
-    annexb_lookup, annexb_lookup_prim, is_realm_accessor, lookup_native_descriptor,
+    annexb_lookup, annexb_lookup_prim, is_realm_accessor, lookup_native_descriptor, lookup_own_native_descriptor,
     realm_accessor_call,
 };
 pub(crate) use call_effects::dynamic_code::function_ctor_runs_code;
@@ -57,11 +66,11 @@ pub(crate) use call_effects::results::runtime_global_event;
 use call_effects::results::{all_arg_values, arg, ret_prim, ret_tok};
 pub(crate) use call_effects::site_births::json_value;
 pub(crate) use call_effects::site_births::{
-    buffer_pool, site_tmpl_result, slice_births_enabled, to_object, to_object_into,
-    trap_args_array, trap_descriptor, viewed_buffer,
+    buffer_pool, native_new_instance, site_tmpl_result, slice_births_enabled, to_object, to_object_into,
+    site_tmpl_born, trap_args_array, trap_descriptor, viewed_buffer,
 };
 use call_effects::site_births::{
-    site_dense_arr, site_new_array, site_slice_arr, site_tmpl, site_tmpl_born, site_view,
+    site_dense_arr, site_new_array, site_slice_arr, site_tmpl, site_view,
 };
 pub use call_effects::unknown::other_unit_accessor;
 use call_effects::unknown::{
@@ -73,6 +82,7 @@ use collections::{array_method, array_method_on, bobj_method, function_method, i
 pub(crate) use collections::name_fold_own;
 pub(crate) use collections::{WK_ASYNC_ITERATOR, WK_ITERATOR, WK_PREFIX};
 pub use constructors::{construct_named, new_builtin_ns};
+pub(crate) use constructors::{construct_realm, realm_global_constructor};
 pub(crate) use effects::is_internal_key;
 pub(crate) use effects::strkey_set;
 pub(crate) use effects::{
@@ -99,7 +109,7 @@ pub(crate) use intrinsic::prototype_calls::{
     object_proto_method_to_object, ARRAY_BOXED_PRIMS,
 };
 use intrinsic::prototype_calls::{opaque_member, undescribed_member};
-pub(crate) use intrinsic::receivers::{native_receiver, never_callable, no_this_value};
+pub(crate) use intrinsic::receivers::{native_receiver, never_callable, no_this_value, primitive_this_prim};
 pub(crate) use intrinsic::writes::intrinsic_miss_on;
 pub use intrinsic::writes::intrinsic_written;
 use intrinsic::writes::{intrinsic_miss, intrinsic_unwritten};
@@ -109,7 +119,7 @@ pub use members::Family;
 use members::Mem;
 pub use methods::*;
 pub(crate) use methods::{accessor_callable, accessor_receiver, annexb_define, proto_native};
-pub use namespace_calls::dispatch::call_builtin_ns;
+pub use namespace_calls::dispatch::{call_builtin_ns, module_instance_require, MODULE_INSTANCE_REQUIRE};
 use namespace_calls::dispatch::error_tok;
 pub(crate) use namespace_calls::dispatch::is_extensible_ops;
 pub(crate) use namespace_calls::host_calls::ns_is_ordinary;
@@ -194,3 +204,30 @@ pub use undeclared::{
 
 /// The template kind of an array iterator (`%ArrayIteratorPrototype%`).
 pub(crate) const ARRAY_ITERATOR_KIND: &str = members::ARRAY_ITERATOR;
+pub(crate) use gen_members::{is_protocol_identity, protocol_call, protocol_call_undefined_this};
+
+/// Is `identity` the realm member of a generator's protocol or a
+/// CreateAsyncFromSyncIterator wrapper's own closure, read as a value
+/// (`gen_members::load`, `collections::async_from_sync_member`)?
+pub(crate) fn is_protocol_native(identity: &str) -> bool {
+    is_protocol_identity(identity) || collections::ASYNC_FROM_SYNC_MEMBERS.contains(&identity)
+}
+
+/// A call of protocol native `identity` (`is_protocol_native`): a wrapper's
+/// closure steps its `holder`; a generator member runs per receiver `r`.
+pub(crate) fn protocol_native_call(
+    m: &mut Model,
+    identity: &str,
+    holder: Option<Tok>,
+    r: Option<Tok>,
+    call: CallId,
+) {
+    match (holder, r) {
+        (Some(h), _) => collections::async_from_sync_call(m, identity, h, call),
+        (None, Some(r)) => protocol_call(m, identity, r, call),
+        (None, None) => protocol_call_undefined_this(m, identity, call),
+    }
+}
+/// The template kind of a CreateAsyncFromSyncIterator wrapper
+/// (`%AsyncFromSyncIteratorPrototype%`).
+pub(crate) const ASYNC_FROM_SYNC_ITERATOR_KIND: &str = members::ASYNC_FROM_SYNC_ITERATOR;

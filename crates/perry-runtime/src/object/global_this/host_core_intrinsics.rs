@@ -187,16 +187,25 @@ fn native_regexp_identity(id: Identity) -> bool {
     }
 }
 fn identity(value: f64) -> Option<Identity> {
-    if !crate::gc::host_active() {
+    if !is_host_payload(value) {
         return None;
     }
+    owned_identity(value)
+}
+
+fn is_host_payload(value: f64) -> bool {
     let bits = value.to_bits();
-    if bits & crate::value::TAG_MASK != crate::value::POINTER_TAG
-        || !crate::gc::host_owns_payload((bits & crate::value::POINTER_MASK) as usize)
-    {
-        return None;
-    }
+    let raw = (bits & crate::value::POINTER_MASK) as usize;
+    bits & crate::value::TAG_MASK == crate::value::POINTER_TAG && crate::gc::host_owns_payload(raw)
+}
+
+fn owned_identity(value: f64) -> Option<Identity> {
     let id = global_this_tables::constructor_identity(value)?;
+    #[cfg(feature = "native-host-wasm")]
+    if crate::native_wasm_v2::constructors::is_constructor_identity(id) {
+        let closure = crate::JSValue::from_bits(value.to_bits()).as_pointer::<ClosureHeader>();
+        return crate::native_wasm_v2::constructor_facts::is_intrinsic_code(closure).then_some(id);
+    }
     (matches!(id, Identity::Object | Identity::Array)
         || super::host_error_intrinsics::is_constructor_identity(id)
         || super::host_language_intrinsics::is_constructor_identity(id)
@@ -218,7 +227,12 @@ pub(crate) unsafe fn try_construct(
     len: usize,
     new_target: f64,
 ) -> Option<f64> {
-    identity(function)?;
+    if !is_host_payload(function) {
+        return None;
+    }
+    if owned_identity(function).is_none() {
+        return super::browser_constructor::try_construct(function, args, len, new_target);
+    }
     let scope = RuntimeHandleScope::new();
     let function = scope.root_nanbox_f64(function);
     let target = scope.root_nanbox_f64(new_target);
@@ -336,6 +350,14 @@ pub(crate) unsafe fn construct_direct(function: f64, args: &[f64], new_target: f
                 target.get_nanbox_f64(),
             )
         }
+        #[cfg(feature = "native-host-wasm")]
+        _ if crate::native_wasm_v2::constructors::is_constructor_identity(id) => {
+            crate::native_wasm_v2::constructors::construct_direct(
+                function.get_nanbox_f64(),
+                &RuntimeHandleScope::refreshed_nanbox_f64_slice(&args),
+                target.get_nanbox_f64(),
+            )
+        }
         _ if super::host_error_intrinsics::is_constructor_identity(id) => {
             super::host_error_intrinsics::construct_direct(
                 function.get_nanbox_f64(),
@@ -402,6 +424,7 @@ pub extern "C" fn perry_host_function_intrinsic_new_v1(
                 },
                 1,
             ),
+            3 => ("toString", super::host_function_source::TO_STRING, 0),
             _ => crate::object::throw_object_type_error(b"Unknown native Function intrinsic"),
         };
         factory_function(name, info, length, false, function_proto)

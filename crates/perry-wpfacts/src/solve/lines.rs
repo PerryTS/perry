@@ -19,7 +19,7 @@ impl Model {
             Cons::MapEntryAt { value, dst } => format!("mapentryat {n} {value} {dst}"),
             Cons::OwnKeys { dst } => format!("ownkeys {n} {dst}"),
             Cons::OwnNames { dst } => format!("ownnames {n} {dst}"),
-            Cons::OwnDescValues { dst, key } => format!("owndescvalues {n} {dst} {key}"),
+            Cons::OwnDescriptor { key, fields } => format!("owndescriptor {n} {key:?} {fields:?}"),
             Cons::IndexHole => format!("indexhole {n}"),
             Cons::IndexHoleIn { key } => format!("indexholein {n} {key}"),
             Cons::IndexKept => format!("indexkept {n}"),
@@ -102,6 +102,7 @@ impl Model {
             Cons::TypeIs { mask, dst } => format!("typeis {n} {mask:#x} {dst}"),
             Cons::NotBuffer { shared, dst } => format!("notbuffer {n} {dst} shared={shared}"),
             Cons::NotRegExp { dst } => format!("notregexp {n} {dst}"),
+            Cons::StackOverride { dst } => format!("stackoverride {n} {dst}"),
             Cons::NotObjectProto { dst } => format!("notobjectproto {n} {dst}"),
             Cons::NotError { hook, dst } => format!("noterror {n} {hook} {dst}"),
             Cons::ProtoObjects { dst } => format!("protoobjects {n} {dst}"),
@@ -223,6 +224,7 @@ impl Model {
                     *setter as u8
                 )
             }
+            Cons::CaptureStack { call } => format!("capturestack {n} {call}"),
             Cons::AnnexBDefine { call, setter } => format!("annexbdefine {n} {call} {setter}"),
             Cons::AnnexBLookup { call, setter } => format!("annexblookup {n} {call} {setter}"),
             Cons::AccessorInstall { key, f, setter, .. } => {
@@ -278,7 +280,7 @@ impl Model {
             Cons::EnumChain { dst, of, .. } => format!("enumchain {n} {of} {dst}"),
             Cons::EnumLoad { dst, .. } => format!("enumload {n} {dst}"),
             Cons::ForInAcc { probe, .. } => format!("forinacc {n} {probe}"),
-            Cons::OwnDescAcc { dst, .. } => format!("owndescacc {n} {dst}"),
+            Cons::DescriptorKey { object, fields } => format!("descriptorkey {n} {object} {fields:?}"),
             Cons::ForInMeet { other, gate, .. } => format!("forinmeet {n} {other} {gate}"),
             Cons::IdxKey { obj, dst, .. } => format!("idxkey {n} {obj} {dst}"),
             Cons::ElemUndef { obj, key, dst } => format!("elemundef {n} {obj} {key} {dst}"),

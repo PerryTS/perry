@@ -257,6 +257,11 @@ pub(crate) fn closure_get_dynamic_prop_keyed(
         }
         let receiver = crate::object::field_get_set::accessor_receiver_override_take()
             .unwrap_or_else(|| crate::value::js_nanbox_pointer(ptr as i64));
+        #[cfg(feature = "native-host-objects")]
+        if crate::gc::host_active() {
+            let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver).bits() };
+            return f64::from_bits(value);
+        }
         return crate::closure::js_closure_call0(
             closure,
             crate::closure::JsThis::from_f64(receiver),
@@ -472,6 +477,11 @@ fn closure_proto_chain_get(
                     crate::object::field_get_set::accessor_receiver_override_take()
                         .unwrap_or_else(|| crate::value::js_nanbox_pointer(ptr as i64)),
                 );
+                #[cfg(feature = "native-host-objects")]
+                if crate::gc::host_active() {
+                    let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver.get_nanbox_f64()).bits() };
+                    return Some(f64::from_bits(value));
+                }
                 let getter_bits = clone_closure_rebind_this(acc.get, receiver.get_nanbox_f64());
                 let getter = (getter_bits & crate::value::POINTER_MASK)
                     as *const crate::closure::ClosureHeader;
@@ -521,6 +531,11 @@ fn closure_proto_chain_get(
         if let Some(acc) = crate::object::get_accessor_descriptor(proto_ptr, prop) {
             if acc.get == 0 {
                 return Some(f64::from_bits(crate::value::TAG_UNDEFINED));
+            }
+            #[cfg(feature = "native-host-objects")]
+            if crate::gc::host_active() {
+                let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver.get_nanbox_f64()).bits() };
+                return Some(f64::from_bits(value));
             }
             let getter_bits = clone_closure_rebind_this(acc.get, receiver.get_nanbox_f64());
             let getter =
@@ -604,6 +619,11 @@ pub(crate) fn function_prototype_inherited_get(
     // function as receiver.
     if let Some(acc) = crate::object::get_accessor_descriptor(proto_ptr, prop) {
         if acc.get != 0 {
+            #[cfg(feature = "native-host-objects")]
+            if crate::gc::host_active() {
+                let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver).bits() };
+                return Some(f64::from_bits(value));
+            }
             let getter =
                 (acc.get & crate::value::POINTER_MASK) as *const crate::closure::ClosureHeader;
             if !getter.is_null() {

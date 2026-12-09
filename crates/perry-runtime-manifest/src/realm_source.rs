@@ -12,6 +12,10 @@ mod birth;
 mod capture;
 #[path = "realm_capture_call.rs"]
 mod capture_call;
+#[path = "realm_stack.rs"]
+mod stack;
+pub use stack::compiler_table as stack_frame_table;
+
 #[path = "realm_colors.rs"]
 mod colors;
 #[path = "realm_derive.rs"]
@@ -46,6 +50,8 @@ mod record;
 mod symbols;
 #[path = "realm_throws.rs"]
 mod throws;
+#[path = "realm_builtin_loads.rs"]
+pub mod builtin_loads;
 #[path = "realm_global_reads.rs"]
 pub mod global_reads;
 #[path = "realm_typed_info.rs"]

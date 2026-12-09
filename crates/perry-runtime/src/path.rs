@@ -1020,229 +1020,78 @@ pub(crate) fn js_path_posix_to_namespaced_path_value(value: f64) -> f64 {
     string_value_to_namespaced_path(value, false)
 }
 
+/// The texts of the `matchesGlob` operands, `""` for a non-string. A lone surrogate
+/// (WTF-8 `ED A0..BF xx`) is spelled as a private-use character at the same offset in
+/// the first 2048-character block of U+E000..U+F7FF that neither operand uses: also one
+/// UTF-16 unit and in the same POSIX classes, and distinct from the operands' own text.
 #[cfg(feature = "regex-engine")]
-fn brace_alternation(pattern: &str, open: usize) -> Option<(usize, Vec<&str>)> {
-    let bytes = pattern.as_bytes();
-    let mut depth = 0usize;
-    let mut arm_start = open + 1;
-    let mut arms = Vec::new();
-    let mut saw_comma = false;
-    let mut i = open + 1;
-    while i < bytes.len() {
-        match bytes[i] as char {
-            '{' => depth += 1,
-            '}' if depth == 0 => {
-                if !saw_comma {
-                    return None;
-                }
-                arms.push(&pattern[arm_start..i]);
-                return Some((i, arms));
-            }
-            '}' => depth -= 1,
-            ',' if depth == 0 => {
-                saw_comma = true;
-                arms.push(&pattern[arm_start..i]);
-                arm_start = i + 1;
-            }
-            _ => {}
+unsafe fn glob_texts(path: *const StringHeader, pattern: *const StringHeader) -> (String, String) {
+    let bytes = |ptr: *const StringHeader| {
+        if crate::value::addr_class::try_read_string_header(ptr).is_none() {
+            Vec::new()
+        } else {
+            crate::regex::string_as_bytes(ptr).to_vec()
         }
-        i += 1;
-    }
-    None
-}
-
-#[cfg(feature = "regex-engine")]
-fn extglob_alternation(pattern: &str, open: usize) -> Option<(usize, char, Vec<&str>)> {
-    let bytes = pattern.as_bytes();
-    if open + 1 >= bytes.len() || bytes[open + 1] != b'(' {
-        return None;
-    }
-    let op = bytes[open] as char;
-    if !matches!(op, '@' | '+' | '?' | '*') {
-        return None;
-    }
-
-    let mut depth = 0usize;
-    let mut arm_start = open + 2;
-    let mut arms = Vec::new();
-    let mut i = open + 2;
-    while i < bytes.len() {
-        match bytes[i] as char {
-            '[' => {
-                i += 1;
-                while i < bytes.len() && bytes[i] as char != ']' {
-                    i += 1;
-                }
-            }
-            '(' => depth += 1,
-            ')' if depth == 0 => {
-                arms.push(&pattern[arm_start..i]);
-                return Some((i, op, arms));
-            }
-            ')' => depth -= 1,
-            '|' if depth == 0 => {
-                arms.push(&pattern[arm_start..i]);
-                arm_start = i + 1;
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    None
-}
-
-#[cfg(feature = "regex-engine")]
-fn push_regex_literal(c: char, out: &mut String) {
-    match c {
-        '.' | '+' | '(' | ')' | '|' | '^' | '$' | '}' | ']' | '\\' => {
-            out.push('\\');
-            out.push(c);
-        }
-        _ => out.push(c),
-    }
-}
-
-#[cfg(feature = "regex-engine")]
-fn push_glob_regex(pattern: &str, out: &mut String, win32: bool) {
-    let bytes = pattern.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let c = pattern[i..].chars().next().unwrap();
-        if matches!(c, '@' | '+' | '?' | '*') && i + 1 < bytes.len() && bytes[i + 1] == b'(' {
-            if let Some((close, op, arms)) = extglob_alternation(pattern, i) {
-                out.push_str("(?:");
-                for (idx, arm) in arms.iter().enumerate() {
-                    if idx > 0 {
-                        out.push('|');
-                    }
-                    push_glob_regex(arm, out, win32);
-                }
-                out.push(')');
-                match op {
-                    '+' => out.push('+'),
-                    '?' => out.push('?'),
-                    '*' => out.push('*'),
-                    _ => {}
-                }
-                i = close + 1;
-                continue;
+    };
+    let mut texts = [bytes(path), bytes(pattern)];
+    let used = |lead: u8, low: u8| {
+        texts.iter().any(|t| {
+            t.windows(2)
+                .any(|w| w[0] == lead && (low..low + 0x20).contains(&w[1]))
+        })
+    };
+    // shortcut: when the operands use all three blocks, a surrogate may equal their text.
+    let (lead, low) = [(0xEE, 0x80), (0xEE, 0xA0), (0xEF, 0x80)]
+        .into_iter()
+        .find(|&(lead, low)| !used(lead, low))
+        .unwrap_or((0xEE, 0x80));
+    let [path, pattern] = texts.each_mut().map(|t| {
+        for i in 1..t.len() {
+            if t[i - 1] == 0xED && t[i] >= 0xA0 {
+                t[i - 1] = lead;
+                t[i] = t[i] - 0xA0 + low;
             }
         }
-
-        match c {
-            '*' => {
-                if i + 1 < bytes.len() && bytes[i + 1] as char == '*' {
-                    let after = i + 2;
-                    let segment_start = i == 0 || bytes[i - 1] == b'/';
-                    let segment_end = after == bytes.len() || bytes[after] == b'/';
-                    if segment_start && segment_end {
-                        if after < bytes.len() && bytes[after] == b'/' {
-                            out.push_str(if win32 {
-                                r"(?:[^/\\]+[/\\])*"
-                            } else {
-                                "(?:[^/]+/)*"
-                            });
-                            i = after + 1;
-                        } else {
-                            out.push_str(".*");
-                            i = after;
-                        }
-                    } else {
-                        out.push_str(if win32 { r"[^/\\]*" } else { "[^/]*" });
-                        i += 2;
-                    }
-                    continue;
-                } else {
-                    out.push_str(if win32 { r"[^/\\]*" } else { "[^/]*" });
-                }
-            }
-            '?' => out.push_str(if win32 { r"[^/\\]" } else { "[^/]" }),
-            '/' if win32 => out.push_str(r"[/\\]"),
-            '[' => {
-                out.push('[');
-                i += 1;
-                while i < bytes.len() && bytes[i] as char != ']' {
-                    let ch = pattern[i..].chars().next().unwrap();
-                    if ch == '!' && out.ends_with('[') {
-                        out.push('^');
-                    } else {
-                        if ch == '/' && win32 {
-                            out.push_str(r"/\\");
-                        } else {
-                            out.push(ch);
-                        }
-                    }
-                    i += ch.len_utf8();
-                }
-                out.push(']');
-            }
-            '{' => {
-                if let Some((close, arms)) = brace_alternation(pattern, i) {
-                    out.push_str("(?:");
-                    for (idx, arm) in arms.iter().enumerate() {
-                        if idx > 0 {
-                            out.push('|');
-                        }
-                        push_glob_regex(arm, out, win32);
-                    }
-                    out.push(')');
-                    i = close;
-                } else {
-                    out.push('\\');
-                    out.push(c);
-                }
-            }
-            '.' | '+' | '(' | ')' | '|' | '^' | '$' | '}' | '\\' => push_regex_literal(c, out),
-            _ => push_regex_literal(c, out),
-        }
-        i += c.len_utf8();
-    }
+        String::from_utf8(std::mem::take(t)).unwrap_or_default()
+    });
+    (path, pattern)
 }
 
-/// Convert a glob pattern (`*`, `?`, `[abc]`, `{a,b}`, `**`, positive
-/// extglobs) into a regex anchored at both ends. Node's path matcher uses
-/// minimatch with `windowsPathsNoEscape`, so backslashes in the pattern are
-/// path separators, not escapes. `**` is a globstar only as a whole path
-/// segment; embedded `**` has ordinary `*` segment-wildcard behavior.
-#[cfg(feature = "regex-engine")]
-fn glob_to_regex(pattern: &str, win32: bool) -> String {
-    let mut out = String::from("^");
-    let normalized = pattern.replace('\\', "/");
-    push_glob_regex(&normalized, &mut out, win32);
-    // Keep an explicit subject-end condition for the complete path.
-    out.push_str(r"(?![\s\S])");
-    out
-}
-
+/// `matchesGlob` with each segment pattern compiled to a Perex program
+/// (`path/glob.rs` owns the algorithm). A non-string subject matches as `""`.
 #[cfg(feature = "regex-engine")]
 fn perex_path_matches_glob(
     path: *const StringHeader,
     pattern: *const StringHeader,
     win32: bool,
 ) -> Result<i32, crate::regex::perex_runtime::EngineError> {
-    use crate::regex::{perex_api as api, perex_glob::GlobProgram, perex_runtime::EngineError};
+    use crate::regex::{perex_glob::GlobProgram, perex_runtime::EngineError};
+    use perex::compiler::CompileError;
+    let (path, pattern) = unsafe { glob_texts(path, pattern) };
     let scope = crate::gc::RuntimeHandleScope::new();
-    let path = scope.root_string_ptr(path);
-    let pattern = scope.root_string_ptr(pattern);
-    if !path.with_const_ptr(|p| {
-        unsafe { crate::value::addr_class::try_read_string_header(p) }.is_some()
-    }) {
-        path.set_raw_const_ptr(api::caught(|| {
-            crate::string::js_string_from_bytes(b"".as_ptr(), 0)
-        })?);
-    }
-    let pattern = pattern
-        .with_const_ptr(|pattern| unsafe { string_from_header(pattern) })
-        .unwrap_or_default();
-    let source = glob_to_regex(&pattern, win32);
-    let program = match GlobProgram::new(&scope, &source) {
-        Ok(program) => program,
-        Err(EngineError::Compile(perex::compiler::CompileError::Syntax { .. })) => return Ok(0),
-        Err(error) => return Err(error),
+    // A segment that does not compile matches nothing, as minimatch's `$.` does.
+    let mut compile = |source: &str, unicode: bool| match GlobProgram::new_with_flags(
+        &scope,
+        source,
+        if unicode { "u" } else { "" },
+    ) {
+        Ok(program) => Ok(Some(program)),
+        Err(EngineError::Compile(CompileError::Syntax { .. })) => Ok(None),
+        Err(error) => Err(error),
     };
-    // Win32 separator equivalence lives in the generated character classes,
-    // so the original path remains rooted and is never slash-normalized/copied.
-    program.test_heap(path).map(i32::from)
+    let mut test = |program: &Option<GlobProgram<'_>>, segment: &str| match program {
+        Some(program) => program.is_match(segment),
+        None => Ok(false),
+    };
+    match glob::matches(&path, &pattern, win32, &mut compile, &mut test) {
+        Ok(answer) => Ok(i32::from(answer)),
+        Err(glob::GlobError::Engine(error)) => Err(error),
+        Err(glob::GlobError::PatternTooLong) => Err(EngineError::Type("pattern is too long")),
+        Err(glob::GlobError::TooLarge) => Err(EngineError::Compile(CompileError::Unsupported {
+            feature: "Invalid regular expression: Regular expression too large",
+            utf16_offset: 0,
+        })),
+    }
 }
 
 /// `path.matchesGlob(path, pattern)` — Node 22.5+ API. Returns whether the
@@ -1714,6 +1563,9 @@ pub extern "C" fn js_path_win32_relative(
 
 /// `path.join` over all of its arguments in one pass.
 pub(crate) mod join;
+
+#[cfg(feature = "regex-engine")]
+mod glob;
 
 /// NaN-boxed operand entry points (#7621) — see the child module's docs.
 pub mod value_args;

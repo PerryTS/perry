@@ -640,7 +640,6 @@ mod atoms;
     all(test, target_os = "windows")
 ))]
 use atoms::atom_bounds;
-#[cfg(test)]
 pub(crate) use atoms::image_atoms;
 pub use atoms::StaticAtom;
 pub(crate) use atoms::{atom_bytes, coloured_atoms, seed_static_atoms, shadow_name_descriptor};
@@ -762,11 +761,14 @@ unsafe fn alloc_layout_object_offering(
 }
 
 /// An arguments object (kinds 13/14) on `desc`: the layout's three named
-/// slots and the elements after them, `physical_slots` in all, every slot the
-/// hole, in one allocation. Can collect.
+/// slots and the elements after them, `physical_slots` in all, in one
+/// allocation. The slots are NOT initialized: the caller writes every one of
+/// them before its next collection point (the birth writes `length`,
+/// `callee`, @@iterator and each element exactly once). Can collect.
 ///
 /// # Safety
-/// `desc` is `runtime_layouts::ARGUMENTS` or `ARGUMENTS_STRICT`.
+/// `desc` is `runtime_layouts::ARGUMENTS` or `ARGUMENTS_STRICT`; the caller
+/// writes all `physical_slots` slots before anything can allocate.
 pub(crate) unsafe fn alloc_arguments_layout(
     desc: *const PerryLayoutDesc,
     physical_slots: usize,
@@ -775,7 +777,17 @@ pub(crate) unsafe fn alloc_arguments_layout(
         eprintln!("Perry internal error: arguments layout is not registered");
         std::process::abort();
     };
-    alloc_layout_object_sized(&*desc, LayoutWord(id), physical_slots)
+    let size = super::header::meta_form_alloc_bytes(physical_slots);
+    let obj =
+        crate::arena::arena_alloc_gc(size, 8, crate::gc::GC_TYPE_OBJECT).cast::<ObjectHeader>();
+    // No hole fill (`slots` 0): the caller initializes every slot.
+    finish_layout_object(
+        obj,
+        &*desc,
+        LayoutWord(id),
+        super::header::meta_form_alloc_bytes(0) as u32,
+        0,
+    )
 }
 
 /// Does `obj` still carry the exact birth layout of `desc`, with no overflow

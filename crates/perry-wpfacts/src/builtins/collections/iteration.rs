@@ -1,6 +1,6 @@
 //! Iteration: what iterating a value yields and the builtin iterators.
 
-use super::calls::cb_call;
+use super::calls::{cb_call, to_prim};
 use crate::builtins::*;
 
 /// The values iterating `v` yields, as `Gen::iterate` models them for
@@ -20,6 +20,7 @@ pub(in crate::builtins) fn iterate(m: &mut Model, call: CallId, v: NodeId) -> No
             (crate::summary::MK_ITERATE, step, 0),
             Some(this),
             CallSite {
+                ordered_spreads: Vec::new(),
                 first_arg_fixed: false,
                 spread_pos: None,
                 this: ThisArg::Node(this),
@@ -119,6 +120,79 @@ pub(in crate::builtins) fn entry_pairs(
     n
 }
 
+/// The protocol members of a CreateAsyncFromSyncIterator wrapper, as
+/// the runtime installs them (`async_from_sync_wrap_iterator`): one own
+/// closure per wrapper, which steps the sync iterator it captured, whatever
+/// `this` a call gives it.
+pub(crate) const ASYNC_FROM_SYNC_MEMBERS: [&str; 3] = [
+    "%AsyncFromSyncIteratorPrototype%.next",
+    "%AsyncFromSyncIteratorPrototype%.return",
+    "%AsyncFromSyncIteratorPrototype%.throw",
+];
+
+/// `dst` ⊇ member `name` of wrapper `t` read as a value (the `for await`
+/// close's GetMethod(iterator, "return")): the wrapper's own closure, a
+/// named native whose holder is `t` (`async_from_sync_call`). `false`:
+/// `t` is no wrapper or `name` no protocol member.
+pub(in crate::builtins) fn async_from_sync_member(
+    m: &mut Model,
+    t: Tok,
+    name: &str,
+    dst: NodeId,
+) -> bool {
+    if !async_from_sync(m, t) {
+        return false;
+    }
+    let Some(&identity) = ASYNC_FROM_SYNC_MEMBERS
+        .iter()
+        .find(|i| i.rsplit_once('.').is_some_and(|(_, k)| k == name))
+    else {
+        return false;
+    };
+    let f = m.tok(TokKind::BuiltinFn(Native::Member {
+        identity,
+        holder: Some(t),
+    }));
+    m.add_tok(dst, f);
+    true
+}
+
+/// A call of wrapper member `identity` (`ASYNC_FROM_SYNC_MEMBERS`) read off
+/// wrapper `holder`: the member's step on that wrapper (`iterator_method`).
+pub(in crate::builtins) fn async_from_sync_call(
+    m: &mut Model,
+    identity: &str,
+    holder: Tok,
+    call: CallId,
+) {
+    let name = identity.rsplit_once('.').map(|(_, k)| k);
+    if async_from_sync(m, holder) {
+        iterator_method(m, holder, name, call);
+    }
+}
+
+/// Is builtin iterator `t` a CreateAsyncFromSyncIterator wrapper
+/// (`members::ASYNC_FROM_SYNC_ITERATOR`)?
+fn async_from_sync(m: &Model, t: Tok) -> bool {
+    matches!(&m.toks[t as usize], TokKind::Obj(tm, _) if matches!(
+        &m.tmpls[*tm as usize].kind,
+        TmplKind::BObj { what, .. } if *what == members::ASYNC_FROM_SYNC_ITERATOR
+    ))
+}
+
+/// What a step of builtin iterator `t` returns for iterator result `r`: `r`
+/// itself, or for a CreateAsyncFromSyncIterator wrapper a promise settled
+/// with it (27.1.6.4 AsyncFromSyncIteratorContinue).
+fn settles_to(m: &mut Model, t: Tok, call: CallId, r: Tok) -> Tok {
+    if !async_from_sync(m, t) {
+        return r;
+    }
+    let p = site_tmpl(m, call, "Promise");
+    let pv = promise_value(m, p);
+    m.add_tok(pv, r);
+    p
+}
+
 /// Methods of a builtin iterator: `next()` gives `{ value, done }` over its
 /// values; `[Symbol.iterator]()` is itself; the iterator helpers run their
 /// callback on the values. Builtin iterators have no `return`/`throw`.
@@ -148,7 +222,22 @@ pub(in crate::builtins) fn iterator_method(
             let da = m.atom("done");
             let d = m.field(r, da);
             m.add_prim(d, prim::BOOL);
-            ret_tok(m, call, r);
+            let step = settles_to(m, t, call, r);
+            ret_tok(m, call, step);
+        }
+        // %AsyncFromSyncIteratorPrototype%.return / .throw (27.1.6.2.2-3):
+        // the sync iterator's own (`Gen::async_iterator_of` calls its
+        // `return`) settles a done result.
+        Some("return" | "throw") if async_from_sync(m, t) => {
+            let r = site_tmpl(m, call, "IterResult");
+            let va = m.atom("value");
+            let v = m.field(r, va);
+            m.add_prim(v, prim::UNDEF);
+            let da = m.atom("done");
+            let d = m.field(r, da);
+            m.add_prim(d, prim::BOOL);
+            let step = settles_to(m, t, call, r);
+            ret_tok(m, call, step);
         }
         Some("return" | "throw") => {}
         Some("toArray") => {
@@ -206,6 +295,24 @@ pub(in crate::builtins) fn iterator_method(
             m.edge(r, acc);
             m.edge(acc, c.ret);
         }
+        // `Iterator.prototype.join(separator)`, which the runtime installs
+        // (iterator_helpers `join`): a separator other than `undefined`
+        // and each yielded value other than `undefined` or `null` are made
+        // strings (ToString: ToPrimitive, where a program `toString` or
+        // `valueOf` runs); the result is a string. No operand is handed on.
+        Some("join") => {
+            to_prim(m, elems, "iterator join (element ToString)");
+            if let Some(&sep) = c.arg(0) {
+                to_prim(m, sep, "iterator join separator");
+            }
+            ret_prim(m, call, prim::STR);
+        }
+        // `Iterator.prototype.includes(search, skippedElements)`, which the
+        // runtime installs (iterator_helpers `includes`): each yielded value
+        // is compared with `search` by SameValueZero; `skippedElements` must
+        // be `undefined` or an integral number (a TypeError otherwise, no
+        // coercion). The result is a boolean. No operand is handed on.
+        Some("includes") => ret_prim(m, call, prim::BOOL),
         Some("hasOwnProperty") => ret_prim(m, call, prim::BOOL),
         Some(n) => undescribed_method(
             m,

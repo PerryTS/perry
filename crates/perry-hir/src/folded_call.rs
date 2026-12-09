@@ -241,6 +241,10 @@ pub fn native_static_fold(module: &str, method: &str) -> Option<(&'static str, &
         ("fetch", "static_json") => Some(("Response", "json")),
         ("fetch", "static_redirect") => Some(("Response", "redirect")),
         ("fetch", "static_error") => Some(("Response", "error")),
+        // `Buffer.allocUnsafeSlow(n)`, `Buffer.copyBytesFrom(view, ..)`
+        // (expr_call/native_module/buffer_statics.rs).
+        ("buffer", "allocUnsafeSlow") => Some(("Buffer", "allocUnsafeSlow")),
+        ("buffer", "copyBytesFrom") => Some(("Buffer", "copyBytesFrom")),
         _ => None,
     }
 }
@@ -257,6 +261,27 @@ pub fn native_static_fold(module: &str, method: &str) -> Option<(&'static str, &
 pub fn native_getter_fold(module: &str, method: &str) -> Option<&'static str> {
     match module {
         "fetch" => crate::lower::is_fetch_response_getter_name(method).then_some("Response"),
+        _ => None,
+    }
+}
+
+/// The realm class `C` when `NativeMethodCall { module, object: Some(recv),
+/// method: k, .. }` is the HIR's fold of the call `recv.k(..)` of the body
+/// method `C.prototype.k` on a value the HIR knows is an instance of `C`: a
+/// Response (`fetch(..)`, `new Response(..)`, a `Response` annotation) calls
+/// `res.arrayBuffer()`, `res.text()`, ... as `{ module: "fetch", method:
+/// "arrayBuffer" }`. Codegen calls the method's runtime body on the receiver
+/// (`perry-codegen lower_call/options/fetch.rs`, the Response arm: one runtime
+/// call per name below), whatever the program stored under the key, and
+/// wpfacts models the node as a call of the declared method
+/// `C.prototype.k` with the receiver as `this`.
+pub fn native_method_fold(module: &str, method: &str) -> Option<&'static str> {
+    match (module, method) {
+        (
+            "fetch",
+            "text" | "json" | "arrayBuffer" | "blob" | "bytes" | "formData" | "clone"
+            | "textStream",
+        ) => Some("Response"),
         _ => None,
     }
 }

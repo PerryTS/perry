@@ -749,8 +749,8 @@ pub extern "C" fn js_generator_create(
                 generator_function_prototype_of(owner as usize)
             });
             match proto {
-                Some(value) => classify_prototype(value, false),
-                None => Holder::Record(generator_prototype_bits(false)),
+                Some(value) => classify_prototype(owner_ptr(&owner), value, false),
+                None => Holder::Record(default_prototype_bits(owner_ptr(&owner), false)),
             }
         }
     };
@@ -825,9 +825,46 @@ pub(super) fn generator_prototype_bits(is_async: bool) -> u64 {
 /// the realm's `%GeneratorPrototype%`; an ordinary heap object is held by the
 /// record; any other object (a function, which the control reserves for the
 /// owner, or a non-heap object) is named by the shape.
-pub(super) fn classify_prototype(value: f64, is_async: bool) -> Holder {
+/// The owner's realm `%GeneratorPrototype%` / `%AsyncGeneratorPrototype%`:
+/// GetPrototypeFromConstructor's fallback for a non-object `prototype`. A
+/// native-host owner's creation realm supplies its own intrinsic; the
+/// per-agent stock tower is never wired to a host realm.
+pub(super) fn default_prototype_bits(
+    owner: *const crate::closure::ClosureHeader,
+    is_async: bool,
+) -> u64 {
+    #[cfg(feature = "native-host-objects")]
+    if !owner.is_null() {
+        let family = if is_async {
+            super::host_function_kind_intrinsics::ASYNC_GENERATOR_PROTOTYPE_FAMILY
+        } else {
+            super::host_function_kind_intrinsics::GENERATOR_PROTOTYPE_FAMILY
+        };
+        if let Some(proto) =
+            super::host_function_kind_intrinsics::realm_intrinsic(owner as usize, family)
+        {
+            return proto.to_bits();
+        }
+    }
+    #[cfg(not(feature = "native-host-objects"))]
+    let _ = owner;
+    generator_prototype_bits(is_async)
+}
+
+/// The rooted owner's current address (no collection may run while it is used).
+pub(super) fn owner_ptr(
+    owner: &crate::gc::RuntimeHandle<'_>,
+) -> *const crate::closure::ClosureHeader {
+    owner.with_const_ptr::<crate::closure::ClosureHeader, _>(|owner| owner)
+}
+
+pub(super) fn classify_prototype(
+    owner: *const crate::closure::ClosureHeader,
+    value: f64,
+    is_async: bool,
+) -> Holder {
     if !unsafe { crate::object::value_is_object_like(value) } {
-        return Holder::Record(generator_prototype_bits(is_async));
+        return Holder::Record(default_prototype_bits(owner, is_async));
     }
     let jv = JSValue::from_bits(value.to_bits());
     let ordinary = jv.is_pointer()
@@ -858,7 +895,7 @@ pub(super) unsafe fn birth_prototype_holder(
     }
     // The `prototype` slot holds the made (or assigned) value.
     if let Some(value) = crate::closure::props::prototype_slot_value(owner as usize) {
-        return classify_prototype(value, is_async);
+        return classify_prototype(owner, value, is_async);
     }
     if !crate::closure::props::has_store(owner as usize)
         && crate::closure::props::closure_has_generator_body(owner)
@@ -866,9 +903,9 @@ pub(super) unsafe fn birth_prototype_holder(
         return Holder::Record(crate::value::js_nanbox_pointer(owner as i64).to_bits());
     }
     match crate::closure::shape::closure_own_prototype_by_shape(owner) {
-        Some(Some(value)) => classify_prototype(value, is_async),
+        Some(Some(value)) => classify_prototype(owner, value, is_async),
         _ => match crate::closure::closure_get_own_dynamic_prop(owner as usize, "prototype") {
-            Some(value) => classify_prototype(value, is_async),
+            Some(value) => classify_prototype(owner, value, is_async),
             None => Holder::Materialize,
         },
     }

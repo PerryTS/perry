@@ -24,7 +24,7 @@ use std::cell::RefCell;
 
 pub(crate) mod operations;
 /// #7900: weak-to-strong READ barrier. See the module for the full argument.
-mod read_barrier;
+pub(crate) mod read_barrier;
 pub(crate) mod storage;
 pub use operations::{js_weakmap_delete, js_weakmap_get, js_weakmap_has, js_weakmap_set};
 pub(crate) mod sliced;

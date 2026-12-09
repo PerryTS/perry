@@ -197,72 +197,13 @@ impl Model {
                     self.own_names_of(t, dst);
                 }
             }
-            // R1: a for-in run's one key (`key_nodes`): the descriptor of
-            // that own property only (20.1.2.8, 10.1.5.1
-            // OrdinaryGetOwnProperty), the own-only read of `key`.
-            Cons::OwnDescValues { dst, key } if self.key_nodes.contains_key(&key) => {
-                let a = self.key_nodes[&key];
+            Cons::OwnDescriptor { key, fields: [value, get, set] } => {
+                let key = key.unwrap_or(Key::any());
                 if prim & prim::STR != 0 {
-                    self.prim_own_load(prim::STR, Key::Named(a), dst);
+                    self.prim_own_load(prim::STR, key, value);
                 }
                 for &t in toks {
-                    self.idx_own_load_tok(key, t, dst, 0, false);
-                }
-            }
-            Cons::OwnDescValues { dst, .. } => {
-                // A String's own properties: its characters and `length`.
-                if prim & prim::STR != 0 {
-                    self.add_prim(dst, prim::STR | prim::NUM);
-                }
-                for &t in toks {
-                    self.own_values_of(t, dst);
-                    let fun = matches!(
-                        self.toks[t as usize],
-                        TokKind::Func(..)
-                            | TokKind::ClassObj(_)
-                            | TokKind::Bound(_)
-                            | TokKind::BuiltinFn(_)
-                    );
-                    if fun {
-                        // `name` (a String) and `length` (a Number).
-                        self.add_prim(dst, prim::STR | prim::NUM);
-                    }
-                    // The own properties only (20.1.2.8 -> 10.1.5.1
-                    // OrdinaryGetOwnProperty), no [[Get]] up the chain:
-                    // neither an inherited value nor an accessor there
-                    // (`Function.prototype`'s `caller` / `arguments`, the
-                    // realm's `__proto__` getter) runs with `t` as `this`.
-                    // A function's own properties are `name`, `length`
-                    // (above) and its fields (a function's `prototype`, a
-                    // class's statics: the own fields a computed key reads);
-                    // a builtin namespace's and `Object.prototype`'s are
-                    // also the members the realm declares on it.
-                    if fun {
-                        let own = self.key_fields(t, Key::any());
-                        self.edge(own, dst);
-                    }
-                    // A host object the realm declares with every own
-                    // property (`console`) owns exactly those and the
-                    // program's fields (`own_values_of`): no read up its
-                    // chain (`Object.prototype`'s members are not its own).
-                    let declared = match self.toks[t as usize] {
-                        TokKind::Builtin(ns) => crate::builtins::realm_declares_own_props(ns),
-                        _ => false,
-                    };
-                    if !declared
-                        && matches!(self.toks[t as usize], TokKind::ObjectProto | TokKind::Builtin(_))
-                    {
-                        self.load_from(t, t, Key::any(), dst);
-                    }
-                    // A RegExp's own data property `lastIndex` (22.2.3.1
-                    // RegExpAlloc, a Number from birth; `regexp_last_index`)
-                    // and whatever the program stored there.
-                    let li = self.atom("lastIndex");
-                    if self.regexp_last_index(t, li) {
-                        self.add_prim(dst, prim::NUM);
-                        let f = self.field_r(t, li);
-                        self.edge(f, dst);
-                    }
+                    self.descriptor_holder(t, key, [value, get, set]);
                 }
             }
             Cons::Store {

@@ -438,3 +438,5 @@ fn an_interface_objects_prototype_is_its_declared_parent() {
         xx.receivers
     );
 }
+
+mod util_format;

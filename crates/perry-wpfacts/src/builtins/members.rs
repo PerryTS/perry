@@ -660,6 +660,11 @@ pub(crate) const SET_ITERATOR: &str = "SetIterator";
 /// `%StringIteratorPrototype%` (22.1.5.1), what `String.prototype[@@iterator]`
 /// (22.1.3.36) gives its iterator.
 pub(crate) const STRING_ITERATOR: &str = "StringIterator";
+/// `%AsyncFromSyncIteratorPrototype%` (27.1.6.2), the wrapper
+/// CreateAsyncFromSyncIterator (27.1.6.1) makes for a `for await` over a
+/// sync iterable (perry-runtime `async_from_sync_wrap_iterator`): `next`,
+/// `return` and `throw` settle promises of iterator results.
+pub(crate) const ASYNC_FROM_SYNC_ITERATOR: &str = "AsyncFromSyncIterator";
 
 /// The intrinsic prototype of builtin object kind `what` whose image members
 /// the runtime locks while it takes adds: `%MapIteratorPrototype%`,
@@ -695,7 +700,8 @@ pub(super) fn collection_iterator(what: &str) -> &'static str {
 pub(super) fn bobj_family(what: &str) -> Family {
     match what {
         "Map" | "Set" | "WeakMap" | "WeakSet" => Family::Collection,
-        ANY_ITERATOR | ARRAY_ITERATOR | MAP_ITERATOR | SET_ITERATOR | STRING_ITERATOR => {
+        ANY_ITERATOR | ARRAY_ITERATOR | MAP_ITERATOR | SET_ITERATOR | STRING_ITERATOR
+        | ASYNC_FROM_SYNC_ITERATOR => {
             Family::Iterator
         }
         "Promise" => Family::Promise,
@@ -1473,6 +1479,22 @@ pub(crate) fn host_runtime_reads(ns: BuiltinNs, key: Option<&str>) -> bool {
     })
 }
 
+/// The members of node module `module`'s namespace object perry-runtime
+/// reads by name at run time (`RUNTIME_NAMESPACE_READS`, derived by the
+/// realm table from the runtime's own by-name namespace reads, never written
+/// down; `*`: a key the extraction cannot name).
+pub(crate) fn namespace_runtime_reads(module: &str) -> Vec<&'static str> {
+    let module = module.strip_prefix("node:").unwrap_or(module);
+    perry_realm_table::RUNTIME_NAMESPACE_READS
+        .iter()
+        .filter(|&&(m, _)| {
+            let m = m.strip_prefix("node:").unwrap_or(m);
+            m.split('.').next() == module.split('.').next()
+        })
+        .map(|&(_, k)| k)
+        .collect()
+}
+
 /// The global object's own properties perry-runtime reads by name at run
 /// time (owner decision 2026-11-24, RTREAD): derived by the realm table
 /// from the runtime's own by-name reads (`RUNTIME_GLOBAL_READS`,
@@ -1909,4 +1931,28 @@ fn a_realm_born_object_reads_exactly_its_declared_chain() {
     ] {
         assert!(realm_born(what).is_none(), "{what}");
     }
+}
+
+/// RTOBJ25 S3: does perry-runtime read no member of the realm-born object
+/// `name` on its own? Derived by the realm table from the runtime's holds of
+/// that object (`RUNTIME_UNREAD_BIRTHS`, perry-runtime-manifest
+/// `realm_birth_holds`: its birth's slots and results, walked to every place
+/// they go), never written down. A birth the walk lists may also be the
+/// `prototype` static of a container `X` (`X.prototype`): the runtime reads
+/// that static on its own only where this model says a realm static is read
+/// (`realm_read_statics` of a namespace `X`; no static of a native function
+/// that is not one, the store rule of `Model::store` for builtin functions).
+pub(crate) fn runtime_unread_birth(name: &str) -> bool {
+    let Some(&(_, containers)) = perry_realm_table::RUNTIME_UNREAD_BIRTHS.iter().find(|(n, _)| *n == name) else {
+        return false;
+    };
+    containers.iter().all(|c| {
+        let Some(x) = c.strip_suffix(".prototype") else {
+            return false;
+        };
+        match super::ns_by_name(x) {
+            Some(ns) => ns_statics(ns).members.is_some() && !realm_read_statics(ns).contains(&"prototype"),
+            None => true,
+        }
+    })
 }

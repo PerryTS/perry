@@ -47,6 +47,29 @@ fn a_fixed_state_generator_contributes_its_iterator_result_layout() {
 }
 
 #[test]
+fn own_member_reads_vote_at_their_declared_storage_slots() {
+    let mut hir = HirModule::new("realm_members");
+    for key in ["hasOwnProperty", "apply", "bind", "call", "caller"] {
+        hir.init.push(Stmt::Expr(Expr::PropertyGet {
+            byte_end: 0,
+            byte_offset: 0,
+            object: Box::new(Expr::LocalGet(1)),
+            property: key.to_string(),
+        }));
+    }
+    let layouts = colouring(&[&hir]);
+    for (key, slot) in [
+        ("hasOwnProperty", 3),
+        ("apply", 5),
+        ("bind", 6),
+        ("call", 7),
+    ] {
+        assert_eq!(layouts.colored(key).map(|(_, slot)| slot), Some(slot));
+    }
+    assert!(layouts.colored("caller").is_none());
+}
+
+#[test]
 fn a_colour_tie_goes_to_the_key_more_layouts_hold() {
     // An enum object's members, each read once and held by one layout,
     // fill the budget; a key read as often but held by thirty layouts

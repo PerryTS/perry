@@ -72,6 +72,12 @@ unsafe fn inherits_iterator_prototype(value: f64) -> bool {
 /// `Iterator.prototype`, else a `%WrapForValidIteratorPrototype%` wrapper.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_iterator_from(value: f64) -> f64 {
+    // A native host realm's wrappers inherit its own
+    // %WrapForValidIteratorPrototype%.
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return crate::object::global_this::host_iterator_intrinsics::host_iterator_from(value);
+    }
     unsafe {
         let scope = RuntimeHandleScope::new();
         let iter = scope.root_nanbox_f64(flattenable_iterator(value, true));

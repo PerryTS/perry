@@ -70,8 +70,24 @@ pub(crate) fn populate_messaging_prototype(
         .get()
         .map_or_else(|| (), |run| run(builtin_name, proto, ctor))
 }
+static MESSAGE_LISTENERS_CHANGED: Hook<fn(*mut ObjectHeader)> = Hook::empty();
+/// An EventTarget's `message` listener list changed (a MessagePort refs/starts).
+pub(crate) fn message_listeners_changed(target: *mut ObjectHeader) {
+    if let Some(run) = MESSAGE_LISTENERS_CHANGED.get() {
+        run(target)
+    }
+}
+static NODE_EVENT_TARGET_PROTOTYPE: Hook<fn(usize) -> usize> = Hook::empty();
+/// `%NodeEventTarget.prototype%`, born under `EventTarget.prototype` (address).
+pub(crate) fn node_event_target_prototype(event_target_proto: usize) -> usize {
+    NODE_EVENT_TARGET_PROTOTYPE
+        .get()
+        .map_or(event_target_proto, |run| run(event_target_proto))
+}
 pub(crate) fn install() {
     crate::perry_install_once!({
+        MESSAGE_LISTENERS_CHANGED.set(crate::messaging::message_listeners_changed);
+        NODE_EVENT_TARGET_PROTOTYPE.set(crate::messaging::node_event_target_prototype);
         crate::messaging::install_root_tls_resolver();
         JS_BROADCAST_CHANNEL_CONSTRUCTOR_CALL_ERROR
             .set(crate::messaging::js_broadcast_channel_constructor_call_error);

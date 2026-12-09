@@ -760,7 +760,7 @@ fn date_to_locale_opts_intl(
     let secs = (epoch_ms as i64).div_euclid(1000);
     let frac_ms = epoch_ms - (secs as f64) * 1000.0;
     let shifted_ms = (secs + crate::date::zone_offset_seconds(&tz, secs)) as f64 * 1000.0 + frac_ms;
-    crate::intl::temporal_locale_string(shifted_ms, locale, opts, ctx)
+    crate::intl::temporal_locale_string_at(shifted_ms, locale, opts, ctx, Some((epoch_ms, &tz)))
 }
 
 extern "C" fn date_to_locale_string_opts(

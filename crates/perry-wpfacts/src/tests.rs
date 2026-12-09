@@ -12,6 +12,7 @@ mod annexb_known_accessor;
 mod annexb_method_value;
 mod annexb_own_accessor;
 mod any_key_builtin_read;
+mod anykey_writes;
 mod args_beside_rest;
 mod arguments_instances;
 mod arguments_object;
@@ -74,12 +75,15 @@ mod cjs_require;
 mod class_call_throws;
 mod class_capture_forwarding;
 mod class_lexical_binding;
+mod iterator_result_validate;
+mod for_await_values;
 mod class_statics;
 mod closed_marker_load;
 mod closed_methods;
 mod closed_world;
 mod closure_context;
 mod code_unit_lanes;
+mod collection_this;
 mod computed_delete_absent;
 pub(crate) mod computed_key_members;
 mod computed_method_key;
@@ -98,6 +102,7 @@ mod dead_dynamic_import;
 mod dead_fn;
 mod declared_effects;
 mod declared_getter_results;
+mod defkey_proto;
 mod default_params;
 mod define_through_unknown;
 mod destr;
@@ -124,6 +129,9 @@ mod procon8;
 mod procon4;
 mod procon4_emit;
 mod procon7;
+mod procon9;
+mod procon10;
+mod cryptornd1;
 mod dynamic_import_options;
 mod e20g2_self_store;
 mod globesc1;
@@ -185,6 +193,7 @@ mod held_lengths;
 mod hold_once;
 mod host_objects;
 mod host_surface;
+mod spread_global;
 mod hub_tokens;
 mod hub_wrap;
 mod decls;
@@ -212,6 +221,8 @@ mod interp_from_facts;
 mod iter_close;
 mod iter_realm_value;
 mod json_callbacks;
+mod json_replacer_operand;
+mod iterator_join_includes;
 mod json_object_proto_members;
 mod json_positions;
 mod json_protocol;
@@ -272,6 +283,7 @@ mod option_name_merge;
 mod outlined_body_narrowing;
 mod own_data_stops_chain;
 mod own_guarded_read;
+mod one_arm_assign;
 mod own_helper_guard;
 mod own_key_shadow;
 mod own_keys_loop;
@@ -317,6 +329,7 @@ mod raw1;
 mod reach_accessor;
 mod reach_proto_members;
 mod reach_thenable;
+mod reflect_value_call;
 mod realm_accessor_call;
 mod realm_chain_computed_key;
 mod realm_chain_members;
@@ -343,6 +356,7 @@ mod rest_positions;
 mod rest_shift;
 mod root4162;
 mod runtime_errors;
+mod solve_singletons;
 mod runtime_helpers;
 mod set_proto_result;
 mod shared_run_site;
@@ -467,6 +481,18 @@ fn mark_foreign(hir: &mut perry_hir::Module, relative: bool) {
         imp.is_native = true;
         imp.module_kind = perry_hir::ModuleKind::NativeRust;
     }
+}
+
+/// The object receivers of a read: `recv` tokens without the
+/// `undefined (TypeError)` arm. A read under a key the model cannot show
+/// present may read `undefined` (ECMA-262 10.1.8.1 OrdinaryGet: an absent
+/// key reads `undefined`; the model is flow-insensitive), and the member
+/// read on it throws: tests that pin the objects a read sees allow that arm.
+fn objects_of(v: &[String]) -> Vec<String> {
+    v.iter()
+        .filter(|r| r.as_str() != "undefined (TypeError)")
+        .cloned()
+        .collect()
 }
 
 fn tmpl<'a>(pf: &'a ProgramFacts, name: &str) -> &'a crate::TemplateFacts {
@@ -773,7 +799,9 @@ fn bounds_hold_during_generation() {
     }
     let full = facts(&src);
     assert!(!full.stats.aborted);
-    // A node bound (max_pts / 8) far below what generation creates.
+    // A node bound (max_pts / 8) far below what generation creates: the
+    // precise generation stops at it and the finite fallback (no size bound)
+    // solves the program instead; it does not abort.
     let bounded = facts_with(
         &src,
         FactsConfig {
@@ -781,14 +809,8 @@ fn bounds_hold_during_generation() {
             ..Default::default()
         },
     );
-    assert!(bounded.stats.aborted);
-    assert!(bounded.templates.is_empty() && bounded.sites.is_empty());
-    assert!(
-        bounded.stats.nodes * 2 < full.stats.nodes,
-        "generation went on past the bound: {} of {} nodes",
-        bounded.stats.nodes,
-        full.stats.nodes
-    );
+    assert!(!bounded.stats.aborted && bounded.stats.widened);
+    assert!(!bounded.templates.is_empty() && !bounded.sites.is_empty());
 }
 
 /// Re-binding a bound function (`f = f.bind(x)` in a loop) and calling or
@@ -1743,6 +1765,7 @@ mod host_stream_effects;
 mod native_fs_effects;
 mod native_fs_watch;
 mod native_module_ref;
+mod builtin_load_identity;
 mod native_process;
 mod native_util_types_effects;
 mod number_bigint_ns;
@@ -1782,6 +1805,7 @@ mod cover3;
 mod create_require_members;
 mod d1;
 mod d3accessor;
+mod keysym;
 mod date_then;
 mod elems1;
 mod env1;
@@ -1795,8 +1819,14 @@ mod getter_producer_slots;
 mod evteff;
 mod getter_result_decls;
 mod url_setter_decls;
+mod realm_ctor_value_new;
+mod deferred_class_parent;
+mod fetch_body_readers;
+mod diag_channel_model;
 mod given_proto_census;
 mod given_proto_members;
+mod global_define_accessor;
+mod buffer_callee;
 mod global_define_navigator;
 mod global_define_value_call;
 mod global_self_store;
@@ -1925,3 +1955,4 @@ mod symkey1;
 #[cfg(feature = "native-frontend-host")]
 mod native_language_apply;
 mod native_stdin_handle;
+mod static_field_self_new;

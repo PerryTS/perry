@@ -16,6 +16,7 @@ members = [
     "crates/perry-runtime-manifest",
     "crates/perry-abi",
     "crates/perry-runtime",
+    "crates/perry-intl-data",
     "crates/perry-ffi",
     "crates/perry-tls-session",
     "crates/perry-http-client",

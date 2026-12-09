@@ -48,7 +48,11 @@ impl<'a> Gen<'a> {
                     // init)`): a call of that static, whose declaration the
                     // solver runs.
                     let (owner, key) = perry_hir::folded_call::native_static_fold(module, method)?;
-                    crate::builtins::declared_static(&format!("{owner}.{key}")).map(|e| e.name)
+                    crate::builtins::declared_static(&format!("{owner}.{key}"))
+                        .map(|e| e.name)
+                        // A `Buffer` static the solver models by its token
+                        // (`builtins::BufferStatic`).
+                        .or_else(|| crate::builtins::buffer_folded_static(owner, key))
                 })
         })?;
         Some(self.m.tok(TokKind::BuiltinFn(Native::Member {
@@ -67,6 +71,25 @@ impl<'a> Gen<'a> {
     pub(crate) fn native_getter_callee(&mut self, module: &str, method: &str) -> Option<Tok> {
         let class = perry_hir::folded_call::native_getter_fold(module, method)?;
         let e = crate::builtins::declared_proto_getter(&format!("{class}.prototype.{method}.<get>"))?;
+        Some(self.m.tok(TokKind::BuiltinFn(Native::Member {
+            identity: e.name,
+            holder: None,
+        })))
+    }
+
+    /// The token of the method `C.prototype.k` when `NativeMethodCall {
+    /// module, object: Some(recv), method: k, .. }` is the HIR's fold of the
+    /// call `recv.k(..)` (`folded_call::native_method_fold`: `res.arrayBuffer()`
+    /// on a Response) and the runtime declares what a call of it does
+    /// (`builtins::declared_proto_method`, or `declared_receiver_method` when
+    /// the declaration names `this`: a Response body reader's rejection holds
+    /// the receiver's `bodyError`): a call of it with the receiver as `this`
+    /// runs that declaration.
+    pub(crate) fn native_method_callee(&mut self, module: &str, method: &str) -> Option<Tok> {
+        let class = perry_hir::folded_call::native_method_fold(module, method)?;
+        let identity = format!("{class}.prototype.{method}");
+        let e = crate::builtins::declared_proto_method(&identity)
+            .or_else(|| crate::builtins::declared_receiver_method(&identity))?;
         Some(self.m.tok(TokKind::BuiltinFn(Native::Member {
             identity: e.name,
             holder: None,

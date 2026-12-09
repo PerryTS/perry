@@ -1,0 +1,1 @@
+Reading an inherited method such as hasOwnProperty.call(obj, key) is 17-21% cheaper: the six literal, class and dynamic-object benchmark cells drop from 682-826 to 541-684 instructions per iteration (about 140 fewer), with no change in program output.

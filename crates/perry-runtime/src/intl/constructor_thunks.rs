@@ -3,6 +3,25 @@
 
 use super::*;
 
+/// A call of the `[[Construct]]`-only `Intl.<name>`: a TypeError without `new`.
+pub(super) fn construct_only_instance(
+    name: &str,
+    kind: &str,
+    closure: *const ClosureHeader,
+    rest: f64,
+) -> f64 {
+    let new_target = own_new_target(closure);
+    require_new_target(name, new_target);
+    make_instance_this(
+        closure,
+        crate::closure::JsThis::UNDEFINED,
+        new_target,
+        kind,
+        rest_arg(rest, 0),
+        rest_arg(rest, 1),
+    )
+}
+
 pub(crate) extern "C" fn number_format_constructor_thunk(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -11,6 +30,7 @@ pub(crate) extern "C" fn number_format_constructor_thunk(
     make_instance_this(
         closure,
         this,
+        own_new_target(closure),
         KIND_NUMBER,
         rest_arg(rest, 0),
         rest_arg(rest, 1),
@@ -25,6 +45,7 @@ pub(crate) extern "C" fn date_time_format_constructor_thunk(
     make_instance_this(
         closure,
         this,
+        own_new_target(closure),
         KIND_DATE_TIME,
         rest_arg(rest, 0),
         rest_arg(rest, 1),
@@ -36,7 +57,14 @@ pub(crate) extern "C" fn collator_constructor_thunk(
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    make_instance(closure, KIND_COLLATOR, rest_arg(rest, 0), rest_arg(rest, 1))
+    make_instance_this(
+        closure,
+        crate::closure::JsThis::UNDEFINED,
+        own_new_target(closure),
+        KIND_COLLATOR,
+        rest_arg(rest, 0),
+        rest_arg(rest, 1),
+    )
 }
 
 pub(crate) extern "C" fn segmenter_constructor_thunk(
@@ -44,13 +72,7 @@ pub(crate) extern "C" fn segmenter_constructor_thunk(
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    require_new_target("Segmenter");
-    make_instance(
-        closure,
-        KIND_SEGMENTER,
-        rest_arg(rest, 0),
-        rest_arg(rest, 1),
-    )
+    construct_only_instance("Segmenter", KIND_SEGMENTER, closure, rest)
 }
 
 pub(crate) extern "C" fn list_format_constructor_thunk(
@@ -58,13 +80,7 @@ pub(crate) extern "C" fn list_format_constructor_thunk(
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    require_new_target("ListFormat");
-    make_instance(
-        closure,
-        KIND_LIST_FORMAT,
-        rest_arg(rest, 0),
-        rest_arg(rest, 1),
-    )
+    construct_only_instance("ListFormat", KIND_LIST_FORMAT, closure, rest)
 }
 
 pub(crate) extern "C" fn relative_time_format_constructor_thunk(
@@ -72,13 +88,7 @@ pub(crate) extern "C" fn relative_time_format_constructor_thunk(
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    require_new_target("RelativeTimeFormat");
-    make_instance(
-        closure,
-        KIND_RELATIVE_TIME,
-        rest_arg(rest, 0),
-        rest_arg(rest, 1),
-    )
+    construct_only_instance("RelativeTimeFormat", KIND_RELATIVE_TIME, closure, rest)
 }
 
 pub(crate) extern "C" fn plural_rules_constructor_thunk(
@@ -86,11 +96,5 @@ pub(crate) extern "C" fn plural_rules_constructor_thunk(
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    require_new_target("PluralRules");
-    make_instance(
-        closure,
-        KIND_PLURAL_RULES,
-        rest_arg(rest, 0),
-        rest_arg(rest, 1),
-    )
+    construct_only_instance("PluralRules", KIND_PLURAL_RULES, closure, rest)
 }

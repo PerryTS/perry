@@ -1,5 +1,6 @@
 //! Body-derived own-test helpers: each assertion names the guarded value's
-//! `size` call site, so a prototype value leaking through the read fails it.
+//! `size` call site, so a prototype value leaking through the read fails it
+//! (the site unproven, or `builtin:Object` among its receivers).
 use super::*;
 
 const HELPER: &str = "function guard(map: any, key: any) { return h.call(map, key); }";
@@ -36,12 +37,17 @@ fn verdict_facts(pf: ProgramFacts, expected: bool) {
         "size must name one live site: {}",
         pf.dump_text()
     );
+    // The guard is recognised when the `constructor` read's prototype value
+    // (`Object`, off `Object.prototype`) never reaches the call. Where it
+    // does reach it, the site may still be decided per receiver kind
+    // (`PerKind`: `Object.size` is `undefined`, its TypeError arm), so the
+    // leak is that receiver, not only a `No` verdict.
+    let leaks = matches!(sites[0].verdict, Verdict::No(_))
+        || sites[0].receivers.iter().any(|r| r == "builtin:Object");
     assert_eq!(
-        !matches!(sites[0].verdict, Verdict::No(_)),
-        expected,
+        !leaks, expected,
         "size: {:?}; receivers={:?}",
-        sites[0].verdict,
-        sites[0].receivers
+        sites[0].verdict, sites[0].receivers
     );
 }
 
@@ -89,6 +95,7 @@ fn helper_summary_body_site_proven() {
         None,
         None,
         crate::Hold::Midway,
+        false,
         std::time::Instant::now(),
     );
     let get =
@@ -264,7 +271,11 @@ fn helper_parameter_reassigned_unproven() {
 fn helper_after_test_side_effect_unproven() {
     let pf = facts(&source("function guard(map: any, key: any) { const yes = h.call(map, key); delete map[key]; return yes; }",
         "total += guard(dict, k) ? dict[k].size() : 0;"));
-    let s: Vec<_> = pf.sites.iter().filter(|s| s.key == "size" && s.is_call).collect();
+    let s: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == "size" && s.is_call)
+        .collect();
     assert_eq!(s.len(), 1, "size must name one live site");
     assert!(
         s[0].receivers.iter().any(|r| r.contains("undefined")),

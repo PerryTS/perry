@@ -410,6 +410,10 @@ pub use crate::builtins::Family;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Native {
     Any,
+    /// The lazy getter closure allocated at a capture site.
+    StackGetter(CallId),
+    /// Permanent closure, indexed by its body in the derived frame table.
+    StackFrameMethod(usize),
     /// `holder`: for a closure native whose declaration reads its own
     /// internal slots (`islot(callee, self)`), the object whose
     /// declaration installed this value (one value per holder, as the
@@ -528,6 +532,10 @@ pub struct SiteBirth {
     /// The birth is the receiver of a one-argument `fill`
     /// (`new Array(k).fill(v)`, DESIGN-p4l1 §2.6): it holds no hole.
     pub hole_free: bool,
+    /// `new Array(x)` of an `x` that is never a Number (`Gen::new_builtin`,
+    /// ECMA-262 23.1.1.1 step 5): born with its one element at index 0, so
+    /// without a hole; its `len` is 1 with array lengths on.
+    pub one_elem: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -851,8 +859,18 @@ pub struct SpreadPosArgs {
     pub joined: NodeId,
 }
 
+/// One spread in the source argument list. A dense array literal supplies its
+/// ordered initializer nodes when its iterator is the intrinsic array iterator.
+#[derive(Clone, Debug)]
+pub struct SpreadOperand {
+    pub before: usize,
+    pub source: NodeId,
+    pub literal: Option<Vec<NodeId>>,
+}
+
 #[derive(Clone, Debug)]
 pub struct CallSite {
+    pub ordered_spreads: Vec<SpreadOperand>,
     pub this: ThisArg,
     pub args: Vec<NodeId>,
     /// Spread argument arrays: their elements may land in any parameter.
@@ -876,6 +894,14 @@ pub struct CallSite {
 }
 
 impl CallSite {
+    /// An explicit operand may move right when an earlier spread yields.
+    /// Synthesized lists without provenance admit every such shift.
+    pub fn has_shifted_args(&self) -> bool {
+        !self.args.is_empty() && !self.spread.is_empty() && self.spread_pos.is_none()
+            && (self.ordered_spreads.is_empty()
+                || self.ordered_spreads.iter().any(|op| op.before < self.args.len()))
+    }
+
     /// Argument position `i` as a builtin model reads it (ECMA-262 13.3.8.1
     /// ArgumentListEvaluation). Without a spread: `args[i]`. A call with a
     /// spread reaches a model only as its view (`Model::builtin_args_view`),
@@ -1052,6 +1078,8 @@ pub enum NativeMiss {
     /// An accessor descriptor query (the getter, or the setter if true)
     /// answered into this node.
     Lookup(NodeId, bool),
+    ShapedLookup(NodeId, bool, KeyShapeId),
+    OwnData(NodeId, Key),
     /// A method call with this receiver.
     Call(Tok, CallId),
     /// A program-owned global (`builtins::global_user_key`) read into the
@@ -1287,13 +1315,28 @@ pub enum Protocol {
     /// [[Get]] of every own value (own getters run), each serialized in
     /// turn; it calls nothing else (a function or a Proxy throws).
     Clone,
-    /// A runtime helper that reflects over the value or mixes protocols:
-    /// any key, and a function may be called back with anything.
+    /// A runtime helper that reflects over the value or mixes protocols
+    /// (a builtin method's argument, a typed-array source, a native
+    /// parent constructor's argument): runtime code, which looks up by name
+    /// only the keys some runtime protocol names (`runtime_keys`: the
+    /// runtime spells every name it looks up, 11-24 decision), and a
+    /// function handed to it may be called back with anything.
     Any,
+    /// The value is handed to PROGRAM code the model does not run at this
+    /// touch (the receiver of an accessor found on an unknown holder): that
+    /// code may look up and call any key on it, and a function may be
+    /// called back with anything. Where the model runs the code it is
+    /// handed to, the touch is `Any`: a `Reflect.get` receiver (the getters
+    /// and the Proxy get trap run with it as `this`/Receiver:
+    /// `Cons::SuperFrom`), a `JSON.stringify` replacer or space (the runtime
+    /// calls the replacer, which the touch itself models: a function is
+    /// called back with anything, `json_replacer_calls`; a replacer list is
+    /// read, its items ToString-ed).
+    Callback,
 }
 
 impl Protocol {
-    pub const ALL: [Protocol; 17] = [
+    pub const ALL: [Protocol; 18] = [
         Protocol::ToPrimitive,
         Protocol::Iterate,
         Protocol::IterNext,
@@ -1311,6 +1354,7 @@ impl Protocol {
         Protocol::ShallowInspect,
         Protocol::Clone,
         Protocol::Any,
+        Protocol::Callback,
     ];
 
     /// Every key a protocol the runtime runs on a value looks up and calls,
@@ -1355,7 +1399,7 @@ impl Protocol {
             | Protocol::OwnKeys
             | Protocol::InspectTarget(_)
             | Protocol::Clone => &[],
-            Protocol::Any => return None,
+            Protocol::Any | Protocol::Callback => return None,
         })
     }
 
@@ -1440,7 +1484,8 @@ impl Protocol {
             | Protocol::AsyncIterNext
             | Protocol::AsyncIterResult
             | Protocol::BufferFrom
-            | Protocol::Any => MARK_TOUCH,
+            | Protocol::Any
+            | Protocol::Callback => MARK_TOUCH,
         }
     }
 
@@ -1471,6 +1516,7 @@ impl Protocol {
             Protocol::InspectShown(at) => Some(Protocol::InspectShown(at)),
             Protocol::ShallowInspect => Some(Protocol::ShallowInspect),
             Protocol::Any => Some(Protocol::Any),
+            Protocol::Callback => Some(Protocol::Callback),
             Protocol::ToPrimitive
             | Protocol::IterResult
             | Protocol::AsyncIterResult
@@ -1516,6 +1562,7 @@ impl Protocol {
             Protocol::ShallowInspect => "shallowinspect",
             Protocol::Clone => "clone",
             Protocol::Any => "any",
+            Protocol::Callback => "callback",
         }
     }
 }
@@ -1537,6 +1584,9 @@ pub const DESCRIPTOR_KEYS: [&str; 6] = [
 pub const WK_TO_PRIMITIVE: &str = "@@__perry_wk_toPrimitive";
 pub const WK_HAS_INSTANCE: &str = "@@__perry_wk_hasInstance";
 pub const WK_TO_STRING_TAG: &str = "@@__perry_wk_toStringTag";
+/// The ordered lookups of ToPrimitive followed by Object.prototype.toString.
+/// ObjTagProbe uses each position to interpret its result.
+pub(crate) const OBJECT_TAG_KEYS: [&str; 4] = [WK_TO_PRIMITIVE, "toString", "valueOf", WK_TO_STRING_TAG];
 /// A class's `[util.inspect.custom]()` as HIR names it (perry-hir
 /// lower_decl/class_members.rs); the formatter calls it by that name
 /// (`class_method_slot_target`, perry-runtime builtins/formatting.rs).
@@ -1809,6 +1859,19 @@ pub struct FnJoined {
     pub keys: Vec<(Atom, NodeId)>,
     pub any: Option<NodeId>,
 }
+
+/// NATIVE-RUN (CASCADE3): which model a widened builtin run is, for its
+/// shared nodes (`Model::native_site_key`): the builtin function or
+/// namespace dispatched at the call (`NO_RUN` when the run names none),
+/// and its receiver when that is a runtime object (`Object.prototype`, a
+/// builtin prototype or namespace; `NO_RUN` for any other receiver). Two
+/// models dispatched at one call never share a node: each attaches its
+/// own rules to its own nodes. A runtime object's run shares none with a
+/// program object's: an effect a model decides for one receiver (an exact
+/// key on a runtime object, CASCADE F2) is never applied to the other's
+/// values. Runtime objects are finitely many, so the nodes stay finite.
+pub type NativeRun = (Tok, Tok);
+pub const NO_RUN: Tok = u32::MAX;
 
 #[derive(Default)]
 pub struct Model {
@@ -2279,6 +2342,7 @@ pub struct Model {
     pub arr_len: FxHashMap<Tok, NodeId>,
     /// The birth length of an array literal template (`solve::arr_len`).
     pub arr_birth_len: FxHashMap<TmplId, i64>,
+    pub literal_width: FxHashMap<TmplId, i64>,
     /// Array tokens written after their birth (`Model::arr_written`).
     pub arr_stored: crate::pts::FxHashSet<Tok>,
     /// The elements of an array literal template whose elements may all be
@@ -2344,6 +2408,8 @@ pub struct Model {
     /// a hole (`hole`, `mark_hole`): its iteration never yields the
     /// `undefined` of one, a wrong claim the read's witness must catch.
     pub no_hole_sabotage: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=nochan`: no rule CHAN.
+    pub chan_sabotage: bool,
     /// `(site, holder, lo, hi)` index intervals already judged.
     pub len_index_done: crate::pts::FxHashSet<(SiteId, NodeId, i64, i64)>,
     /// `(call, specifier value)` a computed `require` already resolved
@@ -2471,6 +2537,9 @@ pub struct Model {
     pub chain_done: crate::pts::FxHashSet<(NodeId, Tok, Key, ChainAct)>,
     /// (value node, `ProtoNode`) pairs a `ProtoGiven` watches.
     pub given_proto: crate::pts::FxHashSet<(NodeId, NodeId)>,
+    /// `proto_objects`: the filtered node of each given node, one per
+    /// `given` (a prototype change re-run per receiver token reuses it).
+    pub proto_objects_of: FxHashMap<NodeId, NodeId>,
     pub implicit_done: crate::pts::FxHashMap<(Tok, Protocol), NodeId>,
     /// Rule R2: the inspect depth limit a console call with default options
     /// may run under (0: the default, 2). The runtime's limit holds for the
@@ -2557,6 +2626,10 @@ pub struct Model {
     /// Accessor groups: (holder, key or Any) → the shared nodes every
     /// lookup that reaches the holder's accessors uses (`AccGroup`).
     pub acc_groups: FxHashMap<(Tok, Key), AccGroup>,
+    /// Finite fallback: the one call of a non-function accessor value per
+    /// (value, setter), joined by every group it hangs off
+    /// (`group_call`): receiver, stored value, result and throw region.
+    pub fallback_group_calls: FxHashMap<(Tok, bool), (NodeId, NodeId, NodeId, NodeId)>,
     /// Reused token buffers (no allocation per rule application).
     pub bufs: Vec<Vec<Tok>>,
     /// The solve's interned points-to sets (`crate::pts::SetTable`).
@@ -2578,6 +2651,11 @@ pub struct Model {
     /// The escape reasons a builtin contract states (`Model::contract_reason`):
     /// their holder writes a handed value only as that contract says.
     pub contract_reasons: crate::pts::FxHashSet<u32>,
+    /// The escape reasons of a hand-off that reaches code only when foreign
+    /// code runs (`Model::foreign_only_reason`): unknown code holding the
+    /// realm may have replaced the member called. Without foreign code such
+    /// an escape hands the value to no one.
+    pub foreign_only_reasons: crate::pts::FxHashSet<u32>,
     /// The escaped tokens such code holds (`escaped_beside_top`): unknown
     /// code may write any key of them, so beside ⊤ they are that ⊤.
     pub esc_writer_bits: Vec<u64>,
@@ -2669,6 +2747,11 @@ pub struct Model {
     /// Gen: (class, key) of each rule 3 store statement.
     pub proto_first_keys: crate::pts::FxHashSet<(TmplId, Atom)>,
     pub present_seen: crate::pts::FxHashSet<(TmplId, Atom, NodeId)>,
+    /// Rule CHAN: the destinations of internal-slot reads a declared
+    /// callback is handed (`calls(.., args = [islot(..)])`,
+    /// `effects::Run::channel`): such a read never reads an absent slot's
+    /// `undefined` (`load_from`).
+    pub channel_reads: crate::pts::FxHashSet<NodeId>,
     /// The `Cons::Defined` node a present read's chain flows through, by
     /// the read's destination.
     pub defined_via: FxHashMap<NodeId, NodeId>,
@@ -2951,12 +3034,16 @@ pub struct Model {
     pub cur_native_call: Option<CallId>,
     /// NATIVE-SITE: the builtin model run in progress past the work bound
     /// (`Model::with_native`): its call, and how many nodes it made so far
-    /// at each code position under `builtins/`.
-    pub native_site: Option<(CallId, FxHashMap<(&'static str, u32, u32), u32>)>,
+    /// at each (model run, code position under `builtins/`).
+    pub native_site: Option<(CallId, FxHashMap<(NativeRun, &'static str, u32, u32), u32>)>,
     /// NATIVE-SITE: the node the first widened run of a builtin model at a
-    /// call made at (code position, ordinal); the runs of later receivers
-    /// at the call make no node there, they join it.
-    pub native_site_nodes: FxHashMap<(CallId, &'static str, u32, u32, u32), NodeId>,
+    /// call made at (model run, code position, ordinal); the runs of later
+    /// receivers of the same model at the call make no node there, they
+    /// join it.
+    pub native_site_nodes: FxHashMap<(CallId, NativeRun, &'static str, u32, u32, u32), NodeId>,
+    /// The native calls being dispatched (`Model::native_frame`), innermost
+    /// last: (call, the builtin function or namespace run, its receiver).
+    pub native_callees: Vec<(CallId, Tok, Option<Tok>)>,
     /// The class objects unknown code can reach (escaped): a `Reflect.construct`
     /// whose target may be unknown constructs each of them (`Cons::ReflectNew` here).
     pub escaped_classes: NodeId,
@@ -3011,7 +3098,7 @@ pub struct Model {
     pub interp_free: bool,
     /// The bound value per (birth site, root target, whether the target is
     /// itself a bound value).
-    pub bound_index: FxHashMap<(CallId, Tok, bool), u32>,
+    pub bound_index: FxHashMap<(CallId, Tok, bool, usize, bool), u32>,
     /// PROXY2: the Proxy objects, one per birth context of a `new Proxy`.
     pub proxies: Vec<crate::solve::proxy::ProxyRec>,
     pub proxy_index: FxHashMap<CallId, u32>,
@@ -3042,13 +3129,19 @@ pub struct Model {
     /// A call with spread arguments -> the call a builtin model reads
     /// (`Model::builtin_args_view`); a view maps to itself.
     pub spread_view: FxHashMap<CallId, CallId>,
+    pub spread_view_source: FxHashMap<CallId, CallId>,
+    pub argument_projections: FxHashMap<(CallId, usize, bool), NodeId>,
+    pub argument_guards: std::collections::BTreeMap<(CallId, usize, bool), Option<Vec<usize>>>,
+    pub bound_literal_guards: std::collections::BTreeMap<(CallId, Tok), Option<Vec<usize>>>,
+    pub bound_spread_reads: FxHashMap<(NodeId, u32), NodeId>,
+    pub bound_list_spread: FxHashMap<u32, NodeId>,
     /// A spread source node -> the one node holding its elements
     /// (`Model::spread_elems_of`).
     pub spread_elems: FxHashMap<NodeId, NodeId>,
     /// An Annex B define call (`annexb_define`) -> its holder node per
     /// (own receiver, setter): every receiver of the call that defines the
     /// same way is a token of that one node.
-    pub annexb_holders: FxHashMap<(CallId, bool, bool), NodeId>,
+    pub annexb_holders: FxHashMap<(CallId, u8, bool), NodeId>,
     /// The rules attached to each node (`cons_untagged`): a node's rules
     /// are a set; the value is the rule's index in the node's list.
     pub cons_seen: crate::pts::FxHashMap<(NodeId, Cons), u32>,
@@ -3098,6 +3191,7 @@ pub struct Model {
     /// function value, by source: the any-key node each copies into. A
     /// native minted later that may denote the source joins them
     /// (`builtin_token_created`).
+    pub native_descriptor_uses: FxHashMap<Tok, Vec<(Key, [NodeId; 3])>>,
     pub own_copies: FxHashMap<Tok, Vec<NodeId>>,
     /// An accessor was installed on `Object.prototype` while solving: every
     /// lookup in the program may run it. Kills every fact (derive).
@@ -3373,6 +3467,12 @@ pub struct Model {
     /// HOSTSURF: each provider pool's node and each birth's tokens
     /// (`host::effects`), made on first use.
     pub host_pools: Vec<(&'static str, NodeId)>,
+    /// `interned(family, ..)`: the one object of each constant key
+    /// (`None`: every other key's shared object), and each family's node,
+    /// which holds every object of the family (a key no constant names may
+    /// equal any of them at run time).
+    pub interned: FxHashMap<(String, Option<Atom>), Tok>,
+    pub interned_all: FxHashMap<String, NodeId>,
     pub host_births: Vec<(&'static str, Vec<Tok>)>,
     /// What `require.cache` / `require.extensions` / `require.main` are at
     /// run time: the support module's cache and the extensions the runtime
@@ -3438,6 +3538,12 @@ pub struct Model {
     /// any-key stores' `prototype` holds (perry-runtime navigator.rs:119
     /// reads the live `Navigator` at the first `navigator` read).
     pub global_any_nav: bool,
+    /// The realm `Error` a failed runtime operation throws
+    /// (`Model::runtime_error`): one object for the program.
+    pub runtime_err: Option<Tok>,
+    /// The callee node of `Error.prepareStackTrace` a stack getter calls
+    /// (`builtins::stack::stack_hook`): one for the program.
+    pub stack_hook: Option<NodeId>,
     /// G2 off: a native the model does not follow reads a global by name
     /// (a text-encoding stream's `.constructor`, class_meta): the any-key
     /// stores take the realm sink again (`global_any_stores` replayed).
@@ -3460,6 +3566,18 @@ pub struct Model {
     /// GLOBK3: the defines already taken onto the global object, by
     /// `DefineAny::id`.
     pub global_def_done: crate::pts::FxHashSet<(NodeId, NodeId)>,
+    /// Rule KEY-SYM (defines): the Symbol-only-key defines already taken
+    /// onto the global object (`define_global_sym`), by `DefineAny::id`.
+    /// Direct finite-name alternatives already given their accessor constraint.
+    pub global_named_accessor_done: crate::pts::FxHashSet<((NodeId, NodeId), Atom)>,
+    /// Callable [[Get]] and [[Set]] alternatives installed on the global
+    /// object under the any-Symbol shape, shared by its two token aliases.
+    pub symbol_descriptors: crate::pts::FxHashMap<Tok, (NodeId, NodeId)>,
+    /// Accesses that can reach that shape, including accesses preceding
+    /// installation in worklist order. Replayed on the first install.
+    pub symbol_uses: crate::pts::FxHashMap<Tok, crate::pts::FxHashSet<(Tok, ChainAct)>>,
+    pub ordinary_def_holders: crate::pts::FxHashMap<((NodeId, NodeId), Tok, Key), NodeId>,
+    pub global_sym_def_done: crate::pts::FxHashSet<(NodeId, NodeId)>,
     /// E5 exact key set: per computed-key define on the global object
     /// (`DefineAny::id`), the node its `get` call returns into
     /// (`Model::define_global_keys`).
@@ -3472,7 +3590,9 @@ pub struct Model {
     pub define_any_old: crate::pts::FxHashMap<(NodeId, NodeId), NodeId>,
     /// PROCON4: the receiver node of a computed-key data define on a host
     /// object whose own properties the realm declares, by `DefineAny::id`.
-    pub define_any_host: crate::pts::FxHashMap<(NodeId, NodeId), NodeId>,
+    /// One per key: `Some(key)` for each String constant of a key of
+    /// finitely many, `None` the any-key store.
+    pub define_any_host: crate::pts::FxHashMap<((NodeId, NodeId), Option<Atom>), NodeId>,
     /// ToPropertyKey (7.1.19): the result node of ToPrimitive on a token
     /// (`implicit`); a computed key's object value stores under what its
     /// ToPrimitive returns (`Cons::StoreIndexed` on that node).
@@ -3578,11 +3698,13 @@ pub struct Model {
     /// make a new calling context runs the function's shared instance
     /// (`Model::bind_layout`), so the solve reaches a coarser fixpoint.
     pub widened: bool,
-    /// The bound widens instead of aborting (whole program only: a unit
-    /// past its bound publishes nothing, `compute_act`).
-    pub widen: bool,
-    /// The widened solve passed `WIDENED_WORK` times the bound: it
-    /// stopped and claims nothing (`Model::past_work_bound`).
+    /// Selected before generation on a fresh fallback solve. A generated
+    /// string uses an unrestricted key, including a class's own prototype.
+    pub finite_fallback: bool,
+    /// Finite fallback: the longest explicit argument list of a program
+    /// call (`Model::finite_call_list`), computed at the first made call.
+    pub finite_arity: Option<usize>,
+    /// Legacy report field. A fallback fixed point has no second work bound.
     pub widened_stop: bool,
     pub pops: u64,
     /// Calls/`new` of a ⊤ callee: with the interpreter linked, one could be
@@ -4146,6 +4268,7 @@ mod key_shape;
 #[path = "model/operations.rs"]
 mod operations;
 pub use key_shape::KeyShape;
+pub(crate) use key_shape::SF_PREFIX;
 pub(crate) use operations::why_act;
 
 /// A property key as one whitespace-free token for the dump and the

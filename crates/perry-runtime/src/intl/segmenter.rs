@@ -42,7 +42,13 @@ pub(super) fn next_grapheme_boundary(text: &str, from: usize) -> Option<usize> {
 fn segment_bounds_impl<'a>(granularity: &str, input: &'a str) -> Vec<&'a str> {
     use unicode_segmentation::UnicodeSegmentation;
     match granularity {
-        "word" => input.split_word_bounds().collect(),
+        "word" => {
+            let bounds: Vec<&str> = input.split_word_bounds().collect();
+            // ICU's dictionary engines (CJK, Thai, Lao, Khmer, Burmese), #26.
+            #[cfg(feature = "intl-full-data")]
+            let bounds = super::segmenter_dict::refine_word_bounds(input, bounds);
+            bounds
+        }
         "sentence" => input.split_sentence_bounds().collect(),
         // "grapheme" (default): extended grapheme clusters (emoji ZWJ
         // sequences, combining marks, regional-indicator flags).
@@ -358,7 +364,7 @@ pub(crate) fn build_segments(granularity: &str, value: f64) -> f64 {
         install_function(
             segments,
             "containing",
-            crate::fn_info!(segmenter_containing_thunk, 1; with_declared(1)),
+            crate::fn_info!(export crate::intl::segmenter::segmenter_containing_thunk, 1; with_declared(1)),
             1,
         )
     });
@@ -374,7 +380,7 @@ fn install_segments_iterator(segments: &crate::gc::RuntimeHandle<'_>) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let symbol = scope.root_raw_mut_ptr(symbol);
     let closure = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
-        crate::fn_info!(segments_iterator_thunk, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::segmenter::segments_iterator_thunk, 0; with_declared(0)),
         0,
     ));
     if closure.with_mut_ptr(|closure: *mut ClosureHeader| closure.is_null()) {

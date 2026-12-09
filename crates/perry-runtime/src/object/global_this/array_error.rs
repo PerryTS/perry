@@ -1354,8 +1354,7 @@ mod slice_typed_receiver_tests {
     }
 }
 
-/// The native call boundary enters the actual target creation realm. Reuse
-/// main's CreateListFromArrayLike and callable check before its getters.
+/// Check callability before CreateListFromArrayLike can run getters.
 #[cfg(feature = "native-host-objects")]
 pub(crate) unsafe fn native_function_proto_intrinsic(
     target: f64,
@@ -1380,14 +1379,9 @@ pub(crate) unsafe fn native_function_proto_intrinsic(
         input.get(1..).unwrap_or(&[]).to_vec()
     };
     let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
-    Some(
-        match crate::object::host_global::invoke_function(
-            target.get_nanbox_f64(),
-            receiver.get_nanbox_f64(),
-            &list,
-        ) {
-            Ok(value) => value,
-            Err(reason) => crate::exception::throw_open(reason),
-        },
-    )
+    Some(crate::object::host_global::call_function(
+        target.get_nanbox_f64(),
+        receiver.get_nanbox_f64(),
+        &list,
+    ))
 }

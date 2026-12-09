@@ -1,0 +1,1 @@
+A program built with a native host heap now gives a base class its realm's `Function.prototype`: `Object.getPrototypeOf(class D {})` was null there, so a class value (and every class extending it) found no `hasOwnProperty`, `call`, `apply` or `bind`, and `this.hasOwnProperty(k)` in a static method threw "value is not a function".

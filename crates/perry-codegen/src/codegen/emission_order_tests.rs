@@ -106,6 +106,7 @@ fn ir_opts() -> CompileOptions {
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
         imported_func_synthetic_arguments: std::collections::HashSet::new(),
+        imported_func_rest_and_arguments: std::collections::HashSet::new(),
         imported_func_return_types: std::collections::HashMap::new(),
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
@@ -961,4 +962,38 @@ fn comdat_function_names_reference_images_without_local_aliases() {
     );
     let info = llvm.lines().find(|line| line.contains("$info =") && line.contains("ptrtoint (ptr getelementptr (i8, ptr getelementptr (i8, ptr @perry_image_literal_")).expect("function info name points directly at its COMDAT image");
     assert!(info.contains("i64 20)"));
+}
+
+/// MEM2 PR-M: image literals follow the image lifetime too. A permanent image
+/// (executable, staticlib) names its literals as image strings and registers
+/// none of them per agent: the runtime atom table is born holding every image
+/// string, so a host that creates the same names before the module starts
+/// still finds the image as their atom. An image that can go away (dylib,
+/// `--unloadable-image` staticlib) has no image literals: its pool literals
+/// are the agent atoms `js_string_pool_atom` finds or makes.
+#[test]
+fn image_literals_follow_image_lifetime() {
+    let module = closure_display_module();
+    for (output, unloadable) in [
+        ("executable", false),
+        ("staticlib", false),
+        ("dylib", false),
+        ("staticlib", true),
+    ] {
+        let ir = ir_for_image(&module, output, unloadable);
+        let what = format!("{output} unloadable={unloadable}");
+        let permanent = CompileOptions::image_is_permanent(output, unloadable);
+        assert_eq!(
+            ir.contains("@perry_image_literal_0_6e616d653030 = weak_odr constant"),
+            permanent,
+            "{what}: image literal of the display name"
+        );
+        assert_eq!(
+            ir.contains("@perry_key_0_6e616d653030 = weak_odr global ptr getelementptr (i8, ptr @perry_image_literal_0_6e616d653030, i64 8), section \"perry_keys\""),
+            permanent,
+            "{what}: key record of the display name"
+        );
+        assert!(!ir.contains("perry_property_atoms_"), "{what}");
+        assert!(!ir.contains("@js_string_register_property_atoms"), "{what}");
+    }
 }

@@ -300,7 +300,7 @@ pub extern "C" fn js_string_to_locale_upper_case(
 /// Ordering stays locale-neutral otherwise (full ICU deferred, #5906).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_resolve_collator_args(locales: f64, options: f64) -> i32 {
-    crate::intl::resolve_locale_compare(locales, options) as i32
+    crate::intl::resolve_locale_compare(locales, options)
 }
 
 // `#[used]` keepalive anchors: these `#[unsafe(no_mangle)]` entry points are reached

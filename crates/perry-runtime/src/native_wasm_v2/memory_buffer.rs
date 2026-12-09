@@ -79,16 +79,16 @@ extern "C" fn refresh_buffer(closure: *const ClosureHeader, _this: JsThis) -> f6
         }
         let previous = scope.root_nanbox_f64(surface::buffer(memory.get_nanbox_f64()));
         if previous.get_nanbox_u64() != crate::value::TAG_UNDEFINED {
-            crate::buffer::external::wasm_memory_buffer_detach(
+            crate::buffer::wasm_memory::wasm_memory_buffer_detach(
                 (previous.get_nanbox_u64() & crate::value::POINTER_MASK) as usize,
             )
         }
-        let buffer = crate::buffer::external::wasm_memory_buffer(
+        let buffer = crate::buffer::wasm_memory::wasm_memory_buffer(
             lease.0.data,
             lease.0.length,
             lease.0.lease,
             ffi::perry_wasm_host_memory_lease_drop_v2,
-            cell.get_raw_mut_ptr::<crate::native_handle::NativeHandleHeader>() as usize,
+            cell.get_raw_mut_ptr(),
         );
         if buffer.is_null() {
             drop(lease);

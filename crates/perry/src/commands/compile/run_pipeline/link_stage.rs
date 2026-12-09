@@ -349,6 +349,23 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     asset_manifest::write(&ctx, &embedded_assets, format)?;
 
     if args.no_link {
+        // A staticlib module entry references the embedded-assets anchor, so
+        // the object defining it is emitted beside the other program objects
+        // (the linked path emits it below).
+        if args.output_type == "staticlib" {
+            embedded_assets::link_object(
+                &args,
+                &bunfs_text_modules,
+                &ctx,
+                &embedded_assets,
+                format,
+                &mut obj_cleanup_paths,
+                &mut obj_fingerprints,
+                &mut obj_paths,
+                &object_output_dir,
+                &target,
+            )?;
+        }
         if perry_codegen::verify_facts::enabled() {
             perry_codegen::verify_facts::write_manifest(&exe_path)?;
         }
@@ -442,6 +459,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     if is_staticlib {
         return staticlib::link(
             &args,
+            &compiled_features,
             &native_class_receipt,
             &ctx,
             exe_path,

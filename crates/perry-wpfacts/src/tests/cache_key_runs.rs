@@ -58,7 +58,7 @@ fn reads(tail: &str) -> Vec<String> {
 #[test]
 fn passed_key_runs_per_prefix() {
     let v = reads("const x: any = Cache.get(`image:${u}`); console.log(x.p);");
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn passed_key_runs_per_concatenated_prefix() {
     let v = reads(
         "Cache.add('b:' + u, new B()); const x: any = Cache.get('image:' + u); console.log(x.p);",
     );
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn key_used_only_as_key_runs_per_prefix() {
         &prog("const x: any = Cache.get(`image:${u}`); console.log(x.p);")
             .replace("if (isBlob(key)) return; ", ""),
     ));
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
@@ -119,5 +119,5 @@ fn receiver_use_keeps_per_key_runs() {
             "if (key.length === 0 || key.startsWith('x')) return; ",
         ),
     ));
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }

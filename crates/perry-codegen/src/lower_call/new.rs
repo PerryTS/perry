@@ -104,7 +104,7 @@ fn lower_declared_keys_birth(ctx: &mut FnCtx<'_>, class_name: &str, null_proto: 
         .get(class_name)
         .copied()
         .filter(|cid| ctx.program_layouts.families.contains_key(cid))
-        .filter(|_| crate::layout_desc::layouts_enabled("executable", ctx.target_triple));
+        .filter(|_| crate::layout_desc::layouts_enabled(true, ctx.target_triple));
     let raw = match family {
         Some(cid) => {
             let desc = crate::layout_desc::note_family_desc_use(cid);
@@ -513,6 +513,21 @@ fn lower_new_impl_inner<'a>(
     } else {
         None
     };
+    // The birth stores its arguments straight into the instance slots, with
+    // no call into the field-store funnel that ends a string's sole-owner
+    // state. Do it here: a refcount-1 string left in a slot would be mutated
+    // in place by the next `+=` on its variable.
+    if let Some(plan) = birth_plan.as_ref() {
+        for store in plan {
+            if store.numeric_addend.is_none()
+                && let Some(arg) = args.get(store.arg_index)
+                && crate::expr::store_may_alias_local_string(ctx, arg)
+            {
+                let value = lowered_args[store.arg_index].clone();
+                crate::expr::emit_string_addref_if_heap_string(ctx, &value);
+            }
+        }
+    }
     // Replace an existing inline prologue, or a literal's constant image.
     // Dynamic boxed arguments in newly admitted literals lengthen live ranges
     // across the cold statepoint and grow each site; retain their shared fill.
@@ -828,16 +843,24 @@ fn lower_new_impl_inner<'a>(
             // Pure derived values are safe to compute before the diamond. A
             // non-finite result selects the ordinary constructor below, which
             // recomputes the same `fadd` before taking its guarded slow store.
-            let prologue_values: Vec<String> = plan
-                .iter()
-                .map(|store| {
-                    let arg = &lowered_args[store.arg_index];
-                    store.numeric_addend.map_or_else(
-                        || arg.clone(),
-                        |addend| ctx.block().fadd(arg, &double_literal(addend)),
-                    )
-                })
-                .collect();
+            let mut prologue_values: Vec<String> = Vec::with_capacity(plan.len());
+            for store in plan {
+                let arg = &lowered_args[store.arg_index];
+                let value = match store.numeric_addend {
+                    Some(addend) => ctx.block().fadd(arg, &double_literal(addend)),
+                    None => {
+                        // The prologue stores the argument into the slot with
+                        // no field-store funnel: end its sole-owner state here.
+                        if let Some(expr) = args.get(store.arg_index)
+                            && crate::expr::store_may_alias_local_string(ctx, expr)
+                        {
+                            crate::expr::emit_string_addref_if_heap_string(ctx, arg);
+                        }
+                        arg.clone()
+                    }
+                };
+                prologue_values.push(value);
+            }
             let fast_idx = ctx.new_block("ctor_prologue.fast");
             let slow_idx = ctx.new_block("ctor_prologue.slow");
             let merge_idx = ctx.new_block("ctor_prologue.merge");

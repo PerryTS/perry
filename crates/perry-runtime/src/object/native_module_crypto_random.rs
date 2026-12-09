@@ -97,3 +97,127 @@ pub(super) unsafe fn random_fill_sync(target: f64, offset_bits: f64, size_bits: 
     .unwrap_or_else(|_| invalid_buf(target));
     target
 }
+
+/// Issue #2013: node's `crypto.randomBytes` size check. A non-number
+/// (`{}`, `'abc'`, `true`) is `TypeError [ERR_INVALID_ARG_TYPE]` (no
+/// conversion runs; the message describes the value, `describe_received`);
+/// NaN, an infinity or a number outside `[0, 2^31 - 1]` is
+/// `RangeError [ERR_OUT_OF_RANGE]`. A fraction truncates (`randomBytes(1.5)`
+/// is one byte), as in node.
+pub fn random_bytes_size(size: f64) -> usize {
+    let jv = JSValue::from_bits(size.to_bits());
+    if !jv.is_number() {
+        let message = format!(
+            "The \"size\" argument must be of type number. Received {}",
+            crate::fs::validate::describe_received(size)
+        );
+        crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
+    }
+    let n = size;
+    if !n.is_finite() || n < 0.0 || n > i32::MAX as f64 {
+        let received = if n.is_nan() {
+            "NaN".to_string()
+        } else if n.is_infinite() {
+            if n.is_sign_negative() {
+                "-Infinity".to_string()
+            } else {
+                "Infinity".to_string()
+            }
+        } else {
+            format!("{}", n)
+        };
+        let message = format!(
+            "The value of \"size\" is out of range. It must be >= 0 && <= 2147483647. Received {}",
+            received
+        );
+        crate::fs::validate::throw_range_error_with_code(&message);
+    }
+    n as usize
+}
+
+fn random_bytes_fresh(size: f64) -> *mut crate::buffer::BufferHeader {
+    use rand::Rng;
+
+    crate::effect!(host_read, random);
+    let size = random_bytes_size(size);
+    let (value, pin) = crate::buffer::bytes::new_bytes(
+        crate::buffer::bytes::Brand::Buffer,
+        size,
+        crate::buffer::bytes::Init::Uninit,
+    );
+    unsafe {
+        rand::rng().fill_bytes(std::slice::from_raw_parts_mut(pin.as_mut_ptr(), pin.len()));
+        crate::census_inputs! {
+        crate::snap_census::record_input_value(
+            "crypto.random.bytes",
+            &std::slice::from_raw_parts(pin.as_ptr(), pin.len()).to_vec(),
+        ); }
+    }
+    JSValue::from_bits(value.to_bits())
+        .as_pointer::<crate::buffer::BufferHeader>()
+        .cast_mut()
+}
+
+/// `crypto.randomBytes(size)`: a fresh Buffer of `size` random bytes (the
+/// size checked by `random_bytes_size`).
+#[allow(unexpected_cfgs)]
+pub fn random_bytes_buffer(size: f64) -> *mut crate::buffer::BufferHeader {
+    crate::census_inputs! {
+        return crate::snap_census::input_call(
+            "random.crypto.bytes",
+            &format!("{:?}", (size,)),
+            || random_bytes_fresh(size),
+        );
+    }
+    #[allow(unreachable_code)]
+    random_bytes_fresh(size)
+}
+
+/// `crypto.randomBytes(size, callback)`, the callback form.
+///
+/// Node runs `randomBytes` on the libuv threadpool, so the `(err, buffer)`
+/// callback fires on a LATER event-loop iteration (one macrotask hop), never
+/// synchronously. Perry generates the bytes synchronously but keeps that
+/// timing: the callback is scheduled, not called inline. Resolving it
+/// synchronously let an `await`ing caller continue a macrotask early (Auth.js
+/// generates its CSRF token with async `randomBytes`, so a Next.js Server
+/// Component's `await auth()` completed one event-loop iteration ahead of
+/// Node and reordered the React Flight rows of the streamed response).
+///
+/// Only a genuine closure is a schedulable callback: the timer queue calls
+/// the pointer without validation, so a non-function value
+/// (`randomBytes(n, {})`, which Node rejects with ERR_INVALID_CALLBACK) is a
+/// no-op here rather than a miscast closure. `is_closure_ptr` rejects the
+/// handle band and any non-heap address, primitives included.
+pub unsafe fn random_bytes_async(size: f64, callback_bits: f64) -> f64 {
+    crate::effect!(host_read, random);
+    let buf = random_bytes_buffer(size);
+    let value = if buf.is_null() {
+        f64::from_bits(JSValue::undefined().bits())
+    } else {
+        f64::from_bits(JSValue::pointer(buf as *const u8).bits())
+    };
+    let cb_ptr = crate::value::js_nanbox_get_pointer(callback_bits);
+    if crate::closure::is_closure_ptr(cb_ptr as usize) {
+        let err = f64::from_bits(JSValue::null().bits());
+        let args = [err, value];
+        crate::timer::schedule_native_callback(cb_ptr, &args, "RANDOMBYTESREQUEST");
+    }
+    f64::from_bits(JSValue::undefined().bits())
+}
+
+// node's crypto.randomBytes(size[, callback]) called as the module's value:
+// the size is checked with no conversion (`random_bytes_size`: a
+// non-number's TypeError message describes it, `describe_received`); the
+// bytes are a fresh Buffer. One argument returns that Buffer; with a second
+// the call returns undefined and, when the second is a function, calls it
+// later with `(null, buffer)` and `this` undefined
+// (`schedule_native_callback`). It keeps nothing of the program's.
+crate::realm_decl! { "node:crypto.randomBytes", effects = { coerce(arg(0), ShallowInspect); calls(arg(1), this = prim(undefined), args = [prim(null), fresh(Buffer.prototype)]); stores(fresh); returns(prim(undefined) | fresh(Buffer.prototype)) } }
+pub unsafe fn random_bytes_call(size: f64, callback_bits: f64, args_len: usize) -> f64 {
+    if args_len >= 2 {
+        return random_bytes_async(size, callback_bits);
+    }
+    let buf = random_bytes_buffer(size);
+    f64::from_bits(JSValue::pointer(buf as *const u8).bits())
+}
