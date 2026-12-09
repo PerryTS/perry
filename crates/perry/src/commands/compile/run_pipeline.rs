@@ -421,6 +421,7 @@ pub fn run_with_parse_cache(
         per_module_namespace_entries,
         cjs_namespace_paths,
         per_module_dyn_import_targets,
+        program_may_register_loader_hooks,
     } = dynamic_imports::build(
         &ctx,
         &args,
@@ -650,6 +651,7 @@ pub fn run_with_parse_cache(
         program_has_thread_agents,
         program_has_worker,
         program_is_synchronous,
+        program_may_register_loader_hooks,
         target: &target,
         thread_literal_module_prefixes: &thread_literal_module_prefixes,
         verify_native_regions,

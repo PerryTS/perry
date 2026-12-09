@@ -1145,6 +1145,12 @@ pub struct CompilationContext {
     /// module is only known at runtime, so auto-optimized runtimes must retain
     /// optional builtin namespace data such as the HTTP/2 key tables.
     pub uses_get_builtin_module: bool,
+    /// A module can obtain `node:module` without importing it by name: the
+    /// global object used as a value (`globalThis[k]`), `process` read under
+    /// an opaque computed key (`process[k]`, so `getBuiltinModule`), or the
+    /// module loader itself used as a value (`require`, `module`). Part of
+    /// the loader-hook fact (`run_pipeline::dynamic_imports`).
+    pub reaches_node_module_by_value: bool,
     /// A process, loader or global object can reveal native modules through
     /// computed names. Dedicated process intrinsics do not expose that object.
     pub uses_dynamic_native_constants: bool,
@@ -1641,6 +1647,7 @@ impl CompilationContext {
             uses_child_process: false,
             uses_node_test: false,
             uses_get_builtin_module: false,
+            reaches_node_module_by_value: false,
             uses_dynamic_native_constants: false,
             uses_upgrade_to_tls: false,
             uses_dns: false,

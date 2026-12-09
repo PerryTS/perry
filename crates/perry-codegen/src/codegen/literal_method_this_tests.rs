@@ -400,6 +400,7 @@ fn cyclic_literal_bootstrap_precedes_dependencies_without_prewarming_user_classe
         module_deferred_init_deps: vec!["consumer_ts".into()],
         module_deferred_readiness: vec!["consumer_ts".into()],
         program_has_tla: false,
+        program_may_register_loader_hooks: false,
         module_graph_has_tla: false,
         ..Default::default()
     };

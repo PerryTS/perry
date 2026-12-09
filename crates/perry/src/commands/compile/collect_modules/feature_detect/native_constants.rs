@@ -22,7 +22,13 @@ fn module_loader(expr: &Expr) -> bool {
 pub(super) fn may_escape(module: &Module) -> bool {
     super::module_uses_process_object(module)
         || super::global_object::may_escape(module)
-        || super::module_any_expr(module, &mut module_loader)
+        || module_loader_reached(module)
+}
+
+/// The module names the `node:module` loader (`require`/`module` as a
+/// value or receiver).
+pub(super) fn module_loader_reached(module: &Module) -> bool {
+    super::module_any_expr(module, &mut module_loader)
 }
 
 #[cfg(test)]
