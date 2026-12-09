@@ -488,8 +488,7 @@ fn numeric_step_keeping_old(
 ) -> (String, String) {
     let root = keep_old.then(|| {
         let root = ctx.func.alloca_entry(DOUBLE);
-        let undefined =
-            crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+        let undefined = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
         ctx.func.entry_allocas_push_store(DOUBLE, &undefined, &root);
         super::root_entry_alloca(ctx, &root);
         // GC_STORE_AUDIT(STACK): a function-lifetime root alloca.
