@@ -100,6 +100,21 @@ fn error_new_keeps_an_inline_message_and_stack() {
     assert_ne!(message, TAG_UNDEFINED, "the inline message was dropped");
     assert_eq!(text(message), "oops");
     assert_eq!(text(stack), "at x");
+
+    // A heap stack stays rooted while the inline message is materialized.
+    let error = perry_host_structured_error_new_v1(
+        string("TypeError"),
+        inline("no"),
+        string("at a long frame"),
+    );
+    assert!(perry_host_structured_error_parts_v1(
+        error,
+        &mut name,
+        &mut message,
+        &mut stack
+    ));
+    assert_eq!(text(message), "no");
+    assert_eq!(text(stack), "at a long frame");
 }
 
 #[test]

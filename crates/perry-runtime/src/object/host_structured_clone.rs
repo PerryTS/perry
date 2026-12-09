@@ -319,21 +319,19 @@ pub extern "C" fn perry_host_structured_error_parts_v1(
 /// with `message` (undefined: no own message) and, when a string, `stack`.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_host_structured_error_new_v1(name: u64, message: u64, stack: u64) -> u64 {
-    // The Error stores its message and stack as StringHeaders. An inline
-    // (SSO) string has none: materialize it, and root the copy before the
-    // next allocation, rather than read it as "not a string".
-    let heap_string = |bits: u64| {
-        if JSValue::from_bits(bits).is_short_string() {
-            let header = crate::string::js_string_materialize_to_heap(f64::from_bits(bits));
-            JSValue::string_ptr(header).bits()
-        } else {
-            bits
-        }
-    };
     let scope = crate::gc::RuntimeHandleScope::new();
     let name_root = scope.root_nanbox_u64(name);
-    let message_root = scope.root_nanbox_u64(heap_string(message));
-    let stack_root = scope.root_nanbox_u64(heap_string(stack));
+    let message_root = scope.root_nanbox_u64(message);
+    let stack_root = scope.root_nanbox_u64(stack);
+    // The Error stores message and stack as StringHeaders, which an inline
+    // (SSO) string lacks. Materializing one allocates, so it happens in
+    // place, after every input is rooted.
+    for root in [&message_root, &stack_root] {
+        if JSValue::from_bits(root.get_nanbox_u64()).is_short_string() {
+            let header = crate::string::js_string_materialize_to_heap(root.get_nanbox_f64());
+            root.set_nanbox_u64(JSValue::string_ptr(header).bits());
+        }
+    }
     unsafe {
         let name_bytes =
             string_bytes(name_root.get_nanbox_u64()).unwrap_or_else(|| b"Error".to_vec());
