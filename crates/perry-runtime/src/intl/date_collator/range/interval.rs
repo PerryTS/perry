@@ -36,6 +36,7 @@ pub(super) fn range_parts(
 ) -> Vec<RangePart> {
     let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
     let chain = cldr::chain(&locale);
+    let hour_cycle = get_string_field(obj, KEY_HOUR_CYCLE);
     let local = |ms: f64| {
         let secs = dtf_zone_local_secs(obj, (ms as i64).div_euclid(1000), temporal_kind);
         crate::date::timestamp_to_components(secs)
@@ -80,7 +81,7 @@ pub(super) fn range_parts(
             .filter(|(c, _)| "aBhHms".contains(*c))
             .collect();
         let time = interval(
-            &chain,
+            (&chain, hour_cycle.as_deref()),
             &time_skeleton,
             &Endpoint {
                 parts: &px[time_at..zx],
@@ -133,7 +134,7 @@ pub(super) fn range_parts(
             local: ly,
         },
     );
-    match interval(&chain, &skeleton, &core.0, &core.1) {
+    match interval((&chain, hour_cycle.as_deref()), &skeleton, &core.0, &core.1) {
         Some(mut out) => {
             append_tagged(&mut out, zone, "shared");
             merge_literals(out)
@@ -240,7 +241,7 @@ fn split_date_time(px: &[Part], py: &[Part], glue: &str) -> Option<(Vec<Part>, u
 /// The CLDR interval of `start`..`end` over `skeleton`, or `None` when no
 /// interval pattern covers the skeleton and its greatest difference.
 fn interval(
-    chain: &[String],
+    (chain, hour_cycle): (&[String], Option<&str>),
     skeleton: &[(char, usize)],
     start: &Endpoint,
     end: &Endpoint,
@@ -258,6 +259,7 @@ fn interval(
     })?;
     let mut tokens = tokenize(pattern);
     adjust_widths(&mut tokens, &candidate, skeleton);
+    apply_hour_cycle(&mut tokens, hour_cycle);
     let split = first_repeat(&tokens)?;
     let (first, second) = tokens.split_at(split);
     let common: Vec<char> = first
@@ -434,6 +436,20 @@ fn adjust_widths(tokens: &mut [Token], candidate: &[(char, usize)], skeleton: &[
         let text = |n: usize| key != 'M' || n >= 3;
         if *count == *cw && *want > *cw && text(*cw) == text(*want) {
             *count = *want;
+        }
+    }
+}
+
+/// `hourCycle: "h11"` and `"h24"` turn the pattern's `h` into `K` and its `H`
+/// into `k`; ICU leaves a locale's `K` under `"h12"` (ja `午前0時`).
+fn apply_hour_cycle(tokens: &mut [Token], hour_cycle: Option<&str>) {
+    for token in tokens {
+        if let Token::Field(c, _) = token {
+            *c = match (*c, hour_cycle) {
+                ('h', Some("h11")) => 'K',
+                ('H', Some("h24")) => 'k',
+                (other, _) => other,
+            };
         }
     }
 }
