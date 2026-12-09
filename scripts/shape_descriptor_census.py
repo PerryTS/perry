@@ -338,6 +338,12 @@ DISPATCH_CHECKS = (
     ("crates/perry-runtime/src/object/native_call_method.rs", "native_call_method_tower_keyed",
      r"class_holder::try_class_holder_fast_dispatch\(object,\s*&key,\s*args_ptr,\s*args_len\)",
      "method tower delegates to the shape-based holder walk"),
+    ("crates/perry-runtime/src/object/native_call_method/class_holder.rs", "try_class_holder_fast_dispatch",
+     r"\bclass_receiver_guard\(object,\s*key\)",
+     "holder walk admits its receiver through the class guard"),
+    ("crates/perry-runtime/src/object/native_call_method/class_holder.rs", "class_receiver_guard",
+     r"\A\s*super::class_receiver_fast_guard_keyed\(object,\s*key\)\s*\Z",
+     "class guard is the keyed fast guard"),
     ("crates/perry-runtime/src/object/native_call_method/class_holder.rs", "chain_method",
      r"chain_method_admitting\(start,\s*key,\s*\|_\|\s*true\)",
      "method wrapper delegates to the descriptor walk"),
@@ -387,16 +393,25 @@ DISPATCH_CHECKS = (
     # probe's two add verdicts each take their own store, and each of those
     # falls back to the complete `[[Set]]` when it does not answer.
     ("crates/perry-runtime/src/object/layout_probe.rs", "perry_store_or_put",
-     r"match\s+perry_probe_set\(dir,\s*obj_bits,\s*key_bits,\s*hash,\s*value\)\s*\{\s*1\s*=>\s*value,\s*"
-     r"write::ADD_INTERCEPTED\s*=>\s*store_intercepted\(obj_bits,\s*key_bits,\s*value,\s*strict\),\s*"
-     r"write::ADD_GROW\s*=>\s*store_grown\(obj_bits,\s*key_bits,\s*value,\s*strict\),\s*_\s*=>",
+     r"match\s+perry_probe_set\(dir,\s*obj_bits,\s*key_bits,\s*hash,\s*value\)\s*\{",
+     "the store site starts from the store probe's verdict"),
+    ("crates/perry-runtime/src/object/layout_probe.rs", "perry_store_or_put",
+     r"(?:\b1|write::ADD_ADMITTED)\s*=>\s*value,",
      "only an admitted store probe succeeds"),
+    ("crates/perry-runtime/src/object/layout_probe.rs", "perry_store_or_put",
+     r"write::ADD_INTERCEPTED\s*=>\s*store_intercepted\(obj_bits,\s*key_bits,\s*value,\s*strict\),",
+     "an intercepted verdict takes its own store"),
+    ("crates/perry-runtime/src/object/layout_probe.rs", "perry_store_or_put",
+     r"write::ADD_GROW\s*=>\s*store_grown\(obj_bits,\s*key_bits,\s*value,\s*strict\),",
+     "a grown add verdict takes its own store"),
     ("crates/perry-runtime/src/object/layout_probe.rs", "store_grown",
-     r"put_value::js_put_value_set\(\s*obj,\s*f64::from_bits\(key_bits\),\s*value,\s*obj,\s*strict,?\s*\)",
-     "a declined grown add enters complete Set semantics"),
+     r"\A(?:(?!\breturn\b)[\s\S])*?object_set_field_by_name_transition_chain_proven_value\(\s*obj,\s*key,\s*value,\s*&mut\s+None,?\s*\)\s*\{\s*return\s+stored;\s*\}"
+     r"[\s\S]*?put_value::js_put_value_set\(\s*obj,\s*f64::from_bits\(key_bits\),\s*value,\s*obj,\s*strict,?\s*\)\s*\Z",
+     "a grown add takes the proven transition; only its decline enters complete Set semantics"),
     ("crates/perry-runtime/src/object/layout_probe.rs", "store_intercepted",
-     r"put_value::js_put_value_set\(\s*obj,\s*f64::from_bits\(key_bits\),\s*value,\s*obj,\s*strict,?\s*\)",
-     "an intercepted store the desc does not answer enters complete Set semantics"),
+     r"\A(?:(?!\breturn\b)[\s\S])*?match\s+chain_glue::inherited_store_answer_for_key\(obj_bits,\s*key_bits\)"
+     r"[\s\S]*?put_value::js_put_value_set\(\s*obj,\s*f64::from_bits\(key_bits\),\s*value,\s*obj,\s*strict,?\s*\)\s*\Z",
+     "an intercepted store asks the desc first; only what it does not answer enters complete Set semantics"),
     ("crates/perry-runtime/src/object/layout_probe.rs", "perry_store_or_put",
      r"put_value::js_put_value_set\(\s*obj,\s*f64::from_bits\(key_bits\),\s*value,\s*obj,\s*strict,?\s*\)",
      "declined stores enter complete Set semantics"),
@@ -878,8 +893,9 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
     # read a legacy header fact, and the scan reads the ShapeId descriptor.
     guard_chain = (
         ("class_receiver_fast_guard", r"\bclass_receiver_fast_guard_keyed\s*\("),
-        ("class_receiver_fast_guard_keyed", r"\bregular_receiver\s*\("),
-        ("class_receiver_fast_guard_keyed", r"\bclass_receiver_after_regular\s*\("),
+        ("class_receiver_fast_guard_keyed",
+         r"let\s+obj\s*=\s*regular_receiver\(object\)\?;[\s\S]*?"
+         r"\bclass_receiver_after_regular\(obj,\s*class_id,\s*key\)\s*\Z"),
     )
     for name, call in guard_chain:
         require_code(
@@ -948,12 +964,24 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
     instance_path = "crates/perry-runtime/src/regex/instance.rs"
     instance = function_body(clean[instance_path], "new")
     instance_slow = function_body(clean[instance_path], "new_slow")
-    # `prepare_shape` is the intrinsic-prototype form of `prepare_shape_for`,
-    # which a native-host birth also takes with its own prototype.
+    # `prepare_shape` is the intrinsic-prototype form of `prepare_shape_for`;
+    # `retain_memo` true makes a serial-less intrinsic prototype a fault
+    # rather than a fresh proto id per birth. A native-host birth takes the
+    # same shape preparation with its own prototype.
     require_code(
         function_body(clean[instance_path], "prepare_shape"),
-        r"\bprepare_shape_for\s*\(\s*receiver\s*,\s*intrinsic_prototype\(\)\s*,",
+        r"\bprepare_shape_for\s*\(\s*receiver\s*,\s*intrinsic_prototype\(\)\s*,\s*true\s*\)",
         "RegExp real RegExp prototype",
+    )
+    require_code(
+        function_body(clean[instance_path], "new_with_prototype"),
+        r"\binitialize_native\s*\(\s*&receiver\s*,",
+        "RegExp native-host birth initializes through initialize_native",
+    )
+    require_code(
+        function_body(clean[instance_path], "initialize_native"),
+        r"\bprepare_shape_for\s*\(\s*receiver\.get_raw_mut_ptr\(\)\s*,\s*prototype\s*,\s*false\s*\)",
+        "RegExp native-host birth takes the ordinary shape preparation",
     )
     prepare = function_body(clean[instance_path], "prepare_shape_for")
     for body, pattern, label in (
