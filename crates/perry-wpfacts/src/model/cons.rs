@@ -1353,11 +1353,26 @@ impl Cons {
     }
 
     /// The rule reads the key node's string constants (`Node::strs`): a
-    /// pop where only they grew runs it (`Model::solve_fixpoint`).
+    /// pop where only they grew runs it (`Model::solve_fixpoint`). A rule
+    /// that reads them and is missing here never sees a constant that
+    /// arrives alone (a strs-only delta), whatever the worklist order: the
+    /// keyed rules of a shared for-in run (`StoreKeyed`, `DefineKeyed`,
+    /// `DeleteKeyed`, `AccessorKeyed`: one named rule per constant,
+    /// `keyed_names`), a computed define's key (`DefineAnyKey`,
+    /// `const_str_keys`), a computed call's key (`IdxKeyCall`,
+    /// `key_entry_shapes`) and a declared arm's copy of its host's Strings
+    /// (`DeclaredArm`).
     pub fn carries_strs(&self) -> bool {
         matches!(
             self,
             Cons::StoreIndexed { .. }
+                | Cons::StoreKeyed { .. }
+                | Cons::DefineKeyed { .. }
+                | Cons::DeleteKeyed { .. }
+                | Cons::AccessorKeyed { .. }
+                | Cons::DefineAnyKey { .. }
+                | Cons::IdxKeyCall { .. }
+                | Cons::DeclaredArm { .. }
                 | Cons::Plus { .. }
                 | Cons::IdxKey { .. }
                 | Cons::DescriptorKey { .. }
@@ -1395,20 +1410,45 @@ impl Cons {
         )
     }
 
+    /// Negative control (`FactsConfig::sabotage` = `rerunlists`): the rules
+    /// ORDERFIX1 added to `carries_strs` / `carries_range`, which the
+    /// sabotage leaves out again (`tests::order_independence`).
+    pub fn rerun_added(&self) -> bool {
+        matches!(
+            self,
+            Cons::StoreKeyed { .. }
+                | Cons::DefineKeyed { .. }
+                | Cons::DeleteKeyed { .. }
+                | Cons::AccessorKeyed { .. }
+                | Cons::DefineAnyKey { .. }
+                | Cons::DeclaredArm { .. }
+                | Cons::GreaterThan { .. }
+                | Cons::IntegerEqual { .. }
+                | Cons::SameObject { .. }
+        )
+    }
+
     /// Rule SYM-ID: the rule reads its host's Symbol identities
     /// (`Node::syms`): a computed key's rules and the narrowing copies that
     /// pass them on. It re-runs when only they grow.
     pub fn carries_syms(&self) -> bool {
-        self.carries_strs() || matches!(self, Cons::IdxKeyCall { .. })
+        self.carries_strs()
     }
 
     /// The rule delivers Numbers of its host with the host's interval
-    /// (`model::range`): it re-runs when only that interval grows, so the
-    /// interval it delivered keeps covering the host's.
+    /// (`model::range`), or decides on it: it re-runs when only that
+    /// interval grows, so the interval it delivered keeps covering the
+    /// host's and a comparison sees every Number its operands may hold
+    /// (`GreaterThan`, `IntegerEqual`, `SameObject` read their operands'
+    /// intervals; `DeclaredArm` copies its host's).
     pub fn carries_range(&self) -> bool {
         matches!(
             self,
             Cons::Range { .. }
+                | Cons::GreaterThan { .. }
+                | Cons::IntegerEqual { .. }
+                | Cons::SameObject { .. }
+                | Cons::DeclaredArm { .. }
                 | Cons::StrIndex { .. }
                 | Cons::StrSubstring { .. }
                 | Cons::LenPermuted { .. }
