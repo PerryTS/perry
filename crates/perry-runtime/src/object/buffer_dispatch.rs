@@ -117,7 +117,7 @@ fn throw_unknown_encoding(value: f64) -> ! {
 /// string needle, where an unknown encoding name throws
 /// `ERR_UNKNOWN_ENCODING`, and to a byte-view needle, where an unknown one
 /// searches as utf8.
-fn node_buffer_search_args(args: &[f64], len: i32, last: bool) -> (i32, i32) {
+fn node_buffer_search_args(args: &[f64], len: i64, last: bool) -> (i64, i32) {
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     let is_any_string = |v: f64| JSValue::from_bits(v.to_bits()).is_any_string();
     let arg = |i: usize| args.get(i).copied().unwrap_or(undefined);
@@ -134,7 +134,8 @@ fn node_buffer_search_args(args: &[f64], len: i32, last: bool) -> (i32, i32) {
             0
         }
     } else {
-        crate::array::array_slice_value_to_index(offset)
+        // Saturating: an infinite offset clamps like any out-of-range one.
+        offset as i64
     };
     // A non-string encoding (`undefined`, a number) searches as utf8.
     if !is_any_string(encoding) {
@@ -1183,40 +1184,46 @@ pub(crate) unsafe fn dispatch_builtin_buffer_method(
             }
         }
         "indexOf" | "lastIndexOf" | "includes" => {
-            let len = crate::buffer::store::raw_length(buf_ptr as usize) as i32;
+            let len = i64::from(crate::buffer::store::raw_length(buf_ptr as usize));
             let last = method_name == "lastIndexOf";
             let (start, enc) = if crate::buffer::is_node_buffer(addr) {
                 node_buffer_search_args(args, len, last)
             } else {
-                // `%TypedArray%.prototype` search methods: ToIntegerOrInfinity,
-                // so a NaN `fromIndex` is 0.
+                // `%TypedArray%.prototype` search methods compare one element
+                // with `===` (SameValueZero for `includes`) and take no
+                // encoding, so only an integral number in 0..=255 can match.
+                let needle = JSValue::from_bits(arg_or_zero(0).to_bits());
+                let is_byte = needle.is_number() && {
+                    let n = needle.as_number();
+                    n.fract() == 0.0 && (0.0..=255.0).contains(&n)
+                };
+                if args.is_empty() || !is_byte {
+                    return if method_name == "includes" {
+                        i32_bool(0)
+                    } else {
+                        i32_num(-1)
+                    };
+                }
+                // ToIntegerOrInfinity, so a NaN `fromIndex` is 0; the cast
+                // truncates and saturates.
                 let start = if args.len() >= 2 {
-                    arg_i32(1)
+                    crate::builtins::js_number_coerce(args[1]) as i64
                 } else if last {
                     len - 1
                 } else {
                     0
                 };
-                let enc = if args.len() >= 3 {
-                    crate::buffer::js_encoding_tag_from_value(args[2])
-                } else {
-                    0
-                };
-                (start, enc)
+                (start, 0)
             };
             match method_name {
-                "indexOf" => i32_num(crate::buffer::js_buffer_index_of_enc(
-                    buf_f64,
-                    arg_or_zero(0),
-                    start,
-                    enc,
-                )),
-                "lastIndexOf" => i32_num(crate::buffer::js_buffer_last_index_of_enc(
-                    buf_f64,
-                    arg_or_zero(0),
-                    start,
-                    enc,
-                )),
+                "indexOf" => {
+                    crate::buffer::js_buffer_index_of_enc(buf_f64, arg_or_zero(0), start, enc)
+                        as f64
+                }
+                "lastIndexOf" => {
+                    crate::buffer::js_buffer_last_index_of_enc(buf_f64, arg_or_zero(0), start, enc)
+                        as f64
+                }
                 _ => i32_bool(crate::buffer::js_buffer_includes_enc(
                     buf_f64,
                     arg_or_zero(0),

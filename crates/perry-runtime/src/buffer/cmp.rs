@@ -109,7 +109,7 @@ pub extern "C" fn js_buffer_compare_range(
 }
 
 /// Search for a byte sequence in a buffer.
-fn buffer_index_of_bytes(buf: *const BufferHeader, needle: &[u8], start: i32) -> i32 {
+fn buffer_index_of_bytes(buf: *const BufferHeader, needle: &[u8], start: i64) -> i64 {
     if buf.is_null() {
         return -1;
     }
@@ -118,19 +118,19 @@ fn buffer_index_of_bytes(buf: *const BufferHeader, needle: &[u8], start: i32) ->
             super::bytes::bytes(crate::value::js_nanbox_pointer(buf as i64), scope).unwrap_or(&[]);
         let len = data.len();
         let from = if start < 0 {
-            ((len as i32) + start).max(0) as usize
+            (len as i64 + start).max(0) as usize
         } else {
             (start as usize).min(len)
         };
         if needle.is_empty() {
-            return from as i32;
+            return from as i64;
         }
         if needle.len() > len.saturating_sub(from) {
             return -1;
         }
         for i in from..=(len - needle.len()) {
             if &data[i..i + needle.len()] == needle {
-                return i as i32;
+                return i as i64;
             }
         }
         -1
@@ -138,7 +138,7 @@ fn buffer_index_of_bytes(buf: *const BufferHeader, needle: &[u8], start: i32) ->
 }
 
 /// Reverse search for a byte sequence in a buffer.
-fn buffer_last_index_of_bytes(buf: *const BufferHeader, needle: &[u8], start: i32) -> i32 {
+fn buffer_last_index_of_bytes(buf: *const BufferHeader, needle: &[u8], start: i64) -> i64 {
     if buf.is_null() {
         return -1;
     }
@@ -148,9 +148,9 @@ fn buffer_last_index_of_bytes(buf: *const BufferHeader, needle: &[u8], start: i3
         let len = data.len();
         if needle.is_empty() {
             return if start < 0 {
-                ((len as i32) + start).clamp(0, len as i32)
+                (len as i64 + start).clamp(0, len as i64)
             } else {
-                (start as usize).min(len) as i32
+                (start as usize).min(len) as i64
             };
         }
         if needle.len() > len {
@@ -161,18 +161,14 @@ fn buffer_last_index_of_bytes(buf: *const BufferHeader, needle: &[u8], start: i3
         // step 7, and Node's `Buffer#lastIndexOf`). Every candidate clamps to
         // `max_start` so the needle window stays inside the data.
         let max_start = len - needle.len();
-        let resolved = if start < 0 {
-            len as i64 + start as i64
-        } else {
-            start as i64
-        };
+        let resolved = if start < 0 { len as i64 + start } else { start };
         if resolved < 0 {
             return -1;
         }
         let from = (resolved as usize).min(max_start);
         for i in (0..=from).rev() {
             if &data[i..i + needle.len()] == needle {
-                return i as i32;
+                return i as i64;
             }
         }
         -1
@@ -191,10 +187,10 @@ const ENCODING_UTF16LE: i32 = 6;
 fn utf16le_search(
     data: &[u8],
     needle: &[u8],
-    start: i32,
+    start: i64,
     forward: bool,
     needle_is_string: bool,
-) -> i32 {
+) -> i64 {
     let search_end = data.len() as i64 & !1;
     let len = if needle_is_string {
         search_end
@@ -202,14 +198,13 @@ fn utf16le_search(
         data.len() as i64
     };
     let needle_len = needle.len() as i64;
-    let start = i64::from(start);
     let mut offset = if start < 0 {
         match len + start {
             resolved if resolved >= 0 => resolved,
             _ if forward || needle_len == 0 => 0,
             _ => return -1,
         }
-    } else if start + needle_len <= len {
+    } else if start <= len - needle_len {
         start
     } else if needle_len == 0 {
         len
@@ -219,7 +214,7 @@ fn utf16le_search(
         len - 1
     };
     if needle_len == 0 {
-        return offset.min(search_end) as i32;
+        return offset.min(search_end);
     }
     if !forward {
         offset = offset.min(search_end - 1);
@@ -243,7 +238,7 @@ fn utf16le_search(
     } else {
         (0..=first.min(last)).rev().find(matches)
     };
-    found.map_or(-1, |unit| unit as i32 * 2)
+    found.map_or(-1, |unit| unit as i64 * 2)
 }
 
 /// Search `buf` for `needle`: by UTF-16 code unit under the UTF-16LE encoding,
@@ -251,11 +246,11 @@ fn utf16le_search(
 fn buffer_search(
     buf: *const BufferHeader,
     needle: &[u8],
-    start: i32,
+    start: i64,
     encoding: i32,
     forward: bool,
     needle_is_string: bool,
-) -> i32 {
+) -> i64 {
     if encoding == ENCODING_UTF16LE {
         return super::bytes::no_gc(|scope| {
             let data = super::bytes::bytes(crate::value::js_nanbox_pointer(buf as i64), scope)
@@ -298,13 +293,14 @@ fn buffer_search_needle_with_encoding(
     }
     let needle_bits = needle.to_bits();
     let top16 = needle_bits >> 48;
+    let is_number = crate::value::JSValue::from_bits(needle_bits).is_number();
     // #11430: an SSO short string carries its bytes inline (no heap header),
     // so it must be materialized before the heap-string branch can read it.
     if let Some(bytes) = sso_needle_bytes(needle, encoding) {
         return Some(bytes);
     }
 
-    let raw_ptr = if top16 >= 0x7FF8 {
+    let raw_ptr = if top16 >= 0x7FF8 && !is_number {
         (needle_bits & 0x0000_FFFF_FFFF_FFFF) as usize
     } else if top16 == 0 && needle_bits >= 0x1000 && super::header_is_owned(needle_bits as usize) {
         // Raw word: the allocator vouches before the brand read (#10694).
@@ -331,7 +327,7 @@ fn buffer_search_needle_with_encoding(
             };
         }
     }
-    let byte_val = if top16 < 0x7FF8 || (top16 == 0x7FF8 && needle_bits == 0x7FF8_0000_0000_0000) {
+    let byte_val = if is_number {
         ((needle as i64) & 0xFF) as u32
     } else {
         return None;
@@ -346,7 +342,7 @@ fn buffer_search_needle(buf: *const BufferHeader, needle: f64) -> Option<Vec<u8>
 /// `buf.indexOf(needle, start?)` where `needle` is a string, buffer,
 /// or numeric byte value (NaN-boxed value).
 #[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_index_of(buf_ptr: f64, needle: f64, start: i32) -> i32 {
+pub extern "C" fn js_buffer_index_of(buf_ptr: f64, needle: f64, start: i64) -> i64 {
     js_buffer_index_of_enc(buf_ptr, needle, start, 0)
 }
 
@@ -354,21 +350,22 @@ pub extern "C" fn js_buffer_index_of(buf_ptr: f64, needle: f64, start: i32) -> i
 pub extern "C" fn js_buffer_index_of_enc(
     buf_ptr: f64,
     needle: f64,
-    start: i32,
+    start: i64,
     encoding: i32,
-) -> i32 {
+) -> i64 {
     let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *const BufferHeader;
     if buf.is_null() {
         return -1;
     }
     let needle_bits = needle.to_bits();
     let top16 = needle_bits >> 48;
+    let is_number = crate::value::JSValue::from_bits(needle_bits).is_number();
     if let Some(bytes) = sso_needle_bytes(needle, encoding) {
         return buffer_search(buf, &bytes, start, encoding, true, true);
     }
 
     // Buffer needle (POINTER_TAG-boxed or raw)
-    let raw_ptr = if top16 >= 0x7FF8 {
+    let raw_ptr = if top16 >= 0x7FF8 && !is_number {
         (needle_bits & 0x0000_FFFF_FFFF_FFFF) as usize
     } else if top16 == 0 && needle_bits >= 0x1000 && super::header_is_owned(needle_bits as usize) {
         // Raw word: the allocator vouches before the brand read (#10694).
@@ -398,7 +395,7 @@ pub extern "C" fn js_buffer_index_of_enc(
         }
     }
     // Numeric byte needle: a plain double
-    let byte_val = if top16 < 0x7FF8 || (top16 == 0x7FF8 && needle_bits == 0x7FF8_0000_0000_0000) {
+    let byte_val = if is_number {
         // Raw double — convert to byte
         ((needle as i64) & 0xFF) as u32
     } else {
@@ -411,7 +408,7 @@ pub extern "C" fn js_buffer_index_of_enc(
 /// `buf.lastIndexOf(needle, start?)` where `needle` is a string, buffer,
 /// or numeric byte value (NaN-boxed value).
 #[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_last_index_of(buf_ptr: f64, needle: f64, start: i32) -> i32 {
+pub extern "C" fn js_buffer_last_index_of(buf_ptr: f64, needle: f64, start: i64) -> i64 {
     let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *const BufferHeader;
     let Some(bytes) = buffer_search_needle(buf, needle) else {
         return -1;
@@ -423,9 +420,9 @@ pub extern "C" fn js_buffer_last_index_of(buf_ptr: f64, needle: f64, start: i32)
 pub extern "C" fn js_buffer_last_index_of_enc(
     buf_ptr: f64,
     needle: f64,
-    start: i32,
+    start: i64,
     encoding: i32,
-) -> i32 {
+) -> i64 {
     let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *const BufferHeader;
     let Some(bytes) = buffer_search_needle_with_encoding(buf, needle, encoding) else {
         return -1;
@@ -437,7 +434,7 @@ pub extern "C" fn js_buffer_last_index_of_enc(
 
 /// `buf.includes(needle, start?)` — boolean i32.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_includes(buf_ptr: f64, needle: f64, start: i32) -> i32 {
+pub extern "C" fn js_buffer_includes(buf_ptr: f64, needle: f64, start: i64) -> i32 {
     if js_buffer_index_of(buf_ptr, needle, start) >= 0 {
         1
     } else {
@@ -449,7 +446,7 @@ pub extern "C" fn js_buffer_includes(buf_ptr: f64, needle: f64, start: i32) -> i
 pub extern "C" fn js_buffer_includes_enc(
     buf_ptr: f64,
     needle: f64,
-    start: i32,
+    start: i64,
     encoding: i32,
 ) -> i32 {
     if js_buffer_index_of_enc(buf_ptr, needle, start, encoding) >= 0 {
@@ -522,7 +519,7 @@ mod tests {
         let buf = subject();
         assert_eq!(js_buffer_last_index_of(buf, 7.0, -10), -1);
         assert_eq!(js_buffer_last_index_of(buf, 7.0, -4), -1);
-        assert_eq!(js_buffer_last_index_of(buf, 7.0, i32::MIN), -1);
+        assert_eq!(js_buffer_last_index_of(buf, 7.0, i64::MIN), -1);
         // `-len` is still index 0, and in-range negatives count from the end.
         assert_eq!(js_buffer_last_index_of(buf, 7.0, -3), 0);
         assert_eq!(js_buffer_last_index_of(buf, 7.0, -1), 2);
