@@ -703,11 +703,17 @@ fn reading_a_request_body_moves_the_bytes_out_of_the_record() {
 #[test]
 fn headers_prototype_holds_the_declared_keys() {
     crate::test_runtime::initialize();
-    let proto = perry_runtime::object::js_object_alloc(0, 0);
-    headers::install_headers_prototype(proto);
-    let value = perry_runtime::js_nanbox_pointer(proto as i64);
-    let names = perry_runtime::object::js_object_get_own_property_names(value);
-    let array = perry_runtime::js_nanbox_get_pointer(names) as *const perry_runtime::ArrayHeader;
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let proto = scope.root_raw_mut_ptr(perry_runtime::object::js_object_alloc(0, 0));
+    proto.with_mut_ptr(headers::install_headers_prototype);
+    let value = proto.with_mut_ptr(|p: *mut perry_runtime::ObjectHeader| {
+        perry_runtime::js_nanbox_pointer(p as i64)
+    });
+    let names = scope.root_nanbox_f64(perry_runtime::object::js_object_get_own_property_names(
+        value,
+    ));
+    let array = perry_runtime::js_nanbox_get_pointer(names.get_nanbox_f64())
+        as *const perry_runtime::ArrayHeader;
     let mut got: Vec<String> = (0..perry_runtime::js_array_length(array))
         .map(|i| {
             let key = f64::from_bits(perry_runtime::js_array_get(array, i).bits());
