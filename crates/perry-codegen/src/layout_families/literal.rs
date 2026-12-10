@@ -78,6 +78,19 @@ pub(super) fn finish(layouts: &mut ProgramLayouts, literals: &BTreeSet<u32>) {
     layouts.digest = digest.finish();
 }
 
+/// `ProgramLayouts::literal_keys`, part of the digest.
+pub(super) fn record_keys(layouts: &mut ProgramLayouts, keys: BTreeMap<u32, Vec<String>>) {
+    if keys.is_empty() {
+        return;
+    }
+    use std::hash::{Hash, Hasher};
+    let mut digest = std::collections::hash_map::DefaultHasher::new();
+    layouts.digest.hash(&mut digest);
+    keys.hash(&mut digest);
+    layouts.digest = digest.finish();
+    layouts.literal_keys = keys;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

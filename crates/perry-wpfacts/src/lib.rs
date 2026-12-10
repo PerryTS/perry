@@ -48,6 +48,7 @@ mod gen_sources;
 mod held_lengths;
 mod hold_ledger;
 pub mod host;
+mod imported_consts;
 mod k3_census;
 mod ledger;
 pub mod list_caps;
@@ -93,6 +94,7 @@ pub use derive::{
 };
 pub use family_reach::{FamilyReach, FamilyVerdict, NativeDispatch};
 pub use field_read_calls::{FieldReadCall, FieldReadDefault};
+pub use imported_consts::ImportedConst;
 pub use member_ops::{MemberForm, MemberOpFacts};
 use perry_hir::Module;
 pub use signatures::Signature;
@@ -1657,6 +1659,9 @@ fn compute_act<'a>(
             cfg.diagnostics.then_some(&mut rep_probe),
         );
     }
+    // Last: the linked names take the facts every pass above gave the
+    // exporters' bindings.
+    imported_consts::collect(&g, &mut bindings);
     if g.m.aborted {
         // Over budget: claim nothing (sound), keep the shapes for the dump.
         templates.clear();

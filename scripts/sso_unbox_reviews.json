@@ -245,7 +245,7 @@
       "path": "crates/perry-runtime/src/layout_slot.rs",
       "function": "js_object_rest_get",
       "body_sha256": "e58d8efc89ba36cd1795475d64311735f31e35dcbdccfaf385f01ecc2d390975",
-      "claim": "Reviewed 2026-11-15 (introduced by 7ac81a80bf, #14436): the only caller is codegen's complete_get in perry-codegen/src/expr/rest_fields.rs, whose key operand is key_box: a load from the property's string-literal handle global. Literals are always heap strings, so the masked key is a heap header. Re-reviewed 2026-11-24: site_slot lost its offset-0 gate; complete_get and key_box are unchanged.",
+      "claim": "Reviewed 2026-11-15 (introduced by 7ac81a80bf, #14436): the only caller is codegen's complete_get in perry-codegen/src/expr/rest_fields.rs, whose key operand is key_box: a load from the property's string-literal handle global. Literals are always heap strings, so the masked key is a heap header. Re-reviewed 2026-11-24: site_slot lost its offset-0 gate; complete_get and key_box are unchanged. Re-reviewed 2026-12-10: the lanes of an imported literal class are read from ProgramLayouts::literal_keys; complete_get and key_box are unchanged.",
       "rule": "mask-cast",
       "support_files": [
         "crates/perry-codegen/src/expr/rest_fields.rs"
@@ -469,7 +469,7 @@
     "crates/perry-runtime/src/object/property_ops/put_value.rs": "0e60aa3bf7aa2ba0d3a9e88c4651474a37beea83e476724191c2612b5c5890fe",
     "crates/perry-runtime/src/array/join.rs": "2d72374fd2442b1a24f9624b37018dc4b01ab527ce02c87ac82b6c2ab3cc277d",
     "crates/perry-runtime/src/dgram/listeners.rs": "8e447c1cbf5278a055f8770b5415db63d937ff7b4a70705d65253240f071d7dd",
-    "crates/perry-codegen/src/expr/rest_fields.rs": "2ffc83d22e72c424584be9dea2293eb28705234f88e477e6f0a4e48d2404a789",
+    "crates/perry-codegen/src/expr/rest_fields.rs": "92065e113b8835c2b9cc606e2fb48ad9ffea6075d2eb7ddbc61aaacda599b173",
     "crates/perry-runtime/src/object/layout_probe/computed.rs": "9f2e015cd5f42da5715b70bcb2408a984da577f489ee9eb2e7dc3a236e64e639",
     "crates/perry-runtime/src/object/property_key.rs": "2e3f26154c1475d2edb973978fecf308b240b4dafbc9abb32652a1ac26ff7e1e",
     "crates/perry-runtime/src/object/key_add_edge.rs": "6296fba2605300c33099427d0e6b1939808886568bb1f2a457191f4a9d2421db",

@@ -1213,6 +1213,9 @@ pub(super) fn register_module_globals_as_gc_roots(
     // the generated IR and matches the existing `class_keys` pattern).
     let mut entries: Vec<(&u32, &String)> = module_globals.iter().collect();
     entries.sort_by_key(|(id, _)| **id);
+    // A global of another module (`Module::imported_globals`) is rooted there.
+    let own = format!("perry_global_{}__", ctx.strings.module_prefix());
+    entries.retain(|(_, name)| name.starts_with(&own));
     for (_, global_name) in entries {
         let addr = ctx.block().ptrtoint(&format!("@{}", global_name), I64);
         ctx.block()

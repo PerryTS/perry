@@ -729,6 +729,9 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
 /// both sorted by id.
 #[derive(Clone, Debug, Default)]
 pub struct ModuleBindings {
+    /// The module's import names that are one `const` of another module, each
+    /// with the local id its facts are under (`imported_consts`).
+    pub imported_consts: Vec<crate::ImportedConst>,
     pub locals: Vec<(u32, BindingFacts)>,
     pub this_of: Vec<(u32, BindingFacts)>,
     /// TRUNC-ONLY locals (`trunc_locals`), sorted: the driver makes each of
