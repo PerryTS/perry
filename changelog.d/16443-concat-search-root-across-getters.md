@@ -1,0 +1,1 @@
+- runtime: `concat` spreading a holey array and `indexOf`/`includes`/`lastIndexOf` keep the array rooted across an inherited index getter that collects, so they no longer read a moved array (#16443)
