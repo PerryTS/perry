@@ -2345,6 +2345,18 @@ pub struct Model {
     /// Rest parameter arrays (`Model::is_rest_arr`): index-exact
     /// (`Model::index_slot`) from their birth.
     pub rest_param_tmpls: crate::pts::FxHashSet<TmplId>,
+    /// Rule R-FROM-ARGS: `Array.from(arguments)` templates of a strict
+    /// function's own (unmapped) `arguments` object, each with that
+    /// object's template. ECMA-262 23.1.2.1 step 5 with 10.4.4.6 step 20
+    /// (`@@iterator` = %Array.prototype.values%, 23.1.5.1): index `k` of the
+    /// copy is what index `k` of the run's `arguments` object holds
+    /// (CreateDataPropertyOrThrow(A, k, arguments[k])), so the copy is
+    /// index-exact as a rest array is (`Model::is_rest_arr`).
+    pub args_copies: FxHashMap<TmplId, TmplId>,
+    /// Rule R-FROM-ARGS: each copy token with its run's `arguments` token
+    /// (`Model::args_copy_source`), checked again once the worklist is
+    /// empty (`Model::settle_args_copies`).
+    pub args_copy_pairs: FxHashMap<Tok, Tok>,
     /// Rule ARGS-POS: `arguments` templates whose objects are index-exact
     /// (`Model::is_index_exact`) from their birth: an unmapped object
     /// (strict code, ECMA-262 10.4.4.6) or a mapped one of a function with no
@@ -2450,6 +2462,10 @@ pub struct Model {
     /// run images its `arguments` object under R-RUN-IMAGE again (one object
     /// for every run of the birth site).
     pub argsbirth_off: bool,
+    /// Negative control (`PERRY_FACTS_FROMARGS=0`, or
+    /// `PERRY_FACTS_SABOTAGE=fromargs`): rule R-FROM-ARGS off,
+    /// `Array.from(arguments)` is an array of every argument again.
+    pub fromargs_off: bool,
     /// Negative control (`PERRY_FACTS_SPAWN=0`, or
     /// `PERRY_FACTS_SABOTAGE=spawn`): rule R-SPAWN off, a `child_process`
     /// call the HIR lowers to its own construct (`Expr::ChildProcessSpawn`
