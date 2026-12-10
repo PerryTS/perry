@@ -290,6 +290,30 @@ pub(crate) unsafe fn function_to_string_via_prototype(value: f64) -> FunctionToS
     }
 }
 
+/// Does the [[Prototype]] chain of function `value` reach `%Function.prototype%`?
+/// A function relinked to `null`, or to an object whose chain ends without it,
+/// inherits none of the `Function.prototype` methods. Ordinary chains are
+/// finite (`SetPrototypeOf` refuses a cycle), so the walk runs to the end. A
+/// Proxy hop ends it as the other inherited reads do: the lookup is the
+/// proxy's own `[[Get]]` (its trap or its target), not a link this walk can
+/// judge, so the chain counts as reaching.
+pub(crate) unsafe fn function_chain_reaches_function_prototype(value: f64) -> bool {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let mut cur = value;
+    loop {
+        let proto = crate::object::object_ops::get_prototype_of_resolved(cur);
+        if !JSValue::from_bits(proto.to_bits()).is_pointer() {
+            return false;
+        }
+        if crate::proxy_hooks::proxy_is_proxy(proto) != 0
+            || crate::object::is_function_prototype_object_value(proto)
+        {
+            return true;
+        }
+        cur = proto;
+    }
+}
+
 /// Same lookup as `function_to_string_via_prototype`, but returns the raw
 /// method-call result for explicit `fn.toString()` dispatch.
 pub(crate) unsafe fn function_to_string_method_result(value: f64) -> Option<f64> {

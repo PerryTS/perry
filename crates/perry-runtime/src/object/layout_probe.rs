@@ -2640,6 +2640,10 @@ mod i32_tests;
 #[path = "layout_probe_grow_tests.rs"]
 mod grow_tests;
 
+#[cfg(test)]
+#[path = "layout_probe_spill_slot_tests.rs"]
+mod spill_slot_tests;
+
 /// The live inline slot count of record `r` (a live shape record).
 #[inline(always)]
 pub(crate) unsafe fn record_live_inline_slots(r: *const ShapeRecord) -> u32 {

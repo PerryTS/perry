@@ -377,7 +377,9 @@ pub(super) fn birth_at(
     ) {
         return super::layout_birth::prototype(&expression, entry);
     }
-    if expression.starts_with("module_set_value(") && expression.ends_with(')') {
+    if (expression.starts_with("module_set_value(") || expression.starts_with("allowed_flags_set("))
+        && expression.ends_with(')')
+    {
         return super::array::set(entry);
     }
     // build_record is generated in the declaring layout's module. The
