@@ -723,7 +723,11 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             }
             crate::value::js_nanbox_pointer(ns_obj as i64)
         };
-        if ns_value.to_bits() & !crate::value::POINTER_MASK == crate::value::POINTER_TAG {
+        // The thread's cells are the thread realm's (R-V), whichever realm
+        // binds a namespace first.
+        if owns_thread_entries
+            && ns_value.to_bits() & !crate::value::POINTER_MASK == crate::value::POINTER_TAG
+        {
             crate::array::note_realm_namespace(
                 name,
                 (ns_value.to_bits() & crate::value::POINTER_MASK) as usize,
@@ -1004,7 +1008,13 @@ fn birth_family(
     // R-V: only the thread's realm writes the thread's [[Intrinsics]] entries
     // and its `Error` root; a `vm` realm's births stay in its own global.
     let thread_realm = super::fetch_globals::is_thread_realm_global(singleton());
-    if thread_realm && state.error_proto_bits.is_none() && is_native_error_subclass_constructor(name) {
+    // The same gate for the noters this birth reaches without the realm
+    // global (a prototype's declared instance layout, Array's values).
+    let _realm_birth = crate::array::RealmBirthScope::enter(thread_realm);
+    if thread_realm
+        && state.error_proto_bits.is_none()
+        && is_native_error_subclass_constructor(name)
+    {
         // A lazy error kind births `Error` first, through the materializing
         // reader (R-BIRTH-COMPLETE), and links to it below.
         let error = crate::object::BuiltinConstructorIdentity::Error;
@@ -1085,6 +1095,15 @@ fn birth_family(
         "Array" | "Map" | "Set" | "Promise" | "RegExp" | "ArrayBuffer" | "SharedArrayBuffer"
     ) {
         install_builtin_species_accessor(closure_ptr);
+    }
+    // Tests: throw out of this family's birth here, with the constructor's
+    // statics installed and nothing published (`lazy_family_tests`).
+    #[cfg(test)]
+    if UNWIND_IN_BIRTH_FOR_TEST.with(|c| c.get()) == declaration.identity as u8
+        && declaration.identity as u8 != 0
+    {
+        UNWIND_IN_BIRTH_FOR_TEST.with(|c| c.set(0));
+        crate::exception::test_throw(1.5);
     }
     let ctor_value = crate::value::js_nanbox_pointer(closure_ptr as i64);
     // #4533: `Object.getPrototypeOf(TypeError) === Error`. The constructor's
@@ -1382,6 +1401,14 @@ crate::perry_thread_local! {
     static BIRTHING: std::cell::Cell<u128> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// Tests: the identity (non-zero) whose next birth unwinds out of
+    /// `birth_family` before anything is published.
+    pub(super) static UNWIND_IN_BIRTH_FOR_TEST: std::cell::Cell<u8> =
+        const { std::cell::Cell::new(0) };
+}
+
 /// Birth the `lazy` family `identity` (`BuiltinConstructorDeclaration::lazy`)
 /// in this thread's realm: everything realm setup did not do, by the same
 /// `birth_family` as an eager family, so the members are in declaration
@@ -1404,21 +1431,58 @@ pub(crate) fn birth_lazy_family(identity: crate::object::BuiltinConstructorIdent
     if BIRTHING.with(|c| c.get()) & bit != 0 {
         return;
     }
-    BIRTHING.with(|c| c.set(c.get() | bit));
+    // A throw out of the birth lands in `birth_lazy_family_trapped`, whose
+    // guards then close normally (the throw transport runs no Rust
+    // cleanups); its value, rooted here across the collection the closing
+    // window owes, is thrown on from this frame.
+    let thrown = crate::gc::RuntimeHandleScope::new();
+    let value = thrown.root_nanbox_f64(f64::from_bits(crate::value::TAG_UNDEFINED));
+    if birth_lazy_family_trapped(identity, declaration, ctor, bit, &|v| {
+        value.set_nanbox_f64(v)
+    }) {
+        crate::exception::rethrow_caught(crate::exception::throw_leaf::Caught::mint(
+            value.get_nanbox_f64(),
+        ));
+    }
+}
+
+/// The body of [`birth_lazy_family`]: true when the birth threw (the value
+/// went to `thrown`), with every guard of the birth closed.
+#[inline(never)]
+fn birth_lazy_family_trapped(
+    identity: crate::object::BuiltinConstructorIdentity,
+    declaration: &'static BuiltinConstructorDeclaration,
+    ctor: usize,
+    bit: u128,
+    thrown: &dyn Fn(f64),
+) -> bool {
+    // Dropped in reverse: the birthing bit clears first, then the census
+    // scope closes, then the no-move window, so the collection it owes runs
+    // after the family is published and outside the census job.
+    let _no_move = crate::gc::GcSuppressScope::new();
     // The same work whichever init asks first: the runtime's (SNAP §2.10.20).
     let _realm = crate::snap_census::realm_build();
-    let _no_move = crate::gc::GcSuppressScope::new();
+    let mut birthing = Birthing::enter(identity, bit);
     let global =
         (fetch_globals::realm_core().to_bits() & crate::value::POINTER_MASK) as *mut ObjectHeader;
     let mut state = FamilyBirthState::of_bound_realm();
-    super::super::own_override::as_builtin_definition(|| {
-        birth_family(
-            declaration,
-            ctor as *mut crate::closure::ClosureHeader,
-            &|| global,
-            &mut state,
-        );
+    // Outside the trap, so that they close on a throw too: the builtin
+    // definition flag and the birth's realm (`birth_family` enters its own).
+    let _thread_realm = crate::array::RealmBirthScope::enter(true);
+    let born = super::super::own_override::as_builtin_definition(|| {
+        crate::exception::catch_js_throw(|| {
+            birth_family(
+                declaration,
+                ctor as *mut crate::closure::ClosureHeader,
+                &|| global,
+                &mut state,
+            );
+        })
     });
+    if let Err(value) = born {
+        thrown(value);
+        return true;
+    }
     // The rest of a complete birth, once (R-BIRTH-COMPLETE): the family's
     // memo row, `%TypedArray%.prototype.toString` (Array's), the seal and the
     // agent slot. Nothing after setup walks all families.
@@ -1441,7 +1505,46 @@ pub(crate) fn birth_lazy_family(identity: crate::object::BuiltinConstructorIdent
             crate::value::js_nanbox_pointer(ctor as i64).to_bits(),
         );
     }
-    BIRTHING.with(|c| c.set(c.get() & !bit));
+    birthing.completed = true;
+    false
+}
+
+/// One family's birth in progress on this thread: its `BIRTHING` bit, cleared
+/// on every exit. A birth that unwinds (a throw out of `birth_family`, which
+/// lands in [`birth_lazy_family_trapped`], or a panic in a build that
+/// unwinds) does not leave the family reading prototype 0 forever:
+/// the bit clears, and what the birth noted before it published the
+/// prototype is forgotten ([`crate::array::forget_unpublished_birth`]), so
+/// the next ask births the family again. That birth re-installs the
+/// constructor's own properties over the half-installed bag: each builtin
+/// define replaces the value of a key already present in place (the order
+/// is the declaration's either way, and `prototype` names the new
+/// prototype), so the family is a clean birth's. An unwind after the
+/// prototype is published keeps the family born.
+struct Birthing {
+    identity: crate::object::BuiltinConstructorIdentity,
+    bit: u128,
+    completed: bool,
+}
+
+impl Birthing {
+    fn enter(identity: crate::object::BuiltinConstructorIdentity, bit: u128) -> Self {
+        BIRTHING.with(|c| c.set(c.get() | bit));
+        Birthing {
+            identity,
+            bit,
+            completed: false,
+        }
+    }
+}
+
+impl Drop for Birthing {
+    fn drop(&mut self) {
+        BIRTHING.with(|c| c.set(c.get() & !self.bit));
+        if !self.completed {
+            crate::array::forget_unpublished_birth(self.identity);
+        }
+    }
 }
 
 /// Birth the family of the closure at `ptr` when `ptr` is its realm's still
@@ -1472,7 +1575,8 @@ fn birth_unborn_family_slow(ptr: usize, word: u32) -> bool {
 /// `ptr` is a proven, live closure cell.
 pub(crate) unsafe fn is_unborn_lazy_constructor(ptr: usize) -> bool {
     let word = (*(ptr as *const crate::closure::ClosureHeader)).capture_count;
-    word & crate::codegen_abi::CLOSURE_CONSTRUCT_MASK != 0 && unborn_lazy_identity(ptr, word).is_some()
+    word & crate::codegen_abi::CLOSURE_CONSTRUCT_MASK != 0
+        && unborn_lazy_identity(ptr, word).is_some()
 }
 
 /// The declared static keys of the closure at `ptr` while it is its realm's
