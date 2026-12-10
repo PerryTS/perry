@@ -9,7 +9,7 @@ use perry_api_manifest::{
 use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
 
-use crate::expr::{lower_expr, nanbox_string_inline, unbox_to_i64, FnCtx};
+use crate::expr::{lower_expr, nanbox_string_inline, FnCtx};
 use crate::nanbox::{double_literal, POINTER_MASK_I64};
 use crate::native_value::{
     layout_for_manifest_pod, layout_runtime_id, llvm_type_for_native_rep, materialize_js_value,
@@ -1410,150 +1410,8 @@ pub fn try_lower_extern_func_call(
     // extern.
     let origin_suffix = crate::expr::import_origin_suffix(ctx.import_function_origin_names, name);
     let fname = crate::symbol_names::function(&source_prefix, &origin_suffix);
-    // Issue #493 followup: when the imported binding is a VARIABLE
-    // holding a closure value (e.g. `var mergePath = (b, s, ...r) => …`
-    // exported from another module), `perry_fn_<src>__<name>` is the
-    // ZERO-arg GETTER that returns the closure pointer (set up at
-    // crates/perry/src/commands/compile.rs's `imported_vars` registration
-    // and emitted by the source module's value-getter loop). Calling
-    // the getter with N args puts garbage in the registers and discards
-    // the actual call — `mergePath('/', '/foo')` returned the closure
-    // itself instead of the merged path. The fix is to call the getter
-    // first, treating its return as a closure value, then dispatch
-    // through `js_closure_callN`. The runtime's closure-rest registry
-    // (issue #493) bundles trailing args correctly when the closure
-    // has `...rest`. Before this branch, ExternFuncRef-as-call for
-    // imported-VAR bindings silently broke any code path that imports
-    // an arrow-bound exported value (hono's `mergePath` from utils/url.js,
-    // any `export const foo = () => …` cross-module use).
-    if ctx.imported_vars.contains(name) {
-        ctx.pending_declares.push((fname.clone(), DOUBLE, vec![]));
-        // Fetch the callee before evaluating arguments, as JavaScript requires,
-        // but keep that closure rooted while argument expressions run. Next's
-        // App Route exports are commonly `export const GET = ...`; constructing
-        // a request argument can allocate and evacuate the closure before this
-        // path finally dispatches it (#8036).
-        let closure_box = ctx.block().call(DOUBLE, &fname, &[]);
-        let arg_refs: Vec<&Expr> = args.iter().collect();
-        let lowered_args = std::cell::RefCell::new(Vec::<String>::new());
-        let result = crate::rooting::with_rooted_accumulator(
-            ctx,
-            crate::rooting::Repr::Boxed,
-            &closure_box,
-            crate::rooting::any_operand_may_collect(ctx, args.iter()),
-            |ctx, _closure| {
-                crate::rooting::with_operands_rooted(ctx, &arg_refs, |_ctx, vals| {
-                    *lowered_args.borrow_mut() = vals.to_vec();
-                    Ok(())
-                })
-            },
-            |ctx, closure_box| {
-                // Re-read and unbox only after every collecting argument and
-                // after the argument group's own re-reads have completed.
-                // #10420: more than 16 arguments dispatch through the array path.
-                let lowered = lowered_args.borrow();
-                let closure_handle = unbox_to_i64(ctx.block(), closure_box);
-                Ok(super::emit_closure_handle_call(
-                    ctx,
-                    &closure_handle,
-                    &lowered,
-                ))
-            },
-        )?;
-        return Ok(Some(result));
-    }
-    // Record the cross-module call so the caller can add a `declare`
-    // line for it after the &mut LlFunction borrow is released. The
-    // module dedupes by name, so duplicates are harmless. Without
-    // this, clang errors with `use of undefined value @perry_fn_*`
-    // for any cross-module call hidden inside a closure body, try
-    // block, switch, etc. — the old pre-walker missed those shapes.
-    //
-    // Determine the actual param count from the imported function
-    // signature. Calls that pass fewer args than the function declares
-    // (because the trailing params have defaults) need to be padded
-    // with `undefined` so the function body sees defined values for
-    // the missing args (and can apply its defaults). Without this,
-    // the d-registers for the missing params hold stale data and
-    // the function reads garbage (e.g. alpha = -3e-5 instead of 1).
-    let declared_count = ctx
-        .imported_func_param_counts
-        .get(name)
-        .copied()
-        .unwrap_or(args.len());
-    let has_rest = ctx.imported_func_has_rest.contains(name);
-    // #1816: the trailing rest is the HIR-synthesized `arguments` param (the
-    // callee's body references `arguments`). Unlike a real `...rest` (which
-    // binds only the trailing args), `arguments` must reflect ALL passed args,
-    // so bundle every arg — matching the same-module path in
-    // `func_ref.rs` and JS `arguments.length` semantics. effect's `pipe`/`dual`
-    // (used everywhere) hit this; without it cross-package calls returned
-    // undefined.
-    let has_synthetic_args = ctx.imported_func_synthetic_arguments.contains(name);
-    let rest_and_arguments = ctx.imported_func_rest_and_arguments.contains(name);
-    // Issue #608: when the imported callee declares a trailing
-    // `...rest` parameter, the LLVM signature has exactly
-    // `declared_count` doubles (rest counts as one slot — a
-    // NaN-boxed array pointer). Bundle every arg at and beyond the
-    // rest position into a single `js_array_alloc` array; that
-    // array is what the callee's rest binding sees. Without this
-    // bundling, `tag\`hello ${x}\`` lowers to `tag([…], x)` and
-    // the cross-module callee reads `params` as `x` directly
-    // (`undefined` when no interp args, or the raw arg value
-    // when one).
-    let target_arity = if has_rest {
-        declared_count.max(1)
-    } else {
-        declared_count.max(args.len())
-    };
-    let param_types: Vec<crate::types::LlvmType> =
-        std::iter::repeat_n(DOUBLE, target_arity).collect();
-    ctx.pending_declares
-        .push((fname.clone(), DOUBLE, param_types));
-    let mut lowered: Vec<String> = Vec::with_capacity(target_arity);
-    let arg_group: crate::rooting::RootedGroup<'_>;
-    if rest_and_arguments {
-        // A real `...rest` AND a synthetic `arguments`, over the same argument
-        // list at two offsets: the same-module twin is `func_ref.rs`.
-        let (fixed_count, bundles) = super::rest_param_bundles(declared_count, true);
-        let (values, guard) = super::lower_rest_call_args_rooted(ctx, args, fixed_count, &bundles)?;
-        arg_group = guard;
-        lowered.extend(values);
-    } else if has_rest {
-        // #7154: the rest twin of the arm below. Fixed params were lowered into
-        // bare registers and then held across `js_array_alloc` plus a
-        // `js_array_push_f64` per trailing arg, and the accumulator itself was
-        // a raw array pointer in a bare register holding the only reference to
-        // everything pushed so far. See `super::lower_rest_call_args_rooted`.
-        //
-        // The rest array is materialized ALWAYS — even with zero trailing args,
-        // the callee's rest binding must be `[]`. #1816: for a synthetic
-        // `arguments` param, bundle ALL args (from 0), not just the trailing
-        // ones, so `arguments.length` is correct.
-        let fixed_count = declared_count.saturating_sub(1);
-        let bundle_from = if has_synthetic_args { 0 } else { fixed_count };
-        let (values, guard) = super::lower_rest_call_args_rooted(
-            ctx,
-            args,
-            fixed_count,
-            &[super::RestBundle {
-                from: bundle_from,
-                mark_arguments_object: has_synthetic_args,
-            }],
-        )?;
-        arg_group = guard;
-        lowered.extend(values);
-    } else {
-        // #7154: the registry's residual. See `super::lower_call_args_rooted`.
-        let (values, guard) = super::lower_call_args_rooted(ctx, args)?;
-        arg_group = guard;
-        lowered.extend(values);
-        // Pad with TAG_UNDEFINED for the missing trailing args.
-        let undefined_lit = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-        while lowered.len() < target_arity {
-            lowered.push(undefined_lit.clone());
-        }
-    }
-    let call = super::emit_rooted_call(ctx, &fname, &lowered, arg_group);
-    Ok(Some(call))
+    // The module records the symbol for a `declare` line once the function
+    // borrow is released, deduplicated by name.
+    let callee = super::imported_call::ImportedCallee::named(ctx, name, fname);
+    super::imported_call::lower_imported_call(ctx, &callee, None, args).map(Some)
 }

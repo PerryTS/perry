@@ -19,8 +19,8 @@ pub(crate) struct Summary {
     /// a CommonJS wrap): every item stays and every import is used whole.
     pub prunable: bool,
     pub items: Vec<Item>,
-    /// Locals whose value is an ordinary `function` that reads `this`: a
-    /// namespace call `ns.f()` passes the namespace as `this`.
+    /// Locals whose value can be a function that reads `this`: a namespace
+    /// call `ns.f()` passes the namespace as `this`.
     pub this_reading: HashSet<String>,
     /// Locals declared only by class or function declarations: valid
     /// `extends` targets once initialized.
@@ -206,6 +206,9 @@ pub(crate) fn summarize(module: &ast::Module, cjs_wrapped: bool) -> Summary {
                     out.exports.push(("default".into(), "default".into()));
                     out.declares.push("default".into());
                     out.eval = expr_eval(&default.expr, &order);
+                    if value_reads_this(&default.expr) {
+                        this_reading.insert("default".into());
+                    }
                 }
                 ast::ModuleDecl::TsImportEquals(_)
                 | ast::ModuleDecl::TsExportAssignment(_)
@@ -769,15 +772,35 @@ fn note_this(decl: &ast::Decl, out: &mut HashSet<String>) {
         ast::Decl::Var(var) => {
             for d in &var.decls {
                 if let (ast::Pat::Ident(id), Some(init)) = (&d.name, &d.init) {
-                    if let ast::Expr::Fn(f) = &**init {
-                        if function_reads_this(&f.function) {
-                            out.insert(id.id.sym.to_string());
-                        }
+                    if var.kind != ast::VarDeclKind::Const || value_reads_this(init) {
+                        out.insert(id.id.sym.to_string());
                     }
                 }
             }
         }
         _ => {}
+    }
+}
+
+/// Whether calling the value of `e` can read the receiver it is called on: a
+/// function written here answers for itself, and any other expression
+/// (`dual(2, …)`, an alias) can give a function that does.
+fn value_reads_this(e: &ast::Expr) -> bool {
+    match e {
+        ast::Expr::Fn(f) => function_reads_this(&f.function),
+        ast::Expr::Paren(p) => value_reads_this(&p.expr),
+        ast::Expr::TsAs(t) => value_reads_this(&t.expr),
+        ast::Expr::TsSatisfies(t) => value_reads_this(&t.expr),
+        ast::Expr::TsNonNull(t) => value_reads_this(&t.expr),
+        ast::Expr::TsConstAssertion(t) => value_reads_this(&t.expr),
+        ast::Expr::Arrow(_)
+        | ast::Expr::Class(_)
+        | ast::Expr::Lit(_)
+        | ast::Expr::Tpl(_)
+        | ast::Expr::Array(_)
+        | ast::Expr::Object(_)
+        | ast::Expr::Unary(_) => false,
+        _ => true,
     }
 }
 

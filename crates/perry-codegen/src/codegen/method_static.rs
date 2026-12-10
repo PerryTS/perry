@@ -410,6 +410,7 @@ pub(in crate::codegen) fn compile_static_method(
         imported_func_has_rest: &cross_module.imported_func_has_rest,
         imported_func_synthetic_arguments: &cross_module.imported_func_synthetic_arguments,
         imported_func_rest_and_arguments: &cross_module.imported_func_rest_and_arguments,
+        imported_func_receivers: &cross_module.imported_func_receivers,
         method_param_counts: &cross_module.method_param_counts,
         method_has_rest: &cross_module.method_has_rest,
         method_has_synthetic_arguments: &cross_module.method_has_synthetic_arguments,

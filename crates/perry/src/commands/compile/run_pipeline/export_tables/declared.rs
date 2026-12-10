@@ -176,6 +176,7 @@ pub(super) fn functions<'a>(
     exported_func_return_types: &mut BTreeMap<(String, String), perry_hir::types::Type>,
     exported_func_synthetic_arguments: &mut BTreeSet<(String, String)>,
     exported_func_rest_and_arguments: &mut BTreeSet<(String, String)>,
+    exported_func_receivers: &mut BTreeMap<(String, String), perry_codegen::ExportReceiver>,
     exported_return_shapes: &mut BTreeMap<(String, String), &'a perry_hir::Class>,
 ) {
     for (path, hir_module) in native_modules {
@@ -207,6 +208,10 @@ pub(super) fn functions<'a>(
                 {
                     exported_func_synthetic_arguments.insert((path_str.clone(), func.name.clone()));
                 }
+                exported_func_receivers.insert(
+                    (path_str.clone(), func.name.clone()),
+                    perry_codegen::ExportReceiver::of_function(func),
+                );
                 if params_have_rest_and_arguments(&func.params) {
                     exported_func_has_rest.insert((path_str.clone(), func.name.clone()), true);
                     exported_func_rest_and_arguments.insert((path_str.clone(), func.name.clone()));
@@ -234,6 +239,10 @@ pub(super) fn functions<'a>(
                 {
                     exported_func_synthetic_arguments.insert(key.clone());
                 }
+                exported_func_receivers.insert(
+                    key.clone(),
+                    perry_codegen::ExportReceiver::of_function(func),
+                );
                 if params_have_rest_and_arguments(&func.params) {
                     exported_func_has_rest.entry(key.clone()).or_insert(true);
                     exported_func_rest_and_arguments.insert(key);
@@ -264,11 +273,18 @@ pub(super) fn functions<'a>(
         for stmt in perry_codegen::codegen::entry_outline::logical_entry_stmts(hir_module) {
             if let perry_hir::ir::Stmt::Let {
                 name,
+                mutable,
                 init: Some(expr),
                 ..
             } = stmt
             {
                 if exported_set.contains(name) {
+                    if let (false, Some(receiver)) = (
+                        *mutable,
+                        perry_codegen::ExportReceiver::of_initializer(expr),
+                    ) {
+                        exported_func_receivers.insert((path_str.clone(), name.clone()), receiver);
+                    }
                     if let perry_hir::ir::Expr::Closure {
                         params,
                         return_type,
