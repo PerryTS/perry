@@ -87,7 +87,8 @@ const ISSUE_11522: &[&str] = &[
 /// ordinary `GcRootRegistryGuard` the release can flush a deferred
 /// collection. The registry uses `NonCollectingRootRegistryGuard`, whose drop
 /// has no path to `flush_deferred_gc_request`, so the table proves them Leaf
-/// again, except six that reenter on their own paths.
+/// again, except five that reenter on their own paths (`js_array_note_numeric_write`
+/// is a leaf since BARLEAF2).
 const ISSUE_11523: &[&str] = &[
     "js_gc_note_slot_layout",
     "js_gc_note_slot_layout_aware",
@@ -208,7 +209,7 @@ fn workspace_sidecar_pins_the_runtime_facts_codegen_relies_on() {
         );
         leaf += usize::from(class(&t, name) == Class::Leaf);
     }
-    assert_eq!(leaf, ISSUE_11523.len() - 6, "#11523 Leaf census changed");
+    assert_eq!(leaf, ISSUE_11523.len() - 5, "#11523 Leaf census changed");
 
     // The native shadow-stack helpers were removed (#12023): no export, no
     // leaf claim.
