@@ -369,6 +369,7 @@ mod reach_accessor;
 mod reach_proto_members;
 mod reach_thenable;
 mod realm_accessor_call;
+mod realm_accessor_receivers;
 mod realm_chain_computed_key;
 mod realm_chain_members;
 mod realm_present;
@@ -1973,6 +1974,7 @@ mod local_versions;
 mod mixed_key_read;
 mod multi_run;
 mod namespace_any_read;
+mod namespace_patched_by_interp;
 mod native_dispatch;
 mod native_dispatch_builtin;
 #[cfg(feature = "native-frontend-host")]
