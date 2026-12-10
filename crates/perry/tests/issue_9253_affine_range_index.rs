@@ -67,10 +67,12 @@ fn ir(stderr: &str) -> String {
     std::fs::read_to_string(path).expect("read kept LLVM IR")
 }
 
+/// The specialized clone of `function`: its typed `$sig` body (P2 typed
+/// functions, d08e52eaa8) or a `$spec` clone.
 fn specialized_function_ir<'a>(text: &'a str, function: &str) -> &'a str {
-    let marker = format!("__{function}$spec");
-    let marker_at = text
-        .find(&marker)
+    let marker_at = [format!("__{function}$sig("), format!("__{function}$spec")]
+        .iter()
+        .find_map(|marker| text.find(marker.as_str()))
         .unwrap_or_else(|| panic!("missing specialized function `{function}`"));
     let start = text[..marker_at]
         .rfind("define ")
