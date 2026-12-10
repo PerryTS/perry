@@ -42,6 +42,24 @@ fn ir_with_param_type(
     body: Vec<Stmt>,
     facts: crate::codegen::ElisionFacts,
 ) -> String {
+    ir_loop(
+        receiver,
+        Expr::Integer(0),
+        CompareOp::Lt,
+        Expr::Integer(4),
+        body,
+        facts,
+    )
+}
+/// `operate(a, scale, b, lo, hi) { for (let v3 = start; v3 <op> bound; v3++) body; return a[0] }`.
+fn ir_loop(
+    receiver: Type,
+    start: Expr,
+    op: CompareOp,
+    bound: Expr,
+    body: Vec<Stmt>,
+    facts: crate::codegen::ElisionFacts,
+) -> String {
     let kind = receiver;
     let mut m = Module::new("indexed_owner_contract");
     let param = |id, name: &str, ty| Param {
@@ -63,16 +81,18 @@ fn ir_with_param_type(
             param(1, "a", kind.clone()),
             param(2, "scale", Type::Any),
             param(7, "b", kind.clone()),
+            param(8, "lo", Type::Any),
+            param(9, "hi", Type::Any),
         ],
         return_type: Type::Any,
         body: vec![
             Stmt::For {
-                init: Some(Box::new(let_(3, Expr::Integer(0), true))),
+                init: Some(Box::new(let_(3, start, true))),
                 condition: Some(Expr::Compare {
                     byte_offset: 0,
-                    op: CompareOp::Lt,
+                    op,
                     left: Box::new(get(3)),
-                    right: Box::new(Expr::Integer(4)),
+                    right: Box::new(bound),
                 }),
                 update: Some(Expr::Update {
                     id: 3,
@@ -609,5 +629,347 @@ fn string_array_length_region_rejects_stores_and_calls_before_any_body_effect() 
     ] {
         let ir = ir_with_param_type(string_array(), body, Default::default());
         assert!(!ir.contains("indexed.sarray.scan"), "{ir}");
+    }
+}
+
+// ---- R-REGION-SHAPE / R-TA-KIND (TYPEDARR1)
+
+fn fast_blocks(ir: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for function in ir.split("\ndefine") {
+        let Some(start) = function.find("\nindexed.owner.fast.") else {
+            continue;
+        };
+        let fast_label = function[start + 1..]
+            .lines()
+            .next()
+            .unwrap()
+            .trim_end_matches(':')
+            .to_owned();
+        if !function[..start].contains(&format!("br label %{fast_label}")) {
+            continue;
+        }
+        let mut blocks = std::collections::BTreeMap::<String, String>::new();
+        let mut current = String::new();
+        for line in function.lines() {
+            if !line.starts_with(' ') && line.ends_with(':') {
+                current = line.trim_end_matches(':').to_owned();
+            } else {
+                blocks
+                    .entry(current.clone())
+                    .or_default()
+                    .push_str(&format!("{line}\n"));
+            }
+        }
+        let mut pending = vec![fast_label];
+        let mut seen = std::collections::BTreeSet::new();
+        let mut fast = String::new();
+        while let Some(label) = pending.pop() {
+            if label.starts_with("indexed.owner.exit.") || !seen.insert(label.clone()) {
+                continue;
+            }
+            let Some(block) = blocks.get(&label) else {
+                continue;
+            };
+            for edge in block.split("label %").skip(1) {
+                pending.push(
+                    edge.chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '.' || *c == '_')
+                        .collect(),
+                );
+            }
+            fast.push_str(block);
+        }
+        assert!(!fast.contains("@js_"), "no runtime call inside the region:\n{fast}");
+        assert!(
+            function.contains("for.indexed_owner_slow"),
+            "the original loop stays as the miss path"
+        );
+        out.push(fast);
+    }
+    out
+}
+fn store_at(a: u32, i: Expr, v: Expr) -> Stmt {
+    Stmt::Expr(Expr::IndexSet {
+        object: Box::new(get(a)),
+        index: Box::new(i),
+        value: Box::new(v),
+        element_offset: 0,
+        byte_offset: 0,
+        byte_end: 0,
+    })
+}
+fn cmp(op: CompareOp, l: Expr, r: Expr) -> Expr {
+    Expr::Compare {
+        byte_offset: 0,
+        op,
+        left: Box::new(l),
+        right: Box::new(r),
+    }
+}
+fn cond(c: Expr, a: Expr, b: Expr) -> Expr {
+    Expr::Conditional {
+        condition: Box::new(c),
+        then_expr: Box::new(a),
+        else_expr: Box::new(b),
+        byte_offset: 0,
+    }
+}
+fn u8_owner(id: u32, len: u32) -> crate::codegen::ElisionFacts {
+    let mut facts = crate::codegen::ElisionFacts::default();
+    facts.indexed_owners.insert(
+        id,
+        crate::codegen::FactsIndexedOwner {
+            kind: 1,
+            min_len: len,
+            exact_len: Some(len),
+            allocations: vec![format!("birth:{id}")],
+        },
+    );
+    facts
+}
+/// `a[v3] = scale`.
+fn plain_store() -> Vec<Stmt> {
+    vec![store_at(1, get(3), get(2))]
+}
+
+#[test]
+fn inclusive_bound_runs_the_extent_bound_plus_one() {
+    // Static `v3 <= 3`: the extent 4 is static.
+    let ir = ir_loop(
+        Type::Named("Uint8Array".into()),
+        Expr::Integer(0),
+        CompareOp::Le,
+        Expr::Integer(3),
+        plain_store(),
+        Default::default(),
+    );
+    assert_eq!(fast_blocks(&ir).len(), 1, "`<=` with a static bound admitted");
+    // Dynamic `v3 <= hi`: `hi + 1` is guarded as an exact extent at entry.
+    let ir = ir_loop(
+        Type::Named("Uint8Array".into()),
+        Expr::Integer(0),
+        CompareOp::Le,
+        get(9),
+        plain_store(),
+        Default::default(),
+    );
+    assert_eq!(fast_blocks(&ir).len(), 1, "`<=` with an input bound admitted");
+    assert!(ir.contains("fadd double") && ir.contains("1.0"), "extent = bound + 1");
+}
+
+#[test]
+fn inclusive_bound_over_a_live_length_is_rejected() {
+    let length = Expr::PropertyGet {
+        byte_end: 0,
+        byte_offset: 0,
+        object: Box::new(get(1)),
+        property: "length".into(),
+    };
+    let ir = ir_loop(
+        Type::Named("Uint8Array".into()),
+        Expr::Integer(0),
+        CompareOp::Le,
+        length,
+        plain_store(),
+        Default::default(),
+    );
+    assert!(fast_blocks(&ir).is_empty(), "`i <= a.length` reaches past the end");
+}
+
+#[test]
+fn an_invariant_start_of_unknown_sign_is_guarded_at_entry() {
+    let ir = ir_loop(
+        Type::Named("Uint8Array".into()),
+        get(8),
+        CompareOp::Lt,
+        get(9),
+        plain_store(),
+        Default::default(),
+    );
+    assert_eq!(fast_blocks(&ir).len(), 1, "input start admitted");
+    assert!(
+        ir.contains("icmp sge i32"),
+        "the start is admitted only as an integer >= 0"
+    );
+    // A start written in the body is not invariant: no region.
+    let mut body = plain_store();
+    body.push(Stmt::Expr(Expr::LocalSet(8, Box::new(Expr::Integer(1)))));
+    let ir = ir_loop(
+        Type::Named("Uint8Array".into()),
+        get(8),
+        CompareOp::Lt,
+        get(9),
+        body,
+        Default::default(),
+    );
+    assert!(fast_blocks(&ir).is_empty(), "a body-written start is rejected");
+}
+
+#[test]
+fn a_math_min_bound_is_one_entry_fold() {
+    let ir = ir_loop(
+        Type::Named("Uint8Array".into()),
+        get(8),
+        CompareOp::Le,
+        Expr::MathMin(vec![get(9), Expr::Integer(0xffff)]),
+        plain_store(),
+        Default::default(),
+    );
+    let fast = fast_blocks(&ir);
+    assert_eq!(fast.len(), 1, "Math.min bound admitted");
+    assert!(ir.contains("@llvm.minimum.f64("), "NaN/-0 exact fold");
+    assert!(!fast[0].contains("@llvm.minimum.f64("), "folded once, at entry");
+    // A bound depending on the counter is not invariant.
+    let ir = ir_loop(
+        Type::Named("Uint8Array".into()),
+        Expr::Integer(0),
+        CompareOp::Lt,
+        Expr::MathMin(vec![get(3), Expr::Integer(4)]),
+        plain_store(),
+        Default::default(),
+    );
+    assert!(fast_blocks(&ir).is_empty(), "counter-dependent Math.min bound rejected");
+    // An unresolved namespace pair is a call: rejected.
+    let pair = cond(
+        Expr::NamespacePatched("Math".into()),
+        Expr::Call {
+            byte_end: 0,
+            callee: Box::new(get(2)),
+            args: vec![get(9)],
+            type_args: vec![],
+            byte_offset: 0,
+            callee_text: None,
+        },
+        Expr::MathMin(vec![get(9), Expr::Integer(0xffff)]),
+    );
+    let ir = ir_loop(
+        Type::Named("Uint8Array".into()),
+        Expr::Integer(0),
+        CompareOp::Le,
+        pair,
+        plain_store(),
+        Default::default(),
+    );
+    assert!(fast_blocks(&ir).is_empty(), "namespace pair rejected");
+}
+
+#[test]
+fn a_conditional_body_is_a_select_without_runtime_exits() {
+    // a[v3] = scale === 4 ? a[v3] | 4 : scale
+    let value = cond(
+        cmp(CompareOp::Eq, get(2), Expr::Integer(4)),
+        bin(BinaryOp::BitOr, index(1, get(3)), Expr::Integer(4)),
+        get(2),
+    );
+    let ir = ir_loop(
+        Type::Named("Uint8Array".into()),
+        get(8),
+        CompareOp::Le,
+        Expr::MathMin(vec![get(9), Expr::Integer(0xffff)]),
+        vec![store_at(1, get(3), value)],
+        Default::default(),
+    );
+    let fast = fast_blocks(&ir);
+    assert_eq!(fast.len(), 1, "the tui mark loop shape is admitted");
+    assert!(fast[0].contains("select i1"), "the conditional is a select");
+    // An arm with a call keeps the original loop.
+    let value = cond(
+        cmp(CompareOp::Eq, get(2), Expr::Integer(4)),
+        Expr::Call {
+            byte_end: 0,
+            callee: Box::new(get(2)),
+            args: vec![],
+            type_args: vec![],
+            byte_offset: 0,
+            callee_text: None,
+        },
+        get(2),
+    );
+    let ir = ir_loop(
+        Type::Named("Uint8Array".into()),
+        Expr::Integer(0),
+        CompareOp::Lt,
+        Expr::Integer(4),
+        vec![store_at(1, get(3), value)],
+        Default::default(),
+    );
+    assert!(fast_blocks(&ir).is_empty(), "a call arm is rejected");
+    // A non-comparison condition (any value's truthiness) is rejected.
+    let ir = ir_loop(
+        Type::Named("Uint8Array".into()),
+        Expr::Integer(0),
+        CompareOp::Lt,
+        Expr::Integer(4),
+        vec![store_at(1, get(3), cond(get(2), Expr::Integer(1), Expr::Integer(2)))],
+        Default::default(),
+    );
+    assert!(fast_blocks(&ir).is_empty(), "truthiness condition rejected");
+}
+
+#[test]
+fn a_proven_owner_selects_the_kind_of_an_unannotated_binding() {
+    // JS: no declaration. Without a fact, nothing selects a width.
+    let unproven = ir_loop(
+        Type::Any,
+        Expr::Integer(0),
+        CompareOp::Lt,
+        Expr::Integer(4),
+        plain_store(),
+        Default::default(),
+    );
+    assert!(fast_blocks(&unproven).is_empty(), "no fact, no declaration: no region");
+    let mut facts = u8_owner(1, 4);
+    facts.number_inputs.insert(2);
+    let proven = ir_loop(
+        Type::Any,
+        Expr::Integer(0),
+        CompareOp::Lt,
+        Expr::Integer(4),
+        plain_store(),
+        facts,
+    );
+    let fast = fast_blocks(&proven);
+    let labels: std::collections::BTreeSet<_> = proven
+        .lines()
+        .filter(|l| !l.starts_with(' ') && l.ends_with(':'))
+        .map(|l| l.trim_end_matches(|c: char| c == ':' || c.is_ascii_digit() || c == '.'))
+        .collect();
+    assert_eq!(fast.len(), 1, "the fact selects the Uint8Array width: {labels:?}");
+    assert!(fast[0].contains("store i8"), "byte lane store");
+    assert!(
+        !proven.contains("indexed.owner.admitted"),
+        "owner, extent and number input are all proven: no entry test"
+    );
+    // A lying annotation loses to the fact: the fact's width is used.
+    let mut facts = u8_owner(1, 4);
+    facts.number_inputs.insert(2);
+    let ir = ir_loop(
+        Type::Named("Float64Array".into()),
+        Expr::Integer(0),
+        CompareOp::Lt,
+        Expr::Integer(4),
+        plain_store(),
+        facts,
+    );
+    let fast = fast_blocks(&ir);
+    assert!(fast[0].contains("store i8") && !fast[0].contains("store double"));
+}
+
+#[test]
+fn proven_clamped_and_bigint_owners_keep_their_stores_out_of_the_region() {
+    for kind in [8u8, 9, 10] {
+        let mut facts = u8_owner(1, 4);
+        facts.indexed_owners.get_mut(&1).unwrap().kind = kind;
+        facts.number_inputs.insert(2);
+        let ir = ir_loop(
+            Type::Any,
+            Expr::Integer(0),
+            CompareOp::Lt,
+            Expr::Integer(4),
+            plain_store(),
+            facts,
+        );
+        assert!(fast_blocks(&ir).is_empty(), "kind {kind}: store stays semantic");
     }
 }

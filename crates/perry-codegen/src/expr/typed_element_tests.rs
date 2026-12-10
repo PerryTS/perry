@@ -374,3 +374,90 @@ fn element_compare_decides_the_ordered_case_inline() {
         "the generic relational sequence is still emitted:\n{check}"
     );
 }
+
+/// R-TA-KIND: `get(a, i) { return a[i] }` / `put(a, i, v) { a[i] = v }` with
+/// an unannotated `a` (`ty`), compiled with `facts`.
+fn binding_ir(ty: Type, facts: crate::codegen::ElisionFacts) -> String {
+    let mut m = Module::new("typed_element_binding.js");
+    let index = |o: u32, i: u32| Expr::IndexGet {
+        element_offset: 0,
+        byte_offset: 0,
+        byte_end: 0,
+        object: Box::new(Expr::LocalGet(o)),
+        index: Box::new(Expr::LocalGet(i)),
+    };
+    m.functions = vec![
+        function(
+            10,
+            "get",
+            vec![param(1, "a", ty.clone()), param(2, "i", Type::Any)],
+            vec![Stmt::Return(Some(index(1, 2)), 0)],
+        ),
+        function(
+            11,
+            "put",
+            vec![
+                param(1, "a", ty),
+                param(2, "i", Type::Any),
+                param(3, "v", Type::Any),
+            ],
+            vec![Stmt::Expr(Expr::IndexSet {
+                object: Box::new(Expr::LocalGet(1)),
+                index: Box::new(Expr::LocalGet(2)),
+                value: Box::new(Expr::LocalGet(3)),
+                element_offset: 0,
+                byte_offset: 0,
+                byte_end: 0,
+            })],
+        ),
+    ];
+    m.init_kind = ModuleInitKind::Eager;
+    let mut opts = super::class_field_barrier_tests::ir_opts();
+    opts.program_facts = crate::codegen::ProgramFactsView {
+        elision: std::sync::Arc::new(facts),
+        ..Default::default()
+    };
+    String::from_utf8(compile_module(&m, opts).expect("module compiles")).unwrap()
+}
+
+#[test]
+fn a_proven_owner_binding_selects_the_inline_element_arm_without_owner_tests() {
+    for (name, kind) in KINDS {
+        let mut facts = crate::codegen::ElisionFacts::default();
+        facts.indexed_owners.insert(
+            1,
+            crate::codegen::FactsIndexedOwner {
+                kind,
+                min_len: 0,
+                exact_len: None,
+                allocations: vec!["birth:a".into()],
+            },
+        );
+        let ir = binding_ir(Type::Any, facts);
+        let read = body(&ir, "get");
+        let write = body(&ir, "put");
+        if kind >= 9 {
+            assert!(
+                !read.contains("tael.") && !write.contains("tael."),
+                "{name}: BigInt owners keep the generic path"
+            );
+            continue;
+        }
+        assert!(read.contains("tael.get.load"), "{name}: no inline read:\n{read}");
+        assert!(write.contains("tael.set.store"), "{name}: no inline store");
+        assert!(
+            read.contains("call double @js_dyn_index_get(")
+                && write.contains("call double @js_dyn_index_set_strict("),
+            "{name}: out of bounds / non-Number keys and values keep the one exit"
+        );
+        assert!(
+            !read.contains("tael.header") && !write.contains("tael.header"),
+            "{name}: the fact proves the owner: no type-byte test"
+        );
+        assert_no_generic_element_arms(read, name);
+        assert_no_generic_element_arms(write, name);
+    }
+    // Without a fact an unannotated binding is not selected.
+    let ir = binding_ir(Type::Any, Default::default());
+    assert!(!body(&ir, "get").contains("tael.") && !body(&ir, "put").contains("tael."));
+}

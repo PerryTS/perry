@@ -2334,6 +2334,19 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                         // B1: the backing buffer is observed (it can be
                         // transferred, detached or wrapped by another view).
                         let r = m.reason("B1 .buffer read");
+                        if crate::derive::why_indexed() && !m.hard.contains_key(&t) {
+                            let f = m.node_fn[dst as usize];
+                            eprintln!(
+                                "WHY_INDEXED B1 {} .buffer read into node {dst} label={} fn={}",
+                                m.tok_name(t),
+                                m.labels[dst as usize],
+                                if f == crate::model::NO_FN {
+                                    "-".to_string()
+                                } else {
+                                    m.funcs[f as usize].name.clone()
+                                }
+                            );
+                        }
                         m.mark_hard(t, Hard::B1Exposed, r);
                         // 23.2.3.2 / 25.3.4.1: [[ViewedArrayBuffer]], an
                         // ArrayBuffer, never the view (a Buffer is a
@@ -2346,6 +2359,19 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                     // on a Buffer, its `buffer` and its `byteOffset`.
                     (Key::Named(a), Some(n @ ("parent" | "offset"))) if what == "Buffer" => {
                         let r = m.reason("B1 .buffer read");
+                        if crate::derive::why_indexed() && !m.hard.contains_key(&t) {
+                            let f = m.node_fn[dst as usize];
+                            eprintln!(
+                                "WHY_INDEXED B1 {} .buffer read into node {dst} label={} fn={}",
+                                m.tok_name(t),
+                                m.labels[dst as usize],
+                                if f == crate::model::NO_FN {
+                                    "-".to_string()
+                                } else {
+                                    m.funcs[f as usize].name.clone()
+                                }
+                            );
+                        }
                         m.mark_hard(t, Hard::B1Exposed, r);
                         if n == "parent" {
                             let f = super::viewed_buffer(m, t);
