@@ -1320,12 +1320,19 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
     // Absent on the namespace and on its chain: a key the program writes
     // onto a builtin prototype is a member of the chain then. A stdio
     // stream's chain is also its TTY layout's (`members::stdio_layouts`).
-    let holder = members::stdio_layouts(ns, &name).map(|_| members::TTY_WRITE_PROTO);
-    if mem.is_none()
-        && !locked_chain_read(m, t, a)
-        && !super::intrinsic_miss_on(m, holder, a, NativeMiss::Load(dst))
-    {
-        opaque_member(m, dst);
+    let holders: &[Option<&str>] = if members::stdio_layouts(ns, &name).is_some() {
+        &[Some(members::STDIO_PROTO), Some(members::TTY_WRITE_PROTO)]
+    } else {
+        &[None]
+    };
+    if mem.is_none() && !locked_chain_read(m, t, a) {
+        let mut handled = true;
+        for holder in holders {
+            handled &= super::intrinsic_miss_on(m, *holder, a, NativeMiss::Load(dst));
+        }
+        if !handled {
+            opaque_member(m, dst);
+        }
     }
 }
 
@@ -1349,7 +1356,11 @@ fn stdio_union_load(
         return opaque_member(m, dst);
     }
     for (start, has) in [entry, members::TTY_WRITE_PROTO].into_iter().zip(layouts) {
-        let holder = (start == members::TTY_WRITE_PROTO).then_some(start);
+        let holder = Some(if start == entry {
+            members::STDIO_PROTO
+        } else {
+            start
+        });
         match has {
             members::StdioHas::Absent => m.add_prim(dst, prim::UNDEF),
             members::StdioHas::TtyOwn(Mem::Prim(p)) => m.add_prim(dst, p),

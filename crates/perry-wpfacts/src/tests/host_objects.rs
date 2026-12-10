@@ -181,7 +181,7 @@ fn a_host_stream_write_keeps_its_chunk() {
 
 /// The chunk is not readable back through `writableBuffer` (perry-runtime):
 /// `process.stdout`'s own `write` (os_process_streams.rs,
-/// `process_stdout_write_stub`) writes synchronously and never queues;
+/// `process_stream_write_stub`) writes synchronously and never queues;
 /// only node_stream's `Writable.prototype.write` queues
 /// (`buffer_writable_write`). On a TTY the getter (tty.WriteStream ->
 /// net.Socket -> stream chain, node_stream/proto_methods.rs
@@ -272,13 +272,12 @@ fn a_write_stored_on_a_stream_or_its_prototype_is_called_by_console() {
         ),
         // STDOUT-CHAIN: perry's `process.stdout` is one of two layouts
         // (os_process_streams_build.rs `build_stream_object_with_write`).
-        // Off a TTY it is born with %Object.prototype%, whose [[Prototype]]
-        // is null (ECMA-262 20.1.3): the store throws a TypeError. On a TTY
-        // it is the TTY write stream, whose chain is the realm's
-        // `node:tty.WriteStream.prototype` -> `node:net.Socket.prototype`:
-        // the store succeeds and puts `w` on a builtin prototype (E20), as
-        // the `getPrototypeOf(process.stdout)` cases above do, so `w` is
-        // open to the code that may read it there.
+        // Off a TTY its chain is the realm's `process.stdio.<prototype>` ->
+        // `node:stream.Writable.prototype`; on a TTY it is the TTY write
+        // stream's `node:tty.WriteStream.prototype` ->
+        // `node:net.Socket.prototype`. Either way the store succeeds and puts
+        // `w` on a builtin prototype (E20), as the `getPrototypeOf(process.stdout)`
+        // cases above do, so `w` is open to the code that may read it there.
         (
             "Object.getPrototypeOf(Object.getPrototypeOf(process.stdout)).write = w;",
             "console.debug(\"x\");",

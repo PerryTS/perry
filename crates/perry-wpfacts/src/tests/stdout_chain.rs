@@ -1,7 +1,8 @@
 //! STDOUT-CHAIN: `process.stdout` / `process.stderr` are one of the runtime's
 //! two layouts (os_process_streams_build.rs `build_stream_object_with_write`:
-//! the realm's `process.stdout` birth when the fd is no TTY, the TTY write
-//! stream on the declared `node:tty.WriteStream.prototype` chain when it is).
+//! the realm's `process.stdout` birth on `process.stdio.<prototype>` when the
+//! fd is no TTY, the TTY write stream on the declared
+//! `node:tty.WriteStream.prototype` chain when it is).
 //! A key neither holds reads `undefined` and a call of it throws (no unknown
 //! value; pino lib/levels.js `if (typeof stream.flushSync === "function")`);
 //! a key one layout holds reads its value or `undefined`.

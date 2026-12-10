@@ -1137,6 +1137,7 @@ pub use process_streams::{
     stdin_keypress_events_enabled, stdin_listeners_keep_loop_alive, stdin_push_bytes,
     StdinListener, StdinListeners, STDIN_LISTENER_ONCE, STDIN_LISTENER_PREPEND,
 };
+pub(crate) use process_streams::{process_stream_write_value, write_chunk_to_fd};
 #[cfg(target_os = "wasi")]
 pub(crate) use process_streams::{wasi_stdin_ready, wasi_stdin_wanted};
 
