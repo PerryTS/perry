@@ -571,8 +571,9 @@ impl ArenaBlock {
     }
 
     /// Reactivate released pages before the block is handed out. Idle discard
-    /// never touches the current block, and every block becomes current
-    /// before any of its bytes are written, so this is off the bump path.
+    /// never touches the current block, and every bump target becomes current
+    /// before any of its bytes are written, so this is off the bump path. A
+    /// large extent is written only while freshly installed, with no discard.
     #[inline]
     fn prepare_reuse(&mut self) {
         #[cfg(target_vendor = "apple")]
