@@ -497,3 +497,87 @@ fn set_churn_at_fixed_cap_squeezes_a_constant_fraction() {
         assert_eq!(order, want);
     }
 }
+
+// ---- R-ITER-FIRST-LIVE (Set twin of the Map tests).
+
+fn raw_walk_values(set: *mut SetHeader) -> Vec<f64> {
+    let epoch = set_compaction_epoch(set);
+    let mut out = Vec::new();
+    let mut idx = 0u32;
+    while let Some(i) = unsafe { set_cursor_next_raw(set, idx, epoch) } {
+        out.push(unsafe { set_value_raw(set, i) });
+        idx = i + 1;
+    }
+    out
+}
+
+#[test]
+fn set_first_live_steps_over_front_tombstones_only() {
+    let set = js_set_alloc(64);
+    for i in 0..64 {
+        js_set_add(set, i as f64);
+    }
+    let epoch0 = set_compaction_epoch(set);
+    for i in 0..10 {
+        js_set_delete(set, i as f64);
+    }
+    js_set_delete(set, 20.0);
+    unsafe { assert_eq!((*set).first_live, 10) };
+    for i in 10..20 {
+        js_set_delete(set, i as f64);
+    }
+    unsafe {
+        assert_eq!((*set).first_live, 21);
+        assert_eq!((*set).used, 64, "premise: no squeeze yet");
+    }
+    assert_eq!(unsafe { set_cursor_next_raw(set, 0, epoch0) }, Some(21));
+    js_set_add(set, 5.0);
+    let expected: Vec<f64> = (21..64)
+        .chain(std::iter::once(5))
+        .map(|k| k as f64)
+        .collect();
+    assert_eq!(raw_walk_values(set), expected);
+    unsafe { compact_if_holey_set(set) };
+    unsafe { assert_eq!((*set).first_live, 0) };
+    assert_eq!(raw_walk_values(set), expected);
+    js_set_clear(set);
+    unsafe { assert_eq!((*set).first_live, 0) };
+    js_set_add(set, 7.0);
+    assert_eq!(raw_walk_values(set), vec![7.0]);
+}
+
+#[test]
+fn set_first_live_delete_oldest_churn_and_live_cursor_across_squeeze() {
+    let set = js_set_alloc(8);
+    const C: usize = 1000;
+    let mut oldest = 0usize;
+    for i in 0..20 * C {
+        js_set_add(set, i as f64);
+        if unsafe { (*set).size } as usize > C {
+            let epoch = set_compaction_epoch(set);
+            let idx = unsafe { set_cursor_next_raw(set, 0, epoch) }.unwrap();
+            assert_eq!(idx, unsafe { (*set).first_live });
+            let v = unsafe { set_value_raw(set, idx) };
+            assert_eq!(v, oldest as f64, "step {i}");
+            assert_eq!(js_set_delete(set, v), 1);
+            oldest += 1;
+        }
+    }
+    let expected: Vec<f64> = (19 * C..20 * C).map(|k| k as f64).collect();
+    assert_eq!(raw_walk_values(set), expected);
+
+    let set = js_set_alloc(64);
+    for i in 0..64 {
+        js_set_add(set, i as f64);
+    }
+    let epoch0 = set_compaction_epoch(set);
+    for i in 0..33 {
+        js_set_delete(set, i as f64);
+    }
+    unsafe {
+        assert_eq!((*set).used, (*set).size, "premise: squeezed");
+        assert_eq!((*set).first_live, 0);
+    }
+    let idx = unsafe { set_cursor_next_raw(set, 30, epoch0) }.unwrap();
+    assert_eq!(unsafe { set_value_raw(set, idx) }, 33.0);
+}
