@@ -45,6 +45,10 @@ fn hoisted_run(ids: &[u32]) -> Vec<Stmt> {
 }
 
 pub(crate) fn function_ir(ids: &[u32]) -> String {
+    function_ir_with(ids, |_| {})
+}
+
+fn function_ir_with(ids: &[u32], edit: impl FnOnce(&mut Module)) -> String {
     let mut module = Module::new("closure_births_probe.ts");
     module.functions.push(Function {
         byte_offset: 0,
@@ -64,6 +68,7 @@ pub(crate) fn function_ir(ids: &[u32]) -> String {
         was_unrolled: false,
         construct_only: false,
     });
+    edit(&mut module);
     crate::scope_env::group_scope_boxes(&mut module);
     let options = crate::CompileOptions {
         emit_ir_only: true,
@@ -122,4 +127,32 @@ fn a_short_run_stays_inline() {
         ids.len(),
         "{fn_ir}"
     );
+}
+
+/// A body a transform derived (an async state machine's step closure: native
+/// kind 16) is an ordinary non-arrow closure in the HIR and has no
+/// `[[Construct]]`. Its inline birth and its info read that bit from the same
+/// fact, noted before bodies compile, so both name no own slots (BIRTHSLOT:
+/// the info used to gain the bit after the birth had reserved one slot).
+#[cfg(feature = "native-frontend-host")]
+#[test]
+fn a_derived_body_is_born_with_the_own_slots_its_info_names() {
+    let ids = [1u32, 2];
+    let ir = function_ir_with(&ids, |module| {
+        module.native_function_kinds.insert(101, 16);
+    });
+    let fn_ir =
+        crate::testing::root_slots::function_slice(&ir, "perry_fn_closure_births_probe_ts__probe1");
+    assert_eq!(fn_ir.matches("@js_closure_alloc_small(").count(), 2, "{fn_ir}");
+    // The own-slot count is the last field of the base info value.
+    let own = |id: u32| {
+        let body = format!("{{ ptr @perry_closure_closure_births_probe_ts__{id}, ");
+        let at = ir
+            .find(&body)
+            .unwrap_or_else(|| panic!("the info of {id} is emitted"));
+        let base = &ir[at..at + ir[at..].find('}').unwrap()];
+        base.rsplit(", ").next().unwrap().trim().to_string()
+    };
+    assert_eq!(own(101), "i16 0", "a derived body owns no `prototype` slot");
+    assert_eq!(own(102), "i16 1", "a plain function owns `prototype`");
 }

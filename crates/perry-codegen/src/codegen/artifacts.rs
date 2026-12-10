@@ -1076,19 +1076,18 @@ pub(super) fn emit_module_artifacts(
     let class_source_text = class_source_elided
         .as_ref()
         .unwrap_or(&hir.class_source_text);
+    // Function and closure bodies had this bit noted before any body
+    // compiled (`body_kinds::non_constructor`): a closure birth sizes its own
+    // slots from it. Only class member entries are noted here.
     #[cfg(feature = "native-frontend-host")]
     for (id, symbol) in super::native_compiled_module::callable_entries(
         llmod,
         hir,
         module_prefix,
-        &func_names,
-        materialized_closure_ids.iter().copied(),
+        &HashMap::new(),
+        std::iter::empty(),
     ) {
-        if hir
-            .native_function_kinds
-            .get(&id)
-            .is_some_and(|kind| *kind != 0)
-        {
+        if super::body_kinds::non_constructor(hir, id) {
             llmod.note_fn_info(&symbol, |info| info.set_non_constructor());
         }
     }

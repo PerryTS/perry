@@ -18,8 +18,7 @@ use crate::module::LlModule;
 /// Note the kind of every body `hir` defines in its `JsFunctionInfo` facts:
 /// arrow, async, generator and async generator (`perry_hir::fn_proto::FnProtoKind`,
 /// the shared predicate that also names the function object's intrinsic
-/// prototype), and non-constructor (methods: no `[[Construct]]`, no own
-/// `prototype`). Named declarations use the `__perry_wrap_<name>` singleton
+/// prototype), and non-constructor ([`non_constructor`]). Named declarations use the `__perry_wrap_<name>` singleton
 /// symbol; closures the inline `perry_closure_<modprefix>__<id>` symbol.
 pub(super) fn note_body_kinds(
     llmod: &LlModule,
@@ -33,7 +32,7 @@ pub(super) fn note_body_kinds(
             continue;
         };
         let kind = FnProtoKind::of_function(hir, f);
-        let non_constructor = hir.non_constructor_funcs.contains(&f.id);
+        let non_constructor = non_constructor(hir, f.id);
         llmod.note_fn_info(&format!("__perry_wrap_{name}"), |info| {
             info.set_proto_kind(kind);
             if non_constructor {
@@ -55,7 +54,7 @@ pub(super) fn note_body_kinds(
             ),
             _ => (FnProtoKind::Function, false),
         };
-        let non_constructor = hir.non_constructor_funcs.contains(func_id);
+        let non_constructor = non_constructor(hir, *func_id);
         llmod.note_fn_info(
             &crate::symbol_names::closure(module_prefix, func_id),
             |info| {
@@ -69,4 +68,23 @@ pub(super) fn note_body_kinds(
             },
         );
     }
+}
+
+/// Whether body `id` has no `[[Construct]]` and so no own `prototype`: a
+/// method (`non_constructor_funcs`), or, in a native-frontend-host build, a
+/// body whose original AST kind is not a plain `function` (arrow, async,
+/// generator, method) or that a transform derived (the step closure of an
+/// async state machine, a generator's resume record: kind 16,
+/// `perry_transform::native_function_provenance`). A derived body is an
+/// ordinary non-arrow closure in the HIR, so this one predicate gives the bit
+/// to its birth and to its info alike.
+pub(super) fn non_constructor(hir: &perry_hir::Module, id: perry_hir::types::FuncId) -> bool {
+    if hir.non_constructor_funcs.contains(&id) {
+        return true;
+    }
+    #[cfg(feature = "native-frontend-host")]
+    if hir.native_function_kinds.get(&id).is_some_and(|kind| *kind != 0) {
+        return true;
+    }
+    false
 }
