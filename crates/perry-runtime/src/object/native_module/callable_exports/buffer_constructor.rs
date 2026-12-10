@@ -79,6 +79,36 @@ pub(crate) fn buffer_constructor_value() -> f64 {
                 )
             });
 
+            // #9173 / #11239: `class Buffer extends Uint8Array`, linked at
+            // Buffer's own birth (this mint: the `node:buffer` import, or the
+            // global's phase-B row), never by a realm's setup. Both edges
+            // are made here because the new prototype's default link would
+            // otherwise answer `Object.prototype` to every reader. Linked
+            // before the members install seals and publishes the prototype
+            // (a relink after the seal is a program write). The first
+            // read births this thread's Uint8Array if it is unborn.
+            let parent = scope.root_nanbox_f64(
+                crate::object::global_this::typed_array_uint8_intrinsic_prototype_value(),
+            );
+            if crate::value::JSValue::from_bits(parent.get_nanbox_f64().to_bits()).is_pointer() {
+                proto.with_mut_ptr(|proto: *mut ObjectHeader| {
+                    crate::object::prototype_chain::object_set_static_prototype(
+                        proto as usize,
+                        parent.get_nanbox_f64().to_bits(),
+                    )
+                });
+            }
+            let uint8_ctor = crate::array::intrinsic_constructor_addr(
+                crate::object::BuiltinConstructorIdentity::Uint8Array,
+            );
+            if uint8_ctor != 0 {
+                closure.with_mut_ptr(|closure: *mut crate::closure::ClosureHeader| {
+                    crate::closure::closure_set_static_prototype(
+                        closure as usize,
+                        crate::value::js_nanbox_pointer(uint8_ctor as i64).to_bits(),
+                    )
+                });
+            }
             // The member table is the typed-array group's: a program that never
             // reaches a Buffer installs none of it and links none of its bodies.
             proto.with_mut_ptr(|proto: *mut ObjectHeader| {
