@@ -147,19 +147,6 @@ pub(super) fn emit_string_pool(
     user_fn_wrapper_arity: &[(String, u32)],
     // ECMAScript-visible `.length` for every top-level user-function wrapper.
     user_fn_wrapper_length: &[(String, u32)],
-    // Wrapper symbols for top-level async functions. Async in their infos so
-    // `util.types.isAsyncFunction` keeps working when the value is
-    // observed through a runtime alias instead of direct HIR.
-    user_fn_wrapper_async: &std::collections::HashSet<String>,
-    // Wrapper/closure symbols whose original source form was a generator
-    // function. Marked in their infos so util.types.isGeneratorFunction can distinguish
-    // lowered generator state-machine closures from ordinary functions.
-    user_fn_wrapper_generator: &std::collections::HashSet<String>,
-    // #3664: wrapper/closure symbols whose source form was `async function*`.
-    // Marked in their infos so the
-    // `%AsyncGeneratorFunction%`/`%AsyncGenerator%` intrinsic chain (and
-    // `util.types.isAsyncFunction`) resolve correctly for them.
-    user_fn_wrapper_async_generator: &std::collections::HashSet<String>,
     // Strict-mode user functions (wrapper or inline-closure symbols).
     // Strict in their infos so call/apply/bind can apply spec
     // OrdinaryCallBindThis (#4850).
@@ -1730,9 +1717,6 @@ pub(super) fn emit_string_pool(
             user_fn_wrapper_rest_and_arguments,
             user_fn_wrapper_arity,
             user_fn_wrapper_length,
-            user_fn_wrapper_async,
-            user_fn_wrapper_generator,
-            user_fn_wrapper_async_generator,
             user_fn_wrapper_strict,
         },
     );

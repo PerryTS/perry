@@ -62,6 +62,7 @@ mod artifact_context;
 mod artifact_display_names;
 mod artifact_source_text;
 mod artifacts;
+mod body_kinds;
 pub(crate) mod boxed_locals;
 pub(crate) mod cjs_exports;
 mod class_artifacts;
@@ -1482,6 +1483,9 @@ fn lower_module(
         func_signatures,
         func_synthetic_arguments,
     } = func_registry::build_func_registry(hir, &module_prefix);
+    // Every body's kind bits before the first body compiles: a closure's
+    // birth sizes its own slots from them (`body_kinds`).
+    body_kinds::note_body_kinds(&llmod, hir, &module_prefix, &func_names, &closures);
 
     progress.checkpoint("class dispatch and representation analysis");
 
