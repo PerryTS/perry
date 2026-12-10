@@ -167,11 +167,11 @@ pub use replace_fn::{
 };
 #[cfg(feature = "regex-engine")]
 pub use string_compat::*;
-// Engine-disabled builds still carry the String.prototype builtin entries
-// (`object::builtin_proto_entries`) that name these boxed bodies. The compiler
-// links the engine for every program it can prove reaches a pattern; a route
-// it misses aborts here instead of answering "no match" (#16108).
-#[cfg(not(feature = "regex-engine"))]
+// The compiler links the engine for every program it can prove reaches a
+// pattern; a route it misses (an engine-off build, or an engine whose
+// installer was not selected) aborts here instead of answering "no match"
+// (#16108). Engine-off builds still name the boxed bodies below from
+// `object::builtin_proto_entries`.
 #[cold]
 pub(crate) fn engine_absent(method: &str) -> ! {
     panic!(
