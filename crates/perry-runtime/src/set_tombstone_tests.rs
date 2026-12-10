@@ -342,8 +342,9 @@ fn clear_resets_the_extent_and_walkers_compact() {
 
 #[test]
 fn cursor_stays_exact_across_forty_squeezes_in_one_body() {
-    // See the Map twin: a set at full capacity squeezes once per delete+re-add
-    // pair on the grow path; the removed-index budget keeps every record.
+    // See the Map twin: one squeeze per delete+re-add pair (explicit, the grow
+    // path squeezes only at a quarter holes); the removed-index budget keeps
+    // every record.
     let set = js_set_alloc(64);
     for i in 0..64 {
         js_set_add(set, i as f64);
@@ -355,6 +356,7 @@ fn cursor_stays_exact_across_forty_squeezes_in_one_body() {
     for i in 0..40 {
         assert_eq!(js_set_delete(set, i as f64), 1);
         js_set_add(set, i as f64);
+        unsafe { compact_if_holey_set(set) };
     }
     let squeezes = crate::set::set_compaction_epoch(set).wrapping_sub(epoch0);
     assert!(
@@ -455,5 +457,43 @@ fn a_live_index_read_inside_foreach_defers_the_squeeze_and_skips_nothing() {
     assert_eq!(js_set_value_at(set, 1), 4.0);
     unsafe {
         assert_eq!((*set).used, (*set).size);
+    }
+}
+
+#[test]
+fn set_churn_at_fixed_cap_squeezes_a_constant_fraction() {
+    // The Set twin of the Map churn law (R-MAP-COMPACT-FRACTION).
+    for &cap in &[1000u64, 16_000] {
+        let set = js_set_alloc(4);
+        let mut model = std::collections::VecDeque::new();
+        for r in 0..cap {
+            js_set_add(set, r as f64);
+            model.push_back(r);
+        }
+        let epoch0 = crate::set::set_compaction_epoch(set);
+        let ops = 10 * cap;
+        let mut max_capacity = 0;
+        for r in cap..cap + ops {
+            let old = model.pop_front().unwrap();
+            assert_eq!(js_set_delete(set, old as f64), 1);
+            js_set_add(set, r as f64);
+            model.push_back(r);
+            max_capacity = max_capacity.max(unsafe { (*set).capacity });
+        }
+        let squeezes = crate::set::set_compaction_epoch(set).wrapping_sub(epoch0) as u64;
+        assert!(
+            squeezes <= 4 * ops / max_capacity as u64 + 2,
+            "cap {cap}: {squeezes} squeezes for {ops} ops at capacity {max_capacity}"
+        );
+        assert!((max_capacity as u64) <= 2 * (4 * cap / 3).next_power_of_two());
+        let mut order = Vec::new();
+        let mut idx = 0u32;
+        let epoch = crate::set::set_compaction_epoch(set);
+        while let Some(i) = unsafe { crate::set::set_cursor_next_raw(set, idx, epoch) } {
+            order.push(js_set_value_raw_at(set, i));
+            idx = i + 1;
+        }
+        let want: Vec<f64> = model.iter().map(|&r| r as f64).collect();
+        assert_eq!(order, want);
     }
 }

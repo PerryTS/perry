@@ -925,8 +925,15 @@ unsafe fn ensure_capacity(set: *mut SetHeader) -> bool {
     // A full raw extent can still contain holes. Reclaim them before growing,
     // except while `forEach` has a cursor into this layout: moving survivors
     // then would skip entries. The active walk instead grows the buffer and
-    // compacts once its outermost frame finishes.
-    if size < used && !set_foreach_is_active(set) {
+    // compacts once its outermost frame finishes. Holes are reclaimed only
+    // when they are at least a fixed fraction of the buffer, so each squeeze
+    // frees O(capacity) slots and its O(capacity) cost amortizes to O(1) per
+    // add (R-MAP-COMPACT-FRACTION); fewer holes double the buffer instead.
+    let holes = used - size;
+    if holes > 0
+        && holes >= capacity / crate::map::MAP_COMPACT_TOMBSTONE_FRACTION
+        && !set_foreach_is_active(set)
+    {
         compact_set_elements(set);
         if (*set).used < capacity {
             return false;

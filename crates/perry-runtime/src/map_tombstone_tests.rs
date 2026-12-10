@@ -415,9 +415,10 @@ unsafe fn iter_backing(iter: f64) -> *mut MapHeader {
 
 #[test]
 fn cursor_stays_exact_across_forty_squeezes_in_one_body() {
-    // A map at FULL capacity squeezes once per delete+re-add pair on the grow
-    // path (`ensure_capacity`: used == capacity with a hole → compact), so one
-    // loop body can force dozens of squeezes between two reads of a cursor.
+    // One loop body can force dozens of squeezes between two reads of a
+    // cursor: here each delete+re-add pair is followed by an explicit squeeze
+    // (the raw-indexed readers' `compact_if_holey`; the grow path itself now
+    // squeezes only once a quarter of the buffer is holes).
     // History is budgeted by removed-index count, not record count, so all of
     // them are retained and the rebase stays exact.
     let map = js_map_alloc(64);
@@ -434,6 +435,7 @@ fn cursor_stays_exact_across_forty_squeezes_in_one_body() {
     for i in 0..40 {
         assert_eq!(js_map_delete(map, i as f64), 1);
         js_map_set(map, i as f64, (i * 100) as f64);
+        unsafe { compact_if_holey(map) };
     }
     let squeezes = crate::map::map_compaction_epoch(map).wrapping_sub(epoch0);
     assert!(
@@ -556,4 +558,272 @@ fn a_live_index_read_inside_foreach_defers_the_squeeze_and_skips_nothing() {
     unsafe {
         assert_eq!((*map).used, (*map).size);
     }
+}
+
+// ---------------------------------------------------------------------------
+// NUMIDX1: R-NUMIDX-HULL (O(1) range-table decision) and
+// R-MAP-COMPACT-FRACTION (a squeeze reclaims a quarter of the buffer).
+// ---------------------------------------------------------------------------
+
+fn sparse_key(r: u64) -> f64 {
+    (r * 7919 + 1_000_000_007) as f64
+}
+
+fn numkey(v: f64) -> NumericKey {
+    NumericKey(v.to_bits())
+}
+
+/// Walk the map's live keys in insertion order through the raw cursor.
+fn live_keys(map: *mut MapHeader) -> Vec<f64> {
+    let mut out = Vec::new();
+    let mut idx = 0u32;
+    let epoch = crate::map::map_compaction_epoch(map);
+    while let Some(i) = unsafe { crate::map::map_cursor_next_raw(map, idx, epoch) } {
+        out.push(js_map_entry_key_raw_at(map, i));
+        idx = i + 1;
+    }
+    out
+}
+
+#[test]
+fn numidx_hull_widens_on_insert_never_narrows_on_remove_and_clear_resets_it() {
+    let mut index = NumericIndex::new();
+    assert!(index.int_lo > index.int_hi, "a new index has an empty hull");
+    for r in 0..20u64 {
+        index.insert(numkey(sparse_key(r)), r as u32);
+    }
+    assert!(index.dense.is_none(), "sparse keys never build a range table");
+    assert_eq!(
+        (index.int_lo as f64, index.int_hi as f64),
+        (sparse_key(0), sparse_key(19))
+    );
+    // Non-integer, negative and > u32 keys stay outside the hull.
+    for (i, k) in [-3.0, 4.5, f64::NAN, u32::MAX as f64 + 1.0, 2f64.powi(53) + 2.0]
+        .into_iter()
+        .enumerate()
+    {
+        index.insert(numkey(k), 100 + i as u32);
+    }
+    assert_eq!(index.int_hi as f64, sparse_key(19));
+    assert_eq!(index.remove(&numkey(sparse_key(19))), Some(19));
+    assert_eq!(
+        index.int_hi as f64,
+        sparse_key(19),
+        "remove keeps a superset hull"
+    );
+    assert_eq!(index.get(&numkey(sparse_key(19))), None);
+    assert_eq!(index.get(&numkey(sparse_key(7))), Some(7));
+    assert_eq!(index.get(&numkey(4.5)), Some(101));
+    index.clear();
+    assert!(index.int_lo > index.int_hi, "clear() resets the hull");
+    assert_eq!(index.get(&numkey(sparse_key(7))), None);
+}
+
+#[test]
+fn numidx_sparse_keys_insert_in_linear_total_time() {
+    // Cost law: before the hull every insert of a key set that never forms a
+    // range table rescanned every key (O(n^2): ~6e10 instructions here). With
+    // the O(1) decision this is a plain hash-insert loop.
+    let n = 150_000u64;
+    let mut index = NumericIndex::new();
+    for r in 0..n {
+        index.insert(numkey(sparse_key(r)), r as u32);
+    }
+    assert!(index.dense.is_none());
+    for r in (0..n).step_by(997) {
+        assert_eq!(index.get(&numkey(sparse_key(r))), Some(r as u32));
+    }
+    assert_eq!(index.get(&numkey(sparse_key(n))), None);
+}
+
+#[test]
+fn numidx_dense_run_builds_the_table_once_from_the_hull() {
+    // A run starting at 1e6 builds the table at the 8th key.
+    let mut index = NumericIndex::new();
+    for k in 0..7u32 {
+        index.insert(numkey((1_000_000 + k) as f64), k);
+        assert!(index.dense.is_none());
+    }
+    index.insert(numkey(1_000_007.0), 7);
+    let dense = index.dense.as_ref().expect("8 dense keys build the table");
+    assert!(dense.base <= 1_000_000 && dense.base as usize + dense.slots.len() > 1_000_007);
+
+    // Keys over [0, 4n) in a scattered order: the table forms once the count
+    // reaches a quarter of the hull, and every lookup stays exact after.
+    let cap = 5_000u32;
+    let mut index = NumericIndex::new();
+    let mut keys = Vec::new();
+    let mut x = 12345u32;
+    while keys.len() < cap as usize {
+        x = x.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        let k = (x >> 8) % (4 * cap);
+        if !keys.contains(&k) {
+            keys.push(k);
+        }
+    }
+    for (i, &k) in keys.iter().enumerate() {
+        index.insert(numkey(k as f64), i as u32);
+    }
+    assert!(index.dense.is_some(), "a quarter-dense key set builds the table");
+    for (i, &k) in keys.iter().enumerate() {
+        assert_eq!(index.get(&numkey(k as f64)), Some(i as u32));
+    }
+    // Remove then re-insert: lookups stay exact through the table.
+    for (i, &k) in keys.iter().enumerate().step_by(3) {
+        assert_eq!(index.remove(&numkey(k as f64)), Some(i as u32));
+        assert_eq!(index.get(&numkey(k as f64)), None);
+    }
+    for (i, &k) in keys.iter().enumerate().step_by(3) {
+        index.insert(numkey(k as f64), 50_000 + i as u32);
+    }
+    for (i, &k) in keys.iter().enumerate() {
+        let want = if i % 3 == 0 { 50_000 + i as u32 } else { i as u32 };
+        assert_eq!(index.get(&numkey(k as f64)), Some(want));
+    }
+}
+
+#[test]
+fn numidx_stale_hull_only_postpones_a_build_and_rebuild_makes_it_exact() {
+    // Delete-all resets the hull: a later dense run builds at 8 keys.
+    let mut index = NumericIndex::new();
+    index.insert(numkey(3_000_000_000.0), 0);
+    assert_eq!(index.remove(&numkey(3_000_000_000.0)), Some(0));
+    for k in 0..8u32 {
+        index.insert(numkey(k as f64), k + 1);
+    }
+    assert!(index.dense.is_some(), "an emptied index starts a fresh hull");
+
+    // A far key removed while others remain keeps the hull wide: no table,
+    // but every lookup is exact. The compaction rebuild (clear + re-insert of
+    // the live keys) makes the hull exact again and the table forms.
+    let mut index = NumericIndex::new();
+    index.insert(numkey(5.0), 0);
+    index.insert(numkey(3_000_000_000.0), 1);
+    assert_eq!(index.remove(&numkey(3_000_000_000.0)), Some(1));
+    for k in 6..40u32 {
+        index.insert(numkey(k as f64), k);
+    }
+    assert!(index.dense.is_none(), "a stale-wide hull postpones the build");
+    assert_eq!(index.get(&numkey(5.0)), Some(0));
+    assert_eq!(index.get(&numkey(3_000_000_000.0)), None);
+    for k in 6..40u32 {
+        assert_eq!(index.get(&numkey(k as f64)), Some(k));
+    }
+    let live: Vec<(f64, u32)> = std::iter::once((5.0, 0))
+        .chain((6..40u32).map(|k| (k as f64, k)))
+        .collect();
+    index.clear();
+    for &(k, e) in &live {
+        index.insert(numkey(k), e);
+    }
+    assert!(index.dense.is_some(), "the rebuild's exact hull builds the table");
+    for &(k, e) in &live {
+        assert_eq!(index.get(&numkey(k)), Some(e));
+    }
+}
+
+#[test]
+fn map_churn_at_fixed_cap_squeezes_a_constant_fraction() {
+    // LRU churn just under a power of two (1000 of 1024) for 10x the cap:
+    // the old law squeezed every 24 inserts (~415 squeezes); each squeeze must
+    // now reclaim a quarter of the buffer, so the count is O(ops / capacity).
+    for &(cap, sparse) in &[(1000u64, false), (1000, true), (16_000, false)] {
+        let map = js_map_alloc(4);
+        let key = |r: u64| if sparse { sparse_key(r) } else { r as f64 };
+        let mut model = std::collections::VecDeque::new();
+        for r in 0..cap {
+            js_map_set(map, key(r), r as f64);
+            model.push_back(r);
+        }
+        let epoch0 = crate::map::map_compaction_epoch(map);
+        let ops = 10 * cap;
+        let mut max_capacity = 0;
+        for r in cap..cap + ops {
+            let old = model.pop_front().unwrap();
+            assert_eq!(js_map_delete(map, key(old)), 1);
+            js_map_set(map, key(r), r as f64);
+            model.push_back(r);
+            max_capacity = max_capacity.max(unsafe { (*map).capacity });
+        }
+        let squeezes = crate::map::map_compaction_epoch(map).wrapping_sub(epoch0) as u64;
+        assert!(
+            squeezes <= 4 * ops / max_capacity as u64 + 2,
+            "cap {cap} sparse {sparse}: {squeezes} squeezes for {ops} ops at capacity {max_capacity}"
+        );
+        assert!(
+            (max_capacity as u64) <= 2 * (4 * cap / 3).next_power_of_two(),
+            "cap {cap}: buffer grew to {max_capacity}"
+        );
+        assert_eq!(js_map_size(map), cap as u32);
+        let want: Vec<f64> = model.iter().map(|&r| key(r)).collect();
+        assert_eq!(live_keys(map), want, "insertion order survives the churn");
+        for &r in model.iter().step_by(97) {
+            assert_eq!(js_map_get(map, key(r)), r as f64);
+        }
+        assert_eq!(js_map_has(map, key(cap - 1)), 0);
+    }
+}
+
+#[test]
+fn map_set_delete_reset_order_across_growth_through_many_powers_of_two() {
+    // Interleaved set / delete / re-set of the same key: a re-set after a
+    // delete appends at the end; an overwrite keeps its place. Grows from 4
+    // to 2^17 slots.
+    let map = js_map_alloc(4);
+    let mut model: Vec<(f64, f64)> = Vec::new();
+    for k in 0..100_000u32 {
+        let key = k as f64;
+        js_map_set(map, key, 1.0);
+        model.push((key, 1.0));
+        if k % 7 == 3 {
+            // delete then re-set: moves to the end
+            assert_eq!(js_map_delete(map, key), 1);
+            js_map_set(map, key, 2.0);
+            model.retain(|e| e.0 != key);
+            model.push((key, 2.0));
+        }
+        if k % 11 == 5 && k > 20 {
+            // overwrite an older key: keeps its place
+            let old = (k - 20) as f64;
+            js_map_set(map, old, 3.0);
+            if let Some(e) = model.iter_mut().find(|e| e.0 == old) {
+                e.1 = 3.0;
+            }
+        }
+    }
+    let want: Vec<f64> = model.iter().map(|e| e.0).collect();
+    assert_eq!(live_keys(map), want);
+    for &(k, v) in model.iter().step_by(31) {
+        assert_eq!(js_map_get(map, k), v);
+    }
+}
+
+#[test]
+fn live_cursor_sees_later_adds_and_skips_deletes_across_doubling_and_squeeze() {
+    let map = js_map_alloc(64);
+    for i in 0..64 {
+        js_map_set(map, i as f64, i as f64);
+    }
+    // The walk has yielded k0..k9 (cursor 10).
+    let epoch0 = crate::map::map_compaction_epoch(map);
+    let cap0 = unsafe { (*map).capacity };
+    for i in 0..20 {
+        assert_eq!(js_map_delete(map, i as f64), 1);
+    }
+    for i in 30..33 {
+        assert_eq!(js_map_delete(map, i as f64), 1);
+    }
+    for i in 100..200 {
+        js_map_set(map, i as f64, i as f64);
+    }
+    assert!(unsafe { (*map).capacity } > cap0, "premise: the buffer doubled");
+    let mut seen = Vec::new();
+    let mut idx = unsafe { crate::map::map_cursor_next_raw(map, 10, epoch0) };
+    let epoch_now = crate::map::map_compaction_epoch(map);
+    while let Some(i) = idx {
+        seen.push(js_map_entry_key_raw_at(map, i));
+        idx = unsafe { crate::map::map_cursor_next_raw(map, i + 1, epoch_now) };
+    }
+    let want: Vec<f64> = (20..30).chain(33..64).chain(100..200).map(|k| k as f64).collect();
+    assert_eq!(seen, want);
 }
