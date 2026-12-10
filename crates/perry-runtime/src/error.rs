@@ -951,7 +951,14 @@ pub extern "C" fn js_error_apply_cause_to_object(
     // `cause` setter never runs.
     let descriptor = crate::object::object_ops::DescView::data(&scope, cause, true, false, true);
     unsafe {
-        crate::object::object_ops::define_own_property_decoded(&scope, &obj_h, &key_h, &descriptor);
+        if !crate::object::object_ops::define_own_property_decoded(
+            &scope,
+            &obj_h,
+            &key_h,
+            &descriptor,
+        ) {
+            crate::object::object_ops::throw_definition_rejected(&scope, &obj_h, &key_h);
+        }
     }
 }
 
