@@ -339,6 +339,10 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
             step_closure: Shallow::shallow(step_closure, n),
         },
         Expr::AsyncStepDeclined(a0) => Expr::AsyncStepDeclined(Shallow::shallow(a0, n)),
+        Expr::AsyncStepAdmitted { resumed, awaited } => Expr::AsyncStepAdmitted {
+            resumed: Shallow::shallow(resumed, n),
+            awaited: Shallow::shallow(awaited, n),
+        },
         Expr::AsyncStepDone {
             value,
             step_closure,

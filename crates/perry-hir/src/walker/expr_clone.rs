@@ -1056,6 +1056,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::AsyncStepChain { .. }
         | Expr::AsyncStepResumeNow { .. }
         | Expr::AsyncStepDeclined { .. }
+        | Expr::AsyncStepAdmitted { .. }
         | Expr::AsyncStepDone { .. }
         | Expr::CurrentStepClosure { .. }
         | Expr::AsyncFirstCall { .. }
