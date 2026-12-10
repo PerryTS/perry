@@ -27,6 +27,7 @@ impl AtomEntry {
 
     #[inline]
     pub(super) fn set_atom(&mut self, atom: *const StringHeader) {
+        // GC_STORE_AUDIT(ROOT): Weak metadata custody, not a strong root: the weak intern table's entry; the collector prunes dead entries before sweep and repairs moved addresses in its metadata rewrite phase (see intern.rs).
         self.string_ptr = atom as usize;
         #[cfg(feature = "external-gc")]
         {

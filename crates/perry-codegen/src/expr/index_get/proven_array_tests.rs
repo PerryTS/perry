@@ -789,6 +789,11 @@ const HOLDER_SRC: &str = "const g: number[] = [1, 2, 3];\n\
     export function passOn(a: number[]): number { return peek(a); }\n\
     export class Bag { items: number[]; constructor() { this.items = [1]; } len(): number { return this.items.length + this.items[1 & 255]; } }\n";
 
+/// The IR whose `Bag.len` heal emits the `heal_field` barrier.
+pub(in crate::expr) fn heal_field_ir() -> String {
+    holder_ir(HEAL_GROWABLE, false)
+}
+
 fn holder_ir(rep: FactsArrRep, thread_agents: bool) -> String {
     use crate::codegen::{FactsClass, FactsField, FactsRecv};
     let m = lower(HOLDER_SRC);

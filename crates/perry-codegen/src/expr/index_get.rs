@@ -52,7 +52,7 @@ mod foreign_counter;
 pub(super) mod guarded_array;
 pub(crate) mod proven_array;
 #[cfg(test)]
-mod proven_array_tests;
+pub(in crate::expr) mod proven_array_tests;
 pub(crate) mod rep_default;
 pub(crate) mod walk_read;
 pub(crate) use foreign_counter::{

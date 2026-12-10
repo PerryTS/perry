@@ -96,6 +96,18 @@
       "why": "#12561: cfg(test) thread-local Cell<u32> count of complete immutable birth proofs. Its only writes reset or increment the count; assertions read it to prove validated weak shape relationships do not resolve again per birth. It stores neither a heap pointer nor a NaN-boxed value and is absent from release builds."
     },
     {
+      "file": "crates/perry-runtime/src/disposable.rs",
+      "name": "RAN",
+      "verdict": "test_only",
+      "why": "cfg(test) AtomicUsize counting how many times the test disposal callback ran; it is only fetch_add'ed, stored 0 and compared with an integer. It stores neither a heap pointer nor a NaN-boxed value and is absent from release builds."
+    },
+    {
+      "file": "crates/perry-runtime/src/node_stream_event_emitter_capture.rs",
+      "name": "OPTIONS",
+      "verdict": "test_only",
+      "why": "cfg(test) thread-local Cell<usize> counting calls of the test option callback (replace(n + 1), reset to 0, compared with an integer). It stores neither a heap pointer nor a NaN-boxed value and is absent from release builds."
+    },
+    {
       "file": "crates/perry-ext-http/src/lib.rs",
       "name": "CLIENT_REQUESTS_INFLIGHT",
       "verdict": "not_a_gc_pointer",

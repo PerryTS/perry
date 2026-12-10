@@ -562,12 +562,14 @@ unsafe fn arguments_birth_young(
         },
     );
     let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj));
+    // GC_STORE_AUDIT(INIT): slots of the unpublished young newborn above; nothing can collect or trace it before the return.
     fields.write((len as f64).to_bits());
     fields.add(1).write(if restricted_callee {
         crate::value::js_nanbox_pointer(callee_bits as i64).to_bits()
     } else {
         callee_bits
     });
+    // GC_STORE_AUDIT(INIT): same unpublished young newborn; no collection runs before the return.
     fields
         .add(2)
         .write(crate::value::js_nanbox_pointer(values as i64).to_bits());

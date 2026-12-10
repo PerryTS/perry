@@ -138,6 +138,7 @@ fn coloured_intrinsic_member_reads_the_current_data_slot() {
         assert_eq!(read(bit), Some(37.0));
         let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(holder));
         // A declared field can still hold the hole while the layout is filled.
+        // GC_STORE_AUDIT(POINTER_FREE): TAG_HOLE is a constant sentinel, not a heap pointer.
         *fields.add(slot as usize) = TAG_HOLE;
         assert!(read(bit).is_none());
     });
