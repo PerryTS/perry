@@ -852,6 +852,43 @@ fn generate<'a>(
         for f in g.m.funcs.iter_mut() {
             f.no_summary = true;
         }
+    } else if !loud
+        && !cfg
+            .sabotage
+            .as_deref()
+            .and_then(|s| s.strip_prefix("activation:"))
+            .is_some_and(|s| s.split('+').any(|p| p == "fallback-summaries"))
+    {
+        // R-FB-WALK-SUM: the finite fallback's activation pass summarizes only
+        // the bodies generation walked. A body not walked yet would be summarized
+        // as an empty snapshot: its slice nodes are observation nodes that apply
+        // no rule (`Model::sum_skip`), so what its walk later attaches to them
+        // (the `super()` of a derived constructor on its `this`, a call on `this`
+        // or on a parameter) would run in no run. Such a body has one body for
+        // every call, as in the precise pass. So has every lexical ancestor of
+        // such a body: the late walk records the closure's captures of their
+        // variables (its writes and reads of them) only then, after their
+        // summaries would be built. The negative control
+        // `activation:fallback-summaries` summarizes them again.
+        let mut refuse = crate::pts::FxHashSet::default();
+        let mut stack: Vec<model::FnIdx> = g.pending_walk.keys().copied().collect();
+        for w in g.pending_walk.values().flatten() {
+            match w {
+                r#gen::PendingWalk::Closure(fx, _) => stack.push(fx.f),
+                #[cfg(test)]
+                r#gen::PendingWalk::OwnedClosure(fx, _) => stack.push(fx.f),
+                _ => {}
+            }
+        }
+        while let Some(f) = stack.pop() {
+            if f == model::NO_FN || !refuse.insert(f) {
+                continue;
+            }
+            if let Some(fi) = g.m.funcs.get_mut(f as usize) {
+                fi.no_summary = true;
+                stack.push(fi.parent);
+            }
+        }
     }
     // An unwalked body is no evidence, even if its token reached a guard.
     let pending: Vec<_> =
@@ -973,7 +1010,7 @@ pub fn activation(modules: &[(String, &Module)], cfg: &FactsConfig) -> Activatio
     sorted.sort_by(|a, b| a.0.cmp(b.0));
     let t0 = std::time::Instant::now();
     let mut finite_fallback = false;
-    let result = activation_pass(&sorted, cfg, t0, &mut finite_fallback);
+    let result = activation_pass(&sorted, cfg, t0, &mut finite_fallback, Default::default());
     let (act, live) = match result {
         Some((a, seen)) => (
             Some(a),
@@ -998,6 +1035,8 @@ fn activation_pass<'a>(
     cfg: &FactsConfig,
     t0: std::time::Instant,
     finite_fallback: &mut bool,
+    // R-FB-SEED: the set of the stopped precise pass (empty for that pass).
+    seed: crate::pts::FxHashSet<(u32, u32, String)>,
 ) -> Option<(model::Act, crate::pts::FxHashSet<(u32, String)>)> {
     let sabotage = cfg
         .sabotage
@@ -1006,6 +1045,7 @@ fn activation_pass<'a>(
         .map(str::to_string);
     let act = model::Act {
         sabotage,
+        on: seed,
         ..Default::default()
     };
     let (mut g, _, _) = generate(
@@ -1062,9 +1102,16 @@ fn activation_pass<'a>(
             g.m.bound_reason(),
             t0.elapsed().as_secs_f64() * 1000.0
         );
+        // R-FB-SEED: the fallback pass starts from the stopped precise pass's
+        // set. Every body in it was reached by a transfer of that sound
+        // over-approximation, so starting from it never misses a body that
+        // runs; generation walks those bodies before the summaries are built,
+        // so they keep theirs (R-FB-WALK-SUM refuses the unwalked bodies and
+        // their lexical ancestors).
+        let seed = g.m.act.take().map(|a| a.on).unwrap_or_default();
         drop(g);
         *finite_fallback = true;
-        return activation_pass(sorted, cfg, t0, finite_fallback);
+        return activation_pass(sorted, cfg, t0, finite_fallback, seed);
     }
     if g.m.aborted {
         return None;

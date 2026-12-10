@@ -4,29 +4,34 @@
 //! not closed: the body reach is incomplete, no body is called inactive and
 //! the solve claims no fact (it solved without what the missed body does).
 //!
-//! The finite fallback's activation pass walks a body only once it
-//! activates, after the summaries are built. A summary of such a body is
-//! the snapshot of a body not walked yet: its `this` and parameters are
-//! observation nodes that apply no rule, so the `super(...)` of a derived
-//! constructor (and a call on `this` or a parameter) attached by the later
-//! walk runs in no run, and the pass leaves the parent constructor
-//! inactive. The detector turns that false proof into an incomplete reach
-//! and no facts.
+//! R-FB-WALK-SUM: the finite fallback's activation pass summarizes only the
+//! bodies generation walked. A summary of a body not walked yet is an empty
+//! snapshot: its `this` and parameters are observation nodes that apply no
+//! rule, so the `super(...)` of a derived constructor (and a call on `this`
+//! or a parameter) attached by the later walk ran in no run, and the pass
+//! left the parent constructor inactive. The lexical ancestors of such a
+//! body are not summarized either: the late walk records the closure's
+//! captures of their variables only then. R-FB-SEED: the fallback pass starts
+//! from the stopped precise pass's set (walked before the summaries, so
+//! those bodies keep theirs).
 
 use super::*;
 
 /// Facts of `src` solved past a work bound of 1 (the finite fallback).
 fn fallback(src: &str, sabotage: Option<&str>) -> ProgramFacts {
+    fallback_at(src, sabotage, 1)
+}
+
+/// Facts of `src` solved past a work bound of `max_work`.
+fn fallback_at(src: &str, sabotage: Option<&str>, max_work: u64) -> ProgramFacts {
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
     let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
     let cfg = FactsConfig {
-        max_work: Some(1),
+        max_work: Some(max_work),
         sabotage: sabotage.map(str::to_string),
         ..FactsConfig::default()
     };
-    let pf = two_pass(&hir, &cfg);
-    assert!(pf.stats.widened, "the fallback ran\n{}", pf.dump_text());
-    pf
+    two_pass(&hir, &cfg)
 }
 
 /// The compile's two passes: the activation pass, then the facts solve
@@ -204,24 +209,17 @@ console.log(run(new K()));
     ),
 ];
 
-/// No fixture calls a body that runs inactive: either the set is closed
-/// (missed 0) or the reach is incomplete.
 #[test]
-fn fallback_reach_never_calls_a_running_body_inactive() {
+fn fallback_activation_runs_what_super_and_this_calls_run() {
     for (what, src, bodies) in FIXTURES {
         let pf = fallback(src, None);
-        let missed = pf.activation_missed.expect("whole program");
-        assert_eq!(
-            missed == 0,
-            pf.body_reach.complete,
-            "{what}\n{}",
+        assert!(
+            pf.stats.widened,
+            "{what}: the fallback ran\n{}",
             pf.dump_text()
         );
-        assert_eq!(
-            missed > 0,
-            pf.stats.aborted,
-            "{what}: a miss claims nothing"
-        );
+        assert_eq!(pf.activation_missed, Some(0), "{what}\n{}", pf.dump_text());
+        assert!(pf.body_reach.complete, "{what}: reach complete");
         for b in *bodies {
             assert!(
                 !inactive(&pf, src, b),
@@ -229,16 +227,15 @@ fn fallback_reach_never_calls_a_running_body_inactive() {
                 pf.dump_text()
             );
         }
-        eprintln!("{what}: activation-missed={missed}");
     }
 }
 
-/// The fallback pass of f3 leaves `Base::constructor` inactive (its
-/// summaries are built before the derived constructor is walked); the
-/// final solve reaches it, and the detector says so.
+/// The negative control of R-FB-WALK-SUM: the fallback activation pass with
+/// the summaries of unwalked bodies leaves the parent constructor of f3
+/// inactive; the final solve reaches it and R-ACT-CLOSED says so.
 #[test]
-fn act_closed_fires_on_the_fallback_f3() {
-    let pf = fallback(F3, None);
+fn fallback_summaries_control_fires_the_detector() {
+    let pf = fallback(F3, Some("activation:fallback-summaries"));
     assert!(
         pf.activation_missed.is_some_and(|n| n > 0),
         "{}",
@@ -253,12 +250,12 @@ fn act_closed_fires_on_the_fallback_f3() {
     );
 }
 
-/// The negative control: with the detector off (`act-closed` names no
-/// activation path) the fallback f3 calls the running parent constructor
-/// inactive.
+/// The negative control of R-ACT-CLOSED: with the summaries control and the
+/// detector off (`act-closed` names no activation path) the fallback f3
+/// calls the running parent constructor inactive.
 #[test]
 fn act_closed_control_calls_the_parent_inactive() {
-    let pf = fallback(F3, Some("activation:act-closed"));
+    let pf = fallback(F3, Some("activation:fallback-summaries+act-closed"));
     assert_eq!(pf.activation_missed, Some(0));
     assert!(inactive(&pf, F3, "Base::constructor"), "{}", pf.dump_text());
 }
@@ -272,4 +269,53 @@ fn precise_f3_never_misses() {
     let pf = two_pass(&hir, &FactsConfig::default());
     assert_eq!(pf.activation_missed, Some(0));
     assert!(pf.body_reach.complete && !inactive(&pf, F3, "Base::constructor"));
+}
+
+/// The witness for a late closure nested in a summarized parent: the
+/// closure is walked after the summaries are built (it activates late) and
+/// writes or reads a captured variable of its parent. Its captures are
+/// recorded only when it is walked. Over a range of stop points of the
+/// precise pass (so the parent is seeded and summarized at some of them),
+/// the set stays closed and the constructors that run stay active.
+#[test]
+fn late_closure_in_a_summarized_parent_stays_closed() {
+    const LATE: &str = r#"
+class Base { tag: string; constructor() { this.tag = "B"; } }
+class D extends Base { constructor() { super(); } }
+function f(): any {
+  let mk: any = null;
+  const install = () => { mk = () => new D(); };
+  install();
+  return mk();
+}
+function g(): any {
+  const mk = () => new D();
+  const run = () => mk();
+  return run();
+}
+function h(): any {
+  let box: any = { go: () => 1 };
+  const swap = (o: any) => { o.go = () => new D(); };
+  swap(box);
+  return box.go();
+}
+let cb: any = null;
+const late = () => { cb = () => new D(); };
+function call(k: any) { k(); }
+call(late);
+console.log(f().tag, g().tag, h().tag, cb().tag);
+"#;
+    for max_work in [1, 10, 30, 100, 300, 1000, 3000] {
+        let pf = fallback_at(LATE, None, max_work);
+        let what = format!("max_work={max_work} widened={}", pf.stats.widened);
+        assert_eq!(pf.activation_missed, Some(0), "{what}\n{}", pf.dump_text());
+        assert!(pf.body_reach.complete, "{what}");
+        for b in ["Base::constructor", "D::constructor"] {
+            assert!(
+                !inactive(&pf, LATE, b),
+                "{what}: {b} runs\n{}",
+                pf.dump_text()
+            );
+        }
+    }
 }
