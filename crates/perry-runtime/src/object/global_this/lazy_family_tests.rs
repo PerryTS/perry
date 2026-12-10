@@ -990,3 +990,363 @@ fn another_realms_birth_writes_no_thread_entry() {
         .join()
         .unwrap();
 }
+
+fn member(target: f64, key: &str) -> f64 {
+    js_object_get_field_by_name_f64(
+        crate::value::js_nanbox_get_pointer(target) as *const ObjectHeader,
+        crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32),
+    )
+}
+
+/// A descriptor's attributes as text: `writable`, `enumerable`,
+/// `configurable` and the kind of `get` / `set` (with the getter's name).
+fn descriptor_text(target: f64, key: f64) -> String {
+    let desc = crate::object::js_object_get_own_property_descriptor(target, key);
+    assert!(
+        JSValue::from_bits(desc.to_bits()).is_pointer(),
+        "the key is an own property"
+    );
+    let flag = |name: &str| {
+        let value = member(desc, name);
+        if value.to_bits() == crate::value::TAG_TRUE {
+            "1"
+        } else if value.to_bits() == crate::value::TAG_FALSE {
+            "0"
+        } else {
+            "-"
+        }
+    };
+    let accessor = |name: &str| {
+        let value = member(desc, name);
+        if JSValue::from_bits(value.to_bits()).is_pointer() {
+            let fn_name = member(value, "name");
+            format!(
+                "fn:{}",
+                super::super::property_ops::set::key_to_rust_string(fn_name).unwrap_or_default()
+            )
+        } else {
+            "-".to_string()
+        }
+    };
+    format!(
+        "w{} e{} c{} get={} set={}",
+        flag("writable"),
+        flag("enumerable"),
+        flag("configurable"),
+        accessor("get"),
+        accessor("set")
+    )
+}
+
+fn key_value(key: &str) -> f64 {
+    crate::value::js_nanbox_string(crate::string::js_string_from_bytes(
+        key.as_ptr(),
+        key.len() as u32,
+    ) as i64)
+}
+
+fn species_key() -> f64 {
+    crate::value::js_nanbox_pointer(crate::symbol::well_known_symbol("species") as i64)
+}
+
+/// GC review fixture 4: the descriptors of a family born again after an
+/// unwound birth are a clean birth's: `prototype` is {writable: false,
+/// enumerable: false, configurable: false} and names the born prototype;
+/// `Map[Symbol.species]` is the same accessor (a getter named
+/// `get [Symbol.species]`, no setter, configurable, not enumerable).
+#[test]
+fn a_family_born_after_an_unwind_has_a_clean_births_descriptors() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let descriptors = || {
+        let ctor = js_get_global_this_builtin_value(b"Map".as_ptr(), 3);
+        (
+            descriptor_text(ctor, key_value("prototype")),
+            descriptor_text(ctor, species_key()),
+        )
+    };
+    let clean = std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            js_get_global_this();
+            descriptors()
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(clean.0, "w0 e0 c0 get=- set=-");
+    assert_eq!(clean.1, "w- e0 c1 get=fn:get [Symbol.species] set=-");
+    let reborn = std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            js_get_global_this();
+            let id = crate::object::BuiltinConstructorIdentity::Map;
+            UNWIND_IN_BIRTH_FOR_TEST.with(|c| c.set(id as u8));
+            let unwound =
+                crate::exception::catch_js_throw(|| crate::array::intrinsic_prototype_addr(id));
+            assert_eq!(unwound, Err(1.5));
+            let proto = crate::array::intrinsic_prototype_addr(id);
+            let ctor = js_get_global_this_builtin_value(b"Map".as_ptr(), 3);
+            assert_eq!(
+                crate::value::js_nanbox_get_pointer(member(ctor, "prototype")) as usize,
+                proto
+            );
+            descriptors()
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(reborn, clean, "descriptors after the re-birth");
+}
+
+/// GC review fixture 1: a pointer-valued throw out of a birth survives the
+/// collection the closing window owes. The birth throws a young object;
+/// a forced-evacuation minor (from-space poisoned, evacuation verified)
+/// runs after the window closes and before the value is thrown on. The
+/// caught value is the moved object, and its field reads back.
+#[test]
+fn a_birth_throwing_a_young_object_keeps_it_across_a_moving_minor() {
+    // `CopyingNurseryTestGuard` takes the crate-wide test lock itself.
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            let _copying = crate::gc::CopyingNurseryTestGuard::new(0);
+            let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+            let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+            let _verify = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
+            let _poison = crate::arena::ProtectionModeGuard::set(
+                crate::arena::FromSpaceProtection::PoisonOnly,
+            );
+            // The verifiers run only in the diagnostic collector body, which a
+            // program installs when compiled with PERRY_GC_VERIFY_EVACUATION
+            // or PERRY_GC_DIAG; a unit test installs it here.
+            crate::gc::diagnostic_hooks::install_collector();
+            // The roots a linked program registers at start-up, which the
+            // copying-nursery guard's scoped registry starts without.
+            crate::gc::register_runtime_handle_root_scanner_for_tests();
+            crate::gc::gc_register_mutable_root_scanner(
+                crate::object::shapes::scan_shape_table_rekey_mut,
+            );
+            crate::gc::gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
+            js_get_global_this();
+            let id = crate::object::BuiltinConstructorIdentity::Map;
+            assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(id), 0);
+            let verified = crate::gc::evacuation_verify_cycles_for_test();
+            UNWIND_IN_BIRTH_FOR_TEST.with(|c| c.set(id as u8));
+            UNWIND_THROWS_OBJECT_FOR_TEST.with(|c| c.set(true));
+            let caught =
+                crate::exception::catch_js_throw(|| crate::array::intrinsic_prototype_addr(id))
+                    .expect_err("the birth threw");
+            let thrown = UNWIND_THROWN_BITS_FOR_TEST.with(|c| c.get());
+            assert!(JSValue::from_bits(caught.to_bits()).is_pointer());
+            assert_ne!(
+                caught.to_bits(),
+                thrown,
+                "the minor between the throw and the rethrow moved the thrown object"
+            );
+            assert_eq!(
+                member(caught, "tag"),
+                42.0,
+                "the caught value is the live object"
+            );
+            assert!(
+                crate::gc::evacuation_verify_cycles_for_test() > verified,
+                "the evacuation verifier ran on that minor"
+            );
+            assert!(!crate::gc::gc_is_suppressed());
+            let proto = crate::array::intrinsic_prototype_addr(id);
+            assert_ne!(proto, 0, "the next ask births the family");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// GC review fixture 2: Array's birth throws at its last step before
+/// publication, after it named its prototype's holder in the identity word
+/// of `INTRINSIC_SERIAL_ARRAY_PROTOTYPE`. The birth that follows names its
+/// own holder there, and %Array.prototype.values% is the re-born one's.
+#[test]
+fn a_late_unwound_array_birth_names_the_reborn_holder() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            js_get_global_this();
+            let id = crate::object::BuiltinConstructorIdentity::Array;
+            let serial = crate::closure::shape::INTRINSIC_SERIAL_ARRAY_PROTOTYPE;
+            assert_eq!(
+                crate::array::intrinsic_prototype_addr_if_bound(id),
+                0,
+                "Array is unborn"
+            );
+            assert_eq!(crate::object::shapes::identity_prototype_word(serial), 0);
+            UNWIND_IN_BIRTH_FOR_TEST.with(|c| c.set(id as u8));
+            UNWIND_LATE_FOR_TEST.with(|c| c.set(true));
+            let unwound =
+                crate::exception::catch_js_throw(|| crate::array::intrinsic_prototype_addr(id));
+            assert_eq!(unwound, Err(1.5), "the birth threw late");
+            assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(id), 0);
+            assert!(crate::array::realm_array_values_unbuilt());
+            assert!(!crate::gc::gc_is_suppressed());
+            let proto = crate::array::intrinsic_prototype_addr(id);
+            assert_ne!(proto, 0, "the next ask births Array");
+            // SAFETY: the born %Array.prototype%.
+            let holder = unsafe {
+                crate::array::array_property_bag(proto as *const crate::array::ArrayHeader)
+            };
+            assert!(!holder.is_null());
+            assert_eq!(
+                crate::object::shapes::identity_prototype_word(serial),
+                crate::value::js_nanbox_pointer(holder as i64).to_bits(),
+                "the identity word names the re-born holder"
+            );
+            let values = member(crate::value::js_nanbox_pointer(proto as i64), "values");
+            assert_eq!(
+                crate::array::realm_array_values_addr(),
+                crate::value::js_nanbox_get_pointer(values) as usize,
+                "%Array.prototype.values% is the re-born one"
+            );
+            assert_eq!(
+                crate::array::realm_instance_layout(id),
+                0,
+                "Array declares no instance layout"
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// GC review fixture 2b: an EventTarget birth that throws late (its
+/// instance layout declared) leaves the entry's layout to the re-birth,
+/// whose layout names the re-born prototype.
+#[test]
+fn a_late_unwound_event_target_birth_declares_the_reborn_layout() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            js_get_global_this();
+            let id = GLOBAL_THIS_BUILTIN_CONSTRUCTORS
+                .iter()
+                .filter(|d| {
+                    d.lazy
+                        && matches!(
+                            d.name,
+                            "AbortController" | "AbortSignal" | "Event" | "CustomEvent"
+                        )
+                })
+                .map(|d| d.identity)
+                .find(|&id| crate::array::intrinsic_prototype_addr_if_bound(id) == 0)
+                .expect("an unborn family that declares its instance layout");
+            UNWIND_IN_BIRTH_FOR_TEST.with(|c| c.set(id as u8));
+            UNWIND_LATE_FOR_TEST.with(|c| c.set(true));
+            let unwound =
+                crate::exception::catch_js_throw(|| crate::array::intrinsic_prototype_addr(id));
+            assert_eq!(unwound, Err(1.5));
+            assert_eq!(crate::array::realm_instance_layout(id), 0);
+            let proto = crate::array::intrinsic_prototype_addr(id);
+            assert_ne!(proto, 0);
+            let layout = crate::array::realm_instance_layout(id);
+            assert_ne!(layout, 0, "the re-birth declares its layout");
+            {
+                assert_eq!(
+                    crate::object::shapes::shape_prototype_word(crate::codegen_abi::LayoutWord(
+                        layout
+                    )),
+                    crate::value::js_nanbox_pointer(proto as i64).to_bits(),
+                    "the declared layout names the re-born prototype"
+                );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// GC review fixture 3: the inner `Error` birth of a `TypeError` birth
+/// throws. Both births unwind, the window is closed, and the next ask
+/// births both, linked.
+#[test]
+fn a_throw_in_the_inner_error_birth_unwinds_both_births() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            // The core realm: phase B's DOMException would birth Error.
+            fetch_globals::core_realm_for_test();
+            let error = crate::object::BuiltinConstructorIdentity::Error;
+            let type_error = crate::object::BuiltinConstructorIdentity::TypeError;
+            assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(error), 0);
+            assert_eq!(
+                crate::array::intrinsic_prototype_addr_if_bound(type_error),
+                0
+            );
+            UNWIND_IN_BIRTH_FOR_TEST.with(|c| c.set(error as u8));
+            let unwound = crate::exception::catch_js_throw(|| {
+                crate::array::intrinsic_prototype_addr(type_error)
+            });
+            assert_eq!(unwound, Err(1.5));
+            assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(error), 0);
+            assert_eq!(
+                crate::array::intrinsic_prototype_addr_if_bound(type_error),
+                0
+            );
+            assert!(!crate::gc::gc_is_suppressed(), "both windows closed");
+            assert!(!crate::object::own_override::in_builtin_definition());
+            assert!(crate::array::birth_writes_thread_entries());
+            let proto = crate::array::intrinsic_prototype_addr(type_error);
+            assert_ne!(proto, 0, "TypeError is born again");
+            let error_proto = crate::array::intrinsic_prototype_addr_if_bound(error);
+            assert_ne!(error_proto, 0, "and Error with it");
+            let parent = crate::object::js_object_get_prototype_of(
+                crate::value::js_nanbox_pointer(proto as i64),
+            );
+            assert_eq!(
+                crate::value::js_nanbox_get_pointer(parent) as usize,
+                error_proto,
+                "TypeError.prototype inherits from the born Error.prototype"
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// GC review fixture 5: a throw out of a `vm` realm's eager population
+/// leaves no guard open: GC is not suppressed, the builtin-definition flag
+/// is clear and the thread's births write the thread's entries again.
+#[test]
+fn a_throw_out_of_a_vm_population_closes_its_guards() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            js_get_global_this();
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let vm_global = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+            UNWIND_IN_BIRTH_FOR_TEST
+                .with(|c| c.set(crate::object::BuiltinConstructorIdentity::Map as u8));
+            let unwound = crate::exception::catch_js_throw(|| {
+                vm_global.with_mut_ptr::<ObjectHeader, _>(|global| {
+                    crate::object::populate_global_this_builtins(global)
+                })
+            });
+            assert_eq!(unwound, Err(1.5), "the population threw");
+            assert!(
+                !crate::gc::gc_is_suppressed(),
+                "the population's window closed"
+            );
+            assert!(
+                !crate::object::own_override::in_builtin_definition(),
+                "the builtin-definition flag is clear"
+            );
+            assert!(
+                crate::array::birth_writes_thread_entries(),
+                "the foreign-realm birth flag is clear"
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

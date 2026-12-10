@@ -3011,6 +3011,19 @@ pub(crate) unsafe fn note_full_trace_carrier(record: Option<ShapeRecordRef>) {
     (*record.0.as_ptr()).set(RECORD_FLAG_CARRIED_SEEN, true);
 }
 
+/// Drop the retention [`note_external_carrier_of_word`] gave shape `id`: the
+/// declared instance layout of a family birth that unwound, whose prototype
+/// nothing reaches. The next full trace retires the descriptor when no
+/// receiver carried it.
+#[inline]
+pub(crate) unsafe fn release_external_carrier_of_word(id: u32) {
+    if let Some(record) =
+        ShapeSlab::agent_record_for_word_present(crate::codegen_abi::LayoutWord(id))
+    {
+        (*record).set(RECORD_FLAG_EXTERNAL_CARRIER, false);
+    }
+}
+
 #[inline]
 pub(crate) unsafe fn note_external_carrier_of_word(id: u32) {
     // The flag lives on the record: no descriptor is lifted to set it.

@@ -283,6 +283,8 @@ mod rewrite;
 pub use rewrite::*;
 mod verify;
 mod verify_diag;
+#[cfg(test)]
+pub(crate) use verify_diag::evacuation_verify_cycles_for_test;
 // Step 3 (worker realms) is the production caller; until then the tests are.
 #[cfg(test)]
 pub(crate) mod image_evacuate;
