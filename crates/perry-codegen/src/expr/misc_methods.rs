@@ -729,6 +729,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 
         // -------- arr.forEach(callback) — invoke callback for side effects --------
         Expr::ArrayForEach { array, callback } => {
+            if let Some(value) = super::array_callback_loop::try_lower(ctx, expr)? {
+                return Ok(value);
+            }
             let rooted_operands: [&perry_hir::Expr; 2] = [array, callback];
             let (rooted_values, rooted_group) =
                 crate::lower_call::lower_operand_list_rooted(ctx, &rooted_operands)?;

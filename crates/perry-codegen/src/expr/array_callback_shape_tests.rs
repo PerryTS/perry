@@ -3,7 +3,7 @@
 
 use crate::compile_module;
 use perry_hir::types::Type;
-use perry_hir::{Class, ClassField, Expr, Module, ModuleInitKind, Param, Stmt};
+use perry_hir::{Class, ClassField, Expr, Function, Module, ModuleInitKind, Param, Stmt};
 
 const ARRAY_ID: u32 = 1;
 const ELEMENT_ID: u32 = 2;
@@ -193,28 +193,49 @@ fn callback_source_array_alias_keeps_the_shape_guard() {
     );
 }
 
-fn module_with_some_callback(captures_this: bool) -> Module {
+#[derive(Clone, Copy, PartialEq)]
+enum Env {
+    Captureless,
+    LexicalThis,
+    Local,
+}
+
+const CAPTURED_ID: u32 = 5;
+
+/// `rows.<method>((row) => <body>)` with the callback's environment `env`.
+fn module_with_loop(method: &str, env: Env, is_async: bool) -> Module {
     let callback = Expr::Closure {
         type_params: Vec::new(),
         byte_offset: 0,
         func_id: CLOSURE_ID,
         params: vec![param(ELEMENT_ID, "row", Type::Named("Row".to_string()))],
         return_type: Type::Boolean,
-        body: vec![Stmt::Return(Some(Expr::Bool(true)), 0)],
-        captures: Vec::new(),
+        body: vec![Stmt::Return(
+            Some(match env {
+                Env::Local => Expr::LocalGet(CAPTURED_ID),
+                _ => Expr::Bool(true),
+            }),
+            0,
+        )],
+        captures: match env {
+            Env::Local => vec![CAPTURED_ID],
+            _ => Vec::new(),
+        },
         mutable_captures: Vec::new(),
-        captures_this,
+        captures_this: env == Env::LexicalThis,
         captures_new_target: false,
         construct_only: false,
         enclosing_class: None,
         is_arrow: true,
-        is_async: false,
+        is_async,
         is_generator: false,
         is_strict: false,
     };
-    let mut module = Module::new("array_some_captureless.ts");
+    let array = Box::new(Expr::LocalGet(ARRAY_ID));
+    let callback = Box::new(callback);
+    let mut module = Module::new("array_callback_loop.ts");
     module.classes = vec![row_class()];
-    module.init = vec![
+    let body = vec![
         Stmt::Let {
             lexical: false,
             byte_offset: 0,
@@ -224,49 +245,79 @@ fn module_with_some_callback(captures_this: bool) -> Module {
             mutable: false,
             init: Some(Expr::Array(Vec::new(), None)),
         },
-        Stmt::Expr(Expr::ArraySome {
-            array: Box::new(Expr::LocalGet(ARRAY_ID)),
-            callback: Box::new(callback),
+        Stmt::Expr(match method {
+            "every" => Expr::ArrayEvery { array, callback },
+            "some" => Expr::ArraySome { array, callback },
+            "forEach" => Expr::ArrayForEach { array, callback },
+            other => panic!("no callback loop for {other}"),
         }),
     ];
-    module.init_kind = ModuleInitKind::Eager;
+    module.functions = vec![Function {
+        id: 7,
+        byte_offset: 0,
+        name: "run".to_string(),
+        type_params: Vec::new(),
+        params: vec![param(CAPTURED_ID, "answer", Type::Any)],
+        return_type: Type::Any,
+        body,
+        is_async: false,
+        is_generator: false,
+        is_strict: true,
+        construct_only: false,
+        is_exported: true,
+        captures: Vec::new(),
+        decorators: Vec::new(),
+        was_plain_async: false,
+        was_unrolled: false,
+    }];
     module
 }
 
+/// The direct call of the callback's body, up to its callee argument.
+const BODY_CALL: &str = "call double @perry_closure_array_callback_loop_ts__99(i64 ";
+
 #[test]
-fn captureless_inline_some_passes_the_callback_body_directly() {
-    let ir = emit(&module_with_some_callback(false));
-    assert!(
-        ir.contains("call double @js_array_some_captureless")
-            && ir.contains("ptr @perry_closure_array_some_captureless_ts__99"),
-        "a captureless inline arrow should pass its body symbol directly:\n{ir}"
-    );
-    // The admitted receiver runs the loop inline: the arrow's body is a direct
-    // call (a null closure, then as many of element/index/receiver as it
-    // declares — one here), a hole skips, a `true` result exits without a
-    // truthiness call, and the runtime helper above is only the fallback.
-    assert!(
-        ir.contains("some.inline.loop")
-            && ir.contains(
-                "call double @perry_closure_array_some_captureless_ts__99(i64 0, i64 9222246136947933185, double "
-            )
-            && ir.contains("call i64 @js_array_live_head(")
-            && ir.contains("call i32 @js_is_truthy("),
-        "the captureless some loop should run inline with the direct body call:\n{ir}"
-    );
-    assert!(
-        !ir.contains("call i64 @js_closure_alloc_singleton")
-            && !ir.contains("call double @js_array_some("),
-        "the direct some path must not materialize or dynamically dispatch a closure:\n{ir}"
-    );
+fn an_inline_arrow_runs_in_a_loop_that_calls_its_body() {
+    for (method, entry) in [
+        ("every", "call double @js_array_m_every1("),
+        ("some", "call double @js_array_m_some1("),
+        ("forEach", "call double @js_array_m_forEach1("),
+    ] {
+        for env in [Env::Captureless, Env::LexicalThis, Env::Local] {
+            let ir = emit(&module_with_loop(method, env, false));
+            assert!(
+                ir.contains("arrcb.head") && ir.contains(BODY_CALL),
+                "{method}: the loop calls the arrow's body:\n{ir}"
+            );
+            assert_eq!(
+                ir.contains(&format!("{BODY_CALL}0,")),
+                env == Env::Captureless,
+                "{method}: only a captureless body runs without its closure:\n{ir}"
+            );
+            assert!(
+                ir.contains(entry) && ir.contains("call double @js_array_callback_element("),
+                "{method}: the checked entry takes the other receivers, the \
+                 runtime the other elements:\n{ir}"
+            );
+            assert!(
+                !ir.contains("js_validate_array_callback(double %")
+                    && !ir.contains(&format!("call double @js_array_{method}(")),
+                "{method}: an arrow literal needs no validation:\n{ir}"
+            );
+            assert_eq!(
+                ir.contains("call i32 @js_is_truthy("),
+                method != "forEach",
+                "{method}: the result decides only where the method reads it:\n{ir}"
+            );
+        }
+    }
 }
 
 #[test]
-fn lexical_this_some_callback_keeps_the_closure_path() {
-    let ir = emit(&module_with_some_callback(true));
+fn an_async_callback_keeps_the_checked_entry() {
+    let ir = emit(&module_with_loop("every", Env::Captureless, true));
     assert!(
-        !ir.contains("call double @js_array_some_captureless")
-            && ir.contains("call double @js_array_m_some1("),
-        "a callback with lexical-this state must retain its real closure environment:\n{ir}"
+        !ir.contains("arrcb.head") && ir.contains("call double @js_array_m_every1("),
+        "an async body is entered through its function object:\n{ir}"
     );
 }
