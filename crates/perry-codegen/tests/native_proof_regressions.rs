@@ -2897,10 +2897,10 @@ mod native_library;
 
 #[path = "native_proof_regressions/artifact_records.rs"]
 mod artifact_records;
-#[path = "native_proof_regressions/set_specialization.rs"]
-mod set_specialization;
 #[path = "native_proof_regressions/pod_manifest.rs"]
 mod pod_manifest;
+#[path = "native_proof_regressions/set_specialization.rs"]
+mod set_specialization;
 
 /// Regression: a named/value-form import of a node-core native-module
 /// function (`import { realpathSync } from "fs"; realpathSync(p)`) reaches

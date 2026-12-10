@@ -334,7 +334,7 @@
   "crates/perry-runtime/src/buffer/wasm_memory.rs::RELEASES": {
     "claim": "Function-local to detach_releases_one_lease_and_only_its_private_owner_edge, incremented only by the release callback that test hands its own handle, and asserted equal to 1 by the same test; a fn-local static cannot be named outside its function. The other asserted RELEASES is a separate function-local in tls/roots/macos_tests.rs. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process.",
     "source_sha256": {
-      "crates/perry-runtime/src/buffer/wasm_memory.rs": "44ba767cb7682100795a0836c28c46d3f5eff102b6a47491d23ddf7472c76dc3",
+      "crates/perry-runtime/src/buffer/wasm_memory.rs": "bda9679e776877962e47b982c0e078e456848693898db13ccf7f830f7e3d2ac6",
       "crates/perry-runtime/src/tls/roots/macos_tests.rs": "b6ba6b5914f2955aa87fd57ae09b2c543ade4a19c0516eebdeeacf9faa577be2"
     }
   },

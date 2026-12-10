@@ -980,7 +980,7 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
     )
     require_code(
         function_body(clean[instance_path], "initialize_native"),
-        r"\bprepare_shape_for\s*\(\s*receiver\.get_raw_mut_ptr\(\)\s*,\s*prototype\s*,\s*false\s*\)",
+        r"\breceiver\.with_mut_ptr\(\s*\|(\w+)\|\s*prepare_shape_for\s*\(\s*\1\s*,\s*prototype\s*,\s*false\s*\)",
         "RegExp native-host birth takes the ordinary shape preparation",
     )
     prepare = function_body(clean[instance_path], "prepare_shape_for")
