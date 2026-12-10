@@ -43,7 +43,8 @@ pub(super) unsafe fn finish<const ABSENT: bool, const SITE: bool, const LAZY_HAS
     load: u32,
     memo: *const site_memo::ReadSiteMemo,
 ) -> f64 {
-    if load == NO_LOAD {
+    // A spilled key's load ([`SPILL_LOAD`]) is read by [`value_at`] here.
+    if load & SPILL_LOAD != 0 {
         return get::<ABSENT, SITE, LAZY_HASH>(dir, obj, key_bits, hash, pos, memo);
     }
     let v = *((obj as *const u8).add(std::mem::size_of::<ObjectHeader>() + load as usize * 8)
