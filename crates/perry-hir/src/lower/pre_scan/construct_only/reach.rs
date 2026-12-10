@@ -475,7 +475,7 @@ impl Flow<'_> {
             ast::MemberProp::PrivateName(_) => false,
         };
         if is_get
-            && matches!(&*m.obj, ast::Expr::Ident(i) if &*i.sym == "Reflect" && i.ctxt == self.unresolved)
+            && matches!(unwrap(&m.obj), ast::Expr::Ident(i) if &*i.sym == "Reflect" && i.ctxt == self.unresolved)
             && let Some(target) = args.next()
         {
             let mut v = self.eval(&target.expr);
@@ -507,24 +507,26 @@ impl Flow<'_> {
         // The target's value before the assignment.
         let mut old = Vals::default();
         match &a.left {
-            ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(b)) => {
-                if reads {
-                    old = self.lookup(&b.id.to_id());
+            ast::AssignTarget::Simple(s) => match simple_target(s) {
+                Some(SimpleTarget::Ident(id)) => {
+                    if reads {
+                        old = self.lookup(&id);
+                    }
+                    self.bind(id, stored);
                 }
-                self.bind(b.id.to_id(), stored);
-            }
-            ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(m)) => {
-                if reads {
-                    old = self.read_member(m);
-                } else {
-                    self.store_member(m);
+                Some(SimpleTarget::Member(m)) => {
+                    if reads {
+                        old = self.read_member(m);
+                    } else {
+                        self.store_member(m);
+                    }
+                    self.escape(stored);
                 }
-                self.escape(stored);
-            }
-            ast::AssignTarget::Simple(other) => {
-                other.visit_children_with(self);
-                self.escape(stored);
-            }
+                None => {
+                    s.visit_children_with(self);
+                    self.escape(stored);
+                }
+            },
             ast::AssignTarget::Pat(ast::AssignTargetPat::Array(p)) => {
                 self.bind_pat(&ast::Pat::Array(p.clone()), &stored);
             }
@@ -638,9 +640,9 @@ fn part_of(v: &Vals) -> Vals {
     }
 }
 
-/// The member a call's callee names, so the call runs on its receiver:
-/// `o.m()`, `(o.m)()`, `o?.m()`.
-fn method_of(mut e: &ast::Expr) -> Option<&ast::MemberExpr> {
+/// `e` without the parentheses and TypeScript wrappers that leave its value
+/// unchanged.
+fn unwrap(mut e: &ast::Expr) -> &ast::Expr {
     loop {
         match e {
             ast::Expr::Paren(p) => e = &p.expr,
@@ -649,36 +651,62 @@ fn method_of(mut e: &ast::Expr) -> Option<&ast::MemberExpr> {
             ast::Expr::TsTypeAssertion(t) => e = &t.expr,
             ast::Expr::TsSatisfies(t) => e = &t.expr,
             ast::Expr::TsConstAssertion(t) => e = &t.expr,
-            ast::Expr::Member(m) => return Some(m),
-            ast::Expr::OptChain(o) => match &*o.base {
-                ast::OptChainBase::Member(m) => return Some(m),
-                ast::OptChainBase::Call(_) => return None,
-            },
-            _ => return None,
+            _ => return e,
         }
+    }
+}
+
+/// The member a call's callee names, so the call runs on its receiver:
+/// `o.m()`, `(o.m)()`, `o?.m()`.
+fn method_of(e: &ast::Expr) -> Option<&ast::MemberExpr> {
+    match unwrap(e) {
+        ast::Expr::Member(m) => Some(m),
+        ast::Expr::OptChain(o) => match &*o.base {
+            ast::OptChainBase::Member(m) => Some(m),
+            ast::OptChainBase::Call(_) => None,
+        },
+        _ => None,
+    }
+}
+
+enum SimpleTarget<'a> {
+    Ident(ast::Id),
+    Member(&'a ast::MemberExpr),
+}
+
+/// The binding or member a simple assignment target writes, through
+/// wrappers: `(e) = v` and `(e as any) = v` bind `e`.
+fn simple_target(s: &ast::SimpleAssignTarget) -> Option<SimpleTarget<'_>> {
+    use ast::SimpleAssignTarget as S;
+    let e = match s {
+        S::Ident(b) => return Some(SimpleTarget::Ident(b.id.to_id())),
+        S::Member(m) => return Some(SimpleTarget::Member(m)),
+        S::Paren(p) => &p.expr,
+        S::TsAs(t) => &t.expr,
+        S::TsSatisfies(t) => &t.expr,
+        S::TsNonNull(t) => &t.expr,
+        S::TsTypeAssertion(t) => &t.expr,
+        _ => return None,
+    };
+    match unwrap(e) {
+        ast::Expr::Ident(i) => Some(SimpleTarget::Ident(i.to_id())),
+        ast::Expr::Member(m) => Some(SimpleTarget::Member(m)),
+        _ => None,
     }
 }
 
 /// `e` is a literal key spelling `name`, through the wrappers
 /// [`is_literal_key`] looks through.
-fn literal_key_is(mut e: &ast::Expr, name: &str) -> bool {
-    loop {
-        match e {
-            ast::Expr::Paren(p) => e = &p.expr,
-            ast::Expr::TsAs(t) => e = &t.expr,
-            ast::Expr::TsNonNull(t) => e = &t.expr,
-            ast::Expr::TsTypeAssertion(t) => e = &t.expr,
-            ast::Expr::TsSatisfies(t) => e = &t.expr,
-            ast::Expr::TsConstAssertion(t) => e = &t.expr,
-            ast::Expr::Lit(ast::Lit::Str(s)) => return s.value.as_str() == Some(name),
-            ast::Expr::Tpl(t) => {
-                return t.exprs.is_empty()
-                    && t.quasis
-                        .iter()
-                        .all(|q| q.cooked.as_ref().and_then(|c| c.as_str()) == Some(name))
-            }
-            _ => return false,
+fn literal_key_is(e: &ast::Expr, name: &str) -> bool {
+    match unwrap(e) {
+        ast::Expr::Lit(ast::Lit::Str(s)) => s.value.as_str() == Some(name),
+        ast::Expr::Tpl(t) => {
+            t.exprs.is_empty()
+                && t.quasis
+                    .iter()
+                    .all(|q| q.cooked.as_ref().and_then(|c| c.as_str()) == Some(name))
         }
+        _ => false,
     }
 }
 

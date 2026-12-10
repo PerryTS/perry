@@ -1,7 +1,7 @@
 //! A construct-only function's `this` is not the global object only while no
-//! run-time property key can recover the function from one of its instances
-//! (#15155): `instance["constr" + "uctor"]` is the function, and a detached
-//! call of it runs with the global object as `this`.
+//! run-time property key can recover the function from one of its instances:
+//! `instance["constr" + "uctor"]` is the function, and a detached call of it
+//! runs with the global object as `this` (#15155).
 
 use super::tests::detect_for_source;
 

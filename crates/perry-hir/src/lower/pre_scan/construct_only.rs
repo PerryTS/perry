@@ -223,7 +223,7 @@ mod tests {
             1
         );
         for tail in [
-            // #15155
+            // A run-time key on an instance recovers `E` (#15155).
             r#"const f = (new E())["constr" + "uctor"]; console.log(typeof f()["htaM".split("").reverse().join("")].abs);"#,
             r#"const k = "constr" + "uctor"; const { [k]: f } = new E(); console.log(f());"#,
             r#"const f = Reflect.get(new E(), "constr" + "uctor"); console.log(f());"#,
@@ -261,6 +261,11 @@ mod tests {
             r#"let e = new E(); const f = (e ||= {})["constr" + "uctor"]; console.log(f());"#,
             r#"let e = new E(); const f = (e &&= {})["constr" + "uctor"]; console.log(f());"#,
             r#"let e = new E(); const f = (e ??= {})["constr" + "uctor"]; console.log(f());"#,
+            // A wrapped `Reflect` receiver is still `Reflect`.
+            r#"const f = (Reflect as any).get(new E(), "constr" + "uctor"); console.log(f());"#,
+            // A wrapped assignment target is still the binding.
+            r#"let e; (e) = new E(); const f = e["constr" + "uctor"]; console.log(f());"#,
+            r#"let e: any; (e as any) = new E(); const f = e["constr" + "uctor"]; console.log(f());"#,
         ];
         let kept: Vec<&str> = tails
             .into_iter()
