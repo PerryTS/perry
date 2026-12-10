@@ -53,6 +53,7 @@ pub(crate) fn super_collection_adder(m: &mut Model, ns: BuiltinNs, call: CallId,
             site: c.site,
             region: c.region,
             fwd_of: None,
+            top_recv: false,
         },
     );
     let adder = Key::Named(m.atom(if is_map { "set" } else { "add" }));
