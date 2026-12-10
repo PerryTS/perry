@@ -197,19 +197,34 @@ fn sabotage_without_the_projection_the_next_burst_pays_a_synchronous_full() {
 #[test]
 fn a_burst_boundary_advances_an_open_full_instead_of_draining_it() {
     let fx = Fixture::new();
-    // Owed now: three bursts of dead allocation.
-    burst_and_drop();
-    burst_and_drop();
+    // One burst: the park opens the full owed next period ahead (H > 0; an
+    // arm owed at H = 0 runs its full synchronously in the park instead,
+    // R-PARK-AT-THRESHOLD-IS-SYNC). Leave it open: one single-call slice.
     burst_and_drop();
     assert!(
-        due(old_pressure(), true),
-        "premise: the boundary owes a full"
+        !due(old_pressure(), true),
+        "premise: one burst owes nothing now, the park opens ahead"
     );
-    // Open the park's full and leave it open: one single-call slice.
     set_test_slice_us(Some(0));
     set_test_max_slices(Some(1));
     assert_eq!(idle_reclaim_park_hook(2000), ParkVerdict::Resume);
     assert!(gc_budgeted_cycle_active(), "premise: the full is open");
+    // Owed now: two more bursts of dead allocation while the full is open.
+    // Their allocation points would pay the small full to its end in
+    // assists; this test's subject is the boundary, so the bursts run in a
+    // suppression window (the assists owed are paid when it closes, after
+    // the boundary).
+    let window = policy::GcSuppressScope::new();
+    burst_and_drop();
+    burst_and_drop();
+    assert!(
+        gc_budgeted_cycle_active(),
+        "premise: the full is still open at the boundary"
+    );
+    assert!(
+        due(old_pressure(), true),
+        "premise: the boundary owes a full"
+    );
     let collections = gc_total_collection_count();
     {
         let _boundary = BurstBoundaryGuard::enter();
@@ -220,6 +235,7 @@ fn a_burst_boundary_advances_an_open_full_instead_of_draining_it() {
         "the boundary did not drain the open full"
     );
     assert_eq!(gc_total_collection_count(), collections);
+    drop(window);
     set_test_max_slices(None);
     set_test_slice_us(None);
     drive_to_completion(2000);
