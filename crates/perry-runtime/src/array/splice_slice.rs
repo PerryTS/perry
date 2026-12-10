@@ -451,8 +451,18 @@ pub extern "C" fn js_array_slice_values(
     start_value: f64,
     end_value: f64,
 ) -> *mut ArrayHeader {
-    let start = array_slice_start_index(start_value);
-    let end = array_slice_end_index(end_value);
+    // ToIntegerOrInfinity( start ), then ( end ): an object operand's
+    // `valueOf` runs user code that may collect, so the receiver is rooted
+    // across each and its live address is the one sliced.
+    let (start_number, arr) = index_operand_across(arr, start_value);
+    let start = array_slice_start_index(start_number);
+    let (end_number, arr) = if crate::value::JSValue::from_bits(end_value.to_bits()).is_undefined()
+    {
+        (end_value, arr)
+    } else {
+        index_operand_across(arr, end_value)
+    };
+    let end = array_slice_end_index(end_number);
     js_array_slice(arr, start, end)
 }
 
@@ -503,44 +513,32 @@ pub extern "C" fn js_array_slice(
         // `O.constructor` / `@@species` and throws on a poisoned getter or
         // non-constructor species before any element is copied.
         let recv_value = f64::from_bits(crate::value::JSValue::pointer(arr as *const u8).bits());
-        if !crate::array::species::default_species_is_certain(recv_value) {
+        if !crate::array::species::default_species_is_certain(recv_value)
+            || crate::array::array_iteration_is_exotic(arr)
+        {
             // An own `constructor`, a recorded prototype or a `constructor`
             // accessor: the resolution can run user code, so the receiver is
-            // rooted there and the result may be any object.
+            // rooted there and the result may be any object. An exotic source
+            // (an index accessor, a sparse store, an inherited index) reads
+            // through `Get`, whose getter can collect: the same rooted copy.
             return slice_with_species(arr, start_idx, slice_len);
         }
         // The default species: ArrayCreate(count), filled by slot writes.
         let array = crate::array::species::default_species_array(slice_len as usize, 0);
 
-        // Copy elements — use spec-generic Get when the source is exotic
-        // (has Array.prototype or Object.prototype indexed properties) so
-        // inherited indices appear in the result just as [[Get]] would return
-        // them (ECMA-262 §23.1.3.25 step 8b "If HasProperty(O, from)…").
+        // A plain source: the raw slots are the spec `HasProperty`/`Get`
+        // answers, and nothing in the copy calls out.
         let src_elements =
             crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64;
-        let src_exotic = crate::array::array_iteration_is_exotic(arr);
         (*array).length = slice_len;
         let dst_elements =
             crate::array::array_elements_ptr(array as *const ArrayHeader) as *mut f64;
         for i in 0..slice_len as usize {
-            let src_idx = start_idx as usize + i;
-            let v = if src_exotic {
-                if crate::array::array_spec_has_index(arr, src_idx as u32) {
-                    crate::array::array_spec_get(arr, src_idx as u32)
-                } else {
-                    f64::from_bits(crate::value::TAG_HOLE)
-                }
-            } else {
-                ptr::read(src_elements.add(src_idx))
-            };
-            if src_exotic {
-                // Publish before the next getter can collect or throw,
-                // leaving the species result reachable with a partial copy.
-                note_array_slot(array, i, v.to_bits());
-            } else {
-                // GC_STORE_AUDIT(BARRIERED): raw source reads cannot call out; rebuild follows the copy.
-                ptr::write(dst_elements.add(i), v);
-            }
+            // GC_STORE_AUDIT(BARRIERED): raw source reads cannot call out; rebuild follows the copy.
+            ptr::write(
+                dst_elements.add(i),
+                ptr::read(src_elements.add(start_idx as usize + i)),
+            );
         }
         rebuild_array_layout(array);
 
@@ -572,10 +570,16 @@ unsafe fn slice_with_species(
     let value_handle = scope.root_nanbox_f64(f64::from_bits(crate::value::TAG_UNDEFINED));
     // The species constructor may have shrunk the receiver: a slot at or past
     // its live length or capacity is absent unless a prototype supplies it.
+    // An exotic receiver (an index accessor's slot is not its value) reads
+    // every index through `HasProperty`/`Get`; a getter can make it exotic,
+    // so this is asked per index.
     let read = |i: usize| -> Option<f64> {
         arr_handle.with_mut_ptr::<ArrayHeader, _>(|arr| {
             let index = start_idx + i as u32;
-            if index < (*arr).length && index < (*arr).capacity {
+            if index < (*arr).length
+                && index < (*arr).capacity
+                && !crate::array::array_iteration_is_exotic(arr)
+            {
                 let elements =
                     crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64;
                 let v = ptr::read(elements.add(index as usize));

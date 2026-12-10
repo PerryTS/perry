@@ -385,7 +385,8 @@ fn holey_array_with_collecting_hole<'s>(
     first: &crate::gc::RuntimeHandle<'_>,
     last: &crate::gc::RuntimeHandle<'_>,
 ) -> crate::gc::RuntimeHandle<'s> {
-    let source = scope.root_raw_mut_ptr(crate::array::js_array_alloc(4));
+    // Spare capacity: a test may grow the array in place by one element.
+    let source = scope.root_raw_mut_ptr(crate::array::js_array_alloc(8));
     for value in [first, last, last, last] {
         let grown = source.with_mut_ptr(|arr: *mut crate::array::ArrayHeader| {
             crate::array::js_array_push_f64(arr, value.get_nanbox_f64())
@@ -646,5 +647,335 @@ fn push_appends_the_live_arguments() {
         index(receiver.get_nanbox_u64(), 1).to_bits(),
         argument.get_nanbox_u64(),
         "push: must append the live argument"
+    );
+}
+
+/// `valueOf` that runs a copying minor and answers 1.
+extern "C" fn collecting_one(_closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
+    gc_collect_minor();
+    1.0
+}
+
+thread_local! {
+    static GROW_TARGET: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// `valueOf` that appends `undefined` to the array in [`GROW_TARGET`] (in
+/// place: the array has spare capacity) and answers 2.
+extern "C" fn growing_two(_closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
+    let arr = GROW_TARGET.with(|slot| slot.get()) as *mut crate::array::ArrayHeader;
+    let grown = crate::array::js_array_push_f64(arr, f64::from_bits(crate::value::TAG_UNDEFINED));
+    assert_eq!(grown, arr, "the push must not move the array");
+    2.0
+}
+
+/// A plain object whose own `valueOf` is `method`: an index operand whose
+/// ToNumber runs it.
+fn number_operand<'s>(
+    scope: &'s RuntimeHandleScope,
+    method: *const crate::closure::JsFunctionInfo,
+) -> crate::gc::RuntimeHandle<'s> {
+    let operand = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+    let function = scope.root_nanbox_u64(ptr_bits(
+        crate::closure::js_closure_alloc(method, 0) as usize
+    ));
+    let key = crate::string::canonical_key(b"valueOf");
+    assert!(crate::proxy::create_data_property(
+        operand.get_nanbox_f64(),
+        crate::value::js_nanbox_string(key as i64),
+        function.get_nanbox_f64(),
+    ));
+    operand
+}
+
+/// A plain dense array of `values`, with spare capacity.
+fn plain_array<'s>(
+    scope: &'s RuntimeHandleScope,
+    values: &[&crate::gc::RuntimeHandle<'_>],
+) -> crate::gc::RuntimeHandle<'s> {
+    let source = scope.root_raw_mut_ptr(crate::array::js_array_alloc(8));
+    for value in values {
+        let grown = source.with_mut_ptr(|arr: *mut crate::array::ArrayHeader| {
+            crate::array::js_array_push_f64(arr, value.get_nanbox_f64())
+        });
+        source.set_raw_mut_ptr(grown);
+    }
+    source
+}
+
+/// The collecting test window: a copying nursery, no automatic triggers,
+/// forced evacuation and poisoned from-space. The realm intrinsics the
+/// methods birth lazily inside the window are rewritten by the production
+/// scanner set, as after program start.
+struct CollectingWindow {
+    _guard: CopyingNurseryTestGuard,
+    _triggers: GcTriggerThresholdTestGuard,
+    _evacuation: ForcedEvacuationTestGuard,
+    _protection: crate::arena::ProtectionModeGuard,
+}
+
+impl CollectingWindow {
+    fn open() -> Self {
+        let window = Self {
+            _guard: CopyingNurseryTestGuard::new(0),
+            _triggers: GcTriggerThresholdTestGuard::suppress_automatic_triggers(),
+            _evacuation: ForcedEvacuationTestGuard::on(),
+            _protection: crate::arena::ProtectionModeGuard::set(
+                crate::arena::FromSpaceProtection::PoisonOnly,
+            ),
+        };
+        crate::gc::gc_init();
+        window
+    }
+}
+
+/// `slice` over `[first, <own index-1 getter>, last, last]`: the source is
+/// exotic but its species is the default `Array`, so the copy reads index 1
+/// through `Get` (ECMA-262 §23.1.3.28 step 15.c.ii), whose getter runs a
+/// copying minor that moves the source, the result and the elements still to
+/// be copied.
+#[test]
+fn slice_reads_an_own_index_getter_with_the_arrays_rooted() {
+    let _window = CollectingWindow::open();
+    let scope = RuntimeHandleScope::new();
+    let first = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+    let last = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+    let source = plain_array(&scope, &[&first, &last, &last, &last]);
+    let source_value = scope.root_nanbox_f64(array_value(&source));
+    define_accessor(
+        &source_value,
+        b"1",
+        crate::closure::js_closure_alloc(crate::fn_info!(collecting_index, 0), 0),
+    );
+    let before = last.get_nanbox_u64();
+    let result = source.with_const_ptr(|arr: *const crate::array::ArrayHeader| {
+        crate::array::js_array_slice(arr, 0, i32::MAX)
+    });
+    let result = scope.root_nanbox_u64(ptr_bits(result as usize));
+    assert_ne!(
+        last.get_nanbox_u64(),
+        before,
+        "slice: the getter must relocate the elements"
+    );
+    assert_filled_hole("slice", &result, &first, &last);
+}
+
+/// `slice(start)` whose `start` operand's `valueOf` runs a copying minor
+/// (ECMA-262 §23.1.3.28 step 3): the copy must read the moved receiver.
+#[test]
+fn slice_coerces_its_start_with_the_receiver_rooted() {
+    let _window = CollectingWindow::open();
+    let scope = RuntimeHandleScope::new();
+    let first = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+    let last = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+    let source = plain_array(&scope, &[&first, &last, &last]);
+    let start = number_operand(&scope, crate::fn_info!(collecting_one, 0));
+    let before = last.get_nanbox_u64();
+    let result = source.with_const_ptr(|arr: *const crate::array::ArrayHeader| {
+        crate::array::js_array_slice_values(
+            arr,
+            start.get_nanbox_f64(),
+            f64::from_bits(crate::value::TAG_UNDEFINED),
+        )
+    });
+    let result = scope.root_nanbox_u64(ptr_bits(result as usize));
+    assert_ne!(
+        last.get_nanbox_u64(),
+        before,
+        "slice: valueOf must relocate the elements"
+    );
+    for k in [0, 1] {
+        assert_eq!(
+            index(result.get_nanbox_u64(), k).to_bits(),
+            last.get_nanbox_u64(),
+            "slice: index {k} must be the live element"
+        );
+    }
+}
+
+/// `indexOf` / `includes` over an array-like object receiver, materialized
+/// into an array only the search holds, with a `fromIndex` whose `valueOf`
+/// runs a copying minor (ECMA-262 §23.1.3.17 step 4): the materialized array
+/// and the searched value move, and the element must still be found.
+#[test]
+fn arraylike_searches_coerce_from_index_with_the_array_rooted() {
+    let _window = CollectingWindow::open();
+    for method in ["indexOf", "includes"] {
+        let scope = RuntimeHandleScope::new();
+        let first = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+        let last = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+        let receiver =
+            scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+        for (k, value) in [&first, &last, &last].into_iter().enumerate() {
+            crate::object::js_object_set_index_polymorphic(
+                receiver.get_nanbox_u64() as i64,
+                k as f64,
+                value.get_nanbox_f64(),
+            );
+        }
+        let key = crate::string::canonical_key(b"length");
+        assert!(crate::proxy::create_data_property(
+            receiver.get_nanbox_f64(),
+            crate::value::js_nanbox_string(key as i64),
+            3.0,
+        ));
+        let from = number_operand(&scope, crate::fn_info!(collecting_one, 0));
+        let before = last.get_nanbox_u64();
+        let obj = (receiver.get_nanbox_u64() & crate::value::POINTER_MASK)
+            as *const crate::array::ArrayHeader;
+        let found = {
+            if method == "indexOf" {
+                crate::array::js_array_indexOf_jsvalue(
+                    obj,
+                    last.get_nanbox_f64(),
+                    from.get_nanbox_f64(),
+                    1,
+                )
+            } else {
+                crate::array::js_array_includes_jsvalue(
+                    obj,
+                    last.get_nanbox_f64(),
+                    from.get_nanbox_f64(),
+                    1,
+                ) as i64
+            }
+        };
+        assert_ne!(
+            last.get_nanbox_u64(),
+            before,
+            "{method}: valueOf must relocate the elements"
+        );
+        assert_eq!(found, 1, "{method}: must find the live element");
+    }
+}
+
+/// `copyWithin(target, 0)` whose `target` operand's `valueOf` runs a copying
+/// minor (ECMA-262 §23.1.3.4 step 4): the copy must move the elements of the
+/// relocated array.
+#[test]
+fn copy_within_coerces_its_target_with_the_receiver_rooted() {
+    let _window = CollectingWindow::open();
+    let scope = RuntimeHandleScope::new();
+    let first = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+    let last = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+    let source = plain_array(&scope, &[&first, &last, &last]);
+    let target = number_operand(&scope, crate::fn_info!(collecting_one, 0));
+    let before = first.get_nanbox_u64();
+    let returned = source.with_mut_ptr(|arr: *mut crate::array::ArrayHeader| {
+        crate::array::js_array_copy_within(
+            arr,
+            target.get_nanbox_f64(),
+            0.0,
+            0,
+            f64::from_bits(crate::value::TAG_UNDEFINED),
+        )
+    });
+    let returned = scope.root_nanbox_u64(ptr_bits(returned as usize));
+    assert_ne!(
+        first.get_nanbox_u64(),
+        before,
+        "copyWithin: valueOf must relocate the elements"
+    );
+    assert_eq!(
+        returned.get_nanbox_u64(),
+        ptr_bits(source.with_mut_ptr(|arr: *mut u8| arr as usize)),
+        "copyWithin: must return the live receiver"
+    );
+    for (k, expected) in [(0, &first), (1, &first), (2, &last)] {
+        assert_eq!(
+            index(returned.get_nanbox_u64(), k).to_bits(),
+            expected.get_nanbox_u64(),
+            "copyWithin: index {k} must be the live element"
+        );
+    }
+}
+
+/// `copyWithin(target, 0, 2)` over `[first, <hole>, last, last]` whose
+/// `target` operand grows the array: the per-index spec loop runs, and its
+/// `Get` of the hole reads the collecting inherited getter (ECMA-262
+/// §23.1.3.4 step 16.b.ii). The `Set` after it and the returned receiver
+/// must use the moved array.
+#[test]
+fn copy_within_spec_loop_follows_the_receiver_across_a_collecting_getter() {
+    let _window = CollectingWindow::open();
+    let scope = RuntimeHandleScope::new();
+    let first = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+    let last = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+    let source = holey_array_with_collecting_hole(&scope, &first, &last);
+    let target = number_operand(&scope, crate::fn_info!(growing_two, 0));
+    let before = first.get_nanbox_u64();
+    let returned = source.with_mut_ptr(|arr: *mut crate::array::ArrayHeader| {
+        GROW_TARGET.with(|slot| slot.set(arr as u64));
+        crate::array::js_array_copy_within(arr, target.get_nanbox_f64(), 0.0, 1, 2.0)
+    });
+    let returned = scope.root_nanbox_u64(ptr_bits(returned as usize));
+    assert_ne!(
+        first.get_nanbox_u64(),
+        before,
+        "copyWithin: the getter must relocate the elements"
+    );
+    assert_eq!(
+        returned.get_nanbox_u64(),
+        ptr_bits(source.with_mut_ptr(|arr: *mut u8| arr as usize)),
+        "copyWithin: must return the live receiver"
+    );
+    assert_eq!(
+        index(returned.get_nanbox_u64(), 2).to_bits(),
+        first.get_nanbox_u64(),
+        "copyWithin: index 2 must be the live element"
+    );
+    assert_eq!(
+        index(returned.get_nanbox_u64(), 3),
+        7.0,
+        "copyWithin: index 3 must hold the getter's value"
+    );
+}
+
+/// The generic `copyWithin` over an array-like object whose `target`
+/// operand's `valueOf` runs a copying minor: the copy must land in the
+/// relocated receiver, which is also the one returned.
+#[test]
+fn generic_copy_within_follows_the_receiver_across_its_coercion() {
+    let _window = CollectingWindow::open();
+    let scope = RuntimeHandleScope::new();
+    let first = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+    let last = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+    let receiver = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+    for (k, value) in [&first, &last].into_iter().enumerate() {
+        crate::object::js_object_set_index_polymorphic(
+            receiver.get_nanbox_u64() as i64,
+            k as f64,
+            value.get_nanbox_f64(),
+        );
+    }
+    let key = crate::string::canonical_key(b"length");
+    assert!(crate::proxy::create_data_property(
+        receiver.get_nanbox_f64(),
+        crate::value::js_nanbox_string(key as i64),
+        2.0,
+    ));
+    let target = number_operand(&scope, crate::fn_info!(collecting_one, 0));
+    let before = receiver.get_nanbox_u64();
+    let returned = crate::array::js_array_copy_within_value(
+        receiver.get_nanbox_f64(),
+        target.get_nanbox_f64(),
+        0.0,
+        0,
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
+    assert_ne!(
+        receiver.get_nanbox_u64(),
+        before,
+        "copyWithin: valueOf must relocate the receiver"
+    );
+    assert_eq!(
+        returned.to_bits(),
+        receiver.get_nanbox_u64(),
+        "copyWithin: must return the live receiver"
+    );
+    assert_eq!(
+        index(receiver.get_nanbox_u64(), 1).to_bits(),
+        first.get_nanbox_u64(),
+        "copyWithin: index 1 must be the live element"
     );
 }
