@@ -276,7 +276,7 @@ fn an_aborted_mark_gives_the_index_back() {
 fn another_agents_mark_leaves_this_index_answering() {
     on_fresh_agent(|| unsafe {
         let (_window, _) = Window::open(Vec::new);
-        std::thread::spawn(|| unsafe {
+        std::thread::spawn(|| {
             let name = b"zzot";
             let atom = property_atom_from_bytes(name);
             assert_eq!(short_indexed(name), atom);
