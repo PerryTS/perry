@@ -835,6 +835,10 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
                         true,
                     ) => elems.iter().all(operand),
                     ("Array.prototype" | "perry-realm:Array.prototype", _, false) => false,
+                    // OrdinaryObjectCreate(null) whose own keys are not
+                    // known, each holding one of `elems` (the query object
+                    // of `url.parse(s, true)`, querystring.parse).
+                    ("null", _, true) => elems.iter().all(operand),
                     // An ordinary object, or another prototype's object
                     // with own data fields (a PerformanceMark's `name`,
                     // `entryType`, `startTime`, `duration`).

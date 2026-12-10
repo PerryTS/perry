@@ -292,6 +292,7 @@ fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
             }
         }
     }
+    let copied_args: FxHashSet<TmplId> = m.args_copies.values().copied().collect();
     let mut out: FxHashMap<FnIdx, Vec<Birth>> = FxHashMap::default();
     let mut ts: Vec<Tok> = holders.keys().copied().collect();
     ts.sort_unstable();
@@ -353,7 +354,14 @@ fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
         // array (8.6.3: a fresh array per call) is born so: any other
         // literal whose methods its body calls keeps the merged token, as
         // its born tokens' method runs would birth again from born tokens.
-        let rest = m.rest_param_tmpls.contains(&tm);
+        // Rule R-FROM-ARGS: an `Array.from(arguments)` copy is such a fresh
+        // array, and so is the `arguments` object it copies (10.4.4.6: a
+        // fresh object per call, `call_filled`), whose iteration
+        // (%Array.prototype.values%, bound to it) is the body's call: both
+        // are born per run, so the copy pairs with its own run's object.
+        let rest = m.rest_param_tmpls.contains(&tm)
+            || m.args_copies.contains_key(&tm)
+            || (m.call_filled(tm) && copied_args.contains(&tm));
         let bound = |n: NodeId, c: &Cons| match c {
             Cons::ThisTo { origin } => *origin == t,
             Cons::BuiltinCallee => m.callee_sites.get(&n).is_some_and(|v| {

@@ -644,6 +644,8 @@ fn generate<'a>(
     g.m.runimage_off = matches!(cfg.sabotage.as_deref(), Some("runimage" | "births"));
     g.m.argsbirth_off = cfg.sabotage.as_deref() == Some("argsbirth")
         || std::env::var("PERRY_FACTS_ARGSBIRTH").is_ok_and(|v| v == "0");
+    g.m.fromargs_off = cfg.sabotage.as_deref() == Some("fromargs")
+        || std::env::var("PERRY_FACTS_FROMARGS").is_ok_and(|v| v == "0");
     g.m.spawn_off = cfg.sabotage.as_deref() == Some("spawn")
         || std::env::var("PERRY_FACTS_SPAWN").is_ok_and(|v| v == "0");
     g.m.fnbirth_off = cfg.sabotage.as_deref() == Some("fnbirth")

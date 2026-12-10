@@ -62,7 +62,7 @@ impl Model {
     /// and no write may change the `@@iterator` a builtin prototype gives or
     /// `%ArrayIteratorPrototype%`'s `next` / `return`
     /// (`Model::array_proto_iteration_writes`).
-    fn iterates_intrinsically(&self, t: Tok) -> bool {
+    pub(crate) fn iterates_intrinsically(&self, t: Tok) -> bool {
         if self.is_escaped(t) || self.hard.contains_key(&t) {
             return false;
         }
