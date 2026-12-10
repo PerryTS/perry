@@ -133,14 +133,13 @@ const PINNED_LEAF: &[&str] = &[
     "js_box_scope_release",
     "js_tdz_suppress_begin",
     "js_tdz_suppress_end",
-    // #11522's split: the plain-array fast lane; RFC S2's IC hit (the store
-    // probe; #12743: its keys-array length fallback must not reach the
-    // generic, JS-capable `js_array_length`).
+    // #11522's split: the plain-array fast lane (#12743: the store probe's
+    // keys-array length fallback must not reach the generic, JS-capable
+    // `js_array_length`).
     "js_array_length_leaf",
     // R-HEAL-HOLDER's resolver: forwarding only, so the heal arm holds its
     // container across it with no root reload.
     "js_array_forwarded_head",
-    "perry_probe_set",
     // The inline slot store's out-of-line obligations (string alias demotion,
     // the gated slot barrier): its call site carries no statepoint.
     "js_slot_store_obligations",
@@ -268,6 +267,10 @@ fn workspace_sidecar_pins_the_runtime_facts_codegen_relies_on() {
         "js_value_length_property_f64",
         "js_value_length_property_key_f64",
         "js_array_get_f64",
+        // RFC S2's store probe: a store onto a locked built-in prototype
+        // throws DEC 250's TypeError (`builtin_proto::throw_locked`), which
+        // allocates its message and error object.
+        "perry_probe_set",
     ] {
         assert_ne!(effect(&t, name), Effect::CannotCollect, "{name}");
     }
