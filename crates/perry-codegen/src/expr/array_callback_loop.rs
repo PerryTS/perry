@@ -19,7 +19,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use super::{nanbox_pointer_inline, unbox_to_i64, FnCtx};
+use crate::expr::{nanbox_pointer_inline, unbox_to_i64, FnCtx};
 use crate::nanbox::{TAG_FALSE_I64, TAG_HOLE_I64, TAG_TRUE_I64};
 use crate::rooting;
 use crate::types::{DOUBLE, I32, I64};
@@ -146,7 +146,7 @@ fn lower(
         let checked_l = ctx.block_label(checked_idx);
         let counter = ctx.func.alloca_entry(I32);
 
-        super::array_proto_guard::emit_plain_array_method_branch(
+        crate::expr::array_proto_guard::emit_plain_array_method_branch(
             ctx, &arr_box, &entry_l, &checked_l,
         );
 
@@ -176,7 +176,8 @@ fn lower(
         let raw = {
             let blk = ctx.block();
             let raw = unbox_to_i64(blk, &arr_now);
-            let typed = super::index_get::guarded_array::emit_array_guard_word_live(blk, &raw);
+            let typed =
+                crate::expr::index_get::guarded_array::emit_array_guard_word_live(blk, &raw);
             blk.cond_br(&typed, &prefix_l, &cold_l);
             raw
         };
@@ -249,11 +250,11 @@ fn lower(
             args.push(nanbox_pointer_inline(ctx.block(), &receiver));
         }
         // An arrow never reads the receiver parameter.
-        let result = super::body_call::emit_js_body_call(
+        let result = crate::expr::body_call::emit_js_body_call(
             ctx.block(),
-            super::body_call::JsBody::Symbol(&arrow.body),
+            crate::expr::body_call::JsBody::Symbol(&arrow.body),
             &callee,
-            super::body_call::JS_THIS_UNDEFINED,
+            crate::expr::body_call::JS_THIS_UNDEFINED,
             &args,
         );
         let stopped = emit_decision(ctx, method, &result, &next_l, &merge_l);
@@ -270,7 +271,7 @@ fn lower(
         ctx.current_block = checked_idx;
         let callback_box = match cb_idx {
             Some(cb_idx) => group.reread(ctx, cb_idx)?,
-            None => super::lower_expr(ctx, callback)?,
+            None => crate::expr::lower_expr(ctx, callback)?,
         };
         let arr_box = group.reread(ctx, arr_idx)?;
         let checked = ctx.block().call(

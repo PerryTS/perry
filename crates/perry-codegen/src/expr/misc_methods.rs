@@ -729,7 +729,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 
         // -------- arr.forEach(callback) — invoke callback for side effects --------
         Expr::ArrayForEach { array, callback } => {
-            if let Some(value) = super::array_callback_loop::try_lower(ctx, expr)? {
+            if let Some(value) =
+                super::logical_collections::array_callback_loop::try_lower(ctx, expr)?
+            {
                 return Ok(value);
             }
             let rooted_operands: [&perry_hir::Expr; 2] = [array, callback];

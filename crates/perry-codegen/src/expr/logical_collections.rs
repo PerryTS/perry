@@ -54,6 +54,9 @@ use crate::rooting::{self, Arg, Repr};
 use crate::type_analysis::{map_static_type_args, string_value_is_runtime_guaranteed};
 use crate::types::{DOUBLE, I32, I64, PTR};
 
+#[path = "array_callback_loop.rs"]
+pub(super) mod array_callback_loop;
+
 use super::{
     emit_string_literal_global, i32_bool_to_nanbox, lower_expr, lower_js_args_array,
     nanbox_pointer_inline, nanbox_string_inline, record_collection_number_key_fallback,
@@ -505,7 +508,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // js_array_some returns a NaN-tagged TAG_TRUE/TAG_FALSE as f64,
         // so we forward it directly without conversion.
         Expr::ArraySome { array, callback } => {
-            if let Some(value) = super::array_callback_loop::try_lower(ctx, expr)? {
+            if let Some(value) = array_callback_loop::try_lower(ctx, expr)? {
                 return Ok(value);
             }
             // #7615 slice 2: same callback window as `ArrayFilter` above.
@@ -524,7 +527,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 
         // -------- arr.every(callback) -> boolean --------
         Expr::ArrayEvery { array, callback } => {
-            if let Some(value) = super::array_callback_loop::try_lower(ctx, expr)? {
+            if let Some(value) = array_callback_loop::try_lower(ctx, expr)? {
                 return Ok(value);
             }
             // #7615 slice 2: same callback window as `ArrayFilter` above.
