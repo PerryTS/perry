@@ -1017,6 +1017,10 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// sloppy/strict `this` resolution sees "no receiver" instead of a
     /// leaked receiver from an enclosing method dispatch (#3576).
     pub funcs_reading_dynamic_this: std::collections::HashSet<u32>,
+    /// R-ARGC: FuncIds of plain functions that use `arguments` only for its
+    /// `.length` (`arguments::reads_only_argument_count`). Their body takes
+    /// the argument count; the public symbol adapts a caller's bundle to it.
+    pub funcs_counting_arguments: std::collections::HashSet<u32>,
     /// #10906: closed-shape object-literal method closure `func_id` ->
     /// the `__AnonShape_*` class its literal allocates. A guarded-candidate
     /// class for `this` in that method body (see

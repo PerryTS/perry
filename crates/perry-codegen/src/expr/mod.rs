@@ -1050,6 +1050,8 @@ pub(crate) struct FnCtx<'a> {
     /// FuncIds whose body reads dynamic `this` — see
     /// `CrossModuleCtx::funcs_reading_dynamic_this` (#3576).
     pub funcs_reading_dynamic_this: &'a std::collections::HashSet<u32>,
+    /// `CrossModuleCtx::funcs_counting_arguments`.
+    pub funcs_counting_arguments: &'a std::collections::HashSet<u32>,
     /// Type alias map (name → Type) aggregated from all modules. Used
     /// to resolve `Named` types in function signatures and dispatch.
     pub type_aliases: &'a std::collections::HashMap<String, perry_hir::types::Type>,

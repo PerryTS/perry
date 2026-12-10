@@ -1,0 +1,1 @@
+perf(codegen): a body that reads only `arguments.length` takes the argument count as a scalar, no bundle array (R-ARGC); micro cell dual_argc 1264 -> 855 Ir/iter, a frame-silent direct caller 314 -> 28, Effect workload -4.0% Ir; the body keeps its frame unless it is frame-silent.

@@ -50,7 +50,7 @@ pub(crate) fn apply(llmod: &mut LlModule) {
     // same condition. A body that may throw stays a call.
     let gated = llmod
         .diagnostic_functions()
-        .any(|f| f.frame_gated_preinline && f.pre_statepoint_inline);
+        .any(|f| (f.frame_gated_preinline && f.pre_statepoint_inline) || f.frame_gated_inline);
     let silent: std::collections::HashSet<String> = if closed.is_empty() && !gated {
         Default::default()
     } else {
@@ -64,6 +64,11 @@ pub(crate) fn apply(llmod: &mut LlModule) {
         if f.frame_gated_preinline && f.pre_statepoint_inline && !silent.contains(&f.name) {
             f.pre_statepoint_inline = false;
             f.guarded_preinline = false;
+        }
+        if f.frame_gated_inline && !silent.contains(&f.name) {
+            f.force_inline = false;
+            f.inline_hint = false;
+            f.no_inline = true;
         }
         if f.closed_target_preinline
             && !f.no_inline
@@ -130,6 +135,33 @@ mod tests {
         apply(&mut m);
         assert!(inlined(&m, "silent_clone"));
         assert!(!inlined(&m, "reentering_clone"), "its frame is observable");
+    }
+
+    #[test]
+    fn a_counting_body_is_inlinable_only_when_it_is_frame_silent() {
+        let mut m = LlModule::new("x86_64-unknown-linux-gnu");
+        for (name, callee) in [
+            ("silent_counted", None),
+            ("throwing_counted", Some("user_function_not_in_any_archive")),
+        ] {
+            let f = m.define_function(name, DOUBLE, vec![(DOUBLE, "%x".into())]);
+            f.frame_gated_inline = true;
+            f.inline_hint = true;
+            let b = f.create_block("entry");
+            let v = match callee {
+                Some(c) => b.call(DOUBLE, c, &[(DOUBLE, "%x")]),
+                None => "%x".to_string(),
+            };
+            b.ret(DOUBLE, &v);
+        }
+        apply(&mut m);
+        let silent = m.function_named("silent_counted").unwrap();
+        assert!(!silent.no_inline && silent.inline_hint, "no frame to lose");
+        let throwing = m.function_named("throwing_counted").unwrap();
+        assert!(
+            throwing.no_inline && !throwing.inline_hint,
+            "keeps its frame"
+        );
     }
 
     #[test]

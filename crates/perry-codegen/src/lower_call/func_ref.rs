@@ -945,7 +945,23 @@ pub fn try_lower_func_ref_call(
     // not next to the lowering.
     let mut lowered: Vec<String> = Vec::with_capacity(declared_count);
     let arg_group: crate::rooting::RootedGroup<'_>;
-    if ctx.func_synthetic_arguments.contains(fid) && has_rest && !synthetic_is_rest {
+    let counts_arguments = ctx.funcs_counting_arguments.contains(fid);
+    let fname = if counts_arguments {
+        crate::codegen::arguments::arguments_length_method_name(&fname)
+    } else {
+        fname
+    };
+    if counts_arguments {
+        // R-ARGC: the callee reads only `arguments.length`. Every argument is
+        // still evaluated; the slot is the number of them.
+        let fixed_count = declared_count.saturating_sub(1);
+        let (values, guard) = super::lower_call_args_rooted(ctx, args)?;
+        arg_group = guard;
+        lowered.extend(values.into_iter().take(fixed_count));
+        let undefined_lit = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+        lowered.resize(fixed_count, undefined_lit);
+        lowered.push(double_literal(args.len() as f64));
+    } else if ctx.func_synthetic_arguments.contains(fid) && has_rest && !synthetic_is_rest {
         // #1816: a real `...rest` AND a synthetic `arguments`, over the same
         // argument list at two different offsets.
         let fixed_count = declared_count.saturating_sub(2);
