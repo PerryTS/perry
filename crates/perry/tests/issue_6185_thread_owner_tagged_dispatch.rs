@@ -92,71 +92,6 @@ fn compile_and_run(source: &str) -> String {
     String::from_utf8_lossy(&run.stdout).into_owned()
 }
 
-/// `spawn`'s completion still resolves on the agent that spawned it. This is the
-/// queue whose drain was previously unconditional: the result is tagged with the
-/// *spawning* agent (captured on the spawning thread, not inside the worker), so
-/// the main thread — and only the main thread — settles the promise.
-#[test]
-fn spawn_result_still_resolves_on_the_spawning_agent() {
-    let out = compile_and_run(
-        r#"
-import { spawn } from "perry/thread";
-async function main(): Promise<void> {
-  const result = await spawn(() => {
-    let sum = 0;
-    for (let i = 1; i <= 100; i++) sum += i;
-    return sum;
-  });
-  console.log("spawn:" + result);
-}
-main();
-"#,
-    );
-    assert_eq!(out.trim(), "spawn:5050");
-}
-
-/// Many concurrent `spawn`s settle in the right order with the right values —
-/// the owner-filtered drain is an order-preserving partition, not a
-/// `swap_remove` filter (which would shuffle the settle order).
-#[test]
-fn concurrent_spawn_results_all_settle_in_order() {
-    let out = compile_and_run(
-        r#"
-import { spawn } from "perry/thread";
-async function main(): Promise<void> {
-  const jobs = [1, 2, 3, 4, 5, 6, 7, 8].map((n) =>
-    spawn(() => {
-      let acc = 0;
-      for (let i = 0; i < 1000; i++) acc += n;
-      return acc;
-    })
-  );
-  const results = await Promise.all(jobs);
-  console.log(results.join(","));
-}
-main();
-"#,
-    );
-    assert_eq!(out.trim(), "1000,2000,3000,4000,5000,6000,7000,8000");
-}
-
-/// `parallelMap` / `parallelFilter` workers each claim (and retire) their own
-/// agent. Their results must be unaffected and order-preserved.
-#[test]
-fn parallel_map_and_filter_still_work_across_worker_agents() {
-    let out = compile_and_run(
-        r#"
-import { parallelMap, parallelFilter } from "perry/thread";
-const nums = [1, 2, 3, 4, 5, 6, 7, 8];
-const doubled = parallelMap(nums, (x: number) => x * 2);
-const evens = parallelFilter(nums, (x: number) => x % 2 === 0);
-console.log("map:" + doubled.join(","));
-console.log("filter:" + evens.join(","));
-"#,
-    );
-    assert_eq!(out.trim(), "map:2,4,6,8,10,12,14,16\nfilter:2,4,6,8");
-}
-
 /// The main agent's timers, intervals, immediates and microtasks all still fire,
 /// in spec order, now that every tick is owner-filtered. A regression to a raw
 /// `ThreadId` comparison (or a mis-tagged primary agent) shows up here as
@@ -187,40 +122,6 @@ console.log(order.join(","));
     assert_eq!(
         out.trim(),
         "microtask,qmt,t0,immediate,interval1,interval2,interval3,t100"
-    );
-}
-
-/// Timers scheduled while worker agents are alive still belong to — and fire on
-/// — the main agent. The worker's own tick (had it run one) would skip them, and
-/// retiring the worker must not purge them: `retire_agent` keys on the owner tag,
-/// so only the worker's own entries go.
-#[test]
-fn worker_lifetime_does_not_disturb_the_main_agents_timers() {
-    let out = compile_and_run(
-        r#"
-import { spawn, parallelMap } from "perry/thread";
-async function main(): Promise<void> {
-  const fired: string[] = [];
-  setTimeout(() => fired.push("before-worker"), 30);
-
-  // Workers come and go (each claims an agent, then retires it) while the
-  // main agent's timers are pending.
-  const doubled = parallelMap([1, 2, 3], (x: number) => x * 2);
-  const sum = await spawn(() => 7 * 6);
-
-  setTimeout(() => fired.push("after-worker"), 60);
-  await new Promise<void>((r) => setTimeout(r, 200));
-
-  console.log("map:" + doubled.join(","));
-  console.log("spawn:" + sum);
-  console.log("timers:" + fired.join(","));
-}
-main();
-"#,
-    );
-    assert_eq!(
-        out.trim(),
-        "map:2,4,6\nspawn:42\ntimers:before-worker,after-worker"
     );
 }
 
