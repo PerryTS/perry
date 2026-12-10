@@ -423,6 +423,7 @@ mod spread_iterable_args;
 mod spread_root;
 mod st2;
 mod static_call_value;
+mod realmval_stream_getters;
 mod stdout_chain;
 mod stdout_emit_decl;
 mod step_done;
