@@ -1032,7 +1032,7 @@ pub enum Expr {
     ProcessPid,
     // Process parent PID: process.ppid -> number
     ProcessPpid,
-    // Process Node version string: process.version -> string (e.g. "v22.0.0")
+    // Process Node version string: process.version -> string (perry_abi::node_release::NODE_VERSION)
     ProcessVersion,
     // Process versions object: process.versions -> { node, v8, ... }
     ProcessVersions,

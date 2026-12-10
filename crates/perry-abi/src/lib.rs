@@ -20,6 +20,7 @@ mod builtin_proto;
 pub use builtin_proto::{BuiltinProto, FunctionProtoKind};
 pub mod intrinsic_serials;
 pub mod lock;
+pub mod node_release;
 pub mod object_meta_flags;
 mod shape_kind;
 pub use shape_kind::ShapeObjectKind;

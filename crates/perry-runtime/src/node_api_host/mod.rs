@@ -63,8 +63,8 @@ pub type NapiAsyncCleanupHookHandle = *mut c_void;
 
 pub const NAPI_AUTO_LENGTH: usize = usize::MAX;
 /// Highest Node-API version the host implements, and what `napi_get_version`
-/// reports: Node 26's `NODE_API_SUPPORTED_VERSION_MAX` (#10456).
-pub const NAPI_VERSION: u32 = 10;
+/// and `process.versions.napi` report (#10456): `perry_abi::node_release`.
+pub const NAPI_VERSION: u32 = perry_abi::node_release::NAPI_VERSION;
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
