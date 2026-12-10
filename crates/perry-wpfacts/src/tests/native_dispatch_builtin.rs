@@ -278,3 +278,43 @@ fn native_dispatch_math_abs_checks_the_transformed_fast_operand() {
         );
     }
 }
+
+/// `perry/thread` is bound to the runtime and runs no script at load, so its
+/// import leaves the program's `Math` calls their intrinsics. The same program
+/// importing a module whose body it does not include loses them: that body may
+/// have replaced `Math.max`.
+#[test]
+fn a_perry_thread_import_keeps_math_intrinsic_and_an_unseen_module_does_not() {
+    for (specifier, unseen) in [("perry/thread", false), ("unseen-script", true)] {
+        let src = format!(
+            "import {{ spawn }} from '{specifier}';
+            const a: number[] = [1.5, 2.5];
+            console.log(Math.max(0, a.length));"
+        );
+        let ast = perry_parser::parse_typescript(&src, "t.ts").expect("parses");
+        let mut set = perry_hir::PatchedBuiltins::new();
+        perry_hir::scan_patched_builtins(&ast, &mut set);
+        set.namespace_pairs = true;
+        perry_hir::set_patched_builtins(std::sync::Arc::new(set));
+        let hir = perry_hir::lower_module(&ast, "t", "t.ts");
+        perry_hir::clear_patched_builtins();
+        let mut hir = hir.expect("lowers");
+        assert_eq!(hir.imports[0].is_native, !unseen, "{specifier}");
+        if unseen {
+            hir = foreign_code(hir);
+        }
+        let cfg = FactsConfig {
+            namespace_pairs: true,
+            ..Default::default()
+        };
+        let pf = compute(&[("t.ts".into(), &hir)], &cfg);
+        let mut calls = pf.sites.iter().filter(|s| s.is_call && s.key == "max");
+        let max = calls.next().expect("the Math.max call");
+        assert!(calls.next().is_none(), "{specifier}");
+        let exact = matches!(
+            &max.intrinsic_callee,
+            Some(crate::derive::IntrinsicCallee::Exact(_))
+        );
+        assert_eq!(exact, !unseen, "{specifier}: {:?}", max.intrinsic_callee);
+    }
+}
