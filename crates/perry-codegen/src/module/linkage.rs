@@ -554,8 +554,15 @@ const READONLY_HELPERS: &[&str] = &[
 ///   it, so a declaration can never promise more than the linked bytes do.
 ///   Under the all-unsafe table (no archive, Geisterhand, UI-lib runtimes)
 ///   nothing is `nounwind`.
-/// * **Memory: the audited contracts.** No table carries what a body reads
-///   or writes, so the two lists above stay hand-audited:
+/// * **Memory: the audited contracts, for GC leaves only.** No table carries
+///   what a body reads or writes, so the two lists above stay hand-audited.
+///   A contract is emitted only when the same table classes the helper
+///   `Leaf`: rewrite-statepoints-for-gc runs after the optimizer, so a call
+///   LLVM believes pure could have a value loaded from a moved object kept
+///   across it if the call collected. The converse does not hold: `Leaf` is a
+///   statement about the collector and never implies a memory attribute (the
+///   store barriers are leaves that write the remembered set). Under the
+///   all-unsafe table no helper is a leaf, so none carries a contract.
 ///   - PURE = `willreturn readnone`. Invariant: the helper's Rust body
 ///     (transitively) performs NaN-box BIT manipulation only: no loads, no
 ///     stores, no allocation, no GC trigger, and it is total over arbitrary
@@ -637,13 +644,24 @@ pub(crate) fn helper_decl_attrs(effects: &crate::gc_call_effects::GcEffects, nam
     if !effects.runtime_throws(name) {
         attrs.push_str(" nounwind");
     }
+    let leaf = matches!(
+        effects.classify_direct_callee(name),
+        crate::gc_call_effects::GcCallEffect::CannotCollect
+    );
     attrs.push_str(match helper_decl_contract(name) {
         HelperDeclContract::Conservative => "",
         HelperDeclContract::Cold => " cold",
-        HelperDeclContract::Pure => " willreturn readnone",
-        HelperDeclContract::ReadOnly => " willreturn readonly",
+        HelperDeclContract::Pure if leaf => " willreturn readnone",
+        HelperDeclContract::ReadOnly if leaf => " willreturn readonly",
+        HelperDeclContract::Pure | HelperDeclContract::ReadOnly => "",
     });
     attrs
+}
+
+/// Every helper with an audited memory contract (PURE and READONLY).
+#[cfg(test)]
+pub(crate) fn memory_contract_helpers() -> impl Iterator<Item = &'static str> {
+    PURE_HELPERS.iter().chain(READONLY_HELPERS).copied()
 }
 
 /// Synthesize an external `declare` line matching a locally-defined function's
