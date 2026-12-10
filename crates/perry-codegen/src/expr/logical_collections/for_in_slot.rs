@@ -28,7 +28,7 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::expr::FnCtx;
-use crate::types::{DOUBLE, I32, I64, I8};
+use crate::types::{DOUBLE, I32, I64, I8, PTR};
 
 /// `FACT_SLOTS` (bit 60 of the fact) as bit 28 of `fact >> 32`.
 const SLOTS_HI: u64 = 1 << 28;
@@ -57,6 +57,19 @@ fn then_or(ctx: &mut FnCtx<'_>, cond: &str, miss_l: &str, name: &str) {
     ctx.current_block = next;
 }
 
+/// The object `obj_v`'s `ObjectHeader.meta` pointer (`ptr`, null = none),
+/// read at the target's offset and pointer width.
+fn emit_meta_word(ctx: &mut FnCtx<'_>, obj_v: &str) -> String {
+    let meta_off = crate::target_layout::object_meta_slot_offset_bytes(
+        ctx.target_triple,
+        ctx.program_layouts.form(),
+    );
+    let obj_i = crate::expr::helpers::unbox_to_i64(ctx.block(), obj_v);
+    let obj_p = ctx.block().inttoptr(I64, &obj_i);
+    let meta_p = ctx.block().gep(I8, &obj_p, &[(I64, &meta_off.to_string())]);
+    ctx.block().load(PTR, &meta_p)
+}
+
 /// A table fact's entry (ENUMDYN), under `i < n` of the fact: the receiver
 /// `obj_v`'s CURRENT overflow table (its meta word's table, re-read here:
 /// growth and compaction replace it) holds the key `key_bits` at entry
@@ -73,17 +86,11 @@ pub(crate) fn emit_table_entry(
     miss_l: &str,
 ) -> (String, String, String) {
     use crate::runtime_abi as abi;
-    // `ObjectHeader.meta` is the header's last word.
-    let meta_off =
-        crate::target_layout::object_slot_base_bytes(ctx.target_triple, ctx.program_layouts.form())
-            - 8;
-    let obj_i = crate::expr::helpers::unbox_to_i64(ctx.block(), obj_v);
-    let obj_p = ctx.block().inttoptr(I64, &obj_i);
-    let meta_p = ctx.block().gep(I8, &obj_p, &[(I64, &meta_off.to_string())]);
-    let meta = ctx.block().load(I64, &meta_p);
-    let has_meta = ctx.block().icmp_ne(I64, &meta, "0");
+    // `ObjectHeader.meta` is the header's last word: a pointer, @8 on LP64
+    // and @12 on ILP32 (after the slot-alignment pad).
+    let meta_b = emit_meta_word(ctx, obj_v);
+    let has_meta = ctx.block().icmp_ne(PTR, &meta_b, "null");
     then_or(ctx, &has_meta, miss_l, "forin.tbl.meta");
-    let meta_b = ctx.block().inttoptr(I64, &meta);
     let t_p = ctx.block().gep(
         I8,
         &meta_b,
@@ -157,14 +164,7 @@ fn emit_table_read(
     let (cols, cap, pos) = emit_table_entry(ctx, obj_v, fact, i, &key_bits, miss_l);
     // A receiver in an exotic role (prototype, exotic read receiver, native
     // alias, sealed intrinsic) takes the generic read.
-    let meta_off =
-        crate::target_layout::object_slot_base_bytes(ctx.target_triple, ctx.program_layouts.form())
-            - 8;
-    let obj_i = crate::expr::helpers::unbox_to_i64(ctx.block(), obj_v);
-    let obj_p = ctx.block().inttoptr(I64, &obj_i);
-    let meta_p = ctx.block().gep(I8, &obj_p, &[(I64, &meta_off.to_string())]);
-    let meta = ctx.block().load(I64, &meta_p);
-    let meta_b = ctx.block().inttoptr(I64, &meta);
+    let meta_b = emit_meta_word(ctx, obj_v);
     let flags_p = ctx.block().gep(
         I8,
         &meta_b,
