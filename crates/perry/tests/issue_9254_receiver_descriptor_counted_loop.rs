@@ -170,6 +170,9 @@ function sum(a: number[]): number {{
 }}
 const values: number[] = {VALUES};
 console.log(sum(values));
+// A receiver the program facts cannot name (parsed at run time): with only
+// the literal above, the facts prove `a` and its reads need no guard at all.
+console.log(sum(JSON.parse(process.argv[2] ?? "[1, 2]")));
 "#
     );
     let dir = tempfile::tempdir().expect("tempdir");
@@ -179,9 +182,12 @@ console.log(sum(values));
         !ir.contains("receiver_region.fast"),
         "an allocation/user-code-capable region incorrectly carried the descriptor\n{ir}"
     );
+    // The per-read guard: the numeric index guard, or the unified array read
+    // whose fast arm falls back to the shared cold read (119da3bb12).
     assert!(
         ir.contains("bidx.num.guard.deref")
-            || ir.contains("call i32 @js_typed_feedback_numeric_array_index_get_guard"),
+            || ir.contains("call i32 @js_typed_feedback_numeric_array_index_get_guard")
+            || ir.contains("call double @perry_array_read_cold_shared("),
         "negative control did not retain the established per-read guard\n{ir}"
     );
 }
