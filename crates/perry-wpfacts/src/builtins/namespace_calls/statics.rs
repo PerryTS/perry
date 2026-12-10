@@ -902,7 +902,11 @@ pub(in crate::builtins) fn ns_method_inner(
             promise_combinator(m, call, name);
             let p = site_tmpl(m, call, "Promise");
             let settled = promise_value(m, p);
-            let rejected = promise_reason(m, p);
+            // Item rejections, and what acquiring the iterator throws.
+            let rejected = m.node_l("promise-cap-rejected");
+            let r = promise_reason(m, p);
+            m.edge(r, rejected);
+            m.edge(m.caught, rejected);
             promise_capability_this(m, call, settled, rejected);
         }
         (BuiltinNs::Promise, "withResolvers" | "try") => {
