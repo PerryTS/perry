@@ -663,6 +663,24 @@ crate::perry_thread_local! {
     static SEED_BY_NAMES_MINTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
+/// A seed's image cell that is not the canonical list of its keys in this
+/// agent (the link refused it, or another list holds its sequence): a broken
+/// image. A test observes it as a panic.
+#[cold]
+#[inline(never)]
+fn seed_list_not_canonical() -> ! {
+    const MESSAGE: &str = "Perry internal error: a static seed's image key list is not the \
+                           canonical list of its keys (seeds link first, one cell per key \
+                           sequence, and the link must accept the cell)";
+    #[cfg(test)]
+    panic!("{MESSAGE}");
+    #[cfg(not(test))]
+    {
+        eprintln!("{MESSAGE}");
+        std::process::abort();
+    }
+}
+
 /// One seed: link its image key list and publish the record, or, without an
 /// image list (the driver imaged no list, or the cell does not hold the
 /// atoms' strings), mint by names.
@@ -700,6 +718,12 @@ pub(crate) fn install_image_seed(seed: &crate::codegen_abi::PerryStaticSeedV1) {
         }
     };
     let Some(keys) = linked else {
+        // R-CLASS-KEYS-IMAGE: an image cell the driver emitted may already be
+        // a class keys global's value; minting by names would give the
+        // record another list than the objects born from that global.
+        if !seed.list.is_null() {
+            seed_list_not_canonical();
+        }
         if seed.constfn_count == 0 {
             seed_plain_by_names(
                 seed.request,
@@ -724,6 +748,14 @@ pub(crate) fn install_image_seed(seed: &crate::codegen_abi::PerryStaticSeedV1) {
         return;
     };
     let keys = keys.view();
+    // R-CLASS-KEYS-IMAGE: a class keys global of this content holds the
+    // seed's cell from the link on, so the cell must be the canonical list of
+    // its key sequence in this agent. The seeds are linked before any other
+    // list of the agent, and the driver emits one cell per key sequence, so a
+    // linked seed always finds its own cell; anything else is a broken image.
+    if keys.arr() as usize != seed.list as usize {
+        seed_list_not_canonical();
+    }
     if seed.constfn_count == 0 {
         publish_layout_facts(
             path,

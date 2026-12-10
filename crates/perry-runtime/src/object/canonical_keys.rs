@@ -751,6 +751,46 @@ fn try_with_table<R>(f: impl FnOnce(&mut CanonicalTable) -> R) -> Option<R> {
     CANONICAL_KEYS.try_with(|t| f(&mut t.borrow_mut())).ok()
 }
 
+/// The published lists of this agent whose keys all carry default
+/// attributes, as key names (R-CLASS-KEYS-IMAGE: none may exist before the
+/// static seeds link theirs).
+#[cfg(test)]
+pub(crate) fn published_attribute_free_lists() -> Vec<Vec<String>> {
+    with_table_or(Vec::new(), |t| {
+        t.nodes
+            .iter()
+            .filter(|n| n.published && n.addr != 0 && n.len > 0)
+            .filter(|n| {
+                (0..n.len).all(|i| unsafe {
+                    crate::object::key_attrs::token_of_word(crate::object::key_attrs::key_word(
+                        n.addr as *const ArrayHeader,
+                        i,
+                    )) == 0
+                })
+            })
+            .map(|n| unsafe {
+                let slots = crate::array::array_elements_ptr(n.addr as *const ArrayHeader)
+                    as *const u64;
+                (0..n.len as usize)
+                    .map(|i| {
+                        let v = JSValue::from_bits(*slots.add(i));
+                        if v.is_string() {
+                            let s = v.as_string_ptr();
+                            String::from_utf8_lossy(std::slice::from_raw_parts(
+                                crate::string::string_data(s),
+                                (*s).byte_len as usize,
+                            ))
+                            .into_owned()
+                        } else {
+                            format!("{:#x}", v.bits())
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
+    })
+}
+
 /// [`try_with_table`] for a caller that must produce a value. `default` is
 /// what a torn-down table means for that caller, stated at the call site.
 fn with_table_or<R>(default: R, f: impl FnOnce(&mut CanonicalTable) -> R) -> R {
