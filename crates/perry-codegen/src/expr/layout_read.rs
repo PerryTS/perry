@@ -1727,22 +1727,31 @@ pub(crate) fn begin_family_init_store(
     ctx.current_block = hit_idx;
     let handle = crate::expr::receiver_range::emit_handle(ctx.block(), &recv.biased);
     // R-FIELD-HOLE: a from-birth field definition overwrites its birth hole.
-    let (stem, store) = if arm.from_birth {
-        ("l2b", crate::expr::SlotStore::Init)
+    if arm.from_birth {
+        crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
+            ctx,
+            &handle,
+            &slot_ptr,
+            value_double,
+            value_bits,
+            "l2b",
+            value_is_scalar,
+            Some(&miss_label),
+            crate::expr::SlotStore::Init,
+        );
     } else {
-        ("l2i", crate::expr::SlotStore::Overwrite)
-    };
-    crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
-        ctx,
-        &handle,
-        &slot_ptr,
-        value_double,
-        value_bits,
-        stem,
-        value_is_scalar,
-        Some(&miss_label),
-        store,
-    );
+        crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
+            ctx,
+            &handle,
+            &slot_ptr,
+            value_double,
+            value_bits,
+            "l2i",
+            value_is_scalar,
+            Some(&miss_label),
+            crate::expr::SlotStore::Overwrite,
+        );
+    }
     // GC_STORE_AUDIT(BARRIERED): the bookkeeping above classified the stored
     // bits exactly as the store site's hit does, before the store.
     ctx.block().store(DOUBLE, value_double, &slot_ptr);
