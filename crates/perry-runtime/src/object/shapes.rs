@@ -3289,10 +3289,10 @@ unsafe fn stamp_object_shape_id_with_carrier_note_impl(
     // One traced before this stamp, or born marked, never is again, so the
     // keys array could be swept while the receiver still names it. Log it
     // like a dropped word so this cycle shades it.
-    if crate::gc::satb_marking() {
-        if let Some(record) = shape_record_of_receiver(id.0) {
-            crate::gc::satb_pre_store(record.keys_slot());
-        }
+    if crate::gc::satb_marking()
+        && let Some(record) = shape_record_of_receiver(id.0)
+    {
+        crate::gc::satb_pre_store(record.keys_slot());
     }
     if !crate::arena::pointer_in_nursery(obj as usize) {
         // The header store above made `obj` the carrier of `id`.

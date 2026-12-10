@@ -29,8 +29,8 @@ fn is_marked(user: usize) -> bool {
 /// A two-key keys array nothing but the caller's local names.
 unsafe fn alloc_unreferenced_keys_array() -> *mut crate::array::ArrayHeader {
     let arr = crate::array::js_array_alloc(2);
-    let elements = crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader)
-        as *mut u64;
+    let elements =
+        crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader) as *mut u64;
     for (i, name) in [b"satb_stamp_a".as_slice(), b"satb_stamp_b".as_slice()]
         .into_iter()
         .enumerate()
