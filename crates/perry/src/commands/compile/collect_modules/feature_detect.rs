@@ -7,6 +7,7 @@
 //! actually reach. Over-matching only over-includes a subsystem (a size,
 //! not a correctness, cost); the rule throughout is zero false negatives.
 
+mod crypto_names;
 mod global_object;
 mod native_constants;
 mod process_ipc;
@@ -739,6 +740,10 @@ fn detect_optional_feature_usage_with_capabilities(
         || native_constants::module_loader_reached(hir_module)
         || module_reads_process_by_value(hir_module);
     ctx.uses_temporal |= global_object::may_escape(hir_module);
+    // The global `crypto` object resolves its members by name through
+    // perry-stdlib's crypto install (`link_stage/runtime_installs.rs`).
+    ctx.crypto_names_open |= crypto_names::module_reads_global_crypto(hir_module)
+        || global_object::may_escape(hir_module);
     ctx.uses_diagnostics |= global_object::may_escape(hir_module);
     ctx.uses_typedarray |= global_object::may_escape(hir_module)
         || [

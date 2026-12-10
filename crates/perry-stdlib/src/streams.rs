@@ -532,12 +532,18 @@ struct TextDecoderState {
 enum NativeTransformKind {
     TextEncoder,
     TextDecoder(TextDecoderState),
+    /// `codec` is chosen when the stream is constructed, so a program links
+    /// only the codecs its `CompressionStream` / `DecompressionStream`
+    /// constructors can select, and none when it constructs neither.
     Compression {
-        format: WebCompressionFormat,
-        decompress: bool,
+        codec: WebCompressionCodec,
         chunks: Vec<u8>,
     },
 }
+
+/// One format and direction of the Compression Streams API: the whole input
+/// in, the whole output out.
+type WebCompressionCodec = fn(&[u8]) -> std::io::Result<Vec<u8>>;
 
 // Band boundaries owned by `perry_runtime::value::addr_class` (the runtime's
 // tagged stream-handle probes classify against the same range).

@@ -559,6 +559,7 @@ pub(super) unsafe fn mark_keyobject_string(ptr: *mut StringHeader, kind: KeyKind
         KeyKind::Public => 1,
         KeyKind::Private => 2,
     };
+    crate::crypto::install_at_birth();
     perry_runtime::buffer::mark_as_asymmetric_key(ptr as usize, kind_id, asym_type);
 }
 

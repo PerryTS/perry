@@ -430,6 +430,9 @@ pub fn run_with_parse_cache(
         &all_module_exports,
         program_has_worker,
     );
+    // A program that can register a loader hook, or resolve a builtin by a
+    // run-time name, can reach `node:crypto` by name.
+    ctx.crypto_names_open |= program_may_register_loader_hooks;
 
     let codegen_schedule::Schedule {
         total_codegen_modules,
