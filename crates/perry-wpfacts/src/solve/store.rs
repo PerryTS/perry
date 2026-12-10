@@ -1041,7 +1041,7 @@ impl Model {
                 }
                 let cp = self.cp(t);
                 let origin = self.store_recv.unwrap_or(t);
-                if self.callthis_done.insert((cp, u32::MAX, origin)) {
+                if self.store_top_done.insert((cp, origin, src)) {
                     self.cons(cp, Cons::StoreTopProto { origin, src });
                 }
                 return;
@@ -1627,7 +1627,7 @@ impl Model {
         if !self.is_array_like(t) {
             let cp = self.cp(t);
             let origin = self.store_recv.unwrap_or(t);
-            if self.callthis_done.insert((cp, u32::MAX, origin)) {
+            if self.store_top_done.insert((cp, origin, src)) {
                 self.cons(cp, Cons::StoreTopProto { origin, src });
             }
         }
