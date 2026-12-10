@@ -238,15 +238,22 @@ pub(super) fn sources_resolve(package_dir: &Path) -> bool {
             {
                 continue;
             }
-            let (package, _) = parse_package_specifier(&specifier);
-            let installed = file.ancestors().any(|dir| {
-                package
+            let (package, subpath) = parse_package_specifier(&specifier);
+            let installed = file.ancestors().find_map(|dir| {
+                let dep = package
                     .split('/')
-                    .fold(dir.join("node_modules"), |path, part| path.join(part))
-                    .join("package.json")
-                    .is_file()
+                    .fold(dir.join("node_modules"), |path, part| path.join(part));
+                dep.join("package.json").is_file().then_some(dep)
             });
-            if !installed {
+            let Some(dep) = installed else {
+                return false;
+            };
+            // A `const enum` crosses a package boundary only at type level:
+            // the published build inlined its members and the dependency's
+            // JavaScript exports no such binding (`tldts` imports `FLAG` from
+            // `tldts-core`). Node runs that JavaScript; so does Perry then.
+            let names = named_imports_from(&text, &specifier);
+            if !names.is_empty() && declares_const_enum(&dep, subpath.as_deref(), &names) {
                 return false;
             }
         }
@@ -287,6 +294,111 @@ pub(super) fn value_import_specifiers(text: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// The names a module imports or re-exports by name from `specifier`
+/// (`import { A, B as C } from "x"`, `import D, { A } from "x"`,
+/// `export { A } from "x"`), not `import type` / `export type` ones nor
+/// `type`-marked specifiers.
+pub(super) fn named_imports_from(text: &str, specifier: &str) -> Vec<String> {
+    static NAMED: OnceLock<Option<perry_perex::tooling::Regex>> = OnceLock::new();
+    let named = NAMED.get_or_init(|| {
+        perry_perex::tooling::Regex::new(
+            r#"\b(?:import|export)\s+(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from\s*['"]([^'"\n]+)['"]"#,
+        )
+        .ok()
+    });
+    let mut out = Vec::new();
+    let Some(re) = named else {
+        return out;
+    };
+    for cap in re.captures_iter(text) {
+        if cap.get(2).map(|m| m.as_str()) != Some(specifier) {
+            continue;
+        }
+        let Some(list) = cap.get(1) else {
+            continue;
+        };
+        for item in list.as_str().split(',') {
+            let item = item.trim();
+            if item.is_empty() || item.starts_with("type ") {
+                continue;
+            }
+            let name = item.split_whitespace().next().unwrap_or("");
+            if !name.is_empty() {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// True when the declarations of the installed package `package_dir` (its
+/// `types` entry for `subpath` and the declaration files it re-exports)
+/// declare one of `names` as a `const enum`.
+pub(super) fn declares_const_enum(
+    package_dir: &Path,
+    subpath: Option<&str>,
+    names: &[String],
+) -> bool {
+    static FROM: OnceLock<Option<perry_perex::tooling::Regex>> = OnceLock::new();
+    let from = FROM.get_or_init(|| {
+        perry_perex::tooling::Regex::new(r#"\bfrom\s*['"](\.[^'"\n]*)['"]"#).ok()
+    });
+    let patterns: Vec<perry_perex::tooling::Regex> = names
+        .iter()
+        .filter_map(|name| {
+            perry_perex::tooling::Regex::new(&format!(
+                r"\bconst\s+enum\s+{}(?:[^\w$]|$)",
+                perry_perex::tooling::escape(name)
+            ))
+            .ok()
+        })
+        .collect();
+    let Some(entry) = resolve_package_declaration_entry(package_dir, subpath, None) else {
+        return false;
+    };
+    let mut queue = vec![entry];
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    while let Some(declaration) = queue.pop() {
+        if !seen.insert(declaration.clone()) {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&declaration) else {
+            continue;
+        };
+        if patterns.iter().any(|re| re.is_match(&text)) {
+            return true;
+        }
+        let (Some(re), Some(dir)) = (from.as_ref(), declaration.parent()) else {
+            continue;
+        };
+        for cap in re.captures_iter(&text) {
+            let Some(spec) = cap.get(1) else {
+                continue;
+            };
+            let spec = spec.as_str();
+            let stem = spec
+                .strip_suffix(".js")
+                .or_else(|| spec.strip_suffix(".mjs"))
+                .or_else(|| spec.strip_suffix(".cjs"))
+                .unwrap_or(spec);
+            let base = dir.join(stem);
+            let declaration_file = base
+                .file_name()
+                .map(|n| base.with_file_name(format!("{}.d.ts", n.to_string_lossy())));
+            for candidate in [declaration_file, Some(base.join("index.d.ts"))]
+                .into_iter()
+                .flatten()
+            {
+                if candidate.is_file() {
+                    queue.push(candidate);
+                    break;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Resolve package entry preferring TypeScript source over compiled JS output.

@@ -67,3 +67,51 @@ fn self_contained_sources_are_still_used() {
     );
     assert_eq!(resolve_package_source_entry(&dir, None), Some(source));
 }
+
+/// `tldts` (Supabase CLI): its source imports `FLAG`, a `const enum` of
+/// `tldts-core`, whose JavaScript exports no `FLAG` (the build inlined it).
+/// Node runs `tldts`' JavaScript; Perry keeps it there too.
+fn const_enum_dep(root: &Path) {
+    let dep = root.join("node_modules/core");
+    fs::create_dir_all(dep.join("dist/types/src")).unwrap();
+    fs::write(
+        dep.join("package.json"),
+        r#"{"name":"core","module":"dist/index.js","types":"dist/types/index.d.ts"}"#,
+    )
+    .unwrap();
+    fs::write(dep.join("dist/index.js"), "export function parse() {}\n").unwrap();
+    fs::write(
+        dep.join("dist/types/index.d.ts"),
+        "export { FLAG, parse, IResult } from './src/factory';\n",
+    )
+    .unwrap();
+    fs::write(
+        dep.join("dist/types/src/factory.d.ts"),
+        "export declare const enum FLAG {\n    ALL = 0\n}\nexport interface IResult {}\nexport declare function parse(): void;\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_const_enum_imported_from_another_package_keeps_the_package_on_its_javascript() {
+    let root = tempfile::tempdir().unwrap();
+    const_enum_dep(root.path());
+    let (dir, _) = package(
+        root.path(),
+        "uses-flag",
+        "import { FLAG, parse, IResult } from 'core';\nexport const x = [FLAG.ALL, parse];\n",
+    );
+    assert_eq!(resolve_package_source_entry(&dir, None), None);
+}
+
+#[test]
+fn other_bindings_of_a_package_with_a_const_enum_keep_the_sources() {
+    let root = tempfile::tempdir().unwrap();
+    const_enum_dep(root.path());
+    let (dir, source) = package(
+        root.path(),
+        "uses-parse",
+        "import { parse, type FLAG } from 'core';\nexport const x = parse;\n",
+    );
+    assert_eq!(resolve_package_source_entry(&dir, None), Some(source));
+}
