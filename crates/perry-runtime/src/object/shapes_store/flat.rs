@@ -41,18 +41,17 @@ struct Leaf {
 /// bookkeeping ([`committed_in`]).
 pub(super) const RESERVATION_READABLE: bool = !cfg!(windows);
 
+/// Map `bytes` of fresh read-only anonymous memory, at `at` replacing what is
+/// there when `fixed`. Readable, not writable: see [`RESERVATION_READABLE`].
+/// MAP_NORESERVE: reading an untouched page maps the shared zero page and
+/// charges nothing.
 #[cfg(unix)]
-unsafe fn reserve(bytes: usize) -> *mut u8 {
-    // Readable, not writable: see [`RESERVATION_READABLE`]. MAP_NORESERVE:
-    // reading an untouched page maps the shared zero page and charges nothing.
-    let p = libc::mmap(
-        core::ptr::null_mut(),
-        bytes,
-        libc::PROT_READ,
-        libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE,
-        -1,
-        0,
-    );
+unsafe fn map_read_only(at: *mut u8, bytes: usize, fixed: bool) -> *mut u8 {
+    let flags = libc::MAP_PRIVATE
+        | libc::MAP_ANONYMOUS
+        | libc::MAP_NORESERVE
+        | if fixed { libc::MAP_FIXED } else { 0 };
+    let p = libc::mmap(at.cast(), bytes, libc::PROT_READ, flags, -1, 0);
     if p == libc::MAP_FAILED {
         core::ptr::null_mut()
     } else {
@@ -60,14 +59,23 @@ unsafe fn reserve(bytes: usize) -> *mut u8 {
     }
 }
 #[cfg(unix)]
+unsafe fn reserve(bytes: usize) -> *mut u8 {
+    map_read_only(core::ptr::null_mut(), bytes, false)
+}
+#[cfg(unix)]
 unsafe fn commit(at: *mut u8, bytes: usize) -> bool {
     libc::mprotect(at.cast(), bytes, libc::PROT_READ | libc::PROT_WRITE) == 0
 }
+/// Give a page back by REPLACING it with a fresh read-only anonymous mapping,
+/// the same mapping [`reserve`] made: the kernel drops the old page at once on
+/// every OS, a stale word reads the zero page (absent), and [`commit`] makes it
+/// writable again. Advice is not enough: on Darwin MADV_DONTNEED leaves the
+/// page resident, dirty and in the process footprint, with its contents. The
+/// replacement is atomic, so the range is never unmapped and a concurrent
+/// reader of another row never faults.
 #[cfg(unix)]
 unsafe fn discard(at: *mut u8, bytes: usize) -> bool {
-    // Given back, read-only again: a stale word reads the zero page (absent).
-    libc::madvise(at.cast(), bytes, libc::MADV_DONTNEED) == 0
-        && libc::mprotect(at.cast(), bytes, libc::PROT_READ) == 0
+    map_read_only(at, bytes, true) == at
 }
 #[cfg(unix)]
 unsafe fn unreserve(at: *mut u8, bytes: usize) {
@@ -409,5 +417,96 @@ mod reservation_floor_tests {
     #[should_panic(expected = "no address space left for the static prefix and chunk space")]
     fn an_unusable_smaller_reservation_is_never_accepted() {
         reserve_with(LAYOUT_ROW_LIMIT as usize, |_| std::ptr::null_mut());
+    }
+}
+
+#[cfg(test)]
+mod retired_page_tests {
+    use super::*;
+
+    /// Publish `pages` whole pages of fresh rows from `first`, write every
+    /// record, then retire every row, as the bump cursor and a realm's GCs do.
+    fn cycle(region: &mut Region, first: usize, pages: usize) {
+        let rows = pages * (region.page / RECORD);
+        for row in first..first + rows {
+            let at = region.prepare(row).expect("prepare");
+            unsafe { core::ptr::write_bytes(at.cast::<u8>(), 0x5A, RECORD) };
+            region.published(row);
+        }
+        for row in first..first + rows {
+            region.retired(row);
+        }
+    }
+
+    fn row_is_zero(region: &Region, row: usize) -> bool {
+        let at = unsafe { region.base().add(row) }.cast::<u8>();
+        (0..RECORD).all(|i| unsafe { at.add(i).read_volatile() } == 0)
+    }
+
+    /// A retired page reads as absent, and the same page can be committed and
+    /// written again afterwards.
+    #[test]
+    fn a_retired_page_reads_zero_and_commits_again() {
+        let mut region = Region::new();
+        let first = super::super::DYNAMIC_BASE_ROWS as usize;
+        cycle(&mut region, first, 2);
+        assert!(row_is_zero(&region, first));
+        assert!(row_is_zero(&region, first + region.page / RECORD));
+        let at = region.prepare(first).expect("commit after retire");
+        unsafe { core::ptr::write_bytes(at.cast::<u8>(), 0x5A, RECORD) };
+        region.published(first);
+        assert!(!row_is_zero(&region, first));
+        region.retired(first);
+        assert!(row_is_zero(&region, first));
+        assert_eq!(region.committed_bytes(), 0);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn phys_footprint() -> u64 {
+        let mut info: libc::rusage_info_v2 = unsafe { core::mem::zeroed() };
+        let rc = unsafe {
+            libc::proc_pid_rusage(
+                libc::getpid(),
+                libc::RUSAGE_INFO_V2,
+                (&mut info as *mut libc::rusage_info_v2).cast(),
+            )
+        };
+        assert_eq!(rc, 0, "proc_pid_rusage");
+        info.ri_phys_footprint
+    }
+
+    /// A retired page leaves the process footprint. Darwin's MADV_DONTNEED
+    /// only lowers a page's priority: an advised page stays resident and
+    /// dirty, so every page the bump cursor passed stayed in the footprint
+    /// (+8 pages per cycle here). Linux cannot go red on this: its DONTNEED
+    /// already drops a private anonymous page.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn retired_pages_leave_the_footprint() {
+        const PAGES: usize = 8;
+        const CYCLES: usize = 10;
+        let mut region = Region::new();
+        let per_cycle = PAGES * (region.page / RECORD);
+        let first = super::super::DYNAMIC_BASE_ROWS as usize;
+        let mut footprint = Vec::with_capacity(CYCLES);
+        for c in 0..CYCLES {
+            cycle(&mut region, first + c * per_cycle, PAGES);
+            footprint.push(phys_footprint());
+        }
+        let page = region.page as i64;
+        let growth = footprint[CYCLES - 1] as i64 - footprint[0] as i64;
+        assert!(
+            growth <= 2 * page,
+            "footprint grew {} pages over {} retire cycles (per cycle: {:?})",
+            growth / page,
+            CYCLES - 1,
+            footprint
+                .windows(2)
+                .map(|w| (w[1] as i64 - w[0] as i64) / page)
+                .collect::<Vec<_>>()
+        );
+        for c in 0..CYCLES {
+            assert!(row_is_zero(&region, first + c * per_cycle));
+        }
     }
 }
