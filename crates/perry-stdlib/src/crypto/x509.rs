@@ -1024,6 +1024,7 @@ pub unsafe extern "C" fn js_crypto_x509_new(input_ptr: i64) -> f64 {
         Ok(d) => d,
         Err(_) => throw_x509_parse_error("error:0680007B:asn1 encoding routines::header too long"),
     };
+    crate::crypto::install_at_birth();
     let handle: Handle = register_handle(X509Handle {
         der,
         cert,

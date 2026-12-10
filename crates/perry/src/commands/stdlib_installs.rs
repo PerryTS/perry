@@ -171,6 +171,32 @@ pub fn installer_callees(installs: &FeatureInstalls) -> Vec<String> {
     }
 }
 
+/// The crypto install: the name routers of `node:crypto` and WebCrypto and
+/// the handle arms of the crypto family.
+pub const CRYPTO_INSTALL_SYMBOL: &str = "js_stdlib_install_crypto";
+
+/// [`installer_callees`] by member: a selected install whose surface the
+/// program reaches only through members it calls by name is left out, so the
+/// linker drops its dispatch.
+///
+/// - crypto: every crypto value the runtime dispatches through the install is
+///   born in perry-stdlib, and its birth installs it
+///   (perry-stdlib `crypto::install_at_birth`). The installer names it only
+///   when the program may resolve a crypto member by name at run time
+///   (`crypto_names_open`: the compiled objects arm the `node:crypto`
+///   namespace, the program reads the global `crypto`, or it can resolve a
+///   builtin by a run-time name; `link_stage/runtime_installs.rs`).
+pub fn member_installer_callees(
+    installs: &FeatureInstalls,
+    crypto_names_open: bool,
+) -> Vec<String> {
+    let mut callees = installer_callees(installs);
+    if !crypto_names_open {
+        callees.retain(|symbol| symbol != CRYPTO_INSTALL_SYMBOL);
+    }
+    callees
+}
+
 /// Installs every runtime feature the linked `libperry_runtime.a` was
 /// compiled with.
 pub const RUNTIME_INSTALL_COMPILED_SYMBOL: &str = "js_runtime_install_compiled";
@@ -412,7 +438,24 @@ fn callees_by_fact(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use std::collections::{BTreeMap, BTreeSet};
+
+    /// The crypto install is named only when a crypto member can be resolved
+    /// by name; the other selected installs stay.
+    #[test]
+    fn crypto_install_follows_the_names_fact() {
+        let installs = selected(&["crypto", "web-fetch"]);
+        let open = member_installer_callees(&installs, true);
+        assert!(open.iter().any(|s| s == CRYPTO_INSTALL_SYMBOL));
+        let closed = member_installer_callees(&installs, false);
+        assert!(!closed.iter().any(|s| s == CRYPTO_INSTALL_SYMBOL));
+        assert!(closed.iter().any(|s| s == "js_stdlib_install_web_fetch"));
+        assert_eq!(
+            member_installer_callees(&FeatureInstalls::Compiled, false),
+            vec![INSTALL_COMPILED_SYMBOL.to_string()]
+        );
+    }
 
     fn selected(features: &[&str]) -> FeatureInstalls {
         FeatureInstalls::Selected(features.iter().map(|f| f.to_string()).collect())

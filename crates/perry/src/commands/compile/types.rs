@@ -1012,6 +1012,12 @@ pub struct CompilationContext {
     /// `CryptoSha256`/`CryptoMd5` which dispatch to runtime symbols that
     /// live behind the perry-stdlib `crypto` feature.
     pub uses_crypto_builtins: bool,
+    /// The program may reach the global `crypto` object by name
+    /// (`collect_modules/feature_detect/crypto_names.rs`) or register a loader
+    /// hook / resolve a builtin by a run-time name. With the compiled objects'
+    /// `node:crypto` namespace installs it decides whether the installer names
+    /// perry-stdlib's crypto install (`link_stage/runtime_installs.rs`).
+    pub crypto_names_open: bool,
     /// Whether any TS module references a `node:zlib` Brotli API token
     /// (`brotliCompressSync`, `createBrotliDecompress`, `BROTLI_*`
     /// constants, …). Adds `compression-brotli` on top of the
@@ -1609,6 +1615,7 @@ impl CompilationContext {
             uses_dynamic_import_options: false,
             uses_fetch: false,
             uses_crypto_builtins: false,
+            crypto_names_open: false,
             uses_zlib_brotli: false,
             uses_zlib_zstd: false,
             uses_web_compression_stream: false,

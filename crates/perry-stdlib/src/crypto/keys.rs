@@ -42,6 +42,7 @@ pub unsafe extern "C" fn js_crypto_create_secret_key(
         // string literal — pass the raw bytes through unchanged.
         raw
     };
+    crate::crypto::install_at_birth();
     let buf = perry_runtime::JSValue::from_bits(
         perry_runtime::buffer::bytes::from_slice(
             perry_runtime::buffer::bytes::Brand::SecretKey,
@@ -83,6 +84,7 @@ pub unsafe extern "C" fn js_crypto_generate_key_sync(
     };
     let mut bytes = vec![0u8; byte_len];
     getrandom::fill(&mut bytes).expect("OS RNG");
+    crate::crypto::install_at_birth();
     let buf = perry_runtime::JSValue::from_bits(
         perry_runtime::buffer::bytes::from_slice(
             perry_runtime::buffer::bytes::Brand::SecretKey,
