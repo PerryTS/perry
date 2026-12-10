@@ -184,7 +184,7 @@ fn static_field_module(use_: Use) -> Module {
 /// Whether the `js_to_numeric` result is stored to a slot before
 /// `js_numeric_step` and that slot is loaded after it, so the value the
 /// update yields is the one the collector can relocate. A native root stores
-/// the value through its `bitcast`/`inttoptr` to `ptr addrspace(1)`; the
+/// the value through its `bitcast` and the root box to `ptr addrspace(1)`; the
 /// static-field arm stores it through a `select` that keeps only a BigInt.
 fn old_value_rooted_across_step(body: &str) -> bool {
     let lines: Vec<&str> = body.lines().map(str::trim).collect();
@@ -216,6 +216,9 @@ fn old_value_rooted_across_step(body: &str) -> bool {
         } else if [" = bitcast ", " = inttoptr ", " = select "]
             .iter()
             .any(|op| l.contains(op))
+            || l
+                .split_once(" = ")
+                .is_some_and(|(_, rhs)| crate::function::root_box_operand(rhs).is_some())
         {
             aliases.extend(operands.first().cloned());
         }

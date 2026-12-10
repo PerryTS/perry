@@ -22,7 +22,9 @@ mod entry_allocas;
 mod proof_dominance;
 
 use precise_roots::{lower_precise_roots_to_native_stack, retype_landing_pads_for_statepoints};
-pub(crate) use precise_roots::{lower_root_boxes_text, root_box};
+pub(crate) use precise_roots::{
+    check_root_boxes_left, lower_root_boxes_text, root_box, root_boxes_left_text,
+};
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use precise_roots::root_box_operand;
 #[cfg(test)]
