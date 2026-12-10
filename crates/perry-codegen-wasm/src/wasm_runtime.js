@@ -42,14 +42,14 @@ function u64ToF64(u) { _u64[0] = u; return _f64[0]; }
 // args already on the call (e.g. 1 for the receiver, or closure capture count).
 // A function with a rest parameter exports its slot as `__wasm_rest_slot_<table_idx>`,
 // keyed by its `__indirect_function_table` slot so post-link optimizers (`wasm-opt -Oz`)
-// that renumber or merge functions do not break packing. When `tableSlot < 0`, falls back
-// to the legacy `__wasm_rest_<fn.name>` export. The arguments from that slot on become
-// one array, as a direct call packs them. The last `caps` arguments are a class's
-// captures, the constructor's last parameters.
+// that renumber or merge functions do not break packing. Every function with a rest
+// parameter has a table slot, so `tableSlot < 0` means no rest packing. The arguments
+// from that slot on become one array, as a direct call packs them. The last `caps`
+// arguments are a class's captures, the constructor's last parameters.
 function __padBigintArgs(fn, prefix, bigintArgs, caps = 0, tableSlot = -1) {
   const rest = (typeof tableSlot === 'number' && tableSlot >= 0)
     ? wasmInstance?.exports['__wasm_rest_slot_' + (tableSlot | 0)]
-    : wasmInstance?.exports['__wasm_rest_' + fn.name];
+    : undefined;
   const captures = bigintArgs.splice(bigintArgs.length - caps);
   if (rest) {
     const at = __Math.max(0, rest.value - (prefix | 0));

@@ -400,8 +400,9 @@ console.log("class " + JSON.stringify([
     );
 }
 
+// The emitter exports rest slots only by table slot, so a name-keyed export is never read.
 #[test]
-fn legacy_pad_bigint_args_fallback_only_when_table_slot_negative() {
+fn a_negative_table_slot_packs_no_rest_parameter() {
     let output = run_web_source_then(
         r#"
 const nonRest: any = (a: number, b: number) => a + b;
@@ -435,7 +436,7 @@ try {
     );
     assert_eq!(
         output,
-        r#"{"neg":[1,[2,3]],"omitted":[1,[2,3]],"nonRestSlot":[1,2],"realCall":9}"#
+        r#"{"neg":[1,2,3],"omitted":[1,2,3],"nonRestSlot":[1,2],"realCall":9}"#
     );
 }
 
