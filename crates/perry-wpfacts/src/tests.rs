@@ -258,6 +258,7 @@ mod locked_delete;
 mod locked_store;
 mod locked_top_define;
 mod locked_top_store;
+mod top_proto_store_each;
 mod logical_and;
 mod loop_condition_write;
 mod made_root_calls;
