@@ -531,6 +531,10 @@ NONCOLLECTING = {
     # here: its Proxy arm runs the `get` trap and its object arm runs getters
     # and `valueOf`, so it can collect.
     "js_array_length_leaf",                          # array/indexing.rs
+    # R-HEAL-HOLDER's resolver: `clean_owned_arr_ptr`, a validated header
+    # walk of the forwarding chain (plus its compression store); no lazy
+    # materialization, no allocation (array/forwarding.rs).
+    "js_array_forwarded_head",
     # #9480 dispatch probes. `js_object_get_class_id` is address checks,
     # Set/Map registry membership reads, validated GcHeader reads, and one
     # scalar load (object/field_get_set/field_ops.rs). The own-field helper

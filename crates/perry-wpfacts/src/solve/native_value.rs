@@ -250,7 +250,7 @@ impl Model {
                     None => {
                         self.diagnostic_callee(call, t);
                         let n = self
-                            .with_b(|m| builtins::realm_accessor_run(m, call, true))
+                            .with_b(|m| builtins::realm_accessor_run(m, call, true, None))
                             .expect("a run with a receiver has a this node");
                         self.fb_class_recv.insert((call, t, 0), n);
                         n

@@ -1168,6 +1168,12 @@ unsafe fn declared_prototype_symbol_holder(receiver: f64, sym: f64, class_id: u3
     if crate::object::prototype_chain::object_prototype_is_foreign(receiver_addr) {
         return None;
     }
+    // A class object is a constructor, not an instance of its template: its
+    // own symbol members are static, and the declared prototype belongs to
+    // the template's instances.
+    if crate::object::is_class_object_ptr(receiver_addr as *const u8) {
+        return None;
+    }
     let mut declared = crate::object::class_decl_prototype_object(class_id);
     // The declaration prototype's shape is the heritage authority, including
     // native parents and a user relink. A parent class id cannot describe a

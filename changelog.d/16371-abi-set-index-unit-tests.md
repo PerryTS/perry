@@ -1,0 +1,1 @@
+`perry-abi` unit-tests the shared Set index (sizing, probing, tombstones, growth and in-place rehash) and the string content digest, so a regression in the buckets heap and image Sets share fails in the crate that owns them.

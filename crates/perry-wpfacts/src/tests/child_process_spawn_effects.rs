@@ -19,8 +19,14 @@ use crate::FactsConfig;
 /// (`node:` and bare), a namespace import's member, the module object
 /// `require` returns.
 const FORMS: [(&str, &str); 4] = [
-    ("import { spawn, spawnSync, execFile, execFileSync } from \"node:child_process\";", ""),
-    ("import { spawn, spawnSync, execFile, execFileSync } from \"child_process\";", ""),
+    (
+        "import { spawn, spawnSync, execFile, execFileSync } from \"node:child_process\";",
+        "",
+    ),
+    (
+        "import { spawn, spawnSync, execFile, execFileSync } from \"child_process\";",
+        "",
+    ),
     ("import * as cp from \"node:child_process\";", "cp."),
     ("const cp = require(\"child_process\");", "cp."),
 ];
@@ -81,7 +87,8 @@ fn spawn_calls_hold_the_realm_with_the_rule_off() {
     let pf = facts_with(&program(FORMS[0].0, FORMS[0].1), off());
     let h = holds(&pf);
     assert!(
-        h.iter().any(|w| w.contains("unmodeled HIR construct ChildProcess")),
+        h.iter()
+            .any(|w| w.contains("unmodeled HIR construct ChildProcess")),
         "{h:?}"
     );
 }
@@ -229,8 +236,7 @@ fn exec_file_callback_params_have_their_kinds() {
         ));
         let qo = site(&pf, "qo");
         assert!(
-            !qo.top
-                && qo.receivers.iter().all(|r| r.contains("Buffer.prototype")),
+            !qo.top && qo.receivers.iter().all(|r| r.contains("Buffer.prototype")),
             "{call}: {qo:?}\n{}",
             pf.dump_text()
         );

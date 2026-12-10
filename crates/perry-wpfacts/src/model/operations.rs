@@ -442,6 +442,13 @@ impl Model {
         self.realm_held && (self.unit_mode || self.unseen_module_runs)
     }
 
+    /// Interpreted code may run: the interpreter is linked and a site may
+    /// start it (the condition of `ProgramFacts::interp`). Whatever it
+    /// writes onto a global namespace is outside every solve.
+    pub(crate) fn interp_reachable(&self) -> bool {
+        self.interp_linked && (self.interp_runs || self.dyn_eval.is_some() || self.top_calls > 0)
+    }
+
     /// Code other than the program and the runtime may name the realm: per
     /// unit, beside an unseen module, or once interpreted code runs. Only
     /// then does unknown code hold the realm (`hold_realm`). Whole program

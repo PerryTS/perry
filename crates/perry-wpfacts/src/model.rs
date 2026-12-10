@@ -2463,6 +2463,10 @@ pub struct Model {
     /// run's rest array / `arguments` object is the template token again
     /// (an observation token: unsound).
     pub argsrun_off: bool,
+    /// Negative control (`PERRY_FACTS_ARGSKEY=0`, or
+    /// `PERRY_FACTS_SABOTAGE=argskey`): rule R-ARGS-KEY off, a constant-index
+    /// read `arguments[j]` keys no run (rule M3 sees parameters only).
+    pub argskey_off: bool,
     /// Negative control (`PERRY_FACTS_CONSTSRC=0`, or
     /// `PERRY_FACTS_SABOTAGE=constsrc`): rule R-CONST-SRC off, a builtin
     /// model's constant operand is a new node at every run again.
@@ -2719,6 +2723,11 @@ pub struct Model {
     pub(crate) pending: crate::delta::EventQueue,
     // dedup of bindings / chain walks
     pub bind_done: crate::pts::ProbeSet<(CallId, Tok, Tok)>,
+    /// Namespace-pair calls whose result waits for interpreted code to run.
+    pub ns_pair_replay: Vec<CallId>,
+    /// Runs of a realm accessor's loop-prone steps (`realm_accessor_run`):
+    /// (lone setter argument, `this` node, receiver token).
+    pub realm_accessor_done: crate::pts::FxHashSet<(Option<NodeId>, Option<NodeId>, Option<Tok>)>,
     pub chain_done: crate::pts::FxHashSet<(NodeId, Tok, Key, ChainAct)>,
     /// (value node, `ProtoNode`) pairs a `ProtoGiven` watches.
     pub given_proto: crate::pts::FxHashSet<(NodeId, NodeId)>,
@@ -2851,6 +2860,9 @@ pub struct Model {
     /// The escaped tokens such code holds (`escaped_beside_top`): unknown
     /// code may write any key of them, so beside ⊤ they are that ⊤.
     pub esc_writer_bits: Vec<u64>,
+    /// How many distinct intrinsics have reached unknown code
+    /// (`Model::escape_writes`).
+    pub handed_intrinsics: u32,
     /// The reason each token of `esc_writer_bits` was first held with:
     /// what derive names where such code may change the layout.
     pub esc_writer_why: crate::pts::FxHashMap<Tok, u32>,

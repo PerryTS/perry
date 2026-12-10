@@ -473,7 +473,7 @@
     "crates/perry-runtime/src/object/layout_probe/computed.rs": "9f2e015cd5f42da5715b70bcb2408a984da577f489ee9eb2e7dc3a236e64e639",
     "crates/perry-runtime/src/object/property_key.rs": "2e3f26154c1475d2edb973978fecf308b240b4dafbc9abb32652a1ac26ff7e1e",
     "crates/perry-runtime/src/object/key_add_edge.rs": "6296fba2605300c33099427d0e6b1939808886568bb1f2a457191f4a9d2421db",
-    "crates/perry-runtime/src/object/layout_probe.rs": "13a0a75b66bf954228ff996d7177d49a19f8da65cd1e1df0ba4fc09339925ef2",
+    "crates/perry-runtime/src/object/layout_probe.rs": "394b44b72e13a3b991211652f678efbfcedf9a3c0c721fe7cf4e8bca5a6d4b9f",
     "crates/perry-runtime/src/object/layout_probe/write.rs": "6aac6a212e7f5be8f7003bc1457cabe1c6383eb2ff3d130ba34410e1aef07d04",
     "crates/perry-runtime/src/object/global_this/host_string_intrinsics.rs": "5ef3b66a2ce23102c29b097c4c0724f970060c532ca59c4ef463f1d7fbac000c"
   }

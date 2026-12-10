@@ -755,7 +755,7 @@ fn a_forwarded_parameter_heals_its_own_slot_on_the_cold_arm() {
     assert!(f.contains("alen.healed"), "length heal\n{f}");
     // The element's forwarded edge heals before its cold read.
     assert!(f.contains("arep.heal"), "element heal\n{f}");
-    assert!(f.contains("call i64 @js_array_live_head("), "{f}");
+    assert!(f.contains("call i64 @js_array_forwarded_head("), "{f}");
     // The slot takes the live head only while it still holds the stub.
     assert!(
         f.lines()
@@ -773,7 +773,7 @@ fn an_unmoved_array_has_no_heal() {
         ..HEAL_GROWABLE
     };
     let ir = heal_ir(rep);
-    assert!(!ir.contains("call i64 @js_array_live_head("), "{ir}");
+    assert!(!ir.contains("call i64 @js_array_forwarded_head("), "{ir}");
 }
 
 /// R-HEAL-HOLDER: the holders HEAL1 left on the generic arm. A module
@@ -886,7 +886,7 @@ fn a_forwarded_module_global_heals_its_root_cell() {
     let f = body(&ir, "viaGlobal").join("\n");
     assert!(f.contains("alen.healed"), "length heal\n{f}");
     assert!(f.contains("arep.heal"), "element heal\n{f}");
-    assert!(f.contains("call i64 @js_array_live_head("), "{f}");
+    assert!(f.contains("call i64 @js_array_forwarded_head("), "{f}");
     // The root cell takes the head only while it still holds the stub: a
     // select, then the root store (no barrier).
     assert!(
@@ -901,7 +901,7 @@ fn a_forwarded_module_global_heals_its_root_cell() {
 fn module_globals_shared_with_thread_agents_are_never_healed() {
     let ir = holder_ir(HEAL_GROWABLE, true);
     let f = body(&ir, "viaGlobal").join("\n");
-    assert!(!f.contains("call i64 @js_array_live_head("), "{f}");
+    assert!(!f.contains("call i64 @js_array_forwarded_head("), "{f}");
 }
 
 #[test]
@@ -920,7 +920,10 @@ fn heap_holders_heal_with_their_own_barriered_store_on_a_branch() {
     );
     // The field heals with the proven field store's barrier.
     let len = body(&ir, "len").join("\n");
-    assert!(len.contains("alen.healed") && len.contains("arep.heal"), "{len}");
+    assert!(
+        len.contains("alen.healed") && len.contains("arep.heal"),
+        "{len}"
+    );
     assert!(len.contains("heal_field"), "field barrier\n{len}");
     // The boxed binding heals through its cell (box or scope slot).
     let boxed = body(&ir, "__boxed").join("\n");
@@ -948,6 +951,84 @@ fn heap_holders_heal_with_their_own_barriered_store_on_a_branch() {
     }
 }
 
+/// The lines of every heap heal arm of `ir`: from the resolver call to the
+/// arm's `heal.done` label (frame and root homes select and have none).
+fn heap_heal_windows(ir: &str) -> Vec<String> {
+    let lines: Vec<&str> = ir.lines().collect();
+    let mut out = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        if !l.contains("call i64 @js_array_forwarded_head(") {
+            continue;
+        }
+        let rest = &lines[i..];
+        let end = rest
+            .iter()
+            .position(|l| l.starts_with("heal.done") || l.starts_with('}'));
+        if let Some(end) = end.filter(|&e| rest[e].starts_with("heal.done")) {
+            out.push(rest[..end].join("\n"));
+        }
+    }
+    out
+}
+
+/// GC review of R-HEAL-HOLDER: between the resolve and the store a heap heal
+/// calls only GC leaves by the callees' shape. The resolver never
+/// materializes (`js_array_forwarded_head`, not `js_array_live_head`), and the
+/// holder's word is reloaded without a TDZ test (no checked box reader, no
+/// scope-slot TDZ arm, both of which allocate and throw).
+#[test]
+fn a_heap_heal_resolves_and_reloads_with_leaves_only() {
+    let ir = holder_ir(HEAL_GROWABLE, false);
+    let windows = heap_heal_windows(&ir);
+    assert!(windows.len() >= 3, "boxed, capture and field heals\n{ir}");
+    for w in &windows {
+        for bad in ["@js_array_live_head(", "@js_box_get_bits", "scope_slot.tdz"] {
+            assert!(!w.contains(bad), "{bad} in a heal arm\n{w}");
+        }
+    }
+    assert!(!ir.contains("call i64 @js_array_live_head("), "{ir}");
+}
+
+/// GC review of R-HEAL-HOLDER: a field heal lowers its holder object and the
+/// slot address once; the load and the barriered store share them.
+#[test]
+fn a_field_heal_lowers_its_holder_once() {
+    let ir = holder_ir(HEAL_GROWABLE, false);
+    let len = body(&ir, "len").join("\n");
+    let windows: Vec<String> = heap_heal_windows(&len)
+        .into_iter()
+        .filter(|w| w.contains("heal_field"))
+        .collect();
+    assert!(!windows.is_empty(), "{len}");
+    for w in &windows {
+        // The holder's word is read through the slot pointer, and the
+        // store's barrier address is that same pointer: one derivation.
+        let slot_ptr = w
+            .lines()
+            .filter_map(|l| l.split_once("= load i64, ptr "))
+            .map(|(_, p)| p.trim().to_string())
+            .last()
+            .expect("the holder's word is loaded");
+        assert!(
+            w.contains(&format!("ptrtoint ptr {slot_ptr} to i64")),
+            "the store's address is the loaded slot {slot_ptr}\n{w}"
+        );
+    }
+    // The store block derives nothing again: no second holder lowering, no
+    // second slot address.
+    let field_stores: Vec<String> = heal_stores(&len)
+        .into_iter()
+        .filter(|b| b.contains("ptrtoint"))
+        .collect();
+    assert!(!field_stores.is_empty(), "{len}");
+    for b in &field_stores {
+        assert!(
+            !b.contains("getelementptr"),
+            "the store re-derives its slot\n{b}"
+        );
+    }
+}
+
 #[test]
 fn a_forwarded_capture_write_heals_before_the_exact_store() {
     let ir = holder_ir(HEAL_GROWABLE, false);
@@ -969,7 +1050,7 @@ fn unmoved_holders_have_no_heal() {
         ..HEAL_GROWABLE
     };
     let ir = holder_ir(rep, false);
-    assert!(!ir.contains("call i64 @js_array_live_head("), "{ir}");
+    assert!(!ir.contains("call i64 @js_array_forwarded_head("), "{ir}");
     assert!(!ir.contains("harg.heal"), "{ir}");
     assert!(heal_stores(&ir).is_empty(), "{ir}");
 }

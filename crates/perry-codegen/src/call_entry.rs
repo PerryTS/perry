@@ -28,6 +28,8 @@ pub(crate) fn emit(
     facts: &FnInfoFacts,
 ) -> String {
     let name = format!("{body}$call_entry");
+    // The entry of a continuation is one too: a wrapper's closure names it.
+    let continuation = module.function_named(body).is_some_and(|f| f.continuation);
     let count_ty = if crate::target_layout::target_is_ilp32(&module.target_triple) {
         I32
     } else {
@@ -59,6 +61,7 @@ pub(crate) fn emit(
         ],
     );
     function.linkage = "internal".into();
+    function.continuation = continuation;
     if !rest {
         // No value survives an allocation or user call in this adapter. The
         // operation roots its own inputs; an adapter frame would be redundant.

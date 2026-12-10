@@ -77,6 +77,143 @@ fn is_local_name_char(c: char) -> bool {
 /// re-running `secret-tests`' MCP anchor end to end.
 const ROOT_RELOAD_LAUNDER: &str = "call i64 asm \"\", \"=r,0\"";
 
+/// The identity every root STORE passes through: the launder's other
+/// direction, NaN-boxed `i64` bits in, the `ptr addrspace(1)` root out.
+///
+/// A root is a GC reference only between this box and the launder that reads
+/// it back. With a plain `inttoptr` here that boundary is transparent from the
+/// box side: InstCombine rewrites `phi(inttoptr a, inttoptr b)` into
+/// `inttoptr(phi i64 a, b)` and sinks the cast to its use, so a root's bits can
+/// cross a call as an untracked `i64` and RS4GC relocates nothing. Today that
+/// is harmless only because RS4GC runs before any such fold; declaring the GC
+/// address space non-integral (`ni:1`) does not stop it (the fold produces the
+/// same bytes with or without it). A call result is opaque to every fold and
+/// is a base pointer to RS4GC, so the reference stays an `addrspace(1)` value
+/// from its creation to the rewrite, whatever runs in between.
+///
+/// No memory attribute: like the launder, the box must not be CSE'd, hoisted
+/// or sunk before the rewrite. `nounwind`, so that inlining a body into a
+/// `try` keeps the box a `call`: without it the inliner turns the asm into
+/// an `invoke`, which the lowering after the rewrite does not take back to
+/// a cast (measured: 8 boxes left in ui.ts's final IR). Once the rewrite has
+/// placed its relocations the box has done its job, and [`lower_root_boxes_text`] (external `opt`) or
+/// `inprocess::root_box` turns it back into the `inttoptr` it replaces, so
+/// the optimizer after the rewrite, and the final code, see the old form.
+pub(crate) const ROOT_BOX: &str = "call ptr addrspace(1) asm \"\", \"=r,0\"";
+
+/// `{result} = <box>(i64 {bits})`, the one spelling every root store uses.
+pub(crate) fn root_box(result: &str, bits: &str) -> String {
+    format!("{result} = {ROOT_BOX}(i64 {bits}) nounwind \"gc-leaf-function\"")
+}
+
+/// The `(result, bits)` of a [`root_box`] line, in either the front end's
+/// spelling or the one LLVM prints after the rewrite (`#N` attribute group,
+/// possibly `tail`).
+pub(crate) fn parse_root_box(line: &str) -> Option<(&str, &str)> {
+    let (result, rhs) = line.trim().split_once(" = ")?;
+    Some((result, root_box_operand(rhs)?))
+}
+
+/// The boxed bits when `rhs` (the text right of ` = `) is a root box.
+pub(crate) fn root_box_operand(rhs: &str) -> Option<&str> {
+    let rhs = rhs.trim();
+    let operand = rhs
+        .strip_prefix("tail ")
+        .unwrap_or(rhs)
+        .strip_prefix(ROOT_BOX)?
+        .strip_prefix("(i64 ")?;
+    let bits = &operand[..argument_end(operand)?];
+    Some(bits.trim())
+}
+
+/// Byte offset of the `)` that closes an argument list whose `(` was just
+/// consumed: the operand may be a constant expression with its own
+/// parentheses (`ptrtoint (ptr @g to i64)`) or a quoted name (`%"a)b"`).
+fn argument_end(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quoted = false;
+    for (i, c) in text.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            _ if quoted => {}
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(i),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Text that marks a root box that is still in the IR, in any call form
+/// (`call`, `tail call`, `invoke`): the type, the empty asm and its tie.
+const ROOT_BOX_SIGNATURE: &str = "ptr addrspace(1) asm \"\", \"=r,0\"";
+
+/// The functions of printed IR that still hold a root box, one entry per
+/// box. After the lowering this is empty unless a box became an `invoke`
+/// (only a box without `nounwind` inlined into a `try` does), which the
+/// lowering leaves in place.
+pub(crate) fn root_boxes_left_text(ir: &str) -> Vec<String> {
+    let mut function = "";
+    let mut left = Vec::new();
+    for line in ir.lines() {
+        if let Some(rest) = line.strip_prefix("define ") {
+            function = rest
+                .split_once('@')
+                .and_then(|(_, name)| name.split_once('('))
+                .map_or("", |(name, _)| name);
+        } else if line.contains(ROOT_BOX_SIGNATURE) {
+            left.push(function.to_string());
+        }
+    }
+    left
+}
+
+/// The policy for a box that survives the lowering. It is still correct (a
+/// call result is a base, and the rewrite has already relocated around it),
+/// only opaque to the optimizer and to llc. Debug builds treat it as a
+/// codegen bug and fail with the function names; release builds compile on
+/// and warn once with the count.
+pub(crate) fn check_root_boxes_left(functions: &[String]) -> anyhow::Result<()> {
+    if functions.is_empty() {
+        return Ok(());
+    }
+    let mut names: Vec<&str> = functions.iter().map(String::as_str).collect();
+    names.dedup();
+    let message = format!(
+        "{} GC root box(es) survived the lowering after rewrite-statepoints-for-gc \
+         (an `invoke` of the box: it lost `nounwind`) in: {}",
+        functions.len(),
+        names.join(", ")
+    );
+    if cfg!(debug_assertions) {
+        return Err(anyhow::anyhow!("perry codegen bug: {message}"));
+    }
+    eprintln!("[perry] warning: {message}");
+    Ok(())
+}
+
+/// After the statepoint rewrite: every root box becomes the plain
+/// `inttoptr` again (the external `opt` path; it prints text).
+pub(crate) fn lower_root_boxes_text(ir: &str) -> String {
+    if !ir.contains(ROOT_BOX) {
+        return ir.to_string();
+    }
+    let mut out = String::with_capacity(ir.len());
+    for line in ir.lines() {
+        match parse_root_box(line) {
+            Some((result, bits)) => out.push_str(&format!(
+                "  {result} = inttoptr i64 {bits} to ptr addrspace(1)\n"
+            )),
+            None => {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    }
+    out
+}
+
 /// Rewrite one root-alloca access (`store`/`load` of `i64`/`double` whose
 /// pointer operand is a root) into its `ptr addrspace(1)` form. `None` when
 /// the line is not such an access; the caller then falls through to the
@@ -108,7 +245,8 @@ fn rewrite_root_access(
         *cast_counter += 1;
         let n = *cast_counter;
         return Some(format!(
-            "  %rs4gc.b{n} = or i64 {value}, 9222527611924643840\n  %rs4gc.s{n} = inttoptr i64 %rs4gc.b{n} to ptr addrspace(1)\n  store ptr addrspace(1) %rs4gc.s{n}, ptr {ptr}\n"
+            "  %rs4gc.b{n} = or i64 {value}, 9222527611924643840\n  {}\n  store ptr addrspace(1) %rs4gc.s{n}, ptr {ptr}\n",
+            root_box(&format!("%rs4gc.s{n}"), &format!("%rs4gc.b{n}"))
         ));
     }
     if let Some(rest) = trimmed.strip_prefix("store double ") {
@@ -123,7 +261,8 @@ fn rewrite_root_access(
         *cast_counter += 1;
         let n = *cast_counter;
         return Some(format!(
-            "  %rs4gc.b{n} = bitcast double {value} to i64\n  %rs4gc.s{n} = inttoptr i64 %rs4gc.b{n} to ptr addrspace(1)\n  store ptr addrspace(1) %rs4gc.s{n}, ptr {ptr}\n"
+            "  %rs4gc.b{n} = bitcast double {value} to i64\n  {}\n  store ptr addrspace(1) %rs4gc.s{n}, ptr {ptr}\n",
+            root_box(&format!("%rs4gc.s{n}"), &format!("%rs4gc.b{n}"))
         ));
     }
     if let Some((result, ptr)) = trimmed.split_once(" = load i64, ptr ") {

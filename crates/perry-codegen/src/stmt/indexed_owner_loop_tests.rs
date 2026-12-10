@@ -680,7 +680,10 @@ fn fast_blocks(ir: &str) -> Vec<String> {
             }
             fast.push_str(block);
         }
-        assert!(!fast.contains("@js_"), "no runtime call inside the region:\n{fast}");
+        assert!(
+            !fast.contains("@js_"),
+            "no runtime call inside the region:\n{fast}"
+        );
         assert!(
             function.contains("for.indexed_owner_slow"),
             "the original loop stays as the miss path"
@@ -744,7 +747,11 @@ fn inclusive_bound_runs_the_extent_bound_plus_one() {
         plain_store(),
         Default::default(),
     );
-    assert_eq!(fast_blocks(&ir).len(), 1, "`<=` with a static bound admitted");
+    assert_eq!(
+        fast_blocks(&ir).len(),
+        1,
+        "`<=` with a static bound admitted"
+    );
     // Dynamic `v3 <= hi`: `hi + 1` is guarded as an exact extent at entry.
     let ir = ir_loop(
         Type::Named("Uint8Array".into()),
@@ -754,8 +761,15 @@ fn inclusive_bound_runs_the_extent_bound_plus_one() {
         plain_store(),
         Default::default(),
     );
-    assert_eq!(fast_blocks(&ir).len(), 1, "`<=` with an input bound admitted");
-    assert!(ir.contains("fadd double") && ir.contains("1.0"), "extent = bound + 1");
+    assert_eq!(
+        fast_blocks(&ir).len(),
+        1,
+        "`<=` with an input bound admitted"
+    );
+    assert!(
+        ir.contains("fadd double") && ir.contains("1.0"),
+        "extent = bound + 1"
+    );
 }
 
 #[test]
@@ -774,7 +788,10 @@ fn inclusive_bound_over_a_live_length_is_rejected() {
         plain_store(),
         Default::default(),
     );
-    assert!(fast_blocks(&ir).is_empty(), "`i <= a.length` reaches past the end");
+    assert!(
+        fast_blocks(&ir).is_empty(),
+        "`i <= a.length` reaches past the end"
+    );
 }
 
 #[test]
@@ -803,7 +820,10 @@ fn an_invariant_start_of_unknown_sign_is_guarded_at_entry() {
         body,
         Default::default(),
     );
-    assert!(fast_blocks(&ir).is_empty(), "a body-written start is rejected");
+    assert!(
+        fast_blocks(&ir).is_empty(),
+        "a body-written start is rejected"
+    );
 }
 
 #[test]
@@ -819,7 +839,10 @@ fn a_math_min_bound_is_one_entry_fold() {
     let fast = fast_blocks(&ir);
     assert_eq!(fast.len(), 1, "Math.min bound admitted");
     assert!(ir.contains("@llvm.minimum.f64("), "NaN/-0 exact fold");
-    assert!(!fast[0].contains("@llvm.minimum.f64("), "folded once, at entry");
+    assert!(
+        !fast[0].contains("@llvm.minimum.f64("),
+        "folded once, at entry"
+    );
     // A bound depending on the counter is not invariant.
     let ir = ir_loop(
         Type::Named("Uint8Array".into()),
@@ -829,7 +852,10 @@ fn a_math_min_bound_is_one_entry_fold() {
         plain_store(),
         Default::default(),
     );
-    assert!(fast_blocks(&ir).is_empty(), "counter-dependent Math.min bound rejected");
+    assert!(
+        fast_blocks(&ir).is_empty(),
+        "counter-dependent Math.min bound rejected"
+    );
     // An unresolved namespace pair is a call: rejected.
     let pair = cond(
         Expr::NamespacePatched("Math".into()),
@@ -901,7 +927,11 @@ fn a_conditional_body_is_a_select_without_runtime_exits() {
         Expr::Integer(0),
         CompareOp::Lt,
         Expr::Integer(4),
-        vec![store_at(1, get(3), cond(get(2), Expr::Integer(1), Expr::Integer(2)))],
+        vec![store_at(
+            1,
+            get(3),
+            cond(get(2), Expr::Integer(1), Expr::Integer(2)),
+        )],
         Default::default(),
     );
     assert!(fast_blocks(&ir).is_empty(), "truthiness condition rejected");
@@ -918,7 +948,10 @@ fn a_proven_owner_selects_the_kind_of_an_unannotated_binding() {
         plain_store(),
         Default::default(),
     );
-    assert!(fast_blocks(&unproven).is_empty(), "no fact, no declaration: no region");
+    assert!(
+        fast_blocks(&unproven).is_empty(),
+        "no fact, no declaration: no region"
+    );
     let mut facts = u8_owner(1, 4);
     facts.number_inputs.insert(2);
     let proven = ir_loop(
@@ -935,7 +968,11 @@ fn a_proven_owner_selects_the_kind_of_an_unannotated_binding() {
         .filter(|l| !l.starts_with(' ') && l.ends_with(':'))
         .map(|l| l.trim_end_matches(|c: char| c == ':' || c.is_ascii_digit() || c == '.'))
         .collect();
-    assert_eq!(fast.len(), 1, "the fact selects the Uint8Array width: {labels:?}");
+    assert_eq!(
+        fast.len(),
+        1,
+        "the fact selects the Uint8Array width: {labels:?}"
+    );
     assert!(fast[0].contains("store i8"), "byte lane store");
     assert!(
         !proven.contains("indexed.owner.admitted"),
@@ -970,6 +1007,9 @@ fn proven_clamped_and_bigint_owners_keep_their_stores_out_of_the_region() {
             plain_store(),
             facts,
         );
-        assert!(fast_blocks(&ir).is_empty(), "kind {kind}: store stays semantic");
+        assert!(
+            fast_blocks(&ir).is_empty(),
+            "kind {kind}: store stays semantic"
+        );
     }
 }

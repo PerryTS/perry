@@ -317,12 +317,10 @@ fn a_host_stream_write_after_a_store_on_its_prototype_stays_open() {
     );
 }
 
-/// Interpreted code holds `console` and `process.stdout` (globals) but
-/// writes no builtin prototype or namespace member (owner rule 2026-11-29):
-/// with the interpreter linked and reachable, each host member stays the
-/// runtime's. (Was: interpreted code may replace them, every call open.)
+/// Interpreted code that may run can replace `console.log` or
+/// `process.stdout.write`: each host member call stays open.
 #[test]
-fn interpreted_code_leaves_a_host_member_the_runtimes() {
+fn interpreted_code_may_replace_a_host_member() {
     for d in [
         "new Function(process.argv[2])();",
         "(0, eval)(process.argv[2]);",
@@ -337,7 +335,7 @@ fn interpreted_code_leaves_a_host_member_the_runtimes() {
         );
         for key in ["log", "write"] {
             assert!(
-                !open(&pf, key),
+                open(&pf, key),
                 "{d} {key}: {:?}\n{}",
                 calls(&pf, key),
                 pf.dump_text()

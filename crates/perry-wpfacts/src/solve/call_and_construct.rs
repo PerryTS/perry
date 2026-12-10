@@ -80,6 +80,11 @@ impl Model {
                 if identity.rsplit_once('.').is_some_and(|(n, k)| {
                     crate::builtins::ns_by_name(n) == Some(ns) && k == self.atoms[key as usize]
                 }) {
+                    if self.interp_reachable() {
+                        crate::builtins::interp_replaced_pair_call(self, call);
+                    } else if self.interp_linked {
+                        self.ns_pair_replay.push(call);
+                    }
                     return;
                 }
             }
@@ -424,6 +429,7 @@ impl Model {
         self.zs_call_args(call);
         if t == TOP {
             self.top_calls += 1;
+            crate::builtins::drain_ns_pair_replay(self);
         }
         let foreign = self.foreign_calls.contains(&call) || (t == TOP && self.foreign_fn_value);
         let r = if foreign && t == TOP && self.diagnostic.is_some() {
