@@ -88,6 +88,7 @@ pub fn run_with_parse_cache(
 ) -> Result<CompileResult> {
     // #13953: `wasm32-wasip2` / `wasip2` / `wasm32-wasip1` name Perry's WASI
     // targets; fold them first so every later `args.target` read sees one name.
+    let _strip_tmp = super::strip_dedup::StripTmpGuard;
     let mut args = args;
     args.target = super::wasi_flavour::canonical_target(args.target.take())?;
     // #13717: fail an unrecognized explicit `--target` up-front, before any
