@@ -12,6 +12,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
@@ -104,7 +107,7 @@ fn merged_roots_relocate_under_a_seeded_evacuating_schedule() {
     // in only if a GC diagnostics knob is on WHILE COMPILING; set after the
     // removals so a developer shell cannot clear it. The other knobs stay
     // removed: they are run-time flags and do not change the compile.
-    compile.env("PERRY_GC_VERIFY_EVACUATION", "1");
+    compile.envs(gc_verify::COMPILE_ENV);
     let compiled = compile.output().expect("run perry compile");
     let compile_stderr = String::from_utf8_lossy(&compiled.stderr);
     assert!(
@@ -140,10 +143,9 @@ fn merged_roots_relocate_under_a_seeded_evacuating_schedule() {
         run.env("PERRY_GC_SCHEDULE_SEED", seed.to_string())
             .env("PERRY_GC_SCHEDULE_RATE", "1")
             .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .env("PERRY_GC_VERIFY_EVACUATION", "1")
-            // Makes the verifier print its pass line, which is asserted below.
-            .env("PERRY_GC_DIAG", "1")
-            .env("PERRY_GC_NATIVE_SLOT_VERIFY", "1");
+            .env("PERRY_GC_NATIVE_SLOT_VERIFY", "1")
+            // Verifier on, and its pass line printed; both are asserted below.
+            .envs(gc_verify::RUN_ENV);
         // Not PERRY_GC_STACK_MAP_CROSSCHECK: under a seeded schedule its lazy
         // and whole-section indexes disagree on one ip of this program on main
         // too (independent of the root box); this test would only carry that.
@@ -172,28 +174,6 @@ fn merged_roots_relocate_under_a_seeded_evacuating_schedule() {
             moved > 0,
             "[seed {seed}] no collection moved anything:\n{stderr}"
         );
-        let is_pass_line = |line: &&str| {
-            line.starts_with("[gc-verify] minor=") && line.contains(" evacuation_ok ")
-        };
-        assert!(
-            stderr.lines().any(|l| is_pass_line(&l)),
-            "[seed {seed}] the evacuation verifier never ran (compile with PERRY_GC_VERIFY_EVACUATION=1):\n{stderr}"
-        );
-        let reports: Vec<&str> = stderr
-            .lines()
-            // PERRY_GC_DIAG also prints routine telemetry ([gc-trigger], [gc-copy-minor],
-            // ...); only the verifiers' own lines can be a report.
-            .filter(|line| {
-                !is_pass_line(line)
-                    && (line.starts_with("[gc-verify]")
-                        || line.contains("verification failed")
-                        || line.contains("panicked"))
-            })
-            .collect();
-        assert!(
-            reports.is_empty(),
-            "[seed {seed}] a verifier reported:\n{}",
-            reports.join("\n")
-        );
+        gc_verify::assert_verified(&stderr, &format!("seed {seed}"));
     }
 }

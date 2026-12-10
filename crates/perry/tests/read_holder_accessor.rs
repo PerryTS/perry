@@ -4,6 +4,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 const SOURCE: &str = r#"import { spawn } from 'perry/thread';
 function makeHolder() {
   return class { get path(): number {
@@ -107,6 +110,7 @@ fn class_accessor_entry_collects_with_original_receiver_and_stops_for_workers() 
     std::fs::write(&entry, SOURCE).expect("write entry");
     let compile = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_perry")))
         .current_dir(dir.path())
+        .envs(gc_verify::COMPILE_ENV)
         .arg("compile")
         .arg(&entry)
         .arg("-o")
@@ -122,12 +126,13 @@ fn class_accessor_entry_collects_with_original_receiver_and_stops_for_workers() 
     let run = Command::new(&output)
         .current_dir(dir.path())
         .env("PERRY_GC_FORCE_EVACUATE", "1")
-        .env("PERRY_GC_VERIFY_EVACUATION", "1")
+        .envs(gc_verify::RUN_ENV)
         .env("PERRY_GC_POISON_FROMSPACE", "1")
         .output()
         .expect("run");
     let stderr = String::from_utf8_lossy(&run.stderr).into_owned();
     assert!(run.status.success(), "run failed:\n{stderr}");
+    gc_verify::assert_verified(&stderr, "forced evacuation");
     assert_eq!(
         String::from_utf8_lossy(&run.stdout).trim(),
         "2000 2000 8000 31000 42000 31000 103000 31",

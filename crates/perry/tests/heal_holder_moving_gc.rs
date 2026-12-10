@@ -12,6 +12,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 const SRC: &str = r#"
 class Bag {
   items: number[];
@@ -83,9 +86,8 @@ fn healed_old_holders_keep_young_heads_through_moving_collections() {
         .arg("--no-cache")
         .arg("--no-auto-optimize")
         .env("PERRY_SAVE_LL", &ll_dir)
-        // The evacuation verifier lives in the diagnostic collector body, which
-        // is compiled in only if a GC diagnostics knob is on WHILE COMPILING.
-        .env("PERRY_GC_VERIFY_EVACUATION", "1")
+        // The evacuation verifier is compiled in only if a GC diagnostics knob is on WHILE COMPILING.
+        .envs(gc_verify::COMPILE_ENV)
         .output()
         .expect("compile heal fixture");
     assert!(
@@ -118,9 +120,6 @@ fn healed_old_holders_keep_young_heads_through_moving_collections() {
             "forced evacuation",
             &[
                 ("PERRY_GC_FORCE_EVACUATE", "1"),
-                ("PERRY_GC_VERIFY_EVACUATION", "1"),
-                // Makes the verifier print its pass line, which is asserted below.
-                ("PERRY_GC_DIAG", "1"),
             ][..],
         ),
     ] {
@@ -131,6 +130,10 @@ fn healed_old_holders_keep_young_heads_through_moving_collections() {
         for (k, v) in envs {
             run.env(k, v);
         }
+        let verified = envs.contains(&("PERRY_GC_FORCE_EVACUATE", "1"));
+        if verified {
+            run.envs(gc_verify::RUN_ENV);
+        }
         let out = run.output().expect("run heal fixture");
         assert!(
             out.status.success(),
@@ -139,17 +142,10 @@ fn healed_old_holders_keep_young_heads_through_moving_collections() {
             String::from_utf8_lossy(&out.stderr)
         );
         assert_eq!(String::from_utf8_lossy(&out.stdout), EXPECTED, "{label}");
-        if envs.contains(&("PERRY_GC_VERIFY_EVACUATION", "1")) {
+        if verified {
             // A build without the diagnostic collector body verifies nothing
             // and prints no pass line: that must fail, not pass silently.
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            assert!(
-                stderr
-                    .lines()
-                    .any(|l| l.starts_with("[gc-verify] minor=") && l.contains(" evacuation_ok ")),
-                "{label}: the evacuation verifier never ran (compile with PERRY_GC_VERIFY_EVACUATION=1)\nstderr (tail):\n{}",
-                stderr.lines().rev().take(20).collect::<Vec<_>>().join("\n")
-            );
+            gc_verify::assert_output_verified(&out, label);
         }
     }
 }

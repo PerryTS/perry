@@ -5,6 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
@@ -16,6 +19,7 @@ fn compile(dir: &Path, source: &str) -> (PathBuf, String) {
 
     let compile = Command::new(perry_bin())
         .current_dir(dir)
+        .envs(gc_verify::Verify::Scheduled { seed: 9254 }.compile_env())
         .arg("compile")
         .arg(&entry)
         .arg("-o")
@@ -64,15 +68,16 @@ fn run(bin: &Path, dir: &Path, scheduled_gc: bool) -> Output {
     }
     if scheduled_gc {
         command
-            .env("PERRY_GC_SCHEDULE_SEED", "9254")
-            .env("PERRY_GC_SCHEDULE_RATE", "1")
+            .envs(gc_verify::Verify::Scheduled { seed: 9254 }.run_env())
             .env("PERRY_GC_SCHEDULE_ALLOC_KB", "0")
-            .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .env("PERRY_GC_VERIFY_EVACUATION", "1")
             .env("PERRY_GC_PROTECT_FROMSPACE", "1")
             .env("PERRY_GC_PROTECT_FROMSPACE_DEPTH", "64");
     }
-    command.output().expect("run compiled binary")
+    let out = command.output().expect("run compiled binary");
+    if scheduled_gc {
+        gc_verify::assert_output_verified(&out, "scheduled gc");
+    }
+    out
 }
 
 fn verdict_field(stderr: &str, field: &str) -> u64 {

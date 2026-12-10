@@ -19,6 +19,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
@@ -43,6 +46,7 @@ fn compile(dir: &Path, source: &str, constfn: Option<&str>) -> (PathBuf, String)
     let mut cmd = Command::new(perry_bin());
     clean(&mut cmd)
         .current_dir(dir)
+        .envs(gc_verify::COMPILE_ENV)
         .env("PERRY_NO_CACHE", "1")
         .env("PERRY_SAVE_LL", &ll_dir);
     if let Some(value) = constfn {
@@ -72,8 +76,16 @@ fn run(exe: &Path, envs: &[(&str, &str)]) -> (String, String) {
     for &(k, v) in envs {
         cmd.env(k, v);
     }
+    // A run that asks for the verifier must show it ran.
+    let verified = envs.contains(&gc_verify::COMPILE_ENV[0]);
+    if verified {
+        cmd.envs(gc_verify::RUN_ENV);
+    }
     let out = cmd.output().expect("run");
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    if verified {
+        gc_verify::assert_verified(&stderr, &format!("{envs:?}"));
+    }
     assert!(
         out.status.success(),
         "run failed: {:?}\n{stderr}",

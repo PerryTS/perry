@@ -18,6 +18,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
@@ -49,6 +52,7 @@ fn a_multiply_chain_that_wraps_i64_declines_to_the_generic_path() {
     std::fs::write(&entry, SOURCE).expect("write entry");
     let compile = Command::new(perry_bin())
         .current_dir(dir.path())
+        .envs(gc_verify::SCHEDULED.compile_env())
         .arg("compile")
         .arg(&entry)
         .arg("-o")
@@ -66,10 +70,12 @@ fn a_multiply_chain_that_wraps_i64_declines_to_the_generic_path() {
         command.current_dir(dir.path());
         if moving_gc {
             command
-                .env("PERRY_GC_FORCE_EVACUATE", "1")
-                .env("PERRY_GC_VERIFY_EVACUATION", "1");
+                .envs(gc_verify::SCHEDULED.run_env());
         }
         let run = command.output().expect("run binary");
+        if moving_gc {
+            gc_verify::assert_output_verified(&run, "moving gc");
+        }
         assert!(run.status.success());
         assert_eq!(
             String::from_utf8_lossy(&run.stdout),

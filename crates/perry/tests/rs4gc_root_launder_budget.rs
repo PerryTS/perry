@@ -4,6 +4,9 @@
 use std::path::Path;
 use std::process::Command;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 #[test]
 fn typed_root_reload_fits_the_budget_and_preserves_moving_roots() {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -47,6 +50,7 @@ fn typed_root_reload_fits_the_budget_and_preserves_moving_roots() {
             .arg(&binary)
             .env("PERRY_NO_AUTO_OPTIMIZE", "1")
             .env("PERRY_SKIP_BUILD", "1")
+            .envs(gc_verify::COMPILE_ENV)
             .env("PERRY_WORKSPACE_ROOT", workspace)
             .output()
             .unwrap();
@@ -59,12 +63,11 @@ fn typed_root_reload_fits_the_budget_and_preserves_moving_roots() {
             let mut run = Command::new(&binary);
             if stress {
                 run.env("PERRY_GC_FORCE_EVACUATE", "1")
-                    .env("PERRY_GC_VERIFY_EVACUATION", "1")
+                    .envs(gc_verify::RUN_ENV)
                     .env("PERRY_GC_PROTECT_FROMSPACE", "1")
                     .env("PERRY_GC_SCHEDULE_SEED", "41")
                     .env("PERRY_GC_SCHEDULE_RATE", "1")
-                    .env("PERRY_GC_SCHEDULE_ALLOC_KB", "0")
-                    .env("PERRY_GC_DIAG", "1");
+                    .env("PERRY_GC_SCHEDULE_ALLOC_KB", "0");
             }
             let output = run.output().unwrap();
             assert!(
@@ -74,6 +77,7 @@ fn typed_root_reload_fits_the_budget_and_preserves_moving_roots() {
             );
             assert_eq!(output.stdout, oracle.stdout, "stress={stress}");
             if stress {
+                gc_verify::assert_output_verified(&output, "stress");
                 let diagnostic = String::from_utf8_lossy(&output.stderr);
                 assert!(
                     diagnostic.lines().any(|line| {

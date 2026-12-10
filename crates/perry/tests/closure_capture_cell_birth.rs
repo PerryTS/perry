@@ -19,6 +19,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
@@ -268,6 +271,7 @@ fn compile(dir: &Path) -> (PathBuf, String) {
     std::fs::write(&entry, FIXTURE).expect("write fixture");
     let compile = Command::new(perry_bin())
         .current_dir(dir)
+        .envs(gc_verify::COMPILE_ENV)
         .arg("compile")
         .arg(&entry)
         .arg("-o")
@@ -388,8 +392,16 @@ fn run(bin: &Path, dir: &Path, env: &[(&str, &str)]) -> String {
     for (k, v) in env {
         cmd.env(k, v);
     }
+    // A run that asks for the verifier must show it ran.
+    let verified = env.contains(&gc_verify::COMPILE_ENV[0]);
+    if verified {
+        cmd.envs(gc_verify::RUN_ENV);
+    }
     let out = cmd.output().expect("run compiled fixture");
     assert_success(&format!("compiled fixture {env:?}"), &out);
+    if verified {
+        gc_verify::assert_output_verified(&out, &format!("{env:?}"));
+    }
     String::from_utf8(out.stdout).expect("utf-8")
 }
 
