@@ -357,10 +357,21 @@ mod watch_queue_tls {
             cell.value_addr()
         })
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<Arc<EventQueue>> = crate::tls_hot::HotKey::new(
-        crate::tls_hot::SlotId::named(concat!(module_path!(), "::QUEUE@", line!(), ":", column!())),
-        crate::fs_hook_slots::resolve_watch_queue,
-    );
+    /// This key's resolver: the hook slot the installer fills.
+    pub(super) enum Resolve {}
+    impl crate::tls_hot::HotResolve for Resolve {
+        fn resolve(idx: u32) -> Result<*mut u8, crate::tls_hot::AccessError> {
+            crate::fs_hook_slots::resolve_watch_queue(idx)
+        }
+    }
+    pub(super) static KEY: crate::tls_hot::HotKey<Arc<EventQueue>, Resolve> =
+        crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
+            module_path!(),
+            "::QUEUE@",
+            line!(),
+            ":",
+            column!()
+        )));
 }
 use watch_queue_tls::KEY as QUEUE;
 
@@ -512,17 +523,23 @@ mod watch_shared_tls {
             cell.value_addr()
         })
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<RefCell<Option<Option<SharedInstance>>>> =
-        crate::tls_hot::HotKey::new(
-            crate::tls_hot::SlotId::named(concat!(
-                module_path!(),
-                "::SHARED@",
-                line!(),
-                ":",
-                column!()
-            )),
-            crate::fs_hook_slots::resolve_watch_shared,
-        );
+    /// This key's resolver: the hook slot the installer fills.
+    pub(super) enum Resolve {}
+    impl crate::tls_hot::HotResolve for Resolve {
+        fn resolve(idx: u32) -> Result<*mut u8, crate::tls_hot::AccessError> {
+            crate::fs_hook_slots::resolve_watch_shared(idx)
+        }
+    }
+    pub(super) static KEY: crate::tls_hot::HotKey<
+        RefCell<Option<Option<SharedInstance>>>,
+        Resolve,
+    > = crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
+        module_path!(),
+        "::SHARED@",
+        line!(),
+        ":",
+        column!()
+    )));
 }
 use watch_shared_tls::KEY as SHARED;
 
