@@ -376,6 +376,152 @@ fn concat_appends_the_live_arguments() {
     }
 }
 
+/// `[first, <hole>, last, last]` whose own prototype carries a collecting
+/// index-1 getter returning 7. The getter sits on the array's own prototype,
+/// not `Array.prototype`, so these tests do not touch state shared with the
+/// tests running beside them.
+fn holey_array_with_collecting_hole<'s>(
+    scope: &'s RuntimeHandleScope,
+    first: &crate::gc::RuntimeHandle<'_>,
+    last: &crate::gc::RuntimeHandle<'_>,
+) -> crate::gc::RuntimeHandle<'s> {
+    let source = scope.root_raw_mut_ptr(crate::array::js_array_alloc(4));
+    for value in [first, last, last, last] {
+        let grown = source.with_mut_ptr(|arr: *mut crate::array::ArrayHeader| {
+            crate::array::js_array_push_f64(arr, value.get_nanbox_f64())
+        });
+        source.set_raw_mut_ptr(grown);
+    }
+    source.with_mut_ptr(|arr: *mut crate::array::ArrayHeader| unsafe {
+        let slots = crate::array::array_elements_ptr(arr as *const _) as *mut u64;
+        slots.add(1).write(crate::value::TAG_HOLE);
+        crate::array::rebuild_array_layout_exact(arr);
+    });
+    let proto = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+    define_accessor(
+        &proto,
+        b"1",
+        crate::closure::js_closure_alloc(crate::fn_info!(collecting_index, 0), 0),
+    );
+    crate::object::js_object_set_prototype_of(array_value(&source), proto.get_nanbox_f64());
+    source
+}
+
+/// The live array held by a raw-pointer `handle`, as a JS value.
+fn array_value(handle: &crate::gc::RuntimeHandle<'_>) -> f64 {
+    f64::from_bits(ptr_bits(handle.get_raw_mut_ptr::<u8>() as usize))
+}
+
+/// Asserts `result` is `[first, 7, last, last]` at the live addresses.
+fn assert_filled_hole(
+    kind: &str,
+    result: &crate::gc::RuntimeHandle<'_>,
+    first: &crate::gc::RuntimeHandle<'_>,
+    last: &crate::gc::RuntimeHandle<'_>,
+) {
+    assert_eq!(
+        index(result.get_nanbox_u64(), 0).to_bits(),
+        first.get_nanbox_u64(),
+        "{kind}: index 0 must be the live element"
+    );
+    assert_eq!(
+        index(result.get_nanbox_u64(), 1),
+        7.0,
+        "{kind}: the hole must read the inherited getter"
+    );
+    for k in [2, 3] {
+        assert_eq!(
+            index(result.get_nanbox_u64(), k).to_bits(),
+            last.get_nanbox_u64(),
+            "{kind}: index {k} must be the live element"
+        );
+    }
+}
+
+/// `concat` over a holey source, as the receiver and as an argument: the
+/// hole is filled from `Get(E, 1)` (ECMA-262 §23.1.3.5 step 5.c.iii), whose
+/// getter runs a copying minor that moves the result, the source, its
+/// materialized clone and the elements still to be appended.
+#[test]
+fn concat_fills_a_hole_from_a_collecting_inherited_getter() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuation = ForcedEvacuationTestGuard::on();
+    let _protection =
+        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
+    // concat births realm intrinsics lazily inside the window
+    // (%TypedArray%.prototype, prototype chain records): the production
+    // scanner set, handles included, rewrites that runtime state as it does
+    // after program start.
+    crate::gc::gc_init();
+
+    for as_receiver in [true, false] {
+        let kind = if as_receiver { "receiver" } else { "argument" };
+        let scope = RuntimeHandleScope::new();
+        let first = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+        let last = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+        let source = holey_array_with_collecting_hole(&scope, &first, &last);
+        let before = last.get_nanbox_u64();
+        let (receiver, args) = if as_receiver {
+            (array_value(&source), Vec::new())
+        } else {
+            let empty = f64::from_bits(ptr_bits(crate::array::js_array_alloc(0) as usize));
+            (empty, vec![array_value(&source)])
+        };
+        let result =
+            crate::array::array_proto_mutator(receiver, "concat", args.as_ptr(), args.len());
+        let result = scope.root_nanbox_f64(result);
+        assert_ne!(
+            last.get_nanbox_u64(),
+            before,
+            "{kind}: the getter must relocate the elements"
+        );
+        assert_filled_hole(kind, &result, &first, &last);
+    }
+}
+
+/// `indexOf` / `includes` / `lastIndexOf` over the same holey source,
+/// searching for the element at index 2: the walk passes the hole first
+/// (index 3 first for `lastIndexOf` from index 2), its getter moves the
+/// array and the searched value, and the element must still be found.
+#[test]
+fn searches_find_the_live_value_past_a_collecting_inherited_getter() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuation = ForcedEvacuationTestGuard::on();
+    let _protection =
+        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
+    register_runtime_handle_root_scanner_for_tests();
+
+    for method in ["indexOf", "includes", "lastIndexOf"] {
+        let scope = RuntimeHandleScope::new();
+        let first = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+        let last = scope.root_nanbox_u64(ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
+        let source = holey_array_with_collecting_hole(&scope, &first, &last);
+        let before = first.get_nanbox_u64();
+        // indexOf/includes look for `last` (index 2, after the hole);
+        // lastIndexOf looks for `first` (index 0, before the hole).
+        let found = source.with_const_ptr(|arr: *const crate::array::ArrayHeader| match method {
+            "indexOf" => crate::array::js_array_indexOf_jsvalue(arr, last.get_nanbox_f64(), 0.0, 0),
+            "includes" => {
+                crate::array::js_array_includes_jsvalue(arr, last.get_nanbox_f64(), 0.0, 0) as i64
+            }
+            _ => crate::array::js_array_last_index_of_jsvalue(arr, first.get_nanbox_f64(), 0.0, 0),
+        });
+        assert_ne!(
+            first.get_nanbox_u64(),
+            before,
+            "{method}: the getter must relocate the elements"
+        );
+        let expected = match method {
+            "indexOf" => 2,
+            "includes" => 1,
+            _ => 0,
+        };
+        assert_eq!(found, expected, "{method}: must find the live element");
+    }
+}
+
 thread_local! {
     static SET_VALUE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
