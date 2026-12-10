@@ -209,7 +209,7 @@ the CommonJS meaning: top-level `this` is the `module.exports` stand-in object
 {{#include ../../examples/language/supported_features.ts:console}}
 ```
 
-As in Node, the `console` methods write through `process.stdout.write` or `process.stderr.write` when a program replaces it: one `write(line, errorHandler)` call per line, with `this` set to the stream. An exception thrown by the replacement is swallowed, except a stack overflow.
+As in Node, the `console` methods write through `process.stdout.write` or `process.stderr.write` when a program replaces it, on the stream or on its prototype (`process.stdout` and `process.stderr` do not own `write`; they inherit it): one `write(line, errorHandler)` call per line, with `this` set to the stream. An exception thrown by the replacement is swallowed, except a stack overflow.
 
 ## Garbage Collection
 

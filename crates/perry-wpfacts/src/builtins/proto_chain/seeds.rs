@@ -63,12 +63,14 @@ pub(crate) fn stand_in_proto_value(m: &mut Model, t: Tok, dst: NodeId) {
         // A namespace whose [[Prototype]] the model does not describe
         // (`members::NsProto::Unknown`): a native prototype of its own.
         // STDOUT-CHAIN: `process.stdout` / `process.stderr` is the realm
-        // birth on %Object.prototype% (the `ObjectProto` the seed gives) or
-        // the TTY layout, whose [[Prototype]] is the declared
+        // birth on the declared `process.stdio.<prototype>` or the TTY
+        // layout, whose [[Prototype]] is the declared
         // `node:tty.WriteStream.prototype` (`members::stdio_layouts`).
         TokKind::Builtin(BuiltinNs::Stdout | BuiltinNs::Stderr) if members::stdout_chain() => {
-            let p = native_proto(m, members::TTY_WRITE_PROTO);
-            m.add_tok(dst, p);
+            for name in [members::STDIO_PROTO, members::TTY_WRITE_PROTO] {
+                let p = native_proto(m, name);
+                m.add_tok(dst, p);
+            }
         }
         TokKind::Builtin(ns)
             if matches!(

@@ -44,33 +44,102 @@ fn callable_closure_ptr(value: f64) -> usize {
     0
 }
 
-/// `write` impl for process.stdout. Puts the chunk's bytes on fd 1 — a binary
-/// chunk verbatim, a string encoded per `arg2` when that is an encoding name
+/// The fd a `write` call lands on, from its receiver: the stderr singleton is
+/// fd 2, the stdout singleton fd 1, and any other receiver (a derived stream,
+/// `Reflect.apply` with a foreign `this`) its own `fd` property when that is 1
+/// or 2, else fd 1.
+fn write_receiver_fd(this: f64) -> i32 {
+    let bits = this.to_bits();
+    if !crate::value::JSValue::from_bits(bits).is_pointer() {
+        return 1;
+    }
+    let ptr = (bits & crate::value::POINTER_MASK) as usize;
+    if STDERR_STREAM_SINGLETON.with(|slot| *slot.borrow() == ptr) {
+        return 2;
+    }
+    if STDOUT_STREAM_SINGLETON.with(|slot| *slot.borrow() == ptr) {
+        return 1;
+    }
+    if crate::tty::heap_object_ptr(this).is_none() {
+        return 1;
+    }
+    let fd = crate::object::js_object_get_field_by_name_f64(
+        ptr as *const crate::object::ObjectHeader,
+        string_key(b"fd"),
+    );
+    if fd == 2.0 {
+        2
+    } else {
+        1
+    }
+}
+
+/// The `write` that `process.stdout` and `process.stderr` inherit (from
+/// `process.stdio.<prototype>`, and from `tty.WriteStream.prototype` on a
+/// terminal). Puts the chunk's bytes on the receiver's fd — a binary chunk
+/// verbatim, a string encoded per `arg2` when that is an encoding name
 /// (#10903, see [`with_write_bytes`]) — without appending a newline, then
 /// fires the optional completion callback (see [`schedule_write_callback`]).
-extern "C" fn process_stdout_write_stub(
+extern "C" fn process_stream_write_stub(
     _closure: *const crate::closure::ClosureHeader,
-    _this: crate::closure::JsThis,
+    this: crate::closure::JsThis,
     chunk: f64,
     arg2: f64,
     arg3: f64,
 ) -> f64 {
-    with_write_bytes(chunk, arg2, write_stdout);
+    if write_receiver_fd(this.as_f64()) == 2 {
+        with_write_bytes(chunk, arg2, write_stderr);
+    } else {
+        with_write_bytes(chunk, arg2, write_stdout);
+    }
     schedule_write_callback(arg2, arg3);
     f64::from_bits(crate::value::TAG_TRUE)
 }
 
-/// `write` impl for process.stderr. Same as stdout, targeting fd 2.
-extern "C" fn process_stderr_write_stub(
-    _closure: *const crate::closure::ClosureHeader,
-    _this: crate::closure::JsThis,
-    chunk: f64,
-    arg2: f64,
-    arg3: f64,
-) -> f64 {
-    with_write_bytes(chunk, arg2, write_stderr);
-    schedule_write_callback(arg2, arg3);
-    f64::from_bits(crate::value::TAG_TRUE)
+/// The shared `write` closure value, stored on the stdio and tty prototypes.
+/// `write` takes up to three positional args — `write(chunk[, encoding][,
+/// callback])`; the info declares all three, so dispatch pads/truncates to
+/// exactly the three the stub takes, and sizing the call to the call site
+/// would drop the trailing callback (#6672).
+pub(crate) fn process_stream_write_value() -> f64 {
+    let closure = crate::closure::js_closure_alloc_singleton(
+        crate::fn_info!(#[realm(realm_decl! { "process.stdio.<prototype>.write", provider = closure_alloc; "node:tty.WriteStream.prototype.write", provider = closure_alloc; })] export crate::os::process_streams::process_stream_write_stub, 3; with_declared(3)),
+    );
+    crate::object::set_bound_native_closure_name(closure, "write");
+    crate::object::set_builtin_closure_length(closure as usize, 3);
+    crate::value::js_nanbox_pointer(closure as i64)
+}
+
+/// `process.stdio.<prototype>`: the [[Prototype]] of the non-TTY
+/// `process.stdout` / `process.stderr`, holding their `write` and inheriting
+/// from `stream.Writable.prototype`. Built once; the slot is a mutable GC root.
+pub(super) fn process_stdio_prototype_bits() -> u64 {
+    if let Some(bits) = STDIO_PROTOTYPE.with(|slot| {
+        let slot = *slot.borrow();
+        (slot != 0).then(|| crate::value::JSValue::pointer(slot as *const u8).bits())
+    }) {
+        return bits;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let writable = scope.root_nanbox_f64(crate::node_stream::stream_prototype_value("Writable"));
+    let keys = b"write\0";
+    let proto = scope.root_raw_mut_ptr(crate::realm_decl! { birth crate::object::js_object_alloc_with_shape(
+        0x7FFF_FF2A,
+        1,
+        keys.as_ptr(),
+        keys.len() as u32,
+    ); realm { "process.stdio.<prototype>", extends = "node:stream.Writable.prototype", members = { write, attrs = writable | enumerable | configurable; }; } });
+    let write = process_stream_write_value();
+    let proto = proto.with_mut_ptr::<crate::object::ObjectHeader, _>(|p| {
+        crate::object::js_object_set_field(p, 0, crate::value::JSValue::from_bits(write.to_bits()));
+        crate::object::prototype_chain::object_set_static_prototype(
+            p as usize,
+            writable.get_nanbox_u64(),
+        );
+        p as usize
+    });
+    STDIO_PROTOTYPE.with(|slot| *slot.borrow_mut() = proto);
+    crate::value::JSValue::pointer(proto as *const u8).bits()
 }
 
 /// `write` impl for process.stdin. Reading from stdin via `.write` is
@@ -192,6 +261,7 @@ thread_local! {
     static STDIN_STREAM_SINGLETON: RefCell<usize> = const { RefCell::new(0) };
     static STDOUT_STREAM_SINGLETON: RefCell<usize> = const { RefCell::new(0) };
     static STDERR_STREAM_SINGLETON: RefCell<usize> = const { RefCell::new(0) };
+    static STDIO_PROTOTYPE: RefCell<usize> = const { RefCell::new(0) };
 }
 
 fn string_key(key: &[u8]) -> *mut StringHeader {
@@ -1528,6 +1598,10 @@ mod reader_lifecycle_tests;
 #[path = "os_process_streams/stdin_on_provider_tests.rs"]
 mod stdin_on_provider_tests;
 
+#[cfg(test)]
+#[path = "os_process_streams/write_receiver_tests.rs"]
+mod write_receiver_tests;
+
 fn pump_stdin_data_chunks() {
     let has_bytes = STDIN_BUFFER.lock().map(|b| !b.is_empty()).unwrap_or(false);
     if !has_bytes {
@@ -1680,6 +1754,7 @@ pub fn scan_process_stream_singleton_roots_mut(visitor: &mut crate::gc::RuntimeR
         STDIN_STREAM_SINGLETON.with(&mut visit_slot);
         STDOUT_STREAM_SINGLETON.with(&mut visit_slot);
         STDERR_STREAM_SINGLETON.with(&mut visit_slot);
+        STDIO_PROTOTYPE.with(&mut visit_slot);
     }
     // The registered stdin listeners (raw closure addresses) are GC roots:
     // a TUI that registers an anonymous handler and drops its only JS
@@ -1712,7 +1787,7 @@ pub extern "C" fn js_process_stdin() -> f64 {
         let fresh = *slot == 0;
         if fresh {
             *slot = build_stream_object_with_write(
-                crate::fn_info!(#[realm(process.stdin.write, provider = closure_alloc)] export crate::os::process_streams::process_stdin_write_noop_stub, 3),
+                Some(crate::fn_info!(#[realm(process.stdin.write, provider = closure_alloc)] export crate::os::process_streams::process_stdin_write_noop_stub, 3)),
                 0.0,
                 f64::from_bits(crate::value::TAG_UNDEFINED),
             ) as usize;
@@ -1747,8 +1822,8 @@ pub extern "C" fn js_process_stdin() -> f64 {
 /// return true; return false, without building the text, while `write` is
 /// not replaced so the caller prints to the fd itself.
 ///
-/// `write` counts as replaced when the stream's own property is present and
-/// is not the native stub, callable or not: Node's console calls it and
+/// `write` counts as replaced when the stream's `write` (own or inherited) is
+/// present and is not the native stub, callable or not: Node's console calls it and
 /// swallows the `TypeError` a non-callable raises. It is called once as
 /// `write(text, errorHandler)` with `this` = the stream, `errorHandler` a
 /// function of length 1 that ignores its argument. Like Node's console
@@ -1758,30 +1833,17 @@ pub extern "C" fn js_process_stdin() -> f64 {
 /// caller.
 #[cfg(not(feature = "ohos-napi"))]
 pub(crate) fn write_through_stream_override(fd: u8, text: impl FnOnce() -> String) -> bool {
-    type WriteStub = extern "C" fn(
-        *const crate::closure::ClosureHeader,
-        crate::closure::JsThis,
-        f64,
-        f64,
-        f64,
-    ) -> f64;
-    let (slot, stub, stream): (_, WriteStub, extern "C" fn() -> f64) = match fd {
-        1 => (
-            &STDOUT_STREAM_SINGLETON,
-            process_stdout_write_stub,
-            js_process_stdout,
-        ),
-        _ => (
-            &STDERR_STREAM_SINGLETON,
-            process_stderr_write_stub,
-            js_process_stderr,
-        ),
+    let (slot, stream): (_, extern "C" fn() -> f64) = match fd {
+        1 => (&STDOUT_STREAM_SINGLETON, js_process_stdout),
+        _ => (&STDERR_STREAM_SINGLETON, js_process_stderr),
     };
     let obj = slot.with(|slot| *slot.borrow());
     if obj == 0 {
         return false;
     }
-    // A full property read, so an accessor-installed `write` runs its getter.
+    // A full property read: it walks the prototype chain, so a `write` stored
+    // on the stream's prototype counts, and an accessor-installed one runs its
+    // getter.
     // Node reads `stream.write` inside console's try block, so a throwing
     // getter is swallowed like a throwing `write`.
     let key = crate::string::js_string_from_bytes(b"write".as_ptr(), 5);
@@ -1804,7 +1866,8 @@ pub(crate) fn write_through_stream_override(fd: u8, text: impl FnOnce() -> Strin
     }
     let ptr = callable_closure_ptr(write);
     if ptr != 0
-        && unsafe { (*(ptr as *const crate::closure::ClosureHeader)).code() } == stub as *const u8
+        && unsafe { (*(ptr as *const crate::closure::ClosureHeader)).code() }
+            == process_stream_write_stub as *const u8
     {
         return false;
     }
@@ -1846,11 +1909,9 @@ pub extern "C" fn js_process_stdout() -> f64 {
     let obj = STDOUT_STREAM_SINGLETON.with(|slot| {
         let mut slot = slot.borrow_mut();
         if *slot == 0 {
-            *slot = build_stream_object_with_write(
-                crate::fn_info!(#[realm(process.stdout.write, provider = closure_alloc)] export crate::os::process_streams::process_stdout_write_stub, 3; with_declared(3)),
-                1.0,
-                f64::from_bits(crate::value::TAG_TRUE),
-            ) as usize;
+            *slot =
+                build_stream_object_with_write(None, 1.0, f64::from_bits(crate::value::TAG_TRUE))
+                    as usize;
         }
         *slot as *mut crate::object::ObjectHeader
     });
@@ -1876,11 +1937,9 @@ pub extern "C" fn js_process_stderr() -> f64 {
     let obj = STDERR_STREAM_SINGLETON.with(|slot| {
         let mut slot = slot.borrow_mut();
         if *slot == 0 {
-            *slot = build_stream_object_with_write(
-                crate::fn_info!(#[realm(process.stderr.write, provider = closure_alloc)] export crate::os::process_streams::process_stderr_write_stub, 3; with_declared(3)),
-                2.0,
-                f64::from_bits(crate::value::TAG_TRUE),
-            ) as usize;
+            *slot =
+                build_stream_object_with_write(None, 2.0, f64::from_bits(crate::value::TAG_TRUE))
+                    as usize;
         }
         *slot as *mut crate::object::ObjectHeader
     });

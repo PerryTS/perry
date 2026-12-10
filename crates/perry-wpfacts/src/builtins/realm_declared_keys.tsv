@@ -912,8 +912,26 @@ accessor	process.moduleLoadList	__proto__	Object.prototype.__proto__.<get>	Objec
 accessor	process.release	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	process.report	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	process.stderr	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	process.stderr	closed	node:stream.Writable.prototype.closed.<get>
+accessor	process.stderr	destroyed	node:stream.Writable.prototype.destroyed.<get>	node:stream.Writable.prototype.destroyed.<set>
+accessor	process.stderr	errored	node:stream.Writable.prototype.errored.<get>
+accessor	process.stderr	writableAborted	node:stream.Writable.prototype.writableAborted.<get>
+accessor	process.stderr	writableBuffer	node:stream.Writable.prototype.writableBuffer.<get>
+accessor	process.stderr	writableCorked	node:stream.Writable.prototype.writableCorked.<get>
+accessor	process.stderr	writableEnded	node:stream.Writable.prototype.writableEnded.<get>
+accessor	process.stderr	writableFinished	node:stream.Writable.prototype.writableFinished.<get>
+accessor	process.stderr	writableObjectMode	node:stream.Writable.prototype.writableObjectMode.<get>
 accessor	process.stdin	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	process.stdout	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	process.stdout	closed	node:stream.Writable.prototype.closed.<get>
+accessor	process.stdout	destroyed	node:stream.Writable.prototype.destroyed.<get>	node:stream.Writable.prototype.destroyed.<set>
+accessor	process.stdout	errored	node:stream.Writable.prototype.errored.<get>
+accessor	process.stdout	writableAborted	node:stream.Writable.prototype.writableAborted.<get>
+accessor	process.stdout	writableBuffer	node:stream.Writable.prototype.writableBuffer.<get>
+accessor	process.stdout	writableCorked	node:stream.Writable.prototype.writableCorked.<get>
+accessor	process.stdout	writableEnded	node:stream.Writable.prototype.writableEnded.<get>
+accessor	process.stdout	writableFinished	node:stream.Writable.prototype.writableFinished.<get>
+accessor	process.stdout	writableObjectMode	node:stream.Writable.prototype.writableObjectMode.<get>
 accessor	process.versions	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 enum	%Global%	Performance
 enum	%Global%	PerformanceEntry
@@ -9347,6 +9365,7 @@ native	node:tty.WriteStream.prototype	getColorDepth	node:tty.WriteStream.prototy
 native	node:tty.WriteStream.prototype	getWindowSize	node:tty.WriteStream.prototype.getWindowSize
 native	node:tty.WriteStream.prototype	hasColors	node:tty.WriteStream.prototype.hasColors
 native	node:tty.WriteStream.prototype	moveCursor	node:tty.WriteStream.prototype.moveCursor
+native	node:tty.WriteStream.prototype	write	node:tty.WriteStream.prototype.write
 native	node:tty.default	ReadStream	node:tty.ReadStream
 native	node:tty.default	WriteStream	node:tty.WriteStream
 native	node:tty.default	__defineGetter__	Object.prototype.__defineGetter__
@@ -10430,29 +10449,47 @@ native	process.report	toLocaleString	Object.prototype.toLocaleString
 native	process.report	toString	Object.prototype.toString
 native	process.report	valueOf	Object.prototype.valueOf
 native	process.report	writeReport	process.report.writeReport
+native	process.stderr	@@asyncDispose	node:stream.Writable.prototype["@@asyncDispose"]
+native	process.stderr	@for:nodejs.rejection	node:stream.Writable.prototype["@runtime:nodejs.rejection"]
 native	process.stderr	__defineGetter__	Object.prototype.__defineGetter__
 native	process.stderr	__defineSetter__	Object.prototype.__defineSetter__
 native	process.stderr	__lookupGetter__	Object.prototype.__lookupGetter__
 native	process.stderr	__lookupSetter__	Object.prototype.__lookupSetter__
+native	process.stderr	_destroy	node:stream.Writable.prototype._destroy
+native	process.stderr	_undestroy	node:stream.Writable.prototype._undestroy
+native	process.stderr	_write	node:stream.Writable.prototype._write
 native	process.stderr	addListener	process.stderr.addListener
-native	process.stderr	constructor	Object
+native	process.stderr	constructor	node:stream.Writable
+native	process.stderr	cork	node:stream.Writable.prototype.cork
 native	process.stderr	destroy	process.stderr.destroy
 native	process.stderr	emit	process.stderr.emit
+native	process.stderr	end	node:stream.Writable.prototype.end
+native	process.stderr	eventNames	node:stream.Stream.prototype.eventNames
+native	process.stderr	getMaxListeners	node:events.EventEmitter.prototype.getMaxListeners
 native	process.stderr	hasOwnProperty	Object.prototype.hasOwnProperty
 native	process.stderr	isPrototypeOf	Object.prototype.isPrototypeOf
+native	process.stderr	listenerCount	node:events.EventEmitter.prototype.listenerCount
+native	process.stderr	listeners	node:events.EventEmitter.prototype.listeners
 native	process.stderr	off	process.stderr.off
 native	process.stderr	on	process.stderr.on
 native	process.stderr	once	process.stderr.once
 native	process.stderr	pause	process.stderr.pause
+native	process.stderr	pipe	node:stream.Writable.prototype.pipe
+native	process.stderr	prependListener	node:events.EventEmitter.prototype.prependListener
+native	process.stderr	prependOnceListener	node:events.EventEmitter.prototype.prependOnceListener
 native	process.stderr	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	process.stderr	rawListeners	node:events.EventEmitter.prototype.rawListeners
 native	process.stderr	removeAllListeners	process.stderr.removeAllListeners
 native	process.stderr	removeListener	process.stderr.removeListener
 native	process.stderr	resume	process.stderr.resume
+native	process.stderr	setDefaultEncoding	node:stream.Writable.prototype.setDefaultEncoding
+native	process.stderr	setMaxListeners	node:events.EventEmitter.prototype.setMaxListeners
 native	process.stderr	toLocaleString	Object.prototype.toLocaleString
 native	process.stderr	toString	Object.prototype.toString
+native	process.stderr	uncork	node:stream.Writable.prototype.uncork
 native	process.stderr	unref	process.stderr.unref
 native	process.stderr	valueOf	Object.prototype.valueOf
-native	process.stderr	write	process.stderr.write
+native	process.stderr	write	process.stdio.<prototype>.write
 native	process.stdin	@@asyncIterator	process.stdin["@@asyncIterator"]
 native	process.stdin	__defineGetter__	Object.prototype.__defineGetter__
 native	process.stdin	__defineSetter__	Object.prototype.__defineSetter__
@@ -10481,29 +10518,47 @@ native	process.stdin	toString	Object.prototype.toString
 native	process.stdin	unref	process.stdin.unref
 native	process.stdin	valueOf	Object.prototype.valueOf
 native	process.stdin	write	process.stdin.write
+native	process.stdout	@@asyncDispose	node:stream.Writable.prototype["@@asyncDispose"]
+native	process.stdout	@for:nodejs.rejection	node:stream.Writable.prototype["@runtime:nodejs.rejection"]
 native	process.stdout	__defineGetter__	Object.prototype.__defineGetter__
 native	process.stdout	__defineSetter__	Object.prototype.__defineSetter__
 native	process.stdout	__lookupGetter__	Object.prototype.__lookupGetter__
 native	process.stdout	__lookupSetter__	Object.prototype.__lookupSetter__
+native	process.stdout	_destroy	node:stream.Writable.prototype._destroy
+native	process.stdout	_undestroy	node:stream.Writable.prototype._undestroy
+native	process.stdout	_write	node:stream.Writable.prototype._write
 native	process.stdout	addListener	process.stdout.addListener
-native	process.stdout	constructor	Object
+native	process.stdout	constructor	node:stream.Writable
+native	process.stdout	cork	node:stream.Writable.prototype.cork
 native	process.stdout	destroy	process.stdout.destroy
 native	process.stdout	emit	process.stdout.emit
+native	process.stdout	end	node:stream.Writable.prototype.end
+native	process.stdout	eventNames	node:stream.Stream.prototype.eventNames
+native	process.stdout	getMaxListeners	node:events.EventEmitter.prototype.getMaxListeners
 native	process.stdout	hasOwnProperty	Object.prototype.hasOwnProperty
 native	process.stdout	isPrototypeOf	Object.prototype.isPrototypeOf
+native	process.stdout	listenerCount	node:events.EventEmitter.prototype.listenerCount
+native	process.stdout	listeners	node:events.EventEmitter.prototype.listeners
 native	process.stdout	off	process.stdout.off
 native	process.stdout	on	process.stdout.on
 native	process.stdout	once	process.stdout.once
 native	process.stdout	pause	process.stdout.pause
+native	process.stdout	pipe	node:stream.Writable.prototype.pipe
+native	process.stdout	prependListener	node:events.EventEmitter.prototype.prependListener
+native	process.stdout	prependOnceListener	node:events.EventEmitter.prototype.prependOnceListener
 native	process.stdout	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	process.stdout	rawListeners	node:events.EventEmitter.prototype.rawListeners
 native	process.stdout	removeAllListeners	process.stdout.removeAllListeners
 native	process.stdout	removeListener	process.stdout.removeListener
 native	process.stdout	resume	process.stdout.resume
+native	process.stdout	setDefaultEncoding	node:stream.Writable.prototype.setDefaultEncoding
+native	process.stdout	setMaxListeners	node:events.EventEmitter.prototype.setMaxListeners
 native	process.stdout	toLocaleString	Object.prototype.toLocaleString
 native	process.stdout	toString	Object.prototype.toString
+native	process.stdout	uncork	node:stream.Writable.prototype.uncork
 native	process.stdout	unref	process.stdout.unref
 native	process.stdout	valueOf	Object.prototype.valueOf
-native	process.stdout	write	process.stdout.write
+native	process.stdout	write	process.stdio.<prototype>.write
 native	process.versions	__defineGetter__	Object.prototype.__defineGetter__
 native	process.versions	__defineSetter__	Object.prototype.__defineSetter__
 native	process.versions	__lookupGetter__	Object.prototype.__lookupGetter__

@@ -1121,6 +1121,7 @@ mod process_stream_write;
 mod process_streams;
 pub use process_streams::process_stdin_is_owned_here;
 pub(crate) use process_streams::process_stdin_needs_pump;
+pub(crate) use process_streams::process_stream_write_value;
 pub(crate) use process_streams::refresh_tty_stream_sizes;
 #[cfg(test)]
 pub(crate) use process_streams::test_set_stdin_data_listener;
