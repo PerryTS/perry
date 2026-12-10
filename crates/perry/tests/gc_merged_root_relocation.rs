@@ -16,9 +16,8 @@ fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
 
-const SOURCE: &str = include_str!(
-    "../../../tests/parity/language/class/test_gap_gc_merged_root_relocation.ts"
-);
+const SOURCE: &str =
+    include_str!("../../../tests/parity/language/class/test_gap_gc_merged_root_relocation.ts");
 
 /// `node tests/parity/language/class/test_gap_gc_merged_root_relocation.ts`.
 const NODE_ORACLE: &str = "9060316\n";
@@ -161,7 +160,10 @@ fn merged_roots_relocate_under_a_seeded_evacuating_schedule() {
             .filter_map(|field| field.strip_prefix("moved_objects="))
             .filter_map(|n| n.parse::<u64>().ok())
             .sum();
-        assert!(moved > 0, "[seed {seed}] no collection moved anything:\n{stderr}");
+        assert!(
+            moved > 0,
+            "[seed {seed}] no collection moved anything:\n{stderr}"
+        );
         let reports: Vec<&str> = stderr
             .lines()
             .filter(|line| !line.trim().is_empty() && !line.starts_with("[gc-schedule]"))

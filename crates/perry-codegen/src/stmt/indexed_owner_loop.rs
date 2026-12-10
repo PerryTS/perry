@@ -1239,12 +1239,8 @@ fn numeric(
             let a = numeric(ctx, p, then_expr, values, storage);
             let b = numeric(ctx, p, else_expr, values, storage);
             match (&a, &b) {
-                (Number::I(x), Number::I(y)) => {
-                    Number::I(ctx.block().select(I1, &c, I32, x, y))
-                }
-                (Number::U(x), Number::U(y)) => {
-                    Number::U(ctx.block().select(I1, &c, I32, x, y))
-                }
+                (Number::I(x), Number::I(y)) => Number::I(ctx.block().select(I1, &c, I32, x, y)),
+                (Number::U(x), Number::U(y)) => Number::U(ctx.block().select(I1, &c, I32, x, y)),
                 _ => Number::Select {
                     cond: c,
                     a: Box::new(a),

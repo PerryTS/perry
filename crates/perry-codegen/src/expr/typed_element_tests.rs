@@ -443,7 +443,10 @@ fn a_proven_owner_binding_selects_the_inline_element_arm_without_owner_tests() {
             );
             continue;
         }
-        assert!(read.contains("tael.get.load"), "{name}: no inline read:\n{read}");
+        assert!(
+            read.contains("tael.get.load"),
+            "{name}: no inline read:\n{read}"
+        );
         assert!(write.contains("tael.set.store"), "{name}: no inline store");
         assert!(
             read.contains("call double @js_dyn_index_get(")

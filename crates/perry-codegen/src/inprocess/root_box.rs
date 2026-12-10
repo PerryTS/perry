@@ -120,7 +120,9 @@ mod tests {
         module.declare_function("js_map_alloc", I64, &[I32]);
         let function = module.define_function("box_probe", I64, vec![]);
         function.enable_shadow_frame(0);
-        let idx = function.reserve_shadow_slot().expect("native pin reserves a slot");
+        let idx = function
+            .reserve_shadow_slot()
+            .expect("native pin reserves a slot");
         let root = function.alloca_entry(I64);
         function.entry_allocas_push_store(I64, "0", &root);
         function.entry_setup_call_void(
@@ -160,7 +162,10 @@ mod tests {
                 "root store of `{value}` must come from the box:\n{ir}"
             );
         }
-        assert!(!ir.contains("to ptr addrspace(1)"), "no inttoptr into a root:\n{ir}");
+        assert!(
+            !ir.contains("to ptr addrspace(1)"),
+            "no inttoptr into a root:\n{ir}"
+        );
         // Inlined into a `try`, a box that may unwind becomes an `invoke`,
         // which the lowering after the rewrite leaves in place (and reports).
         assert!(crate::function::root_box("%s", "%b").contains(" nounwind "));
@@ -168,14 +173,23 @@ mod tests {
         let target = crate::codegen::default_target_triple();
         let rewritten = crate::inprocess::statepoint_rewritten_ir(&ir, &target, "box_probe")
             .expect("boxed roots must survive RS4GC");
-        assert!(!rewritten.contains(ROOT_BOX), "no box after the rewrite:\n{rewritten}");
+        assert!(
+            !rewritten.contains(ROOT_BOX),
+            "no box after the rewrite:\n{rewritten}"
+        );
         assert!(rewritten.contains("inttoptr i64"), "{rewritten}");
-        assert!(rewritten.contains("@llvm.experimental.gc.relocate"), "{rewritten}");
+        assert!(
+            rewritten.contains("@llvm.experimental.gc.relocate"),
+            "{rewritten}"
+        );
         let layout = rewritten
             .lines()
             .find(|l| l.starts_with("target datalayout"))
             .expect("module states its datalayout");
-        assert!(layout.contains("-ni:1"), "GC address space is non-integral: {layout}");
+        assert!(
+            layout.contains("-ni:1"),
+            "GC address space is non-integral: {layout}"
+        );
     }
 
     /// The external `opt` path prints the box with an attribute group; the
@@ -186,9 +200,18 @@ mod tests {
                   %x = tail call ptr addrspace(1) asm \"\", \"=r,0\"(i64 9222527611924643840) #7\n  \
                   %r1.rs4o = call i64 asm \"\", \"=r,0\"(ptr addrspace(1) %p) #7\n";
         let out = lower_root_boxes_text(ir);
-        assert!(out.contains("  %rs4gc.s3 = inttoptr i64 %rs4gc.b3 to ptr addrspace(1)\n"), "{out}");
-        assert!(out.contains("  %x = inttoptr i64 9222527611924643840 to ptr addrspace(1)\n"), "{out}");
-        assert!(out.contains("%r1.rs4o = call i64 asm"), "the launder stays: {out}");
+        assert!(
+            out.contains("  %rs4gc.s3 = inttoptr i64 %rs4gc.b3 to ptr addrspace(1)\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains("  %x = inttoptr i64 9222527611924643840 to ptr addrspace(1)\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains("%r1.rs4o = call i64 asm"),
+            "the launder stays: {out}"
+        );
         assert!(!out.contains(ROOT_BOX), "{out}");
     }
 
@@ -237,8 +260,14 @@ pad:
         let ir = boxed_callee_invoked_from_a_try(attrs);
         let rewritten = crate::inprocess::statepoint_rewritten_ir(&ir, &target, "box_invoke")
             .expect("the nounwind box inlined into a try lowers completely");
-        assert!(rewritten.contains("invoke"), "the collecting call is an invoke:\n{rewritten}");
-        assert!(!rewritten.contains(ROOT_BOX), "no box call left:\n{rewritten}");
+        assert!(
+            rewritten.contains("invoke"),
+            "the collecting call is an invoke:\n{rewritten}"
+        );
+        assert!(
+            !rewritten.contains(ROOT_BOX),
+            "no box call left:\n{rewritten}"
+        );
         assert!(
             crate::function::root_boxes_left_text(&rewritten).is_empty(),
             "no box of any call form left:\n{rewritten}"

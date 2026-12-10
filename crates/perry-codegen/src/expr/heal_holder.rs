@@ -251,11 +251,7 @@ fn field_ptr(ctx: &mut FnCtx<'_>, holder: FieldHolder, slot: u32) -> Result<(Str
 
 /// The word a heap home holds now (GC leaves only). `field`: a field home's
 /// `(holder, slot address)` from [`field_ptr`].
-fn load_heap(
-    ctx: &mut FnCtx<'_>,
-    home: &Home,
-    field: Option<&(String, String)>,
-) -> Result<String> {
+fn load_heap(ctx: &mut FnCtx<'_>, home: &Home, field: Option<&(String, String)>) -> Result<String> {
     Ok(match home {
         Home::Boxed(id) => {
             // The cell's word, with no TDZ test: this path just read the
@@ -310,8 +306,7 @@ fn store_heap(
             );
         }
         Home::Field { .. } => {
-            let (recv, ptr) =
-                field.ok_or_else(|| anyhow::anyhow!("heal: field home unplaced"))?;
+            let (recv, ptr) = field.ok_or_else(|| anyhow::anyhow!("heal: field home unplaced"))?;
             let (obj_bits, obj_handle, addr) = {
                 let blk = ctx.block();
                 let obj_bits = blk.bitcast_double_to_i64(recv);

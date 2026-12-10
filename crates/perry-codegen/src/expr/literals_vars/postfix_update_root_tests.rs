@@ -216,8 +216,7 @@ fn old_value_rooted_across_step(body: &str) -> bool {
         } else if [" = bitcast ", " = inttoptr ", " = select "]
             .iter()
             .any(|op| l.contains(op))
-            || l
-                .split_once(" = ")
+            || l.split_once(" = ")
                 .is_some_and(|(_, rhs)| crate::function::root_box_operand(rhs).is_some())
         {
             aliases.extend(operands.first().cloned());
