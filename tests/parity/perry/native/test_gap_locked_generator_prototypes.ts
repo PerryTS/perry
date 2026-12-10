@@ -5,7 +5,7 @@
 // a TypeError at the store (the locked-prototype path of every built-in
 // prototype); adding a member works. A generator function's own `prototype`
 // object is the program's: patchable, and replaceable. Node diverges by
-// design, so the expected output is committed (test-parity/expected/).
+// design, so the expected output is committed (tests/parity/expected/).
 function* gen() { yield 1; yield 2; }
 async function* agen() { yield 1; }
 const GP: any = Object.getPrototypeOf(Object.getPrototypeOf(gen()));
