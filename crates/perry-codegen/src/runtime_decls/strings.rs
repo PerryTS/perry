@@ -270,6 +270,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // `TypeError: value is not a function` instead of masking a
     // non-pointer value's low 48 bits into a wild closure pointer.
     module.declare_function("js_closure_unbox_callee_checked", I64, &[DOUBLE]);
+    module.declare_function("js_closure_unbox_callee_checked_text", I64, &[DOUBLE, PTR]);
     // #6475: receiver-aware variant for member-shaped fused calls — rebinds an
     // object-literal method's baked `this` slot to the receiver before unboxing.
     module.declare_function(
@@ -291,6 +292,10 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         let mut params = vec![I64, I64];
         params.extend(std::iter::repeat_n(DOUBLE, argc));
         module.declare_function(name, DOUBLE, &params);
+        // `js_closure_call{N}_text`: the same call with the callee's text
+        // last, which only the not-a-function TypeError reads.
+        params.push(PTR);
+        module.declare_function(&format!("{name}_text"), DOUBLE, &params);
     }
     module.declare_function("js_closure_resolve_plain_direct_call", PTR, &[I64, I32]);
 
@@ -1769,6 +1774,11 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         &[DOUBLE, PTR, I64, PTR],
     );
     module.declare_function(
+        "js_new_function_construct_site_text",
+        DOUBLE,
+        &[DOUBLE, PTR, I64, PTR, PTR],
+    );
+    module.declare_function(
         "js_class_value_super_construct_site",
         DOUBLE,
         &[DOUBLE, DOUBLE, PTR, I64, PTR],
@@ -1779,6 +1789,11 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // spread-expanded) into one JS array and hands it here; the runtime
     // materialises a flat buffer and forwards to `js_new_function_construct`.
     module.declare_function("js_new_function_construct_apply", DOUBLE, &[DOUBLE, DOUBLE]);
+    module.declare_function(
+        "js_new_function_construct_apply_text",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, PTR],
+    );
     // `new <primitive-literal>` → `TypeError: … is not a constructor`. Emitted
     // for primitive-literal callees (most importantly `f64` number literals,
     // which the runtime construct path cannot tag-distinguish from pointers).

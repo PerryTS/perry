@@ -504,33 +504,42 @@ def expand_signature_macros(text: str) -> list[tuple[int, str]]:
             out.append((inv.start(), '#[no_mangle] pub extern "C" fn ' + match.group(1) + match.group(2)))
 
     for md in MACRO_DEF_RE.finditer(text):
-        if md.group(1) != "closure_call_entry":
+        if md.group(1) not in ("closure_call_entry", "closure_call_text_entry"):
             continue
+        macro_name = md.group(1)
         end = balanced(text, md.end() - 1, "{", "}")
         arms = macro_arms(text, md.end(), end - 1)
         bodies = [b for p, b in arms if p.lstrip().startswith("@define")]
         if len(bodies) != 1:
-            raise ValueError("closure_call_entry! must have one signature-bearing @define arm")
-        for inv in re.finditer(r"\bclosure_call_entry!\s*\(", text):
+            raise ValueError(f"{macro_name}! must have one signature-bearing @define arm")
+        for inv in re.finditer(rf"\b{macro_name}!\s*\(", text):
             if md.start() <= inv.start() < end:
                 continue  # internal forwarding arms, not exported entries
             close = balanced(text, inv.end() - 1)
             args = re.sub(r"#\[[^\]]*\]", " ", text[inv.end():close - 1])
-            match = re.fullmatch(
-                r"\s*(?:unwind\s+)?(\w+)\s*,\s*(\w+)\s*,\s*(\w+)\s*,\s*(\d+)\s*;\s*(.*?)\s*", args, re.S)
-            if not match:
-                raise ValueError("unrecognized closure_call_entry! invocation")
-            entry, slow, dispatch, count, arg_text = match.groups()
-            names = [a.strip() for a in arg_text.split(",") if a.strip()]
-            if len(names) != int(count):
-                raise ValueError(f"{entry}: closure arity disagrees with argument list")
+            if macro_name == "closure_call_text_entry":
+                match = re.fullmatch(r"\s*(\w+)\s*,\s*(\w+)\s*;\s*(.*?)\s*", args, re.S)
+                if not match:
+                    raise ValueError("unrecognized closure_call_text_entry! invocation")
+                entry, slow, arg_text = match.groups()
+                dispatch = slow
+                names = [a.strip() for a in arg_text.split(",") if a.strip()]
+            else:
+                match = re.fullmatch(
+                    r"\s*(?:unwind\s+)?(\w+)\s*,\s*(\w+)\s*,\s*(\w+)\s*,\s*(\d+)\s*;\s*(.*?)\s*", args, re.S)
+                if not match:
+                    raise ValueError("unrecognized closure_call_entry! invocation")
+                entry, slow, dispatch, count, arg_text = match.groups()
+                names = [a.strip() for a in arg_text.split(",") if a.strip()]
+                if len(names) != int(count):
+                    raise ValueError(f"{entry}: closure arity disagrees with argument list")
             body = bodies[0]
             # Expand the typed argument repetition before dropping attributes
             # and non-signature repetitions from the implementation body.
             body = re.sub(r"\$\(,\s*\$a:\s*([^$()]+)\)\*",
                           lambda m: "".join(f", {a}: {m.group(1).strip()}" for a in names), body)
             body = REPETITION_RE.sub(" ", body)
-            for key, val in (("abi", '\"C\"'), ("entry", entry), ("slow", slow), ("dispatch", dispatch)):
+            for key, val in (("abi", '\"C\"'), ("entry", entry), ("slow", slow), ("dispatch", dispatch), ("plain", slow)):
                 body = body.replace("$" + key, val)
             out.append((inv.start(), body))
     return out
@@ -1284,6 +1293,7 @@ def self_test() -> int:
     # and preserve the receiver's raw bits separately from the pointer width.
     macro_sources = load([
         CRATES / "perry-runtime/src/closure/dispatch/calln.rs",
+        CRATES / "perry-runtime/src/closure/dispatch/calln_text.rs",
         CRATES / "perry-runtime/src/set.rs",
     ])
     macro_defs, _ = parse_rust(macro_sources)
@@ -1293,6 +1303,14 @@ def self_test() -> int:
         expected_params = ["*const ClosureHeader", "JsThis"] + ["f64"] * arity
         if len(entries) != 1 or entries[0].params != expected_params or entries[0].ret != "f64":
             failures.append(f"{name}: missing or incorrect macro signature: {entries}")
+        text_name = f"{name}_text"
+        text_entries = macro_defs.get(text_name, [])
+        if (
+            len(text_entries) != 1
+            or text_entries[0].params != expected_params + ["*const std::ffi::c_char"]
+            or text_entries[0].ret != "f64"
+        ):
+            failures.append(f"{text_name}: missing or incorrect macro signature: {text_entries}")
     for name, params, ret in (
         ("js_set_size__Set", ["*const SetHeader"], "u32"),
         ("js_set_has__Set", ["*const SetHeader", "f64"], "i32"),

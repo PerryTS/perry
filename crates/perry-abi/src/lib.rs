@@ -1162,7 +1162,7 @@ pub const JS_CLOSURE_CALL_ENTRIES: [&str; JS_CLOSURE_CALL_MAX_ARGS + 1] = [
 /// function. Each takes the receiver after the function, can run arbitrary JS
 /// and therefore collect: `scripts/gc_root_dominance_check.py` reads its
 /// poll-capable set from THIS list.
-pub const JS_CALL_ENTRIES: [&str; JS_CLOSURE_CALL_MAX_ARGS + 1 + 4] = [
+pub const JS_CALL_ENTRIES: [&str; 2 * (JS_CLOSURE_CALL_MAX_ARGS + 1) + 6] = [
     "js_closure_call0",
     "js_closure_call1",
     "js_closure_call2",
@@ -1180,8 +1180,27 @@ pub const JS_CALL_ENTRIES: [&str; JS_CLOSURE_CALL_MAX_ARGS + 1 + 4] = [
     "js_closure_call14",
     "js_closure_call15",
     "js_closure_call16",
+    "js_closure_call0_text",
+    "js_closure_call1_text",
+    "js_closure_call2_text",
+    "js_closure_call3_text",
+    "js_closure_call4_text",
+    "js_closure_call5_text",
+    "js_closure_call6_text",
+    "js_closure_call7_text",
+    "js_closure_call8_text",
+    "js_closure_call9_text",
+    "js_closure_call10_text",
+    "js_closure_call11_text",
+    "js_closure_call12_text",
+    "js_closure_call13_text",
+    "js_closure_call14_text",
+    "js_closure_call15_text",
+    "js_closure_call16_text",
     "js_closure_call_array",
+    "js_closure_call_array_text",
     "js_closure_call_apply_with_spread",
+    "js_closure_call_apply_with_spread_text",
     "js_native_call_value",
     // V8's callback trampoline contract (`func(env, args, len)`, no
     // receiver): a plain call.

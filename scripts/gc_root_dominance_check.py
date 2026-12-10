@@ -1870,7 +1870,7 @@ POLL_CAPABLE_RUNTIME = {
     "js_array_from_value", "js_array_like_to_array",
     "js_dom_exception_new",
     "js_map_from_iterable", "js_set_from_iterable",
-    "js_new_function_construct_apply",
+    "js_new_function_construct_apply", "js_new_function_construct_apply_text",
     "js_node_sqlite_database_sync_new",
     # Bun.SQL's constructor invokes the user-provided `onconnect` callback
     # through `js_closure_call1`, so callers must treat the returned client as

@@ -116,6 +116,7 @@ fn dynamic(callee: Expr) -> Expr {
         callee: Box::new(callee),
         args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
