@@ -19,7 +19,7 @@
 //! |---|---|
 //! | the box minus `POINTER_TAG << 48 \| 1 MiB` is below `2^47 - 1 MiB` | a heap pointer above the runtime-id band and below `is_valid_obj_ptr`'s 2^47 ceiling (#7396) |
 //! | `([h-8] as i32) & 0x0407_80FF == GC_TYPE_ARRAY` | ONE header word: an ordinary array, not a growth stub, no element descriptors, not frozen / sealed / non-extensible (DESIGN arrayread §3) |
-//! | `index <u capacity`, then an own slot or a hole below length on a pristine prototype chain | an overwrite needs no prototype lookup; a hole fill additionally proves that no inherited indexed property can intercept it |
+//! | `index <u capacity`, then an own slot, or a hole at or below length on a pristine prototype chain | an overwrite needs no prototype lookup; an add (a hole fill, or an append that also sets `length`) additionally proves that no inherited indexed property can intercept it |
 //!
 //! A forwarded stub fails the word; the cold arm follows one edge (no binding
 //! to heal for `this.vals[i]`) and requires the destination's word. The
@@ -466,9 +466,9 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
     }
 
     // The slot must hold a value: an own data property, so the store is a
-    // plain overwrite that never consults the prototype chain. A hole (or a
-    // slot past `length`) is an add: admit only holes below length whose
-    // default prototype chain is proven free of indexed properties.
+    // plain overwrite that never consults the prototype chain. A hole is an
+    // add: admit only a hole at or below length whose prototype chain is
+    // proven free of indexed properties.
     ctx.current_block = probe_idx;
     let (element_addr, old_bits) = {
         let blk = ctx.block();
@@ -483,17 +483,37 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
         let hole_label = ctx.block_label(hole_idx);
         ctx.block().cond_br(&is_hole, &hole_label, &fast_label);
         ctx.current_block = hole_idx;
-        // Adding an element below length needs no length update, but unlike
-        // an own-slot overwrite it must prove the prototype cannot intercept.
+        // R-ELEM-ADD: a hole below length, or the slot at length, is an
+        // element add. Unlike an own-slot overwrite it must prove the
+        // prototype cannot intercept; the guard word already proved the
+        // array extensible with no named layout, so its `length` is
+        // writable. An append (`idx == length`) publishes `length = idx + 1`
+        // before the store, which the frontier row below requires. A full
+        // array keeps the exact store, which writes a grown head back to the
+        // receiver's binding.
         let blk = ctx.block();
         let arr_ptr = blk.inttoptr(I64, &live_handle);
         let length = blk.load(I32, &arr_ptr);
-        let within_length = blk.icmp_ult(I32, idx_i32, &length);
+        let within_length = blk.icmp_ule(I32, idx_i32, &length);
         let reserved = emit_array_reserved(blk, &live_handle);
         let default_chain =
             super::array_proto_guard::emit_array_default_prototype_chain(blk, &reserved);
-        let can_fill = blk.and(I1, &within_length, &default_chain);
-        blk.cond_br(&can_fill, &fast_label, &slow_label);
+        let can_add = blk.and(I1, &within_length, &default_chain);
+        let add_idx = ctx.new_block(&format!("{}.add", block_prefix));
+        let append_idx = ctx.new_block(&format!("{}.append", block_prefix));
+        let (add_label, append_label) = (ctx.block_label(add_idx), ctx.block_label(append_idx));
+        ctx.block().cond_br(&can_add, &add_label, &slow_label);
+        ctx.current_block = add_idx;
+        let at_length = ctx.block().icmp_eq(I32, idx_i32, &length);
+        ctx.block().cond_br(&at_length, &append_label, &fast_label);
+        ctx.current_block = append_idx;
+        super::store_census::bump(ctx, super::store_census::ELEM_STORE_APPEND);
+        let blk = ctx.block();
+        let next = blk.add(I32, idx_i32, "1");
+        let arr_ptr = blk.inttoptr(I64, &live_handle);
+        // GC_STORE_AUDIT(POINTER_FREE): the length word is an integer.
+        blk.store(I32, &next, &arr_ptr);
+        blk.br(&fast_label);
         (element_addr, old)
     };
 
@@ -622,8 +642,8 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
         }
     };
     // The guard word excluded element descriptors and the slot is below
-    // length (an own value, or a hole fill proved below length): the
-    // frontier row of EK §3.1.
+    // length (an own value, a hole fill proved below length, or an append
+    // that published its length): the frontier row of EK §3.1.
     ctx.note_ek_frontier(&arr_handle, idx_i32, &value_bits);
     if let Some((old_bits, note_needed)) = layout_note {
         let note_idx = ctx.new_block(&format!("{}.laynote", block_prefix));
