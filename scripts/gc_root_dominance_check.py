@@ -1889,6 +1889,7 @@ POLL_CAPABLE_RUNTIME = {
     # Class-chain form of the above: it runs the parent constructor through
     # js_class_value_super_construct_site, i.e. user JS.
     "js_class_super_construct_apply",
+    "js_tty_write_stream_new",
     "js_vm_synthetic_module_new",
     "js_writable_stream_new",
     # The third wave, reported by `--audit-poll-reach` and unfixed long enough

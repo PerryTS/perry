@@ -922,7 +922,7 @@ fn lazy_array_carries_no_raw_f64_bits_and_the_leaf_array_notes_never_materialize
     assert_eq!(crate::gc::ARRAY_FLIP_KEPT_RESERVED & raw_bits, 0);
 
     let header_of = |p: usize| unsafe {
-        &*((p as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader)
+        crate::value::addr_class::try_read_gc_header(p).expect("a live array carries a GcHeader")
     };
     for (input, numeric) in [(&br#"[1,2.5,3]"#[..], true), (&br#"[1,"a",3]"#[..], false)] {
         let text = crate::string::js_string_from_bytes(input.as_ptr(), input.len() as u32);
