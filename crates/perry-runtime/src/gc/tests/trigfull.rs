@@ -2018,3 +2018,108 @@ fn sabotaged_forgotten_holes_counted_as_in_use_jump_past_the_goal_and_drain() {
     assert_eq!(r.limit_drains, 1, "the next precise safepoint drains by=limit: {r:?}");
     assert!(!r.completed_by_steps, "{r:?}");
 }
+
+// ---- R-PARK-AT-THRESHOLD-IS-SYNC: an arm at its threshold is paid inside the park ----
+
+#[derive(Debug)]
+struct ParkAtThreshold {
+    /// The arm the bursts left owing at the boundary, and its headroom.
+    owed: Option<(&'static str, usize)>,
+    resumed: bool,
+    open_after_park: bool,
+    old_before: usize,
+    old_after_park: usize,
+    /// `by=limit` drains from the park through the precise safepoint after it.
+    limit_drains: u64,
+    open_after_safepoint: bool,
+}
+
+/// A rooted 48 MiB live set (the large band), a full begun at a boundary,
+/// then two dropped 36 MiB bursts of old 4 MiB buffers: the burst arm owes at
+/// its threshold (`H = 0`). The program parks with one slice allowed before
+/// its timer wake, then reaches a precise safepoint (where an open full at
+/// `R* = goal` drains `by=limit`).
+fn park_at_threshold(sabotaged: bool) -> ParkAtThreshold {
+    std::thread::spawn(move || unsafe {
+        use super::super::allocation_pacing::BurstBoundaryGuard;
+        use super::super::idle_reclaim::test_support::*;
+        let _isolation = GcTestIsolationGuard::new();
+        let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
+        let _moving = policy::force_moving_gc_pacing();
+        let _thresholds = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _reducer = IdleReclaimTestGuard::new(0);
+        let frame = js_shadow_frame_push(1);
+        let keep = crate::buffer::js_buffer_alloc((48 * MIB) as i32, 37);
+        js_shadow_slot_set(0, crate::value::JSValue::pointer(keep.cast()).bits());
+        {
+            let _boundary = BurstBoundaryGuard::enter();
+            gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
+                GcTriggerKind::Direct,
+            ));
+        }
+        // The growth band is a separate trigger: this fixture is the burst arm.
+        policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(usize::MAX / 4));
+        for _ in 0..18 {
+            crate::buffer::js_buffer_alloc((4 * MIB) as i32, 13);
+        }
+        let owed = super::super::allocation_pacing::owing_arm(true);
+        set_test_max_slices(Some(1));
+        use policy::budgeted_test as sw;
+        sw::PARK_AT_THRESHOLD_SYNC_SABOTAGED.with(|s| s.set(sabotaged));
+        let drains = limit_drains();
+        let old_before = crate::arena::old_gen_in_use_bytes();
+        let resumed = idle_reclaim_park_hook(2000) == ParkVerdict::Resume;
+        let open_after_park = gc_budgeted_cycle_active();
+        let old_after_park = crate::arena::old_gen_in_use_bytes();
+        policy::test_safepoint_moving_minor_with(None);
+        let open_after_safepoint = gc_budgeted_cycle_active();
+        let limit_drains = limit_drains() - drains;
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        sw::PARK_AT_THRESHOLD_SYNC_SABOTAGED.with(|s| s.set(false));
+        set_test_max_slices(None);
+        let still = crate::value::JSValue::from_bits(js_shadow_slot_get(0))
+            .as_pointer::<crate::buffer::BufferHeader>();
+        assert_eq!(crate::buffer::js_buffer_get(still, 0), 37, "the live set survived");
+        js_shadow_frame_pop(frame);
+        ParkAtThreshold {
+            owed,
+            resumed,
+            open_after_park,
+            old_before,
+            old_after_park,
+            limit_drains,
+            open_after_safepoint,
+        }
+    })
+    .join()
+    .expect("park-at-threshold fixture thread must not panic")
+}
+
+#[test]
+fn an_arm_at_its_threshold_at_the_park_runs_the_synchronous_full_inside_the_park() {
+    let r = park_at_threshold(false);
+    eprintln!("park_at_threshold: {r:?}");
+    assert!(matches!(r.owed, Some((_, 0))), "premise: an arm owes at its threshold: {r:?}");
+    assert!(r.resumed, "the park resumes after the full: {r:?}");
+    assert!(!r.open_after_park, "no cycle is left open at the wake: {r:?}");
+    assert!(
+        r.old_after_park + 32 * MIB < r.old_before,
+        "the dead bursts were swept inside the park: {r:?}"
+    );
+    assert_eq!(r.limit_drains, 0, "no limit drain at the next safepoint: {r:?}");
+    assert!(!r.open_after_safepoint, "{r:?}");
+}
+
+#[test]
+fn sabotaged_park_open_at_the_threshold_leaves_a_full_the_next_safepoint_drains() {
+    let r = park_at_threshold(true);
+    eprintln!("park_at_threshold: {r:?}");
+    assert!(matches!(r.owed, Some((_, 0))), "premise: an arm owes at its threshold: {r:?}");
+    assert!(r.open_after_park, "the park opened a budgeted full at H = 0: {r:?}");
+    assert_eq!(r.limit_drains, 1, "the next precise safepoint drains it by=limit: {r:?}");
+}

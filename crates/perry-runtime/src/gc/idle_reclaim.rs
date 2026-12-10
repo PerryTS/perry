@@ -654,6 +654,16 @@ pub(crate) fn park_hook(budget_ms: u64) -> ParkVerdict {
                 old_gen_occupancy()
             );
         }
+        if !policy::gc_budgeted_cycle_active() {
+            // R-PARK-AT-THRESHOLD-IS-SYNC: the arm was at its threshold and
+            // the park ran its synchronous full; the timer budget is stale.
+            // Nobody is waiting: the same trim and purge a park-completed
+            // cycle gets.
+            let _ = super::cycle_malloc_trim::run_malloc_trim(GcProgressKind::NormalIncremental);
+            let _ = super::cycle_malloc_trim::run_allocator_purge(true, true);
+            POST_PURGES.fetch_add(1, Ordering::Relaxed);
+            return ParkVerdict::Resume;
+        }
         return drive_active_cycle(deadline);
     }
     let Some(reason) = start_reason(now) else {
