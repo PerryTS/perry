@@ -1,0 +1,1 @@
+The `PERRY_FACTS_ARGSKEY`, `PERRY_FACTS_FNBIRTH`, `PERRY_FACTS_OBS_BIRTH`, `PERRY_FACTS_SPAWN` and `PERRY_FACTS_TOPCALLEE` rule switches are build cache inputs, so changing one no longer serves objects cached under the other setting.
