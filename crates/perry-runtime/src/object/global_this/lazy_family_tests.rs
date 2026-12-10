@@ -836,6 +836,38 @@ fn unborn_constructor_reads_beyond_the_declared_statics_birth() {
     .unwrap();
 }
 
+/// `%TypedArray%.prototype.toString` is `Array.prototype.toString`
+/// (ECMA-262 §23.2.3.33) from the first observation of the typed-array
+/// prototype, whether or not Array is born by then.
+#[test]
+fn typed_array_prototype_to_string_is_arrays_before_array_is_born() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::spawn(|| {
+        js_get_global_this();
+        let array = crate::object::BuiltinConstructorIdentity::for_name("Array").unwrap();
+        let get = |object: *const ObjectHeader, name: &str| {
+            let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+            crate::object::js_object_get_field_by_name_f64(object, key)
+        };
+        let (_, typed_array_proto) = ensure_typed_array_intrinsic();
+        assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(array), 0);
+        let typed = get(typed_array_proto, "toString");
+        assert!(crate::collection_iter::is_callable(typed), "own toString");
+        let array_ctor = js_get_global_this_builtin_value(b"Array".as_ptr(), 5);
+        let array_proto = get(
+            crate::value::js_nanbox_get_pointer(array_ctor) as *const ObjectHeader,
+            "prototype",
+        );
+        let array_to_string = get(
+            crate::value::js_nanbox_get_pointer(array_proto) as *const ObjectHeader,
+            "toString",
+        );
+        assert_eq!(typed.to_bits(), array_to_string.to_bits());
+    })
+    .join()
+    .unwrap();
+}
+
 /// `Iterator` declares no statics in the realm source, yet its birth installs
 /// `Iterator.from`: the unborn constructor is a FunctionDictionary (no
 /// compiled read site proves the key absent), and reading it births the

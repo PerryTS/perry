@@ -825,6 +825,19 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
     // that it captures the final `values` closure (the `%TypedArray%.prototype
     // [@@iterator] === %TypedArray%.prototype.values` identity invariant).
     install_typed_array_iterator_symbol(proto);
+    // An unborn Array's `toString` is made now, so the key is present from
+    // the first observation of the prototype; Array's birth installs the
+    // same function object.
+    if crate::array::intrinsic_prototype_addr_if_bound(
+        crate::object::BuiltinConstructorIdentity::Array,
+    ) == 0
+    {
+        super::install_static::install_proto_method_alias(
+            proto,
+            "toString",
+            super::proto_methods::realm_array_to_string(),
+        );
+    }
     install_constructor_static(
         ctor,
         "from",
