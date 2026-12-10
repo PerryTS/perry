@@ -257,12 +257,14 @@ pub(crate) fn own_keys_native(receiver: f64, mode: u32) -> f64 {
                 let string = crate::value::js_get_string_pointer_unified(key.get_nanbox_f64())
                     as *const crate::StringHeader;
                 let string_root = scope.root_raw_const_ptr(string);
-                let string = string_root.get_raw_const_ptr::<crate::StringHeader>();
-                let length = crate::string::js_string_length(string);
-                assert!(length <= i32::MAX as u32);
-                let units: Vec<u16> = (0..length)
-                    .map(|i| crate::string::js_string_char_code_at(string, i as i32) as u16)
-                    .collect();
+                let units: Vec<u16> =
+                    string_root.with_const_ptr(|string: *const crate::StringHeader| {
+                        let length = crate::string::js_string_length(string);
+                        assert!(length <= i32::MAX as u32);
+                        (0..length)
+                            .map(|i| crate::string::js_string_char_code_at(string, i as i32) as u16)
+                            .collect()
+                    });
                 if !strings.insert(units) {
                     break 'keys Some(b"Native [[OwnPropertyKeys]] returned a duplicate key");
                 }
