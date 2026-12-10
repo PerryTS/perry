@@ -491,12 +491,14 @@ class Accept(Repo):
     def test_accept_keeps_a_subject_cjs_case(self):
         write(self.root / "tests/parity/node-suite/fs/x.ts")
         write(self.root / "tests/parity/node-suite/fs/y.cjs")
+        write(self.root / "tests/parity/node-suite/fs/z.mts")
         one = self.report("one.json", {"node-suite/fs/x": "parity_fail",
-                                       "node-suite/fs/y.cjs": "parity_fail"})
+                                       "node-suite/fs/y.cjs": "parity_fail",
+                                       "node-suite/fs/z": "parity_fail"})
         self.assertEqual(self.accept(one, "--mode", "fast"), 0)
         tests = json.loads((self.root / "tests/parity/snapshots/linux-fast/node-suite/fs.json")
                            .read_text())["tests"]
-        self.assertEqual(sorted(tests), ["node-suite/fs/x", "node-suite/fs/y.cjs"])
+        self.assertEqual(sorted(tests), ["node-suite/fs/x", "node-suite/fs/y.cjs", "node-suite/fs/z"])
 
     def test_accept_rejects_conflicting_duplicates(self):
         one = self.report("one.json", {"test_a": "parity_fail"})

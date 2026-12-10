@@ -383,11 +383,9 @@ def run_case(ctx: dict, cid: str, path: Path) -> tuple[str, str]:
 # --- snapshots ---------------------------------------------------------------
 
 def case_exists(root: Path, cid: str) -> bool:
-    files = suite_dirs(root)[0]
-    if cid.split("/")[0] in SUBJECT_ROOTS:
-        # A `.ts` case's id drops its extension; a `.cjs`/`.mjs` case's keeps it.
-        return any((root / "tests/parity" / f"{cid}{ext}").is_file() for ext in ("", ".ts"))
-    return any((files / f"{cid}{ext}").is_file() for ext in ("", ".ts", ".cts", ".mts"))
+    # `case_id` drops a `.ts`/`.cts`/`.mts` extension and keeps any other.
+    base = root / "tests/parity" if cid.split("/")[0] in SUBJECT_ROOTS else suite_dirs(root)[0]
+    return any((base / f"{cid}{ext}").is_file() for ext in ("", ".ts", ".cts", ".mts"))
 
 
 def snapshot_path(root: Path, plat: str, mode: str, subject: str) -> Path:
