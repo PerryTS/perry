@@ -860,18 +860,23 @@ unsafe fn spec_get(recv: f64, name: &[u8]) -> f64 {
     let recv_h = scope.root_nanbox_f64(recv);
     // The canonical interned key: no allocation per read.
     let key = crate::string::canonical_key(name);
-    let recv_value = recv_h.get_nanbox_f64();
+    let key_h = scope.root_nanbox_f64(crate::value::js_nanbox_string(key as i64));
     // `recv` is a value: a Number with clear top 16 bits is no handle.
-    let value = crate::object::field_get_set::get_field_by_name_of_value(recv_value, key);
+    let value =
+        crate::object::field_get_set::get_field_by_name_of_value(recv_h.get_nanbox_f64(), key);
     if value.to_bits() == METHOD_SITE_BY_NAME || value.to_bits() == METHOD_SITE_BY_NAME_DIRECT {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
     if value.to_bits() == crate::value::TAG_UNDEFINED {
-        if let Some(inherited) = function_receiver_inherited_get(recv_value, key) {
+        // Each read may have collected: re-read the rooted receiver and key.
+        let key = || {
+            (key_h.get_nanbox_u64() & crate::value::POINTER_MASK)
+                as *const crate::string::StringHeader
+        };
+        if let Some(inherited) = function_receiver_inherited_get(recv_h.get_nanbox_f64(), key()) {
             return inherited;
         }
-        // The field get may have collected: re-read the rooted receiver.
-        if let Some(inherited) = weak_receiver_inherited_get(recv_h.get_nanbox_f64(), key) {
+        if let Some(inherited) = weak_receiver_inherited_get(recv_h.get_nanbox_f64(), key()) {
             return inherited;
         }
     }
@@ -940,14 +945,18 @@ unsafe fn function_receiver_inherited_get(
     }
     // `js_object_get_prototype_of` answers `null` for a detached function, and
     // the closure's recorded static prototype otherwise.
-    let proto = crate::object::js_object_get_prototype_of(recv);
+    // It can build the function kind's intrinsic, and collect.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let recv = scope.root_nanbox_f64(recv);
+    let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(key as i64));
+    let proto = crate::object::js_object_get_prototype_of(recv.get_nanbox_f64());
     if proto.to_bits() == crate::value::TAG_NULL {
         return None;
     }
     Some(crate::proxy::js_reflect_get(
         proto,
-        crate::value::js_nanbox_string(key as i64),
-        recv,
+        key.get_nanbox_f64(),
+        recv.get_nanbox_f64(),
     ))
 }
 

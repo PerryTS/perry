@@ -401,29 +401,61 @@ pub(crate) fn closure_get_dynamic_prop_keyed(
     // must be readable through any closure (`fn.property`, `boundFn.property`,
     // `Function.indicator`).
     let receiver = f64::from_bits(crate::value::js_nanbox_pointer(ptr as i64).to_bits());
-    // An async or generator function's [[Prototype]] is its kind's intrinsic
-    // (`%AsyncFunction.prototype%`, ...), whose chain reaches
-    // `%Function.prototype%`: the read is that object's [[Get]].
-    let kind_body = unsafe { (*(ptr as *const ClosureHeader)).info.as_ref() }.is_some_and(|info| {
-        info.flags & (crate::closure::FN_ASYNC | crate::closure::FN_GENERATOR) != 0
-    });
-    if kind_body
-        && crate::object::reified_function_method_name(prop).is_none()
-        && function_prototype_fallback_target(ptr, prop).is_some()
-    {
-        if let Some(kind_proto) = crate::object::generator_function_proto_of(ptr) {
-            if crate::value::js_nanbox_get_pointer(kind_proto) as usize != 0 {
-                let key = crate::string::canonical_key(prop.as_bytes());
-                return crate::proxy::js_reflect_get(
-                    kind_proto,
-                    crate::value::js_nanbox_string(key as i64),
-                    receiver,
-                );
-            }
-        }
+    // An async or generator function's [[Prototype]] is its kind's intrinsic:
+    // the read is that object's [[Get]].
+    if kind_prototype_continues(ptr, prop) {
+        return kind_prototype_get(ptr, prop, receiver);
     }
     function_prototype_inherited_get(ptr, prop, receiver)
         .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
+}
+
+/// Does the read of `prop`, which `ptr`'s own lookup missed, continue at its
+/// body kind's intrinsic prototype (`%AsyncFunction.prototype%`,
+/// `%GeneratorFunction.prototype%`, `%AsyncGeneratorFunction.prototype%`)?
+/// The body's flags name the kind; whether a realm object is born yet never
+/// decides it. `prototype` continues for a body whose family lists none (an
+/// async one); a generator's is its own, made by the caller. `name`,
+/// `length`, `caller` and `arguments` are answered by the function arms.
+fn kind_prototype_continues(ptr: usize, prop: &str) -> bool {
+    // SAFETY: the caller proved `ptr` a live closure cell.
+    let flags = match unsafe { (*(ptr as *const ClosureHeader)).info.as_ref() } {
+        Some(info) => info.flags,
+        None => return false,
+    };
+    if flags & (crate::closure::FN_ASYNC | crate::closure::FN_GENERATOR) == 0 {
+        return false;
+    }
+    match prop {
+        "prototype" => {
+            flags & (crate::closure::FN_GENERATOR | crate::closure::FN_ASYNC_GENERATOR) == 0
+        }
+        "name" | "length" | "caller" | "arguments" => false,
+        _ => crate::object::reified_function_method_name(prop).is_none(),
+    }
+}
+
+/// `OrdinaryGet(prop, receiver)` on the kind intrinsic of `ptr`
+/// ([`kind_prototype_continues`]), building it on the program's first
+/// observation. The build allocates: the key is interned before it (`prop`
+/// may borrow a heap string) and the function, the key and the receiver are
+/// rooted across it. The answer is the whole read: nothing reads `ptr` or
+/// `prop` after it.
+#[cold]
+#[inline(never)]
+fn kind_prototype_get(ptr: usize, prop: &str, receiver: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(receiver);
+    let function = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(ptr as i64));
+    let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(
+        crate::string::canonical_key(prop.as_bytes()) as i64,
+    ));
+    let ptr = (function.get_nanbox_u64() & crate::value::POINTER_MASK) as usize;
+    let Some(kind_proto) = crate::object::generator_function_proto_of(ptr) else {
+        debug_assert!(false, "an async or generator body has a kind prototype");
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
+    };
+    crate::proxy::js_reflect_get(kind_proto, key.get_nanbox_f64(), receiver.get_nanbox_f64())
 }
 
 /// The [[Get]] of `prop` on a function whose own lookup missed and whose

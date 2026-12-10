@@ -258,14 +258,15 @@ pub(super) extern "C" fn ns_listener_count(
         return stream_listener_count_for_event(stream, event) as f64;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
+    let wanted = scope.root_nanbox_f64(listener);
     let stored = stored_listeners(stream, event);
     let stored = scope.root_nanbox_f64_slice(&stored);
-    let wanted = listener.to_bits();
     stored
         .iter()
         .filter(|handle| {
             let entry = handle.get_nanbox_f64();
-            entry.to_bits() == wanted || unwrap_listener(entry).to_bits() == wanted
+            entry.to_bits() == wanted.get_nanbox_u64()
+                || unwrap_listener(entry).to_bits() == wanted.get_nanbox_u64()
         })
         .count() as f64
 }
@@ -908,12 +909,17 @@ fn unwrap_listener(listener: f64) -> f64 {
     if !is_callable_value(listener) {
         return listener;
     }
-    // A function's own `listener` (a once wrapper's original); reading it
-    // allocates nothing.
-    let inner =
-        crate::closure::closure_get_dynamic_prop(super::raw_ptr_from_value(listener), "listener");
+    // A function's `listener` (a once wrapper's original). An own miss reads
+    // its prototype chain, which can run a getter or build a kind intrinsic
+    // and collect: the listener is rooted across the read.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let listener = scope.root_nanbox_f64(listener);
+    let inner = crate::closure::closure_get_dynamic_prop(
+        super::raw_ptr_from_value(listener.get_nanbox_f64()),
+        "listener",
+    );
     if is_undefined(inner) || inner.to_bits() == crate::value::TAG_NULL {
-        listener
+        listener.get_nanbox_f64()
     } else {
         inner
     }
@@ -1927,13 +1933,13 @@ fn stream_listeners_array_for_event(
     let mut values = Vec::with_capacity(stored.len());
     for handle in &stored {
         let listener = handle.get_nanbox_f64();
-        values.push(if raw {
+        // Rooted as it is read: the next read can collect.
+        values.push(scope.root_nanbox_f64(if raw {
             listener
         } else {
             unwrap_listener(listener)
-        });
+        }));
     }
-    let values = scope.root_nanbox_f64_slice(&values);
     // `js_array_alloc` reserves the capacity, so no push below allocates and
     // the rooted values stay current across the loop.
     let mut out = crate::array::js_array_alloc(values.len() as u32);

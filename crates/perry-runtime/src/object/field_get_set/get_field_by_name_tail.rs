@@ -223,10 +223,23 @@ pub(crate) fn get_field_by_name_object_tail(
                     }
                     return JSValue::undefined();
                 }
+                // The Get can run an inherited getter, or build a kind
+                // intrinsic, and collect: the function and the key that
+                // `name_str` borrows are rooted across it and reloaded.
+                let scope = crate::gc::RuntimeHandleScope::new();
+                let function = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj as i64));
+                let key_root = scope.root_nanbox_f64(crate::value::js_nanbox_string(key as i64));
                 let val = crate::closure::closure_get_dynamic_prop(obj as usize, name_str);
                 if val.to_bits() != crate::value::TAG_UNDEFINED {
                     return JSValue::from_bits(val.to_bits());
                 }
+                let obj =
+                    (function.get_nanbox_u64() & crate::value::POINTER_MASK) as *const ObjectHeader;
+                let key = (key_root.get_nanbox_u64() & crate::value::POINTER_MASK)
+                    as *const crate::StringHeader;
+                let Some(name_str) = crate::string::header_str_checked(key) else {
+                    return JSValue::undefined();
+                };
                 // Only a function on its intrinsic [[Prototype]] inherits this:
                 // a linked one's read above already answered from its chain.
                 if name_str == "constructor"
@@ -274,9 +287,6 @@ pub(crate) fn get_field_by_name_object_tail(
                 }
             }
             return JSValue::undefined();
-        }
-        if let Some(val) = closure_dynamic_prop_by_key(obj as usize, key) {
-            return JSValue::from_bits(val.to_bits());
         }
         // Symbols straddle two storage classes: fresh Symbol() values carry a
         // GC_TYPE_STRING header, while Symbol.for / well-known / Intl symbols
