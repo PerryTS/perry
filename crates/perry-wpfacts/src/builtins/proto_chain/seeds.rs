@@ -194,11 +194,18 @@ pub(crate) fn declared_proto(m: &mut Model, p: Tok) -> Result<Option<Tok>, ()> {
     let TokKind::NativeProto(n, _) = &m.toks[p as usize] else {
         return Err(());
     };
+    let is_proto = |e: &&perry_hir::realm_manifest::RealmEntry| {
+        e.kind == perry_hir::realm_manifest::RealmKind::Prototype
+    };
+    // An exact prototype name (`node:tty.WriteStream.prototype`,
+    // `process.stdio.<prototype>`) first, then a constructor's `.prototype`.
     let e = match n.starts_with('%') {
         true => members::realm_entry(n),
-        false => members::realm_entry(&format!("{n}.prototype")),
+        false => members::realm_entry(n)
+            .filter(is_proto)
+            .or_else(|| members::realm_entry(&format!("{n}.prototype"))),
     };
-    match e.filter(|e| e.kind == perry_hir::realm_manifest::RealmKind::Prototype) {
+    match e.filter(is_proto) {
         Some(e) => Ok(e.proto.map(|q| loads::realm_proto_tok(m, q))),
         None => Err(()),
     }

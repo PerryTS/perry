@@ -44,27 +44,37 @@ fn callable_closure_ptr(value: f64) -> usize {
     0
 }
 
-/// The fd a `write` call lands on, from its receiver: the stderr singleton is
-/// fd 2, the stdout singleton fd 1, and any other receiver (a derived stream,
-/// `Reflect.apply` with a foreign `this`) its own `fd` property when that is 1
-/// or 2, else fd 1.
+/// The fd of a process stream singleton receiver: stderr is fd 2, stdout
+/// fd 1. `None` for any other receiver.
+fn singleton_write_fd(this: f64) -> Option<i32> {
+    let bits = this.to_bits();
+    if !crate::value::JSValue::from_bits(bits).is_pointer() {
+        return None;
+    }
+    let ptr = (bits & crate::value::POINTER_MASK) as usize;
+    if STDERR_STREAM_SINGLETON.with(|slot| *slot.borrow() == ptr) {
+        return Some(2);
+    }
+    if STDOUT_STREAM_SINGLETON.with(|slot| *slot.borrow() == ptr) {
+        return Some(1);
+    }
+    None
+}
+
+/// The fd a `write` call lands on, from its receiver: a singleton's own fd,
+/// and for any other receiver (a derived stream, a Proxy, `Reflect.apply`
+/// with a foreign `this`) its `fd` property when that is 2, else fd 1. The
+/// `fd` read can run a getter.
 fn write_receiver_fd(this: f64) -> i32 {
+    if let Some(fd) = singleton_write_fd(this) {
+        return fd;
+    }
     let bits = this.to_bits();
     if !crate::value::JSValue::from_bits(bits).is_pointer() {
         return 1;
     }
-    let ptr = (bits & crate::value::POINTER_MASK) as usize;
-    if STDERR_STREAM_SINGLETON.with(|slot| *slot.borrow() == ptr) {
-        return 2;
-    }
-    if STDOUT_STREAM_SINGLETON.with(|slot| *slot.borrow() == ptr) {
-        return 1;
-    }
-    if crate::tty::heap_object_ptr(this).is_none() {
-        return 1;
-    }
     let fd = crate::object::js_object_get_field_by_name_f64(
-        ptr as *const crate::object::ObjectHeader,
+        (bits & crate::value::POINTER_MASK) as *const crate::object::ObjectHeader,
         string_key(b"fd"),
     );
     if fd == 2.0 {
@@ -72,6 +82,18 @@ fn write_receiver_fd(this: f64) -> i32 {
     } else {
         1
     }
+}
+
+/// Write `chunk` to `fd` (2 is stderr, anything else stdout) and schedule the
+/// optional completion callback, as every stream `write` does.
+pub(crate) fn write_chunk_to_fd(fd: i32, chunk: f64, arg2: f64, arg3: f64) -> f64 {
+    if fd == 2 {
+        with_write_bytes(chunk, arg2, write_stderr);
+    } else {
+        with_write_bytes(chunk, arg2, write_stdout);
+    }
+    schedule_write_callback(arg2, arg3);
+    f64::from_bits(crate::value::TAG_TRUE)
 }
 
 /// The `write` that `process.stdout` and `process.stderr` inherit (from
@@ -87,13 +109,23 @@ extern "C" fn process_stream_write_stub(
     arg2: f64,
     arg3: f64,
 ) -> f64 {
-    if write_receiver_fd(this.as_f64()) == 2 {
-        with_write_bytes(chunk, arg2, write_stderr);
-    } else {
-        with_write_bytes(chunk, arg2, write_stdout);
+    if let Some(fd) = singleton_write_fd(this.as_f64()) {
+        return write_chunk_to_fd(fd, chunk, arg2, arg3);
     }
-    schedule_write_callback(arg2, arg3);
-    f64::from_bits(crate::value::TAG_TRUE)
+    // The receiver's `fd` getter is user code that can move the arguments.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let (chunk, arg2, arg3) = (
+        scope.root_nanbox_f64(chunk),
+        scope.root_nanbox_f64(arg2),
+        scope.root_nanbox_f64(arg3),
+    );
+    let fd = write_receiver_fd(this.as_f64());
+    write_chunk_to_fd(
+        fd,
+        chunk.get_nanbox_f64(),
+        arg2.get_nanbox_f64(),
+        arg3.get_nanbox_f64(),
+    )
 }
 
 /// The shared `write` closure value, stored on the stdio and tty prototypes.
@@ -261,6 +293,9 @@ thread_local! {
     static STDIN_STREAM_SINGLETON: RefCell<usize> = const { RefCell::new(0) };
     static STDOUT_STREAM_SINGLETON: RefCell<usize> = const { RefCell::new(0) };
     static STDERR_STREAM_SINGLETON: RefCell<usize> = const { RefCell::new(0) };
+}
+
+crate::perry_thread_local! {
     static STDIO_PROTOTYPE: RefCell<usize> = const { RefCell::new(0) };
 }
 

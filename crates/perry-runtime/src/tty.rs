@@ -1020,6 +1020,17 @@ pub extern "C" fn js_tty_write_stream_new(fd: f64) -> f64 {
 
     validate_tty_write_fd(fd);
     ensure_tty_prototypes();
+    // The inherited `write` picks its fd from the process stream singletons,
+    // so a constructed stream carries its own `write` bound to its fd.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let write = crate::closure::js_closure_alloc(
+        crate::fn_info!(js_tty_write_stream_write, 3; with_declared(3)),
+        1,
+    );
+    crate::closure::js_closure_set_capture_f64(write, 0, fd);
+    crate::object::set_bound_native_closure_name(write, "write");
+    crate::object::set_builtin_closure_length(write as usize, 3);
+    let write = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(write as i64));
     let obj = crate::object::js_object_alloc_class_with_keys(
         CLASS_ID_TTY_WRITE_STREAM,
         0,
@@ -1027,9 +1038,23 @@ pub extern "C" fn js_tty_write_stream_new(fd: f64) -> f64 {
         std::ptr::null(),
         0,
     );
+    crate::object::js_object_set_field_by_name(obj, named_key(b"write"), write.get_nanbox_f64());
     add_write_stream_listener_fields(obj);
     refresh_write_stream_size(obj, fd as i32);
     ptr_value(obj)
+}
+
+/// `write` of a constructed `tty.WriteStream`: writes to the fd captured at
+/// construction.
+extern "C" fn js_tty_write_stream_write(
+    closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    chunk: f64,
+    arg2: f64,
+    arg3: f64,
+) -> f64 {
+    let fd = crate::closure::js_closure_get_capture_f64(closure, 0) as i32;
+    crate::os::write_chunk_to_fd(fd, chunk, arg2, arg3)
 }
 
 pub(crate) fn is_tty_stream_instance(value: f64, class_name: &str) -> bool {
