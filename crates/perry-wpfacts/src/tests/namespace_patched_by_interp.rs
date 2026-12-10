@@ -6,6 +6,13 @@
 use super::*;
 
 fn solve(src: &str, dynamic_code: bool) -> ProgramFacts {
+    solve_linked(src, dynamic_code, false)
+}
+
+/// `linked`: the interpreter is linked (`dynamic_code_reach.globals`) with no
+/// eval site, so interpreted code becomes reachable only once the solve finds
+/// a call of unknown code.
+fn solve_linked(src: &str, dynamic_code: bool, linked: bool) -> ProgramFacts {
     let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
     let mut set = perry_hir::PatchedBuiltins::new();
     perry_hir::scan_patched_builtins(&ast, &mut set);
@@ -16,6 +23,10 @@ fn solve(src: &str, dynamic_code: bool) -> ProgramFacts {
     let hir = hir.expect("lowers");
     let cfg = FactsConfig {
         namespace_pairs: true,
+        dynamic_code_reach: perry_hir::dynamic_code::DynamicCodeReach {
+            globals: linked,
+            ..Default::default()
+        },
         dynamic_code: dynamic_code.then(|| "E14 test: eval reached as a value".into()),
         ..Default::default()
     };
@@ -103,6 +114,29 @@ fn result_is_top(call: &str, with_interp: bool) -> bool {
     );
     let pf = solve(&src, with_interp);
     field(tmpl(&pf, "C"), "n").kind.top
+}
+
+/// A call of unknown code after the pair call makes interpreted code
+/// reachable (`top_calls`) without any interpreter site: the queued pair call
+/// then gets its unknown result.
+#[test]
+fn a_later_call_of_unknown_code_makes_a_solved_pair_result_unknown() {
+    let body = |tail: &str| {
+        format!(
+            "declare function unknown(): any;
+            class C {{ n: any; constructor() {{ this.n = 0; }} }}
+            const c = new C();
+            c.n = JSON.stringify({{}});
+            {tail}
+            console.log(c.n);"
+        )
+    };
+    let field_top = |src: String| {
+        let pf = solve_linked(&src, false, true);
+        field(tmpl(&pf, "C"), "n").kind.top
+    };
+    assert!(field_top(body("unknown()();")));
+    assert!(!field_top(body("")));
 }
 
 #[test]

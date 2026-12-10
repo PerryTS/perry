@@ -8,6 +8,7 @@ pub fn set_dyn_eval(m: &mut Model, why: &str) {
     interpreted_code_runs(m);
     if m.dyn_eval.is_none() {
         m.dyn_eval = Some(why.to_string());
+        drain_ns_pair_replay(m);
         // Interpreted code may call async_hooks.createHook itself.
         async_hook_may_run(m, why);
         m.rel(|| format!("dyneval {}", why.replace(' ', "\\s")));
@@ -59,6 +60,18 @@ pub(crate) fn interp_replaced_pair_call(m: &mut Model, call: CallId) {
     });
 }
 
+/// Gives the queued namespace-pair calls (`Model::ns_pair_replay`) their
+/// unknown result once `Model::interp_reachable` holds. Every transition
+/// that can make it hold calls this: the interpreter running, `dyn_eval`
+/// being set, and a call of ⊤ (`top_calls`).
+pub(crate) fn drain_ns_pair_replay(m: &mut Model) {
+    if m.interp_reachable() {
+        for call in std::mem::take(&mut m.ns_pair_replay) {
+            interp_replaced_pair_call(m, call);
+        }
+    }
+}
+
 /// DECISIONS 235: interpreted code may run, from a real eval-like source
 /// site or a solved call or construct that may be the Function constructor
 /// (a ⊤ callee, the constructor token, the constructor given to unknown
@@ -70,9 +83,7 @@ pub fn interpreted_code_runs(m: &mut Model) {
         return;
     }
     m.interp_runs = true;
-    for call in std::mem::take(&mut m.ns_pair_replay) {
-        interp_replaced_pair_call(m, call);
-    }
+    drain_ns_pair_replay(m);
     // It holds the global object (`Function('return this')()`, `this` of
     // indirect eval) and gives it to compiled code as ⊤: a store into ⊤ may
     // write any global and any built-in object (`global_in_top`).

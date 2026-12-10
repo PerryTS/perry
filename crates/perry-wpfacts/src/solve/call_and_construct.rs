@@ -429,6 +429,7 @@ impl Model {
         self.zs_call_args(call);
         if t == TOP {
             self.top_calls += 1;
+            crate::builtins::drain_ns_pair_replay(self);
         }
         let foreign = self.foreign_calls.contains(&call) || (t == TOP && self.foreign_fn_value);
         let r = if foreign && t == TOP && self.diagnostic.is_some() {

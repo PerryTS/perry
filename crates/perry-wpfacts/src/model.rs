@@ -2683,8 +2683,10 @@ pub struct Model {
     /// Namespace-pair calls whose result waits for interpreted code to run.
     pub ns_pair_replay: Vec<CallId>,
     /// Runs of a realm accessor's loop-prone steps (`realm_accessor_run`):
-    /// (lone setter argument, `this` node, receiver token).
-    pub realm_accessor_done: crate::pts::FxHashSet<(Option<NodeId>, Option<NodeId>, Option<Tok>)>,
+    /// (lone setter argument, `this` node, receiver token, the call when it
+    /// has no `this` node).
+    pub realm_accessor_done:
+        crate::pts::FxHashSet<(Option<NodeId>, Option<NodeId>, Option<Tok>, Option<CallId>)>,
     pub chain_done: crate::pts::FxHashSet<(NodeId, Tok, Key, ChainAct)>,
     /// (value node, `ProtoNode`) pairs a `ProtoGiven` watches.
     pub given_proto: crate::pts::FxHashSet<(NodeId, NodeId)>,
