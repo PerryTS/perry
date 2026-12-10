@@ -1144,6 +1144,8 @@ fn cold_arm_helpers_follow_the_cold_path_switch() {
         "js_gc_loop_safepoint",
         "perry_array_read_cold_shared",
         "js_array_note_numeric_write_value",
+        "js_array_live_head",
+        "js_array_forwarded_head",
     ] {
         assert!(is_cold_helper(name, true), "{name}");
         assert!(!is_cold_helper(name, false), "{name} with the switch off");

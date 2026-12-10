@@ -1,0 +1,46 @@
+//! Test-only probes of this agent's shape table.
+
+use super::{LayoutWord, ShapeDescriptor};
+
+/// Whether a previously published ShapeId no longer names a live record in
+/// this agent's shape table. ShapeIds are never reused: a retired receiver
+/// cannot compete with a live one in a read cache.
+/// Miss paths only; hit paths validate their existing shape/holder/lane facts.
+pub(crate) fn shape_is_retired(shape_id: LayoutWord) -> bool {
+    // A test may retain a scalar after its owner dies. Inspect the identity
+    // directory census; never dereference that retired Region address.
+    let mut found = false;
+    crate::state::state()
+        .shapes
+        .slab()
+        .for_each_handle(|word, _| {
+            found |= word == shape_id;
+        });
+    !found
+}
+
+/// Test-only: a word a test kept after its owner died. Production holders are
+/// carriers (never retired while named), so only tests may ask this question.
+pub(crate) fn test_descriptor_for_retained_word(shape_id: LayoutWord) -> Option<ShapeDescriptor> {
+    if shape_is_retired(shape_id) {
+        None
+    } else {
+        super::shape_descriptor_for_word(shape_id)
+    }
+}
+
+pub(crate) fn test_worker_seed_len() -> usize {
+    super::shapes_worker_seed::worker_shape_seed().test_len()
+}
+pub(crate) fn test_row_committed(word: u32) -> bool {
+    crate::state::state()
+        .shapes
+        .slab()
+        .region_row_committed(crate::codegen_abi::LayoutWord(word).row().0 as usize)
+}
+pub(crate) fn test_region_rows_per_page() -> usize {
+    crate::state::state().shapes.slab().region_rows_per_page()
+}
+pub(crate) fn test_record_count() -> usize {
+    crate::state::state().shapes.slab().len()
+}

@@ -29,17 +29,18 @@ A collection can take one of three paths:
    as well as nursery garbage.
 
 **Block-granular reclamation in the full sweep.** A synchronous full sweep
-reclaims an arena block without entering it when the cycle's exact pointer
-census shows that the trace reached no object in the block and that no object
-in it owes per-object sweep work — no finalizer, no pinned, forwarded or
-already-marked header, and no address-keyed side-table entry that the full
-trace's dead-owner prune does not already drop. The block cleanup then resets
+reclaims an arena block without entering it when the block's in-band mark
+bitmap is clear (the trace reached no object in it) and its block word says no
+object in it owes per-object sweep work: no type with a finalize hook was born
+into it, and nothing in it was pinned or became a forwarding stub. The
+address-keyed side-table entries of a dead object are already dropped by the
+full trace's dead-owner prune. The block cleanup then resets
 or releases the block exactly as it would after walking it. Budgeted fulls,
 minors, the recent general-block window and the longlived arena keep the
 per-object walk. `PERRY_GC_DIAG=1` reports the reclaimed blocks, objects and
 bytes on each sweep's `[gc] blocks:` line.
-<!-- gc-symbol: a_dead_block_of_plain_objects_is_reclaimed_without_visiting_it in crates/perry-runtime/src/gc/tests/block_skip.rs -->
-<!-- gc-symbol: a_live_neighbour_keeps_its_block_on_the_per_object_path in crates/perry-runtime/src/gc/tests/block_skip.rs -->
+<!-- gc-symbol: a_wholly_dead_block_is_reclaimed_without_visiting_its_objects in crates/perry-runtime/src/gc/tests/dead_block_reclaim.rs -->
+<!-- gc-symbol: a_dead_block_with_an_object_owing_sweep_work_is_still_visited in crates/perry-runtime/src/gc/tests/dead_block_reclaim.rs -->
 
 **The allocation-point trigger check.** `gc_check_trigger` runs on every
 `gc_malloc` and every arena block fill, and nearly always finds nothing due. An
@@ -78,11 +79,11 @@ bound come from the same predicate; a leaf birth invalidates that bound.
 **Per-live-object cost of a synchronous full.** Three parts of a full scale
 with the live set, and each has a cheaper exact form:
 
-- *Membership.* The census answers "is this address an arena object start?"
-  from one object-start bitmap per censused block (one bit per 8-byte
-  alignment unit, allocated in 8 KiB chunks; oversized blocks keep a sorted
-  start list). A traced pointer field costs a search over the block fences and
-  one bit test.
+- *Membership.* No heap census answers "is this address an arena object
+  start?". A conservative word resolves by parsing only the arena block it
+  lands in, and an arena object's mark is a bit of its block's in-band bitmap
+  (one bit per 8-byte granule, found by address arithmetic).
+<!-- gc-symbol: conservative_resolution_matches_an_independent_arena_walk in crates/perry-runtime/src/gc/tests/conservative_resolve.rs -->
 - *Remembered-set rebuild.* Full mark drains record live old parents' strong
   old→young and old→malloc slots through the same descriptor visit that marks
   their children. The cycle buffers these entries until the remembered-set
@@ -95,7 +96,6 @@ with the live set, and each has a cheaper exact form:
 - *Sweep page accounting.* Consecutive single-page old objects are summed and
   applied to their page's metadata once, before any page-index flush that
   could zero it.
-<!-- gc-symbol: start_bitmap_membership_and_floors_match_an_independent_arena_walk in crates/perry-runtime/src/gc/tests/start_bitmap.rs -->
 <!-- gc-symbol: full_sweep_page_accounting_matches_the_planted_liveness in crates/perry-runtime/src/gc/tests/sweep_page_tally.rs -->
 
 **The post-minor coverage restore is bounded by the dirty pages.** After a
@@ -109,8 +109,8 @@ parent's body and malloc parents are owner qualified and keep the whole-owner
 walk. `PERRY_GC_RESTORE_DIRTY_PAGES=0` selects the whole-owner walk for every
 parent, and `=verify` runs both and aborts if the whole-owner walk finds an
 entry the bounded one did not restore (test and debug builds always do).
-<!-- gc-symbol: the_bounded_restore_rebuilds_the_pages_the_whole_owner_restore_rebuilds in crates/perry-runtime/src/gc/tests/restore_walk.rs -->
-<!-- gc-symbol: the_witness_reports_an_unbarriered_edge in crates/perry-runtime/src/gc/tests/restore_walk.rs -->
+<!-- gc-symbol: the_bounded_walk_visits_only_slots_on_dirty_pages in crates/perry-runtime/src/gc/tests/restore_walk.rs -->
+<!-- gc-symbol: young_children_of_a_multi_page_old_array_survive_copying_minors in crates/perry-runtime/src/gc/tests/restore_walk.rs -->
 
 **Promoted-cohort fulls.** Old-reclaim pacing credits every promotion to its
 growth baseline, so old-gen garbage that a minor promoted and that died after
@@ -126,30 +126,23 @@ promotion, with an empty young generation; it is not an arm of the old-reclaim
 growth predicate. A cohort full that reclaims less than half its cohort
 doubles the bound (at most three times) and a productive one restores it, so a
 heap whose promoted data stays live pays a logarithmic number of such fulls.
-When the minor's promotion can reach the bound, its promotion walk records
-each promoted block's census facts, and the full started at the same
-safepoint adopts them instead of walking those blocks again. `PERRY_GC_DIAG=1`
+`PERRY_GC_DIAG=1`
 prints `promoted_since_full=`/`cohort_bound=` on `[gc-trigger]` lines and a
 `[gc-promoted-cohort]` line per cohort full.
 <!-- gc-symbol: a_cohort_full_after_a_promotion_reclaims_the_promoted_object_that_died in crates/perry-runtime/src/gc/tests/promoted_cohort.rs -->
 <!-- gc-symbol: a_retaining_promotion_schedule_pays_a_bounded_number_of_futile_cohort_fulls in crates/perry-runtime/src/gc/tests/promoted_cohort.rs -->
-<!-- gc-symbol: a_cohort_full_adopts_the_promotion_census_and_collects_exactly in crates/perry-runtime/src/gc/tests/adopt_census.rs -->
 
-**One pass per block in a synchronous full.** An unbudgeted census and an
-unbudgeted sweep parse each arena block themselves instead of calling the
-object cursor once per object, with the block's constants hoisted; both are
-compared with the per-object walk in tests. The hole-list rebuild skips a live
-old block the census proved free of invalidated headers. A full no longer
+**One pass per block in a synchronous full.** An unbudgeted sweep parses each
+arena block itself instead of calling the object cursor once per object, with
+the block's constants hoisted; it is compared with the per-object walk in
+tests. The hole-list rebuild walks live old blocks only. A full no longer
 expands promoted page runs up front: a page's run is expanded only right before
 the sweep invalidates a dead header on it. The mark reads its proxy and
-weak-holder facts once per object, finds a pointer's census block through a
-direct-mapped 1 MiB window index, and marks a pointer-free object that is not a
+weak-holder facts once per object and marks a pointer-free object that is not a
 forwarding stub without queueing it.
-<!-- gc-symbol: the_whole_block_census_records_exactly_what_the_per_object_census_records in crates/perry-runtime/src/gc/tests/census_whole_block.rs -->
 <!-- gc-symbol: the_whole_block_sweep_matches_the_per_object_sweep in crates/perry-runtime/src/gc/tests/sweep_whole_block.rs -->
-<!-- gc-symbol: a_hole_in_a_live_block_reaches_the_free_list_and_hole_free_blocks_are_not_parsed in crates/perry-runtime/src/gc/tests/sweep_hole_rebuild.rs -->
+<!-- gc-symbol: a_hole_in_a_live_block_reaches_the_free_list in crates/perry-runtime/src/gc/tests/sweep_hole_rebuild.rs -->
 <!-- gc-symbol: a_dead_object_on_a_described_page_leaves_the_page_accounting_exact in crates/perry-runtime/src/gc/tests/sweep_described_runs.rs -->
-<!-- gc-symbol: the_block_window_index_answers_exactly_like_the_fence_search in crates/perry-runtime/src/gc/tests/census_block_windows.rs -->
 <!-- gc-symbol: unqueued_leaf_marks_keep_leaves_and_a_forwarded_leaf_still_hops in crates/perry-runtime/src/gc/tests/leaf_marks.rs -->
 <!-- gc-symbol: a_full_skips_a_weak_holders_weak_slot_through_the_per_object_fact in crates/perry-runtime/src/gc/tests/mark_slot_hoists.rs -->
 
@@ -229,8 +222,8 @@ where the trace itself is skipped and every object on the block is registered as
 live. Two budgets bound the retained garbage that costs: a running cap on
 promoted dead bytes
 <!-- gc-fact: PROMOTED_DEAD_BUDGET_BYTES = 32 * 1024 * 1024 in crates/perry-runtime/src/gc/promote_in_place.rs -->
-and an untraced-promotion floor
-<!-- gc-fact: UNTRACED_PROMOTION_FLOOR_BYTES = 128 * 1024 * 1024 in crates/perry-runtime/src/gc/promote_in_place.rs -->
+and an untraced-promotion budget
+<!-- gc-fact: UNTRACED_PROMOTION_BUDGET_BYTES = 128 * 1024 * 1024 in crates/perry-runtime/src/gc/promote_in_place.rs -->
 that forces a measuring cycle before the assumption can run away. A full
 collection resets both. `PERRY_GC_PROMOTE_IN_PLACE=0` reverts to
 object-by-object evacuation, and the knobs that exist to make objects *move*

@@ -479,6 +479,7 @@ mod tests {
             }),
             args: vec![],
             byte_offset: 0,
+            callee_text: None,
         };
         assert_eq!(
             providers_of(vec![file]).contains(&HTTP_CLIENT),

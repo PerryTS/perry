@@ -337,15 +337,19 @@ pub extern "C" fn js_array_concat_variadic(
             return out;
         }
     }
+    // Spreading can run getters that collect: root the arguments before the
+    // first append and read them back from the roots.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let arg_handles = if args_ptr.is_null() || count <= 0 {
+        Vec::new()
+    } else {
+        scope.root_nanbox_f64_slice(unsafe { std::slice::from_raw_parts(args_ptr, count as usize) })
+    };
     // The receiver itself is always spread (it's the array on which `.concat`
     // was invoked). Materialize a clone to read its elements safely.
-    let result = append_spread_array(result, recv as *const ArrayHeader);
-    let mut result = result;
-    if !args_ptr.is_null() && count > 0 {
-        for i in 0..count as usize {
-            let value = unsafe { *args_ptr.add(i) };
-            result = append_concat_arg(result, value);
-        }
+    let mut result = append_spread_array(result, recv as *const ArrayHeader);
+    for handle in &arg_handles {
+        result = append_concat_arg(result, handle.get_nanbox_f64());
     }
     result
 }
@@ -440,10 +444,15 @@ pub(crate) fn append_concat_arg(result: *mut ArrayHeader, value: f64) -> *mut Ar
         // Primitive (number / bool / undefined / null / string-by-tag): one element.
         return js_array_push_f64(result, value);
     }
-    let raw_addr = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
-
-    // Is the spreadable flag explicitly set?
-    let spreadable = read_concat_spreadable(value);
+    // The `@@isConcatSpreadable` getter and the array-like reads below run
+    // user code that can collect: the result and the value live in handles.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let result_h = scope.root_raw_mut_ptr(result);
+    let value_h = scope.root_nanbox_f64(value);
+    let (spreadable, result) =
+        result_h.across_mut::<ArrayHeader, _>(|| read_concat_spreadable(value));
+    let value = value_h.get_nanbox_f64();
+    let raw_addr = (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
 
     // `class X extends Array` — the instance is object-backed, so the dense
     // `ArrayHeader` spread below would misread it. `js_array_is_array` reports
@@ -453,7 +462,8 @@ pub(crate) fn append_concat_arg(result: *mut ArrayHeader, value: f64) -> *mut Ar
         if spreadable == Some(false) {
             return js_array_push_f64(result, value);
         }
-        let snap = crate::array::array_subclass_dense_snapshot(value);
+        let (snap, result) = result_h
+            .across_mut::<ArrayHeader, _>(|| crate::array::array_subclass_dense_snapshot(value));
         let snap_ptr = (snap.to_bits() & 0x0000_FFFF_FFFF_FFFF) as *const ArrayHeader;
         return append_spread_array(result, snap_ptr);
     }
@@ -488,9 +498,9 @@ pub(crate) fn append_concat_arg(result: *mut ArrayHeader, value: f64) -> *mut Ar
     }
     // Non-array object explicitly marked spreadable → spread as array-like.
     if spreadable == Some(true) {
-        let arr = unsafe {
+        let (arr, result) = result_h.across_mut::<ArrayHeader, _>(|| unsafe {
             super::js_array_from_arraylike(raw_addr as *const crate::object::ObjectHeader)
-        };
+        });
         return append_spread_array(result, arr as *const ArrayHeader);
     }
     // Everything else (plain object, function, etc.) is a single element.

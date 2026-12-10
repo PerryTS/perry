@@ -210,15 +210,18 @@ fn entry_receiver_slot(body: &str) -> (String, String) {
     let value = conv.split('=').next().unwrap().trim().to_string();
     // The store is either `store double %v, ptr %slot` or, once the
     // root-lowering pass rewrote the slot, the same value through its
-    // `bitcast` / `inttoptr` pair into `store ptr addrspace(1) %s, ptr %slot`.
+    // `bitcast` / root box pair into `store ptr addrspace(1) %s, ptr %slot`.
     let mut names = vec![value.clone()];
     for l in body.lines() {
         let l = l.trim();
         let Some((lhs, rhs)) = l.split_once(" = ") else {
             continue;
         };
-        if (rhs.starts_with("bitcast ") || rhs.starts_with("inttoptr "))
-            && names.iter().any(|n| rhs.contains(&format!(" {n} to ")))
+        let boxed = crate::function::root_box_operand(rhs)
+            .is_some_and(|b| names.iter().any(|n| AsRef::<str>::as_ref(n) == b));
+        if boxed
+            || (rhs.starts_with("bitcast ") || rhs.starts_with("inttoptr "))
+                && names.iter().any(|n| rhs.contains(&format!(" {n} to ")))
         {
             names.push(lhs.trim().to_string());
         }

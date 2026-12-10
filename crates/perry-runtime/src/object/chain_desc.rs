@@ -78,8 +78,12 @@ pub(crate) struct ChainEntry {
     pub(crate) holder: *mut ChainNode,
     pub(crate) loc: u32,
     pub(crate) hash32: u32,
-    /// The holder's one-load slot for a data hit (`NO_LOAD` = read through
-    /// the holder's record), derived from the holder's key index at build.
+    /// The holder's load word for a data hit, derived from the holder's key
+    /// index at build: an inline slot number (one load), else a word with
+    /// `SPILL_LOAD` (bit 31) set: a spilled key's spill field index with the
+    /// bit, or `NO_LOAD` (all ones) = read through the holder's record. Read
+    /// it with `hit_value`; never use it as a slot number without testing
+    /// bit 31.
     pub(crate) load: u32,
     pub(crate) act: u8,
     /// The holder's key is an enumerable string key (for-in visible), read

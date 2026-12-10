@@ -159,6 +159,14 @@ pub(crate) fn seal_namespaces(global: *mut ObjectHeader) {
             let Some(bits) = global_data_binding(global, name) else {
                 continue;
             };
+            // An unborn lazy constructor's holder is sealed by its birth.
+            let addr = (bits & crate::value::POINTER_MASK) as usize;
+            if bits & !crate::value::POINTER_MASK == crate::value::POINTER_TAG
+                && crate::closure::is_closure_ptr(addr)
+                && super::global_this::is_unborn_lazy_constructor(addr)
+            {
+                continue;
+            }
             seal_namespace(i, bits);
         }
         super::builtin_proto::seal_object_family(global, GLOBAL_FAMILY);

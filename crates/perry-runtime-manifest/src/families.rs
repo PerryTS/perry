@@ -965,7 +965,10 @@ mod tests {
         assert_eq!(of("BigInt.asUintN.length") & family_bit("typedarray"), 0);
         assert_eq!(of("BigInt.prototype.toString"), family_bit("bigint"));
         assert_ne!(of("process.stdin.on") & family_bit("typedarray"), 0);
-        assert_eq!(of("process.stdout.write") & family_bit("typedarray"), 0);
+        assert_eq!(
+            of("process.stdio.<prototype>.write") & family_bit("typedarray"),
+            0
+        );
         assert_eq!(entry_families("NoSuchHolder.x"), None);
         assert_eq!(entry_families("node:no-such-module.x"), None);
         assert_eq!(entry_root("Buffer[\"@@species\"].<get>"), "Buffer");

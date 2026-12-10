@@ -637,6 +637,7 @@ pub(super) fn compile_module_entry(
                 std::env::var("PERRY_ENTRY_SYMBOL").unwrap_or_else(|_| "main".to_string());
             llmod.define_function(&entry_name, I32, vec![])
         };
+        main.startup = true;
         main.add_pre_return_void_call("js_typed_feedback_maybe_dump_trace");
         let _ = main.create_block("entry");
         if has_native_staticlib_anchor {

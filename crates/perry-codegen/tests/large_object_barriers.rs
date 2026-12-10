@@ -311,8 +311,10 @@ fn large_array_literal_direct_stores_emit_precise_slot_barriers() {
         .find("call void @js_write_barrier_slot")
         .expect("large literal stores must remember old-born parent slots");
 
+    // The barrier runs before the store (snapshot-at-the-beginning: it reads
+    // the word the store drops), the layout note after it.
+    assert!(barrier_pos < store_pos);
     assert!(store_pos < layout_pos);
-    assert!(layout_pos < barrier_pos);
     assert!(
         literal_ir
             .matches("call void @js_write_barrier_slot")

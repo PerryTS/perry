@@ -550,6 +550,9 @@ pub(super) struct MarkInvariantVerifyStats {
     pub(super) checked_marked_objects: usize,
     pub(super) checked_edges: usize,
     pub(super) missing_edges: usize,
+    /// Unmarked children the verified cycle does not reclaim (old objects
+    /// under a copied minor): live edges, counted so the report shows them.
+    pub(super) unreclaimed_children: usize,
     pub(super) first_missing: Option<MarkInvariantMissingEdge>,
 }
 
@@ -581,9 +584,25 @@ pub(super) fn panic_mark_invariant_verifier_failed(stats: MarkInvariantVerifySta
     );
 }
 
+#[cfg(test)]
 pub(super) unsafe fn verify_marked_object_child_marks(
     stats: &mut MarkInvariantVerifyStats,
     header: *mut GcHeader,
+) {
+    verify_marked_object_child_marks_reclaimed_by(stats, header, |_| true);
+}
+
+/// [`verify_marked_object_child_marks`] for a cycle that reclaims only part
+/// of the heap: an unmarked child counts as missing only when `reclaims(child)`
+/// says this cycle frees unmarked objects where the child lives. A copied
+/// minor marks the young, longlived and malloc objects it reaches and never
+/// marks or frees an old one (`CopyingNurseryCollector::mark_classified`), so a
+/// survivor naming an old object is a live edge to a live object there, not a
+/// child about to be swept.
+pub(super) unsafe fn verify_marked_object_child_marks_reclaimed_by(
+    stats: &mut MarkInvariantVerifyStats,
+    header: *mut GcHeader,
+    reclaims: impl Fn(usize) -> bool,
 ) {
     if header.is_null() {
         return;
@@ -606,8 +625,13 @@ pub(super) unsafe fn verify_marked_object_child_marks(
             return;
         };
         stats.checked_edges = stats.checked_edges.saturating_add(1);
-        if !crate::gc::mark_state::is_marked_or_pinned(child_header) {
+        if crate::gc::mark_state::is_marked_or_pinned(child_header) {
+            return;
+        }
+        if reclaims(child) {
             stats.record_missing(parent, slot.slot as usize, child);
+        } else {
+            stats.unreclaimed_children = stats.unreclaimed_children.saturating_add(1);
         }
     });
 }
@@ -903,23 +927,35 @@ pub(super) fn verify_marked_heap_no_unmarked_children() -> MarkInvariantVerifySt
     stats
 }
 
-/// Non-fatal mark-invariant probe (`PERRY_GC_VERIFY_MARK`): walks the marked
-/// heap and, instead of panicking, logs the first marked→UNMARKED-child edge
-/// with parent/child obj_types. Lets the bundle be driven to reproduce a
-/// swept-live-child (freed Map value) without aborting. Diagnostic only.
-pub(super) fn verify_marked_heap_report_nonfatal(phase: &str) {
+/// The marked heap (arena, image cells, malloc) checked for unmarked children
+/// the cycle would reclaim; the walk behind the `PERRY_GC_VERIFY_MARK` report.
+pub(super) fn verify_marked_heap_stats(
+    reclaims: &dyn Fn(usize) -> bool,
+) -> MarkInvariantVerifyStats {
     let mut stats = MarkInvariantVerifyStats::default();
     crate::arena::arena_walk_objects(|hp| unsafe {
-        verify_marked_object_child_marks(&mut stats, hp as *mut GcHeader);
+        verify_marked_object_child_marks_reclaimed_by(&mut stats, hp as *mut GcHeader, reclaims);
     });
     super::image_cells::for_each_image_cell(|header| unsafe {
         verify_image_cell_child_marks(&mut stats, header);
     });
     for header in malloc_headers_for_verification() {
         unsafe {
-            verify_marked_object_child_marks(&mut stats, header);
+            verify_marked_object_child_marks_reclaimed_by(&mut stats, header, reclaims);
         }
     }
+    stats
+}
+
+/// Non-fatal mark-invariant probe (`PERRY_GC_VERIFY_MARK`): walks the marked
+/// heap and, instead of panicking, logs the first marked→UNMARKED-child edge
+/// with parent/child obj_types. Lets the bundle be driven to reproduce a
+/// swept-live-child (freed Map value) without aborting. Diagnostic only.
+///
+/// `reclaims` names the children the cycle frees when unmarked (see
+/// [`verify_marked_object_child_marks_reclaimed_by`]).
+pub(super) fn verify_marked_heap_report_nonfatal(phase: &str, reclaims: impl Fn(usize) -> bool) {
+    let stats = verify_marked_heap_stats(&reclaims);
     let tn = |t: u8| gc_type_info(t).map_or("?", |i| i.name);
     if let Some(m) = stats.first_missing {
         let (ptype, ctype) = unsafe {
@@ -928,11 +964,12 @@ pub(super) fn verify_marked_heap_report_nonfatal(phase: &str) {
             ((*ph).obj_type, (*ch).obj_type)
         };
         eprintln!(
-            "[gc-mark-verify:{}] marked->UNMARKED edges={} checked_marked={} checked_edges={} | first parent=0x{:x} ptype={}({}) slot=0x{:x} child=0x{:x} ctype={}({})",
+            "[gc-mark-verify:{}] marked->UNMARKED edges={} checked_marked={} checked_edges={} unreclaimed_children={} | first parent=0x{:x} ptype={}({}) slot=0x{:x} child=0x{:x} ctype={}({})",
             phase,
             stats.missing_edges,
             stats.checked_marked_objects,
             stats.checked_edges,
+            stats.unreclaimed_children,
             m.parent,
             tn(ptype),
             ptype,
@@ -943,8 +980,8 @@ pub(super) fn verify_marked_heap_report_nonfatal(phase: &str) {
         );
     } else {
         eprintln!(
-            "[gc-mark-verify:{}] OK (no marked->unmarked) checked_marked={} checked_edges={}",
-            phase, stats.checked_marked_objects, stats.checked_edges,
+            "[gc-mark-verify:{}] OK (no marked->unmarked) checked_marked={} checked_edges={} unreclaimed_children={}",
+            phase, stats.checked_marked_objects, stats.checked_edges, stats.unreclaimed_children,
         );
     }
 }

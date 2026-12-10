@@ -87,6 +87,11 @@ pub(super) enum StemKind {
     /// value-gated bookkeeping (`<stem>.gc_bookkeeping`) containing the
     /// generation-gated barrier.
     PointerTestedStore,
+    /// `emit_jsvalue_slot_store_pointer_tested_known` with `value_is_heap_pointer`:
+    /// the value is a pointer by construction, so `<stem>.gc_bookkeeping` is
+    /// entered by an unconditional `br` (no value test, no `satb_numeric` arm)
+    /// and holds the generation-gated barrier.
+    PointerKnownStore,
     /// `put_value_store_ic::emit_static_store_ic_bookkeeping`: value-gated
     /// (`<stem>.gc_bookkeeping`, plus the `satb_numeric`/`satb_scalar` marking
     /// arm) ONE call of
@@ -111,6 +116,7 @@ pub(super) const VERIFIED_BARRIER_STEMS: &[(&str, StemKind)] = &[
     ("idxset.runtime_key", StemKind::ValueAndGenerationTested),
     ("frame_slot", StemKind::ValueAndGenerationTested),
     ("family_set", StemKind::PointerTestedStore),
+    ("heal_field", StemKind::PointerKnownStore),
     ("l2i", StemKind::ObligationsCall),
     ("l2b", StemKind::ObligationsCall),
     ("l2s", StemKind::ObligationsCall),
@@ -754,6 +760,72 @@ fn verify_stem_function(ir: &str, stem: &str, kind: StemKind) -> Result<(), Stri
     }
     match kind {
         StemKind::GenerationTested | StemKind::ObligationsCall => {}
+        StemKind::PointerKnownStore => {
+            let book = all_numbered_labels(ir, &format!("{stem}.gc_bookkeeping."));
+            if book.len() != barrier_labels.len() {
+                return Err(format!(
+                    "{stem}: {} barrier instance(s) but {} bookkeeping instance(s)",
+                    barrier_labels.len(),
+                    book.len()
+                ));
+            }
+            if !all_numbered_labels(ir, &format!("{stem}.satb_numeric.")).is_empty() {
+                return Err(format!(
+                    "{stem}: a pointer-known store must have no `satb_numeric` arm"
+                ));
+            }
+            let is_barrier = |t: &str| barrier_labels.iter().any(|b| t == format!("%{b}"));
+            for label in &book {
+                // The absence of a value test is asserted: every entry is an
+                // unconditional `br label`, never a `br i1`.
+                let preds = predecessors(ir, label);
+                if preds.is_empty() || !branches_into_exact(ir, label).is_empty() {
+                    return Err(format!(
+                        "{stem}: %{label} must be entered only by an unconditional `br label`"
+                    ));
+                }
+                for pred in &preds {
+                    let term = terminator_of(ir, pred).unwrap_or_default();
+                    if term != format!("br label %{label}") {
+                        return Err(format!(
+                            "{stem}: %{label} is entered by `{term}` in %{pred}, not an \
+                             unconditional `br label`"
+                        ));
+                    }
+                }
+                let term = terminator_of(ir, label).unwrap_or_default();
+                let into = operand(&term, 1).unwrap_or_default();
+                if !term.starts_with("br i1 ") || !is_barrier(&into) {
+                    return Err(format!(
+                        "{stem}: the pointer arm %{label} must end in the gate into \
+                         the barrier, got `{term}`"
+                    ));
+                }
+                let cond = live_branch_condition(&term)?;
+                let body = block_body_exact(ir, label).unwrap_or_default();
+                check_generation_predicate(&body, &cond)
+                    .map_err(|e| format!("{stem} pointer arm %{label}: {e}"))?;
+            }
+            // The barrier runs before the store: the store sits in the join
+            // every path reaches.
+            let joins = all_numbered_labels(ir, &format!("{stem}.gc_bookkeeping.done."));
+            if joins.len() != book.len() {
+                return Err(format!(
+                    "{stem}: {} bookkeeping block(s) but {} join block(s)",
+                    book.len(),
+                    joins.len()
+                ));
+            }
+            for join in &joins {
+                let body = block_body_exact(ir, join).unwrap_or_default();
+                if !body.lines().any(|l| l.trim().starts_with("store double")) {
+                    return Err(format!(
+                        "{stem}: the slot store must stay UNCONDITIONAL and AFTER the \
+                         barrier, in %{join} that every path reaches:\n{body}"
+                    ));
+                }
+            }
+        }
         StemKind::ValueAndGenerationTested => {
             let maybe = all_numbered_labels(ir, &format!("{stem}.barrier.maybe."));
             if maybe.len() != barrier_labels.len() {
@@ -1709,6 +1781,7 @@ fn probe_ir(stem: &str) -> String {
         "append" => append_ir(),
         "family_set" | "l2s" | "l2i" => family_store_ir(),
         "l2b" => super::field_hole_tests::birth_ir(),
+        "heal_field" => super::index_get::proven_array_tests::heal_field_ir(),
         "class_field_set" => super::class_field_barrier_tests::ir(),
         "ctor_prologue" => ctor_prologue_ir(),
         "dynarr.set" => dynarr_set_ir(),
@@ -1994,6 +2067,61 @@ fn sabotage_storing_before_the_barrier_goes_red_for_every_overwrite_stem() {
         obligations >= 3,
         "only {obligations} obligations gates sabotaged"
     );
+}
+
+/// PointerKnownStore stems: the store moved ahead of the barrier (into the
+/// bookkeeping block) and a value test grafted onto the unconditional entry
+/// must both go red. The value-test and numeric-arm sabotages of the other
+/// kinds do not apply here: this kind has neither by construction, which
+/// `verify_stem_ir` asserts directly (the graft below).
+#[cfg(not(feature = "native-frontend-host"))]
+#[test]
+fn sabotage_pointer_known_stems_go_red() {
+    assert_default_barrier_env_not_disabled();
+    let mut checked = 0;
+    for &(stem, kind) in VERIFIED_BARRIER_STEMS {
+        if kind != StemKind::PointerKnownStore {
+            continue;
+        }
+        let ir = probe_ir(stem);
+        verify_stem_ir(&ir, stem, kind).expect("pristine IR must verify first");
+        for function in function_bodies(&ir) {
+            for label in all_numbered_labels(function, &format!("{stem}.gc_bookkeeping.")) {
+                let term = terminator_of(function, &label).unwrap();
+                let done = operand(&term, 2).unwrap();
+                let store = block_body_exact(function, done.trim_start_matches('%'))
+                    .unwrap()
+                    .lines()
+                    .map(str::trim)
+                    .find(|l| l.starts_with("store double"))
+                    .map(str::to_string)
+                    .expect("the join holds the slot store");
+                let without = function.replacen(&format!("  {store}\n"), "", 1);
+                let moved = without.replacen(&term, &format!("{store}\n  {term}"), 1);
+                let doctored = ir.replacen(function, &moved, 1);
+                let doctored = assert_changed(&ir, &doctored, "store before barrier");
+                assert!(
+                    verify_stem_ir(&doctored, stem, kind).is_err(),
+                    "stem {stem:?}: a store moved ahead of the barrier must be caught"
+                );
+                // A value test grafted onto the unconditional entry.
+                let entry = format!("br label %{label}");
+                let grafted = function.replacen(
+                    &entry,
+                    &format!("br i1 true, label %{label}, label {done}"),
+                    1,
+                );
+                let doctored = ir.replacen(function, &grafted, 1);
+                let doctored = assert_changed(&ir, &doctored, "graft value test");
+                assert!(
+                    verify_stem_ir(&doctored, stem, kind).is_err(),
+                    "stem {stem:?}: a value test on a pointer-known entry must be caught"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 1, "no pointer-known stem was sabotaged");
 }
 
 /// Repeated block labels AND SSA registers across function copies must never

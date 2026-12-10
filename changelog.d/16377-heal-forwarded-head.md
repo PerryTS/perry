@@ -1,0 +1,1 @@
+- the array holder heal and the check-mode field witness resolve forwarding through js_array_forwarded_head, which never materializes a lazy array, so they cannot collect by construction (#16377).

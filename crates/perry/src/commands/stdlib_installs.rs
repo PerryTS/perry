@@ -145,13 +145,18 @@ const WASI_ADAPTERS: &[&str] = &[
 ///
 /// The bundle serves zlib through perry-ext-zlib and `external-zlib-pump`, as a
 /// routed native link does, so the `compression*` features an import selects
-/// are not installed: the bundle does not compile perry-stdlib's copy.
+/// are not installed: the bundle does not compile perry-stdlib's copy. Nor
+/// does it compile SQLite (`database*`): a program whose dependencies only
+/// reach `node:sqlite` on a path it never takes (undici's SQLite cache store)
+/// still links. SQLite itself stays unsupported on wasip1.
 #[cfg(any(test, feature = "target-wasi"))]
 pub fn wasi_stdlib_installs(program_features: &BTreeSet<String>) -> FeatureInstalls {
     FeatureInstalls::Selected(
         program_features
             .iter()
-            .filter(|feature| !feature.starts_with("compression"))
+            .filter(|feature| {
+                !feature.starts_with("compression") && !feature.starts_with("database")
+            })
             .cloned()
             .chain(WASI_ADAPTERS.iter().map(|f| f.to_string()))
             .collect(),
@@ -654,6 +659,8 @@ mod tests {
             "stream/web",
             "fs/promises",
             "readline",
+            "node:sqlite",
+            "better-sqlite3",
         ];
         for module in modules {
             let imports = BTreeSet::from([module.to_string()]);
@@ -676,7 +683,7 @@ mod tests {
 
     #[test]
     fn wasi_installs_add_the_adapters_and_skip_the_compression_features() {
-        let features: BTreeSet<String> = ["compression-gzip", "web-fetch"]
+        let features: BTreeSet<String> = ["compression-gzip", "database-sqlite", "web-fetch"]
             .iter()
             .map(|s| s.to_string())
             .collect();
@@ -684,6 +691,7 @@ mod tests {
         assert!(callees.contains(&"js_stdlib_install_external_zlib_pump".to_string()));
         assert!(callees.contains(&"js_stdlib_install_web_fetch".to_string()));
         assert!(!callees.contains(&"js_stdlib_install_compression_gzip".to_string()));
+        assert!(!callees.contains(&"js_stdlib_install_database_sqlite".to_string()));
     }
 
     #[test]

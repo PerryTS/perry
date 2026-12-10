@@ -125,6 +125,13 @@ const INFO_ENTRY: u32 = 1 << 25;
 const POS_BITS: u32 = INFO_ENTRY - 1;
 /// [`hit_value`]'s slot when the hit is no single load.
 const NO_LOAD: u32 = u32::MAX;
+/// The flag of a [`SLOT_ENTRY`] index word, and of the load it gives, whose
+/// data key is stored past the record's inline slots: the receiver's spill
+/// holds it at that field index (the rule [`value_at`] applies per read,
+/// decided once when the index is derived, as [`PAIR_SPILLED`] is for an
+/// accessor). [`NO_LOAD`] has it too, so a hit tests one bit for "one inline
+/// load".
+const SPILL_LOAD: u32 = 1 << 31;
 /// The bits of a probe word that are not the position table's address.
 const PROBE_FLAGS: u64 = 7 | PROBE_CHECKED | PROBE_ATTRS;
 
@@ -620,6 +627,27 @@ unsafe fn inline_slot(
     .then_some(slot)
 }
 
+/// The spill field index of a data key (no accessor, not private) at
+/// position `pos` of `rec`'s list `keys` that is stored past the record's
+/// inline slots, or `None`: the slot [`value_at`] reads from the spill.
+unsafe fn spill_slot(
+    rec: &ShapeRecord,
+    keys: *const crate::array::ArrayHeader,
+    pos: u32,
+) -> Option<u32> {
+    use crate::object::key_attrs::{
+        key_storage_slot, keys_entry, ENTRY_ACCESSOR_MASK, ENTRY_PRIVATE, SUMMARY_ACCESSOR,
+        SUMMARY_PRIVATE,
+    };
+    if rec.summary() & (SUMMARY_ACCESSOR | SUMMARY_PRIVATE) != 0
+        && keys_entry(keys, pos) & (ENTRY_ACCESSOR_MASK | ENTRY_PRIVATE) != 0
+    {
+        return None;
+    }
+    let slot = key_storage_slot(keys, pos);
+    (slot >= rec.live_inline_slot_count && slot < SPILL_LOAD).then_some(slot)
+}
+
 /// A TEXT entry's word (a short or plain string no program atom named when
 /// the index was derived) against a site key: equal texts are one key.
 #[cold]
@@ -812,17 +840,31 @@ unsafe fn info_value(c: *const crate::closure::ClosureHeader, pos: u32) -> f64 {
 /// The data value at key position `pos` of `obj` (record `r`): one load of
 /// inline slot `load` when the record's facts name it (the position for a
 /// [`DIRECT_ENTRY`] or below `POSBOUND` in an unindexed list, the index word
-/// of a [`SLOT_ENTRY`]), else ([`NO_LOAD`]) [`value_at`]. A hole is the
+/// of a [`SLOT_ENTRY`]), else ([`SPILL_LOAD`] set) [`hit_cold`]. A hole is the
 /// slot's value either way, which the site treats as a decline. A function
 /// family record's hit never comes here: its entries are all
 /// [`INFO_ENTRY`], read by [`family_hit`].
 #[inline(always)]
 unsafe fn hit_value(obj: *const ObjectHeader, r: *const ShapeRecord, pos: u32, load: u32) -> f64 {
-    if load != NO_LOAD {
+    if load & SPILL_LOAD == 0 {
         return *((obj as *const u8).add(std::mem::size_of::<ObjectHeader>() + load as usize * 8)
             as *const f64);
     }
-    value_at(obj, r, pos)
+    hit_cold(obj, r, pos, load)
+}
+
+/// [`hit_value`] past the inline slots: a spilled data key's
+/// [`SLOT_ENTRY`] names its spill field index (one read of the spill), and
+/// [`NO_LOAD`] leaves the hit to [`value_at`].
+#[cold]
+#[inline(never)]
+unsafe fn hit_cold(obj: *const ObjectHeader, r: *const ShapeRecord, pos: u32, load: u32) -> f64 {
+    if load == NO_LOAD {
+        return value_at(obj, r, pos);
+    }
+    crate::object::spill::spill_get_present(obj as usize, (load & !SPILL_LOAD) as usize)
+        .map(f64::from_bits)
+        .unwrap_or_else(hole)
 }
 
 /// The value of a hit at position `pos` of function family record `r` for
@@ -1369,7 +1411,9 @@ unsafe fn bag_first_get<const ABSENT: bool>(
 }
 
 /// [`bag_first_get`] for a receiver with bag `bag`: its own key by the
-/// ordinary own arm ([`bag_record_own`]), else the exotic continuation.
+/// ordinary own arm ([`bag_record_own`]); past a bag that proves the key
+/// absent, a built-in function object's next hop
+/// ([`own_store::builtin_get_past_store`]), else the exotic continuation.
 #[cold]
 #[inline(never)]
 unsafe fn bag_first_get_bagged<const ABSENT: bool>(
@@ -1382,7 +1426,7 @@ unsafe fn bag_first_get_bagged<const ABSENT: bool>(
     match bag_record_own(dir, bag, key_bits, hash) {
         Ok(v) if ABSENT => verify::answer(obj as usize, key_bits, v),
         Ok(v) => v,
-        Err(true) => array_named_get_past_bag::<ABSENT>(dir, obj, key_bits, hash),
+        Err(true) => own_store::builtin_get_past_store::<ABSENT>(dir, obj, key_bits, hash),
         Err(false) => array_named_get::<ABSENT>(dir, obj, key_bits, hash),
     }
 }

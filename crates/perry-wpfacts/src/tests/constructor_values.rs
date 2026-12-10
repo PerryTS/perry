@@ -54,6 +54,7 @@ fn capture_facts(unknown_in_constructor_slot: bool, snapshot: bool) -> crate::Pr
         }],
         byte_offset: 0,
         byte_end: 0,
+        callee_text: None,
     }));
     compute(&[("t.ts".into(), &hir)], &FactsConfig::default())
 }

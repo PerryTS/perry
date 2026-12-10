@@ -100,6 +100,23 @@ pub(crate) fn clean_owned_arr_ptr(arr: *const ArrayHeader) -> *const ArrayHeader
     }
 }
 
+/// R-HEAL-HOLDER's resolver: the live head of the Array whose (forwarded)
+/// header `arr` names; null when `arr` is not a tracked `GC_TYPE_ARRAY`.
+/// Generated code calls it on a proven-Array use's forwarded arm, then stores
+/// the head back into the holder it read the stub from.
+///
+/// It is [`clean_owned_arr_ptr`]: forwarding and nothing else. Unlike
+/// `js_array_live_head` (`clean_arr_ptr`), it never materializes a lazy JSON
+/// array (a handle scope, a tape safepoint, allocation, setters), so it
+/// cannot collect, throw or run JS by its shape, not only because a forwarded
+/// header's chain ends at an Array head. The heal arm keeps the holder's
+/// container and the stub's word across this call with no root reload
+/// (`root_reload::NON_COLLECTING`).
+#[unsafe(no_mangle)]
+pub extern "C" fn js_array_forwarded_head(arr: i64) -> i64 {
+    clean_owned_arr_ptr(arr as *const ArrayHeader) as i64
+}
+
 /// Array growth stubs born so far, process-wide (#13792). A key stored in an
 /// identity table becomes a forwarding stub only through a growth after it was
 /// stored, so a table that proved at epoch E that it holds no stub key still

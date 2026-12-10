@@ -164,9 +164,9 @@ fn builtin_global_atoms_are_image_data_and_never_seeded() {
                     crate::string::string_data(string),
                     (*string).byte_len as usize,
                 );
-                if bytes == b"setTimeout" || bytes.starts_with(b"#<perry:private-value:") {
-                    // Runtime atoms of their own (timers, the intrinsic
-                    // private slot), seeded with the runtime's other atoms.
+                if bytes == b"setTimeout" {
+                    // A runtime atom of its own (timers), seeded with the
+                    // runtime's other atoms.
                     runtime_own += 1;
                     continue;
                 }
@@ -185,10 +185,10 @@ fn builtin_global_atoms_are_image_data_and_never_seeded() {
                 );
                 checked += 1;
             }
-            // Every declared key is either checked here or one of the two
-            // runtime atoms; the layout's key count is the authority, so a
+            // Every declared key is either checked here or the one runtime
+            // atom; the layout's key count is the authority, so a
             // builtin added to the global layout needs no count edited here.
-            assert_eq!(runtime_own, 2, "runtime-owned atoms among the global keys");
+            assert_eq!(runtime_own, 1, "runtime-owned atoms among the global keys");
             assert_eq!(checked + runtime_own, (*desc).key_count as usize);
         })
         .unwrap()

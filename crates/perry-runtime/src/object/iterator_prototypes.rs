@@ -642,8 +642,8 @@ pub(crate) fn attach_iterator_prototype(obj_ptr: *mut ObjectHeader, class_id: u3
         {
             let scope = crate::gc::RuntimeHandleScope::new();
             let owner = scope.root_raw_mut_ptr(obj_ptr);
-            let value =
-                crate::value::js_nanbox_pointer(owner.get_raw_mut_ptr::<ObjectHeader>() as i64);
+            let value = owner
+                .with_mut_ptr(|o: *mut ObjectHeader| crate::value::js_nanbox_pointer(o as i64));
             let prototype = super::global_this::host_core_intrinsics::intrinsic_default_prototype(
                 value, family,
             )
@@ -653,10 +653,12 @@ pub(crate) fn attach_iterator_prototype(obj_ptr: *mut ObjectHeader, class_id: u3
                 )
             });
             let prototype = scope.root_nanbox_f64(prototype);
-            super::prototype_chain::object_set_static_prototype(
-                owner.get_raw_mut_ptr::<ObjectHeader>() as usize,
-                prototype.get_nanbox_u64(),
-            );
+            owner.with_mut_ptr(|o: *mut ObjectHeader| {
+                super::prototype_chain::object_set_static_prototype(
+                    o as usize,
+                    prototype.get_nanbox_u64(),
+                )
+            });
             return;
         }
         // IteratorHelper has no native realm graph/provider family yet. Do not

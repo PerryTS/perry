@@ -55,8 +55,9 @@ fn append_tagged(out: &mut Vec<RangePart>, parts: &[Part], source: &'static str)
 #[cfg(feature = "intl-datetime")]
 mod interval;
 
-/// The range parts of two endpoints that format differently: the CLDR
-/// interval of the locale, else both endpoints joined by ICU's separator.
+/// The range parts of two endpoints: the CLDR interval of the locale, else
+/// both endpoints joined by ICU's separator, else the single date when they
+/// format alike.
 fn range_parts(
     obj: *const ObjectHeader,
     xy: (f64, f64),
@@ -69,6 +70,9 @@ fn range_parts(
     #[cfg(not(feature = "intl-datetime"))]
     {
         let _ = (obj, xy, temporal_kind);
+        if px == py {
+            return tagged(px, "shared");
+        }
         let mut out = tagged(px, "startRange");
         out.push(("literal", RANGE_SEPARATOR.to_string(), "shared"));
         out.extend(tagged(py, "endRange"));
@@ -97,14 +101,10 @@ pub(crate) fn date_time_format_range_value(
     let temporal_kind = crate::temporal::temporal_kind(start);
     let (x, y) = date_time_range_clip(method, start, end);
     let (px, py) = range_endpoint_parts(obj, x, y, temporal_kind);
-    let text = if px == py {
-        px.into_iter().map(|part| part.1).collect::<String>()
-    } else {
-        range_parts(obj, (x, y), temporal_kind, px, py)
-            .into_iter()
-            .map(|part| part.1)
-            .collect()
-    };
+    let text: String = range_parts(obj, (x, y), temporal_kind, px, py)
+        .into_iter()
+        .map(|part| part.1)
+        .collect();
     string_value(&text)
 }
 
@@ -130,11 +130,7 @@ pub(crate) fn date_time_format_range_parts_value(
     let temporal_kind = crate::temporal::temporal_kind(start);
     let (x, y) = date_time_range_clip(method, start, end);
     let (px, py) = range_endpoint_parts(obj, x, y, temporal_kind);
-    let parts = if px == py {
-        tagged(px, "shared")
-    } else {
-        range_parts(obj, (x, y), temporal_kind, px, py)
-    };
+    let parts = range_parts(obj, (x, y), temporal_kind, px, py);
     range_parts_to_js_array(&parts)
 }
 

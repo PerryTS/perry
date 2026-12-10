@@ -2,52 +2,13 @@
 //! Native Maps bypass generic method lookup while structural values and Map
 //! subclasses retain ordinary JavaScript behavior.
 
-use std::path::PathBuf;
-use std::process::Command;
-
-fn perry_bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_perry"))
-}
-
-fn compile_and_run(source: &str) -> String {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let entry = dir.path().join("main.ts");
-    let output = dir.path().join("main_bin");
-    std::fs::write(&entry, source).expect("write entry");
-
-    let compile = Command::new(perry_bin())
-        .current_dir(dir.path())
-        .arg("compile")
-        .arg(&entry)
-        .arg("-o")
-        .arg(&output)
-        .arg("--no-cache")
-        .output()
-        .expect("run perry compile");
-    assert!(
-        compile.status.success(),
-        "perry compile failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&compile.stdout),
-        String::from_utf8_lossy(&compile.stderr)
-    );
-
-    let run = Command::new(&output)
-        .current_dir(dir.path())
-        .output()
-        .expect("run compiled binary");
-    assert!(
-        run.status.success(),
-        "compiled binary failed\nstatus: {:?}\nstdout:\n{}\nstderr:\n{}",
-        run.status,
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    String::from_utf8_lossy(&run.stdout).into_owned()
-}
+#[path = "support/program.rs"]
+mod program;
+use program::compile_and_run_in_tempdir;
 
 #[test]
 fn native_structural_subclass_and_nullish_receivers_keep_get_semantics() {
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_in_tempdir(
         r#"
 interface Context {
   values: ReadonlyMap<number, string>;
@@ -102,7 +63,7 @@ console.log("nullish", nullishRejected);
 
 #[test]
 fn own_accessor_and_custom_prototype_methods_are_observable() {
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_in_tempdir(
         r#"
 class Holder {
   constructor(public readonly values: ReadonlyMap<number, string>) {}

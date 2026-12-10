@@ -98,9 +98,8 @@ realm_names! {
 /// The realm global's declared keys in declaration order: key `i` is the
 /// global object's own key at position `i` of its static layout, and so its
 /// inline slot `i` (`perry-runtime` `object/runtime_layouts/global_atoms.rs`,
-/// `GLOBAL_OBJECT`, whose key list a runtime test checks against this one;
-/// the layout's last key, the realm's private `[[RegExpPrototype]]` slot, is
-/// no property and has no name here). The one declaration of a global's
+/// `GLOBAL_OBJECT`, whose key list a runtime test checks against this one).
+/// The one declaration of a global's
 /// position: the runtime reads it for a slot ([`realm_global_position`]), and
 /// the compiler colours a declared data global the program reads at it (DYNP2
 /// step 5 rule 1: the read loads that slot of the global binding object an
@@ -285,3 +284,7 @@ pub fn realm_data_global(name: &str) -> Option<u32> {
 /// that sees it can only have skipped phase B: check mode reports that read
 /// and exits with 86. Outside check mode the slot is born `undefined`.
 pub const REALM_UNBOUND_POISON: u64 = 0x7FFE_0000_B0B0_0B0B;
+
+#[cfg(test)]
+#[path = "realm_phase_tests.rs"]
+mod tests;

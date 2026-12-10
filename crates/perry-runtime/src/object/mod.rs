@@ -494,13 +494,15 @@ pub use to_string_tag::{js_object_to_string, object_prototype_to_string};
 /// call sites while making it impossible to publish one arena's raw pointer to
 /// another realm (#8002/#8003).
 pub(crate) struct RealmAtomicI64 {
-    slot: &'static crate::tls_hot::HotKey<AtomicI64>,
+    slot: crate::tls_hot::HotRef<AtomicI64>,
 }
 impl RealmAtomicI64 {
     // `pub(crate)` so a family that owns its own prototype singletons can
     // declare them in its own module (`timer.rs`) instead of parking them here.
-    pub(crate) const fn new(slot: &'static crate::tls_hot::HotKey<AtomicI64>) -> Self {
-        Self { slot }
+    pub(crate) const fn new<R: crate::tls_hot::HotResolve>(
+        slot: &'static crate::tls_hot::HotKey<AtomicI64, R>,
+    ) -> Self {
+        Self { slot: slot.erase() }
     }
     #[inline(always)]
     pub(crate) fn load(&self, ordering: Ordering) -> i64 {
@@ -523,11 +525,13 @@ impl RealmAtomicI64 {
 }
 /// `u64` twin of [`RealmAtomicI64`] for NaN-boxed root words.
 pub(crate) struct RealmAtomicU64 {
-    slot: &'static crate::tls_hot::HotKey<AtomicU64>,
+    slot: crate::tls_hot::HotRef<AtomicU64>,
 }
 impl RealmAtomicU64 {
-    const fn new(slot: &'static crate::tls_hot::HotKey<AtomicU64>) -> Self {
-        Self { slot }
+    const fn new<R: crate::tls_hot::HotResolve>(
+        slot: &'static crate::tls_hot::HotKey<AtomicU64, R>,
+    ) -> Self {
+        Self { slot: slot.erase() }
     }
 
     #[inline(always)]

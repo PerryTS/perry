@@ -112,10 +112,10 @@ pub extern "C" fn perry_realm_family_phase(_identity: u32) {}
 // two-phase population: the phased copy of the rows, the core entry's first
 // touch, the phase-B driver and their helpers. `.perry_tail_head.<name>`: the
 // two small functions EVERY two-phase program runs once (the mode call, the
-// core entry's slow half), placed first in the tail, in the window the end of
-// the program's own text already maps. Nothing a program compiled with
+// core entry's slow half), placed last in the tail, in the window the start
+// of the program's own text (its start run) already maps. Nothing a program compiled with
 // the two-phase realm off links may carry one (the link check asserts that
-// such a program has no tail section). The ELF link gathers it into one output section behind
+// such a program has no tail section). The ELF link gathers it into one output section in front of
 // the program's own text (`perry_codegen::function_order::JS_TEXT_LINK_RULE`),
 // so the runtime text and the program text of a program whose realm is
 // populated in one pass lie where they lie in a program compiled without

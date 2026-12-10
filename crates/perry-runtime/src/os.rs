@@ -854,11 +854,10 @@ pub extern "C" fn js_process_ppid() -> f64 {
         }
     }
 }
-/// process.version -> string (e.g., "v22.0.0")
+/// process.version -> string (`perry_abi::node_release::NODE_VERSION`)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_version() -> *mut StringHeader {
-    let version = "v22.0.0";
-    let bytes = version.as_bytes();
+    let bytes = perry_abi::node_release::NODE_VERSION.as_bytes();
     js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32)
 }
 
@@ -871,18 +870,18 @@ pub extern "C" fn js_process_version() -> *mut StringHeader {
 /// tail of npm packages assumed they were running on an outdated Node.
 ///
 /// Values are strings; consumers parse them with `parseInt` / `semver`.
-/// Perry's runtime does not embed libuv / OpenSSL / etc., so versions
-/// reflect the upstream toolchain spec we target (Node 22) rather than
-/// what is statically linked. `"0"` for ABI counters (NAPI, modules)
-/// flags "do not assume this is a real Node host" without breaking
-/// consumers that only ever check `typeof`.
+/// `node`, `v8`, `uv`, `modules` and `napi` are the Node release Perry
+/// presents (`perry_abi::node_release`): `modules` is that release's addon
+/// ABI number and `napi` the Node-API version the host implements. Perry
+/// links no OpenSSL / c-ares / ICU / llhttp / nghttp2 / undici, so those
+/// report `"0"`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_versions() -> f64 {
     use crate::value::{js_nanbox_string, JSValue};
 
     // Fill the declared record slots. Order MUST match the
     // js_object_set_field calls below — slot indices are positional.
-    crate::realm_decl! { record obj, RECORD_F411_0; realm { process.versions, kind = namespace, members = { node = "22.0.0", attrs = writable | enumerable | configurable; v8 = "12.4.254.21", attrs = writable | enumerable | configurable; perry = "0.4.71", attrs = writable | enumerable | configurable; uv = "1.51.0", attrs = writable | enumerable | configurable; modules = "0", attrs = writable | enumerable | configurable; openssl = "0", attrs = writable | enumerable | configurable; zlib = "1.3.0", attrs = writable | enumerable | configurable; ares = "0", attrs = writable | enumerable | configurable; icu = "0", attrs = writable | enumerable | configurable; unicode = "16.0", attrs = writable | enumerable | configurable; napi = "0", attrs = writable | enumerable | configurable; llhttp = "0", attrs = writable | enumerable | configurable; nghttp2 = "0", attrs = writable | enumerable | configurable; undici = "0", attrs = writable | enumerable | configurable; }; "node:process.versions", kind = namespace, members = { node = "22.0.0", attrs = writable | enumerable | configurable; v8 = "12.4.254.21", attrs = writable | enumerable | configurable; perry = "0.4.71", attrs = writable | enumerable | configurable; uv = "1.51.0", attrs = writable | enumerable | configurable; modules = "0", attrs = writable | enumerable | configurable; openssl = "0", attrs = writable | enumerable | configurable; zlib = "1.3.0", attrs = writable | enumerable | configurable; ares = "0", attrs = writable | enumerable | configurable; icu = "0", attrs = writable | enumerable | configurable; unicode = "16.0", attrs = writable | enumerable | configurable; napi = "0", attrs = writable | enumerable | configurable; llhttp = "0", attrs = writable | enumerable | configurable; nghttp2 = "0", attrs = writable | enumerable | configurable; undici = "0", attrs = writable | enumerable | configurable; }; } };
+    crate::realm_decl! { record obj, RECORD_F411_0; realm { process.versions, kind = namespace, members = { node = release(NODE_SEMVER), attrs = writable | enumerable | configurable; v8 = release(V8_VERSION), attrs = writable | enumerable | configurable; perry = "0.4.71", attrs = writable | enumerable | configurable; uv = release(UV_VERSION), attrs = writable | enumerable | configurable; modules = release(NODE_MODULE_VERSION), attrs = writable | enumerable | configurable; openssl = "0", attrs = writable | enumerable | configurable; zlib = "1.3.0", attrs = writable | enumerable | configurable; ares = "0", attrs = writable | enumerable | configurable; icu = "0", attrs = writable | enumerable | configurable; unicode = "16.0", attrs = writable | enumerable | configurable; napi = release(NAPI_VERSION_STRING), attrs = writable | enumerable | configurable; llhttp = "0", attrs = writable | enumerable | configurable; nghttp2 = "0", attrs = writable | enumerable | configurable; undici = "0", attrs = writable | enumerable | configurable; }; "node:process.versions", kind = namespace, members = { node = release(NODE_SEMVER), attrs = writable | enumerable | configurable; v8 = release(V8_VERSION), attrs = writable | enumerable | configurable; perry = "0.4.71", attrs = writable | enumerable | configurable; uv = release(UV_VERSION), attrs = writable | enumerable | configurable; modules = release(NODE_MODULE_VERSION), attrs = writable | enumerable | configurable; openssl = "0", attrs = writable | enumerable | configurable; zlib = "1.3.0", attrs = writable | enumerable | configurable; ares = "0", attrs = writable | enumerable | configurable; icu = "0", attrs = writable | enumerable | configurable; unicode = "16.0", attrs = writable | enumerable | configurable; napi = release(NAPI_VERSION_STRING), attrs = writable | enumerable | configurable; llhttp = "0", attrs = writable | enumerable | configurable; nghttp2 = "0", attrs = writable | enumerable | configurable; undici = "0", attrs = writable | enumerable | configurable; }; } };
 
     let nb = |s: &str| -> JSValue {
         let bytes = s.as_bytes();
@@ -890,17 +889,18 @@ pub extern "C" fn js_process_versions() -> f64 {
         JSValue::from_bits(js_nanbox_string(ptr as i64).to_bits())
     };
 
-    obj.set(0, nb("22.0.0"));
-    obj.set(1, nb("12.4.254.21"));
+    use perry_abi::node_release as node;
+    obj.set(0, nb(node::NODE_SEMVER));
+    obj.set(1, nb(node::V8_VERSION));
     obj.set(2, nb("0.4.71"));
-    obj.set(3, nb("1.51.0")); // uv (target spec; Perry doesn't link libuv)
-    obj.set(4, nb("0")); // modules (NAPI ABI counter — "do not assume real Node host")
+    obj.set(3, nb(node::UV_VERSION)); // uv (the release's; Perry doesn't link libuv)
+    obj.set(4, nb(node::NODE_MODULE_VERSION)); // modules (the release's addon ABI)
     obj.set(5, nb("0")); // openssl (Perry's TLS uses rustls; no OpenSSL link)
     obj.set(6, nb("1.3.0")); // zlib
     obj.set(7, nb("0")); // ares
     obj.set(8, nb("0")); // icu
     obj.set(9, nb("16.0")); // unicode
-    obj.set(10, nb("0")); // napi
+    obj.set(10, nb(node::NAPI_VERSION_STRING)); // napi
     obj.set(11, nb("0")); // llhttp
     obj.set(12, nb("0")); // nghttp2
     obj.set(13, nb("0")); // undici
@@ -1137,6 +1137,7 @@ pub use process_streams::{
     stdin_keypress_events_enabled, stdin_listeners_keep_loop_alive, stdin_push_bytes,
     StdinListener, StdinListeners, STDIN_LISTENER_ONCE, STDIN_LISTENER_PREPEND,
 };
+pub(crate) use process_streams::{process_stream_write_value, write_chunk_to_fd};
 #[cfg(target_os = "wasi")]
 pub(crate) use process_streams::{wasi_stdin_ready, wasi_stdin_wanted};
 

@@ -254,6 +254,10 @@ pub fn declare_phase_b_arrays(module: &mut LlModule) {
     // perry-runtime: `array::indexing_support::js_array_live_head` — resolves a
     // forwarded array head a generated loop re-read from its root.
     module.declare_function("js_array_live_head", I64, &[I64]);
+    // perry-runtime: `array::forwarding::js_array_forwarded_head` — the heal
+    // arm's resolver (R-HEAL-HOLDER): follows forwarding only, so it cannot
+    // collect.
+    module.declare_function("js_array_forwarded_head", I64, &[I64]);
     module.declare_function(
         "js_write_barrier_slot_validated_parent",
         VOID,

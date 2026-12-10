@@ -460,6 +460,14 @@ const COLD_ARM_HELPERS: &[&str] = &[
     "js_array_note_numeric_write_value",
     "js_gc_loop_safepoint",
     "perry_array_read_cold_shared",
+    // The forwarded-stub resolvers: every call sits behind a header's
+    // forwarded-bit test (the field-base and collection arms for
+    // `js_array_live_head`, the heal arms of R-HEAL-HOLDER for
+    // `js_array_forwarded_head`) or in check mode's field-base witness: a
+    // grown Array resolves once per holder, never on the live path. (Cold,
+    // not leaf: `root_reload::NON_COLLECTING` is the GC-leaf list.)
+    "js_array_live_head",
+    "js_array_forwarded_head",
 ];
 
 /// `PERRY_COLD_PATHS` (default on): cold arms are stated to LLVM where the

@@ -75,9 +75,8 @@ fn on_core_realm<R: Send + 'static>(run: impl FnOnce(f64) -> R + Send + 'static)
         .unwrap()
 }
 
-/// CORE, REST and VALUE partition the keys the global's layout declares (the
-/// private `[[RegExpPrototype]]` slot aside): no declared name is without a
-/// phase, and no listed name is undeclared.
+/// CORE, REST and VALUE partition the keys the global's layout declares: no
+/// declared name is without a phase, and no listed name is undeclared.
 #[test]
 fn phase_lists_partition_the_declared_keys() {
     let _lock = crate::gc::global_side_table_test_lock();
@@ -96,9 +95,9 @@ fn phase_lists_partition_the_declared_keys() {
             }
         }
         assert_eq!(
-            slots.len() + 1,
+            slots.len(),
             crate::object::runtime_layouts::GLOBAL_OBJECT::SLOT_COUNT,
-            "every declared key but the private slot has a phase"
+            "every declared key has a phase"
         );
         for name in REALM_VALUE_GLOBALS {
             assert!(!crate::codegen_abi::realm_core_global(name));
@@ -112,7 +111,7 @@ fn phase_lists_partition_the_declared_keys() {
 /// The declared positions (`perry_abi::REALM_GLOBAL_KEYS`, read by the
 /// compiler for a global read's slot) are the static layout's own order:
 /// key `i` of the declaration is key `i` of `GLOBAL_OBJECT`, and the layout
-/// declares one key more (the private `[[RegExpPrototype]]` slot, last).
+/// declares no other key.
 #[test]
 fn declared_global_positions_are_the_layout_order() {
     for (i, name) in crate::codegen_abi::REALM_GLOBAL_KEYS.iter().enumerate() {
@@ -127,7 +126,7 @@ fn declared_global_positions_are_the_layout_order() {
         );
     }
     assert_eq!(
-        crate::codegen_abi::REALM_GLOBAL_KEYS.len() + 1,
+        crate::codegen_abi::REALM_GLOBAL_KEYS.len(),
         crate::object::runtime_layouts::GLOBAL_OBJECT::SLOT_COUNT
     );
     for name in REALM_VALUE_GLOBALS {

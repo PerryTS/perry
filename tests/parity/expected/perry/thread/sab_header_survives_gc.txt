@@ -1,0 +1,6 @@
+main 40
+w1 40 w2 40
+shared-w1 40 shared-w2 40
+brand [object SharedArrayBuffer]
+isArray false
+len 64

@@ -15,6 +15,8 @@ mod regex_unicode;
 mod usage;
 
 #[cfg(test)]
+mod construct_only_tests;
+#[cfg(test)]
 mod pruning_tests;
 
 use super::crypto_ns::module_uses_global_crypto_namespace;
@@ -729,6 +731,10 @@ fn detect_optional_feature_usage_with_capabilities(
         computed.opaque_members
     );
     ctx.uses_regex_unicode |= unicode_producer;
+    // A route that may hand a pattern to the compiler needs the engine too:
+    // `String.prototype.match` read through a run-time key, `.call` on it or
+    // `super.match` leaves no regex token for the gate below (#16108).
+    ctx.uses_regex |= unicode_producer;
     ctx.reaches_node_module_by_value |= global_object::may_escape(hir_module)
         || native_constants::module_loader_reached(hir_module)
         || module_reads_process_by_value(hir_module);

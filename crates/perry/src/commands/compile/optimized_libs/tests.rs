@@ -1181,10 +1181,31 @@ fn regex_unicode_install_selection_covers_external_producers() {
     ctx.uses_regex_unicode = true;
     assert!(selected(&ctx));
     ctx.uses_regex_unicode = false;
-    for producer in ["v8", "worker_threads", "module", "url", "fs"] {
+    for producer in [
+        "v8",
+        "worker_threads",
+        "module",
+        "url",
+        "fs",
+        "fs/promises",
+        "path",
+        "child_process",
+        "vm",
+        "test",
+        "bun",
+        "node-fetch",
+    ] {
         ctx.native_module_imports = BTreeSet::from([producer.to_string()]);
         assert!(selected(&ctx), "{producer}");
     }
+    // #16109: a built-in that never compiles a pattern does not select the
+    // tables on its own, alone or together with others of its kind.
+    for closed in ["events", "os", "util", "crypto", "http", "node:events"] {
+        ctx.native_module_imports = BTreeSet::from([closed.to_string()]);
+        assert!(!selected(&ctx), "{closed}");
+    }
+    ctx.native_module_imports = BTreeSet::from(["events".to_string(), "path".to_string()]);
+    assert!(selected(&ctx), "one open module among closed ones");
     ctx.native_module_imports.clear();
     ctx.uses_proc_ipc = true;
     assert!(selected(&ctx));

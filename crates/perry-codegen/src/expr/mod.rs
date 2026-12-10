@@ -2779,34 +2779,10 @@ pub(crate) fn element_shape_loop_fact_for_property_get<'f>(
     }
 }
 
-/// Build a linker-unique inline-cache global name.
-///
-/// `ic_site_counter` is only module-wide. LLVM codegen-unit splitting can
-/// promote a private global for cross-unit use, so the source-module prefix is
-/// also required to keep separately compiled modules from defining the same
-/// `perry_ic_N` symbol at the final application link.
-pub(crate) fn inline_cache_global_name(ctx: &FnCtx<'_>, site_id: u32) -> String {
-    inline_cache_global_name_for_prefix(ctx.strings.module_prefix(), site_id)
-}
-
 mod array_iteration;
+mod inline_cache_global;
 pub(crate) use array_iteration::{array_iteration_facts, array_program_facts};
-
-/// The definition emitted for every name in `FnCtx::ic_globals`.
-///
-/// #9708: an inline-cache site owns an 8-byte pointer **slot**, not its cache
-/// words. The slot is zero-initialised (so it lands in `__bss` and costs
-/// nothing until touched) and stays null until the runtime's miss handler
-/// primes the site, at which point it publishes a cache allocated from the
-/// runtime's IC arena (`perry_runtime::object::pic_slot_resolve`). A site
-/// the program never executes therefore costs 8 bytes of zero-fill instead
-/// of a 96-byte cache that dirtied a resident page on first touch. Every
-/// inline hit path loads the slot through [`emit_inline_cache_slot`] and
-/// proves it non-null before reading a cache word; every runtime miss entry
-/// takes the slot's address.
-pub(crate) fn inline_cache_global_definition(name: &str) -> String {
-    format!("@{name} = private global ptr null")
-}
+pub(crate) use inline_cache_global::{inline_cache_global_definition, inline_cache_global_name};
 
 /// Record a cold-arm bailout for a compiler-private versioned-loop callback.
 /// The stack context is `[counter_slot_ptr, original_bound, resume_index]` as
@@ -2842,14 +2818,6 @@ pub(crate) fn emit_versioned_loop_callback_deopt(ctx: &mut FnCtx<'_>) {
     ctx.block().store(I32, &poison, &counter_slot);
     ctx.block().br(&continue_label);
     ctx.current_block = continue_idx;
-}
-
-fn inline_cache_global_name_for_prefix(module_prefix: &str, site_id: u32) -> String {
-    if module_prefix.is_empty() {
-        format!("perry_ic_{site_id}")
-    } else {
-        format!("perry_ic_{module_prefix}__{site_id}")
-    }
 }
 
 /// #8591: return this invocation's cached inline-arena state.
@@ -2942,27 +2910,6 @@ pub(crate) fn load_inline_arena_state(ctx: &mut FnCtx<'_>) -> String {
     ctx.current_block = done_idx;
     ctx.block()
         .phi(PTR, &[(&cached, &cached_pred), (&fresh, &init_pred)])
-}
-
-#[cfg(test)]
-mod inline_cache_name_tests {
-    use super::inline_cache_global_name_for_prefix;
-
-    #[test]
-    fn cache_symbols_are_unique_across_source_modules() {
-        assert_eq!(
-            inline_cache_global_name_for_prefix("packages_a_ts", 7),
-            "perry_ic_packages_a_ts__7"
-        );
-        assert_eq!(
-            inline_cache_global_name_for_prefix("packages_b_ts", 7),
-            "perry_ic_packages_b_ts__7"
-        );
-        assert_ne!(
-            inline_cache_global_name_for_prefix("packages_a_ts", 7),
-            inline_cache_global_name_for_prefix("packages_b_ts", 7)
-        );
-    }
 }
 
 impl<'a> FnCtx<'a> {
@@ -3449,6 +3396,7 @@ mod hit_path_tests;
 pub(crate) mod index_get;
 pub(crate) use index_get::guarded_array::emit_spread_stack_admission;
 pub(crate) mod booleans;
+pub(crate) mod heal_holder;
 pub(crate) mod held_len;
 #[cfg(test)]
 mod index_get_claim_tests;

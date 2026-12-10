@@ -250,7 +250,7 @@ impl Model {
                     None => {
                         self.diagnostic_callee(call, t);
                         let n = self
-                            .with_b(|m| builtins::realm_accessor_run(m, call, true))
+                            .with_b(|m| builtins::realm_accessor_run(m, call, true, None))
                             .expect("a run with a receiver has a this node");
                         self.fb_class_recv.insert((call, t, 0), n);
                         n
@@ -312,6 +312,15 @@ impl Model {
         if !builtins::native_receiver(self, fam, what, r) {
             if fam == Family::Str {
                 return self.string_this(call, t, r, key);
+            }
+            if fam == Family::Iterator && r != TOP && builtins::is_iterator_helper_or_self(name) {
+                if self.bind_done.insert((call, t, r)) {
+                    self.diagnostic_callee(call, t);
+                    self.with_native(call, |m, call| {
+                        builtins::iterator_helper_call(m, r, name, call);
+                    });
+                }
+                return true;
             }
             if fam == Family::Function && builtins::never_callable(self, r) {
                 return self.function_this_not_callable(call, t, r, key);

@@ -53,6 +53,30 @@ fn is_helper(asynchronous: bool, name: &str) -> bool {
         && matches!(members::own(Family::Iterator, name), Some(Mem::Fn))
 }
 
+/// Whether `name` is a `%IteratorPrototype%` helper or `[@@iterator]` that
+/// operates on an arbitrary object receiver via GetIteratorDirect (ECMA-262
+/// 27.1.4).
+pub(crate) fn is_iterator_helper_or_self(name: &str) -> bool {
+    name == WK_ITERATOR || name == "@@iterator" || is_helper(false, name)
+}
+
+/// `%IteratorPrototype%` helper or `[@@iterator]` called on an arbitrary
+/// object receiver (`Iterator.prototype.<helper>.call(plainIterator, ...)`):
+/// GetIteratorDirect (ECMA-262 27.1.4) reads `next` off the receiver, calls
+/// it, and feeds the yielded values into the helper (which invokes any
+/// callback argument).
+pub(crate) fn iterator_helper_call(m: &mut Model, r: Tok, name: &str, call: CallId) {
+    if name == WK_ITERATOR || name == "@@iterator" {
+        ret_tok(m, call, r);
+        return;
+    }
+    if is_helper(false, name) {
+        let values = pulled(m, r, call);
+        let it = iter_over(m, call, members::ANY_ITERATOR, values);
+        iterator_method(m, it, Some(name), call);
+    }
+}
+
 /// The values the generator object `t` yields to a helper called at
 /// `call`: the helper reads `next` off the generator (GetIteratorDirect:
 /// a `next` the program stored on the chain is the one found) and calls it

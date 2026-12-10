@@ -37,6 +37,27 @@ fn validate_update_data(args: &[f64]) -> f64 {
     data
 }
 
+/// node `validateEncoding`, which `hash.update`/`hmac.update` run on string
+/// data before touching the state: hex of odd length is rejected (the stream
+/// `write`/`end` path does not run it; there the hex decode just stops early).
+pub(super) unsafe fn validate_update_encoding(data: f64, encoding: f64) {
+    if !JSValue::from_bits(data.to_bits()).is_any_string() || is_undefined(encoding) {
+        return;
+    }
+    let encoding = arg_string(&[encoding], 0);
+    if !encoding.eq_ignore_ascii_case("hex") {
+        return;
+    }
+    let length = perry_runtime::value::js_value_length_f64(data) as u32;
+    if length % 2 != 0 {
+        perry_runtime::validators::throw_invalid_arg_value(
+            "encoding",
+            &format!("is invalid for data of length {length}"),
+            &format!("'{encoding}'"),
+        );
+    }
+}
+
 const UNDEFINED: f64 = f64::from_bits(0x7FFC_0000_0000_0001);
 
 fn is_undefined(value: f64) -> bool {
@@ -620,6 +641,7 @@ fn digest_update(this: f64, kind: DigestKind, data: f64, enc: f64) -> f64 {
         Ok(()) => {}
     }
     let args = [data, enc];
+    unsafe { validate_update_encoding(data, enc) };
     // Validation and string decoding precede the payload borrow. Feeding a
     // digest is native work only, so byte inputs stay in a B1 no-GC scope.
     unsafe { with_hash_update_bytes(passed_args(&args), |bytes| feed(this, kind, bytes)) };
@@ -643,7 +665,10 @@ extern "C" fn mac_update_thunk(_c: *const ClosureHeader, this: JsThis, data: f64
         Err(PayloadMiss::Closed) => throw_finalized(DigestKind::Mac),
         Ok(()) => {}
     }
-    unsafe { mac_feed(this, data, enc) };
+    unsafe {
+        validate_update_encoding(data, enc);
+        mac_feed(this, data, enc);
+    }
     this
 }
 

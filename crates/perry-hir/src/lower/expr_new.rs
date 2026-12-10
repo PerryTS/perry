@@ -122,6 +122,7 @@ fn lower_module_export_new(
             args: lower_new_spread_args(ctx, args)?,
             byte_offset,
             byte_end: 0,
+            callee_text: None,
         })
     } else {
         Ok(Expr::NewDynamic {
@@ -129,6 +130,7 @@ fn lower_module_export_new(
             args: lower_optional_args(ctx, Some(args))?,
             byte_offset,
             byte_end: 0,
+            callee_text: None,
         })
     }
 }
@@ -173,6 +175,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 callee: Box::new(callee),
                 args,
                 byte_offset: new_byte_offset,
+                callee_text: None,
             });
         }
     }
@@ -208,6 +211,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 }),
                 args,
                 byte_offset: new_byte_offset,
+                callee_text: None,
             });
         }
     }
@@ -330,6 +334,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 }),
                 args: lower_optional_args(ctx, new_expr.args.as_deref())?,
                 byte_offset: new_byte_offset,
+                callee_text: None,
             });
         }
         if ctx.lookup_local(callee_name).is_none() {
@@ -441,6 +446,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         callee: Box::new(Expr::LocalGet(self_id)),
                         args: lower_optional_args(ctx, new_expr.args.as_deref())?,
                         byte_offset: new_byte_offset,
+                        callee_text: None,
                     });
                 }
             }
@@ -727,6 +733,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     }),
                     args,
                     byte_offset: new_byte_offset,
+                    callee_text: None,
                 });
             }
 
@@ -758,6 +765,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     }),
                     args,
                     byte_offset: new_byte_offset,
+                    callee_text: None,
                 });
             }
 
@@ -812,6 +820,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     }),
                     args,
                     byte_offset: new_byte_offset,
+                    callee_text: None,
                 });
             }
 
@@ -1037,6 +1046,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                             callee: Box::new(callee),
                             args,
                             byte_offset: new_byte_offset,
+                            callee_text: None,
                         });
                     }
                 }
@@ -1441,13 +1451,18 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         opts_expr = &p.expr;
                     }
                     // Fast path for base `Error` with a literal `{ cause: <e> }`
-                    // / `{ cause }` — emits the existing `ErrorNewWithCause`
-                    // variant (no runtime options read). Subclasses and dynamic
-                    // option objects fall through to the runtime helper below.
+                    // / `{ cause }`: emits `ErrorNewWithCause` (no runtime
+                    // options read). Subclasses and dynamic option objects
+                    // fall through to the runtime helper below.
                     if class_name == "Error" {
-                        if let ast::Expr::Object(opts_obj) = opts_expr {
-                            for prop in &opts_obj.props {
-                                if let ast::PropOrSpread::Prop(p) = prop {
+                        // Only the cause-only literal: one `cause` property and
+                        // nothing else. A spread or another property can change
+                        // the completed object's `cause` (`{ cause: 1, ...{ cause:
+                        // 2 } }` installs 2) or run code, so any other literal
+                        // takes the runtime options read below.
+                        'fast: {
+                            if let ast::Expr::Object(opts_obj) = opts_expr {
+                                if let [ast::PropOrSpread::Prop(p)] = opts_obj.props.as_slice() {
                                     match p.as_ref() {
                                         ast::Prop::KeyValue(kv) => {
                                             let key = match &kv.key {
@@ -1455,7 +1470,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                                                 ast::PropName::Str(s) => {
                                                     s.value.as_str().unwrap_or("").to_string()
                                                 }
-                                                _ => continue,
+                                                _ => break 'fast,
                                             };
                                             if key == "cause" {
                                                 let cause = lower_expr(ctx, &kv.value)?;
@@ -1468,7 +1483,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                                         ast::Prop::Shorthand(ident) => {
                                             let name = ident.sym.to_string();
                                             if name != "cause" {
-                                                continue;
+                                                break 'fast;
                                             }
                                             let cause = if let Some(func_id) =
                                                 ctx.lookup_func(&name)
@@ -1483,7 +1498,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                                                     ident.span.lo.0,
                                                 )
                                             } else {
-                                                continue;
+                                                break 'fast;
                                             };
                                             return Ok(Expr::ErrorNewWithCause {
                                                 message: Box::new(msg),
@@ -1645,6 +1660,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     callee: Box::new(callee),
                     args,
                     byte_offset: new_byte_offset,
+                    callee_text: None,
                 });
             }
 
@@ -1731,6 +1747,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     callee: Box::new(Expr::FuncRef(func_id)),
                     args,
                     byte_offset: new_byte_offset,
+                    callee_text: None,
                 });
             }
             // Extract explicit type arguments if present (e.g., new Box<number>(42))
@@ -1819,6 +1836,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                             callee: Box::new(Expr::LocalGet(local_id)),
                             args,
                             byte_offset: new_byte_offset,
+                            callee_text: None,
                         });
                     }
                 }
@@ -1855,6 +1873,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         callee: Box::new(Expr::LocalGet(local_id)),
                         args,
                         byte_offset: new_byte_offset,
+                        callee_text: None,
                     });
                 }
                 // #4698: `new <imported-binding>()` where the binding is a
@@ -1923,6 +1942,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         }),
                         args,
                         byte_offset: new_byte_offset,
+                        callee_text: None,
                     });
                 }
             }
@@ -2026,6 +2046,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     )),
                     args,
                     byte_offset: new_byte_offset,
+                    callee_text: None,
                 });
             }
             // Issue #212: classes nested in a function may capture
@@ -2076,6 +2097,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     )),
                     args,
                     byte_offset: new_byte_offset,
+                    callee_text: None,
                 });
             }
             // #6538: record how many trailing cap forwards we append so codegen

@@ -242,6 +242,8 @@ pub enum BuiltinNs {
     WeakMap,
     /// `WeakSet`: as `Set`, with the members of `%WeakSet.prototype%`.
     WeakSet,
+    /// `Iterator`: the ES2025 global constructor whose `prototype` is `%IteratorPrototype%`.
+    Iterator,
     /// The program's `require` from `module.createRequire` (one per
     /// program: every CommonJS wrapper shares it). A call resolves its
     /// constant specifier ([`Model::call_lit`]): a compiled module's path
@@ -2463,6 +2465,10 @@ pub struct Model {
     /// run's rest array / `arguments` object is the template token again
     /// (an observation token: unsound).
     pub argsrun_off: bool,
+    /// Negative control (`PERRY_FACTS_ARGSKEY=0`, or
+    /// `PERRY_FACTS_SABOTAGE=argskey`): rule R-ARGS-KEY off, a constant-index
+    /// read `arguments[j]` keys no run (rule M3 sees parameters only).
+    pub argskey_off: bool,
     /// Negative control (`PERRY_FACTS_CONSTSRC=0`, or
     /// `PERRY_FACTS_SABOTAGE=constsrc`): rule R-CONST-SRC off, a builtin
     /// model's constant operand is a new node at every run again.
@@ -2719,6 +2725,11 @@ pub struct Model {
     pub(crate) pending: crate::delta::EventQueue,
     // dedup of bindings / chain walks
     pub bind_done: crate::pts::ProbeSet<(CallId, Tok, Tok)>,
+    /// Namespace-pair calls whose result waits for interpreted code to run.
+    pub ns_pair_replay: Vec<CallId>,
+    /// Runs of a realm accessor's loop-prone steps (`realm_accessor_run`):
+    /// (lone setter argument, `this` node, receiver token).
+    pub realm_accessor_done: crate::pts::FxHashSet<(Option<NodeId>, Option<NodeId>, Option<Tok>)>,
     pub chain_done: crate::pts::FxHashSet<(NodeId, Tok, Key, ChainAct)>,
     /// (value node, `ProtoNode`) pairs a `ProtoGiven` watches.
     pub given_proto: crate::pts::FxHashSet<(NodeId, NodeId)>,
@@ -2851,6 +2862,9 @@ pub struct Model {
     /// The escaped tokens such code holds (`escaped_beside_top`): unknown
     /// code may write any key of them, so beside ⊤ they are that ⊤.
     pub esc_writer_bits: Vec<u64>,
+    /// How many distinct intrinsics have reached unknown code
+    /// (`Model::escape_writes`).
+    pub handed_intrinsics: u32,
     /// The reason each token of `esc_writer_bits` was first held with:
     /// what derive names where such code may change the layout.
     pub esc_writer_why: crate::pts::FxHashMap<Tok, u32>,
@@ -3188,8 +3202,9 @@ pub struct Model {
     /// The reject functions (`builtins::rejecter`) by the node they feed.
     pub rejecters: FxHashMap<NodeId, Tok>,
     /// The executors of promise capabilities (`builtins::capability_executor`),
-    /// by the node of the value their capability is resolved with.
-    pub executors: FxHashMap<NodeId, Tok>,
+    /// by the nodes of the value their capability is resolved and rejected
+    /// with.
+    pub executors: FxHashMap<(NodeId, NodeId), Tok>,
     /// The function standing for another unit's accessors on the shared
     /// objects (`builtins::other_unit_accessor`).
     pub other_accessor: Option<Tok>,
@@ -3343,6 +3358,14 @@ pub struct Model {
     /// `construct`): a bound target reached by one of them goes through
     /// that bound value's one merged call (`Model::bound_merged`).
     pub bound_synth: crate::pts::FxHashSet<CallId>,
+    /// `NewPromiseCapability(C)` calls from `Promise.*` statics
+    /// (`builtins::namespace_calls::statics::promise_capability_this`).
+    pub promise_cap_calls: crate::pts::FxHashSet<CallId>,
+    /// Class templates whose class declares an instance field (HIR
+    /// `Class::fields` not empty). Every class template has a `field_init`,
+    /// an empty one included, so that alone says nothing
+    /// (`Model::runs_field_inits`).
+    pub fielded_tmpls: crate::pts::FxHashSet<TmplId>,
     /// MATHB1B: the generic-arm call of a namespace pair
     /// `NamespacePatched(N) ? N.m(…) : <intrinsic>` and the member (N, m)
     /// it names (`Gen::namespace_pair`). The pair's intrinsic arm is walked

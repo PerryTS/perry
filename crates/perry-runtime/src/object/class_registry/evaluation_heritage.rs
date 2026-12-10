@@ -62,14 +62,16 @@ impl Drop for ActiveClassEvaluation {
 
 /// Record `class_value` as the evaluation whose constructor is about to run.
 ///
-/// A value that is not a per-evaluation class object records nothing (a class
-/// DECLARATION replayed by class id has no evaluation to distinguish), and the
-/// returned guard is then inert.
+/// A value that is not a per-evaluation class object (a class DECLARATION, or
+/// a template's first evaluation, replayed by class id) pushes an empty frame:
+/// it has no evaluation to distinguish, and an outer evaluation of the same
+/// template must not answer for its constructor.
 pub(crate) fn push_active_class_evaluation(class_value: f64) -> ActiveClassEvaluation {
-    if !is_class_object_value(class_value) {
-        return ActiveClassEvaluation { pushed: false };
-    }
-    let bits = class_value.to_bits();
+    let bits = if is_class_object_value(class_value) {
+        class_value.to_bits()
+    } else {
+        crate::value::TAG_UNDEFINED
+    };
     let pushed = ACTIVE_CLASS_EVALUATIONS
         .with(|stack| {
             stack.write().ok().map(|mut guard| {

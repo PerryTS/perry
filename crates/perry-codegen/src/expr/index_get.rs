@@ -52,7 +52,7 @@ mod foreign_counter;
 pub(super) mod guarded_array;
 pub(crate) mod proven_array;
 #[cfg(test)]
-mod proven_array_tests;
+pub(in crate::expr) mod proven_array_tests;
 pub(crate) mod rep_default;
 pub(crate) mod walk_read;
 pub(crate) use foreign_counter::{
@@ -1446,10 +1446,15 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // TypedArray, Object-with-numeric-keys, and class-instance
             // fast paths keep their inline-offset reads.
             let recv_ty = crate::type_analysis::static_type_of(ctx, object);
-            let recv_unknown = matches!(
-                recv_ty,
-                None | Some(perry_hir::types::Type::Any) | Some(perry_hir::types::Type::Unknown)
-            );
+            // R-ARGS-REP: a receiver the facts pick takes the unknown-receiver
+            // route below whatever its declared type (a typed `arguments`).
+            let args_rep = arguments_rep::picked(ctx, object);
+            let recv_unknown = args_rep
+                || matches!(
+                    recv_ty,
+                    None | Some(perry_hir::types::Type::Any)
+                        | Some(perry_hir::types::Type::Unknown)
+                );
             // #5525: route every non-static-string/symbol read on an unknown
             // receiver through `js_dyn_index_get` (numeric, runtime-string, and
             // runtime-symbol are all triaged in the runtime). The earlier
@@ -1511,7 +1516,6 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 recv_unknown && !index_is_static_string_or_symbol && declared_array_claim;
             let recv_unknown = recv_unknown && !claimed_array;
             if recv_unknown && !index_is_static_string_or_symbol {
-                let args_rep = arguments_rep::picked(ctx, object);
                 // #7640 section B: receiver live across an unconstrained index.
                 return rooting::with_operands_rooted(ctx, &[object, index], |ctx, vals| {
                     let (obj_box, idx_d) = (vals[0].clone(), vals[1].clone());

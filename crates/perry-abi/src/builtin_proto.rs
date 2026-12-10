@@ -111,3 +111,7 @@ impl FunctionProtoKind {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "builtin_proto_tests.rs"]
+mod tests;

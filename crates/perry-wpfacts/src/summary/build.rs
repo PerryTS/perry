@@ -1221,6 +1221,26 @@ pub(super) fn build_summaries(m: &mut Model) -> FxHashSet<NodeId> {
         .iter()
         .flat_map(|g| g.params.iter().copied())
         .collect();
+    // Rule R-ARGS-KEY: the summarized functions whose `arguments` object
+    // holds argument i at index i alone (rule ARGS-POS, `args_exact_tmpls`):
+    // unmapped (strict code, ECMA-262 10.4.4.6), or mapped with no formal
+    // to alias (10.4.4.7 maps the indices below the formals' count only).
+    // Only a function's OWN object: an arrow has none (10.2.11 step 15), its
+    // `arguments` is the enclosing function's, captured, which
+    // `args_index_reads` refuses.
+    let args_fn: FxHashMap<FnIdx, NodeId> = if !m.argskey_off {
+        m.sum
+            .of
+            .keys()
+            .filter_map(|&f| {
+                let fi = &m.funcs[f as usize];
+                let (a, strict) = fi.arguments?;
+                (strict || fi.params.is_empty()).then_some((f, a))
+            })
+            .collect()
+    } else {
+        Default::default()
+    };
     for (f, s) in m.sum.of.iter_mut() {
         let s = Rc::make_mut(s);
         bind_written_params(s);
@@ -1231,7 +1251,17 @@ pub(super) fn build_summaries(m: &mut Model) -> FxHashSet<NodeId> {
         // value, as a switch parameter does, with no clauses to select.
         let mut m3 = None;
         if s.switch.is_none() && s.called.is_none() {
-            if let Some((j, k, gated)) = keyed_param(s, &param_nodes) {
+            // Rule R-ARGS-KEY: a constant-index read `arguments[j]` of an
+            // index-exact `arguments` object that nothing writes or lets out
+            // is argument j for the whole run (10.4.4.6 step 6 creates index
+            // j from argumentsList[j]), so rule M3 / KEY-ARG keys the run by
+            // it exactly as by parameter j (Effect's method-called
+            // `Context.Reference`: `init(arguments[0], arguments[1])`).
+            let areads = match args_fn.get(f) {
+                Some(&a) => args_index_reads(s, a, &m.atoms, &m.nodes, &m.labels),
+                None => Vec::new(),
+            };
+            if let Some((j, k, gated)) = keyed_param(s, &param_nodes, &areads) {
                 s.switch = Some((j, Vec::new()));
                 m3 = Some((k, gated));
             }
@@ -1446,6 +1476,7 @@ fn param_copies(s: &Summary, p: NodeId) -> Vec<NodeId> {
 fn keyed_param(
     s: &Summary,
     param_nodes: &FxHashSet<NodeId>,
+    areads: &[(u32, NodeId, usize)],
 ) -> Option<(u32, Vec<NodeId>, Vec<bool>)> {
     // The parameter and the locals only it writes (the body's binding of
     // the parameter is a copy of it): each is a key and nothing else.
@@ -1501,14 +1532,15 @@ fn keyed_param(
         }
         Some((k, gated))
     };
-    let only_keyed = |j: usize| -> Option<(Vec<NodeId>, Vec<bool>)> {
+    let param_ok = |j: usize| -> bool {
         let p = s.params[j];
-        if !is_slot(p) || !s.rel[j] || [s.ret, s.this, s.rest].contains(&p) {
-            return None;
-        }
-        if s.params.iter().enumerate().any(|(i, &q)| i != j && q == p) {
-            return None;
-        }
+        is_slot(p)
+            && s.rel[j]
+            && ![s.ret, s.this, s.rest].contains(&p)
+            && !s.params.iter().enumerate().any(|(i, &q)| i != j && q == p)
+    };
+    // `skip`: the cons that writes `p` (the `arguments[j]` read), else MAX.
+    let only_keyed = |p: NodeId, skip: usize| -> Option<(Vec<NodeId>, Vec<bool>)> {
         let Some((k, gated)) = copies_of(p) else {
             return None;
         };
@@ -1521,7 +1553,10 @@ fn keyed_param(
             return None;
         }
         let mut keyed = false;
-        for (h, c) in &s.cons {
+        for (ci, (h, c)) in s.cons.iter().enumerate() {
+            if ci == skip {
+                continue;
+            }
             if k.contains(h) {
                 match c {
                     Cons::StoreIndexed { .. } => keyed = true,
@@ -1595,7 +1630,139 @@ fn keyed_param(
                 .any(|(_, cs)| cs.args.iter().any(|x| k.contains(x))))
         .then_some((k, gated))
     };
-    (0..s.params.len()).find_map(|j| only_keyed(j).map(|(k, g)| (j as u32, k, g)))
+    (0..s.params.len())
+        .find_map(|j| {
+            param_ok(j)
+                .then(|| only_keyed(s.params[j], usize::MAX))
+                .flatten()
+                .map(|(k, g)| (j as u32, k, g))
+        })
+        // Rule R-ARGS-KEY: the slot an `arguments[j]` read writes is argument
+        // j, keyed as parameter j would be. Only past the formals (j >= their
+        // count: no parameter binding shares index j, mapped or not), and
+        // only a slot that read alone writes (no edge, seed or other cons
+        // into it: `only_keyed` refuses any other writer of the copies).
+        .or_else(|| {
+            areads.iter().find_map(|&(j, p, ci)| {
+                let ok = is_slot(p)
+                    && j as usize >= s.params.len()
+                    && !s.params.contains(&p)
+                    && ![s.ret, s.this, s.rest].contains(&p)
+                    && !s.edges.iter().any(|&(_, d)| d == p)
+                    && !s.seeds.iter().any(|(sl, ..)| SLOT | *sl == p);
+                ok.then(|| only_keyed(p, ci))
+                    .flatten()
+                    .map(|(k, g)| (j, k, g))
+            })
+        })
+}
+
+/// Rule R-ARGS-KEY: the constant-index reads `arguments[j]` of the
+/// function's own index-exact `arguments` object (local `a`) when the object
+/// and its local copies are only read: (j, the read's dst slot, the read's
+/// cons). Empty when anything stores into the object, passes it to a call
+/// (incl. as receiver or spread), returns it, makes it `this`, or captures
+/// it (an arrow or nested function sees the same object): then any read of
+/// it may see another value, and the run is not keyed by it.
+fn args_index_reads(
+    s: &Summary,
+    a: NodeId,
+    atoms: &[String],
+    nodes: &[crate::model::Node],
+    labels: &[&'static str],
+) -> Vec<(u32, NodeId, usize)> {
+    let ix = |x: NodeId| (x != NO_NODE && x & SLOT != 0).then(|| (x & !SLOT) as usize);
+    let Some(sl) = s.orig.iter().position(|&o| o == a) else {
+        return Vec::new();
+    };
+    let root = SLOT | sl as u32;
+    let mut set = vec![root];
+    let mut i = 0;
+    while i < set.len() {
+        let x = set[i];
+        i += 1;
+        for &(e1, e2) in &s.edges {
+            if e1 != x || set.contains(&e2) {
+                continue;
+            }
+            if ix(e2).is_none()
+                || s.params.contains(&e2)
+                || [s.ret, s.this].contains(&e2)
+                || s.edges
+                    .iter()
+                    .any(|&(c, d)| d == e2 && c != x && !set.contains(&c))
+            {
+                return Vec::new(); // copy edge
+            }
+            set.push(e2);
+        }
+    }
+    if s.edges.iter().any(|&(c, d)| d == root && !set.contains(&c)) {
+        return Vec::new(); // edge into arguments
+    }
+    if set.contains(&s.ret) || set.contains(&s.this) {
+        return Vec::new(); // returned / this
+    }
+    if s.closures
+        .iter()
+        .any(|(c, _, terms, _)| set.contains(&(SLOT | *c)) || terms.iter().any(|t| set.contains(t)))
+    {
+        return Vec::new(); // captured
+    }
+    for (_, cs) in &s.calls {
+        if matches!(cs.this, ThisArg::Node(x) if set.contains(&x))
+            || cs.args.iter().chain(&cs.spread).any(|x| set.contains(x))
+            || set.contains(&cs.ret)
+        {
+            return Vec::new(); // passed to a call
+        }
+    }
+    let lit = |n: NodeId| -> Option<u32> {
+        let n = match ix(n) {
+            Some(i) => *s.orig.get(i)?,
+            None => n,
+        };
+        if n == NO_NODE {
+            return None;
+        }
+        let nd = &nodes[n as usize];
+        (labels[n as usize] == "NUMLIT"
+            && nd.range.lo == nd.range.hi
+            && (0..=u32::MAX as i64).contains(&nd.range.lo))
+        .then_some(nd.range.lo as u32)
+    };
+    let mut reads = Vec::new();
+    for (ci, (h, c)) in s.cons.iter().enumerate() {
+        if set.contains(h) {
+            match c {
+                Cons::Load { key, dst, .. } if !set.contains(dst) => {
+                    if let crate::model::Key::Named(at) = key {
+                        let t = &atoms[*at as usize];
+                        if let Ok(j) = t.parse::<u32>() {
+                            if j.to_string() == *t {
+                                reads.push((j, *dst, ci));
+                            }
+                        }
+                    }
+                }
+                Cons::IdxLoad { idx, dst, .. } if !set.contains(dst) && !set.contains(idx) => {
+                    if let Some(j) = lit(*idx) {
+                        reads.push((j, *dst, ci));
+                    }
+                }
+                // The birth's own fields (10.4.4.6 steps 6-8: the elements,
+                // `length`, @@iterator) are the argumentsList itself.
+                Cons::Raise { .. } | Cons::HandRaise { .. } | Cons::BirthField { .. } => {}
+                // A store, delete, call or any other use of the object.
+                _ => return Vec::new(),
+            }
+        } else if super::map::cons_fields(c).0.iter().any(|x| set.contains(x)) {
+            // The object as any other operand (a stored value, a key).
+            return Vec::new();
+        }
+    }
+    reads.sort();
+    reads
 }
 
 fn called_param(s: &Summary) -> Option<u32> {

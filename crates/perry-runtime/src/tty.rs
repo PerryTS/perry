@@ -293,7 +293,7 @@ fn named_key(name: &[u8]) -> *mut StringHeader {
     crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32)
 }
 
-fn heap_object_ptr(value: f64) -> Option<*mut ObjectHeader> {
+pub(crate) fn heap_object_ptr(value: f64) -> Option<*mut ObjectHeader> {
     let jsval = JSValue::from_bits(value.to_bits());
     if !jsval.is_pointer() {
         return None;
@@ -809,13 +809,13 @@ fn ensure_tty_prototypes() {
     );
     crate::object::class_prototype_object_root_store(CLASS_ID_TTY_READ_STREAM, read_proto);
 
-    let write_keys = b"constructor\0isTTY\0getColorDepth\0hasColors\0_refreshSize\0cursorTo\0moveCursor\0clearLine\0clearScreenDown\0getWindowSize\0";
+    let write_keys = b"constructor\0isTTY\0getColorDepth\0hasColors\0_refreshSize\0cursorTo\0moveCursor\0clearLine\0clearScreenDown\0getWindowSize\0write\0";
     let write_proto = crate::realm_decl! { birth crate::object::js_object_alloc_with_shape(
         0x7FFF_FF32,
-        10,
+        11,
         write_keys.as_ptr(),
         write_keys.len() as u32,
-    ); realm { "node:tty.WriteStream.prototype", extends = "node:net.Socket.prototype", members = { constructor; isTTY = true, attrs = writable | enumerable | configurable; getColorDepth, attrs = writable | enumerable | configurable; hasColors, attrs = writable | enumerable | configurable; _refreshSize, attrs = writable | enumerable | configurable; cursorTo, attrs = writable | enumerable | configurable; moveCursor, attrs = writable | enumerable | configurable; clearLine, attrs = writable | enumerable | configurable; clearScreenDown, attrs = writable | enumerable | configurable; getWindowSize, attrs = writable | enumerable | configurable; }; } };
+    ); realm { "node:tty.WriteStream.prototype", extends = "node:net.Socket.prototype", members = { constructor; isTTY = true, attrs = writable | enumerable | configurable; getColorDepth, attrs = writable | enumerable | configurable; hasColors, attrs = writable | enumerable | configurable; _refreshSize, attrs = writable | enumerable | configurable; cursorTo, attrs = writable | enumerable | configurable; moveCursor, attrs = writable | enumerable | configurable; clearLine, attrs = writable | enumerable | configurable; clearScreenDown, attrs = writable | enumerable | configurable; getWindowSize, attrs = writable | enumerable | configurable; write, attrs = writable | enumerable | configurable; }; } };
     crate::object::js_object_set_field(write_proto, 1, JSValue::from_bits(TAG_TRUE));
     crate::object::js_object_set_field(
         write_proto,
@@ -912,6 +912,11 @@ fn ensure_tty_prototypes() {
             )
             .to_bits(),
         ),
+    );
+    crate::object::js_object_set_field(
+        write_proto,
+        10,
+        JSValue::from_bits(crate::os::process_stream_write_value().to_bits()),
     );
     crate::object::class_prototype_object_root_store(CLASS_ID_TTY_WRITE_STREAM, write_proto);
 }
@@ -1015,6 +1020,17 @@ pub extern "C" fn js_tty_write_stream_new(fd: f64) -> f64 {
 
     validate_tty_write_fd(fd);
     ensure_tty_prototypes();
+    // The inherited `write` picks its fd from the process stream singletons,
+    // so a constructed stream carries its own `write` bound to its fd.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let write = crate::closure::js_closure_alloc(
+        crate::fn_info!(js_tty_write_stream_write, 3; with_declared(3)),
+        1,
+    );
+    crate::closure::js_closure_set_capture_f64(write, 0, fd);
+    crate::object::set_bound_native_closure_name(write, "write");
+    crate::object::set_builtin_closure_length(write as usize, 3);
+    let write = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(write as i64));
     let obj = crate::object::js_object_alloc_class_with_keys(
         CLASS_ID_TTY_WRITE_STREAM,
         0,
@@ -1022,9 +1038,23 @@ pub extern "C" fn js_tty_write_stream_new(fd: f64) -> f64 {
         std::ptr::null(),
         0,
     );
+    crate::object::js_object_set_field_by_name(obj, named_key(b"write"), write.get_nanbox_f64());
     add_write_stream_listener_fields(obj);
     refresh_write_stream_size(obj, fd as i32);
     ptr_value(obj)
+}
+
+/// `write` of a constructed `tty.WriteStream`: writes to the fd captured at
+/// construction.
+extern "C" fn js_tty_write_stream_write(
+    closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    chunk: f64,
+    arg2: f64,
+    arg3: f64,
+) -> f64 {
+    let fd = crate::closure::js_closure_get_capture_f64(closure, 0) as i32;
+    crate::os::write_chunk_to_fd(fd, chunk, arg2, arg3)
 }
 
 pub(crate) fn is_tty_stream_instance(value: f64, class_name: &str) -> bool {

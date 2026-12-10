@@ -227,7 +227,7 @@ fn process_report_header_object(trigger: &str, filename: Option<&str>) -> f64 {
     );
     obj.set(
         10,
-        JSValue::from_bits((module_string_value("v22.0.0")).to_bits()),
+        JSValue::from_bits((module_string_value(perry_abi::node_release::NODE_VERSION)).to_bits()),
     );
     obj.set(
         11,
@@ -464,15 +464,15 @@ fn process_report_component_versions() -> f64 {
     crate::object::runtime_layouts::runtime_record!(obj, RECORD_Q467_0);
     obj.set(
         0,
-        JSValue::from_bits((module_string_value("22.0.0")).to_bits()),
+        JSValue::from_bits((module_string_value(perry_abi::node_release::NODE_SEMVER)).to_bits()),
     );
     obj.set(
         1,
-        JSValue::from_bits((module_string_value("12.4.254.21")).to_bits()),
+        JSValue::from_bits((module_string_value(perry_abi::node_release::V8_VERSION)).to_bits()),
     );
     obj.set(
         2,
-        JSValue::from_bits((module_string_value("1.51.0")).to_bits()),
+        JSValue::from_bits((module_string_value(perry_abi::node_release::UV_VERSION)).to_bits()),
     );
     obj.set(
         3,
@@ -518,14 +518,14 @@ pub(crate) fn process_report_json_string(trigger: &str, filename: Option<&str>) 
                 |path| path.to_string_lossy().into_owned(),
             ),
             "commandLine": command_line,
-            "nodejsVersion": "v22.0.0",
+            "nodejsVersion": perry_abi::node_release::NODE_VERSION,
             "wordSize": std::mem::size_of::<usize>() * 8,
             "arch": node_arch_name(),
             "platform": node_platform_name(),
             "componentVersions": {
-                "node": "22.0.0",
-                "v8": "12.4.254.21",
-                "uv": "1.51.0",
+                "node": perry_abi::node_release::NODE_SEMVER,
+                "v8": perry_abi::node_release::V8_VERSION,
+                "uv": perry_abi::node_release::UV_VERSION,
                 "perry": "0.4.71"
             },
             "release": {

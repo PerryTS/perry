@@ -538,6 +538,9 @@ pub enum Expr {
         byte_offset: u32,
         /// Diagnostic source coordinates (SWC 1-based, end exclusive); ignored by stable hashing.
         byte_end: u32,
+        /// The callee as V8's CallPrinter renders it (`o.a`, `X`), for the
+        /// "is not a constructor" TypeError; `None` for a synthesized `new`.
+        callee_text: Option<Box<str>>,
     },
 
     /// Dynamic `new` with spread arguments — `new <callee>(...args)`.
@@ -554,6 +557,8 @@ pub enum Expr {
         byte_offset: u32,
         /// Diagnostic source coordinates (SWC 1-based, end exclusive); ignored by stable hashing.
         byte_end: u32,
+        /// As `NewDynamic::callee_text`.
+        callee_text: Option<Box<str>>,
     },
 
     /// Runtime `new.target` value for ordinary functions.
@@ -1032,7 +1037,7 @@ pub enum Expr {
     ProcessPid,
     // Process parent PID: process.ppid -> number
     ProcessPpid,
-    // Process Node version string: process.version -> string (e.g. "v22.0.0")
+    // Process Node version string: process.version -> string (perry_abi::node_release::NODE_VERSION)
     ProcessVersion,
     // Process versions object: process.versions -> { node, v8, ... }
     ProcessVersions,
