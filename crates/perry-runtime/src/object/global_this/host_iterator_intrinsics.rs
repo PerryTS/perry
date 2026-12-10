@@ -16,7 +16,7 @@
 //! forge or overwrite them, and a program property added to a helper takes a
 //! slot after them.
 use super::host_core_intrinsics::{
-    completion, define_data, factory_function, intrinsic_default_prototype, protected,
+    completion, define_data, factory_function, intrinsic_default_prototype, object_bits, protected,
 };
 use crate::{
     closure::{ClosureHeader, JsFunctionInfo, JsThis},
@@ -203,14 +203,13 @@ fn alloc_internal(owner: f64, class_id: u32, slots: &[&'static StaticAtom], fami
     let owner = scope.root_nanbox_f64(owner);
     let object = scope.root_raw_mut_ptr(js_object_alloc(class_id, slots.len() as u32));
     crate::object::shaped_symbols::define_internal_slots(&object, slots);
-    let value = crate::value::js_nanbox_pointer(object.get_raw_mut_ptr::<ObjectHeader>() as i64);
     let prototype = intrinsic_default_prototype(owner.get_nanbox_f64(), family)
         .unwrap_or_else(|| type_error("Iterator helper lacks its realm prototype"));
     crate::object::prototype_chain::object_set_static_prototype(
-        (value.to_bits() & POINTER_MASK) as usize,
+        (object_bits(&object) & POINTER_MASK) as usize,
         prototype.to_bits(),
     );
-    crate::value::js_nanbox_pointer(object.get_raw_mut_ptr::<ObjectHeader>() as i64)
+    f64::from_bits(object_bits(&object))
 }
 
 fn iter_result(value: f64, done: bool) -> f64 {
@@ -705,12 +704,10 @@ fn prototype_method(kind: u32, this: f64, arguments: f64, owner: f64) -> f64 {
             let next = scope.root_nanbox_f64(direct_next(o()));
             let items = scope.root_raw_mut_ptr(crate::array::js_array_alloc(0));
             while let Some(value) = step_value(o(), next.get_nanbox_f64()) {
-                items.set_raw_mut_ptr(crate::array::js_array_push_f64(
-                    items.get_raw_mut_ptr(),
-                    value,
-                ));
+                let grown = items.with_mut_ptr(|raw| crate::array::js_array_push_f64(raw, value));
+                items.set_raw_mut_ptr(grown);
             }
-            f64::from_bits(JSValue::array_ptr(items.get_raw_mut_ptr()).bits())
+            f64::from_bits(items.with_mut_ptr(|raw| JSValue::array_ptr(raw).bits()))
         }
         _ => {
             // forEach / some / every / find
@@ -802,16 +799,14 @@ fn iterator_concat(arguments: f64, owner: f64) -> f64 {
                 describe(item.get_nanbox_f64())
             ));
         }
-        list.set_raw_mut_ptr(crate::array::js_array_push_f64(
-            list.get_raw_mut_ptr(),
-            item.get_nanbox_f64(),
-        ));
-        list.set_raw_mut_ptr(crate::array::js_array_push_f64(
-            list.get_raw_mut_ptr(),
-            method.get_nanbox_f64(),
-        ));
+        let grown =
+            list.with_mut_ptr(|raw| crate::array::js_array_push_f64(raw, item.get_nanbox_f64()));
+        list.set_raw_mut_ptr(grown);
+        let grown =
+            list.with_mut_ptr(|raw| crate::array::js_array_push_f64(raw, method.get_nanbox_f64()));
+        list.set_raw_mut_ptr(grown);
     }
-    let items = f64::from_bits(JSValue::array_ptr(list.get_raw_mut_ptr()).bits());
+    let items = f64::from_bits(list.with_mut_ptr(|raw| JSValue::array_ptr(raw).bits()));
     helper(owner, items, undefined(), OP_CONCAT, undefined())
 }
 
@@ -853,21 +848,18 @@ fn ignoring_setter(this: f64, home_family: u32, owner: f64, key: f64, value: f64
     );
     if is_undefined(own) {
         let descriptor = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-        let bits =
-            crate::value::js_nanbox_pointer(descriptor.get_raw_mut_ptr::<ObjectHeader>() as i64)
-                .to_bits();
         for (name, field) in [
             ("value", value.get_nanbox_u64()),
             ("writable", TAG_TRUE),
             ("enumerable", TAG_TRUE),
             ("configurable", TAG_TRUE),
         ] {
-            define_data(bits, name, field, true, true, true);
+            define_data(object_bits(&descriptor), name, field, true, true, true);
         }
         if crate::proxy::js_reflect_define_property(
             this.get_nanbox_f64(),
             key.get_nanbox_f64(),
-            f64::from_bits(bits),
+            f64::from_bits(object_bits(&descriptor)),
         )
         .to_bits()
             != TAG_TRUE
@@ -999,20 +991,18 @@ fn define_accessor(target: f64, key: f64, getter: f64, setter: f64) {
     let getter = scope.root_nanbox_f64(getter);
     let setter = scope.root_nanbox_f64(setter);
     let descriptor = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-    let bits = crate::value::js_nanbox_pointer(descriptor.get_raw_mut_ptr::<ObjectHeader>() as i64)
-        .to_bits();
     for (name, value) in [
         ("get", getter.get_nanbox_u64()),
         ("set", setter.get_nanbox_u64()),
         ("enumerable", TAG_FALSE),
         ("configurable", TAG_TRUE),
     ] {
-        define_data(bits, name, value, true, true, true);
+        define_data(object_bits(&descriptor), name, value, true, true, true);
     }
     crate::object::js_object_define_property(
         target.get_nanbox_f64(),
         key.get_nanbox_f64(),
-        f64::from_bits(bits),
+        f64::from_bits(object_bits(&descriptor)),
     );
 }
 
@@ -1020,20 +1010,18 @@ fn define_tag(target: u64, tag: &str) {
     let scope = RuntimeHandleScope::new();
     let tag = scope.root_nanbox_f64(text(tag));
     let descriptor = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-    let bits = crate::value::js_nanbox_pointer(descriptor.get_raw_mut_ptr::<ObjectHeader>() as i64)
-        .to_bits();
     for (name, value) in [
         ("value", tag.get_nanbox_u64()),
         ("writable", TAG_FALSE),
         ("enumerable", TAG_FALSE),
         ("configurable", TAG_TRUE),
     ] {
-        define_data(bits, name, value, true, true, true);
+        define_data(object_bits(&descriptor), name, value, true, true, true);
     }
     crate::object::js_object_define_property(
         f64::from_bits(target),
         symbol("toStringTag"),
-        f64::from_bits(bits),
+        f64::from_bits(object_bits(&descriptor)),
     );
 }
 

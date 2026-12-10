@@ -414,11 +414,11 @@ pub extern "C" fn perry_host_error_constructor_new_v1(
         let prototype = scope.root_nanbox_u64(error_prototype);
         let constructor =
             scope.root_raw_mut_ptr(global_this_tables::alloc_builtin_constructor(identity));
-        crate::closure::closure_set_static_prototype(
-            constructor.get_raw_mut_ptr::<ClosureHeader>() as usize,
-            parent.get_nanbox_u64(),
-        );
-        let value = scope.root_nanbox_f64(boxed(constructor.get_raw_mut_ptr::<ClosureHeader>()));
+        constructor.with_mut_ptr(|raw: *mut ClosureHeader| {
+            crate::closure::closure_set_static_prototype(raw as usize, parent.get_nanbox_u64())
+        });
+        let value =
+            scope.root_nanbox_f64(constructor.with_mut_ptr(|raw: *mut ClosureHeader| boxed(raw)));
         let name = scope.root_nanbox_f64(text(identity.name()));
         define_data(
             value.get_nanbox_u64(),
@@ -538,12 +538,14 @@ mod tests {
                 scope.root_raw_mut_ptr(global_this_tables::alloc_builtin_constructor(identity));
 
             let args = [msg.get_nanbox_f64(), opts_with_cause.get_nanbox_f64()];
-            let result = call(
-                ctor.get_raw_mut_ptr::<ClosureHeader>(),
-                JsThis::from_f64(undefined()),
-                args.as_ptr(),
-                args.len(),
-            );
+            let result = ctor.with_mut_ptr(|raw: *mut ClosureHeader| {
+                call(
+                    raw,
+                    JsThis::from_f64(undefined()),
+                    args.as_ptr(),
+                    args.len(),
+                )
+            });
             let err =
                 (result.to_bits() & crate::value::POINTER_MASK) as *mut crate::error::ErrorHeader;
             unsafe {
@@ -557,12 +559,14 @@ mod tests {
             }
 
             let args_empty = [msg.get_nanbox_f64(), opts_empty.get_nanbox_f64()];
-            let result_empty = call(
-                ctor.get_raw_mut_ptr::<ClosureHeader>(),
-                JsThis::from_f64(undefined()),
-                args_empty.as_ptr(),
-                args_empty.len(),
-            );
+            let result_empty = ctor.with_mut_ptr(|raw: *mut ClosureHeader| {
+                call(
+                    raw,
+                    JsThis::from_f64(undefined()),
+                    args_empty.as_ptr(),
+                    args_empty.len(),
+                )
+            });
             let err_empty = (result_empty.to_bits() & crate::value::POINTER_MASK)
                 as *mut crate::error::ErrorHeader;
             unsafe {
