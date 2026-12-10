@@ -1413,6 +1413,27 @@ impl IncrementalSweepState {
         self.stats
     }
 
+    /// R-WORK-COUNTS-SWEEP: the steps this sweep still takes at least: a step
+    /// ends at each subphase boundary (malloc, arena objects, then the
+    /// cleanup's three).
+    pub(super) fn steps_left(&self) -> usize {
+        match self.subphase {
+            SweepCycleSubphase::CollectionSideBuffers => 6,
+            SweepCycleSubphase::Malloc => 5,
+            SweepCycleSubphase::ArenaObjects => 4,
+            SweepCycleSubphase::BlockCleanup => {
+                self.cleanup.as_ref().map_or(3, ArenaSweepCleanupState::steps_left)
+            }
+            SweepCycleSubphase::Done => 0,
+        }
+    }
+
+    /// R-WORK-COUNTS-SWEEP: the units this sweep has run: malloc headers
+    /// visited plus arena headers walked (the units `step` spends).
+    pub(super) fn units_walked(&self) -> usize {
+        self.malloc.cursor.saturating_add(self.arena.units_walked())
+    }
+
     /// See [`SweepBirthWindow`]. Read once the sweep is done.
     pub(super) fn birth_window(&self) -> SweepBirthWindow {
         self.arena.birth_window()

@@ -1739,6 +1739,15 @@ struct AssistQuantum {
     allocated: usize,
     assists: usize,
     max_assist_units: usize,
+    /// Per assist: the young bytes since the previous assist (the open for
+    /// the first) against `q` in force over that interval (read right after
+    /// the previous step, the quantum the bump limit was set from). The
+    /// widest interval relative to its `q`, how many intervals passed
+    /// `max(q, 4096)` plus one birth, and the largest single birth.
+    worst_interval: usize,
+    worst_q: usize,
+    over_q: usize,
+    max_birth: usize,
     completed: bool,
     reading_at_end: usize,
     goal: usize,
@@ -1797,14 +1806,38 @@ fn assist_quantum(sabotaged: bool) -> AssistQuantum {
 
         let start = policy::test_mature_reading();
         let mut reading_at_end = start;
-        let mut assists = 0;
+        let mut assists = policy::test_open_full_assists().unwrap_or(0);
+        let assists_at_open = assists;
+        let mut q_in_force = quantum;
+        let mut last_assist_reading = start;
+        let (mut worst_interval, mut worst_q, mut over_q, mut max_birth) =
+            (0usize, quantum, 0usize, 0usize);
         while gc_budgeted_cycle_active() && reading_at_end < goal {
-            for _ in 0..64 {
-                let _ = alloc_nursery_test_object(4);
+            let _ = alloc_nursery_test_object(4);
+            let now = policy::test_mature_reading();
+            max_birth = max_birth.max(now.saturating_sub(reading_at_end));
+            reading_at_end = now;
+            let Some(now_assists) = policy::test_open_full_assists() else {
+                break;
+            };
+            if now_assists > assists {
+                let interval = now.saturating_sub(last_assist_reading);
+                let floor_q = q_in_force.max(4096);
+                if interval.saturating_mul(worst_q.max(4096))
+                    > worst_interval.saturating_mul(floor_q)
+                {
+                    worst_interval = interval;
+                    worst_q = q_in_force;
+                }
+                if interval > floor_q + max_birth {
+                    over_q += 1;
+                }
+                last_assist_reading = now;
+                assists = now_assists;
+                q_in_force = policy::open_full_assist_quantum().unwrap_or(q_in_force);
             }
-            assists = policy::test_open_full_assists().unwrap_or(assists);
-            reading_at_end = policy::test_mature_reading();
         }
+        let assists = assists - assists_at_open;
         let completed = !gc_budgeted_cycle_active();
         let allocated = reading_at_end.saturating_sub(start);
         policy::test_safepoint_moving_minor_with(None);
@@ -1827,6 +1860,10 @@ fn assist_quantum(sabotaged: bool) -> AssistQuantum {
             allocated,
             assists,
             max_assist_units: sw::MAX_ASSIST_UNITS.with(std::cell::Cell::get),
+            worst_interval,
+            worst_q,
+            over_q,
+            max_birth,
             completed,
             reading_at_end,
             goal,
@@ -1850,9 +1887,12 @@ fn young_allocation_trips_one_assist_slice_every_quantum_and_the_full_ends_by_it
     assert!(r.reading_at_end < r.goal, "before R* reaches the goal: {r:?}");
     assert_eq!(r.drains, 0, "with no limit drain: {r:?}");
     assert!(r.assists >= 10, "the full is paid in many assist slices: {r:?}");
-    assert!(
-        r.allocated / r.assists <= 4 * r.quantum.max(4096),
-        "one assist per quantum of young bytes, not per block: {r:?}"
+    // q is recomputed after every step from the remaining work: each assist
+    // is measured against the q in force over its own interval (the bump
+    // trips on the birth that crosses offset + q: at most one birth over).
+    assert_eq!(
+        r.over_q, 0,
+        "one assist per quantum in force of young bytes, not per block: {r:?}"
     );
     assert!(r.max_assist_units <= c, "an assist is one slice of at most C units: {r:?}");
     assert!(r.identity_after, "the full gone, the limit is the block's again: {r:?}");
@@ -2122,4 +2162,196 @@ fn sabotaged_park_open_at_the_threshold_leaves_a_full_the_next_safepoint_drains(
     assert!(matches!(r.owed, Some((_, 0))), "premise: an arm owes at its threshold: {r:?}");
     assert!(r.open_after_park, "the park opened a budgeted full at H = 0: {r:?}");
     assert_eq!(r.limit_drains, 1, "the next precise safepoint drains it by=limit: {r:?}");
+}
+
+// ---- R-WORK-COUNTS-SWEEP: the owed work holds the sweep's units from the open ----
+
+#[derive(Debug)]
+struct SweepWork {
+    /// Dead old cells planted, and the sweep units the full read at its open.
+    dead: usize,
+    sweep_units_at_open: usize,
+    /// `U_rem` right after the open, on the last reading before the sweep's
+    /// first step and on the reading after it.
+    rem_at_open: usize,
+    rem_before_sweep: usize,
+    rem_at_sweep_start: usize,
+    /// The largest rise of `U_rem` between two readings, and the ceiling `C`.
+    max_rise: usize,
+    ceiling: usize,
+    assists: usize,
+    completed: bool,
+    reading_at_end: usize,
+    goal: usize,
+    /// Limit drains from the open through the precise safepoint after it.
+    drains: u64,
+}
+
+/// `H` of the measured full: 352 KiB. The rule pays the whole owed work
+/// (mark, the 1M-cell sweep, the step tail) in ~71 assists of `C` units:
+/// ~284 KiB at the floor quantum of one page, so it fits `H` (it is paid
+/// before the goal for any `H` from 288 KiB up). A mark paced on its own work
+/// alone spends `H` as if the mark were all of it and leaves the sweep, which
+/// joins `U_rem` at its start, too little: at the floor the twin reaches the
+/// goal ~13 assists short (it does up to 384 KiB; above that the recomputed
+/// quantum absorbs the step up before the floor binds).
+const SWEEP_WORK_HEADROOM: usize = 352 * 1024;
+
+/// A rooted chain of old objects (the mark's work) and a million unreachable
+/// 24-byte old cells (only the sweep walks them). A first full
+/// run to its end measures the mark's rate; the cells are planted again; a
+/// full opened ahead with `H = SWEEP_WORK_HEADROOM` is then paid only by young
+/// allocation (no minor), and a precise safepoint follows (where a full past its goal
+/// drains `by=limit`).
+fn sweep_work(sabotaged: bool) -> SweepWork {
+    std::thread::spawn(move || unsafe {
+        let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
+        let _moving = policy::force_moving_gc_pacing();
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+        let step = policy::GC_STEP_BYTES.with(|c| c.replace(usize::MAX / 4));
+        use policy::budgeted_test as sw;
+        let live = CHAIN * 8;
+        let dead = 1_000_000;
+        let mut next = NUMBER;
+        for _ in 0..live {
+            let (c, c_fields) = alloc_old_test_object(1);
+            c_fields.write(next);
+            next = ptr_bits(c as usize);
+        }
+        let root = Box::into_raw(Box::new(next));
+        js_gc_register_global_root(root as i64);
+        let plant = || {
+            for _ in 0..dead {
+                let _ = crate::arena::arena_alloc_gc_old(24, 8, GC_TYPE_STRING);
+            }
+        };
+        plant();
+        let _ = alloc_nursery_test_object(4);
+        let rate = policy::test_set_full_bytes_per_work_unit(32);
+        // The first full measures the mark's rate (old bytes per mark unit).
+        // It runs in assist-sized slices (one slice = the work-unit ceiling),
+        // the slice an allocation assist takes.
+        assert!(policy::test_open_old_full_at_safepoint(4 * MIB), "premise: opened ahead");
+        let slice = policy::test_automatic_work_units_ceiling() as u64;
+        for _ in 0..10_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            let mut out = JsGcStepResult::default();
+            js_gc_step_work_units(slice, &mut out);
+        }
+        assert!(!gc_budgeted_cycle_active(), "premise: the first full completed");
+        plant();
+
+        sw::SWEEP_TERM_AT_BUILD_SABOTAGED.with(|s| s.set(sabotaged));
+        let drains = limit_drains();
+        let h = SWEEP_WORK_HEADROOM;
+        assert!(policy::test_open_old_full_at_safepoint(h), "premise: opened ahead");
+        let (rem_at_open, sweep_units_at_open) =
+            policy::test_open_full_remaining().expect("premise: open");
+        for _ in 0..1000 {
+            if policy::gc_budgeted_full_holds_young_out() {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(policy::gc_budgeted_full_holds_young_out(), "premise: past the snapshot");
+        let (_, goal, _) = policy::test_open_full_goal().expect("premise: open");
+        let sweep = GcCyclePhase::Sweep.ffi_code();
+        let mut rem = policy::test_open_full_remaining().map_or(0, |r| r.0);
+        let mut max_rise = 0;
+        let mut rem_before_sweep = rem;
+        let mut rem_at_sweep_start = 0;
+        let mut seen_sweep_steps = 0;
+        let mut assists = 0;
+        let mut reading_at_end = policy::test_mature_reading();
+        while gc_budgeted_cycle_active() && reading_at_end < goal {
+            let assists_before = policy::test_open_full_assists().unwrap_or(assists);
+            let phase_before = budgeted_phase();
+            for _ in 0..16 {
+                let _ = alloc_nursery_test_object(4);
+            }
+            assists = policy::test_open_full_assists().unwrap_or(assists);
+            reading_at_end = policy::test_mature_reading();
+            let Some((now, _)) = policy::test_open_full_remaining() else {
+                break;
+            };
+            max_rise = max_rise.max(now.saturating_sub(rem));
+            if assists > assists_before && phase_before == sweep {
+                // The reading after the first step that ran in the sweep.
+                if seen_sweep_steps == 0 {
+                    rem_at_sweep_start = now;
+                }
+                seen_sweep_steps += 1;
+            } else if seen_sweep_steps == 0 {
+                rem_before_sweep = now;
+            }
+            rem = now;
+        }
+        let completed = !gc_budgeted_cycle_active();
+        policy::test_safepoint_moving_minor_with(None);
+        let drains = limit_drains() - drains;
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        sw::SWEEP_TERM_AT_BUILD_SABOTAGED.with(|s| s.set(false));
+        sw::SWEEP_TERM_PENDING.with(|s| s.set(false));
+        policy::test_set_full_bytes_per_work_unit(rate);
+        policy::GC_STEP_BYTES.with(|c| c.set(step));
+        SweepWork {
+            dead,
+            sweep_units_at_open,
+            rem_at_open,
+            rem_before_sweep,
+            rem_at_sweep_start,
+            max_rise,
+            ceiling: policy::test_automatic_work_units_ceiling(),
+            assists,
+            completed,
+            reading_at_end,
+            goal,
+            drains,
+        }
+    })
+    .join()
+    .expect("sweep-work fixture thread must not panic")
+}
+
+#[test]
+fn the_owed_work_holds_the_sweep_from_the_open_and_the_full_ends_by_assists() {
+    let r = sweep_work(false);
+    eprintln!("sweep_work: {r:?}");
+    assert!(r.sweep_units_at_open >= r.dead, "the open counts the cells the sweep walks: {r:?}");
+    assert!(r.rem_at_open >= r.sweep_units_at_open, "the sweep is in U_rem from the open: {r:?}");
+    assert!(r.max_rise <= r.ceiling, "U_rem never steps up (within one slice): {r:?}");
+    assert!(
+        r.rem_at_sweep_start <= r.rem_before_sweep,
+        "no step up at the sweep's start: {r:?}"
+    );
+    assert!(r.completed, "young allocation alone pays the full to its end: {r:?}");
+    // The last step is paced to the goal itself (U_rem = one slice, q = the
+    // headroom left): it trips on the birth that reaches the goal.
+    assert!(r.reading_at_end <= r.goal + 4096, "by the goal: {r:?}");
+    assert_eq!(r.drains, 0, "no limit drain: {r:?}");
+    assert!(r.assists >= 5, "in many assist slices: {r:?}");
+}
+
+#[test]
+fn sabotaged_sweep_counted_once_built_steps_up_and_leaves_the_full_to_the_limit_drain() {
+    let r = sweep_work(true);
+    eprintln!("sweep_work: {r:?}");
+    assert!(
+        r.rem_at_sweep_start >= r.rem_before_sweep + r.dead / 2,
+        "the sweep's units join at its start: U_rem steps up: {r:?}"
+    );
+    assert!(!r.completed, "the mark was paced on too little work: {r:?}");
+    assert!(r.drains >= 1, "R* reaches the goal and the safepoint drains it: {r:?}");
 }

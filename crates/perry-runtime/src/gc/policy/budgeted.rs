@@ -50,6 +50,11 @@ struct BudgetedGcCycle {
     paced_old_bytes: usize,
     work_done: usize,
     owed_units: usize,
+    /// R-WORK-COUNTS-SWEEP: the units this full's sweep walks, counted on the
+    /// heap at the open (`sweep_units_at_open`), and the units its steps ran
+    /// before the sweep (the mark's, what the measured rate prices).
+    sweep_units: usize,
+    mark_done: usize,
     /// A step of this cycle ran unbounded (a drain): its work count is short.
     drained: bool,
     /// R-ASSIST-QUANTUM: the steps allocation paid (`MutatorAssist`), for the
@@ -123,9 +128,7 @@ impl BudgetedGcCycle {
         }
         let growth = reading - self.paced_old_bytes;
         if growth > 0 {
-            let bytes_per_unit = FULL_BYTES_PER_WORK_UNIT.with(Cell::get).max(1);
-            let estimate = self.opened_old_bytes / bytes_per_unit;
-            let remaining = estimate.saturating_sub(self.work_done);
+            let remaining = self.remaining_units();
             let headroom = self.goal_old_bytes.saturating_sub(self.paced_old_bytes).max(growth);
             let share = ((remaining as u128 * growth as u128) / headroom as u128) as usize;
             #[cfg(test)]
@@ -138,24 +141,54 @@ impl BudgetedGcCycle {
 
     /// Account one step's budget: bounded work counts toward the estimate and
     /// pays the owed share; an unbounded one marks the count short.
-    fn note_step_work(&mut self, work_units: usize) {
+    fn note_step_work(&mut self, work_units: usize, in_sweep: bool) {
         if work_units == usize::MAX {
             self.drained = true;
             self.owed_units = 0;
             return;
         }
         self.work_done = self.work_done.saturating_add(work_units);
+        if !in_sweep {
+            self.mark_done = self.mark_done.saturating_add(work_units);
+        }
         self.owed_units = self.owed_units.saturating_sub(work_units);
+    }
+
+    /// R-WORK-COUNTS-SWEEP: `U_rem`, the work this full still owes, from its
+    /// open: the mark's part (old bytes at the open over the measured old
+    /// bytes per mark unit, less the mark units run; none once the sweep
+    /// began) plus the sweep's units counted on the heap at the open, less the
+    /// units the sweep has walked (none once it is done); plus one slice
+    /// ceiling per step boundary still ahead (`steps_left`: a step ends at
+    /// every phase and sweep-subphase boundary and spends its whole budget,
+    /// so each boundary costs at most one slice beyond the units). Every term
+    /// only falls, so `U_rem` never steps up, at the mark -> sweep transition
+    /// included.
+    fn remaining_units(&self) -> usize {
+        let phase = self.state.phase().ffi_code();
+        let sweep = GcCyclePhase::Sweep.ffi_code();
+        let mark = if phase < sweep {
+            let bytes_per_unit = FULL_BYTES_PER_WORK_UNIT.try_with(Cell::get).unwrap_or(1).max(1);
+            (self.opened_old_bytes / bytes_per_unit).saturating_sub(self.mark_done)
+        } else {
+            0
+        };
+        let swept = if phase < sweep { 0 } else { self.state.sweep_units_walked() };
+        let sweep_rem = if phase > sweep { 0 } else { self.sweep_units.saturating_sub(swept) };
+        mark.saturating_add(sweep_rem)
+            .saturating_add(self.state.steps_left().saturating_mul(GC_AUTOMATIC_WORK_UNITS_CEILING))
     }
 
     /// At completion: how many old bytes one unit of this full's work covered,
     /// the next full's estimate (measured, per thread; a drained cycle's count
     /// is short and is not used).
     fn calibrate_pacer(&self) {
-        if self.opened_old_bytes == 0 || self.drained || self.work_done == 0 {
+        // R-WORK-COUNTS-SWEEP: the sweep's units are counted on the heap, so
+        // the measured rate prices the mark alone.
+        if self.opened_old_bytes == 0 || self.drained || self.mark_done == 0 {
             return;
         }
-        FULL_BYTES_PER_WORK_UNIT.with(|c| c.set((self.opened_old_bytes / self.work_done).max(1)));
+        FULL_BYTES_PER_WORK_UNIT.with(|c| c.set((self.opened_old_bytes / self.mark_done).max(1)));
     }
 }
 
@@ -243,19 +276,18 @@ fn open_full_assist_quantum_cycle() -> Option<usize> {
     if budgeted_test::ASSIST_QUANTUM_SABOTAGED.with(Cell::get) {
         return None;
     }
-    let (opened, done, goal) = GC_BUDGETED_CYCLE
+    let (remaining, goal) = GC_BUDGETED_CYCLE
         .try_with(|slot| {
             slot.try_borrow().ok().and_then(|slot| {
                 slot.as_ref()
                     .filter(|c| matches!(c.collection_kind, GcCollectionKind::Full))
                     .filter(|c| c.opened_old_bytes != 0)
-                    .map(|c| (c.opened_old_bytes, c.work_done, c.goal_old_bytes))
+                    .map(|c| (c.remaining_units(), c.goal_old_bytes))
             })
         })
         .ok()
         .flatten()?;
-    let bytes_per_unit = FULL_BYTES_PER_WORK_UNIT.try_with(Cell::get).unwrap_or(1).max(1);
-    let remaining = (opened / bytes_per_unit).saturating_sub(done).max(1);
+    let remaining = remaining.max(1);
     let headroom = goal.saturating_sub(full_reading().total());
     let q = (GC_AUTOMATIC_WORK_UNITS_CEILING as u128 * headroom as u128) / remaining as u128;
     Some((q.min(usize::MAX as u128) as usize).max(ASSIST_QUANTUM_FLOOR_BYTES))
@@ -458,6 +490,14 @@ pub(in crate::gc) fn test_open_full_pacer() -> Option<(usize, usize)> {
     })
 }
 
+/// Fixture view of the open full's `(U_rem, sweep units)`.
+#[cfg(test)]
+pub(in crate::gc) fn test_open_full_remaining() -> Option<(usize, usize)> {
+    GC_BUDGETED_CYCLE.with(|slot| {
+        slot.borrow().as_ref().map(|cycle| (cycle.remaining_units(), cycle.sweep_units))
+    })
+}
+
 /// Fixture view of the open full's goal: `(R_open, goal, limit)`.
 #[cfg(test)]
 pub(in crate::gc) fn test_open_full_goal() -> Option<(usize, usize, usize)> {
@@ -555,6 +595,12 @@ pub(in crate::gc) mod budgeted_test {
         /// Sabotage: the park opens a budgeted full at `H = 0` (before
         /// R-PARK-AT-THRESHOLD-IS-SYNC).
         pub(in crate::gc) static PARK_AT_THRESHOLD_SYNC_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: the sweep's units join the owed work only once the
+        /// sweep is built (before R-WORK-COUNTS-SWEEP).
+        pub(in crate::gc) static SWEEP_TERM_AT_BUILD_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        pub(in crate::gc) static SWEEP_TERM_PENDING: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
         /// Sabotage: the safepoint runs its synchronous old-reclaim full again.
         pub(in crate::gc) static TRIG_OPEN_SABOTAGED: std::cell::Cell<bool> =
@@ -660,6 +706,17 @@ enum OpeningMinor {
     AlreadyRan,
 }
 
+/// R-WORK-COUNTS-SWEEP: the units the sweep of a full opened now walks, read
+/// off the heap in the sweep's own unit: one per old object registered on an
+/// old page (the headers the arena sweep walks; an object overlapping `k`
+/// pages is counted `k` times, so the count exceeds the walk by at most the
+/// old pages such objects span) and one per malloc header (the malloc sweep).
+fn sweep_units_at_open() -> usize {
+    crate::arena::old_page_summary()
+        .object_count
+        .saturating_add(malloc_object_count())
+}
+
 /// [`gc_start_budgeted_full_cycle`], with the opening minor's outcome.
 fn gc_start_budgeted_full_cycle_with(
     trigger_kind: GcTriggerKind,
@@ -707,6 +764,14 @@ fn gc_start_budgeted_full_cycle_with(
     let open_reading = full_reading();
     let opened_old_bytes = open_reading.old.max(1);
     let opened_reading = open_reading.total().max(1);
+    let sweep_units = sweep_units_at_open();
+    #[cfg(test)]
+    let sweep_units = if budgeted_test::SWEEP_TERM_AT_BUILD_SABOTAGED.with(Cell::get) {
+        budgeted_test::SWEEP_TERM_PENDING.with(|c| c.set(true));
+        0
+    } else {
+        sweep_units
+    };
     let mut goal = opened_reading.saturating_add(owed.headroom);
     #[cfg(test)]
     if budgeted_test::GOAL_FROM_BAND_SABOTAGED.with(Cell::get) {
@@ -716,7 +781,7 @@ fn gc_start_budgeted_full_cycle_with(
     }
     if super::super::telemetry::gc_log_enabled() {
         eprintln!(
-            "[gc-log] kind=open arm={} trigger={trigger_kind:?} reading={opened_reading} H={} goal={goal} old={} promote={}",
+            "[gc-log] kind=open arm={} trigger={trigger_kind:?} reading={opened_reading} H={} goal={goal} old={} promote={} units_sweep={sweep_units}",
             owed.arm, owed.headroom, open_reading.old, open_reading.promote
         );
     }
@@ -734,6 +799,8 @@ fn gc_start_budgeted_full_cycle_with(
         paced_old_bytes: opened_reading,
         work_done: 0,
         owed_units: 0,
+        sweep_units,
+        mark_done: 0,
         drained: false,
         assists: 0,
         cohort: None,
@@ -815,6 +882,8 @@ fn gc_start_budgeted_minor_fallback_cycle_with_snapshot(
         rebaseline,
         automatic_work_units: GC_MUTATOR_ASSIST_WORK_UNITS,
         opened_old_bytes: 0,
+        sweep_units: 0,
+        mark_done: 0,
         goal_old_bytes: 0,
         limit_old_bytes: 0,
         paced_old_bytes: 0,
@@ -1015,6 +1084,19 @@ fn gc_budgeted_skipped_result() -> GcStepReport {
 }
 
 fn gc_finish_budgeted_cycle(mut cycle: BudgetedGcCycle) -> GcStepReport {
+    if cycle.opened_old_bytes != 0 && super::super::telemetry::gc_log_enabled() {
+        // R-WORK-COUNTS-SWEEP: each part's estimate against the work run.
+        let bytes_per_unit = FULL_BYTES_PER_WORK_UNIT.with(Cell::get).max(1);
+        eprintln!(
+            "[gc-log] kind=work est_mark={} done_mark={} est_sweep={} walked_sweep={} done={} drained={}",
+            cycle.opened_old_bytes / bytes_per_unit,
+            cycle.mark_done,
+            cycle.sweep_units,
+            cycle.state.sweep_units_walked(),
+            cycle.work_done,
+            cycle.drained
+        );
+    }
     cycle.calibrate_pacer();
     if matches!(cycle.collection_kind, GcCollectionKind::Full) {
         super::super::telemetry::note_full_assists(cycle.assists);
@@ -1610,6 +1692,12 @@ fn gc_budgeted_start_or_step(
         let cpu_started = if log { thread_cpu_us() } else { 0 };
         let phase = cycle.state.phase();
         let phase_code = phase.ffi_code();
+        let in_sweep = phase_code >= GcCyclePhase::Sweep.ffi_code();
+        #[cfg(test)]
+        if in_sweep && budgeted_test::SWEEP_TERM_PENDING.with(|c| c.replace(false)) {
+            // Sabotage: the sweep's units join once the sweep is built.
+            cycle.sweep_units = sweep_units_at_open();
+        }
         let paced = if automatic { cycle.paced_share() } else { 0 };
         if matches!(start_progress_kind, GcProgressKind::MutatorAssist) {
             cycle.assists += 1;
@@ -1619,7 +1707,7 @@ fn gc_budgeted_start_or_step(
         } else {
             work_units
         };
-        cycle.note_step_work(work_units);
+        cycle.note_step_work(work_units, in_sweep);
         #[cfg(test)]
         if matches!(start_progress_kind, GcProgressKind::MutatorAssist) {
             budgeted_test::MAX_ASSIST_UNITS.with(|c| c.set(c.get().max(work_units)));
@@ -1662,10 +1750,11 @@ fn gc_budgeted_start_or_step(
         if paced > 0 && log {
             let r = full_reading();
             eprintln!(
-                "[gc-log] kind=paid via={} phase={} share={paced} units={work_units} owed={} reading={} old={} promote={} goal={} completed={} slice_us={step_us} cpu_us={}",
+                "[gc-log] kind=paid via={} phase={} share={paced} units={work_units} owed={} rem={} reading={} old={} promote={} goal={} completed={} slice_us={step_us} cpu_us={}",
                 start_progress_kind.as_str(),
                 phase.ffi_code(),
                 cycle.owed_units,
+                cycle.remaining_units(),
                 r.total(),
                 r.old,
                 r.promote,

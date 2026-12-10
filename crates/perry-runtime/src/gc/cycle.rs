@@ -658,6 +658,8 @@ pub(super) struct GcCycleState {
     /// The finished sweep's snapshot, for the births its walk did not reach
     /// (`SweepBirthWindow`), walked when the cycle publishes its census.
     sweep_birth_window: Option<super::oldgen::SweepBirthWindow>,
+    /// R-WORK-COUNTS-SWEEP: the units the finished sweep walked.
+    sweep_units_walked_final: usize,
     /// R-YOUNG-OUT (TRIGFULL1): this budgeted full holds the young space
     /// outside itself. Set in the snapshot pause, where every young block took
     /// its first object as TAMS (`arena::young_out_of_cycle`): young objects
@@ -760,6 +762,7 @@ impl GcCycleState {
             outcome: None,
             mutator_window_after_snapshot: false,
             sweep_birth_window: None,
+            sweep_units_walked_final: 0,
             young_out: false,
         }
     }
@@ -826,6 +829,7 @@ impl GcCycleState {
             outcome: None,
             mutator_window_after_snapshot: false,
             sweep_birth_window: None,
+            sweep_units_walked_final: 0,
             young_out: false,
         }
     }
@@ -901,6 +905,39 @@ impl GcCycleState {
             return false;
         }
         self.young_out
+    }
+
+    /// R-WORK-COUNTS-SWEEP: the steps this cycle still takes at least. A step
+    /// never crosses a phase or sweep-subphase boundary, so each boundary left
+    /// is one step: the phases before the sweep, the sweep's subphases (five
+    /// from its start), and the reclaim.
+    pub(super) fn steps_left(&self) -> usize {
+        let reclaim = 1;
+        let sweep_from_start = 5;
+        match self.phase {
+            GcCyclePhase::Complete => 0,
+            GcCyclePhase::Reclaim => reclaim,
+            GcCyclePhase::Sweep => {
+                reclaim
+                    + self
+                        .sweep_state
+                        .as_ref()
+                        .map_or(sweep_from_start, IncrementalSweepState::steps_left)
+            }
+            phase => {
+                reclaim
+                    + sweep_from_start
+                    + (GcCyclePhase::Sweep.ffi_code() - phase.ffi_code()) as usize
+            }
+        }
+    }
+
+    /// R-WORK-COUNTS-SWEEP: the units this cycle's sweep has walked (0 until
+    /// its walk state is built; the final count once it is done).
+    pub(super) fn sweep_units_walked(&self) -> usize {
+        self.sweep_state
+            .as_ref()
+            .map_or(self.sweep_units_walked_final, |sweep| sweep.units_walked())
     }
 
     /// The young space is outside this cycle (R-YOUNG-OUT): a copying minor
@@ -1477,6 +1514,7 @@ impl GcCycleState {
         }
 
         let sweep_state = self.sweep_state.take().expect("sweep state exists");
+        self.sweep_units_walked_final = sweep_state.units_walked();
         self.sweep_birth_window = Some(sweep_state.birth_window());
         let sweep = sweep_state.stats();
         self.freed_bytes = sweep.freed_bytes;
