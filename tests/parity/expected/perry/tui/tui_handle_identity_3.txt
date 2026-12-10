@@ -1,0 +1,5 @@
+types function function function function function
+read-then-call true
+dynamic-set-then-get 42
+columns-positive true true
+foreign undefined undefined
