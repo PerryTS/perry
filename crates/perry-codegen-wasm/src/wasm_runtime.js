@@ -4272,8 +4272,12 @@ function __invokeWasmCallback(fn, tableSlot, ...bigintArgs) {
 }
 
 // `__invokeWasmCallback` of a constructor whose last `caps` arguments are its class's
-// captures.
+// captures. `tableSlot` is a number (-1 without one): a caller that leaves it out would
+// otherwise have its first argument taken as the slot and every argument shifted.
 function __invokeConstructor(fn, caps, tableSlot, ...bigintArgs) {
+  if (typeof tableSlot !== 'number') {
+    throw new TypeError('__invokeWasmCallback/__invokeConstructor: the argument after fn (and caps) is the table slot');
+  }
   const result = fn(...__padBigintArgs(fn, 0, bigintArgs, caps, tableSlot));
   __memDispatch.propagate_exception(true);
   return result;
