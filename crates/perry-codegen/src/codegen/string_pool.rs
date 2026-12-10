@@ -1732,6 +1732,7 @@ pub(super) fn emit_string_pool(
         llmod.add_internal_global(&prepared, I8, "0");
     }
     let prepare_fn = llmod.define_function(&prepare_name, VOID, vec![]);
+    prepare_fn.startup = true;
     prepare_fn.create_block("entry");
     prepare_fn.create_block("prepare");
     prepare_fn.create_block("done");
@@ -1752,6 +1753,7 @@ pub(super) fn emit_string_pool(
 
     let init_name = format!("__perry_init_strings_{}", module_prefix);
     let init_fn = llmod.define_function(&init_name, VOID, vec![]);
+    init_fn.startup = true;
     init_fn.create_block("entry");
     let blk = init_fn.block_mut(0).unwrap();
     blk.call_void(&prepare_name, &[]);
