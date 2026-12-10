@@ -161,6 +161,7 @@ mod trigger_watermark;
 mod trigfull;
 mod triggers;
 mod u8_inline_cache;
+mod weak_name_satb;
 mod weak_read_barrier;
 mod young_large;
 mod young_large_containers;
