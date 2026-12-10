@@ -1,6 +1,9 @@
 use super::*;
 
-const LISTS: [(&[&str], &str, fn(&str) -> bool); 3] = [
+/// A phase list: its names, their joined string and its membership test.
+type PhaseList = (&'static [&'static str], &'static str, fn(&str) -> bool);
+
+const LISTS: [PhaseList; 3] = [
     (REALM_REST_GLOBALS, REALM_REST_NAMES, realm_rest_global),
     (REALM_VALUE_GLOBALS, REALM_VALUE_NAMES, realm_value_global),
     (REALM_CORE_GLOBALS, REALM_CORE_NAMES, realm_core_global),
