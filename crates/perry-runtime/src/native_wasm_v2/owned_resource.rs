@@ -93,20 +93,24 @@ pub(crate) unsafe fn new(
         "Perry.NativeWasm.Resource",
         false,
     ));
-    let raw = cell.get_raw_mut_ptr::<NativeHandleHeader>();
-    crate::gc::runtime_store_gc_jsvalue_slot(
-        raw as usize,
-        std::ptr::addr_of_mut!((*raw).owner) as usize,
-        crate::value::js_nanbox_pointer(
-            values.get_raw_mut_ptr::<crate::array::ArrayHeader>() as i64
-        )
-        .to_bits(),
-    );
-    set(raw, IMPORTS, imports.get_nanbox_f64());
-    set(raw, METHOD_OWNER, method_owner.get_nanbox_f64());
-    crate::native_handle::native_handle_set_external_bytes(raw, std::mem::size_of::<Resource>());
-    super::owner_index::register(raw, generation);
-    raw
+    let values_bits = values
+        .with_mut_ptr::<crate::array::ArrayHeader, _>(|v| crate::value::js_nanbox_pointer(v as i64))
+        .to_bits();
+    cell.with_mut_ptr::<NativeHandleHeader, _>(|raw| {
+        crate::gc::runtime_store_gc_jsvalue_slot(
+            raw as usize,
+            std::ptr::addr_of_mut!((*raw).owner) as usize,
+            values_bits,
+        );
+        set(raw, IMPORTS, imports.get_nanbox_f64());
+        set(raw, METHOD_OWNER, method_owner.get_nanbox_f64());
+        crate::native_handle::native_handle_set_external_bytes(
+            raw,
+            std::mem::size_of::<Resource>(),
+        );
+        super::owner_index::register(raw, generation);
+        raw
+    })
 }
 /// Called once after successful native creation. Failure leaves a closed cell
 /// whose finalizer only frees its own native Box. No drop ownership is lost.
@@ -141,24 +145,20 @@ pub(crate) unsafe fn publish_snapshot(cell: *mut NativeHandleHeader, words: &[Ro
         roots.len().try_into().unwrap(),
     ));
     for (index, value) in roots.iter().enumerate() {
-        crate::array::js_array_set_f64(
-            values.get_raw_mut_ptr::<crate::array::ArrayHeader>(),
-            index.try_into().unwrap(),
-            value.get_nanbox_f64(),
-        );
+        let element = value.get_nanbox_f64();
+        values.with_mut_ptr(|v| {
+            crate::array::js_array_set_f64(v, index.try_into().unwrap(), element)
+        });
     }
-    let previous = get(cell.get_raw_mut_ptr::<NativeHandleHeader>(), SNAPSHOT);
+    let previous = cell.with_mut_ptr(|c| get(c, SNAPSHOT));
     if crate::JSValue::from_bits(previous.to_bits()).is_pointer() {
         // Active native calls entered with this bag as their custody.
         super::custody::retain_superseded(previous.to_bits());
     }
-    set(
-        cell.get_raw_mut_ptr::<NativeHandleHeader>(),
-        SNAPSHOT,
-        crate::value::js_nanbox_pointer(
-            values.get_raw_mut_ptr::<crate::array::ArrayHeader>() as i64
-        ),
-    );
+    let snapshot = values.with_mut_ptr::<crate::array::ArrayHeader, _>(|v| {
+        crate::value::js_nanbox_pointer(v as i64)
+    });
+    cell.with_mut_ptr(|c| set(c, SNAPSHOT, snapshot));
 }
 /// Returning status2 from InvokeV2 is legal only AFTER this exact tagged value
 /// is in a traced slot. No allocation or JS invocation occurs in the store.
