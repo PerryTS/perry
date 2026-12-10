@@ -844,6 +844,9 @@ pub unsafe extern "C" fn js_crypto_decapsulate(
     let private = x25519_dalek::StaticSecret::from(private);
     let public = x25519_dalek::PublicKey::from(ciphertext);
     let secret = private.diffie_hellman(&public);
+    if !secret.was_contributory() {
+        throw_kem_failed("Decapsulation");
+    }
     alloc_buffer_from_slice(secret.as_bytes())
 }
 
