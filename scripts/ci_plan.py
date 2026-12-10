@@ -232,38 +232,40 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _workspace_closure(roots: tuple[str, ...]) -> list[str]:
-    """The `crates/<name>` dirs `roots` build from, following path dependencies
-    (direct, target-specific, build and `workspace = true`) but not dev ones,
-    which `cargo check` of a library does not compile."""
+    """The repo-relative crate dirs `roots` (under `crates/`) build from,
+    following path dependencies (direct, target-specific, build and
+    `workspace = true`) but not dev ones, which `cargo check` of a library
+    does not compile."""
     import tomllib
 
     with open(os.path.join(REPO, "Cargo.toml"), "rb") as f:
         ws_deps = tomllib.load(f).get("workspace", {}).get("dependencies", {})
     seen: set[str] = set()
-    todo = list(roots)
+    todo = [f"crates/{r}" for r in roots]
     while todo:
-        name = todo.pop()
-        if name in seen:
+        crate = todo.pop()
+        if crate in seen:
             continue
-        seen.add(name)
-        with open(os.path.join(REPO, "crates", name, "Cargo.toml"), "rb") as f:
+        seen.add(crate)
+        with open(os.path.join(REPO, crate, "Cargo.toml"), "rb") as f:
             manifest = tomllib.load(f)
         tables = [manifest.get("dependencies", {}), manifest.get("build-dependencies", {})]
         for target in manifest.get("target", {}).values():
             tables += [target.get("dependencies", {}), target.get("build-dependencies", {})]
         for table in tables:
             for dep, spec in table.items():
+                base = crate
                 if isinstance(spec, dict) and spec.get("workspace"):
-                    spec = ws_deps.get(spec.get("package", dep), {})
+                    spec, base = ws_deps.get(spec.get("package", dep), {}), "."
                 if isinstance(spec, dict) and "path" in spec:
-                    todo.append(os.path.basename(os.path.normpath(spec["path"])))
+                    todo.append(os.path.normpath(os.path.join(base, spec["path"])))
     return sorted(seen)
 
 
 # What the UIKit backends compile from: their workspace dependency closure
 # (tvOS, visionOS and watchOS also take sources from perry-ui-ios through
 # `#[path]`), the toolchain, and the job's own definition.
-APPLE_UI_GLOBS = tuple(f"crates/{c}/**" for c in _workspace_closure(UIKIT_CRATES)) + (
+APPLE_UI_GLOBS = tuple(f"{c}/**" for c in _workspace_closure(UIKIT_CRATES)) + (
     "Cargo.lock",
     "Cargo.toml",
     ".cargo/config.toml",
@@ -365,7 +367,7 @@ def plan(
             elif job == "security_audit":
                 on = scope["deps"]
             elif job == "apple_ui_check":
-                on = scope["apple_ui"]
+                on = scope["apple_ui"] and scope["core"]
             else:
                 on = on and scope["core"]
         if job in ("e2e_scoped", "parity_scoped"):
@@ -491,11 +493,15 @@ def _self_test() -> int:
     check("codegen PR: apple-ui-check off", not plan("pull_request", "refs/pull/1/merge", changed=["crates/perry-codegen/src/lib.rs"])["jobs"]["apple_ui_check"])
     check("docs-only PR: apple-ui-check off", not docs["jobs"]["apple_ui_check"])
     closure = _workspace_closure(UIKIT_CRATES)
-    check("UIKit closure follows path deps", {"perry-runtime", "perry-ffi", "perry-abi"} <= set(closure))
-    check("UIKit closure skips unrelated crates", "perry-codegen" not in closure and "perry-ui-macos" not in closure)
+    check("UIKit closure follows path deps", {"crates/perry-runtime", "crates/perry-ffi", "crates/perry-abi"} <= set(closure))
+    check("UIKit closure skips unrelated crates", "crates/perry-codegen" not in closure and "crates/perry-ui-macos" not in closure)
+    check("closure follows paths outside crates/", any(c.startswith("third_party/") for c in _workspace_closure(("perry-wasm-host-native",))))
     uikit = plan("pull_request", "refs/pull/1/merge", changed=["crates/perry-ui-ios/src/geisterhand_style.rs"])
     check("UIKit PR: apple-ui-check on", uikit["jobs"]["apple_ui_check"])
     check("UIKit PR: rest of the PR tier on", uikit["jobs"]["gap_suite"])
+    for path in ("Cargo.lock", "Cargo.toml", ".cargo/config.toml", "rust-toolchain.toml", ".github/workflows/test.yml"):
+        check(f"{path} PR: apple-ui-check on", plan("pull_request", "refs/pull/1/merge", changed=[path])["jobs"]["apple_ui_check"])
+    check("docs inside a UIKit crate: apple-ui-check off", not plan("pull_request", "refs/pull/1/merge", changed=["crates/perry-runtime/README.md"])["jobs"]["apple_ui_check"])
     check("macOS UI PR: apple-ui-check off", not plan("pull_request", "refs/pull/1/merge", changed=["crates/perry-ui-macos/src/app.rs"])["jobs"]["apple_ui_check"])
 
     deps = plan("pull_request", "refs/pull/1/merge", changed=["Cargo.lock"])
