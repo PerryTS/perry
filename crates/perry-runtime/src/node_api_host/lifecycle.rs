@@ -52,11 +52,13 @@ pub struct NapiNodeVersion {
 unsafe impl Send for NapiNodeVersion {}
 unsafe impl Sync for NapiNodeVersion {}
 
+/// The Node release Perry presents (`perry_abi::node_release`), as Node's
+/// `napi_get_node_version` reports its own: `{ major, minor, patch, "node" }`.
 static NODE_VERSION: LazyLock<NapiNodeVersion> = LazyLock::new(|| NapiNodeVersion {
-    major: env!("CARGO_PKG_VERSION_MAJOR").parse().unwrap_or(0),
-    minor: env!("CARGO_PKG_VERSION_MINOR").parse().unwrap_or(0),
-    patch: env!("CARGO_PKG_VERSION_PATCH").parse().unwrap_or(0),
-    release: c"perry".as_ptr(),
+    major: perry_abi::node_release::NODE_MAJOR,
+    minor: perry_abi::node_release::NODE_MINOR,
+    patch: perry_abi::node_release::NODE_PATCH,
+    release: c"node".as_ptr(),
 });
 
 fn string_value(env: NapiEnv, value: NapiValue) -> Result<String, NapiStatus> {

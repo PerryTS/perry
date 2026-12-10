@@ -5076,6 +5076,7 @@ name = "perry-codegen-js"
 version = "0.5.1663"
 dependencies = [
  "anyhow",
+ "perry-abi",
  "perry-dispatch",
  "perry-hir",
 ]
