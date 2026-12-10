@@ -1,0 +1,1 @@
+Remove the per-compile `$TMPDIR/perry_strip_<pid>/` directory (copies of `_libperry_ext_http.a_nosharedeps.lib` and its trimmed twin, ~77 MB per node:http compile) when the compile ends, on every exit path.
