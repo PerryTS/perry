@@ -231,6 +231,43 @@ fn a_cell_that_does_not_hold_the_atoms_strings_stops_startup() {
     static_shapes::install_image_seed(&seed.row(Some(keys()), list));
 }
 
+/// R-CLASS-KEYS-IMAGE: an object born from the image cell (what a compiled
+/// `new` of a literal does with the keys global) keeps the cell as its key
+/// list through forced minor and full collections, and so does its record,
+/// and a by-names walk of the same keys still answers the cell.
+#[test]
+fn an_object_born_from_the_cell_keeps_its_identity_through_collections() {
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    // The handle scope is the object's only root. A full collection traces
+    // it only through the handle root scanner; without it the object is
+    // swept and its memory reads as a header of zeros.
+    register_runtime_handle_root_scanner_for_tests();
+    gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
+    let list = image_list([0, 1]);
+    let mut seed = Seed::new(0x305, b"value\0done\0");
+    static_shapes::install_image_seed(&seed.row(Some(keys()), list));
+    let scope = RuntimeHandleScope::new();
+    let obj = scope.root_raw_mut_ptr(crate::object::js_object_alloc_class_inline_keys_stamped(
+        0,
+        0,
+        2,
+        list,
+        seed.word().0,
+        0,
+    ));
+    for _ in 0..2 {
+        gc_collect_minor();
+        gc_collect_full_mark_sweep_with_trigger(trigger());
+    }
+    let keys = unsafe {
+        crate::object::object_keys(obj.get_raw_mut_ptr::<crate::object::ObjectHeader>())
+    };
+    assert_eq!(keys.arr() as u64, list as u64, "the object's list is the cell");
+    assert_eq!(seed.record_keys(), list as u64, "the record's list is the cell");
+    assert_eq!(by_names(&[b"value", b"done"]), list as u64);
+}
+
 /// R-CLASS-KEYS-IMAGE (R2): the seeds link their cells before any other
 /// attribute-free list exists in the agent. What runs before
 /// `js_shape_run_static_seed` on a fresh agent (gc init: the agent's state,
