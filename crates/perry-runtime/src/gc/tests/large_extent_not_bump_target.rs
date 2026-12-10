@@ -50,7 +50,6 @@ fn small_old_births_never_land_in_a_dead_large_extents_slack() {
             "premise: the birth has a dedicated large extent"
         );
 
-
         // The large object dies; the full collection reclaims dead old blocks.
         let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
             GcTriggerKind::Direct,
