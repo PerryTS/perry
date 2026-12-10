@@ -337,15 +337,19 @@ pub extern "C" fn js_array_concat_variadic(
             return out;
         }
     }
+    // Spreading can run getters that collect: root the arguments before the
+    // first append and read them back from the roots.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let arg_handles = if args_ptr.is_null() || count <= 0 {
+        Vec::new()
+    } else {
+        scope.root_nanbox_f64_slice(unsafe { std::slice::from_raw_parts(args_ptr, count as usize) })
+    };
     // The receiver itself is always spread (it's the array on which `.concat`
     // was invoked). Materialize a clone to read its elements safely.
-    let result = append_spread_array(result, recv as *const ArrayHeader);
-    let mut result = result;
-    if !args_ptr.is_null() && count > 0 {
-        for i in 0..count as usize {
-            let value = unsafe { *args_ptr.add(i) };
-            result = append_concat_arg(result, value);
-        }
+    let mut result = append_spread_array(result, recv as *const ArrayHeader);
+    for handle in &arg_handles {
+        result = append_concat_arg(result, handle.get_nanbox_f64());
     }
     result
 }
