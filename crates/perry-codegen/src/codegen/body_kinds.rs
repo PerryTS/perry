@@ -83,7 +83,11 @@ pub(super) fn non_constructor(hir: &perry_hir::Module, id: perry_hir::types::Fun
         return true;
     }
     #[cfg(feature = "native-frontend-host")]
-    if hir.native_function_kinds.get(&id).is_some_and(|kind| *kind != 0) {
+    if hir
+        .native_function_kinds
+        .get(&id)
+        .is_some_and(|kind| *kind != 0)
+    {
         return true;
     }
     false

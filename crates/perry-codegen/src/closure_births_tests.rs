@@ -143,7 +143,11 @@ fn a_derived_body_is_born_with_the_own_slots_its_info_names() {
     });
     let fn_ir =
         crate::testing::root_slots::function_slice(&ir, "perry_fn_closure_births_probe_ts__probe1");
-    assert_eq!(fn_ir.matches("@js_closure_alloc_small(").count(), 2, "{fn_ir}");
+    assert_eq!(
+        fn_ir.matches("@js_closure_alloc_small(").count(),
+        2,
+        "{fn_ir}"
+    );
     // The own-slot count is the last field of the base info value.
     let own = |id: u32| {
         let body = format!("{{ ptr @perry_closure_closure_births_probe_ts__{id}, ");
