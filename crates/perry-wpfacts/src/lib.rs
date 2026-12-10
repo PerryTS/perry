@@ -411,6 +411,10 @@ pub struct ProgramFacts {
     /// DECISIONS 225: escaped functions of the final solve whose body was
     /// not walked (`Model::escaped_inactive`); must be 0.
     pub escaped_inactive: Option<usize>,
+    /// DECISIONS 225: transfers of the final solve that reached a body the
+    /// activation pass left inactive (`Act::missed`); must be 0. Above 0 the
+    /// body reach is incomplete and the solve claims nothing (`stats.aborted`).
+    pub activation_missed: Option<usize>,
     /// Diagnostic-only export of the activation pass's seen body classifications.
     pub verification_bodies: Option<std::collections::BTreeMap<(String, u32, String), bool>>,
     /// Completed whole-program reach, or an incomplete conservative view
@@ -1364,6 +1368,12 @@ fn compute_act<'a>(
             .unwrap_or_default();
         interp = Some(format!("E14 dynamic_code_reach: {first}"));
     }
+    // R-ACT-CLOSED: the final solve reached a body the activation pass left
+    // inactive (`Act::missed`), so it solved without what that body does: no
+    // fact holds. Claim nothing, as past the budget (sound: generic code).
+    if g.m.act.as_ref().is_some_and(|a| a.missed > 0) {
+        g.m.aborted = true;
+    }
     let t2 = std::time::Instant::now();
     g.resolve_param_guards();
     // I32 at rest (PR A): a field's representation (`FieldFacts::rep`, a
@@ -1744,10 +1754,14 @@ fn compute_act<'a>(
                     .collect()
             })
             .unwrap_or_default();
+    // R-ACT-CLOSED: the set is a superset of what runs only if no transfer
+    // of this solve reached a body the activation pass left inactive (a miss
+    // also aborted the facts above).
+    let activation_missed = g.m.act.as_ref().map(|a| a.missed);
     let body_reach = BodyReach {
         bodies,
         seen,
-        complete: g.m.act.is_some() && !stats.aborted,
+        complete: activation_missed == Some(0) && !stats.aborted,
     };
     let fnproto_borrow_written = if stats.aborted {
         Some("solve aborted".to_string())
@@ -1785,6 +1799,7 @@ fn compute_act<'a>(
         diagnostic_sites,
         activation,
         escaped_inactive,
+        activation_missed,
         body_reach,
         super_unrelinked,
         fnproto_bind_written,

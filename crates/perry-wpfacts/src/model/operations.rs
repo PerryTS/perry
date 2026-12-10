@@ -1239,15 +1239,37 @@ impl Model {
             return;
         }
         if self.act.as_ref().is_none_or(|a| {
-            a.fixed
-                || a.sabotage
-                    .as_deref()
-                    .is_some_and(|s| s.split('+').any(|p| p == path))
+            a.sabotage
+                .as_deref()
+                .is_some_and(|s| s.split('+').any(|p| p == path))
         }) || f as usize >= self.funcs.len()
         {
             return;
         }
         let k = self.act_key(f);
+        if self.act.as_ref().is_some_and(|a| a.fixed) {
+            // R-ACT-CLOSED: a transfer of the final solve reached a body the
+            // activation pass classified and left inactive: the set is no
+            // superset of what runs. The body is not walked here: the reach
+            // says so (`BodyReach::complete`), so no body is called inactive,
+            // and the solve claims no fact (`compute_act`).
+            // The negative control `activation:act-closed` counts nothing.
+            let name = &self.funcs[f as usize].name;
+            let a = self.act.as_mut().unwrap();
+            let off = a
+                .sabotage
+                .as_deref()
+                .is_some_and(|s| s.split('+').any(|p| p == "act-closed"));
+            if !off && a.seen.contains(&k) && !a.on.contains(&k) {
+                if a.missed == 0 {
+                    eprintln!(
+                        "perry: wpfacts: the final solve reached {name} via {path}, a body the activation pass left inactive; body reach incomplete, no facts claimed"
+                    );
+                }
+                a.missed += 1;
+            }
+            return;
+        }
         let a = self.act.as_mut().unwrap();
         if a.inert {
             let i = f as usize;

@@ -4496,6 +4496,11 @@ pub struct Act {
     pub woken: Vec<FnIdx>,
     /// The bodies generation walked (inert mode; `walked` is derived).
     pub walked_fns: Vec<FnIdx>,
+    /// The fixed set's invariant broken: transfers of the analysis after
+    /// the activation pass that solved to a body the pass classified and
+    /// left inactive (`Model::activate`). Must be 0; any makes the body
+    /// reach incomplete (every body may run) and the solve claim nothing.
+    pub missed: usize,
 }
 
 /// `Act::state` values.

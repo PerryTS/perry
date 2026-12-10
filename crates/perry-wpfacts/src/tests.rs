@@ -6,6 +6,7 @@ mod accessor_keys;
 mod accessor_layout_exit;
 mod accessor_reach;
 mod accessor_receiver;
+mod act_closed;
 mod activation_paths;
 mod als1;
 mod annexb_accessors;
