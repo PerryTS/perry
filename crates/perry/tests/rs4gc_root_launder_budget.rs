@@ -16,16 +16,24 @@ fn typed_root_reload_fits_the_budget_and_preserves_moving_roots() {
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
     for (fixture, budget) in [
+        // 6200 = 6094 measured + ~2%. Of that, 1264 came with the
+        // small-string concat (cc32da9985): each of the 32 `seed + "-N"`
+        // sites carries its inline arm (23 instructions before the rewrite)
+        // and, because the collecting call now sits on one arm only, one
+        // phi per live root at its merge (528 = 1 + 2 + ... + 32). The
+        // reloads themselves are unchanged: 39 statepoints, 661
+        // gc.relocate, 69 typed reloads with or without the inline arm
+        // (PERRY_SMALL_STRINGS=0 measures 4830).
         (
             "tests/parity/language/string/test_gap_rs4gc_root_launder_budget.ts",
-            Some("4890"),
+            Some("6200"),
         ),
         (
             "tests/parity/language/function/test_gap_rs4gc_capture_reload_budget.ts",
             Some("6290"),
         ),
         (
-            "tests/fixtures/programs/test_gap_gc_byte_view_binding_identity.ts",
+            "tests/parity/language/typed-array/test_gap_gc_byte_view_binding_identity.ts",
             None,
         ),
     ] {

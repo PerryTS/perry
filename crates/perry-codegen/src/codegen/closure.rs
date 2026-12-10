@@ -486,6 +486,17 @@ pub(super) fn compile_closure(
         ),
         _ => return Err(anyhow!("compile_closure: expected Expr::Closure")),
     };
+    // R-ARGC: this body takes the argument count in its trailing slot. Its
+    // one caller is its generic entry: every direct closure call excludes a
+    // body with a rest or `arguments` slot.
+    let counted_params;
+    let counts_arguments = super::arguments::reads_only_argument_count(params, body);
+    let params = if counts_arguments {
+        counted_params = super::arguments::count_params(params);
+        &counted_params
+    } else {
+        params
+    };
 
     let private_resume_frame =
         crate::expr::private_resume_frame::is_entry(llmod, module_prefix, func_id);
@@ -538,6 +549,9 @@ pub(super) fn compile_closure(
     } else {
         crate::fn_info::closure_body_symbol(module_prefix, func_id)
     };
+    if counts_arguments {
+        llmod.note_fn_info(&public_llvm_name, |info| info.argument_count = true);
+    }
     let typed_public_trampoline = if cross_module.typed_f64_closures.contains(&func_id) {
         Some(TypedFunctionTrampolineKind::F64)
     } else if cross_module.typed_i32_closures.contains(&func_id) {
@@ -1311,6 +1325,7 @@ pub(super) fn compile_closure(
         fixed_generator_funcs: &cross_module.fixed_generator_funcs,
         async_step_closures: &cross_module.async_step_closures,
         funcs_reading_dynamic_this: &cross_module.funcs_reading_dynamic_this,
+        funcs_counting_arguments: &cross_module.funcs_counting_arguments,
         type_aliases: &cross_module.type_aliases,
         imported_func_param_counts: &cross_module.imported_func_param_counts,
         imported_func_has_rest: &cross_module.imported_func_has_rest,

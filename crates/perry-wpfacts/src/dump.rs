@@ -261,6 +261,9 @@ pub fn dump_text(pf: &ProgramFacts) -> String {
     if let Some(n) = pf.escaped_inactive {
         out.push_str(&format!("# escaped-inactive={n}\n"));
     }
+    if let Some(n) = pf.activation_missed {
+        out.push_str(&format!("# activation-missed={n}\n"));
+    }
     out.push_str(&format!("# top_calls {}\n", s.top_calls));
     out.push_str(&format!(
         "# field_truthy rules {} removing {}\n",

@@ -1,0 +1,1 @@
+- the merged-root relocation test runs with the stack-map crosscheck on (#16454).

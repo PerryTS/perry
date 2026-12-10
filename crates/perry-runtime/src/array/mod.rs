@@ -361,10 +361,10 @@ pub use self::jsvalue_api::{
     js_array_push_jsvalue, js_array_set, js_array_set_jsvalue, js_array_set_jsvalue_extend,
 };
 pub(crate) use self::push_pop::array_set_length_reflect;
+pub(crate) use self::push_pop::push_guard;
 pub(crate) use self::push_pop::reserve_capacity;
 #[cfg(test)]
 pub(crate) use self::push_pop::GrowInPlaceTestGuard;
-pub(crate) use self::push_pop::{guard_writable_length, push_guard};
 pub use self::push_pop::{
     js_array_delete, js_array_grow, js_array_grow_for_push, js_array_numeric_push_f64_unboxed,
     js_array_pop_f64, js_array_push_f64, js_array_push_f64_spec, js_array_push_hole,

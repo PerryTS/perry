@@ -398,7 +398,14 @@ pub(crate) fn lower_module_decl(
                             // — matching what the origin module emits. When
                             // `local == imported` (the common no-alias case)
                             // this is identical to the previous behavior.
-                            ctx.register_imported_func(local.clone(), local.clone());
+                            //
+                            // A type-only specifier binds no value: tsc erases
+                            // it, so the same name in a value position is the
+                            // enclosing binding (a global such as `Array`). The
+                            // specifier is still recorded below for class metadata.
+                            if !spec_type_only {
+                                ctx.register_imported_func(local.clone(), local.clone());
+                            }
                         }
                         specifiers.push(ImportSpecifier::Named { imported, local });
                     }

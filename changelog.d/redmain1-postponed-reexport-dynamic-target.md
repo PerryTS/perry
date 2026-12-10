@@ -1,0 +1,1 @@
+A re-export the collection-time pruner postponed stays postponed when another edge (a dynamic `import()`) collected its target: export demand no longer turns it into a bare import that initialized the target at startup.

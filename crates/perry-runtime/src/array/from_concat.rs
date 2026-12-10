@@ -1486,7 +1486,7 @@ fn append_spread_array(result: *mut ArrayHeader, src: *const ArrayHeader) -> *mu
     let real_src = unsafe { real_array_source(src) }.map(|real| scope.root_raw_const_ptr(real));
     let materialized = clean_arr_ptr(js_array_clone(src));
     if materialized.is_null() {
-        return out.get_raw_mut_ptr();
+        return out.with_mut_ptr(|p| p);
     }
     let clone = scope.root_raw_const_ptr(materialized);
     unsafe {
@@ -1496,7 +1496,7 @@ fn append_spread_array(result: *mut ArrayHeader, src: *const ArrayHeader) -> *mu
         // `setPrototypeOf` link, or a subclass prototype, is not the clone's)
         // whose indices line up with the clone.
         let spec_src = match &real_src {
-            Some(real) if (*real.get_raw_const_ptr::<ArrayHeader>()).length == len => real,
+            Some(real) if real.with_const_ptr::<ArrayHeader, _>(|r| (*r).length) == len => real,
             _ => &clone,
         };
         // ECMA-262 §23.1.3.5 step 5.c.iii: each index goes through
@@ -1506,18 +1506,19 @@ fn append_spread_array(result: *mut ArrayHeader, src: *const ArrayHeader) -> *mu
         // hole. The dense raw read only differs when the clone has holes, so
         // gate the spec reads on the per-element hole check.
         for i in 0..len as usize {
-            let elems = crate::array::array_elements_ptr(clone.get_raw_const_ptr::<ArrayHeader>())
+            let elems = clone
+                .with_const_ptr::<ArrayHeader, _>(|c| crate::array::array_elements_ptr(c))
                 as *const f64;
             let mut v = *elems.add(i);
             if v.to_bits() == crate::value::TAG_HOLE
-                && crate::array::array_spec_has_index(spec_src.get_raw_const_ptr(), i as u32)
+                && spec_src.with_const_ptr(|s| crate::array::array_spec_has_index(s, i as u32))
             {
-                v = crate::array::array_spec_get(spec_src.get_raw_const_ptr(), i as u32);
+                v = spec_src.with_const_ptr(|s| crate::array::array_spec_get(s, i as u32));
             }
-            let grown = js_array_push_f64(out.get_raw_mut_ptr(), v);
+            let grown = out.with_mut_ptr(|o| js_array_push_f64(o, v));
             out.set_raw_mut_ptr(grown);
         }
-        out.get_raw_mut_ptr()
+        out.with_mut_ptr(|p| p)
     }
 }
 

@@ -2771,6 +2771,11 @@ pub struct Model {
     /// that made one ordinary, object/⊤ keys that ran the full lookup.
     pub own_read_census: [u64; 3],
     pub callthis_done: crate::pts::FxHashSet<(NodeId, CallId, Tok)>,
+    /// (prototype node, receiver, stored value node) of a `StoreTopProto`:
+    /// one rule per store, not per receiver. An unknown prototype on the
+    /// chain may hold a setter that gets the value of every store through
+    /// it (ECMA-262 10.1.9.2 OrdinarySetWithOwnDescriptor step 2.b).
+    pub store_top_done: crate::pts::FxHashSet<(NodeId, Tok, NodeId)>,
     /// Rule PXCHAIN: (object, key, key node) whose `in` runs on its
     /// prototype closure, and those closure nodes (`Cons::HasProp`).
     pub chain_has_done: crate::pts::FxHashSet<(Tok, Key, NodeId)>,
@@ -4496,6 +4501,11 @@ pub struct Act {
     pub woken: Vec<FnIdx>,
     /// The bodies generation walked (inert mode; `walked` is derived).
     pub walked_fns: Vec<FnIdx>,
+    /// The fixed set's invariant broken: transfers of the analysis after
+    /// the activation pass that solved to a body the pass classified and
+    /// left inactive (`Model::activate`). Must be 0; any makes the body
+    /// reach incomplete (every body may run) and the solve claim nothing.
+    pub missed: usize,
 }
 
 /// `Act::state` values.

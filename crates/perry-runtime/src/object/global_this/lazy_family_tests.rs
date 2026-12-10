@@ -646,12 +646,21 @@ fn every_family_but_the_roots_is_lazy() {
                     crate::array::intrinsic_prototype_addr_if_bound(declaration.identity)
                 };
                 assert_ne!(proto, 0, "{}: a root is born at setup", declaration.name);
+            } else if declaration.no_prototype {
+                // Born/unborn is read off the prototype cell, which a family
+                // without a prototype never fills: Proxy is born at setup.
+                assert!(!declaration.lazy, "{} has no prototype", declaration.name);
+                assert!(!declaration.phase_b, "{} is phase A", declaration.name);
             } else if !declaration.phase_b {
                 assert!(
                     declaration.lazy,
                     "{} (phase A) is not lazy",
                     declaration.name
                 );
+            } else {
+                // Buffer is the agent's node:buffer constructor, not a
+                // realm-allocated one: it stays a phase-B row.
+                assert_eq!(declaration.name, "Buffer", "the only phase-B constructor");
             }
         }
     })
@@ -854,6 +863,38 @@ fn typed_array_prototype_to_string_is_arrays_before_array_is_born() {
             "toString",
         );
         assert_eq!(typed.to_bits(), array_to_string.to_bits());
+    })
+    .join()
+    .unwrap();
+}
+
+/// `Iterator` declares no statics in the realm source, yet its birth installs
+/// `Iterator.from`: the unborn constructor is a FunctionDictionary (no
+/// compiled read site proves the key absent), and reading it births the
+/// family and answers.
+#[test]
+fn unborn_iterator_constructor_answers_its_undeclared_statics() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::spawn(|| {
+        fetch_globals::core_realm_for_test();
+        let iterator = crate::object::BuiltinConstructorIdentity::for_name("Iterator").unwrap();
+        let ctor = js_get_global_this_builtin_value(b"Iterator".as_ptr(), 8);
+        assert!(
+            !unsafe {
+                crate::closure::shape::closure_on_base_shape(crate::value::js_nanbox_get_pointer(
+                    ctor,
+                )
+                    as *const crate::closure::ClosureHeader)
+            },
+            "no read site proves `from` absent on the unborn constructor"
+        );
+        let key = crate::string::js_string_from_bytes(b"from".as_ptr(), 4);
+        let from = crate::object::js_object_get_field_by_name_f64(
+            crate::value::js_nanbox_get_pointer(ctor) as *const ObjectHeader,
+            key,
+        );
+        assert!(crate::collection_iter::is_callable(from), "Iterator.from");
+        assert_ne!(crate::array::intrinsic_prototype_addr_if_bound(iterator), 0);
     })
     .join()
     .unwrap();
@@ -1377,6 +1418,265 @@ fn a_throw_out_of_a_vm_population_closes_its_guards() {
                 crate::array::birth_writes_thread_entries(),
                 "the foreign-realm birth flag is clear"
             );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// LAZY2 step 2: the phase-B families are born at first observation too.
+// ---------------------------------------------------------------------------
+
+/// The families step 2 made lazy (they were born eagerly in phase B).
+const STEP2_FAMILIES: [&str; 24] = [
+    "Date", "WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry", "Uint8Array",
+    "Int8Array", "Uint16Array", "Int16Array", "Uint32Array", "Int32Array", "Float16Array",
+    "Float32Array", "Float64Array", "Uint8ClampedArray", "BigInt64Array", "BigUint64Array",
+    "ArrayBuffer", "SharedArrayBuffer", "DataView", "AbortController", "AbortSignal", "Event",
+    "DOMException",
+];
+
+fn identity_of(name: &str) -> crate::object::BuiltinConstructorIdentity {
+    crate::object::BuiltinConstructorIdentity::for_name(name).unwrap()
+}
+
+/// Phase A binds every family (phase B keeps only the namespaces and
+/// `Buffer`); a step-2 family's constructor is bound unborn, and `Proxy`
+/// (no prototype) is born there.
+#[test]
+fn phase_a_binds_every_family_unborn() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            fetch_globals::core_realm_for_test();
+            let phase_b: Vec<_> = GLOBAL_THIS_BUILTIN_CONSTRUCTORS
+                .iter()
+                .filter(|declaration| declaration.phase_b)
+                .map(|declaration| declaration.name)
+                .collect();
+            assert_eq!(phase_b, ["Buffer"], "only Buffer is a phase-B family");
+            for name in STEP2_FAMILIES.iter().chain(&["CustomEvent", "MessageEvent", "CloseEvent", "ErrorEvent"]) {
+                let identity = identity_of(name);
+                assert!(identity.declaration().lazy, "{name} is lazy");
+                assert_ne!(
+                    crate::array::intrinsic_constructor_addr_if_bound(identity),
+                    0,
+                    "{name}: phase A binds its constructor"
+                );
+                assert_eq!(
+                    crate::array::intrinsic_prototype_addr_if_bound(identity),
+                    0,
+                    "{name}: phase A births nothing"
+                );
+            }
+            assert_eq!(
+                crate::object::TYPED_ARRAY_INTRINSIC_PTR.load(Ordering::Acquire),
+                0,
+                "%TypedArray% waits for the first typed-array birth"
+            );
+            let proxy = identity_of("Proxy");
+            assert!(!proxy.declaration().lazy, "Proxy (no prototype) is born at setup");
+            assert_ne!(crate::array::intrinsic_constructor_addr_if_bound(proxy), 0);
+            // Reading a step-2 family's prototype births it and nothing of
+            // phase B: the realm stays core-only.
+            let proto = builtin_prototype_value("WeakMap");
+            assert!(JSValue::from_bits(proto.to_bits()).is_pointer());
+            assert!(!fetch_globals::realm_is_complete(), "a family birth runs no phase B");
+            fetch_globals::end_two_phase_for_test();
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// The first typed-array birth builds `%TypedArray%` and links its kind to
+/// it, in either order with `Array`: `%TypedArray%.prototype.toString` is
+/// `%Array.prototype.toString%` whichever family is born first.
+#[test]
+fn first_typed_array_birth_builds_the_typed_array_intrinsic() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    for array_first in [false, true] {
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(move || {
+                // Phase A only: a complete realm mints Buffer, whose birth births Uint8Array.
+                fetch_globals::core_realm_for_test();
+                assert_eq!(crate::object::TYPED_ARRAY_INTRINSIC_PTR.load(Ordering::Acquire), 0);
+                if array_first {
+                    builtin_prototype_value("Array");
+                }
+                let kind = builtin_prototype_value("Uint32Array");
+                let (ta_ctor, ta_proto) = super::typed_array::ensure_typed_array_intrinsic();
+                let kind_proto = crate::value::js_nanbox_get_pointer(kind) as usize;
+                assert_eq!(
+                    crate::object::prototype_chain::object_static_prototype(kind_proto),
+                    Some(crate::value::js_nanbox_pointer(ta_proto as i64).to_bits()),
+                    "Uint32Array.prototype inherits from %TypedArray%.prototype (array first: {array_first})"
+                );
+                let ctor = js_get_global_this_builtin_value(b"Uint32Array".as_ptr(), 11);
+                let parent = super::super::js_object_get_prototype_of(ctor);
+                assert_eq!(
+                    crate::value::js_nanbox_get_pointer(parent) as usize,
+                    ta_ctor as usize,
+                    "Object.getPrototypeOf(Uint32Array) is %TypedArray%"
+                );
+                let array_to_string = member(builtin_prototype_value("Array"), "toString");
+                let ta_to_string =
+                    member(crate::value::js_nanbox_pointer(ta_proto as i64), "toString");
+                assert_eq!(
+                    ta_to_string.to_bits(),
+                    array_to_string.to_bits(),
+                    "%TypedArray%.prototype.toString is %Array.prototype.toString% (array first: {array_first})"
+                );
+                // Buffer's parent reads Uint8Array's birth through the
+                // agent's capture, which births it on demand.
+                let uint8 = super::typed_array::typed_array_uint8_intrinsic_prototype_value();
+                assert_eq!(uint8.to_bits(), builtin_prototype_value("Uint8Array").to_bits());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}
+
+/// `Date` is a constructor and a namespace: its declared statics answer
+/// presence unborn; a static's value births the family and publishes its
+/// namespace holder, sealed with it.
+#[test]
+fn date_statics_answer_presence_unborn_and_birth_on_read() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::spawn(|| {
+        js_get_global_this();
+        let date = identity_of("Date");
+        let ctor = js_get_global_this_builtin_value(b"Date".as_ptr(), 4);
+        let ctor_ptr = crate::value::js_nanbox_get_pointer(ctor) as usize;
+        assert!(identity_of("Date").declaration().statics.contains(&"now"));
+        // SAFETY: the realm's live Date constructor.
+        assert!(unsafe { is_unborn_lazy_constructor(ctor_ptr) });
+        assert!(
+            crate::closure::closure_has_own_dynamic_prop(ctor_ptr, "now"),
+            "'now' in Date answers without a birth"
+        );
+        assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(date), 0);
+        let family = crate::codegen_abi::builtin_namespace_family("Date").unwrap();
+        let stand_in = crate::agent_ptrs::intrinsic_proto(family) as usize;
+        let now = member(ctor, "now");
+        assert!(JSValue::from_bits(now.to_bits()).is_pointer(), "Date.now is a function");
+        assert_ne!(crate::array::intrinsic_prototype_addr_if_bound(date), 0, "reading Date.now births Date");
+        let holder = crate::agent_ptrs::intrinsic_proto(family) as usize;
+        assert_ne!(holder, stand_in, "the birth publishes Date's namespace holder");
+        // SAFETY: the born Date constructor.
+        assert_eq!(holder, unsafe { crate::closure::props::bag_of(ctor_ptr) } as usize);
+    })
+    .join()
+    .unwrap();
+}
+
+/// The interface children of a step-2 parent birth it through the
+/// materializing reader: `CustomEvent` births `Event`, `AbortSignal`
+/// `EventTarget`, `DOMException` `Error`, each linked.
+#[test]
+fn step2_interface_children_birth_their_parent() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::spawn(|| {
+        js_get_global_this();
+        for (child, parent) in [("CustomEvent", "Event"), ("AbortSignal", "EventTarget"), ("DOMException", "Error")] {
+            let child_proto = builtin_prototype_value(child);
+            let parent_proto = crate::array::intrinsic_prototype_addr_if_bound(identity_of(parent));
+            assert_ne!(parent_proto, 0, "{child} births {parent}");
+            assert_eq!(
+                crate::object::prototype_chain::object_static_prototype(
+                    crate::value::js_nanbox_get_pointer(child_proto) as usize
+                ),
+                Some(crate::value::js_nanbox_pointer(parent_proto as i64).to_bits()),
+                "{child}.prototype inherits from {parent}.prototype"
+            );
+        }
+    })
+    .join()
+    .unwrap();
+}
+
+/// A typed-array birth that unwinds (early: after `%TypedArray%` is built;
+/// late: after the kind linked itself into it) is born again on the next
+/// ask, linked, and the agent's `Uint8Array` capture names the re-born
+/// prototype; the window closes.
+#[test]
+fn an_unwound_typed_array_birth_births_again_linked() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    for late in [false, true] {
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(move || {
+                // Phase A only: a complete realm mints Buffer, whose birth births Uint8Array.
+                fetch_globals::core_realm_for_test();
+                let id = identity_of("Uint8Array");
+                UNWIND_IN_BIRTH_FOR_TEST.with(|c| c.set(id as u8));
+                UNWIND_LATE_FOR_TEST.with(|c| c.set(late));
+                let unwound =
+                    crate::exception::catch_js_throw(|| crate::array::intrinsic_prototype_addr(id));
+                assert_eq!(unwound, Err(1.5), "the birth threw (late: {late})");
+                assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(id), 0);
+                assert!(!crate::gc::gc_is_suppressed(), "the birth's window closed");
+                let uint8 = super::typed_array::typed_array_uint8_intrinsic_prototype_value();
+                let proto = crate::array::intrinsic_prototype_addr_if_bound(id);
+                assert_ne!(proto, 0, "the capture reader births Uint8Array again");
+                assert_eq!(
+                    crate::value::js_nanbox_get_pointer(uint8) as usize,
+                    proto,
+                    "the capture names the re-born prototype (late: {late})"
+                );
+                let (_, ta_proto) = super::typed_array::ensure_typed_array_intrinsic();
+                assert_eq!(
+                    crate::object::prototype_chain::object_static_prototype(proto),
+                    Some(crate::value::js_nanbox_pointer(ta_proto as i64).to_bits())
+                );
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}
+
+/// R-V for the step-2 families: a `vm` realm populated before the thread's
+/// typed arrays are born births its own eagerly and leaves the thread's
+/// unborn; the thread's first birth then names the thread's prototype in
+/// the agent's `Uint8Array` capture.
+#[test]
+fn vm_realm_before_thread_typed_arrays_keeps_them_unborn() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            // Phase A only: a complete realm mints Buffer, whose birth births Uint8Array.
+            fetch_globals::core_realm_for_test();
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let vm_global = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+            vm_global.with_mut_ptr::<ObjectHeader, _>(|global| {
+                crate::object::populate_global_this_builtins(global)
+            });
+            // A vm population completes the thread's realm (its phase B):
+            // the thread's Buffer is minted there, and Buffer's birth links
+            // it under the thread's Uint8Array. Nothing else is born.
+            let thread_completed = fetch_globals::realm_is_complete();
+            for name in STEP2_FAMILIES {
+                if name == "Uint8Array" && thread_completed {
+                    continue;
+                }
+                assert_eq!(
+                    crate::array::intrinsic_prototype_addr_if_bound(identity_of(name)),
+                    0,
+                    "{name}: a vm population births nothing of the thread's (thread realm complete: {thread_completed})"
+                );
+            }
+            let vm_uint8 = vm_global.with_mut_ptr::<ObjectHeader, _>(|global| {
+                member(member(crate::value::js_nanbox_pointer(global as i64), "Uint8Array"), "prototype")
+            });
+            let uint8 = super::typed_array::typed_array_uint8_intrinsic_prototype_value();
+            assert_ne!(uint8.to_bits(), vm_uint8.to_bits(), "the capture is the thread's");
+            assert_eq!(uint8.to_bits(), builtin_prototype_value("Uint8Array").to_bits());
         })
         .unwrap()
         .join()

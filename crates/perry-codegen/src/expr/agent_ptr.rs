@@ -221,10 +221,12 @@ pub(crate) fn emit_agent_ptr_or(ctx: &mut FnCtx<'_>, slot: usize, absent: &str) 
 /// May a compiled site use the agent slot of intrinsic `family` AS the
 /// intrinsic object (dereference it beyond its layout word)? Only for a root
 /// family (`Object`, `Function`: born at realm setup) and a namespace the
-/// realm's phase A binds (`perry_abi::realm_phase`): every other family is
-/// born at its first observation, and until its birth has sealed it its slot
-/// names the pristine stand-in, which is good for the shadow word and for
-/// nothing else (DESIGN startup-realm, section 7 rule 7; LAZY2 step 1).
+/// realm's phase A binds (`perry_abi::realm_phase`) that is no builtin
+/// family's constructor (`Object`'s is a root): every other family is born
+/// at its first observation, its namespace holder (`Date`, `Array`, ...) with
+/// it, and until its birth has sealed it its slot names the pristine
+/// stand-in, which is good for the shadow word and for nothing else (DESIGN
+/// startup-realm, section 7 rule 7; LAZY2 steps 1 and 2).
 pub(crate) fn intrinsic_slot_is_the_object(family: usize) -> bool {
     let name = match perry_abi::BuiltinProto::ALL.get(family) {
         Some((family, _)) => {
@@ -239,7 +241,11 @@ pub(crate) fn intrinsic_slot_is_the_object(family: usize) -> bool {
             None => return false,
         },
     };
-    !perry_abi::realm_rest_global(name)
+    let born_with_its_family = *name != "Object"
+        && perry_abi::BuiltinProto::ALL
+            .iter()
+            .any(|(_, family)| family == name);
+    !perry_abi::realm_rest_global(name) && !born_with_its_family
 }
 
 /// [`emit_intrinsic_proto`] for a site that goes on to read the object
@@ -561,14 +567,22 @@ mod tests {
         assert!(!intrinsic_slot_is_the_object(BuiltinProto::Map as usize));
         assert!(!intrinsic_slot_is_the_object(BuiltinProto::Set as usize));
         assert!(!intrinsic_slot_is_the_object(BuiltinProto::Array as usize));
-        // Phase-B families and namespaces with a slot, by name (stage 2's
-        // set; a later stage only adds to it): refused.
+        // Families born at first observation (LAZY2 step 2: every phase-B
+        // family too) and namespaces with a slot, by name: refused.
         assert!(!intrinsic_slot_is_the_object(
             BuiltinProto::WeakMap as usize
         ));
         assert!(!intrinsic_slot_is_the_object(
             BuiltinProto::WeakSet as usize
         ));
+        // A constructor's namespace holder is born with its family.
+        for namespace in ["Date", "Array", "Number", "Promise"] {
+            let family = perry_abi::builtin_namespace_family(namespace).expect(namespace);
+            assert!(!intrinsic_slot_is_the_object(family), "{namespace}");
+        }
+        // A plain namespace phase A binds is the object.
+        let math = perry_abi::builtin_namespace_family("Math").expect("Math");
+        assert!(intrinsic_slot_is_the_object(math));
         for namespace in ["Intl", "Atomics"] {
             let family = perry_abi::builtin_namespace_family(namespace).expect(namespace);
             assert!(family >= BUILTIN_PROTO_FAMILIES);
@@ -589,7 +603,7 @@ mod tests {
                 refused += 1;
             }
         }
-        assert!(refused >= 4, "the phase-B list lost its slotted families");
+        assert!(refused >= 2, "the phase-B list lost its slotted namespaces");
     }
 
     /// DESIGN startup-realm, rule 7, on emitted code: a program that uses
