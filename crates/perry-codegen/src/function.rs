@@ -97,6 +97,21 @@ pub struct LlFunction {
     /// `"perry-nanbox-operands"` attribute on the define line, so the IR
     /// states it for the emitter that runs on another thread.
     pub nanbox_operands: bool,
+    /// The function runs when its module starts: a module initializer, its
+    /// evaluation record and body, the module's string and literal setup, the
+    /// program entry. Rendered as the `"perry-startup"` attribute
+    /// ([`crate::function_order::STARTUP_ATTR`]); the layout pass places these
+    /// functions and their direct callees in the program's start run, so the
+    /// code a program runs at start lies together instead of in every module's
+    /// stretch of the text (`inprocess::function_layout`).
+    pub startup: bool,
+    /// The function is a continuation the async or generator transform made
+    /// of its wrapper's body (the state machine the wrapper's closure runs).
+    /// Rendered as the `"perry-continuation"` attribute
+    /// ([`crate::function_order::CONTINUATION_ATTR`]): a wrapper in the start
+    /// run reaches its body through the closure it creates, not a call, and
+    /// the layout pass places that body in the run beside it.
+    pub continuation: bool,
     /// When true (and `force_inline` is not), emit the `inlinehint` attribute.
     /// Unlike `alwaysinline`, `inlinehint` only *raises* LLVM's inline
     /// threshold for this callee — LLVM keeps its `-O3` growth budget and can
@@ -362,6 +377,8 @@ impl LlFunction {
             no_inline: false,
             disable_tail_calls: false,
             nanbox_operands: false,
+            startup: false,
+            continuation: false,
             inline_hint: false,
             hot_loop_callee: false,
             has_indexed_owner_region: false,
@@ -1288,6 +1305,12 @@ impl LlFunction {
         } else {
             ""
         };
+        let startup = match (self.startup, self.continuation) {
+            (true, true) => " \"perry-startup\" \"perry-continuation\"",
+            (true, false) => " \"perry-startup\"",
+            (false, true) => " \"perry-continuation\"",
+            (false, false) => "",
+        };
         // On x86_64 Linux every named JS body lives in the JS text section
         // (`helpers::js_text_section`): the `Error` capture tells a JS frame
         // from a runtime one by that range. LLVM's grammar puts the
@@ -1297,7 +1320,7 @@ impl LlFunction {
             _ => String::new(),
         };
         format!(
-            "define {}{}{} @{}({}){}{}{}{}{}{}{}{} {{",
+            "define {}{}{} @{}({}){}{}{}{}{}{}{}{}{} {{",
             linkage,
             cconv,
             self.return_type,
@@ -1308,6 +1331,7 @@ impl LlFunction {
             frame_pointer,
             tail_calls,
             nanbox_operands,
+            startup,
             section,
             gc_strategy,
             personality
