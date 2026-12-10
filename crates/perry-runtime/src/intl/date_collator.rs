@@ -178,7 +178,7 @@ fn fallback_parts_with_dtf_obj(
         }
     };
     let hour_cycle = get_string_field(obj, KEY_HOUR_CYCLE);
-    let use_24h = resolve_24h(hour12_v, hour_cycle.as_deref());
+    let use_24h = dtf_uses_24h(&locale, hour12_v, hour_cycle.as_deref());
 
     // Apply same Temporal-kind style filtering as format_ms_with_dtf_obj.
     let (eff_date_style, eff_time_style) = match temporal_kind {
@@ -988,6 +988,15 @@ fn format_time_style(hour: u32, minute: u32, second: u32, style: &str, use_24h: 
     }
 }
 
+/// 24-hour clock for the DateTimeFormat hand formatter: the cycle
+/// `resolvedOptions()` reports when the locale data resolves one.
+fn dtf_uses_24h(locale: &str, hour12: Option<bool>, hour_cycle: Option<&str>) -> bool {
+    icu_full::resolved_hour_cycle(locale, hour12, hour_cycle).map_or_else(
+        || resolve_24h(hour12, hour_cycle),
+        |hc| matches!(hc, "h23" | "h24"),
+    )
+}
+
 /// Resolve 24-hour-clock mode from hour12/hourCycle options.
 fn resolve_24h(hour12: Option<bool>, hour_cycle: Option<&str>) -> bool {
     if let Some(h12) = hour12 {
@@ -1258,8 +1267,8 @@ fn fallback_format_with_dtf_obj(
         }
     };
     let hour_cycle = get_string_field(obj, KEY_HOUR_CYCLE);
-    let use_24h = resolve_24h(hour12_v, hour_cycle.as_deref());
     let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
+    let use_24h = dtf_uses_24h(&locale, hour12_v, hour_cycle.as_deref());
     // The icu path receives the caller's explicit `hourCycle` / `hour12` verbatim
     // (both absent → icu applies its own CLDR locale default, matching Node);
     // it maps an explicit hourCycle to the exact clock family rather than

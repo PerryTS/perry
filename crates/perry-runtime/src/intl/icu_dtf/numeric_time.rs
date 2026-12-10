@@ -141,7 +141,7 @@ pub(crate) fn format_numeric_time_parts(
                 *value = set_hour_width(value, width);
             }
             if req.hour_cycle == "h24" && req.hour == 0 {
-                *value = "24".to_string();
+                *value = midnight_24(value);
             }
         }
         *value = normalize(value);

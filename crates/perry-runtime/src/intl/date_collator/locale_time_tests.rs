@@ -324,6 +324,8 @@ fn time_zone_name_is_shared_across_a_locale_time_range() {
     ("en-US", r#"{"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 46800000.0, "1/1/1970, 12:00 AM\u{2009}–\u{2009}1:00 PM UTC", "shared:month=1;shared:literal=/;shared:day=1;shared:literal=/;shared:year=1970;shared:literal=, ;startRange:hour=12;startRange:literal=:;startRange:minute=00;startRange:literal= ;startRange:dayPeriod=AM;shared:literal=\u{2009}–\u{2009};endRange:hour=1;endRange:literal=:;endRange:minute=00;endRange:literal= ;endRange:dayPeriod=PM;shared:literal= ;shared:timeZoneName=UTC"),
     ("en-US", r#"{"era":"short","year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 3600000.0, "1/1/1970 AD, 12:00\u{2009}–\u{2009}1:00 AM UTC", "shared:month=1;shared:literal=/;shared:day=1;shared:literal=/;shared:year=1970;shared:literal= ;shared:era=AD;shared:literal=, ;startRange:hour=12;startRange:literal=:;startRange:minute=00;shared:literal=\u{2009}–\u{2009};endRange:hour=1;endRange:literal=:;endRange:minute=00;shared:literal= ;shared:dayPeriod=AM;shared:literal= ;shared:timeZoneName=UTC"),
     ("en-US", r#"{"era":"short","year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 46800000.0, "1/1/1970 AD, 12:00 AM\u{2009}–\u{2009}1:00 PM UTC", "shared:month=1;shared:literal=/;shared:day=1;shared:literal=/;shared:year=1970;shared:literal= ;shared:era=AD;shared:literal=, ;startRange:hour=12;startRange:literal=:;startRange:minute=00;startRange:literal= ;startRange:dayPeriod=AM;shared:literal=\u{2009}–\u{2009};endRange:hour=1;endRange:literal=:;endRange:minute=00;endRange:literal= ;endRange:dayPeriod=PM;shared:literal= ;shared:timeZoneName=UTC"),
+    ("de-DE", r#"{"hour":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 3600000.0, "00–01 Uhr UTC", "startRange:hour=00;shared:literal=–;endRange:hour=01;shared:literal= Uhr ;shared:timeZoneName=UTC"),
+    ("de-DE", r#"{"hour":"numeric","minute":"numeric","timeZoneName":"short","timeZone":"UTC"}"#, 3600000.0, "00:00–01:00 Uhr UTC", "startRange:hour=00;startRange:literal=:;startRange:minute=00;shared:literal=–;endRange:hour=01;endRange:literal=:;endRange:minute=00;shared:literal= Uhr ;shared:timeZoneName=UTC"),
     ];
     for &(locale, options, end, text, parts) in cases {
         let got = range_and_parts(locale, options, end);
@@ -333,4 +335,31 @@ fn time_zone_name_is_shared_across_a_locale_time_range() {
             "{locale} {options} [0, {end}]"
         );
     }
+}
+
+/// `h24` midnight writes `24` in the format's digits.
+#[test]
+fn h24_midnight_keeps_the_numbering_system() {
+    check(&[(
+        "ar-EG-u-nu-arab",
+        r#"{"hour":"numeric","minute":"numeric","hourCycle":"h24","timeZone":"UTC"}"#,
+        0.0,
+        "\u{662}\u{664}:\u{660}\u{660}",
+        "hour=\u{662}\u{664};literal=:;minute=\u{660}\u{660}",
+    )]);
+}
+
+/// A shape the locale time path leaves to the hand formatter (here a weekday)
+/// still draws the hour cycle `resolvedOptions()` reports: Node prints
+/// `Donnerstag, 00:00`, `hourCycle: "h23"`. Full-data builds compose it.
+#[cfg(not(feature = "intl-full-data"))]
+#[test]
+fn hand_formatted_time_uses_the_resolved_hour_cycle() {
+    let (text, parts) = format_and_parts(
+        "de-DE",
+        r#"{"weekday":"long","hour":"numeric","minute":"numeric","timeZone":"UTC"}"#,
+        0.0,
+    );
+    assert!(text.ends_with(", 00:00"), "{text}");
+    assert!(!parts.contains("dayPeriod"), "{parts}");
 }

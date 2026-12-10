@@ -200,6 +200,16 @@ fn set_hour_width(value: &str, width: usize) -> String {
     }
 }
 
+/// `h24` midnight: the hour ICU wrote as zero digits becomes `24` in the same
+/// digit set (`٢٤` under `arab`).
+fn midnight_24(value: &str) -> String {
+    let zero = value.chars().next().map_or('0' as u32, u32::from);
+    [2, 4]
+        .iter()
+        .filter_map(|d| char::from_u32(zero + d))
+        .collect()
+}
+
 /// The typed parts of a formatted value, with Node's spaces (`normalize`).
 fn parts_of(formatted: &impl Writeable) -> Option<Vec<(&'static str, String)>> {
     let mut sink = DatePartsSink::default();

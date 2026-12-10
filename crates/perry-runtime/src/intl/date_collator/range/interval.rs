@@ -57,6 +57,11 @@ pub(super) fn range_parts(
         .unwrap_or("{0}\u{2009}\u{2013}\u{2009}{1}");
     let fallback = |a: &[Part], b: &[Part]| merge_literals(fill_fallback(fallback_pattern, a, b));
 
+    let separator = time_zone_name_suffix(obj, temporal_kind).map(|(literal, _)| literal);
+    let (px, py) = (
+        &split_zone_literal(px, separator),
+        &split_zone_literal(py, separator),
+    );
     let (zx, zy) = (zone_start(px), zone_start(py));
     if px[zx..] != py[zy..] {
         return fallback(px, py);
@@ -141,6 +146,26 @@ pub(super) fn range_parts(
         }
         None => fallback(px, py),
     }
+}
+
+/// `parts` with a zone literal that also carries the pattern's trailing text
+/// (`literal= Uhr ;timeZoneName=UTC`) split back into that text and the zone's
+/// own `separator`, so the interval pattern's `Uhr` is not written twice.
+fn split_zone_literal(parts: &[Part], separator: Option<&str>) -> Vec<Part> {
+    let mut out = parts.to_vec();
+    if let (Some(sep), [.., (lit, text), (zone, _)]) = (separator, parts)
+        && *lit == "literal"
+        && *zone == "timeZoneName"
+        && text.len() > sep.len()
+        && let Some(head) = text.strip_suffix(sep)
+    {
+        let at = out.len() - 2;
+        out.splice(
+            at..=at,
+            [("literal", head.to_string()), ("literal", sep.to_string())],
+        );
+    }
+    out
 }
 
 /// Index of a trailing `literal` + `timeZoneName` pair, else `parts.len()`.
