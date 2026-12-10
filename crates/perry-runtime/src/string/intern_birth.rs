@@ -169,8 +169,7 @@ mod tests {
     static LITERAL: Literal = Literal {
         gc: GcHeader {
             obj_type: crate::gc::GC_TYPE_STRING,
-            gc_flags: crate::gc::GC_FLAG_MARKED
-                | crate::gc::GC_FLAG_PINNED
+            gc_flags: crate::value::addr_class::realm::IMAGE_CELL_FLAGS
                 | crate::gc::GC_FLAG_INTERNED,
             _reserved: STRING_IMAGE_MARKER,
             size: image_string_gc_size(15) as u32,

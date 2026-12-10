@@ -1155,7 +1155,7 @@ pub(in crate::gc) fn old_arena_array_slot_unrecorded(
     {
         let header = (parent_addr - GC_HEADER_SIZE) as *mut GcHeader;
         assert!(
-            unsafe { (*header).obj_type == super::GC_TYPE_ARRAY && slot_takes_remembered_bit(header, slot_addr) },
+            unsafe { crate::gc_type_is_array!((*header).obj_type) && slot_takes_remembered_bit(header, slot_addr) },
             "js_write_barrier_slot_array_element: slot {slot_addr:#x} is not an element of the array {parent_addr:#x}"
         );
         if crate::arena::sabotage::skipping(crate::arena::sabotage::BARRIER) {
