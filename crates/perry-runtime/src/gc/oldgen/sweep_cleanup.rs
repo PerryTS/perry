@@ -80,4 +80,15 @@ impl ArenaSweepCleanupState {
     pub(super) fn stats(&self) -> crate::arena::ArenaResetStats {
         self.stats
     }
+
+    /// R-WORK-COUNTS-SWEEP: the steps this cleanup still takes at least (a
+    /// step ends at each subphase boundary).
+    pub(super) fn steps_left(&self) -> usize {
+        match self.subphase {
+            ArenaSweepCleanupSubphase::General => 3,
+            ArenaSweepCleanupSubphase::Survivor => 2,
+            ArenaSweepCleanupSubphase::Old => 1,
+            ArenaSweepCleanupSubphase::Done => 0,
+        }
+    }
 }

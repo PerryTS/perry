@@ -5,6 +5,9 @@ use super::*;
 
 pub(super) struct ArenaSweepObjectsState {
     cursor: crate::arena::ArenaObjectCursor,
+    /// R-WORK-COUNTS-SWEEP: the headers budgeted steps have processed, one
+    /// work unit each.
+    walked: usize,
     /// Dead old headers awaiting one batched page-index removal (see `sweep_batch`).
     pending_old_unregister: super::sweep_batch::PendingOldUnregister,
     /// Page accounting of consecutive single-page old objects, applied once per
@@ -89,6 +92,7 @@ impl ArenaSweepObjectsState {
         }
         Self {
             cursor: crate::arena::ArenaObjectCursor::new(crate::arena::ArenaWalkOrder::BlockIndex),
+            walked: 0,
             pending_old_unregister: Default::default(),
             old_page_tally_page: usize::MAX,
             old_page_tally: Default::default(),
@@ -328,6 +332,7 @@ impl ArenaSweepObjectsState {
                 break;
             };
             remaining -= 1;
+            self.walked += 1;
             self.process_object(header_ptr as *mut GcHeader, block_idx);
         }
         // Never leave a dead header in the page index, or a page's accounting
@@ -341,6 +346,11 @@ impl ArenaSweepObjectsState {
             self.apply_old_page_tally();
         }
         done
+    }
+
+    /// R-WORK-COUNTS-SWEEP: the units this walk has run in budgeted steps.
+    pub(super) fn units_walked(&self) -> usize {
+        self.walked
     }
 
     /// What the sweep's walk did not reach: see [`SweepBirthWindow`].
