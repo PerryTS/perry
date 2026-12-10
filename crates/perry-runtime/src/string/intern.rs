@@ -57,6 +57,10 @@ pub(crate) struct AtomTable {
     /// Open addressing, linear probe, power-of-two capacity; `string_ptr == 0`
     /// is an empty slot. Entries are never removed.
     slots: Vec<AtomEntry>,
+    /// What lookups read: `slots`, or no slots while `hidden`.
+    seen: *const [AtomEntry],
+    /// This agent's full cycle is marking ([`hide_weak_names`]).
+    hidden: bool,
     len: usize,
     /// What the keyed probe reads through the agent's directory
     /// (`shapes::agent_atoms`). Heap-held, so the address the directory names
@@ -65,8 +69,8 @@ pub(crate) struct AtomTable {
     probe: Box<ProbeView>,
 }
 
-/// `slots`' buffer and `slots.len() - 1`: null and 0 until the first atom.
-/// Rewritten whenever `slots` is replaced ([`AtomTable::sync_probe`]).
+/// `seen`'s buffer and `seen.len() - 1`: null and 0 when it has no slots.
+/// Rewritten with it ([`AtomTable::sync_probe`]).
 #[repr(C)]
 struct ProbeView {
     slots: *const AtomEntry,
@@ -83,6 +87,8 @@ impl AtomTable {
     fn new() -> Self {
         AtomTable {
             slots: Vec::new(),
+            seen: &[],
+            hidden: false,
             len: 0,
             probe: Box::new(ProbeView {
                 slots: std::ptr::null(),
@@ -108,6 +114,7 @@ impl AtomTable {
     ///
     /// # Safety
     /// Every tabled pointer is an immortal, non-moving string for this agent.
+    #[inline(always)]
     unsafe fn lookup(&self, bytes: &[u8], hash: u64) -> Option<*const StringHeader> {
         self.lookup_from(0, bytes, hash)
     }
@@ -118,6 +125,7 @@ impl AtomTable {
     ///
     /// # Safety
     /// As [`Self::lookup`].
+    #[inline(always)]
     unsafe fn lookup_from(
         &self,
         from: usize,
@@ -146,13 +154,14 @@ impl AtomTable {
         bytes: &[u8],
         hash: u64,
     ) -> Option<*const StringHeader> {
-        if self.slots.is_empty() {
-            return None;
+        let slots = &*self.seen;
+        if slots.is_empty() {
+            return self.lookup_hidden(from, bytes, hash);
         }
-        let mask = self.slots.len() - 1;
+        let mask = slots.len() - 1;
         let mut i = Self::home(hash, mask);
         loop {
-            let entry = &self.slots[i];
+            let entry = &slots[i];
             if entry.string_ptr == 0 {
                 return None;
             }
@@ -169,6 +178,28 @@ impl AtomTable {
             }
             i = (i + 1) & mask;
         }
+    }
+
+    /// [`Self::lookup_in_table`] while `seen` has no slots. The table holds
+    /// its names weakly, so one that nothing else references is white, and
+    /// returning it makes a strong reference neither the SATB log nor
+    /// allocate-black observes: shade it.
+    ///
+    /// # Safety
+    /// As [`Self::lookup`].
+    #[cold]
+    #[inline(never)]
+    unsafe fn lookup_hidden(
+        &self,
+        from: usize,
+        bytes: &[u8],
+        hash: u64,
+    ) -> Option<*const StringHeader> {
+        let atom = self.probe_from(from, bytes, hash).ok()?;
+        if !is_image_string(atom) {
+            crate::gc::gc_weak_read_shade(crate::value::STRING_TAG | atom as u64);
+        }
+        Some(atom)
     }
 
     /// Seeding entry probe: return an atom or the vacant slot ending the probe.
@@ -281,11 +312,15 @@ impl AtomTable {
         self.slots[i] = entry;
     }
 
-    /// `slots` was replaced: refresh the probe's view of it (the agent's
-    /// table published that view at its birth).
+    /// `slots` or `hidden` changed: refresh what lookups and the probe read
+    /// (the agent's table published the probe's view at its birth).
     fn sync_probe(&mut self) {
-        self.probe.slots = self.slots.as_ptr();
-        self.probe.mask = self.slots.len().wrapping_sub(1);
+        let seen: &[AtomEntry] = if self.hidden { &[] } else { &self.slots };
+        self.seen = seen;
+        (self.probe.slots, self.probe.mask) = match seen.len() {
+            0 => (std::ptr::null(), 0),
+            len => (seen.as_ptr(), len - 1),
+        };
     }
 }
 
@@ -312,7 +347,8 @@ pub(crate) fn key_word_of_hash(hash: u64) -> u32 {
 
 /// The agent's atom index as the keyed probe reads it: the slot buffer and
 /// its mask, from the agent's directory (one thread-pointer-relative load,
-/// no lazy thread-local). Null before the agent's first atom.
+/// no lazy thread-local). Null before the agent's first atom and while its
+/// full cycle marks ([`hide_weak_names`]).
 #[inline(always)]
 unsafe fn agent_index(atoms: *const u8) -> (*const AtomEntry, usize) {
     let t = atoms as *const ProbeView;
@@ -360,11 +396,25 @@ pub(crate) unsafe fn short_key_atom(
     data: u64,
     hash: u64,
 ) -> *const StringHeader {
+    if agent_index(atoms).0.is_null() {
+        return short_key_atom_hidden(len, data, hash);
+    }
     let a = short_key_atom_indexed(atoms, len, data, hash);
     if !a.is_null() {
         return a;
     }
     short_key_atom_miss(len, data, hash)
+}
+
+/// [`short_key_atom`] while the index has no slots: the table's own lookup,
+/// which shades the name it returns.
+#[cold]
+#[inline(never)]
+unsafe fn short_key_atom_hidden(len: u32, data: u64, hash: u64) -> *const StringHeader {
+    match atom_lookup(&data.to_le_bytes()[..len as usize], hash) {
+        Some(a) if (*a).flags & PROPERTY_ATOM != 0 => a,
+        _ => std::ptr::null(),
+    }
 }
 
 /// [`short_key_atom`] from the agent's atom index alone: null when the index
@@ -512,6 +562,12 @@ pub(crate) use birth::agent_atoms_born;
 /// when the agent's table is already torn down.
 #[inline]
 pub(crate) fn atom_lookup(bytes: &[u8], hash: u64) -> Option<*const StringHeader> {
+    atom_lookup_here(bytes, hash)
+}
+
+/// [`atom_lookup`] in the caller's body, for the intern entry's miss arm.
+#[inline(always)]
+fn atom_lookup_here(bytes: &[u8], hash: u64) -> Option<*const StringHeader> {
     ATOMS
         .try_with(|t| unsafe { (*t.get()).lookup(bytes, hash) })
         .ok()
@@ -664,6 +720,26 @@ pub(crate) fn discard_weak_interns() {
     });
 }
 
+/// This agent's full cycle starts (`marking`) or ends its mark: the window in
+/// which a name only a weak table holds may be white, from the snapshot to
+/// the slice that prunes the tables and builds the sweep.
+///
+/// The atom index shows its lookups no slots, so each takes the miss arm it
+/// already has, whose out-of-line probe shades the name it returns. The intern
+/// cache starts empty: an entry published later names a string that was
+/// reachable at the snapshot, born since, or shaded by that probe.
+pub(crate) fn hide_weak_names(marking: bool) {
+    if marking {
+        discard_weak_interns();
+    }
+    let _ = ATOMS.try_with(|t| {
+        // SAFETY: the agent's own table; no lookup is running in a GC slice.
+        let table = unsafe { &mut *t.get() };
+        table.hidden = marking;
+        table.sync_probe();
+    });
+}
+
 #[inline]
 pub(crate) fn with_intern_table<R>(
     f: impl FnOnce(*mut [InternEntry; INTERN_TABLE_SIZE]) -> R,
@@ -731,7 +807,7 @@ pub extern "C" fn js_string_intern(key: *const StringHeader, hash: u64) -> *cons
         }
 
         let bytes = std::slice::from_raw_parts(string_data(key), byte_len as usize);
-        if let Some(atom) = atom_lookup(bytes, hash) {
+        if let Some(atom) = atom_lookup_here(bytes, hash) {
             publish_intern_entry(hash, atom);
             return atom;
         }

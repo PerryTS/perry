@@ -52,6 +52,7 @@ pub(in crate::gc) fn satb_arm() {
     if SATB_MARKING_THREADS.fetch_add(1, Ordering::SeqCst) == 0 {
         PERRY_GC_SATB_MARKING.store(1, Ordering::SeqCst);
     }
+    crate::string::hide_weak_names(true);
 }
 
 /// Close this thread's log: the cycle's marks are final, so what is still
@@ -64,6 +65,7 @@ pub(in crate::gc) fn satb_disarm() {
     if SATB_MARKING_THREADS.fetch_sub(1, Ordering::SeqCst) == 1 {
         PERRY_GC_SATB_MARKING.store(0, Ordering::SeqCst);
     }
+    crate::string::hide_weak_names(false);
 }
 
 /// The pre-store half of the barrier: log the word `slot` holds before the
