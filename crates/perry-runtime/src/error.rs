@@ -931,27 +931,28 @@ pub extern "C" fn js_error_apply_cause_to_object(
     // The `has`/`get` traps and the key allocation can collect: root the
     // instance, the options and the key across them.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let obj_h = scope.root_raw_mut_ptr(obj);
+    let obj_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj as i64));
     let options_h = scope.root_nanbox_f64(options);
-    let key_h = scope.root_string_ptr(js_string_from_bytes(b"cause".as_ptr(), 5));
-    let key_f64 = || {
-        key_h.with_const_ptr(|key: *const StringHeader| crate::value::js_nanbox_string(key as i64))
-    };
-    if crate::proxy::js_reflect_has(options_h.get_nanbox_f64(), key_f64()).to_bits()
+    let key_h = scope
+        .root_nanbox_f64(crate::value::js_nanbox_string(
+            js_string_from_bytes(b"cause".as_ptr(), 5) as i64,
+        ));
+    if crate::proxy::js_reflect_has(options_h.get_nanbox_f64(), key_h.get_nanbox_f64()).to_bits()
         != crate::value::TAG_TRUE
     {
         return;
     }
     let cause = crate::proxy::js_reflect_get(
         options_h.get_nanbox_f64(),
-        key_f64(),
+        key_h.get_nanbox_f64(),
         options_h.get_nanbox_f64(),
     );
-    obj_h.with_mut_ptr(|obj| {
-        key_h.with_const_ptr(|key| {
-            crate::object::js_object_set_field_by_name_nonenum(obj, key, cause);
-        })
-    });
+    // CreateNonEnumerableDataPropertyOrThrow: a definition, so an inherited
+    // `cause` setter never runs.
+    let descriptor = crate::object::object_ops::DescView::data(&scope, cause, true, false, true);
+    unsafe {
+        crate::object::object_ops::define_own_property_decoded(&scope, &obj_h, &key_h, &descriptor);
+    }
 }
 
 /// #2836: allocate an Error (or native subclass) carrying a `{ cause }`

@@ -41,3 +41,19 @@ for (const C of ctors) {
   console.log(C.name, "none:", own(new C("m")), own(new C("m", {})), own(new C("m", 5)), own(new C("m", null)));
   console.log(C.name, "value:", new C("m", { cause: 1 }).cause, u instanceof C, u instanceof Error, u.message);
 }
+
+// `cause` is defined as an own data property, so an inherited `cause`
+// setter never runs.
+class Guarded extends Error {
+  constructor(m: string, o?: any) { super(m, o); }
+  set cause(_v: any) { throw new Error("setter ran"); }
+}
+for (const opts of [{ cause: undefined }, { cause: 1 }]) {
+  try {
+    const g = new Guarded("m", opts);
+    const d = Object.getOwnPropertyDescriptor(g, "cause")!;
+    console.log("Guarded:", own(g), d.value, d.writable, d.enumerable, d.configurable);
+  } catch (err) {
+    console.log("Guarded threw:", (err as Error).message);
+  }
+}
