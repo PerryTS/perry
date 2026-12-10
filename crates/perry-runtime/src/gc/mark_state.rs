@@ -12,7 +12,7 @@
 //! An arena object therefore never carries `GC_FLAG_MARKED` in its header; a
 //! header that still says so is ignored for an arena object.
 
-use super::{GcHeader, GC_FLAG_ARENA, GC_FLAG_MARKED, GC_FLAG_PINNED};
+use super::{GcHeader, GC_FLAG_ARENA, GC_FLAG_MARKED};
 
 /// The block mark bits of `header` when it is an arena object.
 #[inline(always)]
@@ -66,7 +66,7 @@ pub(crate) unsafe fn flags(header: *const GcHeader) -> u8 {
 /// As for [`is_marked`].
 #[inline(always)]
 pub(crate) unsafe fn is_marked_or_pinned(header: *const GcHeader) -> bool {
-    (*header).gc_flags & GC_FLAG_PINNED != 0 || is_marked(header)
+    (*header).gc_flags & super::GC_FLAG_PINNED != 0 || is_marked(header)
 }
 
 /// Mark the object; `true` when it was not marked before.

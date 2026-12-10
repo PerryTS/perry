@@ -179,7 +179,7 @@ fn string_hash(bits: u64) -> Option<u32> {
         string_content_hash(&bytes[..len.min(crate::value::SHORT_STRING_MAX_LEN)])
     } else {
         let ptr = extract_string_ptr_from_value(bits);
-        if ptr.is_null() || (ptr as usize) < 0x1000 {
+        if crate::value::addr_class::is_handle_band(ptr as usize) {
             return None;
         }
         // SAFETY: a non-null string pointer names a live heap string whose
