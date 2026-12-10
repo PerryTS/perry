@@ -28,6 +28,7 @@ mod loop_interrupt;
 mod nanbox_operands;
 mod native_homes;
 mod optimize_emit;
+mod root_box;
 #[cfg(test)]
 mod parse_ir_text_tests;
 pub(crate) mod stack_checks;
@@ -96,17 +97,45 @@ pub(crate) fn statepoint_rewritten_ir_with_passes(
         )
         .ok_or_else(|| anyhow!("failed to create TargetMachine for `{effective_target}`"))?;
     module.set_triple(&triple);
-    module.set_data_layout(&tm.get_target_data().get_data_layout());
+    set_gc_data_layout(&module, &tm);
     module
         .verify()
         .map_err(|e| anyhow!("LLVM verifier rejected pre-statepoint module:\n{}", e))?;
     module
         .run_passes(passes, &tm, PassBuilderOptions::create())
         .map_err(|e| anyhow!("`{passes}` failed:\n{}", e))?;
+    // As in `optimize_and_emit`: the boxes end with the rewrite.
+    if passes.contains("rewrite-statepoints-for-gc") {
+        root_box::lower(&module);
+    }
     module
         .verify()
         .map_err(|e| anyhow!("LLVM verifier rejected the statepoint module:\n{}", e))?;
     Ok(module.print_to_string().to_string())
+}
+
+/// The target machine's datalayout with the GC address space declared
+/// non-integral (`ni:1`): a `ptr addrspace(1)` is a GC reference whose bits
+/// may change at any safepoint, so no pass may invent an integer round trip
+/// through it. Targets whose layout already lists non-integral spaces (wasm:
+/// `ni:1:10:20`) keep theirs, with 1 added if missing.
+fn gc_data_layout(layout: &str) -> String {
+    let mut parts: Vec<String> = layout.split('-').map(str::to_string).collect();
+    match parts.iter_mut().find(|p| p.starts_with("ni:")) {
+        Some(ni) if ni[3..].split(':').any(|space| space == "1") => {}
+        Some(ni) => ni.push_str(":1"),
+        None => parts.push("ni:1".to_string()),
+    }
+    parts.join("-")
+}
+
+fn set_gc_data_layout(module: &inkwell::module::Module<'_>, tm: &TargetMachine) {
+    let layout = tm.get_target_data().get_data_layout();
+    let layout = gc_data_layout(&layout.as_str().to_string_lossy());
+    // Through inkwell, not `LLVMSetDataLayout`: the module caches a pointer to
+    // its layout string, which a direct C call would free under it.
+    let layout = inkwell::targets::TargetData::create(&layout).get_data_layout();
+    module.set_data_layout(&layout);
 }
 
 /// One-time process-global LLVM setup: target registration and `-mllvm`

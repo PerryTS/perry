@@ -166,7 +166,7 @@ pub(crate) fn assemble_text(text: &str, target: &str, cpu_flags: &[&String]) -> 
         llvm_sys::core::LLVMSetSourceFileName(module.as_mut_ptr(), file.as_ptr().cast(), file.len())
     };
     module.set_triple(&triple);
-    module.set_data_layout(&tm.get_target_data().get_data_layout());
+    super::set_gc_data_layout(&module, &tm);
     // SAFETY: the C API copies the bytes into the module.
     unsafe {
         llvm_sys::core::LLVMSetModuleInlineAsm2(
