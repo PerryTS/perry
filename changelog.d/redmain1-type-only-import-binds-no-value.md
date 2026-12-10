@@ -1,0 +1,1 @@
+A whole `import type { X }` (or a `type` specifier) from a TypeScript module binds no value: the same name in a value position is the enclosing binding (`import type { Array } ...; Array.isArray(x)` reads the global).
