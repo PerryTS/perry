@@ -63,7 +63,7 @@
 #
 # Format: <count> <path>
 4 crates/perry-runtime/src/array/flat_clone.rs
-5 crates/perry-runtime/src/array/header.rs
+4 crates/perry-runtime/src/array/header.rs
 7 crates/perry-runtime/src/array/indexing.rs
 2 crates/perry-runtime/src/array/iter_methods.rs
 29 crates/perry-runtime/src/array/iterator.rs
@@ -101,7 +101,7 @@
 5 crates/perry-runtime/src/object/field_get_set/enumeration.rs
 2 crates/perry-runtime/src/object/field_get_set/get_field_by_name.rs
 4 crates/perry-runtime/src/object/field_set_by_name/fast_paths.rs
-8 crates/perry-runtime/src/object/global_this/populate.rs
+6 crates/perry-runtime/src/object/global_this/populate.rs
 2 crates/perry-runtime/src/object/meta_accessors.rs
 3 crates/perry-runtime/src/object/namespace_create.rs
 1 crates/perry-runtime/src/object/native_call_method/object_proto.rs
