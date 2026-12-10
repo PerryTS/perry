@@ -725,8 +725,10 @@ pub(crate) struct ObjectHotTables {
     /// (`Box`) — oversized inline storage overflowed the arm64_32 ILP32
     /// TLS layout when this lived in a `thread_local!`, and keeping it
     /// boxed inside the heap-allocated `RuntimeState` preserves that.
+    /// Slots are drawn from a live prefix that grows with the edges
+    /// published (`zeroed_cache::PrefixPages`).
     pub(crate) transition_cache:
-        crate::zeroed_cache::ZeroPages<TransitionEntry, TRANSITION_CACHE_SIZE>,
+        crate::zeroed_cache::PrefixPages<TransitionEntry, TRANSITION_CACHE_SIZE>,
     /// Bidirectional index over learned sequential numeric property appends.
     /// Array-subclass `push`/`pop` uses it to restore an exact historical
     /// ShapeId without cloning or compacting the ordered-keys array.
@@ -767,7 +769,7 @@ impl ObjectHotTables {
             .write(RefCell::new(crate::fast_hash::new_ptr_hash_map()));
         // Zero pages mapped by the first use: a thread that never takes
         // a dynamic transition maps none of them.
-        (&raw mut (*slot).transition_cache).write(crate::zeroed_cache::ZeroPages::new());
+        (&raw mut (*slot).transition_cache).write(crate::zeroed_cache::PrefixPages::new());
         (&raw mut (*slot).array_tail_forward).write(crate::zeroed_cache::ZeroPages::new());
         (&raw mut (*slot).array_tail_reverse).write(crate::zeroed_cache::ZeroPages::new());
         (&raw mut (*slot).array_tail_direct).write(crate::zeroed_cache::ZeroPages::new());
@@ -1101,6 +1103,13 @@ fn with_used_transition_cache<R>(
         .map(f)
 }
 
+/// The transition cache's live width: no slot at or above it was ever
+/// written, so a scan or prune stops there.
+#[inline]
+fn transition_cache_live_len() -> usize {
+    crate::state::state().object_hot.transition_cache.live_len()
+}
+
 /// FNV-1a content hash for a property-name string.
 /// Exported as `perry_key_content_hash` for the codegen write-PIC to
 /// call without going through the full `js_object_set_field_by_name`.
@@ -1195,7 +1204,20 @@ const TRANSITION_SLOT_IDX_MASK: u32 = 0x00FF_FFFF;
 /// Hash only stable key properties. The namespace changes how identity is
 /// checked, but an interned address must never select a table slot.
 #[inline(always)]
+#[cfg(test)]
 fn transition_cache_slot(prev_shape_id: LayoutWord, key_id: u64, namespace: u32) -> usize {
+    let bits = crate::state::state().object_hot.transition_cache.bits();
+    transition_cache_slot_in(prev_shape_id, key_id, namespace, bits)
+}
+
+/// [`transition_cache_slot`] under a live width the caller already read.
+#[inline(always)]
+fn transition_cache_slot_in(
+    prev_shape_id: LayoutWord,
+    key_id: u64,
+    namespace: u32,
+    bits: u32,
+) -> usize {
     let hash = match namespace {
         0 => interned_key_slot_hash(interned_key_addr(key_id)),
         // Packed keys have no alignment bits. Include the length so a
@@ -1207,7 +1229,7 @@ fn transition_cache_slot(prev_shape_id: LayoutWord, key_id: u64, namespace: u32)
     // Multiplicative hashing selects the high bits: low-bit masking would
     // ignore a packed key's later bytes (e.g. literal/literals), forcing
     // those edges to evict one another at every construction.
-    (mixed >> (64 - TRANSITION_CACHE_SIZE.trailing_zeros())) as usize
+    (mixed >> (64 - bits)) as usize
 }
 
 /// The way of the two-way bucket (`slot`, `slot ^ 1`) an insert writes: the
@@ -1220,12 +1242,15 @@ fn transition_cache_slot(prev_shape_id: LayoutWord, key_id: u64, namespace: u32)
 /// bucket; lookups probe the primary first, so a primary hit costs the same.
 #[inline(always)]
 fn transition_cache_way(prev_shape_id: u32, kid: u64, len_marker: u32) -> usize {
-    let slot = transition_cache_slot(
+    let cache = &crate::state::state().object_hot.transition_cache;
+    let slot = transition_cache_slot_in(
         crate::codegen_abi::LayoutWord(prev_shape_id),
         kid,
         len_marker,
+        cache.bits(),
     );
-    with_transition_cache(|t| unsafe {
+    let t = cache.get();
+    unsafe {
         let holds = |i: usize| {
             let e = &(*t)[i];
             e.next_keys != 0
@@ -1242,7 +1267,7 @@ fn transition_cache_way(prev_shape_id: u32, kid: u64, len_marker: u32) -> usize 
         } else {
             slot ^ 1
         }
-    })
+    }
 }
 
 /// A content hash selects a bucket; canonical-pointer equality still proves
@@ -1345,7 +1370,8 @@ fn transition_cache_lookup(
     interned_key: *const crate::StringHeader,
 ) -> Option<(ObjectKeys, u32, LayoutWord)> {
     let (kid, len_marker) = transition_key_id(interned_key);
-    let slot = transition_cache_slot(prev_shape_id, kid, len_marker);
+    let cache = &crate::state::state().object_hot.transition_cache;
+    let slot = transition_cache_slot_in(prev_shape_id, kid, len_marker, cache.bits());
     let edge_is = |e: &TransitionEntry| {
         e.next_keys != 0
             && e.prev_shape_id == prev_shape_id
@@ -1354,7 +1380,7 @@ fn transition_cache_lookup(
     };
     // A two-way bucket (`slot`, `slot ^ 1`): see `transition_cache_way`.
     // The table pointer is resolved once; both ways are read in place.
-    let table = with_transition_cache(|t| t);
+    let table = cache.get();
     let entry = unsafe {
         let primary = &(*table)[slot];
         if edge_is(primary) {
@@ -1493,6 +1519,39 @@ pub(super) fn arm_transition_cache_young(slot: usize, next_keys: usize, kid: u64
     }
 }
 
+/// Double the transition cache's live prefix and re-file the edges it held
+/// under the new width. The young log names slots, so it is rebuilt from the
+/// re-filed entries: an edge a minor can act on is logged at its new slot.
+///
+/// Only content-namespace edges are re-filed: their slot hash is the key id
+/// itself. A pointer-namespace edge's slot hash is read from its key string,
+/// and that key is WEAK: a lookup only compares addresses, so the cache never
+/// needs the key to be readable, and an entry may still name a key that a
+/// collection moved or freed until a scan or prune reaches its slot. Reading
+/// through it here would turn a stale weak key into a wild read, so such an
+/// edge is dropped; the next miss on it re-learns it under the new width.
+#[cold]
+fn grow_transition_cache() {
+    TRANSITION_CACHE_YOUNG.with(|log| log.borrow_mut().clear());
+    let cache = &crate::state::state().object_hot.transition_cache;
+    cache.grow(|edge| {
+        let len_marker = edge.slot_idx >> 24;
+        if edge.next_keys == 0 || len_marker == 0 {
+            return;
+        }
+        let slot = transition_cache_way(edge.prev_shape_id.0, edge.key_id, len_marker);
+        arm_transition_cache_young(slot, edge.next_keys, edge.key_id, len_marker);
+        with_transition_cache(|t| unsafe {
+            let entry = &mut (*t)[slot];
+            let filled_empty = entry.next_keys == 0;
+            *entry = edge;
+            if filled_empty {
+                cache.note_filled();
+            }
+        });
+    });
+}
+
 fn transition_cache_insert(
     array_tail_owner: *const ObjectHeader,
     prev_shape_id: LayoutWord,
@@ -1531,9 +1590,10 @@ fn transition_cache_insert(
     }
     // #9754: log BEFORE publishing if either address can matter to a minor.
     arm_transition_cache_young(slot, next_keys, kid, len_marker);
-    with_transition_cache(|t| unsafe {
+    let grow = with_transition_cache(|t| unsafe {
         // GC_STORE_AUDIT(ROOT): TRANSITION_CACHE_GLOBAL entries are scanned by scan_transition_cache_roots_mut.
         let entry = &mut (*t)[slot];
+        let filled_empty = entry.next_keys == 0;
         // Gated at the call site: the `evicted` argument is three compares
         // that would otherwise be paid on every insert with the census off,
         // and the whole probe is compiled out without `shape-mint-diag`.
@@ -1552,7 +1612,11 @@ fn transition_cache_insert(
         entry.target_shape_id = target_shape_id;
         entry.slot_idx = slot_idx | (len_marker << 24);
         entry.target_len = target_len;
+        filled_empty && crate::state::state().object_hot.transition_cache.note_filled()
     });
+    if grow {
+        grow_transition_cache();
+    }
     // Only a call-free publisher owns its target (`entry_owns_target`); the
     // runtime path revalidates an unstable target before publishing it. The
     // predecessor is the lookup key, weak by design: an entry whose

@@ -20,7 +20,6 @@ unsafe impl crate::zeroed_cache::ZeroEmpty for InternEntry {}
 // Static dispatch keys now live in their image descriptors. The remaining
 // table serves only short dynamic strings; collisions still compare bytes.
 pub(crate) const INTERN_TABLE_SIZE: usize = 8192;
-pub(crate) const INTERN_TABLE_MASK: usize = INTERN_TABLE_SIZE - 1;
 
 /// Maximum byte length for strings eligible for interning.
 pub(crate) const INTERN_MAX_BYTE_LEN: u32 = 64;
@@ -37,8 +36,11 @@ crate::perry_thread_local! {
     // arm64_32 fix: HEAP-allocate this table instead of inline TLS.
     // Oversized `#[thread_local]` storage overflows the ILP32 TLS layout and its
     // writes corrupt adjacent thread-locals. Boxing keeps only a pointer in TLS.
-    static INTERN_TABLE: std::cell::UnsafeCell<Box<[InternEntry]>> =
-        std::cell::UnsafeCell::new(crate::zeroed_cache::new_zeroed_cache(INTERN_TABLE_SIZE));
+    // Off-TLS zero pages whose live prefix grows with the entries published
+    // (`zeroed_cache::PrefixPages`): every collection empties the table, so
+    // a fixed 8192-slot table had all of its pages written each time.
+    static INTERN_TABLE: crate::zeroed_cache::PrefixPages<InternEntry, INTERN_TABLE_SIZE> =
+        const { crate::zeroed_cache::PrefixPages::new() };
 }
 
 #[path = "atom_entry.rs"]
@@ -644,7 +646,7 @@ fn image_string(bytes: *const u8, len: u32) -> *mut StringHeader {
 pub(crate) fn test_evict_interned(bytes: &[u8]) {
     let hash = crate::object::key_bytes_hash(bytes.as_ptr(), bytes.len());
     with_intern_table(|table| unsafe {
-        (*table)[(hash as usize) & INTERN_TABLE_MASK] = InternEntry {
+        (*table)[intern_slot(hash)] = InternEntry {
             hash: 0,
             string_ptr: 0,
         };
@@ -656,22 +658,20 @@ pub(crate) fn test_evict_interned(bytes: &[u8]) {
 /// Unrelated reallocations cannot invalidate a StringHeader address. No entry
 /// keeps its string alive, and no heap-change scope may publish an entry.
 pub(crate) fn discard_weak_interns() {
-    let _ = INTERN_TABLE.try_with(|c| unsafe {
-        (*c.get()).fill(InternEntry {
-            hash: 0,
-            string_ptr: 0,
-        });
-    });
+    let _ = INTERN_TABLE.try_with(|c| c.clear());
 }
 
 #[inline]
 pub(crate) fn with_intern_table<R>(
     f: impl FnOnce(*mut [InternEntry; INTERN_TABLE_SIZE]) -> R,
 ) -> R {
-    INTERN_TABLE.with(|c| unsafe {
-        let boxed = &mut *c.get();
-        f(boxed.as_mut_ptr() as *mut [InternEntry; INTERN_TABLE_SIZE])
-    })
+    INTERN_TABLE.with(|c| f(c.get()))
+}
+
+/// The slot `hash` selects in the intern table's live prefix.
+#[inline]
+pub(crate) fn intern_slot(hash: u64) -> usize {
+    INTERN_TABLE.with(|c| (hash as usize) & (c.live_len() - 1))
 }
 
 /// A heap change can move or free another object after a callback returns.
@@ -682,11 +682,28 @@ fn publish_intern_entry(hash: u64, key: *const StringHeader) {
     if crate::gc::heap_generation::heap_change_open() {
         return;
     }
-    with_intern_table(|table| unsafe {
-        (*table)[(hash as usize) & INTERN_TABLE_MASK] = InternEntry {
+    INTERN_TABLE.with(|c| unsafe {
+        let entry = &mut (*c.get())[(hash as usize) & (c.live_len() - 1)];
+        let filled_empty = entry.string_ptr == 0;
+        *entry = InternEntry {
             hash,
             string_ptr: key as usize,
         };
+        // A growth re-files every entry under the doubled width: an intern
+        // must keep returning the canonical pointer it returned before the
+        // growth, as it did before the table had a live width.
+        if filled_empty && c.note_filled() {
+            c.grow(|old| {
+                if old.string_ptr != 0 {
+                    let slot = &mut (*c.get())[(old.hash as usize) & (c.live_len() - 1)];
+                    let empty = slot.string_ptr == 0;
+                    *slot = old;
+                    if empty {
+                        c.note_filled();
+                    }
+                }
+            });
+        }
     });
 }
 
@@ -712,7 +729,7 @@ pub extern "C" fn js_string_intern(key: *const StringHeader, hash: u64) -> *cons
             return key;
         }
 
-        let slot = (hash as usize) & INTERN_TABLE_MASK;
+        let slot = intern_slot(hash);
         let hit = with_intern_table(|table| {
             let entry = &(*table)[slot];
             if entry.string_ptr != 0 && entry.hash == hash {
@@ -797,7 +814,7 @@ pub(super) fn intern_prehashed_bytes(
     } else {
         unsafe { std::slice::from_raw_parts(bytes, byte_len) }
     };
-    let slot = (hash as usize) & INTERN_TABLE_MASK;
+    let slot = intern_slot(hash);
 
     let hit = with_intern_table(|table| unsafe {
         let entry = &mut (*table)[slot];
@@ -944,7 +961,7 @@ pub(crate) fn test_clear_intern_table() {
 /// The pointer the slot for `hash` currently names (0 when empty).
 #[cfg(test)]
 pub(crate) fn test_intern_slot_ptr(hash: u64) -> usize {
-    with_intern_table(|table| unsafe { (*table)[(hash as usize) & INTERN_TABLE_MASK].string_ptr })
+    with_intern_table(|table| unsafe { (*table)[intern_slot(hash)].string_ptr })
 }
 
 /// Initialise a raw string allocation (e.g. an old-generation one a test
@@ -973,7 +990,7 @@ pub(crate) fn intern_lookup_bytes(bytes: &[u8]) -> Option<*const StringHeader> {
         return None;
     }
     let hash = crate::object::key_bytes_hash(bytes.as_ptr(), bytes.len());
-    let slot = (hash as usize) & INTERN_TABLE_MASK;
+    let slot = intern_slot(hash);
     with_intern_table(|table| unsafe {
         let entry = &(*table)[slot];
         if entry.string_ptr != 0 && entry.hash == hash {
@@ -1486,3 +1503,38 @@ mod seed_probe_tests {
 #[cfg(test)]
 #[path = "early_realm_atom_tests.rs"]
 mod early_realm_atom_tests;
+
+/// The intern table grows its live prefix, a discard empties it, and after a
+/// re-intern of the same content no slot at or above the width holds anything.
+#[cfg(test)]
+#[test]
+fn intern_prefix_grows_and_nothing_lives_above_the_width() {
+    std::thread::spawn(|| {
+        type Table = crate::zeroed_cache::PrefixPages<InternEntry, INTERN_TABLE_SIZE>;
+        let names: Vec<String> = (0..3000).map(|i| format!("rss1_key_{i}")).collect();
+        let intern_all = || {
+            for n in &names {
+                let h = crate::object::key_bytes_hash(n.as_ptr(), n.len());
+                let s = intern_prehashed_bytes(n.as_ptr(), n.len(), h, false);
+                assert!(!s.is_null());
+            }
+        };
+        let above_width = || {
+            INTERN_TABLE.with(|c| unsafe {
+                let live = c.live_len();
+                (*c.get()).iter().skip(live).filter(|e| e.string_ptr != 0).count()
+            })
+        };
+        intern_all();
+        assert!(INTERN_TABLE.with(|c| c.bits()) > Table::START_BITS, "3000 names grow the table");
+        assert_eq!(above_width(), 0);
+        discard_weak_interns();
+        INTERN_TABLE.with(|c| unsafe {
+            assert!((*c.get()).iter().all(|e| e.string_ptr == 0), "discard empties every slot");
+        });
+        intern_all();
+        assert_eq!(above_width(), 0);
+    })
+    .join()
+    .unwrap();
+}

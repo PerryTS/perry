@@ -98,22 +98,22 @@ struct PlanEntry {
 unsafe impl crate::zeroed_cache::ZeroEmpty for PlanEntry {}
 
 const PLAN_CACHE_SIZE: usize = 4096;
-const PLAN_CACHE_MASK: usize = PLAN_CACHE_SIZE - 1;
 
 crate::perry_thread_local! {
-    // Heap-allocate the table (~96KB) — oversized inline TLS overflows the
-    // ILP32 TLS layout on arm64_32 (same fix as string/intern.rs).
-    static STORE_PLAN_CACHE: std::cell::UnsafeCell<Box<[PlanEntry]>> =
-        std::cell::UnsafeCell::new(crate::zeroed_cache::new_zeroed_cache(PLAN_CACHE_SIZE));
+    // Off-TLS zero pages (~96KB at most) — oversized inline TLS overflows the
+    // ILP32 TLS layout on arm64_32 (same fix as string/intern.rs). Slots come
+    // from a live prefix that grows with the plans recorded.
+    static STORE_PLAN_CACHE: crate::zeroed_cache::PrefixPages<PlanEntry, PLAN_CACHE_SIZE> =
+        const { crate::zeroed_cache::PrefixPages::new() };
 }
 
 #[inline(always)]
-fn plan_slot(shape_id: LayoutWord, key_ptr: usize) -> usize {
+fn plan_slot(shape_id: LayoutWord, key_ptr: usize, bits: u32) -> usize {
     // Slot placement uses content and ShapeId, while the entry retains the
     // canonical pointer and epoch identity checks below.
     let h = (super::interned_key_slot_hash(key_ptr) ^ ((shape_id.0 as u64) << 17))
         .wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    (h >> 40) as usize & PLAN_CACHE_MASK
+    (h >> (64 - bits)) as usize
 }
 
 fn plan_diag_enabled() -> bool {
@@ -127,9 +127,8 @@ pub(crate) fn store_plan_check(shape_id: LayoutWord, key_ptr: usize) -> bool {
     if shape_id == LayoutWord(0) || key_ptr == 0 {
         return false;
     }
-    let slot = plan_slot(shape_id, key_ptr);
     let hit = STORE_PLAN_CACHE.with(|c| unsafe {
-        let e = (*c.get())[slot];
+        let e = (*c.get())[plan_slot(shape_id, key_ptr, c.bits())];
         e.key_ptr == key_ptr
             && e.shape_id == shape_id
             && e.epoch == PROP_PLAN_EPOCH.load(Ordering::Relaxed)
@@ -153,18 +152,44 @@ pub(crate) fn store_plan_check(shape_id: LayoutWord, key_ptr: usize) -> bool {
 
 /// Record a fast-store verdict for (shape_id, interned key). Caller has just
 /// completed the full interception vet with a negative result.
+/// Write `entry` at its slot; returns the slot and whether the cache should
+/// grow now.
+#[inline]
+fn file_store_plan(
+    c: &crate::zeroed_cache::PrefixPages<PlanEntry, PLAN_CACHE_SIZE>,
+    entry: PlanEntry,
+) -> (usize, bool) {
+    let slot = plan_slot(entry.shape_id, entry.key_ptr, c.bits());
+    unsafe {
+        let e = &mut (*c.get())[slot];
+        let filled_empty = e.key_ptr == 0;
+        *e = entry;
+        (slot, filled_empty && c.note_filled())
+    }
+}
+
 #[inline]
 pub(crate) fn store_plan_record(shape_id: LayoutWord, key_ptr: usize) {
     if shape_id == LayoutWord(0) || key_ptr == 0 {
         return;
     }
-    let slot = plan_slot(shape_id, key_ptr);
-    STORE_PLAN_CACHE.with(|c| unsafe {
-        (*c.get())[slot] = PlanEntry {
-            key_ptr,
-            epoch: PROP_PLAN_EPOCH.load(Ordering::Relaxed),
-            shape_id,
-        };
+    let entry = PlanEntry {
+        key_ptr,
+        epoch: PROP_PLAN_EPOCH.load(Ordering::Relaxed),
+        shape_id,
+    };
+    let slot = STORE_PLAN_CACHE.with(|c| {
+        let slot = file_store_plan(c, entry);
+        if slot.1 {
+            // Re-file the recorded plans under the doubled width; a plan of
+            // a past epoch could never hit again and is dropped.
+            c.grow(|old| {
+                if old.key_ptr != 0 && old.epoch == entry.epoch {
+                    file_store_plan(c, old);
+                }
+            });
+        }
+        slot.0
     });
     if plan_diag_enabled() {
         static RECORDS: AtomicU64 = AtomicU64::new(0);
@@ -202,19 +227,20 @@ struct ReadPlanEntry {
 unsafe impl crate::zeroed_cache::ZeroEmpty for ReadPlanEntry {}
 
 const READ_PLAN_SIZE: usize = 8192;
-const READ_PLAN_MASK: usize = READ_PLAN_SIZE - 1;
 
 crate::perry_thread_local! {
     // Heap-allocated for the same arm64_32 TLS-size reason as the store table.
-    static READ_PLAN_CACHE: std::cell::UnsafeCell<Box<[ReadPlanEntry]>> =
-        std::cell::UnsafeCell::new(crate::zeroed_cache::new_zeroed_cache(READ_PLAN_SIZE));
+    // Grows like STORE_PLAN_CACHE's live prefix; a growth drops the read
+    // plans (their slot hashes the receiver's ShapeId, which they do not keep).
+    static READ_PLAN_CACHE: crate::zeroed_cache::PrefixPages<ReadPlanEntry, READ_PLAN_SIZE> =
+        const { crate::zeroed_cache::PrefixPages::new() };
 }
 
 #[inline(always)]
-fn read_plan_slot(shape_id: LayoutWord, key_ptr: usize) -> usize {
+fn read_plan_slot(shape_id: LayoutWord, key_ptr: usize, bits: u32) -> usize {
     let h = (u64::from(shape_id.0) ^ super::interned_key_slot_hash(key_ptr).rotate_left(21))
         .wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    (h >> 40) as usize & READ_PLAN_MASK
+    (h >> (64 - bits)) as usize
 }
 
 /// Look up the cached own-field index for (keys_array, interned key).
@@ -235,9 +261,8 @@ pub(crate) fn read_plan_lookup(
     if keys_id == 0 || key_ptr == 0 {
         return None;
     }
-    let slot = read_plan_slot(shape_id, key_ptr);
     READ_PLAN_CACHE.with(|c| unsafe {
-        let e = (*c.get())[slot];
+        let e = (*c.get())[read_plan_slot(shape_id, key_ptr, c.bits())];
         if e.keys_id == keys_id
             && e.key_ptr == key_ptr
             && e.field_idx < key_count
@@ -261,14 +286,18 @@ pub(crate) fn read_plan_record(
     if keys_id == 0 || key_ptr == 0 {
         return;
     }
-    let slot = read_plan_slot(shape_id, key_ptr);
     READ_PLAN_CACHE.with(|c| unsafe {
-        (*c.get())[slot] = ReadPlanEntry {
+        let e = &mut (*c.get())[read_plan_slot(shape_id, key_ptr, c.bits())];
+        let filled_empty = e.keys_id == 0;
+        *e = ReadPlanEntry {
             keys_id,
             key_ptr,
             epoch: PROP_PLAN_EPOCH.load(Ordering::Relaxed),
             field_idx,
         };
+        if filled_empty && c.note_filled() {
+            c.grow(|_| {});
+        }
     });
 }
 
@@ -349,12 +378,12 @@ mod tests {
             b"same-property",
         );
         assert_eq!(
-            plan_slot(LayoutWord(0x8000_0042), a),
-            plan_slot(LayoutWord(0x8000_0042), b)
+            plan_slot(LayoutWord(0x8000_0042), a, 12),
+            plan_slot(LayoutWord(0x8000_0042), b, 12)
         );
         assert_eq!(
-            read_plan_slot(LayoutWord(0x8000_0042), a),
-            read_plan_slot(LayoutWord(0x8000_0042), b)
+            read_plan_slot(LayoutWord(0x8000_0042), a, 13),
+            read_plan_slot(LayoutWord(0x8000_0042), b, 13)
         );
     }
 
