@@ -827,6 +827,38 @@ fn unborn_constructor_reads_beyond_the_declared_statics_birth() {
     .unwrap();
 }
 
+/// `Iterator` declares no statics in the realm source, yet its birth installs
+/// `Iterator.from`: the unborn constructor is a FunctionDictionary (no
+/// compiled read site proves the key absent), and reading it births the
+/// family and answers.
+#[test]
+fn unborn_iterator_constructor_answers_its_undeclared_statics() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::spawn(|| {
+        fetch_globals::core_realm_for_test();
+        let iterator = crate::object::BuiltinConstructorIdentity::for_name("Iterator").unwrap();
+        let ctor = js_get_global_this_builtin_value(b"Iterator".as_ptr(), 8);
+        assert!(
+            !unsafe {
+                crate::closure::shape::closure_on_base_shape(crate::value::js_nanbox_get_pointer(
+                    ctor,
+                )
+                    as *const crate::closure::ClosureHeader)
+            },
+            "no read site proves `from` absent on the unborn constructor"
+        );
+        let key = crate::string::js_string_from_bytes(b"from".as_ptr(), 4);
+        let from = crate::object::js_object_get_field_by_name_f64(
+            crate::value::js_nanbox_get_pointer(ctor) as *const ObjectHeader,
+            key,
+        );
+        assert!(crate::collection_iter::is_callable(from), "Iterator.from");
+        assert_ne!(crate::array::intrinsic_prototype_addr_if_bound(iterator), 0);
+    })
+    .join()
+    .unwrap();
+}
+
 /// A realm populated on a thread before the thread's own realm births
 /// EventTarget eagerly into its own global and declares the layout of its
 /// own prototype; it writes nothing into the thread's entry. The thread's
