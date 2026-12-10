@@ -300,19 +300,21 @@ pub use perry_abi::realm_header::ArrayElements;
 pub use self::numeric_range::{
     js_array_fill_range_strided_tagged, js_array_numeric_range_add, js_array_numeric_range_add_len,
 };
+#[cfg(test)]
+pub(crate) use self::prototype_addr::birth_writes_thread_entries;
 pub use self::prototype_addr::scan_prototype_addr_cache_roots_mut;
 pub(crate) use self::prototype_addr::{
-    array_prototype_addr, array_prototype_addr_if_resolved, birth_writes_thread_entries,
-    forget_object_prototype_intrinsic, forget_unpublished_birth, function_prototype_addr,
-    intrinsic_constructor_addr, intrinsic_constructor_addr_if_bound, intrinsic_pair_addr_if_bound,
-    intrinsic_prototype_addr, intrinsic_prototype_addr_if_bound, note_object_prototype_intrinsic,
-    note_prototype_addr_row, note_realm_array_values, note_realm_function,
-    note_realm_instance_layout, note_realm_intrinsic, note_realm_namespace,
-    note_realm_restricted_callee_pair, object_prototype_addr, object_prototype_addr_if_resolved,
-    object_prototype_addr_matches, object_prototype_cell, prime_prototype_addr_cache,
-    primitive_wrapper_prototype_addr, realm_array_values_addr, realm_array_values_addr_inline,
-    realm_array_values_unbuilt, realm_function_value, realm_instance_layout, realm_namespace_value,
-    realm_restricted_callee_pair_addr, RealmBirthScope, RealmIntrinsics,
+    array_prototype_addr, array_prototype_addr_if_resolved, forget_object_prototype_intrinsic,
+    forget_unpublished_birth, function_prototype_addr, intrinsic_constructor_addr,
+    intrinsic_constructor_addr_if_bound, intrinsic_pair_addr_if_bound, intrinsic_prototype_addr,
+    intrinsic_prototype_addr_if_bound, note_object_prototype_intrinsic, note_prototype_addr_row,
+    note_realm_array_values, note_realm_function, note_realm_instance_layout, note_realm_intrinsic,
+    note_realm_namespace, note_realm_restricted_callee_pair, object_prototype_addr,
+    object_prototype_addr_if_resolved, object_prototype_addr_matches, object_prototype_cell,
+    prime_prototype_addr_cache, primitive_wrapper_prototype_addr, realm_array_values_addr,
+    realm_array_values_addr_inline, realm_array_values_unbuilt, realm_function_value,
+    realm_instance_layout, realm_namespace_value, realm_restricted_callee_pair_addr,
+    RealmBirthScope, RealmIntrinsics,
 };
 #[cfg(feature = "native-host-objects")]
 pub(crate) use self::prototype_addr::{
