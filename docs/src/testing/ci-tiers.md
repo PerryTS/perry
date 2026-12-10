@@ -53,6 +53,7 @@ must still establish the new margin.
 | `e2e-scoped` | yes |  |  |
 | `parity-scoped` | yes |  |  |
 | `security-audit` | deps only | yes | yes |
+| `apple-ui-check` | UIKit paths only | yes | yes |
 | `windows-build` |  | yes | yes |
 | `windows-arm64-build` |  | yes | yes |
 | `compiler-output-regression` |  | yes | yes |
@@ -92,9 +93,13 @@ Within the **pr** tier the changed-file list narrows the plan further:
   `.claude/`, … — see `NON_CORE_GLOBS` in `ci_plan.py`) → `lint` and the
   mandatory `tokio-ban` preflight run.
 - **core** (anything that can change the compiler, the runtime, or a test outcome)
-  → the whole PR tier.
+  → the whole PR tier except the path-scoped jobs below.
 - **deps** (a lockfile, manifest, `deny.toml`, `package.json`, `.claude/`, `skills/`,
   …) → additionally the inlined `security-audit` suite.
+- **apple-ui** (a crate the UIKit backends `perry-ui-ios`, `-tvos`, `-visionos`
+  and `-watchos` build from, derived from their `Cargo.toml` path dependencies,
+  or the toolchain) → additionally `apple-ui-check`, the only job that builds
+  the tvOS, visionOS and watchOS simulator targets.
 
 Within `cargo-test`, runtime changes also select `perry-stdlib` unit tests:
 those tests exercise runtime GC, arenas, closures, promises and the event loop.
