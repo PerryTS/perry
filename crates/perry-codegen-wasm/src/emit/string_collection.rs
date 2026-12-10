@@ -12,8 +12,6 @@ impl WasmModuleEmitter {
         // names and compiler-generated strings are interned on demand during
         // code emission rather than pre-interned here.
         self.intern_string("");
-        // The separator of a `join()` without an argument.
-        self.intern_string(",");
 
         for func in &module.functions {
             for param in &func.params {
@@ -361,11 +359,7 @@ impl WasmModuleEmitter {
             Expr::Await(e, _) | Expr::TypeOf(e) | Expr::Void(e) => {
                 self.collect_strings_in_expr(e);
             }
-            Expr::New {
-                class_name, args, ..
-            } => {
-                // `class_new` is given the name of a class the program does not declare too.
-                self.intern_string(class_name);
+            Expr::New { args, .. } => {
                 for a in args {
                     self.collect_strings_in_expr(a);
                 }
