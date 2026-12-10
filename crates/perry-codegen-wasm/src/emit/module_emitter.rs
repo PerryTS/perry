@@ -11,10 +11,17 @@ use std::cell::RefCell;
 ///
 /// String ID `0` is always `""`, so empty-string defaults (e.g. unnamed
 /// functions) can use `0` directly.
+///
+/// There is no lookup without interning: an id comes only from `intern`, so a
+/// string the emitter uses is always its own entry, never a fallback id. Once
+/// `compile()` lays out memory and the data section the pool is sealed, and
+/// interning a new string after that panics instead of yielding an id that is
+/// not in the module.
 pub(super) struct StringPool {
     table: Vec<(String, u32, u32)>, // (content, offset, len)
     map: BTreeMap<String, u32>,     // content → string_id
     data: Vec<u8>,                  // packed string bytes
+    sealed: bool,
 }
 
 impl StringPool {
@@ -23,6 +30,7 @@ impl StringPool {
             table: Vec::new(),
             map: BTreeMap::new(),
             data: Vec::new(),
+            sealed: false,
         };
         let empty_id = pool.intern("");
         debug_assert_eq!(empty_id, 0);
@@ -33,6 +41,10 @@ impl StringPool {
         if let Some(&id) = self.map.get(s) {
             return id;
         }
+        assert!(
+            !self.sealed,
+            "string {s:?} interned after the string table was laid out; intern it while compiling function bodies"
+        );
         let id = self.table.len() as u32;
         let offset = self.data.len() as u32;
         let bytes = s.as_bytes();
@@ -41,6 +53,11 @@ impl StringPool {
         self.table.push((s.to_string(), offset, len));
         self.map.insert(s.to_string(), id);
         id
+    }
+
+    /// Called when memory and the data section are laid out: no new string after this.
+    pub(super) fn seal(&mut self) {
+        self.sealed = true;
     }
 
     pub(super) fn entries(&self) -> &[(String, u32, u32)] {
@@ -274,4 +291,20 @@ impl WasmModuleEmitter {
 /// `class_set_accessor`'s last argument: bit 0 a setter, bit 1 static.
 pub(super) fn accessor_code(is_setter: bool, is_static: bool) -> f64 {
     f64::from(u8::from(is_setter) | u8::from(is_static) << 1)
+}
+
+#[cfg(test)]
+mod string_pool_tests {
+    use super::StringPool;
+
+    // A sealed pool still answers for a string it holds, and refuses a new one.
+    #[test]
+    #[should_panic(expected = "interned after the string table was laid out")]
+    fn a_sealed_pool_refuses_a_new_string() {
+        let mut pool = StringPool::new();
+        let id = pool.intern("js_add");
+        pool.seal();
+        assert_eq!(pool.intern("js_add"), id);
+        pool.intern("propagate_exception");
+    }
 }

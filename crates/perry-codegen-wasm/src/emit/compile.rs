@@ -1323,6 +1323,8 @@ impl WasmModuleEmitter {
         }
 
         // --- Memory section ---
+        // Every body is compiled, so every string is interned: the table is final.
+        self.strings.borrow_mut().seal();
         let mut mem_section = MemorySection::new();
         let pages = self.strings.borrow().data().len().div_ceil(65536).max(2) as u64; // min 2 pages for 0xFF00 mem_call region
         mem_section.memory(MemoryType {
