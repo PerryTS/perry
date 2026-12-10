@@ -328,6 +328,7 @@ mod primb1;
 mod primbrand;
 mod private_accessor_reach;
 mod private_field;
+mod private_set_no_chain;
 mod private_method_flow;
 mod private_method_read;
 mod procchdir;

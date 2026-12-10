@@ -1606,8 +1606,14 @@ impl Model {
         // definition runs none: [[DefineOwnProperty]] calls no setter
         // (ECMA-262 10.1.6.3), so no setter's throw reaches any region. A
         // class field is one (DefineField, 10.2.10: CreateDataPropertyOrThrow),
-        // as is every `own_define_site`.
-        if !self.own_define_site(site) {
+        // as is every `own_define_site`. A class private field's store is
+        // PrivateSet (ECMA-262 7.3.32; PrivateFieldAdd 7.3.31 for its
+        // initializer): it finds the element in the object's own
+        // [[PrivateElements]] and never reads [[Prototype]], so no setter on
+        // the chain, and no prototype the model holds as unknown, gets the
+        // value or the receiver.
+        let private = matches!(key, Key::Named(a) if self.is_private_atom(a));
+        if !private && !self.own_define_site(site) {
             self.builtin_field_use(
                 t,
                 key,
@@ -1624,7 +1630,7 @@ impl Model {
             let region = self.store_region.unwrap_or(self.thrown);
             self.chain_set_rule(self.store_recv.unwrap_or(t), t, key, src, region);
         }
-        if !self.is_array_like(t) {
+        if !private && !self.is_array_like(t) {
             let cp = self.cp(t);
             let origin = self.store_recv.unwrap_or(t);
             if self.store_top_done.insert((cp, origin, src)) {
