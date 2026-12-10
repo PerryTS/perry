@@ -362,4 +362,16 @@ fn hand_formatted_time_uses_the_resolved_hour_cycle() {
     );
     assert!(text.ends_with(", 00:00"), "{text}");
     assert!(!parts.contains("dayPeriod"), "{parts}");
+    // Node: `Thursday 24:00` (h24) and `Thursday 0:00 AM` (h11).
+    for (cycle, tail, hour) in [
+        ("h24", " 24:00", "hour=24;"),
+        ("h11", " 0:00 AM", "hour=0;"),
+    ] {
+        let options = format!(
+            r#"{{"weekday":"long","hour":"numeric","minute":"numeric","hourCycle":"{cycle}","timeZone":"UTC"}}"#
+        );
+        let (text, parts) = format_and_parts("en-US", &options, 0.0);
+        assert!(text.ends_with(tail), "{cycle}: {text}");
+        assert!(parts.contains(hour), "{cycle}: {parts}");
+    }
 }

@@ -178,7 +178,8 @@ fn fallback_parts_with_dtf_obj(
         }
     };
     let hour_cycle = get_string_field(obj, KEY_HOUR_CYCLE);
-    let use_24h = dtf_uses_24h(&locale, hour12_v, hour_cycle.as_deref());
+    let hour_cycle_eff = dtf_hour_cycle(&locale, hour12_v, hour_cycle.as_deref());
+    let use_24h = matches!(hour_cycle_eff, "h23" | "h24");
 
     // Apply same Temporal-kind style filtering as format_ms_with_dtf_obj.
     let (eff_date_style, eff_time_style) = match temporal_kind {
@@ -507,7 +508,7 @@ fn fallback_parts_with_dtf_obj(
                 era_opt.as_deref(),
                 day_period_opt.as_deref(),
                 fractional_digits,
-                use_24h,
+                hour_cycle_eff,
             )
         }
     }
@@ -535,8 +536,9 @@ fn build_parts_from_components(
     era_opt: Option<&str>,
     day_period_opt: Option<&str>,
     fractional_digits: Option<u8>,
-    use_24h: bool,
+    hour_cycle: &str,
 ) -> Vec<(&'static str, String)> {
+    let use_24h = matches!(hour_cycle, "h23" | "h24");
     let mut parts: Vec<(&'static str, String)> = Vec::new();
     let has_date = year_opt.is_some() || month_opt.is_some() || day_opt.is_some();
     let has_time = hour_opt.is_some()
@@ -629,28 +631,15 @@ fn build_parts_from_components(
         let inc_hour = hour_opt.is_some();
         let inc_secs = second_opt.is_some();
         let inc_mins = minute_opt.is_some() || inc_secs;
-        let (h12, ampm) = if hour == 0 {
-            (12u32, "AM")
-        } else if hour < 12 {
-            (hour, "AM")
-        } else if hour == 12 {
-            (12, "PM")
-        } else {
-            (hour - 12, "PM")
-        };
+        let ampm = if hour < 12 { "AM" } else { "PM" };
         // Emit hour / minute / second parts (only those requested), colon-joined.
         let mut emitted_time = false;
         if let Some(h_s) = hour_opt {
-            let h_str = if use_24h {
-                if h_s == "2-digit" {
-                    format!("{:02}", hour)
-                } else {
-                    hour.to_string()
-                }
-            } else if h_s == "2-digit" {
-                format!("{:02}", h12)
+            let shown = cycle_hour(hour, hour_cycle);
+            let h_str = if h_s == "2-digit" {
+                format!("{shown:02}")
             } else {
-                h12.to_string()
+                shown.to_string()
             };
             parts.push(("hour", h_str));
             emitted_time = true;
@@ -988,13 +977,33 @@ fn format_time_style(hour: u32, minute: u32, second: u32, style: &str, use_24h: 
     }
 }
 
-/// 24-hour clock for the DateTimeFormat hand formatter: the cycle
+/// The hour cycle the DateTimeFormat hand formatter draws: the one
 /// `resolvedOptions()` reports when the locale data resolves one.
-fn dtf_uses_24h(locale: &str, hour12: Option<bool>, hour_cycle: Option<&str>) -> bool {
-    icu_full::resolved_hour_cycle(locale, hour12, hour_cycle).map_or_else(
-        || resolve_24h(hour12, hour_cycle),
-        |hc| matches!(hc, "h23" | "h24"),
-    )
+fn dtf_hour_cycle(locale: &str, hour12: Option<bool>, hour_cycle: Option<&str>) -> &'static str {
+    if let Some(hc) = icu_full::resolved_hour_cycle(locale, hour12, hour_cycle) {
+        return hc;
+    }
+    match (hour12, hour_cycle) {
+        (Some(true), _) => "h12",
+        (Some(false), _) => "h23",
+        (None, Some("h11")) => "h11",
+        (None, Some("h23")) => "h23",
+        (None, Some("h24")) => "h24",
+        _ => "h12",
+    }
+}
+
+/// The hour field's value on `hour_cycle` (`h24` midnight is `24`, `h11`
+/// noon is `0`).
+fn cycle_hour(hour: u32, hour_cycle: &str) -> u32 {
+    match hour_cycle {
+        "h23" => hour,
+        "h24" if hour == 0 => 24,
+        "h24" => hour,
+        "h11" => hour % 12,
+        _ if hour % 12 == 0 => 12,
+        _ => hour % 12,
+    }
 }
 
 /// Resolve 24-hour-clock mode from hour12/hourCycle options.
@@ -1040,8 +1049,9 @@ fn format_components(
     era_opt: Option<&str>,
     day_period_opt: Option<&str>,
     fractional_digits: Option<u8>,
-    use_24h: bool,
+    hour_cycle: &str,
 ) -> String {
+    let use_24h = matches!(hour_cycle, "h23" | "h24");
     let has_date = year_opt.is_some() || month_opt.is_some() || day_opt.is_some();
     let has_weekday = weekday_opt.is_some();
     let has_time = hour_opt.is_some()
@@ -1137,23 +1147,14 @@ fn format_components(
         let inc_mins = minute_opt.is_some() || inc_secs;
         // 12-hour clock only shows AM/PM alongside an hour; an explicit
         // `dayPeriod` option surfaces it independently.
-        let (h12, ampm) = if hour == 0 {
-            (12u32, "AM")
-        } else if hour < 12 {
-            (hour, "AM")
-        } else if hour == 12 {
-            (12, "PM")
-        } else {
-            (hour - 12, "PM")
-        };
+        let ampm = if hour < 12 { "AM" } else { "PM" };
         let mut segs: Vec<String> = Vec::new();
         if inc_hour {
-            if use_24h {
-                segs.push(format!("{:02}", hour));
-            } else if hour_opt == Some("2-digit") {
-                segs.push(format!("{:02}", h12));
+            let shown = cycle_hour(hour, hour_cycle);
+            if use_24h || hour_opt == Some("2-digit") {
+                segs.push(format!("{shown:02}"));
             } else {
-                segs.push(h12.to_string());
+                segs.push(shown.to_string());
             }
         }
         if inc_mins {
@@ -1268,7 +1269,8 @@ fn fallback_format_with_dtf_obj(
     };
     let hour_cycle = get_string_field(obj, KEY_HOUR_CYCLE);
     let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
-    let use_24h = dtf_uses_24h(&locale, hour12_v, hour_cycle.as_deref());
+    let hour_cycle_eff = dtf_hour_cycle(&locale, hour12_v, hour_cycle.as_deref());
+    let use_24h = matches!(hour_cycle_eff, "h23" | "h24");
     // The icu path receives the caller's explicit `hourCycle` / `hour12` verbatim
     // (both absent → icu applies its own CLDR locale default, matching Node);
     // it maps an explicit hourCycle to the exact clock family rather than
@@ -1460,7 +1462,7 @@ fn fallback_format_with_dtf_obj(
                 era_opt.as_deref(),
                 day_period_opt.as_deref(),
                 fractional_digits,
-                use_24h,
+                hour_cycle_eff,
             )
         }
     }
