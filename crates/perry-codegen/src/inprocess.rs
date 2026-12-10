@@ -28,9 +28,9 @@ mod loop_interrupt;
 mod nanbox_operands;
 mod native_homes;
 mod optimize_emit;
-mod root_box;
 #[cfg(test)]
 mod parse_ir_text_tests;
+mod root_box;
 pub(crate) mod stack_checks;
 mod verify_facts_copies;
 use optimize_emit::optimize_and_emit;
@@ -109,7 +109,10 @@ pub(crate) fn statepoint_rewritten_ir_with_passes(
     if passes.contains("rewrite-statepoints-for-gc") {
         let left = root_box::lower(&module);
         if !left.is_empty() {
-            return Err(anyhow!("root boxes left after the rewrite in: {}", left.join(", ")));
+            return Err(anyhow!(
+                "root boxes left after the rewrite in: {}",
+                left.join(", ")
+            ));
         }
     }
     module

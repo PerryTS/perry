@@ -233,7 +233,10 @@ fn a_root_healed_to_the_live_head_inside_a_budgeted_full_keeps_the_array() {
 unsafe fn heal_field(holder: *mut crate::object::ObjectHeader, field: *mut u64) {
     let held = (field.read() & POINTER_MASK) as usize;
     let head = heal_resolve(held);
-    assert_ne!(head as usize, held, "premise: the field names the stub, not the head");
+    assert_ne!(
+        head as usize, held,
+        "premise: the field names the stub, not the head"
+    );
     let bits = ptr_bits(head as usize);
     // The generated parent gate (`emit_parent_may_need_remembering_check`):
     // an untenured arena parent takes no barrier.
@@ -247,7 +250,8 @@ unsafe fn heal_field(holder: *mut crate::object::ObjectHeader, field: *mut u64) 
 /// Array whose stub `stub` is (forwarding only, never a lazy
 /// materialization). Asserts it resolves.
 fn heal_resolve(stub: usize) -> *const crate::array::ArrayHeader {
-    let head = crate::array::js_array_forwarded_head(stub as i64) as *const crate::array::ArrayHeader;
+    let head =
+        crate::array::js_array_forwarded_head(stub as i64) as *const crate::array::ArrayHeader;
     assert!(!head.is_null(), "the stub resolves to a live head");
     head
 }
@@ -386,7 +390,10 @@ fn an_old_field_healed_inside_a_budgeted_full_survives_the_full_and_a_minor() {
         );
         if stale != head {
             let healed = heal_resolve(stale as usize);
-            assert_eq!(healed, head, "the heal's resolver agrees with clean_arr_ptr");
+            assert_eq!(
+                healed, head,
+                "the heal's resolver agrees with clean_arr_ptr"
+            );
             js_shadow_slot_set(1, ptr_bits(healed as usize));
         }
         assert_eq!(
@@ -442,7 +449,9 @@ unsafe fn alloc_old_heap_holder(kind: HeapHolder, bits: u64) -> (usize, *mut u64
 unsafe fn heal_store(kind: HeapHolder, holder: usize, slot: *mut u64, bits: u64) {
     match kind {
         HeapHolder::Box => crate::r#box::js_box_set_bits(holder as *mut _, bits as i64),
-        HeapHolder::Capture => crate::closure::js_closure_set_capture_bits(holder as *mut _, 0, bits),
+        HeapHolder::Capture => {
+            crate::closure::js_closure_set_capture_bits(holder as *mut _, 0, bits)
+        }
         HeapHolder::ScopeCell => {
             js_write_barrier_slot_validated_parent(holder as u64, slot as u64, bits);
             slot.write(bits);
@@ -484,7 +493,10 @@ fn old_box_capture_and_scope_cell_healed_to_a_young_head_survive_a_copying_minor
             );
 
             let trace = collect_minor_trace(GcTriggerKind::Direct);
-            assert!(trace.copying_nursery.eligible, "{kind:?}: premise: a copying minor");
+            assert!(
+                trace.copying_nursery.eligible,
+                "{kind:?}: premise: a copying minor"
+            );
             assert_eq!(
                 (js_shadow_slot_get(0) & POINTER_MASK) as usize,
                 holder,
@@ -493,7 +505,11 @@ fn old_box_capture_and_scope_cell_healed_to_a_young_head_survive_a_copying_minor
             let after = (slot.read() & POINTER_MASK) as *const crate::array::ArrayHeader;
             assert_ne!(after as usize, grown, "{kind:?}: the young head was copied");
             let after_hdr = header_from_user_ptr(after as *const u8);
-            assert_eq!((*after_hdr).gc_flags & GC_FLAG_FORWARDED, 0, "{kind:?}: live head");
+            assert_eq!(
+                (*after_hdr).gc_flags & GC_FLAG_FORWARDED,
+                0,
+                "{kind:?}: live head"
+            );
             assert_eq!(crate::array::js_array_length(after), 64, "{kind:?}");
             let child = crate::array::js_array_get_f64(after, 0).to_bits() & POINTER_MASK;
             assert_ne!(child, 0, "{kind:?}: the element survives");
@@ -552,7 +568,10 @@ fn a_young_field_healed_during_an_open_satb_mark_keeps_the_array() {
         js_shadow_slot_set(0, ptr_bits(holder as usize));
         let (_stub, grown, _first_child) = grow_array_leaving_stub();
         // `this.items = arr` into a young object: the gate skips the barrier.
-        assert!(!generated_parent_gate(holder as usize), "premise: a young holder");
+        assert!(
+            !generated_parent_gate(holder as usize),
+            "premise: a young holder"
+        );
         field.write(ptr_bits(grown));
 
         open_budgeted_full();
@@ -560,9 +579,8 @@ fn a_young_field_healed_during_an_open_satb_mark_keeps_the_array() {
         // The opening minor may have copied the holder (and rewritten its
         // field); it is still young.
         let holder = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::object::ObjectHeader;
-        let field = (holder as *mut u8)
-            .add(std::mem::size_of::<crate::object::ObjectHeader>())
-            as *mut u64;
+        let field =
+            (holder as *mut u8).add(std::mem::size_of::<crate::object::ObjectHeader>()) as *mut u64;
         assert!(
             !generated_parent_gate(holder as usize),
             "premise: the holder is still an untenured arena object, so the \
@@ -576,15 +594,13 @@ fn a_young_field_healed_during_an_open_satb_mark_keeps_the_array() {
         let completed = complete_budgeted_gc_cycle();
         assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
         let holder = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::object::ObjectHeader;
-        let field = (holder as *mut u8)
-            .add(std::mem::size_of::<crate::object::ObjectHeader>())
-            as *mut u64;
+        let field =
+            (holder as *mut u8).add(std::mem::size_of::<crate::object::ObjectHeader>()) as *mut u64;
         assert_field_names_the_live_array(holder, field, 128, "after the full");
         let _ = collect_minor_trace(GcTriggerKind::Direct);
         let holder = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::object::ObjectHeader;
-        let field = (holder as *mut u8)
-            .add(std::mem::size_of::<crate::object::ObjectHeader>())
-            as *mut u64;
+        let field =
+            (holder as *mut u8).add(std::mem::size_of::<crate::object::ObjectHeader>()) as *mut u64;
         assert_field_names_the_live_array(holder, field, 128, "after the minor");
     }
 }
@@ -612,7 +628,11 @@ fn a_module_global_and_its_loop_alias_healed_inside_a_budgeted_full_keep_the_arr
     open_budgeted_full();
     let read_global = |g: &u64| unsafe { std::ptr::read_volatile(g as *const u64) };
     let before = read_global(&global);
-    assert_eq!(js_shadow_slot_get(1), before, "premise: the alias holds the global's word");
+    assert_eq!(
+        js_shadow_slot_get(1),
+        before,
+        "premise: the alias holds the global's word"
+    );
     let head = grow_again((before & POINTER_MASK) as usize);
     let resolved = heal_resolve((before & POINTER_MASK) as usize);
     assert_eq!(resolved as usize, head);
@@ -633,7 +653,11 @@ fn a_module_global_and_its_loop_alias_healed_inside_a_budgeted_full_keep_the_arr
         assert_eq!(g, a, "{what}: the global and its alias name one head");
         unsafe {
             let hdr = header_from_user_ptr(g as *const u8);
-            assert_eq!((*hdr).gc_flags & GC_FLAG_FORWARDED, 0, "{what}: a live head");
+            assert_eq!(
+                (*hdr).gc_flags & GC_FLAG_FORWARDED,
+                0,
+                "{what}: a live head"
+            );
             assert_eq!(crate::array::js_array_length(g), 128, "{what}");
             let child = crate::array::js_array_get_f64(g, 0).to_bits() & POINTER_MASK;
             assert_ne!(child, 0, "{what}: the element survives");

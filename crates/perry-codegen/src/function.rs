@@ -21,14 +21,14 @@ mod entry_allocas;
 
 mod proof_dominance;
 
-use precise_roots::{lower_precise_roots_to_native_stack, retype_landing_pads_for_statepoints};
-pub(crate) use precise_roots::{
-    check_root_boxes_left, lower_root_boxes_text, root_box, root_boxes_left_text,
-};
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use precise_roots::root_box_operand;
 #[cfg(test)]
 pub(crate) use precise_roots::ROOT_BOX;
+pub(crate) use precise_roots::{
+    check_root_boxes_left, lower_root_boxes_text, root_box, root_boxes_left_text,
+};
+use precise_roots::{lower_precise_roots_to_native_stack, retype_landing_pads_for_statepoints};
 
 /// The intrinsic [`LlFunction::entry_tls_address`] calls, for a thread-local
 /// global in address space 0.

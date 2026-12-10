@@ -130,10 +130,7 @@ fn selected_kind(ctx: &FnCtx<'_>, object: &Expr) -> Option<(u8, bool)> {
             if ctx.wpfacts_off
                 || ctx.receiver_descriptors.contains_buffer_view(id)
                 || super::ta_element_read::receiver_kind(ctx, object).is_some()
-                || ctx
-                    .local_type_hint(id)
-                    .and_then(type_kind)
-                    .is_some()
+                || ctx.local_type_hint(id).and_then(type_kind).is_some()
                 || ctx.module_global_proven_types.contains_key(id)
             {
                 return None;

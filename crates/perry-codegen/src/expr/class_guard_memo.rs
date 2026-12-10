@@ -96,7 +96,9 @@ impl Memo {
         // before the rewrite, which would hand two safepoints the bits read
         // before the first. No integer result is re-rooted, so there is no
         // lifetime hole.
-        blk.emit_raw(format!("{bits} = call i64 asm \"\", \"=r,0\"(ptr addrspace(1) {handle}) \"gc-leaf-function\""));
+        blk.emit_raw(format!(
+            "{bits} = call i64 asm \"\", \"=r,0\"(ptr addrspace(1) {handle}) \"gc-leaf-function\""
+        ));
         Some(bits)
     }
 
@@ -399,6 +401,9 @@ mod tests {
             .find(|l| l.contains("asm \"\", \"=r,0\"(ptr addrspace(1)"))
             .expect("field_ptr launders the handle");
         assert!(!launder.contains("memory("), "{launder}");
-        assert!(!launder.contains("readnone") && !launder.contains("readonly"), "{launder}");
+        assert!(
+            !launder.contains("readnone") && !launder.contains("readonly"),
+            "{launder}"
+        );
     }
 }

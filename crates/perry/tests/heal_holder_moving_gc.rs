@@ -104,7 +104,10 @@ fn healed_old_holders_keep_young_heads_through_moving_collections() {
         ir.contains("call i64 @js_array_forwarded_head("),
         "premise: a heal arm is emitted"
     );
-    assert!(ir.contains("heal_field.barrier"), "premise: the field heal's gated barrier");
+    assert!(
+        ir.contains("heal_field.barrier"),
+        "premise: the field heal's gated barrier"
+    );
 
     for (label, envs) in [
         ("default", &[][..]),

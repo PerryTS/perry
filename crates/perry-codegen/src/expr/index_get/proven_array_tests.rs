@@ -920,7 +920,10 @@ fn heap_holders_heal_with_their_own_barriered_store_on_a_branch() {
     );
     // The field heals with the proven field store's barrier.
     let len = body(&ir, "len").join("\n");
-    assert!(len.contains("alen.healed") && len.contains("arep.heal"), "{len}");
+    assert!(
+        len.contains("alen.healed") && len.contains("arep.heal"),
+        "{len}"
+    );
     assert!(len.contains("heal_field"), "field barrier\n{len}");
     // The boxed binding heals through its cell (box or scope slot).
     let boxed = body(&ir, "__boxed").join("\n");
@@ -1019,7 +1022,10 @@ fn a_field_heal_lowers_its_holder_once() {
         .collect();
     assert!(!field_stores.is_empty(), "{len}");
     for b in &field_stores {
-        assert!(!b.contains("getelementptr"), "the store re-derives its slot\n{b}");
+        assert!(
+            !b.contains("getelementptr"),
+            "the store re-derives its slot\n{b}"
+        );
     }
 }
 

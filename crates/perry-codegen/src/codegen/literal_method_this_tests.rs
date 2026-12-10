@@ -217,7 +217,8 @@ fn entry_receiver_slot(body: &str) -> (String, String) {
         let Some((lhs, rhs)) = l.split_once(" = ") else {
             continue;
         };
-        let boxed = crate::function::root_box_operand(rhs).is_some_and(|b| names.iter().any(|n| AsRef::<str>::as_ref(n) == b));
+        let boxed = crate::function::root_box_operand(rhs)
+            .is_some_and(|b| names.iter().any(|n| AsRef::<str>::as_ref(n) == b));
         if boxed
             || (rhs.starts_with("bitcast ") || rhs.starts_with("inttoptr "))
                 && names.iter().any(|n| rhs.contains(&format!(" {n} to ")))

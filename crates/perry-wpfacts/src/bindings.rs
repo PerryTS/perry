@@ -625,7 +625,11 @@ fn owner_refusal(m: &Model, t: u32) -> String {
     if let Some(n) = m.ta_birth_input.get(&tm) {
         let src = &m.nodes[*n as usize];
         if src.prim != crate::model::prim::NUM
-            || src.pts.to_sorted().into_iter().any(|v| v == TOP || !m.beside_values(v))
+            || src
+                .pts
+                .to_sorted()
+                .into_iter()
+                .any(|v| v == TOP || !m.beside_values(v))
         {
             return format!("birth length not a Number (prim {:#x})", src.prim);
         }
@@ -662,9 +666,14 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
     if nodes.iter().any(|&n| m.nodes[n as usize].prim != 0) {
         if crate::derive::why_indexed() {
             for t in tokens_of(m, nodes) {
-                if t != TOP && matches!(m.toks[t as usize], TokKind::Obj(tm, _) if m.ta_elem.contains_key(&tm)) {
+                if t != TOP
+                    && matches!(m.toks[t as usize], TokKind::Obj(tm, _) if m.ta_elem.contains_key(&tm))
+                {
                     let prims: Vec<_> = nodes.iter().map(|&n| m.nodes[n as usize].prim).collect();
-                    eprintln!("WHY_INDEXED owner {} binding holds primitives {prims:x?}", m.tok_name(t));
+                    eprintln!(
+                        "WHY_INDEXED owner {} binding holds primitives {prims:x?}",
+                        m.tok_name(t)
+                    );
                 }
             }
         }
@@ -679,7 +688,11 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
             if crate::derive::why_indexed()
                 && matches!(m.toks[t as usize], TokKind::Obj(tm, _) if m.ta_elem.contains_key(&tm))
             {
-                eprintln!("WHY_INDEXED owner {} {}", m.tok_name(t), owner_refusal(m, t));
+                eprintln!(
+                    "WHY_INDEXED owner {} {}",
+                    m.tok_name(t),
+                    owner_refusal(m, t)
+                );
             }
             return None;
         };

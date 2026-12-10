@@ -202,9 +202,9 @@ pub(crate) fn lower_root_boxes_text(ir: &str) -> String {
     let mut out = String::with_capacity(ir.len());
     for line in ir.lines() {
         match parse_root_box(line) {
-            Some((result, bits)) => {
-                out.push_str(&format!("  {result} = inttoptr i64 {bits} to ptr addrspace(1)\n"))
-            }
+            Some((result, bits)) => out.push_str(&format!(
+                "  {result} = inttoptr i64 {bits} to ptr addrspace(1)\n"
+            )),
             None => {
                 out.push_str(line);
                 out.push('\n');
