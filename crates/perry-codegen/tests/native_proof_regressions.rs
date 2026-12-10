@@ -40,6 +40,65 @@ use native_proof_support::{
     NativeRepsEnv,
 };
 
+/// A real compile installs the static prototype shape ids (the driver runs
+/// the birth-content prepass first). Without them the static prototype chain
+/// is unknown, the method-site guard folds to `and i1 false`, and the
+/// assertions below would inspect dead IR.
+fn compile_module_with_static_shapes(module: &Module) -> Vec<u8> {
+    let mut opts = empty_opts();
+    let births = perry_codegen::module_birth_shapes(module, opts.clone()).unwrap();
+    opts.static_shape_ids = perry_codegen::assign_static_shape_ids(births.iter().map(|b| &b.shape))
+        .into_iter()
+        .collect();
+    compile_module(module, opts).unwrap()
+}
+
+/// Whether the block containing `needle` is reachable from the function's
+/// entry block once every block whose label starts with one of `removed` is
+/// deleted from the CFG.
+fn typed_call_reachable_without(body_ir: &str, needle: &str, removed: &[&str]) -> bool {
+    use std::collections::{HashMap, HashSet};
+    let mut order: Vec<String> = Vec::new();
+    let mut succ: HashMap<String, Vec<String>> = HashMap::new();
+    let mut target: Option<String> = None;
+    let mut cur: Option<String> = None;
+    for line in body_ir.lines() {
+        if !line.starts_with(' ') && line.ends_with(':') {
+            let l = line.trim_end_matches(':').to_string();
+            order.push(l.clone());
+            succ.entry(l.clone()).or_default();
+            cur = Some(l);
+            continue;
+        }
+        let Some(c) = cur.clone() else { continue };
+        if line.contains(needle) {
+            target = Some(c.clone());
+        }
+        let mut rest = line;
+        while let Some(i) = rest.find("label %") {
+            rest = &rest[i + 7..];
+            let end = rest
+                .find(|ch: char| !(ch.is_alphanumeric() || ".$_-".contains(ch)))
+                .unwrap_or(rest.len());
+            succ.get_mut(&c).unwrap().push(rest[..end].to_string());
+        }
+    }
+    let target = target.expect("typed call block must exist");
+    let gone = |l: &str| removed.iter().any(|p| l.starts_with(p));
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut stack = vec![order[0].clone()];
+    while let Some(b) = stack.pop() {
+        if gone(&b) || !seen.insert(b.clone()) {
+            continue;
+        }
+        if b == target {
+            return true;
+        }
+        stack.extend(succ.get(&b).cloned().unwrap_or_default());
+    }
+    false
+}
+
 fn empty_opts() -> CompileOptions {
     CompileOptions {
         namespace_self_import: false,
@@ -13503,9 +13562,9 @@ fn typed_string_method_clone_rejects_dynamic_receiver_direct_call_site() {
 
 #[test]
 fn typed_i1_method_clone_emits_internal_clone_and_guarded_direct_call() {
-    let ir = String::from_utf8(
-        compile_module(&typed_i1_method_clone_module("eligible"), empty_opts()).unwrap(),
-    )
+    let ir = String::from_utf8(compile_module_with_static_shapes(
+        &typed_i1_method_clone_module("eligible"),
+    ))
     .unwrap();
     let public = "perry_method_typed_i1_method_eligible_ts__Switch__check";
     let generic_body = "perry_method_typed_i1_method_eligible_ts__Switch__check$generic";
@@ -13639,9 +13698,9 @@ fn artifact_records_typed_i1_method_clone_selection() {
 
 #[test]
 fn typed_i1_numeric_predicate_method_uses_f64_params_and_guarded_direct_call() {
-    let ir = String::from_utf8(
-        compile_module(&typed_i1_numeric_predicate_method_module(), empty_opts()).unwrap(),
-    )
+    let ir = String::from_utf8(compile_module_with_static_shapes(
+        &typed_i1_numeric_predicate_method_module(),
+    ))
     .unwrap();
     let public = "perry_method_typed_i1_numeric_method_ts__Meter__above";
     let generic_body = "perry_method_typed_i1_numeric_method_ts__Meter__above$generic";
@@ -13760,9 +13819,10 @@ fn typed_i1_method_clone_rejects_dynamic_receiver_call_site() {
 
 #[test]
 fn typed_f64_method_clone_emits_internal_clone_and_guarded_direct_call() {
-    let ir =
-        String::from_utf8(compile_module(&typed_f64_method_clone_module(), empty_opts()).unwrap())
-            .unwrap();
+    let ir = String::from_utf8(compile_module_with_static_shapes(
+        &typed_f64_method_clone_module(),
+    ))
+    .unwrap();
     let public = "perry_method_typed_f64_method_abi_ts__Calc__mix";
     let generic_body = "perry_method_typed_f64_method_abi_ts__Calc__mix$generic";
     let typed = "perry_method_typed_f64_method_abi_ts__Calc__mix$typed_f64";
@@ -13895,9 +13955,9 @@ fn typed_f64_receiver_method_clone_raw_loads_after_composed_guards() {
     // so that reading was an artifact of whole-suite ordering. It is a plain
     // drifted assertion — the caller no longer emits a `$generic` call on guard
     // failure — and is tracked in #7506, not here.
-    let ir = String::from_utf8(
-        compile_module(&typed_f64_receiver_method_positive_module(), empty_opts()).unwrap(),
-    )
+    let ir = String::from_utf8(compile_module_with_static_shapes(
+        &typed_f64_receiver_method_positive_module(),
+    ))
     .unwrap();
     let public = "perry_method_typed_f64_receiver_method_ts__Point__score";
     let generic_body = "perry_method_typed_f64_receiver_method_ts__Point__score$generic";
@@ -13956,9 +14016,24 @@ fn typed_f64_receiver_method_clone_raw_loads_after_composed_guards() {
     let typed_call = caller_ir
         .find(&format!("call double @{typed}(i64 "))
         .unwrap_or_else(|| panic!("caller should call the receiver clone:\n{caller_ir}"));
+    // Text order is not dominance: the fast arm block is laid out before the
+    // inline probe blocks that guard it. The ordering claim is checked on the
+    // CFG instead: with the method-direct proof blocks removed, and
+    // separately with the class-field proof blocks removed, the block holding
+    // the typed call must be unreachable from the entry.
+    let _ = (method_proof, field_proof, typed_call);
+    let typed_call_text = format!("call double @{typed}(i64 ");
     assert!(
-        method_proof < field_proof && field_proof < typed_call,
-        "receiver clone must run only after method-direct and raw-f64 field guards:\n{caller_ir}"
+        !typed_call_reachable_without(
+            &caller_ir,
+            &typed_call_text,
+            &["method_direct.inline_deref", "method_direct.runtime_guard"]
+        ),
+        "receiver clone must run only after the method-direct guard:\n{caller_ir}"
+    );
+    assert!(
+        !typed_call_reachable_without(&caller_ir, &typed_call_text, &["class_field_inline."]),
+        "receiver clone must run only after the raw-f64 field guards:\n{caller_ir}"
     );
     // #7506: this used to assert the guard-failure edge calls `$generic` BY
     // NAME, and it drifted — the edge now calls `$pshape`, a Ptr<Shape> clone.
@@ -15188,7 +15263,7 @@ fn scalar_method_boolean_predicate_rejects_mutation_call_accessor_and_dynamic_pr
         "inherited_field_shadow",
     ] {
         let module = scalar_method_boolean_negative_module(case);
-        let ir = String::from_utf8(compile_module(&module, empty_opts()).unwrap()).unwrap();
+        let ir = String::from_utf8(compile_module_with_static_shapes(&module)).unwrap();
         if case == "mutation" {
             // Representation-selection Phase 3b: a method that WRITES a
             // declared `this` field is (correctly) rejected by the
@@ -15214,8 +15289,12 @@ fn scalar_method_boolean_predicate_rejects_mutation_call_accessor_and_dynamic_pr
                 "inherited field shadow must probe and dispatch the own method value:\n{ir}"
             );
         } else {
+            // The guard-failure arm of a method-direct call is the method
+            // site (`js_method_call_slow`, bb7b19723b), or the by-name native
+            // dispatcher when no guard arm applies.
             assert!(
-                ir.contains("call double @js_native_call_method"),
+                ir.contains("call double @js_native_call_method")
+                    || ir.contains("call double @js_method_call_slow("),
                 "{case} must keep dynamic method dispatch fallback:\n{ir}"
             );
         }
