@@ -21,6 +21,7 @@ run("hash even", () => digest(crypto.createHash("sha256").update("ab", "hex")));
 run("stops at non-hex", () => digest(crypto.createHash("sha256").update("abzzcd", "hex")));
 run("same as ab", () => digest(crypto.createHash("sha256").update(Buffer.from("ab", "hex"))));
 run("odd utf16 length", () => digest(crypto.createHash("sha256").update("abé", "hex")));
+run("lone surrogate", () => digest(crypto.createHash("sha256").update(String.fromCharCode(0xd800), "hex")));
 run("odd latin1", () => digest(crypto.createHash("sha256").update("abc", "latin1")));
 
 const kept = crypto.createHash("sha256");

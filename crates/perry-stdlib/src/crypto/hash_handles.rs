@@ -48,9 +48,7 @@ pub(super) unsafe fn validate_update_encoding(data: f64, encoding: f64) {
     if !encoding.eq_ignore_ascii_case("hex") {
         return;
     }
-    let length = String::from_utf8_lossy(&arg_bytes(&[data], 0))
-        .encode_utf16()
-        .count();
+    let length = perry_runtime::value::js_value_length_f64(data) as u32;
     if length % 2 != 0 {
         perry_runtime::validators::throw_invalid_arg_value(
             "encoding",

@@ -725,6 +725,13 @@ pub unsafe extern "C" fn js_crypto_diffie_hellman(
     let private = x25519_dalek::StaticSecret::from(private);
     let public = x25519_dalek::PublicKey::from(public);
     let secret = private.diffie_hellman(&public);
+    // OpenSSL refuses the all-zero secret a low-order peer point yields.
+    if !secret.was_contributory() {
+        perry_runtime::fs::validate::throw_error_with_code(
+            "error:1C8000A4:Provider routines::failed during derivation",
+            "ERR_OSSL_FAILED_DURING_DERIVATION",
+        );
+    }
     alloc_buffer_from_slice(secret.as_bytes())
 }
 
@@ -773,6 +780,9 @@ pub unsafe extern "C" fn js_crypto_encapsulate(key_val: f64) -> *mut ObjectHeade
     let ephemeral_public = x25519_dalek::PublicKey::from(&private);
     let peer_public = x25519_dalek::PublicKey::from(public);
     let shared = private.diffie_hellman(&peer_public);
+    if !shared.was_contributory() {
+        throw_kem_failed("Encapsulation");
+    }
 
     let obj = js_object_alloc(0, 2);
     set_object_value_field(
