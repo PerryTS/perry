@@ -22,6 +22,11 @@ mod entry_allocas;
 mod proof_dominance;
 
 use precise_roots::{lower_precise_roots_to_native_stack, retype_landing_pads_for_statepoints};
+pub(crate) use precise_roots::{lower_root_boxes_text, root_box};
+#[cfg(any(test, feature = "testing"))]
+pub(crate) use precise_roots::root_box_operand;
+#[cfg(test)]
+pub(crate) use precise_roots::ROOT_BOX;
 
 /// The intrinsic [`LlFunction::entry_tls_address`] calls, for a thread-local
 /// global in address space 0.

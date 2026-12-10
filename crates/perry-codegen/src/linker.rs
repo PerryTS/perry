@@ -618,7 +618,11 @@ fn maybe_rs4gc_preprocess(ll_text: &str, native_roots: bool) -> Result<Option<St
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    Ok(Some(String::from_utf8(output.stdout)?))
+    // The rewrite has placed every relocation; the root boxes go back to
+    // plain casts before clang optimizes (`inprocess/root_box.rs`).
+    Ok(Some(crate::function::lower_root_boxes_text(&String::from_utf8(
+        output.stdout,
+    )?)))
 }
 
 /// The LLVM `opt` the statepoint rewrite runs: `PERRY_LLVM_OPT`, then
