@@ -443,7 +443,14 @@ fn object_create_values_call_the_prototype_body_directly_and_a_wrong_candidate_m
     let dir = tempfile::tempdir().unwrap();
     let (exe, ll) = compile(dir.path(), OBJECT_CREATE, None);
     for name in ["local", "modconst", "wrong", "replaced"] {
-        let ir = function_ir(&ll, &format!("@perry_fn_main_ts__{name}("));
+        // A typed function's body is its `$sig` clone (P2 typed functions,
+        // d08e52eaa8); the plain symbol is then only the boxed entry.
+        let typed = format!("@perry_fn_main_ts__{name}$sig(");
+        let ir = if ll.contains(&typed) {
+            function_ir(&ll, &typed)
+        } else {
+            function_ir(&ll, &format!("@perry_fn_main_ts__{name}("))
+        };
         assert!(
             !ir.iter().any(|l| l.starts_with("msite.static_hit")),
             "{name}: an Object.create receiver must not compare PROTO's own shape"
