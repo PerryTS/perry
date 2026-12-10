@@ -29,7 +29,8 @@
 //! reads nothing), a computed destructuring key `{ [k]: f } = o`, and
 //! `Reflect.get(o, k)`. A sink poisons the candidates in its receiver's value;
 //! a `top` receiver poisons every escaped candidate and an `any` receiver
-//! poisons every candidate. A `with` statement poisons every candidate.
+//! poisons every candidate. A `with` statement and a `super[k]` read poison
+//! every candidate.
 //!
 //! The pass is iterated to a fixed point; if it does not settle within
 //! [`MAX_ROUNDS`], every candidate is poisoned.
@@ -436,6 +437,20 @@ impl Flow<'_> {
                 v
             }
             ast::Expr::Assign(a) => self.eval_assign(a),
+            // The home object's prototype is not tracked, so `super[k]` may
+            // read any instance.
+            ast::Expr::SuperProp(s) => {
+                if let ast::SuperProp::Computed(c) = &s.prop {
+                    self.eval(&c.expr);
+                    if !is_literal_key(&c.expr) {
+                        self.sink(&Vals {
+                            any: true,
+                            ..Vals::default()
+                        });
+                    }
+                }
+                Vals::top()
+            }
             ast::Expr::Await(a) => {
                 let mut v = self.eval(&a.arg);
                 v.top = true;

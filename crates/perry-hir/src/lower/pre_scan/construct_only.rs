@@ -266,6 +266,8 @@ mod tests {
             // A wrapped assignment target is still the binding.
             r#"let e; (e) = new E(); const f = e["constr" + "uctor"]; console.log(f());"#,
             r#"let e: any; (e as any) = new E(); const f = e["constr" + "uctor"]; console.log(f());"#,
+            // `super[k]` reads a home object's prototype, which is not tracked.
+            r#"const o = { __proto__: new E(), m() { return super["constr" + "uctor"]; } }; const f = o.m(); console.log(f());"#,
         ];
         let kept: Vec<&str> = tails
             .into_iter()
