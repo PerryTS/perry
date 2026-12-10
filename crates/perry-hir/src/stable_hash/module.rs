@@ -68,6 +68,7 @@ impl SH for Module {
             gen_param_prologue_len,
             requested_modules,
             locally_redeclared_imports,
+            imported_globals,
         } = self;
         native_class_image.hash(h);
         native_module_facts.hash(h);
@@ -116,6 +117,13 @@ impl SH for Module {
         exports.hash(h);
         requested_modules.hash(h);
         locally_redeclared_imports.hash(h);
+        for g in imported_globals {
+            tag(h, 0x4947);
+            g.id.hash(h);
+            g.module.hash(h);
+            g.origin.hash(h);
+            g.ty.hash(h);
+        }
         classes.hash(h);
         interfaces.hash(h);
         type_aliases.hash(h);
