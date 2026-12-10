@@ -238,36 +238,6 @@
       "why": "Interns #private name spellings, which are compile-time literals per access site: one per distinct name"
     },
     {
-      "file": "crates/perry-runtime/src/object/native_module.rs",
-      "name": "NATIVE_CALLABLE_EXPORTS",
-      "verdict": "bounded_by_program",
-      "why": "\"module\\0export\" -> bound native closure, gated by is_native_module_callable_export: a fixed builtin set"
-    },
-    {
-      "file": "crates/perry-runtime/src/object/native_module.rs",
-      "name": "NATIVE_ESM_EXPORT_VALUES",
-      "verdict": "bounded_by_program",
-      "why": "Keyed by module\\0property of builtin exports the program imports; syncBuiltinESMExports refreshes existing keys only"
-    },
-    {
-      "file": "crates/perry-runtime/src/object/native_module.rs",
-      "name": "NATIVE_MODULE_ACCESSOR_EXPORTS",
-      "verdict": "bounded_by_constant",
-      "why": "Keys are fs\\0get|set\\0{ReadStream,WriteStream,...,promises} from nm_get_own_descriptor: about 11 fixed entries"
-    },
-    {
-      "file": "crates/perry-runtime/src/object/native_module.rs",
-      "name": "NATIVE_MODULE_NAMESPACES",
-      "verdict": "bounded_by_program",
-      "why": "Keyed by builtin module name (plus a few fixed entries): one cached namespace object per builtin"
-    },
-    {
-      "file": "crates/perry-runtime/src/object/native_module.rs",
-      "name": "NATIVE_NAMESPACE_PROP_OVERRIDES",
-      "verdict": "bounded_by_program",
-      "why": "Keyed by module\\0prop for user writes to builtin namespace members; repeat writes replace, so per distinct name"
-    },
-    {
       "file": "crates/perry-runtime/src/object/native_module/class_method_values.rs",
       "name": "CLASS_METHOD_NAME_INTERNER",
       "verdict": "bounded_by_program",

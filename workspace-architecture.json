@@ -71,6 +71,7 @@
       "perry-hir",
       "perry-http-client",
       "perry-http-server",
+      "perry-intl-data",
       "perry-native-registration",
       "perry-parser",
       "perry-perex",
@@ -395,6 +396,10 @@
       "decision": "keep"
     },
     "perry-wasm-host": {
+      "category": "runtime-core",
+      "decision": "keep"
+    },
+    "perry-wasm-host-native": {
       "category": "runtime-core",
       "decision": "keep"
     },

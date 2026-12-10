@@ -640,14 +640,24 @@ fn generate<'a>(
     g.m.runimage_off = matches!(cfg.sabotage.as_deref(), Some("runimage" | "births"));
     g.m.argsbirth_off = cfg.sabotage.as_deref() == Some("argsbirth")
         || std::env::var("PERRY_FACTS_ARGSBIRTH").is_ok_and(|v| v == "0");
+    g.m.spawn_off = cfg.sabotage.as_deref() == Some("spawn")
+        || std::env::var("PERRY_FACTS_SPAWN").is_ok_and(|v| v == "0");
+    g.m.fnbirth_off = cfg.sabotage.as_deref() == Some("fnbirth")
+        || std::env::var("PERRY_FACTS_FNBIRTH").is_ok_and(|v| v == "0");
     g.m.argsrun_off = cfg.sabotage.as_deref() == Some("argsrun")
         || std::env::var("PERRY_FACTS_ARGSRUN").is_ok_and(|v| v == "0");
+    g.m.argskey_off = cfg.sabotage.as_deref() == Some("argskey")
+        || std::env::var("PERRY_FACTS_ARGSKEY").is_ok_and(|v| v == "0");
     g.m.constsrc_off = cfg.sabotage.as_deref() == Some("constsrc")
         || std::env::var("PERRY_FACTS_CONSTSRC").is_ok_and(|v| v == "0");
     g.m.lazydst_off = cfg.sabotage.as_deref() == Some("lazydst")
         || std::env::var("PERRY_FACTS_LAZYDST").is_ok_and(|v| v == "0");
+    g.m.topcallee_off = cfg.sabotage.as_deref() == Some("topcallee")
+        || std::env::var("PERRY_FACTS_TOPCALLEE").is_ok_and(|v| v == "0");
     g.m.litpos_off = cfg.sabotage.as_deref() == Some("litpos")
         || std::env::var("PERRY_FACTS_LITPOS").is_ok_and(|v| v == "0");
+    g.m.obsbirth_off = matches!(cfg.sabotage.as_deref(), Some("obsbirth" | "sharedalone"))
+        || std::env::var("PERRY_FACTS_OBS_BIRTH").is_ok_and(|v| v == "0");
     g.m.mixed_key_sabotage = cfg.sabotage.as_deref() == Some("mixedkey");
     g.m.acc_bfn_sabotage = cfg.sabotage.as_deref() == Some("accbfn");
     g.m.groups_arg_sabotage = cfg.sabotage.as_deref() == Some("groupsarg");
@@ -689,13 +699,14 @@ fn generate<'a>(
     g.m.inbounds_sabotage = cfg.sabotage.as_deref() == Some("inbounds");
     r#gen::in_bounds::configure_read(&mut g.m, cfg.sabotage.as_deref());
     g.m.no_hole_sabotage = cfg.sabotage.as_deref() == Some("nohole");
+    g.m.declined_sabotage = cfg.sabotage.as_deref() == Some("declined");
     g.m.feed_core_error_own(cfg.sabotage.as_deref() == Some("ceown"));
     g.m.chan_sabotage = cfg.sabotage.as_deref() == Some("nochan");
     g.m.slice_birth_sabotage = cfg.sabotage.as_deref() == Some("slicebirth");
     g.m.wide_key_sabotage = cfg.sabotage.as_deref() == Some("widekey");
     g.m.held_lengths = held_lengths::enabled() && !cfg.unit;
-    g.m.instance_nodes =
-        bindings::instance_nodes_enabled() && cfg.sabotage.as_deref() != Some("instlit");
+    g.m.instance_nodes = bindings::instance_nodes_enabled()
+        && !matches!(cfg.sabotage.as_deref(), Some("instlit" | "sharedalone"));
     g.m.named_lengths = named_lengths::enabled() && !cfg.unit;
     g.m.map_values = solve::map_vals::enabled();
     g.m.map_values_sabotage = cfg.sabotage.as_deref() == Some("mapvals");

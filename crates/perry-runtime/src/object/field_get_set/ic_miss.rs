@@ -565,6 +565,11 @@ fn current_private_lexical_brand(declaring_class_id: u32) -> Option<u64> {
     PRIVATE_LEXICAL_BRAND_STACK.with(|stack| {
         let bits = *stack.borrow().last()?;
         let value = f64::from_bits(bits);
+        // The template's own class value is its first evaluation, which no
+        // pinned chain walk can name.
+        if super::super::class_ref_id(value) == Some(declaring_class_id) {
+            return Some(bits);
+        }
         // Ordinary inherited dispatch can publish the most-derived evaluation.
         // Resolve the declaring template on that pinned chain; an explicitly
         // bound ancestor method already starts at its exact lexical owner.
@@ -1485,5 +1490,24 @@ mod private_evaluation_brand_tests {
                 Some(class_value.to_bits())
             );
         }
+    }
+
+    /// A frame entered at the template's own class value (a closure cell, not
+    /// an evaluation object) names the first evaluation, whose private storage
+    /// is the template's: the identity lookup must not read it as an object.
+    #[test]
+    fn the_templates_own_class_value_names_template_storage() {
+        const CID: u32 = 62_442;
+        {
+            let mut guard = crate::object::REGISTERED_CLASS_IDS.write().unwrap();
+            guard
+                .get_or_insert_with(crate::fast_hash::new_ptr_hash_set)
+                .insert(CID);
+        }
+        let first = crate::object::class_constructor_ref_value(CID);
+        private_lexical_brand_push(first);
+        let id = private_storage_evaluation_id(CID, None, None);
+        private_lexical_brand_pop();
+        assert_eq!(id, PRIVATE_TEMPLATE_EVALUATION_ID);
     }
 }

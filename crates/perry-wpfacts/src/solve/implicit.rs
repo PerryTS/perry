@@ -615,6 +615,7 @@ impl Model {
             site: 0,
             region: throw,
             fwd_of: None,
+            top_recv: false,
         });
         self.protocol_calls.insert(call);
         self.why_mint(call, Some(t), reason);

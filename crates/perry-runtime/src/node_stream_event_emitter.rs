@@ -513,21 +513,6 @@ fn set_named(target: f64, name: crate::runtime_state_key::NamedStateKey, value: 
     name.write_value(target, value);
 }
 
-/// `target`'s OWN data property `name`, from its shape's key list alone (any
-/// class): `Some(Some(v))` present, `Some(None)` absent, `None` when the
-/// shape cannot answer (an exotic or dictionary receiver, a possible own
-/// accessor for the key).
-fn own_data_lookup(target: f64, name: &[u8]) -> Option<Option<f64>> {
-    own_data_slot(target, name).map(|own| {
-        own.map(|(obj, slot, live)| {
-            // SAFETY: `own_data_slot` resolved `slot` from `obj`'s shape.
-            let value =
-                unsafe { crate::object::field_get_set::object_field_at_with_live(obj, slot, live) };
-            f64::from_bits(value.bits())
-        })
-    })
-}
-
 /// `target` when it is a live, unforwarded ordinary object.
 fn live_object(target: f64) -> Option<*const crate::object::ObjectHeader> {
     let jsval = JSValue::from_bits(target.to_bits());
@@ -545,8 +530,10 @@ fn live_object(target: f64) -> Option<*const crate::object::ObjectHeader> {
     Some(addr as *const crate::object::ObjectHeader)
 }
 
-/// [`own_data_lookup`]'s slot: the object, the key's slot and the shape's
-/// live inline bound.
+/// `target`'s OWN data property `name`, from its shape's key list alone (any
+/// class): `Some(Some((object, slot, live inline bound)))` present,
+/// `Some(None)` absent, `None` when the shape cannot answer (an exotic or
+/// dictionary receiver, a possible own accessor for the key).
 fn own_data_slot(
     target: f64,
     name: &[u8],

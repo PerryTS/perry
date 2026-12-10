@@ -317,20 +317,37 @@ pub extern "C" fn perry_host_structured_error_new_v1(name: u64, message: u64, st
     let name_root = scope.root_nanbox_u64(name);
     let message_root = scope.root_nanbox_u64(message);
     let stack_root = scope.root_nanbox_u64(stack);
-    let name_bytes =
-        crate::string::with_string_value_bytes(name_root.get_nanbox_f64(), |b| b.to_vec())
-            .unwrap_or_else(|| b"Error".to_vec());
-    let kind = crate::error::error_kind_for_name(&name_bytes);
-    let err = crate::error::js_error_new_kind_from_value(kind, message_root.get_nanbox_f64());
-    let err_root = scope.root_raw_mut_ptr(err);
-    let stack = JSValue::from_bits(stack_root.get_nanbox_u64());
-    if stack.is_string() || stack.is_short_string() {
-        // Materializing a short stack allocates, so `err` is re-read after it.
-        let stack = crate::value::js_get_string_pointer_unified(f64::from_bits(stack.bits()))
-            as *mut crate::string::StringHeader;
-        err_root.with_mut_ptr(|err| unsafe { crate::error::error_set_stack(err, stack) });
+    // The Error stores message and stack as StringHeaders, which an inline
+    // (SSO) string lacks. Materializing one allocates, so it happens in
+    // place, after every input is rooted.
+    for root in [&message_root, &stack_root] {
+        if JSValue::from_bits(root.get_nanbox_u64()).is_short_string() {
+            let header = crate::string::js_string_materialize_to_heap(root.get_nanbox_f64());
+            root.set_nanbox_u64(JSValue::string_ptr(header).bits());
+        }
     }
-    err_root.with_const_ptr(|err: *const u8| JSValue::pointer(err).bits())
+    unsafe {
+        let name_bytes =
+            string_bytes(name_root.get_nanbox_u64()).unwrap_or_else(|| b"Error".to_vec());
+        let kind = crate::error::error_kind_for_name(&name_bytes);
+        let message_ptr = if message_root.get_nanbox_u64() & TAG_MASK == crate::value::STRING_TAG {
+            (message_root.get_nanbox_u64() & POINTER_MASK) as *mut crate::string::StringHeader
+        } else {
+            std::ptr::null_mut()
+        };
+        let err = crate::error::js_error_new_kind_with_options(
+            kind,
+            message_ptr,
+            f64::from_bits(TAG_UNDEFINED),
+        );
+        if stack_root.get_nanbox_u64() & TAG_MASK == crate::value::STRING_TAG {
+            crate::error::error_set_stack(
+                err,
+                (stack_root.get_nanbox_u64() & POINTER_MASK) as *mut crate::string::StringHeader,
+            );
+        }
+        JSValue::pointer(err as *const u8).bits()
+    }
 }
 
 /// An Error's own `cause` (V8 serializes an own data `cause`; the clone gets
@@ -360,6 +377,16 @@ pub extern "C" fn perry_host_structured_error_set_cause_v1(error: u64, cause: u6
             f64::from_bits(cause),
         );
     }
+}
+
+unsafe fn string_bytes(bits: u64) -> Option<Vec<u8>> {
+    if bits & TAG_MASK != crate::value::STRING_TAG {
+        return None;
+    }
+    let ptr = (bits & POINTER_MASK) as *const crate::string::StringHeader;
+    let len = (*ptr).byte_len as usize;
+    let data = crate::string::string_data(ptr);
+    Some(std::slice::from_raw_parts(data, len).to_vec())
 }
 
 /// A primitive wrapper's [[BooleanData]]/[[NumberData]]/[[StringData]]/

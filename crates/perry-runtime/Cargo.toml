@@ -250,7 +250,7 @@ intl-collation = ["dep:perry-intl-data", "perry-intl-data/collation", "dep:icu_p
 # link none of it (sizes: docs/src/contributing/architecture.md).
 intl-display-names = ["dep:perry-intl-data", "perry-intl-data/display-names", "dep:icu_provider", "dep:icu_experimental", "dep:tinystr", "dep:potential_utf"]
 intl-full-data = ["dep:perry-intl-data", "perry-intl-data/full", "intl-display-names", "intl-namespace", "intl-datetime", "icu_decimal/unstable", "dep:icu_list", "dep:icu_experimental", "dep:icu_properties", "dep:tinystr", "dep:potential_utf", "dep:icu_plurals", "dep:fixed_decimal"]
-intl-datetime = ["dep:icu_datetime", "dep:icu_time", "dep:icu_calendar", "dep:timezone_provider", "dep:writeable"]
+intl-datetime = ["dep:icu_datetime", "dep:icu_time", "dep:icu_calendar", "dep:timezone_provider", "dep:writeable", "dep:perry-intl-data", "perry-intl-data/intervals"]
 # `full` only opt-ins the small Node-API helpers (os.hostname / os.homedir).
 # `postgres`, `redis`, `whoami` were previously listed here but were either
 # unimported (postgres, whoami) or only used by a now-deleted `redis_client.rs`

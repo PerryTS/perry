@@ -119,3 +119,64 @@ fn every_guarded_verdict_is_not_bare() {
         assert_eq!(facts_read(&g, &recv(&[1]), "x"), Ok(true));
     }
 }
+
+/// A literal family's object names class 0 and carries the family layout
+/// word at byte 4: the slot arm must test that word, or the object falls to
+/// the default arm and reads the wrong slot.
+#[test]
+fn a_literal_family_class_is_selected_by_its_layout_word() {
+    use crate::block::{LlBlock, RegCounter};
+    use std::rc::Rc;
+    let mut blk = LlBlock::new("entry", Rc::new(RegCounter::new()));
+    let slot = super::select_arms(
+        &mut blk,
+        "%biased",
+        &[10, 11],
+        &[1, 0],
+        &[Some("%fam".to_string()), None],
+        |s| s.to_string(),
+    );
+    let ir = blk.to_ir();
+    assert!(!slot.is_empty());
+    let defs = |op: &str| -> Vec<&str> { ir.lines().filter(|l| l.contains(op)).collect() };
+    // The class-id compare is kept: class 10 against the header word.
+    let by_class = defs("icmp eq i32")
+        .into_iter()
+        .find(|l| l.trim_end().ends_with(", 10"))
+        .unwrap_or_else(|| panic!("no class-id compare\n{ir}"));
+    let by_class = by_class.trim().split(" = ").next().unwrap();
+    let by_word = defs("icmp eq i32")
+        .into_iter()
+        .find(|l| l.contains("%fam"))
+        .unwrap_or_else(|| panic!("no layout-word compare\n{ir}"));
+    let by_word = by_word.trim().split(" = ").next().unwrap();
+    // The family word is gated on a registered layout (id 0 never matches).
+    assert!(ir.contains("icmp ne i32 %fam, 0"), "{ir}");
+    let or = defs(" or i1");
+    assert_eq!(or.len(), 1, "{ir}");
+    let or_reg = or[0].trim().split(" = ").next().unwrap();
+    assert!(or[0].contains(by_class), "class id feeds the or\n{ir}");
+    // The select tests the combined condition, so a class-0 receiver with a
+    // nonmatching word cannot take slot 1; the default arm stays slot 0.
+    let sel = defs("select i1");
+    assert_eq!(sel.len(), 1, "{ir}");
+    assert!(
+        sel[0].contains(&format!("select i1 {or_reg}, i32 1, i32 0")),
+        "{ir}"
+    );
+    assert!(
+        !sel[0].contains(by_class) && !sel[0].contains(by_word),
+        "{ir}"
+    );
+
+    let mut plain = LlBlock::new("entry", Rc::new(RegCounter::new()));
+    super::select_arms(
+        &mut plain,
+        "%biased",
+        &[10, 11],
+        &[1, 0],
+        &[None, None],
+        |s| s.to_string(),
+    );
+    assert!(!plain.to_ir().contains("%fam"));
+}

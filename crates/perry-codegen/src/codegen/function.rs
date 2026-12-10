@@ -543,6 +543,7 @@ fn emit_public_spec_function_trampoline(
     // An admitted small clone is the exception above.
     wf.no_inline = true;
     wf.pre_statepoint_inline = preinline;
+    wf.frame_gated_preinline = true;
     if admit && callable_worker {
         wf.defer_body_preinline(statements, spec_name.clone());
     }
@@ -1401,6 +1402,7 @@ pub(super) fn compile_function(
         numeric_order_ready: Default::default(),
         program_has_worker: cross_module.program_has_worker,
         program_has_tla: cross_module.program_has_tla,
+        program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
         program_has_thread_agents: cross_module.program_has_thread_agents,
         func: lf,
         module_slug: crate::expr::native_region_slug(strings.module_prefix()),
@@ -2029,6 +2031,7 @@ pub(super) fn compile_function(
         let callable_worker = llmod.callable_worker;
         if let Some(lowered) = llmod.function_named_mut(&llvm_name) {
             if !lowered.is_preserve_none() {
+                lowered.frame_gated_preinline = true;
                 if callable_worker {
                     lowered.defer_self_preinline(f.body.len());
                 } else if super::helpers::guarded_specialization_admits_preinline(
@@ -2071,6 +2074,7 @@ pub(super) fn compile_function(
                         if let Some(lowered) = llmod.function_named_mut(name) {
                             if !lowered.is_preserve_none() {
                                 lowered.pre_statepoint_inline = true;
+                                lowered.frame_gated_preinline = true;
                             }
                         }
                     }
@@ -2122,6 +2126,7 @@ fn apply_boxed_entry_inline_attrs(
         MainPublic::GuardedSpec => {
             entry.no_inline = true;
             entry.pre_statepoint_inline = preinline;
+            entry.frame_gated_preinline = true;
             if admit && callable_worker {
                 entry.defer_body_preinline(statements, sig_name);
             }

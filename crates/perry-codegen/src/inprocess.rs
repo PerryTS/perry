@@ -30,6 +30,7 @@ mod native_homes;
 mod optimize_emit;
 #[cfg(test)]
 mod parse_ir_text_tests;
+mod root_box;
 pub(crate) mod stack_checks;
 mod verify_facts_copies;
 use optimize_emit::optimize_and_emit;
@@ -96,17 +97,37 @@ pub(crate) fn statepoint_rewritten_ir_with_passes(
         )
         .ok_or_else(|| anyhow!("failed to create TargetMachine for `{effective_target}`"))?;
     module.set_triple(&triple);
-    module.set_data_layout(&tm.get_target_data().get_data_layout());
+    set_gc_data_layout(&module, &tm);
     module
         .verify()
         .map_err(|e| anyhow!("LLVM verifier rejected pre-statepoint module:\n{}", e))?;
     module
         .run_passes(passes, &tm, PassBuilderOptions::create())
         .map_err(|e| anyhow!("`{passes}` failed:\n{}", e))?;
+    // As in `optimize_and_emit`: the boxes end with the rewrite.
+    // The seam is strict in every build: a box left behind is an error.
+    if passes.contains("rewrite-statepoints-for-gc") {
+        let left = root_box::lower(&module);
+        if !left.is_empty() {
+            return Err(anyhow!(
+                "root boxes left after the rewrite in: {}",
+                left.join(", ")
+            ));
+        }
+    }
     module
         .verify()
         .map_err(|e| anyhow!("LLVM verifier rejected the statepoint module:\n{}", e))?;
     Ok(module.print_to_string().to_string())
+}
+
+fn set_gc_data_layout(module: &inkwell::module::Module<'_>, tm: &TargetMachine) {
+    let layout = tm.get_target_data().get_data_layout();
+    let layout = crate::linker::gc_data_layout(&layout.as_str().to_string_lossy());
+    // Through inkwell, not `LLVMSetDataLayout`: the module caches a pointer to
+    // its layout string, which a direct C call would free under it.
+    let layout = inkwell::targets::TargetData::create(&layout).get_data_layout();
+    module.set_data_layout(&layout);
 }
 
 /// One-time process-global LLVM setup: target registration and `-mllvm`

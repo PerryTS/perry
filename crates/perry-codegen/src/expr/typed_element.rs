@@ -1,8 +1,15 @@
-//! Typed-array element access selected by the DECLARED element kind.
+//! Typed-array element access selected by a PROVEN or DECLARED element kind.
 //!
-//! A receiver whose declared type is a typed array (today: a class-field read
-//! `o.f` with `f: Int32Array`) selects this lowering. The declaration only
-//! selects it; the value's own header proves it, in O(1), at every access:
+//! R-TA-KIND: the whole-program facts select this lowering where they prove
+//! the receiver's kind (`selected_kind`): a field read `o.f` the facts prove a
+//! stable typed array (F6, `wpfacts_access::ta_field_kind`), or a binding
+//! read whose every value is one non-escaping intrinsic owner
+//! (`indexed_owners`) and that no declaration-selected tier takes. Then the
+//! owner tests below are not emitted; the bounds test always is.
+//!
+//! Otherwise a receiver whose declared type is a typed array (a class-field
+//! read `o.f` with `f: Int32Array`) selects it. The declaration only selects
+//! it; the value's own header proves it, in O(1), at every access:
 //!
 //! 1. the value is a heap pointer (the shared receiver range test of
 //!    `receiver_range`, as the class-field guard uses);
@@ -103,6 +110,39 @@ pub(crate) fn declared_kind(ctx: &FnCtx<'_>, object: &Expr) -> Option<u8> {
     type_kind(&ty)
 }
 
+/// The kind selecting this lowering and whether the facts prove it (no owner
+/// tests). A fact selects first; a declaration keeps its owner tests unless
+/// the fact agrees.
+fn selected_kind(ctx: &FnCtx<'_>, object: &Expr) -> Option<(u8, bool)> {
+    if ctx.disable_buffer_fast_path {
+        return None;
+    }
+    match object {
+        Expr::PropertyGet { .. } => {
+            if let Some(kind) = super::wpfacts_access::ta_field_kind(ctx, object) {
+                return Some((kind, true));
+            }
+            declared_kind(ctx, object).map(|kind| (kind, false))
+        }
+        // A binding read: only where no declaration-selected tier owns the
+        // receiver (`ta_element_read` with its loop proofs, tracked views).
+        Expr::LocalGet(id) => {
+            if ctx.wpfacts_off
+                || ctx.receiver_descriptors.contains_buffer_view(id)
+                || super::ta_element_read::receiver_kind(ctx, object).is_some()
+                || ctx.local_type_hint(id).and_then(type_kind).is_some()
+                || ctx.module_global_proven_types.contains_key(id)
+            {
+                return None;
+            }
+            let kind = ctx.wpfacts.indexed_owners.get(id)?.kind;
+            // The BigInt kinds have only the runtime exit here: no gain.
+            (!is_bigint(kind)).then_some((kind, true))
+        }
+        _ => None,
+    }
+}
+
 fn key_is_element_candidate(ctx: &FnCtx<'_>, index: &Expr) -> bool {
     !matches!(
         index,
@@ -118,14 +158,13 @@ pub(crate) fn try_lower_read(
     index: &Expr,
     number_context: bool,
 ) -> Result<Option<String>> {
-    let Some(kind) = declared_kind(ctx, object) else {
+    let Some((kind, proven)) = selected_kind(ctx, object) else {
         return Ok(None);
     };
     if !key_is_element_candidate(ctx, index) {
         return Ok(None);
     }
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
-    let proven = super::wpfacts_access::ta_field_kind(ctx, object) == Some(kind);
     crate::rooting::with_operands_rooted(ctx, &[object, index], |ctx, values| {
         let value = emit_read(
             ctx,
@@ -163,14 +202,13 @@ pub(crate) fn try_lower_store(
     value: &Expr,
     strict: bool,
 ) -> Result<Option<String>> {
-    let Some(kind) = declared_kind(ctx, object) else {
+    let Some((kind, proven)) = selected_kind(ctx, object) else {
         return Ok(None);
     };
     if !key_is_element_candidate(ctx, index) {
         return Ok(None);
     }
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
-    let proven = super::wpfacts_access::ta_field_kind(ctx, object) == Some(kind);
     crate::rooting::with_operands_rooted_across(
         ctx,
         &[object, index],

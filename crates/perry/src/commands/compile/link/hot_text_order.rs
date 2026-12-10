@@ -253,7 +253,11 @@ fn script(placement: &Placement, lld: bool) -> String {
 /// The text rules: one `.text` rule that takes the placed sections, in
 /// order, and then everything the default rule takes, in the default order
 /// (so the default rule that follows it is left empty and `.text` stays one
-/// output section). The two symbols bound the run for
+/// output section). The one change to the default order: the program's
+/// start run (`.text.startup.*`, the module start code codegen gathers,
+/// `perry_codegen::function_order::STARTUP_SECTION_PREFIX`) follows the hot
+/// run directly, ahead of the cold `.text.unlikely` code; under lld it closes
+/// the hot output section. The two symbols bound the run for
 /// `scripts/hot_text_order.py` (symbol-table entries only: a stripped binary
 /// carries nothing of them).
 fn text_rules(placement: &Placement, lld: bool) -> String {
@@ -272,11 +276,13 @@ fn text_rules(placement: &Placement, lld: bool) -> String {
         out.push_str(")\n");
     }
     if lld {
-        out.push_str("  __perry_rt_hot_text_end = .;\n }\n} INSERT BEFORE .text;\n");
+        out.push_str(
+            "  __perry_rt_hot_text_end = .;\n  *(.text.startup .text.startup.*)\n }\n} INSERT BEFORE .text;\n",
+        );
         return out;
     }
     out.push_str(
-        "  __perry_rt_hot_text_end = .;\n  *(.text.unlikely .text.*_unlikely .text.unlikely.*)\n  *(.text.exit .text.exit.*)\n  *(.text.startup .text.startup.*)\n  *(.text.hot .text.hot.*)\n  *(SORT(.text.sorted.*))\n  *(.text .stub .text.* .gnu.linkonce.t.*)\n }\n",
+        "  __perry_rt_hot_text_end = .;\n  *(.text.startup .text.startup.*)\n  *(.text.unlikely .text.*_unlikely .text.unlikely.*)\n  *(.text.exit .text.exit.*)\n  *(.text.hot .text.hot.*)\n  *(SORT(.text.sorted.*))\n  *(.text .stub .text.* .gnu.linkonce.t.*)\n }\n",
     );
     out.push_str(perry_codegen::function_order::GNU_TEXT_INSERT);
     out
@@ -378,7 +384,7 @@ pub(super) fn link_script(
     let fingerprint = fingerprint(archives, text, data.then_some(rodata))?;
     let dir = cache.join("function-order");
     let flavor = if lld { ".lld" } else { "" };
-    let path = dir.join(format!("hot-text-{fingerprint:016x}.v1{flavor}.ld"));
+    let path = dir.join(format!("hot-text-{fingerprint:016x}.v2{flavor}.ld"));
     if !path.is_file() {
         let mut out = String::new();
         if text {

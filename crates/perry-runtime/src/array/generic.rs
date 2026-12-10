@@ -1587,17 +1587,19 @@ pub(super) unsafe fn real_array_mutator(
     match method {
         "pop" => crate::array::js_array_pop_f64(arr),
         "shift" => crate::array::js_array_shift_f64(arr),
-        "reverse" => {
-            crate::array::js_array_reverse(arr);
-            nanbox_arr(arr)
-        }
+        // `js_array_reverse` returns the receiver read back after any collection.
+        "reverse" => nanbox_arr(crate::array::js_array_reverse(arr)),
         "push" => {
             // Spec §23.1.3.21 step 6 calls Set(O,"length",…) even with 0 args,
             // so frozen / non-writable-length throws regardless of arg count.
             crate::array::push_guard(arr, args_len as u32);
+            // Each push can collect: read the arguments from roots, not from
+            // the raw buffer.
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let args = super::generic_object::root_args(&scope, args_ptr, args_len);
             let mut a = arr;
-            for i in 0..args_len {
-                a = crate::array::js_array_push_f64_spec(a, arg_or_undef(args_ptr, args_len, i));
+            for arg in &args {
+                a = crate::array::js_array_push_f64_spec(a, arg.get_nanbox_f64());
             }
             crate::array::js_array_length(a) as f64
         }

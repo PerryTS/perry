@@ -1,0 +1,1 @@
+- startup code is laid out as one run at the front of the text: the runtime hot-text list is re-recorded from a checked-in corpus and checked for new startup functions, and each module's initializers join the run without a profile (Freehand-tui --version peak RSS 13.6 to 10.2 MB) (#16376).

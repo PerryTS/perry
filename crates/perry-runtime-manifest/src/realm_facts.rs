@@ -421,6 +421,16 @@ pub(super) fn constant(ts: &[Token<'_>]) -> Result<Value, String> {
             ("value", string(binding)),
         ]));
     }
+    // `release(NAME)`: the string constant NAME of the Node release Perry
+    // presents (`perry_abi::node_release`), the one declaration of it.
+    if ts.len() == 4 && ts[0].text == "release" && ts[1].text == "(" && ts[3].text == ")" {
+        let value = perry_abi::node_release::constant(ts[2].text)
+            .ok_or_else(|| format!("unknown Node release constant: {}", ts[2].text))?;
+        return Ok(object([
+            ("kind", string("string")),
+            ("value", string(value)),
+        ]));
+    }
     if ts.len() == 1 {
         if let Some(value) = &ts[0].string {
             return Ok(object([

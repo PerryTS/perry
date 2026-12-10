@@ -73,8 +73,10 @@ impl Memo {
             // derived from that base; after decoding tags its relocation
             // offset is minus the handle floor, under the bounded signed
             // base/derived GC contract.
+            // Boxed like every root store (`precise_roots::ROOT_BOX`): the
+            // reference stays opaque to the optimizer until the rewrite.
             let base = blk.fresh_reg();
-            blk.emit_raw(format!("{base} = inttoptr i64 {bits} to ptr addrspace(1)"));
+            blk.emit_raw(crate::function::root_box(&base, bits));
             let handle = blk.fresh_reg();
             blk.emit_raw(format!(
                 "{handle} = getelementptr i8, ptr addrspace(1) {base}, i64 {}",
@@ -88,10 +90,15 @@ impl Memo {
         let slot = self.handle.as_ref()?;
         let handle = blk.load("ptr addrspace(1)", slot);
         let bits = blk.fresh_reg();
-        // The managed input is continuously live through the run. RS4GC
-        // rewrites it before CSE shares this pure identity on call-free hit
-        // paths. No integer result is re-rooted, so there is no lifetime hole.
-        blk.emit_raw(format!("{bits} = call i64 asm \"\", \"=r,0\"(ptr addrspace(1) {handle}) \"gc-leaf-function\" memory(none)"));
+        // The managed input is continuously live through the run. The launder
+        // carries no memory attribute, like every root reload's: a pure
+        // identity could be CSE'd across a safepoint by any pass that runs
+        // before the rewrite, which would hand two safepoints the bits read
+        // before the first. No integer result is re-rooted, so there is no
+        // lifetime hole.
+        blk.emit_raw(format!(
+            "{bits} = call i64 asm \"\", \"=r,0\"(ptr addrspace(1) {handle}) \"gc-leaf-function\""
+        ));
         Some(bits)
     }
 
@@ -365,6 +372,38 @@ mod tests {
                 .any(|line| line.contains("call ")
                     && line.contains("@llvm.experimental.gc.relocate")),
             "the negative control unexpectedly retained a managed root: {unrooted}"
+        );
+    }
+
+    /// Both identities of the run receiver are opaque calls without a memory
+    /// attribute: the box that makes the handle's base (no `inttoptr` into
+    /// `addrspace(1)`) and the launder that reads it back. A `memory(none)`
+    /// launder may be CSE'd before the statepoint rewrite runs.
+    #[test]
+    fn run_receiver_box_and_launder_are_opaque_without_memory_effects() {
+        let counter = std::rc::Rc::new(crate::block::RegCounter::new());
+        let mut b = crate::block::LlBlock::new("entry", counter);
+        let memo = Memo {
+            flag: String::new(),
+            reuse: false,
+            handle: Some("%slot".into()),
+        };
+        memo.publish_receiver(&mut b, "%bits");
+        memo.field_ptr(&mut b, 8).unwrap();
+        let text = b.to_ir();
+        assert!(
+            text.contains(&crate::function::root_box("", "%bits")[1..]),
+            "the receiver base must be the root box: {text}"
+        );
+        assert!(!text.contains("to ptr addrspace(1)"), "{text}");
+        let launder = text
+            .lines()
+            .find(|l| l.contains("asm \"\", \"=r,0\"(ptr addrspace(1)"))
+            .expect("field_ptr launders the handle");
+        assert!(!launder.contains("memory("), "{launder}");
+        assert!(
+            !launder.contains("readnone") && !launder.contains("readonly"),
+            "{launder}"
         );
     }
 }

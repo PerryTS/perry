@@ -808,6 +808,103 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn image_bounds_admit_the_row_limit_and_32_bit_serials() {
+        let empty = PerryProgramTableV1::EMPTY;
+        let image = |program: &PerryProgramTableV1, static_rows| PerryLayoutImageV1 {
+            static_rows,
+            program,
+            ..PerryLayoutImageV1::RUNTIME
+        };
+        unsafe {
+            assert!(image(&empty, LAYOUT_ROW_LIMIT).valid());
+            assert!(!image(&empty, LAYOUT_ROW_LIMIT + 1).valid());
+            let span = |prototype_serial_end| PerryProgramTableV1 {
+                lazy_first: NATIVE_LAYOUT_ROWS,
+                lazy_count: 1,
+                lazy_layouts: core::ptr::without_provenance(4096),
+                prototype_serial_end,
+                ..PerryProgramTableV1::EMPTY
+            };
+            assert!(image(&span(u32::MAX as u64), NATIVE_LAYOUT_ROWS + 1).valid());
+            assert!(!image(&span(1 << 32), NATIVE_LAYOUT_ROWS + 1).valid());
+        }
+    }
+
+    #[test]
+    fn the_shadow_bit_toggles_without_touching_the_row_bits() {
+        let word = LayoutWord::new(LayoutRow(17), LAYOUT_BAND_ORDINARY, LAYOUT_KIND_PLAIN).unwrap();
+        let shadowed = word.shadowed();
+        assert_eq!(shadowed.0, word.0 | LAYOUT_SHADOW_BIT);
+        assert_eq!(shadowed.unshadowed(), word);
+        assert_eq!((word.row_bits(), shadowed.row_bits()), (7, 7));
+        assert_eq!(LayoutWord(FUNCTION_LAYOUT_WORD).row_bits(), 0x03ff_fff6);
+        assert!(is_unshadowed_record_word(word.0) && !is_unshadowed_record_word(shadowed.0));
+        assert!(is_unshadowed_record_word(0) && is_unshadowed_record_word(LAYOUT_ORDINARY_END - 1));
+        assert!(!is_unshadowed_record_word(LAYOUT_ORDINARY_END));
+    }
+
+    #[test]
+    fn receiver_admission_excludes_its_bound() {
+        let word = LayoutWord::new(LayoutRow(17), LAYOUT_BAND_ORDINARY, LAYOUT_KIND_PLAIN).unwrap();
+        assert_eq!((word.flat_index(7), word.flat_index(8)), (None, Some(7)));
+        assert_eq!(
+            (word.ordinary_row(7), word.ordinary_row(8)),
+            (None, Some(LayoutRow(7)))
+        );
+    }
+
+    #[test]
+    fn each_family_word_has_its_own_may_differ_word() {
+        for row in 0..FUNCTION_FAMILY_ROWS {
+            let family = FUNCTION_LAYOUT_WORD + row;
+            let differs = function_differs_word(family);
+            assert_eq!(differs, FUNCTION_DIFFERS_LAYOUT_WORD + row);
+            assert!(is_function_differs_word(differs) && !is_function_differs_word(family));
+            assert_eq!(
+                LayoutWord(differs).row_bits(),
+                LayoutWord(family).row_bits()
+            );
+        }
+        assert!(!is_function_differs_word(LAYOUT_EXOTIC_END));
+    }
+
+    #[test]
+    fn intrinsic_function_words_name_their_family_and_row_4_is_the_dictionary() {
+        for index in 0..FUNCTION_FAMILY_ROWS {
+            let expected = if index == 4 {
+                FUNCTION_DICTIONARY_LAYOUT_WORD
+            } else {
+                FUNCTION_LAYOUT_WORD + index
+            };
+            assert_eq!(intrinsic_function_layout_word(index), expected);
+        }
+    }
+
+    #[test]
+    #[should_panic]
+    fn an_intrinsic_function_word_past_the_family_rows_is_refused() {
+        intrinsic_function_layout_word(FUNCTION_FAMILY_ROWS);
+    }
+
+    #[test]
+    fn realm_member_slots_follow_the_declared_bags() {
+        assert_eq!(
+            realm_constructor_member_slot("prototype"),
+            Some(CONSTRUCTOR_BAG_PROTOTYPE_SLOT)
+        );
+        assert_eq!(realm_constructor_member_slot("length"), None);
+        for (key, slot) in [
+            ("hasOwnProperty", OBJECT_PROTO_HAS_OWN_SLOT),
+            ("apply", FUNCTION_PROTO_APPLY_SLOT),
+            ("bind", FUNCTION_PROTO_BIND_SLOT),
+            ("call", FUNCTION_PROTO_CALL_SLOT),
+        ] {
+            assert_eq!(realm_own_member_slot(key), Some(slot));
+        }
+        assert_eq!(realm_own_member_slot("toString"), None);
+    }
 }
 
 /// OC3 001: static prototype birth word occupies the old declaration padding.

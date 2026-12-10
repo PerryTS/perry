@@ -521,6 +521,104 @@ fn the_default_runtime_order_packs_the_listed_functions_and_the_list_is_current(
     assert_eq!(names(&symbols), names(&off_symbols), "layout only");
 }
 
+/// The program's start run without a profile (`inprocess::function_layout`
+/// `place_start_run`): the module start code of every module (initializer,
+/// evaluation record, string setup) lies together right behind the runtime's
+/// hot run, and the module bodies and the program entry lead the JS text,
+/// ahead of generated code that runs later or never.
+#[cfg(target_os = "linux")]
+#[test]
+fn module_start_code_forms_one_run_without_a_profile() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("a.ts"),
+        "function build(tag: string): string[] { const out: string[] = []; for (let i = 0; i < 3; i++) out.push(tag + i); return out; }\n\
+         export const A = build(\"a\");\n\
+         export function aLater(n: number): number { let s = 0; for (let i = 0; i < n; i++) s += i * 7; return s; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("b.ts"),
+        "export class Counter { n = 0; bump(): number { return ++this.n; } }\n\
+         export const shared = new Counter();\n\
+         export function bLater(xs: number[]): number { return xs.reduce((a, b) => a + b * 3, 0); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("main.ts"),
+        "import { A, aLater } from \"./a.ts\";\n\
+         import { shared, bLater } from \"./b.ts\";\n\
+         function describe(xs: string[]): string { return xs.join(\",\") + \" \" + shared.bump(); }\n\
+         console.log(describe(A));\n\
+         const later = [aLater, bLater];\n\
+         if (A.length === 99) console.log(later[0](5), later[1]([1, 2]));\n",
+    )
+    .unwrap();
+    let binary = compile(dir.path(), "start", &[]);
+    assert_eq!(run(&binary, None).trim(), "a0,a1,a2 1");
+
+    let symbols = symbol_addresses(&binary);
+    let at = |name: &str| symbols.iter().find(|s| s.2 == name).map(|s| s.0);
+    let generated = |s: &&(u64, String, String)| {
+        matches!(s.1.as_str(), "t" | "T") && (s.2.contains("_ts_") || s.2 == "main")
+    };
+    let start_glue = |name: &str| {
+        name.ends_with("_ts__init")
+            || name.ends_with("_ts__init_evaluate")
+            || name.starts_with("__perry_init_strings_")
+            || name.starts_with("__perry_prepare_literals_")
+    };
+    // Native glue: one run, nothing else generated inside it, behind the
+    // runtime's hot run.
+    let glue: Vec<u64> = symbols
+        .iter()
+        .filter(generated)
+        .filter(|s| start_glue(&s.2))
+        .map(|s| s.0)
+        .collect();
+    assert!(glue.len() >= 5, "module start glue symbols: {glue:?}");
+    let (lo, hi) = (*glue.iter().min().unwrap(), *glue.iter().max().unwrap());
+    let inside: Vec<&String> = symbols
+        .iter()
+        .filter(generated)
+        .filter(|s| lo <= s.0 && s.0 <= hi && !start_glue(&s.2))
+        .map(|s| &s.2)
+        .collect();
+    assert!(
+        inside.iter().all(|n| !n.contains("Later")),
+        "code that runs later lies inside the start run: {inside:?}"
+    );
+    assert!(
+        hi - lo < 16 * 1024,
+        "the start glue spans {} bytes",
+        hi - lo
+    );
+    if let Some(end) = at("__perry_rt_hot_text_end") {
+        assert!(
+            lo >= end && lo - end < 64 * 1024,
+            "the start run follows the runtime's hot run ({} bytes behind it)",
+            lo.wrapping_sub(end)
+        );
+    }
+    // The module bodies and the entry come before the code that runs later:
+    // its JS bodies, in the same JS text section (their native call entries
+    // lie in the runtime's text, in front of every JS body).
+    let later: Vec<u64> = symbols
+        .iter()
+        .filter(generated)
+        .filter(|s| (s.2.contains("aLater") || s.2.contains("bLater")) && !s.2.contains('$'))
+        .map(|s| s.0)
+        .collect();
+    assert!(!later.is_empty(), "the later functions are symbols");
+    for body in ["a_ts__init_body", "b_ts__init_body", "main"] {
+        let address = at(body).unwrap_or_else(|| panic!("{body} is a symbol"));
+        assert!(
+            later.iter().all(|&l| address < l),
+            "{body} lies ahead of the code that runs later"
+        );
+    }
+}
+
 /// A link line that picks lld itself (the cross links to Linux pass
 /// `-fuse-ld=lld`, `link/platform_cmd.rs`; here `PERRY_EXTRA_LINK_ARGS` gives
 /// the native link the same driver flag) takes the lld flavor of the default
@@ -569,8 +667,8 @@ fn a_link_line_that_picks_lld_takes_the_lld_hot_text_script() {
             .unwrap()
             .to_string()
     };
-    assert!(script(&gnu_log).ends_with(".v1.ld"), "{gnu_log}");
-    assert!(script(&lld_log).ends_with(".v1.lld.ld"), "{lld_log}");
+    assert!(script(&gnu_log).ends_with(".v2.ld"), "{gnu_log}");
+    assert!(script(&lld_log).ends_with(".v2.lld.ld"), "{lld_log}");
     assert_eq!(run(&lld, None), run(&gnu, None));
     let symbols = symbol_addresses(&lld);
     let at = |name: &str| symbols.iter().find(|s| s.2 == name).map(|s| s.0);

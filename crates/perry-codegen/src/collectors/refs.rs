@@ -512,7 +512,16 @@ fn refs_expr<const FREE: bool>(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
                 walk(e, out);
             }
         }
-        Expr::ObjectRest { object, .. } => walk(object, out),
+        Expr::ObjectRest {
+            object,
+            computed_keys,
+            ..
+        } => {
+            walk(object, out);
+            for key in computed_keys {
+                walk(key, out);
+            }
+        }
         Expr::ObjectIs(a, b) => {
             walk(a, out);
             walk(b, out);

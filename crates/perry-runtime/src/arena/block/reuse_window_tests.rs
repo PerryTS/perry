@@ -290,15 +290,7 @@ fn idle_apple_block_reactivates_when_it_becomes_current() {
         );
         idle.idle_pages_discarded = true;
         let idle_data = idle.data;
-        let mut arena = Arena {
-            blocks: vec![full, idle],
-            current: 0,
-            generation: HeapGeneration::Nursery,
-            space: HeapSpace::Survivor0,
-            allocated_bytes: 0,
-            large_allocated_bytes: 0,
-            young_large_bytes: 0,
-        };
+        let mut arena = nursery_arena(vec![full, idle], HeapSpace::Survivor0);
         let reusable = super::super::region::apple_tests::info_for(idle_data).pages_reusable;
         assert!(reusable > 0, "live subject: idle arena pages");
 
@@ -344,6 +336,34 @@ fn idle_apple_block_reactivates_when_it_becomes_current() {
             block.data = std::ptr::null_mut();
             block.size = 0;
         }
+    });
+}
+
+#[test]
+fn retiring_a_discarded_block_clears_idle_pages_discarded_before_set_current() {
+    crate::arena::tests::run_with_fresh_arenas(|| unsafe {
+        let size = BLOCK_SIZE;
+        let kind = super::super::region::Kind::NurseryBlock;
+        let raw = super::super::region::map(kind, size);
+        assert!(!raw.is_null());
+        let mut block = ArenaBlock {
+            data: raw,
+            extent_kind: kind,
+            size,
+            bump_end: crate::arena::bump_end_for(size),
+            offset: 0,
+            object_starts: new_object_start_bitmap(size),
+            dead_cycles: 1,
+            old_free_holes: false,
+            pinned_summary: false,
+            idle_pages_discarded: true,
+        };
+        block.retire_extent();
+        assert!(!block.idle_pages_discarded);
+        let mut arena = nursery_arena(vec![block], HeapSpace::NurseryEden);
+        // On Apple a stale flag makes this call region::reuse(null, 0), which panics.
+        arena.set_current(0);
+        dealloc_for_test(raw, size);
     });
 }
 
@@ -434,4 +454,16 @@ fn idle_windows_arena_blocks_keep_their_pages_until_they_leave_the_arena() {
         assert_eq!(*idle.data.add(size - 1), 0xa5);
         dealloc_for_test(idle.data, size);
     });
+}
+
+fn nursery_arena(blocks: Vec<ArenaBlock>, space: HeapSpace) -> Arena {
+    Arena {
+        blocks,
+        current: 0,
+        generation: HeapGeneration::Nursery,
+        space,
+        allocated_bytes: 0,
+        large_allocated_bytes: 0,
+        young_large_bytes: 0,
+    }
 }

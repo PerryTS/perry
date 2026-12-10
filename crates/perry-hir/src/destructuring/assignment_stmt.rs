@@ -439,9 +439,15 @@ fn lower_object_assignment_from_expr(
                 // rest binding undefined and collapsing spread-through props.
                 let exclude_keys =
                     super::helpers::collect_static_object_pattern_keys(&obj_pat.props);
+                // Computed keys (temps already holding the property key) are
+                // excluded from the copy, so their getters run once (#15122).
                 let rest_expr = Expr::ObjectRest {
                     object: Box::new(source.clone()),
                     exclude_keys,
+                    computed_keys: computed_key_temps
+                        .iter()
+                        .map(|id| Expr::LocalGet(*id))
+                        .collect(),
                 };
                 // Bind through the general target machinery so both an identifier
                 // and a member-expression target (`({ ...a.b } = q)`) work — the
@@ -449,39 +455,7 @@ fn lower_object_assignment_from_expr(
                 // default.
                 let (prepare, target, _default) = prepare_target_with_default(ctx, &rest.arg)?;
                 result.extend(prepare);
-                if computed_key_temps.is_empty() {
-                    result.extend(assign_prepared_target(ctx, target, rest_expr)?);
-                } else {
-                    // Computed keys can't be excluded statically — spill the fresh
-                    // rest object and `delete` each once-evaluated computed key from
-                    // it before assigning to the target (#6153). Deleting from the
-                    // freshly-cloned rest never touches the source.
-                    let (rest_id, rest_name) =
-                        fresh_destruct_local(ctx, "destruct_rest", Type::Any);
-                    result.push(Stmt::Let {
-                        lexical: false,
-                        byte_offset: obj_pat.span.lo.0,
-                        id: rest_id,
-                        name: rest_name,
-                        ty: Type::Any,
-                        mutable: false,
-                        init: Some(rest_expr),
-                    });
-                    for key_id in &computed_key_temps {
-                        result.push(Stmt::Expr(Expr::Delete(Box::new(Expr::IndexGet {
-                            element_offset: 0,
-                            byte_offset: rest.span.lo.0,
-                            byte_end: 0,
-                            object: Box::new(Expr::LocalGet(rest_id)),
-                            index: Box::new(Expr::LocalGet(*key_id)),
-                        }))));
-                    }
-                    result.extend(assign_prepared_target(
-                        ctx,
-                        target,
-                        Expr::LocalGet(rest_id),
-                    )?);
-                }
+                result.extend(assign_prepared_target(ctx, target, rest_expr)?);
             }
         }
     }

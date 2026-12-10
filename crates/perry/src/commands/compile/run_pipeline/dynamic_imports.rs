@@ -11,6 +11,57 @@ pub(super) struct DynamicImportTables {
     pub(super) per_module_namespace_entries: HashMap<PathBuf, Vec<perry_codegen::NamespaceEntry>>,
     pub(super) cjs_namespace_paths: HashSet<PathBuf>,
     pub(super) per_module_dyn_import_targets: HashMap<PathBuf, HashMap<String, String>>,
+    /// See [`may_register_loader_hooks`].
+    pub(super) program_may_register_loader_hooks: bool,
+}
+
+/// Whether the program may register module loader hooks
+/// (`module.register` / `module.registerHooks`), i.e. whether it can reach
+/// `node:module`: it imports or requires it by name; it names a builtin by a
+/// run-time string (`getBuiltinModule`, interpreted code); it reaches the
+/// module by value (`ReachesNodeModuleByValue`: the global object or
+/// `process` under a run-time key, the loader as a value); an open native
+/// addon; or a dynamic `import()`/`require()` site keeps its run-time
+/// fallback, which resolves any builtin by value. A site is closed when its
+/// specifier is a string literal, with no import attributes, that resolved
+/// to a compiled module or to a builtin other than `module`; without a hook
+/// its value always names that target. When this is false the no-match arm
+/// of a literal `import()` of a compiled module names no builtin (R3).
+fn may_register_loader_hooks(
+    ctx: &CompilationContext,
+    per_module_dyn_import_targets: &HashMap<PathBuf, HashMap<String, String>>,
+) -> bool {
+    if ctx.native_module_imports.contains("module")
+        || crate::commands::compile::optimized_libs::resolves_builtins_at_run_time(ctx)
+        || ctx.reaches_node_module_by_value
+        || ctx.native_addons_reach(perry_runtime_manifest::NodeApiReach::World)
+    {
+        return true;
+    }
+    ctx.native_modules.iter().any(|(path, hir_module)| {
+        let targets = per_module_dyn_import_targets.get(path);
+        let mut open = false;
+        perry_hir::for_each_dynamic_import(hir_module, &mut |expr| {
+            if let perry_hir::Expr::DynamicImport {
+                arg,
+                options,
+                deferred_error,
+                paths,
+                ..
+            } = expr
+            {
+                let closed = deferred_error.is_none()
+                    && matches!(options.as_deref(), None | Some(perry_hir::Expr::Undefined))
+                    && matches!(arg.as_ref(), perry_hir::Expr::String(spec)
+                        if matches!(paths.as_slice(), [only] if only == spec)
+                            && targets
+                                .and_then(|targets| targets.get(spec))
+                                .is_some_and(|prefix| prefix != "__native_mod__module"));
+                open |= !closed;
+            }
+        });
+        open
+    })
 }
 
 pub(super) fn build(
@@ -532,12 +583,123 @@ pub(super) fn build(
         }
     }
     perry_codegen::set_worker_entries(worker_entries.into_iter().collect());
+    let program_may_register_loader_hooks =
+        may_register_loader_hooks(ctx, &per_module_dyn_import_targets);
     DynamicImportTables {
+        program_may_register_loader_hooks,
         dyn_target_paths,
         namespace_reexport_targets,
         deferred_namespace_export_targets,
         per_module_namespace_entries,
         cjs_namespace_paths,
         per_module_dyn_import_targets,
+    }
+}
+
+#[cfg(test)]
+mod loader_hook_fact_tests {
+    use super::*;
+
+    /// The fact for a one-module program `source` whose `import()` site has
+    /// `paths` and dispatch map `targets`, after feature detection.
+    fn fact(source: &str, paths: &[&str], targets: &[(&str, &str)]) -> bool {
+        let path = PathBuf::from("/tmp/loader-hook-fact/main.ts");
+        let ast = perry_parser::parse_typescript(source, "main.ts").expect("parses");
+        let mut module =
+            perry_hir::lower_module(&ast, "main", "/tmp/loader-hook-fact/main.ts").expect("lowers");
+        perry_hir::for_each_dynamic_import_mut(&mut module, &mut |expr| {
+            if let perry_hir::Expr::DynamicImport { paths: p, .. } = expr {
+                *p = paths.iter().map(|s| s.to_string()).collect();
+            }
+        });
+        let mut ctx = CompilationContext::new(PathBuf::from("/tmp"));
+        ctx.native_modules.insert(path.clone(), module);
+        crate::commands::compile::collect_modules::feature_detect::detect_program_optional_feature_usage(
+            &mut ctx,
+        );
+        let mut per_module: HashMap<PathBuf, HashMap<String, String>> = HashMap::new();
+        per_module.insert(
+            path,
+            targets
+                .iter()
+                .map(|(s, p)| (s.to_string(), p.to_string()))
+                .collect(),
+        );
+        may_register_loader_hooks(&ctx, &per_module)
+    }
+
+    const UI: &[(&str, &str)] = &[("./ui.ts", "ui_ts")];
+
+    #[test]
+    fn literal_imports_of_compiled_modules_and_builtins_register_no_hooks() {
+        let src =
+            "async function f() { const m: any = await import(\"./ui.ts\"); return m.Ui; }\nf();\n";
+        assert!(!fact(src, &["./ui.ts"], UI));
+        let vm = "async function f() { const m: any = await import(\"node:vm\"); return m.Script; }\nf();\n";
+        assert!(!fact(vm, &["node:vm"], &[("node:vm", "__native_mod__vm")]));
+    }
+
+    #[test]
+    fn a_site_that_keeps_its_fallback_may_reach_node_module() {
+        // A computed specifier resolves any builtin by value.
+        let computed = "async function f(p: any) { const m: any = await import(p); return m.Ui; }\nf(process.argv[2]);\n";
+        assert!(fact(computed, &[], &[]));
+        // An unresolved package literal keeps the fallback too.
+        let package = "async function f() { const m: any = await import(\"not-installed\"); return m.x; }\nf();\n";
+        assert!(fact(package, &[], &[]));
+        // A literal import of node:module itself.
+        let module = "async function f() { const m: any = await import(\"node:module\"); return m.registerHooks; }\nf();\n";
+        assert!(fact(
+            module,
+            &["node:module"],
+            &[("node:module", "__native_mod__module")]
+        ));
+    }
+
+    #[test]
+    fn literal_process_members_do_not_reach_node_module() {
+        let source = "process.stdout.write(\"x\"); const h: any = process.env.HOME; process.on(\"exit\", () => {});\nasync function f() { const m: any = await import(\"./ui.ts\"); return m.Ui; }\nf();\n";
+        assert!(!fact(source, &["./ui.ts"], UI));
+    }
+
+    #[test]
+    fn node_module_reached_by_name_or_value_registers_hooks() {
+        let lit =
+            "async function f() { const m: any = await import(\"./ui.ts\"); return m.Ui; }\nf();\n";
+        for prefix in [
+            // The global object under a run-time key.
+            "const k: any = process.argv[2]; const g: any = (globalThis as any)[k];\n",
+            // getBuiltinModule names a builtin by a run-time string.
+            "const mod: any = process.getBuiltinModule(\"node:module\");\n",
+            // process under a run-time key, and process as a value.
+            "const k: any = process.argv[2]; const v: any = (process as any)[k];\n",
+            "function keep(p: any) { return p; }\nconst p: any = keep(process);\n",
+        ] {
+            let source = format!("{prefix}{lit}");
+            assert!(fact(&source, &["./ui.ts"], UI), "{source}");
+        }
+        let src =
+            "async function f() { const m: any = await import(\"./ui.ts\"); return m.Ui; }\nf();\n";
+        let path = PathBuf::from("/tmp/loader-hook-fact/main.ts");
+        let ast = perry_parser::parse_typescript(src, "main.ts").expect("parses");
+        let mut module =
+            perry_hir::lower_module(&ast, "main", "/tmp/loader-hook-fact/main.ts").expect("lowers");
+        perry_hir::for_each_dynamic_import_mut(&mut module, &mut |expr| {
+            if let perry_hir::Expr::DynamicImport { paths, .. } = expr {
+                *paths = vec!["./ui.ts".into()];
+            }
+        });
+        let mut ctx = CompilationContext::new(PathBuf::from("/tmp"));
+        ctx.native_modules.insert(path.clone(), module);
+        // An import or require of `node:module` by name.
+        ctx.native_module_imports.insert("module".into());
+        let mut per_module = HashMap::new();
+        per_module.insert(
+            path,
+            UI.iter()
+                .map(|(s, p)| (s.to_string(), p.to_string()))
+                .collect::<HashMap<_, _>>(),
+        );
+        assert!(may_register_loader_hooks(&ctx, &per_module));
     }
 }

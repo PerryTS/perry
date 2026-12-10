@@ -208,7 +208,7 @@ fn inspect_format_arg(val: f64) -> String {
     let jv = crate::value::JSValue::from_bits(val.to_bits());
     if jv.is_any_string() {
         let s = jsvalue_string_content(val).unwrap_or_default();
-        format!("'{}'", escape_string(&s))
+        super::array_layout::quote_inspect_string(&s)
     } else {
         format_jsvalue(val, 0)
     }
@@ -511,7 +511,7 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
     let jv = crate::value::JSValue::from_bits(value.to_bits());
     let out = if jv.is_any_string() {
         let s = jsvalue_string_content(value).unwrap_or_default();
-        format!("'{}'", escape_string(&s))
+        super::array_layout::quote_inspect_string(&s)
     } else {
         format_jsvalue(value, 0)
     };

@@ -27,6 +27,7 @@
 //! the examples documented for [`Parser::parse`] or [`Parser::parse_all`].
 
 #![deny(missing_docs)]
+#![allow(unused_imports)]
 #![no_std]
 #![cfg_attr(docsrs, feature(doc_auto_cfg))]
 

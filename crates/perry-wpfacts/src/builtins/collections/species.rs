@@ -73,6 +73,7 @@ pub(super) fn regexp_species_constructor(m: &mut Model, t: Tok, call: CallId) {
             site: c.site,
             region: m.calls[call as usize].region,
             fwd_of: None,
+            top_recv: false,
         },
     );
     m.cons(sp, Cons::NewProgram { call: mc });
@@ -133,6 +134,7 @@ pub(super) fn promise_species(m: &mut Model, t: Tok, call: CallId, executor: Tok
             site: c.site,
             region: m.thrown,
             fwd_of: None,
+            top_recv: false,
         },
     );
     m.cons(sp, Cons::NewProgram { call: mc });
@@ -250,6 +252,7 @@ pub(super) fn then_finally(
             site: c.site,
             region: m.thrown,
             fwd_of: None,
+            top_recv: false,
         },
     );
     m.cons(sp, Cons::NewProgram { call: mc });
@@ -281,6 +284,7 @@ pub(super) fn then_finally(
             site,
             region: m.thrown,
             fwd_of: None,
+            top_recv: false,
         },
         move |m, tg, call| {
             m.cons(
@@ -361,6 +365,7 @@ fn species_construct(m: &mut Model, out: Tok, sc: NodeId, call: CallId, args: Op
             site: c.site,
             region: m.calls[call as usize].region,
             fwd_of: None,
+            top_recv: false,
         },
     );
     construct_into(m, sc, Some(mc), out, made, c.ret);

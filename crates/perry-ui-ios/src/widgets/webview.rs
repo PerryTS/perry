@@ -37,7 +37,7 @@ thread_local! {
     static HANDLE_TO_KEY: RefCell<HashMap<i64, usize>> = RefCell::new(HashMap::new());
 }
 
-pub(crate) fn scan_ios_webview_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub(crate) fn scan_webview_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     WEBVIEW_STATES.with(|states| {
         for state in states.borrow_mut().values_mut() {
             visitor.visit_nanbox_f64_slot(&mut state.on_should_navigate);

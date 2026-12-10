@@ -2464,6 +2464,7 @@ fr-CA	latn/sym/approximatelySign	≈
 fr-CA	latn/sym/group	 
 fr-CD	cur/s/CDF	FC
 fr-CH	latn/percent	#,##0%
+fr-CH	latn/sym/group	'
 fr-DJ	cur/s/DJF	Fdj
 fr-DZ	cur/s/DZD	DA
 fr-GN	cur/s/GNF	FG

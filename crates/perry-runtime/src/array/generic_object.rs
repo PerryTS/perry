@@ -219,7 +219,7 @@ pub(super) fn arg_at(args_ptr: *const f64, args_len: usize, i: usize) -> f64 {
 }
 
 /// Roots the call's arguments: `args_ptr` is a raw buffer no collection rewrites.
-fn root_args<'s>(
+pub(super) fn root_args<'s>(
     scope: &'s crate::gc::RuntimeHandleScope,
     args_ptr: *const f64,
     args_len: usize,
@@ -514,9 +514,15 @@ pub(crate) fn object_sort(recv: f64, cmp_validated: *const ClosureHeader) -> f64
 /// a plain object/wrapper lands as a single element), then each argument is
 /// appended with the usual spreadability rules.
 pub(super) fn object_concat(recv: f64, args_ptr: *const f64, args_len: usize) -> f64 {
-    let mut result = super::from_concat::append_concat_arg(js_array_alloc(0), recv);
-    for i in 0..args_len {
-        result = super::from_concat::append_concat_arg(result, arg_at(args_ptr, args_len, i));
+    // Each append can run a getter that collects: read the receiver and the
+    // arguments from roots, not from the raw buffer (#15217).
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let recv = scope.root_nanbox_f64(recv);
+    let args = root_args(&scope, args_ptr, args_len);
+    let mut result =
+        super::from_concat::append_concat_arg(js_array_alloc(0), recv.get_nanbox_f64());
+    for arg in &args {
+        result = super::from_concat::append_concat_arg(result, arg.get_nanbox_f64());
     }
     nanbox_arr(result)
 }

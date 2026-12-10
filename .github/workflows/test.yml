@@ -837,6 +837,19 @@ jobs:
             || git fetch --no-tags --depth=1 origin "$BASE_SHA"
           python3 scripts/native_export_collisions.py --no-raise-vs "$BASE_SHA"
 
+      - name: Added comment share self-test
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check_comment_ratio.py --self-test
+
+      - name: Added crates/ lines stay under the comment share limit
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
+            || git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          python3 scripts/check_comment_ratio.py --vs "$BASE_SHA"
+
       - name: No new test_gap_* files
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:

@@ -81,7 +81,7 @@ pub(crate) mod segmenter;
 mod segmenter_dict;
 pub mod segments_view;
 use numeric_text::{format_number_parts, split_numeric_parts};
-#[cfg(feature = "intl-display-names")]
+#[cfg(any(feature = "intl-display-names", feature = "intl-datetime"))]
 mod cldr;
 #[cfg(feature = "intl-display-names")]
 mod currency_data;
@@ -95,7 +95,7 @@ mod list_data;
 mod number_pattern;
 #[cfg(feature = "intl-full-data")]
 mod relative_data;
-#[cfg(feature = "intl-display-names")]
+#[cfg(any(feature = "intl-display-names", feature = "intl-datetime"))]
 mod static_rows;
 use canon_aliases::canonicalize_unicode_extension_types;
 

@@ -378,3 +378,47 @@ pub(crate) fn process_allowed_flags_value() -> f64 {
 mod realm_storage_tests {
     include!(concat!(env!("OUT_DIR"), "/realm_set_storage_test.rs"));
 }
+
+#[cfg(test)]
+mod node_release_tests {
+    use crate::value::JSValue;
+
+    fn text(value: f64) -> String {
+        let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+        let (pointer, length) =
+            crate::string::str_bytes_from_jsvalue(value, &mut scratch).expect("a string");
+        let bytes = if length == 0 {
+            &[][..]
+        } else {
+            unsafe { std::slice::from_raw_parts(pointer, length as usize) }
+        };
+        String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    fn field(object: f64, name: &str) -> f64 {
+        let pointer =
+            (object.to_bits() & crate::value::POINTER_MASK) as *const crate::object::ObjectHeader;
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        crate::object::js_object_get_field_by_name_f64(pointer, key)
+    }
+
+    /// `process.version`, `process.versions` and `process.release` describe
+    /// one Node 24 release.
+    #[test]
+    fn process_version_versions_and_release_agree_on_node_24() {
+        let version = text(f64::from_bits(
+            JSValue::string_ptr(crate::os::js_process_version()).bits(),
+        ));
+        assert!(version.starts_with("v24."), "{version}");
+        let versions = crate::os::js_process_versions();
+        assert_eq!(text(field(versions, "node")), version[1..]);
+        assert_eq!(text(field(versions, "modules")), "137");
+        assert_eq!(
+            text(field(versions, "napi")),
+            perry_abi::node_release::NAPI_VERSION.to_string()
+        );
+        assert!(text(field(versions, "v8")).starts_with("13.6."));
+        let release = super::process_release_value();
+        assert_eq!(text(field(release, "name")), "node");
+    }
+}

@@ -49,7 +49,7 @@ thread_local! {
         RefCell::new(std::collections::HashSet::new());
 }
 
-pub(crate) fn scan_ios_pointer_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub(crate) fn scan_pointer_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     for callbacks in [&MOUSE_DOWN_CB, &MOUSE_UP_CB, &MOUSE_MOVE_CB] {
         callbacks.with(|callbacks| {
             for callback in callbacks.borrow_mut().values_mut() {

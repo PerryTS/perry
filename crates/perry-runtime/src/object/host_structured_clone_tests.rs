@@ -9,17 +9,8 @@ fn string(text: &str) -> u64 {
     .bits()
 }
 
-fn short(text: &str) -> u64 {
-    JSValue::try_short_string(text.as_bytes())
-        .expect("fits inline")
-        .bits()
-}
-
 fn text(bits: u64) -> String {
-    crate::string::with_string_value_bytes(f64::from_bits(bits), |b| {
-        String::from_utf8(b.to_vec()).unwrap()
-    })
-    .expect("a string")
+    String::from_utf8(unsafe { string_bytes(bits) }.expect("a string")).unwrap()
 }
 
 #[test]
@@ -92,8 +83,12 @@ fn error_parts_keep_kind_message_and_stack() {
 }
 
 #[test]
-fn error_parts_keep_an_inline_short_message_and_stack() {
-    let error = perry_host_structured_error_new_v1(short("Error"), short("hi"), short("x"));
+fn error_new_keeps_an_inline_message_and_stack() {
+    // A host passes a short message or stack as an inline (SSO) string; it
+    // is still a string, not "no message".
+    let inline = |text: &str| JSValue::try_short_string(text.as_bytes()).unwrap().bits();
+    let error =
+        perry_host_structured_error_new_v1(string("RangeError"), inline("oops"), inline("at x"));
     let (mut name, mut message, mut stack) = (0, 0, 0);
     assert!(perry_host_structured_error_parts_v1(
         error,
@@ -101,9 +96,25 @@ fn error_parts_keep_an_inline_short_message_and_stack() {
         &mut message,
         &mut stack
     ));
-    assert_eq!(text(name), "Error");
-    assert_eq!(text(message), "hi");
-    assert_eq!(text(stack), "x");
+    assert_eq!(text(name), "RangeError");
+    assert_ne!(message, TAG_UNDEFINED, "the inline message was dropped");
+    assert_eq!(text(message), "oops");
+    assert_eq!(text(stack), "at x");
+
+    // A heap stack stays rooted while the inline message is materialized.
+    let error = perry_host_structured_error_new_v1(
+        string("TypeError"),
+        inline("no"),
+        string("at a long frame"),
+    );
+    assert!(perry_host_structured_error_parts_v1(
+        error,
+        &mut name,
+        &mut message,
+        &mut stack
+    ));
+    assert_eq!(text(message), "no");
+    assert_eq!(text(stack), "at a long frame");
 }
 
 #[test]

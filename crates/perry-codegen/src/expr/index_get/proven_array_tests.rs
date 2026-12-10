@@ -755,7 +755,7 @@ fn a_forwarded_parameter_heals_its_own_slot_on_the_cold_arm() {
     assert!(f.contains("alen.healed"), "length heal\n{f}");
     // The element's forwarded edge heals before its cold read.
     assert!(f.contains("arep.heal"), "element heal\n{f}");
-    assert!(f.contains("call i64 @js_array_live_head("), "{f}");
+    assert!(f.contains("call i64 @js_array_forwarded_head("), "{f}");
     // The slot takes the live head only while it still holds the stub.
     assert!(
         f.lines()
@@ -767,33 +767,290 @@ fn a_forwarded_parameter_heals_its_own_slot_on_the_cold_arm() {
 }
 
 #[test]
-fn a_boxed_or_captured_binding_is_never_healed() {
-    let ir = heal_ir(HEAL_GROWABLE);
-    let plain = body(&ir, "__plain").join("\n");
-    let in_plain = plain.matches("call i64 @js_array_live_head(").count();
-    assert!(in_plain >= 2, "{plain}");
-    // Every other function (`boxed`, `captured` and their closures) reads
-    // through the generic arms and stores no head.
-    assert_eq!(
-        ir.matches("call i64 @js_array_live_head(").count(),
-        in_plain,
-        "{ir}"
-    );
-    for name in ["__boxed", "__captured"] {
-        let b = body(&ir, name).join("\n");
-        assert!(
-            !b.contains("alen.healed") && !b.contains("arep.heal"),
-            "{name}\n{b}"
-        );
-    }
-}
-
-#[test]
 fn an_unmoved_array_has_no_heal() {
     let rep = FactsArrRep {
         fixed: true,
         ..HEAL_GROWABLE
     };
     let ir = heal_ir(rep);
+    assert!(!ir.contains("call i64 @js_array_forwarded_head("), "{ir}");
+}
+
+/// R-HEAL-HOLDER: the holders HEAL1 left on the generic arm. A module
+/// global (`viaGlobal`), a boxed binding (`boxed`), a capture read and
+/// written in a closure (`captured`, `capturedWrite`), a class field read
+/// through `this` (`Bag.len`), and a holder passed on to a call (`passOn`).
+const HOLDER_SRC: &str = "const g: number[] = [1, 2, 3];\n\
+    export function viaGlobal(): number { return g.length + g[1 & 255]; }\n\
+    export function boxed(a: number[]): number { const f = () => { a = [1]; }; f(); return a.length + a[1 & 255]; }\n\
+    export function captured(a: number[]): number { const f = () => a.length + a[0 & 255]; return f(); }\n\
+    export function capturedWrite(a: number[]): number { const f = () => { a[0 & 255] = 2; }; f(); return 0; }\n\
+    function peek(x: number[]): number { return 0; }\n\
+    export function passOn(a: number[]): number { return peek(a); }\n\
+    export class Bag { items: number[]; constructor() { this.items = [1]; } len(): number { return this.items.length + this.items[1 & 255]; } }\n";
+
+fn holder_ir(rep: FactsArrRep, thread_agents: bool) -> String {
+    use crate::codegen::{FactsClass, FactsField, FactsRecv};
+    let m = lower(HOLDER_SRC);
+    let mut elision = ElisionFacts::default();
+    for f in &m.functions {
+        if let Some(p) = f.params.first() {
+            elision.local_reps.insert(p.id, FactsRep::Arr(rep));
+        }
+    }
+    for s in &m.init {
+        if let perry_hir::Stmt::Let { id, name, .. } = s {
+            if name == "g" {
+                elision.local_reps.insert(*id, FactsRep::Arr(rep));
+            }
+        }
+    }
+    let class = m.classes.iter().find(|c| c.name == "Bag").expect("Bag");
+    for f in &class.methods {
+        elision.this_of.insert(
+            f.id,
+            FactsRecv {
+                class_ids: vec![class.id],
+                nullable: false,
+                checked: false,
+            },
+        );
+    }
+    elision.classes.insert(
+        class.id,
+        FactsClass {
+            absent: Vec::new(),
+            display: class.name.clone(),
+            fixed_layout: true,
+            fields: vec![FactsField {
+                key: "items".into(),
+                slot: 0,
+                readonly: false,
+                kind_mask: 0x80,
+                ta_stable: false,
+                ta_kind: None,
+                declared: false,
+                reserved: false,
+                adds_past_hole: false,
+                fns: Vec::new(),
+                classes: Vec::new(),
+                nullable: false,
+                rep: FactsRep::Arr(rep),
+                rest: false,
+            }],
+        },
+    );
+    let opts = CompileOptions {
+        emit_ir_only: true,
+        program_has_thread_agents: thread_agents,
+        program_layouts: Arc::new(crate::layout_families::compute(
+            [("pa.ts", &m)],
+            true,
+            &Default::default(),
+        )),
+        program_facts: ProgramFactsView {
+            elision: Arc::new(elision),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    String::from_utf8(compile_module(&m, opts).expect("fixture compiles")).expect("UTF-8 IR")
+}
+
+/// The lines of every `heal.store` block of `ir` (the heap homes' store).
+fn heal_stores(ir: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur: Option<String> = None;
+    for l in ir.lines() {
+        let label = !l.starts_with(' ') && l.trim_end().ends_with(':');
+        if label || l.starts_with('}') {
+            if let Some(b) = cur.take() {
+                out.push(b);
+            }
+            if label && l.starts_with("heal.store") {
+                cur = Some(String::new());
+            }
+            continue;
+        }
+        if let Some(b) = cur.as_mut() {
+            b.push_str(l);
+            b.push('\n');
+        }
+    }
+    out
+}
+
+#[test]
+fn a_forwarded_module_global_heals_its_root_cell() {
+    let ir = holder_ir(HEAL_GROWABLE, false);
+    let f = body(&ir, "viaGlobal").join("\n");
+    assert!(f.contains("alen.healed"), "length heal\n{f}");
+    assert!(f.contains("arep.heal"), "element heal\n{f}");
+    assert!(f.contains("call i64 @js_array_forwarded_head("), "{f}");
+    // The root cell takes the head only while it still holds the stub: a
+    // select, then the root store (no barrier).
+    assert!(
+        f.lines()
+            .any(|l| l.contains("store double") && l.contains("@perry_global")),
+        "{f}"
+    );
+    assert!(!f.contains("heal.store"), "a root needs no branch\n{f}");
+}
+
+#[test]
+fn module_globals_shared_with_thread_agents_are_never_healed() {
+    let ir = holder_ir(HEAL_GROWABLE, true);
+    let f = body(&ir, "viaGlobal").join("\n");
+    assert!(!f.contains("call i64 @js_array_forwarded_head("), "{f}");
+}
+
+#[test]
+fn heap_holders_heal_with_their_own_barriered_store_on_a_branch() {
+    let ir = holder_ir(HEAL_GROWABLE, false);
+    let stores = heal_stores(&ir);
+    // Every heap heal compares first: the store block is a branch target.
+    assert!(!stores.is_empty(), "{ir}");
+    // The capture (read and written in a closure) heals through the
+    // runtime capture setter, which owns the slot barrier.
+    assert!(
+        stores
+            .iter()
+            .any(|b| b.contains("@js_closure_set_capture_bits(")),
+        "capture heal\n{ir}"
+    );
+    // The field heals with the proven field store's barrier.
+    let len = body(&ir, "len").join("\n");
+    assert!(
+        len.contains("alen.healed") && len.contains("arep.heal"),
+        "{len}"
+    );
+    assert!(len.contains("heal_field"), "field barrier\n{len}");
+    // The boxed binding heals through its cell (box or scope slot).
+    let boxed = body(&ir, "__boxed").join("\n");
+    assert!(boxed.contains("heal.store"), "{boxed}");
+    // Nothing but GC leaves runs between the resolve and a heap store.
+    for b in &stores {
+        // (An inline-asm `gc-leaf-function` marker is the root-reload
+        // pass's own, not a call.)
+        for l in b
+            .lines()
+            .filter(|l| l.contains(" call ") && !l.contains("\"gc-leaf-function\""))
+        {
+            assert!(
+                [
+                    "@js_closure_set_capture_bits(",
+                    "@js_closure_get_capture_bits(",
+                    "@js_box_set_bits(",
+                    "@js_box_get_bits(",
+                ]
+                .iter()
+                .any(|c| l.contains(c)),
+                "only leaves in a heal store: {l}\n{b}"
+            );
+        }
+    }
+}
+
+/// The lines of every heap heal arm of `ir`: from the resolver call to the
+/// arm's `heal.done` label (frame and root homes select and have none).
+fn heap_heal_windows(ir: &str) -> Vec<String> {
+    let lines: Vec<&str> = ir.lines().collect();
+    let mut out = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        if !l.contains("call i64 @js_array_forwarded_head(") {
+            continue;
+        }
+        let rest = &lines[i..];
+        let end = rest
+            .iter()
+            .position(|l| l.starts_with("heal.done") || l.starts_with('}'));
+        if let Some(end) = end.filter(|&e| rest[e].starts_with("heal.done")) {
+            out.push(rest[..end].join("\n"));
+        }
+    }
+    out
+}
+
+/// GC review of R-HEAL-HOLDER: between the resolve and the store a heap heal
+/// calls only GC leaves by the callees' shape. The resolver never
+/// materializes (`js_array_forwarded_head`, not `js_array_live_head`), and the
+/// holder's word is reloaded without a TDZ test (no checked box reader, no
+/// scope-slot TDZ arm, both of which allocate and throw).
+#[test]
+fn a_heap_heal_resolves_and_reloads_with_leaves_only() {
+    let ir = holder_ir(HEAL_GROWABLE, false);
+    let windows = heap_heal_windows(&ir);
+    assert!(windows.len() >= 3, "boxed, capture and field heals\n{ir}");
+    for w in &windows {
+        for bad in ["@js_array_live_head(", "@js_box_get_bits", "scope_slot.tdz"] {
+            assert!(!w.contains(bad), "{bad} in a heal arm\n{w}");
+        }
+    }
     assert!(!ir.contains("call i64 @js_array_live_head("), "{ir}");
+}
+
+/// GC review of R-HEAL-HOLDER: a field heal lowers its holder object and the
+/// slot address once; the load and the barriered store share them.
+#[test]
+fn a_field_heal_lowers_its_holder_once() {
+    let ir = holder_ir(HEAL_GROWABLE, false);
+    let len = body(&ir, "len").join("\n");
+    let windows: Vec<String> = heap_heal_windows(&len)
+        .into_iter()
+        .filter(|w| w.contains("heal_field"))
+        .collect();
+    assert!(!windows.is_empty(), "{len}");
+    for w in &windows {
+        // The holder's word is read through the slot pointer, and the
+        // store's barrier address is that same pointer: one derivation.
+        let slot_ptr = w
+            .lines()
+            .filter_map(|l| l.split_once("= load i64, ptr "))
+            .map(|(_, p)| p.trim().to_string())
+            .last()
+            .expect("the holder's word is loaded");
+        assert!(
+            w.contains(&format!("ptrtoint ptr {slot_ptr} to i64")),
+            "the store's address is the loaded slot {slot_ptr}\n{w}"
+        );
+    }
+    // The store block derives nothing again: no second holder lowering, no
+    // second slot address.
+    let field_stores: Vec<String> = heal_stores(&len)
+        .into_iter()
+        .filter(|b| b.contains("ptrtoint"))
+        .collect();
+    assert!(!field_stores.is_empty(), "{len}");
+    for b in &field_stores {
+        assert!(
+            !b.contains("getelementptr"),
+            "the store re-derives its slot\n{b}"
+        );
+    }
+}
+
+#[test]
+fn a_forwarded_capture_write_heals_before_the_exact_store() {
+    let ir = holder_ir(HEAL_GROWABLE, false);
+    assert!(ir.contains("arep.set.heal"), "{ir}");
+}
+
+#[test]
+fn a_holder_passed_on_heals_before_the_call() {
+    let ir = holder_ir(HEAL_GROWABLE, false);
+    let f = body(&ir, "__passOn").join("\n");
+    assert!(f.contains("harg.heal"), "{f}");
+    assert!(forwarding_test(&f), "{f}");
+}
+
+#[test]
+fn unmoved_holders_have_no_heal() {
+    let rep = FactsArrRep {
+        fixed: true,
+        ..HEAL_GROWABLE
+    };
+    let ir = holder_ir(rep, false);
+    assert!(!ir.contains("call i64 @js_array_forwarded_head("), "{ir}");
+    assert!(!ir.contains("harg.heal"), "{ir}");
+    assert!(heal_stores(&ir).is_empty(), "{ir}");
 }

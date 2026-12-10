@@ -1,0 +1,1 @@
+- Runtime: a retired shape-record Region page now leaves the process footprint on macOS (it was kept resident and dirty, ~5.7 MB per document reload in PerryCode).

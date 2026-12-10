@@ -1,2 +1,3 @@
-- **`structuredClone` of an Error keeps a short message.** A message or stack
-  of five bytes or fewer is stored inline and was dropped by the host codec.
+- **`structuredClone`'s host Map/Set entry list stays rooted while it grows.**
+  Each push re-reads the rooted array instead of a raw pointer taken before
+  the push, and both host ordinary-object checks share one ownership test.

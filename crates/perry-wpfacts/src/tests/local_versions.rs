@@ -91,12 +91,22 @@ fn skinroot1_control_loop_back_edge_reaches_the_read() {
 /// `Color.setStyle`: the hoisted `function handleAlpha` is a `let` with a
 /// closure; a shared version node gave every run of `setStyle` every run's
 /// `handleAlpha` closure, each a new run of `handleAlpha` and of the
-/// logging function it calls. Pinned by bounded counts: every version node
-/// belongs to a function, and the runs of the nested function are at most
-/// the runs of `setStyle`, for k = 2, 3, 4 call sites.
+/// logging function it calls. Pinned for k = 2, 3, 4 call sites: every
+/// version node belongs to a function, and no run of `handleAlpha` binds a
+/// closure of another `setStyle` run. Without R-FN-BIRTH
+/// (`fnbirth_off`) the calls bind the one template token and the nested
+/// runs are at most the runs of `setStyle`. With it each `setStyle` run
+/// makes its own `handleAlpha` object, and a call of a capture-free
+/// sibling keeps its run per call site (FN-SIBLING-SITE): each object has
+/// exactly one run per call site in the body (`handleAlpha(s[4])`,
+/// `handleAlpha(s[5])`), so the nested runs are 2 per `setStyle` run. A
+/// shared version would bind every run's object at every run's sites.
 #[test]
 fn skinroot3_versions_are_per_run_nodes() {
-    for k in 2..=4 {
+    for (off, k) in [true, false]
+        .into_iter()
+        .flat_map(|o| (2..=4).map(move |k| (o, k)))
+    {
         let calls: String = (0..k).map(|i| format!("setStyle(json.a{i}); ")).collect();
         let src = format!(
             "const json: any = JSON.parse(process.argv[2] ?? \"{{}}\");\n\
@@ -112,6 +122,7 @@ fn skinroot3_versions_are_per_run_nodes() {
         g.link_exports();
         g.walk_all();
         g.feed_parent_values();
+        g.m.fnbirth_off = off;
         let versions: Vec<usize> = (0..g.m.labels.len())
             .filter(|&n| matches!(g.m.labels[n], "assigned" | "assigned-end"))
             .collect();
@@ -142,9 +153,27 @@ fn skinroot3_versions_are_per_run_nodes() {
             unowned, 0,
             "k={k}: every version node is a node of its body"
         );
+        if off {
+            assert!(
+                inner <= outer.max(1),
+                "k={k} off: one handleAlpha run per setStyle run: {inner} > {outer}"
+            );
+            continue;
+        }
+        let mut per_obj: std::collections::BTreeMap<crate::model::Tok, usize> = Default::default();
+        for i in g.m.sum.insts.iter() {
+            if g.m.funcs[i.f as usize].name.contains("handleAlpha") {
+                *per_obj.entry(i.tok).or_default() += 1;
+            }
+        }
+        assert_eq!(
+            per_obj.len(),
+            outer,
+            "k={k}: one handleAlpha object per setStyle run: {per_obj:?}"
+        );
         assert!(
-            inner <= outer.max(1),
-            "k={k}: one handleAlpha run per setStyle run: {inner} > {outer}"
+            per_obj.values().all(|&n| n == 2),
+            "k={k}: each handleAlpha object runs once per call site of its own setStyle run: {per_obj:?}"
         );
     }
 }
