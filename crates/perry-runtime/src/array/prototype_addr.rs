@@ -311,8 +311,15 @@ pub(crate) fn realm_array_values_unbuilt() -> bool {
     crate::state::state().realm_intrinsics.array_values.get() == 0
 }
 
-/// Record this realm's %Array.prototype.values%.
+/// Record this realm's %Array.prototype.values%: a birth of the thread's
+/// realm only ([`RealmBirthScope`]). Another realm's Array birth would
+/// otherwise name its function in the thread's cell, and the thread's
+/// arguments objects would take it (and, before the thread's Array is
+/// born, skip that birth).
 pub(crate) fn note_realm_array_values(addr: usize) {
+    if !birth_writes_thread_entries() {
+        return;
+    }
     crate::state::state()
         .realm_intrinsics
         .array_values
@@ -372,16 +379,60 @@ pub(crate) fn note_realm_intrinsic(
     }
 }
 
+crate::perry_thread_local! {
+    /// Set while a family birth of a realm other than the thread's (a `vm`
+    /// context, or a realm populated before the thread's own) is running.
+    static FOREIGN_REALM_BIRTH: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The realm of the family birth running on this thread, for the noters a
+/// birth reaches without its realm global in hand (the instance layout a
+/// prototype's member install declares, %Array.prototype.values%): only a
+/// birth of the thread's own realm writes the thread's entries (R-V, the
+/// same `is_thread_realm_global` gate as [`note_realm_intrinsic`]'s
+/// callers). Restores the enclosing birth's realm when it drops: a birth of
+/// one realm can birth a family of the other.
+pub(crate) struct RealmBirthScope {
+    outer: bool,
+}
+
+impl RealmBirthScope {
+    pub(crate) fn enter(thread_realm: bool) -> Self {
+        RealmBirthScope {
+            outer: FOREIGN_REALM_BIRTH.with(|c| c.replace(!thread_realm)),
+        }
+    }
+}
+
+impl Drop for RealmBirthScope {
+    fn drop(&mut self) {
+        FOREIGN_REALM_BIRTH.with(|c| c.set(self.outer));
+    }
+}
+
+/// Does the family birth running on this thread (if any) write the thread's
+/// entries? True outside every birth.
+#[inline]
+fn birth_writes_thread_entries() -> bool {
+    !FOREIGN_REALM_BIRTH.with(Cell::get)
+}
+
 /// Declare the instance layout `word` of family `identity`, whose prototype
-/// `prototype` is being created. The realm that owns the entry declares it
-/// (the first one populated on the thread, as for the prototype and
-/// constructor cells); `false`, storing nothing, for any other realm's
-/// prototype.
+/// `prototype` is being created. Only a birth of the thread's realm declares
+/// it, once (the prototype and constructor cells' rule); `false`, storing
+/// nothing, for any other realm's prototype. A realm populated before the
+/// thread's own family is born would otherwise name its prototype in the
+/// thread's layout: the thread's birth would then skip its own, and every
+/// thread instance would inherit from the other realm's prototype and keep
+/// that realm alive.
 pub(crate) fn note_realm_instance_layout(
     identity: crate::object::BuiltinConstructorIdentity,
     prototype: usize,
     word: u32,
 ) -> bool {
+    if !birth_writes_thread_entries() {
+        return false;
+    }
     let entry = intrinsic_entry(identity);
     let owner = entry.prototype.get();
     if entry.instance_layout.get() != 0 || (owner != 0 && owner != prototype) {
@@ -389,6 +440,22 @@ pub(crate) fn note_realm_instance_layout(
     }
     entry.instance_layout.set(word);
     true
+}
+
+/// The thread's birth of `identity` unwound before it published the
+/// family's prototype: forget what it noted on the way (its declared
+/// instance layout, Array's %Array.prototype.values%), so the next ask
+/// births the family whole and nothing names the abandoned prototype. A
+/// published family keeps everything.
+pub(crate) fn forget_unpublished_birth(identity: crate::object::BuiltinConstructorIdentity) {
+    let entry = intrinsic_entry(identity);
+    if entry.prototype.get() != 0 {
+        return;
+    }
+    entry.instance_layout.set(0);
+    if identity == crate::object::BuiltinConstructorIdentity::Array {
+        crate::state::state().realm_intrinsics.array_values.set(0);
+    }
 }
 
 /// The declared instance layout of family `identity` in this realm, 0 while
@@ -842,7 +909,10 @@ pub(crate) fn note_prototype_addr_row(
     if addr == 0 {
         return;
     }
-    if let Some(slot) = PROTOTYPE_ADDR_BUILTINS.iter().position(|row| *row == identity) {
+    if let Some(slot) = PROTOTYPE_ADDR_BUILTINS
+        .iter()
+        .position(|row| *row == identity)
+    {
         if prototype_addrs()[slot].get() == usize::MAX {
             prototype_addrs()[slot].set(addr);
         }

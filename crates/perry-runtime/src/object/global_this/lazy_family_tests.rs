@@ -120,7 +120,8 @@ fn lazy_declarations_are_bornable_late() {
                 declaration.name
             );
             assert!(
-                !unborn || crate::array::intrinsic_prototype_addr_if_bound(declaration.identity) == 0,
+                !unborn
+                    || crate::array::intrinsic_prototype_addr_if_bound(declaration.identity) == 0,
                 "{}.{key}: presence birthed it",
                 declaration.name
             );
@@ -132,9 +133,15 @@ fn lazy_declarations_are_bornable_late() {
             "{}: listing its keys births it",
             declaration.name
         );
-        for key in ["length", "name", "prototype"].into_iter().chain(declaration.statics.iter().copied()) {
+        for key in ["length", "name", "prototype"]
+            .into_iter()
+            .chain(declaration.statics.iter().copied())
+        {
             if !listed.iter().any(|listed| listed == key) {
-                mismatches.push(format!("{}: born lacks declared {key}: {listed:?}", declaration.name));
+                mismatches.push(format!(
+                    "{}: born lacks declared {key}: {listed:?}",
+                    declaration.name
+                ));
             }
         }
         if listed[..3] != ["length", "name", "prototype"] {
@@ -158,7 +165,11 @@ fn lazy_declared_statics_are_the_realm_sources() {
             .find(|d| d["kind"] == "constructor" && d["name"] == declaration.name);
         let Some(source) = source else {
             // No realm source (Iterator): no declared statics.
-            assert!(declaration.statics.is_empty(), "{}: statics without a source", declaration.name);
+            assert!(
+                declaration.statics.is_empty(),
+                "{}: statics without a source",
+                declaration.name
+            );
             continue;
         };
         let statics: Vec<&str> = source["own_key_order"]
@@ -592,13 +603,21 @@ fn vm_context_before_lazy_family_keeps_thread_intrinsics() {
             });
             let vm_proto = member(vm_ctor, "prototype");
             let ctor = js_get_global_this_builtin_value(name.as_ptr(), name.len());
-            assert_ne!(ctor.to_bits(), vm_ctor.to_bits(), "{name}: the vm realm has its own constructor");
+            assert_ne!(
+                ctor.to_bits(),
+                vm_ctor.to_bits(),
+                "{name}: the vm realm has its own constructor"
+            );
             let proto = member(ctor, "prototype");
             assert!(
                 JSValue::from_bits(proto.to_bits()).is_pointer(),
                 "{name}.prototype of the thread realm is an object"
             );
-            assert_ne!(proto.to_bits(), vm_proto.to_bits(), "{name}: the thread realm's prototype is not the vm's");
+            assert_ne!(
+                proto.to_bits(),
+                vm_proto.to_bits(),
+                "{name}: the thread realm's prototype is not the vm's"
+            );
             assert_eq!(
                 builtin_prototype_value(name).to_bits(),
                 proto.to_bits(),
@@ -626,14 +645,13 @@ fn every_family_but_the_roots_is_lazy() {
                 } else {
                     crate::array::intrinsic_prototype_addr_if_bound(declaration.identity)
                 };
-                assert_ne!(
-                    proto,
-                    0,
-                    "{}: a root is born at setup",
+                assert_ne!(proto, 0, "{}: a root is born at setup", declaration.name);
+            } else if !declaration.phase_b {
+                assert!(
+                    declaration.lazy,
+                    "{} (phase A) is not lazy",
                     declaration.name
                 );
-            } else if !declaration.phase_b {
-                assert!(declaration.lazy, "{} (phase A) is not lazy", declaration.name);
             }
         }
     })
@@ -655,7 +673,11 @@ fn a_birth_seals_its_family_and_identity_reads_do_not_birth() {
         assert_eq!(crate::array::array_prototype_addr_if_resolved(), 0);
         let arr = crate::array::js_array_alloc(0);
         crate::array::js_array_push_f64(arr, 1.0);
-        assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(array), 0, "an index write births Array");
+        assert_eq!(
+            crate::array::intrinsic_prototype_addr_if_bound(array),
+            0,
+            "an index write births Array"
+        );
         // A value question births it, once; the memo row follows the birth.
         let proto = crate::array::intrinsic_prototype_addr(array);
         assert_ne!(proto, 0);
@@ -668,11 +690,17 @@ fn a_birth_seals_its_family_and_identity_reads_do_not_birth() {
             let published = crate::agent_ptrs::intrinsic_proto(family as usize);
             let expected = if identity == array {
                 // Array.prototype is sealed through its property bag.
-                unsafe { crate::array::array_property_bag(proto as *const crate::array::ArrayHeader) as usize }
+                unsafe {
+                    crate::array::array_property_bag(proto as *const crate::array::ArrayHeader)
+                        as usize
+                }
             } else {
                 proto
             };
-            assert_eq!(published as usize, expected, "{family:?}: the birth publishes its agent slot");
+            assert_eq!(
+                published as usize, expected,
+                "{family:?}: the birth publishes its agent slot"
+            );
         }
     })
     .join()
@@ -685,40 +713,43 @@ fn a_birth_seals_its_family_and_identity_reads_do_not_birth() {
 fn error_kinds_birth_error_first_and_instanceof_answers_born() {
     let _lock = crate::gc::global_side_table_test_lock();
     // The core realm: phase B's DOMException would birth Error.
-    std::thread::Builder::new().stack_size(16 << 20).spawn(|| {
-        fetch_globals::core_realm_for_test();
-        let error = crate::object::BuiltinConstructorIdentity::Error;
-        let type_error = crate::object::BuiltinConstructorIdentity::TypeError;
-        let set = crate::object::BuiltinConstructorIdentity::Set;
-        // The realm cell, not a global read (that completes the realm).
-        let set_ctor = crate::value::js_nanbox_pointer(
-            crate::array::intrinsic_constructor_addr_if_bound(set) as i64,
-        );
-        let plain = crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64);
-        // `instanceof` reads the constructor's @@hasInstance and
-        // `prototype`: it births the family and answers from it.
-        let answer = crate::object::js_instanceof_dynamic(plain, set_ctor);
-        assert_eq!(answer.to_bits(), crate::value::TAG_FALSE);
-        assert_ne!(crate::array::intrinsic_prototype_addr_if_bound(set), 0);
-        assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(error), 0);
-        let proto = crate::array::intrinsic_prototype_addr(type_error);
-        let error_proto = crate::array::intrinsic_prototype_addr_if_bound(error);
-        assert_ne!(error_proto, 0, "TypeError's birth births Error");
-        assert_eq!(
-            crate::object::prototype_chain::object_static_prototype(proto),
-            Some(crate::value::js_nanbox_pointer(error_proto as i64).to_bits())
-        );
-        let ctor = crate::array::intrinsic_constructor_addr_if_bound(type_error);
-        let error_ctor = crate::array::intrinsic_constructor_addr_if_bound(error);
-        assert_eq!(
-            crate::closure::closure_static_prototype(ctor),
-            Some(crate::value::js_nanbox_pointer(error_ctor as i64).to_bits())
-        );
-        assert_eq!(ERROR_CONSTRUCTOR_PTR.with(|c| c.get()), error_ctor);
-    })
-    .unwrap()
-    .join()
-    .unwrap();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            fetch_globals::core_realm_for_test();
+            let error = crate::object::BuiltinConstructorIdentity::Error;
+            let type_error = crate::object::BuiltinConstructorIdentity::TypeError;
+            let set = crate::object::BuiltinConstructorIdentity::Set;
+            // The realm cell, not a global read (that completes the realm).
+            let set_ctor = crate::value::js_nanbox_pointer(
+                crate::array::intrinsic_constructor_addr_if_bound(set) as i64,
+            );
+            let plain =
+                crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64);
+            // `instanceof` reads the constructor's @@hasInstance and
+            // `prototype`: it births the family and answers from it.
+            let answer = crate::object::js_instanceof_dynamic(plain, set_ctor);
+            assert_eq!(answer.to_bits(), crate::value::TAG_FALSE);
+            assert_ne!(crate::array::intrinsic_prototype_addr_if_bound(set), 0);
+            assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(error), 0);
+            let proto = crate::array::intrinsic_prototype_addr(type_error);
+            let error_proto = crate::array::intrinsic_prototype_addr_if_bound(error);
+            assert_ne!(error_proto, 0, "TypeError's birth births Error");
+            assert_eq!(
+                crate::object::prototype_chain::object_static_prototype(proto),
+                Some(crate::value::js_nanbox_pointer(error_proto as i64).to_bits())
+            );
+            let ctor = crate::array::intrinsic_constructor_addr_if_bound(type_error);
+            let error_ctor = crate::array::intrinsic_constructor_addr_if_bound(error);
+            assert_eq!(
+                crate::closure::closure_static_prototype(ctor),
+                Some(crate::value::js_nanbox_pointer(error_ctor as i64).to_bits())
+            );
+            assert_eq!(ERROR_CONSTRUCTOR_PTR.with(|c| c.get()), error_ctor);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 /// Q5: a RegExp is born on its family's cell (no private global slot), and
@@ -762,23 +793,200 @@ fn unborn_constructor_reads_beyond_the_declared_statics_birth() {
         let is_function = crate::collection_iter::is_callable;
         let array = identity("Array").unwrap();
         let array_ctor = js_get_global_this_builtin_value(b"Array".as_ptr(), 5);
-        let from = crate::value::js_nanbox_string(
-            crate::string::js_string_from_bytes(b"from".as_ptr(), 4) as i64,
-        );
+        let from = crate::value::js_nanbox_string(crate::string::js_string_from_bytes(
+            b"from".as_ptr(),
+            4,
+        ) as i64);
         assert_eq!(
             crate::object::js_object_has_property(array_ctor, from).to_bits(),
             crate::value::TAG_TRUE
         );
-        assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(array), 0, "'from' in Array births Array");
-        assert!(is_function(field(array_ctor, "fromAsync")), "Array.fromAsync");
+        assert_eq!(
+            crate::array::intrinsic_prototype_addr_if_bound(array),
+            0,
+            "'from' in Array births Array"
+        );
+        assert!(
+            is_function(field(array_ctor, "fromAsync")),
+            "Array.fromAsync"
+        );
         assert_ne!(crate::array::intrinsic_prototype_addr_if_bound(array), 0);
         let map = identity("Map").unwrap();
         let map_ctor = js_get_global_this_builtin_value(b"Map".as_ptr(), 3);
         assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(map), 0);
-        let species = crate::value::js_nanbox_pointer(crate::symbol::well_known_symbol("species") as i64);
+        let species =
+            crate::value::js_nanbox_pointer(crate::symbol::well_known_symbol("species") as i64);
         let value = unsafe { crate::symbol::js_object_get_symbol_property(map_ctor, species) };
-        assert_eq!(value.to_bits(), map_ctor.to_bits(), "Map[Symbol.species] is Map");
+        assert_eq!(
+            value.to_bits(),
+            map_ctor.to_bits(),
+            "Map[Symbol.species] is Map"
+        );
     })
     .join()
     .unwrap();
+}
+
+/// A realm populated on a thread before the thread's own realm births
+/// EventTarget eagerly into its own global and declares the layout of its
+/// own prototype; it writes nothing into the thread's entry. The thread's
+/// own birth then declares the thread layout, so `new EventTarget()` in the
+/// thread realm inherits from the thread's `EventTarget.prototype` (not the
+/// other realm's, which the layout's identity word would also keep alive).
+#[test]
+fn realm_populated_before_the_thread_event_target_keeps_the_thread_layout() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    crate::feature_hooks::js_runtime_install_event_target();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            let id = crate::object::BuiltinConstructorIdentity::EventTarget;
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let vm_global = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+            vm_global.with_mut_ptr::<ObjectHeader, _>(|global| {
+                crate::object::populate_global_this_builtins(global)
+            });
+            // Populating a realm on a thread that has none materializes the
+            // thread's own realm partway (and births its EventTarget); the
+            // other realm's EventTarget is born first either way.
+            if crate::array::intrinsic_prototype_addr_if_bound(id) == 0 {
+                assert_eq!(
+                    crate::array::realm_instance_layout(id),
+                    0,
+                    "the other realm declared its EventTarget layout into the thread's entry"
+                );
+            }
+            js_get_global_this();
+            let proto = builtin_prototype_value("EventTarget");
+            assert!(JSValue::from_bits(proto.to_bits()).is_pointer());
+            let instance = crate::event_target::js_event_target_new();
+            let inherited = crate::object::js_object_get_prototype_of(
+                crate::value::js_nanbox_pointer(instance as i64),
+            );
+            assert_eq!(
+                inherited.to_bits(),
+                proto.to_bits(),
+                "new EventTarget() in the thread realm inherits from the thread's EventTarget.prototype"
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// A birth that unwinds (here: a throw after the constructor's statics are
+/// installed, before anything is published) leaves the family unborn, not
+/// half born: the next ask births it again, over the half-installed
+/// constructor bag, and the result is a clean birth's family.
+#[test]
+fn a_birth_that_unwinds_births_again_on_the_next_ask() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let id = crate::object::BuiltinConstructorIdentity::Map;
+    let names = |ctor: f64, proto: f64| (own_names(ctor), own_names(proto));
+    let clean = std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            js_get_global_this();
+            let ctor = js_get_global_this_builtin_value(b"Map".as_ptr(), 3);
+            names(ctor, builtin_prototype_value("Map"))
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            js_get_global_this();
+            assert_eq!(
+                crate::array::intrinsic_prototype_addr_if_bound(id),
+                0,
+                "Map is unborn"
+            );
+            UNWIND_IN_BIRTH_FOR_TEST.with(|c| c.set(id as u8));
+            let unwound =
+                crate::exception::catch_js_throw(|| crate::array::intrinsic_prototype_addr(id));
+            assert_eq!(unwound, Err(1.5), "the birth threw");
+            assert_eq!(
+                crate::array::intrinsic_prototype_addr_if_bound(id),
+                0,
+                "an unwound birth publishes nothing"
+            );
+            assert!(
+                !crate::gc::gc_is_suppressed(),
+                "the birth's no-move window closed"
+            );
+            let proto = crate::array::intrinsic_prototype_addr(id);
+            assert_ne!(proto, 0, "the next ask births the family");
+            let ctor = js_get_global_this_builtin_value(b"Map".as_ptr(), 3);
+            let key = crate::string::js_string_from_bytes(b"prototype".as_ptr(), 9);
+            let own_proto = js_object_get_field_by_name_f64(
+                crate::value::js_nanbox_get_pointer(ctor) as *const ObjectHeader,
+                key,
+            );
+            assert_eq!(
+                crate::value::js_nanbox_get_pointer(own_proto) as usize,
+                proto,
+                "Map.prototype is the born prototype"
+            );
+            assert_eq!(
+                names(ctor, crate::value::js_nanbox_pointer(proto as i64)),
+                clean,
+                "the family born after an unwind has a clean birth's keys"
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// The noters a birth reaches without its realm global write the thread's
+/// entries only for a birth of the thread's realm: a `vm` realm's birth of a
+/// family the thread has not born declares no layout into the thread's
+/// entry and leaves its %Array.prototype.values% alone.
+#[test]
+fn another_realms_birth_writes_no_thread_entry() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            js_get_global_this();
+            let id = crate::object::BuiltinConstructorIdentity::Map;
+            assert_eq!(
+                crate::array::intrinsic_prototype_addr_if_bound(id),
+                0,
+                "Map is unborn"
+            );
+            assert!(
+                crate::array::realm_array_values_unbuilt(),
+                "Array is unborn"
+            );
+            let other = crate::object::js_object_alloc(0, 0) as usize;
+            {
+                let _vm = crate::array::RealmBirthScope::enter(false);
+                assert!(
+                    !crate::array::note_realm_instance_layout(id, other, 7),
+                    "a vm realm's birth declared a layout into the thread's entry"
+                );
+                crate::array::note_realm_array_values(other);
+                // A birth of the thread's realm nested in it writes again.
+                let _thread = crate::array::RealmBirthScope::enter(true);
+                assert!(crate::array::note_realm_instance_layout(
+                    crate::object::BuiltinConstructorIdentity::Set,
+                    other,
+                    9
+                ));
+            }
+            assert_eq!(crate::array::realm_instance_layout(id), 0);
+            assert!(
+                crate::array::realm_array_values_unbuilt(),
+                "a vm realm's Array birth named its values function in the thread's cell"
+            );
+            assert_eq!(
+                crate::array::realm_instance_layout(crate::object::BuiltinConstructorIdentity::Set),
+                9
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
