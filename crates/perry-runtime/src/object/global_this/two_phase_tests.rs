@@ -295,9 +295,10 @@ fn core_then_rest_equals_one_pass() {
     });
 }
 
-/// A runtime reader of a phase-A intrinsic leaves phase B alone; a reader of
-/// a phase-B intrinsic (`realm_intrinsic_addr`, the internal births' one
-/// materialize point) runs it, and gets the object the global then names.
+/// A runtime reader of a phase-A intrinsic leaves phase B alone, a lazy
+/// family included (it is born, not completed); a read of a phase-B name
+/// (Buffer, a namespace) runs phase B and gets the object the global then
+/// names.
 #[test]
 fn internal_readers_run_the_phase_they_need() {
     let _lock = crate::gc::global_side_table_test_lock();
@@ -316,7 +317,7 @@ fn internal_readers_run_the_phase_they_need() {
             "a phase-A read ran phase B"
         );
         let proto = builtin_prototype_value("WeakMap");
-        assert!(fetch_globals::realm_is_complete());
+        assert!(!fetch_globals::realm_is_complete(), "a WeakMap birth ran phase B");
         assert!(JSValue::from_bits(proto.to_bits()).is_pointer());
         let ctor = js_get_global_this_builtin_value("WeakMap".as_ptr(), 7);
         assert_eq!(
@@ -330,14 +331,16 @@ fn internal_readers_run_the_phase_they_need() {
         assert_eq!(via_ctor.to_bits(), proto.to_bits());
     });
     on_core_realm(|_| {
-        // The byte-cell families: a typed array's prototype, `%TypedArray%`
-        // above it, and `Buffer` (a host family, a `Uint8Array` subclass).
+        // The byte-cell families: a typed array's prototype and
+        // `%TypedArray%` above it are born in phase A; `Buffer` (a host
+        // family, a `Uint8Array` subclass) is a phase-B name.
         assert_eq!(crate::object::typed_array_intrinsic_proto_ptr() as usize, 0);
         let proto = builtin_prototype_value("Uint8Array");
-        assert!(fetch_globals::realm_is_complete());
+        assert!(!fetch_globals::realm_is_complete(), "a typed-array birth ran phase B");
         assert!(JSValue::from_bits(proto.to_bits()).is_pointer());
         assert_ne!(crate::object::typed_array_intrinsic_proto_ptr() as usize, 0);
         let buffer = js_get_global_this_builtin_value("Buffer".as_ptr(), 6);
+        assert!(fetch_globals::realm_is_complete());
         assert_eq!(
             buffer.to_bits(),
             builtin_constructor_value("Buffer").to_bits()
@@ -361,7 +364,7 @@ fn internal_readers_run_the_phase_they_need() {
     });
     on_core_realm(|_| {
         let ctor = builtin_constructor_value("WeakRef");
-        assert!(fetch_globals::realm_is_complete());
+        assert!(!fetch_globals::realm_is_complete());
         assert!(JSValue::from_bits(ctor.to_bits()).is_pointer());
     });
     on_core_realm(|_| {
@@ -482,9 +485,9 @@ fn web_family_births_preserve_keys_and_parent_links() {
         .unwrap();
     on_core_realm(move |value| {
         for name in WEB_FAMILIES {
-            assert!(crate::codegen_abi::realm_rest_global(name), "{name}");
-            assert!(!crate::codegen_abi::realm_core_global(name), "{name}");
-            assert_eq!(slot_word(global_ptr(value), name), REALM_UNBOUND_POISON);
+            assert!(crate::codegen_abi::realm_core_global(name), "{name}");
+            assert!(!crate::codegen_abi::realm_rest_global(name), "{name}");
+            assert_ne!(slot_word(global_ptr(value), name), REALM_UNBOUND_POISON);
         }
         for name in [
             "EventTarget",
@@ -527,17 +530,20 @@ fn web_family_births_preserve_keys_and_parent_links() {
 }
 
 #[test]
-fn each_web_intrinsic_reader_completes_the_core_realm() {
+fn each_web_intrinsic_reader_births_without_phase_b() {
     let _lock = crate::gc::global_side_table_test_lock();
     for name in WEB_FAMILIES {
         on_core_realm(move |_| {
             let identity = BuiltinConstructorIdentity::for_name(name).unwrap();
-            assert_eq!(
+            // Phase A bound the constructor unborn: no prototype yet.
+            assert_ne!(
                 crate::array::intrinsic_constructor_addr_if_bound(identity),
-                0
+                0,
+                "{name}"
             );
+            assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(identity), 0, "{name}");
             let proto = crate::array::intrinsic_prototype_addr(identity);
-            assert!(fetch_globals::realm_is_complete(), "{name}");
+            assert!(!fetch_globals::realm_is_complete(), "{name}");
             assert_ne!(proto, 0, "{name}");
             assert_eq!(
                 proto,
