@@ -382,6 +382,33 @@ pub(crate) fn emit_closure_handle_call(
     )
 }
 
+/// [`emit_closure_handle_call`] for a call site that names its callee:
+/// `callee_text` is the operand `pending_callee_text_operand` returns. A
+/// callee that is not callable throws `<callee> is not a function`; calls
+/// wider than [`MAX_FIXED_CLOSURE_CALL_ARGS`] and sites without text take
+/// the unnamed entries.
+pub(crate) fn emit_closure_handle_call_named(
+    ctx: &mut FnCtx<'_>,
+    closure_handle: &str,
+    args: &[String],
+    callee_text: &str,
+) -> String {
+    use crate::types::{DOUBLE, I64, PTR};
+    if callee_text == "null" || args.len() > MAX_FIXED_CLOSURE_CALL_ARGS {
+        return emit_closure_handle_call(ctx, closure_handle, args);
+    }
+    let runtime_fn = format!(
+        "{}_text",
+        crate::runtime_abi::JS_CLOSURE_CALL_ENTRIES[args.len()]
+    );
+    let mut call_args: Vec<(crate::types::LlvmType, &str)> = Vec::with_capacity(args.len() + 3);
+    call_args.push((I64, closure_handle));
+    call_args.push((I64, crate::expr::body_call::JS_THIS_UNDEFINED));
+    call_args.extend(args.iter().map(|value| (DOUBLE, value.as_str())));
+    call_args.push((PTR, callee_text));
+    ctx.block().call(DOUBLE, &runtime_fn, &call_args)
+}
+
 /// Dispatch an unboxed closure handle with receiver `this_bits` (the
 /// receiver's NaN-boxed bits, `i64`, already re-read from its root by the
 /// caller — nothing between here and the dispatch collects).

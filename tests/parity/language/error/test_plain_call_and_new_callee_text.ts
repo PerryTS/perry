@@ -28,6 +28,8 @@ t("new spread", () => new o.a(...[1, 2]));
 t("new class member", () => new o.C().x);
 function F(this: any) { this.v = 1; }
 t("new function", () => new (F as any)().v);
+const emptyObj: any = {};
+t("object local", () => emptyObj());
 function invoke(f: any) { return f(...[]); }
 t("object spread param", () => invoke({}));
 const BoundC: any = (path as any).toNamespacedPath.bind(null);

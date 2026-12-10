@@ -143,6 +143,20 @@ pub fn dispatch_proxy_callee_or_throw(
     this: crate::closure::JsThis,
     args: &[f64],
 ) -> f64 {
+    dispatch_proxy_callee_or_throw_named(closure, this, args, std::ptr::null())
+}
+
+/// [`dispatch_proxy_callee_or_throw`] whose not-a-function TypeError names
+/// the callee the call site wrote; `callee_text` is null or a static
+/// NUL-terminated string, and null reads `value`.
+#[cold]
+#[inline(never)]
+pub fn dispatch_proxy_callee_or_throw_named(
+    closure: *const ClosureHeader,
+    this: crate::closure::JsThis,
+    args: &[f64],
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     // The pointer constructor boxes a raw Proxy id under HANDLE_TAG.
     let boxed = crate::value::js_nanbox_pointer(closure as i64);
     if crate::proxy_hooks::proxy_is_proxy(boxed) == 1 {
@@ -151,7 +165,7 @@ pub fn dispatch_proxy_callee_or_throw(
     if crate::object::is_function_prototype_object_value(boxed) {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
-    throw_not_callable()
+    throw_not_callable_named(callee_text)
 }
 
 /// Throw `<callee_text> is not a function` for a tagged callee that is

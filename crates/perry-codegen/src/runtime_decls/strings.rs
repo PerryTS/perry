@@ -292,6 +292,10 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         let mut params = vec![I64, I64];
         params.extend(std::iter::repeat_n(DOUBLE, argc));
         module.declare_function(name, DOUBLE, &params);
+        // `js_closure_call{N}_text`: the same call with the callee's text
+        // last, which only the not-a-function TypeError reads.
+        params.push(PTR);
+        module.declare_function(&format!("{name}_text"), DOUBLE, &params);
     }
     module.declare_function("js_closure_resolve_plain_direct_call", PTR, &[I64, I32]);
 
