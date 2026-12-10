@@ -1387,6 +1387,14 @@ pub(super) fn ns_statics(ns: BuiltinNs) -> NsStatics {
         BuiltinNs::WeakMap | BuiltinNs::WeakSet => {
             (NsProto::Function, Some(&[("prototype", Mem::Proto)]))
         }
+        BuiltinNs::Iterator => (
+            NsProto::Function,
+            Some(&[
+                ("prototype", Mem::Proto),
+                ("from", Mem::Fn),
+                ("concat", Mem::Fn),
+            ]),
+        ),
         // `console` is one native namespace object (native_module.rs
         // `js_create_native_module_namespace`), its one birth declared by
         // the realm: its own keys and [[Prototype]] are that declaration.

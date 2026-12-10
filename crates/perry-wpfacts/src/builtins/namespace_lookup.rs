@@ -76,6 +76,7 @@ pub(crate) fn ns_by_name(name: &str) -> Option<BuiltinNs> {
         "Set" => BuiltinNs::Set,
         "WeakMap" => BuiltinNs::WeakMap,
         "WeakSet" => BuiltinNs::WeakSet,
+        "Iterator" => BuiltinNs::Iterator,
         _ => return node_module(name),
     })
 }

@@ -827,6 +827,7 @@ pub(super) fn proto_family(ns: BuiltinNs) -> Option<(Family, Option<&'static str
         BuiltinNs::Set => (Family::Collection, Some("Set"), "Set"),
         BuiltinNs::WeakMap => (Family::Collection, Some("WeakMap"), "WeakMap"),
         BuiltinNs::WeakSet => (Family::Collection, Some("WeakSet"), "WeakSet"),
+        BuiltinNs::Iterator => (Family::Iterator, None, "Iterator"),
         BuiltinNs::Error => (Family::Error, None, "Error"),
         BuiltinNs::NativeError(n) => (Family::Error, Some(n), n),
         BuiltinNs::AggregateError => (Family::Error, Some("AggregateError"), "AggregateError"),

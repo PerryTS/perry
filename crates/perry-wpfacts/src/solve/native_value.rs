@@ -313,6 +313,15 @@ impl Model {
             if fam == Family::Str {
                 return self.string_this(call, t, r, key);
             }
+            if fam == Family::Iterator && r != TOP && builtins::is_iterator_helper_or_self(name) {
+                if self.bind_done.insert((call, t, r)) {
+                    self.diagnostic_callee(call, t);
+                    self.with_native(call, |m, call| {
+                        builtins::iterator_helper_call(m, r, name, call);
+                    });
+                }
+                return true;
+            }
             if fam == Family::Function && builtins::never_callable(self, r) {
                 return self.function_this_not_callable(call, t, r, key);
             }
