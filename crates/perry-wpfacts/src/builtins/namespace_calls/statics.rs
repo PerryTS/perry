@@ -38,8 +38,8 @@ fn promise_resolve_reject(m: &mut Model, name: &str, call: CallId) {
 /// constructor `this` other than `%Promise%` (`Promise.resolve.call(C, v)`,
 /// `Promise.all.call(Z, [])`, `Sub.resolve(v)`) runs `new C(executor)` using
 /// the modeled capability executor so `resolve`/`reject` callbacks receive the
-/// settled value without leaking `TOP`.
-fn promise_capability_this(m: &mut Model, call: CallId, settled: NodeId) {
+/// `settled` value and the `rejected` reason without leaking `TOP`.
+fn promise_capability_this(m: &mut Model, call: CallId, settled: NodeId, rejected: NodeId) {
     let promise_tok = m.tok(TokKind::Builtin(BuiltinNs::Promise));
     let c = m.calls[call as usize].clone();
     let this = match (m.cur_this, c.this) {
@@ -58,7 +58,7 @@ fn promise_capability_this(m: &mut Model, call: CallId, settled: NodeId) {
         (None, ThisArg::Node(n)) => n,
         (None, ThisArg::Undef) => return,
     };
-    let executor = collections::capability_executor(m, call, settled);
+    let executor = collections::capability_executor(m, call, settled, rejected);
     let ex = m.node_l("promise-cap-executor");
     m.add_tok(ex, executor);
     let made = m.node_l("promise-cap-made");
@@ -886,23 +886,30 @@ pub(in crate::builtins) fn ns_method_inner(
         }
         (BuiltinNs::Promise, "resolve" | "reject") => {
             promise_resolve_reject(m, name, call);
-            let settled = arg(m, call, 0).unwrap_or_else(|| {
+            let a = arg(m, call, 0).unwrap_or_else(|| {
                 let u = m.node_l("promise-cap-undef");
                 m.add_prim(u, prim::UNDEF);
                 u
             });
-            promise_capability_this(m, call, settled);
+            let (settled, rejected) = if name == "resolve" {
+                (a, m.caught)
+            } else {
+                (m.node_l("promise-cap-unresolved"), a)
+            };
+            promise_capability_this(m, call, settled, rejected);
         }
         (BuiltinNs::Promise, "all" | "allSettled" | "race" | "any") => {
             promise_combinator(m, call, name);
             let p = site_tmpl(m, call, "Promise");
             let settled = promise_value(m, p);
-            promise_capability_this(m, call, settled);
+            let rejected = promise_reason(m, p);
+            promise_capability_this(m, call, settled, rejected);
         }
         (BuiltinNs::Promise, "withResolvers" | "try") => {
             let settled = m.node_l("promise-cap-any");
             m.add_top(settled, |_| "Promise static capability value".into());
-            promise_capability_this(m, call, settled);
+            let caught = m.caught;
+            promise_capability_this(m, call, settled, caught);
             // The rest stays the generic summary of an unmodeled static: the
             // receiver is the static's own, given to no one.
             unknown_method_at(

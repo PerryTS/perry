@@ -3148,8 +3148,9 @@ pub struct Model {
     /// The reject functions (`builtins::rejecter`) by the node they feed.
     pub rejecters: FxHashMap<NodeId, Tok>,
     /// The executors of promise capabilities (`builtins::capability_executor`),
-    /// by the node of the value their capability is resolved with.
-    pub executors: FxHashMap<NodeId, Tok>,
+    /// by the nodes of the value their capability is resolved and rejected
+    /// with.
+    pub executors: FxHashMap<(NodeId, NodeId), Tok>,
     /// The function standing for another unit's accessors on the shared
     /// objects (`builtins::other_unit_accessor`).
     pub other_accessor: Option<Tok>,

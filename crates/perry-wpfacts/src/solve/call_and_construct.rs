@@ -1478,7 +1478,10 @@ impl Model {
                         || self.tmpls[tm as usize].parent_value.is_some_and(|(pv, _)| {
                             self.tok_index
                                 .get(&TokKind::Builtin(BuiltinNs::Promise))
-                                .is_some_and(|&pt| self.nodes[pv as usize].pts.contains_tok(pt))
+                                .is_some_and(|&pt| {
+                                    let pts = &self.nodes[pv as usize].pts;
+                                    pts.len() == 1 && pts.contains_tok(pt)
+                                })
                         })) => {}
             TokKind::ClassObj(_) | TokKind::Func(_, _) => self.construct(call, t),
             TokKind::Bound(b) => {

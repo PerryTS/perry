@@ -180,22 +180,24 @@ impl Model {
                                 },
                             ) {
                                 self.construct(call2, parent);
-                                if origin != TOP
-                                    && let TokKind::Builtin(
-                                        ns @ (BuiltinNs::Map
-                                        | BuiltinNs::WeakMap
-                                        | BuiltinNs::Set
-                                        | BuiltinNs::WeakSet),
-                                    ) = self.toks[parent as usize]
-                                {
-                                    self.with_native(call, |m, call| {
-                                        builtins::super_collection_adder(m, ns, call, origin);
-                                    });
-                                }
                                 let r = self.reason(
                                     "the object a builtin parent constructor makes for super()",
                                 );
                                 self.sink_node(made, r);
+                            }
+                            // Per origin: a second instance from this call
+                            // joins the keyed construct above.
+                            if origin != TOP
+                                && let TokKind::Builtin(
+                                    ns @ (BuiltinNs::Map
+                                    | BuiltinNs::WeakMap
+                                    | BuiltinNs::Set
+                                    | BuiltinNs::WeakSet),
+                                ) = self.toks[parent as usize]
+                            {
+                                self.with_native(call, |m, call| {
+                                    builtins::super_collection_adder(m, ns, call, origin);
+                                });
                             }
                             self.add_tok(c.ret, TOP);
                         }

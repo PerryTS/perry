@@ -420,3 +420,81 @@ new MySet([1]);\n";
         "Set constructor calls MySet.prototype.add"
     );
 }
+
+/// A parent set holding `Promise` and a program class still constructs the
+/// program class: only a parent set that is `Promise` alone takes the cheap
+/// path.
+#[test]
+fn promise_static_with_a_mixed_promise_parent_runs_the_program_parent() {
+    let src = "function mark() { return 0; }\n\
+class C {\n\
+  constructor(ex: any) { mark(); ex(() => {}, () => {}); }\n\
+}\n\
+const B: any = Math.random() > 2 ? Promise : C;\n\
+class P extends B {}\n\
+Promise.resolve.call(P, 1);\n\
+console.log(\"ok\");\n";
+    let pf = facts(src);
+    assert!(pf.body_reach.complete);
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "mark"))),
+        "C's constructor runs"
+    );
+}
+
+/// ECMA-262 27.2.4.6 Promise.reject: the reason is passed to the
+/// capability's reject function, the second executor callback.
+#[test]
+fn promise_reject_with_a_program_constructor_passes_the_reason_to_reject() {
+    let src = "function mark() { return 0; }\n\
+function C(ex: any) { ex(() => {}, (e: any) => e.run()); }\n\
+Promise.reject.call(C, { run() { mark(); } });\n\
+console.log(\"ok\");\n";
+    let pf = facts(src);
+    assert!(pf.body_reach.complete);
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "mark"))),
+        "the reason reaches the reject callback"
+    );
+}
+
+/// Two collection subclasses built at one `new` site each reach their own
+/// adder override.
+#[test]
+fn collection_subclasses_from_one_site_each_reach_their_adder() {
+    let src = "function markA() { return 0; }\n\
+function markB() { return 0; }\n\
+class A extends Map<any, any> {\n\
+  set(k: any, v: any) { markA(); return super.set(k, v); }\n\
+}\n\
+class B extends Map<any, any> {\n\
+  set(k: any, v: any) { markB(); return super.set(k, v); }\n\
+}\n\
+for (const K of [A, B]) new K([[\"a\", 1]]);\n";
+    let pf = facts(src);
+    assert!(pf.body_reach.complete);
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "markA"))),
+        "A.set runs"
+    );
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "markB"))),
+        "B.set runs"
+    );
+}
+
+/// ECMA-262 27.1.4.12 / 27.1.4.4: `take` and `drop` convert their limit with
+/// ToNumber, so a program `valueOf` on it runs.
+#[test]
+fn iterator_take_limit_runs_its_value_of() {
+    let src = "function mark() { return 0; }\n\
+const P: any = Iterator.prototype;\n\
+const plain: any = { next() { return { value: 1, done: true }; } };\n\
+P.take.call(plain, { valueOf() { mark(); return 1; } });\n";
+    let pf = facts(src);
+    assert!(pf.body_reach.complete);
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "mark"))),
+        "the limit's valueOf runs"
+    );
+}

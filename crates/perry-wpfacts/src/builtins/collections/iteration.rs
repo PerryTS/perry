@@ -296,6 +296,7 @@ pub(in crate::builtins) fn iterator_method(
             }
         }
         Some("take" | "drop") => {
+            implicit_args(m, call, "ToNumber", Protocol::ToPrimitive);
             let it = iter_over(m, call, members::ANY_ITERATOR, elems);
             ret_tok(m, call, it);
         }

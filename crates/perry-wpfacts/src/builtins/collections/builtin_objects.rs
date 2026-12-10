@@ -195,7 +195,8 @@ pub(in crate::builtins) fn bobj_method(
                 }
                 _ => ov,
             };
-            let exec = capability_executor(m, call, settled);
+            let caught = m.caught;
+            let exec = capability_executor(m, call, settled, caught);
             let sp = promise_species(m, t, call, exec);
             let mut fin_r = None;
             // R-JOBTHROW (27.2.5.4, 27.2.2.1 NewPromiseReactionJob): the
