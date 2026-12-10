@@ -253,3 +253,46 @@ fn sibling_class_objects_of_the_same_template_keep_distinct_pins() {
         Some(class_ref(LAST_PARENT).to_bits()),
     );
 }
+
+/// The template's own constructor (a class value, not a class object)
+/// replayed inside a later evaluation's replay resolves the template's
+/// heritage: the later evaluation's pin names that very constructor as its
+/// parent, and answering it would re-enter the constructor forever.
+#[test]
+fn a_class_value_replay_inside_an_evaluation_replay_ignores_the_outer_pin() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    const TEMPLATE: u32 = 0x0936_40D0;
+    const BASE: u32 = 0x0936_40D1;
+    register(TEMPLATE);
+    register(BASE);
+
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let later = scope.root_raw_mut_ptr(crate::object::js_object_alloc(TEMPLATE, 0));
+    later.with_mut_ptr::<crate::ObjectHeader, _>(|class| {
+        crate::object::class_registry::js_object_mark_class(class as i64)
+    });
+    js_register_class_parent_dynamic(TEMPLATE, class_ref(BASE));
+    later.with_mut_ptr::<crate::ObjectHeader, _>(|class| unsafe {
+        super::super::parent_static::class_object_define_members(
+            class,
+            TEMPLATE,
+            0,
+            class_ref(TEMPLATE),
+            &|_, _| {},
+        );
+    });
+    let later_value = later.with_mut_ptr::<crate::ObjectHeader, _>(|class| {
+        crate::value::js_nanbox_pointer(class as i64)
+    });
+    let _outer = push_active_class_evaluation(later_value);
+    assert_eq!(
+        js_get_dynamic_parent_value(TEMPLATE).to_bits(),
+        class_ref(TEMPLATE).to_bits(),
+        "fixture: the outer replay answers with its own pin",
+    );
+    let _inner = push_active_class_evaluation(class_ref(TEMPLATE));
+    assert_eq!(
+        js_get_dynamic_parent_value(TEMPLATE).to_bits(),
+        class_ref(BASE).to_bits(),
+    );
+}
