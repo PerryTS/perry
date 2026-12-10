@@ -723,6 +723,20 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
         if builtin_own {
             return nanbox_true;
         }
+        // An Error whose [[Prototype]] is a Proxy: HasProperty asks the
+        // proxy's `has` trap and reads no value (the value read below would
+        // run its `get` trap instead).
+        if matches!(kind, ExoticKind::Error) {
+            let proto = crate::object::js_object_get_prototype_of(obj);
+            if crate::proxy_hooks::proxy_is_proxy(proto) != 0 {
+                let present = crate::proxy_hooks::proxy_has(proto, key);
+                return if crate::value::js_is_truthy(present) != 0 {
+                    nanbox_true
+                } else {
+                    nanbox_false
+                };
+            }
+        }
         // Inherited prototype members (`"getTime" in date`, `"exec" in re`,
         // `"name" in err`, `"toString" in any`): the per-kind get arms in
         // `js_object_get_field_by_name` already resolve prototype methods,
@@ -1729,6 +1743,9 @@ pub(crate) fn wide_key_index_note_hit(keys_id: usize, key_bytes: &[u8], index: u
 
 #[cfg(test)]
 mod evaluation_accessor_tests;
+
+#[cfg(test)]
+mod error_proxy_prototype_tests;
 
 #[cfg(test)]
 mod function_presence_tests;

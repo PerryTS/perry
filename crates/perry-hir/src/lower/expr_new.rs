@@ -1451,13 +1451,18 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         opts_expr = &p.expr;
                     }
                     // Fast path for base `Error` with a literal `{ cause: <e> }`
-                    // / `{ cause }` — emits the existing `ErrorNewWithCause`
-                    // variant (no runtime options read). Subclasses and dynamic
-                    // option objects fall through to the runtime helper below.
+                    // / `{ cause }`: emits `ErrorNewWithCause` (no runtime
+                    // options read). Subclasses and dynamic option objects
+                    // fall through to the runtime helper below.
                     if class_name == "Error" {
-                        if let ast::Expr::Object(opts_obj) = opts_expr {
-                            for prop in &opts_obj.props {
-                                if let ast::PropOrSpread::Prop(p) = prop {
+                        // Only the cause-only literal: one `cause` property and
+                        // nothing else. A spread or another property can change
+                        // the completed object's `cause` (`{ cause: 1, ...{ cause:
+                        // 2 } }` installs 2) or run code, so any other literal
+                        // takes the runtime options read below.
+                        'fast: {
+                            if let ast::Expr::Object(opts_obj) = opts_expr {
+                                if let [ast::PropOrSpread::Prop(p)] = opts_obj.props.as_slice() {
                                     match p.as_ref() {
                                         ast::Prop::KeyValue(kv) => {
                                             let key = match &kv.key {
@@ -1465,7 +1470,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                                                 ast::PropName::Str(s) => {
                                                     s.value.as_str().unwrap_or("").to_string()
                                                 }
-                                                _ => continue,
+                                                _ => break 'fast,
                                             };
                                             if key == "cause" {
                                                 let cause = lower_expr(ctx, &kv.value)?;
@@ -1478,7 +1483,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                                         ast::Prop::Shorthand(ident) => {
                                             let name = ident.sym.to_string();
                                             if name != "cause" {
-                                                continue;
+                                                break 'fast;
                                             }
                                             let cause = if let Some(func_id) =
                                                 ctx.lookup_func(&name)
@@ -1493,7 +1498,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                                                     ident.span.lo.0,
                                                 )
                                             } else {
-                                                continue;
+                                                break 'fast;
                                             };
                                             return Ok(Expr::ErrorNewWithCause {
                                                 message: Box::new(msg),
