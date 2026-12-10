@@ -184,7 +184,11 @@ fn perex_in_place_pre_search_poll_roots_the_bases_it_may_move() {
             moved = Some(address::<StringHeader>(&input) != string_before);
         }
     }
-    assert_eq!(moved, Some(true), "the pre-search poll must have moved the subject");
+    assert_eq!(
+        moved,
+        Some(true),
+        "the pre-search poll must have moved the subject"
+    );
     assert_ne!(
         program_address(&receiver),
         program_before,
