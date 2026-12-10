@@ -1,5 +1,5 @@
-//! Strings the emitter uses without the program spelling them. One that is not in the
-//! string table would be read as entry 0, `Authorization`.
+//! Strings the emitter uses without the program spelling them. Each is interned where the
+//! emitter uses it; entry 0 of the string table is `""`.
 
 use super::{run_web_source, run_web_source_with_dom};
 
@@ -17,6 +17,21 @@ console.log(n(["p", "q"] as any));
 "#
         ),
         "1,2,3\nx,y\np,q"
+    );
+}
+
+// A typed array's `join()` separates with a comma too: the separator is interned where the
+// join is emitted, not read as string id 0.
+#[test]
+fn typed_array_join_without_an_argument_separates_with_a_comma() {
+    assert_eq!(
+        run_web_source(
+            r#"
+function j(s: any) { return s.join(); }
+console.log(j(new Int32Array([1, 2, 3])));
+"#
+        ),
+        "1,2,3"
     );
 }
 
