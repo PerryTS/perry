@@ -471,21 +471,25 @@ pub extern "C" fn perry_host_binary_constructor_new_v1(
             _ => kinds::factory_identity(kind).expect("binary factory kind"),
         };
         let raw = scope.root_raw_mut_ptr(global_this_tables::alloc_builtin_constructor(identity));
-        crate::closure::closure_set_static_prototype(
-            raw.get_raw_mut_ptr::<ClosureHeader>() as usize,
-            parent.get_nanbox_u64(),
+        raw.with_mut_ptr(|closure: *mut ClosureHeader| {
+            crate::closure::closure_set_static_prototype(closure as usize, parent.get_nanbox_u64())
+        });
+        let ctor = scope.root_nanbox_f64(
+            raw.with_mut_ptr(|closure: *mut ClosureHeader| boxed(closure as usize)),
         );
-        let ctor = scope.root_nanbox_f64(boxed(raw.get_raw_mut_ptr::<ClosureHeader>() as usize));
-        crate::object::native_module::set_bound_native_closure_metadata(
-            raw.get_raw_mut_ptr(),
-            identity.name(),
-            match kind {
-                0 => 1,
-                1 => 3,
-                2 => 0,
-                _ => kinds::constructor_length(kind),
-            },
-        );
+        // Roots its closure argument before allocating the name string.
+        raw.with_mut_ptr(|closure| {
+            crate::object::native_module::set_bound_native_closure_metadata(
+                closure,
+                identity.name(),
+                match kind {
+                    0 => 1,
+                    1 => 3,
+                    2 => 0,
+                    _ => kinds::constructor_length(kind),
+                },
+            )
+        });
         define_data(
             ctor.get_nanbox_u64(),
             "name",
