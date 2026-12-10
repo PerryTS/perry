@@ -583,7 +583,7 @@ pub fn init_port_object(object: *mut ObjectHeader) {
     let proto = constructor_prototype("MessagePort");
     object.with_mut_ptr(|object| set_object_prototype(object, proto));
     object.with_mut_ptr(|object| crate::event_target_hook_slots::initialize_target(object, false));
-    node_event_target::setup_port_referencing(object.get_raw_mut_ptr());
+    object.with_mut_ptr(|object| node_event_target::setup_port_referencing(object));
 }
 
 fn message_port_object() -> *mut ObjectHeader {

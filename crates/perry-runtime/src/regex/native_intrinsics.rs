@@ -99,11 +99,9 @@ fn construct_selected(
         api::finish::<*mut crate::string::StringHeader>(dispatch::to_string(&selected_flags))
             .cast_const()
     });
-    let data = api::finish(super::perex_construct::new_data(
-        scope,
-        source.get_raw_const_ptr(),
-        flags.get_raw_const_ptr(),
-    ));
+    let data = api::finish(source.with_const_ptr(|source| {
+        flags.with_const_ptr(|flags| super::perex_construct::new_data(scope, source, flags))
+    }));
     js_nanbox_pointer(super::instance::new_with_prototype(&data, prototype.get_nanbox_f64()) as i64)
 }
 

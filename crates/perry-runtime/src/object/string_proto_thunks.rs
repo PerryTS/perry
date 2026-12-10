@@ -343,8 +343,8 @@ fn string_receiver_and_converted_index(
     let scope = crate::gc::RuntimeHandleScope::new();
     let pos = scope.root_nanbox_f64(pos);
     let s = scope.root_string_ptr(string_this_or_throw(this, method));
-    let idx = crate::string::js_string_index_to_i32(pos.get_nanbox_f64());
-    (s.get_raw_mut_ptr(), idx)
+    let (idx, s) = s.across_mut(|| crate::string::js_string_index_to_i32(pos.get_nanbox_f64()));
+    (s, idx)
 }
 
 pub(super) extern "C" fn string_proto_char_at_thunk(
@@ -490,9 +490,13 @@ fn native_generic(this: crate::closure::JsThis, rest: f64, name: &'static str) -
     let refreshed = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
     unsafe {
         super::native_call_method::string_native_method(
-            crate::value::js_nanbox_string(source.get_raw_const_ptr::<crate::StringHeader>() as i64),
-            name, &refreshed,
-        ).unwrap_or_else(|| super::throw_object_type_error(b"Missing native String method body"))
+            source.with_const_ptr(|s: *const crate::StringHeader| {
+                crate::value::js_nanbox_string(s as i64)
+            }),
+            name,
+            &refreshed,
+        )
+        .unwrap_or_else(|| super::throw_object_type_error(b"Missing native String method body"))
     }
 }
 

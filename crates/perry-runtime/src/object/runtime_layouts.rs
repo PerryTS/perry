@@ -265,7 +265,7 @@ macro_rules! runtime_layout {
                     bits: $crate::object::key_attrs::entry_to_attr_bits(runtime_layout!(@attrs $($attrs)?)),
                 };
                 install(descriptor, attrs, &|object| {
-                    Self::install_pair(object, $($side.get_raw_mut_ptr()),+);
+                    runtime_layout!(@install_pair object; []; $($side),+);
                 });
             }
             /// Initialize this accessor on a fresh instance of its layout.
@@ -280,6 +280,14 @@ macro_rules! runtime_layout {
             }
         }
         runtime_layout!(@keys $mode, $($rest)*);
+    };
+    (@install_pair $object:ident; [$($done:ident),+];) => {
+        Self::install_pair($object, $($done),+)
+    };
+    (@install_pair $object:ident; [$($done:ident),*]; $head:ident $(, $tail:ident)*) => {
+        $head.with_mut_ptr::<$crate::closure::ClosureHeader, _>(|$head| {
+            runtime_layout!(@install_pair $object; [$($done,)* $head]; $($tail),*)
+        })
     };
     (@pair $get:ident, $set:ident) => {
         runtime_layout!(@ordered_pair [$get, $set] $get, $set)

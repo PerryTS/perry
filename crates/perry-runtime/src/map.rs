@@ -1973,8 +1973,7 @@ unsafe fn map_set_string_key_value(
     let scope = crate::gc::RuntimeHandleScope::new();
     let key_handle = scope.root_string_ptr(key);
     let value_handle = scope.root_nanbox_f64(value);
-    let grew = ensure_capacity(map);
-    let key = key_handle.get_raw_const_ptr::<StringHeader>();
+    let (grew, key) = key_handle.across_const::<StringHeader, _>(|| ensure_capacity(map));
     let value = value_handle.get_nanbox_f64();
     let size = (*map).size;
     let used = (*map).used;
