@@ -82,6 +82,8 @@ pub mod native_emit;
 /// for it to assert against.
 #[cfg(all(test, feature = "llvm-inprocess"))]
 mod native_root_coverage;
+#[cfg(all(test, feature = "llvm-inprocess"))]
+mod effect_discipline_tests;
 pub(crate) mod native_value;
 /// The runtime layout facts generated code bakes in (`perry-abi`).
 pub(crate) use perry_abi as runtime_abi;
