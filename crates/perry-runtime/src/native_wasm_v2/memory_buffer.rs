@@ -31,23 +31,20 @@ pub(super) unsafe fn initialize(memory: f64) {
     let scope = RuntimeHandleScope::new();
     let memory = scope.root_nanbox_f64(memory);
     let helper = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(info(), 1));
-    crate::closure::js_closure_set_capture_f64(
-        helper.get_raw_mut_ptr(),
-        0,
-        memory.get_nanbox_f64(),
-    );
+    let captured = memory.get_nanbox_f64();
+    helper.with_mut_ptr(|h| crate::closure::js_closure_set_capture_f64(h, 0, captured));
     let cell = surface::cell(memory.get_nanbox_f64(), Family::Memory);
     let owner = scope.root_nanbox_f64(owned_resource::method_owner(cell));
-    crate::closure::closure_set_static_prototype(
-        helper.get_raw_mut_ptr::<ClosureHeader>() as usize,
-        prototype(owner.get_nanbox_f64(), 1).to_bits(),
-    );
+    let proto_bits = prototype(owner.get_nanbox_f64(), 1).to_bits();
+    helper.with_mut_ptr::<ClosureHeader, _>(|h| {
+        crate::closure::closure_set_static_prototype(h as usize, proto_bits)
+    });
     surface::set_memory_helper(
         memory.get_nanbox_f64(),
-        boxed(helper.get_raw_mut_ptr::<ClosureHeader>()),
+        helper.with_const_ptr::<ClosureHeader, _>(boxed),
     );
     // Initial buffer birth precedes constructor/export return in the same realm.
-    refresh_buffer(helper.get_raw_const_ptr(), JsThis::from_f64(undefined()));
+    helper.with_const_ptr(|h| refresh_buffer(h, JsThis::from_f64(undefined())));
 }
 pub(super) unsafe fn get(memory: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
@@ -67,11 +64,9 @@ extern "C" fn refresh_buffer(closure: *const ClosureHeader, _this: JsThis) -> f6
             capacity: 0,
             generation: 0,
         });
+        let native = cell.with_mut_ptr(|c| bridge::handle(c));
         assert_eq!(
-            ffi::perry_wasm_host_memory_lease_v2(
-                bridge::handle(cell.get_raw_mut_ptr()),
-                &mut lease.0
-            ),
+            ffi::perry_wasm_host_memory_lease_v2(native, &mut lease.0),
             1
         );
         if surface::memory_generation(memory.get_nanbox_f64()) == Some(lease.0.generation) {
@@ -83,20 +78,22 @@ extern "C" fn refresh_buffer(closure: *const ClosureHeader, _this: JsThis) -> f6
                 (previous.get_nanbox_u64() & crate::value::POINTER_MASK) as usize,
             )
         }
-        let buffer = crate::buffer::wasm_memory::wasm_memory_buffer(
-            lease.0.data,
-            lease.0.length,
-            lease.0.lease,
-            ffi::perry_wasm_host_memory_lease_drop_v2,
-            cell.get_raw_mut_ptr(),
-        );
+        let buffer = cell.with_mut_ptr(|c| {
+            crate::buffer::wasm_memory::wasm_memory_buffer(
+                lease.0.data,
+                lease.0.length,
+                lease.0.lease,
+                ffi::perry_wasm_host_memory_lease_drop_v2,
+                c,
+            )
+        });
         if buffer.is_null() {
             drop(lease);
             range(b"WebAssembly memory exceeds supported ArrayBuffer storage size")
         }
         lease.0.lease = std::ptr::null_mut();
         let buffer = scope.root_nanbox_f64(boxed(buffer));
-        let owner = scope.root_nanbox_f64(owned_resource::method_owner(cell.get_raw_mut_ptr()));
+        let owner = scope.root_nanbox_f64(cell.with_mut_ptr(|c| owned_resource::method_owner(c)));
         crate::object::prototype_chain::object_set_static_prototype(
             (buffer.get_nanbox_u64() & crate::value::POINTER_MASK) as usize,
             prototype(owner.get_nanbox_f64(), 14).to_bits(),

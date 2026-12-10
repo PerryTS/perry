@@ -188,7 +188,7 @@ pub(super) unsafe fn run(id: u8, method: f64, receiver: f64, args: &[f64]) -> f6
         _ => unreachable!(),
     };
     let cell = scope.root_raw_mut_ptr(surface::cell(receiver.get_nanbox_f64(), family));
-    let native = bridge::handle(cell.get_raw_mut_ptr());
+    let native = cell.with_mut_ptr(|c| bridge::handle(c));
     let (mut actual, mut value_type) = (0, 0);
     let mut limits = ffi::Limits {
         initial: 0,

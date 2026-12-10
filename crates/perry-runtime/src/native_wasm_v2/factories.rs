@@ -46,7 +46,7 @@ fn accessor(
     let setter = scope.root_nanbox_f64(set.map_or_else(undefined, |id| method(id, function_proto)));
     let descriptor = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
     let descriptor =
-        scope.root_nanbox_f64(boxed(descriptor.get_raw_mut_ptr::<crate::ObjectHeader>()));
+        scope.root_nanbox_f64(descriptor.with_const_ptr::<crate::ObjectHeader, _>(boxed));
     define(
         descriptor.get_nanbox_f64(),
         "get",
@@ -118,9 +118,11 @@ pub extern "C" fn perry_host_wasm_intrinsic_new_v2(
         let constructor = scope.root_raw_mut_ptr(crate::object::alloc_builtin_constructor(
             constructors::identity(kind as u8),
         ));
-        let raw = constructor.get_raw_mut_ptr::<crate::closure::ClosureHeader>();
-        crate::closure::closure_set_static_prototype(raw as usize, parent.get_nanbox_u64());
-        let constructor = scope.root_nanbox_f64(boxed(raw));
+        constructor.with_mut_ptr::<crate::closure::ClosureHeader, _>(|raw| {
+            crate::closure::closure_set_static_prototype(raw as usize, parent.get_nanbox_u64())
+        });
+        let constructor = scope
+            .root_nanbox_f64(constructor.with_const_ptr::<crate::closure::ClosureHeader, _>(boxed));
         define(
             constructor.get_nanbox_f64(),
             "name",
@@ -266,7 +268,7 @@ pub extern "C" fn perry_host_wasm_namespace_new_v2(
             .collect();
         let namespace = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
         let namespace =
-            scope.root_nanbox_f64(boxed(namespace.get_raw_mut_ptr::<crate::ObjectHeader>()));
+            scope.root_nanbox_f64(namespace.with_const_ptr::<crate::ObjectHeader, _>(boxed));
         crate::object::js_object_set_prototype_of(
             namespace.get_nanbox_f64(),
             object_proto.get_nanbox_f64(),
