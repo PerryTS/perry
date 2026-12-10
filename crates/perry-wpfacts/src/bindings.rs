@@ -610,9 +610,64 @@ fn const_length(m: &Model, nodes: &[NodeId]) -> Option<i64> {
     len
 }
 
+/// `PERRY_FACTS_WHY_INDEXED=1`: the [`sealed_owner`] condition token `t`
+/// fails, for the stderr diagnostic only.
+fn owner_refusal(m: &Model, t: u32) -> String {
+    let TokKind::Obj(tm, _) = m.toks[t as usize] else {
+        return "not an object token".into();
+    };
+    if let Some((k, r)) = m.hard.get(&t) {
+        return format!("hard {} {}", k.code(), m.reasons[*r as usize]);
+    }
+    if let Some(r) = m.escaped.get(&t) {
+        return format!("escaped {}", m.reasons[*r as usize]);
+    }
+    if let Some(n) = m.ta_birth_input.get(&tm) {
+        let src = &m.nodes[*n as usize];
+        if src.prim != crate::model::prim::NUM
+            || src.pts.to_sorted().into_iter().any(|v| v == TOP || !m.beside_values(v))
+        {
+            return format!("birth length not a Number (prim {:#x})", src.prim);
+        }
+    } else if !m.ta_min_len.contains_key(&tm) {
+        return "no birth length".into();
+    }
+    if m.tmpls.get(tm as usize).is_some_and(|t| t.named_writes) {
+        return "named writes".into();
+    }
+    if owner_metadata_written(m, tm) {
+        let sites: Vec<String> = m.any_writers.get(&tm).map_or_else(Vec::new, |w| {
+            w.ctor
+                .iter()
+                .chain(w.post.iter().map(|(s, _)| s))
+                .map(|s| {
+                    let k = m.stores[*s as usize].key_value.map(|n| {
+                        let n = &m.nodes[n as usize];
+                        format!("prim={:#x} top={}", n.prim, n.pts.contains_tok(TOP))
+                    });
+                    format!("store#{s} key={k:?}")
+                })
+                .collect()
+        });
+        return format!("any-key writers {sites:?}");
+    }
+    match m.ta_elem.get(&tm) {
+        None => "no element kind".into(),
+        Some(_) => "sealed".into(),
+    }
+}
+
 fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
     let m = &g.m;
     if nodes.iter().any(|&n| m.nodes[n as usize].prim != 0) {
+        if crate::derive::why_indexed() {
+            for t in tokens_of(m, nodes) {
+                if t != TOP && matches!(m.toks[t as usize], TokKind::Obj(tm, _) if m.ta_elem.contains_key(&tm)) {
+                    let prims: Vec<_> = nodes.iter().map(|&n| m.nodes[n as usize].prim).collect();
+                    eprintln!("WHY_INDEXED owner {} binding holds primitives {prims:x?}", m.tok_name(t));
+                }
+            }
+        }
         return None;
     }
     let mut out: Option<IndexedOwner> = None;
@@ -620,7 +675,14 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
         if t != TOP && m.beside_values(t) {
             continue;
         }
-        let (tm, kind) = sealed_owner(m, t)?;
+        let Some((tm, kind)) = sealed_owner(m, t) else {
+            if crate::derive::why_indexed()
+                && matches!(m.toks[t as usize], TokKind::Obj(tm, _) if m.ta_elem.contains_key(&tm))
+            {
+                eprintln!("WHY_INDEXED owner {} {}", m.tok_name(t), owner_refusal(m, t));
+            }
+            return None;
+        };
         let len = *m.ta_min_len.get(&tm).unwrap_or(&0);
         let exact_len = m.ta_exact_len.get(&tm).copied();
         let d = m.tmpls[tm as usize].display.clone();
