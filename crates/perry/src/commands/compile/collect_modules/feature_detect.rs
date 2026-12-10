@@ -15,6 +15,8 @@ mod regex_unicode;
 mod usage;
 
 #[cfg(test)]
+mod construct_only_tests;
+#[cfg(test)]
 mod pruning_tests;
 
 use super::crypto_ns::module_uses_global_crypto_namespace;
