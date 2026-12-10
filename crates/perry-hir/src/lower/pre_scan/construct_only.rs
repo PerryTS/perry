@@ -250,6 +250,10 @@ mod tests {
             // `valueOf` hands its receiver back.
             r#"const f = (new E()).valueOf()["constr" + "uctor"]; console.log(f());"#,
             r#"const f = (new E())?.valueOf()["constr" + "uctor"]; console.log(f());"#,
+            // ... also when the result is indexed after flowing elsewhere.
+            r#"const v = (new E()).valueOf(); const w = v; const f = w["constr" + "uctor"]; console.log(f());"#,
+            r#"const v = (new E())?.valueOf(); const f = v["constr" + "uctor"]; console.log(f());"#,
+            r#"const v = (new E()).valueOf().valueOf(); const f = v["constr" + "uctor"]; console.log(f());"#,
             // An object literal's prototype initializer.
             r#"const o = { __proto__: new E() }; const f = o["constr" + "uctor"]; console.log(f());"#,
             r#"const o = { "__proto__": new E() }; const f = o["constr" + "uctor"]; console.log(f());"#,
@@ -281,6 +285,21 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(30))
             .expect("nested Reflect.get scan finishes");
         assert_eq!(spans, 0);
+    }
+
+    /// A method call does not escape its receiver: with a `top` sink in the
+    /// module (`o[k]` on a parameter), an instance used only as a receiver,
+    /// whose call result no run-time key reads, keeps the fact.
+    #[test]
+    fn method_call_receiver_keeps_construct_only() {
+        const PICK: &str = r#"function pick(o, k) { return o[k]; } console.log(pick([], "x"));"#;
+        for tail in [
+            "const e = new E(); e.valueOf(); console.log(typeof e.toString());",
+            "const e = new E(); const v = e?.valueOf(); console.log(typeof v, v === e);",
+            r#"const e = new E(); console.log(typeof (e.valueOf())["x"]);"#,
+        ] {
+            assert_eq!(spans_for(&format!("{E} {PICK} {tail}")), 1, "{tail}");
+        }
     }
 
     /// Only the candidates a non-literal key can reach lose the fact.

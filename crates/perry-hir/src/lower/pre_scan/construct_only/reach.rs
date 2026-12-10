@@ -15,8 +15,10 @@
 //!
 //! - `top`: an unknown value -- a parameter, a call result, a global, a
 //!   property loaded from the heap. It may be any instance that *escaped*: an
-//!   instance handed to a call, stored into an object or property, returned,
-//!   thrown, yielded, exported, or used as a method receiver.
+//!   instance handed to a call as an argument, stored into an object or
+//!   property, returned, thrown, yielded or exported. A method call's value
+//!   is `top` joined with what its receiver is or holds, since the method
+//!   may hand the receiver back (`valueOf`).
 //! - `any`: may be any instance at all, escaped or not. That is `this` outside
 //!   a candidate's own body, which an implicit call (a getter, `valueOf`,
 //!   `then`, an iterator installed on `Object.prototype`) can bind to an
@@ -333,20 +335,17 @@ impl Flow<'_> {
                     }
                 }
             }
-            ast::Expr::Call(c) => {
-                match &c.callee {
-                    ast::Callee::Expr(callee) => self.eval_call(callee, &c.args),
-                    _ => c.visit_children_with(self),
+            ast::Expr::Call(c) => match &c.callee {
+                ast::Callee::Expr(callee) => self.eval_call(callee, &c.args),
+                _ => {
+                    c.visit_children_with(self);
+                    Vals::top()
                 }
-                Vals::top()
-            }
+            },
             ast::Expr::Member(m) => self.read_member(m),
             ast::Expr::OptChain(o) => match &*o.base {
                 ast::OptChainBase::Member(m) => self.read_member(m),
-                ast::OptChainBase::Call(c) => {
-                    self.eval_call(&c.callee, &c.args);
-                    Vals::top()
-                }
+                ast::OptChainBase::Call(c) => self.eval_call(&c.callee, &c.args),
             },
             ast::Expr::Seq(s) => {
                 let (last, rest) = s.exprs.split_last().expect("non-empty sequence");
@@ -449,17 +448,18 @@ impl Flow<'_> {
         }
     }
 
-    /// A call: every argument is evaluated once and escapes. A method's
-    /// receiver escapes too, since the method runs on it and may hand it
-    /// back (`valueOf` returns it). `Reflect.get(o, k)` with a non-literal
-    /// `k` is a sink on `o`.
-    fn eval_call(&mut self, callee: &ast::Expr, args: &[ast::ExprOrSpread]) {
+    /// A call's value: every argument is evaluated once and escapes. A
+    /// method's receiver does not escape; the method may hand it back
+    /// (`valueOf` returns it), so the value joins what the receiver is or
+    /// holds, and a non-literal key read from it is a sink on the receiver.
+    /// `Reflect.get(o, k)` with a non-literal `k` is a sink on `o`.
+    fn eval_call(&mut self, callee: &ast::Expr, args: &[ast::ExprOrSpread]) -> Vals {
         let Some(m) = method_of(callee) else {
             self.escape_expr(callee);
             for a in args {
                 self.escape_expr(&a.expr);
             }
-            return;
+            return Vals::top();
         };
         let recv = self.eval(&m.obj);
         let mut args = args.iter();
@@ -492,10 +492,10 @@ impl Flow<'_> {
             }
             self.escape(v);
         }
-        self.escape(recv);
         for a in args {
             self.escape_expr(&a.expr);
         }
+        part_of(&recv)
     }
 
     fn eval_assign(&mut self, a: &ast::AssignExpr) -> Vals {
