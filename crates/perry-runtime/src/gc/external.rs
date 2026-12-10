@@ -17,7 +17,7 @@ pub(crate) use array_growth::{host_array_growth_prepare, host_array_growth_trans
 #[path = "external_bytes.rs"]
 mod external_bytes;
 #[cfg(test)]
-#[path = "external_test_host.rs"]
+#[path = "external_host_for_tests.rs"]
 pub(crate) mod test_host;
 pub(crate) use external_bytes::host_note_external_bytes;
 #[cfg(test)]
@@ -326,7 +326,7 @@ pub(crate) fn host_allocate(size: usize, align: usize, birth: u8) -> Option<*mut
         // construction, withdrawn, or no Array exotic published) the per-array
         // guards must follow the creation realm's chain for holes.
         #[cfg(feature = "native-host-objects")]
-        if kind == GC_TYPE_ARRAY
+        if crate::gc_type_is_array!(kind)
             && !crate::object::builtin_proto_host::host_array_default_is_the_cell()
         {
             (*header)._reserved |= GC_ARRAY_CUSTOM_PROTO;

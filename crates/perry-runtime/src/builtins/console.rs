@@ -790,20 +790,22 @@ pub extern "C" fn js_console_time(label_ptr: *const StringHeader) {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     crate::snap_census::clock_input("clock.console_time", 0);
     let label = unsafe { label_from_str_ptr(label_ptr) };
-    CONSOLE_TIMERS.with(
+    // Warn after the borrow ends: the line can run a user
+    // `process.stderr.write`, which may call console.* again.
+    let existed = CONSOLE_TIMERS.with(
         #[inline(never)]
         |t| {
             let mut map = t.borrow_mut();
             let map = map.get_or_insert_with(HashMap::new);
-            if map.contains_key(&label) {
-                eprintln!(
-                    "Warning: Label '{}' already exists for console.time()",
-                    label
-                );
-            }
-            map.insert(label, start);
+            map.insert(label.clone(), start).is_some()
         },
     );
+    if existed {
+        eprintln!(
+            "Warning: Label '{}' already exists for console.time()",
+            label
+        );
+    }
 }
 
 fn console_type_error_for_symbol_label() -> ! {
@@ -1303,28 +1305,21 @@ pub extern "C" fn js_console_count_reset_value(label_value: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_time_end(label_ptr: *const StringHeader) {
     let label = unsafe { label_from_str_ptr(label_ptr) };
-    CONSOLE_TIMERS.with(
+    // Print after the borrow ends: the line can run a user
+    // `process.stdout.write`, which may call console.* again.
+    let start = CONSOLE_TIMERS.with(
         #[inline(never)]
-        |t| {
-            let mut map = t.borrow_mut();
-            match map.as_mut().and_then(|map| map.remove(&label)) {
-                Some(start) => println!("{}: {}", label, format_elapsed(start.elapsed())),
-                None => eprintln!("Warning: No such label '{}' for console.timeEnd()", label),
-            }
-        },
+        |t| t.borrow_mut().as_mut().and_then(|map| map.remove(&label)),
     );
+    match start {
+        Some(start) => println!("{}: {}", label, format_elapsed(start.elapsed())),
+        None => eprintln!("Warning: No such label '{}' for console.timeEnd()", label),
+    }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_time_log(label_ptr: *const StringHeader) {
-    let label = unsafe { label_from_str_ptr(label_ptr) };
-    CONSOLE_TIMERS.with(|t| {
-        let map = t.borrow();
-        match map.as_ref().and_then(|map| map.get(&label)) {
-            Some(start) => println!("{}: {}", label, format_elapsed(start.elapsed())),
-            None => eprintln!("Warning: No such label '{}' for console.timeLog()", label),
-        }
-    });
+    console_time_log(unsafe { label_from_str_ptr(label_ptr) }, std::ptr::null());
 }
 
 #[unsafe(no_mangle)]
@@ -1333,25 +1328,27 @@ pub extern "C" fn js_console_time_log_spread(
     args_arr: *const crate::array::ArrayHeader,
 ) {
     let label_ptr = console_label_from_value(label_value);
-    let label = unsafe { label_from_str_ptr(label_ptr) };
-    CONSOLE_TIMERS.with(|t| {
-        let map = t.borrow();
-        match map.as_ref().and_then(|map| map.get(&label)) {
-            Some(start) => {
-                let mut line = format!("{}: {}", label, format_elapsed(start.elapsed()));
-                if !args_arr.is_null() {
-                    let formatted = js_util_format(args_arr);
-                    let extra = jsvalue_string_content(formatted).unwrap_or_default();
-                    if !extra.is_empty() {
-                        line.push(' ');
-                        line.push_str(&extra);
-                    }
+    console_time_log(unsafe { label_from_str_ptr(label_ptr) }, args_arr);
+}
+
+fn console_time_log(label: String, args_arr: *const crate::array::ArrayHeader) {
+    let start =
+        CONSOLE_TIMERS.with(|t| t.borrow().as_ref().and_then(|map| map.get(&label).copied()));
+    match start {
+        Some(start) => {
+            let mut line = format!("{}: {}", label, format_elapsed(start.elapsed()));
+            if !args_arr.is_null() {
+                let formatted = js_util_format(args_arr);
+                let extra = jsvalue_string_content(formatted).unwrap_or_default();
+                if !extra.is_empty() {
+                    line.push(' ');
+                    line.push_str(&extra);
                 }
-                println!("{}", line);
             }
-            None => eprintln!("Warning: No such label '{}' for console.timeLog()", label),
+            println!("{}", line);
         }
-    });
+        None => eprintln!("Warning: No such label '{}' for console.timeLog()", label),
+    }
 }
 
 // === console.count / countReset ===
@@ -1359,15 +1356,16 @@ pub extern "C" fn js_console_time_log_spread(
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_count(label_ptr: *const StringHeader) {
     let label = unsafe { label_from_str_ptr(label_ptr) };
-    CONSOLE_COUNTERS.with(|c| {
+    let count = CONSOLE_COUNTERS.with(|c| {
         let mut map = c.borrow_mut();
         let entry = map
             .get_or_insert_with(HashMap::new)
             .entry(label.clone())
             .or_insert(0);
         *entry += 1;
-        println!("{}: {}", label, *entry);
+        *entry
     });
+    println!("{}: {}", label, count);
 }
 
 #[unsafe(no_mangle)]
@@ -1377,15 +1375,13 @@ pub extern "C" fn js_console_count_reset(label_ptr: *const StringHeader) {
         warn_console_count_missing(&label);
         return;
     }
-    CONSOLE_COUNTERS.with(
+    let removed = CONSOLE_COUNTERS.with(
         #[inline(never)]
-        |c| {
-            let mut map = c.borrow_mut();
-            if map.as_mut().and_then(|map| map.remove(&label)).is_none() {
-                warn_console_count_missing(&label);
-            }
-        },
+        |c| c.borrow_mut().as_mut().and_then(|map| map.remove(&label)),
     );
+    if removed.is_none() {
+        warn_console_count_missing(&label);
+    }
 }
 
 // === console.group / groupEnd / groupCollapsed ===

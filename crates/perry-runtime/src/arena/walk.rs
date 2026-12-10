@@ -55,7 +55,6 @@ pub(crate) struct ArenaObjectCursorBuilder {
     region_bases: [usize; ARENA_CURSOR_REGION_COUNT],
     region: usize,
     block_pos: usize,
-    inspected_blocks: usize,
 }
 
 const ARENA_CURSOR_REGION_COUNT: usize = 5;
@@ -76,7 +75,6 @@ impl ArenaObjectCursorBuilder {
             region_bases: [0; ARENA_CURSOR_REGION_COUNT],
             region: 0,
             block_pos: 0,
-            inspected_blocks: 0,
         }
     }
 
@@ -94,7 +92,6 @@ impl ArenaObjectCursorBuilder {
             let block_idx = self.region_bases[region] + block_pos;
 
             self.block_pos += 1;
-            self.inspected_blocks = self.inspected_blocks.saturating_add(1);
             *remaining -= 1;
 
             if let Some(block) = snapshot_cursor_block(region, block_pos, block_idx) {
@@ -165,11 +162,6 @@ impl ArenaObjectCursorBuilder {
                 std::mem::take(&mut self.address_blocks).into_values(),
             ),
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn inspected_blocks(&self) -> usize {
-        self.inspected_blocks
     }
 }
 

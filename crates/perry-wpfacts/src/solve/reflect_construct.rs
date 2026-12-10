@@ -141,6 +141,7 @@ impl Model {
                     site: c.site,
                     region: self.calls[call as usize].region,
                     fwd_of: None,
+                    top_recv: false,
                 },
             ) else {
                 return;
@@ -231,7 +232,9 @@ impl Model {
             TokKind::Func(f, _) if newtfn_on() && !self.foreign_ctor.contains_key(&f) => {
                 let tm = self.fn_inst_template(f);
                 let ctx = self.birth_ctx(call);
-                self.site_tok(tm, ctx)
+                let inst = self.site_tok(tm, ctx);
+                self.fn_inst_proto_from(new_target, inst);
+                inst
             }
             // Another unit's function or an unknown new target need not
             // select a registered layout. Its result and the body's this

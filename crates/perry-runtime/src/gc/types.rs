@@ -1426,7 +1426,7 @@ pub(crate) fn gc_type_large_object_policy(obj_type: u8) -> GcLargeObjectPolicy {
     })
 }
 
-// #854: part of GC type-metadata verification contract (exercised by gc/tests)
+#[cfg(test)]
 #[inline]
 pub(crate) fn gc_type_is_pointer_free(obj_type: u8) -> bool {
     gc_type_info(obj_type).is_none_or(|info| info.pointer_free)

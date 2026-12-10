@@ -1020,6 +1020,7 @@ impl JsEmitter {
             Expr::ObjectRest {
                 object,
                 exclude_keys,
+                computed_keys,
             } => {
                 self.output.push_str("(({");
                 for (i, key) in exclude_keys.iter().enumerate() {
@@ -1038,6 +1039,14 @@ impl JsEmitter {
                     }
                     self.output.push_str(key);
                     self.output.push_str(": _");
+                }
+                for (i, key) in computed_keys.iter().enumerate() {
+                    if i > 0 || !exclude_keys.is_empty() {
+                        self.output.push_str(", ");
+                    }
+                    self.output.push('[');
+                    self.emit_expr(key);
+                    self.output.push_str(&format!("]: _computed{i}"));
                 }
                 self.output.push_str(", ...__rest} = ");
                 self.emit_expr(object);

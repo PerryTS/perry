@@ -63,8 +63,8 @@ pub type NapiAsyncCleanupHookHandle = *mut c_void;
 
 pub const NAPI_AUTO_LENGTH: usize = usize::MAX;
 /// Highest Node-API version the host implements, and what `napi_get_version`
-/// reports: Node 26's `NODE_API_SUPPORTED_VERSION_MAX` (#10456).
-pub const NAPI_VERSION: u32 = 10;
+/// and `process.versions.napi` report (#10456): `perry_abi::node_release`.
+pub const NAPI_VERSION: u32 = perry_abi::node_release::NAPI_VERSION;
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -469,16 +469,21 @@ mod env_storage {
             cell.value_addr()
         })
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<Value> = crate::tls_hot::HotKey::new(
-        crate::tls_hot::SlotId::named(concat!(
+    /// This key's resolver: the hook slot the installer fills.
+    pub(super) enum Resolve {}
+    impl crate::tls_hot::HotResolve for Resolve {
+        fn resolve(idx: u32) -> Result<*mut u8, crate::tls_hot::AccessError> {
+            crate::native_finalizer_hook::resolve_env_storage(idx)
+        }
+    }
+    pub(super) static KEY: crate::tls_hot::HotKey<Value, Resolve> =
+        crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
             module_path!(),
             "::NODE_API_ENV@",
             line!(),
             ":",
             column!()
-        )),
-        crate::native_finalizer_hook::resolve_env_storage,
-    );
+        )));
 }
 use env_storage::KEY as NODE_API_ENV;
 

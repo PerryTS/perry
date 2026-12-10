@@ -169,8 +169,7 @@ mod tests {
     static LITERAL: Literal = Literal {
         gc: GcHeader {
             obj_type: crate::gc::GC_TYPE_STRING,
-            gc_flags: crate::gc::GC_FLAG_MARKED
-                | crate::gc::GC_FLAG_PINNED
+            gc_flags: crate::value::addr_class::realm::IMAGE_CELL_FLAGS
                 | crate::gc::GC_FLAG_INTERNED,
             _reserved: STRING_IMAGE_MARKER,
             size: image_string_gc_size(15) as u32,
@@ -186,7 +185,9 @@ mod tests {
         hash: crate::object::runtime_layouts::atom_hash(TEXT),
     };
 
-    /// The literal's key record (`string_pool/image.rs` `key_record`).
+    /// The literal's key record (`string_pool/image.rs` `key_record`); the
+    /// pointer is read through the `perry_keys` section, never by name.
+    #[allow(dead_code)]
     struct KeyRecord(*const StringHeader);
     // SAFETY: an immutable pointer to an immutable image string.
     unsafe impl Sync for KeyRecord {}

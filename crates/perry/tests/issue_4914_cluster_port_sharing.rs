@@ -26,49 +26,10 @@
 //! (the `listen(0)` shared-ephemeral-port round-trip itself is #4962).
 
 #[cfg(all(unix, not(target_os = "macos")))]
-use std::path::PathBuf;
+#[path = "support/program.rs"]
+mod program;
 #[cfg(all(unix, not(target_os = "macos")))]
-use std::process::Command;
-
-#[cfg(all(unix, not(target_os = "macos")))]
-fn perry_bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_perry"))
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-fn compile_and_run(dir: &std::path::Path, source: &str) -> String {
-    let entry = dir.join("main.ts");
-    let output = dir.join("main_bin");
-    std::fs::write(&entry, source).expect("write entry");
-
-    let compile = Command::new(perry_bin())
-        .current_dir(dir)
-        .arg("compile")
-        .arg(&entry)
-        .arg("-o")
-        .arg(&output)
-        .output()
-        .expect("run perry compile");
-    assert!(
-        compile.status.success(),
-        "perry compile failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&compile.stdout),
-        String::from_utf8_lossy(&compile.stderr)
-    );
-
-    let run = Command::new(&output)
-        .current_dir(dir)
-        .output()
-        .expect("run compiled binary");
-    assert!(
-        run.status.success(),
-        "compiled binary failed\nstatus: {:?}\nstdout:\n{}\nstderr:\n{}",
-        run.status,
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    String::from_utf8_lossy(&run.stdout).into_owned()
-}
+use program::compile_and_run;
 
 // Ignored in CI: this drives real OS-level cluster machinery — `fork()`,
 // SO_REUSEPORT dual-binds, and a `'listening'` IPC round-trip — which is

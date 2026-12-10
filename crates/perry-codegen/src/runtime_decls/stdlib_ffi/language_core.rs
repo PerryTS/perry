@@ -135,12 +135,22 @@ pub(crate) fn declare_core(module: &mut LlModule) {
     // to I64 in the integer register class) so call sites can pass an alloca
     // directly. See `try_lower_closure_call_fallthrough` (#3527).
     module.declare_function("js_closure_call_array", DOUBLE, &[I64, I64, PTR, I64]);
+    module.declare_function(
+        "js_closure_call_array_text",
+        DOUBLE,
+        &[I64, I64, PTR, I64, PTR],
+    );
     // V8's callback trampoline (`func(env, args, len)`): its address only.
     module.declare_function("js_closure_v8_callback", DOUBLE, &[I64, PTR, I64]);
     module.declare_function(
         "js_closure_call_apply_with_spread",
         DOUBLE,
         &[DOUBLE, I64, PTR, I64, I64],
+    );
+    module.declare_function(
+        "js_closure_call_apply_with_spread_text",
+        DOUBLE,
+        &[DOUBLE, I64, PTR, I64, I64, PTR],
     );
     module.declare_function("js_create_callback", DOUBLE, &[I64, I64, I64]);
 
@@ -210,7 +220,6 @@ pub(crate) fn declare_core(module: &mut LlModule) {
     module.declare_function("js_fetch_stream_poll", I64, &[DOUBLE]);
     module.declare_function("js_fetch_stream_start", DOUBLE, &[I64, I64, I64, I64]);
     module.declare_function("js_fetch_stream_status", DOUBLE, &[DOUBLE]);
-    module.declare_function("js_fetch_text", I64, &[I64]);
     module.declare_function("js_fetch_with_options", I64, &[I64, I64, I64, I64]);
     // Stashes the `fetch(url, { signal })` AbortSignal for the next
     // `js_fetch_with_options` so the request can be aborted.

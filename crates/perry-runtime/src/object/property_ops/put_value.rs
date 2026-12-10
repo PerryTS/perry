@@ -439,7 +439,7 @@ fn getter_only_accessor_owner_name(receiver: f64, key: &str) -> Option<String> {
 /// The `name` of the function a receiver's chain holds as its data
 /// `constructor`, as node names a built-in instance (`#<Collator>`). Never runs
 /// an accessor.
-fn inherited_constructor_name(receiver: f64) -> Option<String> {
+pub(crate) fn inherited_constructor_name(receiver: f64) -> Option<String> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
     if chain_may_run_user_code(receiver.get_nanbox_f64(), "constructor") {

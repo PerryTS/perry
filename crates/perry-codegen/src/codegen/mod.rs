@@ -62,6 +62,7 @@ mod artifact_context;
 mod artifact_display_names;
 mod artifact_source_text;
 mod artifacts;
+mod body_kinds;
 pub(crate) mod boxed_locals;
 pub(crate) mod cjs_exports;
 mod class_artifacts;
@@ -221,10 +222,10 @@ pub(crate) use helpers::{
 };
 pub use helpers::{resolve_target_triple, target_os_of, TARGET_NAMES};
 pub use opts::{
-    namespace_member_class_key, namespace_member_func_key, namespace_member_var_key, AppMetadata,
-    CompileOptions, ExportedObjectLiteralCapability, FpContractMode, ImportedClass,
-    ImportedObjectLiteral, ImportedObjectLiteralMethod, NamespaceEntry, NamespaceEntryKind,
-    ObjectLiteralMethodCandidate,
+    is_nextjs_runtime_module, namespace_member_class_key, namespace_member_func_key,
+    namespace_member_var_key, AppMetadata, CompileOptions, ExportedObjectLiteralCapability,
+    FpContractMode, ImportedClass, ImportedObjectLiteral, ImportedObjectLiteralMethod,
+    NamespaceEntry, NamespaceEntryKind, ObjectLiteralMethodCandidate,
 };
 pub(crate) use opts::{CrossModuleCtx, ImportedCtor};
 pub(crate) use param_guard::scalar_descriptor_rep;
@@ -1421,6 +1422,7 @@ fn lower_module(
         module_deferred_init_deps: opts.module_deferred_init_deps.clone(),
         module_deferred_readiness: opts.module_deferred_readiness.clone(),
         program_has_tla: opts.program_has_tla,
+        program_may_register_loader_hooks: opts.program_may_register_loader_hooks,
         module_graph_has_tla: opts.module_graph_has_tla,
         is_dynamic_import_target: opts.is_dynamic_import_target,
         namespace_adopts_cjs_exports: opts.namespace_adopts_cjs_exports,
@@ -1482,6 +1484,9 @@ fn lower_module(
         func_signatures,
         func_synthetic_arguments,
     } = func_registry::build_func_registry(hir, &module_prefix);
+    // Every body's kind bits before the first body compiles: a closure's
+    // birth sizes its own slots from them (`body_kinds`).
+    body_kinds::note_body_kinds(&llmod, hir, &module_prefix, &func_names, &closures);
 
     progress.checkpoint("class dispatch and representation analysis");
 

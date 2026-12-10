@@ -11,7 +11,7 @@ pub(super) use unborn::Past;
 #[path = "class_store_tests.rs"]
 mod class_store_tests;
 
-/// The own-key store [`bag_own`]'s one tail reads, once the
+/// The own-key store [`super::bag_record_own`]'s one tail reads, once the
 /// receiver kind named it: an array's named bag, or a function's store as
 /// `closure::props::own_store_in` hands it over (also to [`exotic_get`]).
 /// Only this module opens it.
@@ -28,7 +28,7 @@ impl OwnStore {
 }
 
 /// The own key `key_bits` (hash `hash`) of function `closure`, read from its
-/// bag by the ordinary own arm ([`bag_own`]), the arm an exotic receiver's
+/// bag by the ordinary own arm ([`super::bag_record_own`]), the arm an exotic receiver's
 /// read takes first. A bag record whose probe word is not derived yet is
 /// derived here, as [`probe_word`] does for any ordinary read.
 ///
@@ -445,6 +445,22 @@ pub(super) unsafe fn own_family_closure(
     if !crate::closure::shape::is_own_family_word((*obj).parent_class_id) {
         return None;
     }
+    own_family_closure_on_word(obj)
+}
+
+/// [`own_family_closure`] for `obj` whose word the caller found to be an
+/// own family word ([`crate::closure::shape::is_own_family_word`]).
+///
+/// # Safety
+/// `obj` is a live heap payload above the handle floor, on an own family
+/// word.
+#[inline(always)]
+unsafe fn own_family_closure_on_word(
+    obj: *const ObjectHeader,
+) -> Option<*const crate::closure::ClosureHeader> {
+    debug_assert!(crate::closure::shape::is_own_family_word(
+        (*obj).parent_class_id
+    ));
     let header = crate::gc::header_from_trusted_user_ptr(obj.cast());
     if (*header).obj_type != crate::gc::GC_TYPE_CLOSURE
         || (*header).gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
@@ -840,6 +856,42 @@ pub(super) unsafe fn builtin_next(
     }
 }
 
+/// [`exotic_get`] for a receiver whose bag proved key `hash` absent: a
+/// built-in function object ([`builtin_store_closure`]) holds every own key
+/// in that bag, its store (ECMA-262 clause 18: `length`, `name`, a
+/// constructor's `prototype`, its statics), so the read continues at its
+/// [[Prototype]] ([`builtin_next`]), as the built-in walk of `in` does. A
+/// `prototype` the store alone cannot rule out
+/// ([`builtin_prototype_undecided`]) and every other receiver take the
+/// complete exotic read.
+///
+/// # Safety
+/// `obj` is a live heap payload above the handle floor whose bag missed.
+#[cold]
+#[inline(never)]
+pub(super) unsafe fn builtin_get_past_store<const ABSENT: bool>(
+    dir: *const u8,
+    obj: *const ObjectHeader,
+    key_bits: u64,
+    hash: u64,
+) -> f64 {
+    let v = match builtin_store_closure(obj) {
+        Some(c) if !builtin_prototype_undecided(c, hash) => {
+            match builtin_next(dir, c, key_bits, hash) {
+                Some(unborn::Past::At(p)) => exotic_chain::<ABSENT>(dir, p, key_bits, hash),
+                Some(unborn::Past::End) => super::inherited::chain_absent::<ABSENT>(),
+                None => hole(),
+            }
+        }
+        _ => exotic_get::<ABSENT, false>(dir, obj, key_bits, hash),
+    };
+    if ABSENT {
+        super::verify::answer(obj as usize, key_bits, v)
+    } else {
+        v
+    }
+}
+
 /// `c`, a class function object (its info is the class constructor info),
 /// as the receiver of the class store presence arm: a compiled class whose
 /// mint finished. Its sticky class word says "ask the object", and the
@@ -1016,6 +1068,151 @@ unsafe fn family_own(
     }
 }
 
+/// [`computed::own_slot_holds`]'s [`computed::OwnSlot::NoRecord`] answered
+/// for `obj`, whose word names no ordinary record and is an own family word:
+/// a function object whose family record is its whole own shape
+/// ([`own_family_closure`]) holds exactly the record's keys (`length`,
+/// `name`, a constructing family's `prototype`, made or not), so a resolved
+/// key `key` (an atom or symbol, hash `hash`) the list holds is present and
+/// any other is absent ([`list_position`], the record's index). A GC leaf:
+/// the record's probe word read as it is (never derived); a record not yet
+/// derived, declined, checked or unkeyed is
+/// [`computed::Presence::Unknown`], as is any other receiver on the word.
+///
+/// # Safety
+/// `obj` is a live heap payload above the handle floor, on an own family
+/// word; `dir` is this agent's shape directory or the empty one.
+#[inline(always)]
+pub(super) unsafe fn family_own_presence(
+    dir: *const u8,
+    obj: *const ObjectHeader,
+    key: u64,
+    hash: u64,
+) -> super::computed::Presence {
+    use super::computed::Presence;
+    let Some(c) = own_family_closure_on_word(obj) else {
+        return Presence::Unknown;
+    };
+    let r = family_record_of(dir, (*c).shape_id);
+    if r.is_null() {
+        return Presence::Unknown;
+    }
+    let probe = (*r).probe;
+    if probe & (PROBE_READY | PROBE_ATOMS | PROBE_DECLINE | PROBE_CHECKED)
+        != PROBE_READY | PROBE_ATOMS
+        || (*r).logical_key_count == 0
+    {
+        return Presence::Unknown;
+    }
+    match family_list_position(r, probe, key, hash) {
+        Some(_) => Presence::Present,
+        None => Presence::Absent,
+    }
+}
+
+/// The named read of key `key_bits` (hash `hash`) of bagless compiled-body
+/// closure `c` (not forwarded): [`family_get`] out of line, one tail call
+/// from the frame-free front (`bag_first_get`), so no other receiver
+/// carries its frame. Its word is the authority: a bagless compiled body
+/// sits on a compiled family row (its record) or, linked off it, on a
+/// described word outside the family rows (no record: past the bag); the
+/// dictionary row always has a bag, and bound and class cells carry no
+/// compiled body. `prototype` is its slot (the hole: not
+/// made yet, the site's slow operation makes it); `length` and `name` read
+/// their info out of line ([`family_info_get`]); a key the record does not
+/// list continues at the record's [[Prototype]] ([`family_chain_get`]); a
+/// record not derived yet, declined or unkeyed leaves the read to the exotic continuation
+/// (`array_named_get_past_bag`), as before. Each answer passes the verify
+/// hook.
+///
+/// # Safety
+/// `c` is a live, bagless compiled-body closure cell, not forwarded;
+/// `dir` is this agent's shape directory.
+#[inline(never)]
+pub(super) unsafe fn family_leaf_get<const ABSENT: bool>(
+    dir: *const u8,
+    c: *const crate::closure::ClosureHeader,
+    key_bits: u64,
+    hash: u64,
+) -> f64 {
+    let r = family_record_of(dir, (*c).shape_id);
+    // The record's probe word as it is (never derived here): a record not
+    // named, not derived yet, declined or unkeyed leaves the read to the
+    // continuation.
+    if r.is_null() {
+        return super::array_named_get_past_bag::<ABSENT>(dir, c.cast(), key_bits, hash);
+    }
+    let probe = (*r).probe;
+    if probe & (PROBE_READY | PROBE_ATOMS | PROBE_DECLINE) != PROBE_READY | PROBE_ATOMS
+        || (*r).logical_key_count == 0
+    {
+        return super::array_named_get_past_bag::<ABSENT>(dir, c.cast(), key_bits, hash);
+    }
+    match family_list_position(r, probe, key_bits, hash) {
+        Some(crate::closure::shape::FAMILY_PROTOTYPE_POS) => {
+            family_prototype_get::<ABSENT>(c, key_bits)
+        }
+        Some(pos) => family_info_get::<ABSENT>(c, key_bits, pos),
+        None => family_chain_get::<ABSENT>(dir, r, c, key_bits, hash),
+    }
+}
+
+/// [`family_leaf_get`]'s `prototype`: its slot (the hole: not made yet, the
+/// site's slow operation makes it). Out of line, so the leaf keeps no
+/// frame: every arm of the leaf is a tail call.
+#[inline(never)]
+unsafe fn family_prototype_get<const ABSENT: bool>(
+    c: *const crate::closure::ClosureHeader,
+    key_bits: u64,
+) -> f64 {
+    let v = crate::closure::props::prototype_slot_value(c as usize).unwrap_or_else(hole);
+    if ABSENT {
+        verify::answer(c as usize, key_bits, v)
+    } else {
+        v
+    }
+}
+
+/// [`family_leaf_get`]'s `length` or `name` (position `pos`): the info's
+/// value ([`compiled_family_value`]).
+#[cold]
+#[inline(never)]
+unsafe fn family_info_get<const ABSENT: bool>(
+    c: *const crate::closure::ClosureHeader,
+    key_bits: u64,
+    pos: u32,
+) -> f64 {
+    let v = compiled_family_value(c, pos);
+    if ABSENT {
+        verify::answer(c as usize, key_bits, v)
+    } else {
+        v
+    }
+}
+
+/// [`family_leaf_get`] for a key family record `r` does not list: the read
+/// continues at the record's [[Prototype]], born ([`exotic_chain`]) or not
+/// yet ([`unborn::read`]), as [`family_get`]'s.
+#[cold]
+#[inline(never)]
+unsafe fn family_chain_get<const ABSENT: bool>(
+    dir: *const u8,
+    r: *mut ShapeRecord,
+    c: *const crate::closure::ClosureHeader,
+    key_bits: u64,
+    hash: u64,
+) -> f64 {
+    let v = match intrinsic_prototype(dir, (*r).proto_id) {
+        Some(p) => exotic_chain::<ABSENT>(dir, p, key_bits, hash),
+        None => unborn::read::<ABSENT>(dir, (*r).proto_id, key_bits, hash),
+    };
+    if ABSENT {
+        verify::answer(c as usize, key_bits, v)
+    } else {
+        v
+    }
+}
+
 /// The position of own key `key_bits` (hash `hash`) in family record `r`
 /// (null: not on a family word) of a bag-less plain function: `Ok((pos,
 /// load))` an own key (its entry is an [`INFO_ENTRY`], [`family_hit`]),
@@ -1036,10 +1233,50 @@ unsafe fn family_position(
     if pw & (PROBE_READY | PROBE_DECLINE | PROBE_ATOMS) != PROBE_READY | PROBE_ATOMS {
         return Err(false);
     }
-    match list_position(r, pw, key_bits, hash) {
-        // An unkeyed record (no key list) proves nothing.
-        Err(true) if (*r).logical_key_count == 0 => Err(false),
-        found => found,
+    // An unkeyed record (no key list) proves nothing.
+    if (*r).logical_key_count == 0 {
+        return Err(false);
+    }
+    match family_list_position(r, pw, key_bits, hash) {
+        Some(pos) => Ok((pos, NO_LOAD)),
+        None => Err(true),
+    }
+}
+
+/// The position of key `key_bits` (hash `hash`) in keyed family record `r`
+/// (`pw` its ready probe word with `PROBE_ATOMS`), or `None`: the key is no
+/// own key. A function-layout record is always indexed and lists only
+/// runtime atoms under their own words (`derive_word` asserts it), so an
+/// entry is its position and the index word at that position is the key
+/// (`derive_word` writes it): no text or alias arm and no read of the key
+/// list, as [`list_position`] needs for an ordinary list.
+///
+/// # Safety
+/// `r` is a function-layout record with `logical_key_count > 0` and `pw`
+/// ready, atoms-only and not declined.
+#[inline(always)]
+pub(super) unsafe fn family_list_position(
+    r: *const ShapeRecord,
+    pw: u64,
+    key_bits: u64,
+    hash: u64,
+) -> Option<u32> {
+    let table = (pw & !PROBE_FLAGS) as *const KeyIndex;
+    debug_assert!(!table.is_null() && (*r).object_kind().is_function_layout());
+    let mask = (*table).mask as usize;
+    let slots = KeyIndex::buckets(table);
+    let mut b = hash as usize & mask;
+    loop {
+        let e = *slots.add(b);
+        if e == u32::MAX {
+            return None;
+        }
+        debug_assert!(e & (TEXT_ENTRY | ALIAS_ENTRY) == 0);
+        let i = e & POS_BITS;
+        if KeyIndex::word(table, i) == key_bits {
+            return Some(i);
+        }
+        b = (b + 1) & mask;
     }
 }
 

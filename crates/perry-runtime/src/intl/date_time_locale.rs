@@ -87,7 +87,7 @@ pub(super) fn resolve_date_time_locale(
     let opt_calendar = calendar_option.and_then(supported_calendar);
     let calendar = opt_calendar
         .or_else(|| ext_calendar.clone())
-        .unwrap_or_else(|| "gregory".to_string());
+        .unwrap_or_else(|| default_calendar(requested).to_string());
 
     let ext_numbering = unicode_extension_keyword(requested, "nu")
         .map(|value| value.to_ascii_lowercase())
@@ -174,4 +174,14 @@ mod tests {
         assert_eq!(hour12.locale, "en");
         assert_eq!(hour12.hour_cycle, None);
     }
+}
+
+/// The calendar a locale formats in without a `ca` keyword (`th` buddhist).
+fn default_calendar(requested: &str) -> &'static str {
+    #[cfg(feature = "intl-datetime")]
+    if let Some(calendar) = super::icu_dtf::default_calendar(&base_locale(requested)) {
+        return calendar;
+    }
+    let _ = requested;
+    "gregory"
 }

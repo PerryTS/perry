@@ -77,6 +77,7 @@ pub(crate) fn lower_new_non_ident(
                 args,
                 byte_offset: new_byte_offset,
                 byte_end: 0,
+                callee_text: None,
             });
         }
 
@@ -256,5 +257,6 @@ pub(crate) fn lower_new_non_ident(
         callee,
         args,
         byte_offset: new_byte_offset,
+        callee_text: None,
     })
 }

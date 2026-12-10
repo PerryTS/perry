@@ -69,7 +69,7 @@ use crate::types::{DOUBLE, I32, I64, I8};
 use super::{typed_feedback_emission_enabled, FnCtx};
 
 /// `perry_abi::GC_FLAG_FORWARDED` in the header word's second byte.
-const FORWARDED_I32: &str = "32768";
+pub(crate) const FORWARDED_I32: &str = "32768";
 
 /// A read the facts prove (module docs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,15 +115,24 @@ pub(crate) struct RepRead {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Receiver {
     Local(u32),
-    /// A field read (`FieldProof::array`).
-    Field,
+    /// A field read (`FieldProof::array`), with the holder and the proven
+    /// data slot a forwarded read heals (`heal_holder`), when the field may
+    /// hold a moved Array and the facts prove a store to it.
+    Field(Option<(FieldHolder, u32)>),
+}
+
+/// The object a field receiver `h.f` reads from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FieldHolder {
+    This,
+    Local(u32),
 }
 
 impl Receiver {
     pub(crate) fn label(self) -> String {
         match self {
             Receiver::Local(id) => format!("local {id}"),
-            Receiver::Field => "a field read".to_string(),
+            Receiver::Field(_) => "a field read".to_string(),
         }
     }
 }
@@ -209,7 +218,7 @@ pub(crate) fn rep_read(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> O
 /// THE query for a receiver expression's `Arr` representation
 /// (DESIGN-p4l1 §4.2): a local, parameter or module const
 /// (`BindingFacts::rep`), or a field read (`FieldProof::array`).
-fn receiver_rep(ctx: &FnCtx<'_>, object: &Expr) -> Option<(FactsArrRep, Receiver)> {
+pub(crate) fn receiver_rep(ctx: &FnCtx<'_>, object: &Expr) -> Option<(FactsArrRep, Receiver)> {
     match object {
         Expr::LocalGet(id) => {
             // A local the codegen keeps in scalar slots holds no array
@@ -234,10 +243,45 @@ fn receiver_rep(ctx: &FnCtx<'_>, object: &Expr) -> Option<(FactsArrRep, Receiver
                 return None;
             }
             let rep = crate::expr::wpfacts_access::field_array(ctx, holder, property)?;
-            Some((rep, Receiver::Field))
+            let home = if rep.unmoved() {
+                None
+            } else {
+                field_home(ctx, holder, property)
+            };
+            Some((rep, Receiver::Field(home)))
         }
         _ => None,
     }
+}
+
+/// R-HEAL-HOLDER: the proven data slot of `holder.property` a forwarded read
+/// may heal: the holder is `this` or a binding, the facts prove a store to
+/// the key in every class of the holder (a data field of the class set, no
+/// accessor, no non-writable key), and every class keeps it at one slot.
+fn field_home(ctx: &FnCtx<'_>, holder: &Expr, property: &str) -> Option<(FieldHolder, u32)> {
+    let which = match holder {
+        Expr::This => FieldHolder::This,
+        Expr::LocalGet(id) => FieldHolder::Local(*id),
+        _ => return None,
+    };
+    let proof = crate::expr::wpfacts_access::prove(
+        ctx,
+        holder,
+        property,
+        crate::expr::wpfacts_access::Access::Set,
+    )?;
+    if proof.guarded()
+        || !proof.agrees()
+        || proof.any_f64_lane
+        || proof.array.is_none()
+        || proof
+            .class_names
+            .iter()
+            .any(|class| crate::expr::property_set::class_key_attributed(ctx, class, property))
+    {
+        return None;
+    }
+    Some((which, proof.slot))
 }
 
 /// Do the facts give the receiver expression an `Arr` representation, i.e.
@@ -254,6 +298,8 @@ pub(crate) fn receiver_is_proven_array(ctx: &FnCtx<'_>, object: &Expr) -> bool {
 /// (the `arep` reads' test); a forwarded header takes the exact generic
 /// read, whose result is that same integer, so both arms meet as an `i32`
 /// and the value is one `uitofp`: a loop bound compares as an integer.
+/// A forwarded local or parameter is healed on that arm (`heal`): it reads
+/// the live head's length and keeps the head, so the next read is live.
 /// `None` when the facts do not give `Arr` (or in check mode, where the
 /// generic read stays).
 pub(crate) fn lower_length(ctx: &mut FnCtx<'_>, object: &Expr) -> anyhow::Result<Option<String>> {
@@ -292,18 +338,40 @@ pub(crate) fn lower_length(ctx: &mut FnCtx<'_>, object: &Expr) -> anyhow::Result
     let fast_end = ctx.block().label.clone();
     ctx.block().br(&merge_l);
     ctx.current_block = cold_idx;
+    let mut incoming = vec![(fast, fast_end)];
+    if let Some(home) = crate::expr::heal_holder::home(ctx, receiver) {
+        // R-HEAL-HOLDER: the holder still names the stub its Array left
+        // when it grew. Its own length is the live head's (an Array's
+        // `length` is an own data property), and the holder takes the live
+        // head.
+        let head = crate::expr::heal_holder::heal(ctx, &home, &handle)?;
+        let live = ctx.block().icmp_ne(I64, &head, "0");
+        let healed_idx = ctx.new_block("alen.healed");
+        let generic_idx = ctx.new_block("alen.generic");
+        let healed_l = ctx.block_label(healed_idx);
+        let generic_l = ctx.block_label(generic_idx);
+        ctx.block().cond_br(&live, &healed_l, &generic_l);
+        ctx.current_block = healed_idx;
+        let ptr = ctx.block().inttoptr(I64, &head);
+        let healed = ctx.block().load(I32, &ptr);
+        incoming.push((healed, ctx.block().label.clone()));
+        ctx.block().br(&merge_l);
+        ctx.current_block = generic_idx;
+    }
     let slow = ctx.block().call(
         DOUBLE,
         "js_value_length_property_f64",
         &[(DOUBLE, &arr_box)],
     );
     let slow = ctx.block().fptoui(DOUBLE, &slow, I32);
-    let slow_end = ctx.block().label.clone();
+    incoming.push((slow, ctx.block().label.clone()));
     ctx.block().br(&merge_l);
     ctx.current_block = merge_idx;
-    let len = ctx
-        .block()
-        .phi(I32, &[(&fast, &fast_end), (&slow, &slow_end)]);
+    let pairs: Vec<(&str, &str)> = incoming
+        .iter()
+        .map(|(v, l)| (v.as_str(), l.as_str()))
+        .collect();
+    let len = ctx.block().phi(I32, &pairs);
     Ok(Some(ctx.block().uitofp(I32, &len, DOUBLE)))
 }
 
@@ -335,7 +403,7 @@ pub(crate) fn lower_in_floor(
         key_floor,
         below_length: false,
         number: rep.elem != crate::codegen::FactsElemRep::Boxed,
-        receiver: Receiver::Field,
+        receiver: Receiver::Field(None),
         bounded: None,
         kept: None,
     };
@@ -534,7 +602,25 @@ fn lower_rep(
         let word = super::guarded_array::emit_array_guard_word(ctx.block(), &handle);
         let moved = ctx.block().and(I32, &word, FORWARDED_I32);
         let live = ctx.block().icmp_eq(I32, &moved, "0");
-        step(ctx, &live, "arep.live");
+        match (
+            crate::expr::heal_holder::home(ctx, read.receiver),
+            cold_label.as_deref(),
+        ) {
+            (Some(home), Some(cold_l)) => {
+                // R-HEAL-HOLDER: a forwarded holder takes the live head once;
+                // this read is the cold read, every later one the live path.
+                let on = ctx.new_block("arep.live");
+                let healing = ctx.new_block("arep.heal");
+                let (on_l, heal_l) = (ctx.block_label(on), ctx.block_label(healing));
+                ctx.block().cond_br(&live, &on_l, &heal_l);
+                ctx.current_block = healing;
+                crate::expr::heal_holder::heal(ctx, &home, &handle)
+                    .expect("heal_holder::home admits only holders it can store");
+                ctx.block().br(cold_l);
+                ctx.current_block = on;
+            }
+            _ => step(ctx, &live, "arep.live"),
+        }
     }
     let mut capacity = None;
     // An at-rest Array is dense below its floor and holds an I32 word in

@@ -100,3 +100,20 @@ fn a_direct_call_to_a_known_function_carries_no_text() {
     let module = hir("function g() { return 1; }\nexport const r = g();");
     assert!(!module.contains("callee_text: Some(\"g\")"), "{module}");
 }
+
+#[test]
+fn a_plain_call_and_a_dynamic_new_render_their_callee() {
+    for (expr, expected) in [
+        ("z()", "z"),
+        ("o.g()()", "o.g(...)"),
+        ("new o.a()", "o.a"),
+        ("new z()", "z"),
+        ("new o.a.b(...[1])", "o.a.b"),
+        (
+            "new (i ? o.a : z)()",
+            "(intermediate value)(intermediate value)(intermediate value)",
+        ),
+    ] {
+        assert!(renders(expr, expected), "{expr} should render {expected:?}");
+    }
+}

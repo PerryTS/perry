@@ -538,6 +538,9 @@ pub enum Expr {
         byte_offset: u32,
         /// Diagnostic source coordinates (SWC 1-based, end exclusive); ignored by stable hashing.
         byte_end: u32,
+        /// The callee as V8's CallPrinter renders it (`o.a`, `X`), for the
+        /// "is not a constructor" TypeError; `None` for a synthesized `new`.
+        callee_text: Option<Box<str>>,
     },
 
     /// Dynamic `new` with spread arguments — `new <callee>(...args)`.
@@ -554,6 +557,8 @@ pub enum Expr {
         byte_offset: u32,
         /// Diagnostic source coordinates (SWC 1-based, end exclusive); ignored by stable hashing.
         byte_end: u32,
+        /// As `NewDynamic::callee_text`.
+        callee_text: Option<Box<str>>,
     },
 
     /// Runtime `new.target` value for ordinary functions.
@@ -1032,7 +1037,7 @@ pub enum Expr {
     ProcessPid,
     // Process parent PID: process.ppid -> number
     ProcessPpid,
-    // Process Node version string: process.version -> string (e.g. "v22.0.0")
+    // Process Node version string: process.version -> string (perry_abi::node_release::NODE_VERSION)
     ProcessVersion,
     // Process versions object: process.versions -> { node, v8, ... }
     ProcessVersions,
@@ -1422,6 +1427,18 @@ pub enum Expr {
     /// True (NaN-boxed bool) when the operand is the decline sentinel of
     /// `AsyncStepResumeNow`. Only emitted by `build_async_step_driver_direct`.
     AsyncStepDeclined(Box<Expr>),
+
+    /// The await result of an admitted `AsyncStepResumeNow`: `resumed` (the
+    /// probe's result, which `AsyncStepDeclined` found no decline) as itself.
+    /// `awaited` is the probe's operand; no lowering reads it. It names the
+    /// settled value for the whole-program facts, which give `resumed` the
+    /// decline sentinel beside that value (the declined test reads it back),
+    /// so only this read of it is the settled value alone. Only emitted by
+    /// `build_async_step_driver_direct`, on the not-declined branch.
+    AsyncStepAdmitted {
+        resumed: Box<Expr>,
+        awaited: Box<Expr>,
+    },
 
     /// Optimized done-case for the async-step driver: equivalent to
     /// `Promise.resolve(value)` at the position where the state machine
@@ -2612,6 +2629,10 @@ pub enum Expr {
     ObjectRest {
         object: Box<Expr>,
         exclude_keys: Vec<String>,
+        /// The pattern's computed keys (`{ [k]: v, ...rest }`), each already a
+        /// property key and evaluated before the rest: excluded from the copy
+        /// itself, so their getters are not run a second time (#15122).
+        computed_keys: Vec<Expr>,
     },
 
     // Array static methods

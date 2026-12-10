@@ -91,8 +91,7 @@ pub(crate) fn family(value: f64) -> Option<u32> {
     let raw = (value.to_bits() & POINTER_MASK) as usize;
     let header = crate::gc::host_header(raw)?;
     let header = unsafe { header.as_ref() };
-    if (header.size as usize)
-        < crate::gc::GC_HEADER_SIZE + std::mem::size_of::<crate::buffer::BufferHeader>()
+    if (header.size as usize) < crate::gc::GC_HEADER_SIZE + crate::codegen_abi::BYTES_STORE
         || header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
     {
         return None;

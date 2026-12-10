@@ -1137,7 +1137,7 @@ impl RememberedWalkDiag {
         if !crate::gc::mark_state::is_marked(header) {
             self.on_unmarked_parent += 1;
         }
-        if (*header).obj_type == GC_TYPE_ARRAY {
+        if crate::gc_type_is_array!((*header).obj_type) {
             self.on_array_parent += 1;
         }
     }

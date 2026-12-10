@@ -34,6 +34,7 @@ pub(super) fn build(
         program_has_thread_agents,
         program_has_worker,
         program_is_synchronous,
+        program_may_register_loader_hooks,
         target,
         thread_literal_module_prefixes,
         verify_native_regions,
@@ -217,6 +218,7 @@ pub(super) fn build(
         module_deferred_init_deps: Vec::new(),
         module_deferred_readiness: deferred_readiness.get(path).cloned().unwrap_or_default(),
         program_has_tla,
+        program_may_register_loader_hooks,
         module_graph_has_tla,
         // Issue #842: signal side-effect-only dynamic-import
         // targets to codegen so it still emits

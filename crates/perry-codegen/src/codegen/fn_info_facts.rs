@@ -19,9 +19,6 @@ pub(super) struct FnInfoFactSources<'a> {
     pub(super) user_fn_wrapper_rest_and_arguments: &'a std::collections::HashSet<String>,
     pub(super) user_fn_wrapper_arity: &'a [(String, u32)],
     pub(super) user_fn_wrapper_length: &'a [(String, u32)],
-    pub(super) user_fn_wrapper_async: &'a std::collections::HashSet<String>,
-    pub(super) user_fn_wrapper_generator: &'a std::collections::HashSet<String>,
-    pub(super) user_fn_wrapper_async_generator: &'a std::collections::HashSet<String>,
     pub(super) user_fn_wrapper_strict: &'a std::collections::HashSet<String>,
 }
 
@@ -35,8 +32,9 @@ pub(super) struct FnInfoFactSources<'a> {
 /// * declared arity of non-rest bodies (#421) — `fn.length`'s fallback;
 /// * ECMAScript `.length` (default-aware; Ramda's `converge` / `juxt` read
 ///   it from function values);
-/// * arrow, strict (#4850 OrdinaryCallBindThis), async, generator and
-///   async-generator (#3664) bits;
+/// * the strict bit (#4850 OrdinaryCallBindThis) (the kind bits, arrow,
+///   async, generator, async generator (#3664) and non-constructor, are
+///   noted before any body compiles: `codegen::body_kinds`);
 /// * the trusted direct-call and versioned-loop clones of eligible arrows.
 pub(super) fn record_fn_info_facts(
     llmod: &LlModule,
@@ -60,9 +58,6 @@ pub(super) fn record_fn_info_facts(
     }
     for (&fid, &length) in src.closure_lengths {
         llmod.note_fn_info(&closure(fid), |f| f.set_length(length));
-    }
-    for &fid in src.closure_arrow_functions {
-        llmod.note_fn_info(&closure(fid), |f| f.set_arrow());
     }
     // The clones hang off arrow bodies only (the runtime's resolvers take
     // them from an arrow's info).
@@ -112,15 +107,6 @@ pub(super) fn record_fn_info_facts(
     }
     for (wrap_sym, length) in src.user_fn_wrapper_length {
         llmod.note_fn_info(wrap_sym, |f| f.set_length(*length));
-    }
-    for wrap_sym in src.user_fn_wrapper_async {
-        llmod.note_fn_info(wrap_sym, |f| f.set_async());
-    }
-    for wrap_sym in src.user_fn_wrapper_generator {
-        llmod.note_fn_info(wrap_sym, |f| f.set_generator());
-    }
-    for wrap_sym in src.user_fn_wrapper_async_generator {
-        llmod.note_fn_info(wrap_sym, |f| f.set_async_generator());
     }
     for wrap_sym in src.user_fn_wrapper_strict {
         llmod.note_fn_info(wrap_sym, |f| f.set_strict());

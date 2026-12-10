@@ -25,6 +25,8 @@ use super::{
 };
 
 mod facts_const_number;
+#[cfg(test)]
+mod postfix_update_root_tests;
 
 /// Only TDZ-capable source bindings need a named accessor. Ordinary boxes
 /// retain their existing ABI; trusted inline loads pass the name only on
@@ -969,18 +971,22 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     raw.to_string()
                 }
             };
-            let step_new = |blk: &mut crate::block::LlBlock, old_num: &str| -> String {
+            // A postfix value that is used is held in a root across the step.
+            let keep_old = !*prefix && !value_discarded;
+            let step_update = |ctx: &mut FnCtx<'_>, old_num: &str| -> (String, String) {
                 if needs_numeric_coerce {
-                    blk.call(
-                        DOUBLE,
-                        "js_numeric_step",
-                        &[(DOUBLE, old_num), (I32, is_increment_arg)],
+                    super::scalar_slot_root::numeric_step_keeping_old(
+                        ctx,
+                        old_num,
+                        is_increment_arg,
+                        keep_old,
                     )
                 } else {
-                    match op {
-                        UpdateOp::Increment => blk.fadd(old_num, "1.0"),
-                        UpdateOp::Decrement => blk.fsub(old_num, "1.0"),
-                    }
+                    let new = match op {
+                        UpdateOp::Increment => ctx.block().fadd(old_num, "1.0"),
+                        UpdateOp::Decrement => ctx.block().fsub(old_num, "1.0"),
+                    };
+                    (old_num.to_string(), new)
                 }
             };
             // Closure capture path: runtime get + add/sub + runtime set.
@@ -1021,7 +1027,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                             // and resumes the guarded loop at the next entity.
                             crate::expr::emit_versioned_loop_callback_deopt(ctx);
                             let slow_old = coerce_old(ctx.block(), &old);
-                            let slow_new = step_new(ctx.block(), &slow_old);
+                            let (slow_old, slow_new) = step_update(ctx, &slow_old);
                             let slow_new_bits = ctx.block().bitcast_double_to_i64(&slow_new);
                             ctx.block().store(I64, &slow_new_bits, &capture.ptr);
                             // Only the cold arm can produce a BigInt pointer.
@@ -1039,7 +1045,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                             ));
                         }
                         let old = coerce_old(ctx.block(), &old);
-                        let new = step_new(ctx.block(), &old);
+                        let (old, new) = step_update(ctx, &old);
                         let new_bits = ctx.block().bitcast_double_to_i64(&new);
                         ctx.block().store(I64, &new_bits, &capture.ptr);
                         // Gen-GC Phase C2: `++`/`--` on a BigInt yields a heap
@@ -1052,8 +1058,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                         let blk = ctx.block();
                         let old = blk.bitcast_i64_to_double(&old_bits);
                         let old = coerce_old(blk, &old);
-                        let new = step_new(blk, &old);
-                        let new_bits = blk.bitcast_double_to_i64(&new);
+                        let (old, new) = step_update(ctx, &old);
+                        let new_bits = ctx.block().bitcast_double_to_i64(&new);
                         // The coercion can collect: reload the base.
                         let (slot, base) = crate::scope_env::access::load_base(ctx, *id)?
                             .expect("scoped base reloads");
@@ -1080,7 +1086,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     let blk = ctx.block();
                     let old = blk.bitcast_i64_to_double(&old_bits);
                     let old = coerce_old(blk, &old);
-                    let new = step_new(blk, &old);
+                    let (old, new) = step_update(ctx, &old);
+                    let blk = ctx.block();
                     let new_bits = blk.bitcast_double_to_i64(&new);
                     let closure_ptr =
                         super::current_closure_ptr_value(ctx, "boxed update after coercion")?;
@@ -1117,8 +1124,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                 let old = ctx.block().bitcast_i64_to_double(&old_bits);
                 let blk = ctx.block();
                 let old = coerce_old(blk, &old);
-                let new = step_new(blk, &old);
-                let new_bits = blk.bitcast_double_to_i64(&new);
+                let (old, new) = step_update(ctx, &old);
+                let new_bits = ctx.block().bitcast_double_to_i64(&new);
                 // #7055: `coerce_old` emits `js_to_numeric`, which runs a user
                 // `valueOf` — arbitrary JS, including allocating loops that
                 // reach a `js_gc_loop_safepoint` and relocate this very
@@ -1155,7 +1162,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     let blk = ctx.block();
                     let old = blk.bitcast_i64_to_double(&old_bits);
                     let old = coerce_old(blk, &old);
-                    let new = step_new(blk, &old);
+                    let (old, new) = step_update(ctx, &old);
+                    let blk = ctx.block();
                     let new_bits = blk.bitcast_double_to_i64(&new);
                     // The coercion can collect: reload the base.
                     let (slot, base) = crate::scope_env::access::load_base(ctx, *id)?
@@ -1170,7 +1178,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     let blk = ctx.block();
                     let old = blk.bitcast_i64_to_double(&old_bits);
                     let old = coerce_old(blk, &old);
-                    let new = step_new(blk, &old);
+                    let (old, new) = step_update(ctx, &old);
+                    let blk = ctx.block();
                     let new_bits = blk.bitcast_double_to_i64(&new);
                     let box_ptr = blk.load(I64, &slot);
                     blk.call_void("js_box_set_bits", &[(I64, &box_ptr), (I64, &new_bits)]);
@@ -1284,7 +1293,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
 
                 ctx.current_block = slow_idx;
                 let slow_old = coerce_old(ctx.block(), &raw_old);
-                let slow_new = step_new(ctx.block(), &slow_old);
+                let (slow_old, slow_new) = step_update(ctx, &slow_old);
                 if storage_is_root {
                     emit_gated_root_nanbox_store(ctx, &slow_new, &storage);
                 } else {
@@ -1304,8 +1313,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     .phi(DOUBLE, &[(&fast_new, &fast_end), (&slow_new, &slow_end)]);
                 (old, new)
             } else {
+                let (_, new) = step_update(ctx, &raw_old);
                 let blk = ctx.block();
-                let new = step_new(blk, &raw_old);
                 if storage_is_root {
                     // Module globals are registered mutable GC roots and route
                     // through the root helper; the raw store below is stack-only.

@@ -256,7 +256,14 @@ impl<'a> Gen<'a> {
                 }
                 t
             }
-            Expr::ObjectRest { object, .. } => {
+            Expr::ObjectRest {
+                object,
+                computed_keys,
+                ..
+            } => {
+                for key in computed_keys {
+                    self.expr(fx, key);
+                }
                 let o = self.expr(fx, object);
                 let (tm, t) = self.new_lit(mi, e, &[]);
                 let obj = self.tok_node(t);

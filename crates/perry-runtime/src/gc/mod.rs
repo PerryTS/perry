@@ -44,8 +44,8 @@ mod external;
 #[cfg(feature = "external-gc")]
 #[cfg(test)]
 pub(crate) use external::test_host::{
-    enter_test_realm, forget_test_payloads, install_test_host, test_creation_realm,
-    test_host_owns, test_host_payloads,
+    enter_test_realm, forget_test_payloads, install_test_host, test_creation_realm, test_host_owns,
+    test_host_payloads,
 };
 #[cfg(feature = "external-gc")]
 pub(crate) use external::{
@@ -257,10 +257,10 @@ mod cycle;
 mod cycle_malloc_trim;
 use cycle::*;
 pub(crate) use cycle_malloc_trim::owe_purge_after_restart;
-#[cfg(test)]
-pub(crate) use cycle_malloc_trim::restart_purge_owed;
 #[cfg(any(target_vendor = "apple", windows, target_os = "linux"))]
 pub(crate) use cycle_malloc_trim::purge_allocator_on_region_growth;
+#[cfg(all(test, feature = "native-host-objects"))]
+pub(crate) use cycle_malloc_trim::restart_purge_owed;
 #[cfg(test)]
 pub(crate) use cycle_malloc_trim::{
     reset_test_malloc_trim_call_count, test_malloc_trim_call_count,

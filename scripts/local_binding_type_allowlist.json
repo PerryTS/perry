@@ -211,7 +211,7 @@
     },
     {
       "path": "crates/perry-codegen/src/expr/new_dynamic.rs",
-      "function": "lower",
+      "function": "lower_construct",
       "access": "stable_local_type_proof",
       "count": 1,
       "classification": "representation-proven",
@@ -288,6 +288,14 @@
       "count": 1,
       "classification": "runtime-validated",
       "reason": "The declared typed-array class is an OPTIMISTIC hint for the checked element load, whose emitted runtime guard re-derives the truth: a receiver of another kind misses PERRY_TA_KIND_CACHE and defers to the memory-safe helper, so a wrong hint costs a missed speedup, never a wrong answer. Reassigned bindings are excluded (#6906). Needed because proven_local_types is empty for a PARAMETER, which left bcryptjs's `S: Int32Array` reads on a per-element runtime call (#9363/#5525)."
+    },
+    {
+      "path": "crates/perry-codegen/src/expr/typed_element.rs",
+      "function": "selected_kind",
+      "access": "local_type_hint",
+      "count": 1,
+      "classification": "runtime-validated",
+      "reason": "The annotation only routes the receiver away from this wpfacts tier: a declared typed-array local is owned by the declaration-selected tier, which validates the live receiver. A wrong hint declines this path and costs a missed speedup, never a wrong answer; the hint is never consumed as a type fact here."
     },
     {
       "path": "crates/perry-codegen/src/expr/typed_array_rmw.rs",

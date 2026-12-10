@@ -593,6 +593,14 @@ fn compute_object_cache_key_with_env(
         "async_graph",
         if opts.module_graph_has_tla { "1" } else { "0" },
     );
+    h.field(
+        "loader_hooks",
+        if opts.program_may_register_loader_hooks {
+            "1"
+        } else {
+            "0"
+        },
+    );
     // Issue #842: side-effect-only dynamic-import targets emit a
     // `@__perry_ns_<prefix>` global + populator regardless of
     // `namespace_entries`. Toggling this flag changes the emitted IR

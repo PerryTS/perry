@@ -199,7 +199,7 @@ macro_rules! runtime_layout {
     // named after its atom (a type: the atom's static keeps its value
     // name); its writers take the declared type (`slot_value`).
     (@key $atom:ident, $slot:expr_2021, $ty:ty) => {
-        #[allow(non_camel_case_types)]
+        #[allow(non_camel_case_types, dead_code)]
         pub struct $atom {}
         impl $crate::object::runtime_layouts::key_seal::Sealed for $atom {}
         impl $crate::object::slot_value::LayoutKey for $atom {

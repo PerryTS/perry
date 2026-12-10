@@ -134,7 +134,7 @@ fn the_switch_turns_the_pass_off() {
 
 fn reroot(x: &str, root: &str, n: u32) -> String {
     format!(
-        "  %rs4gc.b{n} = bitcast double {x} to i64\n  %rs4gc.s{n} = inttoptr i64 %rs4gc.b{n} to ptr addrspace(1)\n  store ptr addrspace(1) %rs4gc.s{n}, ptr {root}\n"
+        "  %rs4gc.b{n} = bitcast double {x} to i64\n  %rs4gc.s{n} = call ptr addrspace(1) asm \"\", \"=r,0\"(i64 %rs4gc.b{n}) nounwind \"gc-leaf-function\"\n  store ptr addrspace(1) %rs4gc.s{n}, ptr {root}\n"
     )
 }
 
@@ -158,7 +158,7 @@ fn a_re_root_of_a_re_read_forwards_its_bits_to_the_next_read() {
     assert!(!reused(&reuse_root_reloads(&ir), "%v2"));
     // A store of some other value is a kill, not a forward.
     let ir = func(&format!(
-        "entry:\n{}  %rs4gc.s9 = inttoptr i64 %fresh to ptr addrspace(1)\n  store ptr addrspace(1) %rs4gc.s9, ptr %tmp\n{}  ret double %v2\n",
+        "entry:\n{}  %rs4gc.s9 = call ptr addrspace(1) asm \"\", \"=r,0\"(i64 %fresh) nounwind \"gc-leaf-function\"\n  store ptr addrspace(1) %rs4gc.s9, ptr %tmp\n{}  ret double %v2\n",
         reload("%v1", "%tmp"),
         reload("%v2", "%tmp")
     ));

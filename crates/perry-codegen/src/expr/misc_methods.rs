@@ -1101,6 +1101,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             Ok(blk.bitcast_i64_to_double(&boxed))
         }
 
+        // The admitted await result: the probe's result as itself
+        // (`awaited` only names the settled value for the facts).
+        Expr::AsyncStepAdmitted { resumed, .. } => lower_expr(ctx, resumed),
+
         // -------- Optimized async-step done (perf hot path) --------
         // Equivalent to `Promise.resolve(value)` at the state-machine
         // terminal position, but reuses the in-flight `next` Promise

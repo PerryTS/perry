@@ -122,6 +122,7 @@ fn lower_module_export_new(
             args: lower_new_spread_args(ctx, args)?,
             byte_offset,
             byte_end: 0,
+            callee_text: None,
         })
     } else {
         Ok(Expr::NewDynamic {
@@ -129,6 +130,7 @@ fn lower_module_export_new(
             args: lower_optional_args(ctx, Some(args))?,
             byte_offset,
             byte_end: 0,
+            callee_text: None,
         })
     }
 }
@@ -173,6 +175,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 callee: Box::new(callee),
                 args,
                 byte_offset: new_byte_offset,
+                callee_text: None,
             });
         }
     }
@@ -208,6 +211,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 }),
                 args,
                 byte_offset: new_byte_offset,
+                callee_text: None,
             });
         }
     }
@@ -330,6 +334,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 }),
                 args: lower_optional_args(ctx, new_expr.args.as_deref())?,
                 byte_offset: new_byte_offset,
+                callee_text: None,
             });
         }
         if ctx.lookup_local(callee_name).is_none() {
@@ -441,6 +446,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         callee: Box::new(Expr::LocalGet(self_id)),
                         args: lower_optional_args(ctx, new_expr.args.as_deref())?,
                         byte_offset: new_byte_offset,
+                        callee_text: None,
                     });
                 }
             }
@@ -727,6 +733,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     }),
                     args,
                     byte_offset: new_byte_offset,
+                    callee_text: None,
                 });
             }
 
@@ -758,6 +765,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     }),
                     args,
                     byte_offset: new_byte_offset,
+                    callee_text: None,
                 });
             }
 
@@ -812,6 +820,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     }),
                     args,
                     byte_offset: new_byte_offset,
+                    callee_text: None,
                 });
             }
 
@@ -1037,6 +1046,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                             callee: Box::new(callee),
                             args,
                             byte_offset: new_byte_offset,
+                            callee_text: None,
                         });
                     }
                 }
@@ -1645,6 +1655,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     callee: Box::new(callee),
                     args,
                     byte_offset: new_byte_offset,
+                    callee_text: None,
                 });
             }
 
@@ -1731,6 +1742,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     callee: Box::new(Expr::FuncRef(func_id)),
                     args,
                     byte_offset: new_byte_offset,
+                    callee_text: None,
                 });
             }
             // Extract explicit type arguments if present (e.g., new Box<number>(42))
@@ -1819,6 +1831,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                             callee: Box::new(Expr::LocalGet(local_id)),
                             args,
                             byte_offset: new_byte_offset,
+                            callee_text: None,
                         });
                     }
                 }
@@ -1855,6 +1868,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         callee: Box::new(Expr::LocalGet(local_id)),
                         args,
                         byte_offset: new_byte_offset,
+                        callee_text: None,
                     });
                 }
                 // #4698: `new <imported-binding>()` where the binding is a
@@ -1923,6 +1937,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         }),
                         args,
                         byte_offset: new_byte_offset,
+                        callee_text: None,
                     });
                 }
             }
@@ -2026,6 +2041,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     )),
                     args,
                     byte_offset: new_byte_offset,
+                    callee_text: None,
                 });
             }
             // Issue #212: classes nested in a function may capture
@@ -2076,6 +2092,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     )),
                     args,
                     byte_offset: new_byte_offset,
+                    callee_text: None,
                 });
             }
             // #6538: record how many trailing cap forwards we append so codegen

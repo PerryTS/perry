@@ -70,6 +70,7 @@ fn entry_opts(output_type: &str) -> CompileOptions {
         module_deferred_init_deps: Vec::new(),
         module_deferred_readiness: Vec::new(),
         program_has_tla: false,
+        program_may_register_loader_hooks: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -624,6 +625,39 @@ fn dylib_entry_registers_nextjs_runtime_paths() {
         path_registration < eager_init,
         "computed chunk requires can run during eager webpack module init"
     );
+}
+
+/// A program whose path-init list holds only `perry.compilePackages` modules
+/// (the auto default compiles every installed package) and whose `import()`
+/// targets are lazy path anchors has no Next.js server module: it keeps its
+/// path registrations but gets no `globalThis.AsyncLocalStorage` seed, which
+/// would diverge from node and build the whole realm at startup.
+#[test]
+fn compile_package_and_dynamic_import_paths_do_not_seed_async_local_storage() {
+    for output_type in ["executable", "dylib"] {
+        let mut opts = entry_opts(output_type);
+        opts.non_entry_module_prefixes = vec!["pkg_index_js".to_string(), "ui_ts".to_string()];
+        std::sync::Arc::make_mut(&mut opts.deferred_module_prefixes).insert("ui_ts".to_string());
+        opts.nextjs_path_init_modules = vec![(
+            "/fixture/node_modules/tui/dist/index.js".to_string(),
+            "pkg_index_js".to_string(),
+        )];
+        opts.lazy_path_init_modules = vec![("/fixture/src/ui.ts".to_string(), "ui_ts".to_string())];
+        let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap())
+            .expect("LLVM IR should be UTF-8");
+        assert!(
+            !ir.contains("call void @js_globalthis_seed_async_local_storage()"),
+            "{output_type}: a program without a .next/server module must not seed AsyncLocalStorage\n{ir}"
+        );
+        assert!(
+            ir.contains("ptrtoint (ptr @pkg_index_js__init to i64)"),
+            "{output_type}: the compile-package module keeps its path registration\n{ir}"
+        );
+        assert!(
+            ir.contains("call void @js_register_path_inits_lazily("),
+            "{output_type}: the dynamic-import target keeps its lazy path anchor\n{ir}"
+        );
+    }
 }
 
 #[test]

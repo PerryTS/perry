@@ -1,4 +1,5 @@
-//! A numeric indexed-operation region. Declarations select element widths;
+//! A numeric indexed-operation region. The whole-program facts select element
+//! widths (R-TA-KIND: a proven `indexed_owner` binding), else declarations;
 //! live owner headers, scalar guards and interval guards prove semantics.
 //! The fast region has only numeric operations/intrinsics, no user calls or
 //! allocations/polls, hence cannot detach,
@@ -56,11 +57,15 @@ impl Plan {
         if self.body_bindings.contains(&root) || !plain_binding(ctx, root) {
             return None;
         }
-        // A declaration or descriptor selects a width only. The preheader
-        // still proves the actual live owner; tracked views/arenas miss it.
-        let kind = ctx
-            .local_type_hint(&root)
-            .and_then(crate::expr::typed_element::type_kind)
+        // R-TA-KIND: the kind the facts prove selects the width, and the
+        // preheader needs no owner test for it (`admit_owner`). Without a
+        // fact, a declaration or descriptor selects a width only: the
+        // preheader still proves the live owner; tracked views/arenas miss it.
+        let kind = proven_kind(ctx, root)
+            .or_else(|| {
+                ctx.local_type_hint(&root)
+                    .and_then(crate::expr::typed_element::type_kind)
+            })
             .or_else(|| {
                 ctx.module_global_proven_types
                     .get(&root)
@@ -118,6 +123,9 @@ impl Plan {
             && sarray::declared(ctx, id)
     }
 
+    /// R-REGION-SHAPE: `c ? a : b` is a select of two numeric arms. Both
+    /// arms are effect-free numeric expressions whose reads are bounds-guarded
+    /// at entry, so evaluating the untaken arm observes nothing.
     fn condition(&mut self, ctx: &FnCtx<'_>, e: &Expr) -> bool {
         match e {
             Expr::Bool(_) => true,
@@ -152,6 +160,23 @@ impl Plan {
         }
         match e {
             Expr::MathSqrt(v) => self.numeric(ctx, v),
+            // R-REGION-SHAPE: the intrinsic arm only. A namespace pair the
+            // facts did not resolve (`NamespacePatched(..) ? call : MathMin`)
+            // is a Conditional whose condition is not numeric: rejected.
+            Expr::MathMin(args) | Expr::MathMax(args) => {
+                !args.is_empty() && args.iter().all(|a| self.numeric(ctx, a))
+            }
+            Expr::Conditional {
+                condition,
+                then_expr,
+                else_expr,
+                ..
+            } => {
+                matches!(condition.as_ref(), Expr::Compare { .. })
+                    && self.condition(ctx, condition)
+                    && self.numeric(ctx, then_expr)
+                    && self.numeric(ctx, else_expr)
+            }
             Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
                 numeric_function(ctx, callee).is_some_and(|f| args.len() == f.params.len())
                     && args.iter().all(|a| self.numeric(ctx, a))
@@ -451,6 +476,9 @@ impl Plan {
                 right,
                 ..
             } => self.invariant(left) && self.invariant(right),
+            Expr::MathMin(args) | Expr::MathMax(args) => {
+                !args.is_empty() && args.iter().all(|a| self.invariant(a))
+            }
             _ => false,
         }
     }
@@ -473,6 +501,37 @@ impl Plan {
             _ => false,
         }
     }
+}
+
+/// R-TA-KIND: the element kind the whole-program facts prove for binding
+/// `id`: every value it can hold is an intrinsic `new TA(n)` owner of this kind
+/// that never escapes and whose buffer is never exposed (no detach, never
+/// resizable, never a view or subclass instance). A declaration selects only
+/// where no such fact exists.
+fn proven_kind(ctx: &FnCtx<'_>, id: u32) -> Option<u8> {
+    if ctx.wpfacts_off || ctx.disable_buffer_fast_path {
+        return None;
+    }
+    ctx.wpfacts.indexed_owners.get(&id).map(|p| p.kind)
+}
+
+/// R-TA-KIND: does the loop body index a binding the facts prove a
+/// typed-array owner? Such a receiver is never an Array, so the packed-Array
+/// tiers before this region would version on a receiver guard that always
+/// misses (`stmt/loops/for_loop/tiers.rs`).
+pub(super) fn indexes_proven_owner(ctx: &FnCtx<'_>, body: &[Stmt]) -> bool {
+    let mut found = false;
+    perry_hir::tdz_check::for_each_stmts_expr(body, &mut |e| {
+        if let Expr::IndexGet { object, .. }
+        | Expr::IndexSet { object, .. }
+        | Expr::PutValueSet { target: object, .. } = e
+        {
+            if let Expr::LocalGet(id) = object.as_ref() {
+                found |= proven_kind(ctx, *id).is_some();
+            }
+        }
+    });
+    found
 }
 
 fn numeric_function<'a>(
@@ -595,6 +654,14 @@ enum Number {
         wide: String,
         boxed: Box<Number>,
     },
+    /// `cond ? a : b` of arms with different representations, converted per
+    /// use: ToInt32/ToNumber of a select is the select of the converted arms,
+    /// so a loop-invariant arm keeps its conversion invariant (hoistable).
+    Select {
+        cond: String,
+        a: Box<Number>,
+        b: Box<Number>,
+    },
 }
 impl Number {
     fn range(&self) -> Option<(f64, f64)> {
@@ -603,6 +670,10 @@ impl Number {
             Self::I(_) => Some((i32::MIN as f64, i32::MAX as f64)),
             Self::U(_) => Some((0.0, u32::MAX as f64)),
             Self::Index { boxed, .. } => boxed.range(),
+            Self::Select { a, b, .. } => {
+                let ((p, q), (r, t)) = a.range().zip(b.range())?;
+                Some((p.min(r), q.max(t)))
+            }
             Self::F(_) => None,
         }
     }
@@ -626,6 +697,11 @@ impl Number {
             Self::Index { boxed, .. } => boxed.f64(ctx),
             Self::I(v) => ctx.block().sitofp(I32, v, DOUBLE),
             Self::U(v) => ctx.block().uitofp(I32, v, DOUBLE),
+            Self::Select { cond, a, b } => {
+                let x = a.f64(ctx);
+                let y = b.f64(ctx);
+                ctx.block().select(I1, cond, DOUBLE, &x, &y)
+            }
         }
     }
     fn i32(&self, ctx: &mut FnCtx<'_>) -> String {
@@ -637,6 +713,11 @@ impl Number {
             }
             Self::I(v) | Self::U(v) => v.clone(),
             Self::Index { wide, .. } => ctx.block().trunc(I64, wide, I32),
+            Self::Select { cond, a, b } => {
+                let x = a.i32(ctx);
+                let y = b.i32(ctx);
+                ctx.block().select(I1, cond, I32, &x, &y)
+            }
         }
     }
 }
@@ -865,7 +946,60 @@ fn invariant_value(ctx: &mut FnCtx<'_>, e: &Expr, values: &BTreeMap<u32, Number>
                 _ => unreachable!(),
             }
         }
+        Expr::MathMin(args) | Expr::MathMax(args) => {
+            let vals: Vec<_> = args
+                .iter()
+                .map(|a| invariant_value(ctx, a, values))
+                .collect();
+            min_max(ctx, matches!(e, Expr::MathMin(_)), &vals)
+        }
         _ => unreachable!(),
+    }
+}
+
+/// `Math.min/max` of Numbers, folded left: `llvm.minimum/maximum.f64`
+/// propagate NaN and order -0 < +0 as ECMA-262 21.3.2.24/25 do.
+fn min_max(ctx: &mut FnCtx<'_>, min: bool, vals: &[String]) -> String {
+    let intrinsic = if min {
+        "llvm.minimum.f64"
+    } else {
+        "llvm.maximum.f64"
+    };
+    let mut acc = vals[0].clone();
+    for v in &vals[1..] {
+        acc = ctx
+            .block()
+            .call(DOUBLE, intrinsic, &[(DOUBLE, &acc), (DOUBLE, v)]);
+    }
+    acc
+}
+
+/// A validated numeric comparison as an `i1`.
+fn compare(
+    ctx: &mut FnCtx<'_>,
+    p: &Plan,
+    condition: &Expr,
+    values: &mut BTreeMap<u32, Number>,
+    storage: &BTreeMap<u32, Storage>,
+) -> String {
+    match condition {
+        Expr::Bool(b) => b.to_string(),
+        Expr::Compare {
+            op, left, right, ..
+        } => {
+            let l = numeric(ctx, p, left, values, storage).f64(ctx);
+            let r = numeric(ctx, p, right, values, storage).f64(ctx);
+            let predicate = match op {
+                CompareOp::Eq | CompareOp::LooseEq => "oeq",
+                CompareOp::Ne | CompareOp::LooseNe => "une",
+                CompareOp::Lt => "olt",
+                CompareOp::Le => "ole",
+                CompareOp::Gt => "ogt",
+                CompareOp::Ge => "oge",
+            };
+            ctx.block().fcmp(predicate, &l, &r)
+        }
+        _ => unreachable!("validated numeric comparison"),
     }
 }
 
@@ -937,6 +1071,10 @@ fn index_value(
                 let v = v.clone();
                 ctx.block().fptosi(DOUBLE, &v, I64)
             }
+            n @ Number::Select { .. } => {
+                let v = n.clone().f64(ctx);
+                ctx.block().fptosi(DOUBLE, &v, I64)
+            }
         },
         Expr::Integer(n) => n.to_string(),
         Expr::Number(n) => (*n as i64).to_string(),
@@ -966,6 +1104,10 @@ fn index_value(
                 Number::I(v) | Number::U(v) => ctx.block().zext(I32, &v, I64),
                 Number::Index { wide, .. } => wide,
                 Number::F(v) | Number::Ranged { value: v, .. } => {
+                    ctx.block().fptosi(DOUBLE, &v, I64)
+                }
+                n @ Number::Select { .. } => {
+                    let v = n.f64(ctx);
                     ctx.block().fptosi(DOUBLE, &v, I64)
                 }
             }
@@ -1076,6 +1218,35 @@ fn numeric(
         Expr::MathSqrt(v) => {
             let v = numeric(ctx, p, v, values, storage).f64(ctx);
             Number::F(ctx.block().call(DOUBLE, "llvm.sqrt.f64", &[(DOUBLE, &v)]))
+        }
+        Expr::MathMin(args) | Expr::MathMax(args) => {
+            let vals: Vec<_> = args
+                .iter()
+                .map(|a| numeric(ctx, p, a, values, storage).f64(ctx))
+                .collect();
+            Number::F(min_max(ctx, matches!(e, Expr::MathMin(_)), &vals))
+        }
+        Expr::Conditional {
+            condition,
+            then_expr,
+            else_expr,
+            ..
+        } => {
+            // Condition first, then both effect-free arms (source order of
+            // reads is unobservable: nothing in the region writes between
+            // them), then a select of the same representation.
+            let c = compare(ctx, p, condition, values, storage);
+            let a = numeric(ctx, p, then_expr, values, storage);
+            let b = numeric(ctx, p, else_expr, values, storage);
+            match (&a, &b) {
+                (Number::I(x), Number::I(y)) => Number::I(ctx.block().select(I1, &c, I32, x, y)),
+                (Number::U(x), Number::U(y)) => Number::U(ctx.block().select(I1, &c, I32, x, y)),
+                _ => Number::Select {
+                    cond: c,
+                    a: Box::new(a),
+                    b: Box::new(b),
+                },
+            }
         }
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
             let f = numeric_function(ctx, callee)
@@ -1378,25 +1549,7 @@ fn emit_body(
                 then_branch,
                 else_branch,
             } => {
-                let condition = match condition {
-                    Expr::Bool(b) => b.to_string(),
-                    Expr::Compare {
-                        op, left, right, ..
-                    } => {
-                        let l = numeric(ctx, p, left, values, storage).f64(ctx);
-                        let r = numeric(ctx, p, right, values, storage).f64(ctx);
-                        let predicate = match op {
-                            CompareOp::Eq | CompareOp::LooseEq => "oeq",
-                            CompareOp::Ne | CompareOp::LooseNe => "une",
-                            CompareOp::Lt => "olt",
-                            CompareOp::Le => "ole",
-                            CompareOp::Gt => "ogt",
-                            CompareOp::Ge => "oge",
-                        };
-                        ctx.block().fcmp(predicate, &l, &r)
-                    }
-                    _ => unreachable!("validated numeric comparison"),
-                };
+                let condition = compare(ctx, p, condition, values, storage);
                 let yes = ctx.new_block("indexed.owner.if");
                 let no = ctx.new_block("indexed.owner.else");
                 let merge = ctx.new_block("indexed.owner.if.end");
@@ -1509,13 +1662,17 @@ pub(super) fn lower(
     {
         return Ok(false);
     }
-    let bound_expr = match condition {
+    // R-REGION-SHAPE: `counter <= b` runs the extent `b + 1`, admitted only
+    // when that is an exact integer in 0..=INT32_MAX (guarded at entry).
+    let (bound_expr, inclusive) = match condition {
         Some(Expr::Compare {
-            op: CompareOp::Lt,
+            op: op @ (CompareOp::Lt | CompareOp::Le),
             left,
             right,
             ..
-        }) if matches!(left.as_ref(), Expr::LocalGet(id) if *id == counter) => right.as_ref(),
+        }) if matches!(left.as_ref(), Expr::LocalGet(id) if *id == counter) => {
+            (right.as_ref(), matches!(op, CompareOp::Le))
+        }
         _ => return Ok(false),
     };
     let mut p = Plan {
@@ -1538,6 +1695,8 @@ pub(super) fn lower(
         return Ok(false);
     }
     let length_receiver = match bound_expr {
+        // `i <= a.length` reaches one past the last element: no region.
+        _ if inclusive => None,
         Expr::PropertyGet {
             object, property, ..
         } if property == "length" => {
@@ -1568,13 +1727,9 @@ pub(super) fn lower(
     if indices.iter().any(|(_, e)| !p.window(e)) {
         return Ok(false);
     }
-    if !matches!(start_expr, Expr::Integer(0))
-        && !matches!(start_expr, Expr::Number(n) if n.to_bits() == 0)
-        && !crate::expr::int_range_expr(ctx, start_expr)
-            .is_some_and(|r| r.min > 0 && r.max <= i32::MAX as i64)
-    {
-        return Ok(false);
-    }
+    // R-REGION-SHAPE: any invariant numeric start. The preheader admits it
+    // only as an exact integer in 0..=INT32_MAX (`integer_extent` below);
+    // a negative, fractional or NaN start runs the original loop.
     // A mutable local cannot be used as a let-expansion proof.
     for stmt in body {
         if let Stmt::Expr(Expr::LocalSet(id, _)) = stmt {
@@ -1676,7 +1831,12 @@ pub(super) fn lower(
     let bound = if let Some(id) = length_receiver {
         ctx.block().uitofp(I32, &storage[&id].len, DOUBLE)
     } else {
-        invariant_value(ctx, bound_expr, &values)
+        let b = invariant_value(ctx, bound_expr, &values);
+        if inclusive {
+            ctx.block().fadd(&b, "1.0")
+        } else {
+            b
+        }
     };
     let static_bound = length_receiver
         .and_then(|id| {
@@ -1686,8 +1846,9 @@ pub(super) fn lower(
         })
         .or_else(|| {
             static_interval(ctx, &p, bound_expr, 0)
-                .filter(|(a, b)| a == b && *a >= 0 && *a <= i32::MAX as i64)
-                .map(|r| r.0)
+                .filter(|(a, b)| a == b)
+                .map(|r| r.0 + i64::from(inclusive))
+                .filter(|n| *n >= 0 && *n <= i32::MAX as i64)
         });
     let bound_int = if let Some(n) = static_bound {
         n.to_string()

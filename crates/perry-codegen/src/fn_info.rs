@@ -46,14 +46,20 @@ fn compressed_info_type() -> String {
 }
 
 /// The own slots a body's function objects are born with
-/// (`JsFunctionInfo::own_slots`): one, `prototype`, for a body that owns it
-/// from birth (a constructing plain function, a generator, an async
-/// generator); none for an arrow, an async function or a method.
+/// (`JsFunctionInfo::own_slots`): none for an arrow (it owns no
+/// `prototype`; a compiler-private arrow body that carries `FN_GENERATOR`,
+/// a fixed-state generator's resume record, included), an async function or
+/// a method; two for a generator or an async generator (both carry
+/// `FN_GENERATOR`): `prototype` and the original prototype its instances
+/// take, which a later `prototype` write does not replace; one, `prototype`,
+/// for a constructing plain function.
 pub(crate) fn own_slots_for_flags(flags: u32) -> u16 {
     use crate::runtime_abi::{FN_ARROW, FN_ASYNC, FN_GENERATOR, FN_NON_CONSTRUCTOR};
-    if flags & FN_GENERATOR != 0 {
-        1
-    } else if flags & (FN_ARROW | FN_ASYNC | FN_NON_CONSTRUCTOR) != 0 {
+    if flags & FN_ARROW != 0 {
+        0
+    } else if flags & FN_GENERATOR != 0 {
+        2
+    } else if flags & (FN_ASYNC | FN_NON_CONSTRUCTOR) != 0 {
         0
     } else {
         1
@@ -151,6 +157,9 @@ pub(crate) struct FnInfoFacts {
     pub module_frame: bool,
     /// Native-browser author definition, read in place by the runtime.
     pub definition: Option<DefinitionTail>,
+    /// The own slots an inline birth of this body reserved
+    /// (`expr::closure`): the info's own-slot count must equal it.
+    pub born_own_slots: Option<u16>,
 }
 
 /// `FN_RETURNS_CAPTURE` (perry-abi): what a body that is exactly `return
@@ -252,6 +261,18 @@ impl FnInfoFacts {
     /// `async function*`: the common generator bit plus its async subtype.
     pub(crate) fn set_async_generator(&mut self) {
         self.flags |= FN_GENERATOR | FN_ASYNC_GENERATOR | FN_ASYNC;
+    }
+
+    /// The kind bits of the shared predicate's kind
+    /// (`perry_hir::fn_proto::FnProtoKind`).
+    pub(crate) fn set_proto_kind(&mut self, kind: perry_hir::fn_proto::FnProtoKind) {
+        use perry_hir::fn_proto::FnProtoKind;
+        match kind {
+            FnProtoKind::Function => {}
+            FnProtoKind::Async => self.set_async(),
+            FnProtoKind::Generator => self.set_generator(),
+            FnProtoKind::AsyncGenerator => self.set_async_generator(),
+        }
     }
 
     /// Function kind without retained text (see
@@ -512,6 +533,16 @@ fn render_definition(
     } else {
         format!("i64 {versioned_mask_value}")
     };
+    // An inline birth reserved its own slots from the kind bits noted
+    // before bodies compile (`codegen::body_kinds`); the runtime reads the
+    // count from this info. A bit noted later would make the two disagree.
+    if let Some(born) = facts.born_own_slots {
+        assert_eq!(
+            born,
+            own_slots_for_flags(flags),
+            "{body}: a birth reserved {born} own slots, its info names another count"
+        );
+    }
     let value = format!(
         "{{ ptr @{body}, i16 {params}, i16 {rest}, i32 {flags}, i32 {length}, i32 {tcap}, \
          ptr {tcode}, i64 {tmask}, ptr {vcode}, i32 {vcap}, i16 {declared}, i16 {plain}, \

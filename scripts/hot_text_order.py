@@ -11,6 +11,15 @@ keeps it honest. Linux only: recording uses valgrind's callgrind.
       PERRY_TARGET_CPU=x86-64-v3, callgrind has no AVX-512) and write the text
       symbols that executed at least once: `symbol size address`.
 
+  relist --perry PERRY [--runtime-dir DIR] [--corpus FILE] [--jobs N]
+         [--work DIR] [-o ORDER.txt] [--report FILE]
+      Remake the list from the checked-in corpus (scripts/hot_text_order/
+      corpus.txt): compile every program with PERRY, record it under
+      callgrind, build the list, and keep the previous list's other functions
+      that still exist as a trailing `carried` tier. Run it on a release build
+      after runtime changes that add start-up or idle code; valgrind is needed
+      here only, never when a program is compiled.
+
   build --archive libperry_runtime.a [--archive ...] -o ORDER.txt
         [--report FILE] [--held DIR] [--min-programs N] [--show REGEX] DIR_OR_FNS...
       Build the list from recordings, one program per .fns file. Functions are
@@ -29,7 +38,10 @@ keeps it honest. Linux only: recording uses valgrind's callgrind.
       tail may lose --max-missing-pct percent. (2) Order coverage: compile the
       smoke program(s), run them under callgrind, and fail when more than
       --max-outside-pct percent of the executed runtime bytes lie outside the
-      hot run. Exit status 1 = stale list: fix the renamed lines or rebuild
+      hot run. By default the smoke program and the corpus's start-up and
+      idle programs (scripts/hot_text_order/*.ts) run: a runtime function
+      that every program starts to run after the last recording turns the
+      check red instead of silently mapping another 64 KiB window. Exit status 1 = stale list: fix the renamed lines or rebuild
       the list. --names-only runs (1) alone: it needs only the archives
       (`cargo build-perry --release`), no compiler run and no valgrind.
 
@@ -53,6 +65,8 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORDER = os.path.join(ROOT, "crates/perry/src/commands/compile/link/hot_text_order.txt")
+CORPUS_DIR = os.path.join(ROOT, "scripts/hot_text_order")
+CORPUS = os.path.join(CORPUS_DIR, "corpus.txt")
 HEX = "0123456789abcdefABCDEF"
 
 # A class, an array, a loop, string building, a Map, JSON and a regex: the
@@ -191,14 +205,26 @@ def js_text_range(binary):
     return 0, 0
 
 
-def executed_symbols(binary, args, cwd=None, timeout=3600):
-    """Run under callgrind; the names of the functions that ran at least once."""
+def executed_symbols(binary, args, cwd=None, timeout=3600, stdin=None):
+    """Run under callgrind; the names of the functions that ran at least once.
+    A program still running at `timeout` gets SIGTERM, so callgrind writes
+    what ran so far."""
     with tempfile.TemporaryDirectory(prefix="perry-hot-text-") as tmp:
         out = os.path.join(tmp, "callgrind.out")
-        subprocess.run(
-            ["valgrind", "--tool=callgrind", "--demangle=no", "--dump-instr=no", "-q",
-             f"--callgrind-out-file={out}", binary, *args],
-            cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=timeout)
+        with open(stdin or os.devnull, "rb") as feed:
+            p = subprocess.Popen(
+                ["valgrind", "--tool=callgrind", "--demangle=no", "--dump-instr=no", "-q",
+                 f"--callgrind-out-file={out}", binary, *args],
+                cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=feed)
+            try:
+                p.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                p.terminate()
+                try:
+                    p.wait(timeout=120)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait()
         ran = set()
         if os.path.exists(out):
             for line in open(out, errors="replace"):
@@ -208,9 +234,9 @@ def executed_symbols(binary, args, cwd=None, timeout=3600):
         return ran
 
 
-def record(binary, args, cwd=None):
+def record(binary, args, cwd=None, timeout=3600, stdin=None):
     """[(name, size, address)] of the binary's text symbols that executed."""
-    ran = executed_symbols(binary, args, cwd)
+    ran = executed_symbols(binary, args, cwd, timeout, stdin)
     return [s for s in text_symbols(binary) if s[0] in ran or s[0].split("'")[0] in ran]
 
 
@@ -385,6 +411,104 @@ def cmd_build(a):
     return 0
 
 
+def corpus_entries(path=CORPUS):
+    """[(name, source, args, stdin)] of the corpus: one program per line,
+    `PATH [ARGS...] [< STDIN]`, paths relative to the repository root."""
+    out = []
+    for line in open(path):
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        stdin = None
+        if " < " in line:
+            line, stdin = (x.strip() for x in line.split(" < ", 1))
+            stdin = os.path.join(ROOT, stdin)
+        parts = line.split()
+        source = os.path.join(ROOT, parts[0])
+        name = re.sub(r"[^A-Za-z0-9_.-]", "_", " ".join([os.path.relpath(source, ROOT), *parts[1:]]))
+        out.append((name, source, parts[1:], stdin))
+    return out
+
+
+def compile_for_recording(perry, rt, source, binary):
+    """Compile `source` the way the recordings and the check need it: symbols
+    kept, no AVX-512 (callgrind), no cache, the default layout. None, or the
+    compiler's complaint."""
+    env = dict(os.environ, PERRY_KEEP_SYMBOLS="1", PERRY_NO_CACHE="1", PERRY_RUNTIME_DIR=rt)
+    env.pop("PERRY_HOT_TEXT_ORDER", None)
+    if os.uname().machine == "x86_64":
+        env.setdefault("PERRY_TARGET_CPU", "x86-64-v3")
+    c = subprocess.run([perry, "compile", os.path.basename(source), "-o", binary],
+                       cwd=os.path.dirname(os.path.abspath(source)), env=env,
+                       capture_output=True, text=True)
+    if c.returncode != 0:
+        return (c.stdout[-1500:] + c.stderr[-1500:]).strip() or f"exit {c.returncode}"
+    return None
+
+
+def cmd_relist(a):
+    import concurrent.futures
+    rt = a.runtime_dir or os.path.dirname(os.path.abspath(a.perry))
+    archives = [p for p in (os.path.join(rt, n) for n in ("libperry_runtime.a", "libperry_stdlib.a")) if os.path.exists(p)]
+    if not archives:
+        sys.exit(f"no runtime archive in {rt}")
+    work = os.path.abspath(a.work or tempfile.mkdtemp(prefix="perry-hot-text-relist-"))
+    recs = os.path.join(work, "recordings")
+    bins = os.path.join(work, "bin")
+    os.makedirs(recs, exist_ok=True)
+    os.makedirs(bins, exist_ok=True)
+    entries = corpus_entries(a.corpus)
+
+    def one(entry):
+        name, source, args, stdin = entry
+        fns = os.path.join(recs, name + ".fns")
+        if os.path.exists(fns):
+            return name, "kept"
+        binary = os.path.join(bins, name)
+        err = compile_for_recording(a.perry, rt, source, binary)
+        if err:
+            return name, "compile failed: " + err.splitlines()[-1][:200]
+        rows = record(binary, args, os.path.dirname(source), a.timeout, stdin)
+        os.remove(binary)
+        if not rows:
+            return name, "nothing recorded"
+        with open(fns + ".tmp", "w") as o:
+            for sym, size, address in rows:
+                o.write(f"{sym} {size} {address:x}\n")
+        os.rename(fns + ".tmp", fns)
+        return name, f"{len(rows)} functions"
+
+    failed = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=a.jobs) as pool:
+        for name, what in pool.map(one, entries):
+            if not what.endswith("functions") and what != "kept":
+                failed.append((name, what))
+    print(f"relist: {len(entries)} corpus programs, {len(entries) - len(failed)} recorded ({work})")
+    for name, what in failed:
+        print(f"  skipped {name}: {what}")
+    previous, _ = read_order(a.output) if os.path.exists(a.output) else ([], 0)
+    build = argparse.Namespace(archive=archives, output=a.output, report=a.report,
+                               min_programs=a.min_programs,
+                               show=None, held=None, recordings=[recs])
+    rc = cmd_build(build)
+    if rc:
+        return rc
+    # The previous list's other functions that still exist keep a place
+    # behind the recording: paths this corpus samples rarely stay packed.
+    listed, _ = read_order(a.output)
+    have = set(listed)
+    in_archive = archive_keys(archives)
+    carried = [k for k in previous if k not in have and k in in_archive]
+    if carried:
+        with open(a.output, "a") as o:
+            o.write(f"# tier carried: listed by the previous list, below this recording's "
+                    f"{a.min_programs}-program threshold; {len(carried)} functions\n")
+            for k in carried:
+                o.write(k + "\n")
+    print(f"relist: {len(listed)} recorded + {len(carried)} carried functions -> {os.path.relpath(a.output, ROOT)}")
+    return 0
+
+
 def read_order(path):
     """(keys in order, number of keys of the first tier)."""
     keys = []
@@ -433,17 +557,21 @@ def cmd_check(a):
         print("hot-text order (names):", "STALE" if failed else "ok")
         return 1 if failed else 0
 
-    programs = [(p.split("::")[0], p.split("::")[1].split() if "::" in p else []) for p in a.program]
+    programs = [(p.split("::")[0], p.split("::")[1].split() if "::" in p else [], None) for p in a.program]
     with tempfile.TemporaryDirectory(prefix="perry-hot-text-") as tmp:
         if not programs:
             with open(os.path.join(tmp, "smoke.ts"), "w") as o:
                 o.write(SMOKE)
-            programs = [(os.path.join(tmp, "smoke.ts"), [])]
+            programs = [(os.path.join(tmp, "smoke.ts"), [], None)]
+            # The corpus's own start-up and idle programs: what every program
+            # runs from process start to its first turn, and while it waits.
+            programs += [(source, args, stdin) for _, source, args, stdin in corpus_entries()
+                         if os.path.dirname(source) == CORPUS_DIR]
         have_valgrind = subprocess.run(["sh", "-c", "command -v valgrind"], capture_output=True).returncode == 0
         if not have_valgrind and not a.require_coverage:
             print("coverage: skipped (no valgrind)")
             programs = []
-        for index, (source, args) in enumerate(programs):
+        for index, (source, args, stdin) in enumerate(programs):
             binary = os.path.join(tmp, f"prog{index}")
             env = dict(os.environ, PERRY_KEEP_SYMBOLS="1", PERRY_NO_CACHE="1", PERRY_RUNTIME_DIR=rt)
             env.pop("PERRY_HOT_TEXT_ORDER", None)
@@ -464,8 +592,10 @@ def cmd_check(a):
             js_lo, js_hi = js_text_range(binary)
             inside = outside = 0
             strays = []
-            for name, size, address in record(binary, args, os.path.dirname(os.path.abspath(source))):
-                if js_lo <= address < js_hi:
+            for name, size, address in record(binary, args, os.path.dirname(os.path.abspath(source)), stdin=stdin):
+                # Runtime text only: the program's own code (the JS text and
+                # its native glue, which the start run places) is not listed.
+                if js_lo <= address < js_hi or symbol_key(name) not in arch:
                     continue
                 if lo <= address < hi:
                     inside += size
@@ -492,6 +622,16 @@ def main():
     r.add_argument("-o", "--output", required=True)
     r.add_argument("binary")
     r.add_argument("args", nargs=argparse.REMAINDER)
+    rl = sub.add_parser("relist")
+    rl.add_argument("--perry", required=True)
+    rl.add_argument("--runtime-dir")
+    rl.add_argument("--corpus", default=CORPUS)
+    rl.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    rl.add_argument("--timeout", type=int, default=300, help="seconds a program may run under callgrind")
+    rl.add_argument("--work", help="keep compiled programs and recordings here (reused when present)")
+    rl.add_argument("-o", "--output", default=ORDER)
+    rl.add_argument("--report")
+    rl.add_argument("--min-programs", type=int, default=2)
     b = sub.add_parser("build")
     b.add_argument("--archive", action="append", required=True)
     b.add_argument("-o", "--output", default=ORDER)
@@ -517,7 +657,7 @@ def main():
     a = ap.parse_args()
     if a.cmd == "selftest":
         return selftest()
-    return {"record": cmd_record, "build": cmd_build, "check": cmd_check}[a.cmd](a)
+    return {"record": cmd_record, "relist": cmd_relist, "build": cmd_build, "check": cmd_check}[a.cmd](a)
 
 
 if __name__ == "__main__":

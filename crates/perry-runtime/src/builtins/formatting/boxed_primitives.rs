@@ -17,7 +17,10 @@ pub(super) unsafe fn boxed_primitive_base_for_object(
     match class_id {
         CLASS_ID_BOXED_STRING => {
             let s = jsvalue_string_content(payload).unwrap_or_default();
-            Some(format!("[String: '{}']", escape_string(&s)))
+            Some(format!(
+                "[String: {}]",
+                super::array_layout::quote_inspect_string(&s)
+            ))
         }
         CLASS_ID_BOXED_NUMBER => Some(format!("[Number: {}]", format_util_number(payload))),
         CLASS_ID_BOXED_BOOLEAN => {

@@ -11,25 +11,6 @@ fn live_test_string(bytes: &'static [u8]) -> usize {
     crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32) as usize
 }
 
-fn budgeted_step_until_phase(target: GcCyclePhase) -> JsGcStepResult {
-    let mut status = JsGcStepResult::default();
-    for _ in 0..500_000 {
-        let current = js_gc_step_status(&mut status);
-        if current == JS_GC_STEP_STATUS_ACTIVE && status.phase == target.ffi_code() {
-            return status;
-        }
-        let stepped = js_gc_step_work_units(1, &mut status);
-        if stepped == JS_GC_STEP_STATUS_ACTIVE && status.phase == target.ffi_code() {
-            return status;
-        }
-        assert_ne!(
-            stepped, JS_GC_STEP_STATUS_COMPLETED,
-            "budgeted cycle completed before reaching phase {target:?}"
-        );
-    }
-    panic!("budgeted cycle did not reach phase {target:?}");
-}
-
 #[test]
 fn arena_threshold_debt_starts_bounded_assist_without_monolithic_collection() {
     let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();

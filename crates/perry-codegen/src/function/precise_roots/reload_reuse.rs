@@ -135,7 +135,7 @@ fn is_label(line: &str) -> Option<&str> {
 
 /// The `.rs4o` whose bits `store ptr addrspace(1) %s, ptr R` writes, when `%s`
 /// is the parent lowering's re-root of a re-read:
-/// `%s = inttoptr i64 %b`, `%b = bitcast double %v to i64`,
+/// `%s = <root box>(i64 %b)`, `%b = bitcast double %v to i64`,
 /// `%v = bitcast i64 %x.rs4o to double`.
 fn stored_rs4o(defs: &HashMap<&str, &str>, line: &str) -> Option<String> {
     let value = line
@@ -144,10 +144,7 @@ fn stored_rs4o(defs: &HashMap<&str, &str>, line: &str) -> Option<String> {
         .rsplit_once(", ptr ")?
         .0
         .trim();
-    let b = defs
-        .get(value)?
-        .strip_prefix("inttoptr i64 ")?
-        .strip_suffix(" to ptr addrspace(1)")?;
+    let b = super::root_box_operand(defs.get(value)?)?;
     let v = defs
         .get(b)?
         .strip_prefix("bitcast double ")?

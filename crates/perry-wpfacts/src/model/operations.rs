@@ -2,7 +2,6 @@ use super::*;
 
 #[path = "operations/second_half.rs"]
 mod second_half;
-pub use self::second_half::*;
 
 impl Model {
     /// May `t` be an array, or a prototype on an array's chain other than
@@ -441,6 +440,13 @@ impl Model {
     /// Program stores stay exact (PSTORE, `native_written`).
     pub(crate) fn unseen_builtin_writer(&self) -> bool {
         self.realm_held && (self.unit_mode || self.unseen_module_runs)
+    }
+
+    /// Interpreted code may run: the interpreter is linked and a site may
+    /// start it (the condition of `ProgramFacts::interp`). Whatever it
+    /// writes onto a global namespace is outside every solve.
+    pub(crate) fn interp_reachable(&self) -> bool {
+        self.interp_linked && (self.interp_runs || self.dyn_eval.is_some() || self.top_calls > 0)
     }
 
     /// Code other than the program and the runtime may name the realm: per

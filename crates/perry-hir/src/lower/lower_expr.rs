@@ -350,7 +350,8 @@ fn lower_expr_impl(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<Expr> 
             Ok(Expr::This)
         }
         ast::Expr::New(new_expr) => {
-            let construct = expr_new::lower_new(ctx, new_expr)?;
+            let mut construct = expr_new::lower_new(ctx, new_expr)?;
+            super::call_site_text::attach_callee_text(&new_expr.callee, &mut construct);
             Ok(crate::lower_decl::guard_shared_first_new(ctx, construct))
         }
         ast::Expr::Arrow(arrow) => expr_function::lower_arrow(ctx, arrow),

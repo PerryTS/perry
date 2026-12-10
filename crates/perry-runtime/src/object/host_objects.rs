@@ -561,24 +561,31 @@ fn native_object(receiver: *const ObjectHeader) -> Option<*const ObjectHeader> {
 /// a registry handle, a class prototype or another allocation kind.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_host_object_is_ordinary_v1(receiver: u64) -> bool {
+    host_owned_regular_object(receiver).is_some_and(|object| unsafe { (*object).class_id == 0 })
+}
+
+/// A host-owned pointer whose allocation holds a whole regular object and is
+/// not a declared class prototype. The header is read only after the host
+/// confirms it owns that exact payload.
+pub(crate) fn host_owned_regular_object(receiver: u64) -> Option<*const ObjectHeader> {
     if receiver >> 48 != 0x7ffd {
-        return false;
+        return None;
     }
     let raw = (receiver & 0x0000ffffffffffff) as usize;
     if !crate::gc::host_owns_payload(raw) {
-        return false;
+        return None;
     }
     unsafe {
         let header = crate::gc::header_from_trusted_user_ptr(raw as *const u8);
         if ((*header).size as usize)
             < crate::gc::GC_HEADER_SIZE + std::mem::size_of::<ObjectHeader>()
         {
-            return false;
+            return None;
         }
         let object = raw as *const ObjectHeader;
-        super::object_is_regular(object)
-            && (*object).class_id == 0
-            && super::class_registry::class_id_for_decl_prototype_object(raw).is_none()
+        (super::object_is_regular(object)
+            && super::class_registry::class_id_for_decl_prototype_object(raw).is_none())
+        .then_some(object)
     }
 }
 

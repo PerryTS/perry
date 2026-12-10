@@ -10,7 +10,6 @@ use crate::{
         global_this_tables::{self, BuiltinConstructorIdentity as Identity},
         host_objects::HostObjectResult,
     },
-    value::JSValue,
 };
 
 mod extras;
@@ -270,9 +269,10 @@ extern "C" fn to_string_method(_closure: *const ClosureHeader, this: JsThis) -> 
     } else {
         to_string(message.get_nanbox_f64())
     });
-    let length = |value: f64| {
-        crate::string::js_string_length(JSValue::from_bits(value.to_bits()).as_string_ptr())
-    };
+    // `name` and `message` may be inline (SSO) strings, which have no
+    // StringHeader: measure them through the SSO-aware byte view.
+    let length =
+        |value: f64| crate::string::with_string_value_bytes(value, |b| b.len()).unwrap_or(0);
     if length(name.get_nanbox_f64()) == 0 {
         return message.get_nanbox_f64();
     }

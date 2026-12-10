@@ -261,6 +261,7 @@ pub(in crate::codegen) fn compile_static_method(
         numeric_order_ready: Default::default(),
         program_has_worker: cross_module.program_has_worker,
         program_has_tla: cross_module.program_has_tla,
+        program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
         program_has_thread_agents: cross_module.program_has_thread_agents,
         func: lf,
         module_slug: crate::expr::native_region_slug(strings.module_prefix()),

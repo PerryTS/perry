@@ -442,6 +442,9 @@ pub(super) fn compile_closure(
     cross_module: &CrossModuleCtx,
     trusted_box_captures: bool,
     versioned_loop_callback: bool,
+    // A continuation of an async or generator wrapper's body
+    // (`LlFunction::continuation`).
+    continuation: bool,
 ) -> Result<()> {
     // Destructure the closure expression. We trust that the caller
     // passes only `Expr::Closure` here (from `collect_closures_*`).
@@ -575,6 +578,7 @@ pub(super) fn compile_closure(
     let closure_function_index = llmod.function_count();
     let lf = llmod.define_function(&llvm_name, DOUBLE, llvm_params);
     lf.private_resume_entry = private_resume_frame || private_async_resume_frame;
+    lf.continuation = continuation;
     // #7908: closures live outside `hir.functions`, so they do not pass
     // through `codegen/function.rs`, which applies this same collector result
     // to ordinary functions. Without propagating the bit here, bounded
@@ -1128,6 +1132,7 @@ pub(super) fn compile_closure(
         numeric_order_ready: Default::default(),
         program_has_worker: cross_module.program_has_worker,
         program_has_tla: cross_module.program_has_tla,
+        program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
         program_has_thread_agents: cross_module.program_has_thread_agents,
         func: lf,
         module_slug: crate::expr::native_region_slug(strings.module_prefix()),

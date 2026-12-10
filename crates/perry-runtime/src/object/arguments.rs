@@ -304,20 +304,6 @@ fn arguments_desc(strict: bool) -> *const crate::object::layout_desc::PerryLayou
     }
 }
 
-/// %Array.prototype.values%, the value of every arguments object's slot 2.
-fn array_values_intrinsic() -> f64 {
-    let mut addr = crate::array::realm_array_values_addr();
-    if addr == 0 {
-        let _ = crate::object::js_get_global_this();
-        addr = crate::array::realm_array_values_addr();
-    }
-    if addr == 0 {
-        f64::from_bits(crate::value::TAG_UNDEFINED)
-    } else {
-        crate::value::js_nanbox_pointer(addr as i64)
-    }
-}
-
 #[cfg(test)]
 pub(crate) fn test_clear_arguments_object_roots() {
     crate::array::note_realm_restricted_callee_pair(0);
@@ -576,12 +562,14 @@ unsafe fn arguments_birth_young(
         },
     );
     let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj));
+    // GC_STORE_AUDIT(INIT): slots of the unpublished young newborn above; nothing can collect or trace it before the return.
     fields.write((len as f64).to_bits());
     fields.add(1).write(if restricted_callee {
         crate::value::js_nanbox_pointer(callee_bits as i64).to_bits()
     } else {
         callee_bits
     });
+    // GC_STORE_AUDIT(INIT): same unpublished young newborn; no collection runs before the return.
     fields
         .add(2)
         .write(crate::value::js_nanbox_pointer(values as i64).to_bits());
