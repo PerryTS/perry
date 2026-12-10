@@ -55,6 +55,14 @@ parts.push("k" + 4);
 console.log(parts.join(","));
 "#;
 
+/// The fused `"literal" + value` helper a site without the lane calls: the
+/// literal-operand form (`js_string_concat_lit_value_box`, rodata prefix,
+/// b1293bcd2d) where the left operand is a source literal, the boxed-prefix
+/// form otherwise.
+fn fused_literal_prefix_calls(ir: &str) -> usize {
+    call_count(ir, "js_string_concat_lit_value_box") + call_count(ir, "js_string_concat_value_box")
+}
+
 fn compile(dir: &Path, source: &str, extra_env: &[(&str, &str)]) -> (PathBuf, String) {
     let entry = dir.join("main.ts");
     let output = dir.join("main_bin");
@@ -207,7 +215,7 @@ console.log("n:" + n);
         "no per-site table may be emitted for the large-bound site"
     );
     assert!(
-        call_count(&ir, "js_string_concat_value_box") > 0,
+        fused_literal_prefix_calls(&ir) > 0,
         "vacuity guard: the large-bound site must still reach the fused arm"
     );
     let expected = node_oracle(dir.path());
@@ -248,7 +256,7 @@ fn kill_switch_restores_the_plain_helper_and_stays_correct() {
         "kill switch must remove the per-site lane"
     );
     assert!(
-        call_count(&ir, "js_string_concat_value_box") > 0,
+        fused_literal_prefix_calls(&ir) > 0,
         "fixture no longer reaches the fused literal-prefix arm — the absence \
          assertion above would pass vacuously"
     );
