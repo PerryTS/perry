@@ -267,11 +267,11 @@ unsafe fn plain_array_forward_search(
         for i in start..length {
             // `includes` reads every index (`Get`); `indexOf` skips absent ones (`HasProperty`).
             if !same_value_zero
-                && !crate::array::array_spec_has_index(live.get_raw_const_ptr(), i as u32)
+                && !live.with_const_ptr(|l| crate::array::array_spec_has_index(l, i as u32))
             {
                 continue;
             }
-            let element = crate::array::array_spec_get(live.get_raw_const_ptr(), i as u32);
+            let element = live.with_const_ptr(|l| crate::array::array_spec_get(l, i as u32));
             let value = value.get_nanbox_f64();
             let eq = if same_value_zero {
                 crate::value::js_jsvalue_same_value_zero(element, value)
@@ -492,19 +492,21 @@ pub extern "C" fn js_array_last_index_of_jsvalue(
             }
         };
 
-        let arr = arr_h.get_raw_const_ptr::<ArrayHeader>();
-        let elements_ptr = array_elements_ptr(arr);
         // A coercion that resized the array also takes the spec loop: the
         // dense store no longer covers the captured `length`.
-        let exotic = crate::array::array_iteration_is_exotic(arr) || (*arr).length as i64 != length;
+        let (elements_ptr, exotic) = arr_h.with_const_ptr::<ArrayHeader, _>(|arr| {
+            let exotic =
+                crate::array::array_iteration_is_exotic(arr) || (*arr).length as i64 != length;
+            (array_elements_ptr(arr), exotic)
+        });
         let mut i = start;
         while i >= 0 {
             let element = if exotic {
-                if !crate::array::array_spec_has_index(arr_h.get_raw_const_ptr(), i as u32) {
+                if !arr_h.with_const_ptr(|a| crate::array::array_spec_has_index(a, i as u32)) {
                     i -= 1;
                     continue;
                 }
-                crate::array::array_spec_get(arr_h.get_raw_const_ptr(), i as u32)
+                arr_h.with_const_ptr(|a| crate::array::array_spec_get(a, i as u32))
             } else {
                 match present_array_element(elements_ptr, i as usize) {
                     Some(e) => e,
