@@ -144,11 +144,9 @@ fn merged_roots_relocate_under_a_seeded_evacuating_schedule() {
             .env("PERRY_GC_SCHEDULE_RATE", "1")
             .env("PERRY_GC_FORCE_EVACUATE", "1")
             .env("PERRY_GC_NATIVE_SLOT_VERIFY", "1")
+            .env("PERRY_GC_STACK_MAP_CROSSCHECK", "1")
             // Verifier on, and its pass line printed; both are asserted below.
             .envs(gc_verify::RUN_ENV);
-        // Not PERRY_GC_STACK_MAP_CROSSCHECK: under a seeded schedule its lazy
-        // and whole-section indexes disagree on one ip of this program on main
-        // too (independent of the root box); this test would only carry that.
         let ran = run.output().expect("run compiled binary");
         let stderr = String::from_utf8_lossy(&ran.stderr);
         assert!(
