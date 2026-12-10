@@ -144,6 +144,66 @@ All host imports are wrapped via `wrapImportsForI64()` so they automatically rei
 
 Each worker instantiates its own WASM module with the same bytecode and bridge. Values cross between the main thread and workers via structured-clone serialization. See [Threading](../threading/overview.md).
 
+## Prerendering
+
+A Perry page ships an empty `<div id="perry-root"></div>` and builds every
+element after the WASM boots, so a crawler that runs no script, or a reader on
+a slow connection, sees a blank page until then. `perry-web-prerender`, which
+the `@perryts/perry` npm package installs, renders the page in headless Chrome
+and writes the rendered root into the HTML as
+`<div id="perry-root" data-perry-prerendered>…</div>`.
+
+```bash
+perry app.ts -o app --target web
+perry-web-prerender app.html --out app.prerendered.html
+```
+
+| Option | Meaning |
+|--------|---------|
+| `--out <file>` | Where to write the prerendered page |
+| `--in-place` | Overwrite the input page instead; one of the two is required |
+| `--url <url>` | Render this address, for example a served copy of the page or a route other than `/`; the snapshot still goes into the given HTML |
+| `--chrome <exe>` | The browser; otherwise the `CHROME` environment variable or an installed Chrome or Chromium |
+| `--timeout <seconds>` | How long the browser may take before it is killed (default 60) |
+
+A page that is already prerendered is refused.
+
+### What the snapshot holds
+
+The snapshot is what the page rendered at the moment it was taken. Content that
+arrives later or differs per visitor is not in it, in particular what the app
+loads with `fetch()` after the page was built. Form values the program sets are
+DOM properties, so they are not in the snapshot either; they appear at boot.
+
+Link previews (chat apps, social networks) read the `og:` tags in the HTML the
+server sends for each URL. A snapshot taken at build time does not give them
+per-URL content: have the server that answers the URL write `og:title`,
+`og:description` and `og:image` into the page it sends.
+
+### What happens at boot
+
+`App` replaces the snapshot with the live UI and carries over what the reader
+did to it in the meantime: entered text, checked boxes and radios, picked
+options, opened disclosures, the focused control with its caret, the text
+selection and the scroll positions. A control whose value the reader changed
+fires its callback once, after the program's entry point has returned.
+
+The callbacks run in document order, the focused control last, each with what
+the reader entered there. Two entries that meet in one value, such as two
+fields bound to the same state, end as if they had been typed in that order:
+the last one stands, every bound field shows it, and the page logs a console
+warning that an entry was replaced. An entry is dropped, with the same warning,
+when an earlier callback changed the list an option was picked from or removed
+the control, as a `ForEach` that rebuilds its rows does: a new control in the
+same place may belong to another record.
+
+Snapshot and live elements are matched by position. Where a list of elements
+differs from the live one (another tag, another number of children, another
+placeholder, or a control beside different text), nothing beneath it is carried
+over, so a value never moves into another field. The elements themselves are
+new: a running input-method composition and the browser's undo history for a
+field do not survive, and neither does a chosen file.
+
 ## Limitations
 
 - **No file system access** beyond the File System Access API (`window.showDirectoryPicker()`)
