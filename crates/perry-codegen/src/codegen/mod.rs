@@ -602,6 +602,8 @@ fn lower_module(
         std::collections::HashSet::new();
     let mut funcs_reading_dynamic_this: std::collections::HashSet<u32> =
         std::collections::HashSet::new();
+    let mut funcs_counting_arguments: std::collections::HashSet<u32> =
+        std::collections::HashSet::new();
     for f in &hir.functions {
         // Include both truly-async functions and those transformed from
         // async to generator (was_plain_async=true, is_async=false after
@@ -618,6 +620,9 @@ fn lower_module(
         }
         if perry_hir::analysis::body_reads_dynamic_this(&f.body) {
             funcs_reading_dynamic_this.insert(f.id);
+        }
+        if arguments::reads_only_argument_count(&f.params, &f.body) {
+            funcs_counting_arguments.insert(f.id);
         }
     }
 
@@ -1045,7 +1050,9 @@ fn lower_module(
         crate::collectors::collect_self_recursive_allocators(hir)
             .into_iter()
             .filter(|id| {
-                helpers::inline_arena_enabled() && !funcs_reading_dynamic_this.contains(id)
+                helpers::inline_arena_enabled()
+                    && !funcs_reading_dynamic_this.contains(id)
+                    && !funcs_counting_arguments.contains(id)
             })
             .collect();
     let collected = closure_collect::collect_module_closures(hir);
@@ -1112,6 +1119,7 @@ fn lower_module(
         module_global_proven_types: std::collections::HashMap::new(),
         module_global_transfers: std::collections::HashMap::new(),
         funcs_reading_dynamic_this,
+        funcs_counting_arguments,
         literal_method_home_classes: crate::collectors::literal_method_home_classes(hir),
         type_aliases: opts.type_aliases,
         imported_func_param_counts: opts.imported_func_param_counts,

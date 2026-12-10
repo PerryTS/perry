@@ -78,6 +78,10 @@ pub struct LlFunction {
     /// frame-silent (`gc_call_effects::frame_silent_functions`): an `Error`
     /// created in or below it would otherwise lose this function's frame.
     pub frame_gated_preinline: bool,
+    /// A body whose callers pass it a constant (a counted `arguments` body):
+    /// like `frame_gated_preinline`, inlining it is allowed only when the body
+    /// is frame-silent; otherwise `closed_targets::apply` makes it `no_inline`.
+    pub frame_gated_inline: bool,
     /// This lowered method body fits the guarded-specialization inline budget.
     /// It joins the early inliner only when the facts prove a call site closed
     /// over it (`codegen/closed_targets.rs`).
@@ -372,6 +376,7 @@ impl LlFunction {
             preinline_after_naming: None,
             guarded_preinline: false,
             frame_gated_preinline: false,
+            frame_gated_inline: false,
             closed_target_preinline: false,
             closed_callees: Vec::new(),
             no_inline: false,

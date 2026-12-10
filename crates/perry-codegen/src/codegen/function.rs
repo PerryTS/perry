@@ -747,8 +747,32 @@ pub(super) fn compile_function(
                 && !arena_threaded),
         "a this-reading function has no public variant but the plain body"
     );
+    // R-ARGC: the body takes the argument count in its trailing slot, behind
+    // a public adapter for callers that hold a bundle. Its value wrapper's
+    // entry and the direct calls of this module pass the count. No typed,
+    // specialized or arena-threaded variant admits an `arguments` function.
+    let counts_arguments =
+        spec_entry.is_none() && cross_module.funcs_counting_arguments.contains(&f.id);
+    debug_assert!(
+        !counts_arguments
+            || (typed_public_trampoline.is_none()
+                && guarded_public_plan.is_none()
+                && !arena_threaded),
+        "an argument-counting function has no public variant but the plain body"
+    );
+    let counted_function;
+    let f = if counts_arguments {
+        let mut counted = f.clone();
+        counted.params = super::arguments::count_params(&f.params);
+        counted_function = counted;
+        &counted_function
+    } else {
+        f
+    };
     let llvm_name = if receiver_body {
         crate::expr::body_call::receiver_body_name(&public_llvm_name)
+    } else if counts_arguments {
+        super::arguments::arguments_length_method_name(&public_llvm_name)
     } else {
         llvm_name
     };
@@ -839,7 +863,13 @@ pub(super) fn compile_function(
         || arena_threaded
         || receiver_body
     {
+        // The count body of a function that does not read `this` stays external
+        // like the public symbol it replaces: an internal single-caller body is
+        // inlined into its caller and its `Error.stack` frame would vanish.
         lf.linkage = "internal".to_string();
+    }
+    if counts_arguments && !receiver_body {
+        keep_counted_frame(lf);
     }
 
     // Gen-GC Phase A sub-phase 3a: opt-in shadow-frame emission
@@ -1541,6 +1571,7 @@ pub(super) fn compile_function(
         fixed_generator_funcs: &cross_module.fixed_generator_funcs,
         async_step_closures: &cross_module.async_step_closures,
         funcs_reading_dynamic_this: &cross_module.funcs_reading_dynamic_this,
+        funcs_counting_arguments: &cross_module.funcs_counting_arguments,
         type_aliases: &cross_module.type_aliases,
         imported_func_param_counts: &cross_module.imported_func_param_counts,
         imported_func_has_rest: &cross_module.imported_func_has_rest,
@@ -2085,8 +2116,17 @@ pub(super) fn compile_function(
         }
     } else if arena_threaded {
         emit_public_arena_threaded_wrapper(llmod, f, &public_llvm_name, &llvm_name);
+    } else if receiver_body && counts_arguments {
+        let counted = super::arguments::arguments_length_method_name(&public_llvm_name);
+        emit_public_receiverless_forwarder(llmod, f, &counted, &llvm_name);
+        if let Some(forwarder) = llmod.function_named_mut(&counted) {
+            keep_counted_frame(forwarder);
+        }
+        emit_public_bundle_adapter(llmod, f, &public_llvm_name, &counted);
     } else if receiver_body {
         emit_public_receiverless_forwarder(llmod, f, &public_llvm_name, &llvm_name);
+    } else if counts_arguments {
+        emit_public_bundle_adapter(llmod, f, &public_llvm_name, &llvm_name);
     }
     Ok(())
 }
@@ -2184,6 +2224,14 @@ pub(super) fn apply_public_inline_attrs(
     }
 }
 
+/// A counted body is called with a constant count, which lets the inliner fold
+/// its branches and drop its `Error.stack` frame; the public symbol it replaces
+/// kept the frame. `closed_targets::apply` keeps it a call unless the body is
+/// frame-silent, the rule a size-admitted specialized clone already follows.
+fn keep_counted_frame(lf: &mut crate::function::LlFunction) {
+    lf.frame_gated_inline = true;
+}
+
 /// The public `perry_fn_*` symbol of a this-reading function: every direct
 /// call binds no receiver, so it forwards to the receiver-taking body with
 /// `undefined`.
@@ -2206,5 +2254,38 @@ fn emit_public_receiverless_forwarder(
     call_args.extend(params.iter().map(|(ty, a)| (*ty, a.as_str())));
     let blk = wf.block_mut(0).unwrap();
     let value = blk.call(DOUBLE, receiver_body_name, &call_args);
+    blk.ret(DOUBLE, &value);
+}
+
+/// R-ARGC: the public `perry_fn_*` symbol of an argument-counting function.
+/// A caller that only knows the public ABI (another module, a spread call)
+/// passes the argument bundle; the body wants its length. The length read
+/// can collect, so the arguments cross it in rooted slots.
+fn emit_public_bundle_adapter(
+    llmod: &mut LlModule,
+    f: &Function,
+    public_name: &str,
+    counted_body: &str,
+) {
+    let names: Vec<String> = f.params.iter().map(|p| format!("%arg{}", p.id)).collect();
+    let params = names.iter().map(|n| (DOUBLE, n.clone())).collect();
+    let wf = llmod.define_function(public_name, DOUBLE, params);
+    wf.enable_shadow_frame(names.len() as u32);
+    let _ = wf.create_block("entry");
+    let slots: Vec<String> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| crate::call_entry::bind(wf, i, DOUBLE, name))
+        .collect();
+    let (bundle, declared) = slots.split_last().expect("a counting function has a slot");
+    let blk = wf.block_mut(0).unwrap();
+    let bundle = blk.load(DOUBLE, bundle);
+    let bundle = blk.bitcast_double_to_i64(&bundle);
+    let count = blk.call(I32, "js_array_length", &[(I64, &bundle)]);
+    let count = blk.uitofp(I32, &count, DOUBLE);
+    let mut values: Vec<String> = declared.iter().map(|s| blk.load(DOUBLE, s)).collect();
+    values.push(count);
+    let args: Vec<(LlvmType, &str)> = values.iter().map(|v| (DOUBLE, v.as_str())).collect();
+    let value = blk.call(DOUBLE, counted_body, &args);
     blk.ret(DOUBLE, &value);
 }

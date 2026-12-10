@@ -722,6 +722,7 @@ impl LocalUses {
     }
 }
 
+#[cfg(test)]
 fn arguments_used_only_for_length(body: &[Stmt], arguments_id: u32) -> bool {
     let uses = LocalUses::scan(body, &[], arguments_id);
     uses.only_value_reads() && uses.index_reads == 0 && uses.spread_reads == 0
@@ -926,30 +927,44 @@ pub(crate) fn emit_elided_arguments_spread_append(
 /// outlive the direct call, so both shapes remain on the public ABI even when
 /// every syntactic use happens to be a `.length` read.
 pub(crate) fn method_supports_arguments_length_direct_abi(method: &perry_hir::Function) -> bool {
-    if crate::codegen::helpers::body_has_fixed_generator_state(&method.body) {
-        return false;
-    }
-    let Some(synth_param) = method
-        .params
-        .last()
-        .filter(|p| p.arguments_object.is_some())
-    else {
+    reads_only_argument_count(&method.params, &method.body)
+}
+
+/// R-ARGC: whether the only thing this body (parameter defaults included)
+/// does with `arguments` is read `.length`, so its trailing slot can carry
+/// the call's argument count itself. A user rest parameter keeps its own
+/// array, a closure that captures the binding can outlive the call, and any
+/// other use needs the arguments: those bodies keep the bundle.
+pub(crate) fn reads_only_argument_count(params: &[Param], body: &[Stmt]) -> bool {
+    let Some(synth_param) = params.last().filter(|p| p.arguments_object.is_some()) else {
         return false;
     };
-    if method
-        .params
+    !params
         .iter()
         .any(|p| p.is_rest && p.arguments_object.is_none())
-    {
-        return false;
-    }
-    let mut captured = false;
-    crate::collectors::for_each_expr_in_stmts(&method.body, &mut |expr| {
-        if let Expr::Closure { captures, .. } = expr {
-            captured |= captures.contains(&synth_param.id);
-        }
-    });
-    !captured && arguments_used_only_for_length(&method.body, synth_param.id)
+        && arguments_elision(params, body) == Some(ArgumentsElision::LengthOnly)
+        && !LocalUses::scan(body, params, synth_param.id).captured
+}
+
+/// The parameters of a body [`reads_only_argument_count`] admits, its
+/// trailing slot typed as the count.
+pub(crate) fn count_params(params: &[Param]) -> Vec<Param> {
+    let mut params = params.to_vec();
+    params
+        .last_mut()
+        .expect("a counting body has a synthetic parameter")
+        .ty = perry_hir::types::Type::Named(SYNTHETIC_ARGUMENTS_LENGTH_TYPE.to_string());
+    params
+}
+
+/// Whether `id.length` on this local is the argument count an elided
+/// `arguments` binding answers: a Number, whatever form its slot has.
+pub(crate) fn local_length_is_argument_count(ctx: &FnCtx<'_>, id: u32) -> bool {
+    matches!(ctx.local_type_hint(&id), Some(perry_hir::types::Type::Named(name)) if name == SYNTHETIC_ARGUMENTS_LENGTH_TYPE)
+        || ctx
+            .elided_arguments
+            .get(&id)
+            .is_some_and(|binding| binding.deferred.is_none())
 }
 
 fn mapped_arguments_params(params: &[Param]) -> Vec<(u32, u32)> {
@@ -1030,7 +1045,7 @@ mod length_only_tests {
 
 #[cfg(test)]
 mod elision_tests {
-    use super::{arguments_elision, ArgumentsElision};
+    use super::{arguments_elision, reads_only_argument_count, ArgumentsElision};
     use perry_hir::types::Type;
     use perry_hir::{ArgumentsObjectMeta, Expr, Param, Stmt};
 
@@ -1106,6 +1121,33 @@ mod elision_tests {
                 0,
             ),
         ]
+    }
+
+    #[test]
+    fn a_counting_body_reads_only_the_length_in_body_and_defaults() {
+        let length = || Expr::PropertyGet {
+            byte_end: 0,
+            object: Box::new(Expr::LocalGet(ARGUMENTS)),
+            property: "length".to_string(),
+            byte_offset: 0,
+        };
+        let body = vec![Stmt::Return(Some(length()), 0)];
+        assert!(reads_only_argument_count(&params(true), &body));
+        assert!(reads_only_argument_count(&params(false), &body));
+        // A default reads the same binding.
+        let mut with_default = params(false);
+        with_default[0].default = Some(length());
+        assert!(reads_only_argument_count(&with_default, &body));
+        with_default[0].default = Some(Expr::LocalGet(ARGUMENTS));
+        assert!(!reads_only_argument_count(&with_default, &body));
+        // A user rest parameter keeps its own array.
+        let mut with_rest = params(false);
+        with_rest[0].is_rest = true;
+        assert!(!reads_only_argument_count(&with_rest, &body));
+        // No use at all, or any other use, is not a count.
+        assert!(!reads_only_argument_count(&params(false), &[]));
+        let escapes = vec![Stmt::Return(Some(Expr::LocalGet(ARGUMENTS)), 0)];
+        assert!(!reads_only_argument_count(&params(false), &escapes));
     }
 
     #[test]

@@ -152,6 +152,10 @@ pub(crate) struct FnInfoFacts {
     /// The one generic entry for this body's fixed-signature operation.
     pub call_entry: Option<String>,
     pub call_entry_offset_words: u8,
+    /// R-ARGC: the body's trailing slot is the call's argument count
+    /// (`codegen::arguments::reads_only_argument_count`), not a bundle. Only
+    /// the generic entry calls such a body, so nothing at run time reads it.
+    pub argument_count: bool,
     pub metadata: Option<(String, u32)>,
     /// A source module body has stack identity but no callable birth or startup publication.
     pub module_frame: bool,
