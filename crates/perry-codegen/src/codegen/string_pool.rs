@@ -42,6 +42,52 @@ pub(crate) fn emit_image_record(
 ) -> String {
     image::emit(llmod, entry)
 }
+/// R-CLASS-KEYS-IMAGE: the seed unit's key list cell (`stubs::seed_list_symbol`)
+/// that class keys global `global_name` holds, when the driver imaged its
+/// content: a literal content with a static identity (so it is one of the
+/// program's seeds, published before main) whose keys are exactly the keys
+/// this global lists, and whose list the seed unit images. The seed links
+/// that cell first in every agent, so it is the canonical list module init
+/// computed before (`js_build_class_keys_array` found it in the trie).
+/// `None`: module init builds and mints as before.
+pub(crate) fn imaged_class_keys_cell(
+    image_keys: bool,
+    global_name: &str,
+    packed: &str,
+    field_count: u32,
+) -> Option<String> {
+    if !image_keys {
+        return None;
+    }
+    let shape = super::static_shape_ids::static_birth_content(global_name)?;
+    if !shape.is_seedable() || !shape.constfn.is_empty() || shape.key_count != field_count {
+        return None;
+    }
+    let listed = |bytes: &[u8]| -> Vec<Vec<u8>> {
+        bytes
+            .split(|b| *b == 0)
+            .filter(|name| !name.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect()
+    };
+    if listed(packed.as_bytes()) != listed(&shape.keys) {
+        return None;
+    }
+    // The identity also enters this module's seed set (`note_guard_id`).
+    super::static_shape_ids::requested_shape_id_for_keys_global(global_name)?;
+    crate::stubs::seed_list_symbol(&shape)
+}
+
+/// The NaN-boxed pointer to the user address of image list cell `cell`, as a
+/// constant expression (the value `js_nanbox_pointer` gives that address).
+fn class_keys_cell_value(cell: &str) -> String {
+    format!(
+        "add (i64 ptrtoint (ptr getelementptr (i8, ptr @{cell}, i64 {}) to i64), i64 {})",
+        crate::target_layout::GC_HEADER_SIZE_BYTES,
+        crate::nanbox::i64_literal(crate::nanbox::POINTER_TAG)
+    )
+}
+
 mod image_handles;
 use image_handles::{
     add_mutable_string_handle, emit_prepare_agent_strings, emit_runtime_boxed_image_handle,
@@ -276,6 +322,31 @@ pub(super) fn emit_string_pool(
         for (cid, name) in named {
             let (const_name, byte_len) = llmod.add_string_constant(&name);
             named_class_name_constants.push((cid, const_name, byte_len));
+        }
+    }
+
+    // R-CLASS-KEYS-IMAGE: a class keys global whose content the seed unit
+    // images holds that list cell from the link on (one decision per global,
+    // read again by the module-init loop below, which then emits nothing for
+    // it). Where static data cannot carry a tagged pointer, module init stores
+    // the value once, without a call.
+    let image_keys = crate::layout_desc::layouts_enabled(permanent_image, &llmod.target_triple);
+    let imaged_keys_cells: Vec<Option<String>> = class_keys_init_data
+        .iter()
+        .map(|(global_name, packed, field_count, _, _)| {
+            imaged_class_keys_cell(image_keys, global_name, packed, *field_count)
+        })
+        .collect();
+    {
+        let mut declared = std::collections::HashSet::new();
+        for (entry, cell) in class_keys_init_data.iter().zip(&imaged_keys_cells) {
+            let Some(cell) = cell else { continue };
+            if declared.insert(cell.clone()) {
+                llmod.add_external_global(cell, I8);
+            }
+            if !runtime_boxed_images {
+                llmod.set_zero_global_initializer(&entry.0, &class_keys_cell_value(cell));
+            }
         }
     }
 
@@ -519,6 +590,16 @@ pub(super) fn emit_string_pool(
         chunker.literals = literal_classes.contains(&birth.class_id);
         chunker.roll_if_full();
         let blk = chunker.current_block();
+        if let Some(cell) = &imaged_keys_cells[idx] {
+            // R-CLASS-KEYS-IMAGE: the global is the seed's list cell, the
+            // shape global the content's static word, and the seed published
+            // that record before main: no build, no mint, no root (the cell
+            // is an immortal image object), no header image (a literal).
+            if runtime_boxed_images {
+                blk.store(I64, &class_keys_cell_value(cell), &format!("@{global_name}"));
+            }
+            continue;
+        }
         // The birth's class id, typed-ness and live bound come from the ONE
         // derivation the driver's pre-pass also uses to name this birth's
         // content (`static_shape_ids::class_birth`); `requested` is that

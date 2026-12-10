@@ -335,6 +335,47 @@ pub fn static_shape_seed_ll(seeds: &[(u32, crate::BirthShape)]) -> String {
     static_shape_seed_ll_impl(seeds, true, None)
 }
 
+/// The image cell that holds the canonical key list of `shape`'s keys in the
+/// seed unit, when the unit images that list: every key a non-empty UTF-8
+/// name the string pool images as a plain string, and as many names as keys.
+/// `None` leaves the seed to the by-names mint. One cell per key sequence:
+/// the symbol is named by the sequence, so every seed with those keys names
+/// the one cell, and so does a module whose class keys global holds that list
+/// (`codegen::string_pool`, R-CLASS-KEYS-IMAGE). The seeds are linked before
+/// any other list of the agent, so the cell is the canonical list of its
+/// sequence in every agent (`js_shape_run_static_seed`). Only meaningful where
+/// image keys are on (`layout_desc::layouts_enabled`).
+pub(crate) fn seed_list_symbol(shape: &crate::BirthShape) -> Option<String> {
+    let names: Vec<&[u8]> = shape
+        .keys
+        .split(|b| *b == 0)
+        .filter(|name| !name.is_empty())
+        .collect();
+    if names.is_empty() || names.len() != shape.key_count as usize {
+        return None;
+    }
+    let mut pool = crate::strings::StringPool::new();
+    for name in &names {
+        let name = std::str::from_utf8(name).ok()?;
+        let idx = pool.intern(name);
+        if pool.entry(idx).is_wtf8 {
+            return None;
+        }
+    }
+    // The record rule (`string_pool::image_record_symbol_of`): short content
+    // spelled, long content named by its digest.
+    let bytes = &shape.keys;
+    let spelling: String = if bytes.len() <= 48 {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    } else {
+        use sha2::Digest;
+        let digest = sha2::Sha256::digest(bytes);
+        let hash: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        format!("s{}_{}", bytes.len(), hash)
+    };
+    Some(format!("perry_seed_list_{spelling}"))
+}
+
 /// The caller supplies only permanent-image final facts or ordinary births.
 /// Body-aware seeds create records; they do not stamp incomplete objects.
 fn static_shape_seed_ll_impl(
@@ -395,6 +436,8 @@ pub fn static_shape_seed_ll_with_plan(
     }
     let mut rows = Vec::new();
     let mut fixups = Vec::new();
+    // The key list cells this unit defined, one per key sequence.
+    let mut lists: std::collections::BTreeSet<String> = Default::default();
     // The table is defined before the key lists it names: on ELF each list is
     // tied to it (`realm_image::ArrayCell::owner`).
     let mark = llmod.global_mark();
@@ -494,13 +537,16 @@ pub fn static_shape_seed_ll_with_plan(
                 key_records.push(record);
             }
             if names.len() == shape.key_count as usize && atom_items.len() == names.len() {
-                let list = format!("perry_static_seed_list_{i}");
-                fixups.extend(crate::codegen::realm_image::emit_key_list_cell(
-                    &mut llmod,
-                    &list,
-                    &key_records,
-                    "perry_static_seeds",
-                ));
+                let list = seed_list_symbol(shape)
+                    .expect("an imaged seed list has a cell symbol (seed_list_symbol)");
+                if lists.insert(list.clone()) {
+                    fixups.extend(crate::codegen::realm_image::emit_key_list_cell(
+                        &mut llmod,
+                        &list,
+                        &key_records,
+                        "perry_static_seeds",
+                    ));
+                }
                 llmod.add_raw_global(format!(
                     "@perry_static_seed_atoms_{i} = private unnamed_addr constant [{} x {}] [{}], align 8",
                     atom_items.len(),
@@ -664,7 +710,7 @@ mod tests {
             let ll = static_shape_seed_ll_impl(&[(0x1000_0042, shape.clone())], true, Some(triple));
             let list = ll
                 .lines()
-                .find(|line| line.starts_with("@perry_static_seed_list_0 = "))
+                .find(|line| line.starts_with("@perry_seed_list_75007600 = "))
                 .unwrap_or_else(|| panic!("{triple}: no seed list\n{ll}"));
             assert!(
                 list.ends_with(
@@ -674,13 +720,71 @@ mod tests {
             );
             let table = ll.find("@perry_static_seeds = constant").unwrap();
             assert!(
-                table < ll.find("@perry_static_seed_list_0 = ").unwrap(),
+                table < ll.find("@perry_seed_list_75007600 = ").unwrap(),
                 "{triple}: {ll}"
             );
         }
         let apple =
             static_shape_seed_ll_impl(&[(0x1000_0042, shape)], true, Some("aarch64-apple-darwin"));
         assert!(!apple.contains("!associated"), "{apple}");
+    }
+
+    /// R-CLASS-KEYS-IMAGE: one list cell per key sequence, under the name a
+    /// module's class keys global links to. Two seeds with the same keys (and
+    /// different reps) name the one cell; other keys get their own.
+    #[test]
+    fn seeds_with_the_same_keys_share_one_linkable_list_cell() {
+        let seed = |keys: &[u8], count: u32, rep: u64| crate::BirthShape {
+            keys: keys.to_vec(),
+            key_count: count,
+            live: count,
+            proto: crate::BirthProto::Literal,
+            typed: None,
+            rep,
+            constfn: Vec::new(),
+            private: Vec::new(),
+            brands: Vec::new(),
+            attrs: Vec::new(),
+        };
+        let a = seed(b"u\0v\0", 2, 0);
+        let b = seed(b"u\0v\0", 2, 0b0101);
+        let c = seed(b"u\0", 1, 0);
+        assert_eq!(seed_list_symbol(&a), seed_list_symbol(&b));
+        assert_eq!(seed_list_symbol(&a).as_deref(), Some("perry_seed_list_75007600"));
+        assert_eq!(seed_list_symbol(&c).as_deref(), Some("perry_seed_list_7500"));
+        // A key the pool cannot image, or a count that disagrees, has no cell.
+        assert_eq!(seed_list_symbol(&seed(b"u\0\0", 2, 0)), None);
+        assert_eq!(seed_list_symbol(&seed(b"\xff\0", 1, 0)), None);
+        let long = seed(&[b'k'; 60], 1, 0);
+        assert!(
+            seed_list_symbol(&long).unwrap().starts_with("perry_seed_list_s60_"),
+            "a long sequence is named by its digest"
+        );
+        let ll = static_shape_seed_ll_impl(
+            &[(0x1000_0042, a), (0x1000_0043, b), (0x1000_0044, c)],
+            true,
+            Some("x86_64-unknown-linux-gnu"),
+        );
+        let defs = |name: &str| {
+            ll.lines()
+                .filter(|line| line.starts_with(&format!("@{name} = global ")))
+                .count()
+        };
+        assert_eq!(defs("perry_seed_list_75007600"), 1, "{ll}");
+        assert_eq!(defs("perry_seed_list_7500"), 1, "{ll}");
+        assert_eq!(
+            ll.matches("ptr getelementptr (i8, ptr @perry_seed_list_75007600, i64 8)")
+                .count(),
+            2,
+            "both seeds of the sequence name its one cell: {ll}"
+        );
+        // Every agent links the one cell: it has no room past its keys, so
+        // the trie can never append into it in place (`append_at_tip`).
+        for line in ll.lines().filter(|line| line.starts_with("@perry_seed_list_")) {
+            let init = line.splitn(2, "{ i8 ").nth(1).unwrap_or_else(|| panic!("{line}"));
+            let fields: Vec<&str> = init.split(", ").take(6).collect();
+            assert_eq!(fields[4], fields[5], "length == capacity: {line}");
+        }
     }
 
     #[test]
@@ -705,14 +809,14 @@ mod tests {
         assert!(ll.contains("c\"\\75\\00\\76\\00\""), "{ll}");
         // The row: rep, request, names, atoms, list, no bodies, 4 packed
         // bytes, 2 keys, live 3.
-        assert!(ll.contains("{ i64 0, ptr @perry_layout_request_268435522, ptr @perry_static_seed_keys_0, ptr @perry_static_seed_atoms_0, ptr getelementptr (i8, ptr @perry_static_seed_list_0, i64 8), ptr null, i32 4, i32 2, i32 3, i32 0 }"), "{ll}");
+        assert!(ll.contains("{ i64 0, ptr @perry_layout_request_268435522, ptr @perry_static_seed_keys_0, ptr @perry_static_seed_atoms_0, ptr getelementptr (i8, ptr @perry_seed_list_75007600, i64 8), ptr null, i32 4, i32 2, i32 3, i32 0 }"), "{ll}");
         // The keys as atoms and the list as an image cell of their strings.
         assert!(ll.contains("@perry_atom_75 = weak_odr"), "{ll}");
         assert!(
             ll.contains("@perry_image_literal_0_76 = weak_odr constant"),
             "{ll}"
         );
-        assert!(ll.contains("@perry_static_seed_list_0 = internal global { i8, i8, i16, i32, i32, i32, ptr, i32, i32, { i64, i64 } } { i8 1, i8 13, i16 40960, i32 48, i32 2, i32 2, ptr null, i32 0, i32 0, { i64, i64 } { i64 add (i64 ptrtoint (ptr getelementptr (i8, ptr @perry_image_literal_0_75, i64 8) to i64), i64 9223090561878065152), i64 add (i64 ptrtoint (ptr getelementptr (i8, ptr @perry_image_literal_0_76, i64 8) to i64), i64 9223090561878065152) } }, section \"perry_realm\""), "{ll}");
+        assert!(ll.contains("@perry_seed_list_75007600 = global { i8, i8, i16, i32, i32, i32, ptr, i32, i32, { i64, i64 } } { i8 1, i8 13, i16 40960, i32 48, i32 2, i32 2, ptr null, i32 0, i32 0, { i64, i64 } { i64 add (i64 ptrtoint (ptr getelementptr (i8, ptr @perry_image_literal_0_75, i64 8) to i64), i64 9223090561878065152), i64 add (i64 ptrtoint (ptr getelementptr (i8, ptr @perry_image_literal_0_76, i64 8) to i64), i64 9223090561878065152) } }, section \"perry_realm\""), "{ll}");
         assert!(
             ll.contains("@perry_static_seeds = constant { i32, i32, i32, i32, i64, ptr, [1 x"),
             "{ll}"
@@ -779,7 +883,7 @@ mod tests {
         let ll = static_shape_seed_ll_impl(&[(0x1000_0044, shape)], true, None);
         assert!(ll.contains("@perry_static_seed_constfn_0 = private constant [1 x { i32, ptr }] [{ i32, ptr } { i32 0, ptr @perry_closure_m__method$info }]"), "{ll}");
         assert!(ll.contains("@perry_closure_m__method$info = external constant { ptr, i16, i16, i32, i32, i32, ptr, i64, ptr, i32, i16, i16, i64, i16 }"), "{ll}");
-        assert!(ll.contains("{ i64 3, ptr @perry_layout_request_268435524, ptr @perry_static_seed_keys_0, ptr @perry_static_seed_atoms_0, ptr getelementptr (i8, ptr @perry_static_seed_list_0, i64 8), ptr @perry_static_seed_constfn_0, i32 7, i32 1, i32 1, i32 1 }"), "{ll}");
+        assert!(ll.contains("{ i64 3, ptr @perry_layout_request_268435524, ptr @perry_static_seed_keys_0, ptr @perry_static_seed_atoms_0, ptr getelementptr (i8, ptr @perry_seed_list_6d6574686f6400, i64 8), ptr @perry_static_seed_constfn_0, i32 7, i32 1, i32 1, i32 1 }"), "{ll}");
         let object = compile_ll_to_object(&ll, None).expect("body-aware seed LLVM compiles");
         assert!(object.len() > 64);
     }

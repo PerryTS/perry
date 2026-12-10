@@ -987,6 +987,24 @@ impl LlModule {
         self.globals.push(line);
     }
 
+    /// Give the global `name`, defined earlier with a zero initializer
+    /// (`... global <ty> 0`), the constant `init` instead. Its linkage, TLS
+    /// form and type stay as defined. Panics when no such definition exists:
+    /// the caller decides the value of a global it defined itself.
+    pub(crate) fn set_zero_global_initializer(&mut self, name: &str, init: &str) {
+        let head = format!("@{name} = ");
+        let line = self
+            .globals
+            .iter_mut()
+            .find(|line| line.starts_with(&head))
+            .unwrap_or_else(|| panic!("no global @{name} to initialize"));
+        let stem = line
+            .strip_suffix(" 0")
+            .unwrap_or_else(|| panic!("global @{name} is not zero-initialized: {line}"))
+            .to_string();
+        *line = format!("{stem} {init}");
+    }
+
     /// The position the next global line takes. With `insert_raw_global` a
     /// definition can precede globals that were pushed after this mark.
     pub(crate) fn global_mark(&self) -> usize {

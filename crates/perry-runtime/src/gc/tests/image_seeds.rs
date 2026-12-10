@@ -209,21 +209,46 @@ fn a_seed_without_an_image_list_is_minted_by_names() {
     assert_eq!(by_names(&[b"alpha", b"beta"]), keys);
 }
 
+/// R-CLASS-KEYS-IMAGE (R1): a module's class keys global may hold a seed's
+/// cell from the link on, so a cell the runtime refuses to link (here it holds
+/// `{done, value}`, not the list the keys name) is a broken image: startup
+/// stops instead of minting the seed by names under a different list.
 #[test]
-fn a_cell_that_does_not_hold_the_atoms_strings_is_refused_and_the_seed_minted_by_names() {
+#[should_panic(expected = "static seed's image key list")]
+fn a_cell_that_does_not_hold_the_atoms_strings_stops_startup() {
     let _list = hold_list();
     crate::test_support::bootstrap_test_thread();
-    // The cell holds {done, value}: not the list the keys name.
     let list = image_list([1, 0]);
     let mut seed = Seed::new(0x304, b"value\0done\0");
+    // Restore the cell for the other tests before the expected panic.
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            image_list([0, 1]);
+        }
+    }
+    let _restore = Restore;
     static_shapes::install_image_seed(&seed.row(Some(keys()), list));
-    let keys = seed.record_keys();
-    assert_ne!(
-        keys, list as u64,
-        "a list the keys do not describe is never linked"
+}
+
+/// R-CLASS-KEYS-IMAGE (R2): the seeds link their cells before any other
+/// attribute-free list exists in the agent. What runs before
+/// `js_shape_run_static_seed` on a fresh agent (gc init: the agent's state,
+/// its atoms, the function families, whose `length`/`name` keys carry
+/// non-default attributes) publishes no list whose keys all have default
+/// attributes, so no literal's sequence can be taken before its seed. A
+/// birth moved earlier (lazy realm work) that publishes one fails here.
+#[test]
+fn nothing_before_the_seeds_publishes_an_attribute_free_list() {
+    let lists = std::thread::spawn(|| {
+        crate::gc::js_gc_init();
+        crate::object::canonical_keys::published_attribute_free_lists()
+    })
+    .join()
+    .expect("a fresh agent starts");
+    assert_eq!(
+        lists,
+        Vec::<Vec<String>>::new(),
+        "attribute-free lists published before the static seeds"
     );
-    assert!(!crate::value::addr_class::realm::is_image_object(
-        keys as usize
-    ));
-    image_list([0, 1]);
 }

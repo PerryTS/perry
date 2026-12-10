@@ -393,23 +393,37 @@ pub(crate) fn emit_object_cell_with_fields(
 /// `owner` is the global that names the list, defined before it
 /// ([`ArrayCell::owner`]). Returns the slots startup code must tag
 /// ([`emit_tag_fixups`]).
+///
+/// The cell is linkable under `name`: it is the static seed unit's list of
+/// one key sequence (`stubs::seed_list_symbol`), defined once per program,
+/// and a module's class keys global with those keys names it as its
+/// link-time value (R-CLASS-KEYS-IMAGE).
 pub(crate) fn emit_key_list_cell(
     llmod: &mut LlModule,
     name: &str,
     records: &[String],
     owner: &str,
 ) -> Vec<TagFixup> {
-    emit_array_cell(
+    let slots = records
+        .iter()
+        .cloned()
+        .map(Slot::ImageString)
+        .collect::<Vec<_>>();
+    let count = u32::try_from(records.len()).expect("realm array length fits u32");
+    emit_array_cell_with_fields(
         llmod,
         name,
-        &records
-            .iter()
-            .cloned()
-            .map(Slot::ImageString)
-            .collect::<Vec<_>>(),
-        records.len(),
-        perry_abi::GC_LAYOUT_SIDE_MASK | perry_abi::GC_LAYOUT_ALL_POINTERS,
-        Some(owner),
+        &ArrayCell {
+            exported: true,
+            shared: true,
+            reserved: perry_abi::GC_LAYOUT_SIDE_MASK | perry_abi::GC_LAYOUT_ALL_POINTERS,
+            length: count,
+            capacity: count,
+            dense_prefix: 0,
+            named: None,
+            slots: &slots,
+            owner: Some(owner),
+        },
     )
 }
 
