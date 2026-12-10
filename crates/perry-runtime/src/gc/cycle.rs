@@ -1753,6 +1753,11 @@ impl GcCycleState {
                     // back. Major-only, at the same point, outside the atomic
                     // tail.
                     let purge = run_allocator_purge(self.minor.is_none(), memory_owed);
+                    if self.minor.is_none() && !memory_owed {
+                        // R-COMPLETION-OWES-PURGE: the pages wait for the
+                        // allocator's delayed purge; the next park forces it.
+                        super::cycle_malloc_trim::note_park_purge_owed();
+                    }
                     if let Some(trace) = self.trace.as_mut().filter(|_| DIAGNOSTICS) {
                         trace.record_allocator_purge_maintenance(
                             purge.status,

@@ -351,7 +351,8 @@ pub fn idle_reclaim_start_blocked() -> u64 {
     START_BLOCKED.load(Ordering::Relaxed)
 }
 
-/// Allocator purges the park hook ran after a budgeted cycle completed in it.
+/// Trim + forced purges the park ran: after a cycle completed in it, after its
+/// synchronous full, or owed by a full completed elsewhere (R-COMPLETION-OWES-PURGE).
 pub fn idle_reclaim_post_purges() -> u64 {
     POST_PURGES.load(Ordering::Relaxed)
 }
@@ -616,9 +617,7 @@ fn drive_active_cycle(deadline_ms: u64) -> ParkVerdict {
             // so ask once more: measured on the idle-reclaim fixture this is
             // the difference between RSS falling by ~4 MB and by the ~22 MB
             // the sweep actually deallocated.
-            let _ = super::cycle_malloc_trim::run_malloc_trim(GcProgressKind::NormalIncremental);
-            let _ = super::cycle_malloc_trim::run_allocator_purge(true, true);
-            POST_PURGES.fetch_add(1, Ordering::Relaxed);
+            park_purge("park-complete");
             return ParkVerdict::Resume;
         }
         if result.status != JS_GC_STEP_STATUS_ACTIVE {
@@ -634,14 +633,36 @@ fn drive_active_cycle(deadline_ms: u64) -> ParkVerdict {
     }
 }
 
+/// The park's trim + forced purge after a full (completed in this park, by the
+/// park's synchronous full, or owed by one completed elsewhere): pays and
+/// clears R-COMPLETION-OWES-PURGE's flag.
+fn park_purge(after: &'static str) {
+    super::cycle_malloc_trim::park_trim_and_purge();
+    POST_PURGES.fetch_add(1, Ordering::Relaxed);
+    if super::telemetry::gc_log_enabled() {
+        eprintln!("[gc-log] kind=park-purge after={after}");
+    }
+}
+
 /// The park-site hook. `budget_ms` is how long the caller was about to park;
 /// the verdict says whether to park at all, and for how much of that budget.
 pub(crate) fn park_hook(budget_ms: u64) -> ParkVerdict {
     if !idle_reclaim_enabled() {
         return ParkVerdict::Park(budget_ms);
     }
+    let deadline = now_ms().saturating_add(budget_ms);
+    if !policy::gc_budgeted_cycle_active() && super::cycle_malloc_trim::park_purge_owed() {
+        // R-COMPLETION-OWES-PURGE: a full completed outside a park (assists, a
+        // safepoint step, a limit drain) left its pages to the allocator's
+        // delayed purge. Nobody is waiting now: the trim + purge a
+        // park-completed cycle gets, once; then the park goes on, within the
+        // same timer deadline.
+        park_purge("owed");
+        if crate::event_pump::main_thread_wake_pending() {
+            return ParkVerdict::Resume;
+        }
+    }
     let now = now_ms();
-    let deadline = now.saturating_add(budget_ms);
     if policy::gc_budgeted_cycle_active() {
         // A cycle is already open — the pacer's or ours. Idle time is the
         // cheapest time to finish it.
@@ -673,19 +694,17 @@ pub(crate) fn park_hook(budget_ms: u64) -> ParkVerdict {
             // the park ran its synchronous full; the timer budget is stale.
             // Nobody is waiting: the same trim and purge a park-completed
             // cycle gets.
-            let _ = super::cycle_malloc_trim::run_malloc_trim(GcProgressKind::NormalIncremental);
-            let _ = super::cycle_malloc_trim::run_allocator_purge(true, true);
-            POST_PURGES.fetch_add(1, Ordering::Relaxed);
+            park_purge("park-sync");
             return ParkVerdict::Resume;
         }
         return drive_active_cycle(deadline);
     }
     let Some(reason) = start_reason(now) else {
-        return ParkVerdict::Park(budget_ms);
+        return ParkVerdict::Park(deadline.saturating_sub(now));
     };
     if !policy::gc_idle_reclaim_try_start() {
         START_BLOCKED.fetch_add(1, Ordering::Relaxed);
-        return ParkVerdict::Park(budget_ms);
+        return ParkVerdict::Park(deadline.saturating_sub(now));
     }
     note_started(now, reason);
     drive_active_cycle(deadline)
@@ -775,6 +794,8 @@ pub(super) mod test_support {
             // at every slice and starve the cycle; production consumes it
             // before the hook runs.
             crate::event_pump::clear_main_thread_notified_for_test();
+            // A purge owed by an earlier test's full is not this test's park.
+            super::super::cycle_malloc_trim::clear_park_purge_owed_for_test();
             reset_state();
             super::super::arena_right_size::test_support::reset_state();
             super::super::arena_right_size::test_support::set_test_usage(Some(

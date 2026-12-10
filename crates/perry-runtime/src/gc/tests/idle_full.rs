@@ -51,6 +51,8 @@ impl Fixture {
                 GcTriggerKind::Direct,
             ));
         }
+        // Its allocator purge is not what these parks measure.
+        crate::gc::cycle_malloc_trim::clear_park_purge_owed_for_test();
         // The growth band is a separate trigger (and the full above re-set its
         // baseline); this fixture is the byte pacer.
         policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(usize::MAX / 4));
@@ -462,4 +464,69 @@ fn sabotaged_work_cap_in_the_park_leaves_the_open_full_open() {
     assert_eq!(run.purges, 0);
     drive_to_completion(2000);
     fx.keep_intact();
+}
+
+// ---------------------------------------------------------------------------
+// R-COMPLETION-OWES-PURGE: a full completed outside a park (here: opened at a
+// safepoint, paid to its end by allocation assists) owes the park's trim +
+// forced purge; the next park pays it once.
+// ---------------------------------------------------------------------------
+
+/// Returns `(post purges of park 1, of park 2, forced mimalloc purges of park 1)`.
+fn assist_completed_full_then_two_parks(sabotaged: bool) -> (u64, u64, usize) {
+    let fx = Fixture::new();
+    burst_and_drop();
+    crate::gc::cycle_malloc_trim::set_test_park_purge_owed_sabotaged(sabotaged);
+    crate::gc::cycle_malloc_trim::clear_park_purge_owed_for_test();
+    assert!(
+        policy::test_open_old_full_at_safepoint(8 * MIB),
+        "premise: the safepoint arm opens the full"
+    );
+    let collections = gc_total_collection_count();
+    for _ in 0..1_000_000 {
+        if !gc_budgeted_cycle_active() {
+            break;
+        }
+        // One allocation assist's share as the gc-log reports it.
+        policy::test_assist_step(16_384);
+    }
+    assert!(
+        !gc_budgeted_cycle_active(),
+        "premise: assists completed the full"
+    );
+    assert!(gc_total_collection_count() > collections);
+    crate::gc::cycle_malloc_trim::set_test_park_purge_owed_sabotaged(false);
+
+    crate::gc::cycle_malloc_trim::reset_test_mimalloc_purge_count();
+    let purges = idle_reclaim_post_purges();
+    let _ = idle_reclaim_park_hook(2000);
+    let first = idle_reclaim_post_purges() - purges;
+    let forced = crate::gc::cycle_malloc_trim::test_mimalloc_forced_purge_count();
+    let purges = idle_reclaim_post_purges();
+    let _ = idle_reclaim_park_hook(2000);
+    let second = idle_reclaim_post_purges() - purges;
+    assert!(
+        !gc_budgeted_cycle_active(),
+        "premise: the parks opened no full"
+    );
+    fx.keep_intact();
+    (first, second, forced)
+}
+
+#[test]
+fn a_full_completed_by_assists_owes_the_next_park_one_purge() {
+    let (first, second, forced) = assist_completed_full_then_two_parks(false);
+    assert_eq!(first, 1, "the first park pays the purge the full owed");
+    assert_eq!(second, 0, "paid once: the second park owes nothing");
+    if crate::gc::cycle_malloc_trim::mimalloc_purge_available() {
+        assert_eq!(forced, 1, "the park's purge is forced");
+    }
+}
+
+#[test]
+fn sabotaged_completion_owing_nothing_leaves_the_park_without_a_purge() {
+    let (first, second, forced) = assist_completed_full_then_two_parks(true);
+    assert_eq!(first, 0, "no owed flag: the park purges nothing");
+    assert_eq!(second, 0);
+    assert_eq!(forced, 0);
 }
