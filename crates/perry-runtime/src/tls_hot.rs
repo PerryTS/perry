@@ -699,7 +699,7 @@ pub unsafe extern "C" fn js_tls_hot_claim_slot(
     anonymous: usize,
 ) -> u32 {
     let key = if len == 0 {
-        format!("anonymous:{anonymous}").into_bytes()
+        anonymous_claim_key(anonymous)
     } else {
         std::slice::from_raw_parts(name, len).to_vec()
     };
@@ -713,6 +713,29 @@ pub unsafe extern "C" fn js_tls_hot_claim_slot(
     let idx = slots.len() as u32;
     slots.insert(key, idx);
     idx
+}
+
+/// `anonymous:<address in decimal>`, the claim key of an unnamed declaration.
+/// Digits by hand rather than `format!`: this runs on every key's first touch,
+/// and `core::fmt` dispatches through `dyn Write`, which nothing reading the
+/// object code can follow.
+fn anonymous_claim_key(address: usize) -> Vec<u8> {
+    const PREFIX: &[u8] = b"anonymous:";
+    let mut digits = [0u8; 20]; // u64::MAX has 20 decimal digits
+    let mut start = digits.len();
+    let mut rest = address;
+    loop {
+        start -= 1;
+        digits[start] = b'0' + (rest % 10) as u8;
+        rest /= 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    let mut key = Vec::with_capacity(PREFIX.len() + digits.len() - start);
+    key.extend_from_slice(PREFIX);
+    key.extend_from_slice(&digits[start..]);
+    key
 }
 
 #[unsafe(no_mangle)]
@@ -1223,6 +1246,20 @@ mod provider_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn anonymous_claim_key_is_the_decimal_address() {
+        for address in [0usize, 7, 10, 4096, 0x7fff_dead_beef, usize::MAX] {
+            assert_eq!(
+                super::anonymous_claim_key(address),
+                format!("anonymous:{address}").into_bytes()
+            );
+        }
+    }
+
+    /// Every cached address must equal the address of the `thread_local!` it
+    /// mirrors. The slots are untyped, so this is what stands between a
+    /// mis-wired [`super::fill`] and a well-typed reference to the wrong
+    /// object.
     #[test]
     fn cached_addresses_match_thread_locals() {
         let hot = super::hot();
