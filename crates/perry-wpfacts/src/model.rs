@@ -161,6 +161,12 @@ pub mod prim {
     pub const UNDEF: u16 = 1 << 4;
     pub const BIGINT: u16 = 1 << 5;
     pub const SYMBOL: u16 = 1 << 6;
+    /// The decline sentinel of a settled resume (`AsyncStepResumeNow`): no
+    /// language value, so no Number, String or Boolean. Only the binding the
+    /// probe stores and the `AsyncStepDeclined` test of it see it; the
+    /// not-declined branch reads the settled value through
+    /// `AsyncStepAdmitted`. Not in `ALL`.
+    pub const DECLINED: u16 = 1 << 9;
     /// An i32-ranged number (only a subset of NUM; slice 1 never proves it,
     /// the bit exists so the dump format is stable for slice 3).
     pub const ALL: u16 = NUM | STR | BOOL | NULL | UNDEF | BIGINT | SYMBOL;
@@ -182,6 +188,7 @@ pub mod prim {
             (UNDEF, "undef"),
             (BIGINT, "bigint"),
             (SYMBOL, "symbol"),
+            (DECLINED, "declined"),
         ] {
             if bits & b != 0 {
                 v.push(n);
@@ -2547,6 +2554,10 @@ pub struct Model {
     /// a hole (`hole`, `mark_hole`): its iteration never yields the
     /// `undefined` of one, a wrong claim the read's witness must catch.
     pub no_hole_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=declined`): a settled
+    /// resume's result is the settled value alone, without the decline
+    /// sentinel (`prim::DECLINED`), the false rule before AWAITSENT1.
+    pub declined_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=nochan`: no rule CHAN.
     pub chan_sabotage: bool,
     /// `(site, holder, lo, hi)` index intervals already judged.

@@ -108,6 +108,7 @@ pub(crate) fn class(e: &Expr) -> Node {
         | Expr::IterResultGetValue { .. } | Expr::IterResultGetDone { .. }
         | Expr::AsyncStepChain { .. } | Expr::AsyncStepResumeNow { .. }
         | Expr::AsyncStepDeclined { .. } | Expr::AsyncStepDone { .. }
+        | Expr::AsyncStepAdmitted { .. }
         | Expr::CurrentStepClosure { .. } | Expr::AsyncFirstCall { .. }
         | Expr::AsyncGenResume { .. } | Expr::ArrayPush { .. } | Expr::ArrayPushSpread { .. }
         | Expr::ArrayPop { .. } | Expr::ArrayShift { .. } | Expr::ArrayUnshift { .. }

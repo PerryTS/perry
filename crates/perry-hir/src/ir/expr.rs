@@ -1423,6 +1423,18 @@ pub enum Expr {
     /// `AsyncStepResumeNow`. Only emitted by `build_async_step_driver_direct`.
     AsyncStepDeclined(Box<Expr>),
 
+    /// The await result of an admitted `AsyncStepResumeNow`: `resumed` (the
+    /// probe's result, which `AsyncStepDeclined` found no decline) as itself.
+    /// `awaited` is the probe's operand; no lowering reads it. It names the
+    /// settled value for the whole-program facts, which give `resumed` the
+    /// decline sentinel beside that value (the declined test reads it back),
+    /// so only this read of it is the settled value alone. Only emitted by
+    /// `build_async_step_driver_direct`, on the not-declined branch.
+    AsyncStepAdmitted {
+        resumed: Box<Expr>,
+        awaited: Box<Expr>,
+    },
+
     /// Optimized done-case for the async-step driver: equivalent to
     /// `Promise.resolve(value)` at the position where the state machine
     /// terminates. Saves the per-call fulfilled-Promise allocation when

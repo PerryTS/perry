@@ -238,7 +238,9 @@ pub fn build_async_step_driver_direct(
     // The awaited value is read from the iter-result cell once and handed on
     // by value: to the probe, to the decline publication, and (as the probe's
     // result) to the next resume. The probe returns the TDZ sentinel on a
-    // decline, which `AsyncStepDeclined` tests.
+    // decline, which `AsyncStepDeclined` tests: `__step_resumed` holds the
+    // settled value OR that sentinel, so the next resume value is read
+    // through `AsyncStepAdmitted`, the settled value alone.
     let continue_in_place = vec![
         Stmt::Let {
             lexical: false,
@@ -273,7 +275,10 @@ pub fn build_async_step_driver_direct(
             else_branch: Some(vec![
                 Stmt::Expr(Expr::LocalSet(
                     value_param_id,
-                    Box::new(Expr::LocalGet(resumed_id)),
+                    Box::new(Expr::AsyncStepAdmitted {
+                        resumed: Box::new(Expr::LocalGet(resumed_id)),
+                        awaited: Box::new(Expr::LocalGet(awaited_id)),
+                    }),
                 )),
                 Stmt::Expr(Expr::LocalSet(
                     is_error_param_id,

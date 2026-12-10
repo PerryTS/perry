@@ -1206,6 +1206,10 @@ where
             f(value);
             f(step_closure);
         }
+        Expr::AsyncStepAdmitted { resumed, awaited } => {
+            f(resumed);
+            f(awaited);
+        }
         Expr::AsyncStepDone {
             value,
             step_closure,
