@@ -584,6 +584,7 @@ pub(crate) fn default_calendar(locale: &str) -> Option<&'static str> {
         K::HijriUmmAlQura => "islamic-umalqura",
         K::Indian => "indian",
         K::Iso => "iso8601",
+        #[allow(deprecated)]
         K::Japanese | K::JapaneseExtended => "japanese",
         K::Persian => "persian",
         K::Roc => "roc",

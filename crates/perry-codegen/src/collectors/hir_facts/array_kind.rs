@@ -1,7 +1,7 @@
 //! Array-kind lattice helpers for `collect_array_facts`.
 
 use super::ArrayKindFact;
-use perry_hir::{ArrayElement, Expr};
+use perry_hir::Expr;
 
 pub(super) fn array_kind_from_declared_type(ty: &perry_hir::types::Type) -> ArrayKindFact {
     match ty {

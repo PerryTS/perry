@@ -445,7 +445,7 @@ pub(crate) fn emit_closure_handle_call_this(
     this_bits: &str,
     args: &[String],
 ) -> String {
-    use crate::types::{DOUBLE, I64, PTR};
+    use crate::types::{DOUBLE, I64};
     if args.len() <= MAX_FIXED_CLOSURE_CALL_ARGS {
         let runtime_fn = crate::runtime_abi::JS_CLOSURE_CALL_ENTRIES[args.len()];
         let mut call_args: Vec<(crate::types::LlvmType, &str)> = Vec::with_capacity(args.len() + 2);
