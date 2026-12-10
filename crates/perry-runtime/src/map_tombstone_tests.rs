@@ -592,15 +592,24 @@ fn numidx_hull_widens_on_insert_never_narrows_on_remove_and_clear_resets_it() {
     for r in 0..20u64 {
         index.insert(numkey(sparse_key(r)), r as u32);
     }
-    assert!(index.dense.is_none(), "sparse keys never build a range table");
+    assert!(
+        index.dense.is_none(),
+        "sparse keys never build a range table"
+    );
     assert_eq!(
         (index.int_lo as f64, index.int_hi as f64),
         (sparse_key(0), sparse_key(19))
     );
     // Non-integer, negative and > u32 keys stay outside the hull.
-    for (i, k) in [-3.0, 4.5, f64::NAN, u32::MAX as f64 + 1.0, 2f64.powi(53) + 2.0]
-        .into_iter()
-        .enumerate()
+    for (i, k) in [
+        -3.0,
+        4.5,
+        f64::NAN,
+        u32::MAX as f64 + 1.0,
+        2f64.powi(53) + 2.0,
+    ]
+    .into_iter()
+    .enumerate()
     {
         index.insert(numkey(k), 100 + i as u32);
     }
@@ -664,7 +673,10 @@ fn numidx_dense_run_builds_the_table_once_from_the_hull() {
     for (i, &k) in keys.iter().enumerate() {
         index.insert(numkey(k as f64), i as u32);
     }
-    assert!(index.dense.is_some(), "a quarter-dense key set builds the table");
+    assert!(
+        index.dense.is_some(),
+        "a quarter-dense key set builds the table"
+    );
     for (i, &k) in keys.iter().enumerate() {
         assert_eq!(index.get(&numkey(k as f64)), Some(i as u32));
     }
@@ -677,7 +689,11 @@ fn numidx_dense_run_builds_the_table_once_from_the_hull() {
         index.insert(numkey(k as f64), 50_000 + i as u32);
     }
     for (i, &k) in keys.iter().enumerate() {
-        let want = if i % 3 == 0 { 50_000 + i as u32 } else { i as u32 };
+        let want = if i % 3 == 0 {
+            50_000 + i as u32
+        } else {
+            i as u32
+        };
         assert_eq!(index.get(&numkey(k as f64)), Some(want));
     }
 }
@@ -691,7 +707,10 @@ fn numidx_stale_hull_only_postpones_a_build_and_rebuild_makes_it_exact() {
     for k in 0..8u32 {
         index.insert(numkey(k as f64), k + 1);
     }
-    assert!(index.dense.is_some(), "an emptied index starts a fresh hull");
+    assert!(
+        index.dense.is_some(),
+        "an emptied index starts a fresh hull"
+    );
 
     // A far key removed while others remain keeps the hull wide: no table,
     // but every lookup is exact. The compaction rebuild (clear + re-insert of
@@ -703,7 +722,10 @@ fn numidx_stale_hull_only_postpones_a_build_and_rebuild_makes_it_exact() {
     for k in 6..40u32 {
         index.insert(numkey(k as f64), k);
     }
-    assert!(index.dense.is_none(), "a stale-wide hull postpones the build");
+    assert!(
+        index.dense.is_none(),
+        "a stale-wide hull postpones the build"
+    );
     assert_eq!(index.get(&numkey(5.0)), Some(0));
     assert_eq!(index.get(&numkey(3_000_000_000.0)), None);
     for k in 6..40u32 {
@@ -716,7 +738,10 @@ fn numidx_stale_hull_only_postpones_a_build_and_rebuild_makes_it_exact() {
     for &(k, e) in &live {
         index.insert(numkey(k), e);
     }
-    assert!(index.dense.is_some(), "the rebuild's exact hull builds the table");
+    assert!(
+        index.dense.is_some(),
+        "the rebuild's exact hull builds the table"
+    );
     for &(k, e) in &live {
         assert_eq!(index.get(&numkey(k)), Some(e));
     }
@@ -816,7 +841,10 @@ fn live_cursor_sees_later_adds_and_skips_deletes_across_doubling_and_squeeze() {
     for i in 100..200 {
         js_map_set(map, i as f64, i as f64);
     }
-    assert!(unsafe { (*map).capacity } > cap0, "premise: the buffer doubled");
+    assert!(
+        unsafe { (*map).capacity } > cap0,
+        "premise: the buffer doubled"
+    );
     let mut seen = Vec::new();
     let mut idx = unsafe { crate::map::map_cursor_next_raw(map, 10, epoch0) };
     let epoch_now = crate::map::map_compaction_epoch(map);
@@ -824,6 +852,167 @@ fn live_cursor_sees_later_adds_and_skips_deletes_across_doubling_and_squeeze() {
         seen.push(js_map_entry_key_raw_at(map, i));
         idx = unsafe { crate::map::map_cursor_next_raw(map, i + 1, epoch_now) };
     }
-    let want: Vec<f64> = (20..30).chain(33..64).chain(100..200).map(|k| k as f64).collect();
+    let want: Vec<f64> = (20..30)
+        .chain(33..64)
+        .chain(100..200)
+        .map(|k| k as f64)
+        .collect();
     assert_eq!(seen, want);
+}
+
+// ---- R-ITER-FIRST-LIVE: raw-index walks start past the leading tombstones.
+
+/// Live keys in raw order, walked the way the iterator objects walk.
+fn raw_walk_keys(map: *mut MapHeader) -> Vec<f64> {
+    let epoch = crate::map::map_compaction_epoch(map);
+    let mut out = Vec::new();
+    let mut idx = 0u32;
+    while let Some(i) = unsafe { crate::map::map_cursor_next_raw(map, idx, epoch) } {
+        out.push(js_map_entry_key_raw_at(map, i));
+        idx = i + 1;
+    }
+    out
+}
+
+#[test]
+fn first_live_steps_over_front_tombstones_only() {
+    let map = js_map_alloc(64);
+    for i in 0..64 {
+        js_map_set(map, i as f64, i as f64);
+    }
+    let epoch0 = crate::map::map_compaction_epoch(map);
+    for i in 0..10 {
+        js_map_delete(map, i as f64);
+    }
+    unsafe {
+        assert_eq!((*map).first_live, 10);
+        assert_eq!((*map).used, 64, "premise: no squeeze yet");
+    }
+    // A hole behind the first live entry does not move it.
+    js_map_delete(map, 20.0);
+    unsafe { assert_eq!((*map).first_live, 10) };
+    // Deleting 10..19 reaches the hole at 20: first_live lands on 21.
+    for i in 10..20 {
+        js_map_delete(map, i as f64);
+    }
+    unsafe {
+        assert_eq!((*map).first_live, 21);
+        assert_eq!((*map).used, 64, "premise: no squeeze yet");
+        assert_eq!(crate::map::map_compaction_epoch(map), epoch0);
+    }
+    // A fresh cursor at 0 lands on the first live entry; one that started
+    // earlier (cursor 3, same epoch) does too.
+    assert_eq!(
+        unsafe { crate::map::map_cursor_next_raw(map, 0, epoch0) },
+        Some(21)
+    );
+    assert_eq!(
+        unsafe { crate::map::map_cursor_next_raw(map, 3, epoch0) },
+        Some(21)
+    );
+    // delete-then-re-add goes to the end; order is insertion order.
+    js_map_set(map, 5.0, 55.0);
+    let expected: Vec<f64> = (21..64)
+        .chain(std::iter::once(5))
+        .map(|k| k as f64)
+        .collect();
+    assert_eq!(raw_walk_keys(map), expected);
+    // A squeeze resets first_live: everything is live again from raw 0.
+    unsafe { compact_if_holey(map) };
+    unsafe { assert_eq!((*map).first_live, 0) };
+    assert_eq!(raw_walk_keys(map), expected);
+    // Delete everything: first_live runs to the extent; an append is found.
+    js_map_clear(map);
+    unsafe { assert_eq!((*map).first_live, 0) };
+    js_map_set(map, 7.0, 7.0);
+    assert_eq!(raw_walk_keys(map), vec![7.0]);
+}
+
+#[test]
+fn first_live_delete_oldest_churn_yields_insertion_order() {
+    // m.set(k, v); if (m.size > C) m.delete(m.keys().next().value)
+    let map = js_map_alloc(8);
+    const C: usize = 1000;
+    let mut oldest = 0usize;
+    for i in 0..20 * C {
+        js_map_set(map, i as f64, i as f64);
+        if unsafe { (*map).size } as usize > C {
+            let epoch = crate::map::map_compaction_epoch(map);
+            let idx = unsafe { crate::map::map_cursor_next_raw(map, 0, epoch) }.unwrap();
+            // The first live entry is where the walk starts: no rescan.
+            assert_eq!(idx, unsafe { (*map).first_live });
+            let key = js_map_entry_key_raw_at(map, idx);
+            assert_eq!(key, oldest as f64, "step {i}");
+            assert_eq!(js_map_delete(map, key), 1);
+            oldest += 1;
+        }
+    }
+    assert_eq!(unsafe { (*map).size } as usize, C);
+    let expected: Vec<f64> = (19 * C..20 * C).map(|k| k as f64).collect();
+    assert_eq!(raw_walk_keys(map), expected);
+}
+
+#[test]
+fn first_live_with_a_live_iterator_across_a_squeeze() {
+    let map = js_map_alloc(64);
+    for i in 0..64 {
+        js_map_set(map, i as f64, i as f64);
+    }
+    // An iterator has yielded k0..k29: cursor 30 at epoch0.
+    let epoch0 = crate::map::map_compaction_epoch(map);
+    for i in 0..30 {
+        js_map_delete(map, i as f64);
+    }
+    unsafe {
+        assert_eq!((*map).first_live, 30);
+        assert_eq!((*map).used, 64, "premise: no squeeze yet");
+    }
+    assert_eq!(
+        unsafe { crate::map::map_cursor_next_raw(map, 30, epoch0) },
+        Some(30)
+    );
+    // Deleting k30..k32 crosses size < used/2 and squeezes.
+    for i in 30..33 {
+        js_map_delete(map, i as f64);
+    }
+    unsafe {
+        assert_eq!((*map).used, (*map).size, "premise: squeezed");
+        assert_eq!((*map).first_live, 0);
+    }
+    // The old cursor rebases onto k33, the first entry it has not visited.
+    let idx = unsafe { crate::map::map_cursor_next_raw(map, 30, epoch0) }.unwrap();
+    assert_eq!(js_map_entry_key_raw_at(map, idx), 33.0);
+}
+
+#[test]
+fn first_live_delete_during_walk_visits_each_live_entry_once() {
+    let map = js_map_alloc(64);
+    for i in 0..48 {
+        js_map_set(map, i as f64, i as f64);
+    }
+    // Walk; at each yielded key delete it and the key after it, and append
+    // one new key while the extent is small: appended keys are visited.
+    // Iterator protocol: next() syncs the epoch, records cursor = idx + 1;
+    // the user code then mutates.
+    let mut seen = Vec::new();
+    let mut cursor = 0u32;
+    let mut epoch = crate::map::map_compaction_epoch(map);
+    let mut next_new = 1000.0;
+    while let Some(i) = unsafe { crate::map::map_cursor_next_raw(map, cursor, epoch) } {
+        epoch = crate::map::map_compaction_epoch(map);
+        cursor = i + 1;
+        let key = js_map_entry_key_raw_at(map, i);
+        seen.push(key);
+        js_map_delete(map, key);
+        js_map_delete(map, key + 1.0);
+        if next_new < 1004.0 {
+            js_map_set(map, next_new, 0.0);
+            next_new += 1.0;
+        }
+    }
+    let mut expected: Vec<f64> = (0..48).step_by(2).map(|k| k as f64).collect();
+    // 1000 deletes 1001, 1002 deletes 1003.
+    expected.extend([1000.0, 1002.0]);
+    assert_eq!(seen, expected);
+    assert_eq!(unsafe { (*map).size }, 0);
 }

@@ -204,7 +204,8 @@ pub(crate) unsafe fn map_cursor_next_raw(
     cursor: u32,
     loop_epoch: u32,
 ) -> Option<u32> {
-    let mut idx = rebase_map_cursor(map, cursor, loop_epoch);
+    // R-ITER-FIRST-LIVE: everything below `first_live` is a hole.
+    let mut idx = rebase_map_cursor(map, cursor, loop_epoch).max((*map).first_live);
     let used = (*map).used;
     let entries = entries_ptr(map);
     while idx < used && ptr::read(entries.add(idx as usize * 2)).to_bits() == MAP_HOLE_KEY_BITS {
@@ -984,6 +985,15 @@ pub struct MapHeader {
     /// `map_cursor_next_raw`) instead of guessing. Appended last so every
     /// preceding offset is unchanged; fits in the padding after `used`.
     pub compaction_epoch: u32,
+    /// Every raw entry index below `first_live` is a tombstone
+    /// (R-ITER-FIRST-LIVE). Deleting the entry AT this index advances it over
+    /// the holes that follow; a squeeze or an extent discard resets it to 0;
+    /// appends never touch it. A raw-index walk starts at
+    /// `max(cursor, first_live)`, so delete-oldest churn
+    /// (`m.delete(m.keys().next().value)`) does not rescan the leading
+    /// tombstones on every step: O(1) amortized, independent of how many
+    /// tombstones the compaction fraction lets accumulate.
+    pub first_live: u32,
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -994,7 +1004,8 @@ const _: () = {
     assert!(std::mem::offset_of!(MapHeader, meta) == 24);
     assert!(std::mem::offset_of!(MapHeader, used) == 32);
     assert!(std::mem::offset_of!(MapHeader, compaction_epoch) == 36);
-    assert!(std::mem::size_of::<MapHeader>() == 40);
+    assert!(std::mem::offset_of!(MapHeader, first_live) == 40);
+    assert!(std::mem::size_of::<MapHeader>() == 48);
 };
 
 // ILP32 (wasm32, arm64_32): the three pointer fields are 4 bytes. Codegen's
@@ -1008,7 +1019,8 @@ const _: () = {
     assert!(std::mem::offset_of!(MapHeader, meta) == 16);
     assert!(std::mem::offset_of!(MapHeader, used) == 20);
     assert!(std::mem::offset_of!(MapHeader, compaction_epoch) == 24);
-    assert!(std::mem::size_of::<MapHeader>() == 28);
+    assert!(std::mem::offset_of!(MapHeader, first_live) == 28);
+    assert!(std::mem::size_of::<MapHeader>() == 32);
 };
 
 /// The tombstone a deleted entry's KEY slot takes. Never a legal stored key:
@@ -1240,6 +1252,7 @@ pub extern "C" fn js_map_alloc(capacity: u32) -> *mut MapHeader {
         *crate::object::cell_meta::map_cell_meta_slot(ptr) = ptr::null_mut();
         (*ptr).used = 0;
         (*ptr).compaction_epoch = 0;
+        (*ptr).first_live = 0;
         crate::gc::runtime_write_barrier_gc_slot(
             ptr as usize,
             std::ptr::addr_of!((*ptr).store) as usize,
@@ -1388,6 +1401,7 @@ unsafe fn compact_map_entries(map: *mut MapHeader) {
     }
     debug_assert_eq!(out as u32, (*map).size);
     (*map).used = out as u32;
+    (*map).first_live = 0;
     (*(*map).store).used = (*map).used as usize;
     if out > 0 {
         // GC_STORE_AUDIT(EXTERNAL_BARRIERED): compaction is followed by a dirty-span barrier for every surviving slot.
@@ -2615,6 +2629,20 @@ unsafe fn delete_entry_at_index(map: *mut MapHeader, idx: i32) -> i32 {
 
     (*map).size = size - 1;
     forget_map_index_entry(map, deleted_key, idx as u32);
+    if idx as u32 == (*map).first_live {
+        // R-ITER-FIRST-LIVE: the first live entry died; step over it and
+        // the holes behind it. Each raw index is stepped over at most once
+        // between squeezes, so this is O(1) amortized per delete.
+        let used = (*map).used;
+        let entries = entries_ptr(map);
+        let mut first = idx as u32 + 1;
+        while first < used
+            && ptr::read(entries.add(first as usize * 2)).to_bits() == MAP_HOLE_KEY_BITS
+        {
+            first += 1;
+        }
+        (*map).first_live = first;
+    }
 
     let used = (*map).used;
     if used >= 16 && (*map).size < used / 2 && !map_foreach_is_active(map) {
@@ -2720,6 +2748,7 @@ pub extern "C" fn js_map_clear(map: *mut MapHeader) {
         if !map_foreach_is_active(map) && used > 0 {
             unsafe {
                 (*map).used = 0;
+                (*map).first_live = 0;
                 (*(*map).store).used = (*map).used as usize;
                 note_map_compaction(map, RemovedSlots::Prefix(used));
             }
@@ -2756,6 +2785,7 @@ pub extern "C" fn js_map_clear(map: *mut MapHeader) {
             // GCCONC slice 3 (SATB): the whole extent leaves the map.
             crate::gc::satb_log_range(entries_ptr_mut(map) as *const u64, used as usize * 2);
             (*map).used = 0;
+            (*map).first_live = 0;
             (*(*map).store).used = (*map).used as usize;
             note_map_compaction(map, RemovedSlots::Prefix(used));
         }
@@ -2834,7 +2864,7 @@ unsafe fn live_index_to_raw(map: *const MapHeader, idx: u32) -> Option<u32> {
     let used = (*map).used;
     let entries = entries_ptr(map);
     let mut live = 0u32;
-    let mut raw = 0u32;
+    let mut raw = (*map).first_live;
     while raw < used {
         if ptr::read(entries.add(raw as usize * 2)).to_bits() != MAP_HOLE_KEY_BITS {
             if live == idx {
@@ -3359,8 +3389,9 @@ fn js_map_foreach_impl(
         // by callback-side deletes, while `size` is only the live count. Walk
         // the raw extent, skip holes, and re-read it each step so callback-side
         // appends are visited too. Bounding the walk by `size` exposed holes
-        // and truncated later entries (#9072).
-        let mut i = 0usize;
+        // and truncated later entries (#9072). Raw indices below
+        // `first_live` are holes (R-ITER-FIRST-LIVE): start past them.
+        let mut i = map_handle.with_const_ptr::<MapHeader, _>(|h| (*h).first_live) as usize;
         loop {
             let map = map_handle.get_raw_const_ptr::<MapHeader>();
             if i >= (*map).used as usize {
