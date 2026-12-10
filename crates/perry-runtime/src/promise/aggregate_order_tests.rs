@@ -25,8 +25,8 @@ fn key(name: &[u8]) -> f64 {
 }
 
 /// `const a = [1]; a[Symbol.iterator] = 1; AggregateError(a)` throws a
-/// TypeError in Node: GetIterator calls the array's own `@@iterator`. The
-/// array fast path cloned the indexed elements and ignored the override.
+/// TypeError in Node: GetIterator calls the array's own `@@iterator`, so the
+/// array fast path steps it instead of cloning the indexed elements.
 #[test]
 fn an_array_with_its_own_iterator_is_stepped_through_it() {
     let _lock = crate::gc::global_side_table_test_lock();

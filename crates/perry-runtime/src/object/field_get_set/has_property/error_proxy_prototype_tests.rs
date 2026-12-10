@@ -1,4 +1,4 @@
-//! #15932 review: `key in err` for an Error whose own builtin slot is absent
+//! `key in err` for an Error whose own builtin slot is absent
 //! asks its prototype for presence only. With a Proxy prototype that is the
 //! `has` trap; the `get` trap must not run (Node 26: `"message" in err` with
 //! `has() { return true }` and `get() { return undefined }` is `true`, and

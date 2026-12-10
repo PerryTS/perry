@@ -1,4 +1,4 @@
-//! #15932 review: `new Error(m, { … })` takes the compile-time `cause`
+//! `new Error(m, { … })` takes the compile-time `cause`
 //! shortcut (`Expr::ErrorNewWithCause`) only for the cause-only literal.
 //! Any other literal is read at run time like a variable options object,
 //! so `new Error("m", { cause: 1, ...{ cause: 2 } }).cause` is 2, as in Node.

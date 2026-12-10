@@ -1441,9 +1441,9 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         opts_expr = &p.expr;
                     }
                     // Fast path for base `Error` with a literal `{ cause: <e> }`
-                    // / `{ cause }` — emits the existing `ErrorNewWithCause`
-                    // variant (no runtime options read). Subclasses and dynamic
-                    // option objects fall through to the runtime helper below.
+                    // / `{ cause }`: emits `ErrorNewWithCause` (no runtime
+                    // options read). Subclasses and dynamic option objects
+                    // fall through to the runtime helper below.
                     if class_name == "Error" {
                         // Only the cause-only literal: one `cause` property and
                         // nothing else. A spread or another property can change
