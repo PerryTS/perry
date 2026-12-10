@@ -1,7 +1,24 @@
 //! BigInt bitwise operations have infinite two's-complement sign extension.
 use super::*;
 
+/// `a` shifted by `b` when the result fits an `i128`. A left shift by 64 keeps
+/// every `i64` inside it; a right shift past the width leaves only the sign.
+fn small_shift(a: i64, b: i64, left: bool) -> Option<i128> {
+    let left = left != (b < 0);
+    let count = b.unsigned_abs();
+    if !left {
+        Some((a >> count.min(63)).into())
+    } else if count <= 64 {
+        Some(i128::from(a) << count)
+    } else {
+        (a == 0).then_some(0)
+    }
+}
+
 fn shift(a: *const BigIntHeader, b: *const BigIntHeader, left: bool) -> *mut BigIntHeader {
+    if let Some(result) = bigint_small_pair(a, b).and_then(|(a, b)| small_shift(a, b, left)) {
+        return bigint_alloc_i128(result);
+    }
     let a = bigint_integer(a);
     let b = bigint_integer(b);
     let left = left != b.is_negative();
@@ -42,7 +59,14 @@ macro_rules! bitwise {
     ($name:ident, $op:tt) => {
         #[unsafe(no_mangle)]
         pub extern "C" fn $name(a: *const BigIntHeader, b: *const BigIntHeader) -> *mut BigIntHeader {
-            bigint_alloc_integer(bigint_integer(a) $op bigint_integer(b))
+            #[inline(never)]
+            fn wide(a: *const BigIntHeader, b: *const BigIntHeader) -> *mut BigIntHeader {
+                bigint_alloc_integer(bigint_integer(a) $op bigint_integer(b))
+            }
+            match bigint_small_pair(a, b) {
+                Some((a, b)) => bigint_alloc_i128((a $op b).into()),
+                None => wide(a, b),
+            }
         }
     };
 }
@@ -50,7 +74,26 @@ bitwise!(js_bigint_and, &);
 bitwise!(js_bigint_or, |);
 bitwise!(js_bigint_xor, ^);
 
+/// `asIntN` / `asUintN` of an `i64`. `None` only for a negative value wrapped
+/// to more than 64 unsigned bits, which needs the wide mask.
+fn small_as_n(bits: u32, a: i64, signed: bool) -> Option<i128> {
+    if bits == 0 {
+        return Some(0);
+    }
+    let unused = 64 - bits.min(64);
+    if signed {
+        Some(((a << unused) >> unused).into())
+    } else if bits <= 64 || a >= 0 {
+        Some(((a as u64) << unused >> unused).into())
+    } else {
+        None
+    }
+}
+
 fn as_n(bits: u32, a: *const BigIntHeader, signed: bool) -> *mut BigIntHeader {
+    if let Some(result) = bigint_small(a).and_then(|a| small_as_n(bits, a, signed)) {
+        return bigint_alloc_i128(result);
+    }
     let value = bigint_integer(a);
     if bits == 0 {
         return bigint_alloc_integer(BigInt::zero());
