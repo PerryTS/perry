@@ -240,6 +240,7 @@ mod iter_realm_value;
 mod iterator_join_includes;
 mod iterator_result_validate;
 mod iterproto_absent;
+mod json_birth;
 mod json_callbacks;
 mod json_object_proto_members;
 mod json_own_keys;

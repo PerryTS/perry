@@ -223,8 +223,8 @@ struct Birth {
     tok: Tok,
     tm: TmplId,
     holders: Vec<NodeId>,
-    /// (key, field node, writers, generation prims).
-    fields: Vec<(Key, NodeId, Vec<NodeId>, u16)>,
+    /// (key, field node, writers, generation prims, generation tokens).
+    fields: Vec<(Key, NodeId, Vec<NodeId>, u16, Vec<Tok>)>,
     own: Vec<NodeId>,
 }
 
@@ -303,6 +303,11 @@ fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
         if !cand[f as usize] {
             continue;
         }
+        // A JSON position class (`solve/json_pos.rs`) makes its children by
+        // token when a field node is made; a born token has no class.
+        if m.json_pos.contains_key(&t) {
+            continue;
+        }
         // What every call passes reaches the `arguments` object through
         // `args_all`; a run binds its own call's arguments instead.
         let args_all = m.funcs[f as usize].args_all;
@@ -367,12 +372,19 @@ fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
             binds || cs.iter().all(|c| cache(n, c))
         };
         let mut ok = own.iter().all(|&n| own_cons(n));
-        let mut fields: Vec<(Key, NodeId, Vec<NodeId>, u16)> = Vec::new();
+        let mut fields: Vec<(Key, NodeId, Vec<NodeId>, u16, Vec<Tok>)> = Vec::new();
         let mut fl = fields_of.get(&t).cloned().unwrap_or_default();
         fl.sort_unstable_by_key(|x| x.1);
         for (k, n) in fl {
             let mut ws = Vec::new();
+            // The tokens generation put into the field itself, not through
+            // a writer: the nested objects and arrays of a `JSON.parse`
+            // result (`Model::json_inner`). A born token starts with them
+            // as it starts with the generation prims; a writer's tokens
+            // reach it along the writer's own edge.
+            let mut direct = m.nodes[n as usize].pts.to_sorted();
             for &p in preds.get(&n).map(|v| v.as_slice()).unwrap_or(&[]) {
+                direct.retain(|&x| !m.nodes[p as usize].pts.contains_tok(x));
                 if is_own(p) || p == args_all {
                     continue;
                 }
@@ -382,7 +394,12 @@ fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
                 }
                 ws.push(p);
             }
-            fields.push((k, n, ws, m.nodes[n as usize].prim));
+            // A closure of this body is a token per run (`Summary::closures`):
+            // the template's is no value of a born token's field.
+            ok &= !direct.iter().any(
+                |&x| matches!(m.toks[x as usize], TokKind::Func(g, _) if m.funcs[g as usize].parent == f),
+            );
+            fields.push((k, n, ws, m.nodes[n as usize].prim, direct));
         }
         // Only the template's own nodes reach its other nodes.
         for map in [&m.all_fields, &m.proto_node, &m.named_any] {
@@ -1930,12 +1947,19 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
         for &h in &roots {
             s.births.push((slot[&h], b.tm));
         }
-        for (k, _, ws, prim) in &b.fields {
+        for (k, _, ws, prim, direct) in &b.fields {
             let mut srcs: Vec<Operand> = ws.iter().map(|&w| enc(w)).collect();
-            if *prim != 0 {
+            // What a call of the body made in the template run is that run's
+            // object (as for the slice's seeds below).
+            let toks: Vec<Tok> = direct
+                .iter()
+                .copied()
+                .filter(|&t| !matches!(m.toks[t as usize], TokKind::Obj(_, c) if callix.contains_key(&c)))
+                .collect();
+            if *prim != 0 || !toks.is_empty() {
                 let sl = s.orig.len() as u32;
                 s.orig.push(NO_NODE);
-                s.seeds.push((sl, Vec::new(), *prim, false));
+                s.seeds.push((sl, toks, *prim, false));
                 srcs.push(Operand::Slot(sl));
             }
             for &h in &roots {
