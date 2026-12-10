@@ -404,6 +404,11 @@ const DENSE_NUMERIC_MIN_KEYS: usize = 8;
 const DENSE_NUMERIC_SPAN_FACTOR: usize = 4;
 const DENSE_NUMERIC_MAX_SLOTS: usize = 1 << 20;
 
+/// A full Map/Set buffer is squeezed only when at least `capacity / 4` of its
+/// raw slots are tombstones; otherwise it doubles (R-MAP-COMPACT-FRACTION).
+/// The buffer then holds at most 4/3 of the live entries before it doubles.
+pub(crate) const MAP_COMPACT_TOMBSTONE_FRACTION: u32 = 4;
+
 struct DenseNumericIndex {
     base: u32,
     slots: Vec<u32>,
@@ -419,10 +424,20 @@ struct DenseNumericIndex {
 /// a run beginning at 1_000_000 costs the same as a run beginning at zero.
 /// Sparse, fractional, negative, tagged, and very wide key sets continue to
 /// use `hashed` without allocating a range proportional to their values.
+///
+/// Building the table is decided in O(1) per insert from the index's own
+/// integer hull `int_lo..=int_hi` (R-NUMIDX-HULL): a superset of the span of
+/// the integer keys in `hashed`, widened on every hashed integer insert, never
+/// narrowed by a remove (a stale-wide hull can only postpone a build, never
+/// admit a wrong one, because `rebuild_dense` copies the real keys), and exact
+/// again after `clear()` and every compaction rebuild. An empty hull is
+/// `int_lo > int_hi`.
 struct NumericIndex {
     hashed: crate::fast_hash::PtrHashMap<NumericKey, u32>,
     dense: Option<DenseNumericIndex>,
     dense_key_count: usize,
+    int_lo: u32,
+    int_hi: u32,
 }
 
 #[inline]
@@ -450,7 +465,21 @@ impl NumericIndex {
             hashed: crate::fast_hash::new_ptr_hash_map(),
             dense: None,
             dense_key_count: 0,
+            int_lo: u32::MAX,
+            int_hi: 0,
         }
+    }
+
+    #[inline]
+    fn widen_hull(&mut self, integer: u32) {
+        self.int_lo = self.int_lo.min(integer);
+        self.int_hi = self.int_hi.max(integer);
+    }
+
+    #[inline]
+    fn reset_hull(&mut self) {
+        self.int_lo = u32::MAX;
+        self.int_hi = 0;
     }
 
     #[inline]
@@ -504,6 +533,7 @@ impl NumericIndex {
         let Some(integer) = integer else {
             return;
         };
+        self.widen_hull(integer);
         if self.dense.is_some() {
             self.maybe_expand_dense(integer);
         } else {
@@ -532,6 +562,10 @@ impl NumericIndex {
         }
         if removed.is_some() && integer.is_some() {
             self.dense_key_count = self.dense_key_count.saturating_sub(1);
+            if self.dense_key_count == 0 {
+                // No integer key is left anywhere: the empty hull is exact.
+                self.reset_hull();
+            }
         }
         removed
     }
@@ -548,6 +582,7 @@ impl NumericIndex {
             dense.slots.fill(DENSE_NUMERIC_EMPTY);
         }
         self.dense_key_count = 0;
+        self.reset_hull();
     }
     fn allowed_dense_span(&self) -> usize {
         self.dense_key_count
@@ -560,14 +595,10 @@ impl NumericIndex {
             return;
         }
 
-        let mut min_key = u32::MAX;
-        let mut max_key = 0u32;
-        for &key in self.hashed.keys() {
-            let Some(integer) = dense_integer_key(key) else {
-                continue;
-            };
-            min_key = min_key.min(integer);
-            max_key = max_key.max(integer);
+        // O(1): the hull covers every integer key in `hashed` (no scan).
+        let (min_key, max_key) = (self.int_lo, self.int_hi);
+        if min_key > max_key {
+            return;
         }
         let span = max_key as u64 - min_key as u64 + 1;
         let allowed = self.allowed_dense_span();
@@ -640,6 +671,7 @@ impl NumericIndex {
                 // key must never be silently dropped): keep it in the hash.
                 self.hashed
                     .insert(NumericKey((integer as f64).to_bits()), entry_index);
+                self.widen_hull(integer as u32);
             }
         }
         self.dense = Some(DenseNumericIndex { base, slots });
@@ -1891,10 +1923,17 @@ unsafe fn ensure_capacity(map: *mut MapHeader) -> bool {
     if (*map).used < (*map).capacity {
         return false;
     }
-    // Full by EXTENT. Squeeze tombstones out first — reclaiming holes is
-    // cheaper than doubling, and it keeps a delete-heavy map from growing on
-    // dead weight.
-    if (*map).size < (*map).used && !map_foreach_is_active(map) {
+    // Full by EXTENT. Squeeze tombstones out first when they are at least a
+    // fixed fraction of the buffer (R-MAP-COMPACT-FRACTION): each squeeze then
+    // frees a quarter of the capacity, so its O(capacity) cost (index rebuild,
+    // barrier replay) is amortized O(1) per insert whatever the size. Fewer
+    // tombstones than that: double instead, or a size just under a power of
+    // two would squeeze every `capacity - size` inserts.
+    let tombstones = (*map).used - (*map).size;
+    if tombstones > 0
+        && tombstones >= (*map).capacity / MAP_COMPACT_TOMBSTONE_FRACTION
+        && !map_foreach_is_active(map)
+    {
         compact_map_entries(map);
         if (*map).used < (*map).capacity {
             return false;
