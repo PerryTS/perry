@@ -2675,34 +2675,7 @@
   {
    "file": "crates/perry-runtime/src/os_process_streams.rs",
    "names": [
-    "STDIN_DATA_ONCE"
-   ],
-   "verdict": "thread_exit_invalidated",
-   "why": "Process-global list of raw stdin closure addresses filled by process.stdin.on/once from any thread; the dead thread's closures are dropped at thread exit so the pump never calls them.",
-   "hook": "release_stdin_listeners_in_freed_ranges"
-  },
-  {
-   "file": "crates/perry-runtime/src/os_process_streams.rs",
-   "names": [
-    "STDIN_READABLE_ONCE"
-   ],
-   "verdict": "thread_exit_invalidated",
-   "why": "Process-global list of raw stdin closure addresses filled by process.stdin.on/once from any thread; the dead thread's closures are dropped at thread exit so the pump never calls them.",
-   "hook": "release_stdin_listeners_in_freed_ranges"
-  },
-  {
-   "file": "crates/perry-runtime/src/os_process_streams.rs",
-   "names": [
     "STDIN_END_LISTENERS"
-   ],
-   "verdict": "thread_exit_invalidated",
-   "why": "Process-global list of raw stdin closure addresses filled by process.stdin.on/once from any thread; the dead thread's closures are dropped at thread exit so the pump never calls them.",
-   "hook": "release_stdin_listeners_in_freed_ranges"
-  },
-  {
-   "file": "crates/perry-runtime/src/os_process_streams.rs",
-   "names": [
-    "STDIN_END_ONCE"
    ],
    "verdict": "thread_exit_invalidated",
    "why": "Process-global list of raw stdin closure addresses filled by process.stdin.on/once from any thread; the dead thread's closures are dropped at thread exit so the pump never calls them.",
