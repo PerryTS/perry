@@ -343,3 +343,123 @@ fn sabotaged_open_judged_lets_the_dropped_container_keep_its_burst() {
          the full keeps them ({left} of {burst} bytes left): the fixture must bite"
     );
 }
+
+// ---------------------------------------------------------------------------
+// R-PARK-DRIVES-OPEN-FULL: the park drives the full it opened ahead to its end
+// (no work cap while parked), stops within one slice for a wake, and the
+// completion gets the park's trim + purge.
+// ---------------------------------------------------------------------------
+
+struct ParkRun {
+    verdict: ParkVerdict,
+    slices: u64,
+    open_after: bool,
+    purges: u64,
+    yields: u64,
+}
+
+/// One burst (owes nothing now, so the park opens the next period's full
+/// ahead), then ONE park of 2 s with one stepper call per slice and a pinned
+/// clock (the timer deadline never passes). `cap` restores the removed work
+/// cap (sabotage) charging each slice that many ms; `wake_after` posts a wake
+/// after that many slices of the park.
+fn park_with_open_ahead_full(fx: &Fixture, cap: Option<u64>, wake_after: Option<u32>) -> ParkRun {
+    let _ = fx;
+    burst_and_drop();
+    assert!(
+        !due(old_pressure(), true),
+        "premise: one burst owes nothing now, the park opens ahead"
+    );
+    assert!(
+        !gc_budgeted_cycle_active(),
+        "premise: no full open before the park"
+    );
+    set_test_slice_us(Some(0));
+    set_test_park_work_cap(cap);
+    set_test_wake_after_slices(wake_after);
+    let (slices, purges, yields) = (
+        idle_reclaim_slices(),
+        idle_reclaim_post_purges(),
+        idle_reclaim_yields(),
+    );
+    let verdict = idle_reclaim_park_hook(2000);
+    let run = ParkRun {
+        verdict,
+        slices: idle_reclaim_slices() - slices,
+        open_after: gc_budgeted_cycle_active(),
+        purges: idle_reclaim_post_purges() - purges,
+        yields: idle_reclaim_yields() - yields,
+    };
+    set_test_park_work_cap(None);
+    set_test_wake_after_slices(None);
+    set_test_slice_us(None);
+    run
+}
+
+#[test]
+fn a_park_drives_its_open_full_to_completion_and_purges() {
+    let fx = Fixture::new();
+    let collections = gc_total_collection_count();
+    let run = park_with_open_ahead_full(&fx, None, None);
+    assert_eq!(
+        run.verdict,
+        ParkVerdict::Resume,
+        "the park did collector work"
+    );
+    assert!(!run.open_after, "the full completed inside the one park");
+    assert!(
+        run.slices > 3,
+        "premise: the full needs more slices than the cap allowed ({} slices)",
+        run.slices
+    );
+    assert_eq!(
+        run.purges, 1,
+        "the park-completed full got the trim + purge"
+    );
+    assert_eq!(run.yields, 0);
+    assert!(gc_total_collection_count() > collections);
+    assert_eq!(
+        policy::test_open_full_assists(),
+        None,
+        "no full is left open for the next burst's assists to pay"
+    );
+    fx.keep_intact();
+}
+
+#[test]
+fn a_wake_mid_cycle_stops_the_park_within_one_slice_and_leaves_the_full_open() {
+    let fx = Fixture::new();
+    let run = park_with_open_ahead_full(&fx, None, Some(2));
+    assert_eq!(
+        run.verdict,
+        ParkVerdict::Resume,
+        "a pending wake is 'do not park'"
+    );
+    assert_eq!(run.slices, 2, "the wake was seen before the next slice");
+    assert_eq!(run.yields, 1);
+    assert!(run.open_after, "the full stays open across the wake");
+    assert_eq!(run.purges, 0);
+    // The loop consumes the notify; later parks finish the same full.
+    crate::event_pump::js_wait_for_event();
+    let collections = gc_total_collection_count();
+    drive_to_completion(2000);
+    assert!(gc_total_collection_count() > collections);
+    fx.keep_intact();
+}
+
+#[test]
+fn sabotaged_work_cap_in_the_park_leaves_the_open_full_open() {
+    let fx = Fixture::new();
+    // Each slice charged 200 ms of the 500 ms/s cap: three slices, then park.
+    let run = park_with_open_ahead_full(&fx, Some(200), None);
+    assert!(
+        matches!(run.verdict, ParkVerdict::Park(_)),
+        "the capped park sleeps: {:?}",
+        run.verdict
+    );
+    assert_eq!(run.slices, 3);
+    assert!(run.open_after, "the capped park leaves the full open");
+    assert_eq!(run.purges, 0);
+    drive_to_completion(2000);
+    fx.keep_intact();
+}
