@@ -111,6 +111,7 @@ pub(crate) fn note_site(kind: &str) {
         eprintln!("PERRY_SITE {kind}");
     }
 }
+mod array_callback_loop;
 pub(crate) mod array_length;
 mod array_literal;
 pub(crate) mod array_proto_guard;

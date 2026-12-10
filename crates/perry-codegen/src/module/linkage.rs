@@ -468,6 +468,9 @@ const COLD_ARM_HELPERS: &[&str] = &[
     // not leaf: `root_reload::NON_COLLECTING` is the GC-leaf list.)
     "js_array_live_head",
     "js_array_forwarded_head",
+    // The element a callback loop's slot read does not cover
+    // (`expr/array_callback_loop.rs`).
+    "js_array_callback_element",
 ];
 
 /// `PERRY_COLD_PATHS` (default on): cold arms are stated to LLVM where the

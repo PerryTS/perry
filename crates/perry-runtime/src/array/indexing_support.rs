@@ -166,9 +166,7 @@ pub(super) fn non_array_receiver_index_set(
 /// on a forwarding stub. Follows forwarding to the live `GC_TYPE_ARRAY` and
 /// nothing else; null for anything that is not an array, a lazy JSON array
 /// included. It never materializes one: that allocates and runs the generic
-/// property set, and codegen calls this as a GC leaf. Generated `some` loops
-/// call this only when the re-read head's header carries `GC_FLAG_FORWARDED`;
-/// a growth stub's chain ends at an Array, so for them nothing changes.
+/// property set, and codegen calls this as a GC leaf.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_live_head(arr: i64) -> i64 {
     super::forwarding::clean_owned_arr_ptr(arr as *const ArrayHeader) as i64
