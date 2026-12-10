@@ -441,6 +441,7 @@ try {
 }
 
 #[test]
+#[ignore = "needs Binaryen's wasm-opt on PATH; run with --ignored"]
 fn wasm_opt_oz_preserves_rest_params_across_all_dispatch_paths() {
     let source = r#"
 import { parallelFilter, parallelMap, spawn } from "perry/thread";
@@ -520,9 +521,7 @@ const pSpawn = spawn((...rest: number[]) => rest).then((val: any) => {
 "#;
 
     let (runtime, raw_wasm) = compile_web_bundle(source);
-    let Some(opt_wasm) = run_wasm_opt_oz(&raw_wasm) else {
-        return;
-    };
+    let opt_wasm = run_wasm_opt_oz(&raw_wasm).expect("wasm-opt is not on PATH");
 
     let dom = format!(
         "{STUB_DOM}{IN_PROCESS_WORKER}\n\
