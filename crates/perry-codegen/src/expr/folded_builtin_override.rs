@@ -265,7 +265,7 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
     }
     // A callback loop makes the checked entry's admission itself, and an arrow
     // literal cannot observe when the method is read.
-    if let Some(value) = super::array_callback_loop::try_lower(ctx, expr)? {
+    if let Some(value) = super::logical_collections::array_callback_loop::try_lower(ctx, expr)? {
         return Ok(Some(value));
     }
     // A local receiver (and a fold that captured one) is already in a slot the
