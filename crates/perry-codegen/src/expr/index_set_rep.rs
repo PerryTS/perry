@@ -193,7 +193,22 @@ pub(super) fn emit(
         let word = emit_array_guard_word(ctx.block(), &handle);
         let moved = ctx.block().and(I32, &word, FORWARDED_I32);
         let live = ctx.block().icmp_eq(I32, &moved, "0");
-        step(ctx, &live, "arep.set.live");
+        match super::heal_holder::home(ctx, read.receiver) {
+            Some(home) => {
+                // R-HEAL-HOLDER: a forwarded holder takes the live head once;
+                // this store is the exact store, every later one the live
+                // path.
+                let on = ctx.new_block("arep.set.live");
+                let healing = ctx.new_block("arep.set.heal");
+                let (on_l, heal_l) = (ctx.block_label(on), ctx.block_label(healing));
+                ctx.block().cond_br(&live, &on_l, &heal_l);
+                ctx.current_block = healing;
+                super::heal_holder::heal(ctx, &home, &handle)?;
+                ctx.block().br(&cold_label);
+                ctx.current_block = on;
+            }
+            None => step(ctx, &live, "arep.set.live"),
+        }
     }
     // A key in `[0, floor)` is inside the storage (`ArrRep` C:
     // `capacity >= floor`); `floor > 0` then also fixes the element base.

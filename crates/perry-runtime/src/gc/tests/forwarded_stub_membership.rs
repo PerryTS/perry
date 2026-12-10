@@ -224,3 +224,135 @@ fn a_root_healed_to_the_live_head_inside_a_budgeted_full_keeps_the_array() {
         }
     }
 }
+
+/// R-HEAL-HOLDER: generated code heals a heap holder (a proven class field)
+/// that names a growth stub with that field's own store: the slot barrier
+/// (`js_write_barrier_slot`: SATB pre-store, then the generational record of
+/// an old parent pointing at a young child) runs before the store of the live
+/// head. Here it is the store the heal arm emits, on `field` of `holder`.
+unsafe fn heal_field(holder: *mut crate::object::ObjectHeader, field: *mut u64) {
+    let held = (field.read() & POINTER_MASK) as *const crate::array::ArrayHeader;
+    let head = crate::array::clean_arr_ptr(held);
+    assert!(!head.is_null(), "the stub resolves to a live head");
+    assert_ne!(head, held, "premise: the field names the stub, not the head");
+    let bits = ptr_bits(head as usize);
+    js_write_barrier_slot(ptr_bits(holder as usize), field as u64, bits);
+    field.write(bits);
+}
+
+/// The holder's field after a collection: a live (not forwarded) head of the
+/// grown Array, with its 64 elements and a surviving first element; the heap
+/// verifier finds no stale slot in the holder or the head.
+unsafe fn assert_field_names_the_live_array(
+    holder: *mut crate::object::ObjectHeader,
+    field: *mut u64,
+    len: u32,
+    what: &'static str,
+) {
+    let head = (field.read() & POINTER_MASK) as *const crate::array::ArrayHeader;
+    let head_hdr = header_from_user_ptr(head as *const u8);
+    assert_eq!(
+        (*head_hdr).gc_flags & GC_FLAG_FORWARDED,
+        0,
+        "{what}: the healed field names a live head, never a stub"
+    );
+    assert_eq!(crate::array::js_array_length(head), len, "{what}");
+    let child = crate::array::js_array_get_f64(head, 0).to_bits() & POINTER_MASK;
+    assert_ne!(child, 0, "{what}: the element survives");
+    let valid_ptrs = build_valid_pointer_set();
+    let verifier = EvacuationVerifier::all_forwarded(&valid_ptrs);
+    let holder_hdr = header_from_user_ptr(holder as *const u8);
+    super::super::verify::verify_heap_object_fields(holder_hdr, verifier, "healed holder");
+    super::super::verify::verify_heap_object_fields(head_hdr, verifier, "healed head");
+}
+
+/// GC addendum fixture 1: an old holder (tenured) whose field is healed to
+/// the young head of a grown Array, then a copying minor, then a read through
+/// the holder. Only the remembered entry the heal's barrier recorded keeps
+/// the young head alive and rewrites the old holder's field to its copy.
+#[test]
+fn an_old_field_healed_to_a_young_head_survives_a_copying_minor() {
+    let _guard = CopyingNurseryTestGuard::new(2);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    reset_global_roots();
+    let _root_reset = ShadowAndGlobalRootResetGuard;
+    unsafe {
+        let (holder, field) = alloc_old_test_object(1);
+        js_shadow_slot_set(0, ptr_bits(holder as usize));
+        let (stub, grown, _first_child) = grow_array_leaving_stub();
+        // `this.items = arr` before the Array grew through a parameter.
+        js_write_barrier_slot(ptr_bits(holder as usize), field as u64, ptr_bits(stub));
+        field.write(ptr_bits(stub));
+
+        heal_field(holder, field);
+        assert_eq!((field.read() & POINTER_MASK) as usize, grown);
+
+        let trace = collect_minor_trace(GcTriggerKind::Direct);
+        assert!(trace.copying_nursery.eligible, "premise: a copying minor");
+        assert_eq!(
+            (js_shadow_slot_get(0) & POINTER_MASK) as usize,
+            holder as usize,
+            "the tenured holder does not move"
+        );
+        assert_field_names_the_live_array(holder, field, 64, "after the minor");
+    }
+}
+
+/// GC addendum fixture 2: the same heal inside an open budgeted full. The
+/// Array grows after the snapshot (through the head the field names), the
+/// heal stores the new head while a second holder (a root) keeps the stub;
+/// the cycle finishes, then a copying minor runs and the field is read
+/// through the holder.
+#[test]
+fn an_old_field_healed_inside_a_budgeted_full_survives_the_full_and_a_minor() {
+    let _guard = CopyingNurseryTestGuard::new(2);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    reset_old_reclaim_pressure();
+    reset_global_roots();
+    let _root_reset = ShadowAndGlobalRootResetGuard;
+    unsafe {
+        let (holder, field) = alloc_old_test_object(1);
+        js_shadow_slot_set(0, ptr_bits(holder as usize));
+        let (_stub, grown, _first_child) = grow_array_leaving_stub();
+        js_write_barrier_slot(ptr_bits(holder as usize), field as u64, ptr_bits(grown));
+        field.write(ptr_bits(grown));
+
+        GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+        let mut result = JsGcStepResult::default();
+        assert_eq!(
+            js_gc_step_work_units(1, &mut result),
+            JS_GC_STEP_STATUS_ACTIVE
+        );
+        assert_eq!(result.collection_kind, GcCollectionKind::Full.ffi_code());
+
+        // After the snapshot: grow the Array the field names (the opening
+        // minor may have moved it; the field was rewritten with it), so the
+        // field and a second holder name the new stub.
+        let before = field.read() & POINTER_MASK;
+        js_shadow_slot_set(1, ptr_bits(before as usize));
+        let mut cur = before as usize;
+        for _ in 0..64 {
+            let child = young_leaf();
+            cur = crate::array::js_array_push_f64(cur as *mut _, f64::from_bits(ptr_bits(child)))
+                as usize;
+        }
+        assert_ne!(cur as u64, before, "premise: the growth moved the storage");
+        heal_field(holder, field);
+
+        let completed = complete_budgeted_gc_cycle();
+        assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
+        assert_field_names_the_live_array(holder, field, 128, "after the full");
+        let stale = (js_shadow_slot_get(1) & POINTER_MASK) as *const crate::array::ArrayHeader;
+        let head = (field.read() & POINTER_MASK) as *const crate::array::ArrayHeader;
+        assert_eq!(
+            crate::array::clean_arr_ptr(stale),
+            head,
+            "the stub holder and the healed field name one Array"
+        );
+
+        // The remembered entry the heal recorded (old holder, head) carries
+        // the field through the next minor.
+        let _ = collect_minor_trace(GcTriggerKind::Direct);
+        assert_field_names_the_live_array(holder, field, 128, "after the minor");
+    }
+}
