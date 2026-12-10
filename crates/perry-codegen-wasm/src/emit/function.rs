@@ -135,7 +135,9 @@ impl WasmModuleEmitter {
                 .iter()
                 .any(|s| stmt_any_expr(s, &mut reads_this))
         });
-        extra_locals += u32::from(static_this.is_some());
+        // A function declaration that reads `this` takes its call's receiver instead.
+        let receives_this = static_class.is_none() && function_receives_this(hir_func);
+        extra_locals += u32::from(static_this.is_some() || receives_this);
 
         let temp_local_idx = param_count + extra_locals;
         let temp_i32_idx = temp_local_idx + 3;
@@ -151,6 +153,9 @@ impl WasmModuleEmitter {
         let mut ctx = FuncEmitCtx::new(self, &local_map, temp_local_idx, temp_i32_idx);
         ctx.returns_value = wasm_returns_i64;
         ctx.static_class = static_class.map(str::to_string);
+        if receives_this {
+            ctx.emit_take_receiver(&mut func, temp_local_idx - 1);
+        }
         ctx.emit_box_params(&mut func, &hir_func.params);
         if let Some(class_name) = static_this {
             let local = temp_local_idx - 1;
@@ -226,11 +231,7 @@ impl WasmModuleEmitter {
         ctx.current_class = home_class.map(str::to_string);
         ctx.this_local = captured_this;
         if this == ClosureThis::Receiver {
-            // First, before any other call can take the pending receiver.
-            ctx.emit_frame_begin(&mut func, 0);
-            ctx.emit_memcall(&mut func, "closure_this", 0);
-            func.instruction(&Instruction::LocalSet(receiver));
-            ctx.this_local = Some(receiver);
+            ctx.emit_take_receiver(&mut func, receiver);
         }
         ctx.emit_box_params(&mut func, params);
         // A captured cell already exists; a `let` of it in the body (a lowered
@@ -590,6 +591,15 @@ impl<'a> FuncEmitCtx<'a> {
             }));
         }
         self.emit_memcall(func, bridge, 2);
+    }
+
+    /// Takes the pending receiver into `local` as `this`: the body's first instructions,
+    /// before any other call can take it.
+    fn emit_take_receiver(&mut self, func: &mut Function, local: u32) {
+        self.emit_frame_begin(func, 0);
+        self.emit_memcall(func, "closure_this", 0);
+        func.instruction(&Instruction::LocalSet(local));
+        self.this_local = Some(local);
     }
 
     /// Moves each boxed parameter's incoming value into a fresh cell.

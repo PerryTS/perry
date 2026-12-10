@@ -38,6 +38,12 @@ pub(super) fn reads_this(expr: &Expr) -> bool {
     }
 }
 
+/// A compiled function declaration that reads its own `this` takes the receiver of the
+/// call on entry, as a `ClosureThis::Receiver` closure does. An async one runs as JS.
+pub(super) fn function_receives_this(f: &Function) -> bool {
+    !f.is_async && f.body.iter().any(|s| stmt_any_expr(s, &mut reads_this))
+}
+
 /// A collected closure: its id, params, body, captures, mutable captures, where its
 /// `this` comes from, whether it is an arrow (which shares its enclosing
 /// method's `this` and `super`), and its `is_async` / `is_generator` flags.

@@ -143,6 +143,41 @@ impl<'a> FuncEmitCtx<'a> {
                     }
                 }
 
+                // `obj[key](args)`: read the method before evaluating arguments so side effects
+                // in arguments cannot replace the callee, and keep `obj` as its receiver. The
+                // runtime holds the method between the two calls under the address of the
+                // outer frame's slot 0 (passed as a number), not as a handle.
+                if let Expr::IndexGet { object, index, .. } = callee.as_ref() {
+                    let mem = wasm_encoder::MemArg {
+                        offset: 0,
+                        align: 3,
+                        memory_index: 0,
+                    };
+                    let sp = self.emitter.nan_temp_global;
+                    self.emit_frame_begin(func, 2);
+                    self.emit_frame_begin(func, 3);
+                    // Inner slot 0 = the outer frame's slot 0 address, as an f64 number.
+                    self.emit_slot_addr(func, 0);
+                    func.instruction(&Instruction::GlobalGet(sp));
+                    func.instruction(&Instruction::I32Const((3 + 2) * 8));
+                    func.instruction(&Instruction::I32Sub);
+                    func.instruction(&Instruction::F64ConvertI32U);
+                    func.instruction(&Instruction::I64ReinterpretF64);
+                    func.instruction(&Instruction::I64Store(mem));
+                    self.emit_store_arg(func, 1, object);
+                    self.emit_store_arg(func, 2, index);
+                    self.emit_memcall(func, "method_ref_at", 3);
+                    func.instruction(&Instruction::Drop);
+                    self.emit_slot_addr(func, 0);
+                    self.emit_slot_addr(func, 0);
+                    func.instruction(&Instruction::F64ConvertI32U);
+                    func.instruction(&Instruction::I64ReinterpretF64);
+                    func.instruction(&Instruction::I64Store(mem));
+                    self.emit_store_arg(func, 1, &Expr::Array(args.to_vec(), None));
+                    self.emit_memcall(func, "method_ref_at_call", 2);
+                    return true;
+                }
+
                 // Built-in timer globals (setTimeout/setInterval/clearTimeout/
                 // clearInterval). These resolve to `Expr::ExternFuncRef` with no
                 // entry in `func_name_map`, so without this intercept they fall
@@ -319,6 +354,16 @@ impl<'a> FuncEmitCtx<'a> {
                             func.instruction(&Instruction::I64Const(TAG_UNDEFINED as i64));
                         }
                     }
+                    // `p.m(args)` on a proxy binding: the receiver is the proxy, and its
+                    // `get` trap runs before the arguments are evaluated.
+                    Expr::ProxyGet { proxy, key } => {
+                        self.emit_method_ref_call(
+                            func,
+                            proxy,
+                            key,
+                            &Expr::Array(args.to_vec(), None),
+                        );
+                    }
                     _ => {
                         // Dynamic call via closure bridge: callee, then args, via mem_call
                         // for Firefox NaN safety.
@@ -359,6 +404,11 @@ impl<'a> FuncEmitCtx<'a> {
                         })
                         .collect(),
                 );
+                // `p.m(...args)` reads `m` before evaluating the spread arguments.
+                if let Expr::ProxyGet { proxy, key } = callee.as_ref() {
+                    self.emit_method_ref_call(func, proxy, key, &list);
+                    return true;
+                }
                 // A namespace import's function is called as the value `W.f` reads.
                 let ns_func = |object: &Expr, property: &str| {
                     matches!(object, Expr::ExternFuncRef { name, .. }
@@ -420,5 +470,31 @@ impl<'a> FuncEmitCtx<'a> {
             _ => return false,
         }
         true
+    }
+
+    /// Reads `object[key]` via `method_ref`, then evaluates `args` and invokes via
+    /// `method_ref_call`, preserving callee-before-arguments evaluation order.
+    fn emit_method_ref_call(
+        &mut self,
+        func: &mut Function,
+        object: &Expr,
+        key: &Expr,
+        args: &Expr,
+    ) {
+        self.emit_frame_begin(func, 2);
+        self.emit_frame_begin(func, 2);
+        self.emit_store_arg(func, 0, object);
+        self.emit_store_arg(func, 1, key);
+        self.emit_memcall(func, "method_ref", 2);
+        func.instruction(&Instruction::LocalSet(self.temp_store_local));
+        self.emit_slot_addr(func, 0);
+        func.instruction(&Instruction::LocalGet(self.temp_store_local));
+        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+            offset: 0,
+            align: 3,
+            memory_index: 0,
+        }));
+        self.emit_store_arg(func, 1, args);
+        self.emit_memcall(func, "method_ref_call", 2);
     }
 }
