@@ -404,11 +404,12 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             // not list, and an interface child's parent constructor is linked
             // only in its birth: FunctionDictionary, so no read site proves
             // one of those keys absent (the read reaches the bag and births
-            // the family).
+            // the family). `Iterator` declares none in the realm source, yet
+            // its birth installs `from` and `concat`.
             let inherits_constructor = INTERFACE_PARENTS
                 .iter()
                 .any(|&(child, _, inherits)| inherits && child == name);
-            if !declaration.statics.is_empty() || inherits_constructor {
+            if !declaration.statics.is_empty() || inherits_constructor || name == "Iterator" {
                 unsafe { crate::closure::shape::closure_become_dictionary(closure_ptr.cast()) };
             }
             crate::value::js_nanbox_pointer(closure_ptr as i64)
