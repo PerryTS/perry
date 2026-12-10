@@ -82,6 +82,18 @@ fn function_ir<'a>(ir: &'a str, function_fragment: &str) -> &'a str {
     &tail[..end + 2]
 }
 
+/// The body that runs `name`: its typed `$sig` clone when the function has
+/// one (P2 typed functions, d08e52eaa8: the plain symbol is then only the
+/// boxed entry calling it), else the function itself.
+fn body_ir<'a>(ir: &'a str, name: &str) -> &'a str {
+    let typed = format!("__{name}$sig(");
+    if ir.contains(&typed) {
+        function_ir(ir, &typed)
+    } else {
+        function_ir(ir, &format!("__{name}("))
+    }
+}
+
 fn named_blocks(function: &str, prefixes: &[&str]) -> String {
     let mut selected = false;
     let mut result = String::new();
@@ -138,7 +150,7 @@ console.log(checksum);
         .map(PathBuf::from)
         .unwrap_or_else(|| panic!("PERRY_LLVM_KEEP_IR did not report an IR path\n{stderr}"));
     let ir = std::fs::read_to_string(&ll_path).expect("read kept LLVM IR");
-    let read_only = function_ir(&ir, "__scan(");
+    let read_only = body_ir(&ir, "scan");
     assert_eq!(
         read_only
             .matches("call i64 @js_packed_arraylike_loop_guard_live(")
@@ -225,7 +237,7 @@ console.log(xorU32(values, 8));
         .map(PathBuf::from)
         .unwrap_or_else(|| panic!("PERRY_LLVM_KEEP_IR did not report an IR path\n{stderr}"));
     let ir = std::fs::read_to_string(&ll_path).expect("read kept LLVM IR");
-    let xor = function_ir(&ir, "__xorU32(");
+    let xor = body_ir(&ir, "xorU32");
     assert!(
         !xor.contains("js_packed_arraylike_loop_guard"),
         "a statically known TypedArray must not enter Array loop versioning\n{xor}"
