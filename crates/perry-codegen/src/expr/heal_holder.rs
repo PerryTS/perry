@@ -6,7 +6,7 @@
 //! is the same Array, but every use through it pays the forwarded test's
 //! cold arm (the shared resolver plus the generic read) for as long as it
 //! keeps the stub. On that cold arm the use resolves the live head once
-//! (`js_array_live_head`, a GC leaf) and stores it back into the holder, with
+//! (`js_array_forwarded_head`) and stores it back into the holder, with
 //! the store that holder's home already uses, while the holder still holds
 //! the stub word it read. The stub and the head are one Array, so the store
 //! never changes a value; a holder reassigned since the read fails the
@@ -24,11 +24,33 @@
 //! | proven class field | the proven field store (`emit_jsvalue_slot_store_pointer_tested_known`) | SATB + generational slot barrier |
 //!
 //! GC: between the resolve and the store, and between loading the holder
-//! (or its container: box, closure, object) and the store, only GC leaves
-//! run (`js_array_live_head`, `js_box_get_bits`, `js_box_set_bits`,
-//! `js_closure_get_capture_bits`, `js_closure_set_capture_bits`, all in
-//! `root_reload::NON_COLLECTING`), so nothing moves in between. A heap home
-//! stores on a branch, so its barrier runs only when the heal stores.
+//! (or its container: box, closure, object) and the store, the emitted IR
+//! calls only GC leaves, so nothing moves in between. That holds by the
+//! callees' shape, not by which arms are reachable:
+//!
+//! - the resolver is `js_array_forwarded_head`, which follows forwarding and
+//!   nothing else; `js_array_live_head` (`clean_arr_ptr`) would materialize
+//!   a lazy JSON array, which allocates;
+//! - the holder's current word is a plain load: a frame slot, a module root,
+//!   a scope or box cell (no TDZ test: the binding was just read as the stub
+//!   on this path, so it is initialized, and a TDZ arm would be an
+//!   allocating, throwing call), a capture (`js_closure_get_capture_bits`)
+//!   or a field slot;
+//! - the stores are a frame or root store, the scope cell's inline barrier,
+//!   `js_box_set_bits`, `js_closure_set_capture_bits` or the proven field
+//!   store's barrier entries.
+//!
+//! Two lists name the resolver, for different reasons.
+//! `root_reload::NON_COLLECTING` (with the checker's `NONCOLLECTING` in
+//! `scripts/gc_root_dominance_check.py` and the archive's call-effects table,
+//! which must prove it `CannotCollect`) is the GC-leaf list: no root reload
+//! after the call. `module::linkage::COLD_ARM_HELPERS` is the cold-arm list:
+//! every call sits behind a forwarded-bit test, so LLVM lays it out off the
+//! live path. Neither list says anything the other does.
+//!
+//! The holder of a field home is lowered once (`This` or a plain load) and
+//! serves both the load and the store. A heap home stores on a branch, so its
+//! barrier runs only when the heal stores.
 //! Module globals are the one holder kind `perry/thread` agents share
 //! (`codegen::global_transfer`): with thread agents in the program they are
 //! never healed. Every other holder lives in one agent's heap.
@@ -154,7 +176,7 @@ pub(crate) fn home(ctx: &FnCtx<'_>, receiver: Receiver) -> Option<Home> {
 pub(crate) fn heal(ctx: &mut FnCtx<'_>, home: &Home, handle: &str) -> Result<String> {
     let head = ctx
         .block()
-        .call(I64, "js_array_live_head", &[(I64, handle)]);
+        .call(I64, "js_array_forwarded_head", &[(I64, handle)]);
     let live = ctx.block().icmp_ne(I64, &head, "0");
     let bits = {
         let blk = ctx.block();
@@ -189,8 +211,13 @@ pub(crate) fn heal(ctx: &mut FnCtx<'_>, home: &Home, handle: &str) -> Result<Str
         return Ok(head);
     }
     // A heap home: load the holder's word, store on a branch so the barrier
-    // runs only when the heal stores.
-    let cur_bits = load_heap(ctx, home)?;
+    // runs only when the heal stores. A field's holder object and slot
+    // address are derived once and serve both.
+    let field = match home {
+        Home::Field { holder, slot } => Some(field_ptr(ctx, *holder, *slot)?),
+        _ => None,
+    };
+    let cur_bits = load_heap(ctx, home, field.as_ref())?;
     let same = ctx.block().icmp_eq(I64, &cur_bits, bits);
     let take = ctx.block().and(I1, &live, &same);
     let store_idx = ctx.new_block("heal.store");
@@ -200,22 +227,19 @@ pub(crate) fn heal(ctx: &mut FnCtx<'_>, home: &Home, handle: &str) -> Result<Str
     ctx.block().cond_br(&take, &store_l, &done_l);
     ctx.current_block = store_idx;
     let healed = super::nanbox_inline::nanbox_pointer_inline(ctx.block(), &head);
-    store_heap(ctx, home, &healed)?;
+    store_heap(ctx, home, field.as_ref(), &healed)?;
     ctx.block().br(&done_l);
     ctx.current_block = done_idx;
     Ok(head)
 }
 
-/// The holder object of a field home, re-read here (a plain load).
-fn holder_box(ctx: &mut FnCtx<'_>, holder: FieldHolder) -> Result<String> {
-    match holder {
-        FieldHolder::This => super::lower_expr(ctx, &Expr::This),
-        FieldHolder::Local(id) => super::lower_expr(ctx, &Expr::LocalGet(id)),
-    }
-}
-
+/// The holder object of a field home, re-read here (a plain load), and the
+/// address of its slot `slot`: lowered once per heal.
 fn field_ptr(ctx: &mut FnCtx<'_>, holder: FieldHolder, slot: u32) -> Result<(String, String)> {
-    let recv = holder_box(ctx, holder)?;
+    let recv = match holder {
+        FieldHolder::This => super::lower_expr(ctx, &Expr::This)?,
+        FieldHolder::Local(id) => super::lower_expr(ctx, &Expr::LocalGet(id))?,
+    };
     let ptr = super::wpfacts_access::emit_slot_ptr(
         ctx,
         &recv,
@@ -225,17 +249,27 @@ fn field_ptr(ctx: &mut FnCtx<'_>, holder: FieldHolder, slot: u32) -> Result<(Str
     Ok((recv, ptr))
 }
 
-/// The word a heap home holds now (GC leaves only).
-fn load_heap(ctx: &mut FnCtx<'_>, home: &Home) -> Result<String> {
+/// The word a heap home holds now (GC leaves only). `field`: a field home's
+/// `(holder, slot address)` from [`field_ptr`].
+fn load_heap(
+    ctx: &mut FnCtx<'_>,
+    home: &Home,
+    field: Option<&(String, String)>,
+) -> Result<String> {
     Ok(match home {
         Home::Boxed(id) => {
-            if let Some(bits) = crate::scope_env::access::read_scoped(ctx, *id)? {
-                bits
-            } else {
-                let cell = super::load_boxed_local_pointer(ctx, *id)?
-                    .ok_or_else(|| anyhow::anyhow!("heal: boxed local {id} has no cell"))?;
-                ctx.block().call(I64, "js_box_get_bits", &[(I64, &cell)])
-            }
+            // The cell's word, with no TDZ test: this path just read the
+            // binding as the stub, so it is initialized. A scope cell is
+            // `base + 8 * index`, a box cell's value is its first word
+            // (`r#box::Box`); both are a plain load, where the checked
+            // readers (`scope_env::access::read_bits` on a TDZ-seeded group,
+            // `js_box_get_bits`) would put an allocating, throwing call
+            // between the resolve and the store.
+            let cell = super::load_boxed_local_pointer(ctx, *id)?
+                .ok_or_else(|| anyhow::anyhow!("heal: boxed local {id} has no cell"))?;
+            let blk = ctx.block();
+            let ptr = blk.inttoptr(I64, &cell);
+            blk.load(I64, &ptr)
         }
         Home::Capture(idx) => {
             let closure = super::current_closure_ptr_value(ctx, "heal of a captured Array")?;
@@ -245,9 +279,9 @@ fn load_heap(ctx: &mut FnCtx<'_>, home: &Home) -> Result<String> {
                 &[(I64, &closure), (I32, &idx.to_string())],
             )
         }
-        Home::Field { holder, slot } => {
-            let (_, ptr) = field_ptr(ctx, *holder, *slot)?;
-            ctx.block().load(I64, &ptr)
+        Home::Field { .. } => {
+            let (_, ptr) = field.ok_or_else(|| anyhow::anyhow!("heal: field home unplaced"))?;
+            ctx.block().load(I64, ptr)
         }
         Home::Slot(_) | Home::Global { .. } => unreachable!("frame and root homes select"),
     })
@@ -255,7 +289,12 @@ fn load_heap(ctx: &mut FnCtx<'_>, home: &Home) -> Result<String> {
 
 /// Store `healed` (a NaN-boxed Array pointer) into a heap home with that
 /// home's own barriered store.
-fn store_heap(ctx: &mut FnCtx<'_>, home: &Home, healed: &str) -> Result<()> {
+fn store_heap(
+    ctx: &mut FnCtx<'_>,
+    home: &Home,
+    field: Option<&(String, String)>,
+    healed: &str,
+) -> Result<()> {
     match home {
         Home::Boxed(id) => {
             // The scope cell's precise barrier, or `js_box_set_bits`'s.
@@ -270,13 +309,14 @@ fn store_heap(ctx: &mut FnCtx<'_>, home: &Home, healed: &str) -> Result<()> {
                 &[(I64, &closure), (I32, &idx.to_string()), (I64, &bits)],
             );
         }
-        Home::Field { holder, slot } => {
-            let (recv, ptr) = field_ptr(ctx, *holder, *slot)?;
+        Home::Field { .. } => {
+            let (recv, ptr) =
+                field.ok_or_else(|| anyhow::anyhow!("heal: field home unplaced"))?;
             let (obj_bits, obj_handle, addr) = {
                 let blk = ctx.block();
-                let obj_bits = blk.bitcast_double_to_i64(&recv);
+                let obj_bits = blk.bitcast_double_to_i64(recv);
                 let obj_handle = blk.and(I64, &obj_bits, POINTER_MASK_I64);
-                let addr = blk.ptrtoint(&ptr, I64);
+                let addr = blk.ptrtoint(ptr, I64);
                 (obj_bits, obj_handle, addr)
             };
             // The proven class-field store (`property_set.rs`): the old
@@ -284,7 +324,7 @@ fn store_heap(ctx: &mut FnCtx<'_>, home: &Home, healed: &str) -> Result<()> {
             // young (generational).
             super::emit_jsvalue_slot_store_pointer_tested_known(
                 ctx,
-                &ptr,
+                ptr,
                 healed,
                 &obj_handle,
                 &obj_bits,

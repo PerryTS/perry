@@ -148,6 +148,7 @@ js_array_flat	ptr	ptr
 js_array_flatMap	ptr	ptr,ptr
 js_array_flat_depth	ptr	ptr,f64
 js_array_forEach	void	ptr,ptr
+js_array_forwarded_head	i64	i64
 js_array_from_arraylike_holey_value	ptr	f64
 js_array_from_async	f64	f64,f64,f64
 js_array_from_f64	ptr	ptr,i32u

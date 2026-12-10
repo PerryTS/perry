@@ -137,6 +137,9 @@ const PINNED_LEAF: &[&str] = &[
     // probe; #12743: its keys-array length fallback must not reach the
     // generic, JS-capable `js_array_length`).
     "js_array_length_leaf",
+    // R-HEAL-HOLDER's resolver: forwarding only, so the heal arm holds its
+    // container across it with no root reload.
+    "js_array_forwarded_head",
     "perry_probe_set",
     // The inline slot store's out-of-line obligations (string alias demotion,
     // the gated slot barrier): its call site carries no statepoint.
