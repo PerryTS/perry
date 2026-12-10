@@ -149,6 +149,32 @@ const PINNED_LEAF: &[&str] = &[
     "js_object_get_own_field_or_undef",
 ];
 
+/// The store barriers and notes codegen emits beside every pointer store and
+/// element store (BARLEAF2). Each is a GC leaf by the graph: every
+/// thread-local key resolves through its own initializer, the slot claim
+/// builds no `fmt` string, and the notes never materialize a lazy array.
+/// Codegen's root-reload list (`root_reload.rs` `NON_COLLECTING`) names all
+/// of them; this keeps the sidecar agreeing with it.
+const BARRIER_LEAVES: &[&str] = &[
+    "js_write_barrier_slot",
+    "js_write_barrier_slot_array_element",
+    "js_write_barrier_slot_validated_parent",
+    "js_slot_store_obligations",
+    "js_gc_note_slot_layout",
+    "js_array_note_numeric_write",
+    "js_array_live_head",
+];
+
+#[test]
+#[ignore = "needs built archives: set PERRY_GC_EFFECTS_SIDECAR (see the module docs)"]
+fn workspace_sidecar_proves_the_store_barriers_and_notes_leaf() {
+    let t = table();
+    for name in BARRIER_LEAVES {
+        assert_eq!(class(&t, name), Class::Leaf, "{name} is no longer Leaf");
+        assert!(!throws(&t, name), "{name} must not throw");
+    }
+}
+
 #[test]
 #[ignore = "needs built archives: set PERRY_GC_EFFECTS_SIDECAR (see the module docs)"]
 fn workspace_sidecar_pins_the_runtime_facts_codegen_relies_on() {
