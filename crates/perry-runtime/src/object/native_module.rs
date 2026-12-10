@@ -395,10 +395,10 @@ pub(crate) fn worker_messaging_constructor_value(module: &str, property: &str) -
 pub(crate) fn forget_image_run_values() -> usize {
     let mut forgotten = 0usize;
     for map in [
-        &NATIVE_MODULE_ACCESSOR_EXPORTS,
-        &NATIVE_MODULE_NAMESPACES,
-        &NATIVE_NAMESPACE_PROP_OVERRIDES,
-        &NATIVE_ESM_EXPORT_VALUES,
+        NATIVE_MODULE_ACCESSOR_EXPORTS.erase(),
+        NATIVE_MODULE_NAMESPACES.erase(),
+        NATIVE_NAMESPACE_PROP_OVERRIDES.erase(),
+        NATIVE_ESM_EXPORT_VALUES.erase(),
     ] {
         map.with(|m| {
             let mut m = m.borrow_mut();
@@ -417,19 +417,19 @@ pub(crate) fn forget_image_run_values() -> usize {
         m.clear();
     });
     for cell in [
-        &BUFFER_CONSTRUCTOR_VALUE,
-        &UTIL_INSPECT_DEFAULT_OPTIONS,
-        &UTIL_INSPECT_STYLES,
-        &UTIL_INSPECT_COLORS,
-        &TIMERS_PROMISES_PARENT_NAMESPACE,
-        &ZLIB_CODES_OBJECT,
-        &WORKER_THREADS_LOCKS_VALUE,
-        &MODULE_CJS_CACHE_VALUE,
-        &MODULE_CJS_EXTENSIONS_VALUE,
-        &MODULE_CJS_PATH_CACHE_VALUE,
-        &MODULE_CJS_GLOBAL_PATHS_VALUE,
-        &MODULE_BUILTIN_MODULES_VALUE,
-        &MODULE_CONSTANTS_VALUE,
+        BUFFER_CONSTRUCTOR_VALUE.erase(),
+        UTIL_INSPECT_DEFAULT_OPTIONS.erase(),
+        UTIL_INSPECT_STYLES.erase(),
+        UTIL_INSPECT_COLORS.erase(),
+        TIMERS_PROMISES_PARENT_NAMESPACE.erase(),
+        ZLIB_CODES_OBJECT.erase(),
+        WORKER_THREADS_LOCKS_VALUE.erase(),
+        MODULE_CJS_CACHE_VALUE.erase(),
+        MODULE_CJS_EXTENSIONS_VALUE.erase(),
+        MODULE_CJS_PATH_CACHE_VALUE.erase(),
+        MODULE_CJS_GLOBAL_PATHS_VALUE.erase(),
+        MODULE_BUILTIN_MODULES_VALUE.erase(),
+        MODULE_CONSTANTS_VALUE.erase(),
     ] {
         cell.with(|c| {
             if c.replace(0) != 0 {

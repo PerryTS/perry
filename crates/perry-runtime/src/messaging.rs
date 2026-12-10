@@ -177,16 +177,21 @@ mod root_guard_tls {
             cell.value_addr()
         })
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<Value> = crate::tls_hot::HotKey::new(
-        crate::tls_hot::SlotId::named(concat!(
+    /// This key's resolver: the hook slot the installer fills.
+    pub(super) enum Resolve {}
+    impl crate::tls_hot::HotResolve for Resolve {
+        fn resolve(idx: u32) -> Result<*mut u8, crate::tls_hot::AccessError> {
+            crate::messaging_hook_slots::resolve_root_guard(idx)
+        }
+    }
+    pub(super) static KEY: crate::tls_hot::HotKey<Value, Resolve> =
+        crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
             module_path!(),
             "::GC_SCANNER_REGISTERED@",
             line!(),
             ":",
             column!()
-        )),
-        crate::messaging_hook_slots::resolve_root_guard,
-    );
+        )));
 }
 use root_guard_tls::KEY as GC_SCANNER_REGISTERED;
 pub(crate) fn install_root_tls_resolver() {
