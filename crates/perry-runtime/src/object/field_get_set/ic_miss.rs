@@ -34,15 +34,37 @@ pub extern "C" fn js_object_get_field_by_name_f64(
     // NaN-boxed `DateCell` pointer (#2089); `js_object_get_field_by_name`
     // routes `.constructor` to the global Date constructor closure and every
     // other key to `undefined` without derefing the small cell as an object.
+    // Only an ordinary object carries an alias. It is asked before the read:
+    // the read can run a getter, or build a function-kind intrinsic, and
+    // collect, and `obj` and `key` are raw.
+    if !key.is_null()
+        && super::super::native_this_alias::alias_handle_for_object(f64::from_bits(obj as u64))
+            .is_some()
+    {
+        return aliased_get_field_by_name(obj, key);
+    }
+    f64::from_bits(js_object_get_field_by_name(obj, key).bits())
+}
+
+/// #4973: inherits-pattern instances (`http.Server.call(this, …)`): a read
+/// that missed every layer forwards to the aliased native handle so
+/// `server.listen` / `server.address` resolve to bound callables on the
+/// codegen static-typed read-then-call path.
+#[cold]
+#[inline(never)]
+fn aliased_get_field_by_name(obj: *const ObjectHeader, key: *const crate::StringHeader) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        (obj as u64 & crate::value::POINTER_MASK) as i64,
+    ));
+    let key_root = scope.root_nanbox_f64(crate::value::js_nanbox_string(key as i64));
     let value = js_object_get_field_by_name(obj, key);
-    // #4973: inherits-pattern instances (`http.Server.call(this, …)`) —
-    // a read that missed every layer forwards to the aliased native handle
-    // so `server.listen` / `server.address` resolve to bound callables on
-    // the codegen static-typed read-then-call path.
-    if value.bits() == crate::value::TAG_UNDEFINED && !key.is_null() {
+    if value.bits() == crate::value::TAG_UNDEFINED {
+        let key =
+            (key_root.get_nanbox_u64() & crate::value::POINTER_MASK) as *const crate::StringHeader;
         if let Some(name) = unsafe { super::super::has_own_helpers::str_from_string_header(key) } {
             if let Some(fwd) = super::super::native_this_alias::alias_forward_property_read(
-                f64::from_bits(obj as u64),
+                receiver.get_nanbox_f64(),
                 name,
             ) {
                 return fwd;
@@ -226,6 +248,8 @@ mod class_field_define_fast;
 /// own properties, a Buffer, a typed array, a small native handle); every
 /// other receiver takes the complete by-name operation. Nothing is learned.
 pub(crate) fn get_field_miss(obj: *const ObjectHeader, key: *const crate::StringHeader) -> f64 {
+    let mut obj = obj;
+    let mut key = key;
     if !key.is_null() {
         let obj_bits = obj as u64;
         if (obj_bits & crate::value::TAG_MASK) == crate::value::SHORT_STRING_TAG {
@@ -285,7 +309,10 @@ pub(crate) fn get_field_miss(obj: *const ObjectHeader, key: *const crate::String
                 };
             }
             unsafe {
-                if let Some(val) = closure_dynamic_prop_by_key(obj as usize, key) {
+                let mut addr = obj as usize;
+                let read = closure_dynamic_prop_by_key(&mut addr, &mut key);
+                obj = addr as *const ObjectHeader;
+                if let Some(val) = read {
                     return val;
                 }
                 if super::has_property::closure_get_is_complete(obj as usize, key) {
