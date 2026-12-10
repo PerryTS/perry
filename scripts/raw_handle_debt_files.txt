@@ -97,6 +97,7 @@
 2 crates/perry-runtime/src/object/bigint_dispatch.rs
 1 crates/perry-runtime/src/object/cell_meta.rs  # moved-from: crates/perry-runtime/src/object/mod.rs
 2 crates/perry-runtime/src/object/class_registry/construct.rs
+2 crates/perry-runtime/src/object/collection_proto_thunks/set_methods.rs  # moved-from: crates/perry-runtime/src/set.rs
 9 crates/perry-runtime/src/object/descriptors.rs
 5 crates/perry-runtime/src/object/field_get_set/enumeration.rs
 2 crates/perry-runtime/src/object/field_get_set/get_field_by_name.rs
@@ -129,7 +130,8 @@
 3 crates/perry-runtime/src/proxy.rs
 11 crates/perry-runtime/src/regex/match_all.rs
 3 crates/perry-runtime/src/regex/replace_fn.rs
-41 crates/perry-runtime/src/set.rs
+14 crates/perry-runtime/src/set.rs
+23 crates/perry-runtime/src/set/composition.rs  # moved-from: crates/perry-runtime/src/set.rs
 2 crates/perry-runtime/src/string/append.rs
 1 crates/perry-runtime/src/string/mod.rs
 6 crates/perry-runtime/src/string/split.rs
