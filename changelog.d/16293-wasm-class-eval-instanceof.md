@@ -19,3 +19,5 @@
 - `++` and `--` on a private accessor (`get #x()` / `set #x(v)`) read through the getter and write through the setter (#15959).
 - A subclass that declares a private field or method its parent also declares has its own element instead of sharing the parent's (#15960).
 - A public method whose computed name looks like a stored private name (`["#x@y"]() {}`) keeps that name.
+
+- **`--target web`: smaller modules, and rest parameters after `wasm-opt`.** A compiled module imports only the five `rt` functions it calls instead of 212, and its string table holds only the strings it uses: the emitter interns a string where it uses it, so none falls back to string id 0 (`Authorization`), and `new Int32Array([1, 2, 3]).join()` prints `1,2,3` (#16015, by Ryan-gsq). A function's rest parameter is looked up by its table slot, so rest arguments are still packed after the output goes through `wasm-opt -Oz`, which renumbers and merges functions; `perry --target web` itself does not run `wasm-opt` (#16016, by Ryan-gsq).

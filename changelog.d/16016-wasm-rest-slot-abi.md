@@ -1,1 +1,0 @@
-- wasm: export rest-parameter metadata globals keyed by indirect table slot (`__wasm_rest_slot_<table_idx>`) and thread `tableSlot` through runtime indirect calls so rest metadata survives `wasm-opt -Oz` renumbering and function merging.
