@@ -24,6 +24,7 @@ pub(super) fn register(
         exported_func_param_counts,
         exported_func_synthetic_arguments,
         exported_func_rest_and_arguments,
+        exported_func_receivers,
         exported_var_names,
         namespace_reexport_targets,
         ..
@@ -36,11 +37,13 @@ pub(super) fn register(
         imported_param_counts,
         imported_synthetic_arguments,
         imported_rest_and_arguments,
+        imported_receivers,
         imported_vars,
         namespace_imports,
         namespace_member_nested,
         namespace_member_origin_names,
         namespace_member_prefixes,
+        namespace_source_prefixes,
         ..
     } = routes;
     let mut handled_as_namespace_reexport = false;
@@ -85,6 +88,16 @@ pub(super) fn register(
                     break;
                 };
                 namespace_imports.push(local_name.clone());
+                // `export * as ns` binds the target module's one namespace
+                // object, the same a consumer's `import * as` reads.
+                namespace_source_prefixes.insert(
+                    local_name.clone(),
+                    compute_module_prefix(
+                        &ns_target_str,
+                        &ctx.project_root,
+                        &ctx.module_prefix_overrides,
+                    ),
+                );
                 for (export_name, origin_path) in target_exports {
                     if perry_hir::is_cjs_record_export(export_name) {
                         continue;
@@ -219,6 +232,9 @@ pub(super) fn register(
                             imported_synthetic_arguments.insert(export_name.clone());
                         }
                         imported_synthetic_arguments.insert(scoped_func_key.clone());
+                    }
+                    if let Some(&receiver) = exported_func_receivers.get(&func_key) {
+                        imported_receivers.insert(scoped_func_key.clone(), receiver);
                     }
                     if exported_func_rest_and_arguments.contains(&func_key) {
                         if flat {

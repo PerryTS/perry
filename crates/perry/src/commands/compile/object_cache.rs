@@ -1104,6 +1104,16 @@ fn compute_object_cache_key_with_env(
             &v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","),
         );
     }
+    {
+        let mut v: Vec<_> = opts.imported_func_receivers.iter().collect();
+        v.sort_by_key(|(name, _)| *name);
+        let s = v
+            .iter()
+            .map(|(name, receiver)| format!("{name}={receiver:?}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        h.field("imported_receivers", &s);
+    }
 
     // Imported return types (HashMap — MUST sort). Type can contain nested
     // HashMaps (ObjectType::properties), so never use Debug output here.

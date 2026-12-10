@@ -223,9 +223,9 @@ pub(crate) use helpers::{
 pub use helpers::{resolve_target_triple, target_os_of, TARGET_NAMES};
 pub use opts::{
     is_nextjs_runtime_module, namespace_member_class_key, namespace_member_func_key,
-    namespace_member_var_key, AppMetadata, CompileOptions, ExportedObjectLiteralCapability,
-    FpContractMode, ImportedClass, ImportedObjectLiteral, ImportedObjectLiteralMethod,
-    NamespaceEntry, NamespaceEntryKind, ObjectLiteralMethodCandidate,
+    namespace_member_var_key, AppMetadata, CompileOptions, ExportReceiver,
+    ExportedObjectLiteralCapability, FpContractMode, ImportedClass, ImportedObjectLiteral,
+    ImportedObjectLiteralMethod, NamespaceEntry, NamespaceEntryKind, ObjectLiteralMethodCandidate,
 };
 pub(crate) use opts::{CrossModuleCtx, ImportedCtor};
 pub(crate) use param_guard::scalar_descriptor_rep;
@@ -1132,6 +1132,7 @@ fn lower_module(
         imported_func_has_rest: opts.imported_func_has_rest,
         imported_func_synthetic_arguments: opts.imported_func_synthetic_arguments,
         imported_func_rest_and_arguments: opts.imported_func_rest_and_arguments,
+        imported_func_receivers: opts.imported_func_receivers,
         imported_func_return_types: opts.imported_func_return_types,
         func_returns_class: func_returns_class_map,
         method_param_counts,

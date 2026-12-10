@@ -106,6 +106,7 @@ pub(super) fn propagate_signatures<'a>(
     exported_func_param_counts: &mut BTreeMap<(String, String), usize>,
     exported_func_synthetic_arguments: &mut BTreeSet<(String, String)>,
     exported_func_rest_and_arguments: &mut BTreeSet<(String, String)>,
+    exported_func_receivers: &mut BTreeMap<(String, String), perry_codegen::ExportReceiver>,
 ) {
     // Also propagate exported_func_param_counts AND exported_func_has_rest
     // through ExportAll/ReExport/Named chains.
@@ -257,6 +258,10 @@ pub(super) fn propagate_signatures<'a>(
             } else {
                 exported_func_has_rest.remove(&key);
             }
+            match exported_func_receivers.get(&src).copied() {
+                Some(receiver) => exported_func_receivers.insert(key.clone(), receiver),
+                None => exported_func_receivers.remove(&key),
+            };
             for flags in [
                 &mut *exported_func_synthetic_arguments,
                 &mut *exported_func_rest_and_arguments,
