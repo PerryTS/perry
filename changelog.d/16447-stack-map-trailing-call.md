@@ -1,0 +1,1 @@
+- gc: stack-map lookup attributes a frame whose call is the last instruction of its function to that function, not the next one, so its roots are visited and the two indexes agree (#16447)
