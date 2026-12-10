@@ -13,6 +13,50 @@ static I32_BOX_GET_NULL_COUNT: AtomicU64 = AtomicU64::new(0);
 static I32_BOX_SET_NULL_COUNT: AtomicU64 = AtomicU64::new(0);
 static BOOL_BOX_GET_NULL_COUNT: AtomicU64 = AtomicU64::new(0);
 static BOOL_BOX_SET_NULL_COUNT: AtomicU64 = AtomicU64::new(0);
+/// What an invalid-box warning adds after the pointer.
+enum Extra {
+    None,
+    /// A JSValue store: its bits.
+    Bits(u64),
+    /// An i32 / bool store: the value.
+    Value(i64),
+}
+
+/// perry#924: an invalid box pointer reached a box accessor, which skips the
+/// access (correctness-safe). Under `PERRY_DEBUG=1` the first three per
+/// accessor are reported. The accessors are GC leaves that codegen calls
+/// without a safepoint, so the report goes through [`crate::raw_stderr`]:
+/// `eprintln!` and `std::env::var_os` would put `core::fmt` and an `io::Error`
+/// drop on their call graph, which the GC effects graph cannot close.
+#[cold]
+#[inline(never)]
+fn warn_invalid_box(count: &AtomicU64, accessor: &str, ptr: usize, extra: Extra) {
+    if !crate::raw_stderr::env_is_set(c"PERRY_DEBUG") {
+        return;
+    }
+    let n = count.fetch_add(1, Ordering::Relaxed);
+    if n >= 3 {
+        return;
+    }
+    let mut line = crate::raw_stderr::Line::new();
+    line.str("[PERRY WARN] ")
+        .str(accessor)
+        .str(": invalid box pointer ")
+        .hex(ptr as u64)
+        .str(" #")
+        .dec(n);
+    match extra {
+        Extra::None => {}
+        Extra::Bits(bits) => {
+            line.str(" (value bits: ").hex(bits).str(")");
+        }
+        Extra::Value(value) => {
+            line.str(" (value: ").signed(value).str(")");
+        }
+    }
+    line.emit();
+}
+
 /// A box is simply a heap-allocated JSValue bit slot.
 #[repr(C)]
 pub struct Box {
@@ -204,15 +248,7 @@ fn box_get_bits_named(ptr: *mut Box, name: f64) -> i64 {
             // (we already return a defined value to the caller); gate the
             // diagnostic behind `PERRY_DEBUG=1` so it only surfaces during
             // bisection.
-            if std::env::var_os("PERRY_DEBUG").is_some() {
-                let count = BOX_GET_NULL_COUNT.fetch_add(1, Ordering::Relaxed);
-                if count < 3 {
-                    eprintln!(
-                        "[PERRY WARN] js_box_get: invalid box pointer {:p} #{}",
-                        ptr, count
-                    );
-                }
-            }
+            warn_invalid_box(&BOX_GET_NULL_COUNT, "js_box_get", ptr as usize, Extra::None);
             // perry#4926: with codegen entry-initializing boxed slots to
             // TAG_UNDEFINED, this arm is the read-before-initialization
             // path for a boxed variable — in JS that reads as `undefined`
@@ -347,15 +383,12 @@ pub extern "C" fn js_box_get(ptr: *mut Box) -> f64 {
 pub extern "C" fn js_i32_box_get(ptr: *mut I32Box) -> i32 {
     unsafe {
         if !compiled_box_cell(ptr as usize, crate::gc::GC_TYPE_I32_BOX) {
-            if std::env::var_os("PERRY_DEBUG").is_some() {
-                let count = I32_BOX_GET_NULL_COUNT.fetch_add(1, Ordering::Relaxed);
-                if count < 3 {
-                    eprintln!(
-                        "[PERRY WARN] js_i32_box_get: invalid box pointer {:p} #{}",
-                        ptr, count
-                    );
-                }
-            }
+            warn_invalid_box(
+                &I32_BOX_GET_NULL_COUNT,
+                "js_i32_box_get",
+                ptr as usize,
+                Extra::None,
+            );
             return 0;
         }
         (*ptr).value
@@ -366,15 +399,12 @@ pub extern "C" fn js_i32_box_get(ptr: *mut I32Box) -> i32 {
 pub extern "C" fn js_bool_box_get(ptr: *mut BoolBox) -> i32 {
     unsafe {
         if !compiled_box_cell(ptr as usize, crate::gc::GC_TYPE_BOOL_BOX) {
-            if std::env::var_os("PERRY_DEBUG").is_some() {
-                let count = BOOL_BOX_GET_NULL_COUNT.fetch_add(1, Ordering::Relaxed);
-                if count < 3 {
-                    eprintln!(
-                        "[PERRY WARN] js_bool_box_get: invalid box pointer {:p} #{}",
-                        ptr, count
-                    );
-                }
-            }
+            warn_invalid_box(
+                &BOOL_BOX_GET_NULL_COUNT,
+                "js_bool_box_get",
+                ptr as usize,
+                Extra::None,
+            );
             return 0;
         }
         i32::from((*ptr).value)
@@ -400,17 +430,12 @@ pub extern "C" fn js_box_set_bits(ptr: *mut Box, value_bits: i64) {
             // mutation is dropped, which is the same as no closure
             // capture having existed). Gate diagnostics behind
             // `PERRY_DEBUG=1` to keep production stderr clean.
-            if std::env::var_os("PERRY_DEBUG").is_some() {
-                let count = BOX_SET_NULL_COUNT.fetch_add(1, Ordering::Relaxed);
-                if count < 3 {
-                    eprintln!(
-                        "[PERRY WARN] js_box_set: invalid box pointer {:p} #{} (value bits: 0x{:016x})",
-                        ptr,
-                        count,
-                        value_bits as u64
-                    );
-                }
-            }
+            warn_invalid_box(
+                &BOX_SET_NULL_COUNT,
+                "js_box_set",
+                ptr as usize,
+                Extra::Bits(value_bits as u64),
+            );
             return;
         }
         let bits = value_bits as u64;
@@ -448,15 +473,12 @@ pub extern "C" fn js_box_set(ptr: *mut Box, value: f64) {
 pub extern "C" fn js_i32_box_set(ptr: *mut I32Box, value: i32) {
     unsafe {
         if !compiled_box_cell(ptr as usize, crate::gc::GC_TYPE_I32_BOX) {
-            if std::env::var_os("PERRY_DEBUG").is_some() {
-                let count = I32_BOX_SET_NULL_COUNT.fetch_add(1, Ordering::Relaxed);
-                if count < 3 {
-                    eprintln!(
-                        "[PERRY WARN] js_i32_box_set: invalid box pointer {:p} #{} (value: {})",
-                        ptr, count, value
-                    );
-                }
-            }
+            warn_invalid_box(
+                &I32_BOX_SET_NULL_COUNT,
+                "js_i32_box_set",
+                ptr as usize,
+                Extra::Value(i64::from(value)),
+            );
             return;
         }
         (*ptr).value = value;
@@ -467,15 +489,12 @@ pub extern "C" fn js_i32_box_set(ptr: *mut I32Box, value: i32) {
 pub extern "C" fn js_bool_box_set(ptr: *mut BoolBox, value: i32) {
     unsafe {
         if !compiled_box_cell(ptr as usize, crate::gc::GC_TYPE_BOOL_BOX) {
-            if std::env::var_os("PERRY_DEBUG").is_some() {
-                let count = BOOL_BOX_SET_NULL_COUNT.fetch_add(1, Ordering::Relaxed);
-                if count < 3 {
-                    eprintln!(
-                        "[PERRY WARN] js_bool_box_set: invalid box pointer {:p} #{} (value: {})",
-                        ptr, count, value
-                    );
-                }
-            }
+            warn_invalid_box(
+                &BOOL_BOX_SET_NULL_COUNT,
+                "js_bool_box_set",
+                ptr as usize,
+                Extra::Value(i64::from(value)),
+            );
             return;
         }
         (*ptr).value = value != 0;

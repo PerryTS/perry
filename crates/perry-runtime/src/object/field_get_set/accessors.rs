@@ -117,13 +117,19 @@ unsafe fn object_field_past_live(obj: *const ObjectHeader, field_index: u32) -> 
 #[optimize(size)]
 #[inline(never)]
 unsafe fn null_pointer_field(obj: *const ObjectHeader, field_index: u32, live: u32) -> JSValue {
-    eprintln!(
-        "[NULL_PTR_FIELD_GET] obj={:p} field_index={} class_id={} field_count={}",
-        obj,
-        field_index,
-        (*obj).class_id,
-        live
-    );
+    // Through `raw_stderr`, not `eprintln!`: the field reads above it
+    // (`js_object_get_own_field_or_undef`) are GC leaves, and `core::fmt` /
+    // an `io::Error` drop on their graph would make each one a safepoint.
+    crate::raw_stderr::Line::new()
+        .str("[NULL_PTR_FIELD_GET] obj=")
+        .hex(obj as u64)
+        .str(" field_index=")
+        .dec(u64::from(field_index))
+        .str(" class_id=")
+        .dec(u64::from((*obj).class_id))
+        .str(" field_count=")
+        .dec(u64::from(live))
+        .emit();
     JSValue::undefined()
 }
 
