@@ -178,7 +178,12 @@ fn fallback_parts_with_dtf_obj(
         }
     };
     let hour_cycle = get_string_field(obj, KEY_HOUR_CYCLE);
-    let hour_cycle_eff = dtf_hour_cycle(&locale, hour12_v, hour_cycle.as_deref());
+    let hour_cycle_eff = dtf_hour_cycle(
+        &locale,
+        hour12_v,
+        hour_cycle.as_deref(),
+        temporal_kind.is_some(),
+    );
     let use_24h = matches!(hour_cycle_eff, "h23" | "h24");
 
     // Apply same Temporal-kind style filtering as format_ms_with_dtf_obj.
@@ -636,7 +641,8 @@ fn build_parts_from_components(
         let mut emitted_time = false;
         if let Some(h_s) = hour_opt {
             let shown = cycle_hour(hour, hour_cycle);
-            let h_str = if h_s == "2-digit" {
+            // As `format_components`: a 24-hour clock always pads.
+            let h_str = if use_24h || h_s == "2-digit" {
                 format!("{shown:02}")
             } else {
                 shown.to_string()
@@ -977,10 +983,19 @@ fn format_time_style(hour: u32, minute: u32, second: u32, style: &str, use_24h: 
     }
 }
 
-/// The hour cycle the DateTimeFormat hand formatter draws: the one
-/// `resolvedOptions()` reports when the locale data resolves one.
-fn dtf_hour_cycle(locale: &str, hour12: Option<bool>, hour_cycle: Option<&str>) -> &'static str {
-    if let Some(hc) = icu_full::resolved_hour_cycle(locale, hour12, hour_cycle) {
+/// The hour cycle the DateTimeFormat hand formatter draws: for a `Date`, the
+/// one `resolvedOptions()` reports when the locale data resolves one. Temporal
+/// values keep the explicit options, as their default parts draw a 12-hour
+/// clock.
+fn dtf_hour_cycle(
+    locale: &str,
+    hour12: Option<bool>,
+    hour_cycle: Option<&str>,
+    temporal: bool,
+) -> &'static str {
+    if let Some(hc) = icu_full::resolved_hour_cycle(locale, hour12, hour_cycle)
+        && !temporal
+    {
         return hc;
     }
     match (hour12, hour_cycle) {
@@ -1269,7 +1284,12 @@ fn fallback_format_with_dtf_obj(
     };
     let hour_cycle = get_string_field(obj, KEY_HOUR_CYCLE);
     let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
-    let hour_cycle_eff = dtf_hour_cycle(&locale, hour12_v, hour_cycle.as_deref());
+    let hour_cycle_eff = dtf_hour_cycle(
+        &locale,
+        hour12_v,
+        hour_cycle.as_deref(),
+        temporal_kind.is_some(),
+    );
     let use_24h = matches!(hour_cycle_eff, "h23" | "h24");
     // The icu path receives the caller's explicit `hourCycle` / `hour12` verbatim
     // (both absent → icu applies its own CLDR locale default, matching Node);

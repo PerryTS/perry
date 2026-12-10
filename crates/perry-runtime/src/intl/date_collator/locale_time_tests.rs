@@ -340,13 +340,22 @@ fn time_zone_name_is_shared_across_a_locale_time_range() {
 /// `h24` midnight writes `24` in the format's digits.
 #[test]
 fn h24_midnight_keeps_the_numbering_system() {
-    check(&[(
-        "ar-EG-u-nu-arab",
-        r#"{"hour":"numeric","minute":"numeric","hourCycle":"h24","timeZone":"UTC"}"#,
-        0.0,
-        "\u{662}\u{664}:\u{660}\u{660}",
-        "hour=\u{662}\u{664};literal=:;minute=\u{660}\u{660}",
-    )]);
+    check(&[
+        (
+            "ar-EG-u-nu-arab",
+            r#"{"hour":"numeric","minute":"numeric","hourCycle":"h24","timeZone":"UTC"}"#,
+            0.0,
+            "\u{662}\u{664}:\u{660}\u{660}",
+            "hour=\u{662}\u{664};literal=:;minute=\u{660}\u{660}",
+        ),
+        (
+            "en-US-u-nu-hanidec",
+            r#"{"hour":"numeric","minute":"numeric","hourCycle":"h24","timeZone":"UTC"}"#,
+            0.0,
+            "\u{4e8c}\u{56db}:\u{3007}\u{3007}",
+            "hour=\u{4e8c}\u{56db};literal=:;minute=\u{3007}\u{3007}",
+        ),
+    ]);
 }
 
 /// A shape the locale time path leaves to the hand formatter (here a weekday)
@@ -362,6 +371,7 @@ fn hand_formatted_time_uses_the_resolved_hour_cycle() {
     );
     assert!(text.ends_with(", 00:00"), "{text}");
     assert!(!parts.contains("dayPeriod"), "{parts}");
+    assert!(parts.ends_with("hour=00;literal=:;minute=00"), "{parts}");
     // Node: `Thursday 24:00` (h24) and `Thursday 0:00 AM` (h11).
     for (cycle, tail, hour) in [
         ("h24", " 24:00", "hour=24;"),

@@ -203,10 +203,16 @@ fn set_hour_width(value: &str, width: usize) -> String {
 /// `h24` midnight: the hour ICU wrote as zero digits becomes `24` in the same
 /// digit set (`٢٤` under `arab`).
 fn midnight_24(value: &str) -> String {
-    let zero = value.chars().next().map_or('0' as u32, u32::from);
+    let zero = value.chars().next().unwrap_or('0');
+    // Unicode decimal digits are contiguous; `hanidec` is the tabulated set.
+    let table = crate::intl::number_format_digits::numbering_system_digits("hanidec")
+        .filter(|digits| digits[0] == zero);
     [2, 4]
         .iter()
-        .filter_map(|d| char::from_u32(zero + d))
+        .filter_map(|&d| match table {
+            Some(digits) => Some(digits[d as usize]),
+            None => char::from_u32(u32::from(zero) + d),
+        })
         .collect()
 }
 
