@@ -1450,8 +1450,8 @@ unsafe fn append_concat_proxy(result: *mut ArrayHeader, proxy: f64) -> *mut Arra
 }
 
 /// `src` itself when it is a genuine `GC_TYPE_ARRAY` (not a set, map, typed
-/// array or buffer) whose indices line up with a `len`-long clone of it.
-unsafe fn real_array_source(src: *const ArrayHeader, len: u32) -> Option<*const ArrayHeader> {
+/// array or buffer), the array whose own elements a clone of it lines up with.
+unsafe fn real_array_source(src: *const ArrayHeader) -> Option<*const ArrayHeader> {
     let src = clean_arr_ptr(src);
     let raw = src as usize;
     if src.is_null() || raw < crate::gc::GC_HEADER_SIZE + 0x1000 {
@@ -1463,7 +1463,6 @@ unsafe fn real_array_source(src: *const ArrayHeader, len: u32) -> Option<*const 
         || crate::map::is_registered_map(raw)
         || crate::typedarray_hook_slots::lookup_typed_array_kind(raw).is_some()
         || crate::buffer::is_registered_buffer(raw)
-        || (*src).length != len
     {
         return None;
     }
@@ -1478,20 +1477,28 @@ fn append_spread_array(result: *mut ArrayHeader, src: *const ArrayHeader) -> *mu
     if let Some(out) = unsafe { try_append_spread_array_dense(result, src) } {
         return out;
     }
-    let materialized = js_array_clone(src);
-    let materialized = clean_arr_ptr(materialized);
+    // The clone allocates, a push can grow the result, and a hole's inherited
+    // getter runs user code that may collect: the result, the real source and
+    // the clone live in roots, and every read and push goes through their
+    // live addresses, never through an address held across one of those calls.
+    let scope = RuntimeHandleScope::new();
+    let out = scope.root_raw_mut_ptr(result);
+    let real_src = unsafe { real_array_source(src) }.map(|real| scope.root_raw_const_ptr(real));
+    let materialized = clean_arr_ptr(js_array_clone(src));
     if materialized.is_null() {
-        return result;
+        return out.get_raw_mut_ptr();
     }
+    let clone = scope.root_raw_const_ptr(materialized);
     unsafe {
+        let len = (*materialized).length;
         // The clone has the default prototype, so a hole's inherited element
         // must be read from the SOURCE when that is a real array (its own
-        // `setPrototypeOf` link, or a subclass prototype, is not the clone's).
-        let spec_src = real_array_source(src, (*materialized).length).unwrap_or(materialized);
-        let len = (*materialized).length;
-        let elems =
-            crate::array::array_elements_ptr(materialized as *const ArrayHeader) as *const f64;
-        let mut out = result;
+        // `setPrototypeOf` link, or a subclass prototype, is not the clone's)
+        // whose indices line up with the clone.
+        let spec_src = match &real_src {
+            Some(real) if (*real.get_raw_const_ptr::<ArrayHeader>()).length == len => real,
+            _ => &clone,
+        };
         // ECMA-262 §23.1.3.5 step 5.c.iii: each index goes through
         // `HasProperty(E, k)` / `Get(E, k)` — a hole filled by an inherited
         // `Array.prototype[k]` element lands as an OWN property of the result
@@ -1499,16 +1506,18 @@ fn append_spread_array(result: *mut ArrayHeader, src: *const ArrayHeader) -> *mu
         // hole. The dense raw read only differs when the clone has holes, so
         // gate the spec reads on the per-element hole check.
         for i in 0..len as usize {
-            let v = *elems.add(i);
+            let elems = crate::array::array_elements_ptr(clone.get_raw_const_ptr::<ArrayHeader>())
+                as *const f64;
+            let mut v = *elems.add(i);
             if v.to_bits() == crate::value::TAG_HOLE
-                && crate::array::array_spec_has_index(spec_src, i as u32)
+                && crate::array::array_spec_has_index(spec_src.get_raw_const_ptr(), i as u32)
             {
-                out = js_array_push_f64(out, crate::array::array_spec_get(spec_src, i as u32));
-                continue;
+                v = crate::array::array_spec_get(spec_src.get_raw_const_ptr(), i as u32);
             }
-            out = js_array_push_f64(out, v);
+            let grown = js_array_push_f64(out.get_raw_mut_ptr(), v);
+            out.set_raw_mut_ptr(grown);
         }
-        out
+        out.get_raw_mut_ptr()
     }
 }
 
