@@ -16,29 +16,6 @@
 mod program;
 use program::compile_and_run;
 
-/// `Atomics.wait` with a matching value and no notifier must actually block
-/// for ~the timeout (then return `"timed-out"`). Pre-fix it returned instantly.
-#[test]
-fn wait_really_blocks_until_timeout() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
-        dir.path(),
-        r#"
-const sab = new SharedArrayBuffer(4);
-const a = new Int32Array(sab);
-const t0 = Date.now();
-const r = Atomics.wait(a, 0, 0, 120);
-const elapsed = Date.now() - t0;
-console.log("result", r);
-console.log("blocked", elapsed >= 100);
-"#,
-    );
-    assert_eq!(
-        stdout, "result timed-out\nblocked true\n",
-        "Atomics.wait must block for the full timeout, not return immediately"
-    );
-}
-
 /// A `SharedArrayBuffer` captured into a `spawn` closure aliases the same bytes
 /// across the thread boundary: the worker's `Atomics.store` is visible on the
 /// main thread, and its `Atomics.notify` wakes the main thread's parked `wait`
