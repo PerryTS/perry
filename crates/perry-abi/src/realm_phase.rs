@@ -285,3 +285,7 @@ pub fn realm_data_global(name: &str) -> Option<u32> {
 /// that sees it can only have skipped phase B: check mode reports that read
 /// and exits with 86. Outside check mode the slot is born `undefined`.
 pub const REALM_UNBOUND_POISON: u64 = 0x7FFE_0000_B0B0_0B0B;
+
+#[cfg(test)]
+#[path = "realm_phase_tests.rs"]
+mod tests;
