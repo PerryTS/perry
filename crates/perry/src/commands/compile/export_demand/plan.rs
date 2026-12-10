@@ -101,6 +101,16 @@ pub(crate) fn plan(
                     source,
                     &key_set,
                 ) {
+                    // Collected through another edge, but this re-export's own
+                    // edge was postponed: it stays as it is, like the one below.
+                    // Turning it into a bare import would evaluate the target
+                    // eagerly (a module only an `import()` reaches inits late).
+                    Some(t)
+                        if matches!(item.kind, Kind::ReExport | Kind::ExportAll)
+                            && ctx.reexport_pruner.postponed_from(p, &t) =>
+                    {
+                        m.postponed.insert(index);
+                    }
                     Some(t) => {
                         m.targets.insert(index, t);
                     }
