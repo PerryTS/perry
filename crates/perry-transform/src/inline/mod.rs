@@ -20,6 +20,7 @@ mod extern_imports;
 mod factory_specialize;
 mod imul;
 mod numeric_loop;
+mod operand_order;
 mod substitute;
 mod super_detect;
 // Public re-exports (explicit named — globs don't propagate transitively
