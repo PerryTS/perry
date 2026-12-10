@@ -4522,6 +4522,9 @@ pub struct Act {
     /// left inactive (`Model::activate`). Must be 0; any makes the body
     /// reach incomplete (every body may run) and the solve claim nothing.
     pub missed: usize,
+    /// R-ACT-CLOSE-ITER: the keys of the missed bodies (each in `seen`, not
+    /// in `on`); the next round solves with them active.
+    pub missed_keys: crate::pts::FxHashSet<(u32, u32, String)>,
 }
 
 /// `Act::state` values.
