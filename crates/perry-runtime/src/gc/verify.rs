@@ -584,6 +584,7 @@ pub(super) fn panic_mark_invariant_verifier_failed(stats: MarkInvariantVerifySta
     );
 }
 
+#[cfg(test)]
 pub(super) unsafe fn verify_marked_object_child_marks(
     stats: &mut MarkInvariantVerifyStats,
     header: *mut GcHeader,
