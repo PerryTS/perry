@@ -1,0 +1,1 @@
+- tests: rs4gc_root_launder_budget is green again: its budget accounts for the inline small-string concat, its stress binary is compiled with the GC verify knobs so it really verifies, and it finds the moved byte-view fixture (#16441)
