@@ -47,12 +47,19 @@ pub(crate) fn lower_arguments_length(
     }
     if matches!(crate::type_analysis::static_type_of(ctx, object), Some(perry_hir::types::Type::Named(name)) if name == "__perry_arguments_object")
     {
+        use crate::expr::index_get::arguments_rep;
         let args = crate::expr::lower_expr(ctx, object)?;
-        return Ok(Some(ctx.block().call(
-            DOUBLE,
-            "js_arguments_length_value",
-            &[(DOUBLE, &args)],
-        )));
+        // R-ARGS-REP: a receiver the facts pick reads named slot 0 while it
+        // keeps its birth word; the miss is the runtime length read.
+        let arm =
+            arguments_rep::picked(ctx, object).then(|| arguments_rep::begin_length(ctx, &args));
+        let length = ctx
+            .block()
+            .call(DOUBLE, "js_arguments_length_value", &[(DOUBLE, &args)]);
+        return Ok(Some(match arm {
+            Some(arm) => arguments_rep::finish(ctx, arm, &length),
+            None => length,
+        }));
     }
     Ok(None)
 }
