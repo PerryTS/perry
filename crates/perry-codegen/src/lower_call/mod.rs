@@ -394,8 +394,17 @@ pub(crate) fn emit_closure_handle_call_named(
     callee_text: &str,
 ) -> String {
     use crate::types::{DOUBLE, I64, PTR};
-    if callee_text == "null" || args.len() > MAX_FIXED_CLOSURE_CALL_ARGS {
+    if callee_text == "null" {
         return emit_closure_handle_call(ctx, closure_handle, args);
+    }
+    if args.len() > MAX_FIXED_CLOSURE_CALL_ARGS {
+        return emit_wide_closure_call(
+            ctx,
+            closure_handle,
+            crate::expr::body_call::JS_THIS_UNDEFINED,
+            args,
+            Some(callee_text),
+        );
     }
     let runtime_fn = format!(
         "{}_text",
@@ -439,6 +448,20 @@ pub(crate) fn emit_closure_handle_call_this(
         call_args.extend(args.iter().map(|value| (DOUBLE, value.as_str())));
         return ctx.block().call(DOUBLE, runtime_fn, &call_args);
     }
+    emit_wide_closure_call(ctx, closure_handle, this_bits, args, None)
+}
+
+/// The over-wide arm of [`emit_closure_handle_call_this`]: the arguments go
+/// through an entry-block buffer to `js_closure_call_array`, or to its `_text`
+/// twin when the site names its callee (`callee_text`, a pool operand).
+fn emit_wide_closure_call(
+    ctx: &mut FnCtx<'_>,
+    closure_handle: &str,
+    this_bits: &str,
+    args: &[String],
+    callee_text: Option<&str>,
+) -> String {
+    use crate::types::{DOUBLE, I64, PTR};
     let n = args.len();
     let buf = ctx.func.alloca_entry_array(DOUBLE, n);
     let blk = ctx.block();
@@ -447,16 +470,19 @@ pub(crate) fn emit_closure_handle_call_this(
         blk.store(DOUBLE, value, &slot);
     }
     let argc = n.to_string();
-    blk.call(
-        DOUBLE,
-        "js_closure_call_array",
-        &[
-            (I64, closure_handle),
-            (I64, this_bits),
-            (PTR, &buf),
-            (I64, &argc),
-        ],
-    )
+    let mut call_args = vec![
+        (I64, closure_handle),
+        (I64, this_bits),
+        (PTR, buf.as_str()),
+        (I64, argc.as_str()),
+    ];
+    match callee_text {
+        Some(text) => {
+            call_args.push((PTR, text));
+            blk.call(DOUBLE, "js_closure_call_array_text", &call_args)
+        }
+        None => blk.call(DOUBLE, "js_closure_call_array", &call_args),
+    }
 }
 
 /// One array a rest/`arguments` call has to materialize from its argument

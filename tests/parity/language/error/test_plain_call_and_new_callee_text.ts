@@ -30,6 +30,8 @@ function F(this: any) { this.v = 1; }
 t("new function", () => new (F as any)().v);
 const emptyObj: any = {};
 t("object local", () => emptyObj());
+const wide: any = {};
+t("wide object", () => wide(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
 function invoke(f: any) { return f(...[]); }
 t("object spread param", () => invoke({}));
 const BoundC: any = (path as any).toNamespacedPath.bind(null);

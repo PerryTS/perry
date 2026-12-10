@@ -361,6 +361,52 @@ pub unsafe extern "C" fn js_closure_call_array(
     )
 }
 
+/// [`js_closure_call_array`] for a call site that names its callee: a value
+/// that is not callable throws with `callee_text` (null or a static
+/// NUL-terminated string) as the not-a-function TypeError's name.
+///
+/// # Safety
+/// As [`js_closure_call_array`].
+#[cfg(panic = "abort")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_closure_call_array_text(
+    closure_env: i64,
+    this: crate::closure::JsThis,
+    args_ptr: *const f64,
+    args_len: i64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
+    unsafe { call_array_text_impl(closure_env, this, args_ptr, args_len, callee_text) }
+}
+
+/// Unwind-capable twin for the non-abort test and debug static archives.
+#[cfg(not(panic = "abort"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_closure_call_array_text(
+    closure_env: i64,
+    this: crate::closure::JsThis,
+    args_ptr: *const f64,
+    args_len: i64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
+    unsafe { call_array_text_impl(closure_env, this, args_ptr, args_len, callee_text) }
+}
+
+#[inline(always)]
+unsafe fn call_array_text_impl(
+    closure_env: i64,
+    this: crate::closure::JsThis,
+    args_ptr: *const f64,
+    args_len: i64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
+    let closure = closure_env as *const ClosureHeader;
+    if crate::closure::closure_info(closure).is_none() {
+        super::throw_unless_callable_named(closure, callee_text);
+    }
+    call_array_this(closure, this, args_ptr, args_len)
+}
+
 /// Adapter for V8's `native_callback_trampoline` (perry-jsruntime).
 ///
 /// `js_create_callback(func_ptr, closure_env, param_count)` registers a JS
