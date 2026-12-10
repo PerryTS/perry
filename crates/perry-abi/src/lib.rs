@@ -1335,6 +1335,9 @@ pub const NANBOX_OPERANDS: [u64; 26] = [
 pub mod wasi;
 
 #[cfg(test)]
+mod encoding_tests;
+
+#[cfg(test)]
 mod call_entry_layout_tests {
     use super::*;
 
