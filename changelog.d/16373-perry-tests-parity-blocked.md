@@ -1,0 +1,1 @@
+Eleven more Perry integration tests that only compared program output now live as parity cases, four of them with committed expected output for Perry-only APIs (`perry/thread`, `perry/tui`) and TypeScript namespaces.
