@@ -627,6 +627,45 @@ fn write_worker_shape(out: &Path) {
     std::fs::write(out.join("worker_shape.rs"), text).expect("emit worker shape");
 }
 
+/// Each realm constructor's own static keys after `length`, `name` and
+/// `prototype`, in its realm source's own-key order
+/// (`phase_rows::constructor_statics`): the declared statics of a lazy
+/// constructor come from the one realm declaration, not a hand list.
+fn write_constructor_statics(realm: &perry_runtime_manifest::realm_json::Value, out: &Path) {
+    use perry_runtime_manifest::realm_json::Value;
+    let declarations = realm
+        .get("declarations")
+        .and_then(Value::array)
+        .expect("realm declarations");
+    let mut seen = std::collections::BTreeSet::new();
+    let mut text = String::from("const CONSTRUCTOR_STATICS: &[(&str, &[&str])] = &[\n");
+    for declaration in declarations {
+        if declaration.get("kind").and_then(Value::string) != Some("constructor") {
+            continue;
+        }
+        let Some(name) = declaration.get("name").and_then(Value::string) else {
+            continue;
+        };
+        if !seen.insert(name.to_string()) {
+            continue;
+        }
+        let keys: Vec<&str> = declaration
+            .get("own_key_order")
+            .and_then(Value::array)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(Value::string)
+            .filter(|key| !matches!(*key, "length" | "name" | "prototype"))
+            .collect();
+        if keys.is_empty() {
+            continue;
+        }
+        writeln!(text, "    ({name:?}, &{keys:?}),").unwrap();
+    }
+    text.push_str("];\n");
+    std::fs::write(out.join("constructor_statics.rs"), text).expect("emit constructor statics");
+}
+
 fn main() {
     static_exports_build::emit(Path::new(&std::env::var("OUT_DIR").unwrap()));
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
@@ -636,6 +675,7 @@ fn main() {
     write_family_table(&out);
     write_family_bits(&out);
     write_worker_shape(&out);
+    write_constructor_statics(&realm, &out);
 
     println!("cargo:rerun-if-env-changed=PERRY_CHECK_CONTRACTS");
     println!("cargo:rustc-check-cfg=cfg(wasm_discard)");

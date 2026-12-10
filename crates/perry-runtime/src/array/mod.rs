@@ -308,7 +308,7 @@ pub(crate) use self::prototype_addr::{
     note_object_prototype_intrinsic, note_realm_array_values, note_realm_instance_layout,
     note_realm_intrinsic, note_realm_namespace, note_realm_restricted_callee_pair,
     object_prototype_addr, object_prototype_addr_if_resolved, object_prototype_addr_matches,
-    object_prototype_cell, prime_prototype_addr_cache, primitive_wrapper_prototype_addr,
+    object_prototype_cell, note_prototype_addr_row, note_realm_function, prime_prototype_addr_cache, realm_function_value, primitive_wrapper_prototype_addr,
     realm_array_values_addr, realm_array_values_addr_inline, realm_array_values_unbuilt,
     realm_instance_layout, realm_namespace_value, realm_restricted_callee_pair_addr,
     RealmIntrinsics,

@@ -319,6 +319,7 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
         birth = FamilyBirthState::of_bound_realm();
         birth.typed_array_intrinsic_ctor = typed_array_intrinsic_ctor;
     }
+    let owns_thread_entries = super::fetch_globals::is_thread_realm_global(singleton());
     for declaration in GLOBAL_THIS_BUILTIN_CONSTRUCTORS {
         let name = declaration.name;
         if !phases.binds(declaration.phase_b) {
@@ -396,11 +397,10 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
         // A lazy family keeps only its constructor at setup: the realm's
         // [[Intrinsics]] entry holds it (prototype half 0) and the global
         // binds it below; `birth_lazy_family` births the rest on first ask.
-        // Only the realm that owns the thread's entries defers: a later realm
-        // on the same thread (a `vm` context) births its families here.
-        let ctor_value = if declaration.lazy
-            && crate::array::intrinsic_constructor_addr_if_bound(declaration.identity) == 0
-        {
+        // Only the thread's realm defers (R-V): any other realm on the
+        // thread (a `vm` context) births its families here, into its own
+        // global, and never writes the thread's entries.
+        let ctor_value = if declaration.lazy && owns_thread_entries {
             crate::array::note_realm_intrinsic(declaration.identity, 0, closure_ptr as usize);
             // Its declared statics are own keys its base Function shape does
             // not list, and an interface child's parent constructor is linked
@@ -651,6 +651,9 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             name.as_bytes(),
             super::super::PropertyAttrs::new(true, enumerable, true),
         );
+        if owns_thread_entries {
+            crate::array::note_realm_function(name, closure_ptr as usize);
+        }
     }
     // ECMA-262 21.1.2.12 / 21.1.2.13: `Number.parseFloat` and `Number.parseInt`
     // are the SAME function objects as the global `parseFloat` / `parseInt`
@@ -998,6 +1001,21 @@ fn birth_family(
     state: &mut FamilyBirthState,
 ) -> f64 {
     let name = declaration.name;
+    // R-V: only the thread's realm writes the thread's [[Intrinsics]] entries
+    // and its `Error` root; a `vm` realm's births stay in its own global.
+    let thread_realm = super::fetch_globals::is_thread_realm_global(singleton());
+    if thread_realm && state.error_proto_bits.is_none() && is_native_error_subclass_constructor(name) {
+        // A lazy error kind births `Error` first, through the materializing
+        // reader (R-BIRTH-COMPLETE), and links to it below.
+        let error = crate::object::BuiltinConstructorIdentity::Error;
+        let proto = crate::array::intrinsic_prototype_addr(error);
+        let ctor = crate::array::intrinsic_constructor_addr_if_bound(error);
+        let bits = |addr: usize| {
+            (addr != 0).then(|| crate::value::js_nanbox_pointer(addr as i64).to_bits())
+        };
+        state.error_ctor_bits = bits(ctor);
+        state.error_proto_bits = bits(proto);
+    }
     let typed_array_intrinsic_ctor = state.typed_array_intrinsic_ctor;
     // #2889: install static methods (`Object.keys`, `Array.isArray`, ...)
     // on the constructor closure so rebound usage like
@@ -1072,7 +1090,9 @@ fn birth_family(
     // #4533: `Object.getPrototypeOf(TypeError) === Error`. The constructor's
     // `[[Prototype]]` is `Error` itself (not `Function.prototype`).
     if name == "Error" {
-        ERROR_CONSTRUCTOR_PTR.with(|cell| cell.set(closure_ptr as usize));
+        if thread_realm {
+            ERROR_CONSTRUCTOR_PTR.with(|cell| cell.set(closure_ptr as usize));
+        }
         state.error_ctor_bits = Some(ctor_value.to_bits());
     } else if is_native_error_subclass_constructor(name) {
         if let Some(proto_bits) = state.error_ctor_bits {
@@ -1141,17 +1161,6 @@ fn birth_family(
             crate::external_family::birth(declaration.identity, proto_obj);
         }
         populate_builtin_prototype_methods(name, proto_obj);
-        #[cfg(feature = "regex-engine")]
-        if name == "RegExp" {
-            // An intrinsic is a realm-private value, independent of the
-            // writable public constructor. Ordinary private storage keeps
-            // it alive and relocates it through the global object's trace.
-            crate::object::intrinsic_private_add(
-                crate::value::js_nanbox_pointer(singleton() as i64),
-                "[[RegExpPrototype]]",
-                crate::value::js_nanbox_pointer(proto_obj as i64),
-            );
-        }
         crate::event_target_hook_slots::prototype_install_constructor_constants(
             name,
             closure_ptr.cast(),
@@ -1350,6 +1359,9 @@ fn birth_family(
     // and what its instances inherit from, whatever `globalThis.<name>`
     // later holds.
     let ctor = JSValue::from_bits(ctor_value.to_bits());
+    if !thread_realm {
+        return ctor_value;
+    }
     crate::array::note_realm_intrinsic(
         declaration.identity,
         proto_obj as usize,
@@ -1363,9 +1375,11 @@ fn birth_family(
 }
 
 crate::perry_thread_local! {
-    /// The lazy family this thread is birthing (its identity), 0 when none:
-    /// the birth's own bag install must not ask for the birth again.
-    static BIRTHING: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    /// The lazy families this thread is birthing (bit `identity`; a birth
+    /// can birth another, `TypeError` births `Error`): a member install that
+    /// reaches its own family's prototype reads 0, as during realm setup,
+    /// instead of asking for the birth again.
+    static BIRTHING: std::cell::Cell<u128> = const { std::cell::Cell::new(0) };
 }
 
 /// Birth the `lazy` family `identity` (`BuiltinConstructorDeclaration::lazy`)
@@ -1379,20 +1393,18 @@ crate::perry_thread_local! {
 #[inline(never)]
 pub(crate) fn birth_lazy_family(identity: crate::object::BuiltinConstructorIdentity) {
     let declaration = identity.declaration();
-    debug_assert!(declaration.lazy);
+    debug_assert!(declaration.lazy && !matches!(declaration.name, "Object" | "Function"));
     let ctor = crate::array::intrinsic_constructor_addr_if_bound(identity);
     if ctor == 0 || crate::array::intrinsic_prototype_addr_if_bound(identity) != 0 {
         return;
     }
-    // A member install that asks for its own family's prototype is a
-    // programming error: it would read the unfinished birth.
-    debug_assert_ne!(
-        BIRTHING.with(|c| c.get()),
-        identity as u8,
-        "{} asked for its own prototype during its birth",
-        declaration.name
-    );
-    let outer = BIRTHING.with(|c| c.replace(identity as u8));
+    // A member install that reaches its own family's prototype (a symbol
+    // install walks the chain) sees it unbuilt, as at realm setup.
+    let bit = 1u128 << (identity as u8);
+    if BIRTHING.with(|c| c.get()) & bit != 0 {
+        return;
+    }
+    BIRTHING.with(|c| c.set(c.get() | bit));
     // The same work whichever init asks first: the runtime's (SNAP §2.10.20).
     let _realm = crate::snap_census::realm_build();
     let _no_move = crate::gc::GcSuppressScope::new();
@@ -1407,13 +1419,36 @@ pub(crate) fn birth_lazy_family(identity: crate::object::BuiltinConstructorIdent
             &mut state,
         );
     });
-    BIRTHING.with(|c| c.set(outer));
+    // The rest of a complete birth, once (R-BIRTH-COMPLETE): the family's
+    // memo row, `%TypedArray%.prototype.toString` (Array's), the seal and the
+    // agent slot. Nothing after setup walks all families.
+    let proto = crate::array::intrinsic_prototype_addr_if_bound(identity);
+    crate::array::note_prototype_addr_row(identity, proto);
+    if declaration.name == "Array" {
+        alias_typed_array_proto_to_string(global);
+    }
+    if declaration.name == "Number" {
+        super::super::own_override::as_builtin_definition(alias_number_statics_at_birth);
+    }
+    if declaration.realm_seals_prototype {
+        crate::object::builtin_proto::seal_realm_family_of(declaration);
+    }
+    if declaration.realm_seals_namespace {
+        // Its constructor is a builtin namespace (`Array`, `Number`, ...):
+        // the member holder its birth filled is sealed with it.
+        super::super::builtin_namespace::seal_namespace_value(
+            declaration.name,
+            crate::value::js_nanbox_pointer(ctor as i64).to_bits(),
+        );
+    }
+    BIRTHING.with(|c| c.set(c.get() & !bit));
 }
 
 /// Birth the family of the closure at `ptr` when `ptr` is its realm's still
 /// unborn `lazy` constructor (which has no own property bag until then);
-/// true when it did. Every path that needs that constructor's bag or its
-/// `prototype` value asks this first; presence and key listing need neither.
+/// true when it did. Every path that needs that constructor's own keys asks
+/// this first (`closure::props::born_bag_of`); only the presence of a
+/// declared static answers without it.
 ///
 /// # Safety
 /// `ptr` is a proven, live closure cell.
@@ -1430,10 +1465,21 @@ fn birth_unborn_family_slow(ptr: usize, word: u32) -> bool {
         .is_some_and(|identity| crate::array::intrinsic_prototype_addr(identity) != 0)
 }
 
+/// Is the closure at `ptr` this realm's constructor of a lazy family that is
+/// not born yet? Never births.
+///
+/// # Safety
+/// `ptr` is a proven, live closure cell.
+pub(crate) unsafe fn is_unborn_lazy_constructor(ptr: usize) -> bool {
+    let word = (*(ptr as *const crate::closure::ClosureHeader)).capture_count;
+    word & crate::codegen_abi::CLOSURE_CONSTRUCT_MASK != 0 && unborn_lazy_identity(ptr, word).is_some()
+}
+
 /// The declared static keys of the closure at `ptr` while it is its realm's
 /// still unborn `lazy` constructor (`BuiltinConstructorDeclaration::statics`),
-/// else none. Presence and key listing answer them without a birth; reading
-/// one's value births the family ([`birth_unborn_family_of`]).
+/// else none. Their presence answers without a birth (the birth installs
+/// each); every other own-key question births the family
+/// ([`birth_unborn_family_of`]).
 ///
 /// # Safety
 /// `ptr` is a proven, live closure cell.
@@ -1455,7 +1501,7 @@ fn unborn_lazy_identity(
 ) -> Option<crate::object::BuiltinConstructorIdentity> {
     let identity = crate::object::BuiltinConstructorIdentity::from_header(word)?;
     (identity.declaration().lazy
-        && BIRTHING.with(|c| c.get()) != identity as u8
+        && BIRTHING.with(|c| c.get()) & (1u128 << (identity as u8)) == 0
         && crate::array::intrinsic_prototype_addr_if_bound(identity) == 0
         && crate::array::intrinsic_constructor_addr_if_bound(identity) == ptr)
         .then_some(identity)
@@ -1464,7 +1510,7 @@ fn unborn_lazy_identity(
 // Inlined into its callers (the population's two copies, and `%TypedArray%`'s
 // late build), as it was when the population was its only caller.
 #[inline(always)]
-pub(super) fn alias_typed_array_proto_to_string(singleton_at_entry: *mut ObjectHeader) {
+pub(super) fn alias_typed_array_proto_to_string(_singleton_at_entry: *mut ObjectHeader) {
     let ta_proto_addr = crate::object::TYPED_ARRAY_INTRINSIC_PROTO_PTR.load(Ordering::Acquire);
     if ta_proto_addr == 0 {
         return;
@@ -1474,29 +1520,14 @@ pub(super) fn alias_typed_array_proto_to_string(singleton_at_entry: *mut ObjectH
     // back through the handles. `TYPED_ARRAY_INTRINSIC_PROTO_PTR` is itself a
     // scanned root, but the local copy taken above is not.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let singleton_handle = scope.root_raw_mut_ptr(singleton_at_entry);
-    let singleton = || singleton_handle.get_raw_mut_ptr::<ObjectHeader>();
     let ta_proto_handle = scope.root_raw_mut_ptr(ta_proto_addr as *mut ObjectHeader);
 
-    // Read Array constructor from globalThis, then Array.prototype.toString.
-    let arr_key = crate::string::js_string_from_bytes(b"Array".as_ptr(), 5);
-    let arr_ctor = js_object_get_field_by_name(singleton(), arr_key);
-    if (arr_ctor.bits() >> 48) != 0x7FFD {
-        return;
-    }
-    let arr_ctor_ptr = (arr_ctor.bits() & crate::value::POINTER_MASK) as *mut ObjectHeader;
-    if arr_ctor_ptr.is_null() {
-        return;
-    }
-    let arr_ctor_handle = scope.root_raw_mut_ptr(arr_ctor_ptr);
-
-    let proto_key = crate::string::js_string_from_bytes(b"prototype".as_ptr(), 9);
-    let arr_proto =
-        js_object_get_field_by_name(arr_ctor_handle.get_raw_mut_ptr::<ObjectHeader>(), proto_key);
-    if (arr_proto.bits() >> 48) != 0x7FFD {
-        return;
-    }
-    let arr_proto_ptr = (arr_proto.bits() & crate::value::POINTER_MASK) as *mut ObjectHeader;
+    // %Array.prototype%, from the realm's entry (never `globalThis.Array`,
+    // which the program may have replaced by the time Array is born). An
+    // unborn Array aliases in its own birth (`birth_lazy_family`).
+    let arr_proto_ptr = crate::array::intrinsic_prototype_addr_if_bound(
+        crate::object::BuiltinConstructorIdentity::Array,
+    ) as *mut ObjectHeader;
     if arr_proto_ptr.is_null() {
         return;
     }
@@ -1520,11 +1551,44 @@ pub(super) fn alias_typed_array_proto_to_string(singleton_at_entry: *mut ObjectH
     );
 }
 
+/// A just-born `Number` of this thread's realm: its `parseFloat` and
+/// `parseInt` statics are the realm's %parseFloat% / %parseInt% (from their
+/// [[Intrinsics]] cells, never the writable global bindings).
+fn alias_number_statics_at_birth() {
+    let ctor = crate::array::intrinsic_constructor_addr_if_bound(
+        crate::object::BuiltinConstructorIdentity::Number,
+    );
+    if ctor == 0 {
+        return;
+    }
+    for name in ["parseFloat", "parseInt"] {
+        let function = crate::array::realm_function_value(name);
+        if !JSValue::from_bits(function.to_bits()).is_pointer() {
+            continue;
+        }
+        let key = super::global_name_key(name);
+        js_object_set_field_by_name(ctor as *mut ObjectHeader, key, function);
+        super::super::set_builtin_property_attrs(
+            ctor,
+            name.to_string(),
+            super::super::PropertyAttrs::new(true, false, true),
+        );
+    }
+}
+
 /// Re-point a `Number.<name>` static at the global function of the same name so
 /// the two are the identical object (`Number.parseFloat === parseFloat`). Both
 /// the global helper and the `Number` constructor are already installed on the
 /// `singleton` by the time this runs. No-op if either lookup fails.
 fn alias_number_static_to_global_function(singleton_at_entry: *mut ObjectHeader, name: &str) {
+    if super::fetch_globals::is_thread_realm_global(singleton_at_entry)
+        && crate::array::intrinsic_prototype_addr_if_bound(
+            crate::object::BuiltinConstructorIdentity::Number,
+        ) == 0
+    {
+        // Number is unborn: its birth aliases (`alias_number_statics_at_birth`).
+        return;
+    }
     // #6982: same window as `populate_global_this_builtins` — every
     // `js_string_from_bytes` here can trigger an evacuating minor that relocates
     // `singleton`, the resolved global function and the `Number` constructor.

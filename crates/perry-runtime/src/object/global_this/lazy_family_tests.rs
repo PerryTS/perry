@@ -26,45 +26,65 @@ fn constructor(declaration: &BuiltinConstructorDeclaration) -> f64 {
 }
 
 /// Fixture 4: realm setup allocates and binds a lazy family's constructor
-/// and births nothing else; the first ask for its prototype births it.
+/// and births nothing else; the first ask for its prototype births it. The
+/// core realm (phase A, what every program starts with) is checked before
+/// anything completes it: phase B's eager rows link to their parents
+/// (DOMException births Error). EventTarget is born at phase A through
+/// Performance's parent link (lazy realm step 3 makes that link lazy).
 #[test]
 fn realm_population_does_not_birth_lazy_families() {
     let _lock = crate::gc::global_side_table_test_lock();
-    js_get_global_this();
-    let lazy = lazy_declarations();
-    assert!(!lazy.is_empty(), "Navigator is declared lazy");
-    for declaration in &lazy {
-        let ctor = crate::array::intrinsic_constructor_addr_if_bound(declaration.identity);
-        assert_ne!(ctor, 0, "{}: setup binds the constructor", declaration.name);
-        assert_eq!(
-            crate::value::js_nanbox_get_pointer(constructor(declaration)) as usize,
-            ctor,
-            "{}: globalThis binds the realm's constructor",
-            declaration.name
-        );
-        assert_eq!(
-            crate::array::intrinsic_prototype_addr_if_bound(declaration.identity),
-            0,
-            "{} was born at realm setup",
-            declaration.name
-        );
-        // SAFETY: the realm's live constructor closure.
-        assert!(
-            unsafe { crate::closure::props::bag_of(ctor) }.is_null(),
-            "{}: an unborn constructor has no bag",
-            declaration.name
-        );
-    }
-    for declaration in &lazy {
-        let proto = builtin_prototype_value(declaration.name);
-        assert!(JSValue::from_bits(proto.to_bits()).is_pointer());
-        assert_eq!(
-            crate::array::intrinsic_prototype_addr_if_bound(declaration.identity),
-            crate::value::js_nanbox_get_pointer(proto) as usize,
-            "{}: the first ask births the family",
-            declaration.name
-        );
-    }
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            fetch_globals::core_realm_for_test();
+            let lazy = lazy_declarations();
+            assert!(!lazy.is_empty(), "Navigator is declared lazy");
+            for declaration in &lazy {
+                let ctor = crate::array::intrinsic_constructor_addr_if_bound(declaration.identity);
+                if ctor == 0 {
+                    // A phase-B family: bound when the realm completes.
+                    continue;
+                }
+                if declaration.name == "EventTarget" {
+                    continue;
+                }
+                assert_eq!(
+                    crate::array::intrinsic_prototype_addr_if_bound(declaration.identity),
+                    0,
+                    "{} was born at realm setup",
+                    declaration.name
+                );
+                // SAFETY: the realm's live constructor closure.
+                assert!(
+                    unsafe { crate::closure::props::bag_of(ctor) }.is_null(),
+                    "{}: an unborn constructor has no bag",
+                    declaration.name
+                );
+            }
+            js_get_global_this();
+            for declaration in &lazy {
+                let ctor = crate::array::intrinsic_constructor_addr_if_bound(declaration.identity);
+                assert_ne!(ctor, 0, "{}: setup binds the constructor", declaration.name);
+                assert_eq!(
+                    crate::value::js_nanbox_get_pointer(constructor(declaration)) as usize,
+                    ctor,
+                    "{}: globalThis binds the realm's constructor",
+                    declaration.name
+                );
+                let proto = builtin_prototype_value(declaration.name);
+                assert!(JSValue::from_bits(proto.to_bits()).is_pointer());
+                assert_eq!(
+                    crate::array::intrinsic_prototype_addr_if_bound(declaration.identity),
+                    crate::value::js_nanbox_get_pointer(proto) as usize,
+                    "{}: the first ask births the family",
+                    declaration.name
+                );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 extern "C" fn declared_static_fixture(
@@ -75,12 +95,11 @@ extern "C" fn declared_static_fixture(
     value
 }
 
-/// Fixture 5: every `lazy` declaration can be born late. Its constructor
-/// owns `length`, `name`, `prototype` and its declared statics only, in the
-/// realm source's own-key order, the realm seal does not name it (the seal
-/// would read its prototype at setup), and no setup step reached its
-/// prototype (the population test above). Listing a bagless constructor's
-/// keys births nothing.
+/// Fixture 5: every `lazy` declaration can be born late. The presence of a
+/// declared static answers without a birth, and only when the birth
+/// installs it (the declared statics are own keys of the born constructor).
+/// Listing the constructor's keys births it, so the listing is the born
+/// constructor's: `length`, `name`, `prototype` and its statics.
 #[test]
 fn lazy_declarations_are_bornable_late() {
     let _lock = crate::gc::global_side_table_test_lock();
@@ -90,56 +109,43 @@ fn lazy_declarations_are_bornable_late() {
         declared_static_fixture, 1; with_declared(1)
     ));
     js_get_global_this();
+    let mut mismatches = Vec::new();
     for declaration in lazy_declarations() {
-        assert!(
-            !crate::object::builtin_proto::realm_seals_constructor_prototype(declaration),
-            "{}: seal_realm seals it at setup",
-            declaration.name
-        );
-        // Its prototype publishes no identity word (class, serial, sealed or
-        // named serial): such a word reads 0 until the birth, and its readers
-        // are audited per family before one may be lazy (P1-AUDIT).
-        assert!(
-            declaration.prototype_class.is_none()
-                && declaration.prototype_serial.is_none()
-                && declaration.sealed_serial.is_none()
-                && declaration.named_serial.is_none(),
-            "{}: its prototype names an identity word",
-            declaration.name
-        );
-        let before = own_names(constructor(declaration));
-        assert_eq!(
-            crate::array::intrinsic_prototype_addr_if_bound(declaration.identity),
-            0,
-            "{}: listing its constructor's keys birthed it",
-            declaration.name
-        );
-        let declared: Vec<&str> = ["length", "name", "prototype"]
-            .into_iter()
-            .chain(declaration.statics.iter().copied())
-            .collect();
-        assert_eq!(before, declared, "{}", declaration.name);
+        let ptr = crate::value::js_nanbox_get_pointer(constructor(declaration)) as usize;
+        let unborn = crate::array::intrinsic_prototype_addr_if_bound(declaration.identity) == 0;
         for key in declaration.statics {
-            let ptr = crate::value::js_nanbox_get_pointer(constructor(declaration)) as usize;
             assert!(
-                crate::object::has_own_helpers::closure_own_key_present(ptr, key)
-                    && crate::array::intrinsic_prototype_addr_if_bound(declaration.identity) == 0,
+                crate::object::has_own_helpers::closure_own_key_present(ptr, key),
+                "{}.{key}: a declared static is present",
+                declaration.name
+            );
+            assert!(
+                !unborn || crate::array::intrinsic_prototype_addr_if_bound(declaration.identity) == 0,
                 "{}.{key}: presence birthed it",
                 declaration.name
             );
         }
-        builtin_prototype_value(declaration.name);
-        assert_eq!(
-            own_names(constructor(declaration)),
-            declared,
-            "{}: the birth gave the constructor other keys than it declares",
+        let listed = own_names(constructor(declaration));
+        assert_ne!(
+            crate::array::intrinsic_prototype_addr_if_bound(declaration.identity),
+            0,
+            "{}: listing its keys births it",
             declaration.name
         );
+        for key in ["length", "name", "prototype"].into_iter().chain(declaration.statics.iter().copied()) {
+            if !listed.iter().any(|listed| listed == key) {
+                mismatches.push(format!("{}: born lacks declared {key}: {listed:?}", declaration.name));
+            }
+        }
+        if listed[..3] != ["length", "name", "prototype"] {
+            mismatches.push(format!("{}: born order {listed:?}", declaration.name));
+        }
     }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
 
-/// A lazy constructor's declared statics are the realm source's: its own-key
-/// order there is `length`, `name`, `prototype`, then exactly `statics`.
+/// A lazy constructor's declared statics are the realm source's: its own
+/// keys there minus `length`, `name` and `prototype`, in that order.
 #[test]
 fn lazy_declared_statics_are_the_realm_sources() {
     let realm: serde_json::Value =
@@ -149,20 +155,21 @@ fn lazy_declared_statics_are_the_realm_sources() {
     for declaration in lazy_declarations() {
         let source = declarations
             .iter()
-            .find(|d| d["kind"] == "constructor" && d["name"] == declaration.name)
-            .unwrap_or_else(|| panic!("{}: no realm constructor declaration", declaration.name));
-        let order: Vec<&str> = source["own_key_order"]
+            .find(|d| d["kind"] == "constructor" && d["name"] == declaration.name);
+        let Some(source) = source else {
+            // No realm source (Iterator): no declared statics.
+            assert!(declaration.statics.is_empty(), "{}: statics without a source", declaration.name);
+            continue;
+        };
+        let statics: Vec<&str> = source["own_key_order"]
             .as_array()
             .expect("own_key_order")
             .iter()
             .map(|key| key.as_str().expect("key"))
-            .collect();
-        let declared: Vec<&str> = ["length", "name", "prototype"]
-            .into_iter()
-            .chain(declaration.statics.iter().copied())
+            .filter(|key| !matches!(*key, "length" | "name" | "prototype"))
             .collect();
         assert_eq!(
-            order, declared,
+            statics, declaration.statics,
             "{}: declared statics differ from the realm source",
             declaration.name
         );
@@ -545,6 +552,232 @@ fn realm_is_complete_once_the_global_is_handed_out() {
         assert!(is_thread_realm_global(
             crate::value::js_nanbox_get_pointer(first) as *mut ObjectHeader
         ));
+    })
+    .join()
+    .unwrap();
+}
+
+/// R-V: a realm populated later on the same thread (a `vm` context) births
+/// its families into its own global; it never writes the thread realm's
+/// [[Intrinsics]] entries. The thread realm's unborn families keep their own
+/// prototype: `C.prototype` and the intrinsic agree, and are not the vm's.
+#[test]
+fn vm_context_before_lazy_family_keeps_thread_intrinsics() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::spawn(|| {
+        js_get_global_this();
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let vm_global = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+        vm_global.with_mut_ptr::<ObjectHeader, _>(|global| {
+            crate::object::populate_global_this_builtins(global)
+        });
+        let member = |target: f64, key: &str| {
+            js_object_get_field_by_name_f64(
+                crate::value::js_nanbox_get_pointer(target) as *const ObjectHeader,
+                crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32),
+            )
+        };
+        let names = lazy_declarations()
+            .into_iter()
+            .filter(|declaration| !declaration.no_prototype && !declaration.external)
+            .map(|declaration| declaration.name)
+            // `Iterator.prototype` is the thread's one %IteratorPrototype%
+            // in every realm (shared before LAZY2; a vm realm of its own is
+            // step 5).
+            .filter(|name| *name != "Iterator")
+            .chain(["TypeError", "Map"]);
+        for name in names {
+            let vm_ctor = vm_global.with_mut_ptr::<ObjectHeader, _>(|global| {
+                member(crate::value::js_nanbox_pointer(global as i64), name)
+            });
+            let vm_proto = member(vm_ctor, "prototype");
+            let ctor = js_get_global_this_builtin_value(name.as_ptr(), name.len());
+            assert_ne!(ctor.to_bits(), vm_ctor.to_bits(), "{name}: the vm realm has its own constructor");
+            let proto = member(ctor, "prototype");
+            assert!(
+                JSValue::from_bits(proto.to_bits()).is_pointer(),
+                "{name}.prototype of the thread realm is an object"
+            );
+            assert_ne!(proto.to_bits(), vm_proto.to_bits(), "{name}: the thread realm's prototype is not the vm's");
+            assert_eq!(
+                builtin_prototype_value(name).to_bits(),
+                proto.to_bits(),
+                "{name}: the thread intrinsic is the thread constructor's prototype"
+            );
+        }
+    })
+    .join()
+    .unwrap();
+}
+
+/// LAZY2 step 1 (R-L2): every family but the roots is lazy; the roots
+/// (`Object`, `Function`) are born at setup.
+#[test]
+fn every_family_but_the_roots_is_lazy() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::spawn(|| {
+        js_get_global_this();
+        for declaration in GLOBAL_THIS_BUILTIN_CONSTRUCTORS {
+            let root = matches!(declaration.name, "Object" | "Function");
+            if root {
+                assert!(!declaration.lazy, "{} is a root", declaration.name);
+                let proto = if declaration.name == "Object" {
+                    crate::array::object_prototype_addr()
+                } else {
+                    crate::array::intrinsic_prototype_addr_if_bound(declaration.identity)
+                };
+                assert_ne!(
+                    proto,
+                    0,
+                    "{}: a root is born at setup",
+                    declaration.name
+                );
+            } else if !declaration.phase_b {
+                assert!(declaration.lazy, "{} (phase A) is not lazy", declaration.name);
+            }
+        }
+    })
+    .join()
+    .unwrap();
+}
+
+/// R-BIRTH-COMPLETE: a family's birth seals its prototype and publishes its
+/// agent slot, and notes its memo row: the identity reader answers for it
+/// only from then on, and never births it.
+#[test]
+fn a_birth_seals_its_family_and_identity_reads_do_not_birth() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::spawn(|| {
+        js_get_global_this();
+        let array = crate::object::BuiltinConstructorIdentity::Array;
+        let map = crate::object::BuiltinConstructorIdentity::Map;
+        // Identity questions on an unborn family answer "not it".
+        assert_eq!(crate::array::array_prototype_addr_if_resolved(), 0);
+        let arr = crate::array::js_array_alloc(0);
+        crate::array::js_array_push_f64(arr, 1.0);
+        assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(array), 0, "an index write births Array");
+        // A value question births it, once; the memo row follows the birth.
+        let proto = crate::array::intrinsic_prototype_addr(array);
+        assert_ne!(proto, 0);
+        assert_eq!(crate::array::array_prototype_addr_if_resolved(), proto);
+        for (identity, family) in [
+            (array, crate::codegen_abi::BuiltinProto::Array),
+            (map, crate::codegen_abi::BuiltinProto::Map),
+        ] {
+            let proto = crate::array::intrinsic_prototype_addr(identity);
+            let published = crate::agent_ptrs::intrinsic_proto(family as usize);
+            let expected = if identity == array {
+                // Array.prototype is sealed through its property bag.
+                unsafe { crate::array::array_property_bag(proto as *const crate::array::ArrayHeader) as usize }
+            } else {
+                proto
+            };
+            assert_eq!(published as usize, expected, "{family:?}: the birth publishes its agent slot");
+        }
+    })
+    .join()
+    .unwrap();
+}
+
+/// A lazy error kind births `Error` first and links to it; `instanceof`
+/// against an unborn builtin answers from its born family.
+#[test]
+fn error_kinds_birth_error_first_and_instanceof_answers_born() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    // The core realm: phase B's DOMException would birth Error.
+    std::thread::Builder::new().stack_size(16 << 20).spawn(|| {
+        fetch_globals::core_realm_for_test();
+        let error = crate::object::BuiltinConstructorIdentity::Error;
+        let type_error = crate::object::BuiltinConstructorIdentity::TypeError;
+        let set = crate::object::BuiltinConstructorIdentity::Set;
+        // The realm cell, not a global read (that completes the realm).
+        let set_ctor = crate::value::js_nanbox_pointer(
+            crate::array::intrinsic_constructor_addr_if_bound(set) as i64,
+        );
+        let plain = crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64);
+        // `instanceof` reads the constructor's @@hasInstance and
+        // `prototype`: it births the family and answers from it.
+        let answer = crate::object::js_instanceof_dynamic(plain, set_ctor);
+        assert_eq!(answer.to_bits(), crate::value::TAG_FALSE);
+        assert_ne!(crate::array::intrinsic_prototype_addr_if_bound(set), 0);
+        assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(error), 0);
+        let proto = crate::array::intrinsic_prototype_addr(type_error);
+        let error_proto = crate::array::intrinsic_prototype_addr_if_bound(error);
+        assert_ne!(error_proto, 0, "TypeError's birth births Error");
+        assert_eq!(
+            crate::object::prototype_chain::object_static_prototype(proto),
+            Some(crate::value::js_nanbox_pointer(error_proto as i64).to_bits())
+        );
+        let ctor = crate::array::intrinsic_constructor_addr_if_bound(type_error);
+        let error_ctor = crate::array::intrinsic_constructor_addr_if_bound(error);
+        assert_eq!(
+            crate::closure::closure_static_prototype(ctor),
+            Some(crate::value::js_nanbox_pointer(error_ctor as i64).to_bits())
+        );
+        assert_eq!(ERROR_CONSTRUCTOR_PTR.with(|c| c.get()), error_ctor);
+    })
+    .unwrap()
+    .join()
+    .unwrap();
+}
+
+/// Q5: a RegExp is born on its family's cell (no private global slot), and
+/// that births the family.
+#[cfg(feature = "regex-engine")]
+#[test]
+fn regexp_reads_its_family_cell() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::spawn(|| {
+        js_get_global_this();
+        let regexp = crate::object::BuiltinConstructorIdentity::RegExp;
+        assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(regexp), 0);
+        let proto = crate::regex::instance::intrinsic_prototype();
+        assert_eq!(
+            crate::value::js_nanbox_get_pointer(proto) as usize,
+            crate::array::intrinsic_prototype_addr_if_bound(regexp)
+        );
+        assert_eq!(builtin_prototype_value("RegExp").to_bits(), proto.to_bits());
+    })
+    .join()
+    .unwrap();
+}
+
+/// Soundness of an unborn constructor's own keys: a key outside its declared
+/// statics (`Array.fromAsync`, `Map[Symbol.species]`) is read from the born
+/// family, and a declared static's presence (`'from' in Array`) answers
+/// without a birth.
+#[test]
+fn unborn_constructor_reads_beyond_the_declared_statics_birth() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::spawn(|| {
+        js_get_global_this();
+        let identity = crate::object::BuiltinConstructorIdentity::for_name;
+        let field = |ctor: f64, key: &str| {
+            let key = crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32);
+            crate::object::js_object_get_field_by_name_f64(
+                crate::value::js_nanbox_get_pointer(ctor) as *const ObjectHeader,
+                key,
+            )
+        };
+        let is_function = crate::collection_iter::is_callable;
+        let array = identity("Array").unwrap();
+        let array_ctor = js_get_global_this_builtin_value(b"Array".as_ptr(), 5);
+        let from = crate::value::js_nanbox_string(
+            crate::string::js_string_from_bytes(b"from".as_ptr(), 4) as i64,
+        );
+        assert_eq!(
+            crate::object::js_object_has_property(array_ctor, from).to_bits(),
+            crate::value::TAG_TRUE
+        );
+        assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(array), 0, "'from' in Array births Array");
+        assert!(is_function(field(array_ctor, "fromAsync")), "Array.fromAsync");
+        assert_ne!(crate::array::intrinsic_prototype_addr_if_bound(array), 0);
+        let map = identity("Map").unwrap();
+        let map_ctor = js_get_global_this_builtin_value(b"Map".as_ptr(), 3);
+        assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(map), 0);
+        let species = crate::value::js_nanbox_pointer(crate::symbol::well_known_symbol("species") as i64);
+        let value = unsafe { crate::symbol::js_object_get_symbol_property(map_ctor, species) };
+        assert_eq!(value.to_bits(), map_ctor.to_bits(), "Map[Symbol.species] is Map");
     })
     .join()
     .unwrap();

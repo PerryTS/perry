@@ -712,7 +712,8 @@ fn arguments_object_birth(
     // need no handle of their own. The only value held across the allocation
     // is the sloppy `callee`.
     if crate::array::realm_array_values_unbuilt() {
-        let _ = crate::object::js_get_global_this();
+        // Array's birth builds it (a lazy family: the realm alone does not).
+        crate::array::intrinsic_prototype_addr(crate::object::BuiltinConstructorIdentity::Array);
     }
     if restricted_callee {
         let _ = restricted_callee_pair();
