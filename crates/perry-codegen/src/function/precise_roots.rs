@@ -122,8 +122,75 @@ pub(crate) fn root_box_operand(rhs: &str) -> Option<&str> {
         .unwrap_or(rhs)
         .strip_prefix(ROOT_BOX)?
         .strip_prefix("(i64 ")?;
-    let (bits, _) = operand.split_once(')')?;
+    let bits = &operand[..argument_end(operand)?];
     Some(bits.trim())
+}
+
+/// Byte offset of the `)` that closes an argument list whose `(` was just
+/// consumed: the operand may be a constant expression with its own
+/// parentheses (`ptrtoint (ptr @g to i64)`) or a quoted name (`%"a)b"`).
+fn argument_end(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quoted = false;
+    for (i, c) in text.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            _ if quoted => {}
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(i),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Text that marks a root box that is still in the IR, in any call form
+/// (`call`, `tail call`, `invoke`): the type, the empty asm and its tie.
+const ROOT_BOX_SIGNATURE: &str = "ptr addrspace(1) asm \"\", \"=r,0\"";
+
+/// The functions of printed IR that still hold a root box, one entry per
+/// box. After the lowering this is empty unless a box became an `invoke`
+/// (only a box without `nounwind` inlined into a `try` does), which the
+/// lowering leaves in place.
+pub(crate) fn root_boxes_left_text(ir: &str) -> Vec<String> {
+    let mut function = "";
+    let mut left = Vec::new();
+    for line in ir.lines() {
+        if let Some(rest) = line.strip_prefix("define ") {
+            function = rest
+                .split_once('@')
+                .and_then(|(_, name)| name.split_once('('))
+                .map_or("", |(name, _)| name);
+        } else if line.contains(ROOT_BOX_SIGNATURE) {
+            left.push(function.to_string());
+        }
+    }
+    left
+}
+
+/// The policy for a box that survives the lowering. It is still correct (a
+/// call result is a base, and the rewrite has already relocated around it),
+/// only opaque to the optimizer and to llc. Debug builds treat it as a
+/// codegen bug and fail with the function names; release builds compile on
+/// and warn once with the count.
+pub(crate) fn check_root_boxes_left(functions: &[String]) -> anyhow::Result<()> {
+    if functions.is_empty() {
+        return Ok(());
+    }
+    let mut names: Vec<&str> = functions.iter().map(String::as_str).collect();
+    names.dedup();
+    let message = format!(
+        "{} GC root box(es) survived the lowering after rewrite-statepoints-for-gc \
+         (an `invoke` of the box: it lost `nounwind`) in: {}",
+        functions.len(),
+        names.join(", ")
+    );
+    if cfg!(debug_assertions) {
+        return Err(anyhow::anyhow!("perry codegen bug: {message}"));
+    }
+    eprintln!("[perry] warning: {message}");
+    Ok(())
 }
 
 /// After the statepoint rewrite: every root box becomes the plain

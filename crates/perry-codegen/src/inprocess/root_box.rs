@@ -16,11 +16,14 @@
 //! no machine instruction.
 use llvm_sys::{core::*, prelude::*, LLVMOpcode, LLVMTypeKind};
 
-/// True when `inst` is the root box: a call of the empty `"=r,0"` inline asm
-/// that takes one `i64` and returns a `ptr addrspace(1)`.
+/// True when `inst` is the root box: a call or invoke of the empty `"=r,0"`
+/// inline asm that takes one `i64` and returns a `ptr addrspace(1)`.
 unsafe fn is_root_box(inst: LLVMValueRef) -> bool {
     unsafe {
-        if LLVMGetInstructionOpcode(inst) != LLVMOpcode::LLVMCall {
+        if !matches!(
+            LLVMGetInstructionOpcode(inst),
+            LLVMOpcode::LLVMCall | LLVMOpcode::LLVMInvoke
+        ) {
             return false;
         }
         let ty = LLVMTypeOf(inst);
@@ -52,10 +55,14 @@ unsafe fn is_root_box(inst: LLVMValueRef) -> bool {
     }
 }
 
-/// Replace every root box in `module` by `inttoptr`. Returns how many.
-pub(super) fn lower(module: &inkwell::module::Module<'_>) -> usize {
+/// Replace every root box `call` in `module` by `inttoptr`. Returns the
+/// functions that still hold a box afterwards, one entry per box: an
+/// `invoke` of the box is not taken back (its unwind edge would have to go
+/// with it), and the caller reports it (`function::check_root_boxes_left`).
+pub(super) fn lower(module: &inkwell::module::Module<'_>) -> Vec<String> {
     use inkwell::values::AsValueRef;
     let mut boxes = Vec::new();
+    let mut left = Vec::new();
     for function in module.get_functions() {
         for bb in function.get_basic_blocks() {
             let mut next = bb.get_first_instruction();
@@ -63,13 +70,17 @@ pub(super) fn lower(module: &inkwell::module::Module<'_>) -> usize {
                 next = inst.get_next_instruction();
                 let raw = inst.as_value_ref();
                 if unsafe { is_root_box(raw) } {
-                    boxes.push(raw);
+                    if unsafe { LLVMGetInstructionOpcode(raw) } == LLVMOpcode::LLVMCall {
+                        boxes.push(raw);
+                    } else {
+                        left.push(function.get_name().to_string_lossy().into_owned());
+                    }
                 }
             }
         }
     }
     if boxes.is_empty() {
-        return 0;
+        return left;
     }
     unsafe {
         let context = LLVMGetModuleContext(module.as_mut_ptr());
@@ -92,7 +103,7 @@ pub(super) fn lower(module: &inkwell::module::Module<'_>) -> usize {
         }
         LLVMDisposeBuilder(builder);
     }
-    boxes.len()
+    left
 }
 
 #[cfg(test)]
@@ -151,7 +162,7 @@ mod tests {
         }
         assert!(!ir.contains("to ptr addrspace(1)"), "no inttoptr into a root:\n{ir}");
         // Inlined into a `try`, a box that may unwind becomes an `invoke`,
-        // which the lowering after the rewrite leaves in place.
+        // which the lowering after the rewrite leaves in place (and reports).
         assert!(crate::function::root_box("%s", "%b").contains(" nounwind "));
 
         let target = crate::codegen::default_target_triple();
@@ -181,12 +192,89 @@ mod tests {
         assert!(!out.contains(ROOT_BOX), "{out}");
     }
 
+    /// A boxed root store in a callee that `always-inline` puts into a `try`
+    /// region of its caller: the call becomes an `invoke` edge there. `box_attrs`
+    /// are the box's call-site attributes.
+    fn boxed_callee_invoked_from_a_try(box_attrs: &str) -> String {
+        let target = crate::codegen::default_target_triple();
+        format!(
+            r#"target triple = "{target}"
+
+declare i64 @js_map_alloc(i32)
+declare i32 @__gxx_personality_v0(...)
+
+define internal i64 @boxed(i64 %b) alwaysinline gc "statepoint-example" {{
+  %root = {ROOT_BOX}(i64 %b) {box_attrs}
+  %fresh = call i64 @js_map_alloc(i32 0)
+  %bits = call i64 asm "", "=r,0"(ptr addrspace(1) %root) "gc-leaf-function"
+  %sum = add i64 %bits, %fresh
+  ret i64 %sum
+}}
+
+define i64 @caller(i64 %b) gc "statepoint-example" personality ptr @__gxx_personality_v0 {{
+entry:
+  %v = invoke i64 @boxed(i64 %b) to label %ok unwind label %pad
+ok:
+  ret i64 %v
+pad:
+  %lp = landingpad token cleanup
+  ret i64 -1
+}}
+"#
+        )
+    }
+
+    /// The shipping box (`nounwind`) stays a `call` when inlined through an
+    /// `invoke`, so the lowering after the rewrite leaves no box. Without
+    /// `nounwind` the inliner makes it an `invoke`, which the lowering does
+    /// not take back; the check after the lowering names the function, in the
+    /// module (in-process) and in the printed text (external `opt`).
+    #[test]
+    fn a_box_inlined_into_a_try_is_lowered_and_a_left_box_is_reported() {
+        let target = crate::codegen::default_target_triple();
+        let shipped = crate::function::root_box("%root", "%b");
+        let attrs = shipped.split_once("(i64 %b) ").expect("box attrs").1;
+        let ir = boxed_callee_invoked_from_a_try(attrs);
+        let rewritten = crate::inprocess::statepoint_rewritten_ir(&ir, &target, "box_invoke")
+            .expect("the nounwind box inlined into a try lowers completely");
+        assert!(rewritten.contains("invoke"), "the collecting call is an invoke:\n{rewritten}");
+        assert!(!rewritten.contains(ROOT_BOX), "no box call left:\n{rewritten}");
+        assert!(
+            crate::function::root_boxes_left_text(&rewritten).is_empty(),
+            "no box of any call form left:\n{rewritten}"
+        );
+
+        let unwinding = boxed_callee_invoked_from_a_try("\"gc-leaf-function\"");
+        let error = crate::inprocess::statepoint_rewritten_ir(&unwinding, &target, "box_invoke")
+            .expect_err("a box that may unwind is inlined as an invoke and must be reported");
+        assert!(error.to_string().contains("caller"), "{error}");
+        let printed = "define i64 @caller(i64 %b) gc \"statepoint-example\" {\n  \
+                       %root.i = invoke ptr addrspace(1) asm \"\", \"=r,0\"(i64 %b) #3\n          \
+                       to label %ok unwind label %pad\n";
+        assert_eq!(
+            crate::function::root_boxes_left_text(&lower_root_boxes_text(printed)),
+            vec!["caller".to_string()]
+        );
+    }
+
+    /// A constant-expression operand keeps its own parentheses through the
+    /// text lowering.
+    #[test]
+    fn text_lowering_keeps_a_constant_expression_operand_whole() {
+        let ir = "  %c = call ptr addrspace(1) asm \"\", \"=r,0\"(i64 or (i64 ptrtoint (ptr @g to i64), i64 7)) #7\n";
+        let out = lower_root_boxes_text(ir);
+        assert_eq!(
+            out,
+            "  %c = inttoptr i64 or (i64 ptrtoint (ptr @g to i64), i64 7) to ptr addrspace(1)\n"
+        );
+    }
+
     #[test]
     fn gc_address_space_is_declared_non_integral() {
         let x86 = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
-        assert_eq!(super::super::gc_data_layout(x86), format!("{x86}-ni:1"));
+        assert_eq!(crate::linker::gc_data_layout(x86), format!("{x86}-ni:1"));
         let wasm = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20";
-        assert_eq!(super::super::gc_data_layout(wasm), wasm);
-        assert_eq!(super::super::gc_data_layout("e-ni:7"), "e-ni:7:1");
+        assert_eq!(crate::linker::gc_data_layout(wasm), wasm);
+        assert_eq!(crate::linker::gc_data_layout("e-ni:7"), "e-ni:7:1");
     }
 }
