@@ -14,6 +14,12 @@
 //! captures of their variables only then. R-FB-SEED: the fallback pass starts
 //! from the stopped precise pass's set (walked before the summaries, so
 //! those bodies keep theirs).
+//!
+//! R-ACT-CLOSE-ITER: a final solve over the fixed set that misses bodies
+//! solves again with them active, until it misses none (each round adds a
+//! classified key not yet active: finitely many rounds). A precise solve past
+//! its bound is not repeated: the D2 fallback replaces it, which generates
+//! every body (inactive ones inert until they run) and so cannot miss.
 
 use super::*;
 
@@ -232,10 +238,11 @@ fn fallback_activation_runs_what_super_and_this_calls_run() {
 
 /// The negative control of R-FB-WALK-SUM: the fallback activation pass with
 /// the summaries of unwalked bodies leaves the parent constructor of f3
-/// inactive; the final solve reaches it and R-ACT-CLOSED says so.
+/// inactive; the final solve reaches it and R-ACT-CLOSED says so (with
+/// R-ACT-CLOSE-ITER off: `close-iter`).
 #[test]
 fn fallback_summaries_control_fires_the_detector() {
-    let pf = fallback(F3, Some("activation:fallback-summaries"));
+    let pf = fallback(F3, Some("activation:fallback-summaries+close-iter"));
     assert!(
         pf.activation_missed.is_some_and(|n| n > 0),
         "{}",
@@ -318,4 +325,132 @@ console.log(f().tag, g().tag, h().tag, cb().tag);
             );
         }
     }
+}
+
+/// R-ACT-CLOSE-ITER over the fallback activation pass with the summaries of
+/// unwalked bodies (`fallback-summaries`, the pass that misses the bodies
+/// `super()` and calls on `this` or a parameter run): the final solve adds
+/// what it reached and solves again until it reaches nothing outside the set.
+/// The facts are kept, the reach is complete, and the bodies that run are
+/// active. The rounds end (at most one per classified body).
+#[test]
+fn close_iter_solves_again_until_closed() {
+    let mut multi = Vec::new();
+    for (what, src, bodies) in FIXTURES {
+        let pf = fallback(src, Some("activation:fallback-summaries"));
+        let dump = pf.dump_text();
+        assert_eq!(pf.activation_missed, Some(0), "{what}\n{dump}");
+        assert!(pf.body_reach.complete, "{what}: reach complete\n{dump}");
+        assert!(!pf.stats.aborted, "{what}: facts kept\n{dump}");
+        assert!(
+            pf.activation_rounds >= 1 && pf.activation_rounds <= 1 + pf.body_reach.seen.len(),
+            "{what}: rounds {}\n{dump}",
+            pf.activation_rounds
+        );
+        for b in *bodies {
+            assert!(!inactive(&pf, src, b), "{what}: {b} runs\n{dump}");
+        }
+        eprintln!("close-iter {what}: rounds {}", pf.activation_rounds);
+        if pf.activation_rounds > 2 {
+            multi.push(*what);
+        }
+    }
+    // A body reached only from a missed body is missed one round later.
+    assert!(!multi.is_empty(), "a fixture needs more than two rounds");
+}
+
+/// The fixtures over the fixed fallback activation pass: the first round
+/// closes.
+#[test]
+fn close_iter_one_round_when_closed() {
+    for (what, src, _) in FIXTURES {
+        let pf = fallback(src, None);
+        assert_eq!(pf.activation_rounds, 1, "{what}\n{}", pf.dump_text());
+    }
+}
+
+const PARAM: &str = r#"
+function hit() { return 9; }
+class K { go() { return hit(); } }
+function run(o: any) { return o.go(); }
+console.log(run(new K()));
+"#;
+
+/// The compile's two passes with the activation pass leaving the bodies a
+/// `call` reaches inactive (sabotage `activation:call` in that pass only),
+/// and the facts solve bounded by `max_work` (`compute`: the sabotage of
+/// the facts solve).
+fn call_missed(max_work: u64, compute: Option<&str>) -> ProgramFacts {
+    let module = perry_parser::parse_typescript(PARAM, "t.ts").expect("parses");
+    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    let list = [("t.ts".to_string(), &hir)];
+    let pass = FactsConfig {
+        sabotage: Some("activation:call".to_string()),
+        ..FactsConfig::default()
+    };
+    let mut given = crate::activation(&list, &pass);
+    assert!(!given.finite_fallback);
+    given.act.as_mut().expect("a set").sabotage = None;
+    let cfg = FactsConfig {
+        max_work: Some(max_work),
+        sabotage: compute.map(str::to_string),
+        ..FactsConfig::default()
+    };
+    crate::compute_with(&list, &cfg, Some(given))
+}
+
+/// A precise facts solve that misses and is past its bound (SUPA10, the
+/// supabase runner): the miss goes with that solve, and the D2 fallback that
+/// replaces it generates every body, the missed one included: it is active,
+/// nothing is missed, the facts are kept. Within the bound the rounds close
+/// the set instead. Over a range of bounds both happen.
+#[test]
+fn precise_miss_past_the_bound_falls_back_to_d2() {
+    let (mut abandoned, mut iterated) = (false, false);
+    let bounds = [1, 10, 100]
+        .into_iter()
+        .chain((300..1000).step_by(20))
+        .chain([3000, 100_000]);
+    for max_work in bounds {
+        let pf = call_missed(max_work, None);
+        let dump = pf.dump_text();
+        let what = format!(
+            "max_work={max_work} widened={} rounds={} abandoned={}",
+            pf.stats.widened, pf.activation_rounds, pf.missed_abandoned
+        );
+        eprintln!("d2 {what}");
+        assert_eq!(pf.activation_missed, Some(0), "{what}\n{dump}");
+        assert!(pf.body_reach.complete, "{what}\n{dump}");
+        assert!(!pf.stats.aborted, "{what}: facts kept\n{dump}");
+        for b in ["K::go", "hit"] {
+            assert!(!inactive(&pf, PARAM, b), "{what}: {b} runs\n{dump}");
+        }
+        abandoned |= pf.stats.widened && pf.missed_abandoned > 0;
+        iterated |= !pf.stats.widened && pf.activation_rounds > 1;
+    }
+    assert!(abandoned, "a precise solve missed past its bound");
+    assert!(
+        iterated,
+        "a precise solve missed within its bound and closed"
+    );
+}
+
+/// The negative control of the D2 argument: a D2 fallback whose transfers
+/// activate nothing (every activation path sabotaged in the facts solve)
+/// leaves the bodies `run` reaches inert and calls them inactive; the check
+/// above catches that.
+#[test]
+fn d2_skip_control_calls_the_body_inactive() {
+    let mut seen = false;
+    for max_work in [1, 3, 10] {
+        let pf = call_missed(
+            max_work,
+            Some("activation:call+this+instance+composed+escape+accessor+for-in"),
+        );
+        if pf.stats.widened {
+            seen = true;
+            assert!(inactive(&pf, PARAM, "hit"), "{}", pf.dump_text());
+        }
+    }
+    assert!(seen, "the D2 fallback ran");
 }

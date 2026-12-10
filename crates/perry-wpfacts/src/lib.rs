@@ -415,6 +415,12 @@ pub struct ProgramFacts {
     /// activation pass left inactive (`Act::missed`); must be 0. Above 0 the
     /// body reach is incomplete and the solve claims nothing (`stats.aborted`).
     pub activation_missed: Option<usize>,
+    /// R-ACT-CLOSE-ITER: the solves over the fixed set (1 when the first
+    /// closed; 0 per unit and in the D2 fallback).
+    pub activation_rounds: usize,
+    /// Transfers outside the set counted by precise solves given up past
+    /// their bound (their D2 fallback cannot miss).
+    pub missed_abandoned: usize,
     /// Diagnostic-only export of the activation pass's seen body classifications.
     pub verification_bodies: Option<std::collections::BTreeMap<(String, u32, String), bool>>,
     /// Completed whole-program reach, or an incomplete conservative view
@@ -1165,9 +1171,15 @@ fn compute_act<'a>(
         Some(Some(given)) => given.over(&sorted),
         Some(None) => new_act(),
     };
+    // R-ACT-CLOSE-ITER: the rounds solved over a fixed set, and the misses
+    // of precise solves given up past their bound (the D2 fallback that
+    // replaces them generates every body: it cannot miss).
+    let mut rounds = 0usize;
+    let mut missed_abandoned = 0usize;
     let (mut g, gen_ms, t1, activation, checks, first_solve_ms, checks_ms) = loop {
         let activation = act.as_ref().map(|a| a.on.len());
         let again = act.clone();
+        rounds += act.as_ref().is_some_and(|a| a.fixed) as usize;
         let (mut g, mut gen_ms, mut t1) = generate(
             &sorted,
             cfg,
@@ -1179,7 +1191,8 @@ fn compute_act<'a>(
             t0,
         );
         crate::diagnostics::keysnap_plan(&mut g);
-        let activation = activation.map(|n| format!("active={n} functions={}", g.m.funcs.len()));
+        let activation =
+            activation.map(|n| format!("active={n} functions={} rounds={rounds}", g.m.funcs.len()));
         // The whole program: a hold met in generation or the solve restarts the
         // analysis with the realm held from the seed (`Model::restart_on_hold`).
         // Provenance runs (they trace the first hold) keep the one analysis.
@@ -1193,7 +1206,7 @@ fn compute_act<'a>(
                 cfg,
                 published,
                 view,
-                again,
+                again.clone(),
                 Hold::Seeded(why),
                 finite_fallback,
                 t2,
@@ -1218,8 +1231,48 @@ fn compute_act<'a>(
             g.m.solve();
         }
         let checks_ms = t1.elapsed().as_secs_f64() * 1000.0 - first_solve_ms;
+        // R-ACT-CLOSE-ITER: a solve over a fixed set that reached bodies the
+        // set left inactive solves again with them active, until it reaches
+        // none. Only keys in `seen` (the finite set of functions the
+        // activation pass classified) and not in `on` are missed, so each
+        // round adds at least one of finitely many keys: the rounds end. A
+        // solve past its bound is not repeated: the D2 fallback below
+        // replaces it. A miss after the last round (`missed`) still withholds
+        // every fact (R-ACT-CLOSED, below).
+        let missed = g.m.act.as_mut().map(|a| std::mem::take(&mut a.missed_keys));
+        if let (false, Some(keys), Some(mut next)) = (g.m.work_exceeded(), missed, again) {
+            // The negative control `activation:close-iter` stops after the
+            // first round (R-ACT-CLOSED alone).
+            let off = cfg
+                .sabotage
+                .as_deref()
+                .and_then(|s| s.strip_prefix("activation:"))
+                .is_some_and(|s| s.split('+').any(|p| p == "close-iter"));
+            if !keys.is_empty() && next.fixed && !off {
+                let n = keys.len();
+                next.on.extend(keys);
+                eprintln!(
+                    "perry: wpfacts: activation set not closed: the solve reached {n} bodies outside it; solving again with them active (round {}, {} active, {:.0} ms)",
+                    rounds + 1,
+                    next.on.len(),
+                    t0.elapsed().as_secs_f64() * 1000.0
+                );
+                drop(g);
+                act = Some(next);
+                continue;
+            }
+        }
         if !g.m.work_exceeded() {
             break (g, gen_ms, t1, activation, checks, first_solve_ms, checks_ms);
+        }
+        let missed = g.m.act.as_ref().map_or(0, |a| a.missed);
+        if missed > 0 {
+            // Its misses go with it: the fallback recomputes the set (D2,
+            // every body generated, an inactive one inert until it runs).
+            missed_abandoned += missed;
+            eprintln!(
+                "perry: wpfacts: the precise solve that reached {missed} transfers outside the activation set is past its bound; the finite fallback recomputes the set"
+            );
         }
         eprintln!(
             "perry: wpfacts precise solve past its bound: {} ({:.0} ms); regenerating in the finite fallback",
@@ -1807,6 +1860,7 @@ fn compute_act<'a>(
     // of this solve reached a body the activation pass left inactive (a miss
     // also aborted the facts above).
     let activation_missed = g.m.act.as_ref().map(|a| a.missed);
+    let activation_rounds = rounds;
     let body_reach = BodyReach {
         bodies,
         seen,
@@ -1849,6 +1903,8 @@ fn compute_act<'a>(
         activation,
         escaped_inactive,
         activation_missed,
+        activation_rounds,
+        missed_abandoned,
         body_reach,
         super_unrelinked,
         fnproto_bind_written,

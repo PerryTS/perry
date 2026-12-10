@@ -264,6 +264,12 @@ pub fn dump_text(pf: &ProgramFacts) -> String {
     if let Some(n) = pf.activation_missed {
         out.push_str(&format!("# activation-missed={n}\n"));
     }
+    if pf.activation_rounds > 1 || pf.missed_abandoned > 0 {
+        out.push_str(&format!(
+            "# activation-rounds={} missed-abandoned={}\n",
+            pf.activation_rounds, pf.missed_abandoned
+        ));
+    }
     out.push_str(&format!("# top_calls {}\n", s.top_calls));
     out.push_str(&format!(
         "# field_truthy rules {} removing {}\n",
