@@ -42,12 +42,17 @@ pub fn closure_is_key_deleted(ptr: usize, key: &str) -> bool {
 #[inline(never)]
 pub fn closure_has_own_dynamic_prop(ptr: usize, prop: &str) -> bool {
     // Presence is not a read: an unborn lazy constructor (no bag yet) owns its
-    // declared statics without a birth (`props::is_declared_static`). Every
-    // other closure answers through the one out-of-line own-value read.
+    // declared statics without a birth (`props::is_declared_static`; its
+    // birth installs each of them). Every other key and closure answers
+    // through the one out-of-line own-value read, which births.
     // One call per caller, as before the declared statics (it called the
     // out-of-line read): no inlined copy of the closure test per call site.
-    if ptr != 0 && is_closure_ptr(ptr) && unsafe { !super::props::has_store(ptr) } {
-        return unsafe { super::props::is_declared_static(ptr, prop.as_bytes()) };
+    if ptr != 0
+        && is_closure_ptr(ptr)
+        && unsafe { !super::props::has_store(ptr) }
+        && unsafe { super::props::is_declared_static(ptr, prop.as_bytes()) }
+    {
+        return true;
     }
     closure_get_own_dynamic_prop(ptr, prop).is_some()
 }

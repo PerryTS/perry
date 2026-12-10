@@ -200,6 +200,47 @@ pub(crate) struct RealmIntrinsics {
     /// runtime's own "the builtin namespace" questions read these. Same cell
     /// algebra as the entries.
     namespaces: [Cell<usize>; NAMESPACE_ENTRY_COUNT],
+    /// The realm's original global functions (`%parseFloat%`,
+    /// `%parseInt%`, ...), one per `GLOBAL_THIS_BUILTIN_FUNCTIONS` row,
+    /// recorded when the thread's realm binds them: a family born later
+    /// (`Number.parseFloat`) reads the intrinsic, never the writable
+    /// binding. Same cell algebra as the entries.
+    functions: [Cell<usize>; FUNCTION_ENTRY_COUNT],
+}
+
+/// How many global-function intrinsics a realm has.
+const FUNCTION_ENTRY_COUNT: usize = crate::object::GLOBAL_THIS_BUILTIN_FUNCTIONS.len();
+
+fn function_cell(name: &str) -> Option<&'static Cell<usize>> {
+    let index = crate::object::GLOBAL_THIS_BUILTIN_FUNCTIONS
+        .iter()
+        .position(|listed| *listed == name)?;
+    Some(&crate::state::state().realm_intrinsics.functions[index])
+}
+
+/// Record this realm's original global function `name` (its address).
+pub(crate) fn note_realm_function(name: &str, addr: usize) {
+    if let Some(cell) = function_cell(name) {
+        if addr != 0 && cell.get() == 0 {
+            cell.set(addr);
+        }
+    }
+}
+
+/// This realm's original global function `name` as a value, `undefined`
+/// before the realm binds it. Never reads the (writable) global binding.
+pub(crate) fn realm_function_value(name: &str) -> f64 {
+    let addr = match function_cell(name) {
+        Some(cell) => match cell.get() {
+            0 => 0,
+            addr => heal_prototype_addr(cell, addr),
+        },
+        None => 0,
+    };
+    if addr == 0 {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
+    }
+    crate::value::js_nanbox_pointer(addr as i64)
 }
 
 /// How many namespace intrinsics a realm has: one per global namespace row.
@@ -533,6 +574,9 @@ pub fn scan_prototype_addr_cache_roots_mut(visitor: &mut crate::gc::RuntimeRootV
     for cell in &crate::state::state().realm_intrinsics.namespaces {
         rewrite_prototype_addr_slot(cell, visitor);
     }
+    for cell in &crate::state::state().realm_intrinsics.functions {
+        rewrite_prototype_addr_slot(cell, visitor);
+    }
 }
 
 /// The per-cell half of [`scan_prototype_addr_cache_roots_mut`].
@@ -776,9 +820,31 @@ pub(crate) fn prime_prototype_addr_cache() {
     // Every constructor and its prototype already exists in this realm.
     // Capture all seven intrinsic identities before user code can replace a
     // global binding, including before its first primitive property read.
+    // A lazy family not born yet keeps its row unresolved: its birth notes
+    // it ([`note_prototype_addr_row`]); priming it here would birth it.
     for slot in 0..PROTOTYPE_ADDR_CACHE_COUNT {
-        if prototype_addrs()[slot].get() == usize::MAX {
+        if prototype_addrs()[slot].get() == usize::MAX
+            && (slot == OBJECT_PROTO_CACHE
+                || intrinsic_prototype_addr_if_bound(PROTOTYPE_ADDR_BUILTINS[slot]) != 0)
+        {
             bootstrap_prototype_addr(slot);
+        }
+    }
+}
+
+/// The family `identity` of this thread's realm was just born with
+/// prototype `addr`: memoize its row, if it has one, so the identity readers
+/// (`array_prototype_addr_if_resolved`) answer for it from now on.
+pub(crate) fn note_prototype_addr_row(
+    identity: crate::object::BuiltinConstructorIdentity,
+    addr: usize,
+) {
+    if addr == 0 {
+        return;
+    }
+    if let Some(slot) = PROTOTYPE_ADDR_BUILTINS.iter().position(|row| *row == identity) {
+        if prototype_addrs()[slot].get() == usize::MAX {
+            prototype_addrs()[slot].set(addr);
         }
     }
 }
