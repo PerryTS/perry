@@ -552,6 +552,10 @@ pub(in crate::gc) mod budgeted_test {
         /// (`baseline + band`), whatever arm owes it (v1).
         pub(in crate::gc) static GOAL_FROM_BAND_SABOTAGED: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
+        /// Sabotage: the park opens a budgeted full at `H = 0` (before
+        /// R-PARK-AT-THRESHOLD-IS-SYNC).
+        pub(in crate::gc) static PARK_AT_THRESHOLD_SYNC_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
         /// Sabotage: the safepoint runs its synchronous old-reclaim full again.
         pub(in crate::gc) static TRIG_OPEN_SABOTAGED: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
@@ -1163,7 +1167,9 @@ pub(in crate::gc) fn gc_idle_reclaim_try_start() -> bool {
 /// wake-checked slices, so the full that pays a dropped burst runs while the
 /// program sleeps instead of synchronously inside its next burst. The park is
 /// the outermost boundary: the cycle begins inside a `BurstBoundaryGuard`, so
-/// it pays the whole burst it finds dead. Returns the reason, when it opened.
+/// it pays the whole burst it finds dead. Returns the reason, when it opened
+/// the full or, at the owing arm's threshold, ran it synchronously
+/// (R-PARK-AT-THRESHOLD-IS-SYNC: no cycle is open then).
 pub(in crate::gc) fn gc_park_try_start_old_reclaim() -> Option<&'static str> {
     if gc_budgeted_cycle_active()
         || gc_budgeted_start_blocked()
@@ -1192,11 +1198,55 @@ pub(in crate::gc) fn gc_park_try_start_old_reclaim() -> Option<&'static str> {
     };
     let _boundary = super::allocation_pacing::BurstBoundaryGuard::enter();
     let headroom = owed.headroom;
+    if !park_opens_ahead(owed) {
+        return park_sync_full(why).then_some(why);
+    }
     let opened = open_old_reclaim_full(why, owed);
     if opened && super::super::telemetry::gc_log_enabled() {
         eprintln!("[gc-log] kind=park-open why={why} H={headroom}");
     }
     opened.then_some(why)
+}
+
+/// R-PARK-AT-THRESHOLD-IS-SYNC (TRIGFULL1): the park opens a budgeted full
+/// only ahead of the owing arm's threshold (`H > 0`), as the safepoint does.
+fn park_opens_ahead(owed: FullOwed) -> bool {
+    #[cfg(test)]
+    if budgeted_test::PARK_AT_THRESHOLD_SYNC_SABOTAGED.with(Cell::get) {
+        return true;
+    }
+    opens_ahead(owed)
+}
+
+/// R-PARK-AT-THRESHOLD-IS-SYNC (TRIGFULL1): an arm at its threshold (`H = 0`)
+/// at the park is paid there by main's synchronous full, the one the
+/// safepoint's OldReclaim arm runs at `H = 0`, not by a budgeted full the next
+/// safepoint would drain by its limit at once. A wake is handled as for main's
+/// idle full (`idle_compact::maybe_compact`): one already pending declines it
+/// (the arm stays owed for the next boundary); one arriving during it waits for
+/// its end, and the park then resumes (`park_hook`). Returns whether it ran.
+fn park_sync_full(why: &'static str) -> bool {
+    if crate::event_pump::main_thread_wake_pending() {
+        return false;
+    }
+    let started = Instant::now();
+    let _reentry = OldReclaimReentryGuard::enter();
+    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
+    GC_TRIGGER_BUMPED.with(|c| c.set(false));
+    super::diagnostic_hooks::note_reclaim_reason(why);
+    super::diagnostic_hooks::site_trigger_decision("park", "OldReclaim");
+    super::diagnostic_hooks::site_set_full_site("park_old_reclaim");
+    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
+        GcTriggerKind::OldGenBytes,
+    ))
+    .emit_after_current();
+    if super::super::telemetry::gc_log_enabled() {
+        eprintln!(
+            "[gc-log] kind=park-sync why={why} H=0 pause_us={}",
+            started.elapsed().as_micros()
+        );
+    }
+    true
 }
 
 /// R-TRIG-OPEN (TRIGFULL1, rows 1-3 of v2 §1a): at a precise safepoint where
