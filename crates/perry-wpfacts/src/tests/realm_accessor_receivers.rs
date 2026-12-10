@@ -32,6 +32,40 @@ fn a_second_getter_call_runs_its_own_receivers_getters() {
     )));
 }
 
+/// The realm getter installed as the getter of a symbol key: each read of
+/// the receiver calls it with the receiver token as `this` (no node), and its
+/// any-key load meets the accessor again. The solve converges.
+#[test]
+fn the_realm_getter_installed_under_a_symbol_converges() {
+    let src = "const g = ({} as any).__lookupGetter__('__proto__');
+        const o: any = {};
+        Object.defineProperty(o, Symbol.iterator, { get: g });
+        g.call(o);
+        console.log(o);";
+    let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    let cfg = FactsConfig {
+        budget_secs: Some(20),
+        ..Default::default()
+    };
+    let pf = compute(&[("t.ts".to_string(), &hir)], &cfg);
+    assert!(!pf.stats.aborted, "the solve hit its bound");
+}
+
+/// Two token receivers of such calls each run their own program getter.
+#[test]
+fn token_receivers_of_the_installed_realm_getter_each_run_their_getters() {
+    assert!(ran(&format!(
+        "const g = ({{}} as any).__lookupGetter__('__proto__');
+        const o1: any = {{}};
+        const o2: any = {GETTER};
+        Object.defineProperty(o1, Symbol.iterator, {{ get: g }});
+        Object.defineProperty(o2, Symbol.iterator, {{ get: g }});
+        o1[Symbol.iterator];
+        o2[Symbol.iterator];"
+    )));
+}
+
 const SETTER: &str = "const s = ({} as any).__lookupSetter__('__proto__');
         class P { v = 'str'; }
         const p = new P();

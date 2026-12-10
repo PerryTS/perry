@@ -99,15 +99,16 @@ pub(crate) fn realm_accessor_run(
     // The read meets a `__proto__` getter again (any key may name it), whose
     // call reads again: the repeat names the same `this` node and receiver,
     // and its result reaches nothing.
-    // A call with no `this` node is its own run: its receivers are tokens.
+    // A call whose `this` is a token (no node) is keyed by that token.
     let this_node = match c.this {
         ThisArg::Node(t) => Some(t),
         _ => None,
     };
-    let own_call = this_node.is_none().then_some(call);
-    if m.realm_accessor_done
-        .insert((None, this_node, recv, own_call))
-    {
+    let recv = recv.or(match c.this {
+        ThisArg::Tok(t) => Some(t),
+        _ => None,
+    });
+    if m.realm_accessor_done.insert((None, this_node, recv)) {
         let got = m.node_l("realm-accessor-get");
         m.cons(
             n,
@@ -128,10 +129,7 @@ pub(crate) fn realm_accessor_run(
         // minting a call and a store without end.
         let src = match (c.arg(0), c.spread.is_empty()) {
             (Some(&a), true) => {
-                if !m
-                    .realm_accessor_done
-                    .insert((Some(a), this_node, recv, own_call))
-                {
+                if !m.realm_accessor_done.insert((Some(a), this_node, recv)) {
                     return Some(n);
                 }
                 a
