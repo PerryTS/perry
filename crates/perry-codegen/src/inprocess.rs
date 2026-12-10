@@ -74,6 +74,48 @@ pub(crate) fn statepoint_rewritten_ir(
 }
 
 #[cfg(test)]
+thread_local! {
+    /// The module as the statepoint rewrite left it, when a test asked
+    /// ([`rewritten_ir_for_tests`]).
+    static REWRITTEN: std::cell::RefCell<Option<Option<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn capture_rewritten(module: &inkwell::module::Module<'_>) {
+    REWRITTEN.with(|c| {
+        if let Some(slot) = c.borrow_mut().as_mut() {
+            *slot = Some(module.print_to_string().to_string());
+        }
+    });
+}
+
+/// Test seam: run the production pipeline (`optimize_and_emit`, native roots,
+/// `opt_flag`) over `ll_text` and return the module as the statepoint rewrite
+/// left it (root boxes lowered), before Perry's post-rewrite edits and the
+/// backend.
+#[cfg(test)]
+pub(crate) fn rewritten_ir_for_tests(
+    ll_text: &str,
+    effective_target: &str,
+    opt_flag: &str,
+) -> Result<String> {
+    global_init(&[]);
+    let context = Context::create();
+    let module = parse_ir_text(&context, ll_text, "rewritten_ir")?;
+    REWRITTEN.with(|c| *c.borrow_mut() = Some(None));
+    let emitted = optimize_and_emit_module(
+        &module,
+        effective_target,
+        &[opt_flag.to_string(), "-S".to_string()],
+        true,
+    );
+    let captured = REWRITTEN.with(|c| c.borrow_mut().take()).flatten();
+    emitted?;
+    captured.ok_or_else(|| anyhow!("the pipeline ran no statepoint rewrite"))
+}
+
+#[cfg(test)]
 pub(crate) fn statepoint_rewritten_ir_with_passes(
     ll_text: &str,
     effective_target: &str,

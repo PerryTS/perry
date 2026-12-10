@@ -217,6 +217,8 @@ pub(super) fn optimize_and_emit(
         // is left (an `invoke`) is reported: an error in debug builds, a
         // warning in release (`function::check_root_boxes_left`).
         crate::function::check_root_boxes_left(&super::root_box::lower(module))?;
+        #[cfg(test)]
+        super::capture_rewritten(module);
         if let Some(stats) = stats.as_deref_mut() {
             stats.rewrite_secs = rewrite_started.elapsed().as_secs_f64();
             let (_, total, widest) = module_instruction_census(module);
