@@ -193,6 +193,10 @@ pub(crate) struct RealmIntrinsics {
     /// %Array.prototype.values% (slot 2 of every arguments object), noted
     /// when Array.prototype installs it.
     array_values: Cell<usize>,
+    /// %Array.prototype.toString%: made by whichever of Array's birth and
+    /// `%TypedArray%.prototype`'s build comes first, since the latter owns
+    /// the same function object (ECMA-262 §23.2.3.33) before Array is born.
+    array_to_string: Cell<usize>,
     /// The realm's original namespace objects (`%Temporal%`,
     /// `%WebAssembly%`, …), one per `GLOBAL_THIS_BUILTIN_NAMESPACES` row,
     /// recorded once when the realm binds `globalThis.<Name>`. A later
@@ -324,6 +328,27 @@ pub(crate) fn note_realm_array_values(addr: usize) {
         .realm_intrinsics
         .array_values
         .set(addr);
+}
+
+/// This thread realm's %Array.prototype.toString%, 0 before either owner
+/// has made it.
+pub(crate) fn realm_array_to_string_addr() -> usize {
+    let cell = &crate::state::state().realm_intrinsics.array_to_string;
+    match cell.get() {
+        0 => 0,
+        addr => heal_prototype_addr(cell, addr),
+    }
+}
+
+/// Record this realm's %Array.prototype.toString%: a birth of the thread's
+/// realm only, as [`note_realm_array_values`].
+pub(crate) fn note_realm_array_to_string(addr: usize) {
+    if birth_writes_thread_entries() {
+        crate::state::state()
+            .realm_intrinsics
+            .array_to_string
+            .set(addr);
+    }
 }
 
 /// This realm's restricted-`callee` accessor pair, 0 before the first strict
@@ -669,6 +694,10 @@ pub fn scan_prototype_addr_cache_roots_mut(visitor: &mut crate::gc::RuntimeRootV
     );
     rewrite_prototype_addr_slot(
         &crate::state::state().realm_intrinsics.array_values,
+        visitor,
+    );
+    rewrite_prototype_addr_slot(
+        &crate::state::state().realm_intrinsics.array_to_string,
         visitor,
     );
     for cell in &crate::state::state().realm_intrinsics.namespaces {
