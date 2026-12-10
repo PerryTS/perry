@@ -14,6 +14,7 @@ mod shift_queue;
 mod splice_unshift;
 mod survival_and_malloc;
 mod verify_malloc_borrow;
+mod verify_mark_old_child;
 mod verify_parent_context;
 mod weak_holder_registry;
 mod weak_semantics;

@@ -766,6 +766,22 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
     }
 }
 
+/// Does a copied minor free `child` when it ends the cycle unmarked?
+///
+/// Every space the cycle classifies but old: an unmarked nursery object is
+/// left behind in from-space, a young large or malloc one is swept, and
+/// longlived objects are marked like them (`mark_classified`). An old object
+/// is never marked or freed by a minor, only by a full cycle, so a survivor
+/// naming an unmarked old object names a live one. The mark verifier asks
+/// this, with the cycle's own classification, which unmarked children are
+/// about to be freed.
+pub(super) fn copied_minor_reclaims(ptrs: &CopyingPointerSet, child: usize) -> bool {
+    !matches!(
+        ptrs.classify(child).map(|ptr| ptr.kind),
+        Some(CopyingPointerKind::Old)
+    )
+}
+
 /// Clear `GC_FLAG_MARKED` across a header list, prefetching ahead.
 unsafe fn clear_marks_in(headers: &[*mut GcHeader]) {
     for (i, &header) in headers.iter().enumerate() {
@@ -1824,7 +1840,9 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     // being swept. Non-fatal; logs parent/child obj_types.
     if DIAGNOSTICS && crate::gc::gc_verify_mark_enabled() {
         if DIAGNOSTICS {
-            super::verify::verify_marked_heap_report_nonfatal("copying-minor")
+            super::verify::verify_marked_heap_report_nonfatal("copying-minor", |child| {
+                copied_minor_reclaims(&collector.heap.ptrs, child)
+            })
         };
         #[cfg(any(test, perry_check_contracts))]
         if DIAGNOSTICS {
