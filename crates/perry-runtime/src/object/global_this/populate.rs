@@ -99,9 +99,41 @@ mod two_phase_tests;
 pub(crate) fn populate_global_this_builtins(singleton_at_entry: *mut ObjectHeader) {
     // Every install below is a builtin definition, which arms the own-override
     // guard only on a Map, Set or Date owner (#10697).
-    super::super::own_override::as_builtin_definition(|| {
-        populate_global_this_builtins_inner(singleton_at_entry)
-    })
+    populate_trapped(|| populate_global_this_builtins_inner(singleton_at_entry))
+}
+
+/// Run one population pass under a trap, as a lazy birth runs
+/// (`birth_lazy_family`). A population runs no program code, so nothing is
+/// expected to throw inside one, but the JS throw transport runs no Rust
+/// cleanups: a throw out of a `vm` realm's eager births would leave the
+/// no-move window open (GC suppressed for the rest of the thread), the
+/// builtin-definition flag set (the own-override guard would stop arming for
+/// user installs) and the foreign-realm birth flag set. Here those guards
+/// are opened outside the trap, so they close normally (the pass's own are
+/// nested in them); the value is rooted across the collection the window
+/// owes and thrown on.
+#[inline(always)]
+fn populate_trapped(populate: impl FnOnce()) {
+    let thrown = crate::gc::RuntimeHandleScope::new();
+    let value = thrown.root_nanbox_f64(f64::from_bits(crate::value::TAG_UNDEFINED));
+    let threw = {
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let _realm = crate::array::RealmBirthScope::keep();
+        super::super::own_override::as_builtin_definition(
+            || match crate::exception::catch_js_throw(populate) {
+                Ok(()) => false,
+                Err(v) => {
+                    value.set_nanbox_f64(v);
+                    true
+                }
+            },
+        )
+    };
+    if threw {
+        crate::exception::rethrow_caught(crate::exception::throw_leaf::Caught::mint(
+            value.get_nanbox_f64(),
+        ));
+    }
 }
 
 /// Phase A alone: the rows of `perry_abi::realm_phase` phase B does not bind.
@@ -112,9 +144,7 @@ pub(crate) fn populate_global_this_builtins(singleton_at_entry: *mut ObjectHeade
 )]
 #[inline(never)]
 pub(crate) fn populate_realm_core(singleton_at_entry: *mut ObjectHeader) {
-    super::super::own_override::as_builtin_definition(|| {
-        populate_realm_phase(singleton_at_entry, RealmPhases::Core)
-    })
+    populate_trapped(|| populate_realm_phase(singleton_at_entry, RealmPhases::Core))
 }
 
 /// Phase B alone, on a realm global phase A populated: the rows it left
@@ -129,9 +159,7 @@ pub(crate) fn populate_realm_core(singleton_at_entry: *mut ObjectHeader) {
 #[cold]
 #[inline(never)]
 pub(crate) fn populate_realm_rest(singleton_at_entry: *mut ObjectHeader) {
-    super::super::own_override::as_builtin_definition(|| {
-        populate_realm_phase(singleton_at_entry, RealmPhases::Rest)
-    })
+    populate_trapped(|| populate_realm_phase(singleton_at_entry, RealmPhases::Rest))
 }
 
 /// Which phase(s) of the population one pass over the rows runs.
@@ -1099,12 +1127,7 @@ fn birth_family(
     // Tests: throw out of this family's birth here, with the constructor's
     // statics installed and nothing published (`lazy_family_tests`).
     #[cfg(test)]
-    if UNWIND_IN_BIRTH_FOR_TEST.with(|c| c.get()) == declaration.identity as u8
-        && declaration.identity as u8 != 0
-    {
-        UNWIND_IN_BIRTH_FOR_TEST.with(|c| c.set(0));
-        crate::exception::test_throw(1.5);
-    }
+    unwind_in_birth_for_test(declaration, false);
     let ctor_value = crate::value::js_nanbox_pointer(closure_ptr as i64);
     // #4533: `Object.getPrototypeOf(TypeError) === Error`. The constructor's
     // `[[Prototype]]` is `Error` itself (not `Function.prototype`).
@@ -1381,6 +1404,9 @@ fn birth_family(
     if !thread_realm {
         return ctor_value;
     }
+    // Tests: throw out of the birth at its last step before publication.
+    #[cfg(test)]
+    unwind_in_birth_for_test(declaration, true);
     crate::array::note_realm_intrinsic(
         declaration.identity,
         proto_obj as usize,
@@ -1407,6 +1433,43 @@ std::thread_local! {
     /// `birth_family` before anything is published.
     pub(super) static UNWIND_IN_BIRTH_FOR_TEST: std::cell::Cell<u8> =
         const { std::cell::Cell::new(0) };
+    /// Tests: that birth throws at its last step before publication
+    /// (`note_realm_intrinsic`) instead of after the constructor's statics.
+    pub(super) static UNWIND_LATE_FOR_TEST: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+    /// Tests: that birth throws a young object `{ tag: 42 }` instead of 1.5,
+    /// and a moving minor runs where the closing window's owed collection
+    /// runs, before the value is thrown on.
+    pub(super) static UNWIND_THROWS_OBJECT_FOR_TEST: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+    /// Tests: the bits of the object that birth threw.
+    pub(super) static UNWIND_THROWN_BITS_FOR_TEST: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// Tests: throw out of `declaration`'s birth at the `late` or the early point
+/// when [`UNWIND_IN_BIRTH_FOR_TEST`] names it.
+#[cfg(test)]
+fn unwind_in_birth_for_test(declaration: &BuiltinConstructorDeclaration, late: bool) {
+    let id = declaration.identity as u8;
+    if id == 0
+        || UNWIND_IN_BIRTH_FOR_TEST.with(|c| c.get()) != id
+        || UNWIND_LATE_FOR_TEST.with(|c| c.get()) != late
+    {
+        return;
+    }
+    UNWIND_IN_BIRTH_FOR_TEST.with(|c| c.set(0));
+    UNWIND_LATE_FOR_TEST.with(|c| c.set(false));
+    if UNWIND_THROWS_OBJECT_FOR_TEST.with(|c| c.get()) {
+        // Inside the birth's no-move window: nothing moves until it closes.
+        let obj = crate::object::js_object_alloc(0, 1);
+        let key = crate::string::js_string_from_bytes(b"tag".as_ptr(), 3);
+        crate::object::js_object_set_field_by_name(obj, key, 42.0);
+        let value = crate::value::js_nanbox_pointer(obj as i64);
+        UNWIND_THROWN_BITS_FOR_TEST.with(|c| c.set(value.to_bits()));
+        crate::exception::test_throw(value);
+    }
+    crate::exception::test_throw(1.5);
 }
 
 /// Birth the `lazy` family `identity` (`BuiltinConstructorDeclaration::lazy`)
@@ -1440,6 +1503,11 @@ pub(crate) fn birth_lazy_family(identity: crate::object::BuiltinConstructorIdent
     if birth_lazy_family_trapped(identity, declaration, ctor, bit, &|v| {
         value.set_nanbox_f64(v)
     }) {
+        // Tests: the collection the closed window owes, made a moving minor.
+        #[cfg(test)]
+        if UNWIND_THROWS_OBJECT_FOR_TEST.with(|c| c.replace(false)) {
+            let _ = crate::gc::gc_collect_minor();
+        }
         crate::exception::rethrow_caught(crate::exception::throw_leaf::Caught::mint(
             value.get_nanbox_f64(),
         ));
@@ -1462,7 +1530,7 @@ fn birth_lazy_family_trapped(
     let _no_move = crate::gc::GcSuppressScope::new();
     // The same work whichever init asks first: the runtime's (SNAP §2.10.20).
     let _realm = crate::snap_census::realm_build();
-    let mut birthing = Birthing::enter(identity, bit);
+    let mut birthing = Birthing::enter(identity, declaration, bit);
     let global =
         (fetch_globals::realm_core().to_bits() & crate::value::POINTER_MASK) as *mut ObjectHeader;
     let mut state = FamilyBirthState::of_bound_realm();
@@ -1477,33 +1545,36 @@ fn birth_lazy_family_trapped(
                 &|| global,
                 &mut state,
             );
+            // The rest of a complete birth, once (R-BIRTH-COMPLETE): the
+            // family's memo row, `%TypedArray%.prototype.toString` (Array's),
+            // the seal and the agent slot. Nothing after setup walks all
+            // families. Inside the trap: none of these is expected to throw,
+            // but a throw here closes every guard as one out of
+            // `birth_family` does, and the family, published, stays born.
+            let proto = crate::array::intrinsic_prototype_addr_if_bound(identity);
+            crate::array::note_prototype_addr_row(identity, proto);
+            if declaration.name == "Array" {
+                alias_typed_array_proto_to_string(global);
+            }
+            if declaration.name == "Number" {
+                alias_number_statics_at_birth();
+            }
+            if declaration.realm_seals_prototype {
+                crate::object::builtin_proto::seal_realm_family_of(declaration);
+            }
+            if declaration.realm_seals_namespace {
+                // Its constructor is a builtin namespace (`Array`, `Number`,
+                // ...): the member holder its birth filled is sealed with it.
+                super::super::builtin_namespace::seal_namespace_value(
+                    declaration.name,
+                    crate::value::js_nanbox_pointer(ctor as i64).to_bits(),
+                );
+            }
         })
     });
     if let Err(value) = born {
         thrown(value);
         return true;
-    }
-    // The rest of a complete birth, once (R-BIRTH-COMPLETE): the family's
-    // memo row, `%TypedArray%.prototype.toString` (Array's), the seal and the
-    // agent slot. Nothing after setup walks all families.
-    let proto = crate::array::intrinsic_prototype_addr_if_bound(identity);
-    crate::array::note_prototype_addr_row(identity, proto);
-    if declaration.name == "Array" {
-        alias_typed_array_proto_to_string(global);
-    }
-    if declaration.name == "Number" {
-        super::super::own_override::as_builtin_definition(alias_number_statics_at_birth);
-    }
-    if declaration.realm_seals_prototype {
-        crate::object::builtin_proto::seal_realm_family_of(declaration);
-    }
-    if declaration.realm_seals_namespace {
-        // Its constructor is a builtin namespace (`Array`, `Number`, ...):
-        // the member holder its birth filled is sealed with it.
-        super::super::builtin_namespace::seal_namespace_value(
-            declaration.name,
-            crate::value::js_nanbox_pointer(ctor as i64).to_bits(),
-        );
     }
     birthing.completed = true;
     false
@@ -1514,7 +1585,8 @@ fn birth_lazy_family_trapped(
 /// lands in [`birth_lazy_family_trapped`], or a panic in a build that
 /// unwinds) does not leave the family reading prototype 0 forever:
 /// the bit clears, and what the birth noted before it published the
-/// prototype is forgotten ([`crate::array::forget_unpublished_birth`]), so
+/// prototype is forgotten ([`crate::array::forget_unpublished_birth`]: its
+/// declared layout, Array's values, the identity words it named first), so
 /// the next ask births the family again. That birth re-installs the
 /// constructor's own properties over the half-installed bag: each builtin
 /// define replaces the value of a key already present in place (the order
@@ -1525,15 +1597,34 @@ struct Birthing {
     identity: crate::object::BuiltinConstructorIdentity,
     bit: u128,
     completed: bool,
+    /// The family's reserved serials (`prototype_serial`, `named_serial`)
+    /// whose identity word was unwritten when the birth began, 0 for none:
+    /// the words this birth names first (`name_first_realm_prototype`). An
+    /// unwound birth unwrites them, so the next birth names its own
+    /// prototype; a word another realm wrote first is left alone.
+    unwritten_serials: [u64; 2],
 }
 
 impl Birthing {
-    fn enter(identity: crate::object::BuiltinConstructorIdentity, bit: u128) -> Self {
+    fn enter(
+        identity: crate::object::BuiltinConstructorIdentity,
+        declaration: &BuiltinConstructorDeclaration,
+        bit: u128,
+    ) -> Self {
+        let unwritten = |serial: Option<u64>| {
+            serial
+                .filter(|&serial| crate::object::shapes::identity_prototype_word(serial) == 0)
+                .unwrap_or(0)
+        };
         BIRTHING.with(|c| c.set(c.get() | bit));
         Birthing {
             identity,
             bit,
             completed: false,
+            unwritten_serials: [
+                unwritten(declaration.prototype_serial),
+                unwritten(declaration.named_serial),
+            ],
         }
     }
 }
@@ -1542,7 +1633,7 @@ impl Drop for Birthing {
     fn drop(&mut self) {
         BIRTHING.with(|c| c.set(c.get() & !self.bit));
         if !self.completed {
-            crate::array::forget_unpublished_birth(self.identity);
+            crate::array::forget_unpublished_birth(self.identity, &self.unwritten_serials);
         }
     }
 }

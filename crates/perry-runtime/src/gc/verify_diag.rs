@@ -25,6 +25,12 @@ crate::perry_thread_local! {
     static LAST_VERIFY_BUDGETED_COMPLETIONS: Cell<u64> = const { Cell::new(0) };
 }
 
+/// Tests: how many evacuation-verify cycles this thread ran.
+#[cfg(test)]
+pub(crate) fn evacuation_verify_cycles_for_test() -> u64 {
+    VERIFY_MINOR_ORDINAL.with(Cell::get)
+}
+
 pub(super) fn begin_evacuation_verify_cycle(
     trigger: GcTriggerKind,
     dirty_snapshot: Option<&RememberedDirtySnapshot>,

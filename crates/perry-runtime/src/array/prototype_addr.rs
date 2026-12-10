@@ -402,6 +402,14 @@ impl RealmBirthScope {
             outer: FOREIGN_REALM_BIRTH.with(|c| c.replace(!thread_realm)),
         }
     }
+
+    /// Keep the current realm: restore it when this drops, whatever the
+    /// births inside set (a trapped population's guard).
+    pub(crate) fn keep() -> Self {
+        RealmBirthScope {
+            outer: FOREIGN_REALM_BIRTH.with(Cell::get),
+        }
+    }
 }
 
 impl Drop for RealmBirthScope {
@@ -413,7 +421,7 @@ impl Drop for RealmBirthScope {
 /// Does the family birth running on this thread (if any) write the thread's
 /// entries? True outside every birth.
 #[inline]
-fn birth_writes_thread_entries() -> bool {
+pub(crate) fn birth_writes_thread_entries() -> bool {
     !FOREIGN_REALM_BIRTH.with(Cell::get)
 }
 
@@ -443,18 +451,43 @@ pub(crate) fn note_realm_instance_layout(
 }
 
 /// The thread's birth of `identity` unwound before it published the
-/// family's prototype: forget what it noted on the way (its declared
-/// instance layout, Array's %Array.prototype.values%), so the next ask
+/// family's prototype: forget what it noted on the way, so the next ask
 /// births the family whole and nothing names the abandoned prototype. A
 /// published family keeps everything.
-pub(crate) fn forget_unpublished_birth(identity: crate::object::BuiltinConstructorIdentity) {
+///
+/// - Its declared instance layout: the entry's word, and the external
+///   carrier mark that kept the layout's descriptor alive (a full trace now
+///   retires it; no receiver carries it).
+/// - Array's %Array.prototype.values%.
+/// - The identity words of `unwritten_serials` (0 = none), the family's
+///   reserved serials whose word was unwritten when the birth began: the
+///   birth named the abandoned prototype (Array's: its holder of named
+///   properties) there first, and a written word is never named again
+///   (`name_first_realm_prototype`). Zeroing one is a plain store of a
+///   non-pointer: the word is a root only while it names an object (the
+///   young log skips it, a full trace reaches it through carriers only),
+///   and no receiver of the abandoned prototype survives the unwind.
+pub(crate) fn forget_unpublished_birth(
+    identity: crate::object::BuiltinConstructorIdentity,
+    unwritten_serials: &[u64],
+) {
     let entry = intrinsic_entry(identity);
     if entry.prototype.get() != 0 {
         return;
     }
-    entry.instance_layout.set(0);
+    let layout = entry.instance_layout.get();
+    if layout != 0 {
+        entry.instance_layout.set(0);
+        // SAFETY: an id this agent's shape table minted.
+        unsafe { crate::object::shapes::release_external_carrier_of_word(layout) };
+    }
     if identity == crate::object::BuiltinConstructorIdentity::Array {
         crate::state::state().realm_intrinsics.array_values.set(0);
+    }
+    for &serial in unwritten_serials {
+        if serial != 0 && crate::object::shapes::identity_prototype_word(serial) != 0 {
+            crate::object::shapes::write_identity_word(serial, 0);
+        }
     }
 }
 
