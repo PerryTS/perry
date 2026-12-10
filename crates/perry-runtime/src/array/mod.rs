@@ -189,6 +189,7 @@ pub use self::flat_clone::{
     js_arraylike_flat,
 };
 pub(crate) use self::forwarding::clean_owned_arr_ptr;
+pub use self::forwarding::js_array_forwarded_head;
 pub(crate) use self::forwarding::{
     array_growth_epoch, array_identity_token, arrays_share_identity, is_array_value_bits,
 };

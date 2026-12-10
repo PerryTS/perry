@@ -250,6 +250,9 @@ const NON_COLLECTING: &[&str] = &[
     "js_array_note_numeric_write_value",
     "js_array_declare_all_pointer_elements",
     "js_array_live_head",
+    // R-HEAL-HOLDER's resolver: forwarding only, never a lazy-array
+    // materialization (array/forwarding.rs).
+    "js_array_forwarded_head",
     // #11522: only the leaf fast lane. `js_array_length` itself runs Proxy
     // traps, getters and `valueOf`, so it must reload roots like any call.
     "js_array_length_leaf",
