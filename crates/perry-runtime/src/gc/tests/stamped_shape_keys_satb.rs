@@ -47,11 +47,30 @@ unsafe fn alloc_unreferenced_keys_array() -> *mut crate::array::ArrayHeader {
 #[test]
 fn a_shape_stamped_onto_a_traced_receiver_keeps_its_keys_array_through_the_sweep() {
     std::thread::spawn(|| unsafe {
+        // Copying nursery: the keys array is promoted with minors before the
+        // receiver is born.
+        let _copying = CopyingNurseryTestGuard::new(1);
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
         let _scan = ConservativeScanDisabledGuard::new();
         reset_global_roots();
         let _roots = ShadowAndGlobalRootResetGuard;
         shapes::test_clear_shape_table();
+
+        // The keys array exists before the snapshot and is named by nothing
+        // the mark can reach: no root, no carrier, no cache. It is old: the
+        // young space is outside the budgeted full (R-YOUNG-OUT), so a young
+        // keys array reads live to the whole cycle and is never the sweep's
+        // subject. It is promoted first, so the receiver below stays young.
+        let keys_root = Box::into_raw(Box::new(ptr_bits(alloc_unreferenced_keys_array() as usize)));
+        js_gc_register_global_root(keys_root as i64);
+        promote_young_space_for_tests();
+        let keys = (*keys_root & POINTER_MASK) as *mut crate::array::ArrayHeader;
+        // Only the stamp may name the keys array: empty the promotion root.
+        *keys_root = NUMBER;
+        assert!(
+            !crate::arena::pointer_in_nursery(keys as usize),
+            "premise: the keys array is old"
+        );
 
         // A young receiver that is the first root, so the mark traces it
         // first, and a long old chain behind it that keeps the cycle marking
@@ -71,10 +90,6 @@ fn a_shape_stamped_onto_a_traced_receiver_keeps_its_keys_array_through_the_sweep
         }
         let chain_root = Box::into_raw(Box::new(next));
         js_gc_register_global_root(chain_root as i64);
-
-        // The keys array exists before the snapshot and is named by nothing
-        // the mark can reach: no root, no carrier, no cache.
-        let keys = alloc_unreferenced_keys_array();
 
         let mut state = GcCycleState::new_full(trace_snapshot());
         state.set_progress_kind(GcProgressKind::NormalIncremental);
@@ -124,6 +139,7 @@ fn a_shape_stamped_onto_a_traced_receiver_keeps_its_keys_array_through_the_sweep
 
         drop(Box::from_raw(receiver_root));
         drop(Box::from_raw(chain_root));
+        drop(Box::from_raw(keys_root));
         shapes::test_clear_shape_table();
     })
     .join()
