@@ -322,7 +322,7 @@ fn witness(
         key_floor: call_floor.unwrap_or(base.rep.floor),
         below_length: false,
         number: base.rep.elem != FactsElemRep::Boxed,
-        receiver: super::proven_array::Receiver::Field,
+        receiver: super::proven_array::Receiver::Field(None),
         bounded: None,
         kept: None,
     };

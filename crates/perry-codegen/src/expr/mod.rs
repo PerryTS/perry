@@ -3447,6 +3447,7 @@ mod hit_path_tests;
 pub(crate) mod index_get;
 pub(crate) use index_get::guarded_array::emit_spread_stack_admission;
 pub(crate) mod booleans;
+pub(crate) mod heal_holder;
 pub(crate) mod held_len;
 #[cfg(test)]
 mod index_get_claim_tests;

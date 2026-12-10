@@ -460,6 +460,11 @@ const COLD_ARM_HELPERS: &[&str] = &[
     "js_array_note_numeric_write_value",
     "js_gc_loop_safepoint",
     "perry_array_read_cold_shared",
+    // The forwarded-stub resolver: every call sits behind a header's
+    // forwarded-bit test (the field-base, collection and heal arms,
+    // R-HEAL-HOLDER) or in check mode's field-base witness: a grown Array
+    // resolves once per holder, never on the live path.
+    "js_array_live_head",
 ];
 
 /// `PERRY_COLD_PATHS` (default on): cold arms are stated to LLVM where the

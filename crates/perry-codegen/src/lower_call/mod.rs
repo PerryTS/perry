@@ -272,7 +272,13 @@ pub(crate) fn lower_call_args_rooted<'a>(
         // call collect?", which for a plain direct call is the arguments that
         // follow it.
         let collects = crate::rooting::any_operand_may_collect(ctx, args[i + 1..].iter());
-        group.lower(ctx, arg, collects)?;
+        // R-HEAL-ARG: a holder of a moved Array passes the live head and
+        // keeps it (`heal_holder::heal_argument`). The value is the same
+        // Array, and an argument expression is never re-lowered (only a
+        // string literal is reloadable).
+        let value = crate::expr::lower_expr(ctx, arg)?;
+        let value = crate::expr::heal_holder::heal_argument(ctx, arg, &value)?;
+        group.adopt(ctx, arg, &value, collects);
     }
     let values = group.reread_all(ctx)?;
     Ok((values, group))
