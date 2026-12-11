@@ -56,13 +56,28 @@ pub(super) struct RequireSites {
     pub(super) destructured_calls: Vec<(usize, usize)>,
 }
 
+/// The name `analyze` parses under: a CommonJS script, in TypeScript syntax
+/// when the module is TypeScript (`x as const` is not JavaScript).
+fn analysis_filename(path: &std::path::Path) -> &'static str {
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    match extension.as_deref() {
+        Some("ts" | "mts" | "cts") => "requires.cts",
+        Some("tsx") => "requires.tsx",
+        _ => "requires.cjs",
+    }
+}
+
 fn analyze(
     source: &str,
     path: &std::path::Path,
     messages: &mut Vec<String>,
     computed_require_warnings: Option<&mut Vec<String>>,
 ) -> RequireSites {
-    let Ok(module) = perry_parser::parse_typescript_with_warnings(source, "requires.cjs", messages)
+    let Ok(module) =
+        perry_parser::parse_typescript_with_warnings(source, analysis_filename(path), messages)
     else {
         return RequireSites {
             deferred: super::extract_requires::function_local_specs(source),
@@ -368,6 +383,21 @@ impl Visit for Requires {
 mod tests {
     use super::deferred_require_specs;
     use swc_ecma_visit::VisitWith;
+
+    #[test]
+    fn typescript_modules_are_analyzed_as_typescript() {
+        let source = "const o = { a: \"x\" } as const;\nconst fs = require(\"fs\");\n";
+        let mut messages = Vec::new();
+        let sites = super::deferred_require_specs_for_path(
+            source,
+            std::path::Path::new("/app/main.ts"),
+            &mut messages,
+            None,
+        );
+        assert!(messages.is_empty(), "{messages:?}");
+        assert_eq!(sites.calls.len(), 1);
+        assert_eq!(sites.calls[0].2, "fs");
+    }
 
     #[test]
     fn literal_only_modules_skip_scoped_diagnostic_analysis() {
