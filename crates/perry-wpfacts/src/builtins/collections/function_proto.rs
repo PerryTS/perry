@@ -154,6 +154,7 @@ impl Model {
                 shape: 0,
                 enumerable: false,
                 kept: false,
+                conv: false,
                 region: self.thrown,
             },
         );
@@ -505,6 +506,7 @@ pub(in crate::builtins) fn function_method(
                                 shape: 0,
                                 enumerable: false,
                                 kept: false,
+                                conv: false,
                                 region: m.thrown,
                             },
                         );

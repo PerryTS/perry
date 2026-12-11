@@ -22,6 +22,20 @@ pub(super) fn object_proto_method_value(m: &mut Model, a: Atom, dst: NodeId) {
     m.add_tok(dst, f);
 }
 
+/// Rule R-B1-CONV: `v`, found by ToPrimitive on an ArrayBuffer, keeps
+/// nothing of it: the realm's `Object.prototype.valueOf` or `toString`
+/// (what `object_proto_method_value` puts there), or a primitive's
+/// marker (an absent `@@toPrimitive`). ⊤, markers and every other
+/// callable may observe the buffer.
+pub(crate) fn to_prim_native(m: &Model, v: Tok) -> bool {
+    let TokKind::BuiltinFn(n) = m.toks[v as usize] else {
+        return false;
+    };
+    ["valueOf", "toString"]
+        .iter()
+        .any(|k| member_native(m, Family::Object, None, k) == Some(n))
+}
+
 /// `tok_load` of prototype `q` on the chain of `of` (`Cons::ChainUnion`).
 /// `ObjectProto` collapses the builtin prototypes; where `of`'s kind put it
 /// there it is one of them (`seed_family`), and the members it reads under

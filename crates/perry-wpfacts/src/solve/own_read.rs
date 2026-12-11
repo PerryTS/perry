@@ -1149,6 +1149,7 @@ impl Model {
                     shape,
                     enumerable,
                     kept: false,
+                    conv: false,
                     region,
                 },
             );

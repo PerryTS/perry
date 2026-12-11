@@ -1681,6 +1681,45 @@ fn global_own_declared(n: &str) -> bool {
     members::realm_entry("%Global%").is_some_and(|e| e.own.iter().any(|p| !p.symbol && p.key == n))
 }
 
+/// Rule R-B1-CONV: view `t`'s viewed buffer reached a converted read. The
+/// operator runs ToPrimitive on it (7.1.1): GetMethod(@@toPrimitive), then
+/// OrdinaryToPrimitive's `valueOf` and `toString` (7.1.1.1), each with
+/// `this` = the buffer. %ArrayBuffer.prototype% defines none of them, and
+/// the realm's %Object.prototype.valueOf% / `toString` (20.1.3.7, 20.1.3.6)
+/// neither keep, transfer, detach nor wrap it, so the buffer is observed
+/// exactly when the lookup finds anything else (`Cons::ConvBufferWatch`):
+/// then `t` is B1, as on a plain `.buffer` read. Once per view; monotone:
+/// a method or getter installed later marks it then.
+fn conv_buffer_watch(m: &mut Model, t: Tok) {
+    let vb = super::viewed_buffer(m, t);
+    if !m.idx_done.insert((vb, t, vb, IDX_CONV_BUFFER_WATCH)) {
+        return;
+    }
+    let r = m.node_l("conv-buffer");
+    let w = m.node_l("conv-buffer-protocol");
+    for k in [WK_TO_PRIMITIVE, "valueOf", "toString"] {
+        let key = Key::Named(m.atom(k));
+        let region = m.thrown;
+        m.cons(
+            r,
+            Cons::Load {
+                key,
+                dst: w,
+                region,
+            },
+        );
+    }
+    m.cons(
+        w,
+        Cons::ConvBufferWatch {
+            ta: t,
+            look: NO_NODE,
+        },
+    );
+    m.cons(r, Cons::ConvBufferWatch { ta: t, look: w });
+    m.edge(vb, r);
+}
+
 pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
     crate::family_reach::tok(m, t, key);
     if let Some(n) = namespace_any_read(m, t, key) {
@@ -2342,6 +2381,17 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                             opaque_member(m, dst);
                         }
                     }
+                    (_, Some("buffer"))
+                        if matches!(what, "TypedArray" | "Buffer" | "DataView")
+                            && m.conv_reads.contains(&dst) =>
+                    {
+                        // Rule R-B1-CONV: the buffer meets only a numeric
+                        // operator's ToPrimitive; the watch marks B1 if
+                        // that runs code that may observe it.
+                        let f = super::viewed_buffer(m, t);
+                        m.edge(f, dst);
+                        conv_buffer_watch(m, t);
+                    }
                     (_, Some("buffer")) if matches!(what, "TypedArray" | "Buffer" | "DataView") => {
                         // B1: the backing buffer is observed (it can be
                         // transferred, detached or wrapped by another view).
@@ -2384,10 +2434,18 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                                 }
                             );
                         }
-                        m.mark_hard(t, Hard::B1Exposed, r);
+                        // Rule R-B1-CONV: a converted read's `parent` is the
+                        // buffer under the watch, its `offset` a Number.
+                        let conv = m.conv_reads.contains(&dst);
+                        if !conv {
+                            m.mark_hard(t, Hard::B1Exposed, r);
+                        }
                         if n == "parent" {
                             let f = super::viewed_buffer(m, t);
                             m.edge(f, dst);
+                            if conv {
+                                conv_buffer_watch(m, t);
+                            }
                         } else {
                             m.add_prim(dst, prim::NUM);
                         }
@@ -2409,8 +2467,12 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                     (_, Some("byteOffset"))
                         if matches!(what, "TypedArray" | "Buffer" | "DataView") =>
                     {
-                        let r = m.reason("B1 .byteOffset read");
-                        m.mark_hard(t, Hard::B1Exposed, r);
+                        // Rule R-B1-CONV: a converted read's Number observes
+                        // nothing.
+                        if !m.conv_reads.contains(&dst) {
+                            let r = m.reason("B1 .byteOffset read");
+                            m.mark_hard(t, Hard::B1Exposed, r);
+                        }
                         m.add_prim(dst, prim::NUM)
                     }
                     (_, Some(n @ ("size" | "length" | "byteLength" | "byteOffset")))

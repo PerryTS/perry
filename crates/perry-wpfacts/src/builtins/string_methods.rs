@@ -181,6 +181,7 @@ pub(crate) fn string_raw(m: &mut Model, template: NodeId, substitutions: NodeId)
             shape: 0,
             enumerable: false,
             kept: false,
+            conv: false,
             region: m.thrown,
         },
     );
@@ -297,6 +298,7 @@ fn read_match(m: &mut Model, rec: NodeId) -> NodeId {
             shape: 0,
             enumerable: false,
             kept: false,
+            conv: false,
             region: m.thrown,
         },
     );
@@ -990,6 +992,7 @@ fn split(m: &mut Model, call: CallId, recv: NodeId) {
             shape: 0,
             enumerable: false,
             kept: false,
+            conv: false,
             region: m.thrown,
         },
     );

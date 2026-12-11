@@ -517,6 +517,16 @@ pub struct Gen<'a> {
     /// rule, a copy, a store, a call argument); any other is a
     /// sign-observing use (`gen/zero_sign.rs`). Taken by `expr`.
     pub zs_ok: bool,
+    /// Rule R-B1-CONV: the expression `expr` evaluates next is an operand
+    /// of a numeric operator (ECMA-262 13.15.3 ApplyStringOrNumericBinaryOperator,
+    /// 13.5.4-13.5.6 unary `+` `-` `~`, 13.10.1 relational comparison,
+    /// 13.4 `++`/`--`): its value meets ToPrimitive / ToNumeric only and
+    /// is held by nothing after the operator. Taken by `expr`.
+    pub conv_operand: bool,
+    /// R-B1-CONV: the expression being walked is such an operand and an
+    /// element read (`IndexGet` & co.): set by `expr` from `conv_operand`,
+    /// taken by the element read's own arm (`Cons::IdxLoad::conv`).
+    pub conv_here: bool,
     /// BOOLVAL (`gen/bool_value.rs`): the operand node of the `typeof`
     /// `expr` walked last; a compare of it with "undefined" takes it.
     pub(crate) typeof_operand: Option<NodeId>,
@@ -1007,6 +1017,8 @@ impl<'a> Gen<'a> {
             name_folds: true,
             leaving_writes: true,
             zs_ok: false,
+            conv_operand: false,
+            conv_here: false,
             typeof_operand: None,
             compound_get: None,
             leaving_write_sabotage: false,
