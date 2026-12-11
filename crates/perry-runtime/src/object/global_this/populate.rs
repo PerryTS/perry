@@ -75,6 +75,9 @@ mod lazy_family_tests;
 #[cfg(test)]
 #[path = "two_phase_tests.rs"]
 mod two_phase_tests;
+#[cfg(all(test, feature = "native-host-objects"))]
+#[path = "lazy_host_birth_tests.rs"]
+mod lazy_host_birth_tests;
 
 #[cfg(test)]
 #[path = "global_slot_tests.rs"]
@@ -1553,8 +1556,11 @@ fn birth_lazy_family_trapped(
     // The same work whichever init asks first: the runtime's (SNAP §2.10.20).
     let _realm = crate::snap_census::realm_build();
     let mut birthing = Birthing::enter(identity, declaration, bit);
-    let global =
-        (fetch_globals::realm_core().to_bits() & crate::value::POINTER_MASK) as *mut ObjectHeader;
+    // The realm that bound the constructor: the thread's own realm global,
+    // never the host's `globalThis` (a birth there would be another realm's
+    // under R-V and record nothing: born again at every observation).
+    let global = fetch_globals::thread_realm_global();
+    debug_assert!(!global.is_null(), "a bound constructor without its realm");
     let mut state = FamilyBirthState::of_bound_realm();
     // Outside the trap, so that they close on a throw too: the builtin
     // definition flag and the birth's realm (`birth_family` enters its own).

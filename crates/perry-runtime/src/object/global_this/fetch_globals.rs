@@ -347,6 +347,17 @@ pub(crate) fn thread_realm_global_addr() -> usize {
     (thread_global_bits() & crate::value::POINTER_MASK) as usize
 }
 
+/// This thread's realm global (the whole global, or the core of a two-phase
+/// realm), null while the thread has none: the realm whose setup bound every
+/// lazy family's constructor, where `birth_lazy_family` births the family.
+/// Not an entry: it never builds a realm and never completes one, and under
+/// a native host it is still the runtime's realm, not the host's global that
+/// [`js_get_global_this`] and the core entry answer. Off host it is the
+/// object [`realm_core`] answers once the realm exists.
+pub(crate) fn thread_realm_global() -> *mut ObjectHeader {
+    (thread_global_bits() & crate::value::POINTER_MASK) as *mut ObjectHeader
+}
+
 /// Whether `obj` is THIS thread's realm global, as opposed to the global of a
 /// `vm` context or an eval realm that `populate_global_this_builtins` also
 /// fills (each of those gets its own intrinsics).
