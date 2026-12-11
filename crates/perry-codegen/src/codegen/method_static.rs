@@ -464,6 +464,7 @@ pub(in crate::codegen) fn compile_static_method(
         loop_polls: Default::default(),
         poll_stride_counter_slot: None,
         nopoll_clone_depth: 0,
+        nopoll_typed: Default::default(),
         call_free_tier_loops: 0,
         deferred_integer_update_accumulators: HashSet::new(),
         local_slot_reps: HashMap::new(),

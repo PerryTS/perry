@@ -176,6 +176,58 @@ fn selected_kind(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> Option<
     }
 }
 
+/// The kind a binding read `id[..]` at `element_offset` lowers with here
+/// (`selected_kind`), when its inline arm exists (no BigInt kind).
+pub(crate) fn binding_kind(ctx: &FnCtx<'_>, id: u32, element_offset: u32) -> Option<u8> {
+    let (kind, _) = selected_kind(ctx, &Expr::LocalGet(id), element_offset)?;
+    (!is_bigint(kind)).then_some(kind)
+}
+
+/// A typed receiver admitted once at the entry of a call-free loop copy
+/// (`stmt/loops/nopoll_clone.rs`): its live length and element base. Inside
+/// that copy nothing can detach, resize, move or rebind it (no call), so
+/// both hold for every element read the copy makes.
+#[derive(Clone, Debug)]
+pub(crate) struct HoistedOwner {
+    pub kind: u8,
+    pub len: String,
+    pub data: String,
+}
+
+/// Admit `boxed` as an owner of exactly `kind` (steps 1 and 2, emitted even
+/// for a proven kind: at entry the binding may not be read on this path) or
+/// branch to `miss`; then load its length and element base once.
+pub(crate) fn emit_hoisted_owner(
+    ctx: &mut FnCtx<'_>,
+    boxed: &str,
+    kind: u8,
+    miss: &str,
+) -> HoistedOwner {
+    let biased = emit_owner_proof(ctx, boxed, kind, miss, false);
+    let blk = ctx.block();
+    let len_ptr =
+        super::receiver_range::emit_field_ptr(blk, &biased, crate::runtime_abi::BYTES_LEN as i64);
+    let len = blk.load(I32, &len_ptr);
+    // The store word lies inside the allocation only when length >= 1; an
+    // empty owner fails every bounds test and never uses the base.
+    let some = ctx.new_block("tael.hoist.data");
+    let join = ctx.new_block("tael.hoist.join");
+    let some_l = ctx.block_label(some);
+    let join_l = ctx.block_label(join);
+    let from = ctx.block().label.clone();
+    let nonempty = ctx.block().icmp_ne(I32, &len, "0");
+    ctx.block().cond_br(&nonempty, &some_l, &join_l);
+    ctx.current_block = some;
+    let base = emit_data_base(ctx.block(), &biased);
+    let some_end = ctx.block().label.clone();
+    ctx.block().br(&join_l);
+    ctx.current_block = join;
+    let data = ctx
+        .block()
+        .phi(I64, &[(&base, &some_end), ("0", &from)]);
+    HoistedOwner { kind, len, data }
+}
+
 fn key_is_element_candidate(ctx: &FnCtx<'_>, index: &Expr) -> bool {
     !matches!(
         index,
@@ -199,6 +251,10 @@ pub(crate) fn try_lower_read(
         return Ok(None);
     }
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
+    let hoisted = match object {
+        Expr::LocalGet(id) => ctx.nopoll_typed.get(id).filter(|h| h.kind == kind).cloned(),
+        _ => None,
+    };
     crate::rooting::with_operands_rooted(ctx, &[object, index], |ctx, values| {
         let value = emit_read(
             ctx,
@@ -208,6 +264,7 @@ pub(crate) fn try_lower_read(
             integer_index,
             number_context,
             proven,
+            hoisted.as_ref(),
         );
         ctx.record_lowered_value(
             "TypedArrayGet",
@@ -379,6 +436,22 @@ fn emit_index(
     key: &str,
     integer_index: bool,
 ) -> (String, String) {
+    let len_ptr = super::receiver_range::emit_field_ptr(
+        ctx.block(),
+        biased,
+        crate::runtime_abi::BYTES_LEN as i64,
+    );
+    let len = ctx.block().load(I32, &len_ptr);
+    emit_index_below(ctx, &len, key, integer_index)
+}
+
+/// Step 3 against a length already loaded.
+fn emit_index_below(
+    ctx: &mut FnCtx<'_>,
+    len: &str,
+    key: &str,
+    integer_index: bool,
+) -> (String, String) {
     let blk = ctx.block();
     let converted = blk.fptosi(DOUBLE, key, I32);
     let (index, exact) = if integer_index {
@@ -391,10 +464,7 @@ fn emit_index(
         let exact = blk.fcmp("oeq", &back, key);
         (index, exact)
     };
-    let len_ptr =
-        super::receiver_range::emit_field_ptr(blk, biased, crate::runtime_abi::BYTES_LEN as i64);
-    let len = blk.load(I32, &len_ptr);
-    let in_bounds = blk.icmp_ult(I32, &index, &len);
+    let in_bounds = blk.icmp_ult(I32, &index, len);
     let ok = blk.and(I1, &exact, &in_bounds);
     let wide = blk.zext(I32, &index, I64);
     (wide, ok)
@@ -417,8 +487,14 @@ fn emit_contract_witness(ctx: &mut FnCtx<'_>, boxed: &str, kind: u8, index: &str
 /// The element address. Bounds already hold (length >= 1), so the store word
 /// at `BYTES_STORE` lies inside the allocation and is read unconditionally.
 fn emit_element_address(ctx: &mut FnCtx<'_>, biased: &str, index: &str, kind: u8) -> String {
+    let data = emit_data_base(ctx.block(), biased);
+    emit_address_from(ctx.block(), &data, index, kind)
+}
+
+/// The element base: out-of-line storage or the inline words after the
+/// store word. Needs length >= 1 (see [`emit_element_address`]).
+fn emit_data_base(blk: &mut crate::block::LlBlock, biased: &str) -> String {
     let store = crate::runtime_abi::BYTES_STORE as i64;
-    let blk = ctx.block();
     let slot = super::receiver_range::emit_field_ptr(blk, biased, store);
     let external = blk.load(I64, &slot);
     let base = blk.add(
@@ -429,9 +505,12 @@ fn emit_element_address(ctx: &mut FnCtx<'_>, biased: &str, index: &str, kind: u8
     let flags = emit_flags(blk, biased);
     let flag = blk.and(I8, &flags, &OUT_OF_LINE_FLAG.to_string());
     let out_of_line = blk.icmp_ne(I8, &flag, "0");
-    let data = blk.select(I1, &out_of_line, I64, &external, &base);
+    blk.select(I1, &out_of_line, I64, &external, &base)
+}
+
+fn emit_address_from(blk: &mut crate::block::LlBlock, data: &str, index: &str, kind: u8) -> String {
     let offset = blk.shl(I64, index, &width_shift(kind).to_string());
-    let addr = blk.add(I64, &data, &offset);
+    let addr = blk.add(I64, data, &offset);
     blk.inttoptr(I64, &addr)
 }
 
@@ -443,6 +522,7 @@ fn emit_read(
     integer_index: bool,
     number_context: bool,
     proven: bool,
+    hoisted: Option<&HoistedOwner>,
 ) -> String {
     let slow = ctx.new_block("tael.get.slow");
     let done = ctx.new_block("tael.get.done");
@@ -452,12 +532,27 @@ fn emit_read(
     if !is_bigint(kind) {
         let load = ctx.new_block("tael.get.load");
         let load_l = ctx.block_label(load);
-        let biased = emit_owner_proof(ctx, boxed, kind, &slow_l, proven);
-        let (index, ok) = emit_index(ctx, &biased, key, integer_index);
+        // A hoisted receiver (nopoll fast copy) was admitted at the copy's
+        // entry: only the bounds test against its entry length remains.
+        let (index, ok, biased) = match hoisted {
+            Some(h) => {
+                let (index, ok) = emit_index_below(ctx, &h.len, key, integer_index);
+                (index, ok, None)
+            }
+            None => {
+                let biased = emit_owner_proof(ctx, boxed, kind, &slow_l, proven);
+                let (index, ok) = emit_index(ctx, &biased, key, integer_index);
+                (index, ok, Some(biased))
+            }
+        };
         ctx.block().cond_br(&ok, &load_l, &slow_l);
         ctx.current_block = load;
         emit_contract_witness(ctx, boxed, kind, &index);
-        let ptr = emit_element_address(ctx, &biased, &index, kind);
+        let ptr = match (&biased, hoisted) {
+            (Some(biased), _) => emit_element_address(ctx, biased, &index, kind),
+            (None, Some(h)) => emit_address_from(ctx.block(), &h.data, &index, kind),
+            (None, None) => unreachable!(),
+        };
         let value = super::ta_element_read::emit_element(ctx.block(), &ptr, kind);
         incoming.push((value, ctx.block().label.clone()));
         ctx.block().br(&done_l);
