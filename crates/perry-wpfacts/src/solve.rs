@@ -600,8 +600,21 @@ impl Model {
     /// on ⊤, a native handing a value to unknown code): it may throw anything
     /// it holds there.
     #[track_caller]
-    pub fn raise_top(&mut self, region: NodeId, from: NodeId, why: &'static str) {
-        if region == u32::MAX || self.nodes[region as usize].pts.contains_tok(TOP) {
+    pub(crate) fn raise_top(
+        &mut self,
+        region: NodeId,
+        from: NodeId,
+        why: &'static str,
+        bound: Option<crate::family_reach::TopBound>,
+    ) {
+        if region == u32::MAX {
+            return;
+        }
+        crate::family_reach::top_origin(self, bound, std::panic::Location::caller());
+        if crate::family_reach::want_unbounded_why(self, bound) {
+            crate::family_reach::note_unbounded_why(self, std::panic::Location::caller(), why);
+        }
+        if self.nodes[region as usize].pts.contains_tok(TOP) {
             return;
         }
         let saved = (self.cur_src, self.cur_why);
@@ -737,8 +750,38 @@ impl Model {
 
     /// Seed ⊤ into `n` as an ORIGIN (not a propagation): `why` names the
     /// unmodeled thing; only interned in explain mode (diagnostics).
+    /// R-TOP-HOLDS: an origin no rule bounds (`family_reach::top_origin`).
     #[track_caller]
     pub fn add_top(&mut self, n: NodeId, why: impl FnOnce(&Self) -> String) {
+        crate::family_reach::top_origin(self, None, std::panic::Location::caller());
+        if crate::family_reach::want_unbounded_why(self, None) {
+            let w = why(self);
+            crate::family_reach::note_unbounded_why(self, std::panic::Location::caller(), &w);
+            return self.add_top_seed(n, move |_| w);
+        }
+        self.add_top_seed(n, why);
+    }
+
+    /// `add_top` for an origin whose values `bound` bounds (R-TOP-HOLDS;
+    /// `None`: no rule bounds them).
+    #[track_caller]
+    pub(crate) fn add_top_bounded(
+        &mut self,
+        n: NodeId,
+        bound: Option<crate::family_reach::TopBound>,
+        why: impl FnOnce(&Self) -> String,
+    ) {
+        crate::family_reach::top_origin(self, bound, std::panic::Location::caller());
+        if crate::family_reach::want_unbounded_why(self, bound) {
+            let w = why(self);
+            crate::family_reach::note_unbounded_why(self, std::panic::Location::caller(), &w);
+            return self.add_top_seed(n, move |_| w);
+        }
+        self.add_top_seed(n, why);
+    }
+
+    #[track_caller]
+    fn add_top_seed(&mut self, n: NodeId, why: impl FnOnce(&Self) -> String) {
         if self.stop_top.is_some() && !self.explain && self.diagnostic.is_none() {
             // `add_top_inner` without diagnostics, the origin's name kept
             // for `top_created`.
@@ -834,8 +877,22 @@ impl Model {
     /// a named one (`top_val`), so the creation is reported with its origin.
     #[track_caller]
     pub fn top_src(&mut self, why: &str) -> NodeId {
+        self.top_src_bounded(why, None)
+    }
+
+    /// `top_src` for an origin whose values `bound` bounds (R-TOP-HOLDS).
+    #[track_caller]
+    pub(crate) fn top_src_bounded(
+        &mut self,
+        why: &str,
+        bound: Option<crate::family_reach::TopBound>,
+    ) -> NodeId {
+        crate::family_reach::top_origin(self, bound, std::panic::Location::caller());
+        if crate::family_reach::want_unbounded_why(self, bound) {
+            crate::family_reach::note_unbounded_why(self, std::panic::Location::caller(), why);
+        }
         if self.stop_top.is_some() {
-            return self.top_val(why);
+            return self.top_val_seed(why);
         }
         self.top_tok_node
     }
@@ -843,6 +900,25 @@ impl Model {
     /// A node holding only ⊤ (all kinds) for one named unmodeled origin.
     #[track_caller]
     pub fn top_val(&mut self, why: &str) -> NodeId {
+        self.top_val_bounded(why, None)
+    }
+
+    /// `top_val` for an origin whose values `bound` bounds (R-TOP-HOLDS).
+    #[track_caller]
+    pub(crate) fn top_val_bounded(
+        &mut self,
+        why: &str,
+        bound: Option<crate::family_reach::TopBound>,
+    ) -> NodeId {
+        crate::family_reach::top_origin(self, bound, std::panic::Location::caller());
+        if crate::family_reach::want_unbounded_why(self, bound) {
+            crate::family_reach::note_unbounded_why(self, std::panic::Location::caller(), why);
+        }
+        self.top_val_seed(why)
+    }
+
+    #[track_caller]
+    fn top_val_seed(&mut self, why: &str) -> NodeId {
         if crate::unksrc::on() {
             crate::unksrc::note("topval", why, u32::MAX, self.cur_fn as u32);
         }
@@ -874,7 +950,7 @@ impl Model {
         {
             self.nodes[n as usize].intrinsic_top = Some(why.to_owned());
         }
-        self.add_top(n, |_| why.to_string());
+        self.add_top_seed(n, |_| why.to_string());
         self.add_prim(n, prim::ALL);
         self.top_vals.insert(why.to_string(), n);
         n

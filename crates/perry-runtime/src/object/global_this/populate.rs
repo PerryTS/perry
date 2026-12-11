@@ -499,7 +499,7 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
                 true,
             ),
             "structuredClone" => (
-                crate::fn_info!(#[realm(structuredClone, births = [ArrayBuffer, DOMException, Uint8Array])] export crate::object::global_this::builtin_thunks::global_this_structured_clone_thunk, 2; with_name("structuredClone"), with_declared(2)),
+                crate::fn_info!(#[realm(structuredClone, births = [ArrayBuffer, DOMException, Date, Uint8Array])] export crate::object::global_this::builtin_thunks::global_this_structured_clone_thunk, 2; with_name("structuredClone"), with_declared(2)),
                 2,
                 true,
             ),

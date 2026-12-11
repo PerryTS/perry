@@ -610,7 +610,11 @@ fn write_family_table(out: &Path) {
 fn write_family_bits(out: &Path) {
     let bit = perry_runtime_manifest::families::family_bit("typedarray");
     assert!(bit != 0, "the family table names typedarray");
-    let text = format!("pub(crate) const BYTE_CELLS: u64 = {bit:#x};\n");
+    let temporal = perry_runtime_manifest::families::family_bit("temporal");
+    assert!(temporal != 0, "the family table names temporal");
+    let text = format!(
+        "pub(crate) const BYTE_CELLS: u64 = {bit:#x};\npub(crate) const TEMPORAL: u64 = {temporal:#x};\n"
+    );
     std::fs::write(out.join("family_bits.rs"), text).expect("emit family bits");
 }
 

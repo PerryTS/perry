@@ -326,9 +326,10 @@ fn installer_symbol_for(symbol: &str, gc_collector_diagnostics: bool) -> &str {
 
 /// The runtime families whose install the whole-program fact `family_reach`
 /// decides instead of the detector (DESIGN-family-reach, PR 3): the byte
-/// cells (typed arrays, Buffer, ArrayBuffer). Every other family's install is
-/// still the detector's answer.
-pub const FACT_LINKED_FAMILIES: &[&str] = &["typedarray"];
+/// cells (typed arrays, Buffer, ArrayBuffer) and Temporal (R-TOP-HOLDS: its
+/// L1 verdict is what an unknown value may hold). Every other family's
+/// install is still the detector's answer.
+pub const FACT_LINKED_FAMILIES: &[&str] = &["typedarray", "temporal"];
 
 /// How the link decision of a fact-linked family reads `family_reach`
 /// (`PERRY_FACTS_FAMILY_LINK`).

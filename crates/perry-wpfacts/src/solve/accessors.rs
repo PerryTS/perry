@@ -188,7 +188,8 @@ impl Model {
                 ));
                 self.cons(src, Cons::TopSink { reason });
                 let v = self.node_l("realm-setter-undeclared");
-                self.add_top(v, |_| {
+                let bound = crate::family_reach::tok_bound(self, holder);
+                self.add_top_bounded(v, bound, |_| {
                     format!("store through realm accessor {what}: setter effects undeclared")
                 });
                 let n = self.node_l("realm-setter-this");

@@ -84,7 +84,8 @@ use call_effects::site_births::{
 };
 pub use call_effects::unknown::other_unit_accessor;
 use call_effects::unknown::{
-    implicit_args, unknown_method, unknown_method_at, unknown_method_proto, unknown_prim_method,
+    implicit_args, unknown_method, unknown_method_at, unknown_method_proto, unknown_ns_method,
+    unknown_prim_method,
     Recv,
 };
 pub(crate) use collections::construct_into;

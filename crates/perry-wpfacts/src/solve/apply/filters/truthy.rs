@@ -271,7 +271,10 @@ impl Model {
             }
             Cons::TopIfTop { dst, reason } => {
                 if toks.contains(&TOP) {
-                    self.add_top(dst, |m| m.reasons[reason as usize].clone());
+                    // An accessor unknown code installed: a value it holds.
+                    self.add_top_bounded(dst, Some(crate::family_reach::TopBound::Propagated), |m| {
+                        m.reasons[reason as usize].clone()
+                    });
                     self.add_prim(dst, prim::ALL);
                 }
             }
