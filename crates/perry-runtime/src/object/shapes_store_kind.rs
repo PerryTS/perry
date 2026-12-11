@@ -52,6 +52,7 @@
 
 use super::{object_shape_stamp, ShapeObjectKind};
 use crate::codegen_abi::LayoutWord;
+use crate::object::shapes::shape_descriptor_for_word;
 use crate::object::shapes::shape_descriptor_of_receiver;
 use crate::object::shapes::shape_record_of_receiver;
 use crate::object::ObjectHeader;
@@ -383,7 +384,10 @@ pub(crate) unsafe fn stamp_numeric_proof_twin(obj: *mut ObjectHeader) -> Option<
 
 /// R5, retire: the payload was just cleared; move the
 /// receiver back to its unproven twin. `unproven` is the payload's shape — a
-/// hit is one slab probe; a pruned or mismatched id re-mints the twin.
+/// hit is one slab probe; a pruned or mismatched id re-mints the twin. The
+/// payload does not carry its shape, so the word is a held one: the twin may
+/// have been pruned and its row reused, and the read checks the generation
+/// (a stale word answers absent, and the twin is minted again).
 ///
 /// # Safety
 /// `obj` is a live shaped `GC_TYPE_OBJECT` `ObjectHeader` whose proof payload
@@ -400,7 +404,7 @@ pub(crate) unsafe fn restore_unproven_twin(obj: *mut ObjectHeader, unproven: Lay
     }
     audit::note_proof_retire();
     let target = receiver_ordinary_kind(obj);
-    let direct = shape_descriptor_of_receiver((unproven).0).is_some_and(|u| {
+    let direct = shape_descriptor_for_word(unproven).is_some_and(|u| {
         u.object_kind == target
             && u.keys == cur.keys
             && u.logical_key_count == cur.logical_key_count

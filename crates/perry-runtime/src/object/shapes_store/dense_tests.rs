@@ -380,6 +380,44 @@ fn a_word_held_in_a_memo_misses_once_its_row_has_a_new_occupant() {
     assert_eq!(b.word, header);
 }
 
+#[test]
+fn a_word_a_record_or_payload_holds_reads_absent_not_as_the_next_occupant() {
+    // A weak edge (`field_define_target`), a proof payload (`unproven`) or a
+    // word read before a collecting append is held by something that does not
+    // carry the shape it names: the shape can retire and its row be reused.
+    // Only a read that compares the generation tells the two occupants apart.
+    let mut slab = Gen3::with_split();
+    let held_shape = publish(&mut slab, 1);
+    let held = held_shape.word;
+    assert!(checked::<3, true>(&slab, held).is_some());
+    slab.remove(held_shape.identity).unwrap();
+    let next = publish(&mut slab, 2);
+    assert_eq!(
+        ShapeSlab::<3>::row_of(held),
+        ShapeSlab::<3>::row_of(next.word)
+    );
+
+    // The row-only read a receiver's own header word may use resolves the
+    // held word to the NEW occupant: a different shape, not an absent one.
+    let by_row = unsafe { slab.record_for_handle(held) };
+    assert_eq!(unsafe { (*by_row).shape_id }, next.identity);
+    assert_ne!(unsafe { (*by_row).shape_id }, held_shape.identity);
+
+    // The checked read behind `shape_record_for_word` and
+    // `shape_descriptor_for_word` answers absent, with and without the
+    // function family rows, and with the shadow bit a receiver may add.
+    assert!(checked::<3, true>(&slab, held).is_none());
+    assert!(checked::<3, false>(&slab, held).is_none());
+    assert!(checked::<3, true>(&slab, held.shadowed()).is_none());
+    assert!(slab.handle_record_ptr(held).is_none());
+    // The occupant's own word still reads its record.
+    assert_eq!(
+        checked::<3, true>(&slab, next.word),
+        Some(by_row),
+        "the new occupant is read through its own word"
+    );
+}
+
 /// A record as the runtime publishes the function family's.
 fn family_record(kind: ShapeObjectKind, proto: u64, summary: u8) -> ShapeRecord {
     let mut record = ShapeRecord::new(0, 0, 0, 0, kind, 0)

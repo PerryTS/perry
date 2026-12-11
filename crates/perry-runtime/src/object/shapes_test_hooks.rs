@@ -3,8 +3,9 @@
 use super::{LayoutWord, ShapeDescriptor};
 
 /// Whether a previously published ShapeId no longer names a live record in
-/// this agent's shape table. ShapeIds are never reused: a retired receiver
-/// cannot compete with a live one in a read cache.
+/// this agent's shape table. ShapeIds are never reused, and a dense row freed
+/// by a retired shape is reused only at the next generation of its word: a
+/// retired receiver's word cannot compete with a live one in a read cache.
 /// Miss paths only; hit paths validate their existing shape/holder/lane facts.
 pub(crate) fn shape_is_retired(shape_id: LayoutWord) -> bool {
     // A test may retain a scalar after its owner dies. Inspect the identity

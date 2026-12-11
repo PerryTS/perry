@@ -20,9 +20,10 @@
 //     for that template (`note_private_template_evaluated`, from
 //     `js_object_mark_class`) none of them needs to be looked at.
 //   * The answer is a pure function of `(ShapeId, class, name)`: ids are never
-//     reused (see `SHAPE_ID_NEXT`), and a private element is never removed. So
-//     a small per-agent cache remembers the proven triples, and a compiled site
-//     remembers the last proven ShapeId in its own word.
+//     reused (see `SHAPE_ID_NEXT`; a dense row's layout word differs from its
+//     last occupant's in its generation), and a private element is never
+//     removed. So a small per-agent cache remembers the proven triples, and a
+//     compiled site remembers the last proven ShapeId in its own word.
 //
 // Whatever the fast path cannot prove it leaves to the general path, which
 // remains the single source of every exact verdict and every throw. A fast

@@ -317,7 +317,8 @@ fn object_alloc_with_parent_impl<
         }
         // A class-less newborn's birth shape is a function of its prototype
         // edge, slot count and kind: replay the one this site last published while its
-        // record still names those facts (ShapeIds are never reused).
+        // record still names those facts (the memo is a full layout word:
+        // a reused dense row differs from it in its generation).
         let memo = class_id == 0 && parent_class_id == 0;
         if memo {
             let id = KEYLESS_BIRTH.with(std::cell::Cell::get);

@@ -820,6 +820,22 @@ impl ShapeSlab {
         Some(&*dir.flat_base.get().add(rel))
     }
 
+    /// [`Self::ordinary_record_in`] for a HELD word (a memo, not a receiver's
+    /// header): the row's occupant must also be the one `word` was minted
+    /// for. Without generation bits (every 64-bit target) the extra test is
+    /// constant and the read is the same code.
+    ///
+    /// # Safety
+    /// As [`Self::ordinary_record_in`].
+    #[inline(always)]
+    pub(in super::super) unsafe fn ordinary_record_checked_in<'a>(
+        dir: *const u8,
+        word: LayoutWord,
+    ) -> Option<&'a ShapeRecord> {
+        let record = Self::ordinary_record_in(dir, word)?;
+        Self::occupant_is(record, word).then_some(record)
+    }
+
     /// The record `id` names in THIS agent's slab — never null. An id that
     /// names no record here (never minted, retired, not a ShapeId at all, or
     /// read before the agent built its runtime state) reads the shared
