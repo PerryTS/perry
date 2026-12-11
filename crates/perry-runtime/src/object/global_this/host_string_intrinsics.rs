@@ -77,12 +77,31 @@ fn current(family: u32) -> f64 {
     }
 }
 pub(crate) fn primitive_prototype(receiver: f64) -> Option<f64> {
-    if !crate::gc::host_active() || !JSValue::from_bits(receiver.to_bits()).is_any_string() {
+    if !crate::gc::host_active() {
         return None;
     }
+    let family = primitive_family(receiver)?;
     let scope = RuntimeHandleScope::new();
     let _receiver = scope.root_nanbox_f64(receiver);
-    Some(current(STRING))
+    Some(current(family))
+}
+/// The family of the wrapper ToObject gives a String, Number, Boolean or
+/// BigInt primitive; `None` for any other value.
+fn primitive_family(value: f64) -> Option<u32> {
+    if JSValue::from_bits(value.to_bits()).is_any_string() {
+        return Some(STRING);
+    }
+    let bits = value.to_bits();
+    let top = bits >> 48;
+    if bits == crate::value::TAG_TRUE || bits == crate::value::TAG_FALSE {
+        Some(super::host_language_intrinsics::BOOLEAN_FAMILY)
+    } else if top == 0x7FFA {
+        Some(super::host_language_intrinsics::BIGINT_FAMILY)
+    } else if top == 0x7FFE || !(0x7FF9..=0x7FFF).contains(&top) {
+        Some(NUMBER)
+    } else {
+        None
+    }
 }
 /// [[Get]] with a Number, Boolean or BigInt primitive base (ECMA-262
 /// GetValue: ToObject's wrapper inherits from the current realm's
@@ -93,16 +112,9 @@ pub(crate) fn primitive_value_get(target: f64, key: f64) -> Option<f64> {
     if !crate::gc::host_active() {
         return None;
     }
-    let bits = target.to_bits();
-    let top = bits >> 48;
-    let family = if bits == crate::value::TAG_TRUE || bits == crate::value::TAG_FALSE {
-        super::host_language_intrinsics::BOOLEAN_FAMILY
-    } else if top == 0x7FFA {
-        super::host_language_intrinsics::BIGINT_FAMILY
-    } else if top == 0x7FFE || !(0x7FF9..=0x7FFF).contains(&top) {
-        NUMBER
-    } else {
-        return None;
+    let family = match primitive_family(target)? {
+        STRING => return None,
+        family => family,
     };
     let scope = RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
