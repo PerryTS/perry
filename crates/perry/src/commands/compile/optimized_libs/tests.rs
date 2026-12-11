@@ -4,6 +4,7 @@ use super::*;
 use crate::commands::stdlib_features::compute_required_features;
 use crate::OutputFormat;
 
+use super::super::dynamic_code::DynamicGroup;
 use super::super::{find_perry_workspace_root, rust_target_triple, CompilationContext};
 
 // The env guard now lives at crate root so tests OUTSIDE this module — which
@@ -1231,4 +1232,210 @@ fn regex_unicode_install_selection_covers_external_producers() {
     ctx.uses_proc_ipc = false;
     ctx.uses_get_builtin_module = true;
     assert!(selected(&ctx));
+}
+
+/// The perry-runtime features `auto_optimized_cross_features` selects.
+fn selected_runtime_features(ctx: &CompilationContext) -> BTreeSet<String> {
+    auto_optimized_cross_features(ctx, &BTreeSet::new(), &[])
+        .iter()
+        .filter_map(|f| f.strip_prefix("perry-runtime/"))
+        .map(str::to_string)
+        .collect()
+}
+
+fn group_features(groups: &[DynamicGroup]) -> BTreeSet<String> {
+    groups
+        .iter()
+        .flat_map(|group| group.runtime_features())
+        .map(|feature| feature.to_string())
+        .collect()
+}
+
+/// A program whose only dynamic code is a deferred data-URL import: it
+/// installs the interpreter without touching the process-global site flag.
+fn dynamic_code_context(exclude: &[DynamicGroup]) -> CompilationContext {
+    let workspace_root = find_perry_workspace_root().expect("workspace root");
+    let mut ctx = CompilationContext::new(workspace_root);
+    ctx.uses_data_url_dynamic_import = true;
+    ctx.dynamic_code_exclude = exclude.iter().copied().collect();
+    ctx
+}
+
+#[test]
+fn dynamic_code_exclude_drops_only_the_named_groups() {
+    if ran_in_isolated_child("dynamic_code_exclude_drops_only_the_named_groups") {
+        return;
+    }
+    let all = DynamicGroup::ALL;
+    let default = selected_runtime_features(&dynamic_code_context(&[]));
+    assert!(
+        group_features(&all).is_subset(&default),
+        "dynamic code links every group by default: {default:?}"
+    );
+
+    let excluded = selected_runtime_features(&dynamic_code_context(&all));
+    for feature in group_features(&all) {
+        assert!(!excluded.contains(&feature), "{feature} must be left out");
+    }
+    // What the generated code of ajv and fast-json-stringify needs stays.
+    for needed in [
+        "dyn-eval",
+        "regex-engine",
+        "regex-unicode",
+        "global-math",
+        "global-json",
+        "global-reflect",
+        "bigint",
+    ] {
+        assert!(
+            excluded.contains(needed),
+            "{needed} must stay: {excluded:?}"
+        );
+    }
+    // Everything else the default selection holds stays too.
+    let expected: BTreeSet<String> = default.difference(&group_features(&all)).cloned().collect();
+    assert_eq!(excluded, expected);
+
+    for group in all {
+        let one = selected_runtime_features(&dynamic_code_context(&[group]));
+        let dropped: BTreeSet<String> = default.difference(&one).cloned().collect();
+        assert_eq!(dropped, group_features(&[group]), "{}", group.name());
+    }
+}
+
+#[test]
+fn dynamic_code_exclude_keeps_static_uses() {
+    if ran_in_isolated_child("dynamic_code_exclude_keeps_static_uses") {
+        return;
+    }
+    let all = DynamicGroup::ALL;
+    let kept = |configure: &dyn Fn(&mut CompilationContext), features: &[&str]| {
+        let mut ctx = dynamic_code_context(&all);
+        configure(&mut ctx);
+        let selected = selected_runtime_features(&ctx);
+        for feature in features {
+            assert!(selected.contains(*feature), "{feature}: {selected:?}");
+        }
+    };
+    kept(
+        &|c| c.uses_intl_namespace = true,
+        &["intl-namespace", "intl-locale"],
+    );
+    kept(
+        &|c| c.uses_intl_display_names = true,
+        &["intl-display-names"],
+    );
+    kept(&|c| c.uses_temporal = true, &["temporal"]);
+    kept(&|c| c.uses_diagnostics = true, &["diagnostics"]);
+    kept(&|c| c.uses_node_test = true, &["mod-node-test"]);
+    kept(&|c| c.uses_url = true, &["url-engine"]);
+    kept(&|c| c.uses_proc_ipc = true, &["proc-ipc"]);
+    kept(
+        &|c| {
+            c.native_module_imports.insert("http2".to_string());
+        },
+        &["mod-http2-constants"],
+    );
+}
+
+#[test]
+fn dynamic_code_exclude_covers_get_builtin_module() {
+    if ran_in_isolated_child("dynamic_code_exclude_covers_get_builtin_module") {
+        return;
+    }
+    // Without dynamic code, `getBuiltinModule` alone links the Node-module
+    // groups (`Intl` is not a module); excluded, they are left out.
+    let link = |exclude: &[DynamicGroup]| {
+        let mut ctx = dynamic_code_context(exclude);
+        ctx.uses_data_url_dynamic_import = false;
+        ctx.uses_get_builtin_module = true;
+        selected_runtime_features(&ctx)
+    };
+    let default = link(&[]);
+    let excluded = link(&DynamicGroup::ALL);
+    for group in DynamicGroup::ALL {
+        let features = group_features(&[group]);
+        assert_eq!(
+            features.is_subset(&default),
+            group.reached_by_builtin_modules(),
+            "{}",
+            group.name()
+        );
+        assert!(features.is_disjoint(&excluded), "{}", group.name());
+    }
+}
+
+#[test]
+fn dynamic_code_exclude_covers_run_time_keys_on_date_and_process() {
+    if ran_in_isolated_child("dynamic_code_exclude_covers_run_time_keys_on_date_and_process") {
+        return;
+    }
+    // `Date[key]` and `process[key]` can name `toTemporalInstant` and
+    // `process.report` without the source spelling either.
+    let link = |exclude: &[DynamicGroup]| {
+        let mut ctx = dynamic_code_context(exclude);
+        ctx.uses_data_url_dynamic_import = false;
+        ctx.reached_by_run_time_key.insert(DynamicGroup::Temporal);
+        ctx.reached_by_run_time_key
+            .insert(DynamicGroup::Diagnostics);
+        selected_runtime_features(&ctx)
+    };
+    let both = group_features(&[DynamicGroup::Temporal, DynamicGroup::Diagnostics]);
+    assert!(both.is_subset(&link(&[])));
+    let excluded = link(&[DynamicGroup::Temporal, DynamicGroup::Diagnostics]);
+    assert!(both.is_disjoint(&excluded), "{excluded:?}");
+}
+
+#[test]
+fn dynamic_code_exclude_covers_a_global_object_used_by_a_run_time_key() {
+    if ran_in_isolated_child("dynamic_code_exclude_covers_a_global_object_used_by_a_run_time_key") {
+        return;
+    }
+    let workspace_root = find_perry_workspace_root().expect("workspace root");
+    let escaping = |exclude: &[DynamicGroup]| {
+        let mut ctx = CompilationContext::new(workspace_root.clone());
+        ctx.global_object_escapes = true;
+        ctx.uses_global_math = true;
+        ctx.uses_global_json = true;
+        ctx.dynamic_code_exclude = exclude.iter().copied().collect();
+        selected_runtime_features(&ctx)
+    };
+    let default = escaping(&[]);
+    for feature in [
+        "temporal",
+        "diagnostics",
+        "url-engine",
+        "intl-namespace",
+        "intl-locale",
+    ] {
+        assert!(default.contains(feature), "{feature}: {default:?}");
+    }
+    let excluded = escaping(&DynamicGroup::ALL);
+    for feature in [
+        "temporal",
+        "diagnostics",
+        "url-engine",
+        "intl-namespace",
+        "intl-locale",
+    ] {
+        assert!(!excluded.contains(feature), "{feature}: {excluded:?}");
+    }
+    for feature in ["global-math", "global-json"] {
+        assert!(excluded.contains(feature), "{feature}: {excluded:?}");
+    }
+}
+
+#[test]
+fn dynamic_groups_name_runtime_features_with_installs() {
+    for group in DynamicGroup::ALL {
+        for feature in group.runtime_features() {
+            assert!(
+                crate::commands::stdlib_installs::RUNTIME_INSTALLS
+                    .iter()
+                    .any(|(_, features)| features.contains(feature)),
+                "{}: `{feature}` has no runtime install",
+                group.name()
+            );
+        }
+    }
 }

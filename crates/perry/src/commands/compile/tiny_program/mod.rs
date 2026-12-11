@@ -282,6 +282,8 @@ fn build_eligibility(
         || !ctx.native_addons.is_empty()
         || ctx.needs_thread
         || ctx.uses_diagnostics
+        || ctx.global_object_escapes
+        || !ctx.reached_by_run_time_key.is_empty()
     {
         return Err("program is not a standalone effect-free source graph");
     }

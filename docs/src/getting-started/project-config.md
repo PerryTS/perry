@@ -117,6 +117,49 @@ named re-exports and namespace re-exports). Rewritten dependencies retain
 source declaration order for module initialization; requests that converge
 on one target keep their first occurrence. Each specifier is mapped once.
 
+#### `dynamicCode`
+
+A program with a run-time `new Function(...)` or `eval(...)` body (ajv and
+fast-json-stringify generate theirs this way) links every runtime subsystem
+such a body could name, because Perry cannot see what it will do. `perry.dynamicCode.exclude`
+is a deny-list of subsystems the host knows its generated code never uses.
+Nothing is excluded by default.
+
+```json
+{
+  "perry": {
+    "dynamicCode": { "exclude": ["intl", "temporal", "diagnostics", "ipc", "http2", "node-test"] }
+  }
+}
+```
+
+| Group | Left out |
+|-------|----------|
+| `intl` | `Intl` namespace, locale canonicalization |
+| `temporal` | `Temporal` |
+| `diagnostics` | heap snapshots, `process.report`, GC diagnostics |
+| `ipc` | `process` IPC channel (`process.send`, `process.connected`) |
+| `http2` | `node:http2` constant tables |
+| `node-test` | the `node:test` runner |
+| `url` | the WHATWG URL engine (`URL`, `node:url`) |
+
+An unknown group, a non-array value or a subsystem dynamic code always needs
+(`regex-unicode`, `json`, `math`, ...) fails the compile with the list of valid names.
+The compile prints `Dynamic code: excluding <groups>`; with `-v` it also names
+an excluded group that is still linked because the program uses it statically.
+
+An exclusion removes only what a run-time string would add: dynamic code,
+`process.getBuiltinModule`, or a `globalThis` value used with a run-time key
+such as `globalThis[name]`. A static use keeps its subsystem:
+`new Intl.NumberFormat(...)`, `toLocaleString`, a `Temporal` reference,
+`import "node:http2"` and the like link what they need whatever the list says.
+
+At run time an excluded subsystem is absent, not broken: `new Intl.X(...)`
+inside the interpreted code throws a `TypeError` (the member is `undefined`),
+`toLocaleString` falls back to its non-Intl form, `Temporal` is an empty object and
+`process.getBuiltinModule` can no longer reach an excluded Node module (`node:test`, `node:http2`).
+List a group only when the generated code does not use it.
+
 #### `codegen`
 
 Perry is an ahead-of-time compiler: it never runs a code string at runtime. Many libraries that would normally JIT a function from a schema or a config (`ajv`, `fast-json-stringify`, Prisma, Drizzle, …) ship a **build-time** mode that emits plain, eval-free source instead. The `codegen` field declares the commands that produce that source. Perry runs them **before** compiling, then compiles the generated output natively — so the shipped binary links no JavaScript engine.

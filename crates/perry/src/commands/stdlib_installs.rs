@@ -207,7 +207,7 @@ pub const RUNTIME_INSTALL_COMPILED_SYMBOL: &str = "js_runtime_install_compiled";
 /// `runtime_triggers_match_cargo_feature_closure`). The runtime's always-live
 /// hubs reach these features only through slots the installs fill
 /// (perry-runtime `feature_hooks`).
-const RUNTIME_INSTALLS: &[(&str, &[&str])] = &[
+pub(crate) const RUNTIME_INSTALLS: &[(&str, &[&str])] = &[
     ("js_runtime_install_dyn_eval", &["default", "dyn-eval"]),
     // Heap snapshots and `process.report`: user APIs, always compiled, reached
     // only through the slots this install fills.
