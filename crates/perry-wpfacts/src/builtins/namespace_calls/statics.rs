@@ -355,13 +355,7 @@ pub(in crate::builtins) fn ns_method_inner(
         if ns == BuiltinNs::GlobalThis {
             call_builtin_ns(m, BuiltinNs::Function, call);
         }
-        return unknown_method_proto(
-            m,
-            call,
-            &format!("argument of builtin {ns:?}[computed]"),
-            None,
-            true,
-        );
+        return unknown_ns_method(m, call, &format!("argument of builtin {ns:?}[computed]"), ns);
     };
     // Unknown code holds the realm: it may have replaced this member of the
     // namespace (`native_protocol::realm_replaced`, the one write predicate).
@@ -485,13 +479,7 @@ pub(in crate::builtins) fn ns_method_inner(
                 .flatten();
             host_call(m, ns, n, n, call, |m| match declared {
                 Some(e) => effects::run_function(m, e, call),
-                None => unknown_method_proto(
-                    m,
-                    call,
-                    &format!("argument of host {ns:?}.{n}"),
-                    None,
-                    true,
-                ),
+                None => unknown_ns_method(m, call, &format!("argument of host {ns:?}.{n}"), ns),
             })
         }
         (BuiltinNs::Other, "setTimeout" | "setInterval" | "setImmediate" | "queueMicrotask") => {
@@ -1125,10 +1113,10 @@ fn stdio_layout_call(m: &mut Model, ns: BuiltinNs, n: &str, has: members::StdioH
                 .flatten()
             {
                 Some(e) => effects::run_function(m, e, call),
-                None => unknown_method_proto(m, call, &why, None, true),
+                None => unknown_ns_method(m, call, &why, ns),
             },
-            _ => unknown_method_proto(m, call, &why, None, true),
+            _ => unknown_ns_method(m, call, &why, ns),
         },
-        _ => unknown_method_proto(m, call, &why, None, true),
+        _ => unknown_ns_method(m, call, &why, ns),
     }
 }

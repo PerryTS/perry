@@ -416,10 +416,10 @@ impl<'a> Gen<'a> {
                         self.interp_site("E14 node:vm");
                     }
                     let why = format!("argument of native module {module}.{method}");
-                    for n in o.into_iter().chain(a) {
+                    for n in o.into_iter().chain(a.iter().copied()) {
                         self.to_sink(n, &why);
                     }
-                    self.native_success_result(module, object.is_some(), method, args)
+                    self.native_success_result(module, object.is_some(), method, args, &a)
                 }
             }
             Expr::PrivateLexicalBrand(x) | Expr::PrivateLexicalBrandPush(x) => {
@@ -660,9 +660,34 @@ impl<'a> Gen<'a> {
             | Expr::ProcessStdinOn { event, handler }
             | Expr::ProcessStdinRemoveListener { event, handler }
             | Expr::ProcessStdoutOn { event, handler } => {
-                let _ = self.expr(fx, event);
+                let ev = self.expr(fx, event);
                 let h = self.expr(fx, handler);
-                self.to_sink(h, "process event handler (called by the runtime)");
+                if matches!(e, Expr::ProcessOn { .. } | Expr::ProcessOnce { .. }) {
+                    // R-PROCLISTEN, as for `process.on` lowered as a call
+                    // (R-TOP-HOLDS G3): the runtime calls the listener with
+                    // what it emits for the event, every event's for a name
+                    // that is not constant.
+                    let (call, _) = self.new_call(ThisArg::Undef, vec![ev, h], vec![]);
+                    if let Some(key) = self.const_property_key(mi, event) {
+                        let key = self.m.atom(&key);
+                        self.m.call_lit.insert(call, key);
+                    }
+                    crate::builtins::process_listener_registered(&mut self.m, call);
+                } else {
+                    // R-TOP-HOLDS: the runtime calls it with what its stdio
+                    // stream makes.
+                    let ns = if matches!(e, Expr::ProcessStdoutOn { .. }) {
+                        BuiltinNs::Stdout
+                    } else {
+                        BuiltinNs::Stdin
+                    };
+                    let t = self.m.tok(TokKind::Builtin(ns));
+                    let b = crate::family_reach::tok_bound(&self.m, t);
+                    crate::family_reach::top_origin(&mut self.m, b, std::panic::Location::caller());
+                    let r = self.m.reason("process event handler (called by the runtime)");
+                    self.m.family_reach.top_call_reasons.insert(r);
+                    self.to_sink(h, "process event handler (called by the runtime)");
+                }
                 match e {
                     // perry-runtime os/os_process_emitter.rs
                     // `register_process_listener`: every path returns

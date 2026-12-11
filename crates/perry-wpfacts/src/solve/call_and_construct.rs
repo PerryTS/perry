@@ -376,6 +376,7 @@ impl Model {
         }
         if runs {
             let ret = self.calls[call as usize].ret;
+            crate::family_reach::top_origin(self, None, std::panic::Location::caller());
             self.add_tok(ret, TOP);
             self.add_prim(ret, prim::ALL);
         }
@@ -450,11 +451,15 @@ impl Model {
                 }
             }
         } else if t == TOP && self.diagnostic.is_some() {
-            self.reason(&format!(
+            let r = self.reason(&format!(
                 "passed to a call of an unknown function value [call {call}]"
-            ))
+            ));
+            self.family_reach.top_call_reasons.insert(r);
+            r
         } else if t == TOP {
-            self.reason("passed to a call of an unknown function value")
+            let r = self.reason("passed to a call of an unknown function value");
+            self.family_reach.top_call_reasons.insert(r);
+            r
         } else {
             crate::builtins::anyfall(
                 "opaque callee",
@@ -482,6 +487,13 @@ impl Model {
         }
         let ret = self.calls[call as usize].ret;
         let region = self.calls[call as usize].region;
+        // R-TOP-HOLDS: what a call of ⊤ throws or returns is a value ⊤
+        // holds; an opaque builtin's is what its function value reaches.
+        let bound = if t == TOP {
+            Some(crate::family_reach::TopBound::Propagated)
+        } else {
+            crate::family_reach::tok_bound(self, t)
+        };
         self.raise_top(
             region,
             ret,
@@ -490,11 +502,12 @@ impl Model {
             } else {
                 "an opaque builtin call may throw anything"
             },
+            bound,
         );
         if t == TOP {
             self.add_tok(ret, TOP);
         } else {
-            self.add_top(ret, |_| "result of an opaque builtin function value".into());
+            self.add_top_bounded(ret, bound, |_| "result of an opaque builtin function value".into());
         }
         self.add_prim(ret, prim::ALL);
     }
@@ -1396,6 +1409,15 @@ impl Model {
                     self.hold_realm(r);
                 }
                 let r = self.reason("passed to `new` of an unknown constructor");
+                // R-TOP-HOLDS: the constructor runs what its value reaches,
+                // so the functions it is handed see nothing more.
+                let b = if t == TOP {
+                    Some(crate::family_reach::TopBound::Propagated)
+                } else {
+                    crate::family_reach::tok_bound(self, t)
+                };
+                crate::family_reach::top_origin(self, b, std::panic::Location::caller());
+                self.family_reach.top_call_reasons.insert(r);
                 self.zs_call_args(call);
                 for &a in c.args.iter().chain(c.spread.iter()) {
                     self.sink_node(a, r);

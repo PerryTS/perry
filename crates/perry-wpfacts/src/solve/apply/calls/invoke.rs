@@ -144,6 +144,7 @@ impl Model {
                         region,
                         n,
                         "unknown code may throw in the region (an operation on ⊤)",
+                        Some(crate::family_reach::TopBound::Propagated),
                     );
                 }
             }
@@ -153,6 +154,7 @@ impl Model {
                         region,
                         n,
                         "a native hands a value to unknown code, which may throw",
+                        Some(crate::family_reach::TopBound::Propagated),
                     );
                 }
             }

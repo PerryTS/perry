@@ -615,6 +615,7 @@ pub const CORE_HOLDERS: &[&str] = &[
     "%AsyncGeneratorFunctionPrototype%",
     "%AsyncGeneratorPrototype%",
     "%AsyncIteratorPrototype%",
+    "%ChildProcessAdvancedIpc%",
     "%FsStatsPredicate%",
     "%FsWatcherClose%",
     "%FsWatcherOff%",

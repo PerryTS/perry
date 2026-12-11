@@ -1654,7 +1654,15 @@ impl Run {
             RealmOperand::Unknown => {
                 let n = m.node_l("native-unknown");
                 let name = self.name;
-                m.add_top(n, |_| format!("{name}: a value of unknown code"));
+                let bound = if crate::family_reach::ipc_birth(name) {
+                    let (args, spread) = (self.c.args.clone(), !self.c.spread.is_empty());
+                    crate::family_reach::ipc_call(m, name, &args, spread)
+                } else {
+                    crate::family_reach::TopBound::Entry(name)
+                };
+                m.add_top_bounded(n, Some(bound), |_| {
+                    format!("{name}: a value of unknown code")
+                });
                 m.add_prim(n, prim::ALL);
                 n
             }

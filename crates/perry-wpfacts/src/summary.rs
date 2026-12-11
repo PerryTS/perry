@@ -815,7 +815,8 @@ impl Model {
                         Some(a) => self.edge(a, d),
                         None => {
                             if !contract_only {
-                                self.add_top(d, why);
+                                let bound = crate::family_reach::param_bound(self, reason);
+                                self.add_top_bounded(d, bound, why);
                                 self.add_prim(d, prim::ALL);
                             }
                         }
@@ -839,7 +840,8 @@ impl Model {
         let rest = self.sum.insts[inst as usize].rest;
         if rest != NO_NODE && !contract_only {
             let fa = self.field_any_node_of_node(rest);
-            self.add_top(fa, why);
+            let bound = crate::family_reach::param_bound(self, reason);
+            self.add_top_bounded(fa, bound, why);
             self.add_prim(fa, prim::ALL);
         }
         let r = self.sum.insts[inst as usize].ret;
