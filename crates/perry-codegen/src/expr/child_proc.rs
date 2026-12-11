@@ -65,6 +65,21 @@ fn operand_slots<'a>(slots: &[Option<&'a Expr>]) -> (Vec<&'a Expr>, Vec<Option<u
     (exprs, at)
 }
 
+/// What `spawn` and `spawnSync` emit below their argument list: the validators
+/// ([`emit_cp_validators`]) and the SSO command copy ([`slot_str_ptr`]).
+const SPAWN_BELOW: &[&str] = &[
+    "js_child_process_validate_command",
+    "js_child_process_validate_spawn_args",
+    "js_child_process_validate_options",
+    "js_ffi_arg_ptr",
+];
+
+/// What `execFile` and `execFileSync` emit below their argument list.
+const EXEC_FILE_BELOW: &[&str] = &[
+    "js_child_process_validate_command",
+    "js_child_process_validate_args",
+];
+
 /// Lower one `child_process` argument list into `group`, rooting each operand
 /// across the lowering of the operands that follow it.
 ///
@@ -73,19 +88,25 @@ fn operand_slots<'a>(slots: &[Option<&'a Expr>]) -> (Vec<&'a Expr>, Vec<Option<u
 /// dropped. A value with no consumer has no window, so it is lowered in place
 /// (evaluation order is observable) and protected not at all.
 ///
-/// `across_call` is the caller's statement that an **emitted** step below the
-/// list can reach a collection point. Only `fork` sets it: that arm emits
-/// `js_jsvalue_to_string_coerce`, which runs a user `toString` on an object
-/// module path. `any_operand_may_collect` reads expressions and cannot see an
-/// emitted call, which is why the answer is stated rather than derived — the
-/// precedent is `crate::rooting::with_operands_rooted_across_call`.
+/// `below` names the runtime calls the arm emits after the list and before
+/// its consuming call: the #3079 validators, `js_ffi_arg_ptr` for an SSO
+/// command, `fork`'s `js_jsvalue_to_string_coerce`. Every operand is re-read
+/// after them, so when one of them can collect (the effects table says so:
+/// `js_child_process_validate_options` reads the option bag through its
+/// getters), every consumed operand is rooted, the last one too.
+/// `any_operand_may_collect` reads expressions and cannot see an emitted call,
+/// so the arm names them.
 fn lower_cp_args<'a>(
     ctx: &mut FnCtx<'_>,
     group: &mut RootedGroup<'a>,
     exprs: &[&'a Expr],
     discarded: Option<usize>,
-    across_call: bool,
+    below: &[&str],
 ) -> Result<()> {
+    let gc = ctx.func.gc_effects();
+    let across_call = below
+        .iter()
+        .any(|callee| !gc.external_callee_cannot_collect(callee));
     for (i, expr) in exprs.iter().enumerate() {
         let consumed = Some(i) != discarded;
         let collects = consumed
@@ -252,7 +273,13 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         Expr::ChildProcessExecSync { command, options } => {
             let (exprs, at) = operand_slots(&[Some(command), options.as_deref()]);
             with_rooted_group(ctx, exprs.len(), |ctx, g| {
-                lower_cp_args(ctx, g, &exprs, None, false)?;
+                lower_cp_args(
+                    ctx,
+                    g,
+                    &exprs,
+                    None,
+                    &["js_child_process_validate_command", "js_ffi_arg_ptr"],
+                )?;
                 // #3079: throw `ERR_INVALID_ARG_TYPE` for a missing/non-string
                 // command -- below the whole argument list, which is where node
                 // throws it (the callee is not entered until every argument has
@@ -280,7 +307,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         } => {
             let (exprs, at) = operand_slots(&[Some(command), args.as_deref(), options.as_deref()]);
             with_rooted_group(ctx, exprs.len(), |ctx, g| {
-                lower_cp_args(ctx, g, &exprs, None, false)?;
+                lower_cp_args(ctx, g, &exprs, None, SPAWN_BELOW)?;
                 emit_cp_validators(ctx, g, &at, "file", true, false)?;
                 let cmd_str = slot_str_ptr(ctx, g, at[0])?;
                 let args_str = slot_ptr(ctx, g, at[1])?;
@@ -308,7 +335,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 env_json.as_deref(),
             ]);
             with_rooted_group(ctx, exprs.len(), |ctx, g| {
-                lower_cp_args(ctx, g, &exprs, at[1], false)?;
+                lower_cp_args(ctx, g, &exprs, at[1], &[])?;
                 let log_box = g.reread(ctx, at[2].expect("log_file is not optional"))?;
                 let log_str = unbox_to_i64(ctx.block(), &log_box);
                 let log_nanbox = nanbox_string_inline(ctx.block(), &log_str);
@@ -340,7 +367,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         } => {
             let (exprs, at) = operand_slots(&[Some(command), args.as_deref(), options.as_deref()]);
             with_rooted_group(ctx, exprs.len(), |ctx, g| {
-                lower_cp_args(ctx, g, &exprs, None, false)?;
+                lower_cp_args(ctx, g, &exprs, None, SPAWN_BELOW)?;
                 emit_cp_validators(ctx, g, &at, "file", false, false)?;
                 let cmd_str = slot_str_ptr(ctx, g, at[0])?;
                 let args_str = slot_ptr(ctx, g, at[1])?;
@@ -366,11 +393,21 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // runtime returns an already-NaN-boxed ChildProcess pointer. #1933.
             let (exprs, at) = operand_slots(&[Some(module), args.as_deref(), options.as_deref()]);
             with_rooted_group(ctx, exprs.len(), |ctx, g| {
-                // `across_call`: `js_jsvalue_to_string_coerce` below runs a user
-                // `toString` on an object module path (`fork(new URL(..))` is the
-                // documented overload), so every operand's window collects
-                // whatever the argument expressions themselves do.
-                lower_cp_args(ctx, g, &exprs, None, true)?;
+                // `js_jsvalue_to_string_coerce` below runs a user `toString` on
+                // an object module path (`fork(new URL(..))` is the documented
+                // overload), and the validators read the option bag.
+                lower_cp_args(
+                    ctx,
+                    g,
+                    &exprs,
+                    None,
+                    &[
+                        "js_child_process_validate_fork_module",
+                        "js_child_process_validate_spawn_args",
+                        "js_child_process_validate_options",
+                        "js_jsvalue_to_string_coerce",
+                    ],
+                )?;
                 let mod_box = g.reread(ctx, 0)?;
                 emit_cp_validate_fork_module(ctx, &mod_box);
                 if let Some(i) = at[1] {
@@ -416,7 +453,13 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let (exprs, at) =
                 operand_slots(&[Some(command), options.as_deref(), callback.as_deref()]);
             with_rooted_group(ctx, exprs.len(), |ctx, g| {
-                lower_cp_args(ctx, g, &exprs, None, false)?;
+                lower_cp_args(
+                    ctx,
+                    g,
+                    &exprs,
+                    None,
+                    &["js_child_process_validate_command", "js_ffi_arg_ptr"],
+                )?;
                 // #3079: throw `ERR_INVALID_ARG_TYPE` for a missing/non-string command.
                 let cmd_box = g.reread(ctx, 0)?;
                 emit_cp_validate_command(ctx, &cmd_box, "command");
@@ -450,7 +493,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 callback.as_deref(),
             ]);
             with_rooted_group(ctx, exprs.len(), |ctx, g| {
-                lower_cp_args(ctx, g, &exprs, None, false)?;
+                lower_cp_args(ctx, g, &exprs, None, EXEC_FILE_BELOW)?;
                 // #3079: throw `ERR_INVALID_ARG_TYPE` for a missing/non-string file.
                 let file_box = g.reread(ctx, 0)?;
                 emit_cp_validate_command(ctx, &file_box, "file");
@@ -487,7 +530,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let undef = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
             let (exprs, at) = operand_slots(&[Some(file), args.as_deref(), options.as_deref()]);
             with_rooted_group(ctx, exprs.len(), |ctx, g| {
-                lower_cp_args(ctx, g, &exprs, None, false)?;
+                lower_cp_args(ctx, g, &exprs, None, EXEC_FILE_BELOW)?;
                 // #3079: throw `ERR_INVALID_ARG_TYPE` for a missing/non-string file.
                 let file_box = g.reread(ctx, 0)?;
                 emit_cp_validate_command(ctx, &file_box, "file");
