@@ -69,7 +69,7 @@ fn format_and_parts(locale: &str, options: &str, ms: f64) -> (String, String) {
     (text, parts)
 }
 
-fn check(cases: &[(&str, &str, f64, &str, &str)]) {
+pub(super) fn check(cases: &[(&str, &str, f64, &str, &str)]) {
     let mut failures = Vec::new();
     for &(locale, options, ms, format, parts) in cases {
         let got = format_and_parts(locale, options, ms);
