@@ -461,6 +461,12 @@ pub(super) unsafe fn dispatch_handle(
                     // inserted at `start`.
                     "splice" => {
                         let arr = raw_ptr as *mut crate::array::ArrayHeader;
+                        let recv = f64::from_bits(JSValue::pointer(raw_ptr as *const u8).bits());
+                        if let Some(result) =
+                            crate::array::splice_with_object_operand(recv, args_ptr, args_len)
+                        {
+                            return Some(result);
+                        }
                         // ToIntegerOrInfinity with i32 clamping: NaN → 0,
                         // +Infinity → i32::MAX (clamps to len downstream),
                         // -Infinity → i32::MIN (relative-from-end → 0). The

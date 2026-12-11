@@ -2,24 +2,6 @@
 use super::*;
 use crate::JSValue;
 
-fn fill_to_number(value: f64) -> f64 {
-    let jsval = JSValue::from_bits(value.to_bits());
-    if jsval.is_any_string() {
-        let ptr = crate::value::js_get_string_pointer_unified(value) as *const crate::StringHeader;
-        if ptr.is_null() || (ptr as usize) < 0x1000 {
-            return f64::NAN;
-        }
-        let s = crate::string::string_as_str(ptr).trim();
-        if s.is_empty() {
-            0.0
-        } else {
-            s.parse::<f64>().unwrap_or(f64::NAN)
-        }
-    } else {
-        jsval.to_number()
-    }
-}
-
 fn fill_to_length(value: f64) -> i64 {
     // `ToLength` clamps to 2^53-1 (NOT u32::MAX — an array-like with
     // `length: Number.MAX_SAFE_INTEGER` must keep its near-limit indices
@@ -34,37 +16,6 @@ fn fill_to_length(value: f64) -> i64 {
         MAX_LENGTH as i64
     } else {
         number as i64
-    }
-}
-
-fn fill_relative_index(value: f64, len: i64, default_value: i64) -> i64 {
-    let jsval = JSValue::from_bits(value.to_bits());
-    if jsval.is_undefined() {
-        return default_value;
-    }
-    let number = fill_to_number(value);
-    if number.is_nan() {
-        return 0;
-    }
-    let mut index = if number.is_infinite() {
-        if number > 0.0 {
-            len
-        } else {
-            -len
-        }
-    } else {
-        number as i64
-    };
-    if index < 0 {
-        index += len;
-        if index < 0 {
-            return 0;
-        }
-    }
-    if index > len {
-        len
-    } else {
-        index
     }
 }
 
@@ -839,38 +790,54 @@ pub extern "C" fn js_array_fill_generic(
                 };
                 return f64::from_bits(JSValue::pointer(result as *mut u8).bits());
             }
-            if crate::gc_type_is_object!(obj_type) || obj_type == crate::gc::GC_TYPE_CLOSURE {
+            // Every other object (a plain object, a function, a typed array or
+            // Buffer reached through call/apply) is an array-like here:
+            // `js_object_coerce` returns it unchanged, so falling through
+            // would call this function again forever. A Symbol primitive is
+            // pointer-tagged too, but boxes first.
+            if unsafe { crate::symbol::js_is_symbol(receiver) } == 0 {
                 // `Get(O, "length")` — must fire an own `length` accessor
                 // (propagating its throw, test262
                 // fill/return-abrupt-from-this-length) and walk the prototype
                 // chain; `ToLength` then fires a `valueOf` on an object-valued
                 // length (return-abrupt-from-this-length-as-symbol throws in
                 // the coercion).
+                //
+                // That read, the two index conversions and each Set can run
+                // user code and collect: every operand is rooted across them.
+                let scope = crate::gc::RuntimeHandleScope::new();
+                let receiver_h = scope.root_nanbox_f64(receiver);
+                let value_h = scope.root_nanbox_f64(value);
+                let start_h = scope.root_nanbox_f64(start);
+                let end_h = scope.root_nanbox_f64(end);
                 let length_key = crate::string::js_string_from_bytes(b"length".as_ptr(), 6);
                 let key_v = f64::from_bits(JSValue::string_ptr(length_key).bits());
-                let len_value =
-                    unsafe { crate::object::js_object_get_property_key(receiver, key_v) };
+                let len_value = unsafe {
+                    crate::object::js_object_get_property_key(receiver_h.get_nanbox_f64(), key_v)
+                };
                 let len = fill_to_length(len_value);
-                if len == 0 {
-                    return receiver;
-                }
+                // Both conversions run even for an empty receiver (23.1.3.7
+                // steps 3 to 6).
                 let start_index = if has_start != 0 {
-                    fill_relative_index(start, len, 0)
+                    super::generic::relative_index(start_h.get_nanbox_f64(), len)
                 } else {
                     0
                 };
-                let end_index = if has_end != 0 {
-                    fill_relative_index(end, len, len)
-                } else {
+                let to_length =
+                    has_end == 0 || end_h.get_nanbox_u64() == crate::value::TAG_UNDEFINED;
+                let end_index = if to_length {
                     len
+                } else {
+                    super::generic::relative_index(end_h.get_nanbox_f64(), len)
                 };
-                if start_index >= end_index {
-                    return receiver;
-                }
                 for index in start_index..end_index {
-                    crate::object::js_object_set_index_polymorphic(raw as i64, index as f64, value);
+                    crate::object::js_object_set_index_polymorphic(
+                        crate::value::js_nanbox_get_pointer(receiver_h.get_nanbox_f64()),
+                        index as f64,
+                        value_h.get_nanbox_f64(),
+                    );
                 }
-                return receiver;
+                return receiver_h.get_nanbox_f64();
             }
         }
     }

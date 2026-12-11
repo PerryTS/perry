@@ -394,7 +394,13 @@ pub(crate) unsafe fn text_encoding_stream_new_with_constructor(
     }
 
     let ctor_key = crate::string::js_string_from_bytes(b"constructor".as_ptr(), 11);
-    js_object_set_field_by_name(stream, ctor_key, constructor);
+    crate::object::define_builtin_data_property(
+        stream,
+        ctor_key,
+        constructor,
+        "constructor".to_string(),
+        crate::object::PropertyAttrs::new(true, true, true),
+    );
 
     crate::value::js_nanbox_pointer(stream as i64)
 }

@@ -8,7 +8,8 @@
 //! `HasProperty` helpers, and the dynamic-dispatch entry points stay there.
 
 use super::generic::{
-    al_get, al_has, al_length, as_real_array, nanbox_arr, real_array_mutator, to_object, undef,
+    al_get, al_has, al_length, as_real_array, nanbox_arr, real_array_mutator, relative_index,
+    to_object, undef,
 };
 use super::*;
 use crate::closure::ClosureHeader;
@@ -178,35 +179,6 @@ fn al_length_write_would_fail(recv: f64, raw_addr: usize) -> bool {
         return true;
     }
     crate::closure::is_closure_ptr(raw_addr)
-}
-
-/// `ToIntegerOrInfinity(v)` as an `f64` (NaN → 0; ±Infinity preserved).
-fn to_integer_or_infinity(v: f64) -> f64 {
-    if v.is_nan() {
-        0.0
-    } else if v.is_infinite() {
-        v
-    } else {
-        v.trunc()
-    }
-}
-
-/// Resolve a relative index argument (`splice` start) to an absolute,
-/// clamped `[0, len]` index.
-fn relative_index(v: f64, len: i64) -> i64 {
-    let n = to_integer_or_infinity(v);
-    if n < 0.0 {
-        let r = len as f64 + n;
-        if r < 0.0 {
-            0
-        } else {
-            r as i64
-        }
-    } else if n > len as f64 {
-        len
-    } else {
-        n as i64
-    }
 }
 
 #[inline]
@@ -389,7 +361,7 @@ pub(crate) fn object_splice(recv: f64, args_ptr: *const f64, args_len: usize) ->
     } else if args_len == 1 {
         len - actual_start
     } else {
-        let dc = to_integer_or_infinity(arg(1));
+        let dc = crate::builtins::js_to_integer_or_infinity(arg(1));
         dc.max(0.0).min((len - actual_start) as f64) as i64
     };
     // Removed elements -> fresh plain array (holes preserved). ArrayCreate

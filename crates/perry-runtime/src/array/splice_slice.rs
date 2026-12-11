@@ -451,9 +451,16 @@ pub extern "C" fn js_array_slice_values(
     start_value: f64,
     end_value: f64,
 ) -> *mut ArrayHeader {
-    // ToIntegerOrInfinity( start ), then ( end ): an object operand's
-    // `valueOf` runs user code that may collect, so the receiver is rooted
-    // across each and its live address is the one sliced.
+    // An object operand's `valueOf` runs user code that may change the
+    // receiver; the spec reads `length` before the operands, which only the
+    // generic engine does.
+    if operand_is_object(start_value) || operand_is_object(end_value) {
+        let recv = f64::from_bits(crate::value::JSValue::pointer(arr as *const u8).bits());
+        let result = super::generic::js_arraylike_slice(recv, start_value, 1, end_value, 1);
+        return (result.to_bits() & crate::value::POINTER_MASK) as *mut ArrayHeader;
+    }
+    // ToIntegerOrInfinity( start ), then ( end ) of primitives: the receiver
+    // is rooted across each and its live address is the one sliced.
     let (start_number, arr) = index_operand_across(arr, start_value);
     let start = array_slice_start_index(start_number);
     let (end_number, arr) = if crate::value::JSValue::from_bits(end_value.to_bits()).is_undefined()
@@ -464,6 +471,28 @@ pub extern "C" fn js_array_slice_values(
     };
     let end = array_slice_end_index(end_number);
     js_array_slice(arr, start, end)
+}
+
+/// A real array's `splice(start, deleteCount, ...)` with an object operand:
+/// its `valueOf` runs user code that may change the receiver, and the spec
+/// reads `length` before the operands, which only the generic engine does.
+pub(crate) fn splice_with_object_operand(
+    recv: f64,
+    args_ptr: *const f64,
+    args_len: usize,
+) -> Option<f64> {
+    if args_ptr.is_null()
+        || !(0..args_len.min(2)).any(|i| operand_is_object(unsafe { *args_ptr.add(i) }))
+    {
+        return None;
+    }
+    Some(crate::array::object_splice(recv, args_ptr, args_len))
+}
+
+/// An operand whose ToNumber can run user code.
+#[inline]
+fn operand_is_object(value: f64) -> bool {
+    crate::value::JSValue::from_bits(value.to_bits()).is_pointer()
 }
 
 /// Slice an array, returning a new array with elements from start to end (exclusive).

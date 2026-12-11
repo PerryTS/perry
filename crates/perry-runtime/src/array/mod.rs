@@ -385,7 +385,9 @@ pub use self::sort::{
 };
 #[cfg(test)]
 pub(crate) use self::splice_slice::test_collect_after_splice_roots_once;
-pub(crate) use self::splice_slice::{array_slice_value_to_index, index_operand_across};
+pub(crate) use self::splice_slice::{
+    array_slice_value_to_index, index_operand_across, splice_with_object_operand,
+};
 pub use self::splice_slice::{
     js_array_slice, js_array_slice_values, js_array_splice, js_array_splice_delete_count,
 };

@@ -387,14 +387,15 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
         let ctor_value = if declaration.lazy && owns_thread_entries {
             crate::array::note_realm_intrinsic(declaration.identity, 0, closure_ptr as usize);
             // Its declared statics are own keys its base Function shape does
-            // not list, and an interface child's parent constructor is linked
-            // only in its birth: FunctionDictionary, so no read site proves
-            // one of those keys absent (the read reaches the bag and births
-            // the family). `Iterator` declares none in the realm source, yet
+            // not list, and an interface child's parent constructor (a native
+            // error's `Error`) is linked only in its birth:
+            // FunctionDictionary, so no read site proves one of those keys
+            // absent (the read reaches the bag and births the family). `Iterator` declares none in the realm source, yet
             // its birth installs `from` and `concat`.
             let inherits_constructor = INTERFACE_PARENTS
                 .iter()
-                .any(|&(child, _, inherits)| inherits && child == name);
+                .any(|&(child, _, inherits)| inherits && child == name)
+                || is_native_error_subclass_constructor(name);
             if !declaration.statics.is_empty() || inherits_constructor || name == "Iterator" {
                 unsafe { crate::closure::shape::closure_become_dictionary(closure_ptr.cast()) };
             }

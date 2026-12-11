@@ -75,17 +75,18 @@ pub(crate) fn ensure_function_prototype_object(func_value: f64) -> *mut ObjectHe
             b"constructor".as_ptr(),
             "constructor".len() as u32,
         ));
+        // 10.2.5 MakeConstructor defines the property; a Set would run an
+        // accessor `constructor` the program put on `Object.prototype`.
         proto_handle.with_mut_ptr::<ObjectHeader, _>(|proto| {
             constructor_key.with_const_ptr::<crate::StringHeader, _>(|key| {
-                js_object_set_field_by_name(proto, key, func_handle.get_nanbox_f64())
+                super::super::define_builtin_data_property(
+                    proto,
+                    key,
+                    func_handle.get_nanbox_f64(),
+                    "constructor".to_string(),
+                    PropertyAttrs::new(true, false, true),
+                )
             })
-        });
-        proto_handle.with_mut_ptr::<ObjectHeader, _>(|proto| {
-            set_builtin_property_attrs(
-                proto as usize,
-                "constructor".to_string(),
-                PropertyAttrs::new(true, false, true),
-            )
         });
     }
 

@@ -63,20 +63,15 @@ pub(crate) fn buffer_constructor_value() -> f64 {
             proto.with_mut_ptr(|proto: *mut ObjectHeader| {
                 constructor_key.with_mut_ptr(|constructor_key| {
                     closure.with_mut_ptr(|closure: *mut crate::closure::ClosureHeader| {
-                        js_object_set_field_by_name(
+                        crate::object::define_builtin_data_property(
                             proto,
                             constructor_key,
                             crate::value::js_nanbox_pointer(closure as i64),
+                            constructor.to_string(),
+                            crate::object::PropertyAttrs::new(true, false, true),
                         )
                     })
                 })
-            });
-            proto.with_mut_ptr(|proto: *mut ObjectHeader| {
-                crate::object::set_builtin_property_attrs(
-                    proto as usize,
-                    constructor.to_string(),
-                    crate::object::PropertyAttrs::new(true, false, true),
-                )
             });
 
             // #9173 / #11239: `class Buffer extends Uint8Array`, linked at
@@ -235,10 +230,12 @@ pub(crate) fn install_buffer_prototype_members(proto: *mut ObjectHeader) {
         proto.with_mut_ptr(|proto: *mut ObjectHeader| {
             key.with_mut_ptr(|key| {
                 method_closure.with_mut_ptr(|method_closure: *mut crate::closure::ClosureHeader| {
-                    js_object_set_field_by_name(
+                    crate::object::define_builtin_data_property(
                         proto,
                         key,
                         crate::value::js_nanbox_pointer(method_closure as i64),
+                        method.to_string(),
+                        crate::object::PropertyAttrs::new(true, true, true),
                     )
                 })
             })

@@ -874,10 +874,12 @@ unsafe fn native_call_method_value_inner(
             }
             if obj_val.is_pointer() {
                 let obj = obj_val.as_pointer::<ObjectHeader>();
-                // `arguments[Symbol.iterator]()` — an arguments exotic object
-                // implements the Array iterator protocol but stores no symbol
-                // slot. `js_get_iterator` materializes it to an array iterator.
-                if !obj.is_null() && crate::object::is_arguments_object(obj) {
+                // `arguments[Symbol.iterator]()` with the member the object
+                // was born with; any other member is called below.
+                if !obj.is_null()
+                    && crate::object::is_arguments_object(obj)
+                    && crate::object::arguments_iterate_as_born(obj)
+                {
                     return crate::symbol::js_get_iterator(object);
                 }
             }

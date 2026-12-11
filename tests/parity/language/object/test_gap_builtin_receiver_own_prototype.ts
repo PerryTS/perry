@@ -64,13 +64,15 @@ const ow: any = new String("xy");
 ow.padEnd = function () { return "mine"; };
 function c12(x: any): string { return String(x.padEnd(4)); }
 console.log("string wrapper own padEnd", c12(ow));
-// a member added to Set.prototype under a name the direct Set lowering claims
+// a member added to Set.prototype under a name neither engine ships (Node has
+// every Set method the direct lowering claims): each call form reads it
 const us = new Set([1, 2]);
 const ut = new Set([3]);
-Object.getPrototypeOf(us).union = function () { return "mine"; };
-function c13(x: any): string { return String(x.union(ut)); }
-console.log("set proto added union", String(us.union(ut)), String((us as any)["union"](ut)), c13(us));
-delete Object.getPrototypeOf(us).union;
+Object.getPrototypeOf(us).pick = function () { return "mine"; };
+function c13(x: any): string { return String(x.pick(ut)); }
+console.log("set proto added pick", String((us as any).pick(ut)), String((us as any)["pick"](ut)), c13(us));
+delete Object.getPrototypeOf(us).pick;
+console.log("set proto removed pick", typeof (us as any).pick);
 // controls: untouched receivers keep the built-ins
 function k0(x: any): string { return String(x.has(1)); }
 function k1(x: any): string { return String(x.get(1)); }
