@@ -153,9 +153,6 @@ fn other_uses_of_the_value_expose_the_buffer() {
         "const v = plane[k]; acc += v | 0;",
         // returned
         "return plane[k];",
-        // kept by a conditional or a logical operator
-        "acc += (y ? plane[k] : 0) | 0;",
-        "acc += (plane[k] || 0) | 0;",
         // equality compares identity, not a numeric operator
         "if (plane[k] === y) acc++;",
     ] {
@@ -205,4 +202,60 @@ fn every_instance_of_a_converted_read_is_converted() {
         console.log(a(65), b("buffer"));
     "#;
     assert!(owned(src));
+}
+
+/// `plane` is a module-level const read from a function a top-level statement
+/// refers to before the declarator (`sink(f)`), so the HIR keeps the TDZ check:
+/// `Sequence([js_tdz_check_binding(plane), plane[k]])` is the operand.
+fn tdz_prog(read: &str) -> String {
+    format!(
+        r#"
+        declare function external(): any;
+        declare function sink(x: unknown): void;
+        export function f(k: any) {{ return {read}; }}
+        sink(f);
+        const plane = new Uint8Array(0x10000).fill(1);
+        const y: any = external();
+        external().forEach((k: any) => f(k));
+        console.log(f(process.argv[2]));
+        "#
+    )
+}
+
+fn tdz_wrapped(src: &str) -> bool {
+    let ast = perry_parser::parse_typescript(src, "conv.ts").unwrap();
+    let hir = perry_hir::lower_module(&ast, "conv", "conv.ts").unwrap();
+    format!("{hir:?}").contains("js_tdz_check_binding")
+}
+
+/// R-B1-CONV through the transparent value wrappers: a `Sequence` (the
+/// binding TDZ check, a comma expression) forwards the conversion to its last
+/// element, a `Conditional` to both branches, a `Logical` to both operands.
+/// An earlier element of a sequence is not the value: it stays exposed.
+#[test]
+fn transparent_wrappers_forward_the_conversion() {
+    let src = tdz_prog("plane[k] | 0");
+    assert!(tdz_wrapped(&src), "fixture lost its TDZ check");
+    assert!(owned(&src));
+    for read in [
+        "(0, plane[k]) | 0",
+        "(y ? plane[k] : 0) | 0",
+        "(y ? 0 : plane[k]) | 0",
+        "(plane[k] || 0) | 0",
+        "(y && plane[k]) | 0",
+        "(y ?? plane[k]) | 0",
+        "(plane[k] as number) | 0",
+        "plane[k]! + 1",
+    ] {
+        assert!(owned(&tdz_prog(read)), "{read}");
+    }
+    // Not a value of the operator: the condition, an earlier element, or a
+    // value that also goes elsewhere.
+    for read in [
+        "(plane[k] ? 1 : 0) | 0",
+        "(plane[k], 0) | 0",
+        "(sink(plane[k]), 0) | 0",
+    ] {
+        assert!(!owned(&tdz_prog(read)), "{read}");
+    }
 }

@@ -527,6 +527,11 @@ pub struct Gen<'a> {
     /// element read (`IndexGet` & co.): set by `expr` from `conv_operand`,
     /// taken by the element read's own arm (`Cons::IdxLoad::conv`).
     pub conv_here: bool,
+    /// R-B1-CONV: the expression being walked is such an operand and a
+    /// transparent value wrapper (`Sequence`, `Conditional`, `Logical`):
+    /// the arm takes it and forwards `conv_operand` to the operands whose
+    /// value is the wrapper's value.
+    pub conv_wrap: bool,
     /// BOOLVAL (`gen/bool_value.rs`): the operand node of the `typeof`
     /// `expr` walked last; a compare of it with "undefined" takes it.
     pub(crate) typeof_operand: Option<NodeId>,
@@ -1019,6 +1024,7 @@ impl<'a> Gen<'a> {
             zs_ok: false,
             conv_operand: false,
             conv_here: false,
+            conv_wrap: false,
             typeof_operand: None,
             compound_get: None,
             leaving_write_sabotage: false,

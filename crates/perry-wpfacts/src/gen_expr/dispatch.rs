@@ -25,6 +25,11 @@ impl<'a> Gen<'a> {
                 e,
                 Expr::IndexGet { .. } | Expr::Uint8ArrayGet { .. } | Expr::BufferIndexGet { .. }
             );
+        self.conv_wrap = conv
+            && matches!(
+                e,
+                Expr::Sequence(..) | Expr::Conditional { .. } | Expr::Logical { .. }
+            );
         let seq = self.expr_seq;
         self.expr_seq += 1;
         let member_ops = self.member_ops.len();
@@ -55,6 +60,7 @@ impl<'a> Gen<'a> {
         self.webs_note_expr(fx.module, e);
         let n = self.expr_inner(fx, e);
         self.conv_here = false;
+        self.conv_wrap = false;
         if let (Some(p0), Some(s)) = (pos0, self.m.stop_top.as_mut()) {
             (s.gen_pos, s.gen_kind) = p0;
         }
