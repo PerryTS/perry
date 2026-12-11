@@ -71,3 +71,154 @@ fn encapsulate_shared_key_matches_decapsulate() {
         assert_eq!(bytes_from_ptr(decapsulated as i64), shared);
     }
 }
+
+use std::cell::{Cell, RefCell};
+thread_local! {
+    static CALLS: Cell<u32> = const { Cell::new(0) };
+    static ERR_CODE: RefCell<Option<String>> = const { RefCell::new(None) };
+    static VALUE_IS_POINTER: Cell<bool> = const { Cell::new(false) };
+}
+
+extern "C" fn record_callback(
+    _closure: *const perry_runtime::ClosureHeader,
+    _this: perry_runtime::closure::JsThis,
+    err: f64,
+    value: f64,
+) -> f64 {
+    CALLS.with(|calls| calls.set(calls.get() + 1));
+    let err = JSValue::from_bits(err.to_bits());
+    let code = err.is_pointer().then(|| unsafe {
+        let name = js_string_from_bytes(b"code".as_ptr(), 4);
+        let code =
+            perry_runtime::js_object_get_field_by_name(err.as_pointer::<ObjectHeader>(), name);
+        string_from_jsvalue(code.bits()).unwrap_or_default()
+    });
+    ERR_CODE.with(|slot| *slot.borrow_mut() = code);
+    VALUE_IS_POINTER.with(|slot| slot.set(JSValue::from_bits(value.to_bits()).is_pointer()));
+    f64::from_bits(JSValue::undefined().bits())
+}
+
+/// The test body runs as its own agent, so its timer store and event loop
+/// are not shared with concurrently running tests and retire with it.
+struct OwnAgent(perry_runtime::agent::AgentId);
+
+impl OwnAgent {
+    fn enter() -> Self {
+        let agent = perry_runtime::agent::enter_worker_agent();
+        perry_runtime::feature_hooks::js_runtime_install_turnloop();
+        perry_runtime::feature_hooks::js_runtime_install_async_hooks();
+        CALLS.with(|calls| calls.set(0));
+        ERR_CODE.with(|slot| *slot.borrow_mut() = None);
+        VALUE_IS_POINTER.with(|slot| slot.set(false));
+        Self(agent)
+    }
+}
+
+impl Drop for OwnAgent {
+    fn drop(&mut self) {
+        perry_runtime::agent::retire_agent(self.0);
+    }
+}
+
+fn record_callback_value() -> f64 {
+    let closure = perry_runtime::closure::js_closure_alloc(
+        perry_runtime::fn_info!(record_callback, 2; with_declared(2)),
+        0,
+    );
+    f64::from_bits(JSValue::pointer(closure as *const u8).bits())
+}
+
+/// Runs the event loop until nothing is pending, bounded so a lost callback
+/// fails the assertion that follows instead of hanging.
+fn drain_event_loop() {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while perry_runtime::timer::js_callback_timer_has_pending() != 0
+        && std::time::Instant::now() < deadline
+    {
+        perry_runtime::turnloop_pool::turn(10);
+        perry_runtime::timer::js_callback_timer_tick();
+    }
+}
+
+/// Node: the call returns, then the callback runs once with `(err, undefined)`.
+fn assert_one_deferred_failure(call: impl FnOnce(f64)) {
+    let _agent = OwnAgent::enter();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let callback = scope.root_nanbox_f64(record_callback_value());
+    let returned = perry_runtime::exception::catch_js_throw(|| call(callback.get_nanbox_f64()));
+    assert!(returned.is_ok(), "the async form must not throw");
+    assert_eq!(
+        CALLS.with(Cell::get),
+        0,
+        "callback ran before the call returned"
+    );
+    drain_event_loop();
+    assert_eq!(CALLS.with(Cell::get), 1);
+    assert_eq!(
+        ERR_CODE.with(|slot| slot.borrow().clone()).as_deref(),
+        Some("ERR_CRYPTO_OPERATION_FAILED")
+    );
+    assert!(!VALUE_IS_POINTER.with(Cell::get));
+}
+
+#[test]
+fn decapsulate_async_passes_a_low_order_failure_to_the_callback() {
+    assert_one_deferred_failure(|callback| unsafe {
+        let key = string_value(&x25519_private_surrogate(&hex32(SK_R)));
+        let ciphertext = buffer_value(&[0; 32]);
+        js_crypto_decapsulate_async(key, ciphertext, callback);
+    });
+}
+
+#[test]
+fn decapsulate_async_passes_a_short_ciphertext_failure_to_the_callback() {
+    assert_one_deferred_failure(|callback| unsafe {
+        let key = string_value(&x25519_private_surrogate(&hex32(SK_R)));
+        let ciphertext = buffer_value(&[1; 5]);
+        js_crypto_decapsulate_async(key, ciphertext, callback);
+    });
+}
+
+#[test]
+fn encapsulate_async_passes_a_low_order_failure_to_the_callback() {
+    assert_one_deferred_failure(|callback| unsafe {
+        let key = string_value(&x25519_public_surrogate(&[0; 32]));
+        js_crypto_encapsulate_async(key, callback);
+    });
+}
+
+/// An ML-KEM-512 key node 26 generated; node's `decapsulate` fails on a
+/// 5-byte ciphertext with `ERR_CRYPTO_OPERATION_FAILED`.
+const ML_KEM_512_PRIVATE_PEM: &str = "-----BEGIN PRIVATE KEY-----
+MFQCAQAwCwYJYIZIAWUDBAQBBEKAQP38mo7Al8WUM9qDoA7+QxTXD+CPPaQvgpEV
+eLPFN5/v4txHJ4e1ql/KyCmycv80mfFP0CxHnfPkEzdW4+KlAI0=
+-----END PRIVATE KEY-----
+";
+
+#[test]
+fn ml_kem_decapsulate_async_passes_a_failure_to_the_callback() {
+    assert_one_deferred_failure(|callback| unsafe {
+        let ciphertext = buffer_value(&[1; 5]);
+        js_crypto_decapsulate_async(string_value(ML_KEM_512_PRIVATE_PEM), ciphertext, callback);
+    });
+}
+
+#[test]
+fn encapsulate_async_delivers_the_result_after_returning() {
+    let _agent = OwnAgent::enter();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let callback = scope.root_nanbox_f64(record_callback_value());
+    unsafe {
+        let key = string_value(&x25519_public_surrogate(&hex32(PK_R)));
+        js_crypto_encapsulate_async(key, callback.get_nanbox_f64());
+    }
+    assert_eq!(
+        CALLS.with(Cell::get),
+        0,
+        "callback ran before the call returned"
+    );
+    drain_event_loop();
+    assert_eq!(CALLS.with(Cell::get), 1);
+    assert_eq!(ERR_CODE.with(|slot| slot.borrow().clone()), None);
+    assert!(VALUE_IS_POINTER.with(Cell::get));
+}
