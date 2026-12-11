@@ -338,7 +338,10 @@ impl Accessed {
 
 /// The reach position of every function that can run at all. A function
 /// without an entry is never referred to, exported or global: it never runs.
-pub(super) fn function_positions(module: &Module, facts: &ModuleTdzFacts<'_>) -> HashMap<FuncId, usize> {
+pub(super) fn function_positions(
+    module: &Module,
+    facts: &ModuleTdzFacts<'_>,
+) -> HashMap<FuncId, usize> {
     let mut by_name: HashMap<&str, Vec<FuncId>> = HashMap::new();
     for function in &module.functions {
         by_name
