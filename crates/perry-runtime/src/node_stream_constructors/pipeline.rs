@@ -341,6 +341,17 @@ pub extern "C" fn js_node_stream_pipeline(args: *const crate::array::ArrayHeader
     if len < 2 {
         throw_pipeline_missing_streams();
     }
+    for i in 0..len {
+        // A LazyTransform (crypto Cipheriv / Decipheriv) carries no stream
+        // flags until first use; the stage checks and the wiring read them.
+        ensure_lazy_stream(rooted_array_at(&stages, i));
+        // node's `Duplex.from` refuses a later stage that is none of a
+        // stream, function, iterable, promise or `{ readable, writable }`:
+        // wiring it would leave the pipeline waiting forever.
+        if i > 0 && is_invalid_pipeline_stage(rooted_array_at(&stages, i)) {
+            throw_pipeline_invalid_body(rooted_array_at(&stages, i));
+        }
+    }
 
     if pipeline_needs_collected_path(&stages) {
         return run_collected_pipeline(&stages, &callback, options);
