@@ -251,6 +251,22 @@ impl<'a> FuncEmitCtx<'a> {
                         }
                         self.emit_memcall(func, bridge_name, slot);
                     }
+                    // `BigInt.asIntN` / `BigInt.asUintN`, lowered without a receiver.
+                    "bigint" if matches!(method.as_str(), "asIntN" | "asUintN") => {
+                        let bridge = if method == "asIntN" {
+                            "bigint_as_int_n"
+                        } else {
+                            "bigint_as_uint_n"
+                        };
+                        self.emit_frame_begin(func, 2);
+                        for slot in 0..2 {
+                            match args.get(slot) {
+                                Some(arg) => self.emit_store_arg(func, slot as u32, arg),
+                                None => self.emit_store_arg(func, slot as u32, &Expr::Undefined),
+                            }
+                        }
+                        self.emit_memcall(func, bridge, 2);
+                    }
                     "perry/thread" => match method.as_str() {
                         "parallelMap" if args.len() >= 2 => {
                             self.emit_frame_begin(func, 2);

@@ -327,6 +327,8 @@ impl WasmModuleEmitter {
             Expr::Undefined => "u64ToF64(TAG_UNDEFINED)".to_string(),
             Expr::Null => "u64ToF64(TAG_NULL)".to_string(),
             Expr::String(s) => format!("fromJsValue({})", js_string_literal(s)),
+            Expr::BigInt(digits) => format!("fromJsValue(BigInt({}))", js_string_literal(digits)),
+            Expr::BigIntCoerce(val) => self.emit_js_bridge_call("bigint_coerce", &[val], locals),
             Expr::ScopedTemp { id, value, body } => {
                 let prefix = format!("__scoped_v_{id}_");
                 let depth = locals
@@ -361,21 +363,25 @@ impl WasmModuleEmitter {
                 let v = self.emit_js_expr(val, locals);
                 self.emit_js_local_set(*id, &v, locals)
             }
-            // `x++` / `--x`: the local is read once, as a number; a postfix update yields
-            // the value it read.
+            // `x++` / `--x`: the local is read once and converted by ToNumeric, so a
+            // bigint steps by `1n`; a postfix update yields the converted value.
             Expr::Update { id, op, prefix } => {
                 let old = self.emit_js_expr(&Expr::LocalGet(*id), locals);
-                let sign = match op {
-                    UpdateOp::Increment => "+",
-                    UpdateOp::Decrement => "-",
+                let step = match op {
+                    UpdateOp::Increment => "js_inc",
+                    UpdateOp::Decrement => "js_dec",
                 };
-                let set = self.emit_js_local_set(*id, &format!("(__u {sign} 1)"), locals);
+                let set = self.emit_js_local_set(
+                    *id,
+                    &format!("fromJsValue(__memDispatch.{step}(__u))"),
+                    locals,
+                );
                 let result = if *prefix {
                     set
                 } else {
-                    format!("({set}, __u)")
+                    format!("({set}, fromJsValue(__u))")
                 };
-                format!("((__u) => {result})(+toJsValue({old}))")
+                format!("((__u) => {result})(__memDispatch.to_numeric(toJsValue({old})))")
             }
             // An id with no WASM global is the HIR's unresolved-global sentinel (the receiver
             // of `Promise.resolve`, `fetch`, `JSON.parse`); in JS that receiver is globalThis.
@@ -864,6 +870,15 @@ impl WasmModuleEmitter {
                 match normalized {
                     "__perry_borrowed_proof" => "u64ToF64(TAG_FALSE)".to_string(),
                     "__perry_runtime" => self.emit_js_runtime_intrinsic(method, args, locals),
+                    "bigint" if matches!(method.as_str(), "asIntN" | "asUintN") => {
+                        let bridge = if method == "asIntN" {
+                            "bigint_as_int_n"
+                        } else {
+                            "bigint_as_uint_n"
+                        };
+                        let operands: Vec<&Expr> = args.iter().collect();
+                        self.emit_js_bridge_call(bridge, &operands, locals)
+                    }
                     "console" => {
                         let args_js: Vec<String> = args
                             .iter()

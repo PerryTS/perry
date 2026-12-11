@@ -92,13 +92,7 @@ impl<'a> FuncEmitCtx<'a> {
                 let idx = self.local_map[id];
                 self.emit_local_or_global_get(func, id);
                 func.instruction(&Instruction::LocalTee(self.temp_local));
-                func.instruction(&Instruction::F64ReinterpretI64);
-                func.instruction(&f64_const(1.0));
-                func.instruction(&match op {
-                    UpdateOp::Increment => Instruction::F64Add,
-                    UpdateOp::Decrement => Instruction::F64Sub,
-                });
-                func.instruction(&Instruction::I64ReinterpretF64);
+                self.emit_guarded_step(func, matches!(op, UpdateOp::Increment));
                 self.emit_box_set(func, idx);
                 if !*prefix {
                     func.instruction(&Instruction::Drop);
@@ -106,83 +100,32 @@ impl<'a> FuncEmitCtx<'a> {
                 }
             }
             Expr::Update { id, op, prefix } => {
+                let increment = matches!(op, UpdateOp::Increment);
                 if let Some(&gidx) = self
                     .emitter
                     .module_let_globals
                     .get(&(self.emitter.current_mod_idx, *id))
                 {
+                    // A module-level let lives in a WASM global; x++ leaves the old value
+                    // below the update, ++x reads the global back.
+                    func.instruction(&Instruction::GlobalGet(gidx));
+                    if !*prefix {
+                        func.instruction(&Instruction::GlobalGet(gidx));
+                    }
+                    self.emit_guarded_step(func, increment);
+                    func.instruction(&Instruction::GlobalSet(gidx));
                     if *prefix {
-                        // ++x on a module-level let: increment the backing WASM
-                        // global and leave the new value on the stack.
                         func.instruction(&Instruction::GlobalGet(gidx));
-                        func.instruction(&Instruction::F64ReinterpretI64);
-                        func.instruction(&f64_const(1.0));
-                        match op {
-                            UpdateOp::Increment => {
-                                func.instruction(&Instruction::F64Add);
-                            }
-                            UpdateOp::Decrement => {
-                                func.instruction(&Instruction::F64Sub);
-                            }
-                        };
-                        func.instruction(&Instruction::I64ReinterpretF64);
-                        func.instruction(&Instruction::GlobalSet(gidx));
-                        func.instruction(&Instruction::GlobalGet(gidx));
-                    } else {
-                        // x++ on a module-level let: return the old value while
-                        // persisting the incremented value to the backing global.
-                        func.instruction(&Instruction::GlobalGet(gidx));
-                        // Compute new value
-                        func.instruction(&Instruction::GlobalGet(gidx));
-                        func.instruction(&Instruction::F64ReinterpretI64);
-                        func.instruction(&f64_const(1.0));
-                        match op {
-                            UpdateOp::Increment => {
-                                func.instruction(&Instruction::F64Add);
-                            }
-                            UpdateOp::Decrement => {
-                                func.instruction(&Instruction::F64Sub);
-                            }
-                        };
-                        func.instruction(&Instruction::I64ReinterpretF64);
-                        func.instruction(&Instruction::GlobalSet(gidx));
-                        // Old value (i64) is still on stack
                     }
                 } else if let Some(&idx) = self.local_map.get(id) {
+                    func.instruction(&Instruction::LocalGet(idx));
                     if *prefix {
-                        // ++x: increment then return new value
-                        // local is i64, convert to f64, add 1, convert back
-                        func.instruction(&Instruction::LocalGet(idx));
-                        func.instruction(&Instruction::F64ReinterpretI64);
-                        func.instruction(&f64_const(1.0));
-                        match op {
-                            UpdateOp::Increment => {
-                                func.instruction(&Instruction::F64Add);
-                            }
-                            UpdateOp::Decrement => {
-                                func.instruction(&Instruction::F64Sub);
-                            }
-                        };
-                        func.instruction(&Instruction::I64ReinterpretF64);
+                        self.emit_guarded_step(func, increment);
                         func.instruction(&Instruction::LocalTee(idx));
                     } else {
-                        // x++: return old value, then increment
                         func.instruction(&Instruction::LocalGet(idx));
-                        // Compute new value
-                        func.instruction(&Instruction::LocalGet(idx));
-                        func.instruction(&Instruction::F64ReinterpretI64);
-                        func.instruction(&f64_const(1.0));
-                        match op {
-                            UpdateOp::Increment => {
-                                func.instruction(&Instruction::F64Add);
-                            }
-                            UpdateOp::Decrement => {
-                                func.instruction(&Instruction::F64Sub);
-                            }
-                        };
-                        func.instruction(&Instruction::I64ReinterpretF64);
+                        self.emit_guarded_step(func, increment);
                         func.instruction(&Instruction::LocalSet(idx));
-                        // Old value (i64) is still on stack
                     }
                 } else {
                     func.instruction(&Instruction::I64Const(TAG_UNDEFINED as i64));
@@ -200,26 +143,6 @@ impl<'a> FuncEmitCtx<'a> {
                         self.emit_store_arg(func, 1, right);
                         self.emit_memcall(func, "js_add", 2);
                     }
-                    // Bitwise ops need i32 truncation before the operation
-                    BinaryOp::BitAnd => {
-                        self.emit_bitwise_binary(func, left, right, Instruction::I32And);
-                    }
-                    BinaryOp::BitOr => {
-                        self.emit_bitwise_binary(func, left, right, Instruction::I32Or);
-                    }
-                    BinaryOp::BitXor => {
-                        self.emit_bitwise_binary(func, left, right, Instruction::I32Xor);
-                    }
-                    BinaryOp::Shl => {
-                        self.emit_bitwise_binary(func, left, right, Instruction::I32Shl);
-                    }
-                    BinaryOp::Shr => {
-                        self.emit_bitwise_binary(func, left, right, Instruction::I32ShrS);
-                    }
-                    BinaryOp::UShr => {
-                        // ToUint32 result — see emit_bitwise_binary_u.
-                        self.emit_bitwise_binary_u(func, left, right, Instruction::I32ShrU);
-                    }
                     // Mod and Pow go through JS bridge (no native WASM instruction)
                     // — use emit_store_arg to keep values as i64, like Add
                     BinaryOp::Mod => {
@@ -232,33 +155,51 @@ impl<'a> FuncEmitCtx<'a> {
                         self.emit_frame_begin(func, 2);
                         self.emit_store_arg(func, 0, left);
                         self.emit_store_arg(func, 1, right);
-                        self.emit_memcall(func, "math_pow", 2);
+                        self.emit_memcall(func, "js_pow", 2);
                     }
                     _ => {
-                        // Pure numeric operations - convert i64 to f64, operate, convert back
-                        self.emit_expr(func, left);
-                        func.instruction(&Instruction::F64ReinterpretI64);
-                        self.emit_expr(func, right);
-                        func.instruction(&Instruction::F64ReinterpretI64);
-                        match op {
-                            BinaryOp::Sub => {
-                                func.instruction(&Instruction::F64Sub);
+                        let (bridge, numeric) = match op {
+                            BinaryOp::Sub => ("js_sub", NumericOp::f64(Instruction::F64Sub)),
+                            BinaryOp::Mul => ("js_mul", NumericOp::f64(Instruction::F64Mul)),
+                            BinaryOp::Div => ("js_div", NumericOp::f64(Instruction::F64Div)),
+                            BinaryOp::BitAnd => (
+                                "js_bitand",
+                                NumericOp::bitwise(&[Instruction::I32And], false),
+                            ),
+                            BinaryOp::BitOr => {
+                                ("js_bitor", NumericOp::bitwise(&[Instruction::I32Or], false))
                             }
-                            BinaryOp::Mul => {
-                                func.instruction(&Instruction::F64Mul);
+                            BinaryOp::BitXor => (
+                                "js_bitxor",
+                                NumericOp::bitwise(&[Instruction::I32Xor], false),
+                            ),
+                            BinaryOp::Shl => {
+                                ("js_shl", NumericOp::bitwise(&[Instruction::I32Shl], false))
                             }
-                            BinaryOp::Div => {
-                                func.instruction(&Instruction::F64Div);
+                            BinaryOp::Shr => {
+                                ("js_shr", NumericOp::bitwise(&[Instruction::I32ShrS], false))
                             }
-                            _ => {
-                                func.instruction(&Instruction::F64Add);
-                            }
+                            _ => ("js_ushr", NumericOp::bitwise(&[Instruction::I32ShrU], true)),
                         };
-                        func.instruction(&Instruction::I64ReinterpretF64);
+                        self.emit_guarded_numeric(func, &[left, right], bridge, numeric);
                     }
                 }
             }
 
+            Expr::Compare {
+                op: op @ (CompareOp::Lt | CompareOp::Le | CompareOp::Gt | CompareOp::Ge),
+                left,
+                right,
+                ..
+            } => {
+                let (bridge, numeric) = match op {
+                    CompareOp::Lt => ("js_lt", NumericOp::relational(Instruction::F64Lt)),
+                    CompareOp::Le => ("js_le", NumericOp::relational(Instruction::F64Le)),
+                    CompareOp::Gt => ("js_gt", NumericOp::relational(Instruction::F64Gt)),
+                    _ => ("js_ge", NumericOp::relational(Instruction::F64Ge)),
+                };
+                self.emit_guarded_numeric(func, &[left, right], bridge, numeric);
+            }
             Expr::Compare {
                 op, left, right, ..
             } => {
@@ -303,29 +244,7 @@ impl<'a> FuncEmitCtx<'a> {
                         func.instruction(&Instruction::I64Const(TAG_FALSE as i64));
                         func.instruction(&Instruction::End);
                     }
-                    _ => {
-                        // Numeric comparisons - convert i64 to f64 first
-                        // Stack: [left_i64, right_i64]
-                        func.instruction(&Instruction::LocalSet(self.temp_local)); // save right_i64
-                        func.instruction(&Instruction::F64ReinterpretI64); // left -> f64
-                        func.instruction(&Instruction::LocalGet(self.temp_local)); // push right_i64
-                        func.instruction(&Instruction::F64ReinterpretI64); // right -> f64
-                        match op {
-                            CompareOp::Lt => func.instruction(&Instruction::F64Lt),
-                            CompareOp::Le => func.instruction(&Instruction::F64Le),
-                            CompareOp::Gt => func.instruction(&Instruction::F64Gt),
-                            CompareOp::Ge => func.instruction(&Instruction::F64Ge),
-                            _ => unreachable!(),
-                        };
-                        // Convert i32 to NaN-boxed boolean
-                        func.instruction(&Instruction::If(wasm_encoder::BlockType::Result(
-                            ValType::I64,
-                        )));
-                        func.instruction(&Instruction::I64Const(TAG_TRUE as i64));
-                        func.instruction(&Instruction::Else);
-                        func.instruction(&Instruction::I64Const(TAG_FALSE as i64));
-                        func.instruction(&Instruction::End);
-                    }
+                    _ => unreachable!(),
                 }
             }
 
@@ -366,14 +285,24 @@ impl<'a> FuncEmitCtx<'a> {
                 func.instruction(&Instruction::End);
             }
 
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                operand,
+            } => {
+                let neg = NumericOp::f64(Instruction::F64Neg);
+                self.emit_guarded_numeric(func, &[operand], "js_neg", neg);
+            }
+            Expr::Unary {
+                op: UnaryOp::BitNot,
+                operand,
+            } => {
+                let not =
+                    NumericOp::bitwise(&[Instruction::I32Const(-1), Instruction::I32Xor], false);
+                self.emit_guarded_numeric(func, &[operand], "js_bitnot", not);
+            }
             Expr::Unary { op, operand } => {
                 self.emit_expr(func, operand);
                 match op {
-                    UnaryOp::Neg => {
-                        func.instruction(&Instruction::F64ReinterpretI64);
-                        func.instruction(&Instruction::F64Neg);
-                        func.instruction(&Instruction::I64ReinterpretF64);
-                    }
                     UnaryOp::Pos => {} // no-op for numbers
                     UnaryOp::Not => {
                         self.emit_frame_begin(func, 1);
@@ -395,16 +324,7 @@ impl<'a> FuncEmitCtx<'a> {
                         func.instruction(&Instruction::I64Const(TAG_FALSE as i64));
                         func.instruction(&Instruction::End);
                     }
-                    UnaryOp::BitNot => {
-                        // ~x: convert i64 to f64, truncate to i32, bitwise not, convert back to i64
-                        func.instruction(&Instruction::F64ReinterpretI64);
-                        func.instruction(&Instruction::I64TruncSatF64S);
-                        func.instruction(&Instruction::I32WrapI64);
-                        func.instruction(&Instruction::I32Const(-1));
-                        func.instruction(&Instruction::I32Xor);
-                        func.instruction(&Instruction::F64ConvertI32S);
-                        func.instruction(&Instruction::I64ReinterpretF64);
-                    }
+                    UnaryOp::Neg | UnaryOp::BitNot => unreachable!(),
                 };
             }
 
@@ -468,7 +388,12 @@ impl<'a> FuncEmitCtx<'a> {
             Expr::Yield { .. } => {
                 func.instruction(&Instruction::I64Const(TAG_UNDEFINED as i64));
             }
-            Expr::BigInt(_) | Expr::NativeModuleRef(_) => {
+            Expr::BigInt(digits) => {
+                self.emit_frame_begin(func, 1);
+                self.emit_store_arg(func, 0, &Expr::String(digits.clone()));
+                self.emit_memcall(func, "bigint_coerce", 1);
+            }
+            Expr::NativeModuleRef(_) => {
                 func.instruction(&Instruction::I64Const(TAG_UNDEFINED as i64));
             }
 

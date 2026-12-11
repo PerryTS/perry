@@ -129,8 +129,10 @@ impl<'a> FuncEmitCtx<'a> {
                 func.instruction(&Instruction::I64Const(TAG_FALSE as i64));
                 func.instruction(&Instruction::End);
             }
-            Expr::BigIntCoerce(_) => {
-                func.instruction(&Instruction::I64Const(TAG_UNDEFINED as i64));
+            Expr::BigIntCoerce(val) => {
+                self.emit_frame_begin(func, 1);
+                self.emit_store_arg(func, 0, val);
+                self.emit_memcall(func, "bigint_coerce", 1);
             }
 
             _ => return false,
