@@ -1161,6 +1161,11 @@ fn elision_for(
         out.primitive_elements
             .extend(mb.primitive_elements.iter().copied());
     }
+    // Typed-array element sites (wpfacts `ta_elements`, R-TA-SITE): empty
+    // with `PERRY_FACTS_TA_ELEMENTS=0`.
+    if perry_wpfacts::ta_elements_enabled() {
+        out.ta_elements.extend(mb.ta_elements.iter().copied());
+    }
     for (id, b) in &mb.locals {
         if let Some(o) = &b.indexed_owner {
             out.indexed_owners.insert(

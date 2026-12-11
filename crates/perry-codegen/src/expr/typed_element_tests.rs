@@ -464,3 +464,6 @@ fn a_proven_owner_binding_selects_the_inline_element_arm_without_owner_tests() {
     let ir = binding_ir(Type::Any, Default::default());
     assert!(!body(&ir, "get").contains("tael.") && !body(&ir, "put").contains("tael."));
 }
+
+#[path = "ta_site_tests.rs"]
+mod ta_site;

@@ -204,11 +204,18 @@ fn expr_safe(ctx: &FnCtx<'_>, expr: &Expr, sites: &mut BTreeMap<u32, usize>) -> 
             key,
             value,
             receiver,
+            element_offset,
             ..
         } => {
             matches!(target.as_ref(), Expr::PropertyGet { .. })
                 && super::typed_element::declared_kind(ctx, target).is_some()
-                && super::proxy_reflect::put_value_index_fast_path(ctx, target, key, receiver)
+                && super::proxy_reflect::put_value_index_fast_path(
+                    ctx,
+                    target,
+                    key,
+                    receiver,
+                    *element_offset,
+                )
                 && expr_safe(ctx, target, sites)
                 && expr_safe(ctx, key, sites)
                 && expr_safe(ctx, value, sites)

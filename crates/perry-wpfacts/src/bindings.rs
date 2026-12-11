@@ -812,6 +812,10 @@ pub struct ModuleBindings {
     /// Sorted.
     pub method_sites: Vec<(perry_hir::folded_call::Site, String, u16)>,
     pub quiet_elements: Vec<u32>,
+    /// Typed-array element sites (`ta_elements`, R-TA-SITE): by
+    /// `element_offset`, the one owner kind every receiver value has at
+    /// every copy. Sorted.
+    pub ta_elements: Vec<(u32, u8)>,
     pub primitive_reads: Vec<(u32, String)>,
     pub primitive_elements: Vec<u32>,
     /// Index stores by `element_offset` whose key the facts took to be at

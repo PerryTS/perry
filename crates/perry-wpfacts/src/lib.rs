@@ -66,6 +66,7 @@ mod rest_elems;
 mod rest_fields;
 mod rooted;
 mod shadow_writes;
+mod ta_elements;
 pub use shadow_writes::ShadowWrites;
 pub mod signatures;
 mod solve;
@@ -1636,6 +1637,12 @@ fn compute_act<'a>(
         cfg.sabotage.as_deref(),
         cfg.diagnostics.then_some(&mut rep_probe),
     );
+    ta_elements::collect(
+        &g,
+        &mut bindings,
+        cfg.sabotage.as_deref() == Some("taelement"),
+        cfg.diagnostics.then_some(&mut rep_probe),
+    );
     element_keys::collect(&g, &mut bindings);
     element_keys::collect_signs(&g, &mut bindings);
     element_keys::collect_wide(&g, &mut bindings);
@@ -1964,6 +1971,12 @@ impl ProgramFacts {
 /// (`quiet_sites`).
 pub fn quiet_sites_enabled() -> bool {
     quiet_sites::enabled()
+}
+
+/// `PERRY_FACTS_TA_ELEMENTS=0` turns the typed-array element-site fact off
+/// (`ta_elements`).
+pub fn ta_elements_enabled() -> bool {
+    ta_elements::enabled()
 }
 
 /// `PERRY_FACTS_TYPED_ARRAY_SITES=0` turns the typed-array receiver fact

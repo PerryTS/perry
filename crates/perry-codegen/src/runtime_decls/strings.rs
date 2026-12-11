@@ -142,6 +142,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("llvm.fptosi.sat.i32.f64", I32, &[DOUBLE]);
     module.declare_function("llvm.sqrt.f64", DOUBLE, &[DOUBLE]);
     module.declare_function("llvm.floor.f64", DOUBLE, &[DOUBLE]);
+    module.declare_function("llvm.roundeven.f64", DOUBLE, &[DOUBLE]);
     module.declare_function("llvm.ceil.f64", DOUBLE, &[DOUBLE]);
     module.declare_function("llvm.fabs.f64", DOUBLE, &[DOUBLE]);
     module.declare_function("llvm.copysign.f64", DOUBLE, &[DOUBLE, DOUBLE]);

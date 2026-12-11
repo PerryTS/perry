@@ -51,7 +51,11 @@ fn plain_binding(ctx: &FnCtx<'_>, id: u32) -> bool {
 }
 
 impl Plan {
-    fn receiver(&mut self, ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
+    /// `site`: the element offset of the access (0: none). R-TA-SITE: the
+    /// kind the facts prove at the site selects the width where the binding
+    /// has neither a binding fact nor a declaration (a `K | null` binding);
+    /// the preheader still proves the live owner, as for a declaration.
+    fn receiver(&mut self, ctx: &FnCtx<'_>, e: &Expr, site: u32) -> Option<u32> {
         let Expr::LocalGet(id) = e else { return None };
         let root = *self.aliases.get(id).unwrap_or(id);
         if self.body_bindings.contains(&root) || !plain_binding(ctx, root) {
@@ -71,7 +75,12 @@ impl Plan {
                     .get(&root)
                     .and_then(crate::expr::typed_element::type_kind)
             })
-            .or_else(|| crate::expr::ta_element_read::receiver_kind(ctx, &Expr::LocalGet(root)))?;
+            .or_else(|| crate::expr::ta_element_read::receiver_kind(ctx, &Expr::LocalGet(root)))
+            .or_else(|| self.arrays.get(&root).copied())
+            .or_else(|| crate::expr::typed_element::site_kind(ctx, site))?;
+        if self.arrays.get(&root).is_some_and(|k| *k != kind) {
+            return None;
+        }
         if matches!(kind, 9 | 10) || self.strings.contains(&root) || self.sarrays.contains(&root) {
             return None;
         }
@@ -80,15 +89,19 @@ impl Plan {
     }
 
     fn read<'a>(&mut self, ctx: &FnCtx<'_>, e: &'a Expr) -> Option<(u32, &'a Expr)> {
-        let (object, index) = match e {
-            Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
-                (object.as_ref(), index.as_ref())
-            }
-            Expr::Uint8ArrayGet { array, index } => (array.as_ref(), index.as_ref()),
-            Expr::BufferIndexGet { buffer, index } => (buffer.as_ref(), index.as_ref()),
+        let (object, index, site) = match e {
+            Expr::IndexGet {
+                object,
+                index,
+                element_offset,
+                ..
+            } => (object.as_ref(), index.as_ref(), *element_offset),
+            Expr::RegionOut { object, index, .. } => (object.as_ref(), index.as_ref(), 0),
+            Expr::Uint8ArrayGet { array, index } => (array.as_ref(), index.as_ref(), 0),
+            Expr::BufferIndexGet { buffer, index } => (buffer.as_ref(), index.as_ref(), 0),
             _ => return None,
         };
-        Some((self.receiver(ctx, object)?, index))
+        Some((self.receiver(ctx, object, site)?, index))
     }
 
     fn string_read<'a>(&mut self, ctx: &FnCtx<'_>, e: &'a Expr) -> Option<(u32, &'a Expr)> {
@@ -263,6 +276,7 @@ impl Plan {
                 key,
                 value,
                 receiver,
+                element_offset,
                 ..
             } => {
                 if !matches!((target.as_ref(), receiver.as_ref()),
@@ -276,7 +290,7 @@ impl Plan {
                         object: target.clone(),
                         index: key.clone(),
                         value: value.clone(),
-                        element_offset: 0,
+                        element_offset: *element_offset,
                         byte_offset: 0,
                         byte_end: 0,
                     },
@@ -301,9 +315,10 @@ impl Plan {
                 object,
                 index,
                 value,
+                element_offset,
                 ..
             } => {
-                let Some(root) = self.receiver(ctx, object) else {
+                let Some(root) = self.receiver(ctx, object, *element_offset) else {
                     return false;
                 };
                 // Clamping and half stores keep their existing semantic path.
@@ -338,7 +353,7 @@ impl Plan {
                     {
                         return false;
                     }
-                    if let Some(root) = self.receiver(ctx, init) {
+                    if let Some(root) = self.receiver(ctx, init, 0) {
                         if *mutable {
                             return false;
                         }
@@ -522,12 +537,25 @@ fn proven_kind(ctx: &FnCtx<'_>, id: u32) -> Option<u8> {
 pub(super) fn indexes_proven_owner(ctx: &FnCtx<'_>, body: &[Stmt]) -> bool {
     let mut found = false;
     perry_hir::tdz_check::for_each_stmts_expr(body, &mut |e| {
-        if let Expr::IndexGet { object, .. }
-        | Expr::IndexSet { object, .. }
-        | Expr::PutValueSet { target: object, .. } = e
+        if let Expr::IndexGet {
+            object,
+            element_offset,
+            ..
+        }
+        | Expr::IndexSet {
+            object,
+            element_offset,
+            ..
+        }
+        | Expr::PutValueSet {
+            target: object,
+            element_offset,
+            ..
+        } = e
         {
             if let Expr::LocalGet(id) = object.as_ref() {
-                found |= proven_kind(ctx, *id).is_some();
+                found |= proven_kind(ctx, *id).is_some()
+                    || crate::expr::typed_element::site_kind(ctx, *element_offset).is_some();
             }
         }
     });
@@ -1707,13 +1735,13 @@ pub(super) fn lower(
                     p.sarrays.insert(*id);
                     Some(*id)
                 } else {
-                    p.receiver(ctx, object)
+                    p.receiver(ctx, object, 0)
                 }
             } else {
                 None
             }
         }
-        Expr::Uint8ArrayLength(array) => p.receiver(ctx, array),
+        Expr::Uint8ArrayLength(array) => p.receiver(ctx, array, 0),
         _ => None,
     };
     if length_receiver.is_none() && (!p.numeric(ctx, bound_expr) || !p.invariant(bound_expr)) {
