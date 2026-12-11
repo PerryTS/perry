@@ -6,6 +6,8 @@
 use super::super::*;
 use super::support::*;
 
+mod refill;
+
 const NUMBER: u64 = 0x4045_0000_0000_0000; // 42.0
 /// Old objects between the rooted head and the parent the fixture cuts, so the
 /// sliced mark reaches that parent long after the head.
