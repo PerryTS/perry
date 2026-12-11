@@ -65,9 +65,10 @@ fn stack_bounds() -> Option<(usize, usize)> {
 }
 
 thread_local! {
-    /// The exclusive top of this thread's native stack, published with the
-    /// limit; 0 while unknown. See [`on_live_native_stack`].
-    static STACK_TOP: Cell<usize> = const { Cell::new(0) };
+    /// `(low, exclusive top)` of this thread's native stack, published with
+    /// the limit; the top is 0 while unknown, the low 0 where only the top is
+    /// known. See [`on_live_native_stack`].
+    static STACK_RANGE: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
 }
 
 /// Is `addr` inside a live frame of the calling thread's native stack: at or
@@ -82,18 +83,29 @@ thread_local! {
 #[inline]
 pub(crate) fn on_live_native_stack(addr: usize) -> bool {
     let here = std::ptr::addr_of!(addr) as usize;
-    addr >= here && addr < STACK_TOP.with(Cell::get)
+    addr >= here && addr < STACK_RANGE.with(Cell::get).1
 }
 
-/// Exclusive top of the stack `bounds` describes. Windows has no stack
-/// overflow limit (`stack_bounds` is `None` there), but its frames still
-/// need [`on_live_native_stack`]: its top is the TEB's stack base.
-fn stack_top_of(bounds: Option<(usize, usize)>) -> usize {
+/// Does the caller run on the stack this thread published? [`on_live_native_stack`]
+/// bounds frames by the caller's own frame, so an asker on another stack (a
+/// helper thread admitting this thread's roots) would test the wrong range.
+#[cfg(any(test, debug_assertions))]
+#[inline(never)]
+pub(crate) fn runs_on_published_stack() -> bool {
+    let (low, top) = STACK_RANGE.with(Cell::get);
+    let here = std::ptr::addr_of!(low) as usize;
+    top == 0 || (low <= here && here < top)
+}
+
+/// `(low, exclusive top)` of the stack `bounds` describes. Windows has no
+/// stack overflow limit (`stack_bounds` is `None` there), but its frames
+/// still need [`on_live_native_stack`]: its top is the TEB's stack base.
+fn stack_range_of(bounds: Option<(usize, usize)>) -> (usize, usize) {
     #[cfg(target_os = "windows")]
     if bounds.is_none() {
-        return crate::gc::get_stack_bottom();
+        return (0, crate::gc::get_stack_bottom());
     }
-    bounds.map_or(0, |(low, size)| low.saturating_add(size))
+    bounds.map_or((0, 0), |(low, size)| (low, low.saturating_add(size)))
 }
 
 /// Publish this thread's stack limit and stack top. Idempotent; a thread
@@ -103,7 +115,7 @@ pub(crate) fn publish_stack_limit() {
         return;
     }
     let bounds = stack_bounds();
-    STACK_TOP.with(|top| top.set(stack_top_of(bounds)));
+    STACK_RANGE.with(|range| range.set(stack_range_of(bounds)));
     let Some((low, size)) = bounds else {
         return;
     };
