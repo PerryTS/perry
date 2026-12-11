@@ -409,6 +409,7 @@ mod tests {
                 args: vec![],
                 byte_offset: 0,
                 byte_end: 0,
+                callee_text: None,
             };
             assert!(
                 providers_of(vec![expr, Expr::ClassRef(name.into())]).is_empty(),
@@ -450,6 +451,7 @@ mod tests {
                 args: vec![],
                 byte_offset: 0,
                 byte_end: 0,
+                callee_text: None,
             };
             assert!(providers_of(vec![read(), construct]).is_empty(), "{name}");
         }
