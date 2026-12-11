@@ -264,6 +264,22 @@ pub(crate) fn allocation_limit(data: *mut u8, offset: usize, bump_end: usize) ->
     }
 }
 
+/// A cycle's TAMS for the block a runtime allocation is about to enter: the
+/// block's top BEFORE the cell is placed.
+///
+/// [`allocation_limit`] records it too, but the slow arms call that after they
+/// allocated (`js_inline_arena_slow_alloc`, `arena_alloc_slow`, the block
+/// forward-scan's resync). A cell the runtime placed first in a block the
+/// cycle had not entered then sat below the TAMS recorded after it, with no
+/// mark bit: compiled code writes its header image without a birth colour, so
+/// the cell was a birth the mark neither traced nor counted live.
+#[inline]
+pub(crate) fn note_cycle_entry(data: *mut u8, offset: usize) {
+    if crate::gc::gc_birth_extra_flags() != 0 && !data.is_null() {
+        unsafe { super::MarkBits::of(data as usize).note_tams(data as usize + offset) };
+    }
+}
+
 /// Update the existing bump bound at a birth-color transition. Never
 /// initialize an unused arena here, allocate, or synchronize a stale offset.
 pub(crate) fn refresh_inline_allocation_limit() {

@@ -940,6 +940,11 @@ impl Arena {
             return None;
         }
         let before = self.blocks[idx].offset;
+        if self.space == HeapSpace::NurseryEden && self.blocks[idx].bump_target() {
+            // The cycle's TAMS is the block's top when the cycle first enters
+            // it: record it before the cell goes in, not after.
+            super::inline::note_cycle_entry(self.blocks[idx].data, before);
+        }
         let ptr = self.blocks[idx].alloc(size, align)?;
         self.note_allocation(self.blocks[idx].offset - before, size >= 16 * 1024);
         if self.generation == HeapGeneration::Old {
