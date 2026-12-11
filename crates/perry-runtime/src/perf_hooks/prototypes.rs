@@ -278,6 +278,18 @@ pub(crate) unsafe fn attach_perf_hooks_constructor(
         return;
     }
 
+    // node: `class Performance extends EventTarget`: the prototype's parent is
+    // `EventTarget.prototype`, born here with it (its first observation)
+    // rather than at realm setup.
+    if class_name == "Performance" {
+        let target_proto = crate::object::builtin_prototype_value("EventTarget");
+        if crate::value::JSValue::from_bits(target_proto.to_bits()).is_pointer() {
+            crate::object::prototype_chain::object_set_static_prototype(
+                proto as usize,
+                target_proto.to_bits(),
+            );
+        }
+    }
     let constructor_key = crate::string::js_string_from_bytes(b"constructor".as_ptr(), 11);
     crate::object::define_builtin_data_property(
         proto,

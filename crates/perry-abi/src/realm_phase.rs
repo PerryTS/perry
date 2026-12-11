@@ -61,7 +61,7 @@ realm_names! {
     /// entry: the global object itself (a value that shows every slot) and
     /// the accessors (their getters run with the global as `this`).
     REALM_VALUE_GLOBALS, REALM_VALUE_NAMES, realm_value_global:
-        "globalThis" "global" "localStorage" "sessionStorage" "crypto" "navigator"
+        "globalThis" "global" "localStorage" "sessionStorage" "crypto" "navigator" "performance"
 }
 
 realm_names! {
@@ -90,7 +90,7 @@ realm_names! {
         "clearInterval" "setImmediate" "clearImmediate" "queueMicrotask" "gc" "parseInt"
         "parseFloat" "isNaN" "isFinite" "encodeURI" "decodeURI" "encodeURIComponent"
         "decodeURIComponent" "escape" "unescape" "console" "process" "Math" "JSON" "Reflect"
-        "performance" "Performance" "NaN" "Infinity" "undefined"
+        "Performance" "NaN" "Infinity" "undefined"
 }
 
 /// The realm global's declared keys in declaration order: key `i` is the

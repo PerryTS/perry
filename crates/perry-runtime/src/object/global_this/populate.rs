@@ -725,14 +725,15 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
         }
         bind_global(singleton(), on_layout, name_key, ns_value, name.as_bytes(), super::super::PropertyAttrs::new(true, false, true));
     }
-    // node:perf_hooks `performance` global — bind it to the same singleton the
-    // named import resolves to, so `globalThis.performance ===
-    // require("perf_hooks").performance` (#1327). typeof stays "object".
+    // node:perf_hooks `performance` global: as in node, a replaceable
+    // accessor (`get performance` / `set performance`, enumerable,
+    // configurable). Its getter answers the one singleton the named import
+    // resolves to, so `globalThis.performance === require("perf_hooks")
+    // .performance` (#1327); the singleton, `Performance.prototype` and
+    // `EventTarget.prototype` are born at that first read, not here (lazy
+    // realm step 3: Performance is a lazy family).
     if phases.binds(const { super::phase_rows::in_rest("performance") }) {
-        let pname = b"performance";
-        let pkey = super::global_name_key(pname);
-        let pval = crate::perf_hook_slots::performance_namespace();
-        bind_global(singleton(), on_layout, pkey, pval, pname, ALL_ATTRS);
+        install_performance_accessor(singleton());
     }
     // Perf_hooks constructors are globals identical to the module exports.
     const PERFORMANCE_NAMES: &[&str] = &[
@@ -754,10 +755,13 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             super::super::native_module::bound_native_callable_export_value("perf_hooks", name);
         bind_global(singleton(), on_layout, key, value, name.as_bytes(), ALL_ATTRS);
     }
-    // node: `class Performance extends EventTarget`. The singleton's chain is
-    // Performance.prototype -> EventTarget.prototype -> Object.prototype, and
-    // `Performance` inherits EventTarget's statics, among them the
-    // `Symbol.for("nodejs.event_target")` brand the listener methods check.
+    // node: `class Performance extends EventTarget`. `Performance` inherits
+    // EventTarget's statics, among them the `Symbol.for("nodejs.event_target")`
+    // brand the listener methods check: its [[Prototype]] is the EventTarget
+    // constructor (an unborn lazy constructor here: no family birth).
+    // `Performance.prototype -> EventTarget.prototype` is linked by the birth
+    // of `Performance.prototype` (`attach_perf_hooks_constructor`), its first
+    // observation.
     if phases.binds(const { super::phase_rows::in_rest("Performance") }) {
         let scope = crate::gc::RuntimeHandleScope::new();
         let perf_ctor = scope.root_nanbox_f64(
@@ -770,25 +774,12 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             b"EventTarget".as_ptr(),
             11,
         ));
-        let target_proto = scope.root_nanbox_f64(builtin_prototype_value("EventTarget"));
         let is_ptr = |v: f64| JSValue::from_bits(v.to_bits()).is_pointer();
         if is_ptr(perf_ctor.get_nanbox_f64()) && is_ptr(target_ctor.get_nanbox_f64()) {
-            let perf_addr =
-                crate::value::js_nanbox_get_pointer(perf_ctor.get_nanbox_f64()) as usize;
-            let perf_proto = scope.root_nanbox_f64(crate::closure::closure_get_dynamic_prop(
-                perf_addr,
-                "prototype",
-            ));
             crate::closure::closure_set_static_prototype(
-                perf_addr,
+                crate::value::js_nanbox_get_pointer(perf_ctor.get_nanbox_f64()) as usize,
                 target_ctor.get_nanbox_f64().to_bits(),
             );
-            if is_ptr(perf_proto.get_nanbox_f64()) && is_ptr(target_proto.get_nanbox_f64()) {
-                super::super::prototype_chain::object_set_static_prototype(
-                    crate::value::js_nanbox_get_pointer(perf_proto.get_nanbox_f64()) as usize,
-                    target_proto.get_nanbox_f64().to_bits(),
-                );
-            }
         }
     }
     // Accessors, value properties, aliases and the seal: phase A.
@@ -878,6 +869,49 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             started.elapsed().as_micros()
         );
     }
+}
+
+/// node's `performance` global: `{ get: get performance, set: set performance,
+/// enumerable, configurable }` (`defineReplaceableLazyAttribute`). As in node
+/// the pair shares one closure state: the getter's captures hold whether the
+/// setter ran (capture 0) and the value it stored (capture 1); the setter
+/// captures the getter. The layout declares the key an accessor, so the global
+/// stays on it.
+fn install_performance_accessor(global: *mut ObjectHeader) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let getter = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
+        crate::fn_info!(#[realm("performance.<get>", provider = closure_alloc, capture = [undefined, undefined], effects = { returns(namespace("performance") | islot(callee, value)) })] export crate::object::global_this::ctor_thunks::global_this_performance_getter_thunk, 0; with_name("get performance"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
+        2,
+    ));
+    if getter.get_raw_mut_ptr::<crate::closure::ClosureHeader>().is_null() {
+        return;
+    }
+    getter.with_mut_ptr(|p| {
+        crate::closure::js_closure_set_capture_bits(p, 0, crate::value::TAG_UNDEFINED);
+        crate::closure::js_closure_set_capture_bits(p, 1, crate::value::TAG_UNDEFINED);
+    });
+    let setter = crate::closure::js_closure_alloc(
+        crate::fn_info!(#[realm("performance.<set>", provider = closure, capture = [ref("performance.<get>")], effects = { stores(arg(0) -> islot(islot(callee, getter), value)); returns(prim(undefined)) })] export crate::object::global_this::ctor_thunks::global_this_performance_setter_thunk, 1; with_name("set performance"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
+        1,
+    );
+    if setter.is_null() {
+        return;
+    }
+    let getter = getter.get_raw_mut_ptr::<crate::closure::ClosureHeader>();
+    crate::closure::js_closure_set_capture_bits(
+        setter,
+        0,
+        crate::value::js_nanbox_pointer(getter as i64).to_bits(),
+    );
+    super::super::set_builtin_accessor_descriptor(
+        global as usize,
+        "performance".to_string(),
+        super::super::AccessorDescriptor {
+            get: crate::value::js_nanbox_pointer(getter as i64).to_bits(),
+            set: crate::value::js_nanbox_pointer(setter as i64).to_bits(),
+        },
+        super::super::PropertyAttrs::new(false, true, true),
+    );
 }
 
 /// Is `global` on the realm global's declared layout (`GLOBAL_OBJECT`), with
