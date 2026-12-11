@@ -435,3 +435,28 @@ console.log(r, twice());
     assert!(linked(&ir, "map"));
     assert_direct(&ir, "twice");
 }
+
+/// An imported object whose methods are called and whose fields are read is
+/// named by two parts of codegen: the importer declares its global once.
+#[test]
+fn an_imported_object_with_methods_is_declared_once() {
+    let files = [
+        (
+            "main.ts",
+            r#"
+import { api, state } from "./api";
+api.make = (n: number) => n + 1;
+console.log(api.make(1), state.next(), state.n);
+"#,
+        ),
+        (
+            "api.ts",
+            r#"
+export const api: any = {};
+api.make = (n: number) => n;
+export const state = { n: 1, next() { return ++this.n; } };
+"#,
+        ),
+    ];
+    check(&files, "2 2 2");
+}

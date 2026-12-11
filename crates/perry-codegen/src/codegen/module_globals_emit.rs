@@ -657,14 +657,11 @@ pub(crate) fn emit_module_globals(
     }
     super::global_transfer::emit_storage(llmod, &transfer_slots);
     // Locals another module's global backs: that module defines, roots and
-    // stores it. Two import names of one binding share the declaration.
-    let mut declared = std::collections::HashSet::new();
+    // stores it.
     for g in &hir.imported_globals {
         let from = super::sanitize(&g.module);
         let global_name = format!("perry_global_{from}__{}", g.origin);
-        if declared.insert(global_name.clone()) {
-            llmod.add_external_module_state_global(&global_name, DOUBLE);
-        }
+        llmod.add_external_module_state_global(&global_name, DOUBLE);
         module_globals.insert(g.id, global_name);
         if g.ty != perry_hir::types::Type::Any {
             module_global_types.insert(g.id, g.ty.clone());
