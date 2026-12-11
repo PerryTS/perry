@@ -2727,8 +2727,10 @@ pub struct Model {
     /// lost beside ⊤ (`escaped_beside_top`), so the census still finds a
     /// method's home field after ⊤ covered it there. `None` otherwise.
     pub k3_held: Option<crate::pts::FxHashMap<NodeId, Vec<Tok>>>,
-    /// The work counter when the last late-escape prune ran.
+    /// The work counter when the last late-escape prune ended.
     pub late_esc_at: u64,
+    /// The work the last late-escape prune took.
+    pub late_esc_cost: u64,
     pub reasons: Vec<String>,
     pub reason_index: FxHashMap<String, u32>,
     pub top_node: NodeId,

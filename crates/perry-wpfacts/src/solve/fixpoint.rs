@@ -139,14 +139,17 @@ impl Model {
     /// beside ⊤ is that ⊤. A node that held ⊤ and a value before the value
     /// escaped drops the value, as it does when ⊤ arrives after the escape
     /// (`add_tokens_s`) or the escaped value after ⊤. The prune visits every
-    /// node, so it runs once the work since the last one reaches the node
-    /// count: it costs at most the work it follows. A dropped member leaves
+    /// node and rebuilds each set that holds such a value, so the next one is
+    /// due once the work since the last one ended reaches the node count and
+    /// what that one cost: a solve's prunes cost at most its other work and
+    /// one prune more. A prune's own work counts toward no prune. Waiting
+    /// only leaves covered values listed longer. A dropped member leaves
     /// the node's delta too. One that escapes between two prunes may still
     /// be delivered: the node delivered ⊤ beside it, so the receiver holds
     /// ⊤ and drops it on arrival (`add_tokens_s`).
-    pub(super) fn prune_late_escaped(&mut self) {
+    pub(crate) fn prune_late_escaped(&mut self) {
         let late = std::mem::take(&mut self.late_esc);
-        self.late_esc_at = self.work_total();
+        let start = self.work_total();
         let mut members = Vec::new();
         for n in 0..self.nodes.len() {
             let (esc, pm, ab) = (&self.esc_writer_bits, &self.param_marker, &self.arg_bits);
@@ -184,6 +187,8 @@ impl Model {
             node.dropped = true;
             self.charge_work(before + pending);
         }
+        self.late_esc_at = self.work_total();
+        self.late_esc_cost = self.late_esc_at - start;
     }
 
     pub(super) fn solve_fixpoint(&mut self) {
@@ -207,8 +212,9 @@ impl Model {
             self.prof_mark(NO_NODE, "marker links");
             self.replay_marker_links();
             self.prof_mark(NO_NODE, "settle");
+            let gap = self.late_esc_cost.max(self.nodes.len() as u64);
             if !self.late_esc.is_empty()
-                && self.work_total() >= self.late_esc_at.saturating_add(self.nodes.len() as u64)
+                && self.work_total() >= self.late_esc_at.saturating_add(gap)
             {
                 self.prof_mark(NO_NODE, "late escapes");
                 self.prune_late_escaped();

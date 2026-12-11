@@ -125,3 +125,97 @@ if (v instanceof C) {
         s.receivers
     );
 }
+
+/// Late escapes, one per pop: `HOLDERS` nodes list ⊤ beside `VALUES` values
+/// that have not escaped, and each value waits at its own sink, whose pop
+/// lets it escape. Returns the model, the holders, the values and the work
+/// of the solve that lets them escape. `top` = false is the same model with
+/// no ⊤ at the holders: its work is the solve's work without a prune.
+const HOLDERS: u32 = 50;
+const VALUES: u32 = 300;
+
+fn late_escapes(top: bool, one_by_one: bool) -> (crate::model::Model, Vec<u32>, Vec<u32>, u64) {
+    let mut m = copy_solver_model();
+    let values: Vec<u32> = (0..VALUES).map(|i| m.tok(TokKind::ModNs(i))).collect();
+    let kept = m.tok(TokKind::ModNs(VALUES));
+    let mut holders = Vec::new();
+    for i in 0..HOLDERS {
+        let h = m.node_l("holder");
+        // Half of them read another holder, so a value also reaches a ⊤
+        // node by delivery.
+        if i % 2 == 1 {
+            m.edge(holders[i as usize - 1], h);
+        } else {
+            for &t in &values {
+                m.add_tok(h, t);
+            }
+            m.add_tok(h, kept);
+        }
+        if top {
+            m.add_tok(h, TOP);
+        }
+        holders.push(h);
+    }
+    m.solve();
+    for &h in &holders {
+        assert_eq!(holds(&m, h, TOP), top);
+        assert!(values.iter().all(|&t| holds(&m, h, t)), "values listed");
+    }
+    let before = m.work_total();
+    let reason = m.reason("late escape test");
+    for &t in &values {
+        let sink = m.node_l("sink");
+        m.cons(sink, crate::model::Cons::TopSink { reason });
+        m.add_tok(sink, t);
+        if one_by_one {
+            m.solve();
+            m.prune_late_escaped();
+        }
+    }
+    m.solve();
+    let work = m.work_total() - before;
+    assert!(values.iter().all(|&t| m.is_escaped(t)));
+    assert!(!m.is_escaped(kept));
+    holders.push(m.top_tok_node);
+    (m, holders, values, work)
+}
+
+/// The cadence (R-ESCLATE): the prunes of a solve cost at most its other
+/// work and one prune more, however many values each one scans and however
+/// few it drops. A prune whose own cost counted toward the next one's due
+/// time ran again at the next pop once it cost more than the node count.
+#[test]
+fn late_escape_prunes_cost_at_most_the_other_work_and_one_prune() {
+    let (_, _, _, other) = late_escapes(false, false);
+    let (_, _, _, work) = late_escapes(true, false);
+    // A prune retains each holder's set: the values, `kept` and ⊤.
+    let one = u64::from(HOLDERS) * u64::from(VALUES + 2);
+    let prunes = work.saturating_sub(other);
+    assert!(prunes > 0, "no prune ran: the fixture tests nothing");
+    assert!(
+        prunes <= other + one,
+        "prunes cost {prunes}, the other work {other}, one prune {one}"
+    );
+}
+
+/// The cadence moves no fact: the solve ends with the same ⊤ and the same
+/// values that did not escape as one that prunes after every escape. What
+/// differs is only an escaped value still listed beside ⊤, which ⊤ covers.
+#[test]
+fn late_escape_cadence_keeps_the_fixpoint() {
+    let (a, holders, values, _) = late_escapes(true, false);
+    let (b, holders_b, _, _) = late_escapes(true, true);
+    assert_eq!(holders, holders_b[..holders.len()]);
+    let uncovered = |m: &crate::model::Model, n: u32| -> Vec<u32> {
+        let node = &m.nodes[n as usize];
+        let top = node.pts.contains_tok(TOP);
+        let mut ts = node.pts.to_sorted();
+        ts.retain(|&t| !(top && m.is_escaped(t)));
+        ts
+    };
+    for &n in &holders {
+        assert_eq!(uncovered(&a, n), uncovered(&b, n), "node {n}");
+        assert!(holds(&a, n, TOP) && holds(&b, n, TOP));
+        assert!(values.iter().all(|&t| !holds(&b, n, t)), "pruned each time");
+    }
+}
