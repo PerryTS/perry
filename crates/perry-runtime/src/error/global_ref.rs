@@ -309,6 +309,137 @@ pub extern "C-unwind" fn js_global_get_field_slow(
     })
 }
 
+/// A compiled static read of a declared accessor global
+/// (`perry_abi::realm_accessor_global`: `performance`, `navigator`, `crypto`,
+/// `localStorage`, `sessionStorage`; LAZY3E): the value of the getter the
+/// global's slot holds, called with the global as `this`, or `TAG_HOLE` (a
+/// decline: the caller takes the ordinary read) when the global's current
+/// shape does not hold an accessor under `key_bits`.
+///
+/// The receiver is the realm's core: phase A binds every accessor slot, so
+/// the read never completes the realm, and only the accessor's own getter
+/// runs (and births what it returns). `memo` is the site's (ShapeId, slot)
+/// word, validated on every use: the global's layout stamp
+/// (`object_shape_stamp`, which every key, attribute or overflow change of
+/// the object changes) names the layout whose key at the slot is this
+/// accessor, and the slot's CURRENT pair is loaded and its getter called, so
+/// a redefinition is the next read's answer. No callable is remembered. A
+/// user getter exists only after the program held the global as a value,
+/// which completes the realm first, so no program code receives a core-only
+/// global as `this`. Nothing is held across the getter call.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn js_global_accessor_get(
+    pos: u32,
+    key_bits: u64,
+    memo: *const std::sync::atomic::AtomicU64,
+) -> f64 {
+    let declined = f64::from_bits(crate::value::TAG_HOLE);
+    #[cfg(feature = "native-host-objects")]
+    if crate::object::host_global::current().is_some() {
+        return declined;
+    }
+    // The realm global as the agent names it once phase A (or the one-pass
+    // population) has bound it; the core entry on this thread's first touch.
+    let mut obj = crate::agent_ptrs::read(crate::agent_ptrs::AGENT_PTR_GLOBAL_CORE);
+    if obj.is_null() {
+        obj = crate::agent_ptrs::read(crate::agent_ptrs::AGENT_PTR_GLOBAL_WHOLE);
+    }
+    let obj = if obj.is_null() {
+        let global = crate::object::global_this::js_get_global_core();
+        crate::value::js_nanbox_get_pointer(global) as *const crate::object::ObjectHeader
+    } else {
+        obj as *const crate::object::ObjectHeader
+    };
+    if obj.is_null() || memo.is_null() {
+        return declined;
+    }
+    unsafe {
+        let stamp = crate::object::shapes::object_shape_stamp(obj).0 as u64;
+        let word = (*memo).load(std::sync::atomic::Ordering::Relaxed);
+        let pair = if stamp != 0 && word >> 32 == stamp {
+            // The layout proves the key at this inline slot is the accessor.
+            let slot = (word & 0xFFFF_FFFF) as usize - 1;
+            let fields = (obj as *const u8).add(std::mem::size_of::<crate::object::ObjectHeader>())
+                as *const u64;
+            *fields.add(slot)
+        } else {
+            match global_own_accessor_slot(obj, pos, key_bits) {
+                Some((slot, live, pair)) => {
+                    if stamp != 0
+                        && slot < live
+                        && crate::object::overflow::table(obj).is_null()
+                    {
+                        (*memo).store(stamp << 32 | (slot as u64 + 1), std::sync::atomic::Ordering::Relaxed);
+                    }
+                    pair
+                }
+                None => return declined,
+            }
+        };
+        match crate::object::accessor_pair::pair_of_value(pair) {
+            Some(acc) => crate::object::field_get_set::call_getter(obj, acc).unwrap_or(declined),
+            None => declined,
+        }
+    }
+}
+
+/// The global `obj`'s accessor under the key `key_bits` from its current
+/// shape, found at its declared position `pos` (or by name when the key list
+/// moved it): its storage slot, the layout's live inline bound and the pair
+/// word the slot holds. `None` when that key is absent or data, or the keys
+/// live in the object's ordered table (the ordinary read serves those).
+///
+/// # Safety
+/// `obj` is the live realm global.
+unsafe fn global_own_accessor_slot(
+    obj: *const crate::object::ObjectHeader,
+    pos: u32,
+    key_bits: u64,
+) -> Option<(u32, u32, u64)> {
+    if !crate::object::overflow::table(obj).is_null() {
+        return None;
+    }
+    let record = crate::object::shapes::object_shape_record(obj)?;
+    let keys = crate::object::object_keys_from_shape_record(obj, record);
+    if keys.is_null() {
+        return None;
+    }
+    let count = keys.count();
+    let mut key_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    let key = crate::string::js_string_key_bytes(crate::JSValue::from_bits(key_bits), &mut key_buf)?;
+    // The declared position first: the key word itself, else its text.
+    let at_pos = pos < count && {
+        let (slots, len) = crate::object::keys_array_dense_slots(keys.arr());
+        !slots.is_null() && (pos as usize) < len && {
+            let word = (*slots.add(pos as usize)).to_bits();
+            let mut word_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+            word == key_bits
+                || crate::string::js_string_key_bytes(crate::JSValue::from_bits(word), &mut word_buf)
+                    == Some(key)
+        }
+    };
+    let pos = if at_pos {
+        pos
+    } else {
+        crate::object::keys_find_slot_by_bytes(keys, count, key)?
+    };
+    if !crate::object::key_attrs::key_is_accessor_at(keys.arr(), pos) {
+        return None;
+    }
+    let slot = crate::object::key_attrs::key_storage_slot(keys.arr(), pos);
+    let live = record.live_inline_slot_count();
+    let value = crate::object::field_get_set::object_field_at_with_live(obj, slot, live);
+    Some((slot, live, value.bits()))
+}
+
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_JS_GLOBAL_ACCESSOR_GET: extern "C-unwind" fn(
+    u32,
+    u64,
+    *const std::sync::atomic::AtomicU64,
+) -> f64 = js_global_accessor_get;
+
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_JS_GLOBAL_GET_FIELD_SLOW: extern "C-unwind" fn(i64, *const crate::StringHeader) -> f64 =

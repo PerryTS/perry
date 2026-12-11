@@ -275,6 +275,18 @@ pub fn realm_data_global(name: &str) -> Option<u32> {
     realm_global_position(name)
 }
 
+/// A declared ACCESSOR global with its declared position: a name of
+/// [`REALM_VALUE_GLOBALS`] other than the global object itself (`globalThis`,
+/// `global`). Phase A binds its slot to the accessor pair, so a compiled
+/// static read calls the pair's getter on the core realm
+/// (`js_global_accessor_get`) without completing the realm.
+pub fn realm_accessor_global(name: &str) -> Option<u32> {
+    if !realm_value_global(name) || matches!(name, "globalThis" | "global") {
+        return None;
+    }
+    realm_global_position(name)
+}
+
 /// The word a phase-B slot holds from the global's birth until phase B binds
 /// it, in a program compiled in check mode (`PERRY_VERIFY_FACTS=1`): a word of
 /// the runtime-internal `0x7FFE` space with a payload of its own. It is no JS
