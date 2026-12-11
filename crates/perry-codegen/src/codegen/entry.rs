@@ -1301,6 +1301,7 @@ pub(super) fn compile_module_entry(
             loop_polls: Default::default(),
             poll_stride_counter_slot: None,
             nopoll_clone_depth: 0,
+            call_free_tier_loops: 0,
             deferred_integer_update_accumulators: HashSet::new(),
             local_slot_reps: HashMap::new(),
             // #7109: this entry body selects canonical i32/u32/Str on the same

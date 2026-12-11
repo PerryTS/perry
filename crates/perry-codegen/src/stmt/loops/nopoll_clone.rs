@@ -62,13 +62,8 @@ use perry_hir::{BinaryOp, CompareOp, Expr, Stmt};
 use crate::expr::FnCtx;
 use crate::inst::LlInst;
 
-type LowerRest = fn(
-    &mut FnCtx<'_>,
-    Option<&Stmt>,
-    Option<&Expr>,
-    Option<&Expr>,
-    &[Stmt],
-) -> Result<()>;
+type LowerRest =
+    fn(&mut FnCtx<'_>, Option<&Stmt>, Option<&Expr>, Option<&Expr>, &[Stmt]) -> Result<()>;
 
 /// `PERRY_LOOP_NOPOLL=0` lowers every loop once (A/B arm).
 fn enabled() -> bool {
@@ -116,7 +111,12 @@ pub(super) fn lower(
     // has anything to remove.
     ctx.current_block = generic;
     let g_start = ctx.func.num_blocks();
+    let tier_loops = ctx.call_free_tier_loops;
     rest(ctx, init, condition, update, body)?;
+    // A call-free clone tier already took this loop: its fast clone holds no
+    // poll and its slow clone is the only one that polls. A second copy would
+    // duplicate the clone and its guards for nothing.
+    let tier_took = ctx.call_free_tier_loops != tier_loops;
     if !ctx.block().is_terminated() {
         ctx.block().br(&join_l);
     }
@@ -126,7 +126,13 @@ pub(super) fn lower(
         .any(|b| block_polls(&ctx.func.blocks()[b]));
 
     let mut entered = false;
-    if polls {
+    if tier_took && diag() {
+        eprintln!(
+            "[perry nopoll] {} fast copy skipped: clone tier",
+            ctx.func.name
+        );
+    }
+    if polls && !tier_took {
         ctx.current_block = fast;
         let f_start = ctx.func.num_blocks();
         ctx.nopoll_clone_depth += 1;
@@ -137,12 +143,16 @@ pub(super) fn lower(
             ctx.block().br(&join_l);
         }
         let f_end = ctx.func.num_blocks();
-        entered = cut(ctx, entry, fast, f_start, f_end, &generic_l);
+        let outcome = cut(ctx, entry, fast, f_start, f_end, &generic_l);
+        entered = outcome.is_ok();
         if diag() {
             eprintln!(
                 "[perry nopoll] {} fast copy {} ({} blocks)",
                 ctx.func.name,
-                if entered { "entered" } else { "discarded" },
+                match outcome {
+                    Ok(()) => "entered".to_string(),
+                    Err(why) => format!("discarded: {why}"),
+                },
                 f_end - f_start + 1
             );
         }
@@ -167,24 +177,37 @@ fn block_polls(block: &crate::block::LlBlock) -> bool {
     })
 }
 
-/// Any call the copy could make: everything but LLVM intrinsics and inline
-/// asm (the rooting re-derivations).
+/// Any call the copy could make: the rule every call-free clone scan uses
+/// (`LlInst::is_gc_unsafe_call`: not an `llvm.*` intrinsic, not inline asm,
+/// not the `js_shadow_slot_set` TLS store that `precise_roots` rewrites into a
+/// plain root-slot store), plus raw invokes. Two more callees cannot
+/// allocate, collect or run JavaScript and are not calls in the final code:
+/// `js_shadow_slot_bind`, which `precise_roots` also lowers to a root-slot
+/// store, and `perry_array_index_normalize_i32`, the module's own
+/// `memory(none)` index helper (`expr/index_key.rs`) that LLVM inlines.
 fn inst_is_call(inst: &LlInst) -> bool {
+    const NOT_CALLS: [&str; 2] = ["js_shadow_slot_bind", "perry_array_index_normalize_i32"];
+    let exempt = match inst {
+        LlInst::Call { callee, .. } => NOT_CALLS.contains(&callee.as_str()),
+        LlInst::Raw(s) => {
+            s.matches("call ").count() == 1
+                && NOT_CALLS.iter().any(|c| s.contains(&format!("@{c}(")))
+        }
+        _ => false,
+    };
+    if exempt {
+        return false;
+    }
+    if inst.is_gc_unsafe_call() {
+        return true;
+    }
     match inst {
-        LlInst::Call { callee, .. } => !callee.starts_with("llvm."),
-        LlInst::CallIndirect { .. } => true,
         LlInst::Raw(s) => {
             let t = s.trim_start();
-            if !(t.contains("call ") || t.starts_with("invoke") || t.contains(" invoke ")) {
-                return false;
-            }
-            if t.contains(" asm ") {
-                return false;
-            }
-            match t.find('@') {
-                Some(at) => !t[at + 1..].starts_with("llvm."),
-                None => true,
-            }
+            (t.starts_with("invoke") || t.contains(" invoke "))
+                && !t.contains(" asm ")
+                && t.find('@')
+                    .map_or(true, |at| !t[at + 1..].starts_with("llvm."))
         }
         _ => false,
     }
@@ -230,8 +253,8 @@ fn redirect_raw(s: &str, cut: &HashSet<String>, to: &str) -> String {
 }
 
 /// Cut every call block of the fast copy (`fast` plus `start..end`): its
-/// call-free predecessors in the copy branch to `generic` instead. False
-/// (nothing changed) when the copy cannot be proven call-free that way.
+/// call-free predecessors in the copy branch to `generic` instead. Err (nothing
+/// changed, with the reason) when the copy cannot be proven call-free that way.
 fn cut(
     ctx: &mut FnCtx<'_>,
     entry: usize,
@@ -239,7 +262,7 @@ fn cut(
     start: usize,
     end: usize,
     generic: &str,
-) -> bool {
+) -> Result<(), String> {
     let range: Vec<usize> = std::iter::once(fast).chain(start..end).collect();
     let in_range: HashSet<usize> = range.iter().copied().collect();
     let blocks = ctx.func.blocks();
@@ -253,10 +276,10 @@ fn cut(
         .filter(|&b| blocks[b].insts().iter().any(inst_is_call))
         .collect();
     if calls.is_empty() {
-        return true;
+        return Ok(());
     }
     if calls.contains(&fast) {
-        return false;
+        return Err("call in the entry block".into());
     }
     // The copy is a region: nothing outside it (the entry is still open)
     // jumps into it, so its only way in is `fast`.
@@ -268,7 +291,7 @@ fn cut(
             .iter()
             .any(|s| index.contains_key(s.as_str()))
         {
-            return false;
+            return Err(format!("{} jumps into the copy", block.label));
         }
     }
     let cut_labels: HashSet<String> = calls.iter().map(|&b| blocks[b].label.clone()).collect();
@@ -282,7 +305,17 @@ fn cut(
                 if calls.contains(&t)
                     && matches!(blocks[t].insts().first(), Some(LlInst::Phi { .. }))
                 {
-                    return false;
+                    let call = blocks[t].insts().iter().find(|i| inst_is_call(i));
+                    return Err(format!(
+                        "cut block {} starts with a phi (call {:.160})",
+                        blocks[t].label,
+                        call.map(|c| {
+                            let mut out = String::new();
+                            c.render_into(&mut out);
+                            out
+                        })
+                        .unwrap_or_default()
+                    ));
                 }
             }
         }
@@ -317,7 +350,7 @@ fn cut(
             _ => {}
         }
     }
-    true
+    Ok(())
 }
 
 // ------------------------------------------------------------ admission
@@ -336,7 +369,12 @@ fn admit(
     let record = record_locals(condition, body);
     let mut walk = Walk {
         body_locals: HashSet::new(),
-        allowed: record.clone().map(|(s, o)| vec![s, o]).unwrap_or_default().into_iter().collect(),
+        allowed: record
+            .clone()
+            .map(|(s, o)| vec![s, o])
+            .unwrap_or_default()
+            .into_iter()
+            .collect(),
         record: record.is_some(),
         written: false,
         ok: true,
@@ -357,7 +395,9 @@ fn admit(
         return true;
     }
     // The body can write: the update must have no live cut.
-    counter_is_number(init, counter) && !writes_local(body, counter) && !expr_writes(condition, counter)
+    counter_is_number(init, counter)
+        && !writes_local(body, counter)
+        && !expr_writes(condition, counter)
 }
 
 /// The for-of record's bookkeeping locals (completion state, step output):
@@ -480,7 +520,9 @@ fn expr_writes(e: &Expr, id: u32) -> bool {
 fn writes_local(stmts: &[Stmt], id: u32) -> bool {
     stmts.iter().any(|s| match s {
         Stmt::Expr(e) | Stmt::Throw(e) | Stmt::Return(Some(e), _) => expr_writes(e, id),
-        Stmt::Let { id: l, init, .. } => *l == id || init.as_ref().is_some_and(|e| expr_writes(e, id)),
+        Stmt::Let { id: l, init, .. } => {
+            *l == id || init.as_ref().is_some_and(|e| expr_writes(e, id))
+        }
         Stmt::If {
             condition,
             then_branch,
@@ -644,4 +686,3 @@ impl Walk {
         }
     }
 }
-
