@@ -375,7 +375,32 @@ fn anon_shape_is_registered_before_its_shape_id_is_minted() {
     // Init ops are chunked into `__perry_init_strings_*_chunkN` functions
     // that are defined, and called, in emission order, so textual order in
     // the IR is execution order.
-    let ir = compile_ir(&literal_module(method(METHOD, false, false)));
+    //
+    // R-CLASS-KEYS-IMAGE: in a permanent image the literal's keys global is
+    // the seed unit's list cell and the seed mints the content (class id 0,
+    // the plain prototype) before main, so module init mints nothing for it.
+    // The module-init mint, and this order, remain in an unloadable image.
+    let hir = literal_module(method(METHOD, false, false));
+    let permanent = compile_ir(&hir);
+    let keys = format!("@perry_class_keys_literal_method_this_test__{SHAPE} = ");
+    assert!(
+        permanent
+            .lines()
+            .any(|line| line.starts_with(&keys) && line.contains("@perry_seed_list_")),
+        "a permanent image's literal keys global is the seed list cell:\n{permanent}"
+    );
+    assert!(first_line_with(
+        &permanent,
+        &["call i32 @js_object_layout_for_class_keys_static"]
+    )
+    .is_none());
+    let opts = CompileOptions {
+        emit_ir_only: true,
+        unloadable_image: true,
+        ..Default::default()
+    };
+    let ir = String::from_utf8(compile_module(&hir, opts).expect("test module compiles"))
+        .expect("LLVM IR is UTF-8");
     let register = first_line_with(&ir, &["call void @js_register_class_declaration(i32 1,"])
         .unwrap_or_else(|| panic!("the literal's shape class is never registered:\n{ir}"));
     let mint = ["@js_object_layout_for_class_keys_static"]
@@ -405,6 +430,10 @@ fn cyclic_literal_bootstrap_precedes_dependencies_without_prewarming_user_classe
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         module_graph_has_tla: false,
+        // R-CLASS-KEYS-IMAGE: a permanent image links the literal's keys
+        // global to the seed list cell, so no chunk names it; the literal
+        // chunk's keys init is checked where module init still builds it.
+        unloadable_image: true,
         ..Default::default()
     };
     let ir = String::from_utf8(compile_module(&hir, opts).unwrap()).unwrap();
