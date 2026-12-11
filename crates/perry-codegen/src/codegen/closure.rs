@@ -1384,6 +1384,7 @@ pub(super) fn compile_closure(
         held_lens: Vec::new(),
         loop_polls: Default::default(),
         poll_stride_counter_slot: None,
+        nopoll_clone_depth: 0,
         deferred_integer_update_accumulators: HashSet::new(),
         local_slot_reps: HashMap::new(),
         repsel_context_allows_canonical_i32: repsel_allows,

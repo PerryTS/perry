@@ -153,32 +153,7 @@ fn emit_gc_loop_safepoint_unless(
     // than to the generic diamond. Inside a fact scope, it can: the clone is
     // call-free or it is not entered, and the slow clone — lowered after the
     // scope is popped — keeps its poll either way.
-    if !ctx.element_shape_loop_facts.is_empty()
-        || !ctx.stable_packed_loop_facts.is_empty()
-        // #9379: the packed-f64 loop clone is the next body the paragraph above
-        // predicted — "the next body shape admitted to the matcher that is not
-        // provably inert would delete that clone the same way", except this one
-        // IS provably inert and was simply not listed. Its entry guard proves a
-        // live packed raw-f64 plain Array with the window in bounds, its reads
-        // and writes lower to bare `double` load/store on existing slots (so no
-        // growth, no realloc, no barrier), and its matcher admits no calls,
-        // closures or awaits into the body. `loop_may_allocate` cannot see any
-        // of that: it answers from the HIR, where `arr[i] = e` is a generic
-        // `IndexSet` that CAN reallocate, which is why it demanded a poll here.
-        //
-        // The poll was not merely costing its own instructions. Its volatile
-        // load is a clobber inside the loop, so the cached receiver base had to
-        // be re-derived per element — which is why striding it 1-in-64 (#9316)
-        // did not recover the loss and removing it does. Measured on
-        // `bench_numeric_array_numeric`: 45 -> 38 ms against node's 38.
-        || ctx.receiver_descriptors.has_packed_f64_loop_facts()
-        || ctx.versioned_indexed_loop_facts.last().is_some_and(|fact| {
-            matches!(
-                fact.guard_mode,
-                crate::expr::VersionedIndexedGuardMode::CallbackDeopt { .. }
-            )
-        })
-    {
+    if in_call_free_clone(ctx) {
         return false;
     }
     // Only an ALLOCATING loop body can defer a collection to this poll; skip the
@@ -347,4 +322,47 @@ pub(crate) fn clear_loop_body_shadow_slots(ctx: &mut FnCtx<'_>, body: &[Stmt]) {
         return;
     }
     emit_shadow_slot_clears(ctx, &slots);
+}
+
+/// The structural rule (R-LOOP-NOPOLL-CLONE): no loop poll is emitted while a
+/// loop copy whose EMITTED blocks are verified call-free is being lowered. A
+/// call-free copy cannot allocate, so it cannot arm a collection; the poll
+/// would be its only call and would discard (or, as a volatile load, pin) it.
+/// Every member verifies its own blocks after lowering and is never entered
+/// (or is cut back to its generic copy) where a call remains:
+///
+/// - the fast copy of any admitted `for` / for-of (`nopoll_clone.rs`: every
+///   call block is cut to the generic copy);
+/// - the element-shape and stable-packed clones (`element_shape_loop.rs`,
+///   `stable_packed_loop.rs`);
+/// - the packed-f64 clone and the versioned indexed-reader clone with its
+///   callback deopt (`versioned_indexed_loop.rs`).
+///
+/// #9379: the packed-f64 loop clone is the next body the paragraph above
+/// predicted — "the next body shape admitted to the matcher that is not
+/// provably inert would delete that clone the same way", except this one
+/// IS provably inert and was simply not listed. Its entry guard proves a
+/// live packed raw-f64 plain Array with the window in bounds, its reads
+/// and writes lower to bare `double` load/store on existing slots (so no
+/// growth, no realloc, no barrier), and its matcher admits no calls,
+/// closures or awaits into the body. `loop_may_allocate` cannot see any
+/// of that: it answers from the HIR, where `arr[i] = e` is a generic
+/// `IndexSet` that CAN reallocate, which is why it demanded a poll here.
+///
+/// The poll was not merely costing its own instructions. Its volatile
+/// load is a clobber inside the loop, so the cached receiver base had to
+/// be re-derived per element — which is why striding it 1-in-64 (#9316)
+/// did not recover the loss and removing it does. Measured on
+/// `bench_numeric_array_numeric`: 45 -> 38 ms against node's 38.
+fn in_call_free_clone(ctx: &FnCtx<'_>) -> bool {
+    ctx.nopoll_clone_depth > 0
+        || !ctx.element_shape_loop_facts.is_empty()
+        || !ctx.stable_packed_loop_facts.is_empty()
+        || ctx.receiver_descriptors.has_packed_f64_loop_facts()
+        || ctx.versioned_indexed_loop_facts.last().is_some_and(|fact| {
+            matches!(
+                fact.guard_mode,
+                crate::expr::VersionedIndexedGuardMode::CallbackDeopt { .. }
+            )
+        })
 }
