@@ -72,6 +72,25 @@ fn queue_destroy_events(stream: f64, err: f64) {
 }
 
 pub(super) fn destroy_stream(stream: f64, err: f64) {
+    // An `fs.WriteStream` keeps its state and listeners in the fs registry,
+    // so only its own `destroy` applies; destroying it again is a no-op, as
+    // in node, and must not close it under listeners still being dispatched.
+    if crate::fs_hook_slots::is_fs_stream_instance_value(stream, "WriteStream") {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let stream = scope.root_nanbox_f64(stream);
+        let err = scope.root_nanbox_f64(err);
+        let key = crate::string::js_string_from_bytes(b"destroyed".as_ptr(), 9);
+        let obj = crate::value::js_nanbox_get_pointer(stream.get_nanbox_f64())
+            as *const crate::object::ObjectHeader;
+        if crate::object::js_object_get_field_by_name_f64(obj, key).to_bits() == TAG_TRUE {
+            return;
+        }
+        let err = err.get_nanbox_f64();
+        unsafe {
+            crate::runtime_state_key!(b"destroy").call_value(stream.get_nanbox_f64(), &err, 1);
+        }
+        return;
+    }
     if super::async_iterator::is_readable_handle(stream) {
         unsafe {
             crate::runtime_state_key!(b"destroy").call_value(stream, &err, 1);
