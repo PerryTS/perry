@@ -108,7 +108,9 @@ pub(super) fn lower(
     let join_l = ctx.block_label(join);
 
     // The generic copy first: whether it polls decides whether a fast copy
-    // has anything to remove.
+    // has anything to remove. Its region words are recorded for the fast
+    // copy (R-NOPOLL-IC); the enclosing split's keep theirs and gain these.
+    let outer_sites = std::mem::take(&mut ctx.nopoll_region_sites);
     ctx.current_block = generic;
     let g_start = ctx.func.num_blocks();
     let tier_loops = ctx.call_free_tier_loops;
@@ -132,14 +134,21 @@ pub(super) fn lower(
             ctx.func.name
         );
     }
+    let live = if polls && !tier_took {
+        healed_receivers(ctx, init, condition, update, body)
+    } else {
+        Vec::new()
+    };
     if polls && !tier_took {
         ctx.current_block = fast;
         let f_start = ctx.func.num_blocks();
         ctx.nopoll_clone_depth += 1;
         let hoisted = hoist_typed(ctx, condition, update, body, &generic_l);
         let saved = std::mem::replace(&mut ctx.nopoll_typed, hoisted.unwrap_or_default());
+        let saved_live = std::mem::replace(&mut ctx.nopoll_live, live.iter().copied().collect());
         let r = rest(ctx, init, condition, update, body);
         ctx.nopoll_typed = saved;
+        ctx.nopoll_live = saved_live;
         ctx.nopoll_clone_depth -= 1;
         r?;
         if !ctx.block().is_terminated() {
@@ -166,7 +175,18 @@ pub(super) fn lower(
             ctx.block().unreachable();
         }
     }
+    let mine = std::mem::replace(&mut ctx.nopoll_region_sites, outer_sites);
+    for (sig, sites) in mine {
+        ctx.nopoll_region_sites.entry(sig).or_insert(sites);
+    }
     ctx.current_block = entry;
+    if entered {
+        // R-NOPOLL-HEAL: the copy's array bindings are healed and tested
+        // live before the split; the copy reads them from their slots.
+        for &id in &live {
+            crate::expr::heal_holder::heal_at_entry(ctx, id, &generic_l)?;
+        }
+    }
     ctx.block().br(if entered { &fast_l } else { &generic_l });
     ctx.current_block = join;
     Ok(())
@@ -209,6 +229,45 @@ fn hoist_typed(
         out.insert(id, owner);
     }
     Ok(out)
+}
+
+/// R-NOPOLL-HEAL: the bindings the copy reads that the split heals and tests
+/// live (`heal_holder::entry_healable`), the loop writing none of them (init
+/// included) and the body declaring none.
+fn healed_receivers(
+    ctx: &FnCtx<'_>,
+    init: Option<&Stmt>,
+    condition: Option<&Expr>,
+    update: Option<&Expr>,
+    body: &[Stmt],
+) -> Vec<u32> {
+    let mut ids = std::collections::BTreeSet::new();
+    {
+        let mut visit = |e: &Expr| local_reads(e, &mut ids);
+        condition.into_iter().chain(update).for_each(&mut visit);
+        stmt_exprs(body, &mut visit);
+    }
+    let mut lets = HashSet::new();
+    collect_lets(body, &mut lets);
+    if let Some(init) = init {
+        collect_lets(std::slice::from_ref(init), &mut lets);
+    }
+    ids.into_iter()
+        .filter(|&id| {
+            !lets.contains(&id)
+                && !writes_local(body, id)
+                && !init.is_some_and(|s| writes_local(std::slice::from_ref(s), id))
+                && !condition.into_iter().chain(update).any(|e| expr_writes(e, id))
+                && crate::expr::heal_holder::entry_healable(ctx, id)
+        })
+        .collect()
+}
+
+fn local_reads(e: &Expr, out: &mut std::collections::BTreeSet<u32>) {
+    if let Expr::LocalGet(id) = e {
+        out.insert(*id);
+    }
+    perry_hir::walker::walk_expr_children(e, &mut |c: &Expr| local_reads(c, out));
 }
 
 /// `id[..]` reads with the typed-element kind each selects; `None` once two

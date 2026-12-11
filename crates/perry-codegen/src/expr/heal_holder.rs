@@ -376,3 +376,56 @@ pub(crate) fn heal_argument(ctx: &mut FnCtx<'_>, arg: &Expr, value: &str) -> Res
         .block()
         .phi(DOUBLE, &[(value, &entry_l), (&healed, &heal_end)]))
 }
+
+/// R-NOPOLL-HEAL: binding `id` is one a nopoll fast copy may heal at its
+/// entry: the facts give it `Arr` with storage that may move, and its home is
+/// its own frame slot (a root the statepoints record: no barrier).
+pub(crate) fn entry_healable(ctx: &FnCtx<'_>, id: u32) -> bool {
+    let Some((rep, _)) =
+        super::index_get::proven_array::receiver_rep(ctx, &Expr::LocalGet(id))
+    else {
+        return false;
+    };
+    !rep.unmoved() && matches!(home(ctx, Receiver::Local(id)), Some(Home::Slot(_)))
+}
+
+/// R-NOPOLL-HEAL at a nopoll split, before `br fast|generic`: read `id`'s
+/// slot; a word that is not a heap pointer goes to `miss` (the generic copy,
+/// nothing has run yet); a forwarded header takes the live head into the
+/// slot (`heal`) and goes to `miss` when the resolver declines. Falls
+/// through with the slot naming a live header. Between the slot load and the
+/// store only GC leaves run (module docs). The fast copy re-reads the slot.
+pub(crate) fn heal_at_entry(ctx: &mut FnCtx<'_>, id: u32, miss: &str) -> Result<()> {
+    let home = home(ctx, Receiver::Local(id)).expect("entry_healable admitted a slot home");
+    let boxed = super::lower_expr(ctx, &Expr::LocalGet(id))?;
+    let bits = ctx.block().bitcast_double_to_i64(&boxed);
+    let top = ctx.block().lshr(I64, &bits, "48");
+    let pointer = ctx
+        .block()
+        .icmp_eq(I64, &top, crate::nanbox::POINTER_TAG_TOP16_I64);
+    let test_idx = ctx.new_block("nopoll.heal.test");
+    let heal_idx = ctx.new_block("nopoll.heal");
+    let done_idx = ctx.new_block("nopoll.healed");
+    let (test_l, heal_l, done_l) = (
+        ctx.block_label(test_idx),
+        ctx.block_label(heal_idx),
+        ctx.block_label(done_idx),
+    );
+    ctx.block().cond_br(&pointer, &test_l, miss);
+    ctx.current_block = test_idx;
+    let handle = ctx.block().and(I64, &bits, POINTER_MASK_I64);
+    let word = super::index_get::guarded_array::emit_array_guard_word(ctx.block(), &handle);
+    let moved = ctx.block().and(
+        I32,
+        &word,
+        super::index_get::proven_array::FORWARDED_I32,
+    );
+    let live = ctx.block().icmp_eq(I32, &moved, "0");
+    ctx.block().cond_br(&live, &done_l, &heal_l);
+    ctx.current_block = heal_idx;
+    let head = heal(ctx, &home, &handle)?;
+    let healed = ctx.block().icmp_ne(I64, &head, "0");
+    ctx.block().cond_br(&healed, &done_l, miss);
+    ctx.current_block = done_idx;
+    Ok(())
+}

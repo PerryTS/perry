@@ -1430,6 +1430,18 @@ pub(crate) struct FnCtx<'a> {
     /// (`nopoll_clone::hoist_typed`): binding id -> length and data address.
     /// Set only while that copy is lowered.
     pub nopoll_typed: std::collections::HashMap<u32, crate::expr::typed_element::HoistedOwner>,
+    /// Array bindings a nopoll fast copy found live (not forwarded) at its
+    /// entry, after healing them there (`heal_holder::heal_at_entry`): the
+    /// copy's reads of them skip the forwarded test. Set only while that
+    /// copy is lowered.
+    pub nopoll_live: std::collections::HashSet<u32>,
+    /// R-NOPOLL-IC: the learned region words (word, tries globals) the
+    /// generic copies of the enclosing nopoll splits created, by what the
+    /// word encodes (keys, stored/boxed/R masks). A fast copy primes no word
+    /// (the prime is a call, cut to the generic copy), so its guards share
+    /// the generic copy's: one word per (keys, masks) means the same thing
+    /// at every site, and each guard still tests the object's shape id.
+    pub nopoll_region_sites: std::collections::HashMap<(Vec<String>, u32, u32, u32), (String, String)>,
     /// Loops lowered so far inside a call-free clone TIER (element-shape,
     /// stable-packed, packed-f64, callback-deopt indexed): their poll was
     /// elided by the tier, not by a nopoll fast copy. A loop whose generic
