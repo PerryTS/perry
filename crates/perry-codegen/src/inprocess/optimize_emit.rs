@@ -344,6 +344,32 @@ fn copy_emission_bytes(buffer: inkwell::memory_buffer::MemoryBuffer<'_>) -> Vec<
 mod tests {
     use super::*;
 
+    /// Every level the clang-style plan can carry names a pipeline the linked
+    /// LLVM accepts. LLVM 23 rejects `default<Os>`/`default<Oz>` with a fatal
+    /// error rather than an `Err`, so a wrong mapping aborts this test.
+    #[test]
+    fn every_opt_level_names_a_pipeline_the_linked_llvm_accepts() {
+        let ir = "define i32 @f(i32 %x) optsize minsize {\nentry:\n  ret i32 %x\n}\n";
+        for level in ["-O0", "-O1", "-O2", "-O3", "-Os", "-Oz"] {
+            crate::inprocess::compile_ll_to_object_inprocess(
+                ir,
+                "aarch64-apple-darwin",
+                &[level.to_string()],
+                "opt_level_probe",
+                false,
+            )
+            .unwrap_or_else(|e| panic!("{level}: {e}"));
+        }
+        assert_eq!(
+            optimization_pipeline('s'),
+            if cfg!(perry_llvm23) {
+                "default<O2>"
+            } else {
+                "default<Os>"
+            }
+        );
+    }
+
     /// A thread-local the module names, emitted for `triple` (assembly).
     fn tls_access_asm(triple: &str) -> String {
         let ir = r#"
