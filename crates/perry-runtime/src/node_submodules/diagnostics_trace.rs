@@ -453,7 +453,7 @@ pub(crate) extern "C" fn diag_trace_callback(
 
 /// The `%DiagTraceSubscribe%` function info; the realm export sits with its body.
 pub(crate) fn diag_trace_subscribe_info() -> *const crate::closure::JsFunctionInfo {
-    crate::fn_info!(#[realm(realm_decl! { "%DiagTraceSubscribe%", provider = closure, effects = { stores(field(arg(0), start) -> pool("node:diagnostics_channel:subscribers")); stores(field(arg(0), end) -> pool("node:diagnostics_channel:subscribers")); stores(field(arg(0), asyncStart) -> pool("node:diagnostics_channel:subscribers")); stores(field(arg(0), asyncEnd) -> pool("node:diagnostics_channel:subscribers")); stores(field(arg(0), error) -> pool("node:diagnostics_channel:subscribers")); returns(prim(undefined)) } })] export crate::node_submodules::diagnostics::diagnostics_trace::diag_trace_subscribe, 1; with_declared(1))
+    crate::fn_info!(#[realm(realm_decl! { "%DiagTraceSubscribe%", provider = closure, effects = { stores(field(arg(0), start) -> pool("node:diagnostics_channel:subscribers")); stores(field(arg(0), end) -> pool("node:diagnostics_channel:subscribers")); stores(field(arg(0), asyncStart) -> pool("node:diagnostics_channel:subscribers")); stores(field(arg(0), asyncEnd) -> pool("node:diagnostics_channel:subscribers")); stores(field(arg(0), error) -> pool("node:diagnostics_channel:subscribers")); returns(prim(undefined)) }, births = [Date] })] export crate::node_submodules::diagnostics::diagnostics_trace::diag_trace_subscribe, 1; with_declared(1))
 }
 
 /// The `%DiagTraceUnsubscribe%` function info; the realm export sits with its body.

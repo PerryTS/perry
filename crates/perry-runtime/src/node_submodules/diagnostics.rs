@@ -883,7 +883,7 @@ pub(crate) fn ensure_channel(name: f64) -> i64 {
         obj,
         "subscribe",
         method_closure(
-            crate::fn_info!(#[realm(realm_decl! { "%DiagChannelSubscribe%", provider = closure, effects = { stores(arg(0) -> pool("node:diagnostics_channel:subscribers")); returns(prim(undefined)) } })] export crate::node_submodules::diagnostics::diag_channel_subscribe, 1; with_declared(1)),
+            crate::fn_info!(#[realm(realm_decl! { "%DiagChannelSubscribe%", provider = closure, effects = { stores(arg(0) -> pool("node:diagnostics_channel:subscribers")); returns(prim(undefined)) }, births = [Date] })] export crate::node_submodules::diagnostics::diag_channel_subscribe, 1; with_declared(1)),
             id,
         ),
     );
@@ -907,7 +907,7 @@ pub(crate) fn ensure_channel(name: f64) -> i64 {
         obj,
         "bindStore",
         method_closure(
-            crate::fn_info!(#[realm(realm_decl! { "%DiagChannelBindStore%", provider = closure, effects = { open } })] export crate::node_submodules::diagnostics::diag_channel_bind_store, 2; with_declared(2)),
+            crate::fn_info!(#[realm(realm_decl! { "%DiagChannelBindStore%", provider = closure, effects = { open }, births = [Date] })] export crate::node_submodules::diagnostics::diag_channel_bind_store, 2; with_declared(2)),
             id,
         ),
     );

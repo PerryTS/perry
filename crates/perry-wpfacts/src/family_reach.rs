@@ -225,8 +225,9 @@ pub(crate) struct Index {
     holders: FxHashMap<&'static str, FamilySet>,
     /// Entry -> its [[Prototype]] (`RealmEntry::proto`).
     protos: FxHashMap<&'static str, &'static str>,
-    /// Entry -> its declared births (R-TOP-HOLDS).
-    born: FxHashMap<&'static str, &'static [&'static str]>,
+    /// Entry -> its declared births less a receiver its body never hands
+    /// out (`call_births`; R-TOP-HOLDS).
+    born: FxHashMap<&'static str, Vec<&'static str>>,
     /// Root -> the roots its entries' births and prototypes are under
     /// (R-TOP-HOLDS: what a value of the root reaches).
     root_next: FxHashMap<&'static str, Vec<&'static str>>,
@@ -287,6 +288,37 @@ fn is_global_holder(name: &str) -> bool {
     matches!(name, "%Global%" | "globalThis" | "global")
 }
 
+/// The receiver a bound native method (`provider = bound_method`: the
+/// function object the runtime calls through `BOUND_METHOD_FUNC_PTR`) holds
+/// as its first capture, when a call of it can never hand that receiver out:
+/// its body's declared effects are closed (no `open`) and read no `this`, so
+/// the receiver is in no result, no throw and no store of the call.
+/// `node:fs.existsSync` holds `node:fs.default` that way and answers a
+/// boolean. The generator lists the capture among the births (the image
+/// edge from the function object to its receiver); no program operation
+/// reads a capture of a native function object.
+fn hidden_receiver(e: &perry_hir::realm_manifest::RealmEntry) -> Option<&'static str> {
+    const BODY: &str = "\"body\":\"crate::closure::BOUND_METHOD_FUNC_PTR\"";
+    const CAPTURE: &str = "\"captures\":[{\"kind\":\"reference\",\"value\":\"";
+    if e.effects.is_empty() || !e.facts.contains(BODY) {
+        return None;
+    }
+    let effects = format!("{:?}", e.effects);
+    if effects.contains("Open") || effects.contains("root: This") {
+        return None;
+    }
+    let at = e.facts.find(CAPTURE)? + CAPTURE.len();
+    let receiver = &e.facts[at..at + e.facts[at..].find('"')?];
+    e.births.iter().copied().find(|b| *b == receiver)
+}
+
+/// What a call of realm entry `e` may make or hand out: its declared births
+/// less a receiver it never hands out (`hidden_receiver`).
+pub(crate) fn call_births(e: &perry_hir::realm_manifest::RealmEntry) -> Vec<&'static str> {
+    let hidden = hidden_receiver(e);
+    e.births.iter().copied().filter(|b| Some(*b) != hidden).collect()
+}
+
 pub(crate) fn index() -> &'static Index {
     static INDEX: std::sync::OnceLock<Index> = std::sync::OnceLock::new();
     INDEX.get_or_init(|| {
@@ -300,7 +332,7 @@ pub(crate) fn index() -> &'static Index {
                 .iter()
                 .filter_map(|e| Some((e.name, e.proto?)))
                 .collect(),
-            born: realm.iter().map(|e| (e.name, e.births)).collect(),
+            born: realm.iter().map(|e| (e.name, call_births(e))).collect(),
             root_next: Default::default(),
             roots: Default::default(),
             objects: Default::default(),
@@ -397,10 +429,8 @@ pub(crate) fn index() -> &'static Index {
         }
         for e in realm {
             let root = families::entry_root(e.name);
-            let next: Vec<&'static str> = e
-                .births
-                .iter()
-                .copied()
+            let next: Vec<&'static str> = call_births(e)
+                .into_iter()
                 .chain(e.proto)
                 .map(families::entry_root)
                 .filter(|&r| r != root)
@@ -441,7 +471,7 @@ pub(crate) fn index() -> &'static Index {
                 }
                 let x = ix.entries[e.name];
                 set |= x.own | x.reach;
-                for b in e.births.iter().copied().chain(e.proto) {
+                for b in call_births(e).into_iter().chain(e.proto) {
                     if b == o || child(o, b) {
                         continue;
                     }
@@ -1088,18 +1118,6 @@ pub(crate) enum TopBound {
 /// 'message' listeners receive.
 const IPC_ADVANCED_BIRTH: &str = "%ChildProcessAdvancedIpc%";
 
-/// The families whose runtime births Dates through the date hooks from what
-/// it reads, whoever made the value it read: a structured clone read
-/// (thread/clone_read.rs: worker, channel and port messages) and a native
-/// addon's `napi_create_date` (node_api_host/values.rs).
-const DATE_READ_FAMILIES: &[&str] = &["thread", "messaging", "node_api_host"];
-
-/// Whether `family` is one of `DATE_READ_FAMILIES` (the runtime-birth test).
-#[cfg(test)]
-pub(crate) fn date_read_family(family: &str) -> bool {
-    DATE_READ_FAMILIES.contains(&family)
-}
-
 /// Whether realm entry `name` births the IPC birth site (spawn, exec,
 /// execFile, fork): a program call of it is bounded by its options.
 pub(crate) fn ipc_birth(name: &str) -> bool {
@@ -1432,7 +1450,11 @@ fn top_holds(m: &Model) -> Result<Vec<(FamilySet, String)>, String> {
                 }
             }
             _ => {
-                if let Err(e) = bound(tok_bound(m, t), format!("escaped {}", m.tok_name(t)), &mut roots, &mut entries) {
+                let why = match m.escaped.get(&t).and_then(|&r| m.reasons.get(r as usize)) {
+                    Some(r) if tok_bound(m, t).is_none() => format!("escaped {} for: {}", m.tok_name(t), r.chars().take(160).collect::<String>()),
+                    _ => format!("escaped {}", m.tok_name(t)),
+                };
+                if let Err(e) = bound(tok_bound(m, t), why, &mut roots, &mut entries) {
                     unbounded.push(e);
                 }
             }
@@ -1467,7 +1489,7 @@ fn top_holds(m: &Model) -> Result<Vec<(FamilySet, String)>, String> {
         if let Some(x) = ix.entries.get(e) {
             add(x.own | x.reach, &|| why.clone(), &mut out);
         }
-        for b in ix.born.get(e).copied().unwrap_or(&[]) {
+        for b in ix.born.get(e).map_or(&[][..], |v| &v[..]) {
             if no_ipc && *b == IPC_ADVANCED_BIRTH {
                 continue;
             }
@@ -1479,41 +1501,26 @@ fn top_holds(m: &Model) -> Result<Vec<(FamilySet, String)>, String> {
             }
         }
     }
-    // Holders, closed over births and prototypes, and over the Dates a
-    // family of `DATE_READ_FAMILIES` births.
+    // Holders, closed over births and prototypes. A Date a runtime reader
+    // makes (a structured clone, an IPC message, a native addon) is a birth
+    // of the member that reads it (`births = [Date]`), so it is in this walk.
     let mut seen = crate::pts::FxHashSet::default();
-    let read = DATE_READ_FAMILIES
-        .iter()
-        .fold(0, |set, f| set | families::family_bit(f));
-    loop {
-        while let Some((r, why)) = roots.pop() {
-            if !seen.insert(r) {
-                continue;
-            }
-            if is_global_holder(r) {
-                return Err(format!("L1:an unknown value may hold the global object ({why})"));
-            }
-            let (fams, next) = match ix.objects.get(r) {
-                Some((set, next)) => (*set, &next[..]),
-                None => (ix.root(r), ix.root_next.get(r).map_or(&[][..], |v| &v[..])),
-            };
-            add(fams, &|| why.clone(), &mut out);
-            for &n in next {
-                if !seen.contains(n) {
-                    roots.push((n, format!("{why} > {n}")));
-                }
-            }
+    while let Some((r, why)) = roots.pop() {
+        if !seen.insert(r) {
+            continue;
         }
-        let held = out.iter().fold(0, |set, (f, _)| set | f);
-        match out.iter().find(|(f, _)| f & read != 0) {
-            Some((_, why)) if held & read != 0 => {
-                let date = holder_root("Date").filter(|d| !seen.contains(d));
-                match date {
-                    Some(d) => roots.push((d, format!("{why} > a Date it reads"))),
-                    None => break,
-                }
+        if is_global_holder(r) {
+            return Err(format!("L1:an unknown value may hold the global object ({why})"));
+        }
+        let (fams, next) = match ix.objects.get(r) {
+            Some((set, next)) => (*set, &next[..]),
+            None => (ix.root(r), ix.root_next.get(r).map_or(&[][..], |v| &v[..])),
+        };
+        add(fams, &|| why.clone(), &mut out);
+        for &n in next {
+            if !seen.contains(n) {
+                roots.push((n, format!("{why} > {n}")));
             }
-            _ => break,
         }
     }
     Ok(out)
