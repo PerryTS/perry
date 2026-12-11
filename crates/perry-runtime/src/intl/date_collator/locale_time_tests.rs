@@ -508,3 +508,72 @@ fn offset_time_zone_names_carry_the_offset() {
         .collect();
     check(&cases);
 }
+
+/// `(format(t), formatToParts(t) joined)` for `Temporal.PlainTime.from(time)`.
+fn format_plain_time(locale: &str, options: &str, time: &str) -> (String, String) {
+    let global = crate::object::js_get_global_this();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let plain_time = scope.root_nanbox_f64(get(get(global, "Temporal"), "PlainTime"));
+    let text = scope.root_nanbox_f64(string_value(time));
+    let value = scope.root_nanbox_f64(call(
+        plain_time.get_nanbox_f64(),
+        "from",
+        &[text.get_nanbox_f64()],
+    ));
+    let ctor = get(get(global, "Intl"), "DateTimeFormat");
+    let ctor = JSValue::from_bits(ctor.to_bits()).as_pointer::<ClosureHeader>();
+    let locales = scope.root_nanbox_f64(string_value(locale));
+    let options = scope.root_nanbox_f64(json_parse(options));
+    let dtf = scope.root_nanbox_f64(make_instance(
+        ctor,
+        KIND_DATE_TIME,
+        locales.get_nanbox_f64(),
+        options.get_nanbox_f64(),
+    ));
+    let formatted = value_to_string(call(
+        dtf.get_nanbox_f64(),
+        "format",
+        &[value.get_nanbox_f64()],
+    ));
+    let parts = scope.root_nanbox_f64(call(
+        dtf.get_nanbox_f64(),
+        "formatToParts",
+        &[value.get_nanbox_f64()],
+    ));
+    let arr = array_ptr_from_value(parts.get_nanbox_f64()).expect("formatToParts array");
+    let joined = (0..crate::array::js_array_length(arr))
+        .map(|i| value_to_string(get(crate::array::js_array_get_f64(arr, i), "value")))
+        .collect::<String>();
+    (formatted, joined)
+}
+
+/// A Temporal value reads the `hourCycle` option only as a 12- or 24-hour
+/// clock, in the locale's own cycle of that kind; a `-u-hc` keyword keeps its
+/// exact cycle (#16435).
+#[test]
+fn temporal_values_take_the_locale_cycle_for_an_hour_cycle_option() {
+    let hm = |hc: &str| format!(r#"{{"hour":"numeric","minute":"2-digit","hourCycle":"{hc}"}}"#);
+    let mut failures = Vec::new();
+    for (locale, options, time, node) in [
+        ("en-US", hm("h11"), "00:30", "12:30 AM"),
+        ("en-US", hm("h11"), "12:30", "12:30 PM"),
+        ("en-US", hm("h12"), "00:30", "12:30 AM"),
+        ("en-US", hm("h23"), "00:30", "00:30"),
+        ("en-US", hm("h24"), "00:30", "00:30"),
+        ("ja", hm("h12"), "00:30", "午前0:30"),
+        (
+            "en-US-u-hc-h11",
+            r#"{"hour":"numeric","minute":"numeric"}"#.to_string(),
+            "00:30",
+            "0:30 AM",
+        ),
+    ] {
+        let got = format_plain_time(locale, &options, time);
+        if got != (node.to_string(), node.to_string()) {
+            failures.push(format!(
+                "{locale} {options} {time}: node {node:?}, perry {got:?}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

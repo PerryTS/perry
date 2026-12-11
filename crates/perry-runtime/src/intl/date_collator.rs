@@ -199,6 +199,8 @@ fn fallback_parts_with_dtf_obj(
         }
     };
     let hour_cycle = get_string_field(obj, KEY_HOUR_CYCLE);
+    let (hour12_v, hour_cycle) =
+        temporal_hour_options(&locale, hour12_v, hour_cycle, temporal_kind.is_some());
     let hour_cycle_eff = dtf_hour_cycle(
         &locale,
         hour12_v,
@@ -496,7 +498,6 @@ fn fallback_parts_with_dtf_obj(
             let fractional_digits =
                 get_number_field(obj, KEY_FRACTIONAL).map(|n| (n as u8).clamp(1, 3));
             if let Some(parts) = dtf_icu_component_parts(
-                obj,
                 &locale,
                 (year, month, day),
                 (hour, minute, second),
@@ -512,6 +513,7 @@ fn fallback_parts_with_dtf_obj(
                     second_opt.as_deref(),
                 ],
                 era_opt.is_some() || day_period_opt.is_some() || fractional_digits.is_some(),
+                (hour_cycle.as_deref(), hour12_v),
             ) {
                 return parts;
             }
@@ -1024,6 +1026,33 @@ fn format_time_style(hour: u32, minute: u32, second: u32, style: &str, use_24h: 
     }
 }
 
+/// The `hour12` / `hourCycle` a Temporal value is formatted with. Node reads
+/// an `hourCycle` option there only as a 12- or 24-hour clock and takes the
+/// locale's own cycle of that kind (`h11` writes `12:30 AM` in `en-US`,
+/// `午前0:30` in `ja`); a `-u-hc` keyword in the locale keeps its exact cycle,
+/// and a `Date` keeps both.
+fn temporal_hour_options(
+    locale: &str,
+    hour12: Option<bool>,
+    hour_cycle: Option<String>,
+    temporal: bool,
+) -> (Option<bool>, Option<String>) {
+    match hour_cycle {
+        Some(hc)
+            if temporal
+                && hour12.is_none()
+                && unicode_extension_keyword(locale, "hc").is_none() =>
+        {
+            let twelve = matches!(hc.as_str(), "h11" | "h12");
+            match icu_full::resolved_hour_cycle(locale, Some(twelve), None) {
+                Some(cycle) => (None, Some(cycle.to_string())),
+                None => (Some(twelve), None),
+            }
+        }
+        hc => (hour12, hc),
+    }
+}
+
 /// The hour cycle the DateTimeFormat hand formatter draws: for a `Date`, the
 /// one `resolvedOptions()` reports when the locale data resolves one. Temporal
 /// values keep the explicit options, as their default parts draw a 12-hour
@@ -1325,6 +1354,8 @@ fn fallback_format_with_dtf_obj(
     };
     let hour_cycle = get_string_field(obj, KEY_HOUR_CYCLE);
     let locale = dtf_format_locale(obj);
+    let (hour12_v, hour_cycle) =
+        temporal_hour_options(&locale, hour12_v, hour_cycle, temporal_kind.is_some());
     let hour_cycle_eff = dtf_hour_cycle(
         &locale,
         hour12_v,
@@ -1492,7 +1523,6 @@ fn fallback_format_with_dtf_obj(
             let fractional_digits =
                 get_number_field(obj, KEY_FRACTIONAL).map(|n| (n as u8).clamp(1, 3));
             if let Some(parts) = dtf_icu_component_parts(
-                obj,
                 &locale,
                 (year, month, day),
                 (hour, minute, second),
@@ -1508,6 +1538,7 @@ fn fallback_format_with_dtf_obj(
                     second_opt.as_deref(),
                 ],
                 era_opt.is_some() || day_period_opt.is_some() || fractional_digits.is_some(),
+                (hour_cycle.as_deref(), hour12_v),
             ) {
                 return parts.into_iter().map(|(_, value)| value).collect();
             }
@@ -1543,29 +1574,20 @@ fn fallback_format_with_dtf_obj(
 /// `numeric` hour. icu4x's semantic date-with-time sets spell a short month
 /// as digits (`05.01., 14:07` for Node's `5. Jan., 14:07`).
 fn dtf_icu_component_parts(
-    obj: *const ObjectHeader,
     locale: &str,
     date: (i32, u32, u32),
     time: (u32, u32, u32),
     date_opts: [Option<&str>; 4],
     time_opts: [Option<&str>; 3],
     unmodeled: bool,
+    (hour_cycle, hour12): (Option<&str>, Option<bool>),
 ) -> Option<Vec<(&'static str, String)>> {
     let has_date = date_opts.iter().any(Option::is_some);
     let has_time = time_opts.iter().any(Option::is_some);
     if unmodeled || (has_date && has_time) || !matches!(time_opts[0], None | Some("numeric")) {
         return None;
     }
-    let hour12 = JSValue::from_bits(get_field(obj, KEY_HOUR12).to_bits());
-    icu_component_parts(
-        locale,
-        date,
-        time,
-        date_opts,
-        time_opts,
-        get_string_field(obj, KEY_HOUR_CYCLE).as_deref(),
-        hour12.is_bool().then(|| hour12.as_bool()),
-    )
+    icu_component_parts(locale, date, time, date_opts, time_opts, hour_cycle, hour12)
 }
 
 /// Parse a raw option value as a string; treat `undefined`/`null` as absent.

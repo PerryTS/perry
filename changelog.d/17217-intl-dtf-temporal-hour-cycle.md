@@ -1,0 +1,1 @@
+- `Intl.DateTimeFormat` formats a Temporal value with an `hourCycle` option as Node does: the option only picks a 12- or 24-hour clock and the locale's own cycle of that kind applies, so `Temporal.PlainTime.from("00:30")` with `hourCycle: "h11"` prints `12:30 AM` in `en-US` (a `Date` keeps `0:30 AM`). A `-u-hc` keyword in the locale keeps its exact cycle.
