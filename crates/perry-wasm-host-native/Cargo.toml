@@ -15,6 +15,9 @@ crate-type = ["rlib", "staticlib"]
 [dependencies]
 perry-abi.workspace = true
 wasmi = { path = "../../third_party/perry-wasmi/wasmi-1.1.0", version = "=1.1.0", default-features = false, features = ["simd", "perry-native-trace", "perry-native-memory"] }
+# Export indices, which wasmi does not report; the copy wasmi itself parses with.
+wasmi_core = { path = "../../third_party/perry-wasmi/wasmi_core-1.1.0", version = "=1.1.0", default-features = false }
+wasmparser = { path = "../../third_party/perry-wasmi/wasmparser-0.239.0", version = "=0.239.0", default-features = false }
 
 [dev-dependencies]
 wat = "1.262.0"

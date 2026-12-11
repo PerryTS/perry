@@ -107,6 +107,23 @@ pub(super) fn wasm_function_external(value: f64) -> *mut c_void {
     ))
 }
 
+/// The context whose code a wasm function value runs, or undefined.
+pub(super) fn wasm_function_context(value: f64) -> f64 {
+    if wasm_function_external(value).is_null() {
+        return nanbox_undefined();
+    }
+    let closure = JSValue::from_bits(value.to_bits()).as_pointer::<crate::closure::ClosureHeader>();
+    crate::closure::js_closure_get_capture_f64(closure, 4)
+}
+
+/// A function JS stored in the table can now run for whoever calls through it.
+fn link_table_function(table: f64, function: f64) {
+    crate::wasm_instance_state::link(
+        crate::wasm_instance_state::from_owner(table),
+        wasm_function_context(function),
+    );
+}
+
 /// `WebAssembly.Table.prototype.get` (reached through the engine hook).
 pub(super) extern "C" fn js_webassembly_table_get(this: f64, index: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -180,11 +197,20 @@ pub(super) extern "C" fn js_webassembly_table_set(this: f64, index: f64, value: 
     let Some((external, inst, name, table)) = table_context(&scope, this) else {
         table_receiver_error("set")
     };
-    let is_null = (value.to_bits() == crate::value::TAG_NULL) as i32;
+    let value = scope.root_nanbox_f64(value);
+    let is_null = (value.get_nanbox_f64().to_bits() == crate::value::TAG_NULL) as i32;
     let index = index.max(0.0) as usize;
-    let function = wasm_function_external(value);
+    let function = wasm_function_external(value.get_nanbox_f64());
     let ok = if inst.is_null() {
-        unsafe { perry_wasm_host_table_set(external, index, value.to_bits(), is_null, function) }
+        unsafe {
+            perry_wasm_host_table_set(
+                external,
+                index,
+                value.get_nanbox_f64().to_bits(),
+                is_null,
+                function,
+            )
+        }
     } else if let Some((name_ptr, name_len)) = extract_string_bytes(name.get_nanbox_f64()) {
         unsafe {
             perry_wasm_host_instance_table_set(
@@ -192,7 +218,7 @@ pub(super) extern "C" fn js_webassembly_table_set(this: f64, index: f64, value: 
                 name_ptr.cast(),
                 name_len,
                 index,
-                value.to_bits(),
+                value.get_nanbox_f64().to_bits(),
                 is_null,
                 function,
             )
@@ -201,12 +227,13 @@ pub(super) extern "C" fn js_webassembly_table_set(this: f64, index: f64, value: 
         0
     };
     if ok != 0 {
+        link_table_function(table.get_nanbox_f64(), value.get_nanbox_f64());
         let values = scope.root_nanbox_f64(table_values(table.get_nanbox_f64()));
         let values_value = JSValue::from_bits(values.get_nanbox_f64().to_bits());
         if values_value.is_pointer() {
             let values_ptr = values_value.as_pointer::<crate::array::ArrayHeader>()
                 as *mut crate::array::ArrayHeader;
-            crate::array::js_array_set_f64(values_ptr, index as u32, value);
+            crate::array::js_array_set_f64(values_ptr, index as u32, value.get_nanbox_f64());
         }
     } else {
         crate::exception::throw_core(wasm_type_error(
@@ -222,14 +249,15 @@ pub(super) extern "C" fn js_webassembly_table_grow(this: f64, delta: f64, value:
     let Some((external, inst, name, table)) = table_context(&scope, this) else {
         table_receiver_error("grow")
     };
-    let value_bits = value.to_bits();
+    let value = scope.root_nanbox_f64(value);
+    let value_bits = value.get_nanbox_f64().to_bits();
     let is_null = matches!(
         value_bits,
         crate::value::TAG_NULL | crate::value::TAG_UNDEFINED
     ) as i32;
     let mut old_len = 0usize;
     let delta = delta.max(0.0) as usize;
-    let function = wasm_function_external(value);
+    let function = wasm_function_external(value.get_nanbox_f64());
     let ok = if inst.is_null() {
         unsafe {
             perry_wasm_host_table_grow(external, delta, value_bits, is_null, function, &mut old_len)
@@ -253,6 +281,7 @@ pub(super) extern "C" fn js_webassembly_table_grow(this: f64, delta: f64, value:
     if ok == 0 {
         return nanbox_undefined();
     }
+    link_table_function(table.get_nanbox_f64(), value.get_nanbox_f64());
     let values = scope.root_nanbox_f64(table_values(table.get_nanbox_f64()));
     let values_value = JSValue::from_bits(values.get_nanbox_f64().to_bits());
     if !values_value.is_pointer() {
@@ -263,7 +292,7 @@ pub(super) extern "C" fn js_webassembly_table_grow(this: f64, delta: f64, value:
     let fill = if is_null != 0 {
         f64::from_bits(crate::value::TAG_NULL)
     } else {
-        value
+        value.get_nanbox_f64()
     };
     for _ in 0..delta {
         values_ptr = crate::array::js_array_push_f64(values_ptr, fill);

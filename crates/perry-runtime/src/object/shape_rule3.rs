@@ -171,7 +171,7 @@ pub(crate) const RULE3_KINDS: &[(u8, &str, &str, Rule3Word)] = &[
         "BufferHeader",
         "capacity: u32 (bytes) — `buffer_alloc` and `alloc_shared_sab` throw \
          `RangeError: Array buffer allocation failed`; the foreign-span \
-         wrappers clamp, as `instance_memory_span` already did",
+         wrappers clamp, as `webassembly_memory.rs` already did",
         Rule3Word::BoundedBelowRange,
     ),
     (
@@ -425,10 +425,10 @@ pub(crate) fn checked_plus_four_word(word: u32, message: &'static [u8]) -> u32 {
 /// Clamp a foreign span's byte count to what `+4` can represent.
 ///
 /// Used only by the wrappers over memory Perry does not own
-/// (`buffer_alloc_foreign`, `rebind_foreign_buffer`), which are reached from
+/// (`buffer_alloc_foreign`, `alloc_foreign`), which are reached from
 /// `extern "C"` Node-API entry points where a JS throw has nowhere to land.
 /// Every such entry point rejects an over-range length itself, so in practice
-/// this never clamps — and clamping is the policy `instance_memory_span`
+/// this never clamps — and clamping is the policy `webassembly_memory.rs`
 /// already applied to a wasm memory larger than an `i32` byte count: the
 /// excess stays invisible to JS rather than wrapping the header.
 #[inline]

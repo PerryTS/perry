@@ -28,7 +28,7 @@ fn an_idle_store_is_replaced_and_a_live_handle_keeps_it() {
         0,
         "a live instance keeps the store"
     );
-    assert_eq!(perry_wasm_host_instance_memory_len(instance), 65536);
+    assert_eq!(super::tests::export_span(instance, b"memory").1, 65536);
     perry_wasm_host_instance_drop(instance);
     assert_eq!(
         perry_wasm_host_reclaim_idle_store_v1(),

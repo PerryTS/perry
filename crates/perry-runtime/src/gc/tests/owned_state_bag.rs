@@ -22,7 +22,7 @@ fn a_wasm_binding_preserves_existing_private_facts_when_the_bag_grows() {
     let owner = (crate::gc::js_shadow_slot_get(0) & crate::value::POINTER_MASK) as usize;
     let context =
         crate::wasm_instance_state::from_owner(crate::value::js_nanbox_pointer(owner as i64));
-    assert!(crate::wasm_instance_state::memory_span(context).is_some());
+    assert!(crate::value::JSValue::from_bits(context.to_bits()).is_pointer());
     unsafe {
         let value = (load(owner, 0).to_bits() & crate::value::POINTER_MASK)
             as *mut crate::object::ObjectHeader;

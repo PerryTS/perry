@@ -160,12 +160,6 @@ const CLASSIFIED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "buffer/store/layout.rs",
-        "(*buffer).header.capacity = length;",
-        1,
-        "BufferHeader",
-    ),
-    (
-        "buffer/store/layout.rs",
         "cell.header.capacity = capacity;",
         1,
         "BufferHeader",
