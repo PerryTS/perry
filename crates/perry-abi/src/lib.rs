@@ -1441,6 +1441,7 @@ pub struct WasmEhCheckpoint {
     pub derived_super_binding: u64,
     pub private_member_access_hints: u64,
     pub namespace_override: u64,
+    pub to_primitive: u64,
 }
 
 /// One canonical key's immutable attribute word, including cumulative prefix

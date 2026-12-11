@@ -431,6 +431,10 @@ catch_stacks! {
     // marked running.
     namespace_override: record: namespace_override, unwind: crate::object::namespace_override_unwind_to,
     check: crate::object::namespace_override_check_marks;
+    // A user toString/valueOf/@@toPrimitive that throws must not leave its
+    // conversion level counted toward the recursion cap.
+    to_primitive: record: to_primitive, unwind: crate::value::to_primitive_levels_unwind_to,
+    check: crate::value::to_primitive_levels_check_marks;
 }
 
 use std::cell::RefCell;
@@ -453,6 +457,7 @@ pub(crate) struct CatchStacks {
     pub(crate) private_member_access_hints:
         RefCell<CatchStack<crate::object::field_get_set::ic_miss::PrivateMemberAccessHint>>,
     pub(crate) namespace_override: RefCell<CatchStack<(String, String)>>,
+    pub(crate) to_primitive: RefCell<CatchStack<()>>,
 }
 
 impl CatchStacks {
@@ -468,6 +473,7 @@ impl CatchStacks {
             derived_super_binding: RefCell::new(CatchStack::new()),
             private_member_access_hints: RefCell::new(CatchStack::new()),
             namespace_override: RefCell::new(CatchStack::new()),
+            to_primitive: RefCell::new(CatchStack::new()),
         }
     }
 }
@@ -506,6 +512,7 @@ pub(crate) struct CatchStackDepths {
     pub(crate) derived_super_binding: usize,
     pub(crate) private_member_access_hints: usize,
     pub(crate) namespace_override: usize,
+    pub(crate) to_primitive: usize,
 }
 
 #[cfg(any(test, target_os = "wasi"))]
@@ -522,6 +529,7 @@ pub(crate) fn catch_stack_depths() -> CatchStackDepths {
         derived_super_binding: s.derived_super_binding.borrow().len(),
         private_member_access_hints: s.private_member_access_hints.borrow().len(),
         namespace_override: s.namespace_override.borrow().len(),
+        to_primitive: s.to_primitive.borrow().len(),
     })
 }
 

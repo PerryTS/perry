@@ -8,16 +8,84 @@
 
 use super::to_string_class_ref::custom_to_primitive;
 use super::*;
-use std::cell::Cell;
 
-crate::perry_thread_local! {
-    /// Re-entrancy guard for `OrdinaryToPrimitive(string)`. A user
-    /// `toString`/`valueOf` whose body coerces `this` back to a string
-    /// (e.g. `toString() { return "" + this; }`) would recurse forever;
-    /// Node throws `RangeError: Maximum call stack size exceeded`. We cap
-    /// the depth and fall back to `[object Object]` instead of overflowing
-    /// the Rust stack (which would SIGSEGV the whole process).
-    static TO_PRIMITIVE_DEPTH: Cell<u32> = const { Cell::new(0) };
+/// Re-entrancy bound for the user `toString`/`valueOf`/`@@toPrimitive` calls
+/// of a conversion. A method whose body coerces `this` back
+/// (`toString() { return "" + this; }`) would recurse forever; Node throws
+/// `RangeError: Maximum call stack size exceeded`. The depth is capped and
+/// each site falls back instead of overflowing the Rust stack.
+///
+/// One entry per conversion level in flight, with the frame mark of the
+/// level's owner (`crate::exception::marks`): a JS throw out of the user
+/// method skips the guard's drop (the transport runs no Rust destructors),
+/// and the catching landing pad pops the level instead. A counter restored
+/// by code after the call leaked one level per caught throw, and after 200
+/// every later conversion skipped the user method.
+///
+/// A field of the per-thread record of frame-marked stacks
+/// ([`crate::exception::marks::CatchStacks`]).
+static TO_PRIMITIVE_LEVELS: crate::exception::marks::CatchStackKey<()> =
+    crate::exception::marks::CatchStackKey::new(|stacks| &stacks.to_primitive);
+
+const TO_PRIMITIVE_MAX_DEPTH: usize = 200;
+
+/// One conversion level, owned by the frame that entered it.
+struct ToPrimitiveLevel {
+    depth_before: usize,
+}
+
+impl ToPrimitiveLevel {
+    /// Enter a level owned by the calling frame, or `None` at the depth cap.
+    /// `#[inline(always)]`: the frame mark must be read in the owner.
+    #[inline(always)]
+    fn enter() -> Option<Self> {
+        let mark = crate::exception::frame_mark();
+        TO_PRIMITIVE_LEVELS.with(|levels| {
+            let mut levels = levels.borrow_mut();
+            let depth_before = levels.len();
+            if depth_before >= TO_PRIMITIVE_MAX_DEPTH {
+                return None;
+            }
+            levels.push(mark, ());
+            Some(Self { depth_before })
+        })
+    }
+}
+
+impl Drop for ToPrimitiveLevel {
+    fn drop(&mut self) {
+        // A landing pad may already have popped this level (truncate never
+        // grows the stack), so an enclosing one is never popped.
+        TO_PRIMITIVE_LEVELS.with(|levels| levels.borrow_mut().truncate(self.depth_before));
+    }
+}
+
+/// Landing pad at stack pointer `sp`: pop the levels the throw abandoned.
+pub(crate) fn to_primitive_levels_unwind_to(sp: usize) {
+    TO_PRIMITIVE_LEVELS.with(|levels| {
+        levels.borrow_mut().unwind_to(sp);
+    });
+}
+
+#[cfg(any(test, target_os = "wasi"))]
+pub(crate) fn to_primitive_levels_restore_depth(depth: usize) {
+    TO_PRIMITIVE_LEVELS.with(|levels| levels.borrow_mut().restore_depth(depth));
+}
+
+pub(crate) fn to_primitive_levels_check_marks(sp: usize) {
+    TO_PRIMITIVE_LEVELS.with(|levels| {
+        crate::exception::marks::check_marks(levels.borrow().marks(), sp, "to_primitive")
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn to_primitive_levels_depth() -> usize {
+    TO_PRIMITIVE_LEVELS.with(|levels| levels.borrow().len())
+}
+
+#[cfg(test)]
+pub(crate) fn test_push_catch_to_primitive(mark: usize) {
+    TO_PRIMITIVE_LEVELS.with(|levels| levels.borrow_mut().push(mark, ()));
 }
 
 /// `OrdinaryToPrimitive(O, "string")` (ES2024 §7.1.1.1) — the fallback
@@ -40,14 +108,8 @@ crate::perry_thread_local! {
 /// buffers, arrays, and JSX nodes (those carry their own coercion rules).
 pub(crate) unsafe fn ordinary_to_primitive_string(value: f64) -> Option<f64> {
     // Bound recursion: a `toString` that itself string-coerces `this`.
-    let depth = TO_PRIMITIVE_DEPTH.with(|c| c.get());
-    if depth >= 200 {
-        return None;
-    }
-    TO_PRIMITIVE_DEPTH.with(|c| c.set(depth + 1));
-    let result = ordinary_to_primitive_string_inner(value);
-    TO_PRIMITIVE_DEPTH.with(|c| c.set(depth));
-    result
+    let _level = ToPrimitiveLevel::enter()?;
+    ordinary_to_primitive_string_inner(value)
 }
 
 unsafe fn ordinary_to_primitive_string_inner(value: f64) -> Option<f64> {
@@ -260,14 +322,10 @@ pub(crate) unsafe fn exotic_instance_to_primitive(
     }
     // Bound the recursion as `ordinary_to_primitive_string` does: a method
     // that coerces `this` again re-enters here.
-    let depth = TO_PRIMITIVE_DEPTH.with(|c| c.get());
-    if depth >= 200 {
+    let Some(_level) = ToPrimitiveLevel::enter() else {
         throw_cannot_convert_to_primitive();
-    }
-    TO_PRIMITIVE_DEPTH.with(|c| c.set(depth + 1));
-    let primitive = ordinary_to_primitive_for_toprimitive(value_handle.get_nanbox_f64(), hint == 2);
-    TO_PRIMITIVE_DEPTH.with(|c| c.set(depth));
-    primitive
+    };
+    ordinary_to_primitive_for_toprimitive(value_handle.get_nanbox_f64(), hint == 2)
 }
 
 /// Outcome of resolving a function/closure's custom `toString`/`valueOf` for
@@ -298,11 +356,9 @@ pub(crate) enum FunctionToStringOutcome {
 /// callable and neither yields a primitive, `OrdinaryToPrimitive` throws
 /// rather than falling back to the source-text default.
 pub(crate) unsafe fn function_to_string_via_prototype(value: f64) -> FunctionToStringOutcome {
-    let depth = TO_PRIMITIVE_DEPTH.with(|c| c.get());
-    if depth >= 200 {
+    let Some(level) = ToPrimitiveLevel::enter() else {
         return FunctionToStringOutcome::NoCustomMethod;
-    }
-    TO_PRIMITIVE_DEPTH.with(|c| c.set(depth + 1));
+    };
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_handle = scope.root_nanbox_f64(value);
     let mut tried_custom_method = false;
@@ -325,7 +381,7 @@ pub(crate) unsafe fn function_to_string_via_prototype(value: f64) -> FunctionToS
             }
         }
     }
-    TO_PRIMITIVE_DEPTH.with(|c| c.set(depth));
+    drop(level);
     match result {
         Some(s) => FunctionToStringOutcome::Primitive(s),
         None if tried_custom_method => FunctionToStringOutcome::TypeError,
@@ -369,11 +425,7 @@ pub(crate) unsafe fn function_to_string_method_result(value: f64) -> Option<f64>
         return None;
     }
 
-    let depth = TO_PRIMITIVE_DEPTH.with(|c| c.get());
-    if depth >= 200 {
-        return None;
-    }
-    TO_PRIMITIVE_DEPTH.with(|c| c.set(depth + 1));
+    let _level = ToPrimitiveLevel::enter()?;
 
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_handle = scope.root_nanbox_f64(value);
@@ -381,8 +433,6 @@ pub(crate) unsafe fn function_to_string_method_result(value: f64) -> Option<f64>
         FunctionMethodOutcome::Value(result) => Some(result),
         FunctionMethodOutcome::NonCallable | FunctionMethodOutcome::Absent => None,
     };
-
-    TO_PRIMITIVE_DEPTH.with(|c| c.set(depth));
     result
 }
 
@@ -462,23 +512,21 @@ pub(crate) unsafe fn exotic_own_to_string(
     // stack overflows and SIGSEGVs the process. Node raises
     // `RangeError: Maximum call stack size exceeded`; Perry's convention in
     // this file is to cap the depth and fall back to the built-in conversion.
-    let depth = TO_PRIMITIVE_DEPTH.with(|c| c.get());
-    if depth >= 200 {
+    let Some(level) = ToPrimitiveLevel::enter() else {
         return ExoticOwnToString::UseBuiltin;
-    }
-    TO_PRIMITIVE_DEPTH.with(|c| c.set(depth + 1));
+    };
     let outcome = exotic_own_to_string_inner(addr, kind, receiver);
-    TO_PRIMITIVE_DEPTH.with(|c| c.set(depth));
+    drop(level);
     match outcome {
         ExoticOwnOutcome::UseBuiltin => ExoticOwnToString::UseBuiltin,
         ExoticOwnOutcome::Primitive(primitive) => ExoticOwnToString::Primitive(primitive),
-        // Thrown out here, AFTER the depth counter is restored.
+        // Thrown out here, AFTER the level is left.
         ExoticOwnOutcome::NoPrimitive => throw_cannot_convert_to_primitive(),
     }
 }
 
 /// Non-throwing core of [`exotic_own_to_string`], so the depth counter can be
-/// restored before the `TypeError` leaves the helper.
+/// left before the `TypeError` leaves the helper.
 enum ExoticOwnOutcome {
     UseBuiltin,
     Primitive(f64),
@@ -873,3 +921,6 @@ unsafe fn function_method_value(
     });
     f64::from_bits(value.bits())
 }
+#[cfg(test)]
+#[path = "to_string_primitive_override_tests.rs"]
+mod override_tests;
