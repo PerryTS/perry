@@ -3671,6 +3671,7 @@ js_register_http_agent_handle_probe	void	ptr
 js_register_http_incoming_body_reader	void	ptr
 js_register_http_server_handle_kind_probe	void	ptr
 js_register_jsx_render_stream	void	ptr
+js_register_native_export_birth_dispatch	void	ptr
 js_register_native_property_bag_dispatch	void	ptr
 js_register_net_socket_handle_probe	void	ptr
 js_register_node_stream_web_adapter_callbacks	void	ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr

@@ -790,6 +790,39 @@ pub unsafe extern "C" fn js_register_handle_prototype_dispatch(f: HandlePrototyp
     HANDLE_PROTOTYPE_DISPATCH_PTR.store(f as *mut (), Ordering::Release);
 }
 
+/// R-STDLIB-BIRTH: a native export minted by the runtime (`module`,
+/// `property`, the export's value), handed to the stdlib so the objects that
+/// belong to it are born with it (`StringDecoder.prototype`) rather than at
+/// stdlib init. The value may move during the call; the caller re-reads it.
+pub type NativeExportBirthFn = unsafe extern "C" fn(*const u8, usize, *const u8, usize, f64);
+static NATIVE_EXPORT_BIRTH_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
+
+/// Register the stdlib's native export birth ([`NativeExportBirthFn`]).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_register_native_export_birth_dispatch(f: NativeExportBirthFn) {
+    NATIVE_EXPORT_BIRTH_PTR.store(f as *mut (), Ordering::Release);
+}
+
+/// Hand a freshly minted native export to the stdlib's birth, if one is
+/// registered (a binary without the stdlib has none).
+pub(crate) fn native_export_born(module: &str, property: &str, value: f64) {
+    let p = NATIVE_EXPORT_BIRTH_PTR.load(Ordering::Acquire);
+    if p.is_null() {
+        return;
+    }
+    // SAFETY: only `js_register_native_export_birth_dispatch` stores here.
+    unsafe {
+        let birth = std::mem::transmute::<*mut (), NativeExportBirthFn>(p);
+        birth(
+            module.as_ptr(),
+            module.len(),
+            property.as_ptr(),
+            property.len(),
+            value,
+        );
+    }
+}
+
 #[cfg(test)]
 #[path = "class_handles_extension_tests.rs"]
 mod extension_tests;
