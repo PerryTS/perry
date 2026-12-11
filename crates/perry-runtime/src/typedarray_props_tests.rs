@@ -151,3 +151,264 @@ fn a_store_returns_its_value_after_the_conversion_moved_it() {
     }
     BIGINT_RESULT.with(|b| b.set(false));
 }
+
+// R-ONE-PROBE: a generic element store or load asks the byte-cell ownership
+// proof once, at its entry, and carries the answer down as a `TypedArrayCell`.
+// The count is `byte_cell_is_owned` calls on this thread.
+
+fn proofs_of<R>(f: impl FnOnce() -> R) -> (R, u64) {
+    let before = crate::buffer::header::test_byte_cell_proofs();
+    let result = f();
+    (
+        result,
+        crate::buffer::header::test_byte_cell_proofs() - before,
+    )
+}
+
+fn boxed_cell(addr: usize) -> f64 {
+    crate::value::js_nanbox_pointer(addr as i64)
+}
+
+fn f64_view(source: usize, offset: u32, length: u32, tracking: bool) -> usize {
+    crate::buffer::store::new_view(
+        crate::typedarray::type_for_kind(crate::typedarray::KIND_FLOAT64),
+        source,
+        offset,
+        length,
+        tracking,
+    ) as usize
+}
+
+fn is_undefined(v: f64) -> bool {
+    v.to_bits() == crate::value::TAG_UNDEFINED
+}
+
+/// Every generic store entry and load entry on `ta` (a Float64Array cell or
+/// view of `len` elements): one proof each, the element lands, an
+/// out-of-range store is dropped and an out-of-range load is `undefined`.
+fn assert_one_proof_per_element_op(ta: usize, len: u32, what: &str) {
+    let ptr = ta as *mut crate::typedarray::TypedArrayHeader;
+    let boxed = boxed_cell(ta);
+    let last = f64::from(len - 1);
+    let stores: [(&str, Box<dyn Fn(f64, f64)>); 3] = [
+        (
+            "[[Set]] number key",
+            Box::new(|i, v| assert!(typed_array_set_number_key(ta, i, v))),
+        ),
+        (
+            "js_typed_array_set",
+            Box::new(|i, v| crate::typedarray::js_typed_array_set(ptr, i as i32, v)),
+        ),
+        (
+            "js_dyn_index_set_strict",
+            Box::new(|i, v| {
+                crate::value::js_dyn_index_set_strict(boxed, i, v, 1);
+            }),
+        ),
+    ];
+    for (n, (entry, store)) in stores.iter().enumerate() {
+        let v = 10.5 + n as f64;
+        let ((), asked) = proofs_of(|| store(last, v));
+        assert_eq!(asked, 1, "{what}: {entry} in range");
+        let ((), asked) = proofs_of(|| store(f64::from(len) + 3.0, v));
+        assert_eq!(asked, 1, "{what}: {entry} out of range");
+        let (got, asked) = proofs_of(|| crate::typedarray::js_typed_array_get(ptr, last as i32));
+        assert_eq!(
+            (got, asked),
+            (v, 1),
+            "{what}: {entry} then js_typed_array_get"
+        );
+        let (got, asked) = proofs_of(|| crate::value::js_dyn_index_get(boxed, last));
+        assert_eq!((got, asked), (v, 1), "{what}: js_dyn_index_get");
+    }
+    let (got, asked) = proofs_of(|| crate::typedarray::js_typed_array_get(ptr, len as i32));
+    assert!(is_undefined(got), "{what}: out-of-range load");
+    assert_eq!(asked, 1, "{what}: out-of-range load");
+    let (got, asked) = proofs_of(|| crate::value::js_dyn_index_get(boxed, f64::from(len)));
+    assert!(is_undefined(got), "{what}: out-of-range dynamic load");
+    assert_eq!(asked, 1, "{what}: out-of-range dynamic load");
+}
+
+#[test]
+fn a_generic_element_op_asks_ownership_once_on_every_shape() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let kind = crate::typedarray::KIND_FLOAT64;
+    // An owner cell whose kind nothing proved at the site.
+    let owner = crate::typedarray::typed_array_alloc(kind, 4) as usize;
+    assert_one_proof_per_element_op(owner, 4, "owner");
+    // A subarray view onto that owner.
+    let view = f64_view(owner, 8, 2, false);
+    assert_one_proof_per_element_op(view, 2, "subarray view");
+    assert_eq!(
+        crate::typedarray::js_typed_array_get(owner as *const _, 2),
+        12.5
+    );
+    // A length-tracking view of a resizable ArrayBuffer, before and after a shrink.
+    let resizable = crate::buffer::alloc_resizable_array_buffer(32, 64) as usize;
+    let tracking = f64_view(resizable, 0, 0, true);
+    assert_one_proof_per_element_op(tracking, 4, "length-tracking");
+    crate::buffer::array_buffer_resize(resizable, &[16.0]);
+    assert_one_proof_per_element_op(tracking, 2, "length-tracking, shrunk");
+    // A view of a SharedArrayBuffer.
+    let shared = crate::buffer::js_shared_array_buffer_new(32) as usize;
+    let on_shared = f64_view(shared, 0, 4, false);
+    assert!(crate::typedarray::typed_array_has_shared_backing(
+        on_shared as *const _
+    ));
+    assert_one_proof_per_element_op(on_shared, 4, "shared");
+}
+
+#[test]
+fn a_detached_owner_drops_the_store_after_one_proof() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let ta = crate::typedarray::typed_array_alloc(crate::typedarray::KIND_FLOAT64, 2);
+    crate::buffer::detach_array_buffer(ta as usize);
+    let (handled, asked) = proofs_of(|| typed_array_set_number_key(ta as usize, 0.0, 1.0));
+    assert!(handled);
+    assert_eq!(asked, 1);
+    let (got, asked) = proofs_of(|| crate::typedarray::js_typed_array_get(ta, 0));
+    assert!(is_undefined(got));
+    assert_eq!(asked, 1);
+}
+
+thread_local! {
+    static MUTATE_ON_VALUE_OF: Cell<Option<fn()>> = const { Cell::new(None) };
+    static MUTATED_CELL: Cell<usize> = const { Cell::new(0) };
+    static USER_CODE_PROOFS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// `valueOf` that runs `MUTATE_ON_VALUE_OF` (a detach or a resize) and
+/// returns 9.
+extern "C" fn mutating_value_of(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    VALUE_OF_CALLS.with(|calls| calls.set(calls.get() + 1));
+    if let Some(mutate) = MUTATE_ON_VALUE_OF.with(Cell::get) {
+        // The detach / resize asks its own proofs: user code, not the store.
+        let ((), asked) = proofs_of(mutate);
+        USER_CODE_PROOFS.with(|p| p.set(p.get() + asked));
+    }
+    9.0
+}
+
+fn value_with_mutating_value_of(scope: &RuntimeHandleScope) -> crate::gc::RuntimeHandle<'_> {
+    let value_of = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::closure::js_closure_alloc(crate::fn_info!(mutating_value_of, 0; with_declared(0)), 0)
+            as i64,
+    ));
+    let value = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+    let key = scope.root_nanbox_f64(string_key(b"valueOf"));
+    value.with_mut_ptr::<crate::object::ObjectHeader, _>(|obj| {
+        crate::object::js_object_set_field_by_name(
+            obj,
+            crate::value::js_nanbox_get_pointer(key.get_nanbox_f64()) as *const _,
+            value_of.get_nanbox_f64(),
+        )
+    });
+    scope.root_nanbox_f64(
+        value.with_const_ptr::<crate::object::ObjectHeader, _>(|obj| {
+            crate::value::js_nanbox_pointer(obj as i64)
+        }),
+    )
+}
+
+#[test]
+fn a_value_of_that_detaches_or_shrinks_is_seen_by_the_bound() {
+    // TypedArraySetElement converts BEFORE it validates the index, and the
+    // conversion is user code: the admission taken at entry is not carried
+    // past it. The bound is read on the cell admitted again afterwards, so a
+    // detach or a shrink inside valueOf drops the store.
+    let _lock = crate::gc::global_side_table_test_lock();
+    let scope = RuntimeHandleScope::new();
+    let value = value_with_mutating_value_of(&scope);
+    let entries: [(&str, fn(usize, f64, f64)); 2] = [
+        ("[[Set]] number key", |ta, i, v| {
+            assert!(typed_array_set_number_key(ta, i, v));
+        }),
+        ("js_typed_array_set", |ta, i, v| {
+            crate::typedarray::js_typed_array_set(ta as *mut _, i as i32, v)
+        }),
+    ];
+    for (entry, store) in entries {
+        // Detach the owner.
+        let ta = crate::typedarray::typed_array_alloc(crate::typedarray::KIND_FLOAT64, 2) as usize;
+        MUTATED_CELL.with(|c| c.set(ta));
+        MUTATE_ON_VALUE_OF.with(|m| {
+            m.set(Some(|| {
+                crate::buffer::detach_array_buffer(MUTATED_CELL.with(Cell::get))
+            }))
+        });
+        VALUE_OF_CALLS.with(|calls| calls.set(0));
+        USER_CODE_PROOFS.with(|p| p.set(0));
+        let ((), asked) = proofs_of(|| store(ta, 1.0, value.get_nanbox_f64()));
+        let asked = asked - USER_CODE_PROOFS.with(Cell::get);
+        assert_eq!(VALUE_OF_CALLS.with(Cell::get), 1, "{entry}: detach");
+        // The entry's admission plus the one after the conversion.
+        assert_eq!(asked, 2, "{entry}: detach");
+        assert!(is_undefined(crate::typedarray::js_typed_array_get(
+            ta as *const _,
+            1
+        )));
+
+        // Shrink a resizable buffer under a length-tracking view: index 1
+        // leaves the view, index 0 stays.
+        let buf = crate::buffer::alloc_resizable_array_buffer(16, 64) as usize;
+        let view = f64_view(buf, 0, 0, true);
+        MUTATED_CELL.with(|c| c.set(buf));
+        MUTATE_ON_VALUE_OF.with(|m| {
+            m.set(Some(|| {
+                crate::buffer::array_buffer_resize(MUTATED_CELL.with(Cell::get), &[8.0]);
+            }))
+        });
+        USER_CODE_PROOFS.with(|p| p.set(0));
+        let ((), asked) = proofs_of(|| store(view, 1.0, value.get_nanbox_f64()));
+        let asked = asked - USER_CODE_PROOFS.with(Cell::get);
+        assert_eq!(asked, 2, "{entry}: shrink");
+        MUTATE_ON_VALUE_OF.with(|m| m.set(None));
+        assert_eq!(
+            crate::typedarray::js_typed_array_length(view as *const _),
+            1
+        );
+        assert!(is_undefined(crate::typedarray::js_typed_array_get(
+            view as *const _,
+            1
+        )));
+        store(view, 0.0, value.get_nanbox_f64());
+        assert_eq!(
+            crate::typedarray::js_typed_array_get(view as *const _, 0),
+            9.0
+        );
+    }
+    MUTATE_ON_VALUE_OF.with(|m| m.set(None));
+}
+
+#[test]
+fn a_collection_between_two_element_stores_moves_nothing_the_witness_names() {
+    // A moving collection inside the first store's valueOf: the cell is
+    // rooted across the conversion and admitted again at its post-collection
+    // address, and the next (primitive) store admits on its own.
+    let _gc = moving_gc();
+    let scope = RuntimeHandleScope::new();
+    let ta = scope.root_raw_mut_ptr(crate::typedarray::typed_array_alloc(
+        crate::typedarray::KIND_FLOAT64,
+        2,
+    ));
+    let value = value_with_value_of(&scope);
+    COLLECT.with(|collect| collect.set(true));
+    VALUE_OF_CALLS.with(|calls| calls.set(0));
+    let handled = ta.with_mut_ptr::<crate::typedarray::TypedArrayHeader, _>(|ta| {
+        typed_array_set_number_key(ta as usize, 0.0, value.get_nanbox_f64())
+    });
+    assert!(handled);
+    assert_eq!(VALUE_OF_CALLS.with(Cell::get), 1);
+    COLLECT.with(|collect| collect.set(false));
+    let handled = ta.with_mut_ptr::<crate::typedarray::TypedArrayHeader, _>(|ta| {
+        typed_array_set_number_key(ta as usize, 1.0, 4.5)
+    });
+    assert!(handled);
+    ta.with_const_ptr::<crate::typedarray::TypedArrayHeader, _>(|ta| {
+        assert_eq!(crate::typedarray::js_typed_array_get(ta, 0), 3.0);
+        assert_eq!(crate::typedarray::js_typed_array_get(ta, 1), 4.5);
+    });
+}

@@ -103,14 +103,6 @@ fn raw_byte_word_is_owned(addr: usize) -> bool {
         || crate::shared_sab::is_shared_sab(addr)
 }
 
-/// [`byte_cell_type`] for a word that may be any JS value: classified by tag
-/// first ([`byte_word_address`]), then admitted. The address and full type.
-#[inline]
-pub(crate) fn byte_cell_of_word(bits: u64) -> Option<(usize, u8)> {
-    let addr = byte_word_address(bits)?;
-    Some((addr, byte_cell_type(addr)?))
-}
-
 /// The full GC type of the byte cell at `addr` (Buffer, Uint8Array, the
 /// %TypedArray% kinds, ArrayBuffer, SharedArrayBuffer, DataView, key objects;
 /// owners and views), or `None` when `addr` is not one.
@@ -132,6 +124,50 @@ pub(crate) fn byte_cell_type(addr: usize) -> Option<u8> {
     byte_cell_is_owned(addr, obj_type).then_some(obj_type)
 }
 
+/// A byte cell [`byte_cell_type`] admitted: the address of a live GC byte
+/// cell and the full type byte the allocator proof confirmed.
+///
+/// The fields are private to this module and [`ByteCell::admit`] is the one
+/// constructor, so holding a `ByteCell` IS the proof: a helper that takes one
+/// reads the cell without asking the allocator again. It is not `Copy`: a
+/// caller that runs user code or may collect hands the witness to
+/// `TypedArrayCell::across`, which admits the refreshed address again, so no
+/// witness names a cell across such a point.
+pub(crate) struct ByteCell {
+    addr: usize,
+    obj_type: u8,
+}
+
+impl ByteCell {
+    /// The admission ([`byte_cell_type`]): `None` for any word that is not a
+    /// byte cell the allocator vouches for.
+    #[inline(always)]
+    pub(crate) fn admit(addr: usize) -> Option<ByteCell> {
+        Some(ByteCell {
+            addr,
+            obj_type: byte_cell_type(addr)?,
+        })
+    }
+
+    /// [`ByteCell::admit`] for a word that may be any JS value: classified by
+    /// tag first ([`byte_word_address`]), then admitted.
+    #[inline]
+    pub(crate) fn of_word(bits: u64) -> Option<ByteCell> {
+        ByteCell::admit(byte_word_address(bits)?)
+    }
+
+    #[inline(always)]
+    pub(crate) fn addr(&self) -> usize {
+        self.addr
+    }
+
+    /// The admitted full type byte (brand, view bit and family).
+    #[inline(always)]
+    pub(crate) fn obj_type(&self) -> u8 {
+        self.obj_type
+    }
+}
+
 /// The ownership proof behind [`byte_cell_type`]: `addr` is a GC cell whose
 /// header names exactly `obj_type`, or a process-global SharedArrayBuffer
 /// block. For a caller that already loaded `obj_type` from a plain header read
@@ -149,6 +185,8 @@ pub(crate) fn byte_cell_type(addr: usize) -> Option<u8> {
 /// budget, so every non-byte receiver pays an out-of-line call.
 #[inline(never)]
 pub(crate) fn byte_cell_is_owned(addr: usize, obj_type: u8) -> bool {
+    #[cfg(test)]
+    BYTE_CELL_PROOFS.with(|c| c.set(c.get() + 1));
     #[cfg(feature = "external-gc")]
     if crate::gc::host_active() {
         return crate::gc::host_header(addr).is_some_and(|header| {
@@ -225,6 +263,18 @@ fn byte_cell_in_any_region(addr: usize, obj_type: u8) -> bool {
     {
         valid && crate::arena::region_contains(header_addr, header.size as usize)
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static BYTE_CELL_PROOFS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times this thread asked [`byte_cell_is_owned`]: the count the
+/// R-ONE-PROBE tests hold at one per generic element operation.
+#[cfg(test)]
+pub(crate) fn test_byte_cell_proofs() -> u64 {
+    BYTE_CELL_PROOFS.with(|c| c.get())
 }
 
 /// `PERRY_B4_SABOTAGE=byte_cell_proof` admits every byte-family type byte

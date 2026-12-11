@@ -44,16 +44,8 @@ fn owner_is_registered(owner: *const NativeArenaOwnerHeader) -> bool {
 
 #[inline]
 pub(crate) fn is_native_typed_view(ta: *const TypedArrayHeader) -> bool {
-    let addr = ta as usize;
-    if !crate::buffer::header::byte_cell_type(addr)
-        .is_some_and(|t| crate::gc::is_byte_view_type(t) && crate::gc::is_typed_array_type(t))
-    {
-        return false;
-    }
-    unsafe {
-        (*crate::buffer::store::header(crate::buffer::store::owner(addr))).obj_type
-            == crate::gc::GC_TYPE_NATIVE_ARENA_OWNER
-    }
+    crate::byte_cell_support::TypedArrayCell::admit(ta as usize)
+        .is_some_and(|cell| cell.is_native_view())
 }
 
 #[inline]

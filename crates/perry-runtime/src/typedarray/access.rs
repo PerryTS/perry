@@ -36,8 +36,8 @@ pub extern "C" fn js_typed_array_length(ta: *const TypedArrayHeader) -> i32 {
 /// never existed.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_get(ta: *const TypedArrayHeader, index: i32) -> f64 {
-    let ta = match classify_element_read_receiver(ta as u64) {
-        ElementReadReceiver::TypedArray(addr) => addr as *const TypedArrayHeader,
+    let cell = match classify_element_read_receiver(ta as u64) {
+        ElementReadReceiver::TypedArray(cell) => cell,
         ElementReadReceiver::Ordinary(receiver) => {
             return crate::value::js_dyn_index_get(receiver, f64::from(index))
         }
@@ -46,17 +46,11 @@ pub extern "C" fn js_typed_array_get(ta: *const TypedArrayHeader, index: i32) ->
         // is `undefined`, not `0`.
         ElementReadReceiver::Absent => return f64::from_bits(crate::value::TAG_UNDEFINED),
     };
-    unsafe {
-        if crate::native_arena::is_native_typed_view(ta) {
-            crate::native_arena::validate_view_alive(
-                crate::native_arena::native_view_from_typed_array(ta),
-            );
-        }
-        if index < 0 || index as u32 >= crate::typedarray::element_length(ta) {
-            return f64::from_bits(crate::value::TAG_UNDEFINED);
-        }
-        load_at(ta, index as usize)
+    cell.validate_native_view_alive();
+    if index < 0 || index as u32 >= cell.length() {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
+    unsafe { load_at_cell(&cell, index as usize) }
 }
 
 /// `ta[key]` (10.4.5.4 [[Get]] of an integer-indexed exotic object) for the
@@ -354,22 +348,6 @@ pub extern "C" fn js_typed_array_at(ta: *const TypedArrayHeader, index: f64) -> 
     }
 }
 
-/// Would `ToNumber`/`ToBigInt` on this NaN-boxed value have an OBSERVABLE
-/// effect (a user coercion hook or a thrown TypeError)? Plain numbers (double
-/// or INT32), booleans, `null`, `undefined`, and strings all coerce with no
-/// side effect, so an out-of-bounds typed-array write of one of those can skip
-/// the coercion entirely and stay on the fast path. A POINTER-tagged object
-/// (has a `valueOf`/`Symbol.toPrimitive`), a Symbol, or a BigInt is the only
-/// case where the spec-required coercion is observable.
-#[inline]
-fn value_needs_coercion_side_effect(value: f64) -> bool {
-    let top16 = value.to_bits() >> 48;
-    // BIGINT_TAG (0x7FFA) or POINTER_TAG (0x7FFD, covers objects + symbols).
-    // Everything else (plain doubles, INT32 0x7FFE, strings 0x7FFF, the 0x7FFC
-    // singleton block) has a pure conversion.
-    top16 == 0x7FFA || top16 == 0x7FFD
-}
-
 /// `ta[i] = value`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_set(ta: *mut TypedArrayHeader, index: i32, value: f64) {
@@ -378,8 +356,8 @@ pub extern "C" fn js_typed_array_set(ta: *mut TypedArrayHeader, index: i32, valu
     // Uint8Array (or a reassigned plain receiver) through this generic helper.
     // BufferHeader has data at +8 while TypedArrayHeader has data at +16, so
     // interpreting the former as the latter silently drops/corrupts stores.
-    let ta = match classify_element_read_receiver(ta as u64) {
-        ElementReadReceiver::TypedArray(addr) => addr as *mut TypedArrayHeader,
+    let cell = match classify_element_read_receiver(ta as u64) {
+        ElementReadReceiver::TypedArray(cell) => cell,
         ElementReadReceiver::Ordinary(receiver) => {
             // A host-heap Uint8Array fails the byte-cell ownership proof and
             // lands here: TypedArraySetElement on its native byte owner.
@@ -406,48 +384,55 @@ pub extern "C" fn js_typed_array_set(ta: *mut TypedArrayHeader, index: i32, valu
         }
         ElementReadReceiver::Absent => return,
     };
-    unsafe {
-        if crate::native_arena::is_native_typed_view(ta as *const TypedArrayHeader) {
-            crate::native_arena::validate_view_alive(
-                crate::native_arena::native_view_from_typed_array(ta as *const TypedArrayHeader),
-            );
-        }
-        let kind = crate::typedarray::element_kind(ta);
-        if index < 0 || index as u32 >= crate::typedarray::element_length(ta) {
-            // TypedArraySetElement (§10.4.5.16) runs `ToNumber`/`ToBigInt` on
-            // the value BEFORE the IsValidIntegerIndex bounds check, then drops
-            // the store for an invalid index. The coercion is only observable
-            // for a value whose conversion has a side effect or throws — an
-            // object (`valueOf`/`Symbol.toPrimitive` hook), a Symbol / BigInt
-            // into a numeric view, or a Number into a BigInt view. Gate the
-            // out-of-bounds coercion on a non-plain-number value so the hot
-            // in-bounds and primitive-value paths are untouched (test262
-            // Set/tonumber-value-throws, key-is-out-of-bounds-*).
-            // A BigInt view converts every value: ToBigInt of a Number, a
-            // string or a Boolean is a TypeError (or a parse) too.
-            if kind == KIND_BIGINT64 || kind == KIND_BIGUINT64 {
-                let _ = bigint::to_bigint_for_store(value);
-            } else if value_needs_coercion_side_effect(value) {
-                let _ = jsvalue_to_f64(value);
-            }
-            return;
-        }
+    typed_array_set_element(cell, i64::from(index), value);
+}
+
+/// ToNumber of `value` runs no user code and allocates nothing: a Number,
+/// `undefined`, `null` or a Boolean. Every other value (a string, which may
+/// be flattened; an object or class value, which runs `ToPrimitive`; a
+/// Symbol or BigInt, which throws) may.
+#[inline(always)]
+fn to_number_is_pure(value: f64) -> bool {
+    crate::value::JSValue::from_bits(value.to_bits()).is_number() || value.to_bits() >> 48 == 0x7FFC
+}
+
+/// TypedArraySetElement (ECMA-262 §10.4.5.16) on the admitted typed-array
+/// `cell`: `ta[index] = value` for an integral `index`.
+///
+/// Step 1 converts the value (ToBigInt for a BigInt kind, ToNumber
+/// otherwise) BEFORE step 2 validates the index. A conversion that may run
+/// user code or collect runs inside [`TypedArrayCell::across`], which
+/// consumes the admission and admits the cell again after it, so the bound and
+/// the store read the cell as the conversion left it (detached, shrunk or
+/// moved). A pure conversion runs no code and allocates nothing: the one
+/// admission covers the bound and the store, and the conversion of a value
+/// for an invalid index is skipped because it is unobservable.
+pub(crate) fn typed_array_set_element(cell: TypedArrayCell, index: i64, value: f64) {
+    cell.validate_native_view_alive();
+    let kind = cell.kind();
+    let bigint_kind = kind == KIND_BIGINT64 || kind == KIND_BIGUINT64;
+    if bigint_kind || !to_number_is_pure(value) {
         // IntegerIndexedElementSet on a bigint view performs `ToBigInt` — a
         // Number throws `TypeError`. The NaN-boxed BigInt goes straight to
-        // `store_at` (NOT through `jsvalue_to_f64`, which maps it to NaN).
-        let converted = if kind == KIND_BIGINT64 || kind == KIND_BIGUINT64 {
-            bigint::to_bigint_for_store(value)
-        } else {
-            jsvalue_to_f64(value)
-        };
-        // An object's conversion can shrink or detach the buffer; the index
-        // is validated after it (TypedArraySetElement steps 1-2).
-        if value_needs_coercion_side_effect(value)
-            && index as u32 >= crate::typedarray::element_length(ta)
-        {
+        // the store (NOT through `jsvalue_to_f64`, which maps it to NaN).
+        let (converted, cell) = cell.across(|| {
+            if bigint_kind {
+                bigint::to_bigint_for_store(value)
+            } else {
+                jsvalue_to_f64(value)
+            }
+        });
+        let Some(cell) = cell else {
             return;
+        };
+        cell.validate_native_view_alive();
+        if index >= 0 && index < i64::from(cell.length()) {
+            unsafe { store_at_cell(&cell, index as usize, converted) }
         }
-        store_at(ta, index as usize, converted);
+        return;
+    }
+    if index >= 0 && index < i64::from(cell.length()) {
+        unsafe { store_at_cell(&cell, index as usize, jsvalue_to_f64(value)) }
     }
 }
 
@@ -996,8 +981,8 @@ pub extern "C" fn js_uint8array_set(target: *mut TypedArrayHeader, index: i32, v
         // `Q[0] = 1.5` stores `1` where node stores `1.5`. Closing that needs
         // an f64-valued entry point, not a runtime-side dispatch.
         match crate::typedarray::classify_element_read_receiver(target as u64) {
-            ElementReadReceiver::TypedArray(ta) => {
-                js_typed_array_set(ta as *mut TypedArrayHeader, index, f64::from(value));
+            ElementReadReceiver::TypedArray(cell) => {
+                typed_array_set_element(cell, i64::from(index), f64::from(value));
             }
             ElementReadReceiver::Ordinary(receiver) => {
                 crate::value::js_dyn_index_set(receiver, f64::from(index), f64::from(value));
