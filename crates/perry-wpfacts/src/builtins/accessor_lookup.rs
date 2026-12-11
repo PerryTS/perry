@@ -388,7 +388,30 @@ pub(crate) fn lookup_native_descriptor(
         // (Box, Wrapper, Opaque) may hold any accessor.
         let unknown = match members::member(family, &name) {
             None => false,
-            Some(_) if !members::described(family) => true,
+            // A family without a member table whose prototype the realm
+            // declares (`realm_proto_shape`): that declaration names the
+            // prototype's own accessors; past it, `Object.prototype`'s.
+            Some(_) if !members::described(family) => {
+                match realm_proto_shape(m, origin, holder, family) {
+                    None => true,
+                    Some(s) => match m.declarations.property(s, &name, m) {
+                        Some(p) if p.get.is_some() || p.set.is_some() => {
+                            realm_accessor_into(m, dst);
+                            false
+                        }
+                        Some(_) => false,
+                        None => {
+                            if matches!(
+                                members::member(Family::Object, &name),
+                                Some(members::Mem::Proto | members::Mem::Prim(_))
+                            ) {
+                                realm_accessor_into(m, dst);
+                            }
+                            false
+                        }
+                    },
+                }
+            }
             Some(members::Mem::Proto | members::Mem::Prim(_)) => {
                 realm_accessor_into(m, dst);
                 false
@@ -399,6 +422,26 @@ pub(crate) fn lookup_native_descriptor(
             m.add_top(dst, |_| "unrepresented native accessor descriptor".into());
         }
     }
+}
+
+/// The realm shape of the prototype that `holder`, on the chain of `origin`,
+/// stands for when its family (`family`) has no member table: a builtin
+/// prototype of a described kind (`loads::proto_family`), or the collapsed
+/// `ObjectProto` on the chain of a builtin object of kind `what`
+/// (`seed_family`). `None`: the realm declares no such prototype.
+fn realm_proto_shape(m: &Model, origin: Tok, holder: Tok, family: Family) -> Option<usize> {
+    let what = match m.toks[holder as usize] {
+        TokKind::ObjectProto => match m.toks[origin as usize] {
+            TokKind::Obj(tm, _) => match m.tmpls[tm as usize].kind {
+                TmplKind::BObj { what, .. } => Some(what),
+                _ => None,
+            },
+            _ => None,
+        },
+        TokKind::NativeProto(_, ns) => ns.and_then(loads::proto_family).and_then(|(_, w, _)| w),
+        _ => None,
+    }?;
+    super::intrinsic::member_native::realm_holder(m, family, Some(what))
 }
 
 /// The realm's own accessor functions (`REALM_ACCESSOR`), into `dst`.
