@@ -688,3 +688,18 @@ fn r_top_holds_a_bound_method_hands_out_its_receiver_only_through_its_body() {
         .collect();
     assert!(open.is_empty(), "{open:?}");
 }
+
+#[test]
+fn r_top_holds_a_named_read_on_the_stdin_chain_is_its_declared_member() {
+    // A key on the TTY layout's chain (`setRawMode`, `pipe`) or owned by
+    // both layouts (`isPaused`, `readableFlowing`) reads its declaration,
+    // never the generic built-in function.
+    let src = format!(
+        "const s: any = process.stdin;\n\
+         const w = [s.setRawMode, s.pipe, s.isPaused, s.readableFlowing, s.prependListener];\n\
+         {}",
+        top_call("w")
+    );
+    let r = reach(&src);
+    assert!(!r.live("temporal"), "{:?}", r.dump_lines());
+}

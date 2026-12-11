@@ -144,6 +144,15 @@ fn the_rule_covers_every_event_the_runtime_emits_with_arguments() {
     let mut stdlib = Vec::new();
     walk(&root.join("perry-stdlib/src"), &mut stdlib);
     for s in &stdlib {
+        // `deliver_worker_message`: `let event = b"<name>"`, then
+        // `os::js_process_emit(event, [args])`.
+        if s.contains("os::js_process_emit(event_bits, args)") {
+            let mut rest = s.as_str();
+            while let Some(i) = rest.find("let event = b\"") {
+                rest = &rest[i + "let event = b\"".len()..];
+                found.insert(rest[..rest.find('"').unwrap()].to_string());
+            }
+        }
         if s.contains("call_process_method(\n        b\"emit\"")
             || s.contains("call_process_method(b\"emit\"")
         {
@@ -159,4 +168,34 @@ fn the_rule_covers_every_event_the_runtime_emits_with_arguments() {
         .map(|s| s.to_string())
         .collect();
     assert_eq!(found, cases);
+}
+
+/// A `message` listener under advanced IPC (`serialization: "advanced"`,
+/// chosen by the parent process) and a `workerMessage` listener get a
+/// structured clone (`%ProcessEventClone%`): a Date may arrive, so a read of
+/// `getTime` on the argument has a Date receiver. `workerMessage`'s second
+/// argument is the sender's thread id.
+#[test]
+fn a_message_listener_is_handed_a_structured_clone() {
+    for event in ["message", "workerMessage"] {
+        let src = format!(
+            r#"
+            const seen: any[] = [];
+            process.on("{event}", (m: any, from: any) => {{ seen.push(m.getTime, from); }});
+            console.log(seen.length);
+        "#
+        );
+        let pf = facts(&src);
+        let rs = reads(&pf, "getTime");
+        assert!(!rs.is_empty(), "{event}: no read\n{}", pf.dump_text());
+        for s in rs {
+            assert!(
+                s.receivers.iter().any(|r| r.contains("Date")),
+                "{event}: {:?} top={}\n{}",
+                s.receivers,
+                s.top,
+                pf.dump_text()
+            );
+        }
+    }
 }

@@ -1254,9 +1254,16 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
     }
     // STDOUT-CHAIN: a key the two layouts of `process.stdout` /
     // `process.stderr` do not hold alike reads each layout's value.
-    if let Some((entry, layouts)) = members::stdio_layouts(ns, &name) {
-        if members::ns_member(ns, &name).is_none() {
-            return stdio_union_load(m, t, entry, layouts, a, &name, dst);
+    // A function both layouts hold alike that the stream's own shape does
+    // not name (`process.stdin.on`: the realm's birth declares it) reads the
+    // realm's declaration too, never the generic built-in function.
+    if let Some(layouts) = members::stdio_layouts(ns, &name) {
+        let one = members::ns_member(ns, &name);
+        if one.is_none()
+            || (matches!(one, Some(Some(Mem::Fn)))
+                && (m.unit_mode || namespace_native(m, t, ns, &name).is_none()))
+        {
+            return stdio_union_load(m, t, layouts, a, &name, dst);
         }
     }
     if !m.unit_mode {
@@ -1321,15 +1328,14 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
     // Absent on the namespace and on its chain: a key the program writes
     // onto a builtin prototype is a member of the chain then. A stdio
     // stream's chain is also its TTY layout's (`members::stdio_layouts`).
-    let holders: &[Option<&str>] = if members::stdio_layouts(ns, &name).is_some() {
-        &[Some(members::STDIO_PROTO), Some(members::TTY_WRITE_PROTO)]
-    } else {
-        &[None]
+    let holders: Vec<Option<&str>> = match members::stdio_layouts(ns, &name) {
+        Some(l) => l.holders.to_vec(),
+        None => vec![None],
     };
     if mem.is_none() && !locked_chain_read(m, t, a) {
         let mut handled = true;
         for holder in holders {
-            handled &= super::intrinsic_miss_on(m, *holder, a, NativeMiss::Load(dst));
+            handled &= super::intrinsic_miss_on(m, holder, a, NativeMiss::Load(dst));
         }
         if !handled {
             opaque_member(m, dst);
@@ -1337,7 +1343,7 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
     }
 }
 
-/// STDOUT-CHAIN: [[Get]] of key `a` on `process.stdout` / `process.stderr`
+/// STDOUT-CHAIN: [[Get]] of key `a` on a stdio stream
 /// where its two layouts (`members::stdio_layouts`) differ: each layout's
 /// value. A layout without the key gives `undefined` (ECMA-262 10.1.8.1);
 /// a key the realm declares on it or its chain reads that declaration
@@ -1347,8 +1353,7 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
 fn stdio_union_load(
     m: &mut Model,
     t: Tok,
-    entry: &'static str,
-    layouts: [members::StdioHas; 2],
+    layouts: members::StdioLayouts,
     a: Atom,
     name: &str,
     dst: NodeId,
@@ -1356,12 +1361,8 @@ fn stdio_union_load(
     if opaque_written(m, t, a, NativeMiss::Load(dst)) {
         return opaque_member(m, dst);
     }
-    for (start, has) in [entry, members::TTY_WRITE_PROTO].into_iter().zip(layouts) {
-        let holder = Some(if start == entry {
-            members::STDIO_PROTO
-        } else {
-            start
-        });
+    for i in 0..2 {
+        let (start, holder, has) = (layouts.starts[i], layouts.holders[i], layouts.has[i]);
         match has {
             members::StdioHas::Absent => m.add_prim(dst, prim::UNDEF),
             members::StdioHas::TtyOwn(Mem::Prim(p)) => m.add_prim(dst, p),
@@ -2227,6 +2228,25 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 } else {
                 }
                 family_any(m, Some(t), members::ns_chain(ns), None, key, dst);
+            }
+            // A computed key on a stdio stream: what its named read finds
+            // under each key a layout of the stream holds
+            // (`members::stdio_any_keys`), or `undefined`; a write of any key
+            // onto it makes the read opaque. Each value is a member of the
+            // stream or of a layout's chain (R-TOP-HOLDS: bounded by the
+            // object's closure), never the generic built-in function.
+            None if members::stdio_any_keys(ns).is_some() => {
+                for n in members::stdio_any_keys(ns).unwrap() {
+                    if m.key_may_name_str(key, &n) {
+                        let a = m.atom(&n);
+                        tok_read(m, t, Key::Named(a), dst);
+                    }
+                }
+                m.add_prim(dst, prim::UNDEF);
+                let star = m.atom(crate::STAR_KEY);
+                if opaque_written(m, t, star, NativeMiss::Load(dst)) {
+                    opaque_member(m, dst);
+                }
             }
             _ => {
                 let bf = builtin_fn(m, "builtin namespace static");
