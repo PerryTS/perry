@@ -193,14 +193,30 @@ fn wasm_ld_extra_args(args: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// The `wasm-ld` a P1 link runs: wasi-sdk's, else one on PATH.
-fn wasm_ld(sdk: Option<&Path>) -> Result<PathBuf> {
-    find_tool(sdk, "wasm-ld").ok_or_else(|| {
-        anyhow!(
-            "--target wasip1 links with wasm-ld, which was not found: install wasi-sdk \
-             (WASI_SDK_PATH) or put LLVM's wasm-ld (lld) on PATH"
-        )
-    })
+/// The `wasm-ld` a P1 link runs, with its leading arguments: wasi-sdk's, else
+/// one on PATH, else the lld built into this binary.
+fn wasm_ld(sdk: Option<&Path>) -> Result<(PathBuf, Option<&'static str>)> {
+    select_wasm_ld(
+        find_tool(sdk, "wasm-ld"),
+        crate::embedded_wasm_ld::AVAILABLE,
+    )
+}
+
+fn select_wasm_ld(
+    found: Option<PathBuf>,
+    embedded: bool,
+) -> Result<(PathBuf, Option<&'static str>)> {
+    match found {
+        Some(path) => Ok((path, None)),
+        None if embedded => Ok((
+            std::env::current_exe().context("locating perry to run its built-in wasm-ld")?,
+            Some(crate::embedded_wasm_ld::ARG),
+        )),
+        None => Err(anyhow!(
+            "--target wasip1 links with wasm-ld, which was not found and is not built into \
+             this perry: install wasi-sdk (WASI_SDK_PATH) or put LLVM's wasm-ld (lld) on PATH"
+        )),
+    }
 }
 
 /// WASI uses the same feature selection and constructor registration as
@@ -359,10 +375,11 @@ pub(crate) fn link_wasi(
     if optimizer.is_some() && flavour == Flavour::P2 {
         args.insert(0, "-Wl,--skip-wit-component".to_string());
     }
-    let linker = match (flavour, &sdk) {
-        (Flavour::P2, Some(sdk)) => sdk_clang(sdk),
+    let (linker, linker_arg) = match (flavour, &sdk) {
+        (Flavour::P2, Some(sdk)) => (sdk_clang(sdk), None),
         _ => wasm_ld(sdk.as_deref())?,
     };
+    args.splice(0..0, linker_arg.map(str::to_string));
     match flavour {
         Flavour::P2 => args.extend(super::extra_link_args()),
         Flavour::P1 => args.extend(wasm_ld_extra_args(super::extra_link_args())),
@@ -513,6 +530,20 @@ mod tests {
             "--sysroot={}",
             Path::new("/sdk").join("share/wasi-sysroot").display()
         )
+    }
+
+    #[test]
+    fn a_found_wasm_ld_wins_over_the_built_in_one() {
+        let found = PathBuf::from("/sdk/bin/wasm-ld");
+        let (linker, arg) = select_wasm_ld(Some(found.clone()), true).unwrap();
+        assert_eq!((linker, arg), (found, None));
+
+        let (linker, arg) = select_wasm_ld(None, true).unwrap();
+        assert_eq!(linker, std::env::current_exe().unwrap());
+        assert_eq!(arg, Some(crate::embedded_wasm_ld::ARG));
+
+        let error = select_wasm_ld(None, false).unwrap_err().to_string();
+        assert!(error.contains("not built into this perry"), "{error}");
     }
 
     #[test]

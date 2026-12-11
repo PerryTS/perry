@@ -5448,6 +5448,9 @@ jobs:
         python scripts/wasi_run.py "$compiler" --flavour p1 --suite smoke --output target/wasi-validation/p1-smoke --keep-intermediates
         # No wasi sysroot: wasm-ld from PATH, crt1 and libc from the runtime archive.
         PATH="$WASI_SDK_PATH/bin:$PATH" WASI_SDK_PATH="$RUNNER_TEMP/no-wasi-sdk" python scripts/wasi_run.py "$compiler" --flavour p1 --suite smoke --output target/wasi-validation/p1-smoke-no-sdk
+        # No wasi-sdk and no wasm-ld anywhere: the compiler's built-in lld links.
+        if command -v wasm-ld; then echo "::error::wasm-ld is on PATH"; exit 1; fi
+        WASI_SDK_PATH="$RUNNER_TEMP/no-wasi-sdk" python scripts/wasi_run.py "$compiler" --flavour p1 --suite smoke --output target/wasi-validation/p1-smoke-built-in-lld
         python scripts/wasi_run.py "$compiler" --flavour p1 --suite acceptance --output target/wasi-validation/p1-acceptance --keep-intermediates | tee target/wasi-validation/p1-acceptance.log
         # A suite that ran nothing must not pass: both stdin cases must be among them.
         grep -q '^ok stdin ' target/wasi-validation/p1-acceptance.log

@@ -13,7 +13,16 @@ a **core module** (not a component) for hosts that provide
 `wasi_snapshot_preview1`. It links with `wasm-ld` alone: the runtime archive
 bundles wasi-libc's `crt1-command.o` and `libc.a`, so wasi-sdk is optional.
 The linker is wasi-sdk's `wasm-ld` when `WASI_SDK_PATH` (or `/opt/wasi-sdk`)
-holds one, else `wasm-ld` on `PATH` (LLVM's lld).
+holds one, else `wasm-ld` on `PATH` (LLVM's lld), else the lld built into
+`perry`, so a release compiler on Linux x86_64 or macOS ARM64 needs no external
+tool. An external `wasm-ld` always wins. The built-in lld runs in a child
+`perry` process, since lld exits on a fatal error. A source build carries it
+when `target-wasi` is on and static `liblldWasm.a` and `liblldCommon.a` are in
+`$PERRY_LLD_DIR/lib` (headers in `$PERRY_LLD_DIR/include`) or in
+`$LLVM_SYS_221_PREFIX/lib` (Debian/Ubuntu: `liblld-22 liblld-22-dev`);
+Homebrew's `lld@22` ships dylibs only. Windows builds never carry it: their
+LLVM is `LLVM-C.dll` with the `/MD` CRT, which LLVM's static `/MT` libraries
+cannot join.
 `PERRY_EXTRA_LINK_ARGS` reaches `wasm-ld` directly; a clang-style `-Wl,a,b`
 is unwrapped to `a b`. Reusable component authoring stays on the Component
 Model; see [the roadmap decision](WASI_ROADMAP.md#decision-support-p1-inputs-and-a-qualified-p1-output).

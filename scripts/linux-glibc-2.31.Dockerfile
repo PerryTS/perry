@@ -27,7 +27,7 @@ RUN printf '%s\n' \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       -t bullseye-backports cmake \
     && /tmp/install-llvm22-bullseye.sh /tmp/apt.llvm.org.gpg.key \
-      clang-22 libpolly-22-dev llvm-22-dev \
+      clang-22 libpolly-22-dev llvm-22-dev liblld-22 liblld-22-dev \
     && llvm-config-22 --version | awk -F. '$1 == 22 && ($2 > 1 || ($2 == 1 && $3+0 >= 5)) { ok=1 } END { exit !ok }' \
     && rm -rf /var/lib/apt/lists/*
 

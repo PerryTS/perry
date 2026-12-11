@@ -24,6 +24,13 @@ inputs:
     description: LLVM major.minor.patch used by the Windows tarball
     required: false
     default: "22.1.8"
+  static-lld:
+    description: >
+      Also provide static lldWasm + lldCommon, which `perry/target-wasi` links
+      in as its wasm linker (crates/perry/build/embedded_wasm_ld.rs). Linux has
+      them from apt; macOS builds them, since Homebrew's lld ships dylibs only.
+    required: false
+    default: "false"
 
 runs:
   using: composite
@@ -38,6 +45,25 @@ runs:
         "$PREFIX/bin/llvm-config" --version | awk -F. '$1 == 22 && ($2 > 1 || ($2 == 1 && $3+0 >= 5)) { ok=1 } END { exit !ok }' \
           || { echo "::error::brew LLVM must be 22.x >= 22.1.5 (LLVM #194184); upgrade llvm@22"; exit 1; }
         echo "LLVM_SYS_221_PREFIX=$PREFIX" >> "$GITHUB_ENV"
+
+    - name: Static lld (macOS, built from the matching LLVM release)
+      if: runner.os == 'macOS' && inputs.static-lld == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        version="$("$LLVM_SYS_221_PREFIX/bin/llvm-config" --version)"
+        src="$RUNNER_TEMP/lld-src"
+        git clone --quiet --depth 1 --branch "llvmorg-$version" --filter=blob:none --sparse \
+          https://github.com/llvm/llvm-project.git "$src"
+        git -C "$src" sparse-checkout set lld cmake libunwind/include third-party/siphash
+        cmake -S "$src/lld" -B "$src/build" -DCMAKE_BUILD_TYPE=Release \
+          -DLLVM_DIR="$LLVM_SYS_221_PREFIX/lib/cmake/llvm" -DLLVM_INCLUDE_TESTS=OFF -DLLD_BUILD_TOOLS=OFF
+        cmake --build "$src/build" --target lldWasm lldCommon -j "$(sysctl -n hw.ncpu)"
+        dir="$RUNNER_TEMP/lld"
+        mkdir -p "$dir/lib"
+        cp "$src/build/lib/liblldWasm.a" "$src/build/lib/liblldCommon.a" "$dir/lib/"
+        cp -R "$src/lld/include" "$dir/include"
+        echo "PERRY_LLD_DIR=$dir" >> "$GITHUB_ENV"
 
     # Linux survives apt.llvm.org being unreachable (2026-11-03: run
     # 41664649985, job gap-suite-build: `curl: (6) Could not resolve host:
@@ -168,7 +194,8 @@ runs:
         # picks up the distro's LLVM 18. Install the pair here, once, so every
         # workflow gets a version-matched toolchain from one place.
         mkdir -p "$LLVM_DEBS"
-        llvm_pkgs="llvm-22-dev llvm-22-tools libpolly-22-dev libzstd-dev clang-22"
+        # liblld-22(-dev): the static lld that `perry/target-wasi` links in.
+        llvm_pkgs="llvm-22-dev llvm-22-tools libpolly-22-dev libzstd-dev clang-22 liblld-22 liblld-22-dev"
         install_online() {
           # An exact cache hit keeps its .debs (apt serves them from the
           # archive dir); a partial (restore-keys) hit holds OLDER versions,
@@ -183,7 +210,7 @@ runs:
         install_offline() {
           echo "::warning::apt.llvm.org unreachable; installing LLVM 22 from the cached .debs in $LLVM_DEBS and skipping the mirror ($mirror_why)"
           missing=""
-          for pkg in llvm-22-dev llvm-22-tools libpolly-22-dev clang-22; do
+          for pkg in llvm-22-dev llvm-22-tools libpolly-22-dev clang-22 liblld-22 liblld-22-dev; do
             ls "$LLVM_DEBS/${pkg}_"*.deb >/dev/null 2>&1 || missing="$missing $pkg"
           done
           if [ -n "$missing" ]; then

@@ -132,8 +132,9 @@ that predates this release profile does not retroactively claim WASI support.
 
 WASI SDK 34 remains a host prerequisite for `--target wasi`: install its
 archive for your host and set `WASI_SDK_PATH` to its extracted directory.
-`--target wasip1` needs only a `wasm-ld` (wasi-sdk's or LLVM's lld on
-`PATH`); its runtime bundle carries wasi-libc
+`--target wasip1` needs no wasi-sdk: the Linux x86_64 and macOS ARM64 release
+compilers carry lld, and the Windows one needs a `wasm-ld` (wasi-sdk's or
+LLVM's lld on `PATH`); its runtime bundle carries wasi-libc
 ([WASI_P1_OUTPUT.md](WASI_P1_OUTPUT.md)). Node-API addons still need wasi-sdk.
 Running the emitted component also requires the WASI interfaces and
 exception-handling support stated above.
