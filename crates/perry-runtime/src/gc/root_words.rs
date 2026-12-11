@@ -249,6 +249,11 @@ pub(super) fn admit_precise_root_addr(addr: usize) -> Option<*mut GcHeader> {
     // the frame. Its frame is a caller of this collection, in this thread's
     // live stack, where no heap cell is. Its captures are roots of that
     // frame's own record, so leaving it loses no edge.
+    #[cfg(any(test, debug_assertions))]
+    assert!(
+        crate::stack_guard::runs_on_published_stack(),
+        "precise-root admission off the stack its thread published"
+    );
     #[cfg(not(test))]
     let frame = outside && crate::stack_guard::on_live_native_stack(addr);
     #[cfg(test)]
