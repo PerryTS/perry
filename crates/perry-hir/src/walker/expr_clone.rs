@@ -563,22 +563,26 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             args,
             byte_offset,
             byte_end,
+            callee_text,
         } => Expr::NewDynamic {
             callee: Shallow::shallow(callee, n),
             args: Shallow::shallow(args, n),
             byte_offset: byte_offset.clone(),
             byte_end: byte_end.clone(),
+            callee_text: callee_text.clone(),
         },
         Expr::NewDynamicSpread {
             callee,
             args,
             byte_offset,
             byte_end,
+            callee_text,
         } => Expr::NewDynamicSpread {
             callee: Shallow::shallow(callee, n),
             args: Shallow::shallow(args, n),
             byte_offset: byte_offset.clone(),
             byte_end: byte_end.clone(),
+            callee_text: callee_text.clone(),
         },
         Expr::NewTarget => Expr::NewTarget,
         Expr::ClassRef(a0) => Expr::ClassRef(a0.clone()),
@@ -1056,6 +1060,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::AsyncStepChain { .. }
         | Expr::AsyncStepResumeNow { .. }
         | Expr::AsyncStepDeclined { .. }
+        | Expr::AsyncStepAdmitted { .. }
         | Expr::AsyncStepDone { .. }
         | Expr::CurrentStepClosure { .. }
         | Expr::AsyncFirstCall { .. }

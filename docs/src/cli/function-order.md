@@ -63,10 +63,21 @@ added to the binary: only the layout differs.
 - `PERRY_HOT_TEXT_ORDER=off` keeps the unordered layout.
 - `--function-order` (a recording of your program) replaces the default order.
 - The list is `crates/perry/src/commands/compile/link/hot_text_order.txt`.
-  `scripts/hot_text_order.py build` makes it from recordings of a corpus of
-  programs, and `scripts/hot_text_order.py check` fails when it no longer
-  matches the runtime (a listed function was renamed, or a smoke program
-  executes too much code outside the ordered run).
+  `scripts/hot_text_order.py relist --perry target/release/perry` remakes it
+  from the checked-in corpus (`scripts/hot_text_order/corpus.txt`: start-up
+  and idle programs, then a fixed sample of the parity suites), recorded
+  under callgrind on the perry build machine; compiling a program never needs
+  valgrind or a profile. `scripts/hot_text_order.py check` fails when the list
+  no longer matches the runtime (a listed function was renamed, or the smoke
+  program or one of the corpus's start-up and idle programs executes too much
+  runtime code outside the ordered run).
+- The program's own start code is ordered without a profile: every module's
+  initializer, evaluation record, string and literal setup and body, the
+  program entry, and the functions they call directly form one run (native
+  code right behind the runtime's ordered run, JS bodies at the front of the
+  JS text), instead of lying in every module's stretch of the text. An async
+  or generator function among them brings its body: the state machine its
+  closure runs, whose first state runs when the function is called.
   When a new helper adds an isolated first-touch page, its key can be added
   beside related helpers without re-recording the list. Compare warm peak
   RSS and instructions with the unchanged order to verify the placement.

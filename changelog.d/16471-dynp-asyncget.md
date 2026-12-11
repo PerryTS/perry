@@ -1,0 +1,1 @@
+fix(runtime): a function own-property miss continues at its body kind intrinsic prototype (%AsyncFunction.prototype%, generator kinds) whether or not it is born yet; the first `asyncFn.constructor.name` answers "AsyncFunction", a `prototype` accessor on the kind prototype is read, and `asyncFn.prototype` 3063 -> 194 Ir/iter.

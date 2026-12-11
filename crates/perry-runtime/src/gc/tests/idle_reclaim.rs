@@ -626,8 +626,13 @@ fn park_hook_finishes_a_budgeted_cycle_the_pacer_left_open() {
     assert_eq!(js_shadow_slot_get(0) & POINTER_MASK, live as u64);
 }
 
+/// Sabotage of R-PARK-DRIVES-OPEN-FULL (the twin of
+/// `idle_full::a_park_drives_its_open_full_to_completion_and_purges`): with
+/// the removed per-second work cap restored, the park stops with the cycle
+/// still open and the rest is left to later parks (or the next burst's
+/// assists).
 #[test]
-fn work_cap_lets_the_loop_park_while_a_cycle_is_still_open() {
+fn sabotaged_work_cap_lets_the_loop_park_while_a_cycle_is_still_open() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _reducer = IdleReclaimTestGuard::new(0);
@@ -637,8 +642,7 @@ fn work_cap_lets_the_loop_park_while_a_cycle_is_still_open() {
     set_test_now_ms(Some(IDLE_RECLAIM_QUIET_MS));
     // Every slice is one stepper call and is charged 200 ms of the 500 ms cap.
     set_test_slice_us(Some(0));
-    set_test_work_charge_ms(Some(200));
-    let capped_before = idle_reclaim_work_capped();
+    set_test_park_work_cap(Some(200));
     let slices_before = idle_reclaim_slices();
 
     assert_eq!(
@@ -651,7 +655,6 @@ fn work_cap_lets_the_loop_park_while_a_cycle_is_still_open() {
         "the cycle stays open across the park"
     );
     assert_eq!(idle_reclaim_slices(), slices_before + 3);
-    assert_eq!(idle_reclaim_work_capped(), capped_before + 1);
 
     // Still inside the same second: no further work, park again.
     set_test_now_ms(Some(IDLE_RECLAIM_QUIET_MS + 999));
@@ -661,7 +664,7 @@ fn work_cap_lets_the_loop_park_while_a_cycle_is_still_open() {
     assert_eq!(idle_reclaim_slices(), slices_before + 3);
 
     // A new second: the window rotates and stepping resumes.
-    set_test_work_charge_ms(None);
+    set_test_park_work_cap(None);
     set_test_slice_us(None);
     set_test_now_ms(Some(IDLE_RECLAIM_QUIET_MS + 1000));
     assert!(resumes(idle_reclaim_park_hook(1000)));

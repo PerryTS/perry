@@ -15,10 +15,18 @@ use budgeted::{
 };
 pub(crate) use budgeted::{
     gc_boundary_safepoint_poll, gc_budgeted_cycle_active, gc_runtime_safepoint_poll,
+    open_full_assist_quantum,
 };
 pub(in crate::gc) use budgeted::{
-    gc_budgeted_full_cycle_active, gc_drain_active_budgeted_cycle, gc_idle_reclaim_step,
-    gc_idle_reclaim_try_start, gc_park_try_start_old_reclaim, BudgetedGcTrigger,
+    gc_budgeted_full_cycle_active, gc_budgeted_full_holds_young_out, gc_drain_active_budgeted_cycle, gc_idle_reclaim_step,
+    gc_idle_reclaim_try_start, gc_minor_try_open_escalated_full, gc_park_try_start_old_reclaim,
+    pace_open_full_after_minor, ask_open_full_limit, BudgetedGcTrigger, LimitAsk,
+};
+#[cfg(test)]
+pub(in crate::gc) use budgeted::{
+    budgeted_test, test_assist_step, test_automatic_work_units_ceiling, test_charge_pacer,
+    test_full_reading_parts, test_mature_reading, test_open_full_assists, test_open_full_remaining,
+    test_open_full_goal, test_open_old_full_at_safepoint, test_open_full_pacer, test_set_full_bytes_per_work_unit,
 };
 pub use budgeted::{
     js_gc_safepoint, js_gc_step_status, js_gc_step_us, js_gc_step_work_units, JsGcStepResult,
@@ -29,7 +37,7 @@ pub use budgeted::{
 mod due_trigger;
 #[cfg(test)]
 pub(in crate::gc) use due_trigger::gc_budgeted_due_trigger_eval;
-use due_trigger::gc_budgeted_due_trigger_probe;
+use due_trigger::{gc_budgeted_due_trigger_probe, gc_budgeted_young_due_probe};
 pub(crate) use due_trigger::note_young_leaf_born_old;
 #[cfg(test)]
 pub(crate) use due_trigger::trigger_path_hot_slot_indices;
@@ -142,7 +150,7 @@ pub(in crate::gc) use old_reclaim::{
 use old_reclaim::{old_reclaim_at_allocation_point, OldReclaimReentryGuard};
 #[cfg(test)]
 pub(in crate::gc) use old_reclaim::{
-    old_reclaim_defer_within_slack, old_reclaim_pressure_due_inner,
+    old_reclaim_defer_within_slack, old_reclaim_open_bytes, old_reclaim_pressure_due_inner,
 };
 #[cfg(test)]
 pub(in crate::gc) use old_reclaim::{
@@ -204,7 +212,8 @@ pub(in crate::gc) use safepoint::{
 };
 #[cfg(test)]
 pub(in crate::gc) use safepoint::{
-    run_promoted_cohort_full_if_due, safepoint_only_contract_from_value, SafepointOnlyContract,
+    run_promoted_cohort_full_if_due, safepoint_only_contract_from_value,
+    test_safepoint_moving_minor_with, SafepointOnlyContract,
 };
 
 #[cfg(feature = "external-gc")]
@@ -745,29 +754,35 @@ pub(super) fn gc_check_trigger_inlined() {
     gc_check_trigger_evaluate();
 }
 
-#[inline(never)]
-fn gc_check_trigger_evaluate() {
+/// Whether an allocation point may collect now (the guards every allocation
+/// collection point answers first).
+fn allocation_point_may_collect() -> bool {
     #[cfg(feature = "external-gc")]
     if super::host_active() {
-        return;
+        return false;
     }
     if GC_BUDGETED_STEP_ACTIVE.with(Cell::get) {
-        return;
+        return false;
     }
     // Issue #62: single TLS access covers both `in_alloc` and `suppressed`.
     let flags = GC_FLAGS.with(|f| f.get());
     if flags & GC_FLAG_SUPPRESSED != 0 {
         // Owed, not answered: the outermost `GcSuppressScope` runs it on drop.
         GC_FLAGS.with(|f| f.set(flags | GC_FLAG_TRIGGER_OWED));
-        return;
+        return false;
     }
     if !gc_budgeted_cycle_active() && flags & GC_FLAG_IN_ALLOC != 0 {
-        return;
+        return false;
     }
     if gc_blocked_by_unsafe_zone() {
-        return;
+        return false;
     }
-    if defer_gc_request(DeferredGcRequest::CheckTrigger) {
+    !defer_gc_request(DeferredGcRequest::CheckTrigger)
+}
+
+#[inline(never)]
+fn gc_check_trigger_evaluate() {
+    if !allocation_point_may_collect() {
         return;
     }
 
@@ -1041,16 +1056,53 @@ fn gc_check_trigger_evaluate() {
         }
     }
 
+    // R-PACE-OLD (TRIGFULL1): beside an open full that holds the young space
+    // outside itself, nursery pressure arms the precise safepoint, where the
+    // copying minor runs inside the full and pays it a slice. The allocation
+    // point itself only assists: a minor here would scan conservatively,
+    // decline the copy and finish the full.
+    if gc_moving_loop_polls_enabled()
+        && !GC_SAFEPOINT_PENDING.with(Cell::get)
+        && gc_budgeted_full_holds_young_out()
+        && young_pressure_beside_open_full()
+    {
+        GC_SAFEPOINT_DEFER_ARENA_BASE.with(|base| base.set(crate::arena::arena_total_bytes()));
+        set_safepoint_pending(true);
+    }
+
     if !gc_budgeted_cycle_active() && due().is_none() {
         super::trigger_watermark::publish_trigger_watermark(nothing_due_watermark.get());
         return;
     }
 
+    open_cycle_assist();
+}
+
+/// R-LIMIT-ASKED (b): old grows at allocation too (block refill, large and
+/// malloc births); the allocation point asks the open full's limit (deferred
+/// to the precise safepoint, or the valve), then pays one assist slice.
+fn open_cycle_assist() {
+    if budgeted::ask_open_full_limit(budgeted::LimitAsk::Alloc) {
+        return;
+    }
     let units = gc_mutator_assist_work_units();
     let probe = super::diagnostic_hooks::CollectionCharge::begin();
     let _ =
         gc_mutator_assist_step_work_units_inner_with_progress(units, GcProgressKind::MutatorAssist);
     probe.end(units, super::diag_sites::ChargeKind::Assist);
+}
+
+/// R-ASSIST-QUANTUM: the nursery bump crossed the open full's quantum
+/// (`open_full_assist_quantum`) with room left in its block. The allocation
+/// pays the full as `gc_check_trigger` pays it at a block refill: the limit
+/// ask, then one slice of at most the ceiling `C`. Nothing else
+/// (no minor, no trigger evaluation): the block still has room.
+#[cold]
+#[inline(never)]
+pub(crate) fn gc_assist_quantum_trip() {
+    if gc_budgeted_full_cycle_active() && allocation_point_may_collect() {
+        open_cycle_assist();
+    }
 }
 
 /// Debt-proportional assist pacing (#6180 Stage 2, measured 2026-07-10).
@@ -1090,6 +1142,9 @@ pub(super) fn gc_mutator_assist_scaled_work_units() -> usize {
 /// The work one allocation assist does (GCCONC slice 3, phase 4 (x)): one
 /// slice, so at most the automatic slice ceiling
 /// (`budgeted::GC_AUTOMATIC_WORK_UNITS_CEILING`) of the debt-scaled request.
+/// R-ONE-LIMIT (TRIGFULL1 v2): an open old full has one limit, its goal
+/// (`budgeted::ask_open_full_limit`, asked before every assist); the
+/// arena-debt drain below is for minor-fallback cycles only.
 /// The pacer's headroom is one trigger step: the cycle opened when the heap
 /// crossed its trigger, and capped assists have until the heap grows by one
 /// more step (`GC_STEP_BYTES`; malloc: `GC_MALLOC_COUNT_STEP`) to finish it.
@@ -1102,6 +1157,13 @@ pub(super) fn gc_mutator_assist_work_units() -> usize {
     if scaled <= ceiling {
         return scaled;
     }
+    #[cfg(test)]
+    let one_limit = !budgeted::budgeted_test::ONE_LIMIT_SABOTAGED.with(Cell::get);
+    #[cfg(not(test))]
+    let one_limit = true;
+    if one_limit && gc_budgeted_full_cycle_active() {
+        return ceiling;
+    }
     let debt = GcDebtSnapshot::current();
     let arena_headroom = GC_STEP_BYTES.with(|c| c.get()) as u64;
     let malloc_headroom = malloc_trigger::GC_MALLOC_COUNT_STEP.with(|c| c.get()) as u64;
@@ -1110,6 +1172,17 @@ pub(super) fn gc_mutator_assist_work_units() -> usize {
     } else {
         ceiling
     }
+}
+
+/// R-PACE-OLD (TRIGFULL1): nursery pressure beside an open full that holds the
+/// young space outside itself: the young rungs of the ladder that a copying
+/// minor answers. Malloc-count pressure is the open full's (its sweep frees
+/// malloc objects), so it asks for no minor.
+fn young_pressure_beside_open_full() -> bool {
+    matches!(
+        gc_budgeted_young_due_probe().0,
+        Some(BudgetedGcTrigger::ArenaBytes | BudgetedGcTrigger::YoungScavengeCap)
+    )
 }
 
 /// Threshold-based GC trigger (safe for use from the event loop).

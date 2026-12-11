@@ -483,7 +483,9 @@ fn symbol_data(target: u64, name: &str, value: f64, writable: bool) {
         ("configurable", crate::value::TAG_TRUE),
     ] {
         define_data(
-            boxed(descriptor.get_raw_mut_ptr::<crate::ObjectHeader>()).to_bits(),
+            descriptor
+                .with_mut_ptr(|raw: *mut crate::ObjectHeader| boxed(raw))
+                .to_bits(),
             name,
             bits,
             true,
@@ -494,7 +496,7 @@ fn symbol_data(target: u64, name: &str, value: f64, writable: bool) {
     crate::object::js_object_define_property(
         target.get_nanbox_f64(),
         key.get_nanbox_f64(),
-        boxed(descriptor.get_raw_mut_ptr::<crate::ObjectHeader>()),
+        descriptor.with_mut_ptr(|raw: *mut crate::ObjectHeader| boxed(raw)),
     );
 }
 
@@ -514,11 +516,13 @@ pub extern "C" fn perry_host_string_iteration_prototype_new_v1(
             crate::builtins::native_string_object(source.get_nanbox_f64(), parent.get_nanbox_f64())
         } else {
             let object = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-            crate::object::prototype_chain::object_set_static_prototype(
-                object.get_raw_mut_ptr::<crate::ObjectHeader>() as usize,
-                parent.get_nanbox_u64(),
-            );
-            boxed(object.get_raw_mut_ptr::<crate::ObjectHeader>())
+            object.with_mut_ptr(|raw: *mut crate::ObjectHeader| {
+                crate::object::prototype_chain::object_set_static_prototype(
+                    raw as usize,
+                    parent.get_nanbox_u64(),
+                )
+            });
+            object.with_mut_ptr(|raw: *mut crate::ObjectHeader| boxed(raw))
         };
         let prototype = scope.root_nanbox_f64(prototype);
         if kind == 0 {
@@ -578,16 +582,15 @@ pub(crate) fn constructor_new(function_proto: u64, string_proto: u64) -> f64 {
     let constructor = scope.root_raw_mut_ptr(global_this_tables::alloc_builtin_constructor(
         Identity::String,
     ));
-    crate::closure::closure_set_static_prototype(
-        constructor.get_raw_mut_ptr::<ClosureHeader>() as usize,
-        function_proto.get_nanbox_u64(),
-    );
-    crate::object::native_module::set_bound_native_closure_metadata(
-        constructor.get_raw_mut_ptr(),
-        "String",
-        1,
-    );
-    let constructor = scope.root_nanbox_f64(boxed(constructor.get_raw_mut_ptr::<ClosureHeader>()));
+    constructor.with_mut_ptr(|raw: *mut ClosureHeader| {
+        crate::closure::closure_set_static_prototype(raw as usize, function_proto.get_nanbox_u64())
+    });
+    // Roots its closure argument before allocating the name string.
+    constructor.with_mut_ptr(|raw| {
+        crate::object::native_module::set_bound_native_closure_metadata(raw, "String", 1)
+    });
+    let constructor =
+        scope.root_nanbox_f64(constructor.with_mut_ptr(|raw: *mut ClosureHeader| boxed(raw)));
     let name = scope.root_nanbox_f64(text("String"));
     define_data(
         constructor.get_nanbox_u64(),

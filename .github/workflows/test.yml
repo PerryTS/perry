@@ -837,6 +837,19 @@ jobs:
             || git fetch --no-tags --depth=1 origin "$BASE_SHA"
           python3 scripts/native_export_collisions.py --no-raise-vs "$BASE_SHA"
 
+      - name: Added comment share self-test
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check_comment_ratio.py --self-test
+
+      - name: Added crates/ lines stay under the comment share limit
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
+            || git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          python3 scripts/check_comment_ratio.py --vs "$BASE_SHA"
+
       - name: No new test_gap_* files
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
@@ -5527,6 +5540,53 @@ jobs:
           target/component-validation/**/*.component.wasm
           target/component-validation/source-revision.txt
       if: always()
+  apple-ui-check:
+    # No other job builds tvOS, visionOS or watchOS, and their geisterhand
+    # modules reach into the iOS crate's sources, so an iOS-side change can
+    # break them unseen (#16383). `build-std` in .cargo/config.toml rebuilds
+    # std for the simulator targets from rust-src, so no target is installed.
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.plan).jobs.apple_ui_check
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository (inline git)
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ github.sha }}
+          CHECKOUT_DEPTH: "1"
+          CHECKOUT_TOKEN: ${{ github.token }}
+          CHECKOUT_PERSIST_CREDENTIALS: "false"
+        run: |
+          set -euo pipefail
+          git init
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
+          if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
+            git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
+            git checkout --force --detach "$CHECKOUT_REF"
+          else
+            git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
+            git checkout --force --detach FETCH_HEAD
+          fi
+          if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
+            git config http.https://github.com/.extraheader "$auth_header"
+          fi
+      - name: Install Rust toolchain
+        run: rustup toolchain install nightly-2026-11-15 --profile minimal
+      - uses: ./.github/actions/perry-rust-cache
+        with:
+          key: apple-ui-check
+          save: "true"
+      - name: Check the UIKit backends with and without geisterhand
+        run: |
+          set -euxo pipefail
+          for crate_target in ios:ios tvos:tvos visionos:visionos watchos:watchos; do
+            crate="perry-ui-${crate_target%%:*}"
+            target="aarch64-apple-${crate_target#*:}-sim"
+            cargo check --locked --target "$target" -p "$crate"
+            cargo check --locked --target "$target" -p "$crate" --features geisterhand
+          done
   gate:
     name: ${{ github.event_name == 'pull_request' && 'pr-gate' || (needs.plan.outputs.tier == 'full' && 'full-suite-gate' || 'main-gate') }}
     if: always() && (github.event_name == 'pull_request' || needs.route.outputs.run_core == 'true')
@@ -5567,6 +5627,7 @@ jobs:
       - wasi-execution
       - wasi-execution-p1
       - wasi-components
+      - apple-ui-check
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

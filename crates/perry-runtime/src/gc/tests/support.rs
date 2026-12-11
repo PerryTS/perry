@@ -1292,3 +1292,15 @@ impl Drop for PreciseRootVerificationOff {
 pub(super) fn run_owed_releases() {
     while crate::native_handle::drain_deferred_releases() {}
 }
+
+/// Move every live young object out of the young space (tenuring age 1, then
+/// minors until no survivor stays young). A budgeted full leaves the young
+/// space to the minor (TRIGFULL1, R-YOUNG-OUT), so a fixture whose subject
+/// must be judged by the full's own marks makes it old with this first.
+/// Raw young addresses are stale afterwards: read them back from their roots.
+pub(super) fn promote_young_space_for_tests() {
+    let _age = crate::gc::tenuring::set_survivals_for_test(1);
+    for _ in 0..4 {
+        let _ = gc_collect_minor();
+    }
+}

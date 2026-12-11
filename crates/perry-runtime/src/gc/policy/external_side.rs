@@ -135,6 +135,17 @@ pub(crate) fn gc_note_external_side_alloc(bytes: usize) {
     }
 }
 
+/// R-LIMIT-ASKED (TRIGFULL1 v2 step 1b): an open old full with `headroom`
+/// bytes left to its limit asks it at the external birth that uses them up:
+/// the birth step counter above fires there (at most one step away), which
+/// arms the precise safepoint, where the limit is asked. Only the limit ask
+/// writes it; a birth pays nothing new.
+pub(in crate::gc) fn ask_limit_at_external_birth(headroom: usize) {
+    GC_EXTERNAL_SIDE_ALLOC_PENDING.with(|c| {
+        c.set(c.get().max(GC_EXTERNAL_SIDE_ALLOC_STEP.saturating_sub(headroom)));
+    });
+}
+
 /// Record released external side bytes, from either a collector or a mutator operation.
 pub(crate) fn gc_note_external_side_free(bytes: usize) {
     #[cfg(feature = "external-gc")]

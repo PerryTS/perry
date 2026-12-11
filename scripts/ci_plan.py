@@ -91,6 +91,9 @@ JOBS: dict[str, tuple[str, ...]] = {
     # The subjects the PR's diff owns (scripts/test_owners.py), auto mode.
     "parity_scoped": ("pr",),
     "security_audit": ("pr", "sweep", "full"),  # pr: only when `deps` changed
+    # `cargo check` of the UIKit backends on their simulator targets; no other
+    # job builds tvOS, visionOS or watchOS. pr: only when `apple_ui` changed.
+    "apple_ui_check": ("pr", "sweep", "full"),
     "windows_build": ("sweep", "full"),
     "windows_arm64_build": ("sweep", "full"),
     "compiler_output_regression": ("sweep", "full"),
@@ -224,6 +227,53 @@ DEPS_GLOBS = (
 )
 
 
+UIKIT_CRATES = ("perry-ui-ios", "perry-ui-tvos", "perry-ui-visionos", "perry-ui-watchos")
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _workspace_closure(roots: tuple[str, ...]) -> list[str]:
+    """The repo-relative crate dirs `roots` (under `crates/`) build from,
+    following path dependencies (direct, target-specific, build and
+    `workspace = true`) but not dev ones, which `cargo check` of a library
+    does not compile."""
+    import tomllib
+
+    with open(os.path.join(REPO, "Cargo.toml"), "rb") as f:
+        ws_deps = tomllib.load(f).get("workspace", {}).get("dependencies", {})
+    seen: set[str] = set()
+    todo = [f"crates/{r}" for r in roots]
+    while todo:
+        crate = todo.pop()
+        if crate in seen:
+            continue
+        seen.add(crate)
+        with open(os.path.join(REPO, crate, "Cargo.toml"), "rb") as f:
+            manifest = tomllib.load(f)
+        tables = [manifest.get("dependencies", {}), manifest.get("build-dependencies", {})]
+        for target in manifest.get("target", {}).values():
+            tables += [target.get("dependencies", {}), target.get("build-dependencies", {})]
+        for table in tables:
+            for dep, spec in table.items():
+                base = crate
+                if isinstance(spec, dict) and spec.get("workspace"):
+                    spec, base = ws_deps.get(spec.get("package", dep), {}), "."
+                if isinstance(spec, dict) and "path" in spec:
+                    todo.append(os.path.normpath(os.path.join(base, spec["path"])))
+    return sorted(seen)
+
+
+# What the UIKit backends compile from: their workspace dependency closure
+# (tvOS, visionOS and watchOS also take sources from perry-ui-ios through
+# `#[path]`), the toolchain, and the job's own definition.
+APPLE_UI_GLOBS = tuple(f"{c}/**" for c in _workspace_closure(UIKIT_CRATES)) + (
+    "Cargo.lock",
+    "Cargo.toml",
+    ".cargo/config.toml",
+    "rust-toolchain.toml",
+    ".github/workflows/test.yml",
+)
+
+
 def _match(path: str, globs: tuple[str, ...]) -> bool:
     # fnmatch's `*` matches `/` too, so `docs/**` covers every depth and
     # `*.md` already matches `crates/x/README.md`; the `**/` spellings are
@@ -241,10 +291,12 @@ def classify(changed: list[str]) -> dict[str, bool]:
     changed = [p.strip() for p in changed if p.strip()]
     core = any(is_core(p) for p in changed)
     deps = any(_match(p, DEPS_GLOBS) for p in changed)
+    apple_ui = any(_match(p, APPLE_UI_GLOBS) for p in changed)
     return {
         "docs_only": bool(changed) and not core,
         "core": core,
         "deps": deps,
+        "apple_ui": apple_ui,
         # An empty list means the file listing failed or the PR is empty.
         # Treat it as core: silently skipping the whole tier is the failure
         # mode this file exists to prevent.
@@ -302,8 +354,9 @@ def plan(
         scope = classify(changed or [])
         if scope["unknown"]:
             scope["core"] = True
+            scope["apple_ui"] = True
     else:
-        scope = {"docs_only": False, "core": True, "deps": True, "unknown": False}
+        scope = {"docs_only": False, "core": True, "deps": True, "apple_ui": True, "unknown": False}
 
     jobs: dict[str, bool] = {}
     for job, tiers in JOBS.items():
@@ -313,6 +366,8 @@ def plan(
                 on = True
             elif job == "security_audit":
                 on = scope["deps"]
+            elif job == "apple_ui_check":
+                on = scope["apple_ui"] and scope["core"]
             else:
                 on = on and scope["core"]
         if job in ("e2e_scoped", "parity_scoped"):
@@ -371,6 +426,8 @@ def table() -> str:
             mark = "yes" if t in tiers else ""
             if t == "pr" and job == "security_audit" and mark:
                 mark = "deps only"
+            if t == "pr" and job == "apple_ui_check" and mark:
+                mark = "UIKit paths only"
             if t == "pr" and job == "lint":
                 mark = "always"
             if job == "gap_suite" and mark:
@@ -432,6 +489,21 @@ def _self_test() -> int:
     check("core PR: 12 fast gap shards", core["gap"] == {"mode": "fast", "total": 12, "shards": list(range(1, 13)), "update_snapshot": False})
     check("core PR: cargo-test scoped", core["cargo_test_scope"] == "pr")
 
+    check("runtime PR: apple-ui-check on (UIKit dependency)", core["jobs"]["apple_ui_check"])
+    check("codegen PR: apple-ui-check off", not plan("pull_request", "refs/pull/1/merge", changed=["crates/perry-codegen/src/lib.rs"])["jobs"]["apple_ui_check"])
+    check("docs-only PR: apple-ui-check off", not docs["jobs"]["apple_ui_check"])
+    closure = _workspace_closure(UIKIT_CRATES)
+    check("UIKit closure follows path deps", {"crates/perry-runtime", "crates/perry-ffi", "crates/perry-abi"} <= set(closure))
+    check("UIKit closure skips unrelated crates", "crates/perry-codegen" not in closure and "crates/perry-ui-macos" not in closure)
+    check("closure follows paths outside crates/", any(c.startswith("third_party/") for c in _workspace_closure(("perry-wasm-host-native",))))
+    uikit = plan("pull_request", "refs/pull/1/merge", changed=["crates/perry-ui-ios/src/geisterhand_style.rs"])
+    check("UIKit PR: apple-ui-check on", uikit["jobs"]["apple_ui_check"])
+    check("UIKit PR: rest of the PR tier on", uikit["jobs"]["gap_suite"])
+    for path in ("Cargo.lock", "Cargo.toml", ".cargo/config.toml", "rust-toolchain.toml", ".github/workflows/test.yml"):
+        check(f"{path} PR: apple-ui-check on", plan("pull_request", "refs/pull/1/merge", changed=[path])["jobs"]["apple_ui_check"])
+    check("docs inside a UIKit crate: apple-ui-check off", not plan("pull_request", "refs/pull/1/merge", changed=["crates/perry-runtime/README.md"])["jobs"]["apple_ui_check"])
+    check("macOS UI PR: apple-ui-check off", not plan("pull_request", "refs/pull/1/merge", changed=["crates/perry-ui-macos/src/app.rs"])["jobs"]["apple_ui_check"])
+
     deps = plan("pull_request", "refs/pull/1/merge", changed=["Cargo.lock"])
     check("deps PR: security-audit on", deps["jobs"]["security_audit"])
     check("deps PR: core (lockfile changes the build)", deps["jobs"]["cargo_test"])
@@ -440,6 +512,7 @@ def _self_test() -> int:
     empty = plan("pull_request", "refs/pull/1/merge", changed=[])
     check("empty listing is treated as core", empty["jobs"]["gap_suite"] and empty["scope"]["unknown"])
     check("unknown diff cannot skip WASI execution", empty["jobs"]["wasi_execution"])
+    check("unknown diff cannot skip apple-ui-check", empty["jobs"]["apple_ui_check"])
 
     # The gate's own wiring and the shared actions are core even though the
     # rest of .github/ is not.
@@ -466,6 +539,7 @@ def _self_test() -> int:
     check("sweep: 3 fast gap shards", sweep["gap"]["total"] == 3 and sweep["gap"]["mode"] == "fast")
     check("sweep: cargo-test full", sweep["cargo_test_scope"] == "full")
     check("sweep: security-audit on", sweep["jobs"]["security_audit"])
+    check("sweep: apple-ui-check on", sweep["jobs"]["apple_ui_check"])
     check("sweep: full GC matrix has four shards", sweep["gc_stress"] == {"mode": "all", "total": 4, "shards": [1, 2, 3, 4]})
 
     full = plan("schedule", "refs/heads/main")

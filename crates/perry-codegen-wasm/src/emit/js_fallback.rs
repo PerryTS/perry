@@ -1070,8 +1070,17 @@ impl WasmModuleEmitter {
             Expr::ObjectRest {
                 object,
                 exclude_keys,
+                computed_keys,
             } => {
-                let keys: Vec<String> = exclude_keys.iter().map(|k| js_string_literal(k)).collect();
+                let keys: Vec<String> = exclude_keys
+                    .iter()
+                    .map(|k| js_string_literal(k))
+                    .chain(
+                        computed_keys
+                            .iter()
+                            .map(|k| format!("toJsValue({})", self.emit_js_expr(k, locals))),
+                    )
+                    .collect();
                 format!(
                     "fromJsValue(__memDispatch.object_rest(toJsValue({}), [{}]))",
                     self.emit_js_expr(object, locals),

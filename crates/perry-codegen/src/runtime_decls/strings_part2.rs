@@ -816,8 +816,8 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_array_find_last", DOUBLE, &[I64, I64]);
     module.declare_function("js_array_find_last_index", I32, &[I64, I64]);
     module.declare_function("js_array_some", DOUBLE, &[I64, I64]);
-    module.declare_function("js_array_some_captureless", DOUBLE, &[I64, PTR]);
     module.declare_function("js_array_every", DOUBLE, &[I64, I64]);
+    module.declare_function("js_array_callback_element", DOUBLE, &[I64, I32]);
 
     // Phase E: async/await runtime support.
     // Promise polling: state is 0=pending, 1=fulfilled, 2=rejected.

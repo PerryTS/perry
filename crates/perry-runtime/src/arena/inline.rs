@@ -146,12 +146,16 @@ fn js_inline_arena_slow_alloc_body(
         // post-burst offset). Borrows stay short-lived: the GC inside
         // `arena_cell_alloc` mutates this same arena (#7022).
         let offset = (*state).offset;
-        {
+        let quantum_trip = {
             let arena = &mut *arena_ptr;
             let current = arena.current;
             arena.note_allocation(offset.saturating_sub(arena.blocks[current].offset), false);
             super::alloc_sample::note_inline_sync(arena.blocks[current].offset, offset);
             arena.blocks[current].offset = offset;
+            super::allocators::quantum_tripped(offset, size, (*state).size, arena.blocks[current].bump_end)
+        };
+        if quantum_trip {
+            crate::gc::gc_assist_quantum_trip();
         }
         // Allocate via existing path (may push a new block + run GC).
         let ptr = crate::arena::arena_cell_alloc(arena_ptr, size, align);
@@ -250,7 +254,14 @@ pub(crate) fn allocation_limit(data: *mut u8, offset: usize, bump_end: usize) ->
     if crate::gc::gc_birth_extra_flags() != 0 && !data.is_null() {
         unsafe { super::MarkBits::of(data as usize).note_tams(data as usize + offset) };
     }
-    super::alloc_sample::inline_limit(offset, bump_end)
+    let limit = super::alloc_sample::inline_limit(offset, bump_end);
+    // R-ASSIST-QUANTUM: an open old full trips one assist slice every `q`
+    // bytes (`gc::open_full_assist_quantum`); outside one this is one TLS
+    // bool test here, on refill/sample entries, never on the bump itself.
+    match crate::gc::open_full_assist_quantum() {
+        Some(q) => limit.min(offset.saturating_add(q)),
+        None => limit,
+    }
 }
 
 /// Update the existing bump bound at a birth-color transition. Never

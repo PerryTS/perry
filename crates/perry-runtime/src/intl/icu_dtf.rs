@@ -14,6 +14,7 @@ use icu_datetime::options::{Alignment, Length, TimePrecision, YearStyle};
 use icu_datetime::preferences::HourCycle;
 use icu_datetime::DateTimeFormatter;
 use icu_datetime::DateTimeFormatterPreferences;
+use icu_datetime::NoCalendarFormatter;
 use icu_locale_core::Locale;
 use writeable::{Part, PartsWrite, Writeable};
 
@@ -23,10 +24,10 @@ mod default_numeric_patterns;
 #[cfg(feature = "intl-full-data")]
 mod full_time;
 #[cfg(feature = "intl-full-data")]
-pub(crate) use compose::{
-    default_hour_cycle, format_parts, resolve_hour_cycle, zone_name, FullReq,
-};
+pub(crate) use compose::{format_parts, zone_name, FullReq};
 use default_numeric_patterns::YMD_PATTERNS;
+mod numeric_time;
+pub(crate) use numeric_time::{format_numeric_time_parts, NumericTimeReq};
 
 /// dateStyle / timeStyle length.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -111,7 +112,124 @@ fn prefs(
     Some(prefs)
 }
 
-pub(crate) fn format(req: &Req) -> Option<String> {
+/// The locale's preferred hour cycle (`h11`/`h12`/`h23`/`h24`) from its CLDR
+/// time pattern. Unicode `hc` keywords are ignored here; the caller applies
+/// extension and option overrides.
+pub(crate) fn default_hour_cycle(locale: &str) -> Option<&'static str> {
+    let loc: Locale = locale.parse().ok()?;
+    let mut prefs: DateTimeFormatterPreferences = (&loc).into();
+    prefs.hour_cycle = None;
+    let formatter = NoCalendarFormatter::try_new(prefs, fieldsets::T::hm()).ok()?;
+    let time = Time::try_new(13, 0, 0, 0).ok()?;
+    let pattern = formatter.format(&time).pattern().to_string();
+    let mut quoted = false;
+    for ch in pattern.chars() {
+        match ch {
+            '\'' => quoted = !quoted,
+            'h' if !quoted => return Some("h12"),
+            'H' if !quoted => return Some("h23"),
+            'K' if !quoted => return Some("h11"),
+            'k' if !quoted => return Some("h24"),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn language_of(locale: &str) -> &str {
+    locale.split(['-', '_']).next().unwrap_or(locale)
+}
+
+/// ECMA-402 / V8 hour-cycle resolution for a format with an hour field.
+/// `hour_cycle` is the effective `hourCycle` option or `-u-hc` keyword
+/// (already dropped by ResolveLocale when `hour12` is present).
+pub(crate) fn resolve_hour_cycle(
+    locale: &str,
+    hour12: Option<bool>,
+    hour_cycle: Option<&str>,
+) -> &'static str {
+    let default = default_hour_cycle(locale).unwrap_or("h12");
+    match hour12 {
+        Some(true) => match default {
+            "h11" | "h12" => default,
+            _ if language_of(locale) == "ja" => "h11",
+            _ => "h12",
+        },
+        Some(false) => match default {
+            "h23" | "h24" => default,
+            _ => "h23",
+        },
+        None => match hour_cycle {
+            Some("h11") => "h11",
+            Some("h12") => "h12",
+            Some("h23") => "h23",
+            Some("h24") => "h24",
+            _ => default,
+        },
+    }
+}
+
+fn icu_hour_cycle(hc: &str) -> HourCycle {
+    match hc {
+        "h11" => HourCycle::H11,
+        "h12" => HourCycle::H12,
+        // ICU4X has no 24:00 clock; `h24` renders as h23 and the midnight
+        // hour is rewritten to 24 afterwards.
+        _ => HourCycle::H23,
+    }
+}
+
+fn is_date_part(kind: &str) -> bool {
+    matches!(
+        kind,
+        "year" | "relatedYear" | "month" | "day" | "weekday" | "era"
+    )
+}
+
+fn set_hour_width(value: &str, width: usize) -> String {
+    let digits = value.chars().count();
+    if !value.chars().all(|c| c.is_ascii_digit()) {
+        return value.to_string();
+    }
+    if width == 1 && digits == 2 && value.starts_with('0') {
+        value[1..].to_string()
+    } else if width == 2 && digits == 1 {
+        format!("0{value}")
+    } else {
+        value.to_string()
+    }
+}
+
+/// `h24` midnight: the hour ICU wrote as zero digits becomes `24` in the same
+/// digit set (`٢٤` under `arab`).
+fn midnight_24(value: &str) -> String {
+    let zero = value.chars().next().unwrap_or('0');
+    // Unicode decimal digits are contiguous; `hanidec` is the tabulated set.
+    let table = crate::intl::number_format_digits::numbering_system_digits("hanidec")
+        .filter(|digits| digits[0] == zero);
+    [2, 4]
+        .iter()
+        .filter_map(|&d| match table {
+            Some(digits) => Some(digits[d as usize]),
+            None => char::from_u32(u32::from(zero) + d),
+        })
+        .collect()
+}
+
+/// The typed parts of a formatted value, with Node's spaces (`normalize`).
+fn parts_of(formatted: &impl Writeable) -> Option<Vec<(&'static str, String)>> {
+    let mut sink = DatePartsSink::default();
+    formatted.write_to_parts(&mut sink).ok()?;
+    Some(
+        sink.parts
+            .into_iter()
+            .map(|(kind, value)| (kind, normalize(&value)))
+            .collect(),
+    )
+}
+
+/// A `dateStyle`/`timeStyle` request as typed parts.
+pub(crate) fn style_parts(req: &Req) -> Option<Vec<(&'static str, String)>> {
     // A `long`/`full` timeStyle appends a localized time-zone name
     // (`… AM UTC`, `… Koordinierte Weltzeit`) and, in some locales, spells the
     // clock out (`9時07分03秒`). Reproducing that needs icu's *zoned*
@@ -136,11 +254,16 @@ pub(crate) fn format(req: &Req) -> Option<String> {
     macro_rules! go {
         ($fs:expr_2021, $input:expr_2021) => {{
             let dtf = DateTimeFormatter::try_new(prefs, $fs).ok()?;
-            Some(normalize(&dtf.format($input).to_string()))
+            parts_of(&dtf.format($input))
         }};
     }
 
     use fieldsets::{T, YMD, YMDE};
+    if let (Some(ds), None) = (req.date_style, req.time_style) {
+        if let Some(parts) = cldr_date_style_parts(req.locale, ds, &dt.date) {
+            return Some(parts);
+        }
+    }
     match (req.date_style, req.time_style) {
         // date + time
         (Some(ds), Some(ts)) => {
@@ -213,7 +336,7 @@ pub(crate) struct CompReq<'a> {
 /// pattern (see `format_default_numeric_parts`); semantic `Short` is not
 /// equivalent because it pads German/Japanese fields. `narrow` and
 /// structurally-inexpressible field combos still return `None` for fallback.
-pub(crate) fn format_components(req: &CompReq) -> Option<String> {
+pub(crate) fn format_components_parts(req: &CompReq) -> Option<Vec<(&'static str, String)>> {
     let has_weekday = req.weekday_style.is_some();
     let has_date = req.has_year || req.has_month || req.has_day || has_weekday;
     let has_time = req.has_hour || req.has_minute || req.has_second;
@@ -242,12 +365,7 @@ pub(crate) fn format_components(req: &CompReq) -> Option<String> {
         return None;
     }
     if numeric_ymd {
-        return format_default_numeric_parts(req).map(|parts| {
-            parts
-                .into_iter()
-                .map(|(_, value)| value)
-                .collect::<String>()
-        });
+        return format_default_numeric_parts(req);
     }
     if has_date && !name_bearing {
         return None;
@@ -299,23 +417,22 @@ pub(crate) fn format_components(req: &CompReq) -> Option<String> {
     let date = Date::try_new_iso(req.year, req.month.into(), req.day.into()).ok()?;
     let time = Time::try_new(req.hour, req.minute, req.second, 0).ok()?;
     let dt = DateTime { date, time };
-    let formatted = match (has_date, has_time) {
+    match (has_date, has_time) {
         (true, true) => {
             let dtf =
                 DateTimeFormatter::try_new(prefs, builder.build_date_and_time().ok()?).ok()?;
-            dtf.format(&dt).to_string()
+            parts_of(&dtf.format(&dt))
         }
         (true, false) => {
             let dtf = DateTimeFormatter::try_new(prefs, builder.build_date().ok()?).ok()?;
-            dtf.format(&dt.date).to_string()
+            parts_of(&dtf.format(&dt.date))
         }
         (false, true) => {
             let dtf = DateTimeFormatter::try_new(prefs, builder.build_time().ok()?).ok()?;
-            dtf.format(&dt.time).to_string()
+            parts_of(&dtf.format(&dt.time))
         }
-        (false, false) => return None,
-    };
-    Some(normalize(&formatted))
+        (false, false) => None,
+    }
 }
 
 #[derive(Default)]
@@ -360,17 +477,15 @@ impl PartsWrite for DatePartsSink {
 }
 
 fn ymd_pattern(locale: &Locale) -> Option<&'static str> {
-    // The table contains canonical CLDR locale identifiers without Unicode or
-    // private-use extensions. Fall back one subtag at a time for structurally
-    // valid locales not materialized as their own CLDR data locale.
+    // The table holds canonical CLDR locale identifiers; walk the CLDR parent
+    // chain (zh-HK reads zh-Hant-HK's `d/M/y`, not zh's `y/M/d`).
     let id = locale.id.to_string();
-    let mut candidate = id.as_str();
-    loop {
-        if let Ok(index) = YMD_PATTERNS.binary_search_by(|entry| entry.0.cmp(candidate)) {
-            return Some(YMD_PATTERNS[index].1);
-        }
-        candidate = candidate.rsplit_once('-').map(|(parent, _)| parent)?;
-    }
+    crate::intl::cldr::chain(&id).iter().find_map(|candidate| {
+        YMD_PATTERNS
+            .binary_search_by(|entry| entry.0.cmp(candidate.as_str()))
+            .ok()
+            .map(|index| YMD_PATTERNS[index].1)
+    })
 }
 
 fn push_part(parts: &mut Vec<(&'static str, String)>, kind: &'static str, value: impl AsRef<str>) {
@@ -387,16 +502,25 @@ fn push_part(parts: &mut Vec<(&'static str, String)>, kind: &'static str, value:
     parts.push((kind, value.to_string()));
 }
 
-fn without_numeric_padding(value: &str, number: u8) -> &str {
-    if number >= 10 {
-        return value;
+/// `Alignment::Column` writes a one-digit month or day as two localized
+/// digits; drop that leading zero. The value is the calendar's own (Persian
+/// month 10 for ISO January), so the digits decide, not the ISO number.
+fn without_numeric_padding(value: &str) -> &str {
+    let mut chars = value.chars();
+    match (chars.next(), chars.next(), chars.next()) {
+        (Some(zero), Some(_), None) if zero == '0' || is_zero_digit(zero) => {
+            &value[zero.len_utf8()..]
+        }
+        _ => value,
     }
-    // `Alignment::Column` makes a one-digit month/day two localized digits.
-    // Decimal digits are single Unicode scalars; discard that leading zero.
-    value
-        .char_indices()
-        .nth(1)
-        .map_or(value, |(index, _)| &value[index..])
+}
+
+fn is_zero_digit(c: char) -> bool {
+    const ZEROS: [u32; 19] = [
+        0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xe50,
+        0xed0, 0xf20, 0x1040, 0x17e0, 0x1810, 0xff10,
+    ];
+    ZEROS.contains(&(c as u32))
 }
 
 /// Render the ECMA-402 default numeric fields with CLDR's classical `yMd`
@@ -466,7 +590,7 @@ fn format_default_numeric_parts(req: &CompReq) -> Option<Vec<(&'static str, Stri
                     &mut parts,
                     "month",
                     if width == 1 {
-                        without_numeric_padding(month, req.month)
+                        without_numeric_padding(month)
                     } else {
                         month
                     },
@@ -475,7 +599,7 @@ fn format_default_numeric_parts(req: &CompReq) -> Option<Vec<(&'static str, Stri
                     &mut parts,
                     "day",
                     if width == 1 {
-                        without_numeric_padding(day, req.day)
+                        without_numeric_padding(day)
                     } else {
                         day
                     },
@@ -498,27 +622,170 @@ fn format_default_numeric_parts(req: &CompReq) -> Option<Vec<(&'static str, Stri
     )
 }
 
-/// CLDR-ordered semantic parts for the default numeric Y/M/D component set.
-/// ICU annotates fields before localized punctuation is written, so this stays
-/// correct even when a locale changes both order and separators.
-pub(crate) fn format_components_parts(req: &CompReq) -> Option<Vec<(&'static str, String)>> {
-    let numeric_ymd = req.year_style == Some("numeric")
-        && req.month_style == Some("numeric")
-        && req.day_style == Some("numeric")
-        && req.weekday_style.is_none()
-        && !req.has_hour
-        && !req.has_minute
-        && !req.has_second;
-    if !numeric_ymd {
+/// A Gregorian `dateStyle` written with CLDR 48's pattern and ICU4X's names.
+/// ICU4X's compiled patterns predate CLDR 48 for some locales (en-NZ medium
+/// `d/MM/y` against CLDR's `d MMM y`). `None` outside the Gregorian calendar.
+fn cldr_date_style_parts(
+    locale: &str,
+    length: Len,
+    date: &Date<icu_calendar::Iso>,
+) -> Option<Vec<(&'static str, String)>> {
+    use icu_calendar::Gregorian;
+    use icu_datetime::pattern::{DateTimePattern, FixedCalendarDateTimeNames};
+    use writeable::TryWriteable;
+    if default_calendar(locale)? != "gregory" {
         return None;
     }
+    let key = match length {
+        Len::Full => "dateFormat/full",
+        Len::Long => "dateFormat/long",
+        Len::Medium => "dateFormat/medium",
+        Len::Short => "dateFormat/short",
+    };
+    let id: Locale = locale.parse().ok()?;
+    let chain = crate::intl::cldr::chain(&id.id.to_string());
+    let pattern: DateTimePattern = crate::intl::cldr::INTERVALS
+        .get(&chain, key)?
+        .parse()
+        .ok()?;
+    let mut names: FixedCalendarDateTimeNames<Gregorian> =
+        FixedCalendarDateTimeNames::try_new(prefs(locale, None, None)?).ok()?;
+    let input = DateTime {
+        date: date.to_calendar(Gregorian),
+        time: Time::start_of_day(),
+    };
+    let mut sink = DatePartsSink::default();
+    names
+        .include_for_pattern(&pattern)
+        .ok()?
+        .format(&input)
+        .try_write_to_parts(&mut sink)
+        .ok()?
+        .ok()?;
+    Some(
+        sink.parts
+            .into_iter()
+            .map(|(kind, value)| (kind, normalize(&value)))
+            .collect(),
+    )
+}
 
-    format_default_numeric_parts(req)
+/// The CLDR calendar identifier ICU4X formats `locale` in (an explicit `ca`
+/// keyword, else the region's preference: `th` buddhist, `fa` persian).
+pub(crate) fn default_calendar(locale: &str) -> Option<&'static str> {
+    use icu_calendar::AnyCalendarKind as K;
+    let loc: Locale = locale.parse().ok()?;
+    Some(match K::try_new((&loc).into()).ok()? {
+        K::Buddhist => "buddhist",
+        K::Chinese => "chinese",
+        K::Coptic => "coptic",
+        K::Dangi => "dangi",
+        K::Ethiopian => "ethiopic",
+        K::EthiopianAmeteAlem => "ethioaa",
+        K::Hebrew => "hebrew",
+        K::HijriSimulatedMecca => "islamic",
+        K::HijriTabularTypeIIFriday => "islamic-civil",
+        K::HijriTabularTypeIIThursday => "islamic-tbla",
+        K::HijriUmmAlQura => "islamic-umalqura",
+        K::Indian => "indian",
+        K::Iso => "iso8601",
+        #[allow(deprecated)]
+        K::Japanese | K::JapaneseExtended => "japanese",
+        K::Persian => "persian",
+        K::Roc => "roc",
+        _ => "gregory",
+    })
+}
+
+/// The `a` day-period name of `hour`:`minute`, to tell a pattern's `a` from
+/// its flexible `B` (zh-TW `凌晨`).
+pub(crate) fn am_pm_name(locale: &str, hour: u8, minute: u8) -> Option<String> {
+    use icu_calendar::Gregorian;
+    use icu_datetime::pattern::{DateTimePattern, FixedCalendarDateTimeNames};
+    use writeable::TryWriteable;
+    let pattern: DateTimePattern = "a".parse().ok()?;
+    let mut names: FixedCalendarDateTimeNames<Gregorian> =
+        FixedCalendarDateTimeNames::try_new(prefs(locale, None, None)?).ok()?;
+    let input = DateTime {
+        date: Date::try_new_gregorian(1970, 1, 1).ok()?,
+        time: Time::try_new(hour, minute, 0, 0).ok()?,
+    };
+    let written = names.include_for_pattern(&pattern).ok()?.format(&input);
+    written.try_write_to_string().ok().map(|s| normalize(&s))
+}
+
+/// The era of an ISO date in `calendar`, written `G` repeated `width` times
+/// (abbreviated, wide at 4, narrow at 5). `None` for calendars without names here.
+pub(crate) fn era_name(
+    locale: &str,
+    calendar: &str,
+    (year, month, day): (i32, u8, u8),
+    width: usize,
+) -> Option<String> {
+    use icu_calendar::cal;
+    use icu_datetime::pattern::{DateTimePattern, FixedCalendarDateTimeNames};
+    use writeable::TryWriteable;
+    let prefs = prefs(locale, None, None)?;
+    let pattern: DateTimePattern = "G".repeat(width.clamp(1, 5)).parse().ok()?;
+    let iso = Date::try_new_iso(year, month, day).ok()?;
+    macro_rules! name {
+        ($cal:ty, $value:expr) => {{
+            let mut names = FixedCalendarDateTimeNames::<$cal>::try_new(prefs).ok()?;
+            let input = DateTime {
+                date: iso.to_calendar($value),
+                time: Time::start_of_day(),
+            };
+            let written = names.include_for_pattern(&pattern).ok()?.format(&input);
+            written.try_write_to_string().ok().map(|s| normalize(&s))
+        }};
+    }
+    match calendar {
+        "gregory" | "iso8601" => name!(cal::Gregorian, cal::Gregorian),
+        "buddhist" => name!(cal::Buddhist, cal::Buddhist),
+        "japanese" => name!(cal::Japanese, cal::Japanese::new()),
+        "roc" => name!(cal::Roc, cal::Roc),
+        "persian" => name!(cal::Persian, cal::Persian),
+        "indian" => name!(cal::Indian, cal::Indian),
+        "hebrew" => name!(cal::Hebrew, cal::Hebrew),
+        "coptic" => name!(cal::Coptic, cal::Coptic),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn column_padding_is_read_from_the_calendar_digits() {
+        assert_eq!(without_numeric_padding("۰۱"), "۱");
+        assert_eq!(without_numeric_padding("۱۰"), "۱۰");
+        assert_eq!(without_numeric_padding("01"), "1");
+        assert_eq!(without_numeric_padding("12"), "12");
+    }
+
+    #[test]
+    fn era_name_follows_the_requested_width() {
+        let date = (1970, 1, 1);
+        assert_eq!(era_name("ja", "japanese", date, 5).as_deref(), Some("S"));
+        assert_eq!(era_name("ja", "japanese", date, 1).as_deref(), Some("昭和"));
+        assert_eq!(
+            era_name("en", "gregory", date, 4).as_deref(),
+            Some("Anno Domini")
+        );
+    }
+
+    fn join(parts: Vec<(&'static str, String)>) -> String {
+        parts.into_iter().map(|(_, value)| value).collect()
+    }
+
+    fn format(req: &Req) -> Option<String> {
+        style_parts(req).map(join)
+    }
+
+    fn format_components(req: &CompReq) -> Option<String> {
+        format_components_parts(req).map(join)
+    }
 
     fn short_short(locale: &str) -> Option<String> {
         // Mirrors: new Intl.DateTimeFormat(locale,

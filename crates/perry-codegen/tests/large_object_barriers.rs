@@ -40,6 +40,7 @@ fn empty_opts() -> CompileOptions {
         imported_func_has_rest: std::collections::HashSet::new(),
         imported_func_synthetic_arguments: std::collections::HashSet::new(),
         imported_func_rest_and_arguments: std::collections::HashSet::new(),
+        imported_func_receivers: std::collections::HashMap::new(),
         imported_func_return_types: std::collections::HashMap::new(),
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
@@ -68,6 +69,7 @@ fn empty_opts() -> CompileOptions {
         deferred_module_prefixes: Default::default(),
         module_init_deps: Vec::new(),
         program_has_tla: false,
+        program_may_register_loader_hooks: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -310,8 +312,10 @@ fn large_array_literal_direct_stores_emit_precise_slot_barriers() {
         .find("call void @js_write_barrier_slot")
         .expect("large literal stores must remember old-born parent slots");
 
+    // The barrier runs before the store (snapshot-at-the-beginning: it reads
+    // the word the store drops), the layout note after it.
+    assert!(barrier_pos < store_pos);
     assert!(store_pos < layout_pos);
-    assert!(layout_pos < barrier_pos);
     assert!(
         literal_ir
             .matches("call void @js_write_barrier_slot")

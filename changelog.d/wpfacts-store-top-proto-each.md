@@ -1,0 +1,1 @@
+wpfacts: every store through a prototype chain that may reach an unknown prototype now hands its value to that prototype's possible setter; before, only the first store onto each receiver did, so later stores onto it were proven while their values went to code the analysis does not follow.

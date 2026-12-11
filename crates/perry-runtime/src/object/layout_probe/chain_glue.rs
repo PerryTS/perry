@@ -502,12 +502,7 @@ unsafe fn store_rest(
         cd::store::ADD | cd::store::REJECT => {
             // A hole slot is the key's absence at the holder: the walk
             // goes on from it.
-            let v = if load != NO_LOAD {
-                *((h as *const u8).add(std::mem::size_of::<ObjectHeader>() + load as usize * 8)
-                    as *const u64)
-            } else {
-                value_at(h, r, loc).to_bits()
-            };
+            let v = hit_value(h, r, loc, load).to_bits();
             if v == TAG_HOLE {
                 StoreAnswer::Walk(h)
             } else if store == cd::store::ADD {
@@ -699,7 +694,7 @@ unsafe fn answer<const ABSENT: bool>(
             // reads it without the holder's record. A hit on the first hop
             // reads `next` itself, the object the desc was reached from.
             let load = (*e).load;
-            if load != NO_LOAD {
+            if load & SPILL_LOAD == 0 {
                 let holder = (*e).holder;
                 let h = if holder == (*d).node {
                     next
@@ -722,7 +717,8 @@ unsafe fn answer<const ABSENT: bool>(
 }
 
 /// [`read`]'s hit that no inline slot answered: a position the record reads
-/// without a load, an accessor, or a hole (the walk continues at the holder).
+/// without an inline load (`NO_LOAD`, or a spilled key's `SPILL_LOAD`), an
+/// accessor, or a hole (the walk continues at the holder).
 #[inline(never)]
 unsafe fn read_hit_rest<const ABSENT: bool>(
     dir: *const u8,
@@ -737,8 +733,8 @@ unsafe fn read_hit_rest<const ABSENT: bool>(
     let (holder, loc, load, entry_act) = ((*e).holder, (*e).loc, (*e).load, (*e).act);
     let h = obj_of(holder);
     let r = record_of(dir, LayoutWord((*h).parent_class_id));
-    if load == NO_LOAD {
-        let v = value_at(h, r, loc);
+    if load & SPILL_LOAD != 0 {
+        let v = hit_value(h, r, loc, load);
         if v.to_bits() != TAG_HOLE {
             return v;
         }

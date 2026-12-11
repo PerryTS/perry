@@ -68,8 +68,12 @@ through a run-time key and stored where the runtime's own `split` or
 pattern that needs membership without the installer panics in Perex, and the
 process aborts with exit status 134, as described below.
 
-Native modules, IPC, workers, addons, plugins, UI and deferred dynamic code are
-open producers and retain the database conservatively. These are whole-program
+Native modules other than the built-ins that never compile a pattern (no glob
+matching, RegExp (de)serialization or source evaluation: `assert`, `buffer`,
+`crypto`, `events`, `http`, `net`, `os`, `stream`, `util`, `zlib` and the others
+named by `module_never_compiles_patterns`), IPC, workers, addons, plugins, UI and
+deferred dynamic code are open producers and retain the database
+conservatively. These are whole-program
 unions collected before code generation; the entry installer is part of the
 object cache input. The selection uses actual HIR construction and
 `Class::is_literal_shape`, not TypeScript annotations, and does not infer

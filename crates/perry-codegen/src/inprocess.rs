@@ -30,6 +30,7 @@ mod native_homes;
 mod optimize_emit;
 #[cfg(test)]
 mod parse_ir_text_tests;
+mod root_box;
 pub(crate) mod stack_checks;
 mod verify_facts_copies;
 use optimize_emit::optimize_and_emit;
@@ -73,6 +74,48 @@ pub(crate) fn statepoint_rewritten_ir(
 }
 
 #[cfg(test)]
+thread_local! {
+    /// The module as the statepoint rewrite left it, when a test asked
+    /// ([`rewritten_ir_for_tests`]).
+    static REWRITTEN: std::cell::RefCell<Option<Option<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn capture_rewritten(module: &inkwell::module::Module<'_>) {
+    REWRITTEN.with(|c| {
+        if let Some(slot) = c.borrow_mut().as_mut() {
+            *slot = Some(module.print_to_string().to_string());
+        }
+    });
+}
+
+/// Test seam: run the production pipeline (`optimize_and_emit`, native roots,
+/// `opt_flag`) over `ll_text` and return the module as the statepoint rewrite
+/// left it (root boxes lowered), before Perry's post-rewrite edits and the
+/// backend.
+#[cfg(test)]
+pub(crate) fn rewritten_ir_for_tests(
+    ll_text: &str,
+    effective_target: &str,
+    opt_flag: &str,
+) -> Result<String> {
+    global_init(&[]);
+    let context = Context::create();
+    let module = parse_ir_text(&context, ll_text, "rewritten_ir")?;
+    REWRITTEN.with(|c| *c.borrow_mut() = Some(None));
+    let emitted = optimize_and_emit_module(
+        &module,
+        effective_target,
+        &[opt_flag.to_string(), "-S".to_string()],
+        true,
+    );
+    let captured = REWRITTEN.with(|c| c.borrow_mut().take()).flatten();
+    emitted?;
+    captured.ok_or_else(|| anyhow!("the pipeline ran no statepoint rewrite"))
+}
+
+#[cfg(test)]
 pub(crate) fn statepoint_rewritten_ir_with_passes(
     ll_text: &str,
     effective_target: &str,
@@ -96,17 +139,37 @@ pub(crate) fn statepoint_rewritten_ir_with_passes(
         )
         .ok_or_else(|| anyhow!("failed to create TargetMachine for `{effective_target}`"))?;
     module.set_triple(&triple);
-    module.set_data_layout(&tm.get_target_data().get_data_layout());
+    set_gc_data_layout(&module, &tm);
     module
         .verify()
         .map_err(|e| anyhow!("LLVM verifier rejected pre-statepoint module:\n{}", e))?;
     module
         .run_passes(passes, &tm, PassBuilderOptions::create())
         .map_err(|e| anyhow!("`{passes}` failed:\n{}", e))?;
+    // As in `optimize_and_emit`: the boxes end with the rewrite.
+    // The seam is strict in every build: a box left behind is an error.
+    if passes.contains("rewrite-statepoints-for-gc") {
+        let left = root_box::lower(&module);
+        if !left.is_empty() {
+            return Err(anyhow!(
+                "root boxes left after the rewrite in: {}",
+                left.join(", ")
+            ));
+        }
+    }
     module
         .verify()
         .map_err(|e| anyhow!("LLVM verifier rejected the statepoint module:\n{}", e))?;
     Ok(module.print_to_string().to_string())
+}
+
+fn set_gc_data_layout(module: &inkwell::module::Module<'_>, tm: &TargetMachine) {
+    let layout = tm.get_target_data().get_data_layout();
+    let layout = crate::linker::gc_data_layout(&layout.as_str().to_string_lossy());
+    // Through inkwell, not `LLVMSetDataLayout`: the module caches a pointer to
+    // its layout string, which a direct C call would free under it.
+    let layout = inkwell::targets::TargetData::create(&layout).get_data_layout();
+    module.set_data_layout(&layout);
 }
 
 /// One-time process-global LLVM setup: target registration and `-mllvm`

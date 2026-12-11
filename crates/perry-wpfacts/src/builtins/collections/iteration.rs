@@ -37,6 +37,7 @@ pub(in crate::builtins) fn iterate(m: &mut Model, call: CallId, v: NodeId) -> No
                 site,
                 region: m.calls[call as usize].region,
                 fwd_of: None,
+                top_recv: false,
             },
         ) else {
             return ret;
@@ -296,6 +297,7 @@ pub(in crate::builtins) fn iterator_method(
             }
         }
         Some("take" | "drop") => {
+            implicit_args(m, call, "ToNumber", Protocol::ToPrimitive);
             let it = iter_over(m, call, members::ANY_ITERATOR, elems);
             ret_tok(m, call, it);
         }

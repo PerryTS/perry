@@ -532,12 +532,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
                 crate::fn_info!(#[realm(Array.prototype.slice)] export crate::object::global_this::array_error::array_prototype_slice_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 2,
             );
-            install_proto_method(
-                proto_obj,
-                "toString",
-                crate::fn_info!(#[realm(Array.prototype.toString)] export crate::object::global_this::array_error::array_prototype_to_string_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                0,
-            );
+            install_proto_method_alias(proto_obj, "toString", realm_array_to_string());
             if !native {
             install_noop_proto_methods(proto_obj, &[("toLocaleString", realm_noop_tolocalestring_0_metadata!(length))]);
             // A real thunk: the no-op one re-dispatched `toSpliced` by name on
@@ -1977,4 +1972,21 @@ pub(crate) fn is_native_core_method_code(code: *const u8) -> bool {
         object_prototype_dunder_proto_setter_thunk as *const u8,
     ]
     .contains(&code)
+}
+
+/// This thread realm's `Array.prototype.toString`, made on first ask: Array's
+/// birth installs it, and so does `%TypedArray%.prototype`'s build when it
+/// precedes Array's birth (they are one function object).
+pub(crate) fn realm_array_to_string() -> f64 {
+    let addr = crate::array::realm_array_to_string_addr();
+    if addr != 0 {
+        return crate::value::js_nanbox_pointer(addr as i64);
+    }
+    let closure = super::install_static::create_builtin_method(
+        "toString",
+        crate::fn_info!(#[realm(Array.prototype.toString)] export crate::object::global_this::array_error::array_prototype_to_string_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+        0,
+    );
+    crate::array::note_realm_array_to_string(closure as usize);
+    crate::value::js_nanbox_pointer(closure as i64)
 }

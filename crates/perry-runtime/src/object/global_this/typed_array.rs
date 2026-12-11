@@ -825,6 +825,19 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
     // that it captures the final `values` closure (the `%TypedArray%.prototype
     // [@@iterator] === %TypedArray%.prototype.values` identity invariant).
     install_typed_array_iterator_symbol(proto);
+    // An unborn Array's `toString` is made now, so the key is present from
+    // the first observation of the prototype; Array's birth installs the
+    // same function object.
+    if crate::array::intrinsic_prototype_addr_if_bound(
+        crate::object::BuiltinConstructorIdentity::Array,
+    ) == 0
+    {
+        super::install_static::install_proto_method_alias(
+            proto,
+            "toString",
+            super::proto_methods::realm_array_to_string(),
+        );
+    }
     install_constructor_static(
         ctor,
         "from",
@@ -899,16 +912,12 @@ pub(crate) fn typed_array_intrinsic_proto_ptr() -> *mut ObjectHeader {
 /// The original Uint8Array prototype is owned by the traced intrinsic
 /// constructor, independent of writable globalThis.Uint8Array.
 pub(crate) fn typed_array_uint8_intrinsic_prototype_value() -> f64 {
+    // Births this thread's `Uint8Array` if it is unborn (a birth that
+    // unwound is born again here): its birth, and only a birth of the
+    // thread's realm, stores the original prototype in capture 0 of
+    // `%TypedArray%`, which that birth builds first.
+    crate::array::intrinsic_prototype_addr(crate::object::BuiltinConstructorIdentity::Uint8Array);
     let (ctor, _) = ensure_typed_array_intrinsic();
-    let value = crate::closure::js_closure_get_capture_f64(ctor, 0);
-    if crate::value::JSValue::from_bits(value.to_bits()).is_pointer() {
-        return value;
-    }
-    // Populate the per-kind prototypes only when a real property walk needs
-    // them. populate stores Uint8Array's original prototype in capture 0.
-    crate::object::js_get_global_this();
-    let ctor = crate::object::TYPED_ARRAY_INTRINSIC_PTR.load(std::sync::atomic::Ordering::Relaxed)
-        as *const crate::closure::ClosureHeader;
     crate::closure::js_closure_get_capture_f64(ctor, 0)
 }
 

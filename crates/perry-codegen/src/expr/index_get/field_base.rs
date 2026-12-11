@@ -287,9 +287,11 @@ fn witness(
     let fresh = super::lower_expr(ctx, &base.read)?;
     let bits = ctx.block().bitcast_double_to_i64(&fresh);
     let handle = ctx.block().and(I64, &bits, POINTER_MASK_I64);
+    // Forwarding only: a lazy value reads as a miss (the honest answer under
+    // wrong facts) instead of being materialized by the witness.
     let live = ctx
         .block()
-        .call(I64, "js_array_live_head", &[(I64, &handle)]);
+        .call(I64, "js_array_forwarded_head", &[(I64, &handle)]);
     let held = ctx.block().load(I64, &base.base_slot);
     let same = ctx.block().icmp_eq(I64, &live, &held);
     let miss = ctx.new_block("abase.verify_miss");
@@ -322,7 +324,7 @@ fn witness(
         key_floor: call_floor.unwrap_or(base.rep.floor),
         below_length: false,
         number: base.rep.elem != FactsElemRep::Boxed,
-        receiver: super::proven_array::Receiver::Field,
+        receiver: super::proven_array::Receiver::Field(None),
         bounded: None,
         kept: None,
     };

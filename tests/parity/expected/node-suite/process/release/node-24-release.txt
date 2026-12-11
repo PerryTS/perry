@@ -1,0 +1,10 @@
+version is v24: true
+versions.node matches version: true
+major: 24
+modules: 137
+napi: 10
+v8 is a string: true
+node:process version: true
+node:process versions.node: true
+release.name: node
+userAgent: true

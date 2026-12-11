@@ -1122,6 +1122,21 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
         } else {
             trailing_attr
         };
+        // `nounwind` (the root box, `function/precise_roots.rs`): keeps the
+        // asm a `call` when a body is inlined into a `try`.
+        let trailing_attr = if let Some(rest) = trailing_attr.strip_prefix("nounwind") {
+            if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                bail!("malformed inline-asm callsite attribute `{trailing_attr}`");
+            }
+            let kind = inkwell::attributes::Attribute::get_named_enum_kind_id("nounwind");
+            site.add_attribute(
+                inkwell::attributes::AttributeLoc::Function,
+                self.ctx.create_enum_attribute(kind, 0),
+            );
+            rest.trim_start()
+        } else {
+            trailing_attr
+        };
         let mut has_gc_leaf = false;
         match trailing_attr {
             "" => {}

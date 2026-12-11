@@ -128,7 +128,7 @@ pub(super) fn optimize_and_emit(
     // triple the module text states, and the module optimizes under the
     // machine's real datalayout.
     module.set_triple(&triple);
-    module.set_data_layout(&tm.get_target_data().get_data_layout());
+    super::set_gc_data_layout(module, &tm);
     super::coff::coalesce_helpers(module, effective_target);
     // Before the statepoint rewrite hides the callees (see `cold_paths`).
     super::cold_paths::apply(module);
@@ -212,6 +212,13 @@ pub(super) fn optimize_and_emit(
                 e.to_string()
             )
         })?;
+        // The rewrite has placed every relocation; the root boxes go back to
+        // plain casts before the optimizer sees them (`root_box`). A box that
+        // is left (an `invoke`) is reported: an error in debug builds, a
+        // warning in release (`function::check_root_boxes_left`).
+        crate::function::check_root_boxes_left(&super::root_box::lower(module))?;
+        #[cfg(test)]
+        super::capture_rewritten(module);
         if let Some(stats) = stats.as_deref_mut() {
             stats.rewrite_secs = rewrite_started.elapsed().as_secs_f64();
             let (_, total, widest) = module_instruction_census(module);

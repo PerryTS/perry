@@ -145,13 +145,18 @@ const WASI_ADAPTERS: &[&str] = &[
 ///
 /// The bundle serves zlib through perry-ext-zlib and `external-zlib-pump`, as a
 /// routed native link does, so the `compression*` features an import selects
-/// are not installed: the bundle does not compile perry-stdlib's copy.
+/// are not installed: the bundle does not compile perry-stdlib's copy. Nor
+/// does it compile SQLite (`database*`): a program whose dependencies only
+/// reach `node:sqlite` on a path it never takes (undici's SQLite cache store)
+/// still links. SQLite itself stays unsupported on wasip1.
 #[cfg(any(test, feature = "target-wasi"))]
 pub fn wasi_stdlib_installs(program_features: &BTreeSet<String>) -> FeatureInstalls {
     FeatureInstalls::Selected(
         program_features
             .iter()
-            .filter(|feature| !feature.starts_with("compression"))
+            .filter(|feature| {
+                !feature.starts_with("compression") && !feature.starts_with("database")
+            })
             .cloned()
             .chain(WASI_ADAPTERS.iter().map(|f| f.to_string()))
             .collect(),
@@ -164,6 +169,32 @@ pub fn installer_callees(installs: &FeatureInstalls) -> Vec<String> {
         FeatureInstalls::Compiled => vec![INSTALL_COMPILED_SYMBOL.to_string()],
         FeatureInstalls::Selected(features) => install_symbols(features),
     }
+}
+
+/// The crypto install: the name routers of `node:crypto` and WebCrypto and
+/// the handle arms of the crypto family.
+pub const CRYPTO_INSTALL_SYMBOL: &str = "js_stdlib_install_crypto";
+
+/// [`installer_callees`] by member: a selected install whose surface the
+/// program reaches only through members it calls by name is left out, so the
+/// linker drops its dispatch.
+///
+/// - crypto: every crypto value the runtime dispatches through the install is
+///   born in perry-stdlib, and its birth installs it
+///   (perry-stdlib `crypto::install_at_birth`). The installer names it only
+///   when the program may resolve a crypto member by name at run time
+///   (`crypto_names_open`: the compiled objects arm the `node:crypto`
+///   namespace, the program reads the global `crypto`, or it can resolve a
+///   builtin by a run-time name; `link_stage/runtime_installs.rs`).
+pub fn member_installer_callees(
+    installs: &FeatureInstalls,
+    crypto_names_open: bool,
+) -> Vec<String> {
+    let mut callees = installer_callees(installs);
+    if !crypto_names_open {
+        callees.retain(|symbol| symbol != CRYPTO_INSTALL_SYMBOL);
+    }
+    callees
 }
 
 /// Installs every runtime feature the linked `libperry_runtime.a` was
@@ -407,7 +438,24 @@ fn callees_by_fact(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use std::collections::{BTreeMap, BTreeSet};
+
+    /// The crypto install is named only when a crypto member can be resolved
+    /// by name; the other selected installs stay.
+    #[test]
+    fn crypto_install_follows_the_names_fact() {
+        let installs = selected(&["crypto", "web-fetch"]);
+        let open = member_installer_callees(&installs, true);
+        assert!(open.iter().any(|s| s == CRYPTO_INSTALL_SYMBOL));
+        let closed = member_installer_callees(&installs, false);
+        assert!(!closed.iter().any(|s| s == CRYPTO_INSTALL_SYMBOL));
+        assert!(closed.iter().any(|s| s == "js_stdlib_install_web_fetch"));
+        assert_eq!(
+            member_installer_callees(&FeatureInstalls::Compiled, false),
+            vec![INSTALL_COMPILED_SYMBOL.to_string()]
+        );
+    }
 
     fn selected(features: &[&str]) -> FeatureInstalls {
         FeatureInstalls::Selected(features.iter().map(|f| f.to_string()).collect())
@@ -654,6 +702,8 @@ mod tests {
             "stream/web",
             "fs/promises",
             "readline",
+            "node:sqlite",
+            "better-sqlite3",
         ];
         for module in modules {
             let imports = BTreeSet::from([module.to_string()]);
@@ -676,7 +726,7 @@ mod tests {
 
     #[test]
     fn wasi_installs_add_the_adapters_and_skip_the_compression_features() {
-        let features: BTreeSet<String> = ["compression-gzip", "web-fetch"]
+        let features: BTreeSet<String> = ["compression-gzip", "database-sqlite", "web-fetch"]
             .iter()
             .map(|s| s.to_string())
             .collect();
@@ -684,6 +734,7 @@ mod tests {
         assert!(callees.contains(&"js_stdlib_install_external_zlib_pump".to_string()));
         assert!(callees.contains(&"js_stdlib_install_web_fetch".to_string()));
         assert!(!callees.contains(&"js_stdlib_install_compression_gzip".to_string()));
+        assert!(!callees.contains(&"js_stdlib_install_database_sqlite".to_string()));
     }
 
     #[test]

@@ -209,11 +209,11 @@ fn test_full_sweep_reclaims_dead_old_block_and_clears_page_index() {
         "dead old block reset/deallocation should lower old in-use bytes"
     );
     assert!(
-        sweep.reusable_bytes > 0 || sweep.returned_bytes > 0,
-        "dead old block should be reset for reuse or returned"
+        sweep.reusable_bytes > 0 || sweep.pooled_bytes > 0 || sweep.returned_bytes > 0,
+        "dead old block should be reset for reuse, pooled or returned"
     );
     assert!(
-        summary.reusable_bytes > 0 || summary.returned_bytes > 0,
+        summary.reusable_bytes > 0 || summary.pooled_bytes > 0 || summary.returned_bytes > 0,
         "old-page summary should expose current-cycle reclaim telemetry"
     );
     assert_eq!(

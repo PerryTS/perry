@@ -1387,6 +1387,14 @@ pub(super) fn ns_statics(ns: BuiltinNs) -> NsStatics {
         BuiltinNs::WeakMap | BuiltinNs::WeakSet => {
             (NsProto::Function, Some(&[("prototype", Mem::Proto)]))
         }
+        BuiltinNs::Iterator => (
+            NsProto::Function,
+            Some(&[
+                ("prototype", Mem::Proto),
+                ("from", Mem::Fn),
+                ("concat", Mem::Fn),
+            ]),
+        ),
         // `console` is one native namespace object (native_module.rs
         // `js_create_native_module_namespace`), its one birth declared by
         // the realm: its own keys and [[Prototype]] are that declaration.
@@ -1578,7 +1586,6 @@ const TTY_WRITE_OWN: &[(&str, Mem)] = &[
     ("removeListener", FN),
     ("rows", N),
     ("writable", Mem::Prim(prim::BOOL)),
-    ("write", FN),
     ("writableHighWaterMark", N),
     ("writableLength", N),
     ("writableNeedDrain", Mem::Prim(prim::BOOL)),
@@ -1588,6 +1595,10 @@ const TTY_WRITE_OWN: &[(&str, Mem)] = &[
 /// the class prototype the realm declares as `node:tty.WriteStream.prototype`,
 /// extending `node:net.Socket.prototype`).
 pub(super) const TTY_WRITE_PROTO: &str = "node:tty.WriteStream.prototype";
+
+/// The [[Prototype]] of the non-TTY layout (`process_stdio_prototype_bits`),
+/// which holds `write` and extends `node:stream.Writable.prototype`.
+pub(super) const STDIO_PROTO: &str = "process.stdio.<prototype>";
 
 /// What one layout of a stdio write stream holds under a key.
 #[derive(Clone, Copy)]
@@ -1626,8 +1637,9 @@ fn realm_layout_find(start: &str, name: &str) -> StdioHas {
 /// STDOUT-CHAIN: `process.stdout` / `process.stderr` is one of the two
 /// objects `build_stream_object_with_write` makes, chosen at run time by
 /// `tty::is_tty_fd`: the realm's `process.stdout` / `process.stderr` birth
-/// (its declared own keys, `Object.prototype`), or the TTY layout
-/// (`TTY_WRITE_OWN` on `TTY_WRITE_PROTO`'s declared chain). The realm name
+/// (its declared own keys, on `process.stdio.<prototype>`'s chain, which
+/// holds `write`), or the TTY layout (`TTY_WRITE_OWN` on `TTY_WRITE_PROTO`'s
+/// declared chain, which holds `write` too). The realm name
 /// of the plain birth and what each layout holds under `name`; `None`: not a
 /// stdio write stream, or the rule is off.
 pub(super) fn stdio_layouts(ns: BuiltinNs, name: &str) -> Option<(&'static str, [StdioHas; 2])> {
@@ -1663,6 +1675,15 @@ fn stdio_member(ns: BuiltinNs, name: &str) -> Option<Option<Option<Mem>>> {
         }
         (StdioHas::Realm(p, _), StdioHas::Realm(q, _)) if std::ptr::eq(p, q) => {
             realm_mem(p).map(Some)
+        }
+        // `write`: one native stub (`process_stream_write_stub`) on each
+        // layout's own prototype, so both read the same function.
+        (StdioHas::Realm(p, _), StdioHas::Realm(q, _))
+            if name == "write"
+                && realm_mem(p) == Some(Mem::Fn)
+                && realm_mem(q) == Some(Mem::Fn) =>
+        {
+            Some(Some(Mem::Fn))
         }
         _ => None,
     })

@@ -105,6 +105,7 @@ pub(super) struct ImportRoutes {
     /// Imported functions with a real `...rest` AND a synthesized `arguments`
     /// slot: the cross-module call bundles both arrays.
     pub(super) imported_rest_and_arguments: HashSet<String>,
+    pub(super) imported_receivers: HashMap<String, perry_codegen::ExportReceiver>,
     pub(super) imported_vars: HashSet<String>,
 }
 

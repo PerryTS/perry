@@ -8,6 +8,15 @@ const MIB: usize = 1024 * 1024;
 /// 4 MiB buffers it takes to fill one large-birth band (32 MiB floor).
 const BURST_BUFFERS: usize = 9;
 
+/// TRIGFULL1 v2 (R-ARM-OWNS rows 1-3): the precise safepoint opens the budgeted
+/// full instead of running a synchronous one; it pays its burst when it
+/// completes (its limit, or its slices). Complete it.
+fn finish_open_full() {
+    if policy::gc_budgeted_cycle_active() {
+        assert_eq!(complete_budgeted_gc_cycle().status, JS_GC_STEP_STATUS_COMPLETED);
+    }
+}
+
 #[test]
 fn nursery_garbage_cannot_reset_mature_reclaim_backoff() {
     let _isolation = GcTestIsolationGuard::new();
@@ -18,7 +27,7 @@ fn nursery_garbage_cannot_reset_mature_reclaim_backoff() {
     let frame = js_shadow_frame_push(1);
     let keep = crate::buffer::js_buffer_alloc((17 * MIB) as i32, 37);
     js_shadow_slot_set(0, crate::value::JSValue::pointer(keep.cast()).bits());
-    finish_full(17 * MIB, 4 * MIB, None);
+    finish_full(17 * MIB, 4 * MIB, None, 0);
     let freed_before = GC_STATS.with(|stats| stats.borrow().total_freed_bytes);
     let nursery_window = policy::GcSuppressScope::new();
     for _ in 0..(64 * MIB / (GC_HEADER_SIZE + 128)) {
@@ -59,7 +68,7 @@ fn an_owed_boundary_full_does_not_start_a_redundant_budgeted_minor() {
     let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
     let _moving = policy::force_moving_gc_pacing();
     let thresholds = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    finish_full(0, 4 * MIB, None);
+    finish_full(0, 4 * MIB, None, 0);
     let frame = js_shadow_frame_push(2);
     js_shadow_slot_set(0, ptr_bits(young_leaf()));
     let keep = crate::buffer::js_buffer_alloc(MIB as i32, 37);
@@ -71,10 +80,12 @@ fn an_owed_boundary_full_does_not_start_a_redundant_budgeted_minor() {
     let before = GC_STATS.with(|stats| stats.borrow().collection_count);
     let old_before = crate::arena::old_gen_in_use_bytes();
     crate::promise::js_promise_run_microtasks_event_loop();
+    finish_open_full();
     assert_eq!(
         GC_STATS.with(|stats| stats.borrow().collection_count) - before,
         1,
-        "an owed full must not first pay for a nursery-only trace"
+        "an owed full must not first pay for a nursery-only trace: the burst arm is at its \
+         threshold (H = 0), so the safepoint runs the synchronous full"
     );
     assert!(!policy::gc_budgeted_cycle_active());
     assert!(crate::arena::old_gen_in_use_bytes() < old_before - 16 * MIB);
@@ -94,7 +105,7 @@ fn a_parked_budgeted_minor_cannot_block_a_dead_large_buffer_burst() {
     let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
     let _moving = policy::force_moving_gc_pacing();
     let thresholds = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    finish_full(0, 4 * MIB, None);
+    finish_full(0, 4 * MIB, None, 0);
     // The old-reclaim growth band is a separate 32 MiB trigger. This fixture
     // is about the byte pacer, so keep that one from picking a full first.
     policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(usize::MAX / 4));
@@ -120,6 +131,7 @@ fn a_parked_budgeted_minor_cannot_block_a_dead_large_buffer_burst() {
         "a parking heap must finish the cycle that blocks its owed reclaim"
     );
     assert!(gc_safepoint_moving_minor());
+    finish_open_full();
     assert!(crate::arena::old_gen_in_use_bytes() < old_before - 16 * MIB);
     let keep = crate::value::JSValue::from_bits(js_shadow_slot_get(1))
         .as_pointer::<crate::buffer::BufferHeader>();
@@ -137,7 +149,7 @@ fn a_budgeted_full_pays_only_the_burst_present_at_its_boundary_start() {
     let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
     let _moving = policy::force_moving_gc_pacing();
     let _thresholds = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    finish_full(0, 4 * MIB, None);
+    finish_full(0, 4 * MIB, None, 0);
     for _ in 0..BURST_BUFFERS {
         crate::buffer::js_buffer_alloc((4 * MIB) as i32, 1);
     }
@@ -151,23 +163,23 @@ fn a_budgeted_full_pays_only_the_burst_present_at_its_boundary_start() {
         );
         assert_eq!(result.collection_kind, GcCollectionKind::Full.ffi_code());
     }
-    // These births are marked live by the active full, even though they have
-    // no roots by its completion. Its earlier snapshot cannot pay this burst.
+    // These births pass the burst arm's goal (it opened at its threshold,
+    // H = 0): the full ends as the `by=limit` drain at the first of them, which
+    // is marked live by it. Its earlier snapshot cannot pay this burst.
+    let drains = policy::budgeted_test::LIMIT_DRAINS.with(std::cell::Cell::get);
     for _ in 0..BURST_BUFFERS {
         crate::buffer::js_buffer_alloc((4 * MIB) as i32, 2);
     }
-    {
-        let _boundary = allocation_pacing::BurstBoundaryGuard::enter();
-        assert_eq!(
-            complete_budgeted_gc_cycle().status,
-            JS_GC_STEP_STATUS_COMPLETED
-        );
-    }
-    assert_eq!(test_debt(), (0, 0));
+    assert_eq!(
+        policy::budgeted_test::LIMIT_DRAINS.with(std::cell::Cell::get),
+        drains + 1,
+        "births past the goal end the full as one limit drain"
+    );
+    assert!(!policy::gc_budgeted_cycle_active());
     let old_before = crate::arena::old_gen_in_use_bytes();
     assert!(
         old_before >= BURST_BUFFERS * 4 * MIB,
-        "allocate-black births must survive this cycle"
+        "the drained full's births are still resident"
     );
     assert!(
         due(old_before, true),
@@ -176,6 +188,7 @@ fn a_budgeted_full_pays_only_the_burst_present_at_its_boundary_start() {
     let _boundary = allocation_pacing::BurstBoundaryGuard::enter();
     burst_boundary();
     assert!(gc_safepoint_moving_minor());
+    finish_open_full();
     assert!(crate::arena::old_gen_in_use_bytes() < old_before - 16 * MIB);
     assert!(
         !due(8 * MIB, true),
@@ -189,7 +202,7 @@ fn mutator_windows_in_a_budgeted_minor_still_count_allocation() {
     // This fixture measures old-arena debt and holes, so keep its byte payloads there.
     let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
     let _thresholds = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    finish_full(0, 4 * MIB, None);
+    finish_full(0, 4 * MIB, None, 0);
     let before = test_debt().0;
     // Model the cycle-wide reentrancy flag while no collector step runs.
     let previous =
@@ -210,7 +223,7 @@ fn large_buffer_burst_reclaims_at_a_precise_boundary_and_keeps_roots() {
     let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
     let _moving = policy::force_moving_gc_pacing();
     let _thresholds = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    finish_full(0, 4 * MIB, None);
+    finish_full(0, 4 * MIB, None, 0);
     let frame = js_shadow_frame_push(1);
     let keep = crate::buffer::js_buffer_alloc(MIB as i32, 37);
     js_shadow_slot_set(0, crate::value::JSValue::pointer(keep as *mut u8).bits());
@@ -231,6 +244,7 @@ fn large_buffer_burst_reclaims_at_a_precise_boundary_and_keeps_roots() {
     let _boundary = allocation_pacing::BurstBoundaryGuard::enter();
     burst_boundary();
     assert!(gc_safepoint_moving_minor());
+    finish_open_full();
     assert!(crate::arena::old_gen_in_use_bytes() < old_before - 16 * MIB);
     let keep = crate::value::JSValue::from_bits(js_shadow_slot_get(0))
         .as_pointer::<crate::buffer::BufferHeader>();
@@ -256,7 +270,7 @@ fn minors_preserve_allocation_debt_and_collector_copies_do_not_add_to_it() {
     // This fixture measures old-arena debt and holes, so keep its byte payloads there.
     let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
     let _thresholds = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    finish_full(0, 4 * MIB, None);
+    finish_full(0, 4 * MIB, None, 0);
     crate::buffer::js_buffer_alloc(2 * MIB as i32, 1);
     let before = test_debt();
     gc_collect_minor();
@@ -272,7 +286,7 @@ fn malloc_growth_and_external_releases_keep_byte_pressure() {
     // This fixture measures old-arena debt and holes, so keep its byte payloads there.
     let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
     let _thresholds = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    finish_full(0, 4 * MIB, None);
+    finish_full(0, 4 * MIB, None, 0);
     let p = gc_malloc(MIB, GC_TYPE_BUFFER);
     let allocated = test_debt().0;
     let p = gc_realloc(p, 3 * MIB);
@@ -298,7 +312,7 @@ fn process_pressure_combines_heaps_and_thread_exit_removes_their_debt() {
     let _isolation = GcTestIsolationGuard::new();
     // This fixture measures old-arena debt and holes, so keep its byte payloads there.
     let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
-    finish_full(0, 4 * MIB, None);
+    finish_full(0, 4 * MIB, None, 0);
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let (exit_tx, exit_rx) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
@@ -328,7 +342,7 @@ fn generated_bumps_and_runtime_bumps_are_counted_once() {
     // This fixture measures old-arena debt and holes, so keep its byte payloads there.
     let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
     let _thresholds = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    finish_full(0, 4 * MIB, None);
+    finish_full(0, 4 * MIB, None, 0);
     let before = test_debt().0;
     crate::arena::arena_alloc_gc(64, 8, GC_TYPE_BUFFER);
     assert_eq!(test_debt().0, before + GC_HEADER_SIZE + 64);
@@ -367,7 +381,7 @@ fn old_hole_reuse_counts_bytes_even_when_the_bump_pointer_stands_still() {
     // This fixture measures old-arena debt and holes, so keep its byte payloads there.
     let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
     let _thresholds = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    finish_full(0, 4 * MIB, None);
+    finish_full(0, 4 * MIB, None, 0);
     crate::buffer::js_buffer_alloc((MIB / 2) as i32, 3);
     let keep = crate::arena::arena_alloc_gc_old_born_tenured(8, 8, GC_TYPE_BUFFER);
     unsafe {
@@ -394,7 +408,7 @@ fn a_mid_task_full_does_not_erase_the_later_dead_buffer_opportunity() {
     let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
     let _moving = policy::force_moving_gc_pacing();
     let _thresholds = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    finish_full(0, 4 * MIB, None);
+    finish_full(0, 4 * MIB, None, 0);
     let frame = js_shadow_frame_push(BURST_BUFFERS as u32);
     for slot in 0..BURST_BUFFERS as u32 {
         let buffer = crate::buffer::js_buffer_alloc((4 * MIB) as i32, slot as i32);
@@ -410,6 +424,7 @@ fn a_mid_task_full_does_not_erase_the_later_dead_buffer_opportunity() {
     let _boundary = allocation_pacing::BurstBoundaryGuard::enter();
     burst_boundary();
     assert!(gc_safepoint_moving_minor());
+    finish_open_full();
     assert!(crate::arena::old_gen_in_use_bytes() < old_before - 16 * MIB);
     assert!(
         !due(8 * MIB, true),
@@ -492,7 +507,7 @@ fn malloc_heap_growth_can_request_full_without_old_arena_growth() {
     let _isolation = GcTestIsolationGuard::new();
     let _thresholds = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     activate_malloc_registry_for_tests();
-    finish_full(0, 4 * MIB, None);
+    finish_full(0, 4 * MIB, None, 0);
     let old = policy::old_gen_reclaimable_pressure_bytes();
     // Registered malloc objects are nongenerational, so their growth is
     // mature pressure even when the old arena itself has not grown.
@@ -517,7 +532,7 @@ fn completed_native_input_preserves_its_result_while_draining_owed_collection() 
         let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
         let _moving = policy::force_moving_gc_pacing();
         let thresholds = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        finish_full(0, 4 * MIB, None);
+        finish_full(0, 4 * MIB, None, 0);
         policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(usize::MAX / 4));
         let frame = js_shadow_frame_push(2);
         js_shadow_slot_set(0, ptr_bits(young_leaf()));
@@ -550,6 +565,7 @@ fn completed_native_input_preserves_its_result_while_draining_owed_collection() 
             "completed bulk debt must arm the caller's existing precise loop poll"
         );
         assert!(gc_safepoint_moving_minor());
+        finish_open_full();
         unsafe {
             result.with_string_bytes(|bytes| assert_eq!(bytes, expected.as_bytes()));
         }
@@ -566,7 +582,7 @@ fn native_input_bulk_debt_does_not_arm_a_disabled_loop_poll() {
     let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
     let _off = policy::force_alloc_point_minor_pacing();
     let _thresholds = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    finish_full(0, 4 * MIB, None);
+    finish_full(0, 4 * MIB, None, 0);
     policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(usize::MAX / 4));
     for _ in 0..BURST_BUFFERS {
         crate::buffer::js_buffer_alloc((4 * MIB) as i32, 13);
@@ -599,7 +615,7 @@ fn a_retaining_heap_scales_the_byte_pacing_full_by_the_growth_multiplier() {
     let frame = js_shadow_frame_push(1);
     let keep = crate::buffer::js_buffer_alloc((40 * MIB) as i32, 37);
     js_shadow_slot_set(0, crate::value::JSValue::pointer(keep.cast()).bits());
-    finish_full(40 * MIB, 0, None);
+    finish_full(40 * MIB, 0, None, 0);
     let live = crate::arena::old_gen_in_use_bytes();
     assert!(live >= 40 * MIB);
     // Enough allocation debt for every published-bytes band below.
@@ -637,7 +653,7 @@ fn a_full_outside_a_boundary_keeps_only_live_large_burst_debt() {
     let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
     let _moving = policy::force_moving_gc_pacing();
     let _thresholds = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    finish_full(0, 4 * MIB, None);
+    finish_full(0, 4 * MIB, None, 0);
     let frame = js_shadow_frame_push(1);
     let keep = crate::buffer::js_buffer_alloc((4 * MIB) as i32, 37);
     js_shadow_slot_set(0, crate::value::JSValue::pointer(keep.cast()).bits());

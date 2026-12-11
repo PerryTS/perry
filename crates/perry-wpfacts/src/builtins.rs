@@ -63,7 +63,8 @@ pub use call_effects::dynamic_code::{
     async_hook_may_run, async_resource, interpreted_code_runs, set_dyn_eval,
 };
 pub(crate) use call_effects::dynamic_code::{
-    dynamic_function, function_ctor_runs_code, indirect_eval,
+    drain_ns_pair_replay, dynamic_function, function_ctor_runs_code, indirect_eval,
+    interp_replaced_pair_call,
 };
 pub(crate) use call_effects::host_events::{
     host_report_readers, is_worker_constructor, worker_construct, worker_filename, worker_host,
@@ -91,7 +92,7 @@ pub(crate) use collections::name_fold_own;
 use collections::{array_method, array_method_on, bobj_method, function_method, iterate};
 pub(crate) use collections::{WK_ASYNC_ITERATOR, WK_ITERATOR, WK_PREFIX};
 pub use constructors::{construct_named, new_builtin_ns};
-pub(crate) use constructors::{construct_realm, realm_global_constructor};
+pub(crate) use constructors::{construct_realm, realm_global_constructor, super_collection_adder};
 pub(crate) use effects::strkey_set;
 pub(crate) use effects::{
     construct_layout, declared_initializer, declared_member, declared_member_receiver,
@@ -224,7 +225,10 @@ pub use undeclared::{
 
 /// The template kind of an array iterator (`%ArrayIteratorPrototype%`).
 pub(crate) const ARRAY_ITERATOR_KIND: &str = members::ARRAY_ITERATOR;
-pub(crate) use gen_members::{is_protocol_identity, protocol_call, protocol_call_undefined_this};
+pub(crate) use gen_members::{
+    is_iterator_helper_or_self, is_protocol_identity, iterator_helper_call, protocol_call,
+    protocol_call_undefined_this,
+};
 
 /// Is `identity` the realm member of a generator's protocol or a
 /// CreateAsyncFromSyncIterator wrapper's own closure, read as a value

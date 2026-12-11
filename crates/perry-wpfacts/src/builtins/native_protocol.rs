@@ -283,14 +283,15 @@ fn error_family_parent(name: &str) -> bool {
 /// acts on its arguments only per the constructor's contract (ECMA-262
 /// 20.5.1.1 Error / 20.5.6.1.1 NativeError, 20.5.8.1 InstallErrorCause; the
 /// runtime's `js_error_subclass_default_init_with_options`, `message` =
-/// `js_jsvalue_to_string(arg0)`, and `js_error_apply_cause_to_object`, a
-/// [[Get]] of `cause` on a pointer `arg1` whose result, when not undefined,
-/// is the instance's own `cause`):
+/// `js_jsvalue_to_string(arg0)`, and `js_error_apply_cause_to_object`:
+/// on an object `arg1`, HasProperty of `cause`, then, when present, a
+/// [[Get]] of it whose result is the instance's own `cause`):
 /// - `message`: ToString (Protocol::ToPrimitive: a program `toString`,
 ///   `valueOf` or `@@toPrimitive` runs with `this` = the message, nothing
 ///   else of it is read or called);
-/// - `options`: one [[Get]] of `cause` (an accessor or a Proxy `get` trap
-///   runs), stored on the instance under `cause`;
+/// - `options`: HasProperty of `cause` (a Proxy `has` trap runs), then one
+///   [[Get]] of it (an accessor or a Proxy `get` trap runs), stored on the
+///   instance under `cause`;
 /// - later arguments: never read.
 /// A call the spread view did not reach (`reach_spread_args` off) still
 /// holds its spread arrays: each element may stand at either position.
@@ -332,6 +333,14 @@ fn error_parent_args(m: &mut Model, call: CallId, inst: Tok, site: SiteId) {
     let ca = m.atom("cause");
     let cause = m.node_l("error-cause");
     for &o in &options {
+        m.cons(
+            o,
+            Cons::HasProp {
+                key: Key::Named(ca),
+                idx: NO_NODE,
+                dst: NO_NODE,
+            },
+        );
         m.cons(
             o,
             Cons::Load {
@@ -1231,7 +1240,7 @@ pub fn note_native_data_write(
 /// write (`settle_native_given`) ask this before they report a change;
 /// without it each pass of the fixpoint found the same write new again.
 fn write_covered(m: &Model, t: Tok, k: Option<Atom>, accessor: bool, value: WriteValue) -> bool {
-    if t == TOP && !m.foreign_code() {
+    if (t == TOP && !m.foreign_code()) || !records_native_writes(m, t) {
         return true;
     }
     let covers = |x: &crate::model::NativeWrite| {
@@ -1249,6 +1258,16 @@ fn write_covered(m: &Model, t: Tok, k: Option<Atom>, accessor: bool, value: Writ
         .any(|w| m.native_writes.get(w).is_some_and(covers))
 }
 
+/// Only ⊤ and the built-in prototypes and objects keep a `native_writes`
+/// entry; a write onto any other token records nothing, so it is covered.
+fn records_native_writes(m: &Model, t: Tok) -> bool {
+    t == TOP
+        || matches!(
+            m.toks[t as usize],
+            TokKind::ObjectProto | TokKind::NativeProto(..) | TokKind::Builtin(_)
+        )
+}
+
 fn note_write(
     m: &mut Model,
     t: Tok,
@@ -1264,12 +1283,7 @@ fn note_write(
     if t == TOP && !m.foreign_code() {
         return;
     }
-    if t != TOP
-        && !matches!(
-            m.toks[t as usize],
-            TokKind::ObjectProto | TokKind::NativeProto(..) | TokKind::Builtin(_)
-        )
-    {
+    if !records_native_writes(m, t) {
         return;
     }
     let star = m.atom(crate::STAR_KEY);

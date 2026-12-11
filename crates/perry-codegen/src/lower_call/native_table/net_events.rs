@@ -106,7 +106,7 @@ pub(super) const NET_EVENTS_ROWS: &[NativeModSig] = &[
         method: "isIP",
         class_filter: None,
         runtime: "js_net_is_ip",
-        args: &[NA_JSV],
+        args: &[NA_F64],
         ret: NR_F64,
     },
     NativeModSig {
@@ -115,7 +115,7 @@ pub(super) const NET_EVENTS_ROWS: &[NativeModSig] = &[
         method: "isIPv4",
         class_filter: None,
         runtime: "js_net_is_ipv4",
-        args: &[NA_JSV],
+        args: &[NA_F64],
         ret: NR_F64,
     },
     NativeModSig {
@@ -124,7 +124,7 @@ pub(super) const NET_EVENTS_ROWS: &[NativeModSig] = &[
         method: "isIPv6",
         class_filter: None,
         runtime: "js_net_is_ipv6",
-        args: &[NA_JSV],
+        args: &[NA_F64],
         ret: NR_F64,
     },
     NativeModSig {

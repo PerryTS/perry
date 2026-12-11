@@ -1,0 +1,1 @@
+- moving-GC tests compile the evacuation verifier in through one test helper (forced or scheduled), and fail when no verified evacuation happened (#16439).

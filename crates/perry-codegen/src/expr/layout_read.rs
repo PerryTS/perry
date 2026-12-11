@@ -1038,14 +1038,18 @@ pub(crate) fn begin_store(
         blk.cond_br(&any, &after_lane, &miss_label);
     }
 
-    // `ObjectHeader.meta` is the header's last word.
+    // `ObjectHeader.meta` is the header's last word: a pointer, @8 on LP64
+    // and @12 on ILP32 (after the slot-alignment pad).
     if let Some(meta_idx) = meta_idx {
+        let meta_at = crate::target_layout::object_meta_slot_offset_bytes(
+            ctx.target_triple,
+            ctx.program_layouts.form(),
+        ) as i64;
         ctx.current_block = meta_idx;
         let blk = ctx.block();
-        let meta_ptr =
-            crate::expr::receiver_range::emit_field_ptr(blk, &biased, (header - 8) as i64);
-        let meta = blk.load(I64, &meta_ptr);
-        let plain = blk.icmp_eq(I64, &meta, "0");
+        let meta_ptr = crate::expr::receiver_range::emit_field_ptr(blk, &biased, meta_at);
+        let meta = blk.load(PTR, &meta_ptr);
+        let plain = blk.icmp_eq(PTR, &meta, "null");
         // An object with a metadata record stays on the arm when the record
         // only carries an overflow table of plain writable data entries: a
         // table, no state flag (prototype role, exotic receiver, native
@@ -1070,8 +1074,7 @@ pub(crate) fn begin_store(
         // store to an object with no record one instruction more.
         ctx.current_block = table_idx;
         let blk = ctx.block();
-        let meta_again = blk.load_volatile(I64, &meta_ptr);
-        let meta_base = blk.inttoptr(I64, &meta_again);
+        let meta_base = blk.load_volatile(PTR, &meta_ptr);
         let table_ptr = blk.gep(
             I8,
             &meta_base,
@@ -1727,22 +1730,31 @@ pub(crate) fn begin_family_init_store(
     ctx.current_block = hit_idx;
     let handle = crate::expr::receiver_range::emit_handle(ctx.block(), &recv.biased);
     // R-FIELD-HOLE: a from-birth field definition overwrites its birth hole.
-    let (stem, store) = if arm.from_birth {
-        ("l2b", crate::expr::SlotStore::Init)
+    if arm.from_birth {
+        crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
+            ctx,
+            &handle,
+            &slot_ptr,
+            value_double,
+            value_bits,
+            "l2b",
+            value_is_scalar,
+            Some(&miss_label),
+            crate::expr::SlotStore::Init,
+        );
     } else {
-        ("l2i", crate::expr::SlotStore::Overwrite)
-    };
-    crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
-        ctx,
-        &handle,
-        &slot_ptr,
-        value_double,
-        value_bits,
-        stem,
-        value_is_scalar,
-        Some(&miss_label),
-        store,
-    );
+        crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
+            ctx,
+            &handle,
+            &slot_ptr,
+            value_double,
+            value_bits,
+            "l2i",
+            value_is_scalar,
+            Some(&miss_label),
+            crate::expr::SlotStore::Overwrite,
+        );
+    }
     // GC_STORE_AUDIT(BARRIERED): the bookkeeping above classified the stored
     // bits exactly as the store site's hit does, before the store.
     ctx.block().store(DOUBLE, value_double, &slot_ptr);

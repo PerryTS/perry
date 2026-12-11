@@ -172,6 +172,9 @@ mod oracle {
 }
 
 pub(super) fn collect() {
+    // R-LIMIT-COUNTS-PROMOTION: the open full's limit, asked with what this
+    // service can promote, before anything below holds the collector.
+    super::minor_in_cycle::ask_limit_before_minor();
     // Must precede the root scan, and runs while allocation is still legal.
     super::roots::ensure_stack_maps_built();
     let _in_alloc = InAlloc(GC_FLAGS.with(|flags| {
@@ -179,6 +182,11 @@ pub(super) fn collect() {
         flags.set(previous | GC_FLAG_IN_ALLOC);
         previous & GC_FLAG_IN_ALLOC
     }));
+    // R-MINOR-IN-CYCLE (TRIGFULL1): inside an open budgeted full the young
+    // leaves read live through the full's young TAMS; the service judges them
+    // by its own verdict, and a leaf it promotes is live for the full. Dropped
+    // last, after the retirement below.
+    let _open_full = super::minor_in_cycle::enter_without_malloc_sweep();
     let _step = super::allocation_pacing::CollectorStepGuard::enter();
     let _change =
         super::heap_generation::HeapChange::begin(super::heap_generation::HeapChangeKind::Sweep);

@@ -32,6 +32,7 @@ NEGATIVES = {
     "hello": None,
     "without_math": ["global_math"],
     "without_regex": ["regex_engine", "regex_unicode"],
+    "stdlib_without_regex_unicode": ["regex_unicode"],
     "without_node_stream": ["node_stream"],
     "named_fs_callee": ["node_stream"],
     "named_fs_value": ["node_stream"],

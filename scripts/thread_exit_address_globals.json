@@ -2675,34 +2675,7 @@
   {
    "file": "crates/perry-runtime/src/os_process_streams.rs",
    "names": [
-    "STDIN_DATA_ONCE"
-   ],
-   "verdict": "thread_exit_invalidated",
-   "why": "Process-global list of raw stdin closure addresses filled by process.stdin.on/once from any thread; the dead thread's closures are dropped at thread exit so the pump never calls them.",
-   "hook": "release_stdin_listeners_in_freed_ranges"
-  },
-  {
-   "file": "crates/perry-runtime/src/os_process_streams.rs",
-   "names": [
-    "STDIN_READABLE_ONCE"
-   ],
-   "verdict": "thread_exit_invalidated",
-   "why": "Process-global list of raw stdin closure addresses filled by process.stdin.on/once from any thread; the dead thread's closures are dropped at thread exit so the pump never calls them.",
-   "hook": "release_stdin_listeners_in_freed_ranges"
-  },
-  {
-   "file": "crates/perry-runtime/src/os_process_streams.rs",
-   "names": [
     "STDIN_END_LISTENERS"
-   ],
-   "verdict": "thread_exit_invalidated",
-   "why": "Process-global list of raw stdin closure addresses filled by process.stdin.on/once from any thread; the dead thread's closures are dropped at thread exit so the pump never calls them.",
-   "hook": "release_stdin_listeners_in_freed_ranges"
-  },
-  {
-   "file": "crates/perry-runtime/src/os_process_streams.rs",
-   "names": [
-    "STDIN_END_ONCE"
    ],
    "verdict": "thread_exit_invalidated",
    "why": "Process-global list of raw stdin closure addresses filled by process.stdin.on/once from any thread; the dead thread's closures are dropped at thread exit so the pump never calls them.",
@@ -4131,7 +4104,8 @@
     "NUMBERS",
     "UNITS",
     "DATE_FIELDS",
-    "DISPLAY_NAMES"
+    "DISPLAY_NAMES",
+    "INTERVALS"
    ],
    "verdict": "no_heap_address",
    "why": "Immutable CLDR tables: each Table wraps a &'static str and a &'static [u8] of offsets into data compiled into the binary. Never a JsValue or arena address."

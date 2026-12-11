@@ -224,6 +224,7 @@ impl Model {
                     && !self.settle_realm_set()
                     && !self.settle_record_entry()
                     && !self.settle_spread_other()
+                    && !self.settle_args_copies()
                     && !self.settle_argument_projections()
                     && !self.settle_bound_literals()
                     && !self.settle_not_error()

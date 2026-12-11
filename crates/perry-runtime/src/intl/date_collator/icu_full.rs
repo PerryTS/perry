@@ -8,7 +8,7 @@
 use super::*;
 
 /// The resolved hour cycle for a format with an hour field.
-#[cfg(feature = "intl-full-data")]
+#[cfg(feature = "intl-datetime")]
 pub(super) fn resolved_hour_cycle(
     locale: &str,
     hour12: Option<bool>,
@@ -19,7 +19,7 @@ pub(super) fn resolved_hour_cycle(
     ))
 }
 
-#[cfg(not(feature = "intl-full-data"))]
+#[cfg(not(feature = "intl-datetime"))]
 pub(super) fn resolved_hour_cycle(
     _locale: &str,
     _hour12: Option<bool>,

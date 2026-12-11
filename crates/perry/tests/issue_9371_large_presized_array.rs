@@ -7,6 +7,9 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
@@ -83,6 +86,7 @@ console.log(huge.length, huge[0], huge[1] === undefined, huge[16], huge[10000000
 
     let compile = Command::new(perry_bin())
         .current_dir(dir.path())
+        .envs(gc_verify::COMPILE_ENV)
         .arg("compile")
         .arg(&entry)
         .arg("-o")
@@ -111,7 +115,7 @@ console.log(huge.length, huge[0], huge[1] === undefined, huge[16], huge[10000000
         if moving_gc {
             command
                 .env("PERRY_GC_FORCE_EVACUATE", "1")
-                .env("PERRY_GC_VERIFY_EVACUATION", "1");
+                .envs(gc_verify::RUN_ENV);
         }
         let run = run_with_timeout(command);
         assert!(
@@ -122,5 +126,8 @@ console.log(huge.length, huge[0], huge[1] === undefined, huge[16], huge[10000000
             String::from_utf8_lossy(&run.stderr)
         );
         assert_eq!(String::from_utf8_lossy(&run.stdout), expected);
+        if moving_gc {
+            gc_verify::assert_output_verified(&run, "moving gc");
+        }
     }
 }

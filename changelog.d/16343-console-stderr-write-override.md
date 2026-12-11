@@ -1,0 +1,1 @@
+`console.error`, `console.warn`, `console.assert` and the console warnings now write through `process.stderr.write` when a program has replaced it, as `console.log` does through `process.stdout.write`. Both replacements are called as Node's console calls them: `write(line, errorHandler)`, with `errorHandler` a function of length 1.

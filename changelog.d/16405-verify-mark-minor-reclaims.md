@@ -1,0 +1,1 @@
+- gc: the copying minor's mark verifier (PERRY_GC_VERIFY_MARK) checks only children the minor reclaims, so surviving young-to-old edges no longer print false "marked->UNMARKED" lines (#16405)

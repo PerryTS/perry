@@ -439,17 +439,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         Expr::ObjectRest {
             object,
             exclude_keys,
+            computed_keys,
         } => {
-            // `exclude_keys` is ALWAYS statically-named property strings —
-            // never a computed key. The HIR lowering that populates this
-            // field (`destructuring/pattern_binding.rs`'s `Pat::Object`
-            // arm) only ever pushes `PropName::Ident`/`Str`/`Num` onto
-            // `static_keys`; a `{ [k]: v, ...rest }` computed key goes
-            // through a completely separate path (`computed_key_temps` +
-            // a `delete` on the already-built rest object, #6153) that
-            // never touches this field. So every element built below is
-            // guaranteed to be a literal `Expr::String`, not merely
-            // "usually" one.
+            // `exclude_keys` holds the statically named keys, each built as a
+            // literal `Expr::String`. `computed_keys` holds a `{ [k]: v, ...rest }`
+            // pattern's computed keys, each a local already holding its
+            // property key (string or symbol), which `js_object_rest` matches.
             //
             // Build the excluded-key array FIRST, the same way a literal
             // array of the same keys (`[k1, k2, ...]`) is already built:
@@ -473,6 +468,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let key_exprs: Vec<Expr> = exclude_keys
                 .iter()
                 .map(|k| Expr::String(k.clone()))
+                .chain(computed_keys.iter().cloned())
                 .collect();
             let keys_arr_boxed = lower_array_literal(ctx, &key_exprs)?;
             // #11789 sweep: the excluded-keys array is held across the

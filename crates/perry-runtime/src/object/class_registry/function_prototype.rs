@@ -134,10 +134,16 @@ pub extern "C" fn js_function_prototype_value_for_read(func_value: f64) -> f64 {
     if crate::closure::closure_is_key_deleted(closure_addr, "prototype") {
         return undef;
     }
+    // The Get can run a kind-prototype getter, or build the kind intrinsic, and
+    // collect: retain the function across it and reload it for the fallbacks.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let function = scope.root_nanbox_f64(func_value);
     let dynamic = crate::closure::closure_get_dynamic_prop(closure_addr, "prototype");
     if dynamic.to_bits() != crate::value::TAG_UNDEFINED {
         return dynamic;
     }
+    let func_value = function.get_nanbox_f64();
+    let closure_addr = crate::value::js_nanbox_get_pointer(func_value) as usize;
     if let Some(proto) = generator_function_prototype_of(closure_addr) {
         return proto;
     }

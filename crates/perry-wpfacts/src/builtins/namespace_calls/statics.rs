@@ -34,6 +34,57 @@ fn promise_resolve_reject(m: &mut Model, name: &str, call: CallId) {
     ret_tok(m, call, p);
 }
 
+/// ECMA-262 27.2.1.5 NewPromiseCapability(C): a Promise static called with a
+/// constructor `this` other than `%Promise%` (`Promise.resolve.call(C, v)`,
+/// `Promise.all.call(Z, [])`, `Sub.resolve(v)`) runs `new C(executor)` using
+/// the modeled capability executor so `resolve`/`reject` callbacks receive the
+/// `settled` value and the `rejected` reason without leaking `TOP`.
+fn promise_capability_this(m: &mut Model, call: CallId, settled: NodeId, rejected: NodeId) {
+    let promise_tok = m.tok(TokKind::Builtin(BuiltinNs::Promise));
+    let c = m.calls[call as usize].clone();
+    let this = match (m.cur_this, c.this) {
+        (Some(t), _) if t == promise_tok => return,
+        (Some(t), _) => {
+            let n = m.node_l("promise-cap-this");
+            m.add_tok(n, t);
+            n
+        }
+        (None, ThisArg::Tok(t)) if t == promise_tok => return,
+        (None, ThisArg::Tok(t)) => {
+            let n = m.node_l("promise-cap-this");
+            m.add_tok(n, t);
+            n
+        }
+        (None, ThisArg::Node(n)) => n,
+        (None, ThisArg::Undef) => return,
+    };
+    let executor = collections::capability_executor(m, call, settled, rejected);
+    let ex = m.node_l("promise-cap-executor");
+    m.add_tok(ex, executor);
+    let made = m.node_l("promise-cap-made");
+    if let Some(mc) = m.solver_call_keyed(
+        call,
+        (crate::summary::MK_PROMISE_CAP, 0, 0),
+        Some(this),
+        CallSite {
+            ordered_spreads: Vec::new(),
+            first_arg_fixed: false,
+            spread_pos: None,
+            this: ThisArg::Undef,
+            args: vec![ex],
+            spread: vec![],
+            ret: made,
+            site: c.site,
+            region: m.calls[call as usize].region,
+            fwd_of: None,
+            top_recv: false,
+        },
+    ) {
+        m.promise_cap_calls.insert(mc);
+        m.cons(this, Cons::NewProgram { call: mc });
+    }
+}
+
 pub(in crate::builtins) fn ns_method(
     m: &mut Model,
     ns: BuiltinNs,
@@ -834,9 +885,45 @@ pub(in crate::builtins) fn ns_method_inner(
             implicit_args(m, call, "ToString", Protocol::ToPrimitive);
             ret_prim(m, call, prim::SYMBOL | prim::STR | prim::UNDEF);
         }
-        (BuiltinNs::Promise, "resolve" | "reject") => promise_resolve_reject(m, name, call),
+        (BuiltinNs::Promise, "resolve" | "reject") => {
+            promise_resolve_reject(m, name, call);
+            let a = arg(m, call, 0).unwrap_or_else(|| {
+                let u = m.node_l("promise-cap-undef");
+                m.add_prim(u, prim::UNDEF);
+                u
+            });
+            let (settled, rejected) = if name == "resolve" {
+                (a, m.caught)
+            } else {
+                (m.node_l("promise-cap-unresolved"), a)
+            };
+            promise_capability_this(m, call, settled, rejected);
+        }
         (BuiltinNs::Promise, "all" | "allSettled" | "race" | "any") => {
-            promise_combinator(m, call, name)
+            promise_combinator(m, call, name);
+            let p = site_tmpl(m, call, "Promise");
+            let settled = promise_value(m, p);
+            // Item rejections, and what acquiring the iterator throws.
+            let rejected = m.node_l("promise-cap-rejected");
+            let r = promise_reason(m, p);
+            m.edge(r, rejected);
+            m.edge(m.caught, rejected);
+            promise_capability_this(m, call, settled, rejected);
+        }
+        (BuiltinNs::Promise, "withResolvers" | "try") => {
+            let settled = m.node_l("promise-cap-any");
+            m.add_top(settled, |_| "Promise static capability value".into());
+            let caught = m.caught;
+            promise_capability_this(m, call, settled, caught);
+            // The rest stays the generic summary of an unmodeled static: the
+            // receiver is the static's own, given to no one.
+            unknown_method_at(
+                m,
+                call,
+                &format!("argument of builtin {ns:?}.{name}"),
+                None,
+                Recv::Own,
+            );
         }
         // An Array of the target's own keys.
         (BuiltinNs::Reflect, "ownKeys") => {

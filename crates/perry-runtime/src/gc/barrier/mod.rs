@@ -644,9 +644,36 @@ fn gc_cycle_birth_to_block_bits(header: *mut GcHeader) {
         let flags = (*header).gc_flags;
         if flags & GC_FLAG_ARENA != 0 {
             (*header).gc_flags = flags & !GC_FLAG_MARKED;
-            let _ = crate::arena::MarkBits::of(header as usize).set(header as usize);
+            if crate::arena::MarkBits::of(header as usize).set(header as usize)
+                && crate::arena::classify_heap_generation(header as usize)
+                    == crate::arena::HeapGeneration::Old
+            {
+                // R-BASELINE-MARKED: an old birth below TAMS (a hole, a
+                // promoted copy, an old or large runtime birth) is marked like
+                // the snapshot's survivors; the full's baseline leaves it out.
+                CYCLE_OLD_BIT_BIRTH_BYTES
+                    .with(|c| c.set(c.get().saturating_add((*header).size as usize)));
+            }
         }
     }
+}
+
+crate::perry_thread_local! {
+    /// R-BASELINE-MARKED (TRIGFULL1): old bytes born below TAMS (taking a mark
+    /// bit) since the open full's snapshot. Reset when a full begins
+    /// (`take_cycle_old_bit_birth_bytes`), read once at its publish.
+    static CYCLE_OLD_BIT_BIRTH_BYTES: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Add `bytes` of old births that took a mark bit as one run (a copying
+/// minor's promoted copies inside an open full, `copying::OpenFullScan`).
+pub(in crate::gc) fn note_cycle_old_bit_birth_bytes(bytes: usize) {
+    CYCLE_OLD_BIT_BIRTH_BYTES.with(|c| c.set(c.get().saturating_add(bytes)));
+}
+
+/// Read and reset the old bit-birth count (`gc_note_cycle_birth`).
+pub(in crate::gc) fn take_cycle_old_bit_birth_bytes() -> usize {
+    CYCLE_OLD_BIT_BIRTH_BYTES.with(|c| c.replace(0))
 }
 
 /// Is an incremental mark cycle in progress **on this thread**, or is this
@@ -1002,6 +1029,7 @@ pub(super) fn write_barrier_slot_decoded(
         bump_write_barrier_trace_counter(BarrierTraceCounter::NonPointerParentSkips);
         return;
     }
+    let external_slot = external_slot || child_may_name_pointer_field(child);
     write_barrier_decoded_parent(parent_addr, slot_addr, child_addr, external_slot);
 }
 
@@ -1154,7 +1182,7 @@ pub(in crate::gc) fn old_arena_array_slot_unrecorded(
     {
         let header = (parent_addr - GC_HEADER_SIZE) as *mut GcHeader;
         assert!(
-            unsafe { (*header).obj_type == super::GC_TYPE_ARRAY && slot_takes_remembered_bit(header, slot_addr) },
+            unsafe { crate::gc_type_is_array!((*header).obj_type) && slot_takes_remembered_bit(header, slot_addr) },
             "js_write_barrier_slot_array_element: slot {slot_addr:#x} is not an element of the array {parent_addr:#x}"
         );
         if crate::arena::sabotage::skipping(crate::arena::sabotage::BARRIER) {
@@ -1655,6 +1683,28 @@ pub(super) unsafe fn slot_takes_remembered_bit(header: *mut GcHeader, slot: usiz
         && slot < start + (*header).size as usize
         && parent_type_takes_remembered_bits(header)
         && !crate::weakref::is_weak_target_trace_slot(header, slot as *mut u64)
+}
+
+/// [`slot_takes_remembered_bit`] for a slot whose descriptor is known. A bit
+/// is read back as an eight-byte JS value, so a four-byte wasm32 pointer field
+/// (`ObjectHeader::meta`, `ClosureHeader::props`, a Map's `store`, …) never
+/// takes one: it takes the owner form, whose descriptor walk reads each field
+/// at its own width.
+#[inline(always)]
+pub(in crate::gc) unsafe fn mutable_slot_takes_remembered_bit(
+    header: *mut GcHeader,
+    slot: GcMutableSlot,
+) -> bool {
+    slot.is_word() && slot_takes_remembered_bit(header, slot.slot as usize)
+}
+
+/// [`mutable_slot_takes_remembered_bit`] for a barrier that sees only the slot
+/// address: a pointer field holds a raw address, so on a 32-bit target an
+/// untagged child may name one and takes the owner form. A value-slot store of
+/// an untagged word takes it too, which costs speed, never correctness.
+#[inline(always)]
+pub(in crate::gc) fn child_may_name_pointer_field(child: u64) -> bool {
+    cfg!(target_pointer_width = "32") && child & crate::value::TAG_MASK == 0
 }
 
 /// Record the old→young slot `slot_addr` of the old ARENA parent `parent_addr`

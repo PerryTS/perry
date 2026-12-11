@@ -442,6 +442,9 @@ pub(super) fn compile_closure(
     cross_module: &CrossModuleCtx,
     trusted_box_captures: bool,
     versioned_loop_callback: bool,
+    // A continuation of an async or generator wrapper's body
+    // (`LlFunction::continuation`).
+    continuation: bool,
 ) -> Result<()> {
     // Destructure the closure expression. We trust that the caller
     // passes only `Expr::Closure` here (from `collect_closures_*`).
@@ -482,6 +485,17 @@ pub(super) fn compile_closure(
             *is_strict,
         ),
         _ => return Err(anyhow!("compile_closure: expected Expr::Closure")),
+    };
+    // R-ARGC: this body takes the argument count in its trailing slot. Its
+    // one caller is its generic entry: every direct closure call excludes a
+    // body with a rest or `arguments` slot.
+    let counted_params;
+    let counts_arguments = super::arguments::reads_only_argument_count(params, body);
+    let params = if counts_arguments {
+        counted_params = super::arguments::count_params(params);
+        &counted_params
+    } else {
+        params
     };
 
     let private_resume_frame =
@@ -535,6 +549,9 @@ pub(super) fn compile_closure(
     } else {
         crate::fn_info::closure_body_symbol(module_prefix, func_id)
     };
+    if counts_arguments {
+        llmod.note_fn_info(&public_llvm_name, |info| info.argument_count = true);
+    }
     let typed_public_trampoline = if cross_module.typed_f64_closures.contains(&func_id) {
         Some(TypedFunctionTrampolineKind::F64)
     } else if cross_module.typed_i32_closures.contains(&func_id) {
@@ -575,6 +592,7 @@ pub(super) fn compile_closure(
     let closure_function_index = llmod.function_count();
     let lf = llmod.define_function(&llvm_name, DOUBLE, llvm_params);
     lf.private_resume_entry = private_resume_frame || private_async_resume_frame;
+    lf.continuation = continuation;
     // #7908: closures live outside `hir.functions`, so they do not pass
     // through `codegen/function.rs`, which applies this same collector result
     // to ordinary functions. Without propagating the bit here, bounded
@@ -1128,6 +1146,7 @@ pub(super) fn compile_closure(
         numeric_order_ready: Default::default(),
         program_has_worker: cross_module.program_has_worker,
         program_has_tla: cross_module.program_has_tla,
+        program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
         program_has_thread_agents: cross_module.program_has_thread_agents,
         func: lf,
         module_slug: crate::expr::native_region_slug(strings.module_prefix()),
@@ -1306,11 +1325,13 @@ pub(super) fn compile_closure(
         fixed_generator_funcs: &cross_module.fixed_generator_funcs,
         async_step_closures: &cross_module.async_step_closures,
         funcs_reading_dynamic_this: &cross_module.funcs_reading_dynamic_this,
+        funcs_counting_arguments: &cross_module.funcs_counting_arguments,
         type_aliases: &cross_module.type_aliases,
         imported_func_param_counts: &cross_module.imported_func_param_counts,
         imported_func_has_rest: &cross_module.imported_func_has_rest,
         imported_func_synthetic_arguments: &cross_module.imported_func_synthetic_arguments,
         imported_func_rest_and_arguments: &cross_module.imported_func_rest_and_arguments,
+        imported_func_receivers: &cross_module.imported_func_receivers,
         method_param_counts: &cross_module.method_param_counts,
         method_has_rest: &cross_module.method_has_rest,
         method_has_synthetic_arguments: &cross_module.method_has_synthetic_arguments,

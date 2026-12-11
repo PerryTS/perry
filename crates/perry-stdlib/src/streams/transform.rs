@@ -971,54 +971,50 @@ unsafe fn native_text_decoder_drain(
     Ok(())
 }
 
-pub(super) fn run_web_compression_codec(
+/// The codec of `format` in one direction, picked at construction (see
+/// `NativeTransformKind::Compression`).
+pub(super) fn web_compression_codec(
     format: WebCompressionFormat,
     decompress: bool,
-    input: &[u8],
-) -> std::io::Result<Vec<u8>> {
-    let mut out = Vec::new();
+) -> super::WebCompressionCodec {
+    fn read_all(mut reader: impl Read) -> std::io::Result<Vec<u8>> {
+        let mut out = Vec::new();
+        reader.read_to_end(&mut out)?;
+        Ok(out)
+    }
     match (format, decompress) {
         (WebCompressionFormat::Gzip, false) => {
-            GzEncoder::new(input, Compression::default()).read_to_end(&mut out)?;
+            |input| read_all(GzEncoder::new(input, Compression::default()))
         }
-        (WebCompressionFormat::Gzip, true) => {
-            GzDecoder::new(input).read_to_end(&mut out)?;
-        }
+        (WebCompressionFormat::Gzip, true) => |input| read_all(GzDecoder::new(input)),
         (WebCompressionFormat::Deflate, false) => {
-            ZlibEncoder::new(input, Compression::default()).read_to_end(&mut out)?;
+            |input| read_all(ZlibEncoder::new(input, Compression::default()))
         }
-        (WebCompressionFormat::Deflate, true) => {
-            ZlibDecoder::new(input).read_to_end(&mut out)?;
-        }
+        (WebCompressionFormat::Deflate, true) => |input| read_all(ZlibDecoder::new(input)),
         (WebCompressionFormat::DeflateRaw, false) => {
-            DeflateEncoder::new(input, Compression::default()).read_to_end(&mut out)?;
+            |input| read_all(DeflateEncoder::new(input, Compression::default()))
         }
-        (WebCompressionFormat::DeflateRaw, true) => {
-            DeflateDecoder::new(input).read_to_end(&mut out)?;
-        }
+        (WebCompressionFormat::DeflateRaw, true) => |input| read_all(DeflateDecoder::new(input)),
         #[cfg(feature = "streams-brotli")]
         (WebCompressionFormat::Brotli, false) => {
-            let mut reader = brotli::CompressorReader::new(input, 4096, 11, 22);
-            reader.read_to_end(&mut out)?;
+            |input| read_all(brotli::CompressorReader::new(input, 4096, 11, 22))
         }
         #[cfg(feature = "streams-brotli")]
         (WebCompressionFormat::Brotli, true) => {
-            let mut reader = brotli::Decompressor::new(input, 4096);
-            reader.read_to_end(&mut out)?;
+            |input| read_all(brotli::Decompressor::new(input, 4096))
         }
         // Unreachable through JS: `parse_web_compression_format` refuses
         // "brotli" at construction when the codec is not compiled in. Kept so
         // the match stays exhaustive and a future direct caller gets an error,
         // not silently empty output.
         #[cfg(not(feature = "streams-brotli"))]
-        (WebCompressionFormat::Brotli, _) => {
-            return Err(std::io::Error::new(
+        (WebCompressionFormat::Brotli, _) => |_| {
+            Err(std::io::Error::new(
                 std::io::ErrorKind::Unsupported,
                 "Brotli CompressionStream support is not compiled into this binary",
-            ));
-        }
+            ))
+        },
     }
-    Ok(out)
 }
 
 unsafe fn native_transform_write(
@@ -1072,11 +1068,7 @@ unsafe fn native_transform_close(
         NativeTransformKind::TextDecoder(decoder) => {
             native_text_decoder_drain(decoder, readable_id, true)
         }
-        NativeTransformKind::Compression {
-            format,
-            decompress,
-            chunks,
-        } => match run_web_compression_codec(*format, *decompress, chunks) {
+        NativeTransformKind::Compression { codec, chunks } => match codec(chunks) {
             Ok(out) => {
                 let chunk = alloc_uint8array_from_bytes(&out);
                 js_readable_stream_controller_enqueue(
@@ -1224,8 +1216,7 @@ pub unsafe extern "C" fn js_stream_web_compression_stream_new(format: f64) -> f6
     build_native_transform_object(
         object,
         NativeTransformKind::Compression {
-            format,
-            decompress: false,
+            codec: web_compression_codec(format, false),
             chunks: Vec::new(),
         },
     )
@@ -1238,8 +1229,7 @@ pub unsafe extern "C" fn js_stream_web_decompression_stream_new(format: f64) -> 
     build_native_transform_object(
         object,
         NativeTransformKind::Compression {
-            format,
-            decompress: true,
+            codec: web_compression_codec(format, true),
             chunks: Vec::new(),
         },
     )

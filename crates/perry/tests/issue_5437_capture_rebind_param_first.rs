@@ -21,47 +21,9 @@
 //! Both expected outputs are byte-for-byte what `node
 //! --experimental-strip-types` prints.
 
-use std::path::PathBuf;
-use std::process::Command;
-
-fn perry_bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_perry"))
-}
-
-fn compile_and_run(dir: &std::path::Path, source: &str) -> String {
-    let entry = dir.join("main.ts");
-    let output = dir.join("main_bin");
-    std::fs::write(&entry, source).expect("write entry");
-
-    let compile = Command::new(perry_bin())
-        .current_dir(dir)
-        .arg("compile")
-        .arg(&entry)
-        .arg("-o")
-        .arg(&output)
-        .arg("--no-cache")
-        .output()
-        .expect("run perry compile");
-    assert!(
-        compile.status.success(),
-        "perry compile failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&compile.stdout),
-        String::from_utf8_lossy(&compile.stderr)
-    );
-
-    let run = Command::new(&output)
-        .current_dir(dir)
-        .output()
-        .expect("run compiled binary");
-    assert!(
-        run.status.success(),
-        "compiled binary failed (exit {:?})\nstdout:\n{}\nstderr:\n{}",
-        run.status.code(),
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    String::from_utf8_lossy(&run.stdout).into_owned()
-}
+#[path = "support/program.rs"]
+mod program;
+use program::compile_and_run_no_cache;
 
 /// FINDING 1 guard: a same-module `new C()` whose captured outer (`x`) was
 /// MUTATED after the class declaration must read the LIVE value `"b"`, not the
@@ -70,7 +32,7 @@ fn compile_and_run(dir: &std::path::Path, source: &str) -> String {
 #[test]
 fn same_module_mutated_capture_uses_live_param_not_stale_snapshot() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 let x = "a";
@@ -100,7 +62,7 @@ console.log(c.x);
 #[test]
 fn derived_ctor_reads_capture_before_super() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 function make() {

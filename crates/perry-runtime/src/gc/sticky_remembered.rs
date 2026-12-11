@@ -12,7 +12,7 @@
 //! self-contained buffer with no cycle state.
 
 use super::barrier::mark_dirty_external_slot_page;
-use super::GcHeader;
+use super::{GcHeader, GcMutableSlot};
 
 #[derive(Default)]
 pub(super) struct StickyRememberedSet {
@@ -31,14 +31,17 @@ impl StickyRememberedSet {
     pub(super) fn remember_slot(
         &mut self,
         parent_header: *mut GcHeader,
-        slot: *mut u64,
+        mutable_slot: GcMutableSlot,
         external: bool,
     ) {
+        let slot = mutable_slot.slot;
         if parent_header.is_null() || slot.is_null() {
             return;
         }
         if !external
-            && unsafe { super::barrier::slot_takes_remembered_bit(parent_header, slot as usize) }
+            && unsafe {
+                super::barrier::mutable_slot_takes_remembered_bit(parent_header, mutable_slot)
+            }
             && self.record_bit(slot as usize)
         {
             self.old_slots += 1;

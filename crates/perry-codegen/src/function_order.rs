@@ -54,6 +54,26 @@ pub const SORTED_SECTION_PREFIX: &str = ".text.sorted.";
 /// rank order at the front of that output section.
 pub const JS_SORTED_SECTION_PREFIX: &str = "perry_js_text.sorted.";
 
+/// The function attribute codegen puts on a module's start code (its
+/// initializer, evaluation record and body, string and literal setup, the
+/// program entry). The layout pass gathers these and their direct callees
+/// into the program's start run (`inprocess::function_layout`).
+pub const STARTUP_ATTR: &str = "perry-startup";
+
+/// The function attribute codegen puts on a continuation the async or
+/// generator transform made of a wrapper's body. A wrapper in the start run
+/// creates the closure that runs it instead of calling it; the layout pass
+/// places a continuation that a start-run function names in the run too.
+pub const CONTINUATION_ATTR: &str = "perry-continuation";
+
+/// Prefix of the section of a native start-run function: GNU ld's default
+/// script and the hot-text script gather `.text.startup.*` into one run.
+pub const STARTUP_SECTION_PREFIX: &str = ".text.startup.";
+
+/// Prefix of the section of a JS start-run function: the front of the JS
+/// text section ([`JS_TEXT_LINK_RULE`]).
+pub const JS_START_SECTION_PREFIX: &str = "perry_js_text.start.";
+
 /// Prefix of a JS body's own input section (`split_js_text`): the link
 /// drops each one nothing references and gathers the rest into the JS text
 /// output section ([`JS_TEXT_LINK_RULE`]).
@@ -63,15 +83,17 @@ pub const JS_FN_SECTION_PREFIX: &str = "perry_js_text.fn.";
 /// `perry_js_text` output section: a C-identifier name, so the linker defines
 /// `__start_`/`__stop_perry_js_text` around every JS frame.
 ///
-/// Behind it, the runtime's tail text ([`RUNTIME_TAIL_SECTION`]): the
+/// In front of it, the runtime's tail text ([`RUNTIME_TAIL_SECTION`]): the
 /// two-phase population of the realm, which a program compiled without the
-/// two-phase realm does not link. Placed here it moves nothing in front of
-/// it: the runtime text and the JS text of a two-phase program lie where
-/// they lie without it. Left to the linker's orphan placement it would sit in
-/// front of the JS text (GNU ld). First the head (`.perry_tail_head.*`): the
-/// two small functions every two-phase program runs once, in the 64 KiB
-/// window the end of the JS text (the entry's `main`) maps anyway. An output
-/// section with no input (the program links none of it) is not emitted.
+/// two-phase realm does not link. An output section with no input is not
+/// emitted, so for such a program nothing moves: the runtime text and the JS
+/// text lie where they lie without it. Left to the linker's orphan placement
+/// it would sit in front of the JS text anyway (GNU ld). The tail ends with
+/// its head (`.perry_tail_head.*`): the two small functions every two-phase
+/// program runs once, in the 64 KiB window that the JS start run at the
+/// front of the JS text maps anyway (`perry_js_text.start.*`,
+/// [`JS_START_SECTION_PREFIX`]: the module bodies, the program entry and
+/// what they call first, which lie together there).
 /// The `INSERT` that closes a GNU ld rule defining `.text` itself: after the
 /// output section the default script puts right in front of `.text`
 /// (`.plt.sec` on x86-64, `.plt` on AArch64). Binutils 2.35, the glibc 2.31
@@ -85,7 +107,7 @@ pub const GNU_TEXT_INSERT: &str = if cfg!(target_arch = "x86_64") {
 };
 
 pub const JS_TEXT_LINK_RULE: &str =
-    "SECTIONS {\n perry_js_text : ALIGN(16) {\n  *(perry_js_text perry_js_text.fn.*)\n }\n .perry_tail : ALIGN(16) {\n  *(.perry_tail_head.*)\n  *(.perry_tail .perry_tail.*)\n }\n} INSERT AFTER .text;\n";
+    "SECTIONS {\n .perry_tail : ALIGN(16) {\n  *(.perry_tail .perry_tail.*)\n  *(.perry_tail_head.*)\n }\n perry_js_text : ALIGN(16) {\n  *(perry_js_text.start.*)\n  *(perry_js_text perry_js_text.fn.*)\n }\n} INSERT AFTER .text;\n";
 
 /// The output section of the runtime's tail text on Linux, and the prefix of
 /// its input sections: one per function (`.perry_tail.<name>`, the head's

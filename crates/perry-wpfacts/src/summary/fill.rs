@@ -191,14 +191,14 @@ impl Model {
         // different function values never share it (10.2.11 steps 22/26).
         // It is never the template token `Obj(tm, NO_CTX)`: that one is the
         // body's observation of every call's arguments (build.rs
-        // `obs_toks`), which no run reads or escapes through.
+        // `obs_toks`), which no run escapes through and no effect moves.
         // Rule R-RUN-IMAGE: a literal of a per-site run whose contents at
         // birth are run-free (`free_births`) is born in the run's site-free
         // context: one object per birth site, as in a run no site keys.
         let site_run = lay & !LAY_MASK == LAY_SITE && !self.runimage_off;
         for (i, &(slot, tm)) in s.births.iter().enumerate() {
             let image = site_run
-                && !self.call_filled(tm)
+                && !self.born_per_run(tm)
                 && match free[i] {
                     RUN_FREE => true,
                     RUN_FREE_OUTER => ctx == NO_CTX,
@@ -207,16 +207,41 @@ impl Model {
             let ctx = self.made_ctx(BORN, if image { LAY_NONE } else { lay }, vc);
             let tt = self.tok_index.get(&TokKind::Obj(tm, NO_CTX)).copied();
             let t = match tt {
-                Some(_) if ctx == BORN && self.call_filled(tm) && !self.argsrun_off => {
+                Some(_) if ctx == BORN && self.born_per_run(tm) && !self.argsrun_off => {
                     let ft = self.sum.insts[inst as usize].tok;
                     let c = self.made_at(BORN, Maker::Run(ft), vc);
                     self.site_tok(tm, c)
                 }
                 // Negative control (`argsrun_off`): the template again.
-                Some(tt) if ctx == BORN && self.call_filled(tm) => tt,
+                Some(tt) if ctx == BORN && self.born_per_run(tm) => tt,
                 _ => self.site_tok(tm, ctx),
             };
             self.add_tok(base[slot as usize], t);
+            // Rule R-OBS-BIRTH: the shared (observation) node of a birth slot
+            // observes every instance's birth, as the shared result node
+            // observes every instance's result (below). The template token
+            // the shared node holds keeps its birth state: obs nodes run read
+            // rules only, so no run's effect (a callee's push) reaches it.
+            // The shared node feeds reads outside the birth's own body (the
+            // shared bodies of closures made here, through their captures; a
+            // default parameter's initialiser; every obs node downstream),
+            // and a binding there has no instance copy to join
+            // (`BindingNodes::of`). With the edge every such node holds the
+            // instance tokens too, whose per-token facts carry every effect,
+            // so no fact is read off the template alone. Joining the template
+            // costs no precision a run could keep: every per-token fact is
+            // for the token's whole life, and the birth state lies below the
+            // life state in each of them. The edge runs from an instance node
+            // to an obs node, never back, so no effect runs twice and nothing
+            // leaves the observation layer.
+            if !self.obsbirth_off {
+                let own = base[slot as usize];
+                if let Some(&o) = s.orig.get(slot as usize) {
+                    if o != NO_NODE && o != own {
+                        self.edge(own, o);
+                    }
+                }
+            }
             // With R-ARGS-RUN off: R-ARGS-BIRTH's own born token beside the
             // template for `arguments` (as before the rule).
             if Some(t) == tt && !self.rest_param_tmpls.contains(&tm) {

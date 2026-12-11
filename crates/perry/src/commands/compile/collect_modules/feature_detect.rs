@@ -7,6 +7,7 @@
 //! actually reach. Over-matching only over-includes a subsystem (a size,
 //! not a correctness, cost); the rule throughout is zero false negatives.
 
+mod crypto_names;
 mod global_object;
 mod native_constants;
 mod process_ipc;
@@ -14,6 +15,8 @@ mod regex_members;
 mod regex_unicode;
 mod usage;
 
+#[cfg(test)]
+mod construct_only_tests;
 #[cfg(test)]
 mod pruning_tests;
 
@@ -348,6 +351,69 @@ fn module_uses_process_object(module: &perry_hir::Module) -> bool {
     module_any_expr(module, &mut uses)
 }
 
+/// Whether the module can read a member of `process` under a run-time key:
+/// `process[k]` with a key that is not a literal (or the literal
+/// `getBuiltinModule`), or `process` used as a value (stored, passed,
+/// returned), after which any code may index it. A literal member read
+/// (`process.env`, `process.stdout.write(..)`) and a call of a process
+/// method name their member. `process.getBuiltinModule` by name is
+/// `uses_get_builtin_module`.
+fn module_reads_process_by_value(module: &perry_hir::Module) -> bool {
+    use perry_hir::walker::walk_expr_children;
+    use perry_hir::Expr;
+
+    fn process_ref(expr: &Expr) -> bool {
+        match expr {
+            Expr::NativeModuleRef(module) => matches!(
+                module.as_str(),
+                "process" | "process.default" | "process.namespace"
+            ),
+            Expr::PropertyGet {
+                object, property, ..
+            } => {
+                property == "process"
+                    && matches!(object.as_ref(), Expr::GlobalGet(0) | Expr::GlobalThisExpr)
+            }
+            Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
+                matches!(index.as_ref(), Expr::String(key) if key == "process")
+                    && matches!(object.as_ref(), Expr::GlobalGet(0) | Expr::GlobalThisExpr)
+            }
+            _ => false,
+        }
+    }
+    fn reads(expr: &Expr) -> bool {
+        match expr {
+            Expr::PropertyGet { object, .. } if process_ref(object) => return false,
+            Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }
+                if process_ref(object) =>
+            {
+                return !matches!(index.as_ref(), Expr::String(key) if key != "getBuiltinModule")
+                    || reads(index);
+            }
+            Expr::NativeMethodCall {
+                module,
+                object,
+                args,
+                ..
+            } if matches!(
+                module.as_str(),
+                "process" | "process.default" | "process.namespace"
+            ) && object.as_deref().is_none_or(process_ref) =>
+            {
+                return args.iter().any(reads);
+            }
+            expr if process_ref(expr) => return true,
+            Expr::Closure { body, .. } => return stmts_any_expr(body, &mut reads),
+            _ => {}
+        }
+        let mut found = false;
+        walk_expr_children(expr, &mut |child| found |= reads(child));
+        found
+    }
+
+    module_any_expr(module, &mut reads)
+}
+
 fn module_uses_webassembly_namespace(module: &perry_hir::Module) -> bool {
     use perry_hir::walker::walk_expr_children;
     use perry_hir::Expr;
@@ -666,7 +732,18 @@ fn detect_optional_feature_usage_with_capabilities(
         computed.opaque_members
     );
     ctx.uses_regex_unicode |= unicode_producer;
+    // A route that may hand a pattern to the compiler needs the engine too:
+    // `String.prototype.match` read through a run-time key, `.call` on it or
+    // `super.match` leaves no regex token for the gate below (#16108).
+    ctx.uses_regex |= unicode_producer;
+    ctx.reaches_node_module_by_value |= global_object::may_escape(hir_module)
+        || native_constants::module_loader_reached(hir_module)
+        || module_reads_process_by_value(hir_module);
     ctx.uses_temporal |= global_object::may_escape(hir_module);
+    // The global `crypto` object resolves its members by name through
+    // perry-stdlib's crypto install (`link_stage/runtime_installs.rs`).
+    ctx.crypto_names_open |= crypto_names::module_reads_global_crypto(hir_module)
+        || global_object::may_escape(hir_module);
     ctx.uses_diagnostics |= global_object::may_escape(hir_module);
     ctx.uses_typedarray |= global_object::may_escape(hir_module)
         || [

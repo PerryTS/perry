@@ -2084,7 +2084,11 @@ pub extern "C" fn js_array_unshift_f64(arr: *mut ArrayHeader, value: f64) -> *mu
         return unshift_non_array_receiver(recv, &[value]);
     }
     if let Some(boxed) = super::generic_object::restricted_array_value(arr) {
-        super::generic_object::object_unshift(boxed, &value, 1);
+        // Accessors on the receiver may collect: return it from its root (#15217).
+        let scope = gc::RuntimeHandleScope::new();
+        let receiver = scope.root_raw_mut_ptr(arr);
+        let (_, arr) =
+            receiver.across_mut(|| super::generic_object::object_unshift(boxed, &value, 1));
         return arr;
     }
     if crate::array::array_iteration_is_exotic(arr) {
@@ -2169,7 +2173,11 @@ pub extern "C" fn js_array_unshift_variadic(
         return unshift_non_array_receiver(recv, values);
     }
     if let Some(boxed) = super::generic_object::restricted_array_value(arr) {
-        super::generic_object::object_unshift(boxed, items, count as usize);
+        // Accessors on the receiver may collect: return it from its root (#15217).
+        let scope = gc::RuntimeHandleScope::new();
+        let receiver = scope.root_raw_mut_ptr(arr);
+        let (_, arr) = receiver
+            .across_mut(|| super::generic_object::object_unshift(boxed, items, count as usize));
         return arr;
     }
     // `unshift` always performs `Set(O, "length", …)` (even zero-arg), so both

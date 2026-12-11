@@ -1,0 +1,1 @@
+- root stores box their bits opaquely until the GC rewrite has run, the GC address space is declared non-integral; a root merged with its initial constant no longer builds a base phi twin (#16375).

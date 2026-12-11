@@ -20,7 +20,7 @@
     "jsonwebtoken": "9.0.3",
     "lru-cache": "11.5.3",
     "moment": "2.31.0",
-    "mongodb": "7.6.0",
+    "mongodb": "7.8.0",
     "mysql2": "3.24.4",
     "nanoid": "6.0.1",
     "node-cron": "4.6.0",

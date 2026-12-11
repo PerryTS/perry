@@ -80,6 +80,11 @@ impl Model {
                 if identity.rsplit_once('.').is_some_and(|(n, k)| {
                     crate::builtins::ns_by_name(n) == Some(ns) && k == self.atoms[key as usize]
                 }) {
+                    if self.interp_reachable() {
+                        crate::builtins::interp_replaced_pair_call(self, call);
+                    } else if self.interp_linked {
+                        self.ns_pair_replay.push(call);
+                    }
                     return;
                 }
             }
@@ -424,6 +429,7 @@ impl Model {
         self.zs_call_args(call);
         if t == TOP {
             self.top_calls += 1;
+            crate::builtins::drain_ns_pair_replay(self);
         }
         let foreign = self.foreign_calls.contains(&call) || (t == TOP && self.foreign_fn_value);
         let r = if foreign && t == TOP && self.diagnostic.is_some() {
@@ -747,6 +753,7 @@ impl Model {
                 site: c.site,
                 region: self.calls[call as usize].region,
                 fwd_of: None,
+                top_recv: false,
             },
         ) else {
             return;
@@ -797,6 +804,7 @@ impl Model {
             site: 0,
             region: self.thrown,
             fwd_of: None,
+            top_recv: false,
         });
         self.bound_merged.insert((b, k), call);
         self.bound_synth.insert(call);
@@ -900,6 +908,7 @@ impl Model {
                 site: c.site,
                 region: c.region,
                 fwd_of: None,
+                top_recv: false,
             },
         );
         self.spread_view_source.insert(v, call);
@@ -1247,6 +1256,7 @@ impl Model {
                 let tm = self.fn_inst_template(f);
                 let ctx = self.birth_ctx(call);
                 let inst = self.site_tok(tm, ctx);
+                self.fn_inst_proto_from(t, inst);
                 self.ctor_this_result(call, t, false, inst, c.ret);
                 self.call_tok(call, t, Some(inst));
                 // E12: a constructor function returning an object.
@@ -1430,6 +1440,7 @@ impl Model {
                         site: c.site,
                         region: self.calls[call as usize].region,
                         fwd_of: None,
+                        top_recv: false,
                     },
                 ) else {
                     return;
@@ -1465,6 +1476,24 @@ impl Model {
     /// function value, ⊤'s) is the built-in's own result, already made.
     pub fn construct_program(&mut self, call: CallId, t: Tok) {
         match self.toks[t as usize] {
+            TokKind::ClassObj(tm)
+                if self.promise_cap_calls.contains(&call)
+                    && self.tmpls[tm as usize]
+                        .ctor
+                        .is_none_or(|f| self.funcs[f as usize].forwards_super)
+                    && !self.runs_field_inits(tm)
+                    && (self.tmpls[tm as usize]
+                        .native_parent
+                        .as_ref()
+                        .is_some_and(|(_, name)| name == "Promise")
+                        || self.tmpls[tm as usize].parent_value.is_some_and(|(pv, _)| {
+                            self.tok_index
+                                .get(&TokKind::Builtin(BuiltinNs::Promise))
+                                .is_some_and(|&pt| {
+                                    let pts = &self.nodes[pv as usize].pts;
+                                    pts.len() == 1 && pts.contains_tok(pt)
+                                })
+                        })) => {}
             TokKind::ClassObj(_) | TokKind::Func(_, _) => self.construct(call, t),
             TokKind::Bound(b) => {
                 if !self.construct_done.insert((call, t)) {
@@ -1502,6 +1531,7 @@ impl Model {
                         site: c.site,
                         region: self.calls[call as usize].region,
                         fwd_of: None,
+                        top_recv: false,
                     },
                 ) else {
                     return;
@@ -1590,6 +1620,28 @@ impl Model {
         );
     }
 
+    /// Whether constructing class template `tm` runs a program field
+    /// initializer (ECMA-262 7.3.33 InitializeInstanceElements): its class or
+    /// a class of its parent chain (`parent`, and the `parent_links` the
+    /// solve found through `extends` values) declares an instance field.
+    pub(crate) fn runs_field_inits(&self, tm: TmplId) -> bool {
+        let mut work = vec![tm];
+        let mut seen: Vec<TmplId> = Vec::new();
+        while let Some(x) = work.pop() {
+            if seen.contains(&x) {
+                continue;
+            }
+            seen.push(x);
+            if self.fielded_tmpls.contains(&x) {
+                return true;
+            }
+            let t = &self.tmpls[x as usize];
+            work.extend(t.parent);
+            work.extend(t.parent_links.iter().copied());
+        }
+        false
+    }
+
     /// `super(...)` from a subclass constructor: the parent chain runs on
     /// the same instance; the `new` result is the subclass's.
     pub fn run_ctor_chain_this(&mut self, call: CallId, tm: TmplId, inst: Tok) {
@@ -1617,28 +1669,67 @@ impl Model {
                 if self.funcs[ctor as usize].forwards_super {
                     // `constructor(...a) { super(...a) }`: the parent runs
                     // with this `new` call's arguments (DECISIONS 49).
-                    let receiver = self.node_l("forwarded-super-this");
-                    self.cons(receiver, Cons::SuperCtor { class: tm, call });
-                    self.add_tok(receiver, inst);
+                    self.emit_super_ctor(call, tm, inst, "forwarded-super-this");
                 }
             }
             (None, Some(_), _) => {
                 // Implicit `constructor(...a) { super(...a) }`.
-                let receiver = self.node_l("implicit-super-this");
-                self.cons(receiver, Cons::SuperCtor { class: tm, call });
-                self.add_tok(receiver, inst);
+                self.emit_super_ctor(call, tm, inst, "implicit-super-this");
             }
             (None, None, Some(_)) => self.with_native(call, |m, call| {
                 builtins::native_parent_ctor(m, tm, call, inst)
             }),
             (None, None, None) if parent_value => {
                 // The same, the parent being the value of `extends` (§17.2).
-                let receiver = self.node_l("implicit-super-this");
-                self.cons(receiver, Cons::SuperCtor { class: tm, call });
-                self.add_tok(receiver, inst);
+                self.emit_super_ctor(call, tm, inst, "implicit-super-this");
             }
             (None, None, None) => {}
         }
+    }
+
+    /// Emit `Cons::SuperCtor` for an implicit or forwarded `super(...)` call.
+    /// When the derived class has instance fields, ECMA-262 13.3.7.1 / 7.3.33
+    /// defines them on the object returned by `super()`, so objects returned by
+    /// the parent constructor flow into `field_init`'s `this`.
+    fn emit_super_ctor(&mut self, call: CallId, tm: TmplId, inst: Tok, label: &'static str) {
+        let fields = self.fielded_tmpls.contains(&tm);
+        let super_call = if let Some(fi) = self.tmpls[tm as usize].field_init.filter(|_| fields) {
+            let c = self.calls[call as usize].clone();
+            let super_ret = self.node_l("super-ret");
+            self.edge(super_ret, c.ret);
+            let key = (crate::summary::MK_SUPER_DERIVED, tm, 0);
+            match self.solver_call_keyed_id(
+                call,
+                key,
+                None,
+                CallSite {
+                    ret: super_ret,
+                    ..c
+                },
+            ) {
+                Ok(sc) => {
+                    let objs = self.node_l("derived-field-this");
+                    self.cons(super_ret, Cons::Objects { dst: objs });
+                    let ft = self.funcs[fi as usize].token;
+                    let fnode = self.node_l("derived-field-init");
+                    self.add_tok(fnode, ft);
+                    self.cons(fnode, Cons::ThisFrom { recv: objs });
+                    sc
+                }
+                Err(sc) => sc,
+            }
+        } else {
+            call
+        };
+        let receiver = self.node_l(label);
+        self.cons(
+            receiver,
+            Cons::SuperCtor {
+                class: tm,
+                call: super_call,
+            },
+        );
+        self.add_tok(receiver, inst);
     }
 
     /// Whether constructor `f` may return a value `new` keeps instead of its
@@ -1752,6 +1843,33 @@ impl Model {
         let filt = self.node_named("objret", || format!("objret({ret})"));
         self.cons(ret, Cons::Objects { dst: filt });
         self.edge(filt, dst);
+    }
+
+    /// Rule R-FN-BIRTH: `new F()` of a function object born per run of its
+    /// enclosing body (`Func(f, ctx)`, not the template token) takes its
+    /// prototype from that object's own `prototype` (ECMA-262 10.2.2 step
+    /// 5, 10.1.14 GetPrototypeFromConstructor), which a run's
+    /// `F.prototype = P` replaced; `proto_node` links only the template
+    /// token's. The default prototype object F was made with is
+    /// `Proto(tm)`, whose `constructor` is F (10.2.5 MakeConstructor step
+    /// 6.a): what reaches the instance's chain reaches this F.
+    pub(crate) fn fn_inst_proto_from(&mut self, ftok: Tok, inst: Tok) {
+        let TokKind::Func(f, _) = self.toks[ftok as usize] else {
+            return;
+        };
+        if inst == TOP || ftok == self.funcs[f as usize].token {
+            return;
+        }
+        let tm = self.fn_inst_template(f);
+        let a = self.atom("prototype");
+        let fp = self.field(ftok, a);
+        let p = self.tok(TokKind::Proto(tm));
+        self.add_tok(fp, p);
+        let pn = self.proto_node(inst);
+        self.edge(fp, pn);
+        let ca = self.atom("constructor");
+        let cf = self.field(p, ca);
+        self.add_tok(cf, ftok);
     }
 
     pub fn fn_inst_template(&mut self, f: FnIdx) -> TmplId {

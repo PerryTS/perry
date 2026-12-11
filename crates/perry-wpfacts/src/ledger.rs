@@ -468,6 +468,7 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
             || starts("cjsRequireEdge")
             || starts("unknown result alternative")
             || starts("value a finally capability is resolved with")
+            || starts("Promise static capability value")
         {
             UnmodeledConstruct
         } else {

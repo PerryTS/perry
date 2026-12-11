@@ -4,12 +4,13 @@
 The tables cover the CLDR locale data ICU4X 2.3 does not ship as compiled data (or ships in a
 shape that cannot reproduce ICU4C's output): number patterns (decimal, percent, currency,
 accounting, compact), measurement-unit patterns, relative-time patterns, date-field and calendar
-display names, and the parent-locale rules that tie them together.
+display names, date-time interval patterns, and the parent-locale rules that tie them
+together.
 
 Usage: python3 tools/gen_intl_cldr_data.py <cldr-json-dir> [<out-dir>]
-  <cldr-json-dir> holds cldr-core/, cldr-numbers-full/, cldr-units-full/, cldr-dates-full/ and
-  cldr-localenames-full/ from https://github.com/unicode-org/cldr-json/releases (48.0.0 for
-  Electron 44 / ICU 78.2).
+  <cldr-json-dir> holds cldr-core/, cldr-numbers-full/, cldr-units-full/, cldr-dates-full/,
+  cldr-localenames-full/ and cldr-cal-*-full/ from https://github.com/unicode-org/cldr-json/releases
+  (48.2.3, the CLDR of Node 26's ICU 78.3).
 
 Format: one sorted line per entry, `<locale>\\t<key>\\t<value>`. Values are fully resolved CLDR
 values; an entry is omitted when the locale's parent (CLDR parentLocales, else truncation, root
@@ -252,6 +253,99 @@ for loc in main_dirs("cldr-dates-full"):
                     e[f"{tense}/{width}/{name}"] = pairs(counts(t, "relativeTimePattern"))
 emit("date_fields.txt", fields)
 
+# ------------------------------------------------------------------ date-time interval patterns
+# `<skeleton>` lists CLDR's intervalFormats patterns by greatest-difference field, in CLDR order:
+# `field U+001F pattern`, or a bare `field` when its pattern equals the previous field's, joined
+# by U+001E. `fallback` is intervalFormatFallback; `glue/<length>` is the dateTimeFormats pattern
+# (not the atTime variant) that joins a date with a time interval.
+def interval_entries(dtf):
+    e = {}
+    for skeleton, by_field in dtf["intervalFormats"].items():
+        if skeleton == "intervalFormatFallback":
+            e["fallback"] = by_field
+            continue
+        items, previous = [], None
+        for field, pattern in by_field.items():
+            items.append(check(field, True) if pattern == previous else f"{check(field, True)}{US}{check(pattern, True)}")
+            previous = pattern
+        e[skeleton] = RS.join(items)
+    for length in ["full", "long", "medium", "short"]:
+        e[f"glue/{length}"] = dtf[length]
+    return e
+
+
+def calendar_dtf(pkg, loc, cal):
+    return load(pkg, "main", loc, f"ca-{cal}.json")["main"][loc]["dates"]["calendars"][cal]["dateTimeFormats"]
+
+
+intervals = {loc: interval_entries(calendar_dtf("cldr-dates-full", loc, "gregorian"))
+             for loc in main_dirs("cldr-dates-full")}
+# `dateFormat/<length>`: the Gregorian dateStyle patterns, which ICU4X's compiled data carries from
+# an older CLDR (en-NZ medium `d/MM/y` where CLDR 48 has `d MMM y`).
+for loc in intervals:
+    gregorian = load("cldr-dates-full", "main", loc, "ca-gregorian.json")["main"][loc]["dates"][
+        "calendars"]["gregorian"]["dateFormats"]
+    for length in ["full", "long", "medium", "short"]:
+        intervals[loc][f"dateFormat/{length}"] = check(gregorian[length])
+
+# Other calendars: `<calendar>/<key>`, resolved by the runtime as the chain's `<calendar>/<key>`,
+# else its `generic/<key>`, else the Gregorian `<key>`. An entry is written only where that
+# lookup would otherwise miss the locale's value, so a calendar costs its differences from the
+# locale's generic calendar, and generic its differences from Gregorian.
+# The islamic variants and ethioaa share their base calendar's patterns (asserted below); the
+# runtime reads them under the base name.
+CALENDARS = ["buddhist", "coptic", "ethiopic", "hebrew", "indian", "islamic", "japanese", "persian",
+             "roc"]
+SAME_AS = {"islamic-civil": "islamic", "islamic-rgsa": "islamic", "islamic-tbla": "islamic",
+           "islamic-umalqura": "islamic", "ethiopic-amete-alem": "ethiopic"}
+truth = {"generic": {loc: interval_entries(calendar_dtf("cldr-dates-full", loc, "generic"))
+                     for loc in intervals}}
+for cal in CALENDARS:
+    pkg = f"cldr-cal-{cal.split('-')[0]}-full"
+    truth[cal] = {loc: interval_entries(calendar_dtf(pkg, loc, cal)) for loc in main_dirs(pkg)}
+for cal, base in SAME_AS.items():
+    pkg = f"cldr-cal-{base}-full"
+    assert all(interval_entries(calendar_dtf(pkg, loc, cal)) == truth[base][loc] for loc in main_dirs(pkg)), cal
+# `<calendar>/absent`: the Gregorian skeletons the calendar lacks at that locale (`-` for none), which
+# the runtime skips when it falls back to Gregorian keys (th buddhist has no `yMMMMd`).
+def skeletons(e):
+    return {k for k in e if "/" not in k and k != "fallback"}
+
+
+for cal, by_loc in truth.items():
+    for loc, e in by_loc.items():
+        absent = sorted(skeletons(intervals.get(loc, {})) - skeletons(e))
+        e["absent"] = RS.join(absent) if absent else "-"
+written = {}
+
+
+def chain_of(loc):
+    out = []
+    while loc is not None:
+        out.append(loc)
+        loc = parent(loc)
+    return out
+
+
+def resolve(loc, key, forms):
+    for form in forms:
+        for p in chain_of(loc):
+            v = written.get(p, {}).get(form + key) if form else intervals.get(p, {}).get(key)
+            if v is not None:
+                return v
+    return None
+
+
+for loc in sorted(intervals, key=lambda l: len(chain_of(l))):
+    for cal in ["generic"] + CALENDARS:
+        forms = [f"{cal}/", "generic/", ""] if cal != "generic" else ["generic/", ""]
+        for key, value in truth[cal].get(loc, {}).items():
+            if resolve(loc, key, forms) != value:
+                written.setdefault(loc, {})[f"{cal}/{key}"] = value
+for loc, e in written.items():
+    intervals.setdefault(loc, {}).update(e)
+emit("intervals.txt", intervals)
+
 # ------------------------------------------------------------------ calendar display names, locale display patterns
 calendars = {}
 for loc in main_dirs("cldr-localenames-full"):
@@ -279,7 +373,7 @@ for loc in main_dirs("cldr-localenames-full"):
 emit("display_names.txt", calendars)
 
 # ------------------------------------------------------------------ parent locales that are not truncation
-all_locales = set(numbers) | set(units) | set(fields) | set(calendars)
+all_locales = set(numbers) | set(units) | set(fields) | set(intervals) | set(calendars)
 rows = []
 for loc in sorted(all_locales):
     p = parent(loc)

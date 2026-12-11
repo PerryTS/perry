@@ -1,0 +1,1 @@
+- proven typed-array kinds select the element lowering, and indexed-owner loop regions cover `.fill`-initialised JS arrays, parameters and `Math.min` bounds (about 0.1 instructions per element instead of ~85 on the measured loops) (#16366).

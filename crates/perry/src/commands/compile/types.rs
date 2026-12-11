@@ -1012,6 +1012,12 @@ pub struct CompilationContext {
     /// `CryptoSha256`/`CryptoMd5` which dispatch to runtime symbols that
     /// live behind the perry-stdlib `crypto` feature.
     pub uses_crypto_builtins: bool,
+    /// The program may reach the global `crypto` object by name
+    /// (`collect_modules/feature_detect/crypto_names.rs`) or register a loader
+    /// hook / resolve a builtin by a run-time name. With the compiled objects'
+    /// `node:crypto` namespace installs it decides whether the installer names
+    /// perry-stdlib's crypto install (`link_stage/runtime_installs.rs`).
+    pub crypto_names_open: bool,
     /// Whether any TS module references a `node:zlib` Brotli API token
     /// (`brotliCompressSync`, `createBrotliDecompress`, `BROTLI_*`
     /// constants, …). Adds `compression-brotli` on top of the
@@ -1145,6 +1151,12 @@ pub struct CompilationContext {
     /// module is only known at runtime, so auto-optimized runtimes must retain
     /// optional builtin namespace data such as the HTTP/2 key tables.
     pub uses_get_builtin_module: bool,
+    /// A module can obtain `node:module` without importing it by name: the
+    /// global object used as a value (`globalThis[k]`), `process` read under
+    /// an opaque computed key (`process[k]`, so `getBuiltinModule`), or the
+    /// module loader itself used as a value (`require`, `module`). Part of
+    /// the loader-hook fact (`run_pipeline::dynamic_imports`).
+    pub reaches_node_module_by_value: bool,
     /// A process, loader or global object can reveal native modules through
     /// computed names. Dedicated process intrinsics do not expose that object.
     pub uses_dynamic_native_constants: bool,
@@ -1603,6 +1615,7 @@ impl CompilationContext {
             uses_dynamic_import_options: false,
             uses_fetch: false,
             uses_crypto_builtins: false,
+            crypto_names_open: false,
             uses_zlib_brotli: false,
             uses_zlib_zstd: false,
             uses_web_compression_stream: false,
@@ -1641,6 +1654,7 @@ impl CompilationContext {
             uses_child_process: false,
             uses_node_test: false,
             uses_get_builtin_module: false,
+            reaches_node_module_by_value: false,
             uses_dynamic_native_constants: false,
             uses_upgrade_to_tls: false,
             uses_dns: false,

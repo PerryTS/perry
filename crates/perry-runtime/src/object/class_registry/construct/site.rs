@@ -133,7 +133,24 @@ pub unsafe extern "C-unwind" fn js_new_function_construct_site(
     args_len: usize,
     site: *const AtomicU64,
 ) -> f64 {
-    construct_function_impl(func_value, args_ptr, args_len, site)
+    construct_function_impl(func_value, args_ptr, args_len, site, std::ptr::null())
+}
+
+/// [`js_new_function_construct_site`] for a `new` site that names its callee
+/// (`new o.a()`): `callee_text` is null or a static NUL-terminated string the
+/// not-a-constructor TypeError prints.
+///
+/// # Safety
+/// As [`js_new_function_construct_site`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_new_function_construct_site_text(
+    func_value: f64,
+    args_ptr: *const f64,
+    args_len: usize,
+    site: *const AtomicU64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
+    construct_function_impl(func_value, args_ptr, args_len, site, callee_text)
 }
 
 #[used(compiler)]

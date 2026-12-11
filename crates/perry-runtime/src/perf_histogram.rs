@@ -371,17 +371,21 @@ mod histogram_tls {
             cell.value_addr()
         })
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<RefCell<Vec<Histogram>>> =
-        crate::tls_hot::HotKey::new(
-            crate::tls_hot::SlotId::named(concat!(
-                module_path!(),
-                "::HISTOGRAMS@",
-                line!(),
-                ":",
-                column!()
-            )),
-            crate::perf_hook_slots::resolve_histograms,
-        );
+    /// This key's resolver: the hook slot the installer fills.
+    pub(super) enum Resolve {}
+    impl crate::tls_hot::HotResolve for Resolve {
+        fn resolve(idx: u32) -> Result<*mut u8, crate::tls_hot::AccessError> {
+            crate::perf_hook_slots::resolve_histograms(idx)
+        }
+    }
+    pub(super) static KEY: crate::tls_hot::HotKey<RefCell<Vec<Histogram>>, Resolve> =
+        crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
+            module_path!(),
+            "::HISTOGRAMS@",
+            line!(),
+            ":",
+            column!()
+        )));
 }
 use histogram_tls::KEY as HISTOGRAMS;
 pub(crate) fn install_tls_resolver() {

@@ -1,0 +1,1 @@
+- the moving-GC end-to-end tests for merged roots and holder heals compile the evacuation verifier in and fail when it never ran (#16395).

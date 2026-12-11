@@ -101,6 +101,30 @@ fn route_for(request: &tlc::Request, proxy: Option<&url::Url>) -> tlc::Route {
 
 // ── Starting a request ─────────────────────────────────────────────────────
 
+/// The socket's peer `(host, port)` and the host TLS names (SNI and the
+/// certificate check) for a request to `url`.
+///
+/// The peer is the PROXY when one is configured. An `https` target behind one
+/// needs a CONNECT tunnel first; an `http` target does not — its request line
+/// just becomes absolute-form, which `Route::request_head` handles. TLS runs
+/// with the ORIGIN inside the tunnel, so its name is always the target's host,
+/// never the proxy's (#15624).
+pub(super) fn peer_and_tls_host(url: &url::Url, proxy: Option<&url::Url>) -> (String, u16, String) {
+    let origin = url.host_str().unwrap_or("").to_string();
+    match proxy {
+        Some(p) => (
+            p.host_str().unwrap_or("").to_string(),
+            p.port_or_known_default().unwrap_or(80),
+            origin,
+        ),
+        None => (
+            origin.clone(),
+            url.port_or_known_default().unwrap_or(80),
+            origin,
+        ),
+    }
+}
+
 /// Acquire a connection for `id` and begin (or queue) its exchange.
 pub(super) fn start(id: u64) {
     ENGINE.with(|e| start_locked(&mut e.borrow_mut(), id));
@@ -123,32 +147,22 @@ fn start_locked(engine: &mut Engine, id: u64) {
     }
     // Everything the pool decision needs is copied out first: `acquire` takes
     // `&mut Engine` and a live borrow of the request map would outlive it.
-    let Some((key, host, port, secure, proxy, tunnelled)) = engine.requests.get(&id).map(|req| {
-        let proxy = req.proxy.clone();
-        // The socket's peer is the PROXY when one is configured. An `https`
-        // target behind one needs a CONNECT tunnel first; an `http` target does
-        // not — its request line just becomes absolute-form, which
-        // `Route::request_head` handles.
-        let (host, port) = match proxy.as_ref() {
-            Some(p) => (
-                p.host_str().unwrap_or("").to_string(),
-                p.port_or_known_default().unwrap_or(80),
-            ),
-            None => (
-                req.request.url.host_str().unwrap_or("").to_string(),
-                req.request.url.port_or_known_default().unwrap_or(80),
-            ),
-        };
-        let secure = req.request.url.scheme() == "https";
-        (
-            pool_key(&req.request, proxy.as_ref()),
-            host,
-            port,
-            secure,
-            proxy,
-            secure && req.proxy.is_some(),
-        )
-    }) else {
+    let Some((key, host, port, tls_host, secure, proxy, tunnelled)) =
+        engine.requests.get(&id).map(|req| {
+            let proxy = req.proxy.clone();
+            let (host, port, tls_host) = peer_and_tls_host(&req.request.url, proxy.as_ref());
+            let secure = req.request.url.scheme() == "https";
+            (
+                pool_key(&req.request, proxy.as_ref()),
+                host,
+                port,
+                tls_host,
+                secure,
+                proxy,
+                secure && req.proxy.is_some(),
+            )
+        })
+    else {
         return;
     };
     let now = Instant::now();
@@ -191,7 +205,7 @@ fn start_locked(engine: &mut Engine, id: u64) {
                     );
                     return;
                 };
-                let name = match crate::turnloop_tls_client::server_name(&host) {
+                let name = match crate::turnloop_tls_client::server_name(&tls_host) {
                     Ok(name) => name,
                     Err(message) => {
                         let _ = engine.pool().closed(pool_id);

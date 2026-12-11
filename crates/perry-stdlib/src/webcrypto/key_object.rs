@@ -315,6 +315,7 @@ pub(super) unsafe fn js_webcrypto_key_object_from_crypto_key(key_bits: f64) -> f
     if ptr.is_null() {
         throw_dom_exception("OperationError", "The operation failed");
     }
+    crate::crypto::install_at_birth();
     perry_runtime::buffer::mark_as_asymmetric_key(ptr as usize, kind_id, asym_type);
     f64::from_bits(JSValue::string_ptr(ptr).bits())
 }

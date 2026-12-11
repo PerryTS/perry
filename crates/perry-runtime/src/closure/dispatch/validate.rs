@@ -143,6 +143,20 @@ pub fn dispatch_proxy_callee_or_throw(
     this: crate::closure::JsThis,
     args: &[f64],
 ) -> f64 {
+    dispatch_proxy_callee_or_throw_named(closure, this, args, std::ptr::null())
+}
+
+/// [`dispatch_proxy_callee_or_throw`] whose not-a-function TypeError names
+/// the callee the call site wrote; `callee_text` is null or a static
+/// NUL-terminated string, and null reads `value`.
+#[cold]
+#[inline(never)]
+pub fn dispatch_proxy_callee_or_throw_named(
+    closure: *const ClosureHeader,
+    this: crate::closure::JsThis,
+    args: &[f64],
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     // The pointer constructor boxes a raw Proxy id under HANDLE_TAG.
     let boxed = crate::value::js_nanbox_pointer(closure as i64);
     if crate::proxy_hooks::proxy_is_proxy(boxed) == 1 {
@@ -151,5 +165,34 @@ pub fn dispatch_proxy_callee_or_throw(
     if crate::object::is_function_prototype_object_value(boxed) {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
-    throw_not_callable()
+    throw_not_callable_named(callee_text)
+}
+
+/// Throw `<callee_text> is not a function` for a tagged callee that is
+/// neither a live closure, a Proxy nor `Function.prototype`: the cases
+/// [`dispatch_proxy_callee_or_throw`] would reject without a name. A site
+/// that knows its callee text runs this before the call so the TypeError
+/// names it; every callable shape falls through to the ordinary dispatch.
+#[inline(always)]
+pub fn throw_unless_callable_named(
+    closure: *const ClosureHeader,
+    callee_text: *const std::ffi::c_char,
+) {
+    if get_valid_info(clean_closure_ptr(closure)).is_null() {
+        throw_if_not_proxy_or_function_prototype(closure, callee_text);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn throw_if_not_proxy_or_function_prototype(
+    closure: *const ClosureHeader,
+    callee_text: *const std::ffi::c_char,
+) {
+    let boxed = crate::value::js_nanbox_pointer(closure as i64);
+    if crate::proxy_hooks::proxy_is_proxy(boxed) != 1
+        && !crate::object::is_function_prototype_object_value(boxed)
+    {
+        throw_not_callable_named(callee_text);
+    }
 }

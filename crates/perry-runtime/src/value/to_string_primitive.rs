@@ -290,6 +290,30 @@ pub(crate) unsafe fn function_to_string_via_prototype(value: f64) -> FunctionToS
     }
 }
 
+/// Does the [[Prototype]] chain of function `value` reach `%Function.prototype%`?
+/// A function relinked to `null`, or to an object whose chain ends without it,
+/// inherits none of the `Function.prototype` methods. Ordinary chains are
+/// finite (`SetPrototypeOf` refuses a cycle), so the walk runs to the end. A
+/// Proxy hop ends it as the other inherited reads do: the lookup is the
+/// proxy's own `[[Get]]` (its trap or its target), not a link this walk can
+/// judge, so the chain counts as reaching.
+pub(crate) unsafe fn function_chain_reaches_function_prototype(value: f64) -> bool {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let mut cur = value;
+    loop {
+        let proto = crate::object::object_ops::get_prototype_of_resolved(cur);
+        if !JSValue::from_bits(proto.to_bits()).is_pointer() {
+            return false;
+        }
+        if crate::proxy_hooks::proxy_is_proxy(proto) != 0
+            || crate::object::is_function_prototype_object_value(proto)
+        {
+            return true;
+        }
+        cur = proto;
+    }
+}
+
 /// Same lookup as `function_to_string_via_prototype`, but returns the raw
 /// method-call result for explicit `fn.toString()` dispatch.
 pub(crate) unsafe fn function_to_string_method_result(value: f64) -> Option<f64> {
@@ -697,8 +721,7 @@ unsafe fn call_function_method(
 
     let key = crate::string::canonical_key(method_name);
     let key_handle = scope.root_string_ptr(key);
-    let key_ptr = key_handle.get_raw_const_ptr::<crate::string::StringHeader>();
-    let method = function_method_value(closure_ptr, key_ptr, method_name);
+    let method = function_method_value(value_handle, &key_handle, method_name);
     let method_bits = method.to_bits();
     if (method_bits & TAG_MASK) != POINTER_TAG {
         return if JSValue::from_bits(method_bits).is_undefined()
@@ -715,7 +738,10 @@ unsafe fn call_function_method(
     }
 
     let method_handle = scope.root_nanbox_f64(method);
-    let bound = crate::closure::clone_closure_rebind_this(method_handle.get_nanbox_u64(), recv);
+    let bound = crate::closure::clone_closure_rebind_this(
+        method_handle.get_nanbox_u64(),
+        value_handle.get_nanbox_f64(),
+    );
     let ret = crate::closure::native_call_value_this(
         f64::from_bits(bound),
         crate::closure::JsThis::from_f64(value_handle.get_nanbox_f64()),
@@ -771,11 +797,16 @@ pub(crate) unsafe fn function_to_primitive_for_add(value: f64) -> f64 {
     crate::value::js_nanbox_string(s as i64)
 }
 
+/// `Get(function, method_name)`. The read can run an inherited getter, or
+/// build a kind intrinsic, and collect: the function is re-read from `function`
+/// and the key from `key` after it.
 unsafe fn function_method_value(
-    closure_ptr: usize,
-    key_ptr: *const crate::string::StringHeader,
+    function: &crate::gc::RuntimeHandle<'_>,
+    key: &crate::gc::RuntimeHandle<'_>,
     method_name: &[u8],
 ) -> f64 {
+    let function_ptr = || (function.get_nanbox_u64() & POINTER_MASK) as usize;
+    let closure_ptr = function_ptr();
     let Ok(name) = std::str::from_utf8(method_name) else {
         return f64::from_bits(TAG_UNDEFINED);
     };
@@ -789,7 +820,7 @@ unsafe fn function_method_value(
     if !explicit_proto_jsv.is_undefined() && !explicit_proto_jsv.is_null() {
         return explicit_proto_value;
     }
-    if crate::closure::closure_static_prototype(closure_ptr).is_some() {
+    if crate::closure::closure_static_prototype(function_ptr()).is_some() {
         return explicit_proto_value;
     }
 
@@ -802,6 +833,8 @@ unsafe fn function_method_value(
     if proto_ptr.is_null() {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    let value = crate::object::js_object_get_field_by_name(proto_ptr, key_ptr);
+    let value = key.with_const_ptr(|key: *const crate::string::StringHeader| {
+        crate::object::js_object_get_field_by_name(proto_ptr, key)
+    });
     f64::from_bits(value.bits())
 }

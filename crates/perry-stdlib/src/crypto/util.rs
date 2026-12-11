@@ -360,6 +360,49 @@ pub(crate) fn parse_ed25519_public_surrogate(value: &str) -> Option<ed25519_dale
     ed25519_dalek::VerifyingKey::from_bytes(&public).ok()
 }
 
+/// An Ed25519 / X25519 key in its standard PEM form — a PKCS#8 `PRIVATE KEY`
+/// or an SPKI `PUBLIC KEY`, as `openssl` and node write them — re-encoded as
+/// the surrogate string Perry's KeyObjects hold for those curves, and whether
+/// it is the private one. `None` for any other key.
+pub(super) fn curve25519_surrogate_from_pem(pem: &str) -> Option<(String, bool)> {
+    use pkcs8::der::Decode;
+    const ED25519: pkcs8::ObjectIdentifier = pkcs8::ObjectIdentifier::new_unwrap("1.3.101.112");
+    const X25519: pkcs8::ObjectIdentifier = pkcs8::ObjectIdentifier::new_unwrap("1.3.101.110");
+    let (label, der) = pkcs8::der::pem::decode_vec(pem.trim().as_bytes()).ok()?;
+    match label {
+        "PRIVATE KEY" => {
+            let info = pkcs8::PrivateKeyInfoRef::from_der(&der).ok()?;
+            // `CurvePrivateKey ::= OCTET STRING` inside the PKCS#8 octets.
+            let secret =
+                <&pkcs8::der::asn1::OctetStringRef>::from_der(info.private_key.as_bytes()).ok()?;
+            let secret: [u8; 32] = secret.as_bytes().try_into().ok()?;
+            if info.algorithm.oid == ED25519 {
+                Some((
+                    ed25519_private_surrogate(&ed25519_dalek::SigningKey::from_bytes(&secret)),
+                    true,
+                ))
+            } else if info.algorithm.oid == X25519 {
+                Some((x25519_private_surrogate(&secret), true))
+            } else {
+                None
+            }
+        }
+        "PUBLIC KEY" => {
+            let spki = pkcs8::SubjectPublicKeyInfoRef::from_der(&der).ok()?;
+            let public: [u8; 32] = spki.subject_public_key.as_bytes()?.try_into().ok()?;
+            if spki.algorithm.oid == ED25519 {
+                let key = ed25519_dalek::VerifyingKey::from_bytes(&public).ok()?;
+                Some((ed25519_public_surrogate(&key), false))
+            } else if spki.algorithm.oid == X25519 {
+                Some((x25519_public_surrogate(&public), false))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn x25519_private_surrogate(secret: &[u8; 32]) -> String {
     let encoded = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(secret);
     format!("{X25519_PRIVATE_PREFIX}{encoded}")
@@ -516,6 +559,7 @@ pub(super) unsafe fn mark_keyobject_string(ptr: *mut StringHeader, kind: KeyKind
         KeyKind::Public => 1,
         KeyKind::Private => 2,
     };
+    crate::crypto::install_at_birth();
     perry_runtime::buffer::mark_as_asymmetric_key(ptr as usize, kind_id, asym_type);
 }
 
@@ -905,6 +949,7 @@ pub(super) unsafe fn crypto_key_input_to_public_pem(value_bits: u64) -> Option<S
     }
     let ptr = (value_bits & 0x0000_FFFF_FFFF_FFFF) as i64;
     let pem = String::from_utf8(bytes_from_ptr(ptr)).ok()?;
+    let pem = curve25519_surrogate_from_pem(&pem).map_or(pem, |(surrogate, _)| surrogate);
     if let Some(v) = parse_ec_public_key_pem(&pem) {
         return v.to_public_key_pem();
     }

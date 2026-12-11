@@ -257,12 +257,14 @@ pub(crate) fn own_keys_native(receiver: f64, mode: u32) -> f64 {
                 let string = crate::value::js_get_string_pointer_unified(key.get_nanbox_f64())
                     as *const crate::StringHeader;
                 let string_root = scope.root_raw_const_ptr(string);
-                let string = string_root.get_raw_const_ptr::<crate::StringHeader>();
-                let length = crate::string::js_string_length(string);
-                assert!(length <= i32::MAX as u32);
-                let units: Vec<u16> = (0..length)
-                    .map(|i| crate::string::js_string_char_code_at(string, i as i32) as u16)
-                    .collect();
+                let units: Vec<u16> =
+                    string_root.with_const_ptr(|string: *const crate::StringHeader| {
+                        let length = crate::string::js_string_length(string);
+                        assert!(length <= i32::MAX as u32);
+                        (0..length)
+                            .map(|i| crate::string::js_string_char_code_at(string, i as i32) as u16)
+                            .collect()
+                    });
                 if !strings.insert(units) {
                     break 'keys Some(b"Native [[OwnPropertyKeys]] returned a duplicate key");
                 }
@@ -561,24 +563,31 @@ fn native_object(receiver: *const ObjectHeader) -> Option<*const ObjectHeader> {
 /// a registry handle, a class prototype or another allocation kind.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_host_object_is_ordinary_v1(receiver: u64) -> bool {
+    host_owned_regular_object(receiver).is_some_and(|object| unsafe { (*object).class_id == 0 })
+}
+
+/// A host-owned pointer whose allocation holds a whole regular object and is
+/// not a declared class prototype. The header is read only after the host
+/// confirms it owns that exact payload.
+pub(crate) fn host_owned_regular_object(receiver: u64) -> Option<*const ObjectHeader> {
     if receiver >> 48 != 0x7ffd {
-        return false;
+        return None;
     }
     let raw = (receiver & 0x0000ffffffffffff) as usize;
     if !crate::gc::host_owns_payload(raw) {
-        return false;
+        return None;
     }
     unsafe {
         let header = crate::gc::header_from_trusted_user_ptr(raw as *const u8);
         if ((*header).size as usize)
             < crate::gc::GC_HEADER_SIZE + std::mem::size_of::<ObjectHeader>()
         {
-            return false;
+            return None;
         }
         let object = raw as *const ObjectHeader;
-        super::object_is_regular(object)
-            && (*object).class_id == 0
-            && super::class_registry::class_id_for_decl_prototype_object(raw).is_none()
+        (super::object_is_regular(object)
+            && super::class_registry::class_id_for_decl_prototype_object(raw).is_none())
+        .then_some(object)
     }
 }
 

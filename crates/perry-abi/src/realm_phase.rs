@@ -41,25 +41,19 @@ macro_rules! realm_names {
 
 realm_names! {
     /// Declared data names phase B binds. Reading one, by any path, runs
-    /// phase B first. `Date` (the costliest single family of the population,
-    /// and one no program reaches without naming it or asking one of its
-    /// instances for a property), the Event, DOMException and abort families,
-    /// and, the last sixteen, the byte-cell families: the typed
-    /// arrays (with the shared `%TypedArray%` intrinsic, built with the first
-    /// of them), the buffers, `DataView`, and node's `Buffer` (a `Uint8Array`
-    /// subclass).
+    /// phase B first. The namespaces not yet born at observation (`Atomics`,
+    /// `Intl`, `WebAssembly`, `Temporal`), the Performance interfaces, and
+    /// node's `Buffer`, whose constructor is the agent's `node:buffer` value
+    /// rather than a realm-allocated constructor. Every builtin family is
+    /// bound in phase A and born at its first observation (LAZY2 step 2).
     REALM_REST_GLOBALS, REALM_REST_NAMES,
     // Only a phase of a two-phase realm asks (the runtime's `.perry_tail`).
     #[cfg_attr(target_os = "linux", unsafe(link_section = ".perry_tail.realm_rest_global"))]
     #[inline(never)]
     realm_rest_global:
-        "WeakMap" "WeakSet" "WeakRef" "Proxy" "FinalizationRegistry" "Atomics" "Intl"
-        "WebAssembly" "Temporal" "PerformanceEntry" "PerformanceMark" "PerformanceMeasure"
-        "PerformanceObserver" "PerformanceObserverEntryList" "PerformanceResourceTiming" "Date"
-        "DOMException" "Event" "CustomEvent" "MessageEvent" "CloseEvent" "ErrorEvent" "AbortSignal" "AbortController"
-        "Uint8Array" "Int8Array" "Uint16Array" "Int16Array" "Uint32Array" "Int32Array"
-        "Float16Array" "Float32Array" "Float64Array" "Uint8ClampedArray" "BigInt64Array"
-        "BigUint64Array" "ArrayBuffer" "SharedArrayBuffer" "DataView" "Buffer"
+        "Atomics" "Intl" "WebAssembly" "Temporal" "PerformanceEntry" "PerformanceMark"
+        "PerformanceMeasure" "PerformanceObserver" "PerformanceObserverEntryList"
+        "PerformanceResourceTiming" "Buffer"
 }
 
 realm_names! {
@@ -78,16 +72,20 @@ realm_names! {
     REALM_CORE_GLOBALS, REALM_CORE_NAMES, realm_core_global:
         "Array" "Object" "String" "Number" "Boolean" "Function" "RegExp" "Error" "TypeError"
         "RangeError" "SyntaxError" "ReferenceError" "EvalError" "URIError" "AggregateError"
-        "Symbol" "Promise" "Map" "Set" "BigInt" "TextEncoder" "TextDecoder" "TextEncoderStream"
+        "Symbol" "Promise" "Map" "Set" "WeakMap" "WeakSet" "WeakRef" "Proxy" "BigInt"
+        "Date" "Uint8Array" "Int8Array" "Uint16Array" "Int16Array" "Uint32Array" "Int32Array"
+        "Float16Array" "Float32Array" "Float64Array" "Uint8ClampedArray" "BigInt64Array"
+        "BigUint64Array" "ArrayBuffer" "SharedArrayBuffer" "DataView" "TextEncoder" "TextDecoder" "TextEncoderStream"
         "TextDecoderStream" "CompressionStream" "DecompressionStream" "ReadableStream"
         "ReadableStreamDefaultController" "ReadableStreamDefaultReader"
         "ReadableByteStreamController" "ReadableStreamBYOBReader" "ReadableStreamBYOBRequest"
         "WritableStream" "WritableStreamDefaultController" "WritableStreamDefaultWriter"
         "TransformStream" "TransformStreamDefaultController" "Navigator" "URL" "URLSearchParams"
-        "URLPattern" "EventTarget" "Crypto" "CryptoKey" "SubtleCrypto"
+        "URLPattern" "AbortController" "AbortSignal" "EventTarget" "Crypto" "CryptoKey" "SubtleCrypto"
+        "Event" "CustomEvent" "MessageEvent" "CloseEvent" "ErrorEvent" "DOMException"
         "FormData" "Blob" "File" "Headers"
         "Request" "Response" "MessageChannel" "MessagePort" "BroadcastChannel" "Storage"
-        "WebSocket" "DisposableStack" "AsyncDisposableStack" "SuppressedError" "Iterator" "eval"
+        "WebSocket" "FinalizationRegistry" "DisposableStack" "AsyncDisposableStack" "SuppressedError" "Iterator" "eval"
         "fetch" "structuredClone" "atob" "btoa" "setTimeout" "clearTimeout" "setInterval"
         "clearInterval" "setImmediate" "clearImmediate" "queueMicrotask" "gc" "parseInt"
         "parseFloat" "isNaN" "isFinite" "encodeURI" "decodeURI" "encodeURIComponent"
@@ -98,9 +96,8 @@ realm_names! {
 /// The realm global's declared keys in declaration order: key `i` is the
 /// global object's own key at position `i` of its static layout, and so its
 /// inline slot `i` (`perry-runtime` `object/runtime_layouts/global_atoms.rs`,
-/// `GLOBAL_OBJECT`, whose key list a runtime test checks against this one;
-/// the layout's last key, the realm's private `[[RegExpPrototype]]` slot, is
-/// no property and has no name here). The one declaration of a global's
+/// `GLOBAL_OBJECT`, whose key list a runtime test checks against this one).
+/// The one declaration of a global's
 /// position: the runtime reads it for a slot ([`realm_global_position`]), and
 /// the compiler colours a declared data global the program reads at it (DYNP2
 /// step 5 rule 1: the read loads that slot of the global binding object an
@@ -285,3 +282,7 @@ pub fn realm_data_global(name: &str) -> Option<u32> {
 /// that sees it can only have skipped phase B: check mode reports that read
 /// and exits with 86. Outside check mode the slot is born `undefined`.
 pub const REALM_UNBOUND_POISON: u64 = 0x7FFE_0000_B0B0_0B0B;
+
+#[cfg(test)]
+#[path = "realm_phase_tests.rs"]
+mod tests;

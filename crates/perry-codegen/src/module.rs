@@ -660,6 +660,27 @@ impl LlModule {
         for function in &mut self.functions {
             function.js_text = named.contains(function.name.as_str());
         }
+        // A value wrapper whose only call is its function's counting body
+        // (R-ARGC) adds no frame: the body, which keeps its own frame when it
+        // can record one, is the function's frame. Left in the JS text, a
+        // wrapper that cannot absorb the body would list the function twice.
+        let counted_forwarders: Vec<String> = self
+            .functions
+            .iter()
+            .filter(|f| f.js_text)
+            .filter(|f| {
+                f.name.strip_prefix("__perry_wrap_").is_some_and(|public| {
+                    let counted = crate::codegen::arguments::arguments_length_method_name(public);
+                    self.has_function(&counted) && calls_only(f, &counted)
+                })
+            })
+            .map(|f| f.name.clone())
+            .collect();
+        for function in &mut self.functions {
+            if counted_forwarders.contains(&function.name) {
+                function.js_text = false;
+            }
+        }
         if !publishes_callables {
             // Stack-only records are read through static image bounds on demand;
             // they do not create a startup registration for an empty owner.
@@ -2059,6 +2080,21 @@ mod tests;
 
 /// Whether `f` is a JS body (`double body(i64 %this_closure, i64 %js_this, ...)`,
 /// `perry_abi::JS_BODY_*`).
+/// Every direct call in `f` names `callee`, and there is at least one.
+fn calls_only(f: &LlFunction, callee: &str) -> bool {
+    let mut seen = false;
+    for inst in f.blocks().iter().flat_map(|b| b.insts()) {
+        match inst {
+            crate::inst::LlInst::Call { callee: c, .. } if c == callee => seen = true,
+            crate::inst::LlInst::Call { .. } | crate::inst::LlInst::CallIndirect { .. } => {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    seen
+}
+
 fn is_js_body(f: &LlFunction) -> bool {
     f.params.len() >= 2
         && f.params[0].1 == crate::expr::body_call::JS_BODY_CALLEE

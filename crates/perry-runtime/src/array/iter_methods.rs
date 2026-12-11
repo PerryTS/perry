@@ -1035,97 +1035,25 @@ pub extern "C" fn js_array_some(arr: *const ArrayHeader, callback: *const Closur
     }
 }
 
-/// `Array.prototype.some` for a compiler-proved captureless inline arrow.
-///
-/// The callback literal is consumed only by `some`, has no observable
-/// function identity, and cannot read a closure environment. Passing its
-/// body's info directly avoids the singleton-closure TLS lookup and lets the loop
-/// call the body without rebuilding closure dispatch state. Non-Array
-/// receivers retain the generic path so Buffer, TypedArray, and array-like
-/// semantics remain centralized in [`js_array_some`].
+/// One element of a generated `every` / `some` / `forEach` loop
+/// (perry-codegen `expr/array_callback_loop.rs`) that its slot read does not
+/// cover: HasProperty then Get of `index` on the array `arr` names, the live
+/// head of a grown one included. `TAG_HOLE` for an absent index, which no
+/// element value is.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_array_some_captureless(
-    original_arr: *const ArrayHeader,
-    callback_info: *const crate::closure::JsFunctionInfo,
-) -> f64 {
-    const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-    const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-
-    let arr = normalize_array_receiver(original_arr);
+pub extern "C" fn js_array_callback_element(arr: i64, index: u32) -> f64 {
+    let absent = f64::from_bits(crate::value::TAG_HOLE);
+    let arr = clean_arr_ptr(arr as *const ArrayHeader);
     if arr.is_null() {
-        return f64::from_bits(TAG_FALSE);
+        return absent;
     }
-    // WebAssembly checks the type of every indirect call, so a body cannot be
-    // over-applied there as the native loop below does (a body declaring one
-    // parameter traps when called with three). Closure dispatch applies the
-    // declared arity, so wasm takes the generic path for every receiver.
-    if cfg!(target_os = "wasi")
-        || super::header::receiver_may_be_registered_exotic(arr)
-            && crate::typedarray_hook_slots::lookup_typed_array_kind(arr as usize).is_some()
-        || super::header::receiver_may_be_registered_exotic(arr)
-            && crate::buffer::is_registered_buffer(arr as usize)
-    {
-        let callback = crate::closure::js_closure_alloc_singleton(callback_info);
-        return js_array_some(original_arr, callback);
+    // HasProperty runs user code when a Proxy is on the prototype chain.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let rooted = RootedIterArray::new(&scope, arr);
+    if !crate::array::array_spec_has_index(rooted.arr(), index) {
+        return absent;
     }
-
-    // `callback_info` is a captureless compiled closure body's static info.
-    let callback_func = unsafe { (*callback_info).code };
-    let callback: crate::closure::body_call::js_body_fn_ty!(value, index, array) =
-        unsafe { crate::closure::body_call::js_body_fn!(callback_func; value, index, array) };
-    unsafe {
-        let length = (*arr).length;
-        // SAFETY: `normalize_array_receiver` returned this live plain-array
-        // head and the registry exits above excluded Buffer/TypedArray
-        // receivers; nothing allocates before the flag read.
-        let exotic = crate::array::array_iteration_is_exotic_resolved(arr);
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let rooted = RootedIterArray::new(&scope, arr);
-
-        for i in 0..length as usize {
-            // One rooted resolution per element serves the presence test, the
-            // slot read and the receiver argument; the callback may move the
-            // array, so the next iteration resolves again.
-            let arr = rooted.arr();
-            let element = if exotic {
-                if !crate::array::array_spec_has_index(arr, i as u32) {
-                    continue;
-                }
-                crate::array::array_spec_get(arr, i as u32)
-            } else {
-                if i >= (*arr).length as usize {
-                    continue;
-                }
-                let bits = *(array_elements_ptr(arr) as *const u64).add(i);
-                if bits == crate::value::TAG_HOLE {
-                    continue;
-                }
-                f64::from_bits(bits)
-            };
-            let result = callback(
-                std::ptr::null(),
-                crate::closure::plain_call_receiver(),
-                element,
-                i as f64,
-                array_receiver_value(arr),
-            );
-            // A predicate callback answers with a boolean box almost always;
-            // decide those two bit patterns here and keep the runtime
-            // predicate for everything else.
-            let result_bits = result.to_bits();
-            if result_bits == TAG_TRUE {
-                return f64::from_bits(TAG_TRUE);
-            }
-            if result_bits == TAG_FALSE {
-                continue;
-            }
-            if crate::value::js_is_truthy(result) != 0 {
-                return f64::from_bits(TAG_TRUE);
-            }
-        }
-    }
-
-    f64::from_bits(TAG_FALSE)
+    crate::array::array_spec_get(rooted.arr(), index)
 }
 
 /// every - returns true if all elements match callback(element) => true

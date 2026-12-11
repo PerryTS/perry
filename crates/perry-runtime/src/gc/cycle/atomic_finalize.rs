@@ -4,6 +4,13 @@ use super::*;
 impl GcCycleState {
     pub(super) fn step_atomic_finalize<const DIAGNOSTICS: bool>(&mut self, budget: GcWorkBudget) {
         let remark = self.progress_kind.is_budgeted();
+        #[cfg(test)]
+        if self.atomic_finalize.is_none()
+            && self.young_out
+            && YOUNG_JUDGED_SABOTAGED.with(std::cell::Cell::get)
+        {
+            crate::arena::young_judged_for_tests();
+        }
         self.atomic_finalize
             .get_or_insert_with(|| AtomicFinalizeCycleState::new(self.collection_kind, remark));
         if budget.work_units == 0 {

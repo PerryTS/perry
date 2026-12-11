@@ -389,8 +389,8 @@ pub extern "C" fn js_typed_array_set(ta: *mut TypedArrayHeader, index: i32, valu
                     as *mut TypedArrayHeader;
                 let scope = crate::gc::RuntimeHandleScope::new();
                 let owner = scope.root_raw_mut_ptr(receiver_ta);
-                let number = crate::builtins::js_number_coerce(value);
-                let ta = owner.get_raw_mut_ptr::<TypedArrayHeader>();
+                let (number, ta) = owner
+                    .across_mut::<TypedArrayHeader, _>(|| crate::builtins::js_number_coerce(value));
                 let raw = ta as usize;
                 if index >= 0
                     && !crate::buffer::is_detached_buffer(raw)
