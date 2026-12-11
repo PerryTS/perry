@@ -238,6 +238,14 @@ pub fn bound_native_callable_export_value(module_name: &str, property_name: &str
         };
     }
 
+    // R-STDLIB-BIRTH: what the stdlib births with this export (its
+    // prototype) exists from the export's first read on, whichever path
+    // minted it. `value` is rooted across the birth.
+    super::super::class_handles::native_export_born(
+        export_module_name,
+        property_name,
+        value.get_nanbox_f64(),
+    );
     crate::closure::native_constructor::seal(
         export_module_name,
         property_name,

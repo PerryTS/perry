@@ -111,6 +111,9 @@ pub unsafe extern "C" fn js_stdlib_init_dispatch() {
         fn js_register_native_property_bag_dispatch(
             f: unsafe extern "C" fn(i64, u32, u64, *mut u64) -> bool,
         );
+        fn js_register_native_export_birth_dispatch(
+            f: unsafe extern "C" fn(*const u8, usize, *const u8, usize, f64),
+        );
         fn js_register_worker_threads_namespace_getters(
             worker_data: extern "C" fn() -> f64,
             is_main_thread: extern "C" fn() -> f64,
@@ -138,7 +141,9 @@ pub unsafe extern "C" fn js_stdlib_init_dispatch() {
     js_register_handle_own_property_names_dispatch(js_handle_own_property_names_dispatch);
     js_register_handle_prototype_dispatch(js_handle_prototype_dispatch);
     js_register_native_property_bag_dispatch(native_property_bag_dispatch);
-    crate::string_decoder::string_decoder_prototype_value();
+    // R-STDLIB-BIRTH: stdlib init builds no object. `StringDecoder.prototype`
+    // is born with its constructor, when the runtime first mints that export.
+    js_register_native_export_birth_dispatch(native_export_birth_dispatch);
     // Dynamic `new <bound async_hooks ctor>()` -> real handle. Next.js does
     // `globalThis.AsyncLocalStorage = AsyncLocalStorage` then
     // `new maybeGlobalAsyncLocalStorage()`; the dynamic callee misses the static
@@ -657,6 +662,22 @@ unsafe fn prototype_crypto(handle: i64) -> Option<f64> {
         }
     }
     None
+}
+
+/// R-STDLIB-BIRTH: the objects a native export owns are born with it. The
+/// runtime calls this once per export, right after minting it.
+unsafe extern "C" fn native_export_birth_dispatch(
+    module_ptr: *const u8,
+    module_len: usize,
+    property_ptr: *const u8,
+    property_len: usize,
+    value: f64,
+) {
+    let module = std::slice::from_raw_parts(module_ptr, module_len);
+    let property = std::slice::from_raw_parts(property_ptr, property_len);
+    if module == b"string_decoder" && property == b"StringDecoder" {
+        crate::string_decoder::string_decoder_constructor_born(value);
+    }
 }
 
 /// Bridge to bag slots on the existing native records. GC allocation remains
