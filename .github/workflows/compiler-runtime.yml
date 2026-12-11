@@ -1548,7 +1548,7 @@ jobs:
         with:
           node-version-file: .node-version
       - name: WASI native EH toolchain and codegen regression
-        run: cargo test --locked --profile perry-dev -p perry-codegen --lib --features target-wasi wasm_eh -- --test-threads=1
+        run: cargo test --locked --profile perry-dev -p perry-codegen --lib --features target-wasi -- --test-threads=1 wasm_eh wasm_function_records
       - name: Build perry with the WASI target
         run: cargo build --locked --profile perry-dev -p perry --features target-wasi
       - name: Install timeout for the macOS IR check
