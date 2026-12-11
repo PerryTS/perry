@@ -13,9 +13,14 @@ use crate::types::{DOUBLE, I1, I32, I64};
 /// the body stay inside the loop (`jumps_stay_in_loop`), `return` / `throw`
 /// leave the frame (no `try` around the loop here, so no catch observes a
 /// stale slot), and the loop itself carries no label. Captures and async
-/// contexts retain their existing storage protocol. The literal initializer
-/// (`let i = 0`, `i = 0`, `i = 0, n = a.length`) also excludes -0, which an
-/// i32 view cannot preserve.
+/// contexts retain their existing storage protocol.
+///
+/// The start may be any value (R-I32-START): `let i = start`, `i = a + b`, or
+/// no init at all. An int32 literal init (`let i = 0`, `i = 0`,
+/// `i = 0, n = a.length`) seeds the counter directly; any other start is in
+/// the counter's Number slot when this runs (the init is already lowered) and
+/// is admitted once per entry by the same bit-exact test as a carried local:
+/// -0, NaN, fractions, out-of-range values and non-Numbers take the slow copy.
 ///
 /// Loop-carried int32 locals (DESIGN-FLOOR C1) ride in the same copy: a
 /// local every write of which inside the loop is an exact int32
@@ -88,7 +93,8 @@ pub(super) fn prepare(
     else {
         return None;
     };
-    let start = for_init_literal_counter(init, counter_id)?;
+    // `None`: a non-literal start, tested at entry below.
+    let start = for_init_literal_counter(init, counter_id);
     let canonical = bindings
         && ctx.local_slot_reps.get(&counter_id) == Some(&crate::expr::SlotRep::I32)
         && ctx.i32_counter_slots.contains_key(&counter_id);
@@ -115,19 +121,23 @@ pub(super) fn prepare(
     }
     // A native i32 bound already carries the range/integrality contract.
     // Reuse its slot, including specialized entries that have no double
-    // storage. Literal start plus strict `<` proves every increment fits.
+    // storage. An int32 start plus strict `<` proves every increment fits.
     let mut guard =
         if bindings && ctx.local_slot_reps.get(&bound_id) == Some(&crate::expr::SlotRep::I32) {
             let bound_i32_slot = ctx.i32_counter_slots.get(&bound_id)?.clone();
             let shared = ctx.i32_counter_slots.get(&counter_id).cloned();
             let counter_is_private = shared.is_none();
-            let counter_i32_slot = shared.unwrap_or_else(|| {
-                let slot = ctx.func.alloca_entry(I32);
-                ctx.block().store(I32, &start.to_string(), &slot);
-                slot
-            });
             let flag_slot = ctx.func.alloca_entry(I1);
             ctx.block().store(I1, "true", &flag_slot);
+            let counter_i32_slot = match (shared, start) {
+                (Some(slot), _) => slot,
+                (None, Some(start)) => {
+                    let slot = ctx.func.alloca_entry(I32);
+                    ctx.block().store(I32, &start.to_string(), &slot);
+                    slot
+                }
+                (None, None) => emit_exact_int32_entry(ctx, counter_id, &flag_slot).ok()?,
+            };
             DynamicI32Bound {
                 op: CompareOp::Lt,
                 flag_slot,
@@ -145,7 +155,7 @@ pub(super) fn prepare(
                 body,
                 "for.iv",
                 None,
-                Some(start),
+                start,
             )?
         };
     if canonical {
