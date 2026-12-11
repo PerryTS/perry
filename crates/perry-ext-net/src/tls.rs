@@ -212,7 +212,7 @@ unsafe fn signal_is_pre_aborted(options: f64) -> bool {
     }
 }
 
-#[cfg(not(target_os = "wasi"))]
+#[cfg(not(any(target_os = "wasi", target_os = "ios", target_os = "android")))]
 unsafe fn tls_preflight(port: u16, servername: &str, options: f64) -> i32 {
     unsafe {
         unsafe extern "C" {
@@ -227,10 +227,13 @@ unsafe fn tls_preflight(port: u16, servername: &str, options: f64) -> i32 {
     }
 }
 
-#[cfg(target_os = "wasi")]
+#[cfg(any(target_os = "wasi", target_os = "ios", target_os = "android"))]
 unsafe fn tls_preflight(_port: u16, _servername: &str, _options: f64) -> i32 {
-    // This hook selects callbacks on an in-process stdlib TLS server. WASI
-    // does not link that server; rustls still negotiates SNI/ALPN on the wire.
+    // This hook selects callbacks on an in-process stdlib TLS server. WASI,
+    // iOS and Android do not link that server (perry-stdlib's `tls` module is
+    // desktop only), so nothing defines `js_tls_client_preflight` there and a
+    // program importing `node:http` did not link. rustls still negotiates
+    // SNI/ALPN on the wire.
     0
 }
 
