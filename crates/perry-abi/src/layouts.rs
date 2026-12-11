@@ -320,6 +320,57 @@ const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 64);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 48);
 
+/// The exported name of the program's [`PerryAtomImageV1`]: the runtime
+/// defines an empty one weakly, the driver's seed unit the program's.
+pub const PROGRAM_ATOM_IMAGE_SYMBOL: &str = "perry_program_atom_image";
+
+/// R-SEED-IMAGE P2: the program's key atoms as the agent's atom table takes
+/// them at birth. One entry per spelling of a key record (`perry_keys`) the
+/// program's objects define, except one-byte spellings (the runtime's
+/// one-character strings are their atoms): its image string and the FNV-1a
+/// hash of its bytes. Spellings are unique, so birth places them without a
+/// probe. `key_records` counts every key record the driver saw (one-byte ones
+/// included): a `perry_keys` section holding exactly that many records holds
+/// no record the image does not cover. `verify` (`PERRY_SEED_IMAGE_VERIFY` at
+/// compile time) makes birth also compute the table from the sections and
+/// compare.
+#[repr(C)]
+pub struct PerryAtomImageV1 {
+    pub count: u32,
+    pub key_records: u32,
+    pub verify: u32,
+    pub _pad: u32,
+    pub entries: [PerryAtomImageEntryV1; 0],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PerryAtomImageEntryV1 {
+    pub hash: u64,
+    /// The user address of an immutable, immortal image string.
+    pub string: *const u8,
+}
+
+// Immutable program data every agent reads.
+unsafe impl Send for PerryAtomImageV1 {}
+unsafe impl Sync for PerryAtomImageV1 {}
+impl PerryAtomImageV1 {
+    /// The image of a program without one: no entries, nothing covered.
+    pub const EMPTY: Self = Self {
+        count: 0,
+        key_records: 0,
+        verify: 0,
+        _pad: 0,
+        entries: [],
+    };
+
+    /// # Safety
+    /// `self` is an atom image: `count` entries follow the header.
+    pub unsafe fn entries(&self) -> &[PerryAtomImageEntryV1] {
+        unsafe { core::slice::from_raw_parts(self.entries.as_ptr(), self.count as usize) }
+    }
+}
+
 /// The program's table, named by [`PerryLayoutImageV1::program`]: `count`
 /// static seeds follow the header. The header also names the program's lazy
 /// descriptor span: contiguous static rows whose descriptor facts publish on
