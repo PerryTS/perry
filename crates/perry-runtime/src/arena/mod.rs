@@ -166,6 +166,8 @@ pub(crate) use walk::{young_judged_for_tests, YOUNG_CLEAN_END_SABOTAGED};
 pub(crate) use allocators::YOUNG_LARGE_BIRTH_COLOUR_SABOTAGED;
 #[cfg(test)]
 pub(crate) use walk::{old_arena_block_for_test, old_arena_note_listed_hole_for_test};
+#[cfg(test)]
+pub(crate) use walk::LARGE_EXTENT_HOLES_SABOTAGED;
 
 // reset.rs
 pub(crate) use reset::{

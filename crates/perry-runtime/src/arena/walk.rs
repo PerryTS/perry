@@ -1255,6 +1255,22 @@ pub fn longlived_end() -> usize {
     g + s0 + s1 + l
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Sabotage: list the dead cell of a dedicated large extent as a hole
+    /// again (the FEVACMAC1 defect).
+    pub(crate) static LARGE_EXTENT_HOLES_SABOTAGED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+#[inline(always)]
+fn large_extent_lists_holes() -> bool {
+    #[cfg(test)]
+    return LARGE_EXTENT_HOLES_SABOTAGED.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    false
+}
+
 /// #7437: walk EVERY header in the selected old-gen blocks, including
 /// invalidated dead ones (`obj_type == 0`), which the walkable-gated
 /// walkers above deliberately skip. Stepping is by `GcHeader::size`, which
@@ -1271,6 +1287,15 @@ pub fn longlived_end() -> usize {
 /// A run of adjacent invalidated cells reaches the callback as ONE hole: the
 /// run's first header takes the run's size and the object starts recorded
 /// inside it are cleared. Only holes reach the callback.
+///
+/// FEVACMAC1: a dedicated large extent (`Kind::LargeObject`) lists no hole.
+/// Its one cell owns the whole extent, and the mark bitmap of an extent
+/// describes only its first `region::ALIGN` unit (`MarkBits`): a small object
+/// placed past that unit finds its "bitmap" in the first bytes of a later
+/// unit, which are object bytes. Its mark set/clear then flips bits in the
+/// objects there (macOS arm64: one bit per 64-byte promoted cell, a misaligned
+/// pointer read back). A dead cell's extent is released whole by the block
+/// cleanup instead of being handed out piecewise.
 pub(crate) fn old_arena_walk_all_headers_listing_holes(
     mut block_filter: impl FnMut(usize) -> bool,
     mut callback: impl FnMut(*mut u8, usize, bool) -> bool,
@@ -1283,6 +1308,9 @@ pub(crate) fn old_arena_walk_all_headers_listing_holes(
             let block_idx = old_block_start + i;
             block.old_free_holes = false;
             if block.data.is_null() || !block_filter(block_idx) {
+                continue;
+            }
+            if block.extent_kind == super::region::Kind::LargeObject && !large_extent_lists_holes() {
                 continue;
             }
             let holder = matches!(block.extent_kind, super::region::Kind::CollectingHolder);
