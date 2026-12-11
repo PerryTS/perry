@@ -785,6 +785,7 @@ fn written_by(
         enumerable: false,
         enum_values: None,
         absent: true,
+        sets_only: false,
     });
     let gone = |t: Tok, k: Option<Atom>| {
         gone_counts && m.native_writes.get(&(t, k)).is_some_and(|w| w.absent)
@@ -1171,7 +1172,7 @@ pub(super) fn native_skips(m: &mut Model, np: Tok, key: Key, miss: NativeMiss) -
 /// prototype itself; `key` `None` (or computed): every key. Lookups that
 /// passed it under a now-written key run as opaque members.
 pub fn note_native_write(m: &mut Model, t: Tok, key: Option<Key>, what: &str) {
-    note_write(m, t, key, what, true, None, WriteValue::Opaque)
+    note_write(m, t, key, what, true, None, WriteValue::Opaque, false)
 }
 
 /// What a write onto a native prototype stored
@@ -1216,7 +1217,16 @@ pub fn note_native_accessor(m: &mut Model, t: Tok, key: Option<Key>, f: Tok, set
     } else {
         WriteValue::Opaque
     };
-    note_write(m, t, key, "accessor", false, Some((f, setter)), value)
+    note_write(
+        m,
+        t,
+        key,
+        "accessor",
+        false,
+        Some((f, setter)),
+        value,
+        false,
+    )
 }
 
 /// [`note_native_write`] for a plain store ([[Set]], ECMA-262 10.1.9.2) or a
@@ -1229,7 +1239,15 @@ pub fn note_native_data_write(
     what: &str,
     value: WriteValue,
 ) {
-    note_write(m, t, key, what, false, None, value)
+    note_write(m, t, key, what, false, None, value, false)
+}
+
+/// [`note_native_data_write`] of a named program [[Set]] of `src` (10.1.9.2;
+/// not a definition): the entry stays `sets_only` while every write of it
+/// is one, so a realm accessor it reaches still holds its getter
+/// (`global_declared_accessor_unreplaced`).
+pub fn note_native_set_write(m: &mut Model, t: Tok, key: Option<Key>, what: &str, src: NodeId) {
+    note_write(m, t, key, what, false, None, WriteValue::Value(src), true)
 }
 
 /// Does a recorded write already cover a write of `t`'s key `k` (an
@@ -1276,6 +1294,7 @@ fn note_write(
     accessor: bool,
     known: Option<(Tok, bool)>,
     value: WriteValue,
+    set: bool,
 ) {
     // P-N1 (owner 2026-11-23): whole program, a value the analysis does not
     // model is no intrinsic, so a write onto ⊤ writes none of them, also
@@ -1309,6 +1328,13 @@ fn note_write(
         eprintln!("perry: wpfacts explain: computed write on ⊤: {what}");
     }
     m.census_native_write(t, k);
+    // A writer other than a named [[Set]] may replace an accessor, also
+    // when its value is already covered below.
+    if !set {
+        if let Some(w) = m.native_writes.get_mut(&(t, k)) {
+            w.sets_only = false;
+        }
+    }
     let new_fn = known.is_some_and(|(f, setter)| {
         !m.native_writes
             .get(&(t, k))
@@ -1351,8 +1377,10 @@ fn note_write(
             enumerable: false,
             enum_values: None,
             absent: false,
+            sets_only: set,
         });
     w.accessor |= accessor;
+    w.sets_only &= set;
     // A global read only deletes reached stays parked
     // (`global_maybe_deleted`): this entry's first stored value replays it.
     let first_value = matches!(value, WriteValue::Value(_) | WriteValue::NonEnumerable(_))

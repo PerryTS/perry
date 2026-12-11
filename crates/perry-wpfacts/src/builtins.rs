@@ -165,7 +165,8 @@ pub(crate) use namespace_members::own_loads::{
 };
 pub(crate) use namespace_members::presence::{
     builtin_fn_own_length, builtin_fn_proto_method, builtin_value_absent, builtin_value_sets,
-    fn_object_proto_member, global_declared_unwritten, program_fn_chain_member,
+    fn_object_proto_member, global_declared_accessor_unreplaced, global_declared_unwritten,
+    program_fn_chain_member,
 };
 pub(crate) use namespace_members::realm_accessors::{
     realm_born_setter, realm_ctor_prototype, realm_getter_load, realm_proto_getter,
@@ -185,9 +186,9 @@ pub use native_protocol::{
     native_parent_keys, native_parent_of, native_parent_summarized, native_parent_value,
     native_proto, native_writers_why, native_written, native_written_but_program_accessor,
     native_written_by, note_foreign_holds, note_global_holder, note_global_in_top,
-    note_handed_to_unknown, note_native_accessor, note_native_data_write, note_native_write,
-    note_realm_held, program_global_fn, require_parts, runtime_global_call, settle_native_given,
-    summarized_member_call, GlobalAnyRead, WriteValue,
+    note_handed_to_unknown, note_native_accessor, note_native_data_write, note_native_set_write,
+    note_native_write, note_realm_held, program_global_fn, require_parts, runtime_global_call,
+    settle_native_given, summarized_member_call, GlobalAnyRead, WriteValue,
 };
 use native_protocol::{native_method, native_skips, opaque_written};
 use promise_settle::promise_value;

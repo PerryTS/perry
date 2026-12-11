@@ -1975,6 +1975,7 @@ mod key_inherit;
 mod key_sym_ns;
 mod key_sym_read;
 mod keysym;
+mod lazy3g_accessor_global;
 mod lazy_dst;
 mod ledg1;
 mod ledg2;
