@@ -402,12 +402,40 @@ fn lower_array_index_set_via_runtime_key(
                     layout_note_needed,
                     value_needs_barrier,
                     value_is_numeric,
+                    super::index_set_guarded::AppendGrow::for_receiver(object),
                     exact,
                 )?,
             }
             Ok(val_double)
         },
     )
+}
+
+/// Write the live array head `new_handle` back to the binding of local `id`:
+/// through its box, else its stack slot, else its module-global root. A
+/// binding with none of these (a closure capture) is left alone and keeps
+/// reaching the array through the forwarding stub. The exact store below and
+/// the guarded tier's append grow (`index_set_guarded::AppendGrow::Local`)
+/// share this chain.
+pub(super) fn emit_local_head_writeback(
+    ctx: &mut FnCtx<'_>,
+    id: u32,
+    new_handle: &str,
+) -> Result<()> {
+    if ctx.boxed_vars.contains(&id) {
+        // Through the box (or, for a boxed id with no box in this context,
+        // the capture / slot / global it falls through to).
+        let new_box = nanbox_pointer_inline(ctx.block(), new_handle);
+        super::array_push::emit_push_writeback(ctx, id, &new_box, "IndexSet")?;
+    } else if let Some(slot) = ctx.locals.get(&id).cloned() {
+        let new_box = nanbox_pointer_inline(ctx.block(), new_handle);
+        ctx.block().store(DOUBLE, &new_box, &slot);
+    } else if let Some(global_name) = ctx.module_globals.get(&id).cloned() {
+        let new_box = nanbox_pointer_inline(ctx.block(), new_handle);
+        let g_ref = format!("@{}", global_name);
+        emit_root_nanbox_store_on_block(ctx.block(), &new_box, &g_ref);
+    }
+    Ok(())
 }
 
 /// The exact store for a numeric key the inline tier declined: the helper
@@ -459,19 +487,7 @@ fn emit_array_runtime_key_store(
         ],
     );
     if let Expr::LocalGet(id) = object {
-        if ctx.boxed_vars.contains(id) {
-            // Through the box (or, for a boxed id with no box in this context,
-            // the capture / slot / global it falls through to).
-            let new_box = nanbox_pointer_inline(ctx.block(), &new_handle);
-            super::array_push::emit_push_writeback(ctx, *id, &new_box, "IndexSet")?;
-        } else if let Some(slot) = ctx.locals.get(id).cloned() {
-            let new_box = nanbox_pointer_inline(ctx.block(), &new_handle);
-            ctx.block().store(DOUBLE, &new_box, &slot);
-        } else if let Some(global_name) = ctx.module_globals.get(id).cloned() {
-            let new_box = nanbox_pointer_inline(ctx.block(), &new_handle);
-            let g_ref = format!("@{}", global_name);
-            emit_root_nanbox_store_on_block(ctx.block(), &new_box, &g_ref);
-        }
+        emit_local_head_writeback(ctx, *id, &new_handle)?;
     }
     if value_needs_barrier {
         let arr_bits = ctx.block().bitcast_double_to_i64(arr_box);
@@ -1455,6 +1471,9 @@ pub(crate) fn lower(
                                 layout_note_needed,
                                 write_barrier_needed,
                                 value_is_numeric,
+                                // The bounded key is below `length`: never an
+                                // append.
+                                super::index_set_guarded::AppendGrow::Off,
                                 move |ctx| {
                                     let fallback_box = ctx.block().call(
                                         DOUBLE,
@@ -1584,6 +1603,11 @@ pub(crate) fn lower(
                             let val_double_c = val_double.clone();
                             let idx_i32_c = idx_i32.clone();
                             let feedback_site_id_c = feedback_site_id.clone();
+                            // R-APPEND-GROW: the grown head goes to the global
+                            // root, as the slow arm's does.
+                            let append_grow = super::index_set_guarded::AppendGrow::for_receiver(
+                                &Expr::LocalGet(id),
+                            );
                             let slow_store = move |ctx: &mut FnCtx<'_>| -> Result<()> {
                                 let new_box = emit_annotated_set_extend(
                                     ctx,
@@ -1611,6 +1635,7 @@ pub(crate) fn lower(
                                     layout_note_needed,
                                     write_barrier_needed,
                                     value_is_numeric,
+                                    append_grow,
                                     slow_store,
                                 )?;
                             } else {
@@ -1651,6 +1676,15 @@ pub(crate) fn lower(
                             // `push` uses), so no reader depends on the old
                             // head's forwarding pointer.
                             let write_back_boxed = ctx.boxed_vars.contains(&id);
+                            // R-APPEND-GROW: the grown head goes where the
+                            // slow arm's goes (the box), else stays forwarded.
+                            let append_grow = if write_back_boxed {
+                                super::index_set_guarded::AppendGrow::for_receiver(&Expr::LocalGet(
+                                    id,
+                                ))
+                            } else {
+                                super::index_set_guarded::AppendGrow::forwarded()
+                            };
                             let slow_store = move |ctx: &mut FnCtx<'_>| -> Result<()> {
                                 let new_box = emit_annotated_set_extend(
                                     ctx,
@@ -1680,6 +1714,7 @@ pub(crate) fn lower(
                                     layout_note_needed,
                                     write_barrier_needed,
                                     value_is_numeric,
+                                    append_grow,
                                     slow_store,
                                 )?;
                             } else {
@@ -1713,6 +1748,7 @@ pub(crate) fn lower(
                                 layout_note_needed,
                                 write_barrier_needed,
                                 value_is_numeric,
+                                super::index_set_guarded::AppendGrow::forwarded(),
                                 |ctx| {
                                     emit_annotated_set_extend(
                                         ctx,

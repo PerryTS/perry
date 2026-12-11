@@ -1032,3 +1032,7 @@ test_gap_gc_http_body_chunk_across_write_head
 # constructor's arguments, stay rooted across a safepoint (43d4dd579b).
 test_gap_gc_namespace_call_callee_rooting
 test_gap_gc_scalar_ctor_arg_rooting
+
+# An index append into a full array grows through push's helper and stores into
+# the grown head while collections move it (R-APPEND-GROW).
+test_gap_gc_index_append_grow
