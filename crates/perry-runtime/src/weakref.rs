@@ -1486,16 +1486,12 @@ extern "C" fn run_finalization_cleanup_job(
     undefined
 }
 
-/// Hand the thrown value in the exception slot to 'uncaughtException'. A
-/// listener that throws lands in the next trap and is reported the same way.
+/// Hand the thrown value in the exception slot to 'uncaughtException', the
+/// timers' path: a listener that throws ends the process with 7, like Node.
 fn report_cleanup_exception() {
-    while crate::exception::trap(|| {
-        let exception = crate::exception::js_get_exception();
-        crate::exception::js_clear_exception();
-        crate::os_hook_slots::emit_process_uncaught_exception(exception);
-    })
-    .is_none()
-    {}
+    let exception = crate::exception::js_get_exception();
+    crate::exception::js_clear_exception();
+    crate::os_hook_slots::emit_process_uncaught_exception(exception);
 }
 
 /// `registry`'s cells array and its length.
@@ -1536,6 +1532,11 @@ fn take_registry_jobs_from(registry: f64, from: usize) -> bool {
     })
 }
 
+/// Drop the pending entries whose job domain was cancelled; their registries'
+/// recorded cells go to `Removed` without callbacks. The domain belongs to the
+/// registry entry, not to a cell, so a cell queued under a domain that stays
+/// live can lose its callback with the entry: allowed, since finalization is
+/// never guaranteed, while running a callback for a cancelled task is not.
 pub(crate) fn discard_cancelled_finalization_jobs() {
     let jobs: Vec<_> = PENDING_FINALIZATION_JOBS.with(|jobs| {
         let mut cancelled = Vec::new();

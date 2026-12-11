@@ -767,9 +767,7 @@ pub fn diagnostics_channel_drain_uncaught() {
         .collect();
     drop(pending);
     for err in errors {
-        if !crate::os_hook_slots::emit_process_event("uncaughtException", &[err.get_nanbox_f64()]) {
-            crate::exception::exit_on_uncaught(err.get_nanbox_f64());
-        }
+        crate::os_hook_slots::emit_process_uncaught_exception(err.get_nanbox_f64());
     }
 }
 

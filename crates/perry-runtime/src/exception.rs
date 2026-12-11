@@ -348,6 +348,15 @@ pub(crate) fn hand_to_worker_base(value: f64) {
     }
 }
 
+/// An 'uncaughtException' listener threw `value`: Node does not report it to
+/// the listeners again; it prints it and exits with 7, without `exit`
+/// listeners. A worker's base trap takes it like any uncaught exception.
+pub(crate) fn exit_on_uncaught_listener_throw(value: f64) -> ! {
+    hand_to_worker_base(value);
+    print_uncaught(value);
+    crate::process::exit_without_exit_listeners(7)
+}
+
 /// End this thread's JS for an uncaught exception: a worker's base trap
 /// takes it, and anywhere else it is printed and the process exits with 1.
 pub(crate) fn exit_on_uncaught(value: f64) -> ! {
