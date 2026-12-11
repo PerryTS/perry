@@ -852,12 +852,12 @@ fn the_generator_prototypes_lock_their_image_and_take_adds() {
     crate::object::ensure_generator_intrinsics();
     for (slot, family, name) in [
         (
-            &crate::object::GENERATOR_PROTOTYPE_PTR,
+            crate::object::GENERATOR_PROTOTYPE_PTR.erase(),
             GENERATOR_FAMILY,
             "%GeneratorPrototype%",
         ),
         (
-            &crate::object::ASYNC_GENERATOR_PROTOTYPE_PTR,
+            crate::object::ASYNC_GENERATOR_PROTOTYPE_PTR.erase(),
             ASYNC_GENERATOR_FAMILY,
             "%AsyncGeneratorPrototype%",
         ),
@@ -909,22 +909,22 @@ fn the_collection_and_string_iterator_prototypes_lock_their_image_and_take_adds(
     ip::ensure_iterator_prototypes();
     for (slot, family, name) in [
         (
-            &ip::MAP_ITERATOR_PROTOTYPE_PTR,
+            ip::MAP_ITERATOR_PROTOTYPE_PTR.erase(),
             MAP_ITERATOR_FAMILY,
             "%MapIteratorPrototype%",
         ),
         (
-            &ip::SET_ITERATOR_PROTOTYPE_PTR,
+            ip::SET_ITERATOR_PROTOTYPE_PTR.erase(),
             SET_ITERATOR_FAMILY,
             "%SetIteratorPrototype%",
         ),
         (
-            &ip::STRING_ITERATOR_PROTOTYPE_PTR,
+            ip::STRING_ITERATOR_PROTOTYPE_PTR.erase(),
             STRING_ITERATOR_FAMILY,
             "%StringIteratorPrototype%",
         ),
         (
-            &ip::REGEXP_STRING_ITERATOR_PROTOTYPE_PTR,
+            ip::REGEXP_STRING_ITERATOR_PROTOTYPE_PTR.erase(),
             REGEXP_STRING_ITERATOR_FAMILY,
             "%RegExpStringIteratorPrototype%",
         ),

@@ -1086,6 +1086,10 @@ pub(crate) unsafe fn run_class_constructor_on_this_flat(
     ) {
         return value;
     }
+    // The constructor run here is the class value's own, not an evaluation's:
+    // a derived evaluation of the same template replaying above must not
+    // answer for its `super()`.
+    let _active_evaluation = super::class_registry::push_active_class_evaluation(undef);
     let mut cur = parent_cid;
     let mut depth = 0usize;
     while cur != 0 && depth < 64 {

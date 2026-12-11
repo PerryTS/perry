@@ -920,6 +920,16 @@ pub(crate) fn intrinsic_array_like_iteration(member_is_own_intrinsic: bool) -> b
             || crate::object::iterator_prototypes::array_iterator_next_is_canonical())
 }
 
+/// May the elements of arguments object `obj` be copied in place of its
+/// iteration? Its own `@@iterator` is the one it was born with, and
+/// `%ArrayIteratorPrototype%.next` is the builtin.
+///
+/// # Safety
+/// `obj` is a live arguments object.
+pub(super) unsafe fn arguments_walk_is_intrinsic(obj: *const crate::object::ObjectHeader) -> bool {
+    crate::object::arguments_iterate_as_born(obj) && intrinsic_array_like_iteration(true)
+}
+
 pub(crate) fn array_from_spread_value(value: f64) -> *mut ArrayHeader {
     spread_values(value)
 }
@@ -1245,22 +1255,19 @@ fn spread_values_into(
     if is_builtin_iterator_class_id(raw_ptr()) {
         return (js_iterator_to_array(value.get_nanbox_f64()), false);
     }
-    // Arguments objects spread like arrays (spec: the object's own
-    // `@@iterator` is `%Array.prototype.values%`, captured when it was made,
-    // so only `%ArrayIteratorPrototype%.next` can change the walk). The copy
-    // is taken under that proof; otherwise the arguments iterator steps.
+    // Arguments objects spread like arrays while nothing can observe the
+    // walk; otherwise the object's own `@@iterator` is stepped.
     if crate::object::is_arguments_object(raw_ptr() as *const crate::object::ObjectHeader) {
-        if !intrinsic_array_like_iteration(true) {
-            return (
-                js_iterator_to_array(crate::symbol::js_get_iterator(value.get_nanbox_f64())),
-                false,
-            );
-        }
-        if let Some(arr) = unsafe {
-            crate::object::arguments_object_to_array(raw_ptr() as *const crate::object::ObjectHeader)
-        } {
+        let obj = raw_ptr() as *const crate::object::ObjectHeader;
+        if unsafe { arguments_walk_is_intrinsic(obj) }
+            && let Some(arr) = unsafe { crate::object::arguments_object_to_array(obj) }
+        {
             return (arr, false);
         }
+        return (
+            js_iterator_to_array(crate::symbol::js_get_iterator(value.get_nanbox_f64())),
+            false,
+        );
     }
 
     let iter_wk = crate::symbol::well_known_symbol("iterator");

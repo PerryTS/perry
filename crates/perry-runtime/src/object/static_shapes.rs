@@ -625,10 +625,27 @@ pub extern "C" fn js_shape_run_static_seed() {
     crate::state::state().shapes.key_function_families();
     // SAFETY: a valid layout image names the program's table (never null).
     let program = unsafe { &*super::class_image::layout_image().program };
+    // SAFETY: the program's table: `count` seeds follow its header.
+    reserve_for_seeds(unsafe { program.seeds() });
     install_image_seeds(program);
     // Object model step 0: atoms and compiler-owned layouts, after the
     // hash-band seeds (a by-facts hit keeps their ids).
     super::layout_desc::register_static_layouts_in(program);
+}
+
+/// R-SEED-IMAGE P1: the agent's layout state is sized from the program
+/// table's counts before the seeds publish into it: one exact-facts entry per
+/// seed, and at most one trie node (and edge) per key of an image list (a
+/// list shares the nodes of its prefixes, so this bounds what the links add).
+/// The atom table is already born at its full size (`AtomTable::born`).
+pub(crate) fn reserve_for_seeds(seeds: &[crate::codegen_abi::PerryStaticSeedV1]) {
+    let nodes: usize = seeds
+        .iter()
+        .filter(|seed| !seed.list.is_null())
+        .map(|seed| seed.key_count as usize)
+        .sum();
+    super::canonical_keys::reserve_nodes(nodes);
+    crate::state::state().shapes.reserve_facts(seeds.len());
 }
 
 fn install_image_seeds(program: &crate::codegen_abi::PerryProgramTableV1) {
@@ -636,8 +653,32 @@ fn install_image_seeds(program: &crate::codegen_abi::PerryProgramTableV1) {
     let seeds = unsafe { program.seeds() };
     #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
     let before = SEED_BY_NAMES_MINTS.with(|count| count.get());
-    for seed in seeds {
-        install_image_seed(seed);
+    match program_seed_image().filter(|image| image.seed_count as usize == seeds.len()) {
+        Some(image) => {
+            let verify = image.verify != 0;
+            if verify {
+                super::canonical_keys::set_seed_image_verifies();
+            }
+            // SAFETY: the program's seed image: its entries and nodes.
+            let (entries, nodes) = unsafe { (image.seeds(), image.nodes()) };
+            let mut link = super::canonical_keys::SeedImageLink::new(nodes);
+            for (seed, entry) in seeds.iter().zip(entries) {
+                install_seed(seed, Some((&mut link, *entry)));
+            }
+            if verify {
+                eprintln!(
+                    "perry-seed-image: seeds verified ({} seeds, {} nodes, {} plain lists)",
+                    seeds.len(),
+                    nodes.len(),
+                    super::canonical_keys::plain_lists_verified()
+                );
+            }
+        }
+        None => {
+            for seed in seeds {
+                install_image_seed(seed);
+            }
+        }
     }
     #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
     {
@@ -663,10 +704,96 @@ crate::perry_thread_local! {
     static SEED_BY_NAMES_MINTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
+/// A seed's image cell that is not the canonical list of its keys in this
+/// agent (the link refused it, or another list holds its sequence): a broken
+/// image. A test observes it as a panic.
+#[cold]
+#[inline(never)]
+fn seed_list_not_canonical() -> ! {
+    const MESSAGE: &str = "Perry internal error: a static seed's image key list is not the \
+                           canonical list of its keys (seeds link first, one cell per key \
+                           sequence, and the link must accept the cell)";
+    #[cfg(test)]
+    panic!("{MESSAGE}");
+    #[cfg(not(test))]
+    {
+        eprintln!("{MESSAGE}");
+        std::process::abort();
+    }
+}
+
+/// The program's seed image: the driver's seed unit defines it, a runtime
+/// without a program (or a dylib, a wasm or dynamic-layout image) has this
+/// empty one.
+#[cfg(not(target_family = "wasm"))]
+#[used(linker)]
+#[linkage = "weak"]
+#[unsafe(export_name = "perry_program_seed_image")]
+static PROGRAM_SEED_IMAGE: crate::codegen_abi::PerrySeedImageV1 =
+    crate::codegen_abi::PerrySeedImageV1::EMPTY;
+
+/// The seed image birth links from, if the program has one. Read through the
+/// address (the definition is weak: the program's replaces it at link time).
+fn program_seed_image() -> Option<&'static crate::codegen_abi::PerrySeedImageV1> {
+    #[cfg(target_family = "wasm")]
+    return None;
+    #[cfg(not(target_family = "wasm"))]
+    {
+        // The external-gc build keeps the computed link, as for the atom image.
+        if cfg!(feature = "external-gc") {
+            return None;
+        }
+        let image = std::hint::black_box(std::ptr::addr_of!(PROGRAM_SEED_IMAGE));
+        // SAFETY: the linker's definition of the symbol: an immutable image.
+        let image = unsafe { &*image };
+        (image.seed_count != 0).then_some(image)
+    }
+}
+
 /// One seed: link its image key list and publish the record, or, without an
 /// image list (the driver imaged no list, or the cell does not hold the
 /// atoms' strings), mint by names.
 pub(crate) fn install_image_seed(seed: &crate::codegen_abi::PerryStaticSeedV1) {
+    install_seed(seed, None);
+}
+
+/// The computed link of an imaged seed must reach the list the image linked
+/// and mint no node (`PERRY_SEED_IMAGE_VERIFY`): it re-validates the cell key
+/// by key and probes every level.
+///
+/// # Safety
+/// As [`super::canonical_keys::link_image_list`]; GC is suppressed.
+#[cold]
+#[inline(never)]
+unsafe fn verify_seed_link(
+    seed: &crate::codegen_abi::PerryStaticSeedV1,
+    imaged: super::canonical_keys::CanonicalKeys,
+) {
+    let minted = super::canonical_keys::trie_minted();
+    let keys = std::slice::from_raw_parts(
+        seed.keys as *const super::layout_desc::PerryLayoutKey,
+        seed.key_count as usize,
+    );
+    let computed = super::canonical_keys::link_image_list(
+        &super::canonical_keys::SharedLayout::shape_cache_entry(),
+        keys,
+        seed.list as *mut ArrayHeader,
+    );
+    let same = computed.is_some_and(|c| {
+        c.node() == imaged.node() && c.view().arr() as usize == imaged.view().arr() as usize
+    });
+    if !same || super::canonical_keys::trie_minted() != minted {
+        super::canonical_keys::broken_seed_image("the computed link of a seed differs");
+    }
+}
+
+fn install_seed(
+    seed: &crate::codegen_abi::PerryStaticSeedV1,
+    image: Option<(
+        &mut super::canonical_keys::SeedImageLink<'_>,
+        crate::codegen_abi::PerrySeedImageEntryV1,
+    )>,
+) {
     let count = seed.key_count;
     if count == 0 || seed.packed.is_null() || seed.packed_len == 0 {
         return;
@@ -685,21 +812,44 @@ pub(crate) fn install_image_seed(seed: &crate::codegen_abi::PerryStaticSeedV1) {
     } else {
         // Linking allocates nothing from the heap, as layout registration.
         let _no_gc = crate::gc::GcSuppressScope::new();
-        // SAFETY: `keys` is `count` compiler-owned key records of this
-        // program and `list` the user address of its image cell.
-        unsafe {
-            let keys = std::slice::from_raw_parts(
-                seed.keys as *const super::layout_desc::PerryLayoutKey,
-                count as usize,
-            );
-            super::canonical_keys::link_image_list(
-                &super::canonical_keys::SharedLayout::shape_cache_entry(),
-                keys,
-                seed.list as *mut ArrayHeader,
-            )
+        match image.filter(|(_, entry)| entry.node != crate::codegen_abi::SEED_IMAGE_NO_NODE) {
+            // SAFETY: the program's seed image names this seed's list.
+            Some((link, entry)) => unsafe {
+                let keys = super::canonical_keys::link_seed_image_list(
+                    &super::canonical_keys::SharedLayout::shape_cache_entry(),
+                    link,
+                    entry.node,
+                    seed.list as *mut ArrayHeader,
+                    count,
+                    entry.flags & crate::codegen_abi::SEED_KEYS_PLAIN != 0,
+                );
+                if super::canonical_keys::seed_image_verifies() {
+                    verify_seed_link(seed, keys);
+                }
+                Some(keys)
+            },
+            // SAFETY: `keys` is `count` compiler-owned key records of this
+            // program and `list` the user address of its image cell.
+            None => unsafe {
+                let keys = std::slice::from_raw_parts(
+                    seed.keys as *const super::layout_desc::PerryLayoutKey,
+                    count as usize,
+                );
+                super::canonical_keys::link_image_list(
+                    &super::canonical_keys::SharedLayout::shape_cache_entry(),
+                    keys,
+                    seed.list as *mut ArrayHeader,
+                )
+            },
         }
     };
     let Some(keys) = linked else {
+        // R-CLASS-KEYS-IMAGE: an image cell the driver emitted may already be
+        // a class keys global's value; minting by names would give the
+        // record another list than the objects born from that global.
+        if !seed.list.is_null() {
+            seed_list_not_canonical();
+        }
         if seed.constfn_count == 0 {
             seed_plain_by_names(
                 seed.request,
@@ -724,6 +874,14 @@ pub(crate) fn install_image_seed(seed: &crate::codegen_abi::PerryStaticSeedV1) {
         return;
     };
     let keys = keys.view();
+    // R-CLASS-KEYS-IMAGE: a class keys global of this content holds the
+    // seed's cell from the link on, so the cell must be the canonical list of
+    // its key sequence in this agent. The seeds are linked before any other
+    // list of the agent, and the driver emits one cell per key sequence, so a
+    // linked seed always finds its own cell; anything else is a broken image.
+    if keys.arr() as usize != seed.list as usize {
+        seed_list_not_canonical();
+    }
     if seed.constfn_count == 0 {
         publish_layout_facts(
             path,

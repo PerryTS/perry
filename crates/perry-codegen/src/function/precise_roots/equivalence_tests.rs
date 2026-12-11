@@ -56,7 +56,7 @@ pub(super) fn reference_lower_roots_for_rs4gc(
                     } else {
                         cast_counter += 1;
                         out.push_str(&format!(
-                            "  %rs4gc.b{cast_counter} = or i64 {value}, 9222527611924643840\n  %rs4gc.s{cast_counter} = inttoptr i64 %rs4gc.b{cast_counter} to ptr addrspace(1)\n  store ptr addrspace(1) %rs4gc.s{cast_counter}, ptr {ptr}\n"
+                            "  %rs4gc.b{cast_counter} = or i64 {value}, 9222527611924643840\n  %rs4gc.s{cast_counter} = call ptr addrspace(1) asm \"\", \"=r,0\"(i64 %rs4gc.b{cast_counter}) nounwind \"gc-leaf-function\"\n  store ptr addrspace(1) %rs4gc.s{cast_counter}, ptr {ptr}\n"
                         ));
                     }
                     handled = true;
@@ -73,7 +73,7 @@ pub(super) fn reference_lower_roots_for_rs4gc(
                     }
                     cast_counter += 1;
                     out.push_str(&format!(
-                        "  %rs4gc.b{cast_counter} = bitcast double {value} to i64\n  %rs4gc.s{cast_counter} = inttoptr i64 %rs4gc.b{cast_counter} to ptr addrspace(1)\n  store ptr addrspace(1) %rs4gc.s{cast_counter}, ptr {ptr}\n"
+                        "  %rs4gc.b{cast_counter} = bitcast double {value} to i64\n  %rs4gc.s{cast_counter} = call ptr addrspace(1) asm \"\", \"=r,0\"(i64 %rs4gc.b{cast_counter}) nounwind \"gc-leaf-function\"\n  store ptr addrspace(1) %rs4gc.s{cast_counter}, ptr {ptr}\n"
                     ));
                     handled = true;
                     break;

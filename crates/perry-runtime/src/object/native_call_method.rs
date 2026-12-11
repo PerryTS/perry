@@ -874,10 +874,12 @@ unsafe fn native_call_method_value_inner(
             }
             if obj_val.is_pointer() {
                 let obj = obj_val.as_pointer::<ObjectHeader>();
-                // `arguments[Symbol.iterator]()` — an arguments exotic object
-                // implements the Array iterator protocol but stores no symbol
-                // slot. `js_get_iterator` materializes it to an array iterator.
-                if !obj.is_null() && crate::object::is_arguments_object(obj) {
+                // `arguments[Symbol.iterator]()` with the member the object
+                // was born with; any other member is called below.
+                if !obj.is_null()
+                    && crate::object::is_arguments_object(obj)
+                    && crate::object::arguments_iterate_as_born(obj)
+                {
                     return crate::symbol::js_get_iterator(object);
                 }
             }
@@ -1334,8 +1336,8 @@ pub(crate) unsafe fn native_call_method_tower(
 /// As [`js_native_call_method`].
 unsafe fn native_call_method_tower_keyed(
     object: f64,
-    key: class_holder::MethodKey<'_>,
-    method_name_ptr: *const i8,
+    mut key: class_holder::MethodKey<'_>,
+    mut method_name_ptr: *const i8,
     method_name_len: usize,
     args_ptr: *const f64,
     args_len: usize,
@@ -1501,7 +1503,7 @@ unsafe fn native_call_method_tower_keyed(
             }
         }
     };
-    let method_name: &str = &method_name_cow;
+    let mut method_name: &str = &method_name_cow;
     let root_scope = crate::gc::RuntimeHandleScope::new();
     let object_handle = root_scope.root_nanbox_f64(object);
     let original_args: Vec<f64> = if args_len > 0 && !args_ptr.is_null() {
@@ -1937,7 +1939,12 @@ unsafe fn native_call_method_tower_keyed(
                     // Once the shape/Pristine proof fails, read the actual slot.
                     || !super::builtin_method::function_ok(object(), method_name.as_bytes()));
             let dyn_val = if !intrinsic_name || override_read {
-                crate::closure::closure_get_dynamic_prop(raw_addr, method_name)
+                let (dyn_val, moved) = key.read_off_closure(raw_addr, method_name);
+                if let Some(name) = moved {
+                    method_name = name;
+                    method_name_ptr = name.as_ptr().cast();
+                }
+                dyn_val
             } else {
                 f64::from_bits(crate::value::TAG_UNDEFINED)
             };
@@ -1945,10 +1952,14 @@ unsafe fn native_call_method_tower_keyed(
             // functions inherits nothing: the read above was its whole [[Get]],
             // so a miss selects `undefined` (ECMA-262 10.1.8.1), and calling it
             // throws. Only a miss asks the links; the intrinsic names proved
-            // theirs above.
+            // theirs above. The read can collect: the links are asked of the
+            // rooted receiver, not of `raw_addr`.
             let selected = dyn_val.to_bits() != crate::value::TAG_UNDEFINED
                 || override_read
-                || (!intrinsic_name && crate::closure::closure_chain_ends_in_null(raw_addr));
+                || (!intrinsic_name
+                    && crate::closure::closure_chain_ends_in_null(
+                        crate::value::js_nanbox_get_pointer(object()) as usize,
+                    ));
             if selected {
                 let dyn_val = root_scope.root_nanbox_f64(dyn_val);
                 // The permissive value-call bridge returns undefined for
@@ -2310,7 +2321,10 @@ unsafe fn native_call_method_tower_keyed(
         // dynamic-prop closure's return value.
         let is_closure = gc_type == crate::gc::GC_TYPE_CLOSURE;
         if is_closure {
-            let dyn_val = crate::closure::closure_get_dynamic_prop(obj as usize, method_name);
+            let (dyn_val, moved) = key.read_off_closure(obj as usize, method_name);
+            if let Some(name) = moved {
+                method_name = name;
+            }
             if dyn_val.to_bits() != crate::value::TAG_UNDEFINED {
                 let recv_bits = jsval().bits();
                 // #6438: `closure_get_dynamic_prop` also walks the closure's
@@ -2341,12 +2355,14 @@ unsafe fn native_call_method_tower_keyed(
                     dyn_val.to_bits(),
                     f64::from_bits(recv_bits),
                 );
-                // The clone above allocated: re-read the receiver from its root.
+                // The read and the clone above allocate: the receiver and the
+                // arguments come from their roots.
+                let call_args = refreshed_args();
                 return crate::closure::native_call_value_this(
                     f64::from_bits(bound),
                     crate::closure::JsThis::from_f64(object()),
-                    args_ptr,
-                    args_len,
+                    call_args.as_ptr(),
+                    call_args.len(),
                 );
             }
             // Nothing on the function's own properties or its prototype chain

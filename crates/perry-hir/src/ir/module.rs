@@ -316,6 +316,9 @@ pub struct Module {
     /// declaration merges with it. The compile driver decides them once
     /// imports resolve; every other redeclaration is rejected by lowering.
     pub locally_redeclared_imports: Vec<String>,
+    /// Locals of this module backed by another module's global
+    /// (`crate::imported_globals`).
+    pub imported_globals: Vec<crate::imported_globals::ImportedGlobal>,
 }
 
 impl Module {
@@ -448,6 +451,7 @@ impl Module {
             gen_param_prologue_len: std::collections::HashMap::new(),
             requested_modules: Vec::new(),
             locally_redeclared_imports: Vec::new(),
+            imported_globals: Vec::new(),
         }
     }
 

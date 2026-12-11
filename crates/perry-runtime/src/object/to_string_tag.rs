@@ -145,6 +145,40 @@ unsafe fn string_value_to_owned(value: f64) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
+/// A built-in instance whose brand arm in [`object_prototype_to_string`]
+/// returns before the generic `@@toStringTag` read: Date, the buffers
+/// (ArrayBuffer, SharedArrayBuffer, DataView, Buffer), Map, Set, RegExp,
+/// typed arrays, WeakMap/WeakSet/WeakRef/FinalizationRegistry, Promise and
+/// the primitive wrappers. Symbols keep their arm (a Symbol value is a
+/// primitive: its tag is `Symbol.prototype`'s).
+///
+/// # Safety
+/// `raw_addr` is the pointer payload of `value`.
+unsafe fn builtin_instance_without_object_tail(raw_addr: usize, value: f64) -> bool {
+    if crate::symbol::is_registered_symbol(raw_addr) {
+        return false;
+    }
+    crate::date::is_date_cell_addr(raw_addr)
+        || crate::buffer::is_registered_buffer(raw_addr)
+        || crate::map::is_registered_map(raw_addr)
+        || crate::set::is_registered_set(raw_addr)
+        || crate::typedarray_hook_slots::lookup_typed_array_kind(raw_addr).is_some()
+        || crate::regex::regexp_data_of(value).is_some()
+        || crate::object::weak_wrapper_class_id(value).is_some()
+        || crate::promise::js_value_is_promise(value) != 0
+        || crate::builtins::boxed_primitive_to_string_tag(value).is_some()
+}
+
+/// `Get(O, @@toStringTag)` of a built-in instance, when it is a String.
+unsafe fn builtin_instance_to_string_tag(value: f64) -> Option<String> {
+    let sym = crate::symbol::well_known_symbol("toStringTag");
+    if sym.is_null() {
+        return None;
+    }
+    let sym_f64 = f64::from_bits(0x7FFD_0000_0000_0000 | (sym as u64 & 0x0000_FFFF_FFFF_FFFF));
+    string_value_to_owned(crate::symbol::js_object_get_symbol_property(value, sym_f64))
+}
+
 unsafe fn object_to_string_tag_property(value: f64) -> Option<String> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(value);
@@ -303,6 +337,27 @@ pub unsafe fn object_prototype_to_string(value: f64) -> f64 {
             crate::string::js_string_from_bytes(formatted.as_ptr(), formatted.len() as u32);
         return f64::from_bits(STRING_TAG | (str_ptr as u64 & POINTER_MASK));
     }
+    // Steps 15-16: `Get(O, @@toStringTag)`, a String wins over the builtinTag.
+    // A built-in instance is read through [[Get]] too: an own tag or a
+    // subclass's shadows its prototype's (`Map.prototype[@@toStringTag]`,
+    // the `%TypedArray%` getter), and Date/RegExp/wrappers have none of
+    // their own to fall back on. The brand arms below answer only when the
+    // Get yields no String.
+    if jsv.is_pointer() && raw_addr >= 0x1000 && builtin_instance_without_object_tail(raw_addr, value) {
+        if let Some(tag) = builtin_instance_to_string_tag(receiver.get_nanbox_f64()) {
+            let formatted = format!("[object {}]", tag);
+            let str_ptr =
+                crate::string::js_string_from_bytes(formatted.as_ptr(), formatted.len() as u32);
+            return f64::from_bits(STRING_TAG | (str_ptr as u64 & POINTER_MASK));
+        }
+    }
+    // A tag getter may have run and moved the receiver: re-read it.
+    let value = receiver.get_nanbox_f64();
+    let raw_addr = if jsv.is_pointer() {
+        (value.to_bits() & POINTER_MASK) as usize
+    } else {
+        raw_addr
+    };
     if raw_addr >= 0x1000 && crate::date::is_date_cell_addr(raw_addr) {
         let str_ptr = crate::string::js_string_from_bytes(b"[object Date]".as_ptr(), 13);
         return f64::from_bits(STRING_TAG | (str_ptr as u64 & POINTER_MASK));
@@ -592,3 +647,6 @@ fn native_module_to_string_tag(module: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+#[cfg(test)]
+#[path = "to_string_tag_override_tests.rs"]
+mod override_tests;

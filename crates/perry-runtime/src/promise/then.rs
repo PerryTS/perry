@@ -26,11 +26,9 @@ pub(super) unsafe fn store_promise_closure_slot(
     value: ClosurePtr,
 ) {
     // GC_STORE_AUDIT(BARRIERED): Promise raw closure fields are GC heap words.
-    crate::gc::runtime_store_resolved_gc_heap_word_slot(
-        promise as usize,
-        slot as usize,
-        value as u64,
-    );
+    // Pointer-width: `on_fulfilled`, `on_rejected` and `next` are adjacent
+    // four-byte fields on wasm32.
+    crate::gc::runtime_store_resolved_gc_ptr_slot(promise as usize, slot as usize, value as usize);
 }
 
 #[inline]
@@ -40,11 +38,7 @@ pub(super) unsafe fn store_promise_next_slot(
     value: *mut Promise,
 ) {
     // GC_STORE_AUDIT(BARRIERED): Promise raw next fields are GC heap words.
-    crate::gc::runtime_store_resolved_gc_heap_word_slot(
-        promise as usize,
-        slot as usize,
-        value as u64,
-    );
+    crate::gc::runtime_store_resolved_gc_ptr_slot(promise as usize, slot as usize, value as usize);
 }
 
 // Unhandled-rejection tracking (HostPromiseRejectionTracker) lives in
@@ -211,15 +205,16 @@ fn allocate_promise(parent: *mut Promise, force_malloc: bool) -> (*mut Promise, 
             });
         }
     }
-    promise_handle.with_mut_ptr::<Promise, _>(|promise| {
-        parent_handle.with_mut_ptr::<Promise, _>(|parent| {
-            crate::v8::promise_hook_init(promise, parent);
-        });
+    let (((), parent), promise) = promise_handle.across_mut::<Promise, _>(|| {
+        parent_handle.across_mut::<Promise, _>(|| {
+            promise_handle.with_mut_ptr::<Promise, _>(|promise| {
+                parent_handle.with_mut_ptr::<Promise, _>(|parent| {
+                    crate::v8::promise_hook_init(promise, parent);
+                });
+            });
+        })
     });
-    (
-        promise_handle.get_raw_mut_ptr::<Promise>(),
-        parent_handle.get_raw_mut_ptr::<Promise>(),
-    )
+    (promise, parent)
 }
 
 /// Free a Promise (no-op — GC handles deallocation)
@@ -658,10 +653,12 @@ pub extern "C" fn js_promise_then(
     let on_rejected_handle = scope.root_raw_const_ptr(on_rejected);
     // `across_mut` runs the allocating call and returns the post-collection
     // address, so the receiver is never bound stale in between (#7341).
-    let (next, promise) =
-        promise_handle.across_mut::<Promise, _>(|| js_promise_new_with_parent(promise));
-    let on_fulfilled = on_fulfilled_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>();
-    let on_rejected = on_rejected_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>();
+    let (((next, promise), on_fulfilled), on_rejected) =
+        on_rejected_handle.across_const::<crate::closure::ClosureHeader, _>(|| {
+            on_fulfilled_handle.across_const::<crate::closure::ClosureHeader, _>(|| {
+                promise_handle.across_mut::<Promise, _>(|| js_promise_new_with_parent(promise))
+            })
+        });
 
     unsafe {
         // A promise may carry MULTIPLE reactions (`p.then(a); p.then(b)`, or a
@@ -1567,9 +1564,9 @@ extern "C" fn spec_then_finally_fn(
     let scope = crate::gc::RuntimeHandleScope::new();
     let closure = scope.root_raw_const_ptr(closure);
     let value = scope.root_nanbox_f64(value);
-    let c = scope.root_nanbox_f64(js_closure_get_capture_f64(closure.get_raw_const_ptr(), 0));
+    let c = scope.root_nanbox_f64(closure.with_const_ptr(|c| js_closure_get_capture_f64(c, 0)));
     let on_finally =
-        scope.root_nanbox_f64(js_closure_get_capture_f64(closure.get_raw_const_ptr(), 1));
+        scope.root_nanbox_f64(closure.with_const_ptr(|c| js_closure_get_capture_f64(c, 1)));
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
 
     // Call on_finally() with zero args; if it throws, propagate.
@@ -1617,9 +1614,9 @@ extern "C" fn spec_catch_finally_fn(
     let scope = crate::gc::RuntimeHandleScope::new();
     let closure = scope.root_raw_const_ptr(closure);
     let reason = scope.root_nanbox_f64(reason);
-    let c = scope.root_nanbox_f64(js_closure_get_capture_f64(closure.get_raw_const_ptr(), 0));
+    let c = scope.root_nanbox_f64(closure.with_const_ptr(|c| js_closure_get_capture_f64(c, 0)));
     let on_finally =
-        scope.root_nanbox_f64(js_closure_get_capture_f64(closure.get_raw_const_ptr(), 1));
+        scope.root_nanbox_f64(closure.with_const_ptr(|c| js_closure_get_capture_f64(c, 1)));
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
 
     // Call on_finally() with zero args; if it throws, propagate.
@@ -1777,26 +1774,26 @@ pub(crate) extern "C" fn promise_prototype_finally_thunk(
                 crate::fn_info!(spec_then_finally_fn, 1; with_declared(1)),
                 2,
             ));
-            js_closure_set_capture_f64(tf.get_raw_mut_ptr(), 0, c.get_nanbox_f64());
-            js_closure_set_capture_f64(tf.get_raw_mut_ptr(), 1, on_finally_h.get_nanbox_f64());
+            tf.with_mut_ptr(|p| js_closure_set_capture_f64(p, 0, c.get_nanbox_f64()));
+            tf.with_mut_ptr(|p| js_closure_set_capture_f64(p, 1, on_finally_h.get_nanbox_f64()));
 
             let cf = scope.root_raw_mut_ptr(js_closure_alloc(
                 crate::fn_info!(spec_catch_finally_fn, 1; with_declared(1)),
                 2,
             ));
-            js_closure_set_capture_f64(cf.get_raw_mut_ptr(), 0, c.get_nanbox_f64());
-            js_closure_set_capture_f64(cf.get_raw_mut_ptr(), 1, on_finally_h.get_nanbox_f64());
+            cf.with_mut_ptr(|p| js_closure_set_capture_f64(p, 0, c.get_nanbox_f64()));
+            cf.with_mut_ptr(|p| js_closure_set_capture_f64(p, 1, on_finally_h.get_nanbox_f64()));
 
             let tf_f = f64::from_bits(
-                crate::value::JSValue::pointer(
-                    tf.get_raw_mut_ptr::<crate::closure::ClosureHeader>() as *const u8,
-                )
+                tf.with_mut_ptr(|p: *mut crate::closure::ClosureHeader| {
+                    crate::value::JSValue::pointer(p as *const u8)
+                })
                 .bits(),
             );
             let cf_f = f64::from_bits(
-                crate::value::JSValue::pointer(
-                    cf.get_raw_mut_ptr::<crate::closure::ClosureHeader>() as *const u8,
-                )
+                cf.with_mut_ptr(|p: *mut crate::closure::ClosureHeader| {
+                    crate::value::JSValue::pointer(p as *const u8)
+                })
                 .bits(),
             );
             (tf_f, cf_f)

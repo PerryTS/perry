@@ -82,7 +82,10 @@ pub(crate) const GROW_FOR_PUSH: &str = "js_array_grow_for_push";
 
 /// `PERRY_PUSH_GROW_INLINE=0` keeps every full-capacity push on the complete
 /// runtime push and the guarded length loads (A/B control: the previous IR).
-fn grow_for_push_enabled() -> bool {
+/// It also keeps every full-capacity index append (R-APPEND-GROW:
+/// `expr/index.rs`, `index_set_guarded.rs`, `array_append.rs`) on its exact
+/// store.
+pub(crate) fn grow_for_push_enabled() -> bool {
     std::env::var("PERRY_PUSH_GROW_INLINE").as_deref() != Ok("0")
 }
 

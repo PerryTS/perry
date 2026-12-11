@@ -1,0 +1,1 @@
+- derived GC pointer fixtures under a moving collection, and a helper memory contract only for helpers the linked effects table classes Leaf (late RS4GC steps 2-3) (#16472).

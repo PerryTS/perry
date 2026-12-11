@@ -1,0 +1,1 @@
+Fixed a crash (a live large array freed while still in use): a copying minor that ran beside an open budgeted full no longer pays that full from its own allocations. The promotion refill inside the minor could run the full to its end, which dropped the mark bits the minor was still collecting by.

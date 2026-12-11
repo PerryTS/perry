@@ -1230,6 +1230,11 @@ pub(crate) fn emit_iterator_call(
         ctx.target_triple,
         crate::target_layout::HeaderForm::Meta,
     ) as i64;
+    // `ObjectHeader::meta`: @8 on LP64, @12 on ILP32.
+    let meta_at = crate::target_layout::object_meta_slot_offset_bytes(
+        ctx.target_triple,
+        crate::target_layout::HeaderForm::Meta,
+    ) as i64;
     let check = ctx.new_block("spreaditer.layout");
     let check_l = ctx.block_label(check);
     let (bits, biased) = {
@@ -1246,7 +1251,7 @@ pub(crate) fn emit_iterator_call(
         let blk = ctx.block();
         let wp = crate::expr::receiver_range::emit_field_ptr(blk, &biased, 4);
         let word = blk.load(I32, &wp);
-        let mp = crate::expr::receiver_range::emit_field_ptr(blk, &biased, header - 8);
+        let mp = crate::expr::receiver_range::emit_field_ptr(blk, &biased, meta_at);
         let meta = blk.load(PTR, &mp);
         let no_meta = blk.icmp_eq(PTR, &meta, "null");
         blk.cond_br(&no_meta, &family_l, slow_l);
@@ -1634,6 +1639,11 @@ pub(crate) fn emit_family_run_proof(
         ctx.target_triple,
         crate::target_layout::HeaderForm::Meta,
     ) as i64;
+    // `ObjectHeader::meta`: @8 on LP64, @12 on ILP32.
+    let meta_at = crate::target_layout::object_meta_slot_offset_bytes(
+        ctx.target_triple,
+        crate::target_layout::HeaderForm::Meta,
+    ) as i64;
     let gc = crate::runtime_abi::GC_HEADER_SIZE as i64;
     let proved = ctx.new_block("crun.proved");
     let refused = ctx.new_block("crun.refused");
@@ -1654,7 +1664,7 @@ pub(crate) fn emit_family_run_proof(
         let blk = ctx.block();
         let wp = crate::expr::receiver_range::emit_field_ptr(blk, &biased, 4);
         let word = blk.load(I32, &wp);
-        let mp = crate::expr::receiver_range::emit_field_ptr(blk, &biased, header - 8);
+        let mp = crate::expr::receiver_range::emit_field_ptr(blk, &biased, meta_at);
         let meta = blk.load(PTR, &mp);
         let no_meta = blk.icmp_eq(PTR, &meta, "null");
         // `GcHeader { obj_type: u8, gc_flags: u8, _reserved: u16, size: u32 }`

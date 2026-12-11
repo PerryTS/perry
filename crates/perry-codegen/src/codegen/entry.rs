@@ -637,6 +637,7 @@ pub(super) fn compile_module_entry(
                 std::env::var("PERRY_ENTRY_SYMBOL").unwrap_or_else(|_| "main".to_string());
             llmod.define_function(&entry_name, I32, vec![])
         };
+        main.startup = true;
         main.add_pre_return_void_call("js_typed_feedback_maybe_dump_trace");
         let _ = main.create_block("entry");
         if has_native_staticlib_anchor {
@@ -1103,6 +1104,7 @@ pub(super) fn compile_module_entry(
             numeric_order_ready: Default::default(),
             program_has_worker: cross_module.program_has_worker,
             program_has_tla: cross_module.program_has_tla,
+            program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
             program_has_thread_agents: cross_module.program_has_thread_agents,
             func: main,
             module_slug: crate::expr::native_region_slug(strings.module_prefix()),
@@ -1241,11 +1243,13 @@ pub(super) fn compile_module_entry(
             fixed_generator_funcs: &cross_module.fixed_generator_funcs,
             async_step_closures: &cross_module.async_step_closures,
             funcs_reading_dynamic_this: &cross_module.funcs_reading_dynamic_this,
+            funcs_counting_arguments: &cross_module.funcs_counting_arguments,
             type_aliases: &cross_module.type_aliases,
             imported_func_param_counts: &cross_module.imported_func_param_counts,
             imported_func_has_rest: &cross_module.imported_func_has_rest,
             imported_func_synthetic_arguments: &cross_module.imported_func_synthetic_arguments,
             imported_func_rest_and_arguments: &cross_module.imported_func_rest_and_arguments,
+            imported_func_receivers: &cross_module.imported_func_receivers,
             method_param_counts: &cross_module.method_param_counts,
             method_has_rest: &cross_module.method_has_rest,
             method_has_synthetic_arguments: &cross_module.method_has_synthetic_arguments,

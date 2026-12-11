@@ -101,6 +101,21 @@ pub(crate) fn get_prototype_from_constructor(new_target: f64, kind: u32) -> f64 
         )
     })
 }
+/// NaN-boxed bits of a rooted object, read at the call so a collection that
+/// moved the object since the handle was made is observed.
+pub(crate) fn object_bits(handle: &crate::gc::RuntimeHandle<'_>) -> u64 {
+    handle.with_mut_ptr(|raw: *mut crate::ObjectHeader| {
+        crate::value::js_nanbox_pointer(raw as i64).to_bits()
+    })
+}
+/// `a + b` for two rooted strings. `js_string_concat` roots both operands
+/// before it allocates.
+pub(crate) fn concat_strings(
+    a: &crate::gc::RuntimeHandle<'_>,
+    b: &crate::gc::RuntimeHandle<'_>,
+) -> *mut crate::string::StringHeader {
+    a.with_const_ptr(|left| b.with_const_ptr(|right| crate::string::js_string_concat(left, right)))
+}
 pub(crate) fn define_data(
     target: u64,
     name: &'static str,
@@ -120,17 +135,15 @@ pub(crate) fn define_data(
         ("configurable", JSValue::bool(configurable).bits()),
     ] {
         let key = crate::string::static_key_atom(field.as_bytes());
-        crate::object::js_object_set_field_by_name(
-            descriptor.get_raw_mut_ptr(),
-            key,
-            f64::from_bits(bits),
-        );
+        descriptor.with_mut_ptr(|raw| {
+            crate::object::js_object_set_field_by_name(raw, key, f64::from_bits(bits))
+        });
     }
     let key = crate::string::static_key_atom(name.as_bytes());
     let result = crate::object::js_object_define_property(
         target.get_nanbox_f64(),
         crate::value::js_nanbox_string(key as i64),
-        crate::value::js_nanbox_pointer(descriptor.get_raw_mut_ptr::<crate::ObjectHeader>() as i64),
+        f64::from_bits(object_bits(&descriptor)),
     );
     assert_eq!(
         result.to_bits(),
@@ -164,19 +177,25 @@ pub(crate) fn factory_function_with_capture(
         u32::from(capture.is_some()),
     ));
     if let Some(value) = capture {
-        crate::closure::js_closure_set_capture_bits(
-            function.get_raw_mut_ptr(),
-            0,
-            value.get_nanbox_u64(),
-        );
+        function.with_mut_ptr(|raw| {
+            crate::closure::js_closure_set_capture_bits(raw, 0, value.get_nanbox_u64())
+        });
     }
-    let raw = || function.get_raw_mut_ptr::<ClosureHeader>();
-    crate::closure::closure_set_static_prototype(raw() as usize, proto.get_nanbox_u64());
-    crate::object::native_module::set_bound_native_closure_metadata(raw(), name, length);
+    function.with_mut_ptr(|raw: *mut ClosureHeader| {
+        crate::closure::closure_set_static_prototype(raw as usize, proto.get_nanbox_u64())
+    });
+    // Roots its closure argument before allocating the name string.
+    function.with_mut_ptr(|raw| {
+        crate::object::native_module::set_bound_native_closure_metadata(raw, name, length)
+    });
     if !constructable {
-        crate::object::native_module::set_builtin_closure_non_constructable(raw() as usize);
+        function.with_mut_ptr(|raw: *mut ClosureHeader| {
+            crate::object::native_module::set_builtin_closure_non_constructable(raw as usize)
+        });
     }
-    let result = || crate::value::js_nanbox_pointer(raw() as i64);
+    let result = || {
+        function.with_mut_ptr(|raw: *mut ClosureHeader| crate::value::js_nanbox_pointer(raw as i64))
+    };
     let text = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
     define_data(
         result().to_bits(),
@@ -304,13 +323,13 @@ pub(crate) unsafe fn construct_direct(function: f64, args: &[f64], new_target: f
             let proto =
                 scope.root_nanbox_f64(get_prototype_from_constructor(target.get_nanbox_f64(), 0));
             let object = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-            crate::object::prototype_chain::object_set_static_prototype(
-                object.get_raw_mut_ptr::<crate::ObjectHeader>() as usize,
-                proto.get_nanbox_u64(),
-            );
-            Some(crate::value::js_nanbox_pointer(
-                object.get_raw_mut_ptr::<crate::ObjectHeader>() as i64,
-            ))
+            object.with_mut_ptr(|raw: *mut crate::ObjectHeader| {
+                crate::object::prototype_chain::object_set_static_prototype(
+                    raw as usize,
+                    proto.get_nanbox_u64(),
+                )
+            });
+            Some(f64::from_bits(object_bits(&object)))
         }
         Identity::Array => {
             let proto =
@@ -322,20 +341,21 @@ pub(crate) unsafe fn construct_direct(function: f64, args: &[f64], new_target: f
             });
             if args.len() != 1 {
                 for arg in &args {
-                    let next = crate::array::js_array_push_f64(
-                        array.get_raw_mut_ptr(),
-                        arg.get_nanbox_f64(),
-                    );
+                    let next = array.with_mut_ptr(|raw| {
+                        crate::array::js_array_push_f64(raw, arg.get_nanbox_f64())
+                    });
                     array.set_raw_mut_ptr(next);
                 }
             }
-            crate::object::prototype_chain::object_set_static_prototype(
-                array.get_raw_mut_ptr::<crate::array::ArrayHeader>() as usize,
-                proto.get_nanbox_u64(),
-            );
-            Some(crate::value::js_nanbox_pointer(
-                array.get_raw_mut_ptr::<crate::array::ArrayHeader>() as i64,
-            ))
+            array.with_mut_ptr(|raw: *mut crate::array::ArrayHeader| {
+                crate::object::prototype_chain::object_set_static_prototype(
+                    raw as usize,
+                    proto.get_nanbox_u64(),
+                )
+            });
+            Some(array.with_mut_ptr(|raw: *mut crate::array::ArrayHeader| {
+                crate::value::js_nanbox_pointer(raw as i64)
+            }))
         }
         _ if super::host_collection_intrinsics::is_constructor_identity(id) => {
             super::host_collection_intrinsics::construct_direct(
@@ -521,16 +541,20 @@ pub extern "C" fn perry_host_core_constructor_new_v1(
             array.get_nanbox_u64()
         });
         let constructor = scope.root_raw_mut_ptr(global_this_tables::alloc_builtin_constructor(id));
-        let raw = constructor.get_raw_mut_ptr::<ClosureHeader>();
-        crate::closure::closure_set_static_prototype(raw as usize, function.get_nanbox_u64());
-        super::install_builtin_constructor_statics(
-            id.name(),
-            raw,
-            Some(prototype.get_nanbox_f64()),
-        );
-        let value = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
-            constructor.get_raw_mut_ptr::<ClosureHeader>() as i64,
-        ));
+        constructor.with_mut_ptr(|raw: *mut ClosureHeader| {
+            crate::closure::closure_set_static_prototype(raw as usize, function.get_nanbox_u64())
+        });
+        constructor.with_mut_ptr(|raw| {
+            super::install_builtin_constructor_statics(
+                id.name(),
+                raw,
+                Some(prototype.get_nanbox_f64()),
+            )
+        });
+        let value =
+            scope.root_nanbox_f64(constructor.with_mut_ptr(|raw: *mut ClosureHeader| {
+                crate::value::js_nanbox_pointer(raw as i64)
+            }));
         define_data(
             value.get_nanbox_u64(),
             "prototype",
@@ -555,10 +579,8 @@ pub extern "C" fn perry_host_core_constructor_new_v1(
             );
         } else {
             let holder = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-            super::proto_methods::populate_native_array_methods(holder.get_raw_mut_ptr());
-            let holder = crate::value::js_nanbox_pointer(
-                holder.get_raw_mut_ptr::<crate::ObjectHeader>() as i64,
-            );
+            holder.with_mut_ptr(|raw| super::proto_methods::populate_native_array_methods(raw));
+            let holder = f64::from_bits(object_bits(&holder));
             publish_own_descriptors(holder, prototype.get_nanbox_f64());
             for (name, info) in [
                 ("keys", unsafe {
@@ -580,7 +602,7 @@ pub extern "C" fn perry_host_core_constructor_new_v1(
             }
         }
         if kind == 1 {
-            super::install_builtin_species_accessor(constructor.get_raw_mut_ptr());
+            constructor.with_mut_ptr(|raw| super::install_builtin_species_accessor(raw));
         }
         if kind == 1 {
             super::host_array_intrinsics::install(

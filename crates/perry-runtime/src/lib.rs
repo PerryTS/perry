@@ -304,6 +304,7 @@ pub mod process;
 pub mod promise;
 pub mod pty;
 pub mod punycode;
+pub(crate) mod raw_stderr;
 pub mod readline_helpers;
 pub mod record_array;
 pub mod regex;

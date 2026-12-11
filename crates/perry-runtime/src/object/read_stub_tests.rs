@@ -142,3 +142,34 @@ fn probe_and_prime_refuse_the_same_receivers() {
         }
     }
 }
+
+/// READ_STUB unmaps its table in its TLS destructor. A probe or a prime from a
+/// destructor that runs after it must miss quietly: a panic there is inside
+/// `extern "C"` code and aborts the process.
+#[test]
+fn probe_from_a_later_tls_destructor_misses() {
+    struct LateReader;
+    impl Drop for LateReader {
+        fn drop(&mut self) {
+            assert_eq!(read_stub_probe(0x8000_0001, 0x61), None);
+            read_stub_insert(0x8000_0001, 0x61, 3);
+            assert_eq!(read_stub_probe(0x8000_0001, 0x61), None);
+        }
+    }
+    std::thread_local! {
+        static LATE: std::cell::RefCell<Option<LateReader>> = const { std::cell::RefCell::new(None) };
+    }
+    crate::test_isolation::in_own_process(|| {
+        std::thread::spawn(|| {
+            // Registered first, so its destructor runs after READ_STUB's
+            // (thread-local destructors run in reverse registration order).
+            LATE.with(|l| *l.borrow_mut() = Some(LateReader));
+            READ_STUB.with(|t| {
+                let _ = t.get();
+            });
+            assert_eq!(read_stub_probe(0x8000_0001, 0x61), None);
+        })
+        .join()
+        .unwrap();
+    });
+}

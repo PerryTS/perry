@@ -38,6 +38,8 @@ pub(super) struct ModuleOptionsEnv<'a> {
     pub(super) exported_func_return_types: &'a BTreeMap<(String, String), perry_hir::types::Type>,
     pub(super) exported_func_synthetic_arguments: &'a BTreeSet<(String, String)>,
     pub(super) exported_func_rest_and_arguments: &'a BTreeSet<(String, String)>,
+    pub(super) exported_func_receivers:
+        &'a BTreeMap<(String, String), perry_codegen::ExportReceiver>,
     pub(super) exported_object_literals:
         &'a BTreeMap<(String, String), perry_codegen::ExportedObjectLiteralCapability>,
     pub(super) exported_return_shapes: &'a BTreeMap<(String, String), &'a perry_hir::Class>,
@@ -73,6 +75,7 @@ pub(super) struct ModuleOptionsEnv<'a> {
     pub(super) program_has_thread_agents: bool,
     pub(super) program_has_worker: bool,
     pub(super) program_is_synchronous: bool,
+    pub(super) program_may_register_loader_hooks: bool,
     pub(super) target: &'a Option<String>,
     pub(super) thread_literal_module_prefixes: &'a Vec<String>,
     pub(super) verify_native_regions: bool,

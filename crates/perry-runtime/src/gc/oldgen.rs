@@ -593,6 +593,15 @@ unsafe fn registered_lazy_array_is_dead_post_trace(addr: usize, full_trace: bool
     )
 }
 
+/// The malloc sweep's verdict on a tracked header: it frees exactly the ones
+/// neither marked nor pinned. A cycle that sweeps malloc judges every weak
+/// reference to a malloc object by this rule too (side-table prunes in
+/// `dead_owner`, weak targets in `weakref`): once the sweep has run, the
+/// address is untracked and nothing can attribute it again.
+pub(crate) unsafe fn malloc_sweep_frees(header: *const GcHeader) -> bool {
+    !crate::gc::mark_state::is_marked_or_pinned(header)
+}
+
 pub(super) fn sweep_malloc_objects() -> u64 {
     let mut state = MallocSweepCycleState::new(true);
     state.finish_unbounded()
@@ -683,11 +692,7 @@ impl MallocSweepCycleState {
 
     fn process_sweep_header(&mut self, header: *mut GcHeader) {
         unsafe {
-            if (*header).gc_flags & GC_FLAG_PINNED != 0 {
-                crate::gc::mark_state::clear_marked(header);
-                return;
-            }
-            if crate::gc::mark_state::is_marked(header) {
+            if !malloc_sweep_frees(header) {
                 crate::gc::mark_state::clear_marked(header);
                 return;
             }
@@ -1230,6 +1235,8 @@ pub(super) struct IncrementalSweepState {
     reclaim_dead_old_blocks: bool,
     targeted_old_blocks: Option<crate::fast_hash::PtrHashSet<usize>>,
     stats: SweepTraceStats,
+    /// R-YOUNG-OUT: the young blocks are the minor's (see `with_young_out`).
+    young_out: bool,
 }
 
 impl IncrementalSweepState {
@@ -1254,7 +1261,21 @@ impl IncrementalSweepState {
             reclaim_dead_old_blocks,
             targeted_old_blocks,
             stats: SweepTraceStats::default(),
+            young_out: false,
         }
+    }
+
+    /// R-YOUNG-OUT (TRIGFULL1): a budgeted full held the young space outside
+    /// itself (every young block read live to its trace), so its sweep does not
+    /// enter a young block, keeps it as live for the cleanup, and leaves the
+    /// young-large extents young: the next copying minor frees or promotes
+    /// them. The sweep judges a block by its generation in its own snapshot.
+    pub(super) fn with_young_out(mut self, young_out: bool) -> Self {
+        self.young_out = young_out;
+        if young_out {
+            self.arena.skip_young_blocks();
+        }
+        self
     }
 
     /// #6010: collect the dead registered Sets NOW (marks are fresh at
@@ -1276,6 +1297,7 @@ impl IncrementalSweepState {
         super::dead_owner::prune_dead_owner_side_tables_post_trace(
             full_trace,
             synchronous_full_trace,
+            self.malloc.sweep_malloc,
         );
         self.arena
             .note_full_dead_owners_pruned(synchronous_full_trace);
@@ -1342,10 +1364,14 @@ impl IncrementalSweepState {
             SweepCycleSubphase::BlockCleanup => {
                 let cleanup = self.cleanup.as_mut().expect("sweep cleanup state exists");
                 if cleanup.step(budget) {
-                    let large_reset = crate::arena::finish_swept_young_large(
-                        self.arena.block_snapshots(),
-                        self.arena.block_has_live(),
-                    );
+                    let large_reset = if self.young_out {
+                        crate::arena::ArenaResetStats::default()
+                    } else {
+                        crate::arena::finish_swept_young_large(
+                            self.arena.block_snapshots(),
+                            self.arena.block_has_live(),
+                        )
+                    };
                     let reset = add_reset_stats(cleanup.stats(), large_reset);
                     let freed_bytes = self
                         .malloc
@@ -1391,6 +1417,27 @@ impl IncrementalSweepState {
 
     pub(super) fn stats(&self) -> SweepTraceStats {
         self.stats
+    }
+
+    /// R-WORK-COUNTS-SWEEP: the steps this sweep still takes at least: a step
+    /// ends at each subphase boundary (malloc, arena objects, then the
+    /// cleanup's three).
+    pub(super) fn steps_left(&self) -> usize {
+        match self.subphase {
+            SweepCycleSubphase::CollectionSideBuffers => 6,
+            SweepCycleSubphase::Malloc => 5,
+            SweepCycleSubphase::ArenaObjects => 4,
+            SweepCycleSubphase::BlockCleanup => {
+                self.cleanup.as_ref().map_or(3, ArenaSweepCleanupState::steps_left)
+            }
+            SweepCycleSubphase::Done => 0,
+        }
+    }
+
+    /// R-WORK-COUNTS-SWEEP: the units this sweep has run: malloc headers
+    /// visited plus arena headers walked (the units `step` spends).
+    pub(super) fn units_walked(&self) -> usize {
+        self.malloc.cursor.saturating_add(self.arena.units_walked())
     }
 
     /// See [`SweepBirthWindow`]. Read once the sweep is done.

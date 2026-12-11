@@ -190,6 +190,16 @@ impl<'a> Gen<'a> {
     ) -> NodeId {
         let lit = self.call_lit_arg.take();
         let code_unit = std::mem::take(&mut self.code_unit_arg);
+        if let Expr::PropertyGet {
+            object, property, ..
+        } = callee
+        {
+            if let Some(member) =
+                crypto_chain_member(object, property).filter(|_| !self.chain_call_sabotage)
+            {
+                return self.crypto_chain_call(fx, object, member, args, spread);
+            }
+        }
         match callee {
             // The HIR's fused member call on a Proxy local: the runtime reads
             // the member off the Proxy and calls it with `this` = the Proxy
@@ -1046,7 +1056,10 @@ impl<'a> Gen<'a> {
                 let c = self.m.tok(TokKind::ClassObj(tm));
                 self.m.add_tok(n, c);
             }
-            None => self.m.add_tok(n, TOP),
+            None => {
+                crate::family_reach::top_origin(&mut self.m, None, std::panic::Location::caller());
+                self.m.add_tok(n, TOP)
+            }
         }
         n
     }
@@ -1087,6 +1100,19 @@ impl<'a> Gen<'a> {
         self.m.cons(ret, Cons::Objects { dst: objs });
         self.m.edge(objs, fx.this);
         self.m.edge(objs, fx.ret);
+        // ECMA-262 13.3.7.1 SuperCall step 7: InitializeInstanceElements runs
+        // on the object returned by `super()`, so the derived class's instance
+        // field initializers also observe any replacement object (e.g. a Proxy).
+        if let Some(fi) = fx
+            .class
+            .filter(|tm| self.m.fielded_tmpls.contains(tm))
+            .and_then(|tm| self.m.tmpls[tm as usize].field_init)
+        {
+            let ft = self.m.funcs[fi as usize].token;
+            let fnode = self.m.node_l("super-field-init");
+            self.m.add_tok(fnode, ft);
+            self.m.cons(fnode, Cons::ThisFrom { recv: objs });
+        }
         fx.this
     }
 
@@ -1666,6 +1692,63 @@ fn expr_reads_this(e: &Expr) -> bool {
 /// the fused fill (`Gen::call_with`; a spread `new` is `NewDynamicSpread`). A program class or binding named
 /// `Array` is no builtin: `new_named` resolves it first and records no
 /// `new_array_site`.
+/// The node member a handle-free hash call `crypto.__perry*Chain*` stands
+/// for (`perry_hir::crypto_chain`), and whether its receiver is the chain
+/// state (its first argument) rather than the `crypto` namespace.
+fn crypto_chain_member(object: &Expr, property: &str) -> Option<(&'static str, bool)> {
+    use perry_hir::crypto_chain::{CHAIN_DIGEST, CHAIN_INIT_HASH, CHAIN_INIT_HMAC, CHAIN_UPDATE};
+    if !matches!(object, Expr::NativeModuleRef(m) if m == "crypto") {
+        return None;
+    }
+    Some(match property {
+        CHAIN_INIT_HASH => ("createHash", false),
+        CHAIN_INIT_HMAC => ("createHmac", false),
+        CHAIN_UPDATE => ("update", true),
+        CHAIN_DIGEST => ("digest", true),
+        _ => return None,
+    })
+}
+
+impl<'a> Gen<'a> {
+    /// Rule CHAIN-IS-CALL: a handle-free hash call is the node call it
+    /// replaced. `perry_transform::crypto_hash_chain` (#11516) rewrites
+    /// `createHash(a).update(x).digest(e)` (and `createHmac`) before the facts
+    /// run, onto `crypto.__perryHashChainInit(a)`, `__perryHashChainUpdate(s,
+    /// x)` and `__perryHashChainDigest(s, e)`: the same calls on a hash object
+    /// codegen keeps in a stack slot. The realm declares none of those names
+    /// on the namespace, so read as members they are undefined and the call
+    /// returns nothing: a `string | null` holding a digest then held only
+    /// `null`, and its truthiness test was decided false (a presigned S3 URL
+    /// signed with a Buffer HMAC key). So Init is `crypto.createHash(..)` /
+    /// `crypto.createHmac(..)` on the namespace, and Update / Digest are
+    /// `s.update(..)` / `s.digest(..)` on the object `s` holds.
+    fn crypto_chain_call(
+        &mut self,
+        fx: &Fx,
+        object: &Expr,
+        (member, on_state): (&'static str, bool),
+        mut args: Vec<NodeId>,
+        spread: Vec<NodeId>,
+    ) -> NodeId {
+        let recv = if on_state && !args.is_empty() {
+            args.remove(0)
+        } else {
+            self.expr(fx, object)
+        };
+        let a = self.m.atom(member);
+        let (call, ret) = self.new_call(ThisArg::Node(recv), args, spread);
+        self.m.named_calls.insert(call, (a, recv));
+        self.m.cons(
+            recv,
+            Cons::MCall {
+                key: Key::Named(a),
+                call,
+            },
+        );
+        ret
+    }
+}
+
 fn fused_fill_receiver(object: &Expr) -> bool {
     matches!(object, Expr::New { class_name, args, .. }
         if class_name == "Array" && args.len() == 1)

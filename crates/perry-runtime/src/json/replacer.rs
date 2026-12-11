@@ -1484,19 +1484,24 @@ pub unsafe extern "C" fn js_json_stringify_full(
         }
     }
 
+    // A function replacer sees the root property first (SerializeJSONProperty
+    // step 3 runs before the undefined / function / symbol check of step 10),
+    // so an unserializable root reaches it.
+    let replacer_is_function = is_closure_value(replacer_bits);
+
     // JSON.stringify(undefined) returns undefined per spec
-    if value_bits == TAG_UNDEFINED {
+    if value_bits == TAG_UNDEFINED && !replacer_is_function {
         return TAG_UNDEFINED as i64;
     }
 
     // If the value is a closure/function, return undefined per spec
-    if is_closure_value(value_bits) {
+    if is_closure_value(value_bits) && !replacer_is_function {
         return TAG_UNDEFINED as i64;
     }
 
     // A top-level Symbol is likewise unserializable — return undefined
     // (test262 JSON/stringify/value-symbol).
-    if is_symbol_value(value_bits) {
+    if is_symbol_value(value_bits) && !replacer_is_function {
         return TAG_UNDEFINED as i64;
     }
 
@@ -1679,7 +1684,10 @@ pub unsafe extern "C" fn js_json_stringify_full(
             )
         });
         let replaced_bits = replaced_root.to_bits();
-        if replaced_bits == TAG_UNDEFINED {
+        if replaced_bits == TAG_UNDEFINED
+            || is_closure_value(replaced_bits)
+            || is_symbol_value(replaced_bits)
+        {
             STRINGIFY_STACK.with(|s| s.borrow_mut().clear());
             // Restore shape cache and decrement depth before early return
             // (we already incremented STRINGIFY_DEPTH and took the cache).

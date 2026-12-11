@@ -1,4 +1,4 @@
-use super::super::cjs_wrap::{is_commonjs, module_exports_is_opaque};
+use super::super::cjs_wrap::{is_commonjs_file, module_exports_is_opaque};
 use super::CompilationContext;
 use anyhow::{bail, Result};
 use perry_hir::walker::walk_expr_children;
@@ -311,8 +311,9 @@ pub(super) fn opaque_cjs_demand(
             continue;
         }
         let is_opaque = *opaque.entry(target.clone()).or_insert_with(|| {
-            std::fs::read_to_string(&target)
-                .is_ok_and(|source| is_commonjs(&source) && module_exports_is_opaque(&source))
+            std::fs::read_to_string(&target).is_ok_and(|source| {
+                is_commonjs_file(&source, &target) && module_exports_is_opaque(&source)
+            })
         });
         if is_opaque {
             demand.entry(target).or_default().insert(name);

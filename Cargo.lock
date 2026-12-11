@@ -1559,9 +1559,9 @@ checksum = "b365fabc795046672053e29c954733ec3b05e4be654ab130fe8f1f94d7051f35"
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -5076,6 +5076,7 @@ name = "perry-codegen-js"
 version = "0.5.1663"
 dependencies = [
  "anyhow",
+ "perry-abi",
  "perry-dispatch",
  "perry-hir",
 ]
@@ -5871,6 +5872,7 @@ dependencies = [
  "perry-base64",
  "perry-ffi",
  "perry-runtime",
+ "perry-ui",
  "perry-ui-windows",
  "windows 0.62.2",
  "windows-reactor",
@@ -5945,6 +5947,8 @@ dependencies = [
  "tempfile",
  "wasi-common",
  "wasmi 1.1.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "wasmi_core 1.1.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "wasmparser 0.239.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "wat",
  "wiggle",
 ]
@@ -5955,6 +5959,8 @@ version = "0.5.1663"
 dependencies = [
  "perry-abi",
  "wasmi 1.1.0",
+ "wasmi_core 1.1.0",
+ "wasmparser 0.239.0",
  "wat",
 ]
 
@@ -7921,7 +7927,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",

@@ -58,6 +58,7 @@ fn concat_probe_ir(property: &str) -> String {
         imports: Vec::new(),
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        imported_globals: Vec::new(),
         exports: Vec::new(),
         classes: Vec::new(),
         interfaces: Vec::new(),

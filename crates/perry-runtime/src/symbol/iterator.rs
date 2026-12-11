@@ -259,16 +259,20 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
     {
         return unsafe { crate::array::array_shape_iterator(val_h.get_nanbox_f64()) };
     }
-    // Arguments objects iterate like arrays (spec:
-    // `arguments[Symbol.iterator] === Array.prototype.values`). They are plain
-    // objects with no @@iterator slot, so route them through the array iterator
-    // so `for…of`, destructuring, and Array.from drive `.next()` correctly.
+    // An arguments object is born with an own `@@iterator`,
+    // %Array.prototype.values% (10.4.4.6 step 7). While it holds that value
+    // the live arguments iterator is what the call returns; a replaced,
+    // deleted or accessor member is read and called like any object's.
     {
         let jsv = crate::value::JSValue::from_bits((val_h.get_nanbox_f64()).to_bits());
         if jsv.is_pointer() {
             let ptr = jsv.as_pointer::<crate::object::ObjectHeader>();
             if crate::object::is_arguments_object(ptr) {
-                return crate::array::arguments_values_iter(ptr);
+                if unsafe { crate::object::arguments_iterate_as_born(ptr) } {
+                    return crate::array::arguments_values_iter(ptr);
+                }
+                return get_iterator_from_method(val_h.get_nanbox_f64())
+                    .unwrap_or_else(|| throw_value_not_iterable(val_h.get_nanbox_f64()));
             }
         }
     }
@@ -526,27 +530,9 @@ pub unsafe extern "C" fn js_to_primitive(value: f64, hint: i32) -> f64 {
             return crate::value::js_nanbox_string(p as i64);
         }
     }
-    // A `Date` is a `DateCell` cell, NOT an `ObjectHeader`. `Date.prototype`
-    // now carries an installed `[Symbol.toPrimitive]` (its own reflective
-    // `.call(obj, hint)` surface), but implicit `+`/`String()`/template
-    // coercion of a Date is already handled by the dedicated Date fast paths
-    // downstream (`js_add_coerce_to_primitive` string-coerces via
-    // `js_date_to_string`; `js_number_coerce` reads the timestamp). Returning
-    // the value unchanged here keeps that proven coercion path — and the
-    // installed method is still reachable through the explicit read+call form
-    // (`d[Symbol.toPrimitive](hint)` / `Date.prototype[@@toPrimitive].call(…)`),
-    // which does not route through `js_to_primitive`. This mirrors the Temporal
-    // short-circuit above and avoids re-routing a hot, well-tested path.
-    if crate::date::is_date_value(value) {
-        // A native realm's Date runs its realm @@toPrimitive below.
-        #[cfg(feature = "native-host-objects")]
-        let host_owned_date = crate::gc::host_active();
-        #[cfg(not(feature = "native-host-objects"))]
-        let host_owned_date = false;
-        if !host_owned_date {
-            return value;
-        }
-    }
+    // A Date runs `@@toPrimitive` like any object: an own or subclass method
+    // answers; the built-in `Date.prototype[@@toPrimitive]` is recognised in
+    // `custom_to_primitive` and runs OrdinaryToPrimitive without a call.
     let hint: &[u8] = match hint {
         1 => b"number",
         2 => b"string",

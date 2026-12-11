@@ -64,13 +64,59 @@ fn stack_bounds() -> Option<(usize, usize)> {
     None
 }
 
-/// Publish this thread's stack limit. Idempotent; a thread whose bounds are
-/// unknown keeps the null slot and is never checked.
+thread_local! {
+    /// `(low, exclusive top)` of this thread's native stack, published with
+    /// the limit; the top is 0 while unknown, the low 0 where only the top is
+    /// known. See [`on_live_native_stack`].
+    static STACK_RANGE: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+}
+
+/// Is `addr` inside a live frame of the calling thread's native stack: at or
+/// above the caller's own frame and below the stack's top?
+///
+/// The collector asks this of a precise root outside every arena region
+/// (`gc::root_words::admit_precise_root_addr`): a frame-born closure (FRAMECL)
+/// has the heap birth's image with the arena flag clear, which its header
+/// alone cannot tell from a malloc cell. Its frame is a caller of the
+/// collection, so it lies in this range; a heap cell never does. A thread
+/// whose top is unknown answers false.
+#[inline]
+pub(crate) fn on_live_native_stack(addr: usize) -> bool {
+    let here = std::ptr::addr_of!(addr) as usize;
+    addr >= here && addr < STACK_RANGE.with(Cell::get).1
+}
+
+/// Does the caller run on the stack this thread published? [`on_live_native_stack`]
+/// bounds frames by the caller's own frame, so an asker on another stack (a
+/// helper thread admitting this thread's roots) would test the wrong range.
+#[cfg(any(test, debug_assertions))]
+#[inline(never)]
+pub(crate) fn runs_on_published_stack() -> bool {
+    let (low, top) = STACK_RANGE.with(Cell::get);
+    let here = std::ptr::addr_of!(low) as usize;
+    top == 0 || (low <= here && here < top)
+}
+
+/// `(low, exclusive top)` of the stack `bounds` describes. Windows has no
+/// stack overflow limit (`stack_bounds` is `None` there), but its frames
+/// still need [`on_live_native_stack`]: its top is the TEB's stack base.
+fn stack_range_of(bounds: Option<(usize, usize)>) -> (usize, usize) {
+    #[cfg(target_os = "windows")]
+    if bounds.is_none() {
+        return (0, crate::gc::get_stack_bottom());
+    }
+    bounds.map_or((0, 0), |(low, size)| (low, low.saturating_add(size)))
+}
+
+/// Publish this thread's stack limit and stack top. Idempotent; a thread
+/// whose bounds are unknown keeps the null slot and is never checked.
 pub(crate) fn publish_stack_limit() {
     if LIMITS.with(|l| l.get()).0 != 0 {
         return;
     }
-    let Some((low, size)) = stack_bounds() else {
+    let bounds = stack_bounds();
+    STACK_RANGE.with(|range| range.set(stack_range_of(bounds)));
+    let Some((low, size)) = bounds else {
         return;
     };
     let limit = low + reserve(size);

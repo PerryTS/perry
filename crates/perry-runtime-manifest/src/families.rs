@@ -104,7 +104,9 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
         id: "temporal",
         requires: &["bigint"],
         holders: &["Temporal"],
-        members: &[],
+        // The one Temporal entry outside the `Temporal` binding (Temporal
+        // proposal): its thunk calls the temporal install's slot.
+        members: &["Date.prototype.toTemporalInstant"],
         modules: &[],
     },
     RuntimeFamily {
@@ -613,6 +615,7 @@ pub const CORE_HOLDERS: &[&str] = &[
     "%AsyncGeneratorFunctionPrototype%",
     "%AsyncGeneratorPrototype%",
     "%AsyncIteratorPrototype%",
+    "%ChildProcessAdvancedIpc%",
     "%FsStatsPredicate%",
     "%FsWatcherClose%",
     "%FsWatcherOff%",
@@ -625,6 +628,7 @@ pub const CORE_HOLDERS: &[&str] = &[
     "%Global%",
     "%IteratorPrototype%",
     "%MapIteratorPrototype%",
+    "%ProcessEventClone%",
     "%ReadableStatePrototype%",
     "%RegExpStringIteratorPrototype%",
     "%RequireResolve%",
@@ -965,7 +969,10 @@ mod tests {
         assert_eq!(of("BigInt.asUintN.length") & family_bit("typedarray"), 0);
         assert_eq!(of("BigInt.prototype.toString"), family_bit("bigint"));
         assert_ne!(of("process.stdin.on") & family_bit("typedarray"), 0);
-        assert_eq!(of("process.stdout.write") & family_bit("typedarray"), 0);
+        assert_eq!(
+            of("process.stdio.<prototype>.write") & family_bit("typedarray"),
+            0
+        );
         assert_eq!(entry_families("NoSuchHolder.x"), None);
         assert_eq!(entry_families("node:no-such-module.x"), None);
         assert_eq!(entry_root("Buffer[\"@@species\"].<get>"), "Buffer");

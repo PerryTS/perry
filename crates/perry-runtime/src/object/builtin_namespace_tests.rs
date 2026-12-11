@@ -25,6 +25,14 @@ fn sealing_publishes_every_namespace_holder_pristine() {
     for name in crate::codegen_abi::BUILTIN_NAMESPACES {
         let i = ns(name);
         assert!(pristine(i), "{name} starts pristine");
+        // A lazy family's namespace (`Array`, `Number`, ...) keeps the
+        // pristine stand-in until its birth publishes its holder.
+        if let Some(identity) = crate::object::BuiltinConstructorIdentity::for_name(name) {
+            if identity.declaration().lazy {
+                crate::array::intrinsic_prototype_addr(identity);
+                assert!(pristine(i), "{name} is pristine after its birth");
+            }
+        }
         assert!(holder_is_live(holder(i)), "{name} has a published holder");
     }
     // SAFETY: holders of this thread's realm.

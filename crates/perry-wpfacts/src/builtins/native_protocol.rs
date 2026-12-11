@@ -283,14 +283,15 @@ fn error_family_parent(name: &str) -> bool {
 /// acts on its arguments only per the constructor's contract (ECMA-262
 /// 20.5.1.1 Error / 20.5.6.1.1 NativeError, 20.5.8.1 InstallErrorCause; the
 /// runtime's `js_error_subclass_default_init_with_options`, `message` =
-/// `js_jsvalue_to_string(arg0)`, and `js_error_apply_cause_to_object`, a
-/// [[Get]] of `cause` on a pointer `arg1` whose result, when not undefined,
-/// is the instance's own `cause`):
+/// `js_jsvalue_to_string(arg0)`, and `js_error_apply_cause_to_object`:
+/// on an object `arg1`, HasProperty of `cause`, then, when present, a
+/// [[Get]] of it whose result is the instance's own `cause`):
 /// - `message`: ToString (Protocol::ToPrimitive: a program `toString`,
 ///   `valueOf` or `@@toPrimitive` runs with `this` = the message, nothing
 ///   else of it is read or called);
-/// - `options`: one [[Get]] of `cause` (an accessor or a Proxy `get` trap
-///   runs), stored on the instance under `cause`;
+/// - `options`: HasProperty of `cause` (a Proxy `has` trap runs), then one
+///   [[Get]] of it (an accessor or a Proxy `get` trap runs), stored on the
+///   instance under `cause`;
 /// - later arguments: never read.
 /// A call the spread view did not reach (`reach_spread_args` off) still
 /// holds its spread arrays: each element may stand at either position.
@@ -332,6 +333,14 @@ fn error_parent_args(m: &mut Model, call: CallId, inst: Tok, site: SiteId) {
     let ca = m.atom("cause");
     let cause = m.node_l("error-cause");
     for &o in &options {
+        m.cons(
+            o,
+            Cons::HasProp {
+                key: Key::Named(ca),
+                idx: NO_NODE,
+                dst: NO_NODE,
+            },
+        );
         m.cons(
             o,
             Cons::Load {
@@ -776,6 +785,7 @@ fn written_by(
         enumerable: false,
         enum_values: None,
         absent: true,
+        sets_only: false,
     });
     let gone = |t: Tok, k: Option<Atom>| {
         gone_counts && m.native_writes.get(&(t, k)).is_some_and(|w| w.absent)
@@ -1162,7 +1172,7 @@ pub(super) fn native_skips(m: &mut Model, np: Tok, key: Key, miss: NativeMiss) -
 /// prototype itself; `key` `None` (or computed): every key. Lookups that
 /// passed it under a now-written key run as opaque members.
 pub fn note_native_write(m: &mut Model, t: Tok, key: Option<Key>, what: &str) {
-    note_write(m, t, key, what, true, None, WriteValue::Opaque)
+    note_write(m, t, key, what, true, None, WriteValue::Opaque, false)
 }
 
 /// What a write onto a native prototype stored
@@ -1207,7 +1217,16 @@ pub fn note_native_accessor(m: &mut Model, t: Tok, key: Option<Key>, f: Tok, set
     } else {
         WriteValue::Opaque
     };
-    note_write(m, t, key, "accessor", false, Some((f, setter)), value)
+    note_write(
+        m,
+        t,
+        key,
+        "accessor",
+        false,
+        Some((f, setter)),
+        value,
+        false,
+    )
 }
 
 /// [`note_native_write`] for a plain store ([[Set]], ECMA-262 10.1.9.2) or a
@@ -1220,7 +1239,15 @@ pub fn note_native_data_write(
     what: &str,
     value: WriteValue,
 ) {
-    note_write(m, t, key, what, false, None, value)
+    note_write(m, t, key, what, false, None, value, false)
+}
+
+/// [`note_native_data_write`] of a named program [[Set]] of `src` (10.1.9.2;
+/// not a definition): the entry stays `sets_only` while every write of it
+/// is one, so a realm accessor it reaches still holds its getter
+/// (`global_declared_accessor_unreplaced`).
+pub fn note_native_set_write(m: &mut Model, t: Tok, key: Option<Key>, what: &str, src: NodeId) {
+    note_write(m, t, key, what, false, None, WriteValue::Value(src), true)
 }
 
 /// Does a recorded write already cover a write of `t`'s key `k` (an
@@ -1231,7 +1258,7 @@ pub fn note_native_data_write(
 /// write (`settle_native_given`) ask this before they report a change;
 /// without it each pass of the fixpoint found the same write new again.
 fn write_covered(m: &Model, t: Tok, k: Option<Atom>, accessor: bool, value: WriteValue) -> bool {
-    if t == TOP && !m.foreign_code() {
+    if (t == TOP && !m.foreign_code()) || !records_native_writes(m, t) {
         return true;
     }
     let covers = |x: &crate::model::NativeWrite| {
@@ -1249,6 +1276,16 @@ fn write_covered(m: &Model, t: Tok, k: Option<Atom>, accessor: bool, value: Writ
         .any(|w| m.native_writes.get(w).is_some_and(covers))
 }
 
+/// Only ⊤ and the built-in prototypes and objects keep a `native_writes`
+/// entry; a write onto any other token records nothing, so it is covered.
+fn records_native_writes(m: &Model, t: Tok) -> bool {
+    t == TOP
+        || matches!(
+            m.toks[t as usize],
+            TokKind::ObjectProto | TokKind::NativeProto(..) | TokKind::Builtin(_)
+        )
+}
+
 fn note_write(
     m: &mut Model,
     t: Tok,
@@ -1257,6 +1294,7 @@ fn note_write(
     accessor: bool,
     known: Option<(Tok, bool)>,
     value: WriteValue,
+    set: bool,
 ) {
     // P-N1 (owner 2026-11-23): whole program, a value the analysis does not
     // model is no intrinsic, so a write onto ⊤ writes none of them, also
@@ -1264,12 +1302,7 @@ fn note_write(
     if t == TOP && !m.foreign_code() {
         return;
     }
-    if t != TOP
-        && !matches!(
-            m.toks[t as usize],
-            TokKind::ObjectProto | TokKind::NativeProto(..) | TokKind::Builtin(_)
-        )
-    {
+    if !records_native_writes(m, t) {
         return;
     }
     let star = m.atom(crate::STAR_KEY);
@@ -1295,6 +1328,13 @@ fn note_write(
         eprintln!("perry: wpfacts explain: computed write on ⊤: {what}");
     }
     m.census_native_write(t, k);
+    // A writer other than a named [[Set]] may replace an accessor, also
+    // when its value is already covered below.
+    if !set {
+        if let Some(w) = m.native_writes.get_mut(&(t, k)) {
+            w.sets_only = false;
+        }
+    }
     let new_fn = known.is_some_and(|(f, setter)| {
         !m.native_writes
             .get(&(t, k))
@@ -1337,8 +1377,10 @@ fn note_write(
             enumerable: false,
             enum_values: None,
             absent: false,
+            sets_only: set,
         });
     w.accessor |= accessor;
+    w.sets_only &= set;
     // A global read only deletes reached stays parked
     // (`global_maybe_deleted`): this entry's first stored value replays it.
     let first_value = matches!(value, WriteValue::Value(_) | WriteValue::NonEnumerable(_))

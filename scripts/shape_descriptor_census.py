@@ -361,11 +361,11 @@ DISPATCH_CHECKS = (
      "nonordinary read routes to the bag-first own-key path"),
     # The bag-first arm answers only from the bag's OWN descriptor record;
     # every decline goes on to the checked array path.
-    ("crates/perry-runtime/src/object/layout_probe.rs", "bag_own",
+    ("crates/perry-runtime/src/object/layout_probe.rs", "bag_record_own",
      r"let\s+word\s*=\s*\(\*bag\)\.parent_class_id;[\s\S]*?let\s+r\s*=\s*record_of\(dir,\s*LayoutWord\(word\)\);\s*if\s+r\.is_null\(\)\s*\{\s*return\s+Err\(false\);",
      "bag-first read resolves the bag's own layout record"),
-    ("crates/perry-runtime/src/object/layout_probe.rs", "bag_first_get",
-     r"Err\(true\)\s*=>\s*array_named_get_past_bag::<ABSENT>\(dir,\s*obj,\s*key_bits,\s*hash\),\s*Err\(false\)\s*=>\s*array_named_get::<ABSENT>\(dir,\s*obj,\s*key_bits,\s*hash\),",
+    ("crates/perry-runtime/src/object/layout_probe.rs", "bag_first_get_bagged",
+     r"Err\(true\)\s*=>\s*own_store::builtin_get_past_store::<ABSENT>\(dir,\s*obj,\s*key_bits,\s*hash\),\s*Err\(false\)\s*=>\s*array_named_get::<ABSENT>\(dir,\s*obj,\s*key_bits,\s*hash\),",
      "a bag decline routes to the checked array path"),
     ("crates/perry-runtime/src/object/layout_probe.rs", "set_front",
      r"let\s+word\s*=\s*\(\*obj\)\.parent_class_id;\s*let\s+r\s*=\s*record_of\(dir,\s*LayoutWord\(word\)\);\s*if\s+r\.is_null\(\)\s*\|\|\s*!\(\*r\)\.kind_is\(super::ShapeObjectKind::Ordinary\)\s*\{\s*return\s+Stored\(0\);",
@@ -956,7 +956,7 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
     require_code(regexp_alloc, r"super::instance::new\s*\(", "RegExp ordinary receiver birth")
     require_code(
         function_body(regex_construct, "new_data_miss"),
-        r"arena_alloc_gc\s*\(\s*std::mem::size_of::<RegExpData>\(\),\s*"
+        r"arena_alloc_gc_realmless\s*\(\s*std::mem::size_of::<RegExpData>\(\),\s*"
         r"std::mem::align_of::<RegExpData>\(\),\s*crate::gc::GC_TYPE_REGEXP",
         "RegExpData dedicated traced GC birth kind",
     )
@@ -980,7 +980,7 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
     )
     require_code(
         function_body(clean[instance_path], "initialize_native"),
-        r"\bprepare_shape_for\s*\(\s*receiver\.get_raw_mut_ptr\(\)\s*,\s*prototype\s*,\s*false\s*\)",
+        r"\breceiver\.with_mut_ptr\(\s*\|(\w+)\|\s*prepare_shape_for\s*\(\s*\1\s*,\s*prototype\s*,\s*false\s*\)",
         "RegExp native-host birth takes the ordinary shape preparation",
     )
     prepare = function_body(clean[instance_path], "prepare_shape_for")

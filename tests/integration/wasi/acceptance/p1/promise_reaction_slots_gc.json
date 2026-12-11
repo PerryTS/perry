@@ -1,0 +1,1 @@
+{"wasmtime_args": ["--env", "PERRY_GC_HEAP_LIMIT=64"]}

@@ -1,0 +1,1 @@
+`fetch()` to an `https://` URL through `HTTPS_PROXY` sends the target host as SNI and checks the certificate against it inside the CONNECT tunnel, instead of using the proxy's host (no SNI at all for an IP proxy) (#15624).

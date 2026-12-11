@@ -200,12 +200,16 @@ pub extern "C" fn js_array_from_value(boxed: f64) -> *mut ArrayHeader {
     } else {
         bits as usize
     };
-    unsafe {
-        if let Some(arr) =
-            crate::object::arguments_object_to_array(ptr_bits as *const crate::object::ObjectHeader)
+    let obj = ptr_bits as *const crate::object::ObjectHeader;
+    if crate::object::is_arguments_object(obj) {
+        if unsafe { super::iterator::arguments_walk_is_intrinsic(obj) }
+            && let Some(arr) = unsafe { crate::object::arguments_object_to_array(obj) }
         {
             return arr;
         }
+        let undefined = f64::from_bits(TAG_UNDEFINED);
+        let result = array_from_full(undefined, boxed, undefined, undefined);
+        return crate::value::js_nanbox_get_pointer(result) as *mut ArrayHeader;
     }
     // A raw ArrayBuffer / SharedArrayBuffer / DataView is NOT array-like: it
     // has no `length` property and no [[Symbol.iterator]], so
@@ -337,15 +341,19 @@ pub extern "C" fn js_array_concat_variadic(
             return out;
         }
     }
+    // Spreading can run getters that collect: root the arguments before the
+    // first append and read them back from the roots.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let arg_handles = if args_ptr.is_null() || count <= 0 {
+        Vec::new()
+    } else {
+        scope.root_nanbox_f64_slice(unsafe { std::slice::from_raw_parts(args_ptr, count as usize) })
+    };
     // The receiver itself is always spread (it's the array on which `.concat`
     // was invoked). Materialize a clone to read its elements safely.
-    let result = append_spread_array(result, recv as *const ArrayHeader);
-    let mut result = result;
-    if !args_ptr.is_null() && count > 0 {
-        for i in 0..count as usize {
-            let value = unsafe { *args_ptr.add(i) };
-            result = append_concat_arg(result, value);
-        }
+    let mut result = append_spread_array(result, recv as *const ArrayHeader);
+    for handle in &arg_handles {
+        result = append_concat_arg(result, handle.get_nanbox_f64());
     }
     result
 }
@@ -440,10 +448,15 @@ pub(crate) fn append_concat_arg(result: *mut ArrayHeader, value: f64) -> *mut Ar
         // Primitive (number / bool / undefined / null / string-by-tag): one element.
         return js_array_push_f64(result, value);
     }
-    let raw_addr = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
-
-    // Is the spreadable flag explicitly set?
-    let spreadable = read_concat_spreadable(value);
+    // The `@@isConcatSpreadable` getter and the array-like reads below run
+    // user code that can collect: the result and the value live in handles.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let result_h = scope.root_raw_mut_ptr(result);
+    let value_h = scope.root_nanbox_f64(value);
+    let (spreadable, result) =
+        result_h.across_mut::<ArrayHeader, _>(|| read_concat_spreadable(value));
+    let value = value_h.get_nanbox_f64();
+    let raw_addr = (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
 
     // `class X extends Array` — the instance is object-backed, so the dense
     // `ArrayHeader` spread below would misread it. `js_array_is_array` reports
@@ -453,7 +466,8 @@ pub(crate) fn append_concat_arg(result: *mut ArrayHeader, value: f64) -> *mut Ar
         if spreadable == Some(false) {
             return js_array_push_f64(result, value);
         }
-        let snap = crate::array::array_subclass_dense_snapshot(value);
+        let (snap, result) = result_h
+            .across_mut::<ArrayHeader, _>(|| crate::array::array_subclass_dense_snapshot(value));
         let snap_ptr = (snap.to_bits() & 0x0000_FFFF_FFFF_FFFF) as *const ArrayHeader;
         return append_spread_array(result, snap_ptr);
     }
@@ -488,9 +502,9 @@ pub(crate) fn append_concat_arg(result: *mut ArrayHeader, value: f64) -> *mut Ar
     }
     // Non-array object explicitly marked spreadable → spread as array-like.
     if spreadable == Some(true) {
-        let arr = unsafe {
+        let (arr, result) = result_h.across_mut::<ArrayHeader, _>(|| unsafe {
             super::js_array_from_arraylike(raw_addr as *const crate::object::ObjectHeader)
-        };
+        });
         return append_spread_array(result, arr as *const ArrayHeader);
     }
     // Everything else (plain object, function, etc.) is a single element.
@@ -779,7 +793,10 @@ fn classify_iter_source(items: f64) -> IterSourceKind {
         {
             return IterSourceKind::Snapshot;
         }
-        if crate::object::is_arguments_object(raw as *const crate::object::ObjectHeader) {
+        let obj = raw as *const crate::object::ObjectHeader;
+        if crate::object::is_arguments_object(obj)
+            && unsafe { super::iterator::arguments_walk_is_intrinsic(obj) }
+        {
             return IterSourceKind::Snapshot;
         }
     }
@@ -975,7 +992,18 @@ pub fn array_from_full(c: f64, items: f64, mapfn: f64, this_arg: f64) -> f64 {
 
     // Array GetMethod reads the fixed member once, before Construct. Retain
     // a custom method across that call; nullish methods choose array-like
-    // access, and only the intrinsic permits the live element walk.
+    // access, and only the intrinsic permits the live element walk. An
+    // arguments object's own member is read the same way.
+    let read_once = |value: f64| {
+        let value = scope.root_nanbox_f64(value);
+        let nullish = matches!(value.get_nanbox_u64(), TAG_UNDEFINED | TAG_NULL);
+        if !nullish && !crate::proxy::is_callable_function(value.get_nanbox_f64()) {
+            throw_not_iterable("object");
+        }
+        (!nullish, Some(value))
+    };
+    let arguments = crate::value::js_nanbox_get_pointer(items.get_nanbox_f64())
+        as *const crate::object::ObjectHeader;
     let (iterable, method) =
         if crate::value::addr_class::pointer_value_header(items.get_nanbox_u64())
             .is_some_and(|header| crate::gc_type_is_array!(header.obj_type))
@@ -988,14 +1016,18 @@ pub fn array_from_full(c: f64, items: f64, mapfn: f64, this_arg: f64) -> f64 {
             if matches!(method, super::iterator_method::IteratorMethod::Intrinsic) {
                 (true, None)
             } else {
-                let value = unsafe { super::iterator_method::read_method(&items, method) };
-                let value = scope.root_nanbox_f64(value);
-                let nullish = matches!(value.get_nanbox_u64(), TAG_UNDEFINED | TAG_NULL);
-                if !nullish && !crate::proxy::is_callable_function(value.get_nanbox_f64()) {
-                    throw_not_iterable("object");
-                }
-                (!nullish, Some(value))
+                read_once(unsafe { super::iterator_method::read_method(&items, method) })
             }
+        } else if crate::object::is_arguments_object(arguments)
+            && !unsafe { crate::object::arguments_iterate_as_born(arguments) }
+        {
+            let symbol = crate::symbol::well_known_symbol("iterator");
+            read_once(unsafe {
+                crate::symbol::js_object_get_symbol_property(
+                    items.get_nanbox_f64(),
+                    crate::value::js_nanbox_pointer(symbol as i64),
+                )
+            })
         } else {
             (items_is_iterable(items.get_nanbox_f64()), None)
         };
@@ -1440,8 +1472,8 @@ unsafe fn append_concat_proxy(result: *mut ArrayHeader, proxy: f64) -> *mut Arra
 }
 
 /// `src` itself when it is a genuine `GC_TYPE_ARRAY` (not a set, map, typed
-/// array or buffer) whose indices line up with a `len`-long clone of it.
-unsafe fn real_array_source(src: *const ArrayHeader, len: u32) -> Option<*const ArrayHeader> {
+/// array or buffer), the array whose own elements a clone of it lines up with.
+unsafe fn real_array_source(src: *const ArrayHeader) -> Option<*const ArrayHeader> {
     let src = clean_arr_ptr(src);
     let raw = src as usize;
     if src.is_null() || raw < crate::gc::GC_HEADER_SIZE + 0x1000 {
@@ -1453,7 +1485,6 @@ unsafe fn real_array_source(src: *const ArrayHeader, len: u32) -> Option<*const 
         || crate::map::is_registered_map(raw)
         || crate::typedarray_hook_slots::lookup_typed_array_kind(raw).is_some()
         || crate::buffer::is_registered_buffer(raw)
-        || (*src).length != len
     {
         return None;
     }
@@ -1468,20 +1499,28 @@ fn append_spread_array(result: *mut ArrayHeader, src: *const ArrayHeader) -> *mu
     if let Some(out) = unsafe { try_append_spread_array_dense(result, src) } {
         return out;
     }
-    let materialized = js_array_clone(src);
-    let materialized = clean_arr_ptr(materialized);
+    // The clone allocates, a push can grow the result, and a hole's inherited
+    // getter runs user code that may collect: the result, the real source and
+    // the clone live in roots, and every read and push goes through their
+    // live addresses, never through an address held across one of those calls.
+    let scope = RuntimeHandleScope::new();
+    let out = scope.root_raw_mut_ptr(result);
+    let real_src = unsafe { real_array_source(src) }.map(|real| scope.root_raw_const_ptr(real));
+    let materialized = clean_arr_ptr(js_array_clone(src));
     if materialized.is_null() {
-        return result;
+        return out.with_mut_ptr(|p| p);
     }
+    let clone = scope.root_raw_const_ptr(materialized);
     unsafe {
+        let len = (*materialized).length;
         // The clone has the default prototype, so a hole's inherited element
         // must be read from the SOURCE when that is a real array (its own
-        // `setPrototypeOf` link, or a subclass prototype, is not the clone's).
-        let spec_src = real_array_source(src, (*materialized).length).unwrap_or(materialized);
-        let len = (*materialized).length;
-        let elems =
-            crate::array::array_elements_ptr(materialized as *const ArrayHeader) as *const f64;
-        let mut out = result;
+        // `setPrototypeOf` link, or a subclass prototype, is not the clone's)
+        // whose indices line up with the clone.
+        let spec_src = match &real_src {
+            Some(real) if real.with_const_ptr::<ArrayHeader, _>(|r| (*r).length) == len => real,
+            _ => &clone,
+        };
         // ECMA-262 §23.1.3.5 step 5.c.iii: each index goes through
         // `HasProperty(E, k)` / `Get(E, k)` — a hole filled by an inherited
         // `Array.prototype[k]` element lands as an OWN property of the result
@@ -1489,16 +1528,19 @@ fn append_spread_array(result: *mut ArrayHeader, src: *const ArrayHeader) -> *mu
         // hole. The dense raw read only differs when the clone has holes, so
         // gate the spec reads on the per-element hole check.
         for i in 0..len as usize {
-            let v = *elems.add(i);
+            let elems = clone
+                .with_const_ptr::<ArrayHeader, _>(|c| crate::array::array_elements_ptr(c))
+                as *const f64;
+            let mut v = *elems.add(i);
             if v.to_bits() == crate::value::TAG_HOLE
-                && crate::array::array_spec_has_index(spec_src, i as u32)
+                && spec_src.with_const_ptr(|s| crate::array::array_spec_has_index(s, i as u32))
             {
-                out = js_array_push_f64(out, crate::array::array_spec_get(spec_src, i as u32));
-                continue;
+                v = spec_src.with_const_ptr(|s| crate::array::array_spec_get(s, i as u32));
             }
-            out = js_array_push_f64(out, v);
+            let grown = out.with_mut_ptr(|o| js_array_push_f64(o, v));
+            out.set_raw_mut_ptr(grown);
         }
-        out
+        out.with_mut_ptr(|p| p)
     }
 }
 

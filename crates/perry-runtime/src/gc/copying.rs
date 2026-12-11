@@ -45,6 +45,10 @@ pub(super) struct MinorHeap {
     /// skipped. `debug_assert_no_remembering_possible` re-derives the premise at
     /// runtime in debug builds.
     pub(super) skip_remembering: bool,
+    /// R-ENTER-OLD-LIVE (TRIGFULL1): this minor runs inside an open budgeted
+    /// full whose mark births objects coloured, so a promoted copy keeps the
+    /// mark the minor gave it (see `OpenFullScan`). Read once at the start.
+    pub(super) open_full_colour: bool,
 }
 
 /// One copying minor: the shared [`MinorHeap`] and the state of the worker
@@ -125,6 +129,39 @@ pub(super) struct CopyingNurseryCollector<const PAR: bool = false> {
     /// `GC_HEADER_SIZE`, so it can never be a memoized key.
     memo_addr: usize,
     memo_result: usize,
+    /// R-MINOR-IN-CYCLE (TRIGFULL1): this minor runs inside an open budgeted
+    /// full (`gc::minor_in_cycle`). `None` on every other minor.
+    pub(super) open_full: Option<Box<OpenFullScan>>,
+}
+
+/// What a minor inside an open budgeted full owes that full.
+///
+/// * The longlived arena and the malloc objects are the full's: their mark
+///   state carries the full's marks, its post-snapshot births (above TAMS,
+///   born marked) and the minor's own. A longlived or malloc object the minor
+///   finds already marked is scanned once anyway (`scanned`): its young
+///   children are the minor's to forward, whatever the full has done with it.
+///   The minor's own marks are cleared at its end as always, so the full's
+///   marks are exactly what they were.
+/// * A copy promoted into old while the full marks is born coloured
+///   (R-ENTER-OLD-LIVE). The minor marked each copy when it moved it, and
+///   that mark is the birth colour: a promoted run closed while the full
+///   marks (`MinorHeap::open_full_colour`) goes to `coloured_runs`, not to
+///   the cleared `copy_runs`, so `clear_marks` leaves its bits as they are.
+///
+/// Worker state (R-WORKER-STATE): a parallel drain gives each worker its own.
+pub(super) struct OpenFullScan {
+    scanned: crate::fast_hash::PtrHashSet<usize>,
+    coloured_runs: Vec<(usize, usize)>,
+}
+
+impl OpenFullScan {
+    fn new() -> Self {
+        Self {
+            scanned: crate::fast_hash::new_ptr_hash_set(),
+            coloured_runs: Vec::new(),
+        }
+    }
 }
 
 /// Survivor count of the previous copying minor, used only to pre-size this
@@ -161,6 +198,8 @@ impl CopyingNurseryCollector {
                 ptrs,
                 promotion_policy,
                 skip_remembering: false,
+                open_full_colour: super::minor_in_cycle::active()
+                    && super::gc_birth_extra_flags() & GC_FLAG_MARKED != 0,
             },
             worklist: Vec::with_capacity(estimate),
             scan_from: 0,
@@ -187,6 +226,7 @@ impl CopyingNurseryCollector {
             ephemerons: super::ephemeron::Ephemerons::default(),
             memo_addr: 0,
             memo_result: 0,
+            open_full: super::minor_in_cycle::active().then(|| Box::new(OpenFullScan::new())),
         }
     }
 }
@@ -364,6 +404,16 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
                         crate::gc::mark_state::set_marked_in(bits, ptr.header);
                         self.queue_child_scan::<DIAGNOSTICS>(ptr.header);
                         self.marked_headers.push(ptr.header);
+                    } else if flags & GC_FLAG_MARKED != 0
+                        && !matches!(ptr.kind, CopyingPointerKind::YoungLarge)
+                        && self
+                            .open_full
+                            .as_mut()
+                            .is_some_and(|open| open.scanned.insert(ptr.header as usize))
+                    {
+                        // Marked by the open full, not by this minor: see
+                        // `OpenFullScan`.
+                        self.queue_child_scan::<DIAGNOSTICS>(ptr.header);
                     }
                 }
                 addr
@@ -633,12 +683,27 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
             &mut self.survivor_run
         };
         if run.1 != header {
-            if run.1 != run.0 {
-                self.copy_runs.push(*run);
+            let closed = *run;
+            *run = (header, header + total);
+            if closed.1 != closed.0 {
+                self.close_run(promote, closed);
             }
-            *run = (header, header);
+            return;
         }
         run.1 = header + total;
+    }
+
+    /// File a closed copy run: cleared at the minor's end, unless it is a
+    /// promoted run born coloured into an open full (`OpenFullScan`).
+    #[inline]
+    fn close_run(&mut self, promote: bool, run: (usize, usize)) {
+        if promote && self.heap.open_full_colour {
+            if let Some(open) = self.open_full.as_mut() {
+                open.coloured_runs.push(run);
+                return;
+            }
+        }
+        self.copy_runs.push(run);
     }
 
     /// Scan grey objects until none is left, first in, first out, from
@@ -749,9 +814,9 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
     /// clears nothing twice.
     pub(super) unsafe fn clear_marks(&mut self) {
         clear_marks_in(&std::mem::take(&mut self.marked_headers));
-        for run in [self.survivor_run, self.promoted_run] {
+        for (promote, run) in [(false, self.survivor_run), (true, self.promoted_run)] {
             if run.1 != run.0 {
-                self.copy_runs.push(run);
+                self.close_run(promote, run);
             }
         }
         self.survivor_run = (0, 0);
@@ -763,7 +828,43 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
         ) {
             crate::arena::MarkBits::of(start).clear_range(start, end);
         }
+        if let Some(open) = self.open_full.as_mut() {
+            let coloured = std::mem::take(&mut open.coloured_runs);
+            #[cfg(test)]
+            if super::minor_in_cycle::RECOLOUR_SABOTAGED.with(std::cell::Cell::get) {
+                for &(start, end) in &coloured {
+                    crate::arena::MarkBits::of(start).clear_range(start, end);
+                }
+                return;
+            }
+            // R-BASELINE-MARKED: the copies below their block's TAMS took a
+            // mark bit like any old birth in the cycle; the full's baseline
+            // leaves them out (those above TAMS count in
+            // `arena::old_bytes_above_tams`).
+            let mut below_tams = 0usize;
+            for &(start, end) in &coloured {
+                let tams = crate::arena::MarkBits::of(start).tams();
+                below_tams += if tams == 0 { end } else { tams.clamp(start, end) } - start;
+            }
+            super::barrier::note_cycle_old_bit_birth_bytes(below_tams);
+        }
     }
+}
+
+/// Does a copied minor free `child` when it ends the cycle unmarked?
+///
+/// Every space the cycle classifies but old: an unmarked nursery object is
+/// left behind in from-space, a young large or malloc one is swept, and
+/// longlived objects are marked like them (`mark_classified`). An old object
+/// is never marked or freed by a minor, only by a full cycle, so a survivor
+/// naming an unmarked old object names a live one. The mark verifier asks
+/// this, with the cycle's own classification, which unmarked children are
+/// about to be freed.
+pub(super) fn copied_minor_reclaims(ptrs: &CopyingPointerSet, child: usize) -> bool {
+    !matches!(
+        ptrs.classify(child).map(|ptr| ptr.kind),
+        Some(CopyingPointerKind::Old)
+    )
 }
 
 /// Clear `GC_FLAG_MARKED` across a header list, prefetching ahead.
@@ -1137,7 +1238,7 @@ impl RememberedWalkDiag {
         if !crate::gc::mark_state::is_marked(header) {
             self.on_unmarked_parent += 1;
         }
-        if (*header).obj_type == GC_TYPE_ARRAY {
+        if crate::gc_type_is_array!((*header).obj_type) {
             self.on_array_parent += 1;
         }
     }
@@ -1196,10 +1297,14 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         return CopiedMinorAttempt::Done(None);
     }
     let preflight_skipped = eligibility.preflight_skipped;
-    let malloc_sweep_due = eligibility.malloc_sweep_due;
+    // R-MINOR-IN-CYCLE: the malloc objects are the open full's; a minor
+    // inside it never sweeps them (a due sweep drains the full first, see
+    // `gc::minor_in_cycle::enter`).
+    let malloc_sweep_due = eligibility.malloc_sweep_due && !super::minor_in_cycle::active();
     let ptrs = eligibility
         .ptrs
         .expect("eligible copied-minor decision must carry pointer classifier");
+    ptrs.malloc_swept.set(malloc_sweep_due);
     let mut phase_diag = if DIAGNOSTICS {
         PhaseDiag::enabled()
     } else {
@@ -1824,7 +1929,9 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     // being swept. Non-fatal; logs parent/child obj_types.
     if DIAGNOSTICS && crate::gc::gc_verify_mark_enabled() {
         if DIAGNOSTICS {
-            super::verify::verify_marked_heap_report_nonfatal("copying-minor")
+            super::verify::verify_marked_heap_report_nonfatal("copying-minor", |child| {
+                copied_minor_reclaims(&collector.heap.ptrs, child)
+            })
         };
         #[cfg(any(test, perry_check_contracts))]
         if DIAGNOSTICS {
@@ -1865,7 +1972,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     let finalization = if untraced {
         super::copying_phase::CopiedMinorFinalizationDiag::default()
     } else {
-        finalize_dead_copied_minor_from_space_side_allocations::<DIAGNOSTICS>()
+        finalize_dead_copied_minor_from_space_side_allocations::<DIAGNOSTICS>(malloc_sweep_due)
     };
     if let Some(diag) = phase_diag.as_mut().filter(|_| DIAGNOSTICS) {
         diag.add_nanos(Phase::DeadOwnerSideTablePruning, finalization.dead_owner_ns);

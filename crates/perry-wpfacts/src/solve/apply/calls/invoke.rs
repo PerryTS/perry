@@ -25,6 +25,10 @@ impl Model {
                     if self.past_work_bound() {
                         return;
                     }
+                    // R-TOP-ARM: a builtin beside ⊤ is the ⊤ arm here.
+                    if self.top_arm_skips(n, t, call) {
+                        continue;
+                    }
                     self.prov_tok(pv, t);
                     self.call_tok(call, t, None);
                 }
@@ -34,6 +38,9 @@ impl Model {
                     if self.past_work_bound() {
                         return;
                     }
+                    if self.top_arm_skips(n, t, call) {
+                        continue;
+                    }
                     self.prov_tok(pv, t);
                     self.call_tok(call, t, Some(this));
                 }
@@ -42,6 +49,11 @@ impl Model {
                 for &t in toks {
                     if self.past_work_bound() {
                         return;
+                    }
+                    // R-TOP-ARM at [[Construct]]: a builtin constructor
+                    // beside ⊤ makes no native instance here.
+                    if self.top_arm_skips(n, t, call) {
+                        continue;
                     }
                     self.prov_tok(pv, t);
                     self.construct(call, t);
@@ -84,6 +96,17 @@ impl Model {
                 }
             }
             Cons::MCall { key, call } => {
+                // R-TOP-ARM: a receiver holding ⊤ makes the call's implicit
+                // callee ⊤ (`⊤.k` is ⊤): from now on no site of this call
+                // runs a builtin's native model, whichever member node it
+                // goes through (`top_arm_skips`). Set before this delta's
+                // receivers bind, never cleared (monotone).
+                if !self.topcallee_off
+                    && !self.calls[call as usize].top_recv
+                    && self.nodes[n as usize].pts.contains_tok(TOP)
+                {
+                    self.calls[call as usize].top_recv = true;
+                }
                 // The primitive kinds beside ⊤ add nothing to the call: the
                 // call of the unknown value escapes the arguments and returns
                 // ⊤ with every kind, which covers the primitive method's touch,
@@ -121,6 +144,7 @@ impl Model {
                         region,
                         n,
                         "unknown code may throw in the region (an operation on ⊤)",
+                        Some(crate::family_reach::TopBound::Propagated),
                     );
                 }
             }
@@ -130,6 +154,7 @@ impl Model {
                         region,
                         n,
                         "a native hands a value to unknown code, which may throw",
+                        Some(crate::family_reach::TopBound::Propagated),
                     );
                 }
             }

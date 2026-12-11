@@ -73,6 +73,7 @@ pub(super) fn regexp_species_constructor(m: &mut Model, t: Tok, call: CallId) {
             site: c.site,
             region: m.calls[call as usize].region,
             fwd_of: None,
+            top_recv: false,
         },
     );
     m.cons(sp, Cons::NewProgram { call: mc });
@@ -133,6 +134,7 @@ pub(super) fn promise_species(m: &mut Model, t: Tok, call: CallId, executor: Tok
             site: c.site,
             region: m.thrown,
             fwd_of: None,
+            top_recv: false,
         },
     );
     m.cons(sp, Cons::NewProgram { call: mc });
@@ -147,21 +149,26 @@ pub(super) fn promise_species(m: &mut Model, t: Tok, call: CallId, executor: Tok
 /// THROWN). The reaction jobs (27.2.2.1) then call what it kept: resolve
 /// with the value the derived promise is resolved with (`settled`: a
 /// handler's result, the receiver's value passed through, or for `finally`
-/// what `then_finally` gives), reject with a rejection reason (THROWN).
-/// One executor per capability (its `settled` node).
-pub(super) fn capability_executor(m: &mut Model, by: CallId, settled: NodeId) -> Tok {
-    if let Some(&t) = m.executors.get(&settled) {
+/// what `then_finally` gives), reject with a rejection reason (`rejected`:
+/// THROWN, or the reason a Promise static rejects with). One executor per
+/// capability (its `settled` and `rejected` nodes).
+pub(in crate::builtins) fn capability_executor(
+    m: &mut Model,
+    by: CallId,
+    settled: NodeId,
+    rejected: NodeId,
+) -> Tok {
+    if let Some(&t) = m.executors.get(&(settled, rejected)) {
         return t;
     }
     let res = m.node_l("capability-resolve");
     let rej = m.node_l("capability-reject");
     let (tok, _, ret) = synthetic_fn(m, "<capability executor>", vec![res, rej]);
     m.add_prim(ret, prim::UNDEF);
-    m.executors.insert(settled, tok);
+    m.executors.insert((settled, rejected), tok);
     let thrown = m.thrown;
     let _ = cb_call_in(m, by, res, ThisArg::Undef, vec![settled], thrown);
-    let caught = m.caught;
-    let _ = cb_call_in(m, by, rej, ThisArg::Undef, vec![caught], thrown);
+    let _ = cb_call_in(m, by, rej, ThisArg::Undef, vec![rejected], thrown);
     tok
 }
 
@@ -232,7 +239,8 @@ pub(super) fn then_finally(
     let Some(r) = r else { return };
     let cres = m.node_l("PromiseResolve(C, onFinally())");
     m.edge(r, cres);
-    let ex = capability_executor(m, call, r);
+    let caught = m.caught;
+    let ex = capability_executor(m, call, r, caught);
     let exn = m.node_l("capability-executor");
     m.add_tok(exn, ex);
     let made = m.node_l("species-promise");
@@ -250,6 +258,7 @@ pub(super) fn then_finally(
             site: c.site,
             region: m.thrown,
             fwd_of: None,
+            top_recv: false,
         },
     );
     m.cons(sp, Cons::NewProgram { call: mc });
@@ -281,6 +290,7 @@ pub(super) fn then_finally(
             site,
             region: m.thrown,
             fwd_of: None,
+            top_recv: false,
         },
         move |m, tg, call| {
             m.cons(
@@ -361,6 +371,7 @@ fn species_construct(m: &mut Model, out: Tok, sc: NodeId, call: CallId, args: Op
             site: c.site,
             region: m.calls[call as usize].region,
             fwd_of: None,
+            top_recv: false,
         },
     );
     construct_into(m, sc, Some(mc), out, made, c.ret);

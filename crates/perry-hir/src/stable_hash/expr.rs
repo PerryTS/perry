@@ -98,8 +98,8 @@ impl SH for Expr {
             // #5253: `byte_offset` is diagnostic-only — excluded from the hash
             // for the same reason as `Call.byte_offset` (see #5247 above).
             Expr::New { class_name, args, type_args, .. } => { tag(h, 42); class_name.hash(h); args.hash(h); type_args.hash(h); }
-            Expr::NewDynamic { callee, args, .. } => { tag(h, 43); callee.as_ref().hash(h); args.hash(h); }
-            Expr::NewDynamicSpread { callee, args, .. } => { tag(h, 12507); callee.as_ref().hash(h); args.hash(h); }
+            Expr::NewDynamic { callee, args, callee_text, .. } => { tag(h, 43); callee.as_ref().hash(h); args.hash(h); callee_text.hash(h); }
+            Expr::NewDynamicSpread { callee, args, callee_text, .. } => { tag(h, 12507); callee.as_ref().hash(h); args.hash(h); callee_text.hash(h); }
             Expr::PrivateLexicalBrand(value) => { tag(h, 12403); value.hash(h); }
             Expr::PrivateLexicalBrandPush(value) => { tag(h, 12404); value.hash(h); }
             Expr::PrivateLexicalBrandPop => { tag(h, 12405); }
@@ -321,6 +321,7 @@ impl SH for Expr {
             Expr::IterResultGetDone => tag(h, 191),
             Expr::AsyncStepChain { value, step_closure, } => { tag(h, 192); value.as_ref().hash(h); step_closure.as_ref().hash(h); }
             Expr::AsyncStepDeclined(e) => { tag(h, 12601); e.as_ref().hash(h); }
+            Expr::AsyncStepAdmitted { resumed, awaited, } => { tag(h, 12602); resumed.as_ref().hash(h); awaited.as_ref().hash(h); }
             Expr::AsyncStepResumeNow { value, step_closure, } => { tag(h, 12600); value.as_ref().hash(h); step_closure.as_ref().hash(h); }
             Expr::CryptoRandomBytes(e) => { tag(h, 193); e.as_ref().hash(h); }
             Expr::CryptoRandomUUID => tag(h, 194),
@@ -598,7 +599,7 @@ impl SH for Expr {
             Expr::ObjectEntries(e) => { tag(h, 393); e.as_ref().hash(h); }
             Expr::ObjectGroupBy { items, key_fn } => { tag(h, 394); items.as_ref().hash(h); key_fn.as_ref().hash(h); }
             Expr::MapGroupBy { items, key_fn } => { tag(h, 12044); items.as_ref().hash(h); key_fn.as_ref().hash(h); }
-            Expr::ObjectRest { object, exclude_keys, } => { tag(h, 395); object.as_ref().hash(h); exclude_keys.hash(h); }
+            Expr::ObjectRest { object, exclude_keys, computed_keys } => { tag(h, 395); object.as_ref().hash(h); exclude_keys.hash(h); computed_keys.hash(h); }
             Expr::ArrayIsArray(e) => { tag(h, 396); e.as_ref().hash(h); }
             Expr::ArrayFrom(e, _) => { tag(h, 397); e.as_ref().hash(h); }
             Expr::ArrayFromArrayLikeHoley(e) => { tag(h, 12320); e.as_ref().hash(h); }

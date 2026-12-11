@@ -1,0 +1,1 @@
+- Startup: the program's key atoms, seed records and key-list trie are build-time image data; birth places them without hashing or probing (--version -7.7% instructions) (#16529).

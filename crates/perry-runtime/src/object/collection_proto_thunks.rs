@@ -24,7 +24,10 @@ crate::perry_thread_local! {
 pub(crate) fn scan_builtin_collection_method_roots_mut(
     visitor: &mut crate::gc::RuntimeRootVisitor<'_>,
 ) {
-    for slot in [&BUILTIN_MAP_SET_VALUE_BITS, &BUILTIN_SET_ADD_VALUE_BITS] {
+    for slot in [
+        BUILTIN_MAP_SET_VALUE_BITS.erase(),
+        BUILTIN_SET_ADD_VALUE_BITS.erase(),
+    ] {
         slot.with(|slot| {
             let mut bits = slot.get();
             let mut ptr = bits as usize;
@@ -44,19 +47,19 @@ pub(crate) fn is_builtin_set_add_value(value: f64) -> bool {
     is_remembered_builtin_collection_method(value, &BUILTIN_SET_ADD_VALUE_BITS)
 }
 
-fn is_remembered_builtin_collection_method(
+fn is_remembered_builtin_collection_method<R: crate::tls_hot::HotResolve>(
     value: f64,
-    cell: &'static crate::tls_hot::HotKey<std::cell::Cell<u64>>,
+    cell: &'static crate::tls_hot::HotKey<std::cell::Cell<u64>, R>,
 ) -> bool {
     let ptr = normalized_collection_method_ptr(value);
     ptr != 0 && cell.with(|remembered| remembered.get() == ptr)
 }
 
-fn remember_builtin_collection_method(
+fn remember_builtin_collection_method<R: crate::tls_hot::HotResolve>(
     proto_obj: *mut ObjectHeader,
     method_name: &str,
     value: f64,
-    cell: &'static crate::tls_hot::HotKey<std::cell::Cell<u64>>,
+    cell: &'static crate::tls_hot::HotKey<std::cell::Cell<u64>, R>,
 ) {
     let value = installed_collection_method_value(proto_obj, method_name).unwrap_or(value);
     let ptr = normalized_collection_method_ptr(value);

@@ -1,0 +1,12 @@
+import * as o from "./fixtures/ns_call/opaque.mjs";
+import * as p from "./fixtures/ns_call/plain.mjs";
+import * as v from "./fixtures/ns_call/vf.mjs";
+console.log("plain", p.viaThis());
+console.log("inner", v.viaInner());
+console.log("cond", v.viaCond());
+console.log("opaque", o.viaMk());
+import * as l from "./fixtures/ns_call/letfn.mjs";
+const before = l.f(); l.swap();
+console.log("let", before, l.f());
+import * as d from "./fixtures/ns_call/dflt.mjs";
+console.log("default", d.default());

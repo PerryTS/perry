@@ -94,9 +94,8 @@ pub use idle_reclaim::{
     idle_reclaim_attempts, idle_reclaim_backoff_shift, idle_reclaim_completions,
     idle_reclaim_elapsed_starts, idle_reclaim_enabled_from_value, idle_reclaim_freed_bytes,
     idle_reclaim_old_reclaimed_bytes, idle_reclaim_park_owed_starts, idle_reclaim_post_purges,
-    idle_reclaim_productive, idle_reclaim_slices, idle_reclaim_start_blocked,
-    idle_reclaim_work_capped, idle_reclaim_yields, IDLE_RECLAIM_MAX_BACKOFF_SHIFT,
-    IDLE_RECLAIM_MAX_WORK_MS_PER_SECOND, IDLE_RECLAIM_MIN_INTERVAL_MS,
+    idle_reclaim_productive, idle_reclaim_slices, idle_reclaim_start_blocked, idle_reclaim_yields,
+    IDLE_RECLAIM_MAX_BACKOFF_SHIFT, IDLE_RECLAIM_MIN_INTERVAL_MS,
     IDLE_RECLAIM_PRODUCTIVE_MIN_BYTES, IDLE_RECLAIM_PRODUCTIVE_PCT, IDLE_RECLAIM_QUIET_MS,
     IDLE_RECLAIM_REARM_MS, IDLE_RECLAIM_SLICE_US,
 };
@@ -185,6 +184,7 @@ pub(crate) mod prefetch;
 mod copying;
 mod leaf_escape;
 mod leaf_service;
+mod minor_in_cycle;
 pub(crate) use leaf_service::{remember_promoted_large_container, repair_promoted_leaf_edges};
 /// A store of `child_addr` into the old/malloc parent `parent_addr` that the
 /// page-granular remembering skipped: record young-leaf escape only.
@@ -226,6 +226,7 @@ use sticky_remembered::*;
 // The copied-minor pointer classifier is consumed by the weak-holder registry
 // pass in `crate::weakref` (#6182), which lives outside the gc module.
 pub(crate) use copying_pointer_set::CopyingPointerSet;
+pub(crate) use oldgen::malloc_sweep_frees;
 // The hard ceiling every birth-generation threshold in `gc::types` must stay
 // under; asserted by `arena::tests::pointer_bearing_large_object_threshold_is_movable`.
 #[cfg(test)]
@@ -283,6 +284,8 @@ mod rewrite;
 pub use rewrite::*;
 mod verify;
 mod verify_diag;
+#[cfg(test)]
+pub(crate) use verify_diag::evacuation_verify_cycles_for_test;
 // Step 3 (worker realms) is the production caller; until then the tests are.
 #[cfg(test)]
 pub(crate) mod image_evacuate;
@@ -503,7 +506,19 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
     // evacuation pinning, verifier) sees the same healed answer.
     let _allocation_guard = allocation_pacing::CollectorStepGuard::enter();
     let _contract_heal = policy::contract_scan_heal_guard();
-    gc_drain_active_budgeted_cycle("minor");
+    // R-MINOR-IN-CYCLE (TRIGFULL1): a copying minor runs beside an open
+    // budgeted full that holds the young space outside itself
+    // (`minor_in_cycle`); every other open cycle is finished first. Only the
+    // copying minor may run inside: the non-copying fallback shares the mark
+    // seeds and bitmaps (a declined copying minor drains below).
+    let mut open_full = if copying == CopyingFastPath::Allowed && gen_gc_enabled() {
+        minor_in_cycle::enter(trigger.kind)
+    } else {
+        None
+    };
+    if open_full.is_none() {
+        gc_drain_active_budgeted_cycle("minor");
+    }
     // Barriers-off ⇒ the remembered set is not being maintained, and a
     // minor's black-leafed old parents would hide live children. Route
     // every caller (direct arm, moving-safepoint arm, public FFI) to the
@@ -538,13 +553,17 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
         f.set(prev | GC_FLAG_IN_ALLOC);
         prev & GC_FLAG_IN_ALLOC
     });
-    let may_escalate = escalation == FullEscalation::Allowed;
+    // Inside an open full the pacing escalations are moot: the full they would
+    // run is already under way.
+    let may_escalate = escalation == FullEscalation::Allowed && open_full.is_none();
     if may_escalate && copied_minor_promotion_handoff_due(trigger.kind) {
         // #7592: latch before running it. This full is non-moving and promotes
         // nothing, so it cannot relieve the survivor pressure that scheduled
         // it; without the latch the predicate is still true at the next minor
         // and the collector livelocks on fulls that free nothing.
         note_survivor_promotion_handoff_full();
+        // R-ESCALATION-IS-SYNC: the handoff is due only with the band at its
+        // threshold, so the arm's headroom is 0 (R-AT-THRESHOLD-IS-SYNC).
         let outcome = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
             GcTriggerKind::SurvivorPromotionBytes,
         ));
@@ -556,7 +575,15 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
     // only a full mark-sweep reclaims stubs. Escalate to a full once the arena's
     // live bytes exceed K× the last full's live set (belt-and-suspenders for
     // callers that reach a minor outside the budgeted pressure path).
+    // R-ESCALATION-IS-SYNC: the growth arm is asked only here, where it is due,
+    // so its headroom is 0 (R-AT-THRESHOLD-IS-SYNC): the synchronous full. A
+    // budgeted full opened here would promote into fresh blocks until its sweep
+    // ends, on top of the dead bytes it was started to reclaim.
     if may_escalate && arena_growth_full_escalation_due() {
+        #[cfg(test)]
+        if policy::budgeted_test::ESCALATION_OPENS_SABOTAGED.with(std::cell::Cell::get) {
+            return policy::test_open_escalated_full(prev_in_alloc);
+        }
         let outcome =
             gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(trigger.kind));
         restore_minor_in_alloc(prev_in_alloc);
@@ -572,7 +599,12 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
     if crate::arena::discard_previously_idle_eden_pages() != 0 {
         tenuring::fixed_cost_note_page_return();
     }
-    crate::arena::old_pages_begin_gc_cycle();
+    if open_full.is_some() {
+        // The open full's sweep owns this cycle's reclaim counters.
+        crate::arena::old_pages_begin_minor_in_open_full();
+    } else {
+        crate::arena::old_pages_begin_gc_cycle();
+    }
     let previous_pause_us = gc_last_pause_us();
     // Not budgeted, so the low-pause veto does not apply here (#7611 deleted
     // the env veto that used to sit in this slot), except for the minor that
@@ -583,8 +615,11 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
     let evacuation_policy_allowed = move_veto.is_none();
     let force_evacuation = evacuation_policy_allowed && gc_force_evacuate_enabled();
     // MARK_SEEDS persists across GC cycles. Clear before any try_mark
-    // call so trace sees only this cycle's freshly-marked headers.
-    clear_mark_seeds();
+    // call so trace sees only this cycle's freshly-marked headers. Inside an
+    // open full they are the full's and `open_full` holds them.
+    if open_full.is_none() {
+        clear_mark_seeds();
+    }
     let copying_outcome = match copying {
         CopyingFastPath::Allowed => {
             #[cfg(perry_gc_instruments)]
@@ -616,6 +651,12 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
             )
         }
     };
+    if copying_outcome.is_none() && open_full.is_some() {
+        // Rule (e): the copying minor declined, so the fallback runs, and it
+        // never runs beside a full: hand the young space back, finish the full.
+        drop(open_full.take());
+        gc_drain_active_budgeted_cycle("minor");
+    }
     if let Some(fast_path) = copying_outcome {
         let freed_bytes = fast_path.freed_bytes;
         if crate::arena::advance_block_pool_reuse_window() != 0 {

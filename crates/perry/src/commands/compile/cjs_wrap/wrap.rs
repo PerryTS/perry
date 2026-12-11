@@ -111,7 +111,7 @@ fn resolve_compiled_require_target(
 
 /// The compiled CommonJS module a literal `require(specifier)` names, when
 /// the call is a static edge (design CJS_LINK §2.2): the collector resolved
-/// it to a file it compiles and wraps as CommonJS (the same `is_commonjs`
+/// it to a file it compiles and wraps as CommonJS (the same `is_commonjs_file`
 /// test the walk applies). Builtins, addons, ES modules, JSON and missing
 /// files keep their `require` function arms.
 pub(crate) fn static_edge_target(
@@ -136,7 +136,7 @@ pub(crate) fn static_edge_target(
         return None;
     }
     let source = std::fs::read_to_string(&target).ok()?;
-    super::detect::is_commonjs(&source).then_some(target)
+    super::detect::is_commonjs_file(&source, &target).then_some(target)
 }
 
 /// Is `target` an ES module rather than CommonJS? `.mjs`/`.mts` always are,

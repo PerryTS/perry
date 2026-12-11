@@ -142,6 +142,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("llvm.fptosi.sat.i32.f64", I32, &[DOUBLE]);
     module.declare_function("llvm.sqrt.f64", DOUBLE, &[DOUBLE]);
     module.declare_function("llvm.floor.f64", DOUBLE, &[DOUBLE]);
+    module.declare_function("llvm.roundeven.f64", DOUBLE, &[DOUBLE]);
     module.declare_function("llvm.ceil.f64", DOUBLE, &[DOUBLE]);
     module.declare_function("llvm.fabs.f64", DOUBLE, &[DOUBLE]);
     module.declare_function("llvm.copysign.f64", DOUBLE, &[DOUBLE, DOUBLE]);
@@ -270,6 +271,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // `TypeError: value is not a function` instead of masking a
     // non-pointer value's low 48 bits into a wild closure pointer.
     module.declare_function("js_closure_unbox_callee_checked", I64, &[DOUBLE]);
+    module.declare_function("js_closure_unbox_callee_checked_text", I64, &[DOUBLE, PTR]);
     // #6475: receiver-aware variant for member-shaped fused calls — rebinds an
     // object-literal method's baked `this` slot to the receiver before unboxing.
     module.declare_function(
@@ -291,6 +293,10 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         let mut params = vec![I64, I64];
         params.extend(std::iter::repeat_n(DOUBLE, argc));
         module.declare_function(name, DOUBLE, &params);
+        // `js_closure_call{N}_text`: the same call with the callee's text
+        // last, which only the not-a-function TypeError reads.
+        params.push(PTR);
+        module.declare_function(&format!("{name}_text"), DOUBLE, &params);
     }
     module.declare_function("js_closure_resolve_plain_direct_call", PTR, &[I64, I32]);
 
@@ -888,6 +894,13 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_string_replace_all_string", I64, &[I64, I64, I64]);
     module.declare_function("js_string_equals", I32, &[I64, I64]);
     module.declare_function("js_string_equals_value", I32, &[DOUBLE, DOUBLE]);
+    for name in [
+        "js_string_slice_eq",
+        "js_string_substring_eq",
+        "js_string_substr_eq",
+    ] {
+        module.declare_function(name, I32, &[DOUBLE, DOUBLE, DOUBLE, DOUBLE]);
+    }
     module.declare_function("js_string_compare", I32, &[I64, I64]);
     // Repsel Phase 3a (canonical-Str locals): boxed-operand variants for the
     // non-proven-heap compare arms. `js_jsvalue_equals` content-compares
@@ -1769,6 +1782,11 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         &[DOUBLE, PTR, I64, PTR],
     );
     module.declare_function(
+        "js_new_function_construct_site_text",
+        DOUBLE,
+        &[DOUBLE, PTR, I64, PTR, PTR],
+    );
+    module.declare_function(
         "js_class_value_super_construct_site",
         DOUBLE,
         &[DOUBLE, DOUBLE, PTR, I64, PTR],
@@ -1779,6 +1797,11 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // spread-expanded) into one JS array and hands it here; the runtime
     // materialises a flat buffer and forwards to `js_new_function_construct`.
     module.declare_function("js_new_function_construct_apply", DOUBLE, &[DOUBLE, DOUBLE]);
+    module.declare_function(
+        "js_new_function_construct_apply_text",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, PTR],
+    );
     // `new <primitive-literal>` → `TypeError: … is not a constructor`. Emitted
     // for primitive-literal callees (most importantly `f64` number literals,
     // which the runtime construct path cannot tag-distinguish from pointers).
@@ -1851,6 +1874,10 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         DOUBLE,
         &[DOUBLE, DOUBLE],
     );
+    // R3: the no-match arm of a literal `import()` resolved to a compiled
+    // module, in a program that cannot register loader hooks: rejects with
+    // `ERR_MODULE_NOT_FOUND`, names no builtin.
+    module.declare_function("js_module_dynamic_import_not_found", DOUBLE, &[DOUBLE]);
     // #13488: a resolved `import()` site validates its options first; `0`
     // or the rejected promise the call evaluates to.
     module.declare_function("js_module_dynamic_import_check_options", I64, &[DOUBLE]);

@@ -1,0 +1,1 @@
+- Startup: class keys built once at compile time, StringDecoder prototype born at export mint, fewer startup cells; performance methods are not constructors (#16491).

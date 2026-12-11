@@ -587,6 +587,7 @@ unsafe fn x509_public_key_value(handle: &X509Handle) -> f64 {
         Err(_) => return nanbox_undefined(),
     };
     let pem = x509_public_key_pem(&spki_der);
+    let pem = curve25519_surrogate_from_pem(&pem).map_or(pem, |(surrogate, _)| surrogate);
     let ptr = js_string_from_bytes(pem.as_ptr(), pem.len() as u32);
     if let Some(asym_type) = classify_public_key_surrogate(&pem) {
         mark_keyobject_string(ptr, KeyKind::Public, asym_type);
@@ -887,7 +888,7 @@ unsafe fn x509_check_private_key_value(handle: &X509Handle, args: &[f64]) -> f64
         throw_x509_pkey_value_error_typed(kind);
     };
     if asym_type != 1 {
-        return js_bool(false);
+        return js_bool(x509_public_key_matches(handle, key_value));
     }
 
     let pem = match crypto_key_input_to_private_pem(key_value.to_bits()) {
@@ -907,6 +908,31 @@ unsafe fn x509_check_private_key_value(handle: &X509Handle, args: &[f64]) -> f64
         rsa_n(&cert_public_key) == rsa_n(&private_public_key)
             && rsa_e(&cert_public_key) == rsa_e(&private_public_key),
     )
+}
+
+/// node's `X509_check_private_key` for a non-RSA key: the public key derived
+/// from the private one equals the certificate's. Both sides go through the
+/// one conversion `createPublicKey` uses, so equal keys give equal strings.
+unsafe fn x509_public_key_matches(handle: &X509Handle, private_key: f64) -> bool {
+    use x509_cert::der::Encode;
+
+    let Ok(spki_der) = handle
+        .cert
+        .tbs_certificate()
+        .subject_public_key_info()
+        .to_der()
+    else {
+        return false;
+    };
+    let cert_pem = x509_public_key_pem(&spki_der);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let cert_value = scope.root_nanbox_f64(nanbox_str(js_string_from_bytes(
+        cert_pem.as_ptr(),
+        cert_pem.len() as u32,
+    )));
+    let from_key = crypto_key_input_to_public_pem(private_key.to_bits());
+    let from_cert = crypto_key_input_to_public_pem(cert_value.get_nanbox_f64().to_bits());
+    matches!((from_key, from_cert), (Some(a), Some(b)) if a == b)
 }
 
 fn x509_handle_value(handle: Handle) -> f64 {
@@ -998,6 +1024,7 @@ pub unsafe extern "C" fn js_crypto_x509_new(input_ptr: i64) -> f64 {
         Ok(d) => d,
         Err(_) => throw_x509_parse_error("error:0680007B:asn1 encoding routines::header too long"),
     };
+    crate::crypto::install_at_birth();
     let handle: Handle = register_handle(X509Handle {
         der,
         cert,
@@ -1319,8 +1346,8 @@ pub(super) unsafe fn decode_crypto_value(value: f64, encoding: &str) -> Vec<u8> 
 pub(super) unsafe fn decode_hash_update_value(value: f64, encoding: &str) -> Vec<u8> {
     let bytes = bytes_from_ptr(arg_ptr(value));
     if encoding.eq_ignore_ascii_case("hex") {
-        let s = String::from_utf8(bytes).unwrap_or_default();
-        return perry_hex::decode(s).unwrap_or_default();
+        // Buffer's hex decode: it stops at the first pair that is not hex.
+        return perry_runtime::buffer::decode_hex(&bytes);
     }
     if encoding.eq_ignore_ascii_case("base64") {
         let s = String::from_utf8(bytes).unwrap_or_default();

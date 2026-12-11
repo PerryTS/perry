@@ -145,13 +145,18 @@ const WASI_ADAPTERS: &[&str] = &[
 ///
 /// The bundle serves zlib through perry-ext-zlib and `external-zlib-pump`, as a
 /// routed native link does, so the `compression*` features an import selects
-/// are not installed: the bundle does not compile perry-stdlib's copy.
+/// are not installed: the bundle does not compile perry-stdlib's copy. Nor
+/// does it compile SQLite (`database*`): a program whose dependencies only
+/// reach `node:sqlite` on a path it never takes (undici's SQLite cache store)
+/// still links. SQLite itself stays unsupported on wasip1.
 #[cfg(any(test, feature = "target-wasi"))]
 pub fn wasi_stdlib_installs(program_features: &BTreeSet<String>) -> FeatureInstalls {
     FeatureInstalls::Selected(
         program_features
             .iter()
-            .filter(|feature| !feature.starts_with("compression"))
+            .filter(|feature| {
+                !feature.starts_with("compression") && !feature.starts_with("database")
+            })
             .cloned()
             .chain(WASI_ADAPTERS.iter().map(|f| f.to_string()))
             .collect(),
@@ -166,6 +171,32 @@ pub fn installer_callees(installs: &FeatureInstalls) -> Vec<String> {
     }
 }
 
+/// The crypto install: the name routers of `node:crypto` and WebCrypto and
+/// the handle arms of the crypto family.
+pub const CRYPTO_INSTALL_SYMBOL: &str = "js_stdlib_install_crypto";
+
+/// [`installer_callees`] by member: a selected install whose surface the
+/// program reaches only through members it calls by name is left out, so the
+/// linker drops its dispatch.
+///
+/// - crypto: every crypto value the runtime dispatches through the install is
+///   born in perry-stdlib, and its birth installs it
+///   (perry-stdlib `crypto::install_at_birth`). The installer names it only
+///   when the program may resolve a crypto member by name at run time
+///   (`crypto_names_open`: the compiled objects arm the `node:crypto`
+///   namespace, the program reads the global `crypto`, or it can resolve a
+///   builtin by a run-time name; `link_stage/runtime_installs.rs`).
+pub fn member_installer_callees(
+    installs: &FeatureInstalls,
+    crypto_names_open: bool,
+) -> Vec<String> {
+    let mut callees = installer_callees(installs);
+    if !crypto_names_open {
+        callees.retain(|symbol| symbol != CRYPTO_INSTALL_SYMBOL);
+    }
+    callees
+}
+
 /// Installs every runtime feature the linked `libperry_runtime.a` was
 /// compiled with.
 pub const RUNTIME_INSTALL_COMPILED_SYMBOL: &str = "js_runtime_install_compiled";
@@ -176,7 +207,7 @@ pub const RUNTIME_INSTALL_COMPILED_SYMBOL: &str = "js_runtime_install_compiled";
 /// `runtime_triggers_match_cargo_feature_closure`). The runtime's always-live
 /// hubs reach these features only through slots the installs fill
 /// (perry-runtime `feature_hooks`).
-const RUNTIME_INSTALLS: &[(&str, &[&str])] = &[
+pub(crate) const RUNTIME_INSTALLS: &[(&str, &[&str])] = &[
     ("js_runtime_install_dyn_eval", &["default", "dyn-eval"]),
     // Heap snapshots and `process.report`: user APIs, always compiled, reached
     // only through the slots this install fills.
@@ -295,9 +326,10 @@ fn installer_symbol_for(symbol: &str, gc_collector_diagnostics: bool) -> &str {
 
 /// The runtime families whose install the whole-program fact `family_reach`
 /// decides instead of the detector (DESIGN-family-reach, PR 3): the byte
-/// cells (typed arrays, Buffer, ArrayBuffer). Every other family's install is
-/// still the detector's answer.
-pub const FACT_LINKED_FAMILIES: &[&str] = &["typedarray"];
+/// cells (typed arrays, Buffer, ArrayBuffer) and Temporal (R-TOP-HOLDS: its
+/// L1 verdict is what an unknown value may hold). Every other family's
+/// install is still the detector's answer.
+pub const FACT_LINKED_FAMILIES: &[&str] = &["typedarray", "temporal"];
 
 /// How the link decision of a fact-linked family reads `family_reach`
 /// (`PERRY_FACTS_FAMILY_LINK`).
@@ -407,7 +439,24 @@ fn callees_by_fact(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use std::collections::{BTreeMap, BTreeSet};
+
+    /// The crypto install is named only when a crypto member can be resolved
+    /// by name; the other selected installs stay.
+    #[test]
+    fn crypto_install_follows_the_names_fact() {
+        let installs = selected(&["crypto", "web-fetch"]);
+        let open = member_installer_callees(&installs, true);
+        assert!(open.iter().any(|s| s == CRYPTO_INSTALL_SYMBOL));
+        let closed = member_installer_callees(&installs, false);
+        assert!(!closed.iter().any(|s| s == CRYPTO_INSTALL_SYMBOL));
+        assert!(closed.iter().any(|s| s == "js_stdlib_install_web_fetch"));
+        assert_eq!(
+            member_installer_callees(&FeatureInstalls::Compiled, false),
+            vec![INSTALL_COMPILED_SYMBOL.to_string()]
+        );
+    }
 
     fn selected(features: &[&str]) -> FeatureInstalls {
         FeatureInstalls::Selected(features.iter().map(|f| f.to_string()).collect())
@@ -422,34 +471,37 @@ mod tests {
         let bytes = family_bit("typedarray");
         let typedarray = "js_runtime_install_typedarray".to_string();
         let date = "js_runtime_install_date".to_string();
-        let on = selected(&["typedarray", "date"]);
-        let off = selected(&["date"]);
+        // Temporal is fact-linked too (`full` links it when live): selected
+        // and live in every case here, so it stays as the detector chose.
+        let temporal = "js_runtime_install_temporal".to_string();
+        let on = selected(&["typedarray", "temporal", "date"]);
+        let off = selected(&["temporal", "date"]);
         let never = Some(all_families() & !bytes);
         // Never by the fact: dropped although the detector selected it, and claimed.
         for mode in [Shrink, Full] {
             let (callees, claim) = callees_by_fact(&on, never, false, mode);
-            assert_eq!(callees, vec![date.clone()]);
+            assert_eq!(callees, vec![temporal.clone(), date.clone()]);
             assert_eq!(claim, bytes);
         }
         // Never, and the detector did not select it: the binary is the
         // detector's, with no claim; `full` claims.
         assert_eq!(
             callees_by_fact(&off, never, false, Shrink),
-            (vec![date.clone()], 0)
+            (vec![temporal.clone(), date.clone()], 0)
         );
         assert_eq!(
             callees_by_fact(&off, never, false, Full),
-            (vec![date.clone()], bytes)
+            (vec![temporal.clone(), date.clone()], bytes)
         );
         // Live by the fact, missed by the detector: the detector's answer;
         // `full` links it. No claim.
         assert_eq!(
-            callees_by_fact(&off, Some(bytes), false, Shrink),
-            (vec![date.clone()], 0)
+            callees_by_fact(&off, Some(bytes | family_bit("temporal")), false, Shrink),
+            (vec![temporal.clone(), date.clone()], 0)
         );
         assert_eq!(
-            callees_by_fact(&off, Some(bytes), false, Full),
-            (vec![date.clone(), typedarray.clone()], 0)
+            callees_by_fact(&off, Some(bytes | family_bit("temporal")), false, Full),
+            (vec![temporal.clone(), date.clone(), typedarray.clone()], 0)
         );
         // No fact, the switch off, or check mode with the witnesses: the
         // detector, and no claim.
@@ -466,7 +518,7 @@ mod tests {
             (vec![RUNTIME_INSTALL_COMPILED_SYMBOL.to_string()], 0)
         );
         // The order is the table's, as the detector's list is.
-        let both = selected(&["typedarray", "date", "os"]);
+        let both = selected(&["typedarray", "temporal", "date", "os"]);
         for mode in [Shrink, Full] {
             assert_eq!(
                 callees_by_fact(&both, Some(all_families()), false, mode).0,
@@ -654,6 +706,8 @@ mod tests {
             "stream/web",
             "fs/promises",
             "readline",
+            "node:sqlite",
+            "better-sqlite3",
         ];
         for module in modules {
             let imports = BTreeSet::from([module.to_string()]);
@@ -676,7 +730,7 @@ mod tests {
 
     #[test]
     fn wasi_installs_add_the_adapters_and_skip_the_compression_features() {
-        let features: BTreeSet<String> = ["compression-gzip", "web-fetch"]
+        let features: BTreeSet<String> = ["compression-gzip", "database-sqlite", "web-fetch"]
             .iter()
             .map(|s| s.to_string())
             .collect();
@@ -684,6 +738,7 @@ mod tests {
         assert!(callees.contains(&"js_stdlib_install_external_zlib_pump".to_string()));
         assert!(callees.contains(&"js_stdlib_install_web_fetch".to_string()));
         assert!(!callees.contains(&"js_stdlib_install_compression_gzip".to_string()));
+        assert!(!callees.contains(&"js_stdlib_install_database_sqlite".to_string()));
     }
 
     #[test]

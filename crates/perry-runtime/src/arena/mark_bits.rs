@@ -161,6 +161,36 @@ impl MarkBits {
         }
     }
 
+    /// R-YOUNG-OUT (TRIGFULL1): a young block is outside the budgeted full
+    /// that is taking its snapshot. Its TAMS becomes its first object, so every
+    /// object in it reads live to every reader of the mark (trace, SATB drain,
+    /// weak slots, ephemeron keys, dead-owner prunes, sweep): the minor judges
+    /// them, the full neither marks nor traces them. Unconditional, unlike
+    /// [`MarkBits::note_tams`]: a TAMS the inline bump recorded in a window
+    /// before the snapshot would leave the objects below it judged.
+    ///
+    /// # Safety
+    /// `start` is the block's first object address, in this block.
+    #[inline]
+    pub(crate) unsafe fn young_out(self, start: usize) {
+        debug_assert!(start >= self.base() && start < self.end());
+        *(self.extent as *mut usize).add(TAMS_WORD) = start;
+    }
+
+    /// R-YOUNG-CLEAN-END (TRIGFULL1): a young block at the end of a budgeted
+    /// full drops its TAMS and every mark bit, keeping its facts. The full's
+    /// sweep never walks a young block, so a bit set in it during the cycle (a
+    /// birth below TAMS: a young-large extent published in the cycle) would
+    /// otherwise read "already traced" to the next full. Writes only non-zero
+    /// words.
+    ///
+    /// # Safety
+    /// `self` is the bits of a live arena block.
+    pub(crate) unsafe fn clear_young_cycle(self) {
+        self.clear_tams();
+        zero_set_words(self.data_words(), DATA_WORDS);
+    }
+
     /// Mark the object whose header is at `header`; `true` when it was not
     /// marked before.
     ///

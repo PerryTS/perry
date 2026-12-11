@@ -48,13 +48,33 @@ const RUST_ALLOCATOR_SYMBOL_PARTS: &[&str] = &[
 /// `perry` invocations are safe.
 pub(crate) fn strip_tmp_base() -> &'static Path {
     static BASE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    BASE.get_or_init(|| {
+    static SWEEP: std::sync::Once = std::sync::Once::new();
+    let base = BASE
+        .get_or_init(|| std::env::temp_dir().join(format!("perry_strip_{}", std::process::id())));
+    // Re-created on every call: [`StripTmpGuard`] removes the directory when a
+    // compile ends, and a long-lived process (`perry dev`) compiles again.
+    std::fs::create_dir_all(base).ok();
+    SWEEP.call_once(sweep_dead_strip_dirs);
+    base.as_path()
+}
+
+/// Removes this process's `perry_strip_<pid>` directory when a compile ends,
+/// on every exit path (success, `?` error, early return).
+///
+/// The dead-PID sweep only heals *other* processes' leftovers, the next time
+/// some `perry` runs with the same `TMPDIR`; the directory of the process that
+/// just finished was never removed, so a compile with its own `TMPDIR`
+/// (sandboxes, per-job temp dirs) leaked every `_<lib>_trimmed.lib` /
+/// `_<lib>_nosharedeps.lib` copy (tens of MB each for `libperry_ext_http.a`).
+/// Nothing in the directory is read after the link step, which finishes inside
+/// the compile this guard spans.
+pub(crate) struct StripTmpGuard;
+
+impl Drop for StripTmpGuard {
+    fn drop(&mut self) {
         let base = std::env::temp_dir().join(format!("perry_strip_{}", std::process::id()));
-        std::fs::create_dir_all(&base).ok();
-        sweep_dead_strip_dirs();
-        base
-    })
-    .as_path()
+        let _ = std::fs::remove_dir_all(base);
+    }
 }
 
 /// Remove `perry_strip_<pid>` directories whose PID is no longer live.

@@ -1621,7 +1621,14 @@ pub extern "C" fn js_array_note_numeric_write(arr: *mut ArrayHeader, value_bits:
         }
         None => {}
     }
-    let arr = clean_arr_ptr_mut(arr);
+    // Not a live ordinary head: a forwarding stub, or no array at all. Follow
+    // forwarding to the live array and never materialize: only a
+    // `GC_TYPE_ARRAY` carries the raw-f64 bits (every setter admits through
+    // `array_gc_header`), and a lazy JSON array keeps none of them when it
+    // becomes an Array (`ARRAY_FLIP_KEPT_RESERVED`; the Array's kind comes from
+    // the slots the materializer writes), so any other head has nothing for
+    // this note to clear.
+    let arr = super::forwarding::clean_owned_arr_ptr(arr) as *mut ArrayHeader;
     unsafe {
         note_array_numeric_write(arr, value_bits);
     }
@@ -1828,6 +1835,16 @@ pub(crate) fn array_byte_size(slots: usize) -> usize {
     if slots > super::alloc::ARRAY_MAX_CAPACITY as usize {
         super::alloc::array_length_range_error()
     }
+    array_byte_size_within_ceiling(slots)
+}
+
+/// [`array_byte_size`] for a slot count the caller has already held to
+/// [`super::alloc::ARRAY_MAX_CAPACITY`] (an existing allocation, or a request
+/// a non-collecting path declined past the ceiling). It carries no edge to
+/// the RangeError throw.
+#[inline]
+pub(crate) fn array_byte_size_within_ceiling(slots: usize) -> usize {
+    debug_assert!(slots <= super::alloc::ARRAY_MAX_CAPACITY as usize);
     std::mem::size_of::<ArrayHeader>() + slots * std::mem::size_of::<f64>()
 }
 

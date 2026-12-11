@@ -20,6 +20,9 @@ struct ListCell {
     gc: GcHeader,
     arr: ArrayHeader,
     slots: [u64; 2],
+    /// Room past the cell's own slots, for the sabotage twin only (the header's
+    /// size and the array's capacity do not cover it).
+    spare: u64,
 }
 
 const LIST_CELL: u32 = (GC_HEADER_SIZE + std::mem::size_of::<ArrayHeader>() + 16) as u32;
@@ -43,6 +46,7 @@ const fn list_cell() -> ListCell {
         // Written by `image_list` (a Rust initializer cannot tag an address);
         // codegen emits the tagged words at link time.
         slots: [0, 0],
+        spare: 0,
     }
 }
 
@@ -209,21 +213,233 @@ fn a_seed_without_an_image_list_is_minted_by_names() {
     assert_eq!(by_names(&[b"alpha", b"beta"]), keys);
 }
 
+/// R-CLASS-KEYS-IMAGE (R1): a module's class keys global may hold a seed's
+/// cell from the link on, so a cell the runtime refuses to link (here it holds
+/// `{done, value}`, not the list the keys name) is a broken image: startup
+/// stops instead of minting the seed by names under a different list.
 #[test]
-fn a_cell_that_does_not_hold_the_atoms_strings_is_refused_and_the_seed_minted_by_names() {
+#[should_panic(expected = "static seed's image key list")]
+fn a_cell_that_does_not_hold_the_atoms_strings_stops_startup() {
     let _list = hold_list();
     crate::test_support::bootstrap_test_thread();
-    // The cell holds {done, value}: not the list the keys name.
     let list = image_list([1, 0]);
     let mut seed = Seed::new(0x304, b"value\0done\0");
+    // Restore the cell for the other tests before the expected panic.
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            image_list([0, 1]);
+        }
+    }
+    let _restore = Restore;
     static_shapes::install_image_seed(&seed.row(Some(keys()), list));
-    let keys = seed.record_keys();
-    assert_ne!(
-        keys, list as u64,
-        "a list the keys do not describe is never linked"
-    );
-    assert!(!crate::value::addr_class::realm::is_image_object(
-        keys as usize
+}
+
+/// R-CLASS-KEYS-IMAGE: an object born from the image cell (what a compiled
+/// `new` of a literal does with the keys global) keeps the cell as its key
+/// list through forced minor and full collections, and so does its record,
+/// and a by-names walk of the same keys still answers the cell.
+#[test]
+fn an_object_born_from_the_cell_keeps_its_identity_through_collections() {
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    // The handle scope is the object's only root. A full collection traces
+    // it only through the handle root scanner; without it the object is
+    // swept and its memory reads as a header of zeros.
+    register_runtime_handle_root_scanner_for_tests();
+    gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
+    let list = image_list([0, 1]);
+    let mut seed = Seed::new(0x305, b"value\0done\0");
+    static_shapes::install_image_seed(&seed.row(Some(keys()), list));
+    let scope = RuntimeHandleScope::new();
+    let obj = scope.root_raw_mut_ptr(crate::object::js_object_alloc_class_inline_keys_stamped(
+        0,
+        0,
+        2,
+        list,
+        seed.word().0,
+        0,
     ));
-    image_list([0, 1]);
+    for _ in 0..2 {
+        gc_collect_minor();
+        gc_collect_full_mark_sweep_with_trigger(trigger());
+    }
+    let keys = unsafe {
+        crate::object::object_keys(obj.get_raw_mut_ptr::<crate::object::ObjectHeader>())
+    };
+    assert_eq!(keys.arr() as u64, list as u64, "the object's list is the cell");
+    assert_eq!(seed.record_keys(), list as u64, "the record's list is the cell");
+    assert_eq!(by_names(&[b"value", b"done"]), list as u64);
+}
+
+/// R-CLASS-KEYS-IMAGE (R2): the seeds link their cells before any other
+/// attribute-free list exists in the agent. What runs before
+/// `js_shape_run_static_seed` on a fresh agent (gc init: the agent's state,
+/// its atoms, the function families, whose `length`/`name` keys carry
+/// non-default attributes) publishes no list whose keys all have default
+/// attributes, so no literal's sequence can be taken before its seed. A
+/// birth moved earlier (lazy realm work) that publishes one fails here.
+#[test]
+fn nothing_before_the_seeds_publishes_an_attribute_free_list() {
+    let lists = std::thread::spawn(|| {
+        crate::gc::js_gc_init();
+        crate::object::canonical_keys::published_attribute_free_lists()
+    })
+    .join()
+    .expect("a fresh agent starts");
+    assert_eq!(
+        lists,
+        Vec::<Vec<String>>::new(),
+        "attribute-free lists published before the static seeds"
+    );
+}
+
+/// R-SEED-IMAGE P1: sized from the program table's counts before they run,
+/// the seeds link and publish without growing a table: the trie's node
+/// vector and edge map and the exact-facts map keep their capacity.
+#[test]
+fn reserved_seeds_link_without_growing_the_tables() {
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    // A fresh trie: the seed's list and its prefix are new nodes.
+    crate::object::canonical_keys::reset_for_test();
+    let list = image_list([0, 1]);
+    let mut seed = Seed::new(0x306, b"value\0done\0");
+    let rows = [seed.row(Some(keys()), list)];
+    static_shapes::reserve_for_seeds(&rows);
+    let (nodes0, node_cap0, edges0, edge_cap0) = crate::object::canonical_keys::sizes_for_test();
+    let facts_cap0 = crate::state::state().shapes.facts_capacity_for_test();
+    for row in &rows {
+        static_shapes::install_image_seed(row);
+    }
+    let (nodes1, node_cap1, edges1, edge_cap1) = crate::object::canonical_keys::sizes_for_test();
+    assert!(
+        nodes1 > nodes0 && edges1 > edges0,
+        "premise: the seed linked new nodes ({nodes0} -> {nodes1}, {edges0} -> {edges1})"
+    );
+    assert_eq!(node_cap1, node_cap0, "the node vector did not grow");
+    assert_eq!(edge_cap1, edge_cap0, "the edge map did not grow");
+    assert_eq!(
+        crate::state::state().shapes.facts_capacity_for_test(),
+        facts_cap0,
+        "the exact-facts map did not grow"
+    );
+    assert_eq!(seed.record_keys(), list as u64);
+}
+
+/// R-SEED-IMAGE write audit: the bytes of the image list cell (header, array
+/// header, slots). Every later write must copy out to the heap, so these never
+/// change; the collector's remembered set covers a heap edge only if one is
+/// ever stored, and none is.
+fn cell_bytes() -> Vec<u8> {
+    unsafe {
+        let cell = std::ptr::addr_of!(LIST).cast::<u8>();
+        std::slice::from_raw_parts(cell, std::mem::size_of::<ListCell>()).to_vec()
+    }
+}
+
+fn assert_cell_untouched(before: &[u8], what: &str) {
+    assert!(cell_bytes() == before, "the image list cell changed: {what}");
+}
+
+/// The seeded `{value, done}` parent as the trie names it.
+unsafe fn seeded_parent(list: *mut ArrayHeader) -> crate::object::canonical_keys::CanonicalKeys {
+    let names: [&[u8]; 2] = [b"value", b"done"];
+    let arr = crate::object::alloc::build_keys_source_array(std::ptr::null_mut(), 0, &names);
+    crate::gc::layout_init_all_pointer_slots(arr as *mut u8);
+    let parent = crate::object::canonical_keys::canonicalize(
+        &crate::object::canonical_keys::SharedLayout::shape_cache_entry(),
+        arr,
+        2,
+    );
+    assert_eq!(parent.as_ptr(), list, "the seeded list is the trie's list");
+    parent
+}
+
+/// Extend the seeded list with run-time keys (a heap string, a Symbol, an
+/// attributed accessor-like entry), remove a key and redefine attributes: each
+/// answer is a heap list, the image cell never changes, and the collections
+/// in between leave the cell and the seeded record alone.
+unsafe fn mutate_the_seeded_list(
+    list: *mut ArrayHeader,
+    parent: crate::object::canonical_keys::CanonicalKeys,
+    before: &[u8],
+) {
+    use crate::object::canonical_keys::{self as ck, Appended};
+    let proof = ck::SharedLayout::shape_cache_entry();
+    let heap_key = crate::string::js_string_from_bytes(b"runtimeKey".as_ptr(), 10);
+    let symbol = crate::JSValue::from_bits(crate::symbol::js_symbol_new_empty().to_bits());
+    let mut children = Vec::new();
+    children.push(ck::extend_key(&proof, parent, heap_key));
+    assert_cell_untouched(before, "a heap string key was appended");
+    children.push(ck::extend_slot(&proof, parent, Appended::Slot(symbol), 0));
+    assert_cell_untouched(before, "a Symbol key was appended");
+    children.push(ck::extend_key_with_entry(&proof, parent, heap_key, 1));
+    assert_cell_untouched(before, "a key with a non-default attribute entry was appended");
+    gc_collect_minor();
+    gc_collect_full_mark_sweep_with_trigger(trigger());
+    gc_collect_minor();
+    assert_cell_untouched(before, "a minor and a full collection ran");
+    let view = parent.view();
+    children.push(ck::rebuild_removing(&proof, view, 0));
+    children.push(ck::rebuild_with_entries(&proof, view, 0, |_, _, entry| entry | 1));
+    assert_cell_untouched(before, "a key was removed and attributes redefined");
+    for child in &children {
+        assert_ne!(child.as_ptr(), list, "a write answered the image cell itself");
+        assert!(
+            !crate::value::addr_class::realm::is_image_object(child.as_ptr() as usize),
+            "a run-time list lives on the heap"
+        );
+    }
+    gc_collect_full_mark_sweep_with_trigger(trigger());
+    gc_collect_minor();
+    assert_cell_untouched(before, "a second minor and full collection ran");
+    assert_eq!(seeded_parent(list).as_ptr(), list, "the seed's list is still the cell");
+}
+
+#[test]
+fn run_time_keys_extend_a_seeded_list_by_copy_and_never_write_the_image_cell() {
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    let list = image_list([0, 1]);
+    let mut seed = Seed::new(0x305, b"value\0done\0");
+    static_shapes::install_image_seed(&seed.row(Some(keys()), list));
+    let before = cell_bytes();
+    unsafe { mutate_the_seeded_list(list, seeded_parent(list), &before) };
+    assert_eq!(seed.record_keys(), list as u64);
+}
+
+/// Sabotage twin: the same run, but the cell is given room past its keys (as
+/// if codegen emitted spare capacity), so the trie's tip append writes the new
+/// key INTO the image cell. The audit above must see it.
+#[test]
+#[should_panic(expected = "the image list cell changed")]
+fn sabotage_a_seeded_list_with_spare_room_is_written_in_place_and_the_audit_goes_red() {
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    let list = image_list([0, 1]);
+    let mut seed = Seed::new(0x306, b"value\0done\0");
+    static_shapes::install_image_seed(&seed.row(Some(keys()), list));
+    struct Restore(*mut ArrayHeader);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            unsafe {
+                (*self.0).length = 2;
+                (*self.0).capacity = 2;
+                (*std::ptr::addr_of_mut!(LIST)).spare = 0;
+            }
+        }
+    }
+    let _restore = Restore(list);
+    let before = cell_bytes();
+    let parent = unsafe { seeded_parent(list) };
+    unsafe { (*list).capacity = 3 };
+    let before = {
+        let mut b = before;
+        // The capacity word is the sabotage itself, not a write the audit hunts.
+        let at = GC_HEADER_SIZE + std::mem::offset_of!(ArrayHeader, capacity);
+        b[at..at + 4].copy_from_slice(&3u32.to_ne_bytes());
+        b
+    };
+    unsafe { mutate_the_seeded_list(list, parent, &before) };
 }

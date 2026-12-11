@@ -1,0 +1,183 @@
+//! R-ELEM-ADD: an element store that adds an index (a hole below the
+//! length, or the slot at the length) is stored inline in both runtime-key
+//! store tiers, the guarded one (`index_set_guarded`) and the rep-keyed one
+//! (`index_set_rep`), under the default chain's index test; everything else
+//! still reaches the exact store. Each test reads the emitted IR, so it
+//! fails when an arm is missing, and the module must pass the LLVM verifier.
+
+use std::sync::Arc;
+
+use crate::codegen::{ElisionFacts, FactsArrRep, FactsElemRep, FactsRep, ProgramFactsView};
+use crate::{compile_module, CompileOptions};
+
+const SRC: &str = "export function storeAny(a: any[], i: number, v: any): void { a[i] = v; }\n\
+                   export function storeNum(a: number[], i: number, v: number): void { a[i] = v; }\n";
+
+const GROWABLE: FactsArrRep = FactsArrRep {
+    elem: FactsElemRep::F64,
+    floor: 0,
+    dense: false,
+    fixed: false,
+    im: false,
+    at_rest: false,
+};
+
+/// IR of `SRC`; with `rep`, `storeNum`'s `a` is `Arr(rep)`, and with `key`
+/// every `a[i]` site has that key interval.
+fn ir(rep: Option<FactsArrRep>, key: Option<(i64, i64)>) -> String {
+    let src = SRC.to_string();
+    let m = std::thread::Builder::new()
+        .stack_size(32 * 1024 * 1024)
+        .spawn(move || {
+            let mut cache = perry_diagnostics::SourceCache::new();
+            let parsed = perry_parser::parse_typescript_with_cache(&src, "ea.ts", &mut cache)
+                .expect("parses");
+            perry_hir::lower_module(&parsed.module, "ea", "ea.ts").expect("lowers")
+        })
+        .expect("spawn")
+        .join()
+        .expect("lowering thread");
+    let mut elision = ElisionFacts::default();
+    if let Some(rep) = rep {
+        let f = m
+            .functions
+            .iter()
+            .find(|f| f.name == "storeNum")
+            .expect("storeNum");
+        elision
+            .local_reps
+            .insert(f.params[0].id, FactsRep::Arr(rep));
+    }
+    // SWC offsets are 1-based; a site's offset is its object's start.
+    for (i, _) in SRC.match_indices("a[i]") {
+        if let Some(k) = key {
+            elision.key_signs.insert(i as u32 + 1, k);
+        }
+    }
+    let opts = CompileOptions {
+        emit_ir_only: true,
+        program_facts: ProgramFactsView {
+            elision: Arc::new(elision),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let ir = String::from_utf8(compile_module(&m, opts).expect("fixture compiles")).unwrap();
+    let llvm = inkwell::context::Context::create();
+    let parsed = crate::inprocess::parse_ir_text(&llvm, &ir, "ea")
+        .unwrap_or_else(|e| panic!("parses: {e:#}\n{ir}"));
+    parsed
+        .verify()
+        .unwrap_or_else(|e| panic!("LLVM verifier: {}\n{ir}", e.to_string()));
+    ir
+}
+
+/// The text of the function whose symbol contains `name`.
+fn body(ir: &str, name: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for l in ir.lines() {
+        if l.starts_with("define") {
+            inside = l.contains(name);
+        }
+        if inside {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    assert!(!out.is_empty(), "{name} defined\n{ir}");
+    out
+}
+
+/// The lines of the block whose label starts with `label`.
+fn block(f: &str, label: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for l in f.lines() {
+        if !l.starts_with(' ') && l.trim_end().ends_with(':') {
+            inside = l.starts_with(label) && l[label.len()..].starts_with('.')
+                || l.trim_end() == format!("{label}:");
+            continue;
+        }
+        if inside {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+#[test]
+fn the_guarded_store_appends_at_the_length_inline() {
+    let f = body(&ir(None, None), "storeAny");
+    // The hole arm admits `idx <=u length` and stores `length = idx + 1`
+    // only on the append edge.
+    assert!(f.contains("idxset.runtime_key.add"), "{f}");
+    assert!(f.contains("icmp ule i32"), "{f}");
+    let append = block(&f, "idxset.runtime_key.append");
+    assert!(
+        append.contains("add i32") && append.contains("store i32"),
+        "{append}"
+    );
+    assert!(!append.contains(" call "), "no runtime call\n{append}");
+    // Anything else still reaches the exact store.
+    assert!(
+        f.contains("@js_typed_feedback_array_set_index_or_string("),
+        "{f}"
+    );
+}
+
+#[test]
+fn a_rep_store_fills_a_hole_and_appends_inline() {
+    let f = body(&ir(Some(GROWABLE), None), "storeNum");
+    assert!(f.contains("arep.set.add"), "{f}");
+    assert!(f.contains("icmp ule i32"), "{f}");
+    let append = block(&f, "arep.set.append");
+    assert!(
+        append.contains("add i32") && append.contains("store i32"),
+        "{append}"
+    );
+    let fill = block(&f, "arep.set.add.fill");
+    assert!(fill.contains("store double"), "{fill}");
+    assert!(
+        !fill.contains(" call "),
+        "no barrier, no layout note\n{fill}"
+    );
+    // The frontier row follows the store.
+    assert!(f.contains("ek.frontier.raise"), "{f}");
+    // A rep's Arrays never carry a custom prototype: no
+    // `GC_ARRAY_CUSTOM_PROTO` test on the add arm.
+    let add = block(&f, "arep.set.add");
+    assert!(!add.contains(", 64"), "no custom-proto bit\n{add}");
+    assert!(
+        f.contains("@js_typed_feedback_array_set_index_or_string("),
+        "past the length: the exact store\n{f}"
+    );
+}
+
+#[test]
+fn a_holey_floor_key_fills_without_a_length_test() {
+    let rep = FactsArrRep {
+        floor: 128,
+        ..GROWABLE
+    };
+    let f = body(&ir(Some(rep), Some((0, 127))), "storeNum");
+    assert!(f.contains("arep.set.add"), "{f}");
+    // `length >= floor > idx`: a fill, never an append.
+    assert!(!f.contains("arep.set.append"), "{f}");
+    assert!(!f.contains("icmp ule i32"), "{f}");
+}
+
+#[test]
+fn a_dense_floor_key_has_no_add_arm() {
+    let rep = FactsArrRep {
+        floor: 128,
+        dense: true,
+        ..GROWABLE
+    };
+    let f = body(&ir(Some(rep), Some((0, 127))), "storeNum");
+    assert!(
+        !f.contains("arep.set.add"),
+        "no hole below a dense floor\n{f}"
+    );
+}

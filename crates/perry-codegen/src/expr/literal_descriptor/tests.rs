@@ -117,6 +117,22 @@ fn ir(module: &Module) -> String {
     .unwrap()
 }
 
+/// The module in an unloadable image: module init builds and mints each
+/// literal's keys (`string_pool::imaged_class_keys_cell` answers `None`).
+fn unloadable_ir(module: &Module) -> String {
+    let mut options = super::super::class_field_barrier_tests::ir_opts();
+    options.unloadable_image = true;
+    String::from_utf8(crate::compile_module(module, options).expect("literal fixture lowers"))
+        .unwrap()
+}
+
+/// The module-init mints of class keys layouts in `text`.
+fn keys_mints(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter(|l| l.contains("call i32 @js_object_layout_for_class_keys_static("))
+        .collect()
+}
+
 #[test]
 fn cliff_literal_emits_one_materializer_and_bounded_function_bodies() {
     let ir = ir(&fixture(3200, 4));
@@ -256,11 +272,41 @@ fn assert_literal_width(module: &Module, width: u32) {
             "wrong allocation width: {line}"
         );
     }
+    // R-CLASS-KEYS-IMAGE: in a permanent image the literal's keys global is
+    // the seed unit's list cell and the seed mints the literal's birth
+    // content before main, so module init mints nothing for it; the content's
+    // live bound is the width that seed mint names. In an unloadable image
+    // module init mints it, with the same bound.
+    let minted = unloadable_ir(module);
+    let births =
+        crate::module_birth_shapes(module, super::super::class_field_barrier_tests::ir_opts())
+            .expect("literal fixture lowers");
+    let literals: Vec<_> = births
+        .iter()
+        .filter(|birth| {
+            birth.shape.is_seedable()
+                && birth.shape.constfn.is_empty()
+                && birth.shape.key_count == 2
+        })
+        .collect();
+    assert_eq!(
+        literals.len(),
+        1,
+        "fixture must name one literal birth content"
+    );
+    let global = &literals[0].keys_global;
+    assert!(
+        text.lines()
+            .any(|l| l.starts_with(&format!("@{global} = ")) && l.contains("@perry_seed_list_")),
+        "a permanent image's literal keys global must be the seed list cell: {global}"
+    );
+    assert!(
+        keys_mints(&text).is_empty(),
+        "a permanent image mints the seeded literal before main, not at module init"
+    );
     if width > 2 {
-        let mints: Vec<_> = text
-            .lines()
-            .filter(|l| l.contains("call i32 @js_object_layout_for_class_keys_static("))
-            .collect();
+        assert_eq!(literals[0].shape.live, width, "wrong seeded live bound");
+        let mints = keys_mints(&minted);
         assert_eq!(mints.len(), 1, "fixture must mint one wide birth image");
         assert!(
             mints[0].contains(&format!(", i32 2, i32 {width}, i32 ")),
@@ -277,11 +323,14 @@ fn assert_literal_width(module: &Module, width: u32) {
             "wide allocation and image size must agree"
         );
     } else {
+        assert_eq!(
+            literals[0].shape.live, 2,
+            "exact literal must not be widened"
+        );
         assert!(
-            !text.lines().any(
-                |l| l.contains("call i32 @js_object_layout_for_class_keys_static(")
-                    && !l.contains(", i32 2, i32 2, i32 ")
-            ),
+            !keys_mints(&minted)
+                .iter()
+                .any(|l| !l.contains(", i32 2, i32 2, i32 ")),
             "exact literal must not be widened"
         );
     }

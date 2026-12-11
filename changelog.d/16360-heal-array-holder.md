@@ -1,0 +1,1 @@
+- Perf: after an array grows and moves, a proven read, write or call argument that reaches it through a module variable, a boxed or captured variable, or a class field now writes the live pointer back into that holder, so later uses take the fast path again (a stale module-variable index loop is about 100x cheaper).

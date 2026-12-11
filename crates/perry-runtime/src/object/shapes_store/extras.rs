@@ -31,7 +31,8 @@ pub(in crate::object) struct ShapeExtras {
     /// this scalar owns no GC pointer and is revalidated before use.
     pub(in crate::object) field_define_target: u32,
     /// Weak integrity successors, validated against live shape facts at use.
-    /// Scalar ShapeIds do not root targets and are never reused.
+    /// Scalar layout words do not root targets; the checked read compares a
+    /// reused row's generation.
     pub(in crate::object) integrity_targets: [u32; 3],
     /// Exact immutable integrity identity, reached only behind its packed bit.
     pub(in crate::object) integrity_flags: u16,
@@ -48,7 +49,8 @@ pub(in crate::object) struct ShapeSteps {
     /// shape without key position `p` (`shapes_delete_step`), written by the
     /// first named delete of that key from this shape. Empty until then;
     /// one entry per key. Never identity, a GC carrier or image state: a use
-    /// checks the id is present (ids are never reused) and re-mints if not.
+    /// checks the word is present (checked read: a reused row differs in its
+    /// generation) and re-mints if not.
     pub(in crate::object) delete: Box<[std::sync::atomic::AtomicU32]>,
     /// Weak fill-last edges: entry `p` is the ShapeId of this shape's key
     /// list with optional key position `p` moved last, every key at its own

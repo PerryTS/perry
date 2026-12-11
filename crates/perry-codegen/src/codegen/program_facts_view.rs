@@ -468,6 +468,10 @@ pub struct ElisionFacts {
     /// site's key and the method name (`perry_hir::folded_call::SITE_*` bits).
     pub method_sites: std::collections::BTreeMap<(perry_hir::folded_call::Site, String), u16>,
     pub quiet_elements: std::collections::BTreeSet<u32>,
+    /// Typed-array element sites (wpfacts `ta_elements`, R-TA-SITE): by
+    /// `element_offset`, the owner kind every receiver value of the site
+    /// has (`expr::typed_element`).
+    pub ta_elements: std::collections::BTreeMap<u32, u8>,
     pub primitive_reads: std::collections::BTreeSet<(u32, String)>,
     pub primitive_elements: std::collections::BTreeSet<u32>,
     pub primitive_locals: std::collections::BTreeSet<u32>,
@@ -743,6 +747,7 @@ pub struct ElisionFacts {
 impl ElisionFacts {
     pub fn is_empty(&self) -> bool {
         self.indexed_owners.is_empty()
+            && self.ta_elements.is_empty()
             && self.number_inputs.is_empty()
             && self.int32_inputs.is_empty()
             && self.local_reps.is_empty()

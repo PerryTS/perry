@@ -34,6 +34,57 @@ fn promise_resolve_reject(m: &mut Model, name: &str, call: CallId) {
     ret_tok(m, call, p);
 }
 
+/// ECMA-262 27.2.1.5 NewPromiseCapability(C): a Promise static called with a
+/// constructor `this` other than `%Promise%` (`Promise.resolve.call(C, v)`,
+/// `Promise.all.call(Z, [])`, `Sub.resolve(v)`) runs `new C(executor)` using
+/// the modeled capability executor so `resolve`/`reject` callbacks receive the
+/// `settled` value and the `rejected` reason without leaking `TOP`.
+fn promise_capability_this(m: &mut Model, call: CallId, settled: NodeId, rejected: NodeId) {
+    let promise_tok = m.tok(TokKind::Builtin(BuiltinNs::Promise));
+    let c = m.calls[call as usize].clone();
+    let this = match (m.cur_this, c.this) {
+        (Some(t), _) if t == promise_tok => return,
+        (Some(t), _) => {
+            let n = m.node_l("promise-cap-this");
+            m.add_tok(n, t);
+            n
+        }
+        (None, ThisArg::Tok(t)) if t == promise_tok => return,
+        (None, ThisArg::Tok(t)) => {
+            let n = m.node_l("promise-cap-this");
+            m.add_tok(n, t);
+            n
+        }
+        (None, ThisArg::Node(n)) => n,
+        (None, ThisArg::Undef) => return,
+    };
+    let executor = collections::capability_executor(m, call, settled, rejected);
+    let ex = m.node_l("promise-cap-executor");
+    m.add_tok(ex, executor);
+    let made = m.node_l("promise-cap-made");
+    if let Some(mc) = m.solver_call_keyed(
+        call,
+        (crate::summary::MK_PROMISE_CAP, 0, 0),
+        Some(this),
+        CallSite {
+            ordered_spreads: Vec::new(),
+            first_arg_fixed: false,
+            spread_pos: None,
+            this: ThisArg::Undef,
+            args: vec![ex],
+            spread: vec![],
+            ret: made,
+            site: c.site,
+            region: m.calls[call as usize].region,
+            fwd_of: None,
+            top_recv: false,
+        },
+    ) {
+        m.promise_cap_calls.insert(mc);
+        m.cons(this, Cons::NewProgram { call: mc });
+    }
+}
+
 pub(in crate::builtins) fn ns_method(
     m: &mut Model,
     ns: BuiltinNs,
@@ -87,6 +138,7 @@ pub(crate) const PROCESS_EVENTS_WITH_ARGS: &[&str] = &[
     "worker",
     "warning",
     "message",
+    "workerMessage",
 ];
 
 /// What the host hands a process listener of `event` (`None`: any event)
@@ -100,8 +152,13 @@ pub(crate) const PROCESS_EVENTS_WITH_ARGS: &[&str] = &[
 /// - `worker`: (the Worker) (worker_surface.rs `emit_process_worker_event`);
 /// - `warning`: (the warning: an Error the runtime makes) (env_misc.rs
 ///   `process_warning_callback`);
-/// - `message`: (the IPC message, a JSON.parse tree) (ipc.rs
-///   `js_process_ipc_drain_impl`);
+/// - `message`: (the IPC message) (ipc.rs `js_process_ipc_drain_impl`):
+///   a JSON.parse tree, or under `serialization: "advanced"`, which the
+///   parent process chooses, a structured clone (`v8_deserialize`): any
+///   primitive and the clone tree (`clone_tree`, `%ProcessEventClone%`),
+///   which may hold a Date;
+/// - `workerMessage`: (the clone of the message, the sender's thread id)
+///   (perry-stdlib worker_threads/direct_message.rs `deliver_worker_message`);
 /// - every other name: nothing.
 /// The reported value and the promises are `Model::host_report` and
 /// `Model::host_promises`; the Worker reaches `Model::process_event`.
@@ -142,12 +199,16 @@ fn process_host_args(m: &mut Model, call: CallId, event: Option<&str>) -> Vec<No
         m.add_tok(a0, w);
         len = len.max(1);
     }
-    if is("message") {
-        let (j, ja) = json_value(m, call, false, false);
-        m.add_tok(a0, j);
-        m.add_tok(a0, ja);
-        m.add_prim(a0, prim::JSON);
+    if is("message") || is("workerMessage") {
+        for x in clone_tree(m, call) {
+            m.add_tok(a0, x);
+        }
+        m.add_prim(a0, prim::ALL);
         len = len.max(1);
+    }
+    if is("workerMessage") {
+        m.add_prim(a1, prim::NUM);
+        len = 2;
     }
     debug_assert!(event.is_none_or(|e| (len > 0) == PROCESS_EVENTS_WITH_ARGS.contains(&e)));
     [a0, a1][..len].to_vec()
@@ -304,13 +365,7 @@ pub(in crate::builtins) fn ns_method_inner(
         if ns == BuiltinNs::GlobalThis {
             call_builtin_ns(m, BuiltinNs::Function, call);
         }
-        return unknown_method_proto(
-            m,
-            call,
-            &format!("argument of builtin {ns:?}[computed]"),
-            None,
-            true,
-        );
+        return unknown_ns_method(m, call, &format!("argument of builtin {ns:?}[computed]"), ns);
     };
     // Unknown code holds the realm: it may have replaced this member of the
     // namespace (`native_protocol::realm_replaced`, the one write predicate).
@@ -403,17 +458,26 @@ pub(in crate::builtins) fn ns_method_inner(
                 stream_write(m, ns, call)
             })
         }
-        // STDOUT-CHAIN: `process.stdout` / `process.stderr` is one of two
-        // layouts (`members::stdio_layouts`). A key they do not hold alike
-        // calls each layout's value: none where the layout lacks the key or
-        // holds a primitive (TypeError, ECMA-262 7.3.13 Call), the declared
+        // `process.stdin[Symbol.asyncIterator]()` (for-await over stdin):
+        // perry-runtime node_stream/async_iterator.rs `ns_async_iterator`,
+        // the realm's `process.stdin["@@asyncIterator"]`, a closure over the
+        // stream: an async iterator whose steps settle with iterator results
+        // of the stream's chunks, a Buffer or (after `setEncoding`) a
+        // string. It hands the stream to no one.
+        (BuiltinNs::Stdin, n) if n == WK_ASYNC_ITERATOR => {
+            host_call(m, ns, n, n, call, |m| stdin_async_iterator(m, call))
+        }
+        // STDOUT-CHAIN: a stdio stream is one of two layouts
+        // (`members::stdio_layouts`). A key they do not hold alike calls
+        // each layout's value: none where the layout lacks the key or holds
+        // a primitive (TypeError, ECMA-262 7.3.13 Call), the declared
         // effects of the realm function it holds, an unknown call where the
         // realm declares none.
-        (BuiltinNs::Stdout | BuiltinNs::Stderr, n)
+        (BuiltinNs::Stdout | BuiltinNs::Stderr | BuiltinNs::Stdin, n)
             if !matches!(members::ns_member(ns, n), Some(Some(_)))
                 && members::stdio_layouts(ns, n).is_some() =>
         {
-            let (_, layouts) = members::stdio_layouts(ns, n).expect("guarded");
+            let layouts = members::stdio_layouts(ns, n).expect("guarded").has;
             host_call(m, ns, n, n, call, |m| {
                 for has in layouts {
                     stdio_layout_call(m, ns, n, has, call);
@@ -434,13 +498,7 @@ pub(in crate::builtins) fn ns_method_inner(
                 .flatten();
             host_call(m, ns, n, n, call, |m| match declared {
                 Some(e) => effects::run_function(m, e, call),
-                None => unknown_method_proto(
-                    m,
-                    call,
-                    &format!("argument of host {ns:?}.{n}"),
-                    None,
-                    true,
-                ),
+                None => unknown_ns_method(m, call, &format!("argument of host {ns:?}.{n}"), ns),
             })
         }
         (BuiltinNs::Other, "setTimeout" | "setInterval" | "setImmediate" | "queueMicrotask") => {
@@ -834,9 +892,45 @@ pub(in crate::builtins) fn ns_method_inner(
             implicit_args(m, call, "ToString", Protocol::ToPrimitive);
             ret_prim(m, call, prim::SYMBOL | prim::STR | prim::UNDEF);
         }
-        (BuiltinNs::Promise, "resolve" | "reject") => promise_resolve_reject(m, name, call),
+        (BuiltinNs::Promise, "resolve" | "reject") => {
+            promise_resolve_reject(m, name, call);
+            let a = arg(m, call, 0).unwrap_or_else(|| {
+                let u = m.node_l("promise-cap-undef");
+                m.add_prim(u, prim::UNDEF);
+                u
+            });
+            let (settled, rejected) = if name == "resolve" {
+                (a, m.caught)
+            } else {
+                (m.node_l("promise-cap-unresolved"), a)
+            };
+            promise_capability_this(m, call, settled, rejected);
+        }
         (BuiltinNs::Promise, "all" | "allSettled" | "race" | "any") => {
-            promise_combinator(m, call, name)
+            promise_combinator(m, call, name);
+            let p = site_tmpl(m, call, "Promise");
+            let settled = promise_value(m, p);
+            // Item rejections, and what acquiring the iterator throws.
+            let rejected = m.node_l("promise-cap-rejected");
+            let r = promise_reason(m, p);
+            m.edge(r, rejected);
+            m.edge(m.caught, rejected);
+            promise_capability_this(m, call, settled, rejected);
+        }
+        (BuiltinNs::Promise, "withResolvers" | "try") => {
+            let settled = m.node_l("promise-cap-any");
+            m.add_top(settled, |_| "Promise static capability value".into());
+            let caught = m.caught;
+            promise_capability_this(m, call, settled, caught);
+            // The rest stays the generic summary of an unmodeled static: the
+            // receiver is the static's own, given to no one.
+            unknown_method_at(
+                m,
+                call,
+                &format!("argument of builtin {ns:?}.{name}"),
+                None,
+                Recv::Own,
+            );
         }
         // An Array of the target's own keys.
         (BuiltinNs::Reflect, "ownKeys") => {
@@ -1022,7 +1116,21 @@ fn statics_ignore_this(ns: BuiltinNs) -> bool {
     )
 }
 
-/// STDOUT-CHAIN: a call of what one layout of a stdio write stream holds
+/// The async iterator `process.stdin[Symbol.asyncIterator]()` returns,
+/// born at `call`: an iterator of the async-from-sync kind
+/// (`members::ASYNC_FROM_SYNC_ITERATOR`, whose `next` settles a promise with
+/// an iterator result) yielding the stream's chunks: a Buffer or a string.
+fn stdin_async_iterator(m: &mut Model, call: CallId) {
+    let it = site_tmpl(m, call, crate::builtins::ASYNC_FROM_SYNC_ITERATOR_KIND);
+    let chunk = site_tmpl(m, call, "Buffer");
+    let ea = m.atom("#elems");
+    let e = m.field(it, ea);
+    m.add_tok(e, chunk);
+    m.add_prim(e, prim::STR);
+    ret_tok(m, call, it);
+}
+
+/// STDOUT-CHAIN: a call of what one layout of a stdio stream holds
 /// under `n` (`members::stdio_layouts`).
 fn stdio_layout_call(m: &mut Model, ns: BuiltinNs, n: &str, has: members::StdioHas, call: CallId) {
     use perry_hir::realm_manifest::RealmOwnValue as V;
@@ -1038,10 +1146,10 @@ fn stdio_layout_call(m: &mut Model, ns: BuiltinNs, n: &str, has: members::StdioH
                 .flatten()
             {
                 Some(e) => effects::run_function(m, e, call),
-                None => unknown_method_proto(m, call, &why, None, true),
+                None => unknown_ns_method(m, call, &why, ns),
             },
-            _ => unknown_method_proto(m, call, &why, None, true),
+            _ => unknown_ns_method(m, call, &why, ns),
         },
-        _ => unknown_method_proto(m, call, &why, None, true),
+        _ => unknown_ns_method(m, call, &why, ns),
     }
 }

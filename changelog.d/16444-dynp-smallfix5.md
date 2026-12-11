@@ -1,0 +1,1 @@
+fix(runtime): `process.allowedNodeEnvironmentFlags.has` normalizes its key and refuses a foreign receiver as Node does; a function whose prototype chain misses `Function.prototype` has no `toString`; unit tests pin `spill_slot` and black births.

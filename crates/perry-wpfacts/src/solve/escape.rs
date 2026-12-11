@@ -2,20 +2,30 @@
 
 use super::*;
 
+/// How many intrinsics handed to unknown code stay precise
+/// (`Model::escape_writes`). Ordinary programs hand a few; the ones that
+/// stall hand about a thousand.
+const PRECISE_HANDED_INTRINSICS: u32 = 64;
+
 impl Model {
     /// Unknown code calls `fi`: every argument is unknown (`args_all`), and
     /// its `arguments` object holds ⊤ at any index: an element store, which
     /// ends an exact object's exactness (rule ARGS-POS, `index_slots_merge`).
     /// (An `arguments` object lowered as the rest local takes them as the
     /// rest array does, below.)
-    fn args_unknown(&mut self, fi: &FuncInfo, why: impl Fn(&Self) -> String + Copy) {
-        self.add_top(fi.args_all, why);
+    fn args_unknown(
+        &mut self,
+        fi: &FuncInfo,
+        bound: Option<crate::family_reach::TopBound>,
+        why: impl Fn(&Self) -> String + Copy,
+    ) {
+        self.add_top_bounded(fi.args_all, bound, why);
         if let Some((o, _)) = fi
             .arguments
             .filter(|a| fi.has_arguments && fi.rest != Some(a.0))
         {
             let d = self.rest_elem_node(o, None);
-            self.add_top(d, why);
+            self.add_top_bounded(d, bound, why);
             self.add_prim(d, prim::ALL);
         }
     }
@@ -58,6 +68,11 @@ impl Model {
             _ => false,
         }
     }
+    /// A builtin function or a builtin namespace or constructor object.
+    fn is_intrinsic(&self, t: Tok) -> bool {
+        builtins::builtin_function(self, t) || matches!(self.toks[t as usize], TokKind::Builtin(_))
+    }
+
     /// May the code `t` escapes to (`reason`) write `t` under any key?
     /// Code no builtin contract describes may (`writes_any`), and so may any
     /// code holding a value no contract covers (`contracted_tok`), except an
@@ -68,14 +83,18 @@ impl Model {
     /// (owner premise 2026-11-19), so its keys hold what the program stored
     /// there (`Model::field`), nothing else. Only foreign code (per unit, an
     /// unseen module, interpreted code) may write an intrinsic.
+    ///
+    /// The precision has a cost: the unknown-code model replays every
+    /// precise intrinsic it is handed against every other, so a program that
+    /// hands it about a thousand never finishes solving. Past
+    /// `PRECISE_HANDED_INTRINSICS` an intrinsic joins the escaped top
+    /// instead, which is coarser and equally sound.
     pub(crate) fn escape_writes(&self, t: Tok, reason: u32) -> bool {
         if self.literal_shape_proto(t) {
             return false;
         }
-        if builtins::builtin_function(self, t)
-            || matches!(self.toks[t as usize], TokKind::Builtin(_))
-        {
-            return self.foreign_code();
+        if self.is_intrinsic(t) {
+            return self.foreign_code() || self.handed_intrinsics > PRECISE_HANDED_INTRINSICS;
         }
         self.writes_any(reason) || !self.contracted_tok(t)
     }
@@ -158,6 +177,7 @@ impl Model {
                 region,
                 ret,
                 "a native hands a value to unknown code, which may throw",
+                Some(crate::family_reach::TopBound::Propagated),
             );
             if let Some(s) = self.stop_top.as_mut() {
                 s.hand = None;
@@ -548,6 +568,9 @@ impl Model {
         }
         let fresh = self.esc_bits[w] & (1 << (t & 63)) == 0;
         self.esc_bits[w] |= 1 << (t & 63);
+        if fresh && self.is_intrinsic(t) {
+            self.handed_intrinsics += 1;
+        }
         if fresh
             && self.stop_top.is_some()
             && super::escaped_beside_top(&self.esc_bits, &self.param_marker, &self.arg_bits, t)
@@ -692,7 +715,8 @@ impl Model {
                 Some(a) => self.edge(a, p),
                 None => {
                     if !contract_only {
-                        self.add_top(p, why);
+                        let bound = crate::family_reach::param_bound(self, reason);
+                        self.add_top_bounded(p, bound, why);
                         self.add_prim(p, prim::ALL);
                     }
                 }
@@ -703,7 +727,8 @@ impl Model {
         // (a store into its elements is no store into ⊤).
         if let Some(rest) = fi.rest {
             let r = self.field_any_node_of_node(rest);
-            self.add_top(r, why);
+            let bound = crate::family_reach::param_bound(self, reason);
+            self.add_top_bounded(r, bound, why);
             self.add_prim(r, prim::ALL);
         }
         if self.contract_fns.contains(&f) {
@@ -723,14 +748,14 @@ impl Model {
                     }
                 }
             }
-            self.args_unknown(&fi, why);
+            self.args_unknown(&fi, crate::family_reach::param_bound(self, reason), why);
             self.contract_rets.push((f, fi.ret));
             if self.unknown_caller(f, reason) {
                 self.sink_node(fi.ret, reason);
             }
             return;
         }
-        self.args_unknown(&fi, why);
+        self.args_unknown(&fi, crate::family_reach::param_bound(self, reason), why);
         // A constructor's `this` is the instance it makes, whoever calls:
         // its result escapes as before. The activation pass (DECISIONS 225)
         // is the coarser analysis whose escapes cover the final solve's:
@@ -1102,6 +1127,7 @@ impl Model {
             site: 0,
             region: self.esc_raise,
             fwd_of: None,
+            top_recv: false,
         });
         self.contract_new.insert(call);
         self.why_mint(call, None, u32::MAX);
@@ -1167,6 +1193,7 @@ impl Model {
             site: 0,
             region: self.esc_raise,
             fwd_of: None,
+            top_recv: false,
         });
         self.why_mint(call, Some(t), reason);
         self.construct(call, t);
@@ -1205,7 +1232,7 @@ impl Model {
         if !published {
             self.fn_props_top.insert(t);
             let all = self.all_fields(t);
-            self.add_top_held(all, t, |m| {
+            self.add_top_held(all, t, Some(crate::family_reach::TopBound::Propagated), |m| {
                 format!(
                     "property of an escaped function: {}",
                     m.reasons[reason as usize]
@@ -1214,7 +1241,7 @@ impl Model {
             self.add_prim(all, prim::ALL);
         }
         let w = self.node_l("escaped-store");
-        self.add_top_held(w, t, |m| {
+        self.add_top_held(w, t, Some(crate::family_reach::TopBound::Propagated), |m| {
             format!(
                 "stored into an escaped function: {}",
                 m.reasons[reason as usize]
@@ -1227,7 +1254,7 @@ impl Model {
     /// A named property `n` of function `t` whose properties left
     /// (`escape_props`): unknown code writes it and reads what it holds.
     pub(crate) fn escape_prop(&mut self, t: Tok, n: NodeId, reason: u32) {
-        self.add_top_held(n, t, |m| {
+        self.add_top_held(n, t, Some(crate::family_reach::TopBound::Propagated), |m| {
             format!(
                 "property of an escaped function {t}: {}",
                 m.reasons[reason as usize]
@@ -1444,7 +1471,7 @@ impl Model {
         }
         if wr {
             let any = self.any_key_node(t);
-            self.add_top_held(any, t, |m| {
+            self.add_top_held(any, t, Some(crate::family_reach::TopBound::Propagated), |m| {
                 format!(
                     "field of escaped {}: {}",
                     m.tok_kind_word(t),
@@ -1457,7 +1484,13 @@ impl Model {
         if self.array_buffer_view(t) {
             let a = self.internal_atom(VIEWED_BUFFER);
             let v = self.field(t, a);
-            self.add_top_held(v, t, |m| {
+            let at = std::panic::Location::caller();
+            let sab = crate::family_reach::holder_root("SharedArrayBuffer")
+                .map(crate::family_reach::TopBound::Holder);
+            crate::family_reach::top_origin(self, sab, at);
+            let ab = crate::family_reach::holder_root("ArrayBuffer")
+                .map(crate::family_reach::TopBound::Holder);
+            self.add_top_held(v, t, ab, |m| {
                 format!("buffer of an escaped view: {}", m.reasons[reason as usize])
             });
             self.cons(v, Cons::TopSink { reason });
@@ -1480,7 +1513,7 @@ impl Model {
         // every getter runs and its result reaches unknown code.
         let w = self.node_l("escaped-store");
         if wr {
-            self.add_top_held(w, t, |m| {
+            self.add_top_held(w, t, Some(crate::family_reach::TopBound::Propagated), |m| {
                 format!(
                     "stored into an escaped {}: {}",
                     m.tok_kind_word(t),
@@ -1516,7 +1549,7 @@ impl Model {
                 // Unknown code may construct it with unknown arguments.
                 let ret = self.node_l("top-new");
                 let args_n = self.node_l("top-args");
-                self.add_top(args_n, |m| {
+                self.add_top_bounded(args_n, Some(crate::family_reach::TopBound::Propagated), |m| {
                     format!(
                         "constructor args from unknown code: {}",
                         m.reasons[reason as usize]
@@ -1535,6 +1568,7 @@ impl Model {
                     site: 0,
                     region: self.esc_raise,
                     fwd_of: None,
+                    top_recv: false,
                 });
                 self.why_mint(call, Some(t), reason);
                 self.construct(call, t);
@@ -1592,6 +1626,7 @@ impl Model {
                     site: 0,
                     region: self.esc_raise,
                     fwd_of: None,
+                    top_recv: false,
                 });
                 self.why_mint(call, Some(t), reason);
                 self.call_tok(call, t, None);

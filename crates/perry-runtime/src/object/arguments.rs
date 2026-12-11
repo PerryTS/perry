@@ -562,12 +562,14 @@ unsafe fn arguments_birth_young(
         },
     );
     let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj));
+    // GC_STORE_AUDIT(INIT): slots of the unpublished young newborn above; nothing can collect or trace it before the return.
     fields.write((len as f64).to_bits());
     fields.add(1).write(if restricted_callee {
         crate::value::js_nanbox_pointer(callee_bits as i64).to_bits()
     } else {
         callee_bits
     });
+    // GC_STORE_AUDIT(INIT): same unpublished young newborn; no collection runs before the return.
     fields
         .add(2)
         .write(crate::value::js_nanbox_pointer(values as i64).to_bits());
@@ -710,7 +712,8 @@ fn arguments_object_birth(
     // need no handle of their own. The only value held across the allocation
     // is the sloppy `callee`.
     if crate::array::realm_array_values_unbuilt() {
-        let _ = crate::object::js_get_global_this();
+        // Array's birth builds it (a lazy family: the realm alone does not).
+        crate::array::intrinsic_prototype_addr(crate::object::BuiltinConstructorIdentity::Array);
     }
     if restricted_callee {
         let _ = restricted_callee_pair();
@@ -1607,6 +1610,17 @@ unsafe fn write_ordinary_own_value(
             return;
         }
     }
+}
+
+/// Is `GetMethod(obj, @@iterator)` still the %Array.prototype.values% the
+/// arguments object was born with? The birth word proves the own data
+/// property is in slot 2 (a delete or an accessor leaves the word), the slot
+/// says whether a store replaced its value. `false` means: read the member.
+///
+/// # Safety
+/// `obj` is a live arguments object ([`is_arguments_object`]).
+pub(crate) unsafe fn arguments_iterate_as_born(obj: *const ObjectHeader) -> bool {
+    birth_word_strict((*obj).parent_class_id).is_some() && arguments_iterator_is_intrinsic(obj)
 }
 
 /// Slot 2 (@@iterator) still holds %Array.prototype.values%.

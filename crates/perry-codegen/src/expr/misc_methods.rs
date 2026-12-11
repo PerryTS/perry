@@ -729,6 +729,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 
         // -------- arr.forEach(callback) — invoke callback for side effects --------
         Expr::ArrayForEach { array, callback } => {
+            if let Some(value) =
+                super::logical_collections::array_callback_loop::try_lower(ctx, expr)?
+            {
+                return Ok(value);
+            }
             let rooted_operands: [&perry_hir::Expr; 2] = [array, callback];
             let (rooted_values, rooted_group) =
                 crate::lower_call::lower_operand_list_rooted(ctx, &rooted_operands)?;
@@ -1100,6 +1105,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let boxed = blk.select(I1, &declined, I64, &tag_true, &tag_false);
             Ok(blk.bitcast_i64_to_double(&boxed))
         }
+
+        // The admitted await result: the probe's result as itself
+        // (`awaited` only names the settled value for the facts).
+        Expr::AsyncStepAdmitted { resumed, .. } => lower_expr(ctx, resumed),
 
         // -------- Optimized async-step done (perf hot path) --------
         // Equivalent to `Promise.resolve(value)` at the state-machine

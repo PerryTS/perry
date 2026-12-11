@@ -447,16 +447,21 @@ mod process_exit_tls {
             cell.value_addr()
         })
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<Value> = crate::tls_hot::HotKey::new(
-        crate::tls_hot::SlotId::named(concat!(
+    /// This key's resolver: the hook slot the installer fills.
+    pub(super) enum Resolve {}
+    impl crate::tls_hot::HotResolve for Resolve {
+        fn resolve(idx: u32) -> Result<*mut u8, crate::tls_hot::AccessError> {
+            crate::os_hook_slots::resolve_process_exit_guard(idx)
+        }
+    }
+    pub(super) static KEY: crate::tls_hot::HotKey<Value, Resolve> =
+        crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
             module_path!(),
             "::PROCESS_EXIT_EVENT_EMITTED@",
             line!(),
             ":",
             column!()
-        )),
-        crate::os_hook_slots::resolve_process_exit_guard,
-    );
+        )));
 }
 use process_exit_tls::KEY as PROCESS_EXIT_EVENT_EMITTED;
 pub(crate) fn install_exit_tls_resolver() {
@@ -710,8 +715,20 @@ pub(crate) fn test_process_event_listener_root_snapshot() -> usize {
     })
 }
 
+/// Report `error` to 'uncaughtException' listeners; with none, end the
+/// process. A listener that throws ends it too (Node's `_fatalException`):
+/// its error never reaches the listeners, so a listener that always throws
+/// cannot loop.
 pub fn emit_process_uncaught_exception(error: f64) {
-    if !emit_process_event("uncaughtException", &[error]) {
+    let mut handled = false;
+    if crate::exception::trap(|| handled = emit_process_event("uncaughtException", &[error]))
+        .is_none()
+    {
+        let thrown = crate::exception::js_get_exception();
+        crate::exception::js_clear_exception();
+        crate::exception::exit_on_uncaught_listener_throw(thrown);
+    }
+    if !handled {
         crate::exception::exit_on_uncaught(error);
     }
 }

@@ -1,0 +1,1 @@
+Fixed crashes in child_process and object reads when a getter or toString runs during the call: spawnSync, execSync and spawn options, argument lists and receivers are now kept alive and updated across user code that triggers a collection.

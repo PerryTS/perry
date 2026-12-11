@@ -415,3 +415,82 @@ fn typed_array_intrinsic_tower_runs_in_a_no_move_window() {
         );
     });
 }
+
+/// LAZY2 step 1: a lazy family's birth (`birth_lazy_family`) is a no-move
+/// window. A collection that falls due at one of its allocations is owed,
+/// not run: nothing collects while the birth threads raw prototype and
+/// constructor pointers, the owed check runs as the birth closes (after the
+/// family is published and rooted by the realm's entries), and the heap
+/// verifies clean after it.
+#[test]
+fn lazy_family_birth_defers_a_due_collection_to_its_exit() {
+    on_a_fresh_thread(|| {
+        let _pacing = crate::gc::policy::force_legacy_gc_pacing();
+        crate::gc::ensure_gc_initialized();
+        crate::object::js_get_global_this();
+        let map = crate::object::BuiltinConstructorIdentity::Map;
+        assert_eq!(
+            crate::array::intrinsic_prototype_addr_if_bound(map),
+            0,
+            "Map is born before the subject: this test would measure nothing"
+        );
+
+        arm_collection_reachable_by_next_allocation();
+        let collections_before = gc_collection_count();
+        let exit_probe = &crate::gc::policy::window_exit_probe::COLLECTIONS_AT_WINDOW_EXIT;
+        exit_probe.with(|c| c.set(None));
+        let saw = &crate::gc::policy::window_exit_probe::WINDOW_SAW_COLLECTION;
+        saw.with(|c| c.set(false));
+
+        // THE SUBJECT: the first ask for Map.prototype births the family.
+        let proto = crate::array::intrinsic_prototype_addr(map);
+
+        assert_ne!(proto, 0, "the ask did not birth Map");
+        assert!(
+            !saw.with(std::cell::Cell::get),
+            "a collection ran inside the birth of a lazy family"
+        );
+        assert_eq!(
+            exit_probe.with(std::cell::Cell::get),
+            Some(collections_before),
+            "the birth's window closed with a collection inside it"
+        );
+        let collections_after = gc_collection_count();
+        // The owed check ran as the window closed: it either collected or
+        // left the request armed for the next allocation point (an old
+        // reclaim waits for a precise point), never dropped it.
+        assert!(
+            collections_after > collections_before || pending_collection_still_owed(),
+            "the birth dropped the collection that fell due inside it"
+        );
+        assert!(
+            !crate::gc::gc_is_suppressed(),
+            "the birth's window must close"
+        );
+        // THE CONTROL: the arming was live, and the collection runs at the
+        // next allocation, with the born family reachable only through the
+        // realm's entries.
+        assert!(
+            collections_after > collections_before
+                || armed_collection_is_serviced_by_the_next_allocation(collections_after),
+            "the armed collection was never serviceable on this thread, so \
+             'the birth did not collect' proved nothing"
+        );
+        let stats = verify_old_to_young_edges_covered();
+        assert_eq!(
+            stats.missing_edges, 0,
+            "an old-to-young edge of the birth is unremembered"
+        );
+        crate::gc::verify::verify_remembered_set_after_collection(false);
+        // The born family survived the collection: its prototype is the
+        // constructor's own `prototype`.
+        let proto = crate::array::intrinsic_prototype_addr(map);
+        let ctor = crate::array::intrinsic_constructor_addr_if_bound(map);
+        let key = crate::string::js_string_from_bytes(b"prototype".as_ptr(), 9);
+        let own = crate::object::js_object_get_field_by_name_f64(
+            ctor as *const crate::object::ObjectHeader,
+            key,
+        );
+        assert_eq!(crate::value::js_nanbox_get_pointer(own) as usize, proto);
+    });
+}

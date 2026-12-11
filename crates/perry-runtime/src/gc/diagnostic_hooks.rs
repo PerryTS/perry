@@ -119,12 +119,19 @@ pub(super) fn site_report_primitive_dispatch(label: &str) {
     }
 }
 
-static ENABLED: Hook<fn() -> bool> = Hook::empty();
+/// `PERRY_GC_DIAG`, as [`install`] read it: false until the diagnostics are
+/// installed. A plain flag, not a slot holding `gc_diag_enabled`: allocation
+/// paths that must stay GC leaves ask it (the nursery-cap probe behind a
+/// no-collect birth), and a call through a function pointer there is a call
+/// the GC call-effects graph cannot close.
+static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub(crate) fn enabled() -> bool {
-    match ENABLED.get() {
-        Some(f) => f(),
-        None => false,
-    }
+    // Unit tests have no installer; they read the knob (and its per-thread
+    // forcing) directly, as the slot's test fallback did.
+    #[cfg(test)]
+    return super::telemetry::gc_diag_enabled();
+    #[cfg(not(test))]
+    ENABLED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 static START_TRACE: Hook<fn(GcCollectionKind, GcTriggerSnapshot) -> Option<GcCycleTrace>> =
@@ -305,7 +312,10 @@ pub(crate) fn install() {
     SITE_REPORT_CHARGES.set(super::diag_sites::report_charges);
     SITE_PRIMITIVE_DISPATCH.set(super::diag_sites::primitive_dispatch);
     SITE_REPORT_PRIMITIVE_DISPATCH.set(super::diag_sites::report_primitive_dispatch);
-    ENABLED.set(super::telemetry::gc_diag_enabled);
+    ENABLED.store(
+        super::telemetry::gc_diag_enabled(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     super::roots::install_verify_walker();
     START_TRACE.set(GcCycleTrace::new);
     BEFORE_COLLECTION.set(super::verify::verify_array_hole_tails_at_collection);

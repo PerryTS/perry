@@ -259,12 +259,20 @@ unsafe fn plain_array_forward_search(
         return -1;
     }
     if crate::array::array_iteration_is_exotic_resolved(live) || (*live).length as i64 != length {
+        // An index getter runs user code that may collect: the array and the
+        // searched value live in roots and are read back for every index.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let live = scope.root_raw_const_ptr(live);
+        let value = scope.root_nanbox_f64(value);
         for i in start..length {
             // `includes` reads every index (`Get`); `indexOf` skips absent ones (`HasProperty`).
-            if !same_value_zero && !crate::array::array_spec_has_index(live, i as u32) {
+            if !same_value_zero
+                && !live.with_const_ptr(|l| crate::array::array_spec_has_index(l, i as u32))
+            {
                 continue;
             }
-            let element = crate::array::array_spec_get(live, i as u32);
+            let element = live.with_const_ptr(|l| crate::array::array_spec_get(l, i as u32));
+            let value = value.get_nanbox_f64();
             let eq = if same_value_zero {
                 crate::value::js_jsvalue_same_value_zero(element, value)
             } else {
@@ -371,28 +379,42 @@ pub extern "C" fn js_array_indexOf_jsvalue(
         if length == 0 {
             return -1;
         }
-        let start = match forward_start_index(length, from_index, has_from) {
-            Some(s) => s,
-            None => return -1,
+        // The `fromIndex` coercion and an index getter run user code that may
+        // collect: the array (a materialized array-like lives only here) and
+        // the searched value live in roots and are read back after each.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let arr_h = scope.root_raw_const_ptr(arr);
+        let value_h = scope.root_nanbox_f64(value);
+        let (start, arr) = arr_h
+            .across_const::<ArrayHeader, _>(|| forward_start_index(length, from_index, has_from));
+        let Some(start) = start else {
+            return -1;
         };
-        if let Some(result) = numeric_raw_f64_search(arr, value, start, length, false) {
-            return result;
+        // A coercion that resized the array takes the spec loop: the dense
+        // store no longer covers the captured `length`.
+        let resized = (*arr).length as i64 != length;
+        if !resized {
+            if let Some(result) =
+                numeric_raw_f64_search(arr, value_h.get_nanbox_f64(), start, length, false)
+            {
+                return result;
+            }
         }
-        let elements_ptr = array_elements_ptr(arr);
-        let exotic = crate::array::array_iteration_is_exotic(arr);
+        let exotic = resized || crate::array::array_iteration_is_exotic(arr);
         for i in start..length {
             let element = if exotic {
-                if !crate::array::array_spec_has_index(arr, i as u32) {
+                if !arr_h.with_const_ptr(|a| crate::array::array_spec_has_index(a, i as u32)) {
                     continue;
                 }
-                crate::array::array_spec_get(arr, i as u32)
+                arr_h.with_const_ptr(|a| crate::array::array_spec_get(a, i as u32))
             } else {
+                let elements_ptr = arr_h.with_const_ptr(|a| array_elements_ptr(a));
                 match present_array_element(elements_ptr, i as usize) {
                     Some(e) => e,
                     None => continue,
                 }
             };
-            if crate::value::js_jsvalue_equals(element, value) == 1 {
+            if crate::value::js_jsvalue_equals(element, value_h.get_nanbox_f64()) == 1 {
                 return i;
             }
         }
@@ -459,7 +481,12 @@ pub extern "C" fn js_array_last_index_of_jsvalue(
         if length == 0 {
             return -1;
         }
-        let elements_ptr = array_elements_ptr(arr);
+        // The `fromIndex` coercion and an index getter run user code that may
+        // collect: the array and the searched value live in roots and are read
+        // back after each.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let arr_h = scope.root_raw_const_ptr(arr);
+        let value_h = scope.root_nanbox_f64(value);
 
         // Determine the start index. Without an explicit fromIndex, start at
         // the last element. With one, apply ToIntegerOrInfinity + clamping
@@ -479,15 +506,21 @@ pub extern "C" fn js_array_last_index_of_jsvalue(
             }
         };
 
-        let exotic = crate::array::array_iteration_is_exotic(arr);
+        // A coercion that resized the array also takes the spec loop: the
+        // dense store no longer covers the captured `length`.
+        let (elements_ptr, exotic) = arr_h.with_const_ptr::<ArrayHeader, _>(|arr| {
+            let exotic =
+                crate::array::array_iteration_is_exotic(arr) || (*arr).length as i64 != length;
+            (array_elements_ptr(arr), exotic)
+        });
         let mut i = start;
         while i >= 0 {
             let element = if exotic {
-                if !crate::array::array_spec_has_index(arr, i as u32) {
+                if !arr_h.with_const_ptr(|a| crate::array::array_spec_has_index(a, i as u32)) {
                     i -= 1;
                     continue;
                 }
-                crate::array::array_spec_get(arr, i as u32)
+                arr_h.with_const_ptr(|a| crate::array::array_spec_get(a, i as u32))
             } else {
                 match present_array_element(elements_ptr, i as usize) {
                     Some(e) => e,
@@ -497,7 +530,7 @@ pub extern "C" fn js_array_last_index_of_jsvalue(
                     }
                 }
             };
-            if crate::value::js_jsvalue_equals(element, value) == 1 {
+            if crate::value::js_jsvalue_equals(element, value_h.get_nanbox_f64()) == 1 {
                 return i;
             }
             i -= 1;
@@ -565,28 +598,42 @@ pub extern "C" fn js_array_includes_jsvalue(
         if length == 0 {
             return 0;
         }
-        let start = match forward_start_index(length, from_index, has_from) {
-            Some(s) => s,
-            None => return 0,
+        // The `fromIndex` coercion and an index getter run user code that may
+        // collect: the array (a materialized array-like lives only here) and
+        // the searched value live in roots and are read back after each.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let arr_h = scope.root_raw_const_ptr(arr);
+        let value_h = scope.root_nanbox_f64(value);
+        let (start, arr) = arr_h
+            .across_const::<ArrayHeader, _>(|| forward_start_index(length, from_index, has_from));
+        let Some(start) = start else {
+            return 0;
         };
-        if let Some(result) = numeric_raw_f64_search(arr, value, start, length, true) {
-            return if result >= 0 { 1 } else { 0 };
+        // A coercion that resized the array takes the spec loop: the dense
+        // store no longer covers the captured `length`.
+        let resized = (*arr).length as i64 != length;
+        if !resized {
+            if let Some(result) =
+                numeric_raw_f64_search(arr, value_h.get_nanbox_f64(), start, length, true)
+            {
+                return if result >= 0 { 1 } else { 0 };
+            }
         }
-        let elements_ptr = array_elements_ptr(arr);
 
         // `Array.prototype.includes` uses SameValueZero (ECMA-262 §23.1.3.16),
         // which differs from === in one place: NaN equals NaN. Routing
         // through `js_jsvalue_same_value_zero` preserves the `indexOf(NaN) ===
         // -1` / `includes(NaN) === true` split.
         // A sparse store, an index accessor or an inherited index: `Get`.
-        let exotic = crate::array::array_iteration_is_exotic(arr);
+        let exotic = resized || crate::array::array_iteration_is_exotic(arr);
         for i in start..length {
             let element = if exotic {
-                crate::array::array_spec_get(arr, i as u32)
+                arr_h.with_const_ptr(|a| crate::array::array_spec_get(a, i as u32))
             } else {
+                let elements_ptr = arr_h.with_const_ptr(|a| array_elements_ptr(a));
                 array_element_get_value(elements_ptr, i as usize)
             };
-            if crate::value::js_jsvalue_same_value_zero(element, value) == 1 {
+            if crate::value::js_jsvalue_same_value_zero(element, value_h.get_nanbox_f64()) == 1 {
                 return 1;
             }
         }

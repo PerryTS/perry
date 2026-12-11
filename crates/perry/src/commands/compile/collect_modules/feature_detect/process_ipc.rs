@@ -95,5 +95,7 @@ fn expression(expr: &Expr, discarded: bool) -> bool {
 }
 
 pub(super) fn needed(module: &Module) -> bool {
-    super::global_object::may_escape(module) || super::usage::module(module, &mut expression)
+    // A `globalThis` escape is recorded as `global_object_escapes`, which
+    // `perry.dynamicCode.exclude` may drop for `ipc`.
+    super::usage::module(module, &mut expression)
 }

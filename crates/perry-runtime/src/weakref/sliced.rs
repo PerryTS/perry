@@ -26,27 +26,28 @@
 //! > atomic so unregistering cannot interleave with and reorder an in-progress
 //! > registry scan.
 //!
-//! That hazard is real. Between two steps the mutator runs, and
-//! `FinalizationRegistry.prototype.unregister` **rebuilds** the entries array
-//! without the matching records — every index after a removed element shifts
-//! down. A naive resumed cursor would skip exactly as many records as were
-//! removed before it, and a skipped record is a weak slot that never gets
+//! That hazard is real. Between two steps the mutator runs, and once removed
+//! cells are half of a registry's array (`unregister`, a cleanup drain) it
+//! **rebuilds** the array without them — every index after a removed element
+//! shifts down. A naive resumed cursor would skip exactly as many records as
+//! were removed before it, and a skipped record is a weak slot that never gets
 //! tombstoned: on a non-moving budgeted cycle its target is swept and the slot
-//! is left dangling.
+//! is left dangling. Removing a cell without a rebuild is a state write on its
+//! record that keeps every index, and a removed record holds no weak slot.
 //!
 //! So the cursor is validated, not trusted. Alongside the record index we keep
 //! the **identity** of the array it indexes: the value word of the registry's
 //! `entries` field plus that array's length. Both mutation paths change one of
-//! them — `unregister` installs a freshly built array (new value word),
+//! them — a rebuild installs a freshly built array (new value word),
 //! `register` pushes (new length, and usually a new word too). On resume the
 //! identity is re-read and compared; a mismatch means the indices we hold are
 //! meaningless, and the registry's scan restarts from 0 against the new array.
 //!
 //! Restarting is safe because a rescan is idempotent. The first pass writes
-//! `undefined` into a collected record's target slot and `false` into its
-//! pending flag after enqueueing, so a second pass over the same record sees a
-//! target that is no longer a collectable pointer and a pending flag that is no
-//! longer set — it enqueues nothing and clears nothing twice.
+//! `undefined` into a collected record's target slot and moves its cell state
+//! to `Queued` after enqueueing, so a second pass over the same record sees a
+//! target that is no longer a collectable pointer and a cell that is no longer
+//! `Collected` — it enqueues nothing and clears nothing twice.
 //!
 //! # The hard bound
 //!

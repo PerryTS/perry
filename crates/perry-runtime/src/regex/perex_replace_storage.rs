@@ -72,8 +72,7 @@ impl<'a> List<'a> {
         let value = scope.root_nanbox_f64(value);
         if self
             .root
-            .get_raw_const_ptr::<crate::array::ArrayHeader>()
-            .is_null()
+            .with_const_ptr(|p: *const crate::array::ArrayHeader| p.is_null())
         {
             let array = api::caught(|| crate::array::js_array_alloc(0))?;
             self.root.set_raw_mut_ptr(array);

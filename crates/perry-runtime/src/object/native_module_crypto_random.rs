@@ -221,3 +221,37 @@ pub unsafe fn random_bytes_call(size: f64, callback_bits: f64, args_len: usize) 
     let buf = random_bytes_buffer(size);
     f64::from_bits(JSValue::pointer(buf as *const u8).bits())
 }
+
+/// A crypto member perry-stdlib implements (it depends on this crate), called
+/// through the dispatcher stdlib registers at startup
+/// (`js_set_native_crypto_dispatch`); undefined when stdlib isn't linked.
+pub(crate) unsafe fn stdlib_crypto_call(method: &str, args_ptr: *const f64, args_len: usize) -> f64 {
+    let ptr = crate::value::JS_NATIVE_CRYPTO_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
+    if ptr.is_null() {
+        return f64::from_bits(JSValue::undefined().bits());
+    }
+    let dispatch: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64 =
+        std::mem::transmute(ptr);
+    dispatch(method.as_ptr(), method.len(), args_ptr, args_len)
+}
+
+// R-TOP-HOLDS: node's crypto.createHash(algorithm[, options]) is
+// `new Hash(algorithm, options)`: validateString(algorithm) (a TypeError
+// that describes anything else), options.outputLength read and validated as
+// a uint32, the hash object born on Hash.prototype with the options kept as
+// its own `_options` (LazyTransform). It calls no program function.
+crate::realm_decl! { "node:crypto.createHash", effects = { coerce(arg(0), ShallowInspect); reads(field(arg(1), outputLength)); coerce(field(arg(1), outputLength), ShallowInspect); stores(fresh); returns(fresh("node:crypto.Hash.prototype", fields = {_options: arg(1)})) } }
+pub(crate) unsafe fn create_hash_call(args_ptr: *const f64, args_len: usize) -> f64 {
+    stdlib_crypto_call("createHash", args_ptr, args_len)
+}
+
+// R-TOP-HOLDS: node's crypto.createHmac(hmac, key[, options]) is
+// `new Hmac(hmac, key, options)`: validateString(hmac), options.encoding
+// read, the key a string, ArrayBufferView, KeyObject or CryptoKey (a
+// TypeError that describes anything else), the object born on
+// Hmac.prototype. node keeps the options as `_options`; perry's Hmac does not
+// (its `_options` is undefined on every path). It calls no program function.
+crate::realm_decl! { "node:crypto.createHmac", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); reads(field(arg(2), encoding)); stores(fresh); returns(fresh("node:crypto.Hmac.prototype", fields = {_options: prim(undefined)})) } }
+pub(crate) unsafe fn create_hmac_call(args_ptr: *const f64, args_len: usize) -> f64 {
+    stdlib_crypto_call("createHmac", args_ptr, args_len)
+}

@@ -4,17 +4,39 @@
 use perry_runtime_manifest::NodeApiReach;
 use std::collections::BTreeSet;
 
+use super::super::dynamic_code::DynamicGroup;
 use super::super::CompilationContext;
 
+/// Whether a run-time string can reach `group`: an interpreted body,
+/// `process.getBuiltinModule`, or a `globalThis` value used by a run-time key.
+/// A group the host listed in `perry.dynamicCode.exclude` drops all three;
+/// static uses are the callers' own `ctx.uses_*` terms, which this never
+/// replaces.
+fn reaches_at_run_time(ctx: &CompilationContext, group: DynamicGroup) -> bool {
+    !ctx.dynamic_code_exclude.contains(&group)
+        && ((ctx.uses_get_builtin_module && group.reached_by_builtin_modules())
+            || super::installs_dyn_eval(ctx)
+            || (ctx.global_object_escapes && group.reached_by_global_escape())
+            || ctx.reached_by_run_time_key.contains(&group))
+}
+
+/// A process IPC channel can exist: a static use, or a `globalThis` value used
+/// with a run-time key (`globalThis[name]`) unless the host excluded `ipc`.
+/// Gates the producers an IPC message can need (RegExp, BigInt, thread codec).
+fn ipc_channel_possible(ctx: &CompilationContext) -> bool {
+    ctx.uses_proc_ipc
+        || (ctx.global_object_escapes && !ctx.dynamic_code_exclude.contains(&DynamicGroup::Ipc))
+}
+
 fn needs_http2_constants(ctx: &CompilationContext) -> bool {
-    ctx.native_module_imports.contains("http2") || super::resolves_builtins_at_run_time(ctx)
+    ctx.native_module_imports.contains("http2") || reaches_at_run_time(ctx, DynamicGroup::Http2)
 }
 
 /// `node:test` drags in the whole runner, and with it the JSON serializer its
 /// snapshot assertions call. Keep it for a program that imports either entry
 /// point, or that can reach any builtin by a run-time string.
 fn needs_node_test(ctx: &CompilationContext) -> bool {
-    ctx.uses_node_test || super::resolves_builtins_at_run_time(ctx)
+    ctx.uses_node_test || reaches_at_run_time(ctx, DynamicGroup::NodeTest)
 }
 
 /// Cache key for the auto-optimize target dir + build stamp. Hashed into the
@@ -186,6 +208,53 @@ pub(crate) fn variant_archive_name_for(name: &str, instrumented: bool) -> String
     }
 }
 
+/// Node built-in modules whose native implementation never hands a pattern
+/// to the RegExp compiler (#16109): no glob matching, no (de)serialization
+/// of a RegExp, no evaluation of source text. A RegExp a program passes to
+/// one of them (`assert.match`) was compiled where the program built it,
+/// which `feature_detect/regex_unicode.rs` sees. Any module not listed here,
+/// npm shims included, stays an open producer.
+fn module_never_compiles_patterns(module: &str) -> bool {
+    matches!(
+        module.strip_prefix("node:").unwrap_or(module),
+        "assert"
+            | "assert/strict"
+            | "async_hooks"
+            | "buffer"
+            | "console"
+            | "constants"
+            | "crypto"
+            | "dgram"
+            | "diagnostics_channel"
+            | "dns"
+            | "dns/promises"
+            | "events"
+            | "http"
+            | "http2"
+            | "https"
+            | "net"
+            | "os"
+            | "perf_hooks"
+            | "process"
+            | "punycode"
+            | "querystring"
+            | "readline"
+            | "readline/promises"
+            | "stream"
+            | "stream/consumers"
+            | "stream/promises"
+            | "stream/web"
+            | "string_decoder"
+            | "timers"
+            | "timers/promises"
+            | "tls"
+            | "tty"
+            | "util"
+            | "util/types"
+            | "zlib"
+    )
+}
+
 pub(crate) fn auto_optimized_cross_features(
     ctx: &CompilationContext,
     features: &BTreeSet<&'static str>,
@@ -230,7 +299,7 @@ pub(crate) fn auto_optimized_cross_features(
     // V8/IPC/worker deserialization can materialize a RegExp supplied by
     // another program, even when this program has no RegExp literal.
     if ctx.uses_regex
-        || ctx.uses_proc_ipc
+        || ipc_channel_possible(ctx)
         || super::resolves_builtins_at_run_time(ctx)
         || ctx.native_module_imports.contains("v8")
         || ctx.native_module_imports.contains("worker_threads")
@@ -241,13 +310,16 @@ pub(crate) fn auto_optimized_cross_features(
     // Native producers can compile patterns or deserialize programs without a
     // RegExp HIR node. Their inputs are open unless the whole source is owned.
     if ctx.uses_regex_unicode
-        || ctx.uses_proc_ipc
+        || ipc_channel_possible(ctx)
         || super::resolves_builtins_at_run_time(ctx)
         || ctx.uses_worker_threads
         || ctx.needs_ui
         || ctx.needs_plugins
         || !ctx.native_addons.is_empty()
-        || !ctx.native_module_imports.is_empty()
+        || ctx
+            .native_module_imports
+            .iter()
+            .any(|module| !module_never_compiles_patterns(module))
     {
         cross_features.push("perry-runtime/regex-unicode".to_string());
     }
@@ -256,11 +328,11 @@ pub(crate) fn auto_optimized_cross_features(
     // creates (`node_api_host_symbols.txt`). The Node-API host itself is
     // installed for any addon (above).
     let addon_world = ctx.native_addons_reach(NodeApiReach::World);
-    if ctx.uses_temporal || super::resolves_builtins_at_run_time(ctx) || addon_world {
+    if ctx.uses_temporal || reaches_at_run_time(ctx, DynamicGroup::Temporal) || addon_world {
         cross_features.push("perry-runtime/temporal".to_string());
     }
     if ctx.uses_url
-        || super::resolves_builtins_at_run_time(ctx)
+        || reaches_at_run_time(ctx, DynamicGroup::Url)
         || ctx
             .native_module_imports
             .iter()
@@ -275,14 +347,17 @@ pub(crate) fn auto_optimized_cross_features(
     if ctx.uses_intl_segmenter {
         cross_features.push("perry-runtime/intl-segmenter".to_string());
     }
-    // `Intl.*` namespace surface and the `Intl.DisplayNames` name tables — see
-    // perry-runtime's `intl-namespace` and `intl-display-names`. A deferred
-    // dynamic-code site can construct `Intl.…` from a runtime string, so force
-    // both on there too (mirrors the dyn-eval regex rule).
-    if ctx.uses_intl_namespace || needs_dyn_eval {
+    // `Intl.*` namespace surface — see perry-runtime's `intl-namespace`. A
+    // deferred dynamic-code site can construct `Intl.…` from a runtime string,
+    // so force it on there too (mirrors the dyn-eval regex rule).
+    if ctx.uses_intl_namespace || reaches_at_run_time(ctx, DynamicGroup::Intl) {
         cross_features.push("perry-runtime/intl-namespace".to_string());
     }
-    if ctx.uses_intl_display_names || needs_dyn_eval {
+    // The `Intl.DisplayNames` name tables (`intl-display-names`, about 7 MB)
+    // follow the source text alone. Dynamic code does not select them: the
+    // constructor and its validation belong to `intl-namespace`, and without
+    // the tables `of` returns its `fallback`.
+    if ctx.uses_intl_display_names {
         cross_features.push("perry-runtime/intl-display-names".to_string());
     }
     let io_module = ctx.native_module_imports.iter().any(|module| {
@@ -313,9 +388,13 @@ pub(crate) fn auto_optimized_cross_features(
     if features.contains("crypto")
         || features.contains("database-sqlite")
         || ctx.uses_bigint
-        || ctx.uses_proc_ipc
+        || ipc_channel_possible(ctx)
         || super::resolves_builtins_at_run_time(ctx)
         || ctx.uses_temporal
+        || ctx
+            .reached_by_run_time_key
+            .contains(&DynamicGroup::Temporal)
+        || ctx.global_object_escapes
         || ctx.needs_wasm_runtime
         || ctx.native_addons_reach(NodeApiReach::Bigint)
         || ctx.native_module_imports.iter().any(|m| {
@@ -339,7 +418,7 @@ pub(crate) fn auto_optimized_cross_features(
     }
     if ctx.uses_date
         || super::resolves_builtins_at_run_time(ctx)
-        || ctx.uses_proc_ipc
+        || ipc_channel_possible(ctx)
         || ctx.native_addons_reach(NodeApiReach::Date)
         || ctx.native_module_imports.iter().any(|m| {
             matches!(
@@ -365,7 +444,7 @@ pub(crate) fn auto_optimized_cross_features(
     }
     if ctx.uses_os
         || super::resolves_builtins_at_run_time(ctx)
-        || ctx.uses_proc_ipc
+        || ipc_channel_possible(ctx)
         || addon_world
         || ctx.native_module_imports.iter().any(|m| {
             matches!(
@@ -413,7 +492,7 @@ pub(crate) fn auto_optimized_cross_features(
         cross_features.push("perry-runtime/navigator".to_string());
     }
     if ctx.uses_typedarray
-        || ctx.uses_proc_ipc
+        || ipc_channel_possible(ctx)
         || super::resolves_builtins_at_run_time(ctx)
         || ctx.uses_thread_codec
         || ctx.uses_fetch
@@ -452,7 +531,7 @@ pub(crate) fn auto_optimized_cross_features(
     // Clone-producing APIs and worker completions share the thread codec.
     if ctx.uses_thread_codec
         || ctx.uses_worker_threads
-        || ctx.uses_proc_ipc
+        || ipc_channel_possible(ctx)
         || ctx.uses_global_atomics
         || super::resolves_builtins_at_run_time(ctx)
         || addon_world
@@ -487,7 +566,7 @@ pub(crate) fn auto_optimized_cross_features(
     if ctx.uses_turnloop
         || io_module
         || ctx.uses_fetch
-        || ctx.uses_proc_ipc
+        || ipc_channel_possible(ctx)
         || super::resolves_builtins_at_run_time(ctx)
         || features.contains("async-runtime")
     {
@@ -524,21 +603,24 @@ pub(crate) fn auto_optimized_cross_features(
         (ctx.uses_global_websocket, "global-websocket"),
         (ctx.uses_global_webcrypto, "global-webcrypto"),
         (ctx.uses_global_webfetch, "global-webfetch"),
-        (
-            ctx.uses_proc_ipc
-                || super::resolves_builtins_at_run_time(ctx)
-                || ctx.native_module_imports.contains("cluster")
-                || addon_world,
-            "proc-ipc",
-        ),
     ] {
         if used || dynamic_code {
             cross_features.push(format!("perry-runtime/{feat}"));
         }
     }
+    if ctx.uses_proc_ipc
+        || reaches_at_run_time(ctx, DynamicGroup::Ipc)
+        || ctx.native_module_imports.contains("cluster")
+        || addon_world
+    {
+        cross_features.push("perry-runtime/proc-ipc".to_string());
+    }
     // Every Intl constructor canonicalizes its locales (CLDR aliases, RangeError
     // on grandfathered tags), so the Intl surface needs the ICU4X canonicalizer.
-    if ctx.uses_intl_locale || ctx.uses_intl_namespace || needs_dyn_eval {
+    if ctx.uses_intl_locale
+        || ctx.uses_intl_namespace
+        || reaches_at_run_time(ctx, DynamicGroup::Intl)
+    {
         cross_features.push("perry-runtime/intl-locale".to_string());
     }
     if ctx.uses_intl_datetime {
@@ -553,7 +635,7 @@ pub(crate) fn auto_optimized_cross_features(
     // the instrumented archives (`instrumented_variant_requested`).
     if ctx.uses_diagnostics
         || gc_diagnostics_requested()
-        || super::resolves_builtins_at_run_time(ctx)
+        || reaches_at_run_time(ctx, DynamicGroup::Diagnostics)
         || addon_world
     {
         cross_features.push("perry-runtime/diagnostics".to_string());

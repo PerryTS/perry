@@ -210,15 +210,18 @@ fn entry_receiver_slot(body: &str) -> (String, String) {
     let value = conv.split('=').next().unwrap().trim().to_string();
     // The store is either `store double %v, ptr %slot` or, once the
     // root-lowering pass rewrote the slot, the same value through its
-    // `bitcast` / `inttoptr` pair into `store ptr addrspace(1) %s, ptr %slot`.
+    // `bitcast` / root box pair into `store ptr addrspace(1) %s, ptr %slot`.
     let mut names = vec![value.clone()];
     for l in body.lines() {
         let l = l.trim();
         let Some((lhs, rhs)) = l.split_once(" = ") else {
             continue;
         };
-        if (rhs.starts_with("bitcast ") || rhs.starts_with("inttoptr "))
-            && names.iter().any(|n| rhs.contains(&format!(" {n} to ")))
+        let boxed = crate::function::root_box_operand(rhs)
+            .is_some_and(|b| names.iter().any(|n| AsRef::<str>::as_ref(n) == b));
+        if boxed
+            || (rhs.starts_with("bitcast ") || rhs.starts_with("inttoptr "))
+                && names.iter().any(|n| rhs.contains(&format!(" {n} to ")))
         {
             names.push(lhs.trim().to_string());
         }
@@ -372,7 +375,32 @@ fn anon_shape_is_registered_before_its_shape_id_is_minted() {
     // Init ops are chunked into `__perry_init_strings_*_chunkN` functions
     // that are defined, and called, in emission order, so textual order in
     // the IR is execution order.
-    let ir = compile_ir(&literal_module(method(METHOD, false, false)));
+    //
+    // R-CLASS-KEYS-IMAGE: in a permanent image the literal's keys global is
+    // the seed unit's list cell and the seed mints the content (class id 0,
+    // the plain prototype) before main, so module init mints nothing for it.
+    // The module-init mint, and this order, remain in an unloadable image.
+    let hir = literal_module(method(METHOD, false, false));
+    let permanent = compile_ir(&hir);
+    let keys = format!("@perry_class_keys_literal_method_this_test__{SHAPE} = ");
+    assert!(
+        permanent
+            .lines()
+            .any(|line| line.starts_with(&keys) && line.contains("@perry_seed_list_")),
+        "a permanent image's literal keys global is the seed list cell:\n{permanent}"
+    );
+    assert!(first_line_with(
+        &permanent,
+        &["call i32 @js_object_layout_for_class_keys_static"]
+    )
+    .is_none());
+    let opts = CompileOptions {
+        emit_ir_only: true,
+        unloadable_image: true,
+        ..Default::default()
+    };
+    let ir = String::from_utf8(compile_module(&hir, opts).expect("test module compiles"))
+        .expect("LLVM IR is UTF-8");
     let register = first_line_with(&ir, &["call void @js_register_class_declaration(i32 1,"])
         .unwrap_or_else(|| panic!("the literal's shape class is never registered:\n{ir}"));
     let mint = ["@js_object_layout_for_class_keys_static"]
@@ -400,7 +428,12 @@ fn cyclic_literal_bootstrap_precedes_dependencies_without_prewarming_user_classe
         module_deferred_init_deps: vec!["consumer_ts".into()],
         module_deferred_readiness: vec!["consumer_ts".into()],
         program_has_tla: false,
+        program_may_register_loader_hooks: false,
         module_graph_has_tla: false,
+        // R-CLASS-KEYS-IMAGE: a permanent image links the literal's keys
+        // global to the seed list cell, so no chunk names it; the literal
+        // chunk's keys init is checked where module init still builds it.
+        unloadable_image: true,
         ..Default::default()
     };
     let ir = String::from_utf8(compile_module(&hir, opts).unwrap()).unwrap();

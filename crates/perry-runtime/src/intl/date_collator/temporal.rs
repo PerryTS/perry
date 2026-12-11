@@ -367,7 +367,7 @@ pub(crate) fn temporal_locale_string_at(
             era_opt.as_deref(),
             day_period_opt.as_deref(),
             fractional_digits,
-            use_24h,
+            if use_24h { "h23" } else { "h12" },
         ),
     };
     string_value(&result)

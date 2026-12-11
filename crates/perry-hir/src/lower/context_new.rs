@@ -183,6 +183,7 @@ impl LoweringContext {
             weakref_locals: HashSet::new(),
             finreg_locals: HashSet::new(),
             namespace_import_locals: HashSet::new(),
+            type_only_import_names: HashSet::new(),
             fetch_call_response_locals: HashSet::new(),
             namespace_import_sources: std::collections::HashMap::new(),
             generator_func_names: HashSet::new(),

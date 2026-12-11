@@ -1161,6 +1161,11 @@ fn elision_for(
         out.primitive_elements
             .extend(mb.primitive_elements.iter().copied());
     }
+    // Typed-array element sites (wpfacts `ta_elements`, R-TA-SITE): empty
+    // with `PERRY_FACTS_TA_ELEMENTS=0`.
+    if perry_wpfacts::ta_elements_enabled() {
+        out.ta_elements.extend(mb.ta_elements.iter().copied());
+    }
     for (id, b) in &mb.locals {
         if let Some(o) = &b.indexed_owner {
             out.indexed_owners.insert(
@@ -1443,6 +1448,47 @@ pub(crate) fn trunc_locals(
     pf.bindings_for(&path.display().to_string())
         .map(|mb| mb.trunc_locals.iter().copied().collect())
         .unwrap_or_default()
+}
+
+/// Every import name the facts prove to be one `const` of another module is
+/// read as that module's global (`perry_hir::imported_globals`).
+pub(crate) fn link_imported_consts(
+    pf: &Option<Arc<perry_wpfacts::ProgramFacts>>,
+    modules: &mut std::collections::BTreeMap<PathBuf, perry_hir::Module>,
+) {
+    let Some(pf) = pf else { return };
+    if pf.stats.aborted || !elide_enabled() {
+        return;
+    }
+    let paths: Vec<PathBuf> = modules.keys().cloned().collect();
+    for path in paths {
+        let Some(mb) = pf.bindings_for(&path.display().to_string()) else {
+            continue;
+        };
+        let mut ids = std::collections::HashMap::new();
+        let mut globals = Vec::new();
+        for c in &mb.imported_consts {
+            let Some(from) = modules.get(Path::new(&c.module)) else {
+                continue;
+            };
+            let ty = from.init.iter().find_map(|s| match s {
+                perry_hir::Stmt::Let { id, ty, .. } if *id == c.origin => Some(ty),
+                _ => None,
+            });
+            let Some(ty) = ty else { continue };
+            ids.insert(c.local.clone(), c.id);
+            globals.push(perry_hir::imported_globals::ImportedGlobal {
+                id: c.id,
+                module: from.name.clone(),
+                origin: c.origin,
+                ty: perry_hir::imported_globals::portable_type(ty),
+            });
+        }
+        let module = modules.get_mut(&path).expect("path is a key");
+        if perry_hir::imported_globals::link_imports(module, &ids) > 0 {
+            module.imported_globals = globals;
+        }
+    }
 }
 
 /// MATHC1: the namespace pair offsets of module `path` whose generic call is

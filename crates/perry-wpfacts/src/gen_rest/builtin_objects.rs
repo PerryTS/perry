@@ -821,19 +821,34 @@ impl<'a> Gen<'a> {
                 step_closure,
             } => {
                 // On admission the awaited value (promise unwrapped) is the
-                // expression's result, which the step uses as its next resume
-                // value; a decline yields the TDZ sentinel, never observed.
+                // expression's result; a decline yields the TDZ sentinel,
+                // which the step stores and `AsyncStepDeclined` reads back:
+                // the result is the settled value or the sentinel
+                // (`prim::DECLINED`, no Number: the binding takes no int32,
+                // Number or i32 slot claim). The step's next resume value is
+                // the settled value alone, read through `AsyncStepAdmitted`.
                 // It admits only a primitive or a fulfilled native promise
                 // (`js_async_step_resume_now`, P4), so it never rejects and
                 // calls no `then`: a rejected or pending promise declines to
                 // the `AsyncStepChain`, which carries its reason.
                 let v = self.expr(fx, value);
                 let _ = self.expr(fx, step_closure);
-                self.settled_now(v)
+                let out = self.settled_now(v);
+                if !self.m.declined_sabotage {
+                    self.m.add_prim(out, prim::DECLINED);
+                }
+                out
             }
             Expr::AsyncStepDeclined(e) => {
                 let _ = self.expr(fx, e);
                 self.prim_node(prim::BOOL)
+            }
+            // The not-declined branch's read of the probe's result: the
+            // settled value of the probe's operand, without the sentinel.
+            Expr::AsyncStepAdmitted { resumed, awaited } => {
+                let _ = self.expr(fx, resumed);
+                let v = self.expr(fx, awaited);
+                self.settled_now(v)
             }
             Expr::AsyncStepDone {
                 value,
@@ -867,6 +882,7 @@ impl<'a> Gen<'a> {
                 let b = self.prim_node(prim::BOOL);
                 let r = self.async_callback(s, vec![arg, b]);
                 let p = self.promise_of(mi, r);
+                crate::family_reach::top_origin(&mut self.m, None, std::panic::Location::caller());
                 self.m.add_tok(p, TOP);
                 p
             }

@@ -64,10 +64,10 @@ pub(crate) struct RecvRun {
     receiver: RunReceiver,
     ok: String,
     rec: String,
-    /// The receiver's biased payload, valid wherever `ok` holds: no call
-    /// that may collect sits between it and an access of the run (the call
-    /// epoch), and a cold arm's re-proof re-derives it after its calls.
-    biased: String,
+    // No biased payload: a follower derives its own from the bits it was
+    // handed ([`follower_biased`]). The run's `ok` holds only on its hit
+    // paths, but a value carried from the head would be live on its miss
+    // paths too, across the ordinary site's calls that can move the object.
     /// The mask word the run's proofs test ([`MaskTest`]).
     test: MaskTest,
     epoch: u64,
@@ -250,7 +250,6 @@ fn run_continues(ctx: &mut FnCtx<'_>, receiver: RunReceiver) -> Option<RecvRun> 
 struct RunOut {
     receiver: RunReceiver,
     rec: String,
-    biased: String,
     test: MaskTest,
     head: bool,
     meta_ok: bool,
@@ -274,13 +273,26 @@ fn finish_run(ctx: &mut FnCtx<'_>, out: RunOut, hit_label: &str, site_label: &st
         receiver: out.receiver,
         ok,
         rec,
-        biased: out.biased,
         test: out.test,
         meta_ok: out.meta_ok,
         epoch,
         block: ctx.current_block,
         pending: None,
     });
+}
+
+/// A follower's biased payload, from the receiver bits its own read of the
+/// receiver produced (the current block). The run's `ok` says no call that
+/// may collect ran between the head and here on the hit path; on the miss
+/// path the ordinary site's calls ran, and only a value derived after them
+/// addresses the object where it is now. One `sub`, on the bits the
+/// follower's own miss path tests anyway.
+fn follower_biased(ctx: &mut FnCtx<'_>, receiver_bits: &str) -> String {
+    ctx.block().sub(
+        I64,
+        receiver_bits,
+        crate::expr::receiver_range::RECEIVER_BIAS_LITERAL,
+    )
 }
 
 /// A receiver run in flight across a construct whose calls sit only on its
@@ -405,19 +417,11 @@ pub(crate) fn cold_merge(
             ("null", fin_label.as_str()),
         ],
     );
-    let biased = blk.phi(
-        I64,
-        &[
-            (span.run.biased.as_str(), hot_label),
-            ("0", fin_label.as_str()),
-        ],
-    );
     let epoch = ctx.block().call_epoch();
     ctx.recv_run = Some(RecvRun {
         receiver: span.run.receiver,
         ok: ok.clone(),
         rec: rec.clone(),
-        biased: biased.clone(),
         test: span.run.test,
         // The cold arm may have given the object a metadata record.
         meta_ok: false,
@@ -431,7 +435,6 @@ pub(crate) fn cold_merge(
             merge: ctx.current_block,
             ok,
             rec,
-            biased,
             prev: span.run.pending,
         })),
     });
@@ -450,7 +453,6 @@ pub(crate) struct Pending {
     merge: usize,
     ok: String,
     rec: String,
-    biased: String,
     prev: Option<Box<Pending>>,
 }
 
@@ -509,9 +511,7 @@ fn emit_pending(ctx: &mut FnCtx<'_>, p: Pending, word_offset: usize, proofs: &mu
     let merge = ctx.func.block_mut(p.merge).expect("re-proof merge block");
     let set_ok = merge.set_phi_incoming(&p.ok, &fin_label, &ok);
     let set_rec = merge.set_phi_incoming(&p.rec, &fin_label, &rec);
-    // `l2c.reprove` dominates `fin`: its biased payload is valid there.
-    let set_biased = merge.set_phi_incoming(&p.biased, &fin_label, &recv.biased);
-    debug_assert!(set_ok && set_rec && set_biased);
+    debug_assert!(set_ok && set_rec);
     ctx.current_block = saved;
 }
 
@@ -702,6 +702,7 @@ pub(crate) fn begin(
     let (biased, run) = match follow {
         Some(run) => {
             crate::expr::note_site("case2c-run-follow");
+            let biased = follower_biased(ctx, receiver_bits);
             let mask = crate::runtime_abi::SHAPE_RECORD_COLOUR_MASK;
             if fold_follower_bit(ctx, &run.test, mask_word_offset(mask, bit), bit) {
                 ctx.block().cond_br(&run.ok, &load_label, &miss_label);
@@ -713,11 +714,9 @@ pub(crate) fn begin(
                 let holds = emit_record_bit(ctx.block(), &run.rec, bit, mask);
                 ctx.block().cond_br(&holds, &load_label, &miss_label);
             }
-            let biased = run.biased.clone();
             let out = RunOut {
                 receiver: run.receiver,
                 rec: run.rec,
-                biased: run.biased,
                 test: run.test,
                 head: false,
                 meta_ok: run.meta_ok,
@@ -745,7 +744,6 @@ pub(crate) fn begin(
             let out = receiver.map(|receiver| RunOut {
                 receiver,
                 rec,
-                biased: biased.clone(),
                 test: MaskTest {
                     word_offset,
                     proofs: vec![proof],
@@ -884,6 +882,81 @@ pub(crate) fn begin_global(ctx: &mut FnCtx<'_>, property: &str) -> Option<Layout
     })
 }
 
+/// The accessor global read (LAZY3E): a static read of a declared accessor
+/// global (`perry_abi::realm_accessor_global`: `performance`, `navigator`,
+/// `crypto`, `localStorage`, `sessionStorage`) calls the getter its slot
+/// holds, on the realm's core (`js_global_accessor_get`):
+///
+/// ```text
+/// core global -> current shape's key at the declared position (an accessor
+///             entry for this name) -> the pair in its slot -> getter(this = global)
+/// ```
+///
+/// Phase A binds these slots, so the read neither completes the realm nor
+/// takes the generic probe and slow read. The shape is read on every call, so
+/// a redefinition (a data property, another accessor, a delete) is the next
+/// read's answer; a `TAG_HOLE` result is a decline, and the caller lowers the
+/// ordinary read (full entry, its site, the absent binding's error) in the
+/// miss block.
+pub(crate) fn begin_global_accessor(ctx: &mut FnCtx<'_>, property: &str) -> Option<LayoutRead> {
+    // Under a native host the entered realm's global is the host's.
+    if cfg!(feature = "native-frontend-host") {
+        return None;
+    }
+    let position = perry_abi::realm_accessor_global(property)?;
+    crate::expr::note_site("global-accessor");
+    let key_idx = ctx.strings.intern(property);
+    let key_handle_global = format!("@{}", ctx.strings.entry(key_idx).handle_global);
+    let hit_idx = ctx.new_block("gacc.hit");
+    let miss_idx = ctx.new_block("gacc.miss");
+    let merge_idx = ctx.new_block("gacc.merge");
+    let hit_label = ctx.block_label(hit_idx);
+    let miss_label = ctx.block_label(miss_idx);
+    // The site's (ShapeId, slot) word: scalars, not a GC root.
+    let site_id = ctx.ic_site_counter;
+    ctx.ic_site_counter += 1;
+    let prefix = ctx.strings.module_prefix();
+    let memo = if prefix.is_empty() {
+        format!("perry_gacc_site_{site_id}")
+    } else {
+        format!("perry_gacc_site_{prefix}__{site_id}")
+    };
+    // Per agent where the program runs more than one (a layout stamp names
+    // a layout of the agent that minted it), as `new_dynamic`'s site words.
+    let tls = if ctx.program_has_worker || ctx.program_has_thread_agents {
+        "thread_local "
+    } else {
+        ""
+    };
+    ctx.typed_parse_rodata
+        .push(format!("@{memo} = private {tls}global i64 0, align 8"));
+    let memo = format!("@{memo}");
+    let blk = ctx.block();
+    let key_box = blk.load(DOUBLE, &key_handle_global);
+    let key_bits = blk.bitcast_double_to_i64(&key_box);
+    let value = blk.call(
+        DOUBLE,
+        "js_global_accessor_get",
+        &[(I32, &position.to_string()), (I64, &key_bits), (PTR, &memo)],
+    );
+    let bits = blk.bitcast_double_to_i64(&value);
+    let hole = blk.icmp_eq(I64, &bits, TAG_HOLE_I64);
+    blk.cond_br(&hole, &miss_label, &hit_label);
+
+    ctx.current_block = hit_idx;
+    let merge_label = ctx.block_label(merge_idx);
+    ctx.block().br(&merge_label);
+    let hit_label_now = ctx.block_label(ctx.current_block);
+
+    ctx.current_block = miss_idx;
+    Some(LayoutRead {
+        hit_value: value,
+        hit_label: hit_label_now,
+        merge_idx,
+        run: None,
+    })
+}
+
 /// Join the 2c hit with the ordinary site's value `generic` (produced in the
 /// current block).
 pub(crate) fn finish(ctx: &mut FnCtx<'_>, arm: LayoutRead, generic: &str) -> String {
@@ -947,6 +1020,7 @@ pub(crate) fn begin_store(
     let (biased, rec, holds, need_meta, run) = match follow {
         Some(run) => {
             crate::expr::note_site("case2c-run-follow");
+            let biased = follower_biased(ctx, receiver_bits);
             let check_idx = ctx.new_block("l2s.follow");
             let check_label = ctx.block_label(check_idx);
             ctx.block().cond_br(&run.ok, &check_label, &miss_label);
@@ -958,11 +1032,9 @@ pub(crate) fn begin_store(
                 emit_record_bit(ctx.block(), &run.rec, bit, mask)
             };
             let need_meta = !run.meta_ok;
-            let biased = run.biased.clone();
             let out = RunOut {
                 receiver: run.receiver,
                 rec: run.rec.clone(),
-                biased: run.biased,
                 test: run.test,
                 head: false,
                 meta_ok: true,
@@ -985,7 +1057,6 @@ pub(crate) fn begin_store(
             let out = receiver.map(|receiver| RunOut {
                 receiver,
                 rec: rec.clone(),
-                biased: recv.biased.clone(),
                 test: MaskTest {
                     word_offset,
                     proofs: vec![proof],
@@ -1038,14 +1109,18 @@ pub(crate) fn begin_store(
         blk.cond_br(&any, &after_lane, &miss_label);
     }
 
-    // `ObjectHeader.meta` is the header's last word.
+    // `ObjectHeader.meta` is the header's last word: a pointer, @8 on LP64
+    // and @12 on ILP32 (after the slot-alignment pad).
     if let Some(meta_idx) = meta_idx {
+        let meta_at = crate::target_layout::object_meta_slot_offset_bytes(
+            ctx.target_triple,
+            ctx.program_layouts.form(),
+        ) as i64;
         ctx.current_block = meta_idx;
         let blk = ctx.block();
-        let meta_ptr =
-            crate::expr::receiver_range::emit_field_ptr(blk, &biased, (header - 8) as i64);
-        let meta = blk.load(I64, &meta_ptr);
-        let plain = blk.icmp_eq(I64, &meta, "0");
+        let meta_ptr = crate::expr::receiver_range::emit_field_ptr(blk, &biased, meta_at);
+        let meta = blk.load(PTR, &meta_ptr);
+        let plain = blk.icmp_eq(PTR, &meta, "null");
         // An object with a metadata record stays on the arm when the record
         // only carries an overflow table of plain writable data entries: a
         // table, no state flag (prototype role, exotic receiver, native
@@ -1070,8 +1145,7 @@ pub(crate) fn begin_store(
         // store to an object with no record one instruction more.
         ctx.current_block = table_idx;
         let blk = ctx.block();
-        let meta_again = blk.load_volatile(I64, &meta_ptr);
-        let meta_base = blk.inttoptr(I64, &meta_again);
+        let meta_base = blk.load_volatile(PTR, &meta_ptr);
         let table_ptr = blk.gep(
             I8,
             &meta_base,
@@ -1727,22 +1801,31 @@ pub(crate) fn begin_family_init_store(
     ctx.current_block = hit_idx;
     let handle = crate::expr::receiver_range::emit_handle(ctx.block(), &recv.biased);
     // R-FIELD-HOLE: a from-birth field definition overwrites its birth hole.
-    let (stem, store) = if arm.from_birth {
-        ("l2b", crate::expr::SlotStore::Init)
+    if arm.from_birth {
+        crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
+            ctx,
+            &handle,
+            &slot_ptr,
+            value_double,
+            value_bits,
+            "l2b",
+            value_is_scalar,
+            Some(&miss_label),
+            crate::expr::SlotStore::Init,
+        );
     } else {
-        ("l2i", crate::expr::SlotStore::Overwrite)
-    };
-    crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
-        ctx,
-        &handle,
-        &slot_ptr,
-        value_double,
-        value_bits,
-        stem,
-        value_is_scalar,
-        Some(&miss_label),
-        store,
-    );
+        crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
+            ctx,
+            &handle,
+            &slot_ptr,
+            value_double,
+            value_bits,
+            "l2i",
+            value_is_scalar,
+            Some(&miss_label),
+            crate::expr::SlotStore::Overwrite,
+        );
+    }
     // GC_STORE_AUDIT(BARRIERED): the bookkeeping above classified the stored
     // bits exactly as the store site's hit does, before the store.
     ctx.block().store(DOUBLE, value_double, &slot_ptr);

@@ -790,20 +790,22 @@ pub extern "C" fn js_console_time(label_ptr: *const StringHeader) {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     crate::snap_census::clock_input("clock.console_time", 0);
     let label = unsafe { label_from_str_ptr(label_ptr) };
-    CONSOLE_TIMERS.with(
+    // Warn after the borrow ends: the line can run a user
+    // `process.stderr.write`, which may call console.* again.
+    let existed = CONSOLE_TIMERS.with(
         #[inline(never)]
         |t| {
             let mut map = t.borrow_mut();
             let map = map.get_or_insert_with(HashMap::new);
-            if map.contains_key(&label) {
-                eprintln!(
-                    "Warning: Label '{}' already exists for console.time()",
-                    label
-                );
-            }
-            map.insert(label, start);
+            map.insert(label.clone(), start).is_some()
         },
     );
+    if existed {
+        eprintln!(
+            "Warning: Label '{}' already exists for console.time()",
+            label
+        );
+    }
 }
 
 fn console_type_error_for_symbol_label() -> ! {
@@ -1304,7 +1306,7 @@ pub extern "C" fn js_console_count_reset_value(label_value: f64) {
 pub extern "C" fn js_console_time_end(label_ptr: *const StringHeader) {
     let label = unsafe { label_from_str_ptr(label_ptr) };
     // Print after the borrow ends: the line can run a user
-    // `process.stdout.write` (#15622), which may call console.* again.
+    // `process.stdout.write`, which may call console.* again.
     let start = CONSOLE_TIMERS.with(
         #[inline(never)]
         |t| t.borrow_mut().as_mut().and_then(|map| map.remove(&label)),
@@ -1373,15 +1375,13 @@ pub extern "C" fn js_console_count_reset(label_ptr: *const StringHeader) {
         warn_console_count_missing(&label);
         return;
     }
-    CONSOLE_COUNTERS.with(
+    let removed = CONSOLE_COUNTERS.with(
         #[inline(never)]
-        |c| {
-            let mut map = c.borrow_mut();
-            if map.as_mut().and_then(|map| map.remove(&label)).is_none() {
-                warn_console_count_missing(&label);
-            }
-        },
+        |c| c.borrow_mut().as_mut().and_then(|map| map.remove(&label)),
     );
+    if removed.is_none() {
+        warn_console_count_missing(&label);
+    }
 }
 
 // === console.group / groupEnd / groupCollapsed ===

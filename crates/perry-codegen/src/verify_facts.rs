@@ -430,6 +430,16 @@ impl std::ops::Deref for SiteArg {
     }
 }
 
+/// A diagnostic literal [`raw_bytes`] wrote: a private constant that names
+/// nothing, so each unit that references it can define its own copy.
+pub(crate) fn is_diagnostic_literal(def: &str) -> bool {
+    def.split_once(" = ").is_some_and(|(symbol, rest)| {
+        symbol.starts_with('@')
+            && symbol.contains("__verify_")
+            && rest.starts_with("private constant [")
+    })
+}
+
 pub(crate) fn raw_bytes(prefix: &str, bytes: &[u8]) -> (String, String) {
     MODULE.with(|m| {
         let mut m = m.borrow_mut();

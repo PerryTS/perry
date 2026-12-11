@@ -63,7 +63,8 @@ pub use call_effects::dynamic_code::{
     async_hook_may_run, async_resource, interpreted_code_runs, set_dyn_eval,
 };
 pub(crate) use call_effects::dynamic_code::{
-    dynamic_function, function_ctor_runs_code, indirect_eval,
+    drain_ns_pair_replay, dynamic_function, function_ctor_runs_code, indirect_eval,
+    interp_replaced_pair_call,
 };
 pub(crate) use call_effects::host_events::{
     host_report_readers, is_worker_constructor, worker_construct, worker_filename, worker_host,
@@ -71,7 +72,7 @@ pub(crate) use call_effects::host_events::{
 };
 pub(crate) use call_effects::results::runtime_global_event;
 use call_effects::results::{all_arg_values, arg, ret_prim, ret_tok};
-pub(crate) use call_effects::site_births::json_value;
+pub(crate) use call_effects::site_births::{clone_tree, json_value};
 pub(crate) use call_effects::site_births::{
     buffer_pool, native_new_instance, site_dense_arr_result, site_tmpl_born, site_tmpl_image,
     site_tmpl_result, slice_births_enabled, to_object, to_object_into, trap_args_array,
@@ -83,7 +84,8 @@ use call_effects::site_births::{
 };
 pub use call_effects::unknown::other_unit_accessor;
 use call_effects::unknown::{
-    implicit_args, unknown_method, unknown_method_at, unknown_method_proto, unknown_prim_method,
+    implicit_args, unknown_method, unknown_method_at, unknown_method_proto, unknown_ns_method,
+    unknown_prim_method,
     Recv,
 };
 pub(crate) use collections::construct_into;
@@ -91,7 +93,7 @@ pub(crate) use collections::name_fold_own;
 use collections::{array_method, array_method_on, bobj_method, function_method, iterate};
 pub(crate) use collections::{WK_ASYNC_ITERATOR, WK_ITERATOR, WK_PREFIX};
 pub use constructors::{construct_named, new_builtin_ns};
-pub(crate) use constructors::{construct_realm, realm_global_constructor};
+pub(crate) use constructors::{construct_realm, realm_global_constructor, super_collection_adder};
 pub(crate) use effects::strkey_set;
 pub(crate) use effects::{
     construct_layout, declared_initializer, declared_member, declared_member_receiver,
@@ -163,7 +165,8 @@ pub(crate) use namespace_members::own_loads::{
 };
 pub(crate) use namespace_members::presence::{
     builtin_fn_own_length, builtin_fn_proto_method, builtin_value_absent, builtin_value_sets,
-    fn_object_proto_member, global_declared_unwritten, program_fn_chain_member,
+    fn_object_proto_member, global_declared_accessor_unreplaced, global_declared_unwritten,
+    program_fn_chain_member,
 };
 pub(crate) use namespace_members::realm_accessors::{
     realm_born_setter, realm_ctor_prototype, realm_getter_load, realm_proto_getter,
@@ -183,9 +186,9 @@ pub use native_protocol::{
     native_parent_keys, native_parent_of, native_parent_summarized, native_parent_value,
     native_proto, native_writers_why, native_written, native_written_but_program_accessor,
     native_written_by, note_foreign_holds, note_global_holder, note_global_in_top,
-    note_handed_to_unknown, note_native_accessor, note_native_data_write, note_native_write,
-    note_realm_held, program_global_fn, require_parts, runtime_global_call, settle_native_given,
-    summarized_member_call, GlobalAnyRead, WriteValue,
+    note_handed_to_unknown, note_native_accessor, note_native_data_write, note_native_set_write,
+    note_native_write, note_realm_held, program_global_fn, require_parts, runtime_global_call,
+    settle_native_given, summarized_member_call, GlobalAnyRead, WriteValue,
 };
 use native_protocol::{native_method, native_skips, opaque_written};
 use promise_settle::promise_value;
@@ -224,7 +227,10 @@ pub use undeclared::{
 
 /// The template kind of an array iterator (`%ArrayIteratorPrototype%`).
 pub(crate) const ARRAY_ITERATOR_KIND: &str = members::ARRAY_ITERATOR;
-pub(crate) use gen_members::{is_protocol_identity, protocol_call, protocol_call_undefined_this};
+pub(crate) use gen_members::{
+    is_iterator_helper_or_self, is_protocol_identity, iterator_helper_call, protocol_call,
+    protocol_call_undefined_this,
+};
 
 /// Is `identity` the realm member of a generator's protocol or a
 /// CreateAsyncFromSyncIterator wrapper's own closure, read as a value

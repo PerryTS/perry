@@ -95,6 +95,7 @@ pub(super) fn compile_module_init(
                     vec![]
                 },
             );
+            wrap_fn.startup = true;
             if browser_eval {
                 wrap_fn.enable_shadow_frame(1);
             }
@@ -160,6 +161,7 @@ pub(super) fn compile_module_init(
             // Include dependency evaluation in the same failure boundary: a
             // dependency can throw before this module reaches its own body.
             let evaluate_fn = llmod.define_function(&evaluate_name, VOID, vec![]);
+            evaluate_fn.startup = true;
             let _ = evaluate_fn.create_block("entry");
             {
                 let blk = evaluate_fn.block_mut(0).unwrap();
@@ -241,6 +243,7 @@ pub(super) fn compile_module_init(
             vec![]
         },
     );
+    init_fn.startup = true;
     // Keep the body symbol available to the legacy direct-body worker path.
     // Worker programs use the guarded wrapper, whose state is per thread.
     init_fn.linkage = "external".to_string();
@@ -374,6 +377,7 @@ pub(super) fn compile_module_init(
         numeric_order_ready: Default::default(),
         program_has_worker: cross_module.program_has_worker,
         program_has_tla: cross_module.program_has_tla,
+        program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
         program_has_thread_agents: cross_module.program_has_thread_agents,
         func: init_fn,
         module_slug: crate::expr::native_region_slug(strings.module_prefix()),
@@ -509,11 +513,13 @@ pub(super) fn compile_module_init(
         fixed_generator_funcs: &cross_module.fixed_generator_funcs,
         async_step_closures: &cross_module.async_step_closures,
         funcs_reading_dynamic_this: &cross_module.funcs_reading_dynamic_this,
+        funcs_counting_arguments: &cross_module.funcs_counting_arguments,
         type_aliases: &cross_module.type_aliases,
         imported_func_param_counts: &cross_module.imported_func_param_counts,
         imported_func_has_rest: &cross_module.imported_func_has_rest,
         imported_func_synthetic_arguments: &cross_module.imported_func_synthetic_arguments,
         imported_func_rest_and_arguments: &cross_module.imported_func_rest_and_arguments,
+        imported_func_receivers: &cross_module.imported_func_receivers,
         method_param_counts: &cross_module.method_param_counts,
         method_has_rest: &cross_module.method_has_rest,
         method_has_synthetic_arguments: &cross_module.method_has_synthetic_arguments,

@@ -79,7 +79,10 @@ pub(in crate::builtins) fn native_chain_start(
 ) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
     loads::view_chain(Some(holder)).or_else(|| match holder.ends_with(".prototype") {
         true => members::realm_entry(holder),
-        false => members::realm_entry(&format!("{holder}.prototype")),
+        // An exact prototype name such as `process.stdio.<prototype>` first.
+        false => members::realm_entry(holder)
+            .filter(|e| e.kind == perry_hir::realm_manifest::RealmKind::Prototype)
+            .or_else(|| members::realm_entry(&format!("{holder}.prototype"))),
     })
 }
 

@@ -7,6 +7,7 @@
 //! actually reach. Over-matching only over-includes a subsystem (a size,
 //! not a correctness, cost); the rule throughout is zero false negatives.
 
+mod crypto_names;
 mod global_object;
 mod native_constants;
 mod process_ipc;
@@ -14,6 +15,8 @@ mod regex_members;
 mod regex_unicode;
 mod usage;
 
+#[cfg(test)]
+mod construct_only_tests;
 #[cfg(test)]
 mod pruning_tests;
 
@@ -348,6 +351,69 @@ fn module_uses_process_object(module: &perry_hir::Module) -> bool {
     module_any_expr(module, &mut uses)
 }
 
+/// Whether the module can read a member of `process` under a run-time key:
+/// `process[k]` with a key that is not a literal (or the literal
+/// `getBuiltinModule`), or `process` used as a value (stored, passed,
+/// returned), after which any code may index it. A literal member read
+/// (`process.env`, `process.stdout.write(..)`) and a call of a process
+/// method name their member. `process.getBuiltinModule` by name is
+/// `uses_get_builtin_module`.
+fn module_reads_process_by_value(module: &perry_hir::Module) -> bool {
+    use perry_hir::walker::walk_expr_children;
+    use perry_hir::Expr;
+
+    fn process_ref(expr: &Expr) -> bool {
+        match expr {
+            Expr::NativeModuleRef(module) => matches!(
+                module.as_str(),
+                "process" | "process.default" | "process.namespace"
+            ),
+            Expr::PropertyGet {
+                object, property, ..
+            } => {
+                property == "process"
+                    && matches!(object.as_ref(), Expr::GlobalGet(0) | Expr::GlobalThisExpr)
+            }
+            Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
+                matches!(index.as_ref(), Expr::String(key) if key == "process")
+                    && matches!(object.as_ref(), Expr::GlobalGet(0) | Expr::GlobalThisExpr)
+            }
+            _ => false,
+        }
+    }
+    fn reads(expr: &Expr) -> bool {
+        match expr {
+            Expr::PropertyGet { object, .. } if process_ref(object) => return false,
+            Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }
+                if process_ref(object) =>
+            {
+                return !matches!(index.as_ref(), Expr::String(key) if key != "getBuiltinModule")
+                    || reads(index);
+            }
+            Expr::NativeMethodCall {
+                module,
+                object,
+                args,
+                ..
+            } if matches!(
+                module.as_str(),
+                "process" | "process.default" | "process.namespace"
+            ) && object.as_deref().is_none_or(process_ref) =>
+            {
+                return args.iter().any(reads);
+            }
+            expr if process_ref(expr) => return true,
+            Expr::Closure { body, .. } => return stmts_any_expr(body, &mut reads),
+            _ => {}
+        }
+        let mut found = false;
+        walk_expr_children(expr, &mut |child| found |= reads(child));
+        found
+    }
+
+    module_any_expr(module, &mut reads)
+}
+
 fn module_uses_webassembly_namespace(module: &perry_hir::Module) -> bool {
     use perry_hir::walker::walk_expr_children;
     use perry_hir::Expr;
@@ -666,8 +732,22 @@ fn detect_optional_feature_usage_with_capabilities(
         computed.opaque_members
     );
     ctx.uses_regex_unicode |= unicode_producer;
-    ctx.uses_temporal |= global_object::may_escape(hir_module);
-    ctx.uses_diagnostics |= global_object::may_escape(hir_module);
+    // A route that may hand a pattern to the compiler needs the engine too:
+    // `String.prototype.match` read through a run-time key, `.call` on it or
+    // `super.match` leaves no regex token for the gate below (#16108).
+    ctx.uses_regex |= unicode_producer;
+    ctx.reaches_node_module_by_value |= global_object::may_escape(hir_module)
+        || native_constants::module_loader_reached(hir_module)
+        || module_reads_process_by_value(hir_module);
+    // The global `crypto` object resolves its members by name through
+    // perry-stdlib's crypto install (`link_stage/runtime_installs.rs`).
+    ctx.crypto_names_open |= crypto_names::module_reads_global_crypto(hir_module)
+        || global_object::may_escape(hir_module);
+    // A global object used as a value reaches `Temporal`, `process.report` and
+    // the rest by a run-time key. That reach is recorded apart from the
+    // `uses_*` flags, which stay static uses, so that
+    // `perry.dynamicCode.exclude` can leave it out.
+    ctx.global_object_escapes |= global_object::may_escape(hir_module);
     ctx.uses_typedarray |= global_object::may_escape(hir_module)
         || [
             "TypedArray",
@@ -834,12 +914,13 @@ fn detect_optional_feature_usage_with_capabilities(
         || hir_debug.contains(r#""perf_hooks""#);
     // The legacy locale-string node also represents ordinary numbers.
     let date_debug = hir_debug.replace("DateToLocaleString(", "ToLocaleString(");
-    ctx.uses_date |= global_object::may_escape(hir_module)
-        || hir_debug.contains(r#""Date""#)
+    let date_named = hir_debug.contains(r#""Date""#)
         || date_debug
             .as_bytes()
             .windows(5)
             .any(|w| &w[..4] == b"Date" && w[4].is_ascii_uppercase());
+    ctx.uses_date_named |= date_named;
+    ctx.uses_date |= global_object::may_escape(hir_module) || date_named;
     ctx.uses_turnloop |= hir_debug.contains(r#""perry/thread""#);
     ctx.uses_thread_codec |= global_object::may_escape(hir_module)
         || [
@@ -865,8 +946,6 @@ fn detect_optional_feature_usage_with_capabilities(
         ctx.uses_global_json = true;
         ctx.uses_global_reflect = true;
         ctx.uses_global_atomics = true;
-        ctx.uses_intl_namespace = true;
-        ctx.uses_url = true;
         ctx.uses_global_url = true;
         ctx.uses_global_text = true;
         ctx.uses_global_websocket = true;
@@ -927,13 +1006,23 @@ fn detect_optional_feature_usage_with_capabilities(
     }) {
         ctx.uses_bigint = true;
     }
-    ctx.uses_diagnostics |= computed.opaque_members
+    if computed.opaque_members
         && (ctx.native_module_imports.contains("process")
             || hir_debug.contains(r#"property: "process""#)
             || hir_debug.contains(r#"NativeModuleRef("process")"#)
-            || hir_debug.contains(r#"module: "process""#));
+            || hir_debug.contains(r#"module: "process""#))
+    {
+        // `process[key]` can name `report`.
+        ctx.reached_by_run_time_key
+            .insert(super::super::dynamic_code::DynamicGroup::Diagnostics);
+    }
     ctx.uses_date_computed_member_keys |= computed.date_members;
-    ctx.uses_temporal |= ctx.uses_date && ctx.uses_date_computed_member_keys;
+    // `Date[key]` can name `toTemporalInstant`. A `Date` reached only through
+    // an escaped global object is the global escape's reach instead.
+    if ctx.uses_date_named && ctx.uses_date_computed_member_keys {
+        ctx.reached_by_run_time_key
+            .insert(super::super::dynamic_code::DynamicGroup::Temporal);
+    }
     ctx.uses_computed_member_keys |= computed.opaque_members;
     ctx.uses_file_handle_capability |= computed.file_handles;
     ctx.uses_bun_file_capability |= computed.bun_files;
@@ -1132,6 +1221,12 @@ fn detect_optional_feature_usage_with_capabilities(
         {
             ctx.uses_temporal = true;
         }
+        // `Reflect.get(globalThis, "Temporal")` names the global by a literal
+        // through an escaped global object: a static use, not run-time reach.
+        // (`Intl` and the URL family already match their quoted names above.)
+        if global_object::may_escape(hir_module) && hir_debug.contains("String(\"Temporal\")") {
+            ctx.uses_temporal = true;
+        }
     }
 
     // #5140 — detect native `EventEmitter` construction. The `EventEmitter`
@@ -1235,7 +1330,8 @@ fn detect_optional_feature_usage_with_capabilities(
     // `normalize` lowers to a node carrying the name as a `property`.
     // `Segmenter` and `DisplayNames` match the quoted name anywhere, so a
     // computed key (`Intl[k]`, `Reflect.get(Intl, "DisplayNames")`) or a
-    // destructured binding selects the install too.
+    // destructured binding selects the install too. `Intl.DisplayNames` also
+    // matches inside a longer string: the text of a `new Function` body.
     {
         if debug_hir_uses_string_normalization(&hir_debug) {
             ctx.uses_string_normalize = true;
@@ -1243,7 +1339,7 @@ fn detect_optional_feature_usage_with_capabilities(
         if hir_debug.contains("\"Segmenter\"") {
             ctx.uses_intl_segmenter = true;
         }
-        if hir_debug.contains("\"DisplayNames\"") {
+        if hir_debug.contains("\"DisplayNames\"") || hir_debug.contains("Intl.DisplayNames") {
             ctx.uses_intl_display_names = true;
         }
         // `Intl.*` namespace surface (~219 KB). Every `Intl.X` access lowers
@@ -1882,6 +1978,8 @@ class C {
             "const { DisplayNames } = Intl; console.log(new DisplayNames(['en'], { type: 'region' }).of('US'));\n",
             // Deliberate over-approximation: the name alone selects the data.
             "console.log('DisplayNames');\n",
+            // The text of a dynamic-code body names it inside a longer string.
+            "const l = process.argv[2]; console.log(new Function('return new Intl.DisplayNames([\"' + l + '\"], { type: \"region\" })')());\n",
         ] {
             assert!(detect_for_source(source).uses_intl_display_names, "{source}");
         }
@@ -1890,6 +1988,10 @@ class C {
         assert!(ctx.uses_intl_segmenter);
         let ctx = detect_for_source("console.log(new Intl.NumberFormat('en').format(1));\n");
         assert!(!ctx.uses_intl_display_names && !ctx.uses_intl_segmenter);
+        let ctx = detect_for_source(
+            "console.log(new Function('a', 'return a + ' + process.argv[2])(1));\n",
+        );
+        assert!(!ctx.uses_intl_display_names);
     }
 
     /// Same corpus for every gate: a class-body-only use of another token-grep
@@ -2031,6 +2133,52 @@ class C {
             );
         }
     }
+    #[test]
+    fn a_literal_global_name_through_an_escaped_global_object_is_a_static_use() {
+        for source in [
+            r#"const g = globalThis; consume(g); console.log(Reflect.get(globalThis, "Temporal"));"#,
+            r#"const g = globalThis; consume(g); console.log(g["Temporal"]);"#,
+        ] {
+            let ctx = detect_for_source(source);
+            assert!(ctx.uses_temporal, "{source}");
+        }
+        for (source, url, intl) in [
+            (
+                r#"consume(globalThis); console.log(Reflect.get(globalThis, "URL"));"#,
+                true,
+                false,
+            ),
+            (
+                r#"consume(globalThis); console.log(Reflect.get(globalThis, "URLSearchParams"));"#,
+                true,
+                false,
+            ),
+            (
+                r#"consume(globalThis); console.log(Reflect.get(globalThis, "Intl"));"#,
+                false,
+                true,
+            ),
+        ] {
+            let ctx = detect_for_source(source);
+            assert_eq!(
+                (ctx.uses_url, ctx.uses_intl_namespace),
+                (url, intl),
+                "{source}"
+            );
+        }
+        // A run-time key stays run-time reach.
+        let ctx = detect_for_source(
+            "consume(globalThis); console.log(Reflect.get(globalThis, process.argv[2]));",
+        );
+        assert!(!ctx.uses_temporal && ctx.global_object_escapes);
+    }
+
+    #[test]
+    fn a_global_object_escape_alone_is_not_a_static_ipc_use() {
+        let ctx = detect_for_source("const host = globalThis; console.log(host[process.argv[2]]);");
+        assert!(ctx.global_object_escapes && !ctx.uses_proc_ipc);
+    }
+
     #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn escaped_globals_keep_json_namespace_available() {
@@ -2041,12 +2189,18 @@ class C {
         ] {
             let ctx = detect_for_source(source);
             assert!(ctx.uses_global_json, "{source}");
+            // The reach the source never names is recorded apart from the
+            // static uses, so `perry.dynamicCode.exclude` can leave it out.
+            assert!(ctx.global_object_escapes, "{source}");
+            // `uses_diagnostics` can still come from a computed member read
+            // next to `process`; that one is a static signal.
+            assert!(!ctx.uses_temporal, "{source}");
+            assert!(!ctx.uses_intl_namespace && !ctx.uses_url, "{source}");
             // Every namespace and web member table is reachable by the key.
             for (on, name) in [
                 (ctx.uses_global_math, "math"),
                 (ctx.uses_global_reflect, "reflect"),
                 (ctx.uses_global_atomics, "atomics"),
-                (ctx.uses_intl_namespace, "intl"),
                 (ctx.uses_global_url, "url"),
                 (ctx.uses_global_text, "text"),
                 (ctx.uses_global_websocket, "websocket"),
@@ -2103,7 +2257,7 @@ class C {
             super::detect_program_optional_feature_usage(&mut ctx);
             assert!(ctx.uses_date);
             assert_eq!(ctx.uses_computed_member_keys, !producer_present);
-            assert_eq!(ctx.uses_temporal, !producer_present);
+            assert_eq!(ctx.temporal_reached(), !producer_present);
             assert_eq!(
                 ctx.native_modules.len(),
                 if producer_present { 2 } else { 1 }
@@ -2181,6 +2335,7 @@ class C {
                 ("uses_child_process", ctx.uses_child_process),
                 ("uses_node_test", ctx.uses_node_test),
                 ("uses_get_builtin_module", ctx.uses_get_builtin_module),
+                ("global_object_escapes", ctx.global_object_escapes),
                 ("uses_upgrade_to_tls", ctx.uses_upgrade_to_tls),
                 ("uses_dns", ctx.uses_dns),
                 ("needs_thread", ctx.needs_thread),

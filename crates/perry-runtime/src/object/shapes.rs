@@ -43,6 +43,18 @@ pub(crate) use layout_registration::{
 #[path = "shapes_spread.rs"]
 mod shapes_spread;
 
+#[path = "shapes_keys.rs"]
+mod shapes_keys;
+pub(crate) use shapes_keys::ShapeKeys;
+#[cfg(test)]
+#[path = "shapes_test_hooks.rs"]
+mod shapes_test_hooks;
+#[cfg(test)]
+pub(crate) use shapes_test_hooks::{
+    shape_is_retired, test_descriptor_for_retained_word, test_record_count,
+    test_region_rows_per_page, test_row_committed, test_worker_seed_len,
+};
+
 #[path = "shapes_class_role.rs"]
 mod shapes_class_role;
 pub(crate) use shapes_class_role::{
@@ -52,6 +64,13 @@ pub(crate) use shapes_class_role::{
 #[path = "shapes_own_data.rs"]
 mod shapes_own_data;
 pub(crate) use shapes_own_data::{own_data_shape, plain_receiver_miss_is_final};
+
+#[path = "shapes_carrier_notes.rs"]
+mod shapes_carrier_notes;
+pub(crate) use shapes_carrier_notes::{
+    note_cache_carrier, note_cache_carrier_record, note_external_carrier_of_word,
+    note_external_shape_carrier, note_full_trace_carrier, release_external_carrier_of_word,
+};
 
 #[path = "shapes_branded_birth.rs"]
 mod shapes_branded_birth;
@@ -1283,6 +1302,19 @@ impl ShapeTable {
         }
     }
 
+    /// R-SEED-IMAGE P1: room for `records` more exact-facts entries, sized by
+    /// the program table before the static seeds publish their records.
+    /// Capacity only.
+    pub(crate) fn reserve_facts(&self, records: usize) {
+        self.inner.borrow_mut().by_facts.reserve(records);
+    }
+
+    /// The exact-facts map's capacity.
+    #[cfg(test)]
+    pub(crate) fn facts_capacity_for_test(&self) -> usize {
+        self.inner.borrow().by_facts.capacity()
+    }
+
     /// Gives the nine function family records their own keys `[length,
     /// name]` (INFO entries: `layout_probe::info_value` answers them from the
     /// closure's info). Once per agent at realm set-up, after the table and
@@ -2001,101 +2033,6 @@ pub(crate) fn shape_descriptor_find_with_rep(
                 )
         })
     })
-}
-
-/// A shape's key list as the mint receives it: the keys array and the
-/// canonical trie node its holder carries (`canonical_keys::NO_NODE` for an
-/// owned list or a holder without one). The node is recorded on a minted
-/// record (`ShapeRecord::keys_node`); it never enters identity, which folds
-/// and compares the array word.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ShapeKeys {
-    arr: *const ArrayHeader,
-    /// The count the node names; a node is recorded only for that count.
-    count: u32,
-    node: u32,
-}
-
-impl ShapeKeys {
-    #[inline]
-    pub(crate) fn arr(self) -> *const ArrayHeader {
-        self.arr
-    }
-
-    /// The trie node of the list of `count` keys of this array, if the holder
-    /// carried that list's node, else `canonical_keys::NO_NODE`.
-    #[inline]
-    pub(crate) fn node_for(self, count: u32) -> u32 {
-        if self.count == count {
-            self.node
-        } else {
-            crate::object::canonical_keys::NO_NODE
-        }
-    }
-
-    /// The trie node of the list of `count` keys of this array (CKI S2): the
-    /// node its holder carried or, for a holder that brought none, the node
-    /// that publishes exactly this list, found from the list's content.
-    /// `NO_NODE` for an owned list. The mint records it, and it is the list's
-    /// word in the exact-facts fold and its family's home, so it must not
-    /// depend on the holder: every spelling of one list answers the same
-    /// node. A carried node is trusted: a holder keeps its array live, and a
-    /// node is freed or rewitnessed only after its array dies
-    /// (`canonical_keys::CanonicalKeys`'s invariant), so the node a live
-    /// holder carries still publishes its list. Debug builds check it.
-    #[inline]
-    pub(crate) fn resolved_node(self, count: u32) -> u32 {
-        let carried = self.node_for(count);
-        if carried != NO_NODE {
-            debug_assert!(
-                crate::object::canonical_keys::node_publishes(self.arr, count, carried),
-                "a live holder carried a node that no longer publishes its list"
-            );
-            return carried;
-        }
-        // SAFETY: a mint's keys array is live with at least `count` slots.
-        unsafe { crate::object::canonical_keys::published_node_of(self.arr, count) }
-    }
-}
-
-impl From<*const ArrayHeader> for ShapeKeys {
-    #[inline]
-    fn from(arr: *const ArrayHeader) -> Self {
-        ShapeKeys {
-            arr,
-            count: u32::MAX,
-            node: crate::object::canonical_keys::NO_NODE,
-        }
-    }
-}
-
-impl From<*mut ArrayHeader> for ShapeKeys {
-    #[inline]
-    fn from(arr: *mut ArrayHeader) -> Self {
-        ShapeKeys::from(arr as *const ArrayHeader)
-    }
-}
-
-impl From<crate::object::canonical_keys::CanonicalKeys> for ShapeKeys {
-    #[inline]
-    fn from(keys: crate::object::canonical_keys::CanonicalKeys) -> Self {
-        ShapeKeys {
-            arr: keys.as_const_ptr(),
-            count: keys.len(),
-            node: keys.node(),
-        }
-    }
-}
-
-impl From<crate::object::ObjectKeys> for ShapeKeys {
-    #[inline]
-    fn from(keys: crate::object::ObjectKeys) -> Self {
-        ShapeKeys {
-            arr: keys.arr(),
-            count: keys.count(),
-            node: keys.node(),
-        }
-    }
 }
 
 /// The twin of an existing shape that differs only in `object_kind` (charter
@@ -2916,12 +2853,14 @@ pub(crate) fn shape_record_of_function_receiver(shape_id: u32) -> Option<ShapeRe
 /// general lookup's band selection. No prototype word or pointer is memoized.
 #[inline(always)]
 pub(crate) fn plain_birth_rep_for_word(shape_id: LayoutWord, field_count: u32) -> Option<u64> {
-    // Unchecked on purpose (it runs on every object-literal birth): the callers'
-    // words come from the carried keyless-birth memo or from published literal
-    // layouts, both of which keep their records alive.
+    // The word is a held one: a memo that a collection may have pruned and
+    // whose row may have been reused for another shape. The row's occupant
+    // must be the one the word names, or the birth would stamp a stale word
+    // that receiver readers trust. The check is one compare of the generation
+    // bits on a record already loaded, and no code at all on 64-bit targets.
     // SAFETY: the directory is this agent's live published ordinary band.
     let record =
-        unsafe { ShapeSlab::ordinary_record_in(ShapeSlab::ordinary_dir_addr(), shape_id) }?;
+        unsafe { ShapeSlab::ordinary_record_checked_in(ShapeSlab::ordinary_dir_addr(), shape_id) }?;
     // A word that names no ordinary row is rejected above; one that names a
     // row must name a live record.
     debug_assert!(
@@ -2943,55 +2882,6 @@ pub(crate) fn layout_record(shape_id: LayoutWord) -> Option<ShapeRecordRef> {
         Some(record) if record.present() => Some(ShapeRecordRef(std::ptr::NonNull::from(record))),
         _ => shape_record_for_word(shape_id),
     }
-}
-
-/// Whether a previously published ShapeId no longer names a live record in
-/// this agent's shape table. ShapeIds are never reused: a retired receiver
-/// cannot compete with a live one in a read cache.
-/// Miss paths only; hit paths validate their existing shape/holder/lane facts.
-#[cfg(test)]
-pub(crate) fn shape_is_retired(shape_id: LayoutWord) -> bool {
-    // A test may retain a scalar after its owner dies. Inspect the identity
-    // directory census; never dereference that retired Region address.
-    let mut found = false;
-    crate::state::state()
-        .shapes
-        .slab()
-        .for_each_handle(|word, _| {
-            found |= word == shape_id;
-        });
-    !found
-}
-
-/// Test-only: a word a test kept after its owner died. Production holders are
-/// carriers (never retired while named), so only tests may ask this question.
-#[cfg(test)]
-pub(crate) fn test_descriptor_for_retained_word(shape_id: LayoutWord) -> Option<ShapeDescriptor> {
-    if shape_is_retired(shape_id) {
-        None
-    } else {
-        shape_descriptor_for_word(shape_id)
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn test_worker_seed_len() -> usize {
-    shapes_worker_seed::worker_shape_seed().test_len()
-}
-#[cfg(test)]
-pub(crate) fn test_row_committed(word: u32) -> bool {
-    crate::state::state()
-        .shapes
-        .slab()
-        .region_row_committed(crate::codegen_abi::LayoutWord(word).row().0 as usize)
-}
-#[cfg(test)]
-pub(crate) fn test_region_rows_per_page() -> usize {
-    crate::state::state().shapes.slab().region_rows_per_page()
-}
-#[cfg(test)]
-pub(crate) fn test_record_count() -> usize {
-    crate::state::state().shapes.slab().len()
 }
 
 /// The field-representation word (`field_rep`) of `shape_id` in this agent,
@@ -3089,71 +2979,6 @@ pub(crate) unsafe fn old_generation_carrier_already_noted(record: Option<ShapeRe
     };
     let record = record.0.as_ptr();
     (*record).has(RECORD_FLAG_OLD_CARRIER) && (*record).has(RECORD_FLAG_OLD_CARRIER_SEEN)
-}
-
-/// Note that a complete full trace visited a receiver carrying this shape.
-/// Unlike the old-generation gate, this answers receiver liveness regardless
-/// of generation and is consumed by post-trace descriptor retirement.
-#[inline]
-pub(crate) unsafe fn note_full_trace_carrier(record: Option<ShapeRecordRef>) {
-    let Some(record) = record else {
-        return;
-    };
-    (*record.0.as_ptr()).set(RECORD_FLAG_CARRIED_SEEN, true);
-}
-
-#[inline]
-pub(crate) unsafe fn note_external_carrier_of_word(id: u32) {
-    // The flag lives on the record: no descriptor is lifted to set it.
-    if let Some(record) =
-        ShapeSlab::agent_record_for_word_present(crate::codegen_abi::LayoutWord(id))
-    {
-        (*record).set(RECORD_FLAG_EXTERNAL_CARRIER, true);
-    }
-}
-
-/// [`note_external_carrier_of_word`] for a descriptor already in hand.
-pub(crate) unsafe fn note_external_shape_carrier(descriptor: Option<ShapeDescriptor>) {
-    let Some(descriptor) = descriptor else {
-        return;
-    };
-    if descriptor.record != 0 {
-        (*(descriptor.record as *mut ShapeRecord)).set(RECORD_FLAG_EXTERNAL_CARRIER, true);
-    }
-}
-
-/// Retain a descriptor while an agent-local optimization cache can reinstall
-/// its ShapeId. Cache tables live with `RuntimeState`; the bit is recomputed
-/// from live table occupancy after every full trace
-/// (`array_tail_transition::recompute_cache_carriers_after_full_trace`), so a
-/// descriptor whose last entry was evicted stops being rooted at the next full
-/// trace — the same cadence as `old_carrier`.
-/// [`note_cache_carrier`] for a live record handle.
-#[inline]
-pub(crate) unsafe fn note_cache_carrier_record(record: ShapeRecordRef) {
-    let ptr = record.0.as_ptr();
-    let newly_armed = !(*ptr).has(RECORD_FLAG_CACHE_CARRIER);
-    // GC_STORE_AUDIT(POINTER_FREE): liveness bookkeeping bit, never a heap reference.
-    (*ptr).set(RECORD_FLAG_CACHE_CARRIER, true);
-    if newly_armed {
-        note_shape_carrier_candidate((*ptr).keys);
-    }
-}
-
-pub(crate) unsafe fn note_cache_carrier(descriptor: Option<ShapeDescriptor>) {
-    let Some(descriptor) = descriptor else {
-        return;
-    };
-    if descriptor.record == 0 {
-        return;
-    }
-    let record = descriptor.record as *mut ShapeRecord;
-    let newly_armed = !(*record).has(RECORD_FLAG_CACHE_CARRIER);
-    // GC_STORE_AUDIT(POINTER_FREE): liveness bookkeeping bit, never a heap reference.
-    (*record).set(RECORD_FLAG_CACHE_CARRIER, true);
-    if newly_armed {
-        note_shape_carrier_candidate(descriptor.keys);
-    }
 }
 
 /// The post-birth publication point for a ShapeId into a receiver's header
@@ -3283,6 +3108,16 @@ unsafe fn stamp_object_shape_id_with_carrier_note_impl(
     // Until something is marked as a prototype this is one relaxed `bool` load.
     if marked {
         crate::object::proto_validity::note_marked_object_shape_stamped(obj as usize);
+    }
+    // An incremental full's mark: the table holds the new shape's keys array
+    // only weakly, and a young receiver emits the edge only when it is traced.
+    // One traced before this stamp, or born marked, never is again, so the
+    // keys array could be swept while the receiver still names it. Log it
+    // like a dropped word so this cycle shades it.
+    if crate::gc::satb_marking()
+        && let Some(record) = shape_record_of_receiver(id.0)
+    {
+        crate::gc::satb_pre_store(record.keys_slot());
     }
     if !crate::arena::pointer_in_nursery(obj as usize) {
         // The header store above made `obj` the carrier of `id`.
@@ -4025,7 +3860,8 @@ thread_local! {
 /// The cache strongly roots `target_keys`, so copying GC rewrites both that
 /// edge and the descriptor named by `target_shape_id` while the stable IDs stay
 /// unchanged. Entries are learned only after the slow path has published the
-/// successor, and ShapeIds are never reused.
+/// successor, and a ShapeId is never reused (a dense row may be, at the next
+/// generation of its word, which a held word's checked read compares).
 #[inline]
 pub(crate) unsafe fn install_cached_object_shape_transition(
     obj: *mut crate::object::ObjectHeader,
@@ -5531,9 +5367,10 @@ pub(crate) fn shape_is_keyless_birth_of(
 /// identity `proto_id`, whose `count` keys are its `count` live inline
 /// slots, generation 0, no tombstones, default attributes and no special
 /// (ConstFn) lane? That is the construction's recorded FINAL shape (the one
-/// its full sequence of transitions reached). ShapeIds are never reused, so a
-/// present record still names the key list it was recorded with. One
-/// directory read; no descriptor copy.
+/// its full sequence of transitions reached). A ShapeId is never reused and
+/// the read is checked against the word's generation, so a present record
+/// still names the key list it was recorded with. One directory read; no
+/// descriptor copy.
 #[inline]
 pub(crate) fn shape_is_filled_birth(
     id: LayoutWord,

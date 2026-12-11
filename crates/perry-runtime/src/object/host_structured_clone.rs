@@ -188,16 +188,12 @@ pub extern "C" fn perry_host_structured_collection_entries_v1(bits: u64) -> u64 
                 }
                 let value = scope.root_nanbox_u64(value);
                 let key = host_owned(key);
-                let pushed = crate::array::js_array_push_f64(
-                    array.get_raw_mut_ptr() as *mut _,
-                    f64::from_bits(key),
-                );
+                let pushed =
+                    array.with_mut_ptr(|a| crate::array::js_array_push_f64(a, f64::from_bits(key)));
                 array.set_raw_mut_ptr(pushed as *mut u8);
                 let value = host_owned(value.get_nanbox_u64());
-                let pushed = crate::array::js_array_push_f64(
-                    array.get_raw_mut_ptr() as *mut _,
-                    f64::from_bits(value),
-                );
+                let pushed = array
+                    .with_mut_ptr(|a| crate::array::js_array_push_f64(a, f64::from_bits(value)));
                 array.set_raw_mut_ptr(pushed as *mut u8);
             }
         } else {
@@ -213,14 +209,12 @@ pub extern "C" fn perry_host_structured_collection_entries_v1(bits: u64) -> u64 
                     continue;
                 }
                 let value = host_owned(value);
-                let pushed = crate::array::js_array_push_f64(
-                    array.get_raw_mut_ptr() as *mut _,
-                    f64::from_bits(value),
-                );
+                let pushed = array
+                    .with_mut_ptr(|a| crate::array::js_array_push_f64(a, f64::from_bits(value)));
                 array.set_raw_mut_ptr(pushed as *mut u8);
             }
         }
-        JSValue::pointer(array.get_raw_mut_ptr() as *const u8).bits()
+        array.with_const_ptr(|a: *const u8| JSValue::pointer(a).bits())
     }
 }
 
@@ -323,6 +317,15 @@ pub extern "C" fn perry_host_structured_error_new_v1(name: u64, message: u64, st
     let name_root = scope.root_nanbox_u64(name);
     let message_root = scope.root_nanbox_u64(message);
     let stack_root = scope.root_nanbox_u64(stack);
+    // The Error stores message and stack as StringHeaders, which an inline
+    // (SSO) string lacks. Materializing one allocates, so it happens in
+    // place, after every input is rooted.
+    for root in [&message_root, &stack_root] {
+        if JSValue::from_bits(root.get_nanbox_u64()).is_short_string() {
+            let header = crate::string::js_string_materialize_to_heap(root.get_nanbox_f64());
+            root.set_nanbox_u64(JSValue::string_ptr(header).bits());
+        }
+    }
     unsafe {
         let name_bytes =
             string_bytes(name_root.get_nanbox_u64()).unwrap_or_else(|| b"Error".to_vec());
@@ -458,28 +461,11 @@ pub extern "C" fn perry_host_structured_value_description_v1(bits: u64) -> u64 {
 /// Callers still reject callables and Proxies before asking.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_host_object_is_structured_ordinary_v1(receiver: u64) -> bool {
-    if receiver >> 48 != 0x7ffd {
-        return false;
-    }
-    let raw = (receiver & 0x0000ffffffffffff) as usize;
-    if !crate::gc::host_owns_payload(raw) {
-        return false;
-    }
-    unsafe {
-        let header =
-            (raw as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-        if ((*header).size as usize)
-            < crate::gc::GC_HEADER_SIZE + std::mem::size_of::<super::ObjectHeader>()
-        {
-            return false;
-        }
-        let object = raw as *const super::ObjectHeader;
-        super::object_is_regular(object)
-            && !super::shapes::object_shape_descriptor(object).is_some_and(|shape| {
-                shape.object_kind == super::shapes::ShapeObjectKind::NativeNamespace
-            })
-            && super::class_registry::class_id_for_decl_prototype_object(raw).is_none()
-    }
+    super::host_objects::host_owned_regular_object(receiver).is_some_and(|object| unsafe {
+        !super::shapes::object_shape_descriptor(object).is_some_and(|shape| {
+            shape.object_kind == super::shapes::ShapeObjectKind::NativeNamespace
+        })
+    })
 }
 
 #[cfg(test)]

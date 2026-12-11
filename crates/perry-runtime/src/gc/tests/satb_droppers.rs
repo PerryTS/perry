@@ -162,12 +162,18 @@ unsafe fn make_weakmap(x: u64) -> usize {
     WEAK_KEY.with(|c| c.set(k));
     let map = crate::weakref::js_weakmap_new();
     let map_bits = ptr_bits(map as usize);
-    let _ = crate::weakref::js_weakmap_set(
-        f64::from_bits(map_bits),
-        f64::from_bits(k),
-        f64::from_bits(x),
-    );
-    map as usize
+    let _ = crate::weakref::js_weakmap_set(f64::from_bits(map_bits), f64::from_bits(k), f64::from_bits(x));
+    // A WeakMap is born young, and the young space is outside the budgeted
+    // full (R-YOUNG-OUT): a young holder is never white, so the fixture makes
+    // the holder old (the other droppers' holders are born old).
+    let map_root = Box::into_raw(Box::new(map_bits));
+    js_gc_register_global_root(map_root as i64);
+    promote_young_space_for_tests();
+    let map = (*map_root & POINTER_MASK) as usize;
+    // Only the chain may reach the holder: empty the promotion root.
+    *map_root = NUMBER;
+    assert!(!crate::arena::pointer_in_nursery(map), "premise: the WeakMap is old");
+    map
 }
 unsafe fn cut_weakmap_delete(h: usize, _x: u64) {
     let k = WEAK_KEY.with(std::cell::Cell::get);
@@ -253,6 +259,9 @@ const DROPPERS: &[Dropper] = &[
 /// (x kept, verifier missing edges) for one dropper.
 fn drop_during_mark(dropper: &'static Dropper, sabotaged: bool) -> (bool, usize) {
     std::thread::spawn(move || unsafe {
+        // Copying nursery: the WeakMap fixture promotes its young-born holder
+        // with minors (`make_weakmap`).
+        let _copying = CopyingNurseryTestGuard::new(1);
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
         let _scan = ConservativeScanDisabledGuard::new();
         reset_global_roots();
@@ -296,7 +305,15 @@ fn drop_during_mark(dropper: &'static Dropper, sabotaged: bool) -> (bool, usize)
         let name = dropper.name;
         assert!(
             window,
-            "{name}: premise: `a` is traced while the holder is still white"
+            "{name}: premise: `a` is traced while the holder is still white \
+             (holder marked {}, y marked {}, phase {:?}, storage young {})",
+            is_marked(holder),
+            is_marked(y as usize),
+            state.phase(),
+            name.starts_with("WeakMap")
+                && crate::arena::pointer_in_nursery(
+                    crate::weakref::storage::owned_storage(holder as *const crate::ObjectHeader) as usize
+                ),
         );
         assert!(!is_marked(x as usize), "{name}: premise: `x` is white");
         assert!(satb_marking());

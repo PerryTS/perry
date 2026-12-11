@@ -50,7 +50,7 @@ pub(crate) use perry_abi::intrinsic_serials::{
 pub(crate) use perry_abi::FunctionProtoKind;
 
 crate::perry_thread_local! {
-    static FUNCTION_PROTOTYPE_SLOT: std::sync::atomic::AtomicI64 =
+    pub(crate) static FUNCTION_PROTOTYPE_SLOT: std::sync::atomic::AtomicI64 =
         const { std::sync::atomic::AtomicI64::new(0) };
 }
 
@@ -59,7 +59,7 @@ crate::perry_thread_local! {
 /// A GC pointer in a static: scanned (kept alive AND rewritten on a move) by
 /// [`scan_function_prototype_roots_mut`], registered from
 /// `object::scan_object_cache_roots_mut`.
-pub(crate) static FUNCTION_PROTOTYPE_PTR: crate::object::RealmAtomicI64 =
+pub(crate) static FUNCTION_PROTOTYPE_PTR: crate::object::RealmAtomicI64<FUNCTION_PROTOTYPE_SLOT> =
     crate::object::RealmAtomicI64::new(&FUNCTION_PROTOTYPE_SLOT);
 
 /// This realm's `%Function.prototype%`, building the realm global (which

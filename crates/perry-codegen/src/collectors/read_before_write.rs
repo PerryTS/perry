@@ -30,7 +30,9 @@
 //!
 //! A closure reads what its body reads when it runs, which for a closure
 //! expression may be any time after its creation, so creating one counts as
-//! a read of every local it captures or reads in its body. A function
+//! a read of every local it captures or reads in its body, except the
+//! locals the closure declares itself: those start fresh at every run, and
+//! the walk of the closure body from its start judges their reads. A function
 //! binding (`function f() {}`, hoisted to the top of the body, or any `Let`
 //! bound once to a closure and never written again) runs only where its
 //! value is used: a direct call `f(..)` runs its body after the arguments,
@@ -57,6 +59,29 @@ use perry_hir::{Expr, Stmt};
 /// `undefined` a `var` starts as). A read is safe only when every path that
 /// reaches it writes the local first.
 pub(crate) fn reads_before_write(stmts: &[Stmt], candidates: &HashSet<u32>) -> HashSet<u32> {
+    let mut bad = body_reads_before_write(stmts, candidates);
+    // A closure's own locals start fresh at every run of its body, so their
+    // reads are judged by a walk of that body from its start (a closure's
+    // creation is no read of them, `closure_reads`).
+    each_expr_deep(stmts, &mut |e| {
+        if let Expr::Closure { body, .. } = e {
+            let mut own = HashSet::new();
+            each_stmt(body, &mut |s| {
+                if let Stmt::Let { id, .. } = s {
+                    if candidates.contains(id) {
+                        own.insert(*id);
+                    }
+                }
+            });
+            if !own.is_empty() {
+                bad.extend(body_reads_before_write(body, &own));
+            }
+        }
+    });
+    bad
+}
+
+fn body_reads_before_write(stmts: &[Stmt], candidates: &HashSet<u32>) -> HashSet<u32> {
     let fns = Fns::collect(stmts, candidates);
     let mut w = Walk {
         c: candidates,
@@ -216,9 +241,27 @@ fn closure_reads(e: &Expr, f: &mut dyn FnMut(Read<'_>)) {
     for id in captures.iter().chain(mutable_captures.iter()) {
         f(Read::Local(*id));
     }
+    // The closure's own bindings, its nested closures' included, are not
+    // read at its creation (`reads_before_write` walks each closure body).
+    let mut own: HashSet<u32> = HashSet::new();
+    let mut note_lets = |stmts: &[Stmt]| {
+        each_stmt(stmts, &mut |s| {
+            if let Stmt::Let { id, .. } = s {
+                own.insert(*id);
+            }
+        })
+    };
+    note_lets(body);
+    each_expr_deep(body, &mut |x| {
+        if let Expr::Closure { body, .. } = x {
+            note_lets(body);
+        }
+    });
     let mut visit = |x: &Expr| {
         if let Expr::LocalGet(id) | Expr::Update { id, .. } = x {
-            f(Read::Local(*id));
+            if !own.contains(id) {
+                f(Read::Local(*id));
+            }
         }
         f(Read::Expr(x));
     };
@@ -1348,5 +1391,41 @@ mod tests {
         assert!(flagged(&body));
         // Control: the same body without those.
         assert!(!flagged(&hoisted(vec![], after)));
+    }
+
+    // ---- a closure's own locals are judged inside its body ----
+
+    #[test]
+    fn a_closure_local_written_before_its_reads_is_not_flagged_at_creation() {
+        // const f = () => { var x = 0; return x; }; (x is the closure's own)
+        let own = vec![
+            let_(X, Some(Expr::Integer(0))),
+            Stmt::Return(Some(get(X)), 0),
+        ];
+        let body = vec![Stmt::Expr(closure(100, vec![], own))];
+        assert!(!flagged(&body));
+    }
+
+    #[test]
+    fn a_closure_local_read_before_its_write_in_the_closure_is_flagged() {
+        // () => { use(x); var x = 0; }
+        let own = vec![Stmt::Expr(get(X)), let_(X, Some(Expr::Integer(0)))];
+        assert!(flagged(&[Stmt::Expr(closure(100, vec![], own))]));
+        // Through a nested closure created before the write.
+        let nested = vec![
+            Stmt::Expr(closure(101, vec![X], vec![Stmt::Return(Some(get(X)), 0)])),
+            let_(X, Some(Expr::Integer(0))),
+        ];
+        assert!(flagged(&[Stmt::Expr(closure(100, vec![], nested))]));
+    }
+
+    #[test]
+    fn an_enclosing_local_is_still_read_at_the_closure_creation() {
+        // () => { var y = x; }; var x = 0;
+        let body = vec![
+            Stmt::Expr(closure(100, vec![X], vec![let_(R, Some(get(X)))])),
+            let_(X, Some(Expr::Integer(0))),
+        ];
+        assert!(flagged(&body));
     }
 }

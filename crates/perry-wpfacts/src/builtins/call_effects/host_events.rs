@@ -266,6 +266,7 @@ impl WorkerSite for SolveWorker<'_> {
                 site,
                 region,
                 fwd_of: None,
+                top_recv: false,
             },
             |_, _, _| {},
         )

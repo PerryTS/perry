@@ -5,6 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
@@ -15,6 +18,7 @@ fn compile(dir: &Path, source: &str, retain_artifacts: bool) -> (PathBuf, String
     std::fs::write(&entry, source).expect("write entry");
 
     let mut cmd = Command::new(perry_bin());
+    cmd.envs(gc_verify::COMPILE_ENV);
     cmd.current_dir(dir)
         .arg("compile")
         .arg(&entry)
@@ -45,9 +49,13 @@ fn run(bin: &Path, dir: &Path, moving_gc: bool) -> Output {
     if moving_gc {
         command
             .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .env("PERRY_GC_VERIFY_EVACUATION", "1");
+            .envs(gc_verify::RUN_ENV);
     }
-    command.output().expect("run compiled binary")
+    let out = command.output().expect("run compiled binary");
+    if moving_gc {
+        gc_verify::assert_output_verified(&out, "moving gc");
+    }
+    out
 }
 
 fn assert_success(output: &Output) {
@@ -72,6 +80,18 @@ fn function_ir<'a>(ir: &'a str, function_fragment: &str) -> &'a str {
         .find("\n}\n")
         .unwrap_or_else(|| panic!("unterminated definition for `{function_fragment}`"));
     &tail[..end + 2]
+}
+
+/// The body that runs `name`: its typed `$sig` clone when the function has
+/// one (P2 typed functions, d08e52eaa8: the plain symbol is then only the
+/// boxed entry calling it), else the function itself.
+fn body_ir<'a>(ir: &'a str, name: &str) -> &'a str {
+    let typed = format!("__{name}$sig(");
+    if ir.contains(&typed) {
+        function_ir(ir, &typed)
+    } else {
+        function_ir(ir, &format!("__{name}("))
+    }
 }
 
 fn named_blocks(function: &str, prefixes: &[&str]) -> String {
@@ -130,7 +150,7 @@ console.log(checksum);
         .map(PathBuf::from)
         .unwrap_or_else(|| panic!("PERRY_LLVM_KEEP_IR did not report an IR path\n{stderr}"));
     let ir = std::fs::read_to_string(&ll_path).expect("read kept LLVM IR");
-    let read_only = function_ir(&ir, "__scan(");
+    let read_only = body_ir(&ir, "scan");
     assert_eq!(
         read_only
             .matches("call i64 @js_packed_arraylike_loop_guard_live(")
@@ -217,7 +237,7 @@ console.log(xorU32(values, 8));
         .map(PathBuf::from)
         .unwrap_or_else(|| panic!("PERRY_LLVM_KEEP_IR did not report an IR path\n{stderr}"));
     let ir = std::fs::read_to_string(&ll_path).expect("read kept LLVM IR");
-    let xor = function_ir(&ir, "__xorU32(");
+    let xor = body_ir(&ir, "xorU32");
     assert!(
         !xor.contains("js_packed_arraylike_loop_guard"),
         "a statically known TypedArray must not enter Array loop versioning\n{xor}"

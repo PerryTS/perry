@@ -97,6 +97,7 @@ use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, ModuleInitKind, Param, Stmt};
 
 mod array_birth;
+mod derived_pointers;
 mod harness_self_tests;
 mod ic_fast_split;
 mod inline_birth;
@@ -158,6 +159,7 @@ pub(crate) fn ir_opts(target: &str, is_entry: bool) -> CompileOptions {
         imported_func_has_rest: std::collections::HashSet::new(),
         imported_func_synthetic_arguments: std::collections::HashSet::new(),
         imported_func_rest_and_arguments: std::collections::HashSet::new(),
+        imported_func_receivers: std::collections::HashMap::new(),
         imported_func_return_types: std::collections::HashMap::new(),
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
@@ -186,6 +188,7 @@ pub(crate) fn ir_opts(target: &str, is_entry: bool) -> CompileOptions {
         module_deferred_init_deps: Vec::new(),
         module_deferred_readiness: Vec::new(),
         program_has_tla: false,
+        program_may_register_loader_hooks: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -211,6 +214,7 @@ fn bare_module(name: &str) -> Module {
         imports: Vec::new(),
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        imported_globals: Vec::new(),
         exports: Vec::new(),
         classes: Vec::new(),
         interfaces: Vec::new(),

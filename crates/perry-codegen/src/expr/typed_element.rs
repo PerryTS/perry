@@ -1,8 +1,22 @@
-//! Typed-array element access selected by the DECLARED element kind.
+//! Typed-array element access selected by a PROVEN or DECLARED element kind.
 //!
-//! A receiver whose declared type is a typed array (today: a class-field read
-//! `o.f` with `f: Int32Array`) selects this lowering. The declaration only
-//! selects it; the value's own header proves it, in O(1), at every access:
+//! R-TA-KIND: the whole-program facts select this lowering where they prove
+//! the receiver's kind (`selected_kind`): a field read `o.f` the facts prove a
+//! stable typed array (F6, `wpfacts_access::ta_field_kind`), or a binding
+//! read whose every value is one non-escaping intrinsic owner
+//! (`indexed_owners`) and that no declaration-selected tier takes. Then the
+//! owner tests below are not emitted; the bounds test always is.
+//!
+//! R-TA-SITE: the facts prove the kind per element site (`site_kind`, wpfacts
+//! `ta_elements`): every receiver value of the site, at every copy, is an
+//! owner birth `new K(n)` of one kind, never null or undefined. Any receiver
+//! expression (a field read, a reassigned or nullable binding) then takes
+//! the arm with no owner test; the bounds test always runs, and reads the
+//! cell's live length at each access (a detached owner has length 0).
+//!
+//! Otherwise a receiver whose declared type is a typed array (a class-field
+//! read `o.f` with `f: Int32Array`) selects it. The declaration only selects
+//! it; the value's own header proves it, in O(1), at every access:
 //!
 //! 1. the value is a heap pointer (the shared receiver range test of
 //!    `receiver_range`, as the class-field guard uses);
@@ -103,6 +117,65 @@ pub(crate) fn declared_kind(ctx: &FnCtx<'_>, object: &Expr) -> Option<u8> {
     type_kind(&ty)
 }
 
+/// R-TA-SITE: the owner kind the facts prove for every receiver value of
+/// element site `element_offset` (wpfacts `ta_elements`; never a BigInt
+/// kind). Offset 0 names no site.
+pub(crate) fn site_kind(ctx: &FnCtx<'_>, element_offset: u32) -> Option<u8> {
+    if element_offset == 0
+        || ctx.disable_buffer_fast_path
+        || ctx.wpfacts_off
+        || super::typed_feedback_emission_enabled()
+    {
+        return None;
+    }
+    let kind = *ctx.wpfacts.ta_elements.get(&element_offset)?;
+    (!is_bigint(kind)).then_some(kind)
+}
+
+/// The kind selecting this lowering and whether the facts prove it (no owner
+/// tests). A fact selects first; a declaration keeps its owner tests unless
+/// the fact agrees.
+fn selected_kind(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> Option<(u8, bool)> {
+    if ctx.disable_buffer_fast_path {
+        return None;
+    }
+    match object {
+        Expr::PropertyGet { .. } => {
+            if let Some(kind) = site_kind(ctx, element_offset) {
+                return Some((kind, true));
+            }
+            if let Some(kind) = super::wpfacts_access::ta_field_kind(ctx, object) {
+                return Some((kind, true));
+            }
+            declared_kind(ctx, object).map(|kind| (kind, false))
+        }
+        // A binding read: only where no declaration-selected tier owns the
+        // receiver (`ta_element_read` with its loop proofs, tracked views).
+        // A binding the declaration names but that tier refuses (reassigned,
+        // nullable) takes the site's fact.
+        Expr::LocalGet(id) => {
+            if ctx.wpfacts_off || super::ta_element_read::receiver_kind(ctx, object).is_some() {
+                return None;
+            }
+            // A proven owner needs no view tracking: the arm reads the cell's
+            // live length and storage at each access.
+            if let Some(kind) = site_kind(ctx, element_offset) {
+                return Some((kind, true));
+            }
+            if ctx.receiver_descriptors.contains_buffer_view(id)
+                || ctx.local_type_hint(id).and_then(type_kind).is_some()
+                || ctx.module_global_proven_types.contains_key(id)
+            {
+                return None;
+            }
+            let kind = ctx.wpfacts.indexed_owners.get(id)?.kind;
+            // The BigInt kinds have only the runtime exit here: no gain.
+            (!is_bigint(kind)).then_some((kind, true))
+        }
+        _ => site_kind(ctx, element_offset).map(|kind| (kind, true)),
+    }
+}
+
 fn key_is_element_candidate(ctx: &FnCtx<'_>, index: &Expr) -> bool {
     !matches!(
         index,
@@ -116,16 +189,16 @@ pub(crate) fn try_lower_read(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     index: &Expr,
+    element_offset: u32,
     number_context: bool,
 ) -> Result<Option<String>> {
-    let Some(kind) = declared_kind(ctx, object) else {
+    let Some((kind, proven)) = selected_kind(ctx, object, element_offset) else {
         return Ok(None);
     };
     if !key_is_element_candidate(ctx, index) {
         return Ok(None);
     }
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
-    let proven = super::wpfacts_access::ta_field_kind(ctx, object) == Some(kind);
     crate::rooting::with_operands_rooted(ctx, &[object, index], |ctx, values| {
         let value = emit_read(
             ctx,
@@ -146,10 +219,7 @@ pub(crate) fn try_lower_read(
             None,
             false,
             false,
-            vec![
-                format!("kind={kind}"),
-                "proof=owner_brand_header".to_string(),
-            ],
+            vec![format!("kind={kind}"), proof_note(proven).to_string()],
         );
         Ok(Some(value))
     })
@@ -161,16 +231,16 @@ pub(crate) fn try_lower_store(
     object: &Expr,
     index: &Expr,
     value: &Expr,
+    element_offset: u32,
     strict: bool,
 ) -> Result<Option<String>> {
-    let Some(kind) = declared_kind(ctx, object) else {
+    let Some((kind, proven)) = selected_kind(ctx, object, element_offset) else {
         return Ok(None);
     };
     if !key_is_element_candidate(ctx, index) {
         return Ok(None);
     }
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
-    let proven = super::wpfacts_access::ta_field_kind(ctx, object) == Some(kind);
     crate::rooting::with_operands_rooted_across(
         ctx,
         &[object, index],
@@ -200,14 +270,19 @@ pub(crate) fn try_lower_store(
                 None,
                 false,
                 false,
-                vec![
-                    format!("kind={kind}"),
-                    "proof=owner_brand_header".to_string(),
-                ],
+                vec![format!("kind={kind}"), proof_note(proven).to_string()],
             );
             Ok(Some(stored))
         },
     )
+}
+
+fn proof_note(proven: bool) -> &'static str {
+    if proven {
+        "proof=facts_owner_kind"
+    } else {
+        "proof=owner_brand_header"
+    }
 }
 
 /// Steps 1 and 2 of the module docs. Leaves the current block on the passing
@@ -449,19 +524,18 @@ fn emit_store(
         } else {
             crate::codegen::emit_plain_number_bits_test(blk, &bits)
         };
-        let mut ok = blk.and(I1, &ok, &number);
+        let ok = blk.and(I1, &ok, &number);
         let mut clamped = None;
         if kind == KIND_UINT8_CLAMPED {
-            // ToUint8Clamp is the identity on integers 0..=255; rounding and
-            // clamping stay on the runtime exit.
-            let converted = blk.fptosi(DOUBLE, value, I32);
-            let int = blk.freeze(I32, &converted);
-            let back = blk.sitofp(I32, &int, DOUBLE);
-            let exact = blk.fcmp("oeq", &back, value);
-            let byte = blk.icmp_ult(I32, &int, "256");
-            let fits = blk.and(I1, &exact, &byte);
-            ok = blk.and(I1, &ok, &fits);
-            clamped = Some(int);
+            // ToUint8Clamp (7.1.12) of a Number: NaN, -0 and anything not
+            // above +0 give 0, anything at or above 255 gives 255, the rest
+            // rounds half to even.
+            let above = blk.fcmp("ogt", value, "0.0");
+            let low = blk.select(I1, &above, DOUBLE, value, "0.0");
+            let below = blk.fcmp("olt", &low, "255.0");
+            let clamp = blk.select(I1, &below, DOUBLE, &low, "255.0");
+            let even = blk.call(DOUBLE, "llvm.roundeven.f64", &[(DOUBLE, &clamp)]);
+            clamped = Some(blk.fptosi(DOUBLE, &even, I32));
         }
         blk.cond_br(&ok, &store_l, &slow_l);
         ctx.current_block = store;

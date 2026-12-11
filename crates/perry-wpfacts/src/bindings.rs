@@ -25,14 +25,15 @@ pub fn instance_nodes_enabled() -> bool {
 /// layer: it holds every caller's arguments and every call's result, and
 /// runs every read rule, so it alone is the binding, with one exception. A
 /// literal the body bears per instance (`Summary::births`) is one token per
-/// instance, and only the instance's copy holds it; the shared node keeps
-/// the literal's template token, which no effect of a callee ever reaches
-/// (a push through a parameter grows the instance's token). In a body with
-/// such births a fact of a binding (a local, a `this`, a site operand) is
-/// therefore a fact of its shared node AND of every instance copy: every
-/// per-binding fact reads its nodes from `of`, so none can read the shared
-/// node alone. The copies of a body without births add nothing the shared
-/// node lacks, and their intervals are coarser (an instance's loop counter
+/// instance, held by the instance's copy; the shared node holds the
+/// literal's template token, whose state is its birth state (a push through
+/// a parameter grows the instance's token), and, by rule R-OBS-BIRTH
+/// (`summary/fill.rs`), every instance's token too. The shared node alone is
+/// therefore sound; in a body with such births a fact of a binding (a local,
+/// a `this`, a site operand) is still a fact of its shared node AND of every
+/// instance copy, for precision: an instance copy holds its own token
+/// without the template beside it. The copies of a body without births add
+/// nothing the shared node lacks, and their intervals are coarser (an instance's loop counter
 /// widens past the bound the shared body's narrowing keeps), so they are
 /// left out. A binding has a copy only if its slot survives
 /// `summary::compress`, which keeps the slot of every node in
@@ -69,8 +70,9 @@ pub(crate) fn binding_reads(g: &Gen) -> FxHashSet<NodeId> {
 }
 
 impl<'m> BindingNodes<'m> {
-    /// With `Model::instance_nodes` off (the switch, or the negative
-    /// control `instlit`) a binding is its shared node.
+    /// With `Model::instance_nodes` off (the switch, or the sabotage
+    /// `instlit`) a binding is its shared node: sound under R-OBS-BIRTH,
+    /// coarser where an instance copy holds its token alone.
     pub(crate) fn new(m: &'m Model) -> Self {
         BindingNodes {
             reads: &m.binding_reads,
@@ -608,9 +610,73 @@ fn const_length(m: &Model, nodes: &[NodeId]) -> Option<i64> {
     len
 }
 
+/// `PERRY_FACTS_WHY_INDEXED=1`: the [`sealed_owner`] condition token `t`
+/// fails, for the stderr diagnostic only.
+fn owner_refusal(m: &Model, t: u32) -> String {
+    let TokKind::Obj(tm, _) = m.toks[t as usize] else {
+        return "not an object token".into();
+    };
+    if let Some((k, r)) = m.hard.get(&t) {
+        return format!("hard {} {}", k.code(), m.reasons[*r as usize]);
+    }
+    if let Some(r) = m.escaped.get(&t) {
+        return format!("escaped {}", m.reasons[*r as usize]);
+    }
+    if let Some(n) = m.ta_birth_input.get(&tm) {
+        let src = &m.nodes[*n as usize];
+        if src.prim != crate::model::prim::NUM
+            || src
+                .pts
+                .to_sorted()
+                .into_iter()
+                .any(|v| v == TOP || !m.beside_values(v))
+        {
+            return format!("birth length not a Number (prim {:#x})", src.prim);
+        }
+    } else if !m.ta_min_len.contains_key(&tm) {
+        return "no birth length".into();
+    }
+    if m.tmpls.get(tm as usize).is_some_and(|t| t.named_writes) {
+        return "named writes".into();
+    }
+    if owner_metadata_written(m, tm) {
+        let sites: Vec<String> = m.any_writers.get(&tm).map_or_else(Vec::new, |w| {
+            w.ctor
+                .iter()
+                .chain(w.post.iter().map(|(s, _)| s))
+                .map(|s| {
+                    let k = m.stores[*s as usize].key_value.map(|n| {
+                        let n = &m.nodes[n as usize];
+                        format!("prim={:#x} top={}", n.prim, n.pts.contains_tok(TOP))
+                    });
+                    format!("store#{s} key={k:?}")
+                })
+                .collect()
+        });
+        return format!("any-key writers {sites:?}");
+    }
+    match m.ta_elem.get(&tm) {
+        None => "no element kind".into(),
+        Some(_) => "sealed".into(),
+    }
+}
+
 fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
     let m = &g.m;
     if nodes.iter().any(|&n| m.nodes[n as usize].prim != 0) {
+        if crate::derive::why_indexed() {
+            for t in tokens_of(m, nodes) {
+                if t != TOP
+                    && matches!(m.toks[t as usize], TokKind::Obj(tm, _) if m.ta_elem.contains_key(&tm))
+                {
+                    let prims: Vec<_> = nodes.iter().map(|&n| m.nodes[n as usize].prim).collect();
+                    eprintln!(
+                        "WHY_INDEXED owner {} binding holds primitives {prims:x?}",
+                        m.tok_name(t)
+                    );
+                }
+            }
+        }
         return None;
     }
     let mut out: Option<IndexedOwner> = None;
@@ -618,7 +684,18 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
         if t != TOP && m.beside_values(t) {
             continue;
         }
-        let (tm, kind) = sealed_owner(m, t)?;
+        let Some((tm, kind)) = sealed_owner(m, t) else {
+            if crate::derive::why_indexed()
+                && matches!(m.toks[t as usize], TokKind::Obj(tm, _) if m.ta_elem.contains_key(&tm))
+            {
+                eprintln!(
+                    "WHY_INDEXED owner {} {}",
+                    m.tok_name(t),
+                    owner_refusal(m, t)
+                );
+            }
+            return None;
+        };
         let len = *m.ta_min_len.get(&tm).unwrap_or(&0);
         let exact_len = m.ta_exact_len.get(&tm).copied();
         let d = m.tmpls[tm as usize].display.clone();
@@ -652,6 +729,9 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
 /// both sorted by id.
 #[derive(Clone, Debug, Default)]
 pub struct ModuleBindings {
+    /// The module's import names that are one `const` of another module, each
+    /// with the local id its facts are under (`imported_consts`).
+    pub imported_consts: Vec<crate::ImportedConst>,
     pub locals: Vec<(u32, BindingFacts)>,
     pub this_of: Vec<(u32, BindingFacts)>,
     /// TRUNC-ONLY locals (`trunc_locals`), sorted: the driver makes each of
@@ -735,6 +815,10 @@ pub struct ModuleBindings {
     /// Sorted.
     pub method_sites: Vec<(perry_hir::folded_call::Site, String, u16)>,
     pub quiet_elements: Vec<u32>,
+    /// Typed-array element sites (`ta_elements`, R-TA-SITE): by
+    /// `element_offset`, the one owner kind every receiver value has at
+    /// every copy. Sorted.
+    pub ta_elements: Vec<(u32, u8)>,
     pub primitive_reads: Vec<(u32, String)>,
     pub primitive_elements: Vec<u32>,
     /// Index stores by `element_offset` whose key the facts took to be at

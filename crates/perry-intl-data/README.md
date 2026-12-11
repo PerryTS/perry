@@ -2,13 +2,14 @@
 
 This workspace crate supplies read-only locale data for the optional Intl runtime features.
 The crate has no default features. The runtime's intl-collation feature selects collation,
-intl-display-names selects display-names (the display-name and date-field tables and the parent
-locales), and intl-full-data selects full, which implies display-names. Collation and full do
-not require each other.
+intl-display-names selects display-names (the display-name and date-field tables), intl-datetime
+selects intervals (the date-time interval patterns), either of them carries the parent locales,
+and intl-full-data selects full, which implies display-names. Collation and full do not require
+each other.
 
 | Directory | Source | Representation |
 | --- | --- | --- |
-| cldr | Unicode CLDR JSON 48.0.0, including numbers, units, dates, locale names and parent locales | Sorted UTF-8 rows with little-endian 32-bit offsets. Lookups follow the CLDR parent chain. |
+| cldr | Unicode CLDR JSON 48.0.0, including numbers, units, dates, date-time intervals, locale names and parent locales | Sorted UTF-8 rows with little-endian 32-bit offsets. Lookups follow the CLDR parent chain. |
 | cldr/supported_values.txt | Intl.supportedValuesOf from Electron 44 with ICU 78.2 and CLDR 48 | One row per property |
 | dictionaries | Chromium's ICU 78.2 break dictionaries, including its CJK additions | Sorted UTF-8 words, offsets and CJK costs. Each source's notices accompany its data. |
 | src/search_data | ICU4X datagen 2.3.0, CLDR 48.2.1, ICU export release-78.1rc | Four baked search collation markers. ICU4X supplies standard collation and normalization from its compiled data. |
@@ -22,6 +23,8 @@ From this directory, regenerate the CLDR text, supported values, word lists and 
     python3 tools/gen_intl_cldr_data.py /path/to/cldr-json
     python3 tools/gen_intl_supported_values.py /path/to/electron-lines.txt
     python3 tools/index_tables.py /path/to/icu/source/data/brkitr/dictionaries
+
+(`index_tables.py` without an argument indexes only the CLDR tables.)
 
 The CLDR generator expects the full JSON packages. The supported-values generator reads the
 output of Feather's tools/semantics-libs/repro-intl-full.js run in Electron 44. The indexer

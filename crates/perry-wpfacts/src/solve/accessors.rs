@@ -188,7 +188,8 @@ impl Model {
                 ));
                 self.cons(src, Cons::TopSink { reason });
                 let v = self.node_l("realm-setter-undeclared");
-                self.add_top(v, |_| {
+                let bound = crate::family_reach::tok_bound(self, holder);
+                self.add_top_bounded(v, bound, |_| {
                     format!("store through realm accessor {what}: setter effects undeclared")
                 });
                 let n = self.node_l("realm-setter-this");
@@ -446,6 +447,7 @@ impl Model {
                         site: 0,
                         region,
                         fwd_of: None,
+                        top_recv: false,
                     });
                     self.why_mint(call, None, u32::MAX);
                     self.rel(|| format!("accessorcall {call} {holder} {f} {}", setter as u8));
@@ -491,6 +493,7 @@ impl Model {
             site: 0,
             region: if setter { g.rs } else { g.rg },
             fwd_of: None,
+            top_recv: false,
         });
         self.why_mint(call, None, u32::MAX);
         self.rel(|| format!("accessorcall {call} {holder} {f} {}", setter as u8));

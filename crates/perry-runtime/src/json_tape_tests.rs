@@ -905,3 +905,58 @@ fn json_tape_depth_capture_refuses_budget_and_resets_after_failure() {
         Some(2)
     );
 }
+
+/// The array notes codegen calls as GC leaves (`js_array_note_numeric_write`,
+/// `js_array_live_head`) skip a lazy JSON array instead of materializing it.
+/// That loses nothing because a lazy array never carries the raw-f64 kind
+/// bits the note maintains: it is born without them, every setter admits
+/// only `GC_TYPE_ARRAY` (`array_gc_header`), and the flip to an Array keeps
+/// none of them (`ARRAY_FLIP_KEPT_RESERVED`): the Array's kind comes from the
+/// slots the materializer writes, never from the lazy header.
+#[test]
+fn lazy_array_carries_no_raw_f64_bits_and_the_leaf_array_notes_never_materialize_it() {
+    unsafe extern "C" {
+        fn js_array_live_head(arr: i64) -> i64;
+    }
+    let raw_bits = crate::gc::GC_ARRAY_RAW_F64_LAYOUT | crate::gc::GC_ARRAY_RAW_F64_HOLES;
+    assert_eq!(crate::gc::ARRAY_FLIP_KEPT_RESERVED & raw_bits, 0);
+
+    let header_of = |p: usize| unsafe {
+        crate::value::addr_class::try_read_gc_header(p).expect("a live array carries a GcHeader")
+    };
+    for (input, numeric) in [(&br#"[1,2.5,3]"#[..], true), (&br#"[1,"a",3]"#[..], false)] {
+        let text = crate::string::js_string_from_bytes(input.as_ptr(), input.len() as u32);
+        let lazy = with_built_tape(input, |tape| unsafe {
+            alloc_lazy_array(tape, 0, count_array_length(tape, 0), text)
+        })
+        .expect("valid JSON should build a tape");
+        let header = header_of(lazy as usize);
+        assert_eq!(header.obj_type, crate::gc::GC_TYPE_LAZY_ARRAY);
+        assert_eq!(header._reserved & raw_bits, 0, "born without raw-f64 bits");
+
+        let before = reparse_materializations();
+        crate::array::js_array_note_numeric_write(
+            lazy as *mut crate::array::ArrayHeader,
+            crate::value::TAG_UNDEFINED,
+        );
+        assert_eq!(unsafe { js_array_live_head(lazy as i64) }, 0);
+        assert!(
+            unsafe { is_lazy_array(lazy) },
+            "the notes must not materialize"
+        );
+        assert_eq!(reparse_materializations(), before);
+        assert_eq!(header._reserved & raw_bits, 0);
+
+        // The Array's kind is derived from the slots it holds.
+        let arr = unsafe { force_materialize_lazy(lazy) };
+        let header = header_of(arr as usize);
+        assert_eq!(header.obj_type, crate::gc::GC_TYPE_ARRAY);
+        assert_eq!(
+            header._reserved & crate::gc::GC_ARRAY_RAW_F64_LAYOUT != 0,
+            numeric,
+            "{}",
+            String::from_utf8_lossy(input)
+        );
+        assert_eq!(unsafe { js_array_live_head(arr as i64) }, arr as i64);
+    }
+}

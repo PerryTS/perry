@@ -228,3 +228,47 @@ fn transition_cache_lookup_rejects_grown_shared_target() {
         };
     });
 }
+
+/// A growth must not read through a pointer-namespace edge's WEAK key: until a
+/// scan or prune reaches the slot, the key may name a string a collection moved
+/// or freed (fs_stream_registry's moving-GC tests left such a key and the
+/// re-file hashed its bytes: SIGSEGV). The edge is dropped instead; content
+/// edges, whose slot hash is the key id, are re-filed.
+#[test]
+fn transition_cache_growth_never_reads_a_weak_pointer_key() {
+    let cache = &crate::state::state().object_hot.transition_cache;
+    let start_bits = cache.bits();
+    let keys = crate::array::js_array_alloc(4) as usize;
+    // An unmapped address stands in for a stale key: reading it faults.
+    const STALE_KEY: usize = 0x1000;
+    crate::object::test_seed_transition_cache_entry(LayoutWord(7), STALE_KEY, keys);
+    let held = |key_id: u64| {
+        with_transition_cache(|t| unsafe {
+            (0..cache.live_len()).any(|i| (*t)[i].next_keys != 0 && (*t)[i].key_id == key_id)
+        })
+    };
+    assert!(held(STALE_KEY as u64), "the seeded edge is in the cache");
+    // Six-byte keys take the content namespace: their id is their bytes.
+    let mut content_ids = Vec::new();
+    for i in 0..(cache.live_len() as u32) {
+        let name = format!("k{i:05}");
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        content_ids.push(transition_key_id(key).0);
+        transition_cache_insert(
+            std::ptr::null(),
+            LayoutWord(1000 + i),
+            key,
+            keys,
+            TRANSITION_CACHE_EAGER_SHARE_MAX_SLOT,
+            LayoutWord(0),
+        );
+    }
+    assert!(cache.bits() > start_bits, "the inserts grew the cache");
+    assert!(!held(STALE_KEY as u64), "a growth drops a pointer-namespace edge");
+    let kept = content_ids.iter().filter(|&&id| held(id)).count();
+    assert!(
+        kept * 2 > content_ids.len(),
+        "content edges are re-filed across the growth ({kept} of {})",
+        content_ids.len()
+    );
+}

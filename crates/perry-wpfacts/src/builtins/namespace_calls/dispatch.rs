@@ -36,6 +36,7 @@ fn call_throws(ns: BuiltinNs) -> bool {
             | BuiltinNs::Set
             | BuiltinNs::WeakMap
             | BuiltinNs::WeakSet
+            | BuiltinNs::Iterator
             | BuiltinNs::Promise
     )
 }

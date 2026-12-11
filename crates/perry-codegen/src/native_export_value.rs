@@ -9,6 +9,9 @@ pub(crate) enum PreparedExport {
     Callable {
         symbol: String,
         observe: &'static str,
+        /// The provider hook the export's body dispatches through, called
+        /// before the value is read (`provider_install`).
+        install: Option<&'static str>,
     },
     SubmoduleMember {
         install: &'static str,
@@ -26,7 +29,16 @@ pub(crate) enum PreparedExport {
 impl PreparedExport {
     pub(crate) fn emit(self, block: &mut LlBlock) -> String {
         match self {
-            Self::Callable { symbol, observe } => block.call(DOUBLE, &symbol, &[(I32, observe)]),
+            Self::Callable {
+                symbol,
+                observe,
+                install,
+            } => {
+                if let Some(install) = install {
+                    block.call_void(install, &[]);
+                }
+                block.call(DOUBLE, &symbol, &[(I32, observe)])
+            }
             Self::SubmoduleMember {
                 install,
                 source,
@@ -54,6 +66,18 @@ impl PreparedExport {
         }
     }
 }
+/// An export whose body is implemented by a provider crate, not the runtime:
+/// the runtime body dispatches through a pointer only that provider's hook
+/// registers. Bun's `listen`/`connect` live in perry-ext-net
+/// (`js_bun_tcp_nm_install` registers them; calling it also links that
+/// provider). Every other callable export's body is the runtime's own.
+fn provider_install(module: &str, export: &str) -> Option<&'static str> {
+    match (module, export) {
+        ("bun", "listen" | "connect") => Some("js_bun_tcp_nm_install"),
+        _ => None,
+    }
+}
+
 pub(crate) fn prepare(
     strings: &mut StringPool,
     source: &str,
@@ -79,6 +103,7 @@ pub(crate) fn prepare(
             return Some(PreparedExport::Callable {
                 symbol: symbol.to_string(),
                 observe: if observe_writes { "1" } else { "0" },
+                install: None,
             });
         }
     }
@@ -94,6 +119,7 @@ pub(crate) fn prepare(
         return Some(PreparedExport::Callable {
             symbol,
             observe: if observe_writes { "1" } else { "0" },
+            install: provider_install(callable_source, export),
         });
     }
     let subpath = if export == "default" {
@@ -115,6 +141,7 @@ pub(crate) fn prepare(
         return Some(PreparedExport::Callable {
             symbol: perry_dispatch::native_callable_exports::constant_value_symbol(source, export),
             observe: if observe_writes { "1" } else { "0" },
+            install: None,
         });
     }
     let key = submodule?;

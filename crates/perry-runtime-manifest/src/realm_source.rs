@@ -729,6 +729,7 @@ fn declarations_with_receivers(
                     let text = info::text(expression);
                     if let Some(constant) = text
                         .strip_prefix("module_set_value(")
+                        .or_else(|| text.strip_prefix("allowed_flags_set("))
                         .and_then(|rest| rest.strip_suffix(')'))
                     {
                         let owner = (0..index)

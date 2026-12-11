@@ -259,7 +259,7 @@ impl GcEffects {
     /// safepoint-only contract those helpers may collect synchronously at
     /// their allocation site, so every caller frame on the stack still needs a
     /// statepoint at the edge that reached them.
-    fn external_callee_cannot_collect(&self, name: &str) -> bool {
+    pub(crate) fn external_callee_cannot_collect(&self, name: &str) -> bool {
         name.starts_with("llvm.")
             || match self.classify_direct_callee(name) {
                 GcCallEffect::CannotCollect => true,

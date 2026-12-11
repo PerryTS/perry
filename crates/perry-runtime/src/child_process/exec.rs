@@ -15,13 +15,13 @@ use crate::object::ObjectHeader;
 use crate::string::StringHeader;
 use crate::value::JSValue;
 
+// `execSync(command, options)`: rule R-SPAWN (reactor.rs); options are arg 1.
+crate::realm_decl! { "node:child_process.execSync", effects = { coerce(arg(0), ToPrimitive); coerce(arg(0), ShallowInspect); reads(values(arg(1))); coerce(values(arg(1)), ShallowInspect); path(field(arg(1), cwd)); coerce(field(arg(1), env), OwnKeys); coerce(values(field(arg(1), env)), ToPrimitive); coerce(values(proto(field(arg(1), env))), ToPrimitive); stores(prim(str) -> field(field(arg(1), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(1), env), NODE_OPTIONS)); reads(field(elems(field(arg(1), stdio)), fd), field(elems(field(arg(1), stdio)), _handle)); reads(field(field(arg(1), signal), aborted), field(field(arg(1), signal), reason)); calls(field(field(arg(1), signal), addEventListener), this = field(arg(1), signal), args = [prim(str), unknown, fresh(Object.prototype)]); throws(fresh(TypeError.prototype) | fresh(RangeError.prototype) | unknown); stores(fresh); returns(prim(str) | fresh(Buffer.prototype) | prim(null)) } }
 /// `child_process.execSync(command[, options])` — run through the shell and
 /// return stdout (a Buffer by default, a string with an `encoding` option).
 /// On a non-zero exit (or spawn failure) Node throws an Error carrying
 /// `status`/`signal`/`pid`/`output`/`stdout`/`stderr`/`cmd`, so this diverges
 /// via `js_throw` rather than returning. Returns a NaN-boxed value. #1937/#1938.
-// `execSync(command, options)`: rule R-SPAWN (reactor.rs); options are arg 1.
-crate::realm_decl! { "node:child_process.execSync", effects = { coerce(arg(0), ToPrimitive); coerce(arg(0), ShallowInspect); reads(values(arg(1))); coerce(values(arg(1)), ShallowInspect); path(field(arg(1), cwd)); coerce(field(arg(1), env), OwnKeys); coerce(values(field(arg(1), env)), ToPrimitive); coerce(values(proto(field(arg(1), env))), ToPrimitive); stores(prim(str) -> field(field(arg(1), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(1), env), NODE_OPTIONS)); reads(field(elems(field(arg(1), stdio)), fd), field(elems(field(arg(1), stdio)), _handle)); reads(field(field(arg(1), signal), aborted), field(field(arg(1), signal), reason)); calls(field(field(arg(1), signal), addEventListener), this = field(arg(1), signal), args = [prim(str), unknown, fresh(Object.prototype)]); throws(fresh(TypeError.prototype) | fresh(RangeError.prototype) | unknown); stores(fresh); returns(prim(str) | fresh(Buffer.prototype) | prim(null)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_exec_sync(
     cmd_ptr: *const StringHeader,
@@ -42,7 +42,13 @@ fn exec_sync(
     } else {
         cp_box_ptr(options_ptr as *const u8)
     };
-    let mode = cp_read_output_mode(opts_val, false);
+    // `encoding` and every later option is a Get that can run a getter and
+    // collect: the command and the options are read back from their roots.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(opts_val);
+    let cmd = scope.root_string_ptr(cmd_ptr);
+    let (mode, cmd_ptr) =
+        cmd.across_const::<StringHeader, _>(|| cp_read_output_mode(opts_val, false));
 
     if cmd_ptr.is_null() {
         return Ok(cp_box_output(b"", &mode));
@@ -57,10 +63,10 @@ fn exec_sync(
     validate::cp_validate_no_null_bytes("command", &cmd_str);
 
     // Execute the command using the shell, honoring `cwd`/`env` options.
-    let mut command = options::cp_shell_command(&cmd_str, opts_val);
-    cp_apply_options(&mut command, opts_val);
+    let mut command = options::cp_shell_command(&cmd_str, opts.get_nanbox_f64());
+    cp_apply_options(&mut command, opts.get_nanbox_f64());
 
-    let run_options = cp_read_sync_stdio_run_options(opts_val);
+    let run_options = cp_read_sync_stdio_run_options(opts.get_nanbox_f64());
     let run = cp_run_to_completion(command, &run_options);
     cp_sync_result(&run, &cmd_str, &mode)
 }
@@ -83,13 +89,13 @@ fn cp_sync_result(run: &sync_run::CpRun, cmd: &str, mode: &CpOutput) -> Result<f
     )))
 }
 
+// `spawnSync`: rule R-SPAWN (reactor.rs, above js_child_process_spawn_streams).
+crate::realm_decl! { "node:child_process.spawnSync", effects = { coerce(arg(0), ToPrimitive); coerce(arg(0), ShallowInspect); reads(arg(1)); coerce(elems(arg(1)), ToPrimitive); coerce(arg(1), ShallowInspect); reads(values(arg(1))); coerce(values(arg(1)), ShallowInspect); path(field(arg(1), cwd)); coerce(field(arg(1), env), OwnKeys); coerce(values(field(arg(1), env)), ToPrimitive); coerce(values(proto(field(arg(1), env))), ToPrimitive); stores(prim(str) -> field(field(arg(1), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(1), env), NODE_OPTIONS)); reads(field(elems(field(arg(1), stdio)), fd), field(elems(field(arg(1), stdio)), _handle)); reads(field(field(arg(1), signal), aborted), field(field(arg(1), signal), reason)); calls(field(field(arg(1), signal), addEventListener), this = field(arg(1), signal), args = [prim(str), unknown, fresh(Object.prototype)]); reads(values(arg(2))); coerce(values(arg(2)), ShallowInspect); path(field(arg(2), cwd)); coerce(field(arg(2), env), OwnKeys); coerce(values(field(arg(2), env)), ToPrimitive); coerce(values(proto(field(arg(2), env))), ToPrimitive); stores(prim(str) -> field(field(arg(2), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(2), env), NODE_OPTIONS)); reads(field(elems(field(arg(2), stdio)), fd), field(elems(field(arg(2), stdio)), _handle)); reads(field(field(arg(2), signal), aborted), field(field(arg(2), signal), reason)); calls(field(field(arg(2), signal), addEventListener), this = field(arg(2), signal), args = [prim(str), unknown, fresh(Object.prototype)]); throws(fresh(TypeError.prototype) | fresh(RangeError.prototype)); stores(fresh); returns(fresh(Object.prototype, fields = {error: unknown | prim(undefined), status: prim(num | null), signal: prim(str | null), output: fresh(Array.prototype, elems = [prim(null) | prim(str) | fresh(Buffer.prototype)]) | prim(null), pid: prim(num), stdout: prim(str) | fresh(Buffer.prototype) | prim(null | undefined), stderr: prim(str) | fresh(Buffer.prototype) | prim(null | undefined)})) } }
 /// `child_process.spawnSync(command[, args][, options])` — run the file
 /// directly and return the full Node result object: `status`, `signal`,
 /// `output` (`[null, stdout, stderr]`), `pid`, `stdout`, `stderr`, and
 /// `error` (first, only on spawn failure). `stdout`/`stderr` are Buffers by default
 /// (strings with an `encoding` option). #1936/#1937.
-// `spawnSync`: rule R-SPAWN (reactor.rs, above js_child_process_spawn_streams).
-crate::realm_decl! { "node:child_process.spawnSync", effects = { coerce(arg(0), ToPrimitive); coerce(arg(0), ShallowInspect); reads(arg(1)); coerce(elems(arg(1)), ToPrimitive); coerce(arg(1), ShallowInspect); reads(values(arg(1))); coerce(values(arg(1)), ShallowInspect); path(field(arg(1), cwd)); coerce(field(arg(1), env), OwnKeys); coerce(values(field(arg(1), env)), ToPrimitive); coerce(values(proto(field(arg(1), env))), ToPrimitive); stores(prim(str) -> field(field(arg(1), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(1), env), NODE_OPTIONS)); reads(field(elems(field(arg(1), stdio)), fd), field(elems(field(arg(1), stdio)), _handle)); reads(field(field(arg(1), signal), aborted), field(field(arg(1), signal), reason)); calls(field(field(arg(1), signal), addEventListener), this = field(arg(1), signal), args = [prim(str), unknown, fresh(Object.prototype)]); reads(values(arg(2))); coerce(values(arg(2)), ShallowInspect); path(field(arg(2), cwd)); coerce(field(arg(2), env), OwnKeys); coerce(values(field(arg(2), env)), ToPrimitive); coerce(values(proto(field(arg(2), env))), ToPrimitive); stores(prim(str) -> field(field(arg(2), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(2), env), NODE_OPTIONS)); reads(field(elems(field(arg(2), stdio)), fd), field(elems(field(arg(2), stdio)), _handle)); reads(field(field(arg(2), signal), aborted), field(field(arg(2), signal), reason)); calls(field(field(arg(2), signal), addEventListener), this = field(arg(2), signal), args = [prim(str), unknown, fresh(Object.prototype)]); throws(fresh(TypeError.prototype) | fresh(RangeError.prototype)); stores(fresh); returns(fresh(Object.prototype, fields = {error: unknown | prim(undefined), status: prim(num | null), signal: prim(str | null), output: fresh(Array.prototype, elems = [prim(null) | prim(str) | fresh(Buffer.prototype)]) | prim(null), pid: prim(num), stdout: prim(str) | fresh(Buffer.prototype) | prim(null | undefined), stderr: prim(str) | fresh(Buffer.prototype) | prim(null | undefined)})) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_spawn_sync(
     cmd_ptr: *const StringHeader,
@@ -117,16 +123,22 @@ fn spawn_sync(
         String::from_utf8_lossy(std::slice::from_raw_parts(cmd_data, cmd_len)).into_owned()
     };
     validate::cp_validate_no_null_bytes("file", &cmd_str);
-    unsafe { validate::cp_validate_raw_args(args_ptr as i64) };
-
-    let opts_val = cp_options_from_raw_args(args_ptr as i64, options_ptr as i64);
-    let mode = cp_read_output_mode(opts_val, false);
+    // Every argument and every option is a Get that can run a getter and
+    // collect: the options are read back from their root, and the arguments
+    // are copied out before the first option, as node's
+    // `normalizeSpawnArguments` does.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(cp_options_from_raw_args(
+        args_ptr as i64,
+        options_ptr as i64,
+    ));
+    let arg_strs = unsafe { cp_read_arg_strings(validate::cp_validate_raw_args(args_ptr as i64)) };
+    let mode = cp_read_output_mode(opts.get_nanbox_f64(), false);
 
     // Build command (run the file directly — spawnSync does not use a shell
     // unless `shell` is set).
-    let arg_strs = unsafe { cp_read_arg_strings(args_ptr as i64) };
-    let command = cp_build_command(&cmd_str, &arg_strs, opts_val);
-    let run_options = cp_read_spawn_sync_run_options(opts_val);
+    let command = cp_build_command(&cmd_str, &arg_strs, opts.get_nanbox_f64());
+    let run_options = cp_read_spawn_sync_run_options(opts.get_nanbox_f64());
     let run = cp_run_to_completion(command, &run_options);
 
     let spawn_failed_before_pid = run.spawn_error.is_some() && run.pid.is_none();
@@ -233,6 +245,8 @@ pub extern "C" fn js_child_process_spawn(
     std::ptr::null_mut()
 }
 
+// `exec(command, options, callback)`: rule R-SPAWN (reactor.rs); the callback sits in arg 1 or 2.
+crate::realm_decl! { "node:child_process.exec", effects = { coerce(arg(0), ToPrimitive); coerce(arg(0), ShallowInspect); reads(values(arg(1))); coerce(values(arg(1)), ShallowInspect); path(field(arg(1), cwd)); coerce(field(arg(1), env), OwnKeys); coerce(values(field(arg(1), env)), ToPrimitive); coerce(values(proto(field(arg(1), env))), ToPrimitive); stores(prim(str) -> field(field(arg(1), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(1), env), NODE_OPTIONS)); reads(field(elems(field(arg(1), stdio)), fd), field(elems(field(arg(1), stdio)), _handle)); reads(field(field(arg(1), signal), aborted), field(field(arg(1), signal), reason)); calls(field(field(arg(1), signal), addEventListener), this = field(arg(1), signal), args = [prim(str), unknown, fresh(Object.prototype)]); calls(arg(1), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); throws(fresh(TypeError.prototype) | fresh(RangeError.prototype) | runtime_error); stores(fresh); returns(unknown) } }
 /// `child_process.exec(command[, options], callback)`.
 ///
 /// In Node this runs on the libuv threadpool and fires the callback on a
@@ -249,8 +263,6 @@ pub extern "C" fn js_child_process_spawn(
 /// slot — `exec(cmd, cb)` puts it in `arg1`, `exec(cmd, options, cb)` in
 /// `arg2` — so it's located the same way the fs callbacks disambiguate. With
 /// no callback we preserve the legacy behavior of returning the stdout string.
-// `exec(command, options, callback)`: rule R-SPAWN (reactor.rs); the callback sits in arg 1 or 2.
-crate::realm_decl! { "node:child_process.exec", effects = { coerce(arg(0), ToPrimitive); coerce(arg(0), ShallowInspect); reads(values(arg(1))); coerce(values(arg(1)), ShallowInspect); path(field(arg(1), cwd)); coerce(field(arg(1), env), OwnKeys); coerce(values(field(arg(1), env)), ToPrimitive); coerce(values(proto(field(arg(1), env))), ToPrimitive); stores(prim(str) -> field(field(arg(1), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(1), env), NODE_OPTIONS)); reads(field(elems(field(arg(1), stdio)), fd), field(elems(field(arg(1), stdio)), _handle)); reads(field(field(arg(1), signal), aborted), field(field(arg(1), signal), reason)); calls(field(field(arg(1), signal), addEventListener), this = field(arg(1), signal), args = [prim(str), unknown, fresh(Object.prototype)]); calls(arg(1), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); throws(fresh(TypeError.prototype) | fresh(RangeError.prototype) | runtime_error); stores(fresh); returns(unknown) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_exec(cmd_ptr: *const StringHeader, arg1: f64, arg2: f64) -> f64 {
     cp_require_process_support();
@@ -345,6 +357,8 @@ fn cp_exec_buffered_stdout(
     cp_try_box_output(stdout_bytes, &mode)
 }
 
+// `execFile(file, args, options, callback)`: rule R-SPAWN (reactor.rs); the callback sits in arg 1, 2 or 3.
+crate::realm_decl! { "node:child_process.execFile", effects = { coerce(arg(0), ToPrimitive); coerce(arg(0), ShallowInspect); reads(arg(1)); coerce(elems(arg(1)), ToPrimitive); coerce(arg(1), ShallowInspect); reads(values(arg(1))); coerce(values(arg(1)), ShallowInspect); path(field(arg(1), cwd)); coerce(field(arg(1), env), OwnKeys); coerce(values(field(arg(1), env)), ToPrimitive); coerce(values(proto(field(arg(1), env))), ToPrimitive); stores(prim(str) -> field(field(arg(1), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(1), env), NODE_OPTIONS)); reads(field(elems(field(arg(1), stdio)), fd), field(elems(field(arg(1), stdio)), _handle)); reads(field(field(arg(1), signal), aborted), field(field(arg(1), signal), reason)); calls(field(field(arg(1), signal), addEventListener), this = field(arg(1), signal), args = [prim(str), unknown, fresh(Object.prototype)]); reads(values(arg(2))); coerce(values(arg(2)), ShallowInspect); path(field(arg(2), cwd)); coerce(field(arg(2), env), OwnKeys); coerce(values(field(arg(2), env)), ToPrimitive); coerce(values(proto(field(arg(2), env))), ToPrimitive); stores(prim(str) -> field(field(arg(2), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(2), env), NODE_OPTIONS)); reads(field(elems(field(arg(2), stdio)), fd), field(elems(field(arg(2), stdio)), _handle)); reads(field(field(arg(2), signal), aborted), field(field(arg(2), signal), reason)); calls(field(field(arg(2), signal), addEventListener), this = field(arg(2), signal), args = [prim(str), unknown, fresh(Object.prototype)]); calls(arg(1), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(3), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); throws(fresh(TypeError.prototype) | fresh(RangeError.prototype) | runtime_error); stores(fresh); returns(unknown) } }
 /// `child_process.execFile(file[, args][, options][, callback])` — like `exec`
 /// but runs `file` directly (no shell). The callback fires with
 /// `(err, stdout, stderr)`; with no callback the stdout (Buffer/string per
@@ -352,8 +366,6 @@ fn cp_exec_buffered_stdout(
 /// (`execFile(file, args, cb)`), so it is located the same way `exec`
 /// disambiguates. On failure the error carries `code`/`signal`/`killed`/`cmd`.
 /// #1780/#1935/#1937.
-// `execFile(file, args, options, callback)`: rule R-SPAWN (reactor.rs); the callback sits in arg 1, 2 or 3.
-crate::realm_decl! { "node:child_process.execFile", effects = { coerce(arg(0), ToPrimitive); coerce(arg(0), ShallowInspect); reads(arg(1)); coerce(elems(arg(1)), ToPrimitive); coerce(arg(1), ShallowInspect); reads(values(arg(1))); coerce(values(arg(1)), ShallowInspect); path(field(arg(1), cwd)); coerce(field(arg(1), env), OwnKeys); coerce(values(field(arg(1), env)), ToPrimitive); coerce(values(proto(field(arg(1), env))), ToPrimitive); stores(prim(str) -> field(field(arg(1), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(1), env), NODE_OPTIONS)); reads(field(elems(field(arg(1), stdio)), fd), field(elems(field(arg(1), stdio)), _handle)); reads(field(field(arg(1), signal), aborted), field(field(arg(1), signal), reason)); calls(field(field(arg(1), signal), addEventListener), this = field(arg(1), signal), args = [prim(str), unknown, fresh(Object.prototype)]); reads(values(arg(2))); coerce(values(arg(2)), ShallowInspect); path(field(arg(2), cwd)); coerce(field(arg(2), env), OwnKeys); coerce(values(field(arg(2), env)), ToPrimitive); coerce(values(proto(field(arg(2), env))), ToPrimitive); stores(prim(str) -> field(field(arg(2), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(2), env), NODE_OPTIONS)); reads(field(elems(field(arg(2), stdio)), fd), field(elems(field(arg(2), stdio)), _handle)); reads(field(field(arg(2), signal), aborted), field(field(arg(2), signal), reason)); calls(field(field(arg(2), signal), addEventListener), this = field(arg(2), signal), args = [prim(str), unknown, fresh(Object.prototype)]); calls(arg(1), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(3), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); throws(fresh(TypeError.prototype) | fresh(RangeError.prototype) | runtime_error); stores(fresh); returns(unknown) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_exec_file(
     file_ptr: i64,
@@ -426,12 +438,12 @@ pub extern "C" fn js_child_process_exec_file(
     )
 }
 
+// `execFileSync(file, args, options)`: rule R-SPAWN (reactor.rs).
+crate::realm_decl! { "node:child_process.execFileSync", effects = { coerce(arg(0), ToPrimitive); coerce(arg(0), ShallowInspect); reads(arg(1)); coerce(elems(arg(1)), ToPrimitive); coerce(arg(1), ShallowInspect); reads(values(arg(1))); coerce(values(arg(1)), ShallowInspect); path(field(arg(1), cwd)); coerce(field(arg(1), env), OwnKeys); coerce(values(field(arg(1), env)), ToPrimitive); coerce(values(proto(field(arg(1), env))), ToPrimitive); stores(prim(str) -> field(field(arg(1), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(1), env), NODE_OPTIONS)); reads(field(elems(field(arg(1), stdio)), fd), field(elems(field(arg(1), stdio)), _handle)); reads(field(field(arg(1), signal), aborted), field(field(arg(1), signal), reason)); calls(field(field(arg(1), signal), addEventListener), this = field(arg(1), signal), args = [prim(str), unknown, fresh(Object.prototype)]); reads(values(arg(2))); coerce(values(arg(2)), ShallowInspect); path(field(arg(2), cwd)); coerce(field(arg(2), env), OwnKeys); coerce(values(field(arg(2), env)), ToPrimitive); coerce(values(proto(field(arg(2), env))), ToPrimitive); stores(prim(str) -> field(field(arg(2), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(2), env), NODE_OPTIONS)); reads(field(elems(field(arg(2), stdio)), fd), field(elems(field(arg(2), stdio)), _handle)); reads(field(field(arg(2), signal), aborted), field(field(arg(2), signal), reason)); calls(field(field(arg(2), signal), addEventListener), this = field(arg(2), signal), args = [prim(str), unknown, fresh(Object.prototype)]); throws(fresh(TypeError.prototype) | fresh(RangeError.prototype) | unknown); stores(fresh); returns(prim(str) | fresh(Buffer.prototype) | prim(null)) } }
 /// `child_process.execFileSync(file[, args][, options])` — runs `file`
 /// directly (no shell) and returns its stdout (Buffer by default, string with
 /// an `encoding` option). Throws on a non-zero exit / spawn failure, carrying
 /// the same shape as `execSync`. Returns a NaN-boxed value. #1780/#1937/#1938.
-// `execFileSync(file, args, options)`: rule R-SPAWN (reactor.rs).
-crate::realm_decl! { "node:child_process.execFileSync", effects = { coerce(arg(0), ToPrimitive); coerce(arg(0), ShallowInspect); reads(arg(1)); coerce(elems(arg(1)), ToPrimitive); coerce(arg(1), ShallowInspect); reads(values(arg(1))); coerce(values(arg(1)), ShallowInspect); path(field(arg(1), cwd)); coerce(field(arg(1), env), OwnKeys); coerce(values(field(arg(1), env)), ToPrimitive); coerce(values(proto(field(arg(1), env))), ToPrimitive); stores(prim(str) -> field(field(arg(1), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(1), env), NODE_OPTIONS)); reads(field(elems(field(arg(1), stdio)), fd), field(elems(field(arg(1), stdio)), _handle)); reads(field(field(arg(1), signal), aborted), field(field(arg(1), signal), reason)); calls(field(field(arg(1), signal), addEventListener), this = field(arg(1), signal), args = [prim(str), unknown, fresh(Object.prototype)]); reads(values(arg(2))); coerce(values(arg(2)), ShallowInspect); path(field(arg(2), cwd)); coerce(field(arg(2), env), OwnKeys); coerce(values(field(arg(2), env)), ToPrimitive); coerce(values(proto(field(arg(2), env))), ToPrimitive); stores(prim(str) -> field(field(arg(2), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(2), env), NODE_OPTIONS)); reads(field(elems(field(arg(2), stdio)), fd), field(elems(field(arg(2), stdio)), _handle)); reads(field(field(arg(2), signal), aborted), field(field(arg(2), signal), reason)); calls(field(field(arg(2), signal), addEventListener), this = field(arg(2), signal), args = [prim(str), unknown, fresh(Object.prototype)]); throws(fresh(TypeError.prototype) | fresh(RangeError.prototype) | unknown); stores(fresh); returns(prim(str) | fresh(Buffer.prototype) | prim(null)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_exec_file_sync(
     file_ptr: i64,
@@ -447,17 +459,19 @@ fn exec_file_sync(file_ptr: i64, args_val: f64, opts_val: f64) -> Result<f64, Cp
     cp_require_process_support();
     let file_str = unsafe { cp_read_string_header(file_ptr) };
     validate::cp_validate_no_null_bytes("file", &file_str);
-    validate::cp_validate_args(args_val);
-    let mode = cp_read_output_mode(opts_val, false);
+    // Arguments first, then the option Gets; see `spawn_sync`.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(opts_val);
+    let arg_strs = cp_args_from_value(validate::cp_validate_args(args_val));
+    let mode = cp_read_output_mode(opts.get_nanbox_f64(), false);
     if file_str.is_empty() {
         return Ok(cp_box_output(b"", &mode));
     }
-    let arg_strs = cp_args_from_value(args_val);
-    let mut command = cp_command_for_program(&file_str, opts_val);
+    let mut command = cp_command_for_program(&file_str, opts.get_nanbox_f64());
     command.args(&arg_strs);
-    cp_apply_argv0(&mut command, opts_val);
-    cp_apply_options(&mut command, opts_val);
-    let run_options = cp_read_sync_stdio_run_options(opts_val);
+    cp_apply_argv0(&mut command, opts.get_nanbox_f64());
+    cp_apply_options(&mut command, opts.get_nanbox_f64());
+    let run_options = cp_read_sync_stdio_run_options(opts.get_nanbox_f64());
     let run = cp_run_to_completion(command, &run_options);
     cp_sync_result(&run, &cp_file_cmd_display(&file_str, &arg_strs), &mode)
 }

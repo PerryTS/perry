@@ -640,6 +640,10 @@ impl Model {
             Cons::ShareBuffer { ta } => {
                 format!("ShareBuffer ta={:?}", self.packet_token(ta, packet))
             }
+            Cons::ConvBufferWatch { ta, look } => format!(
+                "ConvBufferWatch ta={:?} look={look}",
+                self.packet_token(ta, packet)
+            ),
             Cons::StrReplace {
                 dst,
                 recv,

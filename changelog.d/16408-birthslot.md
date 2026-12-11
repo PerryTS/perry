@@ -1,0 +1,1 @@
+- A native-frontend-host compile no longer panics on a nested async function, method or arrow that captures and awaits ("a birth reserved 1 own slots, its info names another count"): the non-constructor bit of a transform-derived body (the async step closure) is noted before any body compiles, so its birth and its function info both name no own slots.

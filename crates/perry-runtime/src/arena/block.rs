@@ -571,12 +571,15 @@ impl ArenaBlock {
     }
 
     /// Reactivate released pages before the block is handed out. Idle discard
-    /// never touches the current block, and every block becomes current
-    /// before any of its bytes are written, so this is off the bump path.
+    /// never touches the current block, and every bump target becomes current
+    /// before any of its bytes are written (the slow arm's cycle-entry note,
+    /// which writes first, reactivates it itself), so this is off the bump path. A
+    /// large extent is written only while freshly installed, with no discard.
     #[inline]
     fn prepare_reuse(&mut self) {
         #[cfg(target_vendor = "apple")]
         if self.idle_pages_discarded {
+            debug_assert!(!self.data.is_null(), "a tombstone carries discard state");
             unsafe { super::region::reuse(self.data, self.size) };
             self.idle_pages_discarded = false;
         }
@@ -651,6 +654,8 @@ impl ArenaBlock {
         self.data = std::ptr::null_mut();
         self.size = 0;
         self.bump_end = 0;
+        // No pages to reactivate: `prepare_reuse` must never advise a null extent.
+        self.idle_pages_discarded = false;
     }
 
     /// The refusal branch of [`Self::alloc`]: a request past the bump bound
@@ -936,6 +941,18 @@ impl Arena {
             return None;
         }
         let before = self.blocks[idx].offset;
+        if self.space == HeapSpace::NurseryEden
+            && self.blocks[idx].bump_target()
+            && self.blocks[idx].allocation_start(size, align).is_some()
+        {
+            // The cycle's TAMS is the block's top when the cycle first enters
+            // it: record it before the cell goes in, not after. The note writes
+            // the block's mark metadata, so released pages come back first,
+            // and only for a block that takes the cell: the forward scan
+            // passes blocks that refuse it, and they stay discarded.
+            self.blocks[idx].prepare_reuse();
+            super::inline::note_cycle_entry(self.blocks[idx].data, before);
+        }
         let ptr = self.blocks[idx].alloc(size, align)?;
         self.note_allocation(self.blocks[idx].offset - before, size >= 16 * 1024);
         if self.generation == HeapGeneration::Old {
@@ -1020,12 +1037,22 @@ impl Arena {
 
     /// Reserve **and** install a block. Never collects — see
     /// [`alloc_block_no_gc`] for why.
-    pub(crate) fn install_fresh_block(&mut self, size: usize) {
-        self.install_reserved_block(alloc_block_no_gc(size, self.generation));
+    pub(crate) fn install_fresh_block(&mut self, size: usize) -> usize {
+        self.install_reserved_block(alloc_block_no_gc(size, self.generation))
     }
 
-    /// Install a block that was reserved with no arena borrow live (#7022).
-    pub(crate) fn install_reserved_block(&mut self, fresh: ArenaBlock) {
+    /// Install a block that was reserved with no arena borrow live (#7022)
+    /// and return its index.
+    ///
+    /// An ordinary block becomes the bump target. A dedicated large extent
+    /// (an old birth larger than `BLOCK_SIZE`, see `region::kind_for`) never
+    /// does: the walkers, the sweep and the young-large release treat it as
+    /// the storage of the one object born at its start, so a small object
+    /// bumped into its slack is invisible to them and is overwritten once
+    /// that object's extent is reused. Its single object is allocated by
+    /// index, and `current` stays on an ordinary block.
+    pub(crate) fn install_reserved_block(&mut self, fresh: ArenaBlock) -> usize {
+        let bump_target = fresh.bump_target();
         let fresh_size = fresh.size;
         let fresh_base = fresh.data as usize;
         register_block_space_with_object_starts(
@@ -1037,7 +1064,8 @@ impl Arena {
         );
         let mut tomb_idx: Option<usize> = None;
         for i in 0..self.blocks.len() {
-            if self.blocks[i].data.is_null() {
+            // A large extent must not take `current`'s slot either.
+            if self.blocks[i].data.is_null() && (bump_target || i != self.current) {
                 tomb_idx = Some(i);
                 break;
             }
@@ -1052,13 +1080,16 @@ impl Arena {
                 self.blocks.len() - 1
             }
         };
-        self.set_current(new_idx);
+        if bump_target {
+            self.set_current(new_idx);
+        }
         ARENA_TOTAL_BYTES.with(|t| t.set(t.get() + fresh_size));
+        new_idx
     }
 
     fn alloc_fresh_block(&mut self, size: usize, align: usize) -> *mut u8 {
-        self.install_fresh_block(size);
-        self.try_block_alloc(self.current, size, align)
+        let idx = self.install_fresh_block(size);
+        self.try_block_alloc(idx, size, align)
             .expect("Fresh block should have space")
     }
 
@@ -1069,9 +1100,9 @@ impl Arena {
         excluded_pages: &crate::fast_hash::PtrHashSet<usize>,
     ) -> *mut u8 {
         loop {
-            self.install_fresh_block(size);
+            let idx = self.install_fresh_block(size);
             if let Some(ptr) =
-                self.try_block_alloc_excluding_pages(self.current, size, align, excluded_pages)
+                self.try_block_alloc_excluding_pages(idx, size, align, excluded_pages)
             {
                 return ptr;
             }
@@ -1296,9 +1327,9 @@ pub(crate) unsafe fn arena_cell_alloc(arena: *mut Arena, size: usize, align: usi
     let fresh = reserve_arena_block_for(size, (*arena).generation);
 
     let _borrow = ArenaBorrowGuard::new();
-    (*arena).install_reserved_block(fresh);
+    let idx = (*arena).install_reserved_block(fresh);
     (*arena)
-        .try_alloc_current(size, align)
+        .try_block_alloc(idx, size, align)
         .expect("freshly installed block should have space")
 }
 

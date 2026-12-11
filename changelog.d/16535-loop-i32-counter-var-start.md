@@ -1,0 +1,1 @@
+- Codegen: a counted for loop whose start is not a literal gets the int32 counter when the start is an exact int32 at entry (#16535).

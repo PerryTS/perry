@@ -251,7 +251,15 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         {
             return ptr::null_mut();
         }
-        let new_capacity = super::alloc::array_capacity_or_throw(wanted);
+        // The no-collect form has just declined every request past the
+        // ceiling, so `wanted` is its capacity as is. Only the collecting form
+        // can answer with the RangeError, and the no-collect one carries no
+        // edge to the throw at all (`js_array_grow_for_push` is a GC leaf).
+        let new_capacity = if MAY_COLLECT {
+            super::alloc::array_capacity_or_throw(wanted)
+        } else {
+            wanted
+        };
         // A named-property reserve (`named_props.rs`) travels with the array:
         // the replacement allocation keeps the same number of physical slots
         // in front of logical element 0, so `capacity` excludes them on both
@@ -269,8 +277,15 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
             };
         }
         let reserve = crate::array::key_attrs_reserve(arr);
-        let old_size = array_byte_size(old_capacity as usize + reserve);
-        let new_size = array_byte_size(new_capacity as usize + reserve);
+        // The source is a live allocation, so its size is within the ceiling.
+        // The no-collect form declined a target past it above; only the
+        // collecting form can still meet the RangeError here.
+        let old_size = array_byte_size_within_ceiling(old_capacity as usize + reserve);
+        let new_size = if MAY_COLLECT {
+            array_byte_size(new_capacity as usize + reserve)
+        } else {
+            array_byte_size_within_ceiling(new_capacity as usize + reserve)
+        };
 
         // A growth stub outlives the array operation: aliases can keep its
         // address and `clean_arr_ptr` follows it on a later access. Therefore
@@ -348,7 +363,7 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         // (implicitly live, never scanned), so the words the source still
         // holds are logged: a forwarded source is never traced again.
         gc::satb_log_range(array_elements_ptr(arr) as *const u64, used);
-        gc::satb_log_range(std::ptr::addr_of!((*arr).named) as *const u64, 1);
+        gc::satb_pre_store_ptr(std::ptr::addr_of!((*arr).named));
         // GC_STORE_AUDIT(BARRIERED): growth normalizes the live backing
         // prefix, transfers its layout, and replays its write barriers below.
         ptr::copy_nonoverlapping(array_elements_ptr(arr), array_elements_ptr(new_ptr), used);
@@ -518,25 +533,10 @@ pub(super) unsafe fn proxy_delete_str_key_or_throw(proxy: f64, key_bytes: &[u8])
     }
 }
 
-/// `ToIntegerOrInfinity(ToNumber(v))` — NaN → 0, ±Infinity preserved. The
-/// sibling `generic_object` helper skips the ToNumber step (its callers'
-/// args are pre-coerced); trap-routed args arrive as arbitrary NaN-boxed
-/// values, so coerce first.
-fn to_integer_or_infinity_coerced(v: f64) -> f64 {
-    let n = crate::builtins::js_number_coerce(v);
-    if n.is_nan() {
-        0.0
-    } else if n.is_infinite() {
-        n
-    } else {
-        n.trunc()
-    }
-}
-
 /// Resolve a relative-index argument (`splice`/`fill` start, `fill` end) to
 /// an absolute index clamped to `[0, len]`.
 fn proxy_relative_index(v: f64, len: u64) -> u64 {
-    let n = to_integer_or_infinity_coerced(v);
+    let n = crate::builtins::js_to_integer_or_infinity(v);
     if n < 0.0 {
         (len as f64 + n).max(0.0) as u64
     } else {
@@ -759,7 +759,7 @@ pub(super) fn proxy_array_mutator(
                 } else if args_len == 1 {
                     len - actual_start
                 } else {
-                    let dc = to_integer_or_infinity_coerced(arg(1));
+                    let dc = crate::builtins::js_to_integer_or_infinity(arg(1));
                     dc.max(0.0).min((len - actual_start) as f64) as u64
                 };
                 // ArrayCreate throws RangeError for a count ≥ 2^32 (test262
@@ -2084,7 +2084,11 @@ pub extern "C" fn js_array_unshift_f64(arr: *mut ArrayHeader, value: f64) -> *mu
         return unshift_non_array_receiver(recv, &[value]);
     }
     if let Some(boxed) = super::generic_object::restricted_array_value(arr) {
-        super::generic_object::object_unshift(boxed, &value, 1);
+        // Accessors on the receiver may collect: return it from its root (#15217).
+        let scope = gc::RuntimeHandleScope::new();
+        let receiver = scope.root_raw_mut_ptr(arr);
+        let (_, arr) =
+            receiver.across_mut(|| super::generic_object::object_unshift(boxed, &value, 1));
         return arr;
     }
     if crate::array::array_iteration_is_exotic(arr) {
@@ -2169,7 +2173,11 @@ pub extern "C" fn js_array_unshift_variadic(
         return unshift_non_array_receiver(recv, values);
     }
     if let Some(boxed) = super::generic_object::restricted_array_value(arr) {
-        super::generic_object::object_unshift(boxed, items, count as usize);
+        // Accessors on the receiver may collect: return it from its root (#15217).
+        let scope = gc::RuntimeHandleScope::new();
+        let receiver = scope.root_raw_mut_ptr(arr);
+        let (_, arr) = receiver
+            .across_mut(|| super::generic_object::object_unshift(boxed, items, count as usize));
         return arr;
     }
     // `unshift` always performs `Set(O, "length", …)` (even zero-arg), so both

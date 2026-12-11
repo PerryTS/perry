@@ -1,5 +1,7 @@
 //! Compact source-level `a[a.length] = v`. General stores keep their overwrite
 //! guard; append work that cannot be a raw store is shared in the runtime.
+//! A full array grows inline through push's `js_array_grow_for_push`
+//! (R-APPEND-GROW) and the append re-enters with the grown head.
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -82,14 +84,31 @@ pub(super) fn try_lower(
                     crate::expr::receiver_range::HANDLE_FLOOR_LITERAL,
                 );
                 blk.cond_br(&valid, &header, &slow);
-                handle
+                (handle, blk.label.clone())
             };
+            let (handle, entry_end) = handle;
+            // R-APPEND-GROW: a full array grows through push's
+            // `js_array_grow_for_push` and re-enters the header with the grown
+            // head, so `header` opens with the head (and its box) as phis.
+            // Only a slot local can take the grown head back (`home`); every
+            // other receiver keeps the runtime append.
+            let grow = home.is_some() && super::array_push::grow_for_push_enabled();
             let named_idx = super::array_proto_guard::program_writes_element_descriptors()
                 .then(|| ctx.new_block("append.named"));
             let admitted_header = named_idx
                 .map(|idx| ctx.block_label(idx))
                 .unwrap_or_else(|| room.clone());
             ctx.current_block = header_idx;
+            // `live_receiver` is the box of `handle` (the barrier's parent);
+            // the runtime append keeps the original operands.
+            let (handle, live_receiver) = if grow {
+                let blk = ctx.block();
+                let h = blk.phi(I64, &[(&handle, &entry_end)]);
+                let r = blk.phi(DOUBLE, &[(receiver.as_str(), &entry_end)]);
+                (h, r)
+            } else {
+                (handle, receiver.clone())
+            };
             let word = {
                 let blk = ctx.block();
                 // Forwarding, integrity, descriptors, custom prototype,
@@ -134,12 +153,55 @@ pub(super) fn try_lower(
                 let capacity = blk.load(I32, &capacity_ptr);
                 let room = blk.icmp_ult(I32, &length, &capacity);
                 let clean = super::array_proto_guard::emit_default_chain_index_clean(blk);
-                let admitted = blk.and(crate::types::I1, &append, &room);
-                let admitted = blk.and(crate::types::I1, &admitted, &clean);
-                (length, admitted)
+                let append_clean = blk.and(crate::types::I1, &append, &clean);
+                let admitted = blk.and(crate::types::I1, &append_clean, &room);
+                (length, admitted, append_clean)
             };
-            let (length, admitted) = length;
-            ctx.block().cond_br(&admitted, &fast, &slow);
+            let (length, admitted, append_clean) = length;
+            if grow {
+                // Full (or not an append): an append on the default chain asks
+                // for room. The header word proved push's admission (an
+                // ordinary non-forwarded array, no integrity bits, no
+                // descriptors); the helper also declines a named layout, an
+                // old or large source, and never collects, runs JavaScript or
+                // throws. Null takes the runtime append, as before.
+                let full_idx = ctx.new_block("append.full");
+                let call_idx = ctx.new_block("append.grow");
+                let grown_idx = ctx.new_block("append.grown");
+                let full = ctx.block_label(full_idx);
+                let call = ctx.block_label(call_idx);
+                let grown_label = ctx.block_label(grown_idx);
+                ctx.block().cond_br(&admitted, &fast, &full);
+                ctx.current_block = full_idx;
+                ctx.block().cond_br(&append_clean, &call, &slow);
+                ctx.current_block = call_idx;
+                let grown = {
+                    let blk = ctx.block();
+                    let grown = blk.call(I64, super::array_push::GROW_FOR_PUSH, &[(I64, &handle)]);
+                    let declined = blk.icmp_eq(I64, &grown, "0");
+                    blk.cond_br(&declined, &slow, &grown_label);
+                    grown
+                };
+                ctx.current_block = grown_idx;
+                let grown_box = {
+                    let blk = ctx.block();
+                    let grown_box = crate::expr::nanbox_pointer_inline(blk, &grown);
+                    if let Some(slot) = &home {
+                        super::emit_root_nanbox_store_on_block(blk, &grown_box, slot);
+                    }
+                    blk.br(&header);
+                    grown_box
+                };
+                let header_block = ctx
+                    .func
+                    .block_mut(header_idx)
+                    .expect("append.header exists");
+                let patched = header_block.add_phi_incoming(&handle, &grown, &grown_label)
+                    && header_block.add_phi_incoming(&live_receiver, &grown_box, &grown_label);
+                assert!(patched, "append.header opens with the head phis");
+            } else {
+                ctx.block().cond_br(&admitted, &fast, &slow);
+            }
             ctx.current_block = fast_idx;
             super::store_census::bump(ctx, super::store_census::ELEM_STORE_APPEND);
             if scalar {
@@ -176,7 +238,7 @@ pub(super) fn try_lower(
                     (slot_addr, value_bits)
                 };
                 if !scalar {
-                    let receiver_bits = ctx.block().bitcast_double_to_i64(receiver);
+                    let receiver_bits = ctx.block().bitcast_double_to_i64(&live_receiver);
                     crate::expr::write_barrier::emit_write_barrier_slot_value_and_generation_tested(
                         ctx,
                         &handle,

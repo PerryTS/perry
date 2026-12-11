@@ -40,6 +40,7 @@ mod transform;
 // many of them through the `crate::typedarray::js_...` path, so re-export every
 // such item by name to keep those paths resolving. Inherent/no-path-referenced
 // items need no re-export.
+pub(crate) use access::typed_array_set_element;
 pub use access::{
     bigint_lane_bits, js_typed_array_at, js_typed_array_copy_within, js_typed_array_get,
     js_typed_array_index_get_dynamic, js_typed_array_length, js_typed_array_set,
@@ -281,15 +282,29 @@ unsafe fn store_raw(dst: *mut u8, kind: u8, value: f64) {
 
 /// Store a number into the typed array slot, performing the per-kind cast.
 pub(crate) unsafe fn store_at(ta: *mut TypedArrayHeader, idx: usize, value: f64) {
-    let kind = crate::typedarray::element_kind(ta);
-    let elem_size =
-        crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta)) as usize;
-    let base = data_ptr_mut(ta);
-    let off = idx * elem_size;
-    if typed_array_has_shared_backing(ta) {
-        return shared_access::store(base.add(off), kind, value);
+    let shared = typed_array_has_shared_backing(ta);
+    store_kind_at(ta, crate::typedarray::element_kind(ta), idx, value, shared)
+}
+
+/// [`store_at`] on an admitted cell: no second ownership proof.
+#[inline]
+pub(crate) unsafe fn store_at_cell(cell: &TypedArrayCell, idx: usize, value: f64) {
+    store_kind_at(
+        cell.ptr(),
+        cell.kind(),
+        idx,
+        value,
+        cell.has_shared_backing(),
+    )
+}
+
+#[inline(always)]
+unsafe fn store_kind_at(ta: *mut TypedArrayHeader, kind: u8, idx: usize, value: f64, shared: bool) {
+    let dst = data_ptr_mut(ta).add(idx * crate::typedarray::elem_size_for_kind(kind));
+    if shared {
+        return shared_access::store(dst, kind, value);
     }
-    store_raw(base.add(off), kind, value)
+    store_raw(dst, kind, value)
 }
 
 /// The element encoding of an already-converted `value` in `kind`, as the
@@ -303,6 +318,12 @@ pub(crate) fn element_bits(kind: u8, value: f64) -> u64 {
 /// Load a slot, returning a plain f64 (numeric, not NaN-boxed).
 pub(crate) unsafe fn load_at(ta: *const TypedArrayHeader, idx: usize) -> f64 {
     load_at_shared(ta, idx, typed_array_has_shared_backing(ta))
+}
+
+/// [`load_at`] on an admitted cell: no second ownership proof.
+#[inline]
+pub(crate) unsafe fn load_at_cell(cell: &TypedArrayCell, idx: usize) -> f64 {
+    load_at_shared(cell.ptr(), idx, cell.has_shared_backing())
 }
 
 /// [`load_at`] for the typed-array cell `ta`, admitted by its caller, whose
@@ -378,26 +399,33 @@ pub(crate) fn ta_receiver_value(ta: *const TypedArrayHeader) -> f64 {
 /// the caller already resolved via `lookup_typed_array_kind`.
 #[inline]
 pub fn typed_array_fast_index_get(ptr: usize, kind: u8, index: f64) -> Option<f64> {
+    // The caller's `kind` came from its own admission, which is not carried
+    // here as a witness (object/polymorphic_index.rs): admit once.
+    let cell = TypedArrayCell::admit(ptr)?;
+    debug_assert_eq!(cell.kind(), kind);
+    typed_array_fast_index_get_cell(cell, index)
+}
+
+/// [`typed_array_fast_index_get`] on an admitted cell.
+#[inline]
+pub(crate) fn typed_array_fast_index_get_cell(cell: TypedArrayCell, index: f64) -> Option<f64> {
+    let kind = cell.kind();
     if kind == KIND_BIGINT64 || kind == KIND_BIGUINT64 {
         return None;
     }
     if !(index.is_finite() && index >= 0.0 && index.fract() == 0.0 && index <= u32::MAX as f64) {
         return None;
     }
-    let ta = ptr as *const TypedArrayHeader;
     // Native arena views need their liveness validated (the slow path's
-    // `validate_view_alive` throws on a disposed owner); defer those. The check
-    // is a cheap global-counter gate when no native views exist.
-    if crate::native_arena::is_native_typed_view(ta) {
+    // `validate_view_alive` throws on a disposed owner); defer those.
+    if cell.is_native_view() {
         return None;
     }
     let idx = index as u32;
-    unsafe {
-        if idx >= crate::typedarray::element_length(ta) {
-            return Some(f64::from_bits(crate::value::TAG_UNDEFINED));
-        }
-        Some(load_at(ta, idx as usize))
+    if idx >= cell.length() {
+        return Some(f64::from_bits(crate::value::TAG_UNDEFINED));
     }
+    Some(unsafe { load_at_cell(&cell, idx as usize) })
 }
 
 /// #5525 inline fast write counterpart to [`typed_array_fast_index_get`].
@@ -408,6 +436,23 @@ pub fn typed_array_fast_index_get(ptr: usize, kind: u8, index: f64) -> Option<f6
 /// non-canonical / non-numeric keys (string/symbol expando writes).
 #[inline]
 pub fn typed_array_fast_index_set(ptr: usize, kind: u8, index: f64, value: f64) -> bool {
+    // As in [`typed_array_fast_index_get`]: admit once for a caller that
+    // holds only a kind.
+    let Some(cell) = TypedArrayCell::admit(ptr) else {
+        return false;
+    };
+    debug_assert_eq!(cell.kind(), kind);
+    typed_array_fast_index_set_cell(cell, index, value)
+}
+
+/// [`typed_array_fast_index_set`] on an admitted cell.
+#[inline]
+pub(crate) fn typed_array_fast_index_set_cell(
+    cell: TypedArrayCell,
+    index: f64,
+    value: f64,
+) -> bool {
+    let kind = cell.kind();
     if kind == KIND_BIGINT64 || kind == KIND_BIGUINT64 {
         return false;
     }
@@ -421,18 +466,17 @@ pub fn typed_array_fast_index_set(ptr: usize, kind: u8, index: f64, value: f64) 
     if !(index.is_finite() && index >= 0.0 && index.fract() == 0.0 && index <= u32::MAX as f64) {
         return false;
     }
-    let ta = ptr as *mut TypedArrayHeader;
-    if crate::native_arena::is_native_typed_view(ta as *const TypedArrayHeader) {
+    if cell.is_native_view() {
         return false;
     }
     let idx = index as u32;
-    unsafe {
-        if idx < crate::typedarray::element_length(ta) {
-            store_at(ta, idx as usize, value);
-        }
-        // In-bounds → stored; out-of-bounds canonical index → dropped per spec.
-        true
+    if idx < cell.length() {
+        // A Number converts with no user code and no allocation: the
+        // admission covers the store.
+        unsafe { store_at_cell(&cell, idx as usize, value) };
     }
+    // In-bounds → stored; out-of-bounds canonical index → dropped per spec.
+    true
 }
 
 // ---------- FFI ----------

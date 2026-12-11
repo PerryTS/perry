@@ -20,7 +20,6 @@ unsafe impl crate::zeroed_cache::ZeroEmpty for InternEntry {}
 // Static dispatch keys now live in their image descriptors. The remaining
 // table serves only short dynamic strings; collisions still compare bytes.
 pub(crate) const INTERN_TABLE_SIZE: usize = 8192;
-pub(crate) const INTERN_TABLE_MASK: usize = INTERN_TABLE_SIZE - 1;
 
 /// Maximum byte length for strings eligible for interning.
 pub(crate) const INTERN_MAX_BYTE_LEN: u32 = 64;
@@ -37,8 +36,11 @@ crate::perry_thread_local! {
     // arm64_32 fix: HEAP-allocate this table instead of inline TLS.
     // Oversized `#[thread_local]` storage overflows the ILP32 TLS layout and its
     // writes corrupt adjacent thread-locals. Boxing keeps only a pointer in TLS.
-    static INTERN_TABLE: std::cell::UnsafeCell<Box<[InternEntry]>> =
-        std::cell::UnsafeCell::new(crate::zeroed_cache::new_zeroed_cache(INTERN_TABLE_SIZE));
+    // Off-TLS zero pages whose live prefix grows with the entries published
+    // (`zeroed_cache::PrefixPages`): every collection empties the table, so
+    // a fixed 8192-slot table had all of its pages written each time.
+    static INTERN_TABLE: crate::zeroed_cache::PrefixPages<InternEntry, INTERN_TABLE_SIZE> =
+        const { crate::zeroed_cache::PrefixPages::new() };
 }
 
 #[path = "atom_entry.rs"]
@@ -57,6 +59,10 @@ pub(crate) struct AtomTable {
     /// Open addressing, linear probe, power-of-two capacity; `string_ptr == 0`
     /// is an empty slot. Entries are never removed.
     slots: Vec<AtomEntry>,
+    /// What lookups read: `slots`, or no slots while `hidden`.
+    seen: *const [AtomEntry],
+    /// This agent's full cycle is marking ([`hide_weak_names`]).
+    hidden: bool,
     len: usize,
     /// What the keyed probe reads through the agent's directory
     /// (`shapes::agent_atoms`). Heap-held, so the address the directory names
@@ -65,8 +71,8 @@ pub(crate) struct AtomTable {
     probe: Box<ProbeView>,
 }
 
-/// `slots`' buffer and `slots.len() - 1`: null and 0 until the first atom.
-/// Rewritten whenever `slots` is replaced ([`AtomTable::sync_probe`]).
+/// `seen`'s buffer and `seen.len() - 1`: null and 0 when it has no slots.
+/// Rewritten with it ([`AtomTable::sync_probe`]).
 #[repr(C)]
 struct ProbeView {
     slots: *const AtomEntry,
@@ -83,6 +89,8 @@ impl AtomTable {
     fn new() -> Self {
         AtomTable {
             slots: Vec::new(),
+            seen: &[],
+            hidden: false,
             len: 0,
             probe: Box::new(ProbeView {
                 slots: std::ptr::null(),
@@ -108,6 +116,7 @@ impl AtomTable {
     ///
     /// # Safety
     /// Every tabled pointer is an immortal, non-moving string for this agent.
+    #[inline(always)]
     unsafe fn lookup(&self, bytes: &[u8], hash: u64) -> Option<*const StringHeader> {
         self.lookup_from(0, bytes, hash)
     }
@@ -118,6 +127,7 @@ impl AtomTable {
     ///
     /// # Safety
     /// As [`Self::lookup`].
+    #[inline(always)]
     unsafe fn lookup_from(
         &self,
         from: usize,
@@ -146,13 +156,14 @@ impl AtomTable {
         bytes: &[u8],
         hash: u64,
     ) -> Option<*const StringHeader> {
-        if self.slots.is_empty() {
-            return None;
+        let slots = &*self.seen;
+        if slots.is_empty() {
+            return self.lookup_hidden(from, bytes, hash);
         }
-        let mask = self.slots.len() - 1;
+        let mask = slots.len() - 1;
         let mut i = Self::home(hash, mask);
         loop {
-            let entry = &self.slots[i];
+            let entry = &slots[i];
             if entry.string_ptr == 0 {
                 return None;
             }
@@ -169,6 +180,28 @@ impl AtomTable {
             }
             i = (i + 1) & mask;
         }
+    }
+
+    /// [`Self::lookup_in_table`] while `seen` has no slots. The table holds
+    /// its names weakly, so one that nothing else references is white, and
+    /// returning it makes a strong reference neither the SATB log nor
+    /// allocate-black observes: shade it.
+    ///
+    /// # Safety
+    /// As [`Self::lookup`].
+    #[cold]
+    #[inline(never)]
+    unsafe fn lookup_hidden(
+        &self,
+        from: usize,
+        bytes: &[u8],
+        hash: u64,
+    ) -> Option<*const StringHeader> {
+        let atom = self.probe_from(from, bytes, hash).ok()?;
+        if !is_image_string(atom) {
+            crate::gc::gc_weak_read_shade(crate::value::STRING_TAG | atom as u64);
+        }
+        Some(atom)
     }
 
     /// Seeding entry probe: return an atom or the vacant slot ending the probe.
@@ -281,11 +314,15 @@ impl AtomTable {
         self.slots[i] = entry;
     }
 
-    /// `slots` was replaced: refresh the probe's view of it (the agent's
-    /// table published that view at its birth).
+    /// `slots` or `hidden` changed: refresh what lookups and the probe read
+    /// (the agent's table published the probe's view at its birth).
     fn sync_probe(&mut self) {
-        self.probe.slots = self.slots.as_ptr();
-        self.probe.mask = self.slots.len().wrapping_sub(1);
+        let seen: &[AtomEntry] = if self.hidden { &[] } else { &self.slots };
+        self.seen = seen;
+        (self.probe.slots, self.probe.mask) = match seen.len() {
+            0 => (std::ptr::null(), 0),
+            len => (seen.as_ptr(), len - 1),
+        };
     }
 }
 
@@ -312,7 +349,8 @@ pub(crate) fn key_word_of_hash(hash: u64) -> u32 {
 
 /// The agent's atom index as the keyed probe reads it: the slot buffer and
 /// its mask, from the agent's directory (one thread-pointer-relative load,
-/// no lazy thread-local). Null before the agent's first atom.
+/// no lazy thread-local). Null before the agent's first atom and while its
+/// full cycle marks ([`hide_weak_names`]).
 #[inline(always)]
 unsafe fn agent_index(atoms: *const u8) -> (*const AtomEntry, usize) {
     let t = atoms as *const ProbeView;
@@ -360,11 +398,25 @@ pub(crate) unsafe fn short_key_atom(
     data: u64,
     hash: u64,
 ) -> *const StringHeader {
+    if agent_index(atoms).0.is_null() {
+        return short_key_atom_hidden(len, data, hash);
+    }
     let a = short_key_atom_indexed(atoms, len, data, hash);
     if !a.is_null() {
         return a;
     }
     short_key_atom_miss(len, data, hash)
+}
+
+/// [`short_key_atom`] while the index has no slots: the table's own lookup,
+/// which shades the name it returns.
+#[cold]
+#[inline(never)]
+unsafe fn short_key_atom_hidden(len: u32, data: u64, hash: u64) -> *const StringHeader {
+    match atom_lookup(&data.to_le_bytes()[..len as usize], hash) {
+        Some(a) if (*a).flags & PROPERTY_ATOM != 0 => a,
+        _ => std::ptr::null(),
+    }
 }
 
 /// [`short_key_atom`] from the agent's atom index alone: null when the index
@@ -512,6 +564,12 @@ pub(crate) use birth::agent_atoms_born;
 /// when the agent's table is already torn down.
 #[inline]
 pub(crate) fn atom_lookup(bytes: &[u8], hash: u64) -> Option<*const StringHeader> {
+    atom_lookup_here(bytes, hash)
+}
+
+/// [`atom_lookup`] in the caller's body, for the intern entry's miss arm.
+#[inline(always)]
+fn atom_lookup_here(bytes: &[u8], hash: u64) -> Option<*const StringHeader> {
     ATOMS
         .try_with(|t| unsafe { (*t.get()).lookup(bytes, hash) })
         .ok()
@@ -644,7 +702,7 @@ fn image_string(bytes: *const u8, len: u32) -> *mut StringHeader {
 pub(crate) fn test_evict_interned(bytes: &[u8]) {
     let hash = crate::object::key_bytes_hash(bytes.as_ptr(), bytes.len());
     with_intern_table(|table| unsafe {
-        (*table)[(hash as usize) & INTERN_TABLE_MASK] = InternEntry {
+        (*table)[intern_slot(hash)] = InternEntry {
             hash: 0,
             string_ptr: 0,
         };
@@ -656,11 +714,26 @@ pub(crate) fn test_evict_interned(bytes: &[u8]) {
 /// Unrelated reallocations cannot invalidate a StringHeader address. No entry
 /// keeps its string alive, and no heap-change scope may publish an entry.
 pub(crate) fn discard_weak_interns() {
-    let _ = INTERN_TABLE.try_with(|c| unsafe {
-        (*c.get()).fill(InternEntry {
-            hash: 0,
-            string_ptr: 0,
-        });
+    let _ = INTERN_TABLE.try_with(|c| c.clear());
+}
+
+/// This agent's full cycle starts (`marking`) or ends its mark: the window in
+/// which a name only a weak table holds may be white, from the snapshot to
+/// the slice that prunes the tables and builds the sweep.
+///
+/// The atom index shows its lookups no slots, so each takes the miss arm it
+/// already has, whose out-of-line probe shades the name it returns. The intern
+/// cache starts empty: an entry published later names a string that was
+/// reachable at the snapshot, born since, or shaded by that probe.
+pub(crate) fn hide_weak_names(marking: bool) {
+    if marking {
+        discard_weak_interns();
+    }
+    let _ = ATOMS.try_with(|t| {
+        // SAFETY: the agent's own table; no lookup is running in a GC slice.
+        let table = unsafe { &mut *t.get() };
+        table.hidden = marking;
+        table.sync_probe();
     });
 }
 
@@ -668,10 +741,13 @@ pub(crate) fn discard_weak_interns() {
 pub(crate) fn with_intern_table<R>(
     f: impl FnOnce(*mut [InternEntry; INTERN_TABLE_SIZE]) -> R,
 ) -> R {
-    INTERN_TABLE.with(|c| unsafe {
-        let boxed = &mut *c.get();
-        f(boxed.as_mut_ptr() as *mut [InternEntry; INTERN_TABLE_SIZE])
-    })
+    INTERN_TABLE.with(|c| f(c.get()))
+}
+
+/// The slot `hash` selects in the intern table's live prefix.
+#[inline]
+pub(crate) fn intern_slot(hash: u64) -> usize {
+    INTERN_TABLE.with(|c| (hash as usize) & (c.live_len() - 1))
 }
 
 /// A heap change can move or free another object after a callback returns.
@@ -682,11 +758,28 @@ fn publish_intern_entry(hash: u64, key: *const StringHeader) {
     if crate::gc::heap_generation::heap_change_open() {
         return;
     }
-    with_intern_table(|table| unsafe {
-        (*table)[(hash as usize) & INTERN_TABLE_MASK] = InternEntry {
+    INTERN_TABLE.with(|c| unsafe {
+        let entry = &mut (*c.get())[(hash as usize) & (c.live_len() - 1)];
+        let filled_empty = entry.string_ptr == 0;
+        *entry = InternEntry {
             hash,
             string_ptr: key as usize,
         };
+        // A growth re-files every entry under the doubled width: an intern
+        // must keep returning the canonical pointer it returned before the
+        // growth, as it did before the table had a live width.
+        if filled_empty && c.note_filled() {
+            c.grow(|old| {
+                if old.string_ptr != 0 {
+                    let slot = &mut (*c.get())[(old.hash as usize) & (c.live_len() - 1)];
+                    let empty = slot.string_ptr == 0;
+                    *slot = old;
+                    if empty {
+                        c.note_filled();
+                    }
+                }
+            });
+        }
     });
 }
 
@@ -712,7 +805,7 @@ pub extern "C" fn js_string_intern(key: *const StringHeader, hash: u64) -> *cons
             return key;
         }
 
-        let slot = (hash as usize) & INTERN_TABLE_MASK;
+        let slot = intern_slot(hash);
         let hit = with_intern_table(|table| {
             let entry = &(*table)[slot];
             if entry.string_ptr != 0 && entry.hash == hash {
@@ -731,7 +824,7 @@ pub extern "C" fn js_string_intern(key: *const StringHeader, hash: u64) -> *cons
         }
 
         let bytes = std::slice::from_raw_parts(string_data(key), byte_len as usize);
-        if let Some(atom) = atom_lookup(bytes, hash) {
+        if let Some(atom) = atom_lookup_here(bytes, hash) {
             publish_intern_entry(hash, atom);
             return atom;
         }
@@ -797,7 +890,7 @@ pub(super) fn intern_prehashed_bytes(
     } else {
         unsafe { std::slice::from_raw_parts(bytes, byte_len) }
     };
-    let slot = (hash as usize) & INTERN_TABLE_MASK;
+    let slot = intern_slot(hash);
 
     let hit = with_intern_table(|table| unsafe {
         let entry = &mut (*table)[slot];
@@ -944,7 +1037,7 @@ pub(crate) fn test_clear_intern_table() {
 /// The pointer the slot for `hash` currently names (0 when empty).
 #[cfg(test)]
 pub(crate) fn test_intern_slot_ptr(hash: u64) -> usize {
-    with_intern_table(|table| unsafe { (*table)[(hash as usize) & INTERN_TABLE_MASK].string_ptr })
+    with_intern_table(|table| unsafe { (*table)[intern_slot(hash)].string_ptr })
 }
 
 /// Initialise a raw string allocation (e.g. an old-generation one a test
@@ -973,7 +1066,7 @@ pub(crate) fn intern_lookup_bytes(bytes: &[u8]) -> Option<*const StringHeader> {
         return None;
     }
     let hash = crate::object::key_bytes_hash(bytes.as_ptr(), bytes.len());
-    let slot = (hash as usize) & INTERN_TABLE_MASK;
+    let slot = intern_slot(hash);
     with_intern_table(|table| unsafe {
         let entry = &(*table)[slot];
         if entry.string_ptr != 0 && entry.hash == hash {
@@ -1486,3 +1579,38 @@ mod seed_probe_tests {
 #[cfg(test)]
 #[path = "early_realm_atom_tests.rs"]
 mod early_realm_atom_tests;
+
+/// The intern table grows its live prefix, a discard empties it, and after a
+/// re-intern of the same content no slot at or above the width holds anything.
+#[cfg(test)]
+#[test]
+fn intern_prefix_grows_and_nothing_lives_above_the_width() {
+    std::thread::spawn(|| {
+        type Table = crate::zeroed_cache::PrefixPages<InternEntry, INTERN_TABLE_SIZE>;
+        let names: Vec<String> = (0..3000).map(|i| format!("rss1_key_{i}")).collect();
+        let intern_all = || {
+            for n in &names {
+                let h = crate::object::key_bytes_hash(n.as_ptr(), n.len());
+                let s = intern_prehashed_bytes(n.as_ptr(), n.len(), h, false);
+                assert!(!s.is_null());
+            }
+        };
+        let above_width = || {
+            INTERN_TABLE.with(|c| unsafe {
+                let live = c.live_len();
+                (*c.get()).iter().skip(live).filter(|e| e.string_ptr != 0).count()
+            })
+        };
+        intern_all();
+        assert!(INTERN_TABLE.with(|c| c.bits()) > Table::START_BITS, "3000 names grow the table");
+        assert_eq!(above_width(), 0);
+        discard_weak_interns();
+        INTERN_TABLE.with(|c| unsafe {
+            assert!((*c.get()).iter().all(|e| e.string_ptr == 0), "discard empties every slot");
+        });
+        intern_all();
+        assert_eq!(above_width(), 0);
+    })
+    .join()
+    .unwrap();
+}

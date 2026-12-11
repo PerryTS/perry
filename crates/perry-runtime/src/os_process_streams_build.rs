@@ -5,9 +5,11 @@
 
 use super::*;
 
-/// Build a stream object with a `write` field bound to the given stub.
+/// Build a stream singleton. stdin owns a `write` at field 0 bound to
+/// `write_info`; stdout and stderr own none (they inherit it from their
+/// prototype), so every later field sits one slot earlier on them.
 pub(super) fn build_stream_object_with_write(
-    write_info: *const crate::closure::JsFunctionInfo,
+    write_info: Option<*const crate::closure::JsFunctionInfo>,
     fd: f64,
     writable: f64,
 ) -> *mut crate::object::ObjectHeader {
@@ -55,6 +57,8 @@ pub(super) fn build_stream_object_with_write(
             keys.extend_from_slice(b"listeners\0"); // field 23: EventEmitter.listeners()
             keys.extend_from_slice(b"readableFlowing\0"); // field 24: STDIN_FLOWING_FIELD
             keys.extend_from_slice(b"isPaused\0"); // field 25: Readable.isPaused()
+            keys.extend_from_slice(b"prependListener\0"); // field 26
+            keys.extend_from_slice(b"prependOnceListener\0"); // field 27
             (
                 if is_tty {
                     crate::tty::CLASS_ID_TTY_READ_STREAM
@@ -62,22 +66,25 @@ pub(super) fn build_stream_object_with_write(
                     0
                 },
                 keys,
-                26,
+                28,
                 Some(12),
             )
         } else if is_tty {
             (
                 crate::tty::CLASS_ID_TTY_WRITE_STREAM,
-                [&b"write\0fd\0emit\0on\0once\0writable\0addListener\0removeListener\0off\0removeAllListeners\0"[..], WRITABLE_STATE_KEYS].concat(),
-                13,
+                [&b"fd\0emit\0on\0once\0writable\0addListener\0removeListener\0off\0removeAllListeners\0"[..], WRITABLE_STATE_KEYS].concat(),
+                12,
                 None,
             )
         } else {
-            let mut keys = b"write\0fd\0emit\0on\0once\0writable\0".to_vec();
+            let mut keys = b"fd\0emit\0on\0once\0writable\0".to_vec();
             keys.extend_from_slice(GENERIC_TEARDOWN_KEYS);
             keys.extend_from_slice(WRITABLE_STATE_KEYS);
-            (0, keys, 17, Some(6))
+            (0, keys, 16, Some(5))
         };
+    // Built before the stream object: building it allocates, and `obj` is not
+    // rooted yet.
+    let stdio_proto = (!is_stdin && !is_tty).then(process_stdio_prototype_bits);
     let obj = if class_id == 0 {
         // Shape ids must stay clear of NAVIGATOR_CLASS_ID (0x7FFF_FF22) — the
         // per-shape key registry is first-registration-wins, so sharing an id
@@ -87,7 +94,7 @@ pub(super) fn build_stream_object_with_write(
         let shape_id = if is_stdin { 0x7FFF_FF29 } else { 0x7FFF_FF23 };
         // The realm births are the non-TTY streams; a TTY stream is born
         // with its tty class instead (below).
-        crate::realm_decl! { birth js_object_alloc_with_shape(shape_id, field_count, packed.as_ptr(), packed.len() as u32); realm { process.stdin, kind = namespace, members = { write, attrs = writable | enumerable | configurable; fd = 0.0, attrs = writable | enumerable | configurable; emit, attrs = writable | enumerable | configurable; on, attrs = writable | enumerable | configurable; once, attrs = writable | enumerable | configurable; writable = undefined, attrs = writable | enumerable | configurable; readable = true, attrs = writable | enumerable | configurable; readableEnded = false, attrs = writable | enumerable | configurable; destroyed = false, attrs = writable | enumerable | configurable; closed = false, attrs = writable | enumerable | configurable; isRaw = false, attrs = writable | enumerable | configurable; isTTY = false, attrs = writable | enumerable | configurable; addListener, attrs = writable | enumerable | configurable; removeListener = ref(process.stdin.off), attrs = writable | enumerable | configurable; off, attrs = writable | enumerable | configurable; removeAllListeners, attrs = writable | enumerable | configurable; pause, attrs = writable | enumerable | configurable; resume, attrs = writable | enumerable | configurable; unref, attrs = writable | enumerable | configurable; ref, attrs = writable | enumerable | configurable; destroy, attrs = writable | enumerable | configurable; setEncoding, attrs = writable | enumerable | configurable; read, attrs = writable | enumerable | configurable; listeners, attrs = writable | enumerable | configurable; __perryMethodListenerReadable = true, attrs = writable | configurable; __perryForeignReadable = true, attrs = writable | configurable; [Symbol.asyncIterator], attrs = writable | enumerable | configurable; }; process.stdout, kind = namespace, members = { write, attrs = writable | enumerable | configurable; fd = 1.0, attrs = writable | enumerable | configurable; emit, attrs = writable | enumerable | configurable; on, attrs = writable | enumerable | configurable; once, attrs = writable | enumerable | configurable; writable = true, attrs = writable | enumerable | configurable; addListener, attrs = writable | enumerable | configurable; removeListener, attrs = writable | enumerable | configurable; off, attrs = writable | enumerable | configurable; removeAllListeners, attrs = writable | enumerable | configurable; pause, attrs = writable | enumerable | configurable; resume, attrs = writable | enumerable | configurable; unref, attrs = writable | enumerable | configurable; destroy, attrs = writable | enumerable | configurable; writableLength = 0.0, attrs = writable | enumerable | configurable; writableHighWaterMark = 65536.0, attrs = writable | enumerable | configurable; writableNeedDrain = false, attrs = writable | enumerable | configurable; }; process.stderr, kind = namespace, members = { write, attrs = writable | enumerable | configurable; fd = 2.0, attrs = writable | enumerable | configurable; emit, attrs = writable | enumerable | configurable; on, attrs = writable | enumerable | configurable; once, attrs = writable | enumerable | configurable; writable = true, attrs = writable | enumerable | configurable; addListener, attrs = writable | enumerable | configurable; removeListener, attrs = writable | enumerable | configurable; off, attrs = writable | enumerable | configurable; removeAllListeners, attrs = writable | enumerable | configurable; pause, attrs = writable | enumerable | configurable; resume, attrs = writable | enumerable | configurable; unref, attrs = writable | enumerable | configurable; destroy, attrs = writable | enumerable | configurable; writableLength = 0.0, attrs = writable | enumerable | configurable; writableHighWaterMark = 65536.0, attrs = writable | enumerable | configurable; writableNeedDrain = false, attrs = writable | enumerable | configurable; }; } }
+        crate::realm_decl! { birth js_object_alloc_with_shape(shape_id, field_count, packed.as_ptr(), packed.len() as u32); realm { process.stdin, kind = namespace, members = { write, attrs = writable | enumerable | configurable; fd = 0.0, attrs = writable | enumerable | configurable; emit, attrs = writable | enumerable | configurable; on, attrs = writable | enumerable | configurable; once, attrs = writable | enumerable | configurable; writable = undefined, attrs = writable | enumerable | configurable; readable = true, attrs = writable | enumerable | configurable; readableEnded = false, attrs = writable | enumerable | configurable; destroyed = false, attrs = writable | enumerable | configurable; closed = false, attrs = writable | enumerable | configurable; isRaw = false, attrs = writable | enumerable | configurable; isTTY = false, attrs = writable | enumerable | configurable; addListener, attrs = writable | enumerable | configurable; removeListener = ref(process.stdin.off), attrs = writable | enumerable | configurable; off, attrs = writable | enumerable | configurable; removeAllListeners, attrs = writable | enumerable | configurable; pause, attrs = writable | enumerable | configurable; resume, attrs = writable | enumerable | configurable; unref, attrs = writable | enumerable | configurable; ref, attrs = writable | enumerable | configurable; destroy, attrs = writable | enumerable | configurable; setEncoding, attrs = writable | enumerable | configurable; read, attrs = writable | enumerable | configurable; listeners, attrs = writable | enumerable | configurable; isPaused, attrs = writable | enumerable | configurable; prependListener, attrs = writable | enumerable | configurable; prependOnceListener, attrs = writable | enumerable | configurable; __perryMethodListenerReadable = true, attrs = writable | configurable; __perryForeignReadable = true, attrs = writable | configurable; [Symbol.asyncIterator], attrs = writable | enumerable | configurable; }; process.stdout, kind = namespace, extends = "process.stdio.<prototype>", members = { fd = 1.0, attrs = writable | enumerable | configurable; emit, attrs = writable | enumerable | configurable; on, attrs = writable | enumerable | configurable; once, attrs = writable | enumerable | configurable; writable = true, attrs = writable | enumerable | configurable; addListener, attrs = writable | enumerable | configurable; removeListener, attrs = writable | enumerable | configurable; off, attrs = writable | enumerable | configurable; removeAllListeners, attrs = writable | enumerable | configurable; pause, attrs = writable | enumerable | configurable; resume, attrs = writable | enumerable | configurable; unref, attrs = writable | enumerable | configurable; destroy, attrs = writable | enumerable | configurable; writableLength = 0.0, attrs = writable | enumerable | configurable; writableHighWaterMark = 65536.0, attrs = writable | enumerable | configurable; writableNeedDrain = false, attrs = writable | enumerable | configurable; }; process.stderr, kind = namespace, extends = "process.stdio.<prototype>", members = { fd = 2.0, attrs = writable | enumerable | configurable; emit, attrs = writable | enumerable | configurable; on, attrs = writable | enumerable | configurable; once, attrs = writable | enumerable | configurable; writable = true, attrs = writable | enumerable | configurable; addListener, attrs = writable | enumerable | configurable; removeListener, attrs = writable | enumerable | configurable; off, attrs = writable | enumerable | configurable; removeAllListeners, attrs = writable | enumerable | configurable; pause, attrs = writable | enumerable | configurable; resume, attrs = writable | enumerable | configurable; unref, attrs = writable | enumerable | configurable; destroy, attrs = writable | enumerable | configurable; writableLength = 0.0, attrs = writable | enumerable | configurable; writableHighWaterMark = 65536.0, attrs = writable | enumerable | configurable; writableNeedDrain = false, attrs = writable | enumerable | configurable; }; } }
     } else {
         crate::object::js_object_alloc_class_with_keys(
             class_id,
@@ -97,27 +104,30 @@ pub(super) fn build_stream_object_with_write(
             packed.len() as u32,
         )
     };
-    // `write` takes up to three positional args — `write(chunk[, encoding][,
-    // callback])`. The caller's info declares all three, so dispatch
-    // pads/truncates to exactly the three the stub takes; sizing the call to
-    // the call site would drop the trailing callback (#6672).
-    let closure = js_closure_alloc(write_info, 0);
-    let cval = JSValue::pointer(closure as *const u8);
-    js_object_set_field(obj, 0, cval);
-    js_object_set_field(obj, 1, JSValue::number(fd));
+    // stdin's `write` takes up to three positional args — `write(chunk[,
+    // encoding][, callback])`. The caller's info declares all three, so
+    // dispatch pads/truncates to exactly the three the stub takes; sizing the
+    // call to the call site would drop the trailing callback (#6672).
+    if let Some(write_info) = write_info {
+        let closure = js_closure_alloc(write_info, 0);
+        js_object_set_field(obj, 0, JSValue::pointer(closure as *const u8));
+    }
+    // Field index of everything past `write`: stdout/stderr have no own one.
+    let o: u32 = if is_stdin { 0 } else { 1 };
+    js_object_set_field(obj, 1 - o, JSValue::number(fd));
     // `emit` is `process_stream_emit_stub`: it calls no listener, keeps no
     // argument and returns true.
     let emit = js_closure_alloc(crate::fn_info!(#[realm(realm_decl! { process.stderr.emit, provider = closure_alloc, effects = { stores(fresh); returns(prim(bool)) }; process.stdin.emit, provider = closure_alloc, effects = { stores(fresh); returns(prim(bool)) }; process.stdout.emit, provider = closure_alloc, effects = { stores(fresh); returns(prim(bool)) }; })] export crate::os::process_streams::process_stream_emit_stub, 1), 0);
-    js_object_set_field(obj, 2, JSValue::pointer(emit as *const u8));
+    js_object_set_field(obj, 2 - o, JSValue::pointer(emit as *const u8));
     if is_tty && fd_i != 0 {
         js_object_set_field(
             obj,
-            3,
+            3 - o,
             JSValue::from_bits(crate::tty::tty_listener_on_value().to_bits()),
         );
         js_object_set_field(
             obj,
-            4,
+            4 - o,
             JSValue::from_bits(crate::tty::tty_listener_on_value().to_bits()),
         );
     } else if is_stdin {
@@ -139,11 +149,11 @@ pub(super) fn build_stream_object_with_write(
         js_object_set_field(obj, 4, JSValue::from_bits(once.to_bits()));
     } else {
         let on = js_closure_alloc(crate::fn_info!(#[realm(realm_decl! { process.stderr.addListener, provider = closure_alloc; process.stderr.destroy, provider = closure_alloc; process.stderr.off, provider = closure_alloc; process.stderr.on, provider = closure_alloc; process.stderr.once, provider = closure_alloc; process.stderr.pause, provider = closure_alloc; process.stderr.removeAllListeners, provider = closure_alloc; process.stderr.removeListener, provider = closure_alloc; process.stderr.resume, provider = closure_alloc; process.stderr.unref, provider = closure_alloc; process.stdout.addListener, provider = closure_alloc; process.stdout.destroy, provider = closure_alloc; process.stdout.off, provider = closure_alloc; process.stdout.on, provider = closure_alloc; process.stdout.once, provider = closure_alloc; process.stdout.pause, provider = closure_alloc; process.stdout.removeAllListeners, provider = closure_alloc; process.stdout.removeListener, provider = closure_alloc; process.stdout.resume, provider = closure_alloc; process.stdout.unref, provider = closure_alloc; })] export crate::os::process_streams::process_stream_on_once_stub, 1), 0);
-        js_object_set_field(obj, 3, JSValue::pointer(on as *const u8));
+        js_object_set_field(obj, 3 - o, JSValue::pointer(on as *const u8));
         let once = js_closure_alloc(crate::fn_info!(process_stream_on_once_stub, 1), 0);
-        js_object_set_field(obj, 4, JSValue::pointer(once as *const u8));
+        js_object_set_field(obj, 4 - o, JSValue::pointer(once as *const u8));
     }
-    js_object_set_field(obj, 5, JSValue::from_bits(writable.to_bits()));
+    js_object_set_field(obj, 5 - o, JSValue::from_bits(writable.to_bits()));
     if !is_stdin {
         js_object_set_field(obj, field_count - 3, JSValue::number(0.0));
         js_object_set_field(obj, field_count - 2, JSValue::number(65536.0));
@@ -171,22 +181,22 @@ pub(super) fn build_stream_object_with_write(
     } else if is_tty {
         js_object_set_field(
             obj,
-            6,
+            6 - o,
             JSValue::from_bits(crate::tty::tty_listener_on_value().to_bits()),
         );
         js_object_set_field(
             obj,
-            7,
+            7 - o,
             JSValue::from_bits(crate::tty::tty_listener_remove_value().to_bits()),
         );
         js_object_set_field(
             obj,
-            8,
+            8 - o,
             JSValue::from_bits(crate::tty::tty_listener_remove_value().to_bits()),
         );
         js_object_set_field(
             obj,
-            9,
+            9 - o,
             JSValue::from_bits(crate::tty::tty_listener_remove_all_value().to_bits()),
         );
     }
@@ -282,11 +292,26 @@ pub(super) fn build_stream_object_with_write(
                 JSValue::from_bits(stdin_flowing_value().to_bits()),
             );
             let is_paused =
-                stdin_native_method(crate::fn_info!(process_stdin_is_paused, 1), "isPaused", 0);
+                stdin_native_method(crate::fn_info!(#[realm(process.stdin.isPaused, constructible = true)] export crate::os::process_streams::process_stdin_is_paused, 1), "isPaused", 0);
             js_object_set_field(obj, 25, JSValue::from_bits(is_paused.to_bits()));
+            let prepend = stdin_native_method(
+                crate::fn_info!(#[realm(process.stdin.prependListener, constructible = true)] export crate::os::process_streams::process_stdin_prepend_listener, 2; with_declared(2)),
+                "prependListener",
+                2,
+            );
+            js_object_set_field(obj, 26, JSValue::from_bits(prepend.to_bits()));
+            let prepend_once = stdin_native_method(
+                crate::fn_info!(#[realm(process.stdin.prependOnceListener, constructible = true)] export crate::os::process_streams::process_stdin_prepend_once_listener, 2; with_declared(2)),
+                "prependOnceListener",
+                2,
+            );
+            js_object_set_field(obj, 27, JSValue::from_bits(prepend_once.to_bits()));
         } else {
             set_field_with_stub(start + 7, lifecycle); // destroy
         }
+    }
+    if let Some(proto) = stdio_proto {
+        crate::object::prototype_chain::object_set_static_prototype(obj as usize, proto);
     }
     if is_tty && !is_stdin {
         crate::tty::refresh_write_stream_size(obj, fd_i);

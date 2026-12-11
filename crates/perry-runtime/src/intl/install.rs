@@ -11,8 +11,8 @@ use crate::object::{js_object_alloc, ObjectHeader, PropertyAttrs};
 use crate::value::js_nanbox_pointer;
 
 use super::{
-    install_function, install_function_capturing, set_builtin_attrs, set_field,
-    set_proto_to_string_tag,
+    define_builtin_field, install_function, install_function_capturing, set_builtin_attrs,
+    set_field, set_proto_to_string_tag,
 };
 
 /// `ctor` is the constructor body's info (a rest body, `with_rest(0)`);
@@ -48,8 +48,7 @@ pub(super) fn install_constructor(
     // physical slot count (which would expose an overflow slot —
     // keys_array.rs #4099).
     let proto = crate::realm_decl! { birth js_object_alloc(0, 16); realm { Intl.Collator.prototype, members = { constructor; resolvedOptions; compare = accessor(get = "Intl.Collator.prototype.compare.<get>"); [Symbol.toStringTag] = "Intl.Collator"; }; Intl.DateTimeFormat.prototype, members = { constructor; formatToParts; formatRange; formatRangeToParts; resolvedOptions; format = accessor(get = "Intl.DateTimeFormat.prototype.format.<get>"); [Symbol.toStringTag] = "Intl.DateTimeFormat"; }; Intl.DisplayNames.prototype, members = { constructor; of; resolvedOptions; [Symbol.toStringTag] = "Intl.DisplayNames"; }; Intl.DurationFormat.prototype, members = { constructor; format; formatToParts; resolvedOptions; [Symbol.toStringTag] = "Intl.DurationFormat"; }; Intl.ListFormat.prototype, members = { constructor; format; formatToParts; resolvedOptions; [Symbol.toStringTag] = "Intl.ListFormat"; }; Intl.Locale.prototype, members = { constructor; toString; maximize; minimize; getCalendars; getCollations; getHourCycles; getNumberingSystems; getTimeZones; getTextInfo; getWeekInfo; baseName = accessor(get = "Intl.Locale.prototype.baseName.<get>"); language = accessor(get = "Intl.Locale.prototype.language.<get>"); script = accessor(get = "Intl.Locale.prototype.script.<get>"); region = accessor(get = "Intl.Locale.prototype.region.<get>"); calendar = accessor(get = "Intl.Locale.prototype.calendar.<get>"); caseFirst = accessor(get = "Intl.Locale.prototype.caseFirst.<get>"); collation = accessor(get = "Intl.Locale.prototype.collation.<get>"); hourCycle = accessor(get = "Intl.Locale.prototype.hourCycle.<get>"); numeric = accessor(get = "Intl.Locale.prototype.numeric.<get>"); firstDayOfWeek = accessor(get = "Intl.Locale.prototype.firstDayOfWeek.<get>"); numberingSystem = accessor(get = "Intl.Locale.prototype.numberingSystem.<get>"); [Symbol.toStringTag] = "Intl.Locale"; }; Intl.NumberFormat.prototype, members = { constructor; formatToParts; formatRange; formatRangeToParts; resolvedOptions; format = accessor(get = "Intl.NumberFormat.prototype.format.<get>"); [Symbol.toStringTag] = "Intl.NumberFormat"; }; Intl.PluralRules.prototype, members = { constructor; select; selectRange; resolvedOptions; [Symbol.toStringTag] = "Intl.PluralRules"; }; Intl.RelativeTimeFormat.prototype, members = { constructor; format; formatToParts; resolvedOptions; [Symbol.toStringTag] = "Intl.RelativeTimeFormat"; }; Intl.Segmenter.prototype, members = { constructor; segment; resolvedOptions; [Symbol.toStringTag] = "Intl.Segmenter"; }; } };
-    set_field(proto, "constructor", ctor_value);
-    set_builtin_attrs(proto, "constructor", PropertyAttrs::new(true, false, true));
+    define_builtin_field(proto, "constructor", ctor_value);
     for (method, ptr, arity) in methods.iter().copied() {
         install_function(proto, method, ptr, arity);
     }

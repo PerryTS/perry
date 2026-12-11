@@ -46,16 +46,20 @@ fn compressed_info_type() -> String {
 }
 
 /// The own slots a body's function objects are born with
-/// (`JsFunctionInfo::own_slots`): one, `prototype`, for a constructing
-/// plain function; two for a generator or an async generator (both carry
+/// (`JsFunctionInfo::own_slots`): none for an arrow (it owns no
+/// `prototype`; a compiler-private arrow body that carries `FN_GENERATOR`,
+/// a fixed-state generator's resume record, included), an async function or
+/// a method; two for a generator or an async generator (both carry
 /// `FN_GENERATOR`): `prototype` and the original prototype its instances
-/// take, which a later `prototype` write does not replace; none for an
-/// arrow, an async function or a method.
+/// take, which a later `prototype` write does not replace; one, `prototype`,
+/// for a constructing plain function.
 pub(crate) fn own_slots_for_flags(flags: u32) -> u16 {
     use crate::runtime_abi::{FN_ARROW, FN_ASYNC, FN_GENERATOR, FN_NON_CONSTRUCTOR};
-    if flags & FN_GENERATOR != 0 {
+    if flags & FN_ARROW != 0 {
+        0
+    } else if flags & FN_GENERATOR != 0 {
         2
-    } else if flags & (FN_ARROW | FN_ASYNC | FN_NON_CONSTRUCTOR) != 0 {
+    } else if flags & (FN_ASYNC | FN_NON_CONSTRUCTOR) != 0 {
         0
     } else {
         1
@@ -148,11 +152,18 @@ pub(crate) struct FnInfoFacts {
     /// The one generic entry for this body's fixed-signature operation.
     pub call_entry: Option<String>,
     pub call_entry_offset_words: u8,
+    /// R-ARGC: the body's trailing slot is the call's argument count
+    /// (`codegen::arguments::reads_only_argument_count`), not a bundle. Only
+    /// the generic entry calls such a body, so nothing at run time reads it.
+    pub argument_count: bool,
     pub metadata: Option<(String, u32)>,
     /// A source module body has stack identity but no callable birth or startup publication.
     pub module_frame: bool,
     /// Native-browser author definition, read in place by the runtime.
     pub definition: Option<DefinitionTail>,
+    /// The own slots an inline birth of this body reserved
+    /// (`expr::closure`): the info's own-slot count must equal it.
+    pub born_own_slots: Option<u16>,
 }
 
 /// `FN_RETURNS_CAPTURE` (perry-abi): what a body that is exactly `return
@@ -254,6 +265,18 @@ impl FnInfoFacts {
     /// `async function*`: the common generator bit plus its async subtype.
     pub(crate) fn set_async_generator(&mut self) {
         self.flags |= FN_GENERATOR | FN_ASYNC_GENERATOR | FN_ASYNC;
+    }
+
+    /// The kind bits of the shared predicate's kind
+    /// (`perry_hir::fn_proto::FnProtoKind`).
+    pub(crate) fn set_proto_kind(&mut self, kind: perry_hir::fn_proto::FnProtoKind) {
+        use perry_hir::fn_proto::FnProtoKind;
+        match kind {
+            FnProtoKind::Function => {}
+            FnProtoKind::Async => self.set_async(),
+            FnProtoKind::Generator => self.set_generator(),
+            FnProtoKind::AsyncGenerator => self.set_async_generator(),
+        }
     }
 
     /// Function kind without retained text (see
@@ -490,9 +513,9 @@ fn render_definition(
         (versioned_mask as i64).to_string()
     };
     // Preserve the C layout while emitting two independent 32-bit values.
-    // A masked 64-bit symbol difference is not a portable object relocation.
-    let compressed_in_mask = source_in_mask && source_encoding.as_ref().unwrap().2.is_some();
-    let info_type = if compressed_in_mask {
+    // A 64-bit symbol difference is not a portable object relocation: a
+    // wasm32 object has none, and the raw source read back as zeros there.
+    let info_type = if source_in_mask {
         compressed_info_type()
     } else {
         INFO_TYPE.to_string()
@@ -505,15 +528,25 @@ fn render_definition(
     } else {
         info_type
     };
-    let mask_field = if compressed_in_mask {
+    let mask_field = if source_in_mask {
         let (delta, _, offset) = source_encoding.as_ref().unwrap();
         format!(
             "<2 x i32> <i32 trunc (i64 {delta} to i32), i32 {}>",
-            offset.unwrap()
+            offset.unwrap_or(0)
         )
     } else {
         format!("i64 {versioned_mask_value}")
     };
+    // An inline birth reserved its own slots from the kind bits noted
+    // before bodies compile (`codegen::body_kinds`); the runtime reads the
+    // count from this info. A bit noted later would make the two disagree.
+    if let Some(born) = facts.born_own_slots {
+        assert_eq!(
+            born,
+            own_slots_for_flags(flags),
+            "{body}: a birth reserved {born} own slots, its info names another count"
+        );
+    }
     let value = format!(
         "{{ ptr @{body}, i16 {params}, i16 {rest}, i32 {flags}, i32 {length}, i32 {tcap}, \
          ptr {tcode}, i64 {tmask}, ptr {vcode}, i32 {vcap}, i16 {declared}, i16 {plain}, \
@@ -1015,8 +1048,8 @@ mod tests {
         );
         assert!(line.contains("ptr @perry_closure_m__9$info to i64"));
         assert!(line.contains("ptr null, i32 31"));
-        assert!(line.contains("i64 sub (i64 ptrtoint"));
-        assert!(line.ends_with(")), i16 1 }"));
+        assert!(line.contains("<2 x i32> <i32 trunc (i64 sub (i64 ptrtoint"));
+        assert!(line.ends_with(" to i32), i32 0>, i16 1 }"));
     }
 
     #[test]
@@ -1082,7 +1115,8 @@ mod constructor_tail_tests {
             )
             .remove(0);
         assert!(line.contains(&format!(
-            "{{ {INFO_TYPE}, i32, i32, {{ ptr, ptr, i32, i32 }} }}"
+            "{{ {}, i32, i32, {{ ptr, ptr, i32, i32 }} }}",
+            compressed_info_type()
         )));
         assert!(line.ends_with("{ ptr @ctor_layout, ptr @ctor_operands, i32 2, i32 0 } }"));
         state.facts_mut("ctor").versioned = Some(CloneTarget {
@@ -1131,34 +1165,45 @@ impl FnInfoState {
             let current = self.facts.entry(body).or_default();
             let changed = previous.flags ^ incoming.flags;
             current.flags = (current.flags & !changed) | (incoming.flags & changed);
-            macro_rules! field {
-                ($name:ident) => {
-                    if incoming.$name != previous.$name {
-                        assert!(
-                            current.$name == previous.$name || current.$name == incoming.$name,
-                            "conflicting callable function metadata"
-                        );
-                        current.$name = incoming.$name;
-                    }
+            // Every fact a worker can note crosses the merge: the list names
+            // each field of `FnInfoFacts` (the destructuring below fails to
+            // compile when one is missing), so no fact is set in a worker and
+            // dropped here (R-ARGC `argument_count` was, #16445).
+            macro_rules! fields {
+                ($($name:ident),* $(,)?) => {
+                    let FnInfoFacts { flags: _, $($name: _),* } = &incoming;
+                    $(
+                        if incoming.$name != previous.$name {
+                            assert!(
+                                current.$name == previous.$name || current.$name == incoming.$name,
+                                "conflicting callable function metadata"
+                            );
+                            current.$name = incoming.$name;
+                        }
+                    )*
                 };
             }
-            field!(rest_fixed);
-            field!(length);
-            field!(declared);
-            field!(trusted);
-            field!(versioned);
-            field!(source);
-            field!(name);
-            field!(fixed_generator_state);
-            field!(returns_capture);
-            field!(constructor_layout);
-            field!(private_resume_frame);
-            field!(private_async_resume_frame);
-            field!(call_entry);
-            field!(call_entry_offset_words);
-            field!(metadata);
-            field!(module_frame);
-            field!(definition);
+            fields!(
+                rest_fixed,
+                length,
+                declared,
+                trusted,
+                versioned,
+                source,
+                name,
+                fixed_generator_state,
+                returns_capture,
+                constructor_layout,
+                private_resume_frame,
+                private_async_resume_frame,
+                call_entry,
+                call_entry_offset_words,
+                argument_count,
+                metadata,
+                module_frame,
+                definition,
+                born_own_slots,
+            );
         }
     }
 }
@@ -1225,6 +1270,21 @@ mod definition_tail_tests {
 #[cfg(test)]
 mod callable_merge_tests {
     use super::*;
+    #[test]
+    fn callable_merge_keeps_a_counting_body_and_its_born_slots() {
+        // R-ARGC: a closure lowered on a worker (a module with 64+ callables)
+        // notes that its trailing slot is the argument count. Dropped at the
+        // merge, its generic entry bundles the arguments and the body reads
+        // the bundle pointer as the count.
+        let base = FnInfoState::default();
+        let mut worker = base.clone();
+        worker.facts_mut("counting").argument_count = true;
+        worker.facts_mut("born").born_own_slots = Some(2);
+        let mut merged = base.clone();
+        merged.merge_callable(&base, worker);
+        assert!(merged.facts("counting").argument_count);
+        assert_eq!(merged.facts("born").born_own_slots, Some(2));
+    }
     #[test]
     fn callable_merge_keeps_explicit_default_body_info() {
         let base = FnInfoState::default();

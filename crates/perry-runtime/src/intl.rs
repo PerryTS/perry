@@ -57,9 +57,9 @@ use method_install::{
 };
 mod rooted_fields;
 use rooted_fields::{
-    get_field, get_field_from_raw_handle, get_field_from_value_handle, get_number_field,
-    get_option_value, get_string_field, get_string_field_from_raw_handle, set_builtin_attrs,
-    set_field, set_internal_field, set_internal_field_from_raw_handle,
+    define_builtin_field, get_field, get_field_from_raw_handle, get_field_from_value_handle,
+    get_number_field, get_option_value, get_string_field, get_string_field_from_raw_handle,
+    set_builtin_attrs, set_field, set_internal_field, set_internal_field_from_raw_handle,
 };
 mod slot_record;
 use slot_record::{attach_slot_record, slot_holder, slot_record};
@@ -81,7 +81,7 @@ pub(crate) mod segmenter;
 mod segmenter_dict;
 pub mod segments_view;
 use numeric_text::{format_number_parts, split_numeric_parts};
-#[cfg(feature = "intl-display-names")]
+#[cfg(any(feature = "intl-display-names", feature = "intl-datetime"))]
 mod cldr;
 #[cfg(feature = "intl-display-names")]
 mod currency_data;
@@ -95,7 +95,7 @@ mod list_data;
 mod number_pattern;
 #[cfg(feature = "intl-full-data")]
 mod relative_data;
-#[cfg(feature = "intl-display-names")]
+#[cfg(any(feature = "intl-display-names", feature = "intl-datetime"))]
 mod static_rows;
 use canon_aliases::canonicalize_unicode_extension_types;
 

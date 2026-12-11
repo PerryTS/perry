@@ -835,6 +835,10 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
                         true,
                     ) => elems.iter().all(operand),
                     ("Array.prototype" | "perry-realm:Array.prototype", _, false) => false,
+                    // OrdinaryObjectCreate(null) whose own keys are not
+                    // known, each holding one of `elems` (the query object
+                    // of `url.parse(s, true)`, querystring.parse).
+                    ("null", _, true) => elems.iter().all(operand),
                     // An ordinary object, or another prototype's object
                     // with own data fields (a PerformanceMark's `name`,
                     // `entryType`, `startTime`, `duration`).
@@ -1395,6 +1399,7 @@ impl Run {
                 shape: 0,
                 enumerable: false,
                 kept: false,
+                conv: false,
                 region: m.thrown,
             },
         );
@@ -1649,7 +1654,15 @@ impl Run {
             RealmOperand::Unknown => {
                 let n = m.node_l("native-unknown");
                 let name = self.name;
-                m.add_top(n, |_| format!("{name}: a value of unknown code"));
+                let bound = if crate::family_reach::ipc_birth(name) {
+                    let (args, spread) = (self.c.args.clone(), !self.c.spread.is_empty());
+                    crate::family_reach::ipc_call(m, name, &args, spread)
+                } else {
+                    crate::family_reach::TopBound::Entry(name)
+                };
+                m.add_top_bounded(n, Some(bound), |_| {
+                    format!("{name}: a value of unknown code")
+                });
                 m.add_prim(n, prim::ALL);
                 n
             }

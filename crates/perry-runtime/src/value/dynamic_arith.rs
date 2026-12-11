@@ -226,11 +226,15 @@ unsafe fn to_primitive_default_for_add(value: f64) -> f64 {
     // form as an explicit `.toString()` (Buffer→utf8, TypedArray→`join(",")`).
     // This matches the guards `js_jsvalue_to_string` itself runs before its
     // ordinary-object dispatch.
+    // ToPrimitive(O, default): `@@toPrimitive` with the "default" hint, then
+    // `valueOf` before `toString`, each read through [[Get]] (own properties,
+    // subclass methods, then the built-in prototype whose `toString` yields
+    // the same string as an explicit `.toString()`).
     if crate::buffer::is_registered_buffer(ptr)
         || crate::typedarray_hook_slots::lookup_typed_array_kind(ptr).is_some()
+        || crate::date::is_date_cell_addr(ptr)
     {
-        let s = crate::value::js_jsvalue_to_string(value);
-        return crate::value::js_nanbox_string(s as i64);
+        return crate::value::exotic_instance_to_primitive(value, 0, false);
     }
 
     let primitive = crate::symbol::js_to_primitive(value, 0);
@@ -269,19 +273,6 @@ unsafe fn to_primitive_default_for_add(value: f64) -> f64 {
     // `toString` step runs, and `js_jsvalue_to_string` performs it — own
     // override first (data or accessor), else the `/source/flags` literal.
     // `Symbol.toPrimitive` was already consulted by `js_to_primitive` above.
-
-    if crate::date::is_date_cell_addr(ptr) {
-        // `Date.prototype[@@toPrimitive]` maps the "default" hint to "string",
-        // so `"" + date` is OrdinaryToPrimitive(date, "string") — an own
-        // `toString` (data or accessor) shadows `Date.prototype.toString` here
-        // exactly as it does for `String(date)` (#6370). Route through
-        // `js_jsvalue_to_string`, whose date arm now performs that own-property
-        // lookup and otherwise still yields `js_date_to_string`. (An own
-        // `valueOf` correctly does NOT win: the string hint tries `toString`
-        // first and the built-in one already returns a primitive.)
-        let s = crate::value::js_jsvalue_to_string(value);
-        return crate::value::js_nanbox_string(s as i64);
-    }
 
     // WHATWG `URL` / `URLSearchParams` have native `toString`s (`href` / the
     // query string) that OrdinaryToPrimitive can't see — it would resolve the

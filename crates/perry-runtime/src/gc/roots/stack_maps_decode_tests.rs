@@ -567,9 +567,9 @@ mod tests {
     /// the fast walk must still be willing to resolve the record.
     #[test]
     fn an_x19_base_round_trips_and_stays_fast_walkable() {
-        let blob = super::super::lazy::test_blob(0x1000, 64, &[(0, vec![(19, -40)])]);
+        let blob = super::super::lazy::test_blob(0x1000, 64, &[(0x10, vec![(19, -40)])]);
         let index = super::super::build_index_from_sections_lazy(vec![blob]);
-        let matched = index.match_records(0x1000).expect("the record matches");
+        let matched = index.match_records(0x1010).expect("the record matches");
         let decoded = index.materialise(Some(&matched));
         assert_eq!(decoded.len(), 1);
         assert_eq!(decoded[0].1.len(), 1);
@@ -597,9 +597,9 @@ mod tests {
     /// disables the fast walk everywhere — and fails closed the same way.
     #[test]
     fn an_unsupported_base_register_is_not_fast_walkable() {
-        let blob = super::super::lazy::test_blob(0x1000, 64, &[(0, vec![(5, -40)])]);
+        let blob = super::super::lazy::test_blob(0x1000, 64, &[(0x10, vec![(5, -40)])]);
         let index = super::super::build_index_from_sections_lazy(vec![blob]);
-        let matched = index.match_records(0x1000).expect("the record matches");
+        let matched = index.match_records(0x1010).expect("the record matches");
         let decoded = index.materialise(Some(&matched));
         assert_eq!(decoded[0].1[0].dwarf_reg, 5);
         #[cfg(target_arch = "aarch64")]
@@ -778,13 +778,13 @@ mod tests {
                 0x5000,
                 48,
                 vec![
-                    (0x00, vec![(29, -8), (31, 16)]),
-                    (0x10, vec![(29, -8), (31, 16)]),
-                    (0x20, vec![(19, -24)]),
+                    (0x08, vec![(29, -8), (31, 16)]),
+                    (0x18, vec![(29, -8), (31, 16)]),
+                    (0x28, vec![(19, -24)]),
                 ],
             ),
             (0x6000, 64, vec![(0x08, vec![(31, 8), (31, 24), (29, -40)])]),
-            (0x7000, 16, vec![(0x00, Vec::new())]),
+            (0x7000, 16, vec![(0x05, Vec::new())]),
         ]);
         let leaked: &'static [u8] = blob;
         let index = super::super::build_index_from_sections_lazy(vec![leaked]);
@@ -1173,12 +1173,14 @@ mod sve_prologue_tests {
 /// that cannot fail.
 #[cfg(test)]
 mod cross_check_tests {
-    use super::super::{build_index_from_sections, lazy, IndexMode, StackMapIndex};
+    use super::super::{
+        build_index_from_sections, lazy, IndexMode, StackMapIndex, StackMapLocation,
+    };
 
     fn two_function_index() -> StackMapIndex {
         let blob = lazy::test_blob_multi(&[
-            (0x1000, 32, vec![(0x00, vec![(29, -8)])]),
-            (0x2000, 48, vec![(0x00, vec![(31, 40), (31, 56)])]),
+            (0x1000, 32, vec![(0x10, vec![(29, -8)])]),
+            (0x2000, 48, vec![(0x10, vec![(31, 40), (31, 56)])]),
         ]);
         build_index_from_sections(vec![blob], &[0], IndexMode::CrossCheck)
     }
@@ -1188,7 +1190,7 @@ mod cross_check_tests {
     #[test]
     fn an_unmodified_index_cross_checks_clean() {
         let index = two_function_index();
-        for ip in [0x1000usize, 0x2000] {
+        for ip in [0x1010usize, 0x2010] {
             let matched = index.match_records(ip);
             assert!(matched.is_some(), "ip {ip:#x} must match a record");
             index.cross_check(ip, matched.as_ref());
@@ -1206,8 +1208,8 @@ mod cross_check_tests {
         let first = index.functions[0];
         index.functions[1].records = first.records;
         index.functions[1].records_len = first.records_len;
-        let matched = index.match_records(0x2000);
-        index.cross_check(0x2000, matched.as_ref());
+        let matched = index.match_records(0x2010);
+        index.cross_check(0x2010, matched.as_ref());
     }
 
     /// The same fault the other way round, so the check is not merely
@@ -1219,7 +1221,76 @@ mod cross_check_tests {
         let second = index.functions[1];
         index.functions[0].records = second.records;
         index.functions[0].records_len = second.records_len;
-        let matched = index.match_records(0x1000);
-        index.cross_check(0x1000, matched.as_ref());
+        let matched = index.match_records(0x1010);
+        index.cross_check(0x1010, matched.as_ref());
+    }
+
+    /// A function that ends in a call which does not return (a throw, the
+    /// stack-limit check's slow path) has a record whose pc is its return
+    /// address: the NEXT function's first byte. Seen in a live binary (the
+    /// merged-root fixture): A at 0xa9d250 ends with a call returning to
+    /// 0xa9d907, B's start. The whole-section index started B's run at A's
+    /// trailing record and found nothing for every ip in B; the lazy index
+    /// attributed A's trailing frame to B.
+    ///
+    /// Here B has a record 8 bytes in, inside the window of its start, so a
+    /// lookup of A's trailing return address by "the function containing ip"
+    /// gets B's live set — B's slots read and rewritten in A's frame.
+    fn trailing_call_index() -> StackMapIndex {
+        let blob = lazy::test_blob_multi(&[
+            (
+                0x1000,
+                32,
+                vec![(0x10, vec![(29, -8)]), (0x100, vec![(29, -16)])],
+            ),
+            (
+                0x1100,
+                48,
+                vec![(0x08, vec![(31, 40)]), (0x80, vec![(31, 56)])],
+            ),
+        ]);
+        build_index_from_sections(vec![blob], &[0], IndexMode::CrossCheck)
+    }
+
+    /// The trailing call's return address is A's frame, with A's roots.
+    #[test]
+    fn a_trailing_calls_return_address_is_the_ending_functions_frame() {
+        let index = trailing_call_index();
+        let matched = index.match_records(0x1100).expect("A's trailing record");
+        assert_eq!(
+            index.materialise(Some(&matched)),
+            vec![(
+                0x1000,
+                vec![StackMapLocation {
+                    dwarf_reg: 29,
+                    offset: -16
+                }],
+                Vec::new()
+            )]
+        );
+        let matched = index.match_records(0x1108).expect("B's first record");
+        assert_eq!(
+            index.materialise(Some(&matched)),
+            vec![(
+                0x1100,
+                vec![StackMapLocation {
+                    dwarf_reg: 31,
+                    offset: 40
+                }],
+                Vec::new()
+            )]
+        );
+    }
+
+    /// Both indexes agree at every record pc of both functions, including B's
+    /// records after A's trailing one (the shape the live abort was at).
+    #[test]
+    fn the_indexes_agree_around_a_trailing_call() {
+        let index = trailing_call_index();
+        for ip in [0x1010usize, 0x1100, 0x1108, 0x1180] {
+            let matched = index.match_records(ip);
+            assert!(matched.is_some(), "ip {ip:#x} must match a record");
+            index.cross_check(ip, matched.as_ref());
+        }
     }
 }

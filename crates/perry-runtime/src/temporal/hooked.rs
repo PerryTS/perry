@@ -36,11 +36,14 @@ static INSPECT_STRING: Hook<fn(f64) -> Option<String>> = Hook::empty();
 static CTOR_KIND: Hook<fn(*const u8) -> Option<TemporalKind>> = Hook::empty();
 
 pub fn call_method(recv: f64, name: &str, args: &[f64]) -> f64 {
-    CALL_METHOD
-        .get()
-        .map_or(f64::from_bits(crate::value::TAG_UNDEFINED), |f| {
-            f(recv, name, args)
-        })
+    CALL_METHOD.get().map_or_else(not_installed, |f| f(recv, name, args))
+}
+
+/// An empty slot: under a `family_reach` claim the program aborts
+/// (`family_never`); otherwise what a build without the feature answers.
+fn not_installed() -> f64 {
+    crate::family_never::temporal_not_installed();
+    f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
 pub fn iso_string(value: f64) -> Option<String> {
@@ -79,9 +82,7 @@ pub unsafe fn subclass_super(
 }
 
 pub fn kind_prototype(kind: TemporalKind) -> f64 {
-    KIND_PROTOTYPE
-        .get()
-        .map_or(f64::from_bits(crate::value::TAG_UNDEFINED), |f| f(kind))
+    KIND_PROTOTYPE.get().map_or_else(not_installed, |f| f(kind))
 }
 
 pub fn install_namespace(ns_obj: *mut ObjectHeader) -> bool {
@@ -136,10 +137,9 @@ pub(crate) fn install() {
     CALENDAR_ID.set(crate::temporal::temporal_calendar_id_impl);
     INSPECT_STRING.set(crate::temporal::temporal_inspect_string);
     CTOR_KIND.set(crate::object::global_this_temporal_ctor_kind);
+    crate::family_never::installed(crate::family_never::TEMPORAL);
 }
 
 pub fn from_epoch_milliseconds(args: &[f64]) -> f64 {
-    FROM_EPOCH_MS
-        .get()
-        .map_or(f64::from_bits(crate::value::TAG_UNDEFINED), |run| run(args))
+    FROM_EPOCH_MS.get().map_or_else(not_installed, |run| run(args))
 }

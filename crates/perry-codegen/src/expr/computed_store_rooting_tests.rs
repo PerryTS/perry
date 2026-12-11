@@ -1073,6 +1073,64 @@ fn growing_array_store_uses_the_reallocated_head_for_its_barrier() {
     );
 }
 
+/// R-APPEND-GROW in the slot-local fast store (`lower_index_set_fast`): a
+/// dense append (`arr[1]` on a one-element literal) that finds the array full
+/// asks `js_array_grow_for_push` for room, writes the grown head to the slot
+/// and stores through `extend_inline` into that head; a declined grow keeps
+/// the runtime extend.
+#[test]
+fn a_full_dense_append_grows_into_extend_inline() {
+    let ir = compile_body(
+        "array_append_grow",
+        vec![
+            Stmt::Let {
+                lexical: false,
+                byte_offset: 0,
+                id: 1,
+                name: "arr".to_string(),
+                ty: Type::Array(Box::new(Type::Any)),
+                mutable: false,
+                init: Some(Expr::Array(vec![Expr::Undefined], None)),
+            },
+            Stmt::Expr(Expr::index_set_at(
+                Box::new(Expr::LocalGet(1)),
+                Box::new(Expr::Integer(1)),
+                Box::new(allocating_value()),
+                0,
+            )),
+        ],
+    );
+    let block = |label: &str| -> String {
+        let start = ir
+            .lines()
+            .position(|line| {
+                line.strip_prefix(label)
+                    .and_then(|r| r.strip_prefix('.'))
+                    .is_some_and(|r| r.trim_end_matches(':').chars().all(|c| c.is_ascii_digit()))
+            })
+            .unwrap_or_else(|| panic!("no {label} block:\n{ir}"));
+        ir.lines()
+            .skip(start + 1)
+            .take_while(|line| line.starts_with(char::is_whitespace))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let call = block("idxset.grow.call");
+    assert!(call.contains("@js_array_grow_for_push("), "{call}");
+    let grown = block("idxset.grown");
+    assert!(grown.contains("store "), "slot write-back\n{grown}");
+    assert!(grown.contains("idxset.extend_inline."), "{grown}");
+    let ext = block("idxset.extend_inline");
+    assert!(
+        ext.lines().next().is_some_and(|l| l.contains("phi i64")),
+        "extend_inline stores into the grown head\n{ext}"
+    );
+    assert!(
+        ir.contains(" = call i64 @js_array_set_f64_extend"),
+        "a declined grow keeps the runtime extend:\n{ir}"
+    );
+}
+
 /// #11635 — `F.prototype.x = f()` for a function declaration `F`
 /// (`Expr::RegisterFunctionPrototypeMethod`). `F` is evaluated first and was
 /// held in a register across the value's lowering, so an evacuating minor

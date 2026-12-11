@@ -238,6 +238,14 @@ pub fn bound_native_callable_export_value(module_name: &str, property_name: &str
         };
     }
 
+    // R-STDLIB-BIRTH: what the stdlib births with this export (its
+    // prototype) exists from the export's first read on, whichever path
+    // minted it. `value` is rooted across the birth.
+    super::super::class_handles::native_export_born(
+        export_module_name,
+        property_name,
+        value.get_nanbox_f64(),
+    );
     crate::closure::native_constructor::seal(
         export_module_name,
         property_name,
@@ -1317,7 +1325,7 @@ fn attach_tls_constructor_prototype(constructor_value: f64, constructor_name: &s
     let constructor_key_handle = scope.root_string_ptr(constructor_key);
     prototype_handle.with_mut_ptr(|prototype_handle_ptr| {
         constructor_key_handle.with_mut_ptr(|constructor_key_handle_ptr| {
-            js_object_set_field_by_name(
+            super::super::define_builtin_data_property(
                 prototype_handle_ptr,
                 constructor_key_handle_ptr,
                 constructor_handle.with_mut_ptr::<crate::closure::ClosureHeader, _>(
@@ -1325,15 +1333,10 @@ fn attach_tls_constructor_prototype(constructor_value: f64, constructor_name: &s
                         crate::value::js_nanbox_pointer(constructor_handle_ptr as i64)
                     },
                 ),
+                "constructor".to_string(),
+                super::super::PropertyAttrs::new(true, false, true),
             )
         })
-    });
-    prototype_handle.with_mut_ptr::<ObjectHeader, _>(|prototype_handle_ptr| {
-        super::super::set_builtin_property_attrs(
-            prototype_handle_ptr as usize,
-            "constructor".to_string(),
-            super::super::PropertyAttrs::new(true, false, true),
-        )
     });
 
     let thunk = crate::fn_info!(#[realm(realm_decl! { "node:tls.TLSSocket.prototype.getPeerX509Certificate", capture = property_key, constructible = true; "node:tls.TLSSocket.prototype.getSharedSigalgs", capture = property_key, constructible = true; "node:tls.TLSSocket.prototype.getX509Certificate", capture = property_key, constructible = true; "node:tls.TLSSocket.prototype.setKeyCert", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_tls_setkey_public); })] export crate::object::native_module::callable_exports::tls_prototype_method_thunk, 1; with_rest(0));

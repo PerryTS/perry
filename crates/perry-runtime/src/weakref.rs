@@ -4,12 +4,22 @@
 //! weak pass clears collected WeakRef targets and records pending
 //! FinalizationRegistry cleanup jobs after EVERY collection cycle (automatic
 //! or explicit `gc()` — 2026-07-09 GC audit: delivery used to be gated on the
-//! manual trigger, so ordinary servers never ran any cleanup callback). The
-//! recorded jobs are rooted (`scan_pending_finalization_jobs_roots_mut`) and
-//! delivered as nextTick jobs at the next microtask-pump drain, for automatic
-//! cycles and explicit `gc()` alike. A recorded record stays in its registry
-//! until delivery, so an `unregister` before then removes it and cancels the
-//! callback (delivery skips a record that is no longer registered).
+//! manual trigger, so ordinary servers never ran any cleanup callback). A job
+//! belongs to a registry, not to a cell (spec
+//! HostEnqueueFinalizationRegistryCleanupJob): the pending list names each
+//! registry with recorded cells once, roots it
+//! (`scan_pending_finalization_jobs_roots_mut`), and each microtask-pump drain
+//! queues one registry's job as one tick, which runs that registry's recorded
+//! cells one at a time (`run_finalization_cleanup_job`).
+//!
+//! Whether a cell is still in its registry's [[Cells]] is the cell record's
+//! own state (`FinregCellState`), not its position in the registry's array:
+//! delivery, `unregister` and a cancelled job domain each remove a cell with
+//! one O(1) state write, and the array drops removed cells in a rebuild that
+//! runs only once they are at least half of it. The registry's job removes a
+//! recorded cell right before its callback (spec CleanupFinalizationRegistry),
+//! so an `unregister` before then, also from an earlier cleanup callback,
+//! cancels it.
 
 use crate::array::{
     js_array_alloc, js_array_get_f64, js_array_length, js_array_push_f64, ArrayHeader,
@@ -68,20 +78,65 @@ const FINREG_ENTRIES_FIELD: usize = 1;
 const FINREG_RECORD_TARGET_FIELD: usize = 0;
 const FINREG_RECORD_TOKEN_FIELD: usize = 1;
 const FINREG_RECORD_HELD_FIELD: usize = 2;
-const FINREG_RECORD_PENDING_FIELD: usize = 3;
+const FINREG_RECORD_STATE_FIELD: usize = 3;
 
+/// A finalization cell's membership in its registry, stored in the record's
+/// state slot as a plain number (never a pointer, so tracing ignores it).
+///
+/// `Live` → `Collected` (the weak pass found the target dead) → `Queued` (a
+/// pass that enqueues recorded the cleanup job) → `Removed` (the job's tick
+/// ran). `unregister` and a cancelled job domain move any state to `Removed`.
+/// A `Removed` record holds no target, token or held value, and every reader
+/// skips it until the next rebuild drops it from the registry's array.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum FinregCellState {
+    Live,
+    Collected,
+    Queued,
+    Removed,
+}
+
+impl FinregCellState {
+    const fn bits(self) -> u64 {
+        match self {
+            Self::Live => 1.0f64.to_bits(),
+            Self::Collected => 2.0f64.to_bits(),
+            Self::Queued => 3.0f64.to_bits(),
+            Self::Removed => 4.0f64.to_bits(),
+        }
+    }
+
+    fn from_bits(bits: u64) -> Self {
+        if bits == Self::Collected.bits() {
+            Self::Collected
+        } else if bits == Self::Queued.bits() {
+            Self::Queued
+        } else if bits == Self::Removed.bits() {
+            Self::Removed
+        } else {
+            Self::Live
+        }
+    }
+}
+
+/// # Safety
+/// `record` is a live `CLASS_ID_FINALIZATION_RECORD` object.
+unsafe fn finreg_cell_state(record: *mut ObjectHeader) -> FinregCellState {
+    FinregCellState::from_bits(object_field_bits(record, FINREG_RECORD_STATE_FIELD))
+}
+
+/// A registry with cells whose job is recorded (`Queued`): spec
+/// HostEnqueueFinalizationRegistryCleanupJob(registry). The cells themselves
+/// are found by their state in the registry's own array, not listed here.
 #[derive(Clone)]
 struct PendingFinalizationJob {
     registry: f64,
-    record: f64,
-    callback: f64,
-    held: f64,
     domain: Option<crate::async_context::JobDomainToken>,
 }
 
 thread_local! {
-    static PENDING_FINALIZATION_JOBS: RefCell<Vec<PendingFinalizationJob>> =
-        const { RefCell::new(Vec::new()) };
+    static PENDING_FINALIZATION_JOBS: RefCell<std::collections::VecDeque<PendingFinalizationJob>> =
+        const { RefCell::new(std::collections::VecDeque::new()) };
     /// Registry of every live weak-target HOLDER object on this thread — a
     /// WeakRef (`CLASS_ID_WEAKREF`) or FinalizationRegistry
     /// (`CLASS_ID_FINALIZATION_REGISTRY`) — keyed by the holder's `ObjectHeader` USER
@@ -345,13 +400,18 @@ pub(crate) fn weak_target_should_clear(
     if !valid_ptrs.contains(&ptr) {
         return !crate::symbol::is_well_known_symbol(ptr);
     }
+    let header = unsafe { header_from_user_addr(ptr) };
+    // Old / longlived target in a minor: unmarked != dead, keep. A malloc
+    // target is judged by the malloc sweep's rule when this minor sweeps
+    // malloc: the sweep frees it (WEAKKEY3, as the copied minor does).
     if minor_only && !crate::arena::pointer_in_nursery(ptr) {
-        return false;
+        return valid_ptrs.sweeps_malloc()
+            && unsafe {
+                (*header).gc_flags & crate::gc::GC_FLAG_ARENA == 0
+                    && crate::gc::malloc_sweep_frees(header)
+            };
     }
-    unsafe {
-        let header = header_from_user_addr(ptr);
-        !header_is_live(header)
-    }
+    unsafe { !header_is_live(header) }
 }
 
 /// Parent-only half of [`is_weak_target_trace_slot`]: can `header` own a weak
@@ -610,7 +670,7 @@ fn finreg_entries_array(registry: *mut ObjectHeader) -> *mut ArrayHeader {
 }
 
 fn js_finreg_record_new(target: f64, held: f64, token: f64) -> *mut ObjectHeader {
-    let packed = b"__perry_fr_target\0__perry_fr_token\0__perry_fr_held\0__perry_fr_pending\0";
+    let packed = b"__perry_fr_target\0__perry_fr_token\0__perry_fr_held\0__perry_fr_state\0";
     let record = js_object_alloc_with_shape(
         FINREG_RECORD_SHAPE_ID,
         4,
@@ -634,8 +694,8 @@ fn js_finreg_record_new(target: f64, held: f64, token: f64) -> *mut ObjectHeader
     );
     js_object_set_field(
         record,
-        FINREG_RECORD_PENDING_FIELD as u32,
-        JSValue::from_bits(TAG_FALSE),
+        FINREG_RECORD_STATE_FIELD as u32,
+        JSValue::from_bits(FinregCellState::Live.bits()),
     );
     unsafe {
         (*record).class_id = CLASS_ID_FINALIZATION_RECORD;
@@ -706,10 +766,14 @@ pub extern "C" fn js_finreg_register(registry: f64, target: f64, held: f64, toke
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// Unregister all entries matching the given token. Returns `true` if at least
-/// one entry was found and removed, `false` otherwise. Token comparison uses
-/// strict equality (raw NaN-box bit comparison) which is correct for object
-/// references — both sides are stored as POINTER_TAG-tagged f64 values.
+/// Unregister all cells registered with the given token. Returns `true` if at
+/// least one cell was found and removed, `false` otherwise. Token comparison
+/// uses strict equality (raw NaN-box bit comparison) which is correct for
+/// object references — both sides are stored as POINTER_TAG-tagged f64 values.
+///
+/// Finding the cells is one read-only pass over the registry's array; each
+/// match is removed by its state write, and the array is rebuilt only when
+/// removed cells make up half of it.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_finreg_unregister(registry: f64, token: f64) -> f64 {
     // #7948: brand-check the receiver before the token check (see
@@ -735,42 +799,35 @@ pub extern "C" fn js_finreg_unregister(registry: f64, token: f64) -> f64 {
     }
     let len = js_array_length(entries_ptr) as usize;
     let mut found = false;
-    // Rebuild the entries array without matching records. The allocation may
-    // collect: re-read the registry and its entries from the handle.
-    let new_arr_handle = scope.root_raw_mut_ptr(js_array_alloc(len as u32));
-    let reg_ptr = js_nanbox_get_pointer(registry_handle.get_nanbox_f64()) as *mut ObjectHeader;
-    let entries_ptr = finreg_entries_array(reg_ptr);
-    if entries_ptr.is_null() {
-        return f64::from_bits(TAG_FALSE);
-    }
-    let len = js_array_length(entries_ptr) as usize;
+    let mut removed = 0usize;
     let token_bits = token_handle.get_nanbox_u64();
+    // A token array may have grown since `register` stored it (#13792): only
+    // an array token can have a second name, so a non-array token compares by
+    // its bits alone.
+    let token_is_array = crate::array::arrays_share_identity(token_bits, token_bits);
+    // Nothing in this pass allocates, so `entries_ptr` stays valid.
     for i in 0..len {
         let record_val = js_array_get_f64(entries_ptr, i as u32);
         let record_ptr = (record_val.to_bits() & 0x0000_FFFF_FFFF_FFFF) as *mut ObjectHeader;
         if record_ptr.is_null() {
             continue;
         }
-        let stored_token = unsafe { object_field_bits(record_ptr, FINREG_RECORD_TOKEN_FIELD) };
-        // A token array may have grown since `register` stored it (#13792).
-        if stored_token == token_bits
-            || crate::array::arrays_share_identity(stored_token, token_bits)
-        {
-            found = true;
+        if unsafe { finreg_cell_state(record_ptr) } == FinregCellState::Removed {
+            removed += 1;
             continue;
         }
-        let pushed = new_arr_handle.with_mut_ptr(|arr| js_array_push_f64(arr, record_val));
-        new_arr_handle.set_raw_mut_ptr(pushed);
+        let stored_token = unsafe { object_field_bits(record_ptr, FINREG_RECORD_TOKEN_FIELD) };
+        if stored_token == token_bits
+            || (token_is_array && crate::array::arrays_share_identity(stored_token, token_bits))
+        {
+            remove_finreg_cell(record_ptr);
+            removed += 1;
+            found = true;
+        }
     }
-    // Replace entries field with the new array.
-    let reg_ptr = js_nanbox_get_pointer(registry_handle.get_nanbox_f64()) as *mut ObjectHeader;
-    new_arr_handle.with_mut_ptr(|arr| {
-        js_object_set_field(
-            reg_ptr,
-            FINREG_ENTRIES_FIELD as u32,
-            JSValue::array_ptr(arr),
-        )
-    });
+    if finreg_cells_sparse(removed, len) {
+        rebuild_finreg_cells(registry_handle.get_nanbox_f64());
+    }
     if found {
         f64::from_bits(TAG_TRUE)
     } else {
@@ -779,8 +836,10 @@ pub extern "C" fn js_finreg_unregister(registry: f64, token: f64) -> f64 {
 }
 
 /// Number of recorded-but-undelivered FinalizationRegistry cleanup jobs on
-/// this thread. Non-zero between a collection's weak pass and the next
-/// delivery point (the next microtask-pump drain).
+/// this thread: one per registry with recorded cells (a registry recorded
+/// again by a later collection may hold a second, empty one). Non-zero
+/// between a collection's weak pass and the delivery of the last of them,
+/// one per microtask-pump drain.
 pub(crate) fn pending_finalization_jobs_count() -> usize {
     PENDING_FINALIZATION_JOBS.with(|jobs| jobs.borrow().len())
 }
@@ -793,11 +852,10 @@ pub(crate) fn eligible_finalization_jobs_pending() -> bool {
     })
 }
 
-/// Microtask-pump drain: convert jobs recorded by AUTOMATIC collection cycles
-/// into nextTick callback invocations. Returns the number of jobs delivered so
-/// the pump can count them as work. The jobs vec is `mem::take`n by the
-/// delivery, so a manual `gc()` that already delivered leaves nothing here
-/// (no double-delivery), and re-entrant pump drains are safe.
+/// Microtask-pump drain: deliver the oldest eligible registry job as one tick.
+/// Returns the number of ticks queued (0 or 1) so the pump counts it as work;
+/// the next registry waits for the next drain, after this one's callbacks and
+/// the ticks and microtasks they queued (Node runs one task per registry).
 pub(crate) fn drain_pending_finalization_jobs() -> i32 {
     queue_pending_finalization_callbacks_after_gc() as i32
 }
@@ -808,9 +866,6 @@ pub(crate) fn scan_pending_finalization_jobs_roots_mut(
     PENDING_FINALIZATION_JOBS.with(|jobs| {
         for job in jobs.borrow_mut().iter_mut() {
             visitor.visit_nanbox_f64_slot(&mut job.registry);
-            visitor.visit_nanbox_f64_slot(&mut job.record);
-            visitor.visit_nanbox_f64_slot(&mut job.callback);
-            visitor.visit_nanbox_f64_slot(&mut job.held);
         }
     });
 }
@@ -943,9 +998,15 @@ pub(crate) fn weak_target_should_clear_copied(
         // Band-id handle / non-heap pointer → not collectible → keep.
         None => false,
         Some(cp) => {
-            // Old / longlived / malloc target in a minor: unmarked ≠ dead → keep.
+            // Old / longlived target in a minor: unmarked ≠ dead → keep. A
+            // malloc target is judged by the malloc sweep's rule when this
+            // minor sweeps malloc: the sweep frees it (WEAKKEY2).
             if !crate::arena::pointer_in_nursery(ptr) {
-                return false;
+                return ptrs.sweeps_malloc()
+                    && unsafe {
+                        (*cp.header).gc_flags & crate::gc::GC_FLAG_ARENA == 0
+                            && crate::gc::malloc_sweep_frees(cp.header)
+                    };
             }
             // Nursery/survivor target this minor traced: dead iff not MARKED|PINNED.
             unsafe { !header_is_live(cp.header) }
@@ -1215,7 +1276,7 @@ unsafe fn process_finreg_after_mark(
 ///
 /// This pair is the *identity* a sliced record cursor is validated against —
 /// see `sliced`'s module docs. Both mutator-side mutation paths change one of
-/// the two (`unregister` installs a rebuilt array, `register` pushes), so a
+/// the two (a rebuild installs a fresh array, `register` pushes), so a
 /// match means the indices held across a mutator window still denote the same
 /// records.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1252,7 +1313,6 @@ unsafe fn process_finreg_record_range(
     start: usize,
     count: usize,
 ) -> usize {
-    let callback = f64::from_bits(object_field_bits(registry, FINREG_CALLBACK_FIELD));
     let entries_bits = object_field_bits(registry, FINREG_ENTRIES_FIELD);
     let Some(entries) = liveness.as_live_array(entries_bits) else {
         return 0;
@@ -1269,13 +1329,7 @@ unsafe fn process_finreg_record_range(
         else {
             continue;
         };
-        process_finreg_record_after_mark(
-            registry_value,
-            record,
-            callback,
-            liveness,
-            enqueue_callbacks,
-        );
+        process_finreg_record_after_mark(registry_value, record, liveness, enqueue_callbacks);
     }
     scanned
 }
@@ -1283,16 +1337,18 @@ unsafe fn process_finreg_record_range(
 unsafe fn process_finreg_record_after_mark(
     registry: f64,
     record: *mut ObjectHeader,
-    callback: f64,
     liveness: &dyn WeakLiveness,
     enqueue_callbacks: bool,
 ) {
-    let pending_bits = object_field_bits(record, FINREG_RECORD_PENDING_FIELD);
+    let mut state = finreg_cell_state(record);
+    if state == FinregCellState::Removed {
+        return;
+    }
     let target_bits = object_field_bits(record, FINREG_RECORD_TARGET_FIELD);
-    let collected = liveness.target_should_clear(target_bits);
-    if collected {
+    if liveness.target_should_clear(target_bits) {
         write_object_field_bits_raw(record, FINREG_RECORD_TARGET_FIELD, TAG_UNDEFINED);
-        write_object_field_bits_raw(record, FINREG_RECORD_PENDING_FIELD, TAG_TRUE);
+        state = FinregCellState::Collected;
+        write_object_field_bits_raw(record, FINREG_RECORD_STATE_FIELD, state.bits());
     }
     // The unregister token is a weak slot too (see `is_weak_target_trace_slot`):
     // tombstone it when its referent died so `unregister(deadToken)` misses and
@@ -1303,135 +1359,329 @@ unsafe fn process_finreg_record_after_mark(
         write_object_field_bits_raw(record, FINREG_RECORD_TOKEN_FIELD, TAG_UNDEFINED);
     }
 
-    if enqueue_callbacks && (pending_bits == TAG_TRUE || collected) {
+    if enqueue_callbacks && state == FinregCellState::Collected {
         let mut domain = crate::async_context::job_domain::current();
         crate::async_context::job_domain::prepare_enqueue(&mut domain);
-        let held = f64::from_bits(object_field_bits(record, FINREG_RECORD_HELD_FIELD));
-        let record_value = f64::from_bits(JSValue::pointer(record as *const u8).bits());
-        PENDING_FINALIZATION_JOBS.with(|jobs| {
-            jobs.borrow_mut().push(PendingFinalizationJob {
-                registry,
-                record: record_value,
-                callback,
-                held,
-                domain,
-            });
-        });
-        write_object_field_bits_raw(record, FINREG_RECORD_PENDING_FIELD, TAG_FALSE);
-    }
-}
-
-pub(crate) fn queue_pending_finalization_callbacks_after_gc() -> usize {
-    discard_cancelled_finalization_jobs();
-    let jobs: Vec<_> = PENDING_FINALIZATION_JOBS.with(|jobs| {
-        jobs.borrow_mut()
-            .extract_if(.., |job| {
-                crate::async_context::job_domain::eligible(&job.domain)
-            })
-            .collect()
-    });
-    let mut count = 0usize;
-    let scope = crate::gc::RuntimeHandleScope::new();
-    // The pending-jobs scanner no longer owns this snapshot. Queueing a tick
-    // allocates and can invoke an async_hooks init callback, so root EVERY job
-    // before delivering the first one, including records of other registries.
-    let rooted: Vec<_> = jobs
-        .iter()
-        .map(|job| {
-            (
-                scope.root_nanbox_f64(job.registry),
-                scope.root_nanbox_f64(job.record),
-                scope.root_nanbox_f64(job.callback),
-                scope.root_nanbox_f64(job.held),
-            )
-        })
-        .collect();
-    drop(jobs);
-    for (registry, record, callback, held) in rooted {
-        // Spec CleanupFinalizationRegistry: remove the cell, then call the
-        // callback. A cell `unregister` already removed is not delivered.
-        if !remove_finalization_record_from_registry(
-            registry.get_nanbox_f64(),
-            record.get_nanbox_f64(),
-        ) {
-            continue;
-        }
-        count += 1;
-        let callback_ptr = js_nanbox_get_pointer(callback.get_nanbox_f64()) as usize;
-        if callback_ptr >= 0x1000 && crate::closure::is_closure_ptr(callback_ptr) {
-            let held_arg = held.get_nanbox_f64();
-            unsafe {
-                crate::builtins::js_queue_next_tick_args(callback_ptr as i64, &held_arg, 1);
-            }
-        }
-    }
-    count
-}
-
-pub(crate) fn discard_cancelled_finalization_jobs() {
-    let jobs: Vec<_> = PENDING_FINALIZATION_JOBS.with(|jobs| {
-        jobs.borrow_mut()
-            .extract_if(.., |job| {
-                crate::async_context::job_domain::cancelled(&job.domain)
-            })
-            .collect()
-    });
-    let scope = crate::gc::RuntimeHandleScope::new();
-    // Removing a private record allocates. Root the entire extracted batch
-    // before the first removal, then release held values without callbacks.
-    let rooted: Vec<_> = jobs
-        .iter()
-        .map(|job| {
-            (
-                scope.root_nanbox_f64(job.registry),
-                scope.root_nanbox_f64(job.record),
-            )
-        })
-        .collect();
-    drop(jobs);
-    for (registry, record) in rooted {
-        remove_finalization_record_from_registry(
-            registry.get_nanbox_f64(),
-            record.get_nanbox_f64(),
+        record_registry_job(registry, domain);
+        write_object_field_bits_raw(
+            record,
+            FINREG_RECORD_STATE_FIELD,
+            FinregCellState::Queued.bits(),
         );
     }
 }
 
-/// Remove `record` from `registry`'s entries. Returns whether it was there.
-fn remove_finalization_record_from_registry(registry: f64, record: f64) -> bool {
-    let reg_ptr = js_nanbox_get_pointer(registry) as *mut ObjectHeader;
-    if reg_ptr.is_null() {
-        return false;
-    }
+/// Record that `registry` has a cell whose job is recorded. The weak pass
+/// visits a registry's cells in a row, so an entry the last one already names
+/// (same domain) is not written twice; a later collection may still add a
+/// second entry, which the delivery skips once the registry has no such cell.
+fn record_registry_job(registry: f64, domain: Option<crate::async_context::JobDomainToken>) {
+    PENDING_FINALIZATION_JOBS.with(|jobs| {
+        let mut jobs = jobs.borrow_mut();
+        if jobs.back().is_some_and(|last| {
+            last.registry.to_bits() == registry.to_bits()
+                && crate::async_context::job_domain::same(&last.domain, &domain)
+        }) {
+            return;
+        }
+        jobs.push_back(PendingFinalizationJob { registry, domain });
+    });
+}
+
+pub(crate) fn queue_pending_finalization_callbacks_after_gc() -> usize {
+    discard_cancelled_finalization_jobs();
     let scope = crate::gc::RuntimeHandleScope::new();
-    let registry_handle = scope.root_nanbox_f64(registry);
-    let record_handle = scope.root_nanbox_f64(record);
-    let reg_ptr = js_nanbox_get_pointer(registry_handle.get_nanbox_f64()) as *mut ObjectHeader;
-    if reg_ptr.is_null() {
-        return false;
-    }
-    let entries_ptr = finreg_entries_array(reg_ptr);
-    if entries_ptr.is_null() {
-        return false;
-    }
-    let len = js_array_length(entries_ptr) as usize;
-    // The allocation may collect: re-read the registry and its entries.
-    let new_arr_handle = scope.root_raw_mut_ptr(js_array_alloc(len as u32));
-    let reg_ptr = js_nanbox_get_pointer(registry_handle.get_nanbox_f64()) as *mut ObjectHeader;
-    let entries_ptr = finreg_entries_array(reg_ptr);
-    if entries_ptr.is_null() {
-        return false;
-    }
-    let record_bits = record_handle.get_nanbox_f64().to_bits();
-    let len = js_array_length(entries_ptr) as usize;
-    let mut found = false;
-    for i in 0..len {
-        let current = js_array_get_f64(entries_ptr, i as u32);
-        if current.to_bits() == record_bits {
-            found = true;
+    loop {
+        let Some(registry) = PENDING_FINALIZATION_JOBS.with(|jobs| {
+            let mut jobs = jobs.borrow_mut();
+            let index = jobs
+                .iter()
+                .position(|job| crate::async_context::job_domain::eligible(&job.domain))?;
+            jobs.remove(index).map(|job| job.registry)
+        }) else {
+            return 0;
+        };
+        // Recorded again by a later collection, or drained since: nothing left.
+        if finreg_cells(registry)
+            .and_then(|(entries, len)| queued_cell_below(entries, len))
+            .is_none()
+        {
             continue;
         }
-        let pushed = new_arr_handle.with_mut_ptr(|arr| js_array_push_f64(arr, current));
+        // The pending list no longer roots the registry; the tick's argument will.
+        let registry = scope.root_nanbox_f64(registry);
+        let runner = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
+            crate::fn_info!(run_finalization_cleanup_job, 1),
+            0,
+        ));
+        runner.with_mut_ptr::<crate::closure::ClosureHeader, _>(|runner_ptr| {
+            crate::builtins::queue_host_job_tick(runner_ptr, &[registry.get_nanbox_f64()]);
+        });
+        return 1;
+    }
+}
+
+/// The cleanup job of one registry (spec CleanupFinalizationRegistry): while
+/// the registry has a cell whose job is recorded, remove it, then call the
+/// cleanup callback with its held value. Cells are taken newest first, one at
+/// a time, from the registry's own array: an `unregister` from an earlier
+/// callback cancels a cell, and cells that a collection inside a callback
+/// records run in this same job. A callback that throws ends the job: the
+/// error goes to 'uncaughtException' and the rest of the registry's cells wait
+/// for a later job, behind the other registries' (Node re-posts the task).
+extern "C" fn run_finalization_cleanup_job(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    registry: f64,
+) -> f64 {
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let registry = scope.root_nanbox_f64(registry);
+    // Every recorded cell below `below` is still to run. A rebuild only drops
+    // removed cells and a move keeps indices, so the bound stays valid across
+    // callbacks; a cell recorded during the job records its registry again.
+    let mut below = usize::MAX;
+    let mut recorded_from = pending_finalization_jobs_count().saturating_sub(1);
+    loop {
+        // A callback can collect: re-read the registry and its cells each time.
+        let Some((entries, len)) = finreg_cells(registry.get_nanbox_f64()) else {
+            break;
+        };
+        let Some(index) = queued_cell_below(entries, len.min(below)) else {
+            if take_registry_jobs_from(registry.get_nanbox_f64(), recorded_from) {
+                below = usize::MAX;
+                recorded_from = pending_finalization_jobs_count();
+                continue;
+            }
+            break;
+        };
+        below = index;
+        let record = js_array_get_f64(entries, index as u32);
+        let record_ptr = js_nanbox_get_pointer(record) as *mut ObjectHeader;
+        // One handle per cell, released before the next: the removed record
+        // no longer holds the value the callback receives.
+        let cell_scope = crate::gc::RuntimeHandleScope::new();
+        let held = cell_scope.root_nanbox_f64(f64::from_bits(unsafe {
+            object_field_bits(record_ptr, FINREG_RECORD_HELD_FIELD)
+        }));
+        remove_finreg_cell(record_ptr);
+        let reg_ptr = js_nanbox_get_pointer(registry.get_nanbox_f64()) as *mut ObjectHeader;
+        let callback = unsafe { object_field_bits(reg_ptr, FINREG_CALLBACK_FIELD) };
+        let callback_ptr = (callback & POINTER_MASK) as usize;
+        if callback_ptr < 0x1000 || !crate::closure::is_closure_ptr(callback_ptr) {
+            continue;
+        }
+        let returned = crate::exception::trap(|| {
+            crate::promise::host_calls::call1(
+                callback_ptr as *const crate::closure::ClosureHeader,
+                crate::closure::plain_call_receiver(),
+                held.get_nanbox_f64(),
+            )
+        });
+        drop(cell_scope);
+        if returned.is_none() {
+            let mut domain = crate::async_context::job_domain::current();
+            crate::async_context::job_domain::prepare_enqueue(&mut domain);
+            record_registry_job(registry.get_nanbox_f64(), domain);
+            report_cleanup_exception();
+            return undefined;
+        }
+    }
+    compact_finreg_cells_if_sparse(registry.get_nanbox_f64());
+    undefined
+}
+
+/// Hand the thrown value in the exception slot to 'uncaughtException', the
+/// timers' path: a listener that throws ends the process with 7, like Node.
+fn report_cleanup_exception() {
+    let exception = crate::exception::js_get_exception();
+    crate::exception::js_clear_exception();
+    crate::os_hook_slots::emit_process_uncaught_exception(exception);
+}
+
+/// `registry`'s cells array and its length.
+fn finreg_cells(registry: f64) -> Option<(*mut ArrayHeader, usize)> {
+    let reg_ptr = js_nanbox_get_pointer(registry) as *mut ObjectHeader;
+    if reg_ptr.is_null() {
+        return None;
+    }
+    let entries_ptr = finreg_entries_array(reg_ptr);
+    if entries_ptr.is_null() {
+        return None;
+    }
+    Some((entries_ptr, js_array_length(entries_ptr) as usize))
+}
+
+/// The highest index below `below` whose cell's job is recorded.
+fn queued_cell_below(entries: *mut ArrayHeader, below: usize) -> Option<usize> {
+    (0..below).rev().find(|&i| {
+        let record = js_array_get_f64(entries, i as u32);
+        let record_ptr = (record.to_bits() & POINTER_MASK) as *mut ObjectHeader;
+        !record_ptr.is_null() && unsafe { finreg_cell_state(record_ptr) } == FinregCellState::Queued
+    })
+}
+
+/// Take the entries naming `registry` from position `from` of the pending
+/// list on: a collection during its job recorded them. True if there were any.
+fn take_registry_jobs_from(registry: f64, from: usize) -> bool {
+    PENDING_FINALIZATION_JOBS.with(|jobs| {
+        let mut jobs = jobs.borrow_mut();
+        let before = jobs.len();
+        let mut index = 0usize;
+        jobs.retain(|job| {
+            let keep = index < from || job.registry.to_bits() != registry.to_bits();
+            index += 1;
+            keep
+        });
+        jobs.len() != before
+    })
+}
+
+/// Drop the pending entries whose job domain was cancelled; their registries'
+/// recorded cells go to `Removed` without callbacks. The domain belongs to the
+/// registry entry, not to a cell, so a cell queued under a domain that stays
+/// live can lose its callback with the entry: allowed, since finalization is
+/// never guaranteed, while running a callback for a cancelled task is not.
+pub(crate) fn discard_cancelled_finalization_jobs() {
+    let jobs: Vec<_> = PENDING_FINALIZATION_JOBS.with(|jobs| {
+        let mut cancelled = Vec::new();
+        jobs.borrow_mut().retain(|job| {
+            let cancel = crate::async_context::job_domain::cancelled(&job.domain);
+            if cancel {
+                cancelled.push(job.registry);
+            }
+            !cancel
+        });
+        cancelled
+    });
+    if jobs.is_empty() {
+        return;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    // A rebuild allocates. Root every extracted registry before the first one,
+    // then release their recorded cells' held values without callbacks.
+    let rooted: Vec<_> = jobs
+        .iter()
+        .map(|&registry| scope.root_nanbox_f64(registry))
+        .collect();
+    drop(jobs);
+    for registry in &rooted {
+        let Some((entries, len)) = finreg_cells(registry.get_nanbox_f64()) else {
+            continue;
+        };
+        let mut below = len;
+        while let Some(index) = queued_cell_below(entries, below) {
+            let record = js_array_get_f64(entries, index as u32);
+            remove_finreg_cell(js_nanbox_get_pointer(record) as *mut ObjectHeader);
+            below = index;
+        }
+    }
+    for index in distinct_registry_indices(rooted.iter().map(|r| r.get_nanbox_f64().to_bits())) {
+        compact_finreg_cells_if_sparse(rooted[index].get_nanbox_f64());
+    }
+}
+
+/// One index per distinct registry among `registries` (their value words).
+/// Read the words before anything allocates: the indices stay valid across a
+/// moving collection because the handles they name are rewritten, the words
+/// themselves would not.
+fn distinct_registry_indices(registries: impl Iterator<Item = u64>) -> Vec<usize> {
+    let mut keyed: Vec<(u64, usize)> = registries
+        .enumerate()
+        .map(|(index, bits)| (bits, index))
+        .collect();
+    keyed.sort_unstable();
+    keyed.dedup_by_key(|entry| entry.0);
+    keyed.into_iter().map(|(_, index)| index).collect()
+}
+
+/// Remove a cell from its registry's [[Cells]]: one state write. The record
+/// also drops its target, token and held value, so a removed cell keeps
+/// nothing alive and has no weak slot for a weak pass to clear.
+fn remove_finreg_cell(record: *mut ObjectHeader) {
+    let undefined = JSValue::from_bits(TAG_UNDEFINED);
+    js_object_set_field(
+        record,
+        FINREG_RECORD_STATE_FIELD as u32,
+        JSValue::from_bits(FinregCellState::Removed.bits()),
+    );
+    js_object_set_field(record, FINREG_RECORD_TARGET_FIELD as u32, undefined);
+    js_object_set_field(record, FINREG_RECORD_TOKEN_FIELD as u32, undefined);
+    js_object_set_field(record, FINREG_RECORD_HELD_FIELD as u32, undefined);
+}
+
+/// The rebuild rule: a registry's array is rebuilt once removed cells are at
+/// least half of it, so each rebuild is paid for by as many removals as it
+/// copies cells.
+fn finreg_cells_sparse(removed: usize, len: usize) -> bool {
+    removed > 0 && removed * 2 >= len
+}
+
+/// Count `registry`'s removed cells and rebuild its array when they are at
+/// least half of it.
+fn compact_finreg_cells_if_sparse(registry: f64) {
+    let reg_ptr = js_nanbox_get_pointer(registry) as *mut ObjectHeader;
+    if reg_ptr.is_null() {
+        return;
+    }
+    let entries_ptr = finreg_entries_array(reg_ptr);
+    if entries_ptr.is_null() {
+        return;
+    }
+    let len = js_array_length(entries_ptr) as usize;
+    let removed = (0..len)
+        .filter(|&i| {
+            let record = js_array_get_f64(entries_ptr, i as u32);
+            let record_ptr = (record.to_bits() & POINTER_MASK) as *mut ObjectHeader;
+            !record_ptr.is_null()
+                && unsafe { finreg_cell_state(record_ptr) } == FinregCellState::Removed
+        })
+        .count();
+    if finreg_cells_sparse(removed, len) {
+        rebuild_finreg_cells(registry);
+    }
+}
+
+/// Install a fresh array holding `registry`'s cells that are not removed, in
+/// order. A fresh array (never an in-place compaction) changes the array's
+/// identity, which is what tells a sliced weak-processing cursor that its
+/// indices are stale (`weakref/sliced.rs`).
+fn rebuild_finreg_cells(registry: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let registry_handle = scope.root_nanbox_f64(registry);
+    let live_cells = |registry: f64| -> Option<(*mut ArrayHeader, usize)> {
+        let reg_ptr = js_nanbox_get_pointer(registry) as *mut ObjectHeader;
+        if reg_ptr.is_null() {
+            return None;
+        }
+        let entries_ptr = finreg_entries_array(reg_ptr);
+        if entries_ptr.is_null() {
+            return None;
+        }
+        Some((entries_ptr, js_array_length(entries_ptr) as usize))
+    };
+    let Some((entries_ptr, len)) = live_cells(registry_handle.get_nanbox_f64()) else {
+        return;
+    };
+    let keep = |record: f64| {
+        let record_ptr = (record.to_bits() & POINTER_MASK) as *mut ObjectHeader;
+        !record_ptr.is_null()
+            && unsafe { finreg_cell_state(record_ptr) } != FinregCellState::Removed
+    };
+    let kept = (0..len)
+        .filter(|&i| keep(js_array_get_f64(entries_ptr, i as u32)))
+        .count();
+    // The allocation may collect: re-read the registry and its entries.
+    let new_arr_handle = scope.root_raw_mut_ptr(js_array_alloc(kept as u32));
+    let Some((entries_ptr, len)) = live_cells(registry_handle.get_nanbox_f64()) else {
+        return;
+    };
+    for i in 0..len {
+        let record = js_array_get_f64(entries_ptr, i as u32);
+        if !keep(record) {
+            continue;
+        }
+        let pushed = new_arr_handle.with_mut_ptr(|arr| js_array_push_f64(arr, record));
         new_arr_handle.set_raw_mut_ptr(pushed);
     }
     let reg_ptr = js_nanbox_get_pointer(registry_handle.get_nanbox_f64()) as *mut ObjectHeader;
@@ -1442,7 +1692,6 @@ fn remove_finalization_record_from_registry(registry: f64, record: f64) -> bool 
             JSValue::array_ptr(arr),
         )
     });
-    found
 }
 
 // =============================================================================

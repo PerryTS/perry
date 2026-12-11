@@ -51,6 +51,8 @@ impl Fixture {
                 GcTriggerKind::Direct,
             ));
         }
+        // Its allocator purge is not what these parks measure.
+        crate::gc::cycle_malloc_trim::clear_park_purge_owed_for_test();
         // The growth band is a separate trigger (and the full above re-set its
         // baseline); this fixture is the byte pacer.
         policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(usize::MAX / 4));
@@ -184,10 +186,12 @@ fn sabotage_without_the_projection_the_next_burst_pays_a_synchronous_full() {
         assert!(burst_boundary(), "two bursts owe the full");
         assert!(gc_safepoint_moving_minor());
     }
-    assert_eq!(
-        test_debt(),
-        (0, 0),
-        "the debt is paid by a synchronous full inside the burst"
+    // TRIGFULL1 v2: the boundary opens the full (rows 1-3) rather than
+    // running it synchronously; either way a full is under way inside the burst.
+    assert!(
+        policy::gc_budgeted_full_cycle_active() || test_debt() == (0, 0),
+        "a full opens inside the burst: debt={:?}",
+        test_debt()
     );
     fx.keep_intact();
 }
@@ -195,19 +199,34 @@ fn sabotage_without_the_projection_the_next_burst_pays_a_synchronous_full() {
 #[test]
 fn a_burst_boundary_advances_an_open_full_instead_of_draining_it() {
     let fx = Fixture::new();
-    // Owed now: three bursts of dead allocation.
-    burst_and_drop();
-    burst_and_drop();
+    // One burst: the park opens the full owed next period ahead (H > 0; an
+    // arm owed at H = 0 runs its full synchronously in the park instead,
+    // R-PARK-AT-THRESHOLD-IS-SYNC). Leave it open: one single-call slice.
     burst_and_drop();
     assert!(
-        due(old_pressure(), true),
-        "premise: the boundary owes a full"
+        !due(old_pressure(), true),
+        "premise: one burst owes nothing now, the park opens ahead"
     );
-    // Open the park's full and leave it open: one single-call slice.
     set_test_slice_us(Some(0));
     set_test_max_slices(Some(1));
     assert_eq!(idle_reclaim_park_hook(2000), ParkVerdict::Resume);
     assert!(gc_budgeted_cycle_active(), "premise: the full is open");
+    // Owed now: two more bursts of dead allocation while the full is open.
+    // Their allocation points would pay the small full to its end in
+    // assists; this test's subject is the boundary, so the bursts run in a
+    // suppression window (the assists owed are paid when it closes, after
+    // the boundary).
+    let window = policy::GcSuppressScope::new();
+    burst_and_drop();
+    burst_and_drop();
+    assert!(
+        gc_budgeted_cycle_active(),
+        "premise: the full is still open at the boundary"
+    );
+    assert!(
+        due(old_pressure(), true),
+        "premise: the boundary owes a full"
+    );
     let collections = gc_total_collection_count();
     {
         let _boundary = BurstBoundaryGuard::enter();
@@ -218,6 +237,7 @@ fn a_burst_boundary_advances_an_open_full_instead_of_draining_it() {
         "the boundary did not drain the open full"
     );
     assert_eq!(gc_total_collection_count(), collections);
+    drop(window);
     set_test_max_slices(None);
     set_test_slice_us(None);
     drive_to_completion(2000);
@@ -324,4 +344,189 @@ fn sabotaged_open_judged_lets_the_dropped_container_keep_its_burst() {
         "without the rule the snapshot shades the dead container's children and \
          the full keeps them ({left} of {burst} bytes left): the fixture must bite"
     );
+}
+
+// ---------------------------------------------------------------------------
+// R-PARK-DRIVES-OPEN-FULL: the park drives the full it opened ahead to its end
+// (no work cap while parked), stops within one slice for a wake, and the
+// completion gets the park's trim + purge.
+// ---------------------------------------------------------------------------
+
+struct ParkRun {
+    verdict: ParkVerdict,
+    slices: u64,
+    open_after: bool,
+    purges: u64,
+    yields: u64,
+}
+
+/// One burst (owes nothing now, so the park opens the next period's full
+/// ahead), then ONE park of 2 s with one stepper call per slice and a pinned
+/// clock (the timer deadline never passes). `cap` restores the removed work
+/// cap (sabotage) charging each slice that many ms; `wake_after` posts a wake
+/// after that many slices of the park.
+fn park_with_open_ahead_full(fx: &Fixture, cap: Option<u64>, wake_after: Option<u32>) -> ParkRun {
+    let _ = fx;
+    burst_and_drop();
+    assert!(
+        !due(old_pressure(), true),
+        "premise: one burst owes nothing now, the park opens ahead"
+    );
+    assert!(
+        !gc_budgeted_cycle_active(),
+        "premise: no full open before the park"
+    );
+    set_test_slice_us(Some(0));
+    set_test_park_work_cap(cap);
+    set_test_wake_after_slices(wake_after);
+    let (slices, purges, yields) = (
+        idle_reclaim_slices(),
+        idle_reclaim_post_purges(),
+        idle_reclaim_yields(),
+    );
+    let verdict = idle_reclaim_park_hook(2000);
+    let run = ParkRun {
+        verdict,
+        slices: idle_reclaim_slices() - slices,
+        open_after: gc_budgeted_cycle_active(),
+        purges: idle_reclaim_post_purges() - purges,
+        yields: idle_reclaim_yields() - yields,
+    };
+    set_test_park_work_cap(None);
+    set_test_wake_after_slices(None);
+    set_test_slice_us(None);
+    run
+}
+
+#[test]
+fn a_park_drives_its_open_full_to_completion_and_purges() {
+    let fx = Fixture::new();
+    let collections = gc_total_collection_count();
+    let run = park_with_open_ahead_full(&fx, None, None);
+    assert_eq!(
+        run.verdict,
+        ParkVerdict::Resume,
+        "the park did collector work"
+    );
+    assert!(!run.open_after, "the full completed inside the one park");
+    assert!(
+        run.slices > 3,
+        "premise: the full needs more slices than the cap allowed ({} slices)",
+        run.slices
+    );
+    assert_eq!(
+        run.purges, 1,
+        "the park-completed full got the trim + purge"
+    );
+    assert_eq!(run.yields, 0);
+    assert!(gc_total_collection_count() > collections);
+    assert_eq!(
+        policy::test_open_full_assists(),
+        None,
+        "no full is left open for the next burst's assists to pay"
+    );
+    fx.keep_intact();
+}
+
+#[test]
+fn a_wake_mid_cycle_stops_the_park_within_one_slice_and_leaves_the_full_open() {
+    let fx = Fixture::new();
+    let run = park_with_open_ahead_full(&fx, None, Some(2));
+    assert_eq!(
+        run.verdict,
+        ParkVerdict::Resume,
+        "a pending wake is 'do not park'"
+    );
+    assert_eq!(run.slices, 2, "the wake was seen before the next slice");
+    assert_eq!(run.yields, 1);
+    assert!(run.open_after, "the full stays open across the wake");
+    assert_eq!(run.purges, 0);
+    // The loop consumes the notify; later parks finish the same full.
+    crate::event_pump::js_wait_for_event();
+    let collections = gc_total_collection_count();
+    drive_to_completion(2000);
+    assert!(gc_total_collection_count() > collections);
+    fx.keep_intact();
+}
+
+#[test]
+fn sabotaged_work_cap_in_the_park_leaves_the_open_full_open() {
+    let fx = Fixture::new();
+    // Each slice charged 200 ms of the 500 ms/s cap: three slices, then park.
+    let run = park_with_open_ahead_full(&fx, Some(200), None);
+    assert!(
+        matches!(run.verdict, ParkVerdict::Park(_)),
+        "the capped park sleeps: {:?}",
+        run.verdict
+    );
+    assert_eq!(run.slices, 3);
+    assert!(run.open_after, "the capped park leaves the full open");
+    assert_eq!(run.purges, 0);
+    drive_to_completion(2000);
+    fx.keep_intact();
+}
+
+// ---------------------------------------------------------------------------
+// R-COMPLETION-OWES-PURGE: a full completed outside a park (here: opened at a
+// safepoint, paid to its end by allocation assists) owes the park's trim +
+// forced purge; the next park pays it once.
+// ---------------------------------------------------------------------------
+
+/// Returns `(post purges of park 1, of park 2, forced mimalloc purges of park 1)`.
+fn assist_completed_full_then_two_parks(sabotaged: bool) -> (u64, u64, usize) {
+    let fx = Fixture::new();
+    burst_and_drop();
+    crate::gc::cycle_malloc_trim::set_test_park_purge_owed_sabotaged(sabotaged);
+    crate::gc::cycle_malloc_trim::clear_park_purge_owed_for_test();
+    assert!(
+        policy::test_open_old_full_at_safepoint(8 * MIB),
+        "premise: the safepoint arm opens the full"
+    );
+    let collections = gc_total_collection_count();
+    for _ in 0..1_000_000 {
+        if !gc_budgeted_cycle_active() {
+            break;
+        }
+        // One allocation assist's share as the gc-log reports it.
+        policy::test_assist_step(16_384);
+    }
+    assert!(
+        !gc_budgeted_cycle_active(),
+        "premise: assists completed the full"
+    );
+    assert!(gc_total_collection_count() > collections);
+    crate::gc::cycle_malloc_trim::set_test_park_purge_owed_sabotaged(false);
+
+    crate::gc::cycle_malloc_trim::reset_test_mimalloc_purge_count();
+    let purges = idle_reclaim_post_purges();
+    let _ = idle_reclaim_park_hook(2000);
+    let first = idle_reclaim_post_purges() - purges;
+    let forced = crate::gc::cycle_malloc_trim::test_mimalloc_forced_purge_count();
+    let purges = idle_reclaim_post_purges();
+    let _ = idle_reclaim_park_hook(2000);
+    let second = idle_reclaim_post_purges() - purges;
+    assert!(
+        !gc_budgeted_cycle_active(),
+        "premise: the parks opened no full"
+    );
+    fx.keep_intact();
+    (first, second, forced)
+}
+
+#[test]
+fn a_full_completed_by_assists_owes_the_next_park_one_purge() {
+    let (first, second, forced) = assist_completed_full_then_two_parks(false);
+    assert_eq!(first, 1, "the first park pays the purge the full owed");
+    assert_eq!(second, 0, "paid once: the second park owes nothing");
+    if crate::gc::cycle_malloc_trim::mimalloc_purge_available() {
+        assert_eq!(forced, 1, "the park's purge is forced");
+    }
+}
+
+#[test]
+fn sabotaged_completion_owing_nothing_leaves_the_park_without_a_purge() {
+    let (first, second, forced) = assist_completed_full_then_two_parks(true);
+    assert_eq!(first, 0, "no owed flag: the park purges nothing");
+    assert_eq!(second, 0);
+    assert_eq!(forced, 0);
 }

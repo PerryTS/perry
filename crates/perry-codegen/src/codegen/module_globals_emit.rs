@@ -656,6 +656,17 @@ pub(crate) fn emit_module_globals(
         }
     }
     super::global_transfer::emit_storage(llmod, &transfer_slots);
+    // Locals another module's global backs: that module defines, roots and
+    // stores it.
+    for g in &hir.imported_globals {
+        let from = super::sanitize(&g.module);
+        let global_name = format!("perry_global_{from}__{}", g.origin);
+        llmod.add_external_module_state_global(&global_name, DOUBLE);
+        module_globals.insert(g.id, global_name);
+        if g.ty != perry_hir::types::Type::Any {
+            module_global_types.insert(g.id, g.ty.clone());
+        }
+    }
 
     // Phase E: register and emit static class fields as module globals.
     // Each `static foo: T = init` becomes `@perry_static_<modprefix>__

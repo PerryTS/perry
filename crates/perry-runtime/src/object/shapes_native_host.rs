@@ -23,16 +23,17 @@ pub(crate) unsafe fn transition_object_shape_to_native_host(
     let scope = crate::gc::RuntimeHandleScope::new();
     let root = scope.root_raw_mut_ptr(obj);
     let current = object_shape_descriptor(obj).expect("native birth must have a shape");
-    let id = publish_shape_result(shape_descriptor_ensure_with_generation(
-        current.keys as usize as *const crate::ArrayHeader,
-        current.logical_key_count,
-        current.live_inline_slot_count,
-        current.semantic_generation,
-        ShapeObjectKind::NativeHost,
-        current.proto_id,
-        receiver_facts_of_current(obj, &current),
-    ));
-    let obj = root.get_raw_mut_ptr::<crate::object::ObjectHeader>();
+    let (id, obj) = root.across_mut::<crate::object::ObjectHeader, _>(|| {
+        publish_shape_result(shape_descriptor_ensure_with_generation(
+            current.keys as usize as *const crate::ArrayHeader,
+            current.logical_key_count,
+            current.live_inline_slot_count,
+            current.semantic_generation,
+            ShapeObjectKind::NativeHost,
+            current.proto_id,
+            receiver_facts_of_current(obj, &current),
+        ))
+    });
     stamp_object_shape_id_with_carrier_note(obj, id);
     debug_assert_object_shape_parity(obj);
     id

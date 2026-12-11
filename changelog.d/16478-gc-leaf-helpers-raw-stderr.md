@@ -1,0 +1,1 @@
+- gc: helpers that never collect (temp-root push, the box family, own-field reads) report errors without core::fmt or std::io, so the GC effects table proves them leaves and codegen keeps fewer values across their calls (#16478)

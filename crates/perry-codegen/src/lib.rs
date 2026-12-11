@@ -82,6 +82,8 @@ pub mod native_emit;
 /// for it to assert against.
 #[cfg(all(test, feature = "llvm-inprocess"))]
 mod native_root_coverage;
+#[cfg(all(test, feature = "llvm-inprocess"))]
+mod effect_discipline_tests;
 pub(crate) mod native_value;
 /// The runtime layout facts generated code bakes in (`perry-abi`).
 pub(crate) use perry_abi as runtime_abi;
@@ -139,7 +141,7 @@ pub use codegen::{
     namespace_member_class_key, namespace_member_func_key, namespace_member_var_key,
     resolve_target_triple, take_module_static_seeds, target_os_of, user_function_symbol,
     AccessorKind, AppMetadata, BirthProto, BirthShape, CompileOptions, ConstFnBirth,
-    ConstructorContracts, CtorAbi, DefinedClassShape, DirectAbi, ElisionFacts,
+    ConstructorContracts, CtorAbi, DefinedClassShape, DirectAbi, ElisionFacts, ExportReceiver,
     ExportedObjectLiteralCapability, FactsArrRep, FactsBody, FactsClass, FactsElemRep,
     FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall, FactsIndexedOwner,
     FactsNumericExpr, FactsNumericFunction, FactsRecRep, FactsRecordBirth, FactsRecordFn,

@@ -58,12 +58,19 @@ impl<'a> Gen<'a> {
                     IdentityRoute::LooseEq,
                 )
             }
+            // 13.10.1 IsLessThan: ToPrimitive (hint Number) of both
+            // operands, then a Number or String compare; the operand values
+            // are held by nothing after it (rule R-B1-CONV).
             _ => self.prim_op_zs(
                 fx,
                 &[left, right],
                 prim::BOOL,
                 "ToPrimitive compare",
                 Protocol::ToPrimitive,
+                matches!(
+                    op,
+                    CompareOp::Lt | CompareOp::Le | CompareOp::Gt | CompareOp::Ge
+                ),
             ),
         }
     }

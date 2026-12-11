@@ -463,6 +463,15 @@ pub(in super::super) fn native_method(
         {
             array_method_on(m, origin, n, call)
         }
+        // `%IteratorPrototype%` helpers inherited by a program iterator
+        // (`class MyIt extends Iterator`, `Object.create(%IteratorPrototype%)`):
+        // GetIteratorDirect (ECMA-262 27.1.4) reads and calls the receiver's
+        // `next` and feeds its yielded values into the helper.
+        ("Iterator" | "%IteratorPrototype%", n)
+            if super::super::gen_members::is_iterator_helper_or_self(n) =>
+        {
+            super::super::gen_members::iterator_helper_call(m, origin, n, call);
+        }
         // Past `Array.prototype` taken as a value, under a key it does not own
         // in the image and no write may have added: the lookup continues on
         // `Object.prototype`, add-locked and image-locked (DEC 250), so what
@@ -1098,6 +1107,7 @@ pub(crate) fn event_emitter_method(
                     site: call2,
                     region: m.calls[call as usize].region,
                     fwd_of: None,
+                    top_recv: false,
                 },
                 move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
             );

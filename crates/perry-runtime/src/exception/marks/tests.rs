@@ -259,6 +259,15 @@ pub(super) mod private_member_access_hints {
     }
 }
 
+pub(super) mod to_primitive {
+    pub(in super::super) fn depth() -> usize {
+        crate::value::to_primitive_levels_depth()
+    }
+    pub(in super::super) fn push(_: u32, mark: usize) {
+        crate::value::test_push_catch_to_primitive(mark);
+    }
+}
+
 pub(super) mod namespace_override {
     pub(in super::super) fn depth() -> usize {
         crate::object::namespace_override_depth()
@@ -344,6 +353,7 @@ fn each_skipped_unwind_turns_its_witness_red() {
         "derived_super_binding",
         "private_member_access_hints",
         "namespace_override",
+        "to_primitive",
     ]
     .iter()
     .map(|s| {
@@ -508,7 +518,7 @@ fn wasm_checkpoint_restores_nonempty_async_contexts() {
 #[cfg(not(windows))]
 fn catch_stack_record_reads_each_stack_depth() {
     type Field = fn(&super::CatchStackDepths) -> usize;
-    let stacks: [(&str, fn() -> usize, fn(u32, usize), Field); 10] = [
+    let stacks: [(&str, fn() -> usize, fn(u32, usize), Field); 11] = [
         (
             "async_context",
             async_context::depth,
@@ -557,6 +567,12 @@ fn catch_stack_record_reads_each_stack_depth() {
             namespace_override::depth,
             namespace_override::push,
             |d| d.namespace_override,
+        ),
+        (
+            "to_primitive",
+            to_primitive::depth,
+            to_primitive::push,
+            |d| d.to_primitive,
         ),
     ];
     let _lock = crate::gc::global_side_table_test_lock();

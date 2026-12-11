@@ -393,7 +393,7 @@ pub(super) fn point_eden_at_first_mapped_block(arena: &mut Arena) {
         Some(first) => arena.set_current(first),
         // Only large extents remain mapped: never bump inside one.
         None if arena.blocks.iter().any(|block| !block.data.is_null()) => {
-            arena.install_fresh_block(BLOCK_SIZE)
+            arena.install_fresh_block(BLOCK_SIZE);
         }
         None => {}
     }

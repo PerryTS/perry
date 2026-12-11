@@ -459,6 +459,17 @@ fn lower_property_site(
     byte_offset: u32,
     global_reference: Option<bool>,
 ) -> Result<String> {
+    // A static read of a declared accessor global calls its getter on the
+    // realm's core (`layout_read::begin_global_accessor`); its decline is the
+    // read below, entry call included.
+    if global_reference.is_some()
+        && let Some(arm) = crate::expr::layout_read::begin_global_accessor(ctx, property)
+    {
+        let obj_box = lower_expr(ctx, object)?;
+        crate::expr::calls::emit_call_location_at(ctx, byte_offset);
+        let value = lower_property_site_tail(ctx, property, global_reference, obj_box)?;
+        return Ok(crate::expr::layout_read::finish(ctx, arm, &value));
+    }
     // A static global read of a coloured declared data global loads the
     // global binding object's slot (`layout_read::begin_global`); its miss is
     // the read below, entry call included.
@@ -888,17 +899,17 @@ pub(crate) fn lower_property_site_tail(
         ctx.block()
             .cond_br(&no_meta, &intrinsic_label, &probe_label);
         ctx.current_block = intrinsic_idx;
-        let map_proto = crate::expr::agent_ptr::emit_intrinsic_proto_object(
+        // Only the layout word of each intrinsic slot: an unborn family's
+        // slot is the pristine stand-in, whose word answers the same.
+        let map_word = crate::expr::agent_ptr::emit_intrinsic_shadow_word(
             ctx,
             crate::builtin_proto::BuiltinProto::Map as usize,
         );
-        let set_proto = crate::expr::agent_ptr::emit_intrinsic_proto_object(
+        let set_word = crate::expr::agent_ptr::emit_intrinsic_shadow_word(
             ctx,
             crate::builtin_proto::BuiltinProto::Set as usize,
         );
-        let proto = ctx.block().select(I1, &is_map, PTR, &map_proto, &set_proto);
-        let word_at = ctx.block().gep(I8, &proto, &[(I64, "4")]);
-        let word = ctx.block().load(I32, &word_at);
+        let word = ctx.block().select(I1, &is_map, I32, &map_word, &set_word);
         let unwritten = crate::proto_constants::emit_word_unshadowed(ctx.block(), &word);
         ctx.block()
             .cond_br(&unwritten, &collection_label, &probe_label);

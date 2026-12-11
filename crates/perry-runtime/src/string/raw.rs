@@ -104,7 +104,7 @@ fn native_string_raw(call_site: f64, substitutions: f64) -> *mut StringHeader {
         ));
         crate::proxy::js_reflect_get_with_explicit_receiver(
             owner.get_nanbox_f64(),
-            crate::value::js_nanbox_string(key.get_raw_const_ptr::<StringHeader>() as i64),
+            key.with_const_ptr(|k: *const StringHeader| crate::value::js_nanbox_string(k as i64)),
             owner.get_nanbox_f64(),
         )
     }

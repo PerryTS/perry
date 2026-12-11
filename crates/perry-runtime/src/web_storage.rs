@@ -259,8 +259,8 @@ fn storage_global_value(kind: StorageKind) -> f64 {
         if obj.is_null() {
             obj = make_storage_object(kind, proto);
             let slot_ptr = match kind {
-                StorageKind::Local => &crate::object::LOCAL_STORAGE_PTR,
-                StorageKind::Session => &crate::object::SESSION_STORAGE_PTR,
+                StorageKind::Local => crate::object::LOCAL_STORAGE_PTR.erase(),
+                StorageKind::Session => crate::object::SESSION_STORAGE_PTR.erase(),
             };
             slot_ptr.with_slot(|slot| {
                 crate::gc::runtime_store_root_atomic_raw_i64(slot, obj as i64, Ordering::Release);

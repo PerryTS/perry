@@ -12,6 +12,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
@@ -23,6 +26,15 @@ fn run(source: &str) -> String {
 
 fn compile_and_run(source: &str, envs: &[(&str, &str)]) -> (String, String) {
     compile_and_run_with(source, &[], envs)
+}
+
+/// [`compile_and_run`] with the evacuation verifier compiled in and run (`gc_verify`); fails
+/// unless it printed its pass line and reported nothing.
+fn compile_and_run_verified(source: &str, envs: &[(&str, &str)]) -> (String, String) {
+    let run_envs: Vec<(&str, &str)> = gc_verify::RUN_ENV.iter().chain(envs).copied().collect();
+    let out = compile_and_run_with(source, &gc_verify::COMPILE_ENV, &run_envs);
+    gc_verify::assert_verified(&out.1, "moving gc");
+    out
 }
 
 /// [`compile_and_run`] with `compile_envs` set for the compiler only.
@@ -196,7 +208,7 @@ console.log(sum, unrelated.y, child.y);
 /// Admitting the young holder makes this fail under poisoned from-space.
 #[test]
 fn an_inherited_method_holder_survives_a_moving_collection() {
-    let (stdout, stderr) = compile_and_run(
+    let (stdout, stderr) = compile_and_run_verified(
         r#"function call(o: any, x: number): number { return o.m(x); }
 const p: any = { m(x: number) { return x + 1; } };
 const o: any = Object.create(p);
@@ -217,9 +229,7 @@ console.log(sum, call(o, 7));
 "#,
         &[
             ("PERRY_GC_FORCE_EVACUATE", "1"),
-            ("PERRY_GC_VERIFY_EVACUATION", "1"),
             ("PERRY_GC_POISON_FROMSPACE", "1"),
-            ("PERRY_GC_DIAG", "1"),
         ],
     );
     assert_eq!(stdout, "9499500 21", "{stderr}");
@@ -242,7 +252,7 @@ console.log(sum, call(o, 7));
 /// must scan only the roots in their own heaps.
 #[test]
 fn a_worker_never_uses_the_primary_heaps_inherited_holder() {
-    let (stdout, stderr) = compile_and_run(
+    let (stdout, stderr) = compile_and_run_verified(
         r#"import { spawn } from "perry/thread";
 function call(o: any, x: number): number { return o.m(x); }
 async function main(): Promise<void> {
@@ -278,7 +288,6 @@ main();
 "#,
         &[
             ("PERRY_GC_FORCE_EVACUATE", "1"),
-            ("PERRY_GC_VERIFY_EVACUATION", "1"),
             ("PERRY_GC_POISON_FROMSPACE", "1"),
         ],
     );

@@ -198,3 +198,303 @@ fn an_unobserved_getter_stays_inactive_beside_a_redefined_index() {
         "an index read does not activate every getter"
     );
 }
+
+#[test]
+fn a_derived_class_field_reaches_a_base_constructor_proxy_define_property_trap() {
+    // ECMA-262 13.3.7.1 SuperCall / 7.3.33 InitializeInstanceElements: a
+    // derived class's instance fields are defined on the object returned by
+    // `super()`, so a Proxy returned by the base constructor runs its
+    // `defineProperty` trap.
+    for (name, derived_body) in [
+        ("implicit-ctor", "x = 8;"),
+        ("explicit-super", "x = 8; constructor() { super(); }"),
+        (
+            "forwarded-super",
+            "x = 8; constructor(...a: any[]) { super(...a); }",
+        ),
+    ] {
+        let src = format!(
+            "function mark() {{ return 0; }}\n\
+class Base {{\n\
+  constructor() {{\n\
+    return new Proxy({{}}, {{\n\
+      defineProperty(t: any, k: any, d: any) {{\n\
+        mark();\n\
+        return Reflect.defineProperty(t, k, d);\n\
+      }}\n\
+    }});\n\
+  }}\n\
+}}\n\
+class Derived extends Base {{ {derived_body} }}\n\
+const v: any = new Derived();\n\
+console.log(v.x);\n"
+        );
+        let pf = facts(&src);
+        assert!(pf.body_reach.complete, "{name}: solve completes");
+        assert!(
+            !pf.body_reach.inactive(&ident(id_of(&src, "mark"))),
+            "{name}: the Proxy defineProperty trap runs"
+        );
+    }
+}
+
+#[test]
+fn iterator_prototype_helper_call_on_plain_iterator_reaches_next_and_callback() {
+    let src = "function markNext() { return 0; }\n\
+function markCb() { return 0; }\n\
+function plain(n: number): any {\n\
+  let i = 0;\n\
+  return {\n\
+    next() {\n\
+      markNext();\n\
+      return i < n ? { value: i++, done: false } : { value: undefined, done: true };\n\
+    }\n\
+  };\n\
+}\n\
+const P: any = Iterator.prototype;\n\
+console.log(JSON.stringify(P.toArray.call(plain(2))));\n\
+console.log(JSON.stringify(P.map.call(plain(2), (v: number) => { markCb(); return v + 1; }).toArray()));\n";
+    let pf = facts(src);
+    assert!(pf.body_reach.complete);
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "markNext"))),
+        "next runs\n{}",
+        pf.dump_text()
+    );
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "markCb"))),
+        "callback runs\n{}",
+        pf.dump_text()
+    );
+}
+
+#[test]
+fn iterator_helper_on_program_iterator_reaches_next() {
+    for (name, src) in [
+        (
+            "extends-Iterator",
+            "function markNext() { return 0; }\n\
+function markCb() { return 0; }\n\
+class MyIt extends Iterator<any> {\n\
+  n = 0;\n\
+  next() { markNext(); this.n++; return { done: this.n > 2, value: this.n }; }\n\
+}\n\
+console.log([...new MyIt().map((x: any) => { markCb(); return x * 2; })].join());\n",
+        ),
+        (
+            "object-create-iter-proto",
+            "function markNext() { return 0; }\n\
+function markCb() { return 0; }\n\
+const iterProto = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));\n\
+const it: any = Object.create(iterProto);\n\
+let n = 0;\n\
+it.next = function () { markNext(); n++; return { done: n > 2, value: n }; };\n\
+console.log([...it.map((x: any) => { markCb(); return x * 2; })].join());\n",
+        ),
+    ] {
+        let pf = facts(src);
+        assert!(pf.body_reach.complete, "{name}: solve completes");
+        assert!(
+            !pf.body_reach.inactive(&ident(id_of(src, "markNext"))),
+            "{name}: next runs\n{}",
+            pf.dump_text()
+        );
+        assert!(
+            !pf.body_reach.inactive(&ident(id_of(src, "markCb"))),
+            "{name}: callback runs\n{}",
+            pf.dump_text()
+        );
+    }
+}
+
+#[test]
+fn promise_static_call_with_program_constructor_reaches_constructor_and_callbacks() {
+    let src = "function markCtor() { return 0; }\n\
+function markRes() { return 0; }\n\
+function markZ() { return 0; }\n\
+class C {\n\
+  constructor(ex: any) {\n\
+    markCtor();\n\
+    ex(() => { markRes(); }, () => {});\n\
+  }\n\
+}\n\
+function Z() { markZ(); }\n\
+Promise.resolve.call(C, 1);\n\
+Promise.all.call(Z, []);\n\
+console.log(\"ok\");\n";
+    let pf = facts(src);
+    assert!(pf.body_reach.complete);
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "markCtor"))),
+        "C constructor runs"
+    );
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "markRes"))),
+        "resolve callback runs"
+    );
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "markZ"))),
+        "Z constructor runs"
+    );
+}
+
+/// ECMA-262 27.2.1.5 NewPromiseCapability(C) runs `new C(executor)`, and a
+/// derived class's implicit constructor runs InitializeInstanceElements
+/// (7.3.33) after `super(...)` returns: a Promise subclass with instance
+/// fields runs its field initializers for every Promise static called with it
+/// as `this`, its own fields or a user parent's. node: each run prints `g`.
+#[test]
+fn promise_static_with_a_fielded_subclass_this_runs_its_field_initializers() {
+    let classes = [
+        ("own field", "class P extends Promise<any> { f = g(); }"),
+        (
+            "inherited field",
+            "class B extends Promise<any> { f = g(); }\nclass P extends B {}",
+        ),
+    ];
+    let calls = [
+        "Promise.resolve.call(P, 1);",
+        "Promise.reject.call(P, 1);",
+        "Promise.withResolvers.call(P);",
+        "Promise.try.call(P, () => 1);",
+        "Promise.all.call(P, []);",
+        "Promise.allSettled.call(P, []);",
+        "Promise.race.call(P, []);",
+        "Promise.any.call(P, [1]);",
+    ];
+    for (what, decl) in classes {
+        for call in calls {
+            let src = format!(
+                "function g() {{ console.log(\"g\"); return 0; }}\n\
+{decl}\n\
+{call}\n\
+console.log(\"ok\");\n"
+            );
+            let pf = facts(&src);
+            assert!(pf.body_reach.complete, "{what} / {call}: solve completes");
+            assert!(
+                !pf.body_reach.inactive(&ident(id_of(&src, "g"))),
+                "{what} / {call}: the field initializer runs"
+            );
+        }
+    }
+}
+
+/// The cheap path stays for a subclass with no instance field: nothing of
+/// the program runs in its construction, so a function only a field could
+/// call stays dead.
+#[test]
+fn promise_static_with_a_fieldless_subclass_this_runs_no_program_code() {
+    let src = "function g() { return 0; }\n\
+class P extends Promise<any> {}\n\
+Promise.resolve.call(P, 1);\n\
+console.log(\"ok\");\n";
+    let pf = facts(src);
+    assert!(pf.body_reach.complete);
+    assert!(
+        pf.body_reach.inactive(&ident(id_of(src, "g"))),
+        "g never runs"
+    );
+}
+
+#[test]
+fn collection_constructor_reaches_subclass_adder_override() {
+    let src = "function markSet() { return 0; }\n\
+function markAdd() { return 0; }\n\
+class MyMap extends Map<any, any> {\n\
+  set(k: any, v: any) { markSet(); return super.set(k, v); }\n\
+}\n\
+class MySet extends Set<any> {\n\
+  add(v: any) { markAdd(); return super.add(v); }\n\
+}\n\
+new MyMap([[\"a\", 1]]);\n\
+new MySet([1]);\n";
+    let pf = facts(src);
+    assert!(pf.body_reach.complete);
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "markSet"))),
+        "Map constructor calls MyMap.prototype.set"
+    );
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "markAdd"))),
+        "Set constructor calls MySet.prototype.add"
+    );
+}
+
+/// A parent set holding `Promise` and a program class still constructs the
+/// program class: only a parent set that is `Promise` alone takes the cheap
+/// path.
+#[test]
+fn promise_static_with_a_mixed_promise_parent_runs_the_program_parent() {
+    let src = "function mark() { return 0; }\n\
+class C {\n\
+  constructor(ex: any) { mark(); ex(() => {}, () => {}); }\n\
+}\n\
+const B: any = Math.random() > 2 ? Promise : C;\n\
+class P extends B {}\n\
+Promise.resolve.call(P, 1);\n\
+console.log(\"ok\");\n";
+    let pf = facts(src);
+    assert!(pf.body_reach.complete);
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "mark"))),
+        "C's constructor runs"
+    );
+}
+
+/// ECMA-262 27.2.4.6 Promise.reject: the reason is passed to the
+/// capability's reject function, the second executor callback.
+#[test]
+fn promise_reject_with_a_program_constructor_passes_the_reason_to_reject() {
+    let src = "function mark() { return 0; }\n\
+function C(ex: any) { ex(() => {}, (e: any) => e.run()); }\n\
+Promise.reject.call(C, { run() { mark(); } });\n\
+console.log(\"ok\");\n";
+    let pf = facts(src);
+    assert!(pf.body_reach.complete);
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "mark"))),
+        "the reason reaches the reject callback"
+    );
+}
+
+/// Two collection subclasses built at one `new` site each reach their own
+/// adder override.
+#[test]
+fn collection_subclasses_from_one_site_each_reach_their_adder() {
+    let src = "function markA() { return 0; }\n\
+function markB() { return 0; }\n\
+class A extends Map<any, any> {\n\
+  set(k: any, v: any) { markA(); return super.set(k, v); }\n\
+}\n\
+class B extends Map<any, any> {\n\
+  set(k: any, v: any) { markB(); return super.set(k, v); }\n\
+}\n\
+for (const K of [A, B]) new K([[\"a\", 1]]);\n";
+    let pf = facts(src);
+    assert!(pf.body_reach.complete);
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "markA"))),
+        "A.set runs"
+    );
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "markB"))),
+        "B.set runs"
+    );
+}
+
+/// ECMA-262 27.1.4.12 / 27.1.4.4: `take` and `drop` convert their limit with
+/// ToNumber, so a program `valueOf` on it runs.
+#[test]
+fn iterator_take_limit_runs_its_value_of() {
+    let src = "function mark() { return 0; }\n\
+const P: any = Iterator.prototype;\n\
+const plain: any = { next() { return { value: 1, done: true }; } };\n\
+P.take.call(plain, { valueOf() { mark(); return 1; } });\n";
+    let pf = facts(src);
+    assert!(pf.body_reach.complete);
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "mark"))),
+        "the limit's valueOf runs"
+    );
+}

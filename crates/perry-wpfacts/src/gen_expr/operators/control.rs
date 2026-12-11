@@ -11,6 +11,7 @@ impl<'a> Gen<'a> {
             Expr::Logical {
                 op, left, right, ..
             } => {
+                let cw = std::mem::take(&mut self.conv_wrap);
                 let plan = match op {
                     LogicalOp::And => self.own_guard_plan(left, crate::r#gen::Region::Expr(right)),
                     LogicalOp::Or => match left.as_ref() {
@@ -22,6 +23,8 @@ impl<'a> Gen<'a> {
                     },
                     _ => None,
                 };
+                // R-B1-CONV: either operand may be the logical's value.
+                self.conv_operand = cw;
                 let l = self.expr_zs(fx, left);
                 let own = self.own_guard_arm(plan, l);
                 let k = match op {
@@ -29,6 +32,7 @@ impl<'a> Gen<'a> {
                     LogicalOp::Or => self.narrow_guard(fx, left, false),
                     LogicalOp::Coalesce => 0,
                 };
+                self.conv_operand = cw;
                 let r = self.expr_zs(fx, right);
                 self.narrow_pop(k);
                 self.own_guard_done(own);
@@ -75,14 +79,18 @@ impl<'a> Gen<'a> {
                 else_expr,
                 ..
             } => {
+                let cw = std::mem::take(&mut self.conv_wrap);
                 let plan = self.own_guard_plan(condition, crate::r#gen::Region::Expr(then_expr));
                 let (t, then_test, else_test) = self.guard_test(fx, condition);
                 let own = self.own_guard_arm(plan, t);
                 let k = self.narrow_guard(fx, condition, true);
+                // R-B1-CONV: a branch is the conditional's value.
+                self.conv_operand = cw;
                 let a = self.expr_zs(fx, then_expr);
                 self.narrow_pop(k);
                 self.own_guard_done(own);
                 let k = self.narrow_guard(fx, condition, false);
+                self.conv_operand = cw;
                 let b = self.expr_zs(fx, else_expr);
                 self.narrow_pop(k);
                 let out = self.tmp("cond");
@@ -105,6 +113,7 @@ impl<'a> Gen<'a> {
                 out
             }
             Expr::Sequence(es) => {
+                let cw = std::mem::take(&mut self.conv_wrap);
                 let mut last = self.prim_node(prim::UNDEF);
                 // A direct write in one element is what the later elements
                 // read (`narrow_assigned_expr`); the narrowings end with the
@@ -117,6 +126,9 @@ impl<'a> Gen<'a> {
                 let mut pushed = 0;
                 for (k, x) in es.iter().enumerate() {
                     self.last_local_set = None;
+                    // R-B1-CONV: only the last element is the sequence's value
+                    // (the TDZ check before a module-level binding read is not).
+                    self.conv_operand = cw && k + 1 == es.len();
                     last = self.expr_zs(fx, x);
                     if k + 1 < es.len() {
                         pushed += self.narrow_assigned_expr(fx, x);

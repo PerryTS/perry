@@ -485,6 +485,25 @@ pub(crate) unsafe fn write_file_path_or_fd_result(
     write_file_path_or_fd(path_value, data, options, true)
 }
 
+/// node's `writeFileSync`: the data is a string, Buffer or typed array
+/// (`validateStringAfterArrayBufferView`), never a stream, iterable or
+/// Promise; only the `fs/promises` form reads those. Options are validated as
+/// `getOptions` does (an `options.signal` must be an AbortSignal), and an
+/// aborted signal does not stop the synchronous write.
+pub(crate) unsafe fn write_file_sync_result(
+    path_value: f64,
+    data: f64,
+    options: f64,
+) -> Result<(), f64> {
+    validate::validate_path_or_fd("path", path_value, "write");
+    validate::validate_string_or_object_options("options", options);
+    if !is_direct_write_data(data) {
+        return Err(write_file_data_type_error(data));
+    }
+    write_file_signal_from_options(options)?;
+    write_file_path_or_fd(path_value, data, options, false)
+}
+
 /// The write a request already submitted performs at exit. Its signal was
 /// checked when it was submitted, and a later abort does not cancel it.
 pub(crate) unsafe fn write_file_submitted_at_exit(

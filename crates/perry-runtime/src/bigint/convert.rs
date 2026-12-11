@@ -3,17 +3,15 @@ use super::*;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_from_u64(value: u64) -> *mut BigIntHeader {
-    bigint_alloc_integer(BigInt::from(value))
+    bigint_alloc_i128(value.into())
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_from_i64(value: i64) -> *mut BigIntHeader {
-    bigint_alloc_integer(BigInt::from(value))
+    bigint_alloc_i128(value.into())
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_from_i128_parts(lo: u64, hi: i64) -> *mut BigIntHeader {
-    bigint_alloc_integer(BigInt::from(
-        (((hi as u64 as u128) << 64) | lo as u128) as i128,
-    ))
+    bigint_alloc_i128((((hi as u64 as u128) << 64) | lo as u128) as i128)
 }
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
@@ -36,6 +34,14 @@ static KEEP_JS_BIGINT_FROM_I128_PARTS: extern "C" fn(u64, i64) -> *mut BigIntHea
 #[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_from_f64(value: f64) -> *mut BigIntHeader {
     use crate::value::JSValue;
+    // A Number that is an i64. Every other kind of value is a NaN pattern, so
+    // it is outside the range.
+    if (-I64_LIMIT..I64_LIMIT).contains(&value) {
+        let integer = value as i64;
+        if integer as f64 == value {
+            return bigint_alloc_i128(integer.into());
+        }
+    }
     let jsval = JSValue::from_bits(value.to_bits());
 
     // If already a BigInt (NaN-boxed), just return the pointer
@@ -88,7 +94,8 @@ pub extern "C" fn js_bigint_from_f64(value: f64) -> *mut BigIntHeader {
     if jsval.is_pointer() {
         let ptr = (value.to_bits() & crate::value::POINTER_MASK) as usize;
         if crate::symbol::is_registered_symbol(ptr) {
-            throw_bigint_type_error("Cannot convert a Symbol value to a BigInt");
+            let label = crate::bigint_coerce::unconvertible_label(value);
+            throw_bigint_type_error(&format!("Cannot convert {label} to a BigInt"));
         }
         // `@@toPrimitive("number")` first.
         let primitive = unsafe { crate::symbol::js_to_primitive(value, 1) };
@@ -239,12 +246,35 @@ pub extern "C" fn js_bigint_to_buffer(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_to_f64(a: *const BigIntHeader) -> f64 {
+    if let Some(value) = bigint_small(a) {
+        return value as f64;
+    }
     let value = bigint_integer(a);
     value.to_f64().unwrap_or(if value.is_negative() {
         f64::NEG_INFINITY
     } else {
         f64::INFINITY
     })
+}
+
+/// Write the digits of `value` at the end of `text`, with its sign.
+fn small_digits(value: i64, radix: u32, text: &mut [u8; 65]) -> &[u8] {
+    let mut rest = value.unsigned_abs();
+    let mut start = text.len();
+    loop {
+        let digit = (rest % u64::from(radix)) as u8;
+        rest /= u64::from(radix);
+        start -= 1;
+        text[start] = if digit < 10 { b'0' } else { b'a' - 10 } + digit;
+        if rest == 0 {
+            break;
+        }
+    }
+    if value < 0 {
+        start -= 1;
+        text[start] = b'-';
+    }
+    &text[start..]
 }
 
 #[unsafe(no_mangle)]
@@ -264,6 +294,12 @@ pub extern "C" fn js_bigint_to_string_radix(
     } else {
         10
     };
+    if let Some(value) = bigint_small(a) {
+        // 64 binary digits and a sign.
+        let mut text = [0; 65];
+        let text = small_digits(value, radix, &mut text);
+        return crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+    }
     let text = bigint_integer(a).to_str_radix(radix);
     crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32)
 }

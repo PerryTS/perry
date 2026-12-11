@@ -88,7 +88,7 @@ fn every_realm_section_input_is_link_ordered() {
     for kind in [
         "perry_runtime_layout_",
         "_image_keys",
-        "perry_static_seed_list_",
+        "perry_seed_list_",
     ] {
         assert!(
             ordered.iter().any(|name| name.contains(kind)),

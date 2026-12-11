@@ -202,6 +202,15 @@ fn terminate_without_atexit(exit_code: i32) -> ! {
     std::process::exit(exit_code);
 }
 
+/// Terminate with `code` without running Node's `exit` listeners: Node's
+/// fatal path for an 'uncaughtException' listener that throws (exit code 7)
+/// skips them.
+pub(crate) fn exit_without_exit_listeners(code: i32) -> ! {
+    crate::fs::perform_parked_at_exit();
+    crate::gc::js_gc_release_current_thread_collection_side_allocations();
+    terminate_without_atexit(code)
+}
+
 /// Terminate after releasing current-thread collection storage.
 ///
 /// This is used by fatal paths that have already completed their reporting

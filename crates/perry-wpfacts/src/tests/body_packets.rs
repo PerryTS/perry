@@ -387,6 +387,7 @@ fn another_body_interning_key_shapes_does_not_change_transfer() {
                 shape,
                 enumerable: false,
                 kept: false,
+                conv: false,
                 region: m.thrown,
             },
         );
@@ -467,6 +468,7 @@ fn token_receiver_remains_an_explicit_call_input() {
             site: 0,
             region: m.thrown,
             fwd_of: None,
+            top_recv: false,
         });
         begin(&mut m, 0);
         m.cons(callee, Cons::Call { call: 0 });

@@ -71,6 +71,59 @@ pub(crate) fn global_declared_unwritten(m: &Model, t: Tok, a: Atom) -> bool {
             .any(|&(w, k)| w != TOP && global_object(m, w) && k.is_none_or(|k| k == a))
 }
 
+/// R-GLOBAL-ACCESSOR-READ: key `a` read off the global object `t` (as
+/// `global_declared_unwritten`) is an own ACCESSOR property the realm gives
+/// the global object (`%Global%`: `performance`, `navigator`,
+/// `localStorage`, ...) whose getter the runtime declares (`<name>.<get>`
+/// with effects, the getter `loads::declared_global_getter` runs), and no
+/// [[DefineOwnProperty]] or [[Delete]] the solve sees replaced it: none
+/// under the key or under any key on a global-object token or through ⊤
+/// (`native_writes`), and no definition under a String key the solve
+/// cannot name (it takes the global's any-key field, `global_any_field`,
+/// as a computed [[Set]] does; both refuse). A named program [[Set]] does
+/// not disqualify (its entry stays `NativeWrite::sets_only`; a definition
+/// under the key clears it): with a setter it calls the setter (10.1.9.2
+/// OrdinarySetWithOwnDescriptor steps 3-7) and the accessor stays; with
+/// none it fails and writes nothing (step 7.b). Then [[Get]] (10.1.8.1
+/// OrdinaryGet) calls the realm's getter with the global object as
+/// `this`: codegen's guarded getter arm (`layout_read::begin_global_accessor`).
+/// An unseen module may define any global: refused. Whole-program solves only.
+pub(crate) fn global_declared_accessor_unreplaced(m: &Model, t: Tok, a: Atom) -> bool {
+    use perry_hir::realm_manifest::RealmOwnValue;
+    if m.unit_mode || m.unseen_module_runs || m.is_private_atom(a) || !global_object(m, t) {
+        return false;
+    }
+    let name = m.atoms[a as usize].as_str();
+    // The getter the realm's own property names (`performance.<get>`):
+    // a declaration with effects (what a call of it does), as the read's
+    // value takes it.
+    let getter = members::realm_entry("%Global%").is_some_and(|e| {
+        e.own.iter().any(|p| {
+            !p.symbol
+                && p.key == name
+                && matches!(p.value, RealmOwnValue::Accessor { get: Some(g), .. }
+                    if members::realm_entry(g).is_some_and(|g| !g.effects.is_empty()))
+        })
+    });
+    if !getter {
+        return false;
+    }
+    let empty = |n: NodeId| {
+        let nd = &m.nodes[n as usize];
+        nd.dropped || (nd.pts.is_empty() && nd.prim == 0)
+    };
+    let any_stored = m
+        .global_any_fields
+        .iter()
+        .any(|&(s, f)| m.key_may_name_str(Key::Any(s), name) && !empty(f));
+    !any_stored
+        && !m.native_writes.iter().any(|(&(w, k), nw)| {
+            (w == TOP || global_object(m, w))
+                && k.is_none_or(|k| k == a)
+                && !(k == Some(a) && nw.sets_only)
+        })
+}
+
 /// R9READ9: named key `a` is absent on builtin function value `t` and its
 /// whole chain: a described language constructor or namespace
 /// (`members::ns_member`: neither its own statics nor its chain,

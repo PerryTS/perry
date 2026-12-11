@@ -763,7 +763,7 @@ pub(super) fn mark_stack_roots_unchecked(
 }
 
 mod stack_bottom;
-pub(super) use stack_bottom::get_stack_bottom;
+pub(crate) use stack_bottom::get_stack_bottom;
 
 pub(super) enum RuntimeRootVisitMode<'a> {
     Mark {

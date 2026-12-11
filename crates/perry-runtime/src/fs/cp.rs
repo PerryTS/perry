@@ -501,6 +501,8 @@ pub extern "C" fn js_fs_cp_sync(from_value: f64, to_value: f64) -> i32 {
     )
 }
 
+// node cpSync: src and dest validated, the options read, then the copy; options.filter is called synchronously with (src, dest) for each entry and its throw reaches the caller (a Promise result is a TypeError); it answers undefined.
+crate::realm_decl! { "node:fs.cpSync", effects = { path(arg(0)); path(arg(1)); coerce(arg(2), ShallowInspect); reads(field(arg(2), force)); reads(field(arg(2), errorOnExist)); reads(field(arg(2), preserveTimestamps)); reads(field(arg(2), dereference)); reads(field(arg(2), verbatimSymlinks)); reads(field(arg(2), recursive)); reads(field(arg(2), mode)); reads(field(arg(2), filter)); calls(field(arg(2), filter), this = prim(undefined), args = [prim(str), prim(str)]); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_cp_sync_options(from_value: f64, to_value: f64, options_value: f64) -> i32 {
     match js_fs_cp_options_result(from_value, to_value, options_value, true, true) {

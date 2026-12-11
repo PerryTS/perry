@@ -17,9 +17,12 @@
 //!
 //! The edge `S --(fill-last p)--> S'` lives on S (`ShapeSteps::fill_last`),
 //! is written by the first such fill (the mutation, never a read) and is
-//! weak: a use checks that S' is present and mints it again if not. ShapeIds
-//! are never reused, so a present id is the record the edge named. Only
-//! orders a program uses are minted: one per (S, p).
+//! weak: a use checks that S' is present and mints it again if not. The edge
+//! holds S''s layout word. A ShapeId is never reused, and a dense row freed
+//! by a retired shape is reused only at the next generation of its word (on
+//! 32-bit targets), which the checked read compares: a present word is the
+//! record the edge named. Only orders a program uses are minted: one per
+//! (S, p).
 //!
 //! A TRAILING list (`shapes_store::EF_TRAIL`, R-HOLES-TRAIL) keeps its
 //! present optional keys a prefix of its optional positions, so its fills are
@@ -164,26 +167,27 @@ unsafe fn mint_fill_last_target(
     let obj_h = scope.root_raw_mut_ptr(obj);
     let value_h = scope.root_nanbox_u64(value);
     let keys = crate::object::canonical_keys::rebuild_moving_last(&proof, d.keys_view(), p);
-    let obj = obj_h.get_raw_mut_ptr::<crate::object::ObjectHeader>();
-    let to = publish_shape_result(shape_descriptor_intern_with_special(
-        keys.view(),
-        d.logical_key_count,
-        d.live_inline_slot_count,
-        d.semantic_generation,
-        d.object_kind,
-        d.hole_count,
-        d.proto_id,
-        receiver_extra_summary(obj)
-            | crate::object::key_attrs::keys_summary_checked(
-                keys.view().arr(),
-                d.logical_key_count,
-            ),
-        d.rep,
-        &infos,
-        &brands,
-        None,
-        0,
-    ));
+    let (to, obj) = obj_h.across_mut::<crate::object::ObjectHeader, _>(|| {
+        publish_shape_result(shape_descriptor_intern_with_special(
+            keys.view(),
+            d.logical_key_count,
+            d.live_inline_slot_count,
+            d.semantic_generation,
+            d.object_kind,
+            d.hole_count,
+            d.proto_id,
+            obj_h.with_const_ptr(|o| receiver_extra_summary(o))
+                | crate::object::key_attrs::keys_summary_checked(
+                    keys.view().arr(),
+                    d.logical_key_count,
+                ),
+            d.rep,
+            &infos,
+            &brands,
+            None,
+            0,
+        ))
+    });
     let to = match ShapeSlab::agent_record_for_word_present(to) {
         Some(target) if (*target).enum_facts() & super::shapes_store::EF_TRAIL != 0 => {
             LayoutWord(0)

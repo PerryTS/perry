@@ -686,6 +686,59 @@ fn literal_key_cache_mints_require_a_seed_even_without_a_guard() {
     );
 }
 
+/// R-CLASS-KEYS-IMAGE: a literal's keys global names the seed unit's list
+/// cell of its keys (and enters the seed set); a declared class's does not
+/// (its content is no seed), nor does any global outside an image build or
+/// whose listed keys differ from its content's.
+#[test]
+fn a_literal_keys_global_is_the_seed_list_cell_of_its_content() {
+    use crate::codegen::string_pool::imaged_class_keys_cell;
+    let literal = BirthShape {
+        proto: BirthProto::Literal,
+        ..class("x\0m\0", 2, 7)
+    };
+    let declared = class("x\0m\0", 2, 8);
+    let assigned = assign_static_shape_ids([&literal, &declared]);
+    let entries: Vec<ClassKeysInit> = vec![
+        (
+            "perry_class_keys_cells____AnonShape_a".into(),
+            "x\0m\0".into(),
+            2,
+            vec![],
+            vec![],
+        ),
+        (
+            "perry_class_keys_cells__Declared".into(),
+            "x\0m\0".into(),
+            2,
+            vec![],
+            vec![],
+        ),
+    ];
+    let classes = HashMap::from([("__AnonShape_a".into(), 7), ("Declared".into(), 8)]);
+    set_module_static_ids(
+        "cells",
+        &entries,
+        &HashMap::new(),
+        &HashMap::new(),
+        &classes,
+        &assigned.clone().into_iter().collect::<Vec<_>>(),
+        &ProgramClassShapeIds::default(),
+    );
+    let cell = imaged_class_keys_cell(true, &entries[0].0, "x\0m\0", 2);
+    assert_eq!(cell, crate::stubs::seed_list_symbol(&literal));
+    assert_eq!(cell.as_deref(), Some("perry_seed_list_78006d00"));
+    assert_eq!(imaged_class_keys_cell(true, &entries[1].0, "x\0m\0", 2), None);
+    assert_eq!(imaged_class_keys_cell(false, &entries[0].0, "x\0m\0", 2), None);
+    assert_eq!(imaged_class_keys_cell(true, &entries[0].0, "m\0x\0", 2), None);
+    assert_eq!(imaged_class_keys_cell(true, &entries[0].0, "x\0m\0", 3), None);
+    // The cell's content is seeded, so the seed unit defines the cell.
+    assert_eq!(
+        take_module_static_seeds(),
+        vec![(assigned[&literal], literal)]
+    );
+}
+
 /// A class with plain `this.f = f` fields, as `mint_anon_shape_class`
 /// synthesizes for an object literal (or as a declared class would look).
 fn field_class(
@@ -850,12 +903,17 @@ fn a_literal_birth_mints_its_shape_with_the_plain_prototype_on_both_routes() {
     // (`js_layout_seed_plain`) does: class id 0.
     let hir = literal_and_declared_module();
 
+    // An image whose keys are not image data (an unloadable image): the
+    // literal is minted at module init, so the mint itself is what is
+    // checked. In a permanent image the seed's list cell is the literal's
+    // keys global and the seed mints it (below).
     // Lazy route (no static id): `(keys, field_count, class_id, rep)`.
     let lazy = String::from_utf8(
         crate::compile_module(
             &hir,
             crate::CompileOptions {
                 emit_ir_only: true,
+                unloadable_image: true,
                 ..Default::default()
             },
         )
@@ -897,7 +955,8 @@ fn a_literal_birth_mints_its_shape_with_the_plain_prototype_on_both_routes() {
             &hir,
             crate::CompileOptions {
                 emit_ir_only: true,
-                static_shape_ids: vec![(content, requested)],
+                static_shape_ids: vec![(content.clone(), requested)],
+                unloadable_image: true,
                 ..Default::default()
             },
         )
@@ -918,6 +977,40 @@ fn a_literal_birth_mints_its_shape_with_the_plain_prototype_on_both_routes() {
     assert_eq!(
         literal[0][3], "0",
         "the literal's static mint must name class id 0, as its seed does: {calls:?}"
+    );
+
+    // R-CLASS-KEYS-IMAGE, permanent image: the literal's keys global is the
+    // seed unit's cell of its keys from the link on, and module init mints
+    // nothing for it; the declared class keeps its own mint.
+    let image = String::from_utf8(
+        crate::compile_module(
+            &hir,
+            crate::CompileOptions {
+                emit_ir_only: true,
+                static_shape_ids: vec![(content, requested)],
+                ..Default::default()
+            },
+        )
+        .expect("module compiles"),
+    )
+    .expect("UTF-8 IR");
+    let calls = mint_calls(&image, "js_object_layout_for_class_keys_static");
+    assert!(
+        calls
+            .iter()
+            .all(|args| args[4] != format!("@perry_layout_request_{requested}")),
+        "the seed mints the imaged literal, module init does not: {calls:?}"
+    );
+    assert!(
+        image.lines().any(|line| line.contains("AnonShape")
+            && line.contains("= internal global i64 add (i64 ptrtoint (ptr getelementptr (i8, ptr @perry_seed_list_6100, i64 8) to i64)")),
+        "the literal's keys global is the seed's cell:\n{image}"
+    );
+    assert!(image.contains("@perry_seed_list_6100 = external global i8"), "{image}");
+    assert_eq!(
+        image.matches("call i64 @js_build_class_keys_array(").count(),
+        1,
+        "only the declared class builds its keys at module init:\n{image}"
     );
 }
 

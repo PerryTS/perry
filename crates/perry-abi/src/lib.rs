@@ -20,6 +20,7 @@ mod builtin_proto;
 pub use builtin_proto::{BuiltinProto, FunctionProtoKind};
 pub mod intrinsic_serials;
 pub mod lock;
+pub mod node_release;
 pub mod object_meta_flags;
 mod shape_kind;
 pub use shape_kind::ShapeObjectKind;
@@ -32,7 +33,7 @@ pub use layouts::*;
 pub mod realm_header;
 pub mod realm_phase;
 pub use realm_phase::{
-    realm_core_global, realm_data_global, realm_global_position, realm_rest_global,
+    realm_accessor_global, realm_core_global, realm_data_global, realm_global_position, realm_rest_global,
     realm_value_global, REALM_CORE_GLOBALS, REALM_GLOBAL_KEYS, REALM_REST_GLOBALS,
     REALM_REST_NAMES, REALM_UNBOUND_POISON, REALM_VALUE_GLOBALS,
 };
@@ -756,8 +757,8 @@ pub struct JsFunctionInfo {
     plain_params: u16,
     /// The versioned-loop clone's boxed-capture mask. When
     /// [`FN_HAS_SOURCE`] is set and `versioned_code` is null, this otherwise
-    /// idle word instead carries the signed 64-bit raw-source displacement,
-    /// or the two 32-bit source-block parts licensed by FN_SOURCE_BLOCKS.
+    /// idle word instead carries `{ i32 displacement, u32 decoded offset }`:
+    /// the offset is zero for a raw source and licensed by FN_SOURCE_BLOCKS.
     pub versioned_boxed_mask: u64,
     /// Slots every function object of this body carries after its captures
     /// (the family's own keys, numbered from `1 + captures`). The collector
@@ -1161,7 +1162,7 @@ pub const JS_CLOSURE_CALL_ENTRIES: [&str; JS_CLOSURE_CALL_MAX_ARGS + 1] = [
 /// function. Each takes the receiver after the function, can run arbitrary JS
 /// and therefore collect: `scripts/gc_root_dominance_check.py` reads its
 /// poll-capable set from THIS list.
-pub const JS_CALL_ENTRIES: [&str; JS_CLOSURE_CALL_MAX_ARGS + 1 + 4] = [
+pub const JS_CALL_ENTRIES: [&str; 2 * (JS_CLOSURE_CALL_MAX_ARGS + 1) + 6] = [
     "js_closure_call0",
     "js_closure_call1",
     "js_closure_call2",
@@ -1179,8 +1180,27 @@ pub const JS_CALL_ENTRIES: [&str; JS_CLOSURE_CALL_MAX_ARGS + 1 + 4] = [
     "js_closure_call14",
     "js_closure_call15",
     "js_closure_call16",
+    "js_closure_call0_text",
+    "js_closure_call1_text",
+    "js_closure_call2_text",
+    "js_closure_call3_text",
+    "js_closure_call4_text",
+    "js_closure_call5_text",
+    "js_closure_call6_text",
+    "js_closure_call7_text",
+    "js_closure_call8_text",
+    "js_closure_call9_text",
+    "js_closure_call10_text",
+    "js_closure_call11_text",
+    "js_closure_call12_text",
+    "js_closure_call13_text",
+    "js_closure_call14_text",
+    "js_closure_call15_text",
+    "js_closure_call16_text",
     "js_closure_call_array",
+    "js_closure_call_array_text",
     "js_closure_call_apply_with_spread",
+    "js_closure_call_apply_with_spread_text",
     "js_native_call_value",
     // V8's callback trampoline contract (`func(env, args, len)`, no
     // receiver): a plain call.
@@ -1334,6 +1354,9 @@ pub const NANBOX_OPERANDS: [u64; 26] = [
 pub mod wasi;
 
 #[cfg(test)]
+mod encoding_tests;
+
+#[cfg(test)]
 mod call_entry_layout_tests {
     use super::*;
 
@@ -1418,6 +1441,7 @@ pub struct WasmEhCheckpoint {
     pub derived_super_binding: u64,
     pub private_member_access_hints: u64,
     pub namespace_override: u64,
+    pub to_primitive: u64,
 }
 
 /// One canonical key's immutable attribute word, including cumulative prefix

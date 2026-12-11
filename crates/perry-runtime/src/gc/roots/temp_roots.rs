@@ -107,11 +107,17 @@ fn report_temp_root_overflow(depth: usize) {
     if REPORTED.swap(true, Ordering::Relaxed) {
         return;
     }
-    eprintln!(
-        "[perry-gc] temp-root stack overflow at depth {depth}: refusing to grow \
-(codegen dropped a js_gc_temp_root_truncate). The returned index still addresses \
-a live slot. Reported once per process."
-    );
+    // Through `raw_stderr`, not `eprintln!`: `js_gc_temp_root_push` is a GC
+    // leaf, and `core::fmt` / an `io::Error` drop on its graph would make
+    // every push a safepoint.
+    crate::raw_stderr::Line::new()
+        .str("[perry-gc] temp-root stack overflow at depth ")
+        .dec(depth as u64)
+        .str(
+            ": refusing to grow (codegen dropped a js_gc_temp_root_truncate). The returned \
+index still addresses a live slot. Reported once per process.",
+        )
+        .emit();
 }
 
 /// Push `value` and return the index generated code must pass to

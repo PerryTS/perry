@@ -442,6 +442,13 @@ impl Model {
         self.realm_held && (self.unit_mode || self.unseen_module_runs)
     }
 
+    /// Interpreted code may run: the interpreter is linked and a site may
+    /// start it (the condition of `ProgramFacts::interp`). Whatever it
+    /// writes onto a global namespace is outside every solve.
+    pub(crate) fn interp_reachable(&self) -> bool {
+        self.interp_linked && (self.interp_runs || self.dyn_eval.is_some() || self.top_calls > 0)
+    }
+
     /// Code other than the program and the runtime may name the realm: per
     /// unit, beside an unseen module, or once interpreted code runs. Only
     /// then does unknown code hold the realm (`hold_realm`). Whole program
@@ -1232,15 +1239,39 @@ impl Model {
             return;
         }
         if self.act.as_ref().is_none_or(|a| {
-            a.fixed
-                || a.sabotage
-                    .as_deref()
-                    .is_some_and(|s| s.split('+').any(|p| p == path))
+            a.sabotage
+                .as_deref()
+                .is_some_and(|s| s.split('+').any(|p| p == path))
         }) || f as usize >= self.funcs.len()
         {
             return;
         }
         let k = self.act_key(f);
+        if self.act.as_ref().is_some_and(|a| a.fixed) {
+            // R-ACT-CLOSED: a transfer of the final solve reached a body the
+            // activation pass classified and left inactive: the set is no
+            // superset of what runs. The body is not walked here: the reach
+            // says so (`BodyReach::complete`), so no body is called inactive,
+            // and the solve claims no fact (`compute_act`). R-ACT-CLOSE-ITER:
+            // `compute_act` solves again with the missed bodies active.
+            // The negative control `activation:act-closed` counts nothing.
+            let name = &self.funcs[f as usize].name;
+            let a = self.act.as_mut().unwrap();
+            let off = a
+                .sabotage
+                .as_deref()
+                .is_some_and(|s| s.split('+').any(|p| p == "act-closed"));
+            if !off && a.seen.contains(&k) && !a.on.contains(&k) {
+                if a.missed == 0 {
+                    eprintln!(
+                        "perry: wpfacts: the final solve reached {name} via {path}, a body the activation pass left inactive"
+                    );
+                }
+                a.missed += 1;
+                a.missed_keys.insert(k);
+            }
+            return;
+        }
         let a = self.act.as_mut().unwrap();
         if a.inert {
             let i = f as usize;

@@ -22,7 +22,8 @@ unsafe fn install_http_record(
     let symbol = runtime_layouts::runtime_symbol_of_atom(atom)
         .expect("HTTP record key is a runtime symbol") as usize;
     owner.with_mut_ptr::<ObjectHeader, _>(|obj| {
-        let word = crate::value::js_nanbox_pointer(record.get_raw_mut_ptr::<ObjectHeader>() as i64)
+        let word = record
+            .with_mut_ptr::<ObjectHeader, _>(|r| crate::value::js_nanbox_pointer(r as i64))
             .to_bits();
         shaped_symbols::fill_listed_hole(obj, symbol, word, np::PAYLOAD_ENTRY)
             || shaped_symbols::define(obj as usize, symbol, word, np::PAYLOAD_ENTRY)
@@ -58,7 +59,7 @@ pub unsafe extern "C" fn js_node_http_server_state_create(value: f64) -> f64 {
     let owner = scope.root_raw_mut_ptr(owner);
     let child = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
     if install_http_record(&owner, &child, &NP_SYMBOL_HTTP_SERVER_STATE) {
-        crate::value::js_nanbox_pointer(child.get_raw_mut_ptr::<ObjectHeader>() as i64)
+        child.with_mut_ptr::<ObjectHeader, _>(|c| crate::value::js_nanbox_pointer(c as i64))
     } else {
         bytes_undefined()
     }

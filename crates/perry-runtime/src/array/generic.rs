@@ -1192,17 +1192,22 @@ pub extern "C" fn js_arraylike_includes(recv: f64, value: f64, from: f64, has_fr
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_at(recv: f64, index: f64) -> f64 {
-    let recv = to_object(recv);
-    let len = al_length(recv);
-    let n = if index.is_nan() { 0.0 } else { index.trunc() };
-    let mut k = n as i64;
-    if k < 0 {
-        k += len;
-    }
-    if k < 0 || k >= len {
+    // Boxing the receiver, its `length` getter and the index's `valueOf` can
+    // each collect: both operands are read from their roots after them.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let index_h = scope.root_nanbox_f64(index);
+    let recv_h = scope.root_nanbox_f64(to_object(recv));
+    let len = al_length(recv_h.get_nanbox_f64());
+    let relative = crate::builtins::js_to_integer_or_infinity(index_h.get_nanbox_f64());
+    let k = if relative < 0.0 {
+        len as f64 + relative
+    } else {
+        relative
+    };
+    if k < 0.0 || k >= len as f64 {
         return undef();
     }
-    al_get(recv, k)
+    al_get(recv_h.get_nanbox_f64(), k as i64)
 }
 
 /// Materialise `recv` into a fresh real array (holes preserved as `TAG_HOLE`)
@@ -1246,24 +1251,26 @@ pub extern "C" fn js_arraylike_slice(
     end: f64,
     has_end: i32,
 ) -> f64 {
+    // Boxing the receiver, its `length` getter and each index's `valueOf` can
+    // collect: every operand is read from its root after them.
     let scope = crate::gc::RuntimeHandleScope::new();
+    let start_h = scope.root_nanbox_f64(start);
+    let end_h = scope.root_nanbox_f64(end);
     let recv_h = scope.root_nanbox_f64(to_object(recv));
     let len = al_length(recv_h.get_nanbox_f64());
     let s = if has_start == 0 {
         0
     } else {
-        clamp_index(start, len)
+        relative_index(start_h.get_nanbox_f64(), len)
     };
     // ECMA-262 §23.1.3.25 step 4: an `end` of `undefined` (whether omitted OR
     // passed explicitly, e.g. `Array.prototype.slice.call(arr, 1, undefined)`)
     // means "to the end" (relativeEnd = len). Only a present, non-undefined
-    // `end` is run through ToIntegerOrInfinity. `clamp_index` maps the
-    // TAG_UNDEFINED bit pattern (a NaN) to 0, which would wrongly empty the
-    // slice — so special-case it here.
+    // `end` is run through ToIntegerOrInfinity, which maps `undefined` to 0.
     let e = if has_end == 0 || end.to_bits() == crate::value::TAG_UNDEFINED {
         len
     } else {
-        clamp_index(end, len)
+        relative_index(end_h.get_nanbox_f64(), len)
     };
     let count = e.saturating_sub(s);
 
@@ -1332,17 +1339,17 @@ pub extern "C" fn js_arraylike_slice(
     finish(&result_h)
 }
 
-/// ECMA-262 relative-index clamp used by `slice` (negative counts from the end,
-/// `NaN`/`-Infinity` → 0, `+Infinity` → len).
-fn clamp_index(v: f64, len: i64) -> i64 {
-    let n = if v.is_nan() { 0.0 } else { v.trunc() };
-    if n < 0.0 {
-        let r = len + n as i64;
-        r.max(0)
-    } else if n > len as f64 {
-        len
+/// A relative index argument (`slice` / `splice` / `toSpliced` / `fill`) as
+/// an absolute index: `ToIntegerOrInfinity(value)`, a negative result counted
+/// from the end, clamped to `[0, len]`. The conversion runs an object's
+/// `valueOf` and throws for a Symbol or a BigInt, so a caller reads its
+/// receiver and its other operands from their roots afterwards.
+pub(super) fn relative_index(value: f64, len: i64) -> i64 {
+    let relative = crate::builtins::js_to_integer_or_infinity(value);
+    if relative < 0.0 {
+        (len as f64 + relative).max(0.0) as i64
     } else {
-        n as i64
+        relative.min(len as f64) as i64
     }
 }
 
@@ -1587,17 +1594,19 @@ pub(super) unsafe fn real_array_mutator(
     match method {
         "pop" => crate::array::js_array_pop_f64(arr),
         "shift" => crate::array::js_array_shift_f64(arr),
-        "reverse" => {
-            crate::array::js_array_reverse(arr);
-            nanbox_arr(arr)
-        }
+        // `js_array_reverse` returns the receiver read back after any collection.
+        "reverse" => nanbox_arr(crate::array::js_array_reverse(arr)),
         "push" => {
             // Spec §23.1.3.21 step 6 calls Set(O,"length",…) even with 0 args,
             // so frozen / non-writable-length throws regardless of arg count.
             crate::array::push_guard(arr, args_len as u32);
+            // Each push can collect: read the arguments from roots, not from
+            // the raw buffer.
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let args = super::generic_object::root_args(&scope, args_ptr, args_len);
             let mut a = arr;
-            for i in 0..args_len {
-                a = crate::array::js_array_push_f64_spec(a, arg_or_undef(args_ptr, args_len, i));
+            for arg in &args {
+                a = crate::array::js_array_push_f64_spec(a, arg.get_nanbox_f64());
             }
             crate::array::js_array_length(a) as f64
         }
@@ -1623,6 +1632,11 @@ pub(super) unsafe fn real_array_mutator(
             nanbox_arr(crate::array::js_array_concat_variadic(arr, args_ptr, count))
         }
         "splice" => {
+            if let Some(result) =
+                crate::array::splice_with_object_operand(nanbox_arr(arr), args_ptr, args_len)
+            {
+                return result;
+            }
             // ToIntegerOrInfinity with i32 clamping: NaN → 0, +Infinity →
             // i32::MAX (clamps to len downstream), -Infinity → i32::MIN
             // (relative-from-end clamps to 0). The old `is_infinite() → 0`

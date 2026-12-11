@@ -699,7 +699,7 @@ pub unsafe extern "C" fn js_tls_hot_claim_slot(
     anonymous: usize,
 ) -> u32 {
     let key = if len == 0 {
-        format!("anonymous:{anonymous}").into_bytes()
+        anonymous_claim_key(anonymous)
     } else {
         std::slice::from_raw_parts(name, len).to_vec()
     };
@@ -713,6 +713,29 @@ pub unsafe extern "C" fn js_tls_hot_claim_slot(
     let idx = slots.len() as u32;
     slots.insert(key, idx);
     idx
+}
+
+/// `anonymous:<address in decimal>`, the claim key of an unnamed declaration.
+/// Digits by hand rather than `format!`: this runs on every key's first touch,
+/// and `core::fmt` dispatches through `dyn Write`, which nothing reading the
+/// object code can follow.
+fn anonymous_claim_key(address: usize) -> Vec<u8> {
+    const PREFIX: &[u8] = b"anonymous:";
+    let mut digits = [0u8; 20]; // u64::MAX has 20 decimal digits
+    let mut start = digits.len();
+    let mut rest = address;
+    loop {
+        start -= 1;
+        digits[start] = b'0' + (rest % 10) as u8;
+        rest /= 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    let mut key = Vec::with_capacity(PREFIX.len() + digits.len() - start);
+    key.extend_from_slice(PREFIX);
+    key.extend_from_slice(&digits[start..]);
+    key
 }
 
 #[unsafe(no_mangle)]
@@ -831,6 +854,41 @@ impl<T: 'static, const GUARD: usize> HotCell<T, GUARD> {
     }
 }
 
+/// The value of an expression-form [`crate::perry_thread_local`] before and
+/// after its first touch: `None` until the declaration's resolver runs its
+/// initialiser ([`HotCell::lazy_value_addr`]). It has drop glue exactly when
+/// `T` has, so the declaration's `GUARD` and destructor are unchanged.
+#[doc(hidden)]
+pub struct LazySlot<T>(UnsafeCell<Option<T>>);
+
+impl<T> LazySlot<T> {
+    pub const EMPTY: Self = Self(UnsafeCell::new(None));
+}
+
+impl<T: 'static, const GUARD: usize> HotCell<LazySlot<T>, GUARD> {
+    /// The address of this thread's value, made by `init` on the first touch.
+    ///
+    /// As with std's lazy storage, an initialiser that touched the same
+    /// declaration (and so filled it) is overwritten by the outer value; the
+    /// address stays the same, so an address it published still names it.
+    #[doc(hidden)]
+    pub fn lazy_value_addr(&self, init: impl FnOnce() -> T) -> *mut u8 {
+        let slot = self.inner.0.get();
+        // SAFETY: the calling thread's own storage; no reference into the
+        // slot is held across `init`, which may touch it again.
+        unsafe {
+            if (*slot).is_none() {
+                let value = init();
+                drop((*slot).replace(value));
+            }
+            match &mut *slot {
+                Some(value) => value as *mut T as *mut u8,
+                None => std::hint::unreachable_unchecked(),
+            }
+        }
+    }
+}
+
 /// Nulls this thread's cached pointer when the value it points into is about
 /// to be destroyed.
 struct SlotGuard {
@@ -854,36 +912,109 @@ impl Drop for SlotGuard {
     }
 }
 
+/// How one [`crate::perry_thread_local`] declaration resolves its storage.
+///
+/// The macro implements this on a type of its own per declaration (an empty
+/// `enum` sharing the static's name), so each key's cold path calls *its own*
+/// resolver directly. A function pointer here would fold every key's cold path
+/// into one body with one indirect call, and nothing reading the object code
+/// could tell which initializer runs behind it.
+pub trait HotResolve: 'static {
+    /// Resolve this thread's storage the ordinary way, arm its teardown guard
+    /// with `idx` (drop-free storage has none) and return the address of its
+    /// *value*. Cold path only: never called once the slot is populated.
+    fn resolve(idx: u32) -> Result<*mut u8, AccessError>;
+}
+
 /// A thread-local whose address is cached in this thread's [`HotTls`].
 ///
 /// `with` and `try_with` accept the same closures as `std::thread::LocalKey`.
 /// Android uses the pooled backend's [`AccessError`]; other platforms retain
 /// std's exact error type.
-pub struct HotKey<T: 'static> {
+pub struct HotKey<T: 'static, R: HotResolve> {
     // Each declaration owns its claim; embedding it avoids a second static
     // allocation and relocation while its address remains stable for life.
     slot: SlotId,
-    /// Resolves the owning `thread_local!` the ordinary way and returns the
-    /// address of its *value*. Cold path only — never called once the slot is
-    /// populated, so the indirect call never appears on a hot path.
-    /// The resolver arms the storage's guard with the claimed index before
-    /// returning its address. Drop-free storage has no guard to arm.
-    resolve: fn(u32) -> Result<*mut u8, AccessError>,
     _not_send: std::marker::PhantomData<*const T>,
+    _resolver: std::marker::PhantomData<fn() -> R>,
 }
 
 // SAFETY: exactly `LocalKey`'s argument. `HotKey` is a handle, not storage:
 // every path through it resolves the *calling* thread's own cell, so no `T` is
 // ever observed from a thread other than the one that owns it.
-unsafe impl<T: 'static> Sync for HotKey<T> {}
+unsafe impl<T: 'static, R: HotResolve> Sync for HotKey<T, R> {}
 
-impl<T: 'static> HotKey<T> {
+/// This thread's cached value address for `slot`, or null when the slot is
+/// unclaimed, past the cache or not yet published on this thread.
+#[inline(always)]
+fn cached(slot: &SlotId) -> *mut u8 {
+    let idx = slot.raw();
+    if (idx as usize) < HOT_SLOT_CAPACITY {
+        hot().slot(idx)
+    } else {
+        std::ptr::null_mut()
+    }
+}
+
+/// `value` is this thread's `T`, published by one declaration in one of the
+/// compatible provider images sharing the cache.
+///
+/// # Safety
+/// `value` must have come from the slot or the resolver of a key whose value
+/// type is `T`. That is what makes the cross-cast the module docs warn about
+/// impossible here: [`crate::perry_thread_local`] generates the storage, the
+/// resolver and the key's `T` from one declaration, so there is no
+/// hand-written pairing left to get wrong.
+#[inline(always)]
+unsafe fn value_of<T: 'static>(value: *mut u8) -> &'static T {
+    // SAFETY: the caller guarantees provenance; the value outlives this
+    // thread's use of it (see the `SlotGuard` note on destruction).
+    unsafe { &*(value as *const T) }
+}
+
+/// Claim the shared declaration slot, reuse any published storage, or resolve
+/// through the real `thread_local!` and publish it for this thread.
+#[cold]
+#[inline(never)]
+fn resolve_and_cache<R: HotResolve>(slot: &'static SlotId) -> Result<*mut u8, AccessError> {
+    // Claim before resolving storage: another provider can already have
+    // published this declaration in the shared cache. Do not construct or
+    // overwrite a second copy. The claim lock is released before any TLS
+    // initializer runs, so nested first touches remain safe.
+    let mut idx = slot.raw();
+    if idx == SLOT_UNASSIGNED {
+        idx = slot.claim();
+    }
+    if (idx as usize) < HOT_SLOT_CAPACITY {
+        let cached = hot().slot(idx);
+        if !cached.is_null() {
+            return Ok(cached);
+        }
+    }
+    // Resolution also arms the storage's guard. After publication any
+    // thread-teardown must un-publish the address before destroying it.
+    let value = R::resolve(idx)?;
+    if (idx as usize) < HOT_SLOT_CAPACITY {
+        hot().set_slot(idx, value);
+    }
+    Ok(value)
+}
+
+#[cold]
+#[inline(never)]
+fn expect_live<T: 'static>(cell: Result<*mut u8, AccessError>) -> &'static T {
+    let cell = cell.expect("cannot access a Perry thread-local during or after thread destruction");
+    // SAFETY: `cell` came from the key's own resolver (see `value_of`).
+    unsafe { value_of(cell) }
+}
+
+impl<T: 'static, R: HotResolve> HotKey<T, R> {
     #[doc(hidden)]
-    pub const fn new(slot: SlotId, resolve: fn(u32) -> Result<*mut u8, AccessError>) -> Self {
+    pub const fn new(slot: SlotId) -> Self {
         Self {
             slot,
-            resolve,
             _not_send: std::marker::PhantomData,
+            _resolver: std::marker::PhantomData,
         }
     }
 
@@ -894,9 +1025,9 @@ impl<T: 'static> HotKey<T> {
     /// enclosing function), one load from the slot array. No call, so no
     /// caller-saved register is clobbered at the site.
     #[inline(always)]
-    pub fn with<F, R>(&'static self, f: F) -> R
+    pub fn with<F, U>(&'static self, f: F) -> U
     where
-        F: FnOnce(&T) -> R,
+        F: FnOnce(&T) -> U,
     {
         f(self.get())
     }
@@ -904,36 +1035,28 @@ impl<T: 'static> HotKey<T> {
     /// As [`HotKey::with`], but reports rather than panics when this thread's
     /// value is being or has been destroyed.
     #[inline(always)]
-    pub fn try_with<F, R>(&'static self, f: F) -> Result<R, AccessError>
+    pub fn try_with<F, U>(&'static self, f: F) -> Result<U, AccessError>
     where
-        F: FnOnce(&T) -> R,
+        F: FnOnce(&T) -> U,
     {
         #[cfg(target_os = "android")]
         if crate::tls_os_pool::is_destroyed() {
             return Err(AccessError);
         }
-        let idx = self.slot.raw();
-        if (idx as usize) < HOT_SLOT_CAPACITY {
-            let cell = hot().slot(idx);
-            if !cell.is_null() {
-                // SAFETY: see `value_of`.
-                return Ok(f(unsafe { Self::value_of(cell) }));
-            }
+        let mut cell = cached(&self.slot);
+        if cell.is_null() {
+            cell = resolve_and_cache::<R>(&self.slot)?;
         }
-        let cell = self.resolve_and_cache()?;
         // SAFETY: see `value_of`.
-        Ok(f(unsafe { Self::value_of(cell) }))
+        Ok(f(unsafe { value_of(cell) }))
     }
 
     #[inline(always)]
     fn get(&'static self) -> &'static T {
-        let idx = self.slot.raw();
-        if (idx as usize) < HOT_SLOT_CAPACITY {
-            let cell = hot().slot(idx);
-            if !cell.is_null() {
-                // SAFETY: see `value_of`.
-                return unsafe { Self::value_of(cell) };
-            }
+        let cell = cached(&self.slot);
+        if !cell.is_null() {
+            // SAFETY: see `value_of`.
+            return unsafe { value_of(cell) };
         }
         self.get_slow()
     }
@@ -941,11 +1064,7 @@ impl<T: 'static> HotKey<T> {
     #[cold]
     #[inline(never)]
     fn get_slow(&'static self) -> &'static T {
-        let cell = self
-            .resolve_and_cache()
-            .expect("cannot access a Perry thread-local during or after thread destruction");
-        // SAFETY: see `value_of`.
-        unsafe { Self::value_of(cell) }
+        expect_live(resolve_and_cache::<R>(&self.slot))
     }
 
     /// This declaration's claimed slot index, or a sentinel
@@ -956,48 +1075,66 @@ impl<T: 'static> HotKey<T> {
         self.slot.raw()
     }
 
-    /// `value` is this thread's `T`, published by this declaration in one of
-    /// the compatible provider images sharing the cache.
-    ///
-    /// # Safety
-    /// `value` must have come from this key's slot or from its own `resolve`.
-    /// That is what makes the cross-cast the module docs warn about impossible
-    /// here: [`crate::perry_thread_local`] generates the storage, the resolver
-    /// and this key's `T` from one declaration, so there is no hand-written
-    /// pairing left to get wrong.
+    /// A handle to this key that does not name its resolver type, for holders
+    /// that pick one of several keys at run time. Its cold path is a call
+    /// through a pointer to this key's own `resolve_and_cache`.
+    pub const fn erase(&'static self) -> HotRef<T> {
+        HotRef {
+            slot: &self.slot,
+            resolve: resolve_and_cache::<R>,
+            _not_send: std::marker::PhantomData,
+        }
+    }
+}
+
+/// A [`HotKey`] with its resolver type erased: same fast path, but the cold
+/// path calls the key's `resolve_and_cache` through a function pointer.
+pub struct HotRef<T: 'static> {
+    slot: &'static SlotId,
+    resolve: fn(&'static SlotId) -> Result<*mut u8, AccessError>,
+    _not_send: std::marker::PhantomData<*const T>,
+}
+
+impl<T: 'static> Clone for HotRef<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T: 'static> Copy for HotRef<T> {}
+
+// SAFETY: as for `HotKey`: a handle that only ever resolves the calling
+// thread's own cell.
+unsafe impl<T: 'static> Sync for HotRef<T> {}
+
+impl<T: 'static> HotRef<T> {
+    /// As [`HotKey::with`].
     #[inline(always)]
-    unsafe fn value_of(value: *mut u8) -> &'static T {
-        // SAFETY: the caller guarantees provenance; the value outlives this
-        // thread's use of it (see the `SlotGuard` note on destruction).
-        unsafe { &*(value as *const T) }
+    pub fn with<F, U>(&self, f: F) -> U
+    where
+        F: FnOnce(&T) -> U,
+    {
+        f(self.get())
     }
 
-    /// Claim the shared declaration slot, reuse any published storage, or
-    /// resolve through the real `thread_local!` and publish it for this thread.
+    #[inline(always)]
+    fn get(&self) -> &'static T {
+        let cell = cached(self.slot);
+        if !cell.is_null() {
+            // SAFETY: see `value_of`.
+            return unsafe { value_of(cell) };
+        }
+        self.get_slow()
+    }
+
     #[cold]
     #[inline(never)]
-    fn resolve_and_cache(&'static self) -> Result<*mut u8, AccessError> {
-        // Claim before resolving storage: another provider can already have
-        // published this declaration in the shared cache. Do not construct or
-        // overwrite a second copy. The claim lock is released before any TLS
-        // initializer runs, so nested first touches remain safe.
-        let mut idx = self.slot.raw();
-        if idx == SLOT_UNASSIGNED {
-            idx = self.slot.claim();
-        }
-        if (idx as usize) < HOT_SLOT_CAPACITY {
-            let cached = hot().slot(idx);
-            if !cached.is_null() {
-                return Ok(cached);
-            }
-        }
-        // Resolution also arms the storage's guard. After publication any
-        // thread-teardown must un-publish the address before destroying it.
-        let value = (self.resolve)(idx)?;
-        if (idx as usize) < HOT_SLOT_CAPACITY {
-            hot().set_slot(idx, value);
-        }
-        Ok(value)
+    fn get_slow(&self) -> &'static T {
+        expect_live((self.resolve)(self.slot))
+    }
+
+    #[doc(hidden)]
+    pub fn slot_index(&self) -> u32 {
+        self.slot.raw()
     }
 }
 
@@ -1042,37 +1179,70 @@ macro_rules! perry_thread_local {
     () => {};
 
     // `= const { ... }`
-    ($(#[$attr:meta])* $vis:vis static $name:ident: $t:ty = const $init:block; $($rest:tt)*) => {
-        $crate::__perry_thread_local_one! { $(#[$attr])* $vis $name, $t, const $init }
+    ($(#[$($attr:tt)*])* $vis:vis static $name:ident: $t:ty = const $init:block; $($rest:tt)*) => {
+        $crate::__perry_thread_local_one! { [$(#[$($attr)*])*] $vis $name, $t, const $init }
         $crate::perry_thread_local!($($rest)*);
     };
 
     // `= expr`
-    ($(#[$attr:meta])* $vis:vis static $name:ident: $t:ty = $init:expr_2021; $($rest:tt)*) => {
-        $crate::__perry_thread_local_one! { $(#[$attr])* $vis $name, $t, expr ($init) }
+    ($(#[$($attr:tt)*])* $vis:vis static $name:ident: $t:ty = $init:expr_2021; $($rest:tt)*) => {
+        $crate::__perry_thread_local_one! { [$(#[$($attr)*])*] $vis $name, $t, expr ($init) }
         $crate::perry_thread_local!($($rest)*);
     };
 }
 
 /// One declaration. Split out only so the two init forms share everything but
 /// the line that hands the initialiser to `std::thread_local!`.
+///
+/// Three items per declaration: the static (value namespace), an empty `enum`
+/// of the same name (type namespace only) that names its resolver in the
+/// static's type, and an anonymous `const` holding the storage and the
+/// resolver impl. The enum and the const carry only the declaration's `cfg`
+/// attributes; docs and link sections stay on the static.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __perry_thread_local_one {
-    ($(#[$attr:meta])* $vis:vis $name:ident, $t:ty, $($init:tt)+) => {
-        $(#[$attr])*
-        $vis static $name: $crate::tls_hot::HotKey<$t> = {
+    ([$($attrs:tt)*] $vis:vis $name:ident, $t:ty, $($init:tt)+) => {
+        $crate::__perry_thread_local_cfg! { [$($attrs)*] []
+            #[doc(hidden)]
+            #[allow(non_camel_case_types, dead_code)]
+            $vis enum $name {}
+        }
+        $crate::__perry_thread_local_cfg! { [$($attrs)*] []
+            const _: () = {
+                $crate::__perry_thread_local_resolver! { $name, $t, $($init)+ }
+            };
+        }
+        $($attrs)*
+        $vis static $name: $crate::tls_hot::HotKey<$t, $name> =
             // Module/name alone collide for function-local declarations.
             // Avoid file!(): Cargo can use relative vs absolute source paths
             // for the same crate in workspace and standalone provider builds.
-            let slot = $crate::tls_hot::SlotId::named(concat!(
+            $crate::tls_hot::HotKey::new($crate::tls_hot::SlotId::named(concat!(
                 module_path!(), "::", stringify!($name), "@", line!(), ":", column!()
-            ));
-            // `GUARD` is 1 exactly when `$t` has drop glue, so the guard —
-            // and with it the thread-local's destructor — exists exactly when
-            // a cached address could otherwise outlive the value.
-            type Storage = $crate::tls_hot::HotCell<$t, { ::core::mem::needs_drop::<$t>() as usize }>;
-            $crate::__perry_thread_local_storage!(Storage, $($init)+);
+            )));
+    };
+}
+
+/// The storage and the resolver of one declaration.
+///
+/// `GUARD` is 1 exactly when `$t` has drop glue, so the guard (and with it the
+/// thread-local's destructor) exists exactly when a cached address could
+/// otherwise outlive the value.
+///
+/// The `const` form hands its initialiser to `std::thread_local!` as is. The
+/// expression form keeps std's storage `const` too, an empty [`LazySlot`], and
+/// runs the initialiser here, in Perry code, on the first touch. std's lazy
+/// storage would run it inside `get_or_init_slow`, whose unreachable-state
+/// abort formats an `io::Error`: an edge every first touch of every
+/// expression-form thread-local carried into the GC effects analysis.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __perry_thread_local_resolver {
+    ($name:ident, $t:ty, const $init:block) => {
+        type Storage = $crate::tls_hot::HotCell<$t, { ::core::mem::needs_drop::<$t>() as usize }>;
+        $crate::__perry_thread_local_storage!(Storage, const $init);
+        impl $crate::tls_hot::HotResolve for $name {
             fn resolve(idx: u32) -> ::core::result::Result<*mut u8, $crate::tls_hot::AccessError> {
                 STORAGE.try_with(|cell| {
                     // A guard ignores an uncached index at teardown; for a
@@ -1081,8 +1251,58 @@ macro_rules! __perry_thread_local_one {
                     cell.value_addr()
                 })
             }
-            $crate::tls_hot::HotKey::new(slot, resolve)
-        };
+        }
+    };
+    ($name:ident, $t:ty, expr ($init:expr_2021)) => {
+        #[cfg(not(target_os = "android"))]
+        type Storage = $crate::tls_hot::HotCell<
+            $crate::tls_hot::LazySlot<$t>,
+            { ::core::mem::needs_drop::<$t>() as usize },
+        >;
+        #[cfg(not(target_os = "android"))]
+        ::std::thread_local! {
+            static STORAGE: Storage = const { <Storage>::new($crate::tls_hot::LazySlot::EMPTY) };
+        }
+        #[cfg(not(target_os = "android"))]
+        impl $crate::tls_hot::HotResolve for $name {
+            fn resolve(idx: u32) -> ::core::result::Result<*mut u8, $crate::tls_hot::AccessError> {
+                STORAGE.try_with(|cell| {
+                    let value = cell.lazy_value_addr(|| $init);
+                    // A guard ignores an uncached index at teardown; for a
+                    // drop-free T this operation is empty by construction.
+                    cell.arm_guard(idx);
+                    value
+                })
+            }
+        }
+        #[cfg(target_os = "android")]
+        type Storage = $crate::tls_hot::HotCell<$t, { ::core::mem::needs_drop::<$t>() as usize }>;
+        #[cfg(target_os = "android")]
+        $crate::__perry_thread_local_storage!(Storage, expr ($init));
+        #[cfg(target_os = "android")]
+        impl $crate::tls_hot::HotResolve for $name {
+            fn resolve(idx: u32) -> ::core::result::Result<*mut u8, $crate::tls_hot::AccessError> {
+                STORAGE.try_with(|cell| {
+                    cell.arm_guard(idx);
+                    cell.value_addr()
+                })
+            }
+        }
+    };
+}
+
+/// Emit `$item` under only the `cfg` attributes of `[$attrs]`.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __perry_thread_local_cfg {
+    ([] [$($keep:tt)*] $item:item) => {
+        $($keep)* $item
+    };
+    ([#[cfg $cond:tt] $($rest:tt)*] [$($keep:tt)*] $item:item) => {
+        $crate::__perry_thread_local_cfg! { [$($rest)*] [$($keep)* #[cfg $cond]] $item }
+    };
+    ([#[$($other:tt)*] $($rest:tt)*] $keep:tt $item:item) => {
+        $crate::__perry_thread_local_cfg! { [$($rest)*] $keep $item }
     };
 }
 
@@ -1114,6 +1334,16 @@ mod provider_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn anonymous_claim_key_is_the_decimal_address() {
+        for address in [0usize, 7, 10, 4096, 0x7fff_dead_beef, usize::MAX] {
+            assert_eq!(
+                super::anonymous_claim_key(address),
+                format!("anonymous:{address}").into_bytes()
+            );
+        }
+    }
+
     /// Every cached address must equal the address of the `thread_local!` it
     /// mirrors. The slots are untyped, so this is what stands between a
     /// mis-wired [`super::fill`] and a well-typed reference to the wrong

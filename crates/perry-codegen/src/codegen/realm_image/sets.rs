@@ -51,12 +51,19 @@ pub(crate) fn emit_set(
         .as_ref()
         .filter(|h| h.gc_type == 12)
         .ok_or_else(|| format!("realm {} is not a Set cell", cell.name))?;
-    if !cell.properties.is_empty() || cell.prototype.as_deref() != Some("Set.prototype") {
+    if !cell.properties.is_empty() {
         return Err(format!(
-            "realm Set {} requires own-property or custom-prototype storage facts",
+            "realm Set {} requires own-property storage facts",
             cell.name
         ));
     }
+    // A Set born with its own prototype object (`NodeEnvironmentFlagsSet`)
+    // names it in its metadata record, as an ordinary realm receiver does.
+    let prototype = match cell.prototype.as_deref() {
+        Some("Set.prototype") => Slot::Bits(0),
+        Some(prototype) => Slot::Cell(crate::realm_plan::cell_symbol(prototype), POINTER_TAG),
+        None => return Err(format!("realm Set {} has no prototype", cell.name)),
+    };
     let size = u32::try_from(entries.len()).map_err(|_| "realm Set too large")?;
     if size >= 1 << 31 {
         return Err("realm Set exceeds receiver-word capacity".into());
@@ -73,6 +80,7 @@ pub(crate) fn emit_set(
     let elements = format!("getelementptr (i8, ptr @{store}, i64 {elements_offset})");
     let mut fixups = Vec::new();
     let index = index(entries)?;
+    let custom_prototype = !matches!(prototype, Slot::Bits(0));
     if let Some(index) = &index {
         let count = index.buckets().len();
         let buckets = index
@@ -91,7 +99,7 @@ pub(crate) fn emit_set(
         fixups.extend(records::emit_metadata_record(
             module,
             &meta,
-            Slot::Bits(0),
+            prototype,
             0,
             0,
             Slot::Bits(0),
@@ -100,6 +108,16 @@ pub(crate) fn emit_set(
                 offset: 0,
                 tag: 0,
             },
+        ));
+    } else if custom_prototype {
+        fixups.extend(records::emit_metadata_record(
+            module,
+            &meta,
+            prototype,
+            0,
+            0,
+            Slot::Bits(0),
+            Slot::Bits(0),
         ));
     }
     let mut types = Vec::new();
@@ -137,7 +155,7 @@ pub(crate) fn emit_set(
     } else {
         ("", "", 48)
     };
-    let meta = if index.is_some() {
+    let meta = if index.is_some() || custom_prototype {
         user_address(&meta)
     } else {
         "null".into()
@@ -166,7 +184,8 @@ mod tests {
         ] {
             let mut module = LlModule::new(target);
             let atoms = RealmAtoms::emit(&mut module, &plan).unwrap();
-            let mut count = 0;
+            let (mut count, mut custom) = (0, 0);
+            let mut declared = std::collections::BTreeSet::new();
             for cell in plan
                 .cells
                 .values()
@@ -174,11 +193,23 @@ mod tests {
             {
                 let entries = cell.storage.as_ref().unwrap().values();
                 assert!(entries.len() > 200);
+                // A Set born with its own prototype names that cell in its metadata
+                // record; the prototype is an ordinary object cell, emitted by
+                // `objects`, so here it is only declared.
+                let own_proto = cell.prototype.as_deref().filter(|p| *p != "Set.prototype");
+                if let Some(proto) = own_proto {
+                    let symbol = crate::realm_plan::cell_symbol(proto);
+                    if declared.insert(symbol.clone()) {
+                        module.add_raw_global(format!("@{symbol} = external global i8"));
+                    }
+                    custom += 1;
+                }
                 let tags = emit_set(&mut module, cell, &atoms).unwrap();
                 assert_eq!(
                     tags.len(),
                     if target.contains("apple") {
-                        entries.len()
+                        // Each entry's tag, and the prototype cell's in the metadata.
+                        entries.len() + usize::from(own_proto.is_some())
                     } else {
                         0
                     }
@@ -207,6 +238,8 @@ mod tests {
                 count += 1;
             }
             assert_eq!(count, 2);
+            // `process.allowedNodeEnvironmentFlags` and its `node:` alias.
+            assert_eq!(custom, 2);
             let ir = module.to_ir();
             assert!(ir.contains("_index = private constant"));
             let context = inkwell::context::Context::create();

@@ -10,6 +10,55 @@ use crate::model::*;
 use crate::solve::Tokens;
 
 impl Model {
+    /// Rule R-TOP-ARM (owner 2026-12-08 R-TOP-CALLEE, applied at every call
+    /// path; ECMA-262 7.3.14 Call, 10.2.1 [[Call]]): one call invokes one
+    /// function value. At a call whose callee holds ⊤ (node `n` holds it,
+    /// or the call's method receiver held it: `CallSite::top_recv`) the
+    /// call is the ⊤ arm: every argument and the receiver escape as
+    /// writers, the result and the throws are ⊤. A builtin token `t` beside
+    /// ⊤ (namespace value, named native, family summary, a builtin
+    /// prototype as callee) gets no native model at that call: what such a
+    /// model reads, writes, calls, returns or throws, the ⊤ arm already
+    /// holds. Its writes onto builtin prototypes go with it (the ⊤ arm
+    /// makes none, P-N1), and `%Function%` beside ⊤ starts no interpreted
+    /// code from that call (DEC 235). A model made before ⊤ arrived stays:
+    /// the solve is monotone. Kept: program functions and bound functions
+    /// (their binding is `this_to`/`call_args`, not a native model), the
+    /// natives that carry a program value the ⊤ arm does not hold (a stack
+    /// getter's error, a stack frame, a once-wrapper's function), `require`
+    /// (it loads program modules), and `%Function%` at a call that names
+    /// `constructor` (`call_names_constructor`): a named read of the
+    /// Function constructor stays dynamic code (owner 2026-12-08).
+    pub(crate) fn top_arm_skips(&self, n: NodeId, t: Tok, call: CallId) -> bool {
+        if self.topcallee_off
+            || !(self.calls[call as usize].top_recv || self.nodes[n as usize].pts.contains_tok(TOP))
+        {
+            return false;
+        }
+        match self.toks[t as usize] {
+            TokKind::Builtin(BuiltinNs::Function) => !self.call_names_constructor(call),
+            TokKind::Builtin(ns) => ns != BuiltinNs::Require,
+            TokKind::BuiltinFn(Native::Family(_)) => true,
+            TokKind::BuiltinFn(Native::Member { identity, .. }) => {
+                identity != builtins::MODULE_INSTANCE_REQUIRE
+            }
+            TokKind::NativeProto(..) | TokKind::ObjectProto => true,
+            _ => false,
+        }
+    }
+
+    /// `call` is a method call under the named key `constructor`: its
+    /// receiver's `Cons::MCall` says so.
+    fn call_names_constructor(&self, call: CallId) -> bool {
+        let ThisArg::Node(r) = self.calls[call as usize].this else {
+            return false;
+        };
+        self.nodes[r as usize].cons.iter().any(|c| {
+            matches!(*c, Cons::MCall { key: Key::Named(a), call: c2 }
+                if c2 == call && self.atoms[a as usize] == "constructor")
+        })
+    }
+
     /// A callee that runs per (call, receiver) where a method lookup bound
     /// the call (`BuiltinCallee`), not through `this_to` / `call_args`: a
     /// builtin namespace value, a named native.
@@ -201,7 +250,7 @@ impl Model {
                     None => {
                         self.diagnostic_callee(call, t);
                         let n = self
-                            .with_b(|m| builtins::realm_accessor_run(m, call, true))
+                            .with_b(|m| builtins::realm_accessor_run(m, call, true, None))
                             .expect("a run with a receiver has a this node");
                         self.fb_class_recv.insert((call, t, 0), n);
                         n
@@ -263,6 +312,15 @@ impl Model {
         if !builtins::native_receiver(self, fam, what, r) {
             if fam == Family::Str {
                 return self.string_this(call, t, r, key);
+            }
+            if fam == Family::Iterator && r != TOP && builtins::is_iterator_helper_or_self(name) {
+                if self.bind_done.insert((call, t, r)) {
+                    self.diagnostic_callee(call, t);
+                    self.with_native(call, |m, call| {
+                        builtins::iterator_helper_call(m, r, name, call);
+                    });
+                }
+                return true;
             }
             if fam == Family::Function && builtins::never_callable(self, r) {
                 return self.function_this_not_callable(call, t, r, key);
@@ -495,6 +553,7 @@ impl Model {
                     region,
                     ret,
                     "unknown code may throw in the region (an operation on ⊤)",
+                    Some(crate::family_reach::TopBound::Propagated),
                 );
             }
             let why = self.reason("ToString(this) of a String.prototype method");

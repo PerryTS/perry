@@ -111,10 +111,10 @@ pub(crate) unsafe fn property_bag_ensure(owner: usize) -> *mut crate::object::Ob
     let cell = id as *mut ProxyEntry;
     if (*cell).props.is_null() {
         let bag = crate::object::js_object_alloc(0, 0);
-        crate::gc::runtime_store_gc_heap_word_slot(
+        crate::gc::runtime_store_gc_ptr_slot(
             id as usize,
             std::ptr::addr_of_mut!((*cell).props) as usize,
-            bag as u64,
+            bag as usize,
         );
     }
     (*cell).props

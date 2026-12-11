@@ -76,6 +76,7 @@ fn empty_opts() -> CompileOptions {
         imported_func_has_rest: std::collections::HashSet::new(),
         imported_func_synthetic_arguments: std::collections::HashSet::new(),
         imported_func_rest_and_arguments: std::collections::HashSet::new(),
+        imported_func_receivers: std::collections::HashMap::new(),
         imported_func_return_types: std::collections::HashMap::new(),
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
@@ -104,6 +105,7 @@ fn empty_opts() -> CompileOptions {
         deferred_module_prefixes: Default::default(),
         module_init_deps: Vec::new(),
         program_has_tla: false,
+        program_may_register_loader_hooks: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -2009,4 +2011,46 @@ fn bounded_buffer_read_modify_write_keeps_inline_byte_store() {
             "admitted byte access calls a helper: {block}"
         );
     }
+}
+
+/// `(o: Uint8Array, k: any) => o[k] | 0`: the i32 consumer of a byte read
+/// under an unproven key is the integer-indexed exotic [[Get]] (10.4.5.4),
+/// the same keyed read the value consumer `o[k]` takes. `k = "length"` reads
+/// the inherited %TypedArray%.prototype accessor (256 for a 256-byte array)
+/// and `k = "5"` reads element 5. The numeric-key polymorphic helper answered
+/// neither on a byte view, so `o[k] | 0` printed 0 while `o[k]` printed 256.
+///
+/// Sabotage: route the unproven-key arm of `lower_uint8array_get_i32` back to
+/// `js_object_get_index_polymorphic` and this goes red.
+#[test]
+fn any_key_byte_read_in_int_context_takes_the_keyed_get() {
+    let read = Expr::Uint8ArrayGet {
+        array: Box::new(local(1)),
+        index: Box::new(local(2)),
+    };
+    let ir = compile_ir_for_module_with_opts(
+        module_with_classes_and_params(
+            "any_key_byte_read_int_context.ts",
+            Vec::new(),
+            vec![
+                param(1, "o", Type::Named("Uint8Array".to_string())),
+                param(2, "k", Type::Any),
+            ],
+            Type::Number,
+            vec![Stmt::Return(Some(bit_or_zero(read)), 0)],
+        ),
+        empty_opts(),
+    );
+    assert!(
+        ir.contains("call double @js_typed_array_index_get_dynamic("),
+        "an unproven key must take the integer-indexed [[Get]]:\n{ir}"
+    );
+    assert!(
+        !ir.contains("call double @js_object_get_index_polymorphic("),
+        "the numeric-key helper does not answer the inherited accessors:\n{ir}"
+    );
+    assert!(
+        !ir.contains("call i32 @js_uint8array_get"),
+        "an unproven key must not be coerced to a byte index:\n{ir}"
+    );
 }

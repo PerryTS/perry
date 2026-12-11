@@ -1,0 +1,1 @@
+`Intl.DateTimeFormat#format`, `formatToParts` and `formatRange` write the `timeZoneName` option as Node does (`12:00 AM UTC`, not `12:00 AM` or `12:00 AM, UTC`), and a range whose endpoints share a time zone name writes it once, after the end time (`12:00 – 1:00 AM UTC`) (#16325).

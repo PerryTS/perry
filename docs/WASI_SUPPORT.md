@@ -197,7 +197,7 @@ skips relocation compression and wasm-opt, which change debug offsets.
   allocator (`perry-runtime-static`'s `wasi-node-modules`): web streams,
   webcrypto, `node:crypto` and the http modules link under `--target wasi` as
   under `--target wasip1`. The linker keeps only what the program reaches.
-- `navigator.userAgent` is `"Node.js/22"` and `process.version` is `v22.0.0`
+- `navigator.userAgent` is `"Node.js/24"` and `process.version` is `v24.22.1`
   on every target, WASI included. These are compatibility values for code
   that feature-detects Node; no Node.js is embedded or required.
 - UTC date operations. Local-time operations use the existing UTC fallback.

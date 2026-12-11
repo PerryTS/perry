@@ -58,6 +58,9 @@ impl<'a> Gen<'a> {
                 buffer: object,
                 index,
             } => {
+                // R-B1-CONV: the read is an operand of a numeric operator
+                // (`Gen::conv_here`), taken before the object is walked.
+                let conv = std::mem::take(&mut self.conv_here);
                 let o = self.expr(fx, object);
                 let i = self.index_key_node(fx, index);
                 self.m.nodes[i as usize].int_use = true;
@@ -101,6 +104,7 @@ impl<'a> Gen<'a> {
                                     shape,
                                     enumerable: false,
                                     kept: false,
+                                    conv,
                                     region: self.region(),
                                 },
                             );
@@ -152,6 +156,7 @@ impl<'a> Gen<'a> {
                                     shape,
                                     enumerable,
                                     kept,
+                                    conv,
                                     region: self.region(),
                                 };
                                 self.m.cons(o, c)
@@ -268,7 +273,27 @@ impl<'a> Gen<'a> {
                 let key = self.key_of(fx.module, index);
                 self.element_site(fx, e, o, i, key, crate::derive::ElementOp::Read);
                 self.element_site(fx, e, o, i, key, crate::derive::ElementOp::Write);
-                let cur = self.load(o, key);
+                // 13.4.2.1 / 13.4.4.1: the old value meets ToNumeric only
+                // (rule R-B1-CONV); a computed key reads it as `o[k]` does.
+                let cur = match key {
+                    Key::Any(shape) => {
+                        let dst = self.tmp("idxload");
+                        self.m.cons(
+                            o,
+                            Cons::IdxLoad {
+                                idx: i,
+                                dst,
+                                shape,
+                                enumerable: false,
+                                kept: false,
+                                conv: true,
+                                region: self.region(),
+                            },
+                        );
+                        dst
+                    }
+                    Key::Named(_) => self.load(o, key),
+                };
                 let r2 = self.m.reason("ToNumeric");
                 let ext = self.sync_region();
                 self.m.cons(
