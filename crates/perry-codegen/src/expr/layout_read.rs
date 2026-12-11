@@ -882,6 +882,81 @@ pub(crate) fn begin_global(ctx: &mut FnCtx<'_>, property: &str) -> Option<Layout
     })
 }
 
+/// The accessor global read (LAZY3E): a static read of a declared accessor
+/// global (`perry_abi::realm_accessor_global`: `performance`, `navigator`,
+/// `crypto`, `localStorage`, `sessionStorage`) calls the getter its slot
+/// holds, on the realm's core (`js_global_accessor_get`):
+///
+/// ```text
+/// core global -> current shape's key at the declared position (an accessor
+///             entry for this name) -> the pair in its slot -> getter(this = global)
+/// ```
+///
+/// Phase A binds these slots, so the read neither completes the realm nor
+/// takes the generic probe and slow read. The shape is read on every call, so
+/// a redefinition (a data property, another accessor, a delete) is the next
+/// read's answer; a `TAG_HOLE` result is a decline, and the caller lowers the
+/// ordinary read (full entry, its site, the absent binding's error) in the
+/// miss block.
+pub(crate) fn begin_global_accessor(ctx: &mut FnCtx<'_>, property: &str) -> Option<LayoutRead> {
+    // Under a native host the entered realm's global is the host's.
+    if cfg!(feature = "native-frontend-host") {
+        return None;
+    }
+    let position = perry_abi::realm_accessor_global(property)?;
+    crate::expr::note_site("global-accessor");
+    let key_idx = ctx.strings.intern(property);
+    let key_handle_global = format!("@{}", ctx.strings.entry(key_idx).handle_global);
+    let hit_idx = ctx.new_block("gacc.hit");
+    let miss_idx = ctx.new_block("gacc.miss");
+    let merge_idx = ctx.new_block("gacc.merge");
+    let hit_label = ctx.block_label(hit_idx);
+    let miss_label = ctx.block_label(miss_idx);
+    // The site's (ShapeId, slot) word: scalars, not a GC root.
+    let site_id = ctx.ic_site_counter;
+    ctx.ic_site_counter += 1;
+    let prefix = ctx.strings.module_prefix();
+    let memo = if prefix.is_empty() {
+        format!("perry_gacc_site_{site_id}")
+    } else {
+        format!("perry_gacc_site_{prefix}__{site_id}")
+    };
+    // Per agent where the program runs more than one (a layout stamp names
+    // a layout of the agent that minted it), as `new_dynamic`'s site words.
+    let tls = if ctx.program_has_worker || ctx.program_has_thread_agents {
+        "thread_local "
+    } else {
+        ""
+    };
+    ctx.typed_parse_rodata
+        .push(format!("@{memo} = private {tls}global i64 0, align 8"));
+    let memo = format!("@{memo}");
+    let blk = ctx.block();
+    let key_box = blk.load(DOUBLE, &key_handle_global);
+    let key_bits = blk.bitcast_double_to_i64(&key_box);
+    let value = blk.call(
+        DOUBLE,
+        "js_global_accessor_get",
+        &[(I32, &position.to_string()), (I64, &key_bits), (PTR, &memo)],
+    );
+    let bits = blk.bitcast_double_to_i64(&value);
+    let hole = blk.icmp_eq(I64, &bits, TAG_HOLE_I64);
+    blk.cond_br(&hole, &miss_label, &hit_label);
+
+    ctx.current_block = hit_idx;
+    let merge_label = ctx.block_label(merge_idx);
+    ctx.block().br(&merge_label);
+    let hit_label_now = ctx.block_label(ctx.current_block);
+
+    ctx.current_block = miss_idx;
+    Some(LayoutRead {
+        hit_value: value,
+        hit_label: hit_label_now,
+        merge_idx,
+        run: None,
+    })
+}
+
 /// Join the 2c hit with the ordinary site's value `generic` (produced in the
 /// current block).
 pub(crate) fn finish(ctx: &mut FnCtx<'_>, arm: LayoutRead, generic: &str) -> String {
