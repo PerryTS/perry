@@ -378,3 +378,201 @@ fn the_famreach_sabotage_says_never_at_the_source() {
     assert_eq!(reason(&r, "typedarray"), "none");
     assert_ne!(r.never() & families::family_bit("typedarray"), 0);
 }
+
+
+// R-TOP-HOLDS (design TEMPKEY1 §5): an unknown value holds only what the
+// program hands unknown code and what the realm entries that make one birth.
+
+/// A ⊤ function value whose bound is the stdin stream (a computed method of
+/// `process.stdin`), called with `arg`.
+fn top_call(arg: &str) -> String {
+    format!(
+        "const k = process.argv[2] ?? 'read';\n\
+         const s: any = process.stdin;\n\
+         const v: any = s[k]();\n\
+         if (typeof v === 'function') v({arg});\n\
+         console.log(typeof v);\n"
+    )
+}
+
+#[test]
+fn r_top_holds_an_unknown_callee_given_no_date_keeps_temporal_never() {
+    // (a)
+    let r = reach(&top_call("1"));
+    assert!(!r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+#[test]
+fn r_top_holds_a_date_handed_to_an_unknown_callee_keeps_temporal_live() {
+    // (b)
+    let r = reach(&top_call("new Date(0)"));
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+#[test]
+fn r_top_holds_a_computed_key_on_a_date_keeps_temporal_live() {
+    // (c)
+    let r = reach("const k = process.argv[2] ?? 'getTime';\nconst d: any = new Date(0);\nconsole.log(typeof d[k]);\n");
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+#[test]
+fn r_top_holds_the_member_name_built_from_constants_keeps_temporal_live() {
+    // (d)
+    let r = reach("const n = 'toTemporal' + 'Instant';\nconst d: any = new Date(0);\nconsole.log(typeof d[n]);\n");
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+#[test]
+fn r_top_holds_the_global_object_under_an_unknown_key_keeps_temporal_live() {
+    // (e)
+    let r = reach("const k = process.argv[2] ?? 'Math';\nconst g: any = (globalThis as any)[k];\nconsole.log(typeof g);\n");
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+#[test]
+fn r_top_holds_a_date_birthing_entry_handed_to_unknown_code_keeps_temporal_live() {
+    // (f) fs.statSync births the Dates of a Stats (fs/stats.rs).
+    let r = reach(&format!("import * as fs from 'fs';\n{}", top_call("fs.statSync")));
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+    let r = reach(&format!("import * as fs from 'fs';\n{}", top_call("fs.statSync('.')")));
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+    // Twin: an entry that births no Date.
+    let r = reach(&format!("import * as fs from 'fs';\n{}", top_call("fs.existsSync")));
+    assert!(!r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+#[test]
+fn r_top_holds_an_unbounded_origin_makes_every_family_live() {
+    // (g) A body-less `declare function`'s result: no rule bounds it.
+    let r = reach("declare function hostValue(): any;\nconst h = hostValue();\nconsole.log(typeof h);\n");
+    assert_eq!(r.never(), 0, "{:?}", r.dump_lines());
+}
+
+/// A spawn whose ChildProcess unknown code holds, with options `opts`.
+fn spawn_with(opts: &str) -> String {
+    format!(
+        "import {{ spawn }} from 'child_process';\n\
+         const child: any = spawn('true', ['-x'], {opts});\n\
+         child.on('message', (m: any) => console.log(typeof m));\n"
+    )
+}
+
+#[test]
+fn r_top_holds_a_spawn_without_advanced_serialization_births_no_date() {
+    for opts in ["{ stdio: 'inherit' }", "{ stdio: ['pipe', 'pipe', 'pipe', 'ipc'], serialization: 'json' }"] {
+        let r = reach(&spawn_with(opts));
+        assert!(!r.live("temporal"), "{opts}: {:?}", r.dump_lines());
+    }
+}
+
+#[test]
+fn r_top_holds_a_spawn_that_may_use_advanced_serialization_keeps_temporal_live() {
+    for opts in [
+        "{ stdio: ['pipe', 'pipe', 'pipe', 'ipc'], serialization: 'advanced' }",
+        "{ serialization: process.argv[2] as any }",
+        "JSON.parse(process.argv[2] ?? '{}')",
+    ] {
+        let r = reach(&spawn_with(opts));
+        assert!(r.live("temporal"), "{opts}: {:?}", r.dump_lines());
+    }
+}
+
+#[test]
+fn r_top_holds_every_runtime_date_birth_is_declared() {
+    // Every non-test runtime path that makes a Date through the date hooks
+    // (`date_hook_slots`: code outside the Date family's own) states how the
+    // facts see it: a realm entry whose births hold Date (directly or through
+    // a birth site), or a family of `DATE_READ_FAMILIES`.
+    enum By {
+        /// The Date family's own entry (the `Date` callable / constructor).
+        Date,
+        Entries(&'static [&'static str]),
+        Family(&'static str),
+    }
+    let declared: &[(&str, By)] = &[
+        ("perry-runtime/src/object/global_this/fetch_globals.rs", By::Date),
+        ("perry-runtime/src/object/class_registry/construct/builtin.rs", By::Date),
+        (
+            "perry-runtime/src/child_process/v8_serde.rs",
+            By::Entries(&[
+                "node:child_process.spawn",
+                "node:child_process.exec",
+                "node:child_process.execFile",
+                "node:child_process.fork",
+            ]),
+        ),
+        (
+            "perry-runtime/src/fs/stats.rs",
+            By::Entries(&[
+                "node:fs.stat",
+                "node:fs.statSync",
+                "node:fs.lstat",
+                "node:fs.lstatSync",
+                "node:fs.fstat",
+                "node:fs.fstatSync",
+                "node:fs.watchFile",
+                "node:fs.Stats",
+                "node:fs/promises.stat",
+                "node:fs/promises.lstat",
+                "node:fs/promises.open",
+            ]),
+        ),
+        ("perry-stdlib/src/crypto/x509.rs", By::Entries(&["node:crypto.X509Certificate"])),
+        ("perry-runtime/src/thread/clone_read.rs", By::Family("thread")),
+        ("perry-runtime/src/node_api_host/values.rs", By::Family("node_api_host")),
+    ];
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut found = std::collections::BTreeSet::new();
+    let mut stack = vec![crates.join("perry-runtime/src"), crates.join("perry-stdlib/src")];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let p = e.unwrap().path();
+            let name = p.file_name().unwrap().to_string_lossy().to_string();
+            if p.is_dir() {
+                if name != "tests" {
+                    stack.push(p);
+                }
+                continue;
+            }
+            if !name.ends_with(".rs") || name.contains("test") || name == "date_hook_slots.rs" {
+                continue;
+            }
+            let text = std::fs::read_to_string(&p).unwrap();
+            // The file's own code: up to its test module.
+            let code = text.split("#[cfg(test)]\nmod ").next().unwrap();
+            if ["alloc_date_cell(", "js_date_new(", "js_date_new_from_"]
+                .iter()
+                .any(|f| code.contains(&format!("date_hook_slots::{f}")))
+            {
+                let rel = p.strip_prefix(&crates).unwrap().to_string_lossy().replace('\\', "/");
+                found.insert(rel);
+            }
+        }
+    }
+    let listed: std::collections::BTreeSet<String> =
+        declared.iter().map(|(f, _)| f.to_string()).collect();
+    assert_eq!(found, listed, "a runtime path births a Date: declare it (R-TOP-HOLDS G2)");
+    let realm = crate::native_effects::realm();
+    let born = |name: &str| -> Vec<&'static str> {
+        realm.iter().find(|e| e.name == name).map_or(Vec::new(), |e| e.births.to_vec())
+    };
+    for (file, by) in declared {
+        match by {
+            By::Date => {}
+            By::Entries(es) => {
+                for e in *es {
+                    let bs = born(e);
+                    assert!(
+                        bs.iter().any(|b| *b == "Date" || born(b).contains(&"Date")),
+                        "{file}: {e} births {bs:?}, no Date"
+                    );
+                }
+            }
+            By::Family(f) => assert!(
+                crate::family_reach::date_read_family(f),
+                "{file}: {f} is no date-read family"
+            ),
+        }
+    }
+}

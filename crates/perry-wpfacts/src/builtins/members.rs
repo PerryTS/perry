@@ -705,7 +705,7 @@ pub(super) fn collection_iterator(what: &str) -> &'static str {
 }
 
 /// The family of a builtin object template kind (`TmplKind::BObj::what`).
-pub(super) fn bobj_family(what: &str) -> Family {
+pub(crate) fn bobj_family(what: &str) -> Family {
     match what {
         "Map" | "Set" | "WeakMap" | "WeakSet" => Family::Collection,
         ANY_ITERATOR
