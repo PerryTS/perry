@@ -349,6 +349,7 @@ unsafe fn builtin_initial_name(
     }
     if header.code() == crate::closure::BOUND_FUNCTION_FUNC_PTR
         || info.flags & crate::codegen_abi::FN_COMPILED_BODY != 0
+        || node_creates_bound(closure)
     {
         return None;
     }
@@ -367,6 +368,20 @@ unsafe fn builtin_initial_name(
         (*name).byte_len as usize,
     );
     std::str::from_utf8(bytes).ok().map(str::to_owned)
+}
+/// Whether node creates this built-in as a bound function, so its text is
+/// anonymous: the console methods (node binds each one to its console in
+/// `lib/internal/console/constructor.js`). No other built-in function of the
+/// common globals is bound in node 26.
+///
+/// # Safety
+/// `closure` is a live closure cell.
+unsafe fn node_creates_bound(closure: *const crate::closure::ClosureHeader) -> bool {
+    let value = crate::value::js_nanbox_pointer(closure as i64);
+    crate::object::native_module::bound_native_callable_module_and_method(value)
+        .is_some_and(|(module, _)| {
+            crate::object::native_module::normalize_native_module_alias(&module) == "console"
+        })
 }
 pub fn function_source_for_func_ptr(code: usize) -> String {
     if let Some(source) = super::fn_metadata_owner::source_for_code(code) {
@@ -479,3 +494,6 @@ mod compressed_source_tests {
         }
     }
 }
+#[cfg(test)]
+#[path = "fn_metadata_initial_name_tests.rs"]
+mod initial_name_tests;
