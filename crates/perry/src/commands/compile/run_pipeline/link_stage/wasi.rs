@@ -46,6 +46,7 @@ pub(super) fn link(
             &ctx,
             &compiled_features,
             &object_output_dir,
+            verbose,
         )?;
         obj_cleanup_paths.push(installer.clone());
         obj_paths.push(installer);

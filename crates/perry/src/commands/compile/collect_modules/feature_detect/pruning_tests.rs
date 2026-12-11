@@ -133,7 +133,6 @@ fn assigned_listeners_keep_unproven_callbacks_and_escapes() {
         r#"process.on('SIGINT', callback = () => { process.send('hello'); });"#,
         r#"process.on('SIGINT', callback = (p = process) => consume(p));"#,
         r#"process.on('SIGINT', callback = () => process);"#,
-        r#"process.on('SIGINT', callback = () => { consume(globalThis); });"#,
     ] {
         let source = format!("let callback: any; {source}");
         let ctx = detect_for_source(&source);

@@ -739,12 +739,15 @@ fn detect_optional_feature_usage_with_capabilities(
     ctx.reaches_node_module_by_value |= global_object::may_escape(hir_module)
         || native_constants::module_loader_reached(hir_module)
         || module_reads_process_by_value(hir_module);
-    ctx.uses_temporal |= global_object::may_escape(hir_module);
     // The global `crypto` object resolves its members by name through
     // perry-stdlib's crypto install (`link_stage/runtime_installs.rs`).
     ctx.crypto_names_open |= crypto_names::module_reads_global_crypto(hir_module)
         || global_object::may_escape(hir_module);
-    ctx.uses_diagnostics |= global_object::may_escape(hir_module);
+    // A global object used as a value reaches `Temporal`, `process.report` and
+    // the rest by a run-time key. That reach is recorded apart from the
+    // `uses_*` flags, which stay static uses, so that
+    // `perry.dynamicCode.exclude` can leave it out.
+    ctx.global_object_escapes |= global_object::may_escape(hir_module);
     ctx.uses_typedarray |= global_object::may_escape(hir_module)
         || [
             "TypedArray",
@@ -911,12 +914,13 @@ fn detect_optional_feature_usage_with_capabilities(
         || hir_debug.contains(r#""perf_hooks""#);
     // The legacy locale-string node also represents ordinary numbers.
     let date_debug = hir_debug.replace("DateToLocaleString(", "ToLocaleString(");
-    ctx.uses_date |= global_object::may_escape(hir_module)
-        || hir_debug.contains(r#""Date""#)
+    let date_named = hir_debug.contains(r#""Date""#)
         || date_debug
             .as_bytes()
             .windows(5)
             .any(|w| &w[..4] == b"Date" && w[4].is_ascii_uppercase());
+    ctx.uses_date_named |= date_named;
+    ctx.uses_date |= global_object::may_escape(hir_module) || date_named;
     ctx.uses_turnloop |= hir_debug.contains(r#""perry/thread""#);
     ctx.uses_thread_codec |= global_object::may_escape(hir_module)
         || [
@@ -942,8 +946,6 @@ fn detect_optional_feature_usage_with_capabilities(
         ctx.uses_global_json = true;
         ctx.uses_global_reflect = true;
         ctx.uses_global_atomics = true;
-        ctx.uses_intl_namespace = true;
-        ctx.uses_url = true;
         ctx.uses_global_url = true;
         ctx.uses_global_text = true;
         ctx.uses_global_websocket = true;
@@ -1004,13 +1006,23 @@ fn detect_optional_feature_usage_with_capabilities(
     }) {
         ctx.uses_bigint = true;
     }
-    ctx.uses_diagnostics |= computed.opaque_members
+    if computed.opaque_members
         && (ctx.native_module_imports.contains("process")
             || hir_debug.contains(r#"property: "process""#)
             || hir_debug.contains(r#"NativeModuleRef("process")"#)
-            || hir_debug.contains(r#"module: "process""#));
+            || hir_debug.contains(r#"module: "process""#))
+    {
+        // `process[key]` can name `report`.
+        ctx.reached_by_run_time_key
+            .insert(super::super::dynamic_code::DynamicGroup::Diagnostics);
+    }
     ctx.uses_date_computed_member_keys |= computed.date_members;
-    ctx.uses_temporal |= ctx.uses_date && ctx.uses_date_computed_member_keys;
+    // `Date[key]` can name `toTemporalInstant`. A `Date` reached only through
+    // an escaped global object is the global escape's reach instead.
+    if ctx.uses_date_named && ctx.uses_date_computed_member_keys {
+        ctx.reached_by_run_time_key
+            .insert(super::super::dynamic_code::DynamicGroup::Temporal);
+    }
     ctx.uses_computed_member_keys |= computed.opaque_members;
     ctx.uses_file_handle_capability |= computed.file_handles;
     ctx.uses_bun_file_capability |= computed.bun_files;
@@ -1207,6 +1219,12 @@ fn detect_optional_feature_usage_with_capabilities(
         if hir_debug.contains("property: \"Temporal\"")
             || hir_debug.contains("\"toTemporalInstant\"")
         {
+            ctx.uses_temporal = true;
+        }
+        // `Reflect.get(globalThis, "Temporal")` names the global by a literal
+        // through an escaped global object: a static use, not run-time reach.
+        // (`Intl` and the URL family already match their quoted names above.)
+        if global_object::may_escape(hir_module) && hir_debug.contains("String(\"Temporal\")") {
             ctx.uses_temporal = true;
         }
     }
@@ -2115,6 +2133,52 @@ class C {
             );
         }
     }
+    #[test]
+    fn a_literal_global_name_through_an_escaped_global_object_is_a_static_use() {
+        for source in [
+            r#"const g = globalThis; consume(g); console.log(Reflect.get(globalThis, "Temporal"));"#,
+            r#"const g = globalThis; consume(g); console.log(g["Temporal"]);"#,
+        ] {
+            let ctx = detect_for_source(source);
+            assert!(ctx.uses_temporal, "{source}");
+        }
+        for (source, url, intl) in [
+            (
+                r#"consume(globalThis); console.log(Reflect.get(globalThis, "URL"));"#,
+                true,
+                false,
+            ),
+            (
+                r#"consume(globalThis); console.log(Reflect.get(globalThis, "URLSearchParams"));"#,
+                true,
+                false,
+            ),
+            (
+                r#"consume(globalThis); console.log(Reflect.get(globalThis, "Intl"));"#,
+                false,
+                true,
+            ),
+        ] {
+            let ctx = detect_for_source(source);
+            assert_eq!(
+                (ctx.uses_url, ctx.uses_intl_namespace),
+                (url, intl),
+                "{source}"
+            );
+        }
+        // A run-time key stays run-time reach.
+        let ctx = detect_for_source(
+            "consume(globalThis); console.log(Reflect.get(globalThis, process.argv[2]));",
+        );
+        assert!(!ctx.uses_temporal && ctx.global_object_escapes);
+    }
+
+    #[test]
+    fn a_global_object_escape_alone_is_not_a_static_ipc_use() {
+        let ctx = detect_for_source("const host = globalThis; console.log(host[process.argv[2]]);");
+        assert!(ctx.global_object_escapes && !ctx.uses_proc_ipc);
+    }
+
     #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn escaped_globals_keep_json_namespace_available() {
@@ -2125,12 +2189,18 @@ class C {
         ] {
             let ctx = detect_for_source(source);
             assert!(ctx.uses_global_json, "{source}");
+            // The reach the source never names is recorded apart from the
+            // static uses, so `perry.dynamicCode.exclude` can leave it out.
+            assert!(ctx.global_object_escapes, "{source}");
+            // `uses_diagnostics` can still come from a computed member read
+            // next to `process`; that one is a static signal.
+            assert!(!ctx.uses_temporal, "{source}");
+            assert!(!ctx.uses_intl_namespace && !ctx.uses_url, "{source}");
             // Every namespace and web member table is reachable by the key.
             for (on, name) in [
                 (ctx.uses_global_math, "math"),
                 (ctx.uses_global_reflect, "reflect"),
                 (ctx.uses_global_atomics, "atomics"),
-                (ctx.uses_intl_namespace, "intl"),
                 (ctx.uses_global_url, "url"),
                 (ctx.uses_global_text, "text"),
                 (ctx.uses_global_websocket, "websocket"),
@@ -2187,7 +2257,7 @@ class C {
             super::detect_program_optional_feature_usage(&mut ctx);
             assert!(ctx.uses_date);
             assert_eq!(ctx.uses_computed_member_keys, !producer_present);
-            assert_eq!(ctx.uses_temporal, !producer_present);
+            assert_eq!(ctx.temporal_reached(), !producer_present);
             assert_eq!(
                 ctx.native_modules.len(),
                 if producer_present { 2 } else { 1 }
@@ -2265,6 +2335,7 @@ class C {
                 ("uses_child_process", ctx.uses_child_process),
                 ("uses_node_test", ctx.uses_node_test),
                 ("uses_get_builtin_module", ctx.uses_get_builtin_module),
+                ("global_object_escapes", ctx.global_object_escapes),
                 ("uses_upgrade_to_tls", ctx.uses_upgrade_to_tls),
                 ("uses_dns", ctx.uses_dns),
                 ("needs_thread", ctx.needs_thread),

@@ -33,6 +33,8 @@ explicit `typeof` checks and `instanceof`.
 
 Constant `eval` and `Function` bodies can compile ahead of time. Runtime-generated bodies reach Perry’s linked interpreter; they are not automatically deferred errors. Interpreter support does not imply full engine parity or the ability to load arbitrary JavaScript packages from disk.
 
+A program with such bodies links every runtime subsystem they could name. A host that knows its generated code does not use `Intl`, `Temporal` and the like can leave them out with `perry.dynamicCode.exclude` ([Project configuration](../getting-started/project-config.md#dynamiccode)).
+
 Dynamic `import()` and `require()` can resolve supported builtins and modules included in the compiled graph. Installing a package after compilation does not add it to that graph. Unavailable code targets fail at runtime; resolvable literals and supported finite-specifier forms can be compiled into the executable.
 
 ### Native OpenCode plugins (#10105)

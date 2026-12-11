@@ -152,6 +152,7 @@ pub(crate) fn feature_installer(
     ctx: &super::super::CompilationContext,
     cli_features: &[String],
     directory: &Path,
+    verbose: u8,
 ) -> Result<PathBuf> {
     use crate::commands::stdlib_installs::{
         installer_callees, runtime_installer_callees, wasi_stdlib_installs, FeatureInstalls,
@@ -160,10 +161,14 @@ pub(crate) fn feature_installer(
         ctx,
         &std::collections::BTreeSet::new(),
         cli_features,
-    )
-    .into_iter()
-    .filter_map(|feature| feature.strip_prefix("perry-runtime/").map(str::to_string))
-    .collect();
+    );
+    if verbose > 0 && !ctx.dynamic_code_exclude.is_empty() {
+        super::super::dynamic_code::report_still_linked(&ctx.dynamic_code_exclude, &selected);
+    }
+    let selected = selected
+        .into_iter()
+        .filter_map(|feature| feature.strip_prefix("perry-runtime/").map(str::to_string))
+        .collect();
     let symbols = runtime_installer_callees(&FeatureInstalls::Selected(selected));
     // Both archives bundle perry-stdlib (`wasi-node-modules`); its installs are
     // the program's own features plus the adapters.
