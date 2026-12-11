@@ -216,6 +216,19 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         obj_paths.push(seed_path);
         obj_fingerprints.push(None);
     }
+    // R-SEED-IMAGE P2: the atom image covers the key records of every object
+    // the link holds so far (the program's modules, the seed unit, installs).
+    if let Some(atom_image) = static_seeds::write_atom_image(
+        &args,
+        &obj_paths,
+        &object_output_dir,
+        program_layout_ordinals.dynamic_layouts,
+        &target,
+    )? {
+        obj_cleanup_paths.push(atom_image.clone());
+        obj_paths.push(atom_image);
+        obj_fingerprints.push(None);
+    }
 
     // Generate stubs for missing symbols from unresolved imports (npm packages etc.)
     symbol_stubs::generate(
