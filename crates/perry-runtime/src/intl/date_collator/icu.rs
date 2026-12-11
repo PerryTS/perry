@@ -188,7 +188,7 @@ pub(super) fn icu_numeric_time_parts(
     {
         return None;
     }
-    let locale = s(KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
+    let locale = super::dtf_format_locale(obj);
     let hour12 = {
         let v = JSValue::from_bits(get_field(obj, KEY_HOUR12).to_bits());
         v.is_bool().then(|| v.as_bool())

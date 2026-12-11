@@ -385,3 +385,71 @@ fn hand_formatted_time_uses_the_resolved_hour_cycle() {
         assert!(parts.contains(hour), "{cycle}: {parts}");
     }
 }
+
+/// `resolvedOptions().numberingSystem` of a fresh DateTimeFormat.
+fn resolved_numbering_system(locale: &str, options: &str) -> String {
+    let global = crate::object::js_get_global_this();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let ctor = get(get(global, "Intl"), "DateTimeFormat");
+    let ctor = JSValue::from_bits(ctor.to_bits()).as_pointer::<ClosureHeader>();
+    let locales = scope.root_nanbox_f64(string_value(locale));
+    let options = scope.root_nanbox_f64(json_parse(options));
+    let dtf = scope.root_nanbox_f64(make_instance(
+        ctor,
+        KIND_DATE_TIME,
+        locales.get_nanbox_f64(),
+        options.get_nanbox_f64(),
+    ));
+    let resolved = scope.root_nanbox_f64(call(dtf.get_nanbox_f64(), "resolvedOptions", &[]));
+    value_to_string(get(resolved.get_nanbox_f64(), "numberingSystem"))
+}
+
+/// A `numberingSystem` option the locale does not default to draws every
+/// field in it, though the resolved locale carries no `nu` keyword (#16433).
+#[test]
+fn numbering_system_option_replaces_the_locale_default() {
+    let at = 1709647620000.0; // 2024-03-05T14:07Z
+    check(&[
+        (
+            "ar-EG",
+            r#"{"numberingSystem":"latn","hour":"numeric","minute":"2-digit","timeZone":"UTC"}"#,
+            at,
+            "2:07 م",
+            "hour=2;literal=:;minute=07;literal= ;dayPeriod=م",
+        ),
+        (
+            "ar-EG",
+            r#"{"numberingSystem":"latn","timeZone":"UTC"}"#,
+            at,
+            "5\u{200f}/3\u{200f}/2024",
+            "day=5;literal=\u{200f}/;month=3;literal=\u{200f}/;year=2024",
+        ),
+        (
+            "ar-EG",
+            r#"{"numberingSystem":"latn","dateStyle":"long","timeZone":"UTC"}"#,
+            at,
+            "5 مارس 2024",
+            "day=5;literal= ;month=مارس;literal= ;year=2024",
+        ),
+        (
+            "ar-EG",
+            r#"{"timeZone":"UTC"}"#,
+            at,
+            "٥\u{200f}/٣\u{200f}/٢٠٢٤",
+            "day=٥;literal=\u{200f}/;month=٣;literal=\u{200f}/;year=٢٠٢٤",
+        ),
+        (
+            "en-US",
+            r#"{"numberingSystem":"arab","year":"numeric","month":"numeric","day":"numeric","timeZone":"UTC"}"#,
+            at,
+            "٣/٥/٢٠٢٤",
+            "month=٣;literal=/;day=٥;literal=/;year=٢٠٢٤",
+        ),
+    ]);
+    assert_eq!(
+        resolved_numbering_system("ar-EG", r#"{"numberingSystem":"latn"}"#),
+        "latn"
+    );
+    assert_eq!(resolved_numbering_system("ar-EG", "{}"), "arab");
+    assert_eq!(resolved_numbering_system("en-US", "{}"), "latn");
+}

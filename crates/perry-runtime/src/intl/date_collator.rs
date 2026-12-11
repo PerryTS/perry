@@ -134,6 +134,23 @@ fn dtf_zone_local_secs(
     secs + crate::date::zone_offset_seconds(&tz, secs)
 }
 
+/// The locale a DateTimeFormat draws its fields in. ResolveLocale keeps a
+/// `nu` keyword in the resolved locale only when the tag itself carried it,
+/// so a `numberingSystem` option other than the locale's default is added
+/// back here (`ar-EG` with `latn` writes `2:07`, not `٢:٠٧`).
+fn dtf_format_locale(obj: *const ObjectHeader) -> String {
+    let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
+    match get_string_field(obj, KEY_NUMBERING_SYSTEM) {
+        Some(ns)
+            if numbering_system::numbering_system_from_locale(&locale).is_none()
+                && ns != numbering_system::default_numbering_system(&locale) =>
+        {
+            numbering_system::with_numbering_system_keyword(&locale, &ns)
+        }
+        _ => locale,
+    }
+}
+
 fn format_parts_with_dtf_obj(
     obj: *const ObjectHeader,
     ms: f64,
@@ -168,7 +185,7 @@ fn fallback_parts_with_dtf_obj(
     let secs = dtf_zone_local_secs(obj, (ms as i64).div_euclid(1000), temporal_kind);
     let (year, month, day, hour, minute, second) = crate::date::timestamp_to_components(secs);
     let mi = month.saturating_sub(1).min(11) as usize;
-    let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
+    let locale = dtf_format_locale(obj);
 
     let date_style = get_string_field(obj, KEY_DATE_STYLE);
     let time_style = get_string_field(obj, KEY_TIME_STYLE);
@@ -1288,7 +1305,7 @@ fn fallback_format_with_dtf_obj(
         }
     };
     let hour_cycle = get_string_field(obj, KEY_HOUR_CYCLE);
-    let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
+    let locale = dtf_format_locale(obj);
     let hour_cycle_eff = dtf_hour_cycle(
         &locale,
         hour12_v,
