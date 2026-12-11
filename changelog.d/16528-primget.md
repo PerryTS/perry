@@ -1,0 +1,1 @@
+- fix(runtime): a member read on a Number, Boolean or BigInt base under a native host reads the host realm's wrapper prototype (undefined when absent) instead of throwing "Reflect.get called on non-object".
