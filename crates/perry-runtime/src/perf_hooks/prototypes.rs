@@ -292,62 +292,62 @@ pub(crate) unsafe fn attach_perf_hooks_constructor(
             let methods: [(&str, *const crate::closure::JsFunctionInfo, u32, bool); 14] = [
                 (
                     "clearMarks",
-                    crate::fn_info!(#[realm(Performance.prototype.clearMarks, constructible = true, effects = { coerce(arg(0), ToPrimitive); returns(prim(undefined)) })] export crate::perf_hooks::prototypes::performance_methods::clear_marks, 1; with_declared(0)),
+                    crate::fn_info!(#[realm(Performance.prototype.clearMarks, effects = { coerce(arg(0), ToPrimitive); returns(prim(undefined)) })] export crate::perf_hooks::prototypes::performance_methods::clear_marks, 1; with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                     0,
                     true,
                 ),
                 (
                     "clearMeasures",
-                    crate::fn_info!(#[realm(Performance.prototype.clearMeasures, constructible = true, effects = { coerce(arg(0), ToPrimitive); returns(prim(undefined)) })] export crate::perf_hooks::prototypes::performance_methods::clear_measures, 1; with_declared(0)),
+                    crate::fn_info!(#[realm(Performance.prototype.clearMeasures, effects = { coerce(arg(0), ToPrimitive); returns(prim(undefined)) })] export crate::perf_hooks::prototypes::performance_methods::clear_measures, 1; with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                     0,
                     true,
                 ),
                 (
                     "clearResourceTimings",
-                    crate::fn_info!(#[realm(Performance.prototype.clearResourceTimings, constructible = true)] export crate::perf_hooks::prototypes::performance_methods::clear_resource_timings, 0; with_declared(0)),
+                    crate::fn_info!(#[realm(Performance.prototype.clearResourceTimings)] export crate::perf_hooks::prototypes::performance_methods::clear_resource_timings, 0; with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                     0,
                     true,
                 ),
                 (
                     "getEntries",
-                    crate::fn_info!(#[realm(Performance.prototype.getEntries, constructible = true)] export crate::perf_hooks::prototypes::performance_methods::get_entries, 0; with_declared(0)),
+                    crate::fn_info!(#[realm(Performance.prototype.getEntries)] export crate::perf_hooks::prototypes::performance_methods::get_entries, 0; with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                     0,
                     true,
                 ),
                 (
                     "getEntriesByName",
-                    crate::fn_info!(#[realm(Performance.prototype.getEntriesByName, constructible = true)] export crate::perf_hooks::prototypes::performance_methods::get_entries_by_name, 2; with_declared(1)),
+                    crate::fn_info!(#[realm(Performance.prototype.getEntriesByName)] export crate::perf_hooks::prototypes::performance_methods::get_entries_by_name, 2; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                     1,
                     true,
                 ),
                 (
                     "getEntriesByType",
-                    crate::fn_info!(#[realm(Performance.prototype.getEntriesByType, constructible = true)] export crate::perf_hooks::prototypes::performance_methods::get_entries_by_type, 1; with_declared(1)),
+                    crate::fn_info!(#[realm(Performance.prototype.getEntriesByType)] export crate::perf_hooks::prototypes::performance_methods::get_entries_by_type, 1; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                     1,
                     true,
                 ),
                 (
                     "mark",
-                    crate::fn_info!(#[realm(Performance.prototype.mark, constructible = true, effects = { coerce(arg(0), ToPrimitive); reads(field(arg(1), detail), field(arg(1), startTime)); coerce(field(arg(1), startTime), ToPrimitive); escapes(field(arg(1), detail)); stores(fresh); returns(fresh(PerformanceMark.prototype, fields = {name: prim(str), entryType: prim(str), startTime: prim(num), duration: prim(num)})) })] export crate::perf_hooks::prototypes::performance_methods::mark, 2; with_declared(1)),
+                    crate::fn_info!(#[realm(Performance.prototype.mark, effects = { coerce(arg(0), ToPrimitive); reads(field(arg(1), detail), field(arg(1), startTime)); coerce(field(arg(1), startTime), ToPrimitive); escapes(field(arg(1), detail)); stores(fresh); returns(fresh(PerformanceMark.prototype, fields = {name: prim(str), entryType: prim(str), startTime: prim(num), duration: prim(num)})) })] export crate::perf_hooks::prototypes::performance_methods::mark, 2; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                     1,
                     true,
                 ),
                 (
                     "measure",
-                    crate::fn_info!(#[realm(Performance.prototype.measure, constructible = true, effects = { coerce(arg(0), ToPrimitive); reads(field(arg(1), start), field(arg(1), end), field(arg(1), duration), field(arg(1), detail)); coerce(arg(1), ToPrimitive); coerce(field(arg(1), start), ToPrimitive); coerce(field(arg(1), end), ToPrimitive); coerce(field(arg(1), duration), ToPrimitive); coerce(arg(2), ToPrimitive); escapes(field(arg(1), detail)); stores(fresh); returns(fresh(PerformanceMeasure.prototype, fields = {name: prim(str), entryType: prim(str), startTime: prim(num), duration: prim(num)})) })] export crate::perf_hooks::prototypes::performance_methods::measure, 3; with_declared(1)),
+                    crate::fn_info!(#[realm(Performance.prototype.measure, effects = { coerce(arg(0), ToPrimitive); reads(field(arg(1), start), field(arg(1), end), field(arg(1), duration), field(arg(1), detail)); coerce(arg(1), ToPrimitive); coerce(field(arg(1), start), ToPrimitive); coerce(field(arg(1), end), ToPrimitive); coerce(field(arg(1), duration), ToPrimitive); coerce(arg(2), ToPrimitive); escapes(field(arg(1), detail)); stores(fresh); returns(fresh(PerformanceMeasure.prototype, fields = {name: prim(str), entryType: prim(str), startTime: prim(num), duration: prim(num)})) })] export crate::perf_hooks::prototypes::performance_methods::measure, 3; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                     1,
                     true,
                 ),
-                ("now", crate::fn_info!(#[realm(Performance.prototype.now, constructible = true, effects = { returns(prim(num)) })] export crate::perf_hooks::prototypes::performance_methods::now, 0; with_declared(0)), 0, true),
+                ("now", crate::fn_info!(#[realm(Performance.prototype.now, effects = { returns(prim(num)) })] export crate::perf_hooks::prototypes::performance_methods::now, 0; with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)), 0, true),
                 (
                     "setResourceTimingBufferSize",
-                    crate::fn_info!(#[realm(Performance.prototype.setResourceTimingBufferSize, constructible = true)] export crate::perf_hooks::prototypes::performance_methods::set_resource_timing_buffer_size, 1; with_declared(1)),
+                    crate::fn_info!(#[realm(Performance.prototype.setResourceTimingBufferSize)] export crate::perf_hooks::prototypes::performance_methods::set_resource_timing_buffer_size, 1; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                     1,
                     true,
                 ),
                 (
                     "toJSON",
-                    crate::fn_info!(#[realm(Performance.prototype.toJSON, constructible = true, effects = { stores(fresh); returns(fresh(Object.prototype)) })] export crate::perf_hooks::prototypes::performance_methods::to_json, 0; with_declared(0)),
+                    crate::fn_info!(#[realm(Performance.prototype.toJSON, effects = { stores(fresh); returns(fresh(Object.prototype)) })] export crate::perf_hooks::prototypes::performance_methods::to_json, 0; with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                     0,
                     true,
                 ),
@@ -399,7 +399,7 @@ pub(crate) unsafe fn attach_perf_hooks_constructor(
                 install_perf_getter(proto, field, getter, true);
             }
             let to_json = perf_method_value(
-                crate::fn_info!(#[realm(realm_decl! { PerformanceEntry.prototype.toJSON, constructible = true; PerformanceMark.prototype.toJSON, constructible = true; PerformanceMeasure.prototype.toJSON, constructible = true; PerformanceResourceTiming.prototype.toJSON, constructible = true; })] export crate::perf_hooks::prototypes::perf_entry_to_json_thunk, 0; with_declared(0)),
+                crate::fn_info!(#[realm(realm_decl! { PerformanceEntry.prototype.toJSON; PerformanceMark.prototype.toJSON; PerformanceMeasure.prototype.toJSON; PerformanceResourceTiming.prototype.toJSON; })] export crate::perf_hooks::prototypes::perf_entry_to_json_thunk, 0; with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                 "toJSON",
                 0,
             );
@@ -423,7 +423,7 @@ pub(crate) unsafe fn attach_perf_hooks_constructor(
                 proto,
                 "observe",
                 perf_method_value(
-                    crate::fn_info!(#[realm(PerformanceObserver.prototype.observe, constructible = true)] export crate::perf_hooks::prototypes::perf_observer_observe_thunk, 1; with_declared(1)),
+                    crate::fn_info!(#[realm(PerformanceObserver.prototype.observe)] export crate::perf_hooks::prototypes::perf_observer_observe_thunk, 1; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                     "observe",
                     1,
                 ),
@@ -433,7 +433,7 @@ pub(crate) unsafe fn attach_perf_hooks_constructor(
                 proto,
                 "disconnect",
                 perf_method_value(
-                    crate::fn_info!(#[realm(PerformanceObserver.prototype.disconnect, constructible = true)] export crate::perf_hooks::prototypes::perf_observer_disconnect_thunk, 0; with_declared(0)),
+                    crate::fn_info!(#[realm(PerformanceObserver.prototype.disconnect)] export crate::perf_hooks::prototypes::perf_observer_disconnect_thunk, 0; with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                     "disconnect",
                     0,
                 ),
@@ -443,7 +443,7 @@ pub(crate) unsafe fn attach_perf_hooks_constructor(
                 proto,
                 "takeRecords",
                 perf_method_value(
-                    crate::fn_info!(#[realm(PerformanceObserver.prototype.takeRecords, constructible = true)] export crate::perf_hooks::prototypes::perf_observer_take_records_thunk, 0; with_declared(0)),
+                    crate::fn_info!(#[realm(PerformanceObserver.prototype.takeRecords)] export crate::perf_hooks::prototypes::perf_observer_take_records_thunk, 0; with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                     "takeRecords",
                     0,
                 ),
@@ -456,7 +456,7 @@ pub(crate) unsafe fn attach_perf_hooks_constructor(
                 proto,
                 "getEntries",
                 perf_method_value(
-                    crate::fn_info!(#[realm(PerformanceObserverEntryList.prototype.getEntries, constructible = true)] export crate::perf_hooks::prototypes::perf_list_get_entries_thunk, 0; with_declared(0)),
+                    crate::fn_info!(#[realm(PerformanceObserverEntryList.prototype.getEntries)] export crate::perf_hooks::prototypes::perf_list_get_entries_thunk, 0; with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                     "getEntries",
                     0,
                 ),
@@ -466,7 +466,7 @@ pub(crate) unsafe fn attach_perf_hooks_constructor(
                 proto,
                 "getEntriesByType",
                 perf_method_value(
-                    crate::fn_info!(#[realm(PerformanceObserverEntryList.prototype.getEntriesByType, constructible = true)] export crate::perf_hooks::prototypes::perf_list_get_by_type_thunk, 1; with_declared(1)),
+                    crate::fn_info!(#[realm(PerformanceObserverEntryList.prototype.getEntriesByType)] export crate::perf_hooks::prototypes::perf_list_get_by_type_thunk, 1; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                     "getEntriesByType",
                     1,
                 ),
@@ -476,7 +476,7 @@ pub(crate) unsafe fn attach_perf_hooks_constructor(
                 proto,
                 "getEntriesByName",
                 perf_method_value(
-                    crate::fn_info!(#[realm(PerformanceObserverEntryList.prototype.getEntriesByName, constructible = true)] export crate::perf_hooks::prototypes::perf_list_get_by_name_thunk, 1; with_declared(1)),
+                    crate::fn_info!(#[realm(PerformanceObserverEntryList.prototype.getEntriesByName)] export crate::perf_hooks::prototypes::perf_list_get_by_name_thunk, 1; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                     "getEntriesByName",
                     1,
                 ),
