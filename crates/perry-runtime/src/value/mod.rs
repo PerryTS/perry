@@ -140,8 +140,8 @@ pub(crate) use to_string_array::{
     array_prototype_to_string, call_array_prototype_to_string_method,
 };
 pub(crate) use to_string_primitive::{
-    function_to_primitive_for_add, function_to_string_method_result,
-    ordinary_to_primitive_for_toprimitive, ordinary_to_primitive_number_for_add,
+    exotic_instance_to_primitive, function_to_primitive_for_add,
+    function_to_string_method_result, ordinary_to_primitive_for_toprimitive, ordinary_to_primitive_number_for_add,
     to_primitive_number, OrdinaryToPrimitiveOutcome,
 };
 pub(crate) use to_string_radix::coerce_validate_radix;
