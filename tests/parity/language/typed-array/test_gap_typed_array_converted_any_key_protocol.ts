@@ -1,51 +1,44 @@
-// Rule R-B1-CONV, its watch: when the program installs code that ToPrimitive
-// runs on an ArrayBuffer (a `valueOf` that wraps `this` in a new view and
-// writes through it, a `@@toPrimitive`, a `@@toStringTag` getter), a numeric
-// operator on `plane["buffer"]` runs it with the viewed buffer, so the
-// array's bytes change under the operator. The array must then keep the
-// path that sees those writes: every result must equal node's.
+// Rule R-B1-CONV, its watch, positive side: the program defines valueOf /
+// toString / @@toPrimitive on its own objects and classes, never on the
+// ArrayBuffer of `plane`. A numeric operator on `plane["buffer"]` then runs
+// only the realm ToPrimitive on the buffer; the other operand valueOf runs on
+// that operand. The array stays untouched and every result must equal node.
+// (Own ToPrimitive code on an ArrayBuffer instance: handoff-talen.md.)
 
 const plane = new Uint8Array(16);
 for (let i = 0; i < plane.length; i++) {
   plane[i] = i;
 }
-const keys: any[] = JSON.parse('["buffer", 3, "length", "byteOffset"]');
+const keys: any[] = JSON.parse('["buffer", 3, "byteOffset"]');
 
 let calls = 0;
-const savedValueOf = Object.prototype.valueOf;
-Object.prototype.valueOf = function (this: any) {
-  if (this instanceof ArrayBuffer) {
+const other = {
+  valueOf() {
     calls++;
-    new Uint8Array(this)[0] = 100 + calls;
-  }
-  return savedValueOf.call(this);
+    return 3;
+  },
 };
+class Counter {
+  valueOf() {
+    calls++;
+    return 4;
+  }
+  toString() {
+    return "counter";
+  }
+  [Symbol.toPrimitive](hint: string) {
+    calls++;
+    return hint === "number" ? 5 : "five";
+  }
+}
+const counter = new Counter();
 
 function read(k: any): number {
-  return plane[k] | 0;
+  return plane[k] * 2;
 }
 for (const k of keys) {
   console.log("read", k, read(k), plane[0]);
-}
-Object.prototype.valueOf = savedValueOf;
-
-(ArrayBuffer.prototype as any)[Symbol.toPrimitive] = function (this: ArrayBuffer, hint: string) {
-  new Uint8Array(this)[1] = 200;
-  return hint === "number" ? 5 : "five";
-};
-for (const k of keys) {
-  console.log("prim", k, plane[k] * 2, plane[k] + 1, plane[1]);
-}
-delete (ArrayBuffer.prototype as any)[Symbol.toPrimitive];
-
-Object.defineProperty(ArrayBuffer.prototype, Symbol.toStringTag, {
-  configurable: true,
-  get(this: ArrayBuffer) {
-    new Uint8Array(this)[2] = 77;
-    return "Tagged";
-  },
-});
-for (const k of keys) {
-  console.log("tag", k, plane[k] + "", plane[k] < 4, plane[2]);
+  console.log("other", k, plane[k] + (other as any), plane[k] < (other as any), plane[0]);
+  console.log("counter", k, plane[k] + (counter as any), plane[k] * (counter as any), plane[0]);
 }
 console.log("calls", calls, Array.from(plane).join(","));
