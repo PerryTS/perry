@@ -296,8 +296,7 @@ fn assert_literal_width(module: &Module, width: u32) {
     );
     let global = &literals[0].keys_global;
     assert!(
-        text.lines()
-            .any(|l| l.starts_with(&format!("@{global} = ")) && l.contains("@perry_seed_list_")),
+        crate::codegen::class_keys_cell_in(&text, global).is_some(),
         "a permanent image's literal keys global must be the seed list cell: {global}"
     );
     assert!(

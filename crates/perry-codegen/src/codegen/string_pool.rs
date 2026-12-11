@@ -88,6 +88,40 @@ fn class_keys_cell_value(cell: &str) -> String {
     )
 }
 
+/// The seed list cell that class keys global `global` holds in module IR
+/// `ir`, in the one form `ir`'s target emits: the global's static
+/// initializer, or (`target_uses_runtime_boxed_images`) a zero global and one
+/// module-init store of the same constant. `None` when the global holds no
+/// cell in that form.
+#[cfg(test)]
+pub(crate) fn class_keys_cell_in<'a>(ir: &'a str, global: &str) -> Option<&'a str> {
+    let triple = ir
+        .lines()
+        .find_map(|l| l.strip_prefix("target triple = \"")?.strip_suffix('"'))
+        .expect("module IR names its target triple");
+    let definition = ir
+        .lines()
+        .find(|l| l.starts_with(&format!("@{global} = ")))?;
+    let value = if target_uses_runtime_boxed_images(triple) {
+        if !definition.ends_with(" 0") {
+            return None;
+        }
+        let ptr = format!(", ptr @{global}");
+        let mut stores = ir
+            .lines()
+            .map(str::trim_start)
+            .filter(|l| l.starts_with("store i64 add (i64 ptrtoint (") && l.ends_with(&ptr));
+        let store = stores.next()?;
+        assert!(stores.next().is_none(), "one store of @{global}'s cell");
+        store
+    } else {
+        definition
+    };
+    value[value.find("@perry_seed_list_")? + 1..]
+        .split([',', ' '])
+        .next()
+}
+
 mod image_handles;
 use image_handles::{
     add_mutable_string_handle, emit_prepare_agent_strings, emit_runtime_boxed_image_handle,

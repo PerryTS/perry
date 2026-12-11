@@ -1001,9 +1001,17 @@ fn a_literal_birth_mints_its_shape_with_the_plain_prototype_on_both_routes() {
             .all(|args| args[4] != format!("@perry_layout_request_{requested}")),
         "the seed mints the imaged literal, module init does not: {calls:?}"
     );
-    assert!(
-        image.lines().any(|line| line.contains("AnonShape")
-            && line.contains("= internal global i64 add (i64 ptrtoint (ptr getelementptr (i8, ptr @perry_seed_list_6100, i64 8) to i64)")),
+    let keys_global = image
+        .lines()
+        .find_map(|line| {
+            let (name, _) = line.strip_prefix("@perry_class_keys_")?.split_once(" = ")?;
+            name.contains("AnonShape").then_some(name)
+        })
+        .map(|name| format!("perry_class_keys_{name}"))
+        .unwrap_or_else(|| panic!("the literal has a keys global:\n{image}"));
+    assert_eq!(
+        crate::codegen::class_keys_cell_in(&image, &keys_global),
+        Some("perry_seed_list_6100"),
         "the literal's keys global is the seed's cell:\n{image}"
     );
     assert!(image.contains("@perry_seed_list_6100 = external global i8"), "{image}");
@@ -1012,6 +1020,117 @@ fn a_literal_birth_mints_its_shape_with_the_plain_prototype_on_both_routes() {
         1,
         "only the declared class builds its keys at module init:\n{image}"
     );
+}
+
+/// The host-triple tests above read the keys cell through
+/// `class_keys_cell_in`, which accepts only the form the module's target
+/// emits: a static initializer on ELF, a module-init store on Apple and wasm.
+#[test]
+fn the_keys_cell_form_follows_the_target_triple() {
+    let content = BirthShape {
+        keys: b"a\0".to_vec(),
+        key_count: 1,
+        live: 1,
+        proto: BirthProto::Literal,
+        typed: None,
+        rep: 0,
+        constfn: Vec::new(),
+        private: Vec::new(),
+        brands: Vec::new(),
+        attrs: Vec::new(),
+    };
+    for (target, stored) in [
+        ("x86_64-unknown-linux-gnu", false),
+        ("aarch64-unknown-linux-gnu", false),
+        ("aarch64-apple-darwin", true),
+        ("arm64-apple-macosx15.0.0", true),
+    ] {
+        let ir = String::from_utf8(
+            crate::compile_module(
+                &literal_and_declared_module(),
+                crate::CompileOptions {
+                    emit_ir_only: true,
+                    target: Some(target.into()),
+                    static_shape_ids: vec![(content.clone(), SHAPE_ID_BASE + 7)],
+                    ..Default::default()
+                },
+            )
+            .expect("module compiles"),
+        )
+        .expect("UTF-8 IR");
+        let keys_global = ir
+            .lines()
+            .find_map(|line| {
+                let (name, _) = line.strip_prefix("@perry_class_keys_")?.split_once(" = ")?;
+                name.contains("AnonShape").then_some(name)
+            })
+            .map(|name| format!("perry_class_keys_{name}"))
+            .unwrap_or_else(|| panic!("{target}: the literal has a keys global:\n{ir}"));
+        assert_eq!(
+            crate::codegen::class_keys_cell_in(&ir, &keys_global),
+            Some("perry_seed_list_6100"),
+            "{target}: the keys global holds the seed's cell:\n{ir}"
+        );
+        assert_eq!(
+            ir.lines()
+                .any(|l| l.trim_start().starts_with("store i64 add (i64 ptrtoint (")),
+            stored,
+            "{target}: wrong keys cell form:\n{ir}"
+        );
+    }
+}
+
+/// R-CLASS-KEYS-IMAGE on Apple: static data there cannot carry the tagged
+/// cell, so module init stores it as a constant-expression operand. A split
+/// build reads that body back through the in-process reader, which must build
+/// the same constant (typescript.js failed with `bad integer add (…)`).
+#[test]
+fn an_apple_keys_cell_store_survives_the_split_reader() {
+    let content = BirthShape {
+        keys: b"a\0".to_vec(),
+        key_count: 1,
+        live: 1,
+        proto: BirthProto::Literal,
+        typed: None,
+        rep: 0,
+        constfn: Vec::new(),
+        private: Vec::new(),
+        brands: Vec::new(),
+        attrs: Vec::new(),
+    };
+    let ir = String::from_utf8(
+        crate::compile_module(
+            &literal_and_declared_module(),
+            crate::CompileOptions {
+                emit_ir_only: true,
+                target: Some("aarch64-apple-darwin".into()),
+                static_shape_ids: vec![(content, SHAPE_ID_BASE + 7)],
+                ..Default::default()
+            },
+        )
+        .expect("module compiles"),
+    )
+    .expect("UTF-8 IR");
+    assert!(
+        ir.lines().any(|line| line.trim_start().starts_with(
+            "store i64 add (i64 ptrtoint (ptr getelementptr (i8, ptr @perry_seed_list_6100, i64 8) to i64)"
+        )),
+        "module init no longer stores the literal's cell, so nothing is read:\n{ir}"
+    );
+    let (skeleton, fns) = crate::dialect::tests::split_corpus(&ir);
+    let ctx = inkwell::context::Context::create();
+    let module = crate::inprocess::parse_ir_text(&ctx, &skeleton, "keys_cell_skel")
+        .expect("skeleton parses");
+    for f in &fns {
+        crate::dialect::predeclare_function_from_text(&ctx, &module, f).expect("predeclare");
+    }
+    for f in &fns {
+        crate::dialect::add_function_from_text(&ctx, &module, f)
+            .unwrap_or_else(|e| panic!("{e:#}"));
+    }
+    module
+        .verify()
+        .unwrap_or_else(|e| panic!("verifier rejected native module:\n{}", e.to_string()));
 }
 
 /// DPA-F1 #1: a class keys global of an image build always names a static
