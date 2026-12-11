@@ -224,6 +224,42 @@ pub(super) fn addon_payload_files(
     Ok(files)
 }
 
+/// An addon's shipped files and the directory they are staged relative to:
+/// the package directory, widened to the common ancestor of every
+/// `node_modules` library the addon loads and the search paths that reach it.
+pub(super) struct AddonPayload {
+    pub base: PathBuf,
+    pub files: Vec<PathBuf>,
+}
+
+pub(super) fn addon_payload(
+    ctx: &CompilationContext,
+    addon: &NativeAddonModule,
+) -> Result<AddonPayload> {
+    let mut files = addon_payload_files(ctx, addon)?;
+    let mut base = addon.package_dir.clone();
+    if addon.ship_package_payload {
+        for dependency in super::native_addon_deps::node_modules_dependencies(
+            &addon.source_path,
+            &addon.package_dir,
+        ) {
+            while !dependency.floor.starts_with(&base) {
+                if !base.pop() {
+                    anyhow::bail!(
+                        "Node-API dependency {} shares no directory with {}",
+                        dependency.path.display(),
+                        addon.package_dir.display()
+                    );
+                }
+            }
+            files.push(dependency.path);
+        }
+        files.sort();
+        files.dedup();
+    }
+    Ok(AddonPayload { base, files })
+}
+
 fn runtime_payload_file(relative: &Path, entry: &Path) -> bool {
     // prebuilds/<platform>/... is node-gyp-build's selected payload. Flat
     // prebuilds/<platform>.node layouts select just the entry binary.
@@ -378,12 +414,13 @@ pub(super) fn stage_native_addon_sidecar(
         let prefix = payload_key(addon);
         let mut files = Vec::new();
         let mut copied = BTreeSet::new();
-        for source in addon_payload_files(ctx, addon)? {
-            let relative = source.strip_prefix(&addon.package_dir).with_context(|| {
+        let payload = addon_payload(ctx, addon)?;
+        for source in &payload.files {
+            let relative = source.strip_prefix(&payload.base).with_context(|| {
                 format!(
-                    "payload {} is outside package {}",
+                    "payload {} is outside {}",
                     source.display(),
-                    addon.package_dir.display()
+                    payload.base.display()
                 )
             })?;
             let destination_relative = PathBuf::from(&prefix).join(relative);
@@ -394,7 +431,7 @@ pub(super) fn stage_native_addon_sidecar(
             if let Some(parent) = destination.parent() {
                 fs::create_dir_all(parent)?;
             }
-            let (sha256, size) = copy_and_hash_file(&source, &destination).with_context(|| {
+            let (sha256, size) = copy_and_hash_file(source, &destination).with_context(|| {
                 format!(
                     "copy Node-API payload {} to {}",
                     source.display(),
@@ -408,7 +445,9 @@ pub(super) fn stage_native_addon_sidecar(
             });
         }
         files.sort_by(|left, right| left.path.cmp(&right.path));
-        let entry = PathBuf::from(&prefix).join(&addon.entry_relative);
+        let entry = PathBuf::from(&prefix)
+            .join(addon.package_dir.strip_prefix(&payload.base)?)
+            .join(&addon.entry_relative);
         if !temporary.join(&entry).is_file() {
             anyhow::bail!(
                 "Node-API entry {} was not included in its sidecar payload",
@@ -690,5 +729,310 @@ mod tests {
             sidecar_root(executable).unwrap(),
             Path::new("Demo.app/Contents/Frameworks/demo.perry-native")
         );
+    }
+
+    /// Build a minimal little-endian ELF64 shared object (`ET_DYN`) with
+    /// `.dynamic` + `.dynstr` sections carrying `DT_NEEDED`, optional
+    /// `DT_RPATH`, and optional `DT_RUNPATH` so ELF dependency discovery can
+    /// be tested on every host OS without external linker tools.
+    fn synthetic_elf64_shared_object(
+        needed: &[&str],
+        rpath: Option<&str>,
+        runpath: Option<&str>,
+    ) -> Vec<u8> {
+        let shstrtab: &[u8] = b"\0.shstrtab\0.dynstr\0.dynamic\0";
+        let mut dynstr = vec![0u8];
+        let mut push_str = |value: &str| -> u64 {
+            let offset = dynstr.len() as u64;
+            dynstr.extend_from_slice(value.as_bytes());
+            dynstr.push(0);
+            offset
+        };
+
+        let mut dyn_entries: Vec<(u64, u64)> = Vec::new();
+        for lib in needed {
+            let offset = push_str(lib);
+            dyn_entries.push((1, offset)); // DT_NEEDED
+        }
+        if let Some(rpath) = rpath {
+            let offset = push_str(rpath);
+            dyn_entries.push((15, offset)); // DT_RPATH
+        }
+        if let Some(runpath) = runpath {
+            let offset = push_str(runpath);
+            dyn_entries.push((29, offset)); // DT_RUNPATH
+        }
+        dyn_entries.push((0, 0)); // DT_NULL
+
+        let mut dynamic = Vec::with_capacity(dyn_entries.len() * 16);
+        for (tag, val) in dyn_entries {
+            dynamic.extend_from_slice(&tag.to_le_bytes());
+            dynamic.extend_from_slice(&val.to_le_bytes());
+        }
+
+        let ehdr_size = 64usize;
+        let shstrtab_off = ehdr_size;
+        let dynstr_off = shstrtab_off + shstrtab.len();
+        let dynamic_off = (dynstr_off + dynstr.len() + 7) & !7;
+        let shoff = (dynamic_off + dynamic.len() + 7) & !7;
+
+        let mut bytes = vec![0u8; shoff + 4 * 64];
+        // ELF64 header
+        bytes[0..4].copy_from_slice(b"\x7fELF");
+        bytes[4] = 2; // ELFCLASS64
+        bytes[5] = 1; // ELFDATA2LSB
+        bytes[6] = 1; // EV_CURRENT
+        bytes[16..18].copy_from_slice(&3u16.to_le_bytes()); // ET_DYN
+        bytes[18..20].copy_from_slice(&62u16.to_le_bytes()); // EM_X86_64
+        bytes[20..24].copy_from_slice(&1u32.to_le_bytes()); // EV_CURRENT
+        bytes[40..48].copy_from_slice(&(shoff as u64).to_le_bytes());
+        bytes[52..54].copy_from_slice(&64u16.to_le_bytes()); // e_ehsize
+        bytes[58..60].copy_from_slice(&64u16.to_le_bytes()); // e_shentsize
+        bytes[60..62].copy_from_slice(&4u16.to_le_bytes()); // e_shnum
+        bytes[62..64].copy_from_slice(&1u16.to_le_bytes()); // e_shstrndx
+
+        bytes[shstrtab_off..shstrtab_off + shstrtab.len()].copy_from_slice(shstrtab);
+        bytes[dynstr_off..dynstr_off + dynstr.len()].copy_from_slice(&dynstr);
+        bytes[dynamic_off..dynamic_off + dynamic.len()].copy_from_slice(&dynamic);
+
+        let write_shdr = |buf: &mut [u8],
+                          index: usize,
+                          sh_name: u32,
+                          sh_type: u32,
+                          sh_flags: u64,
+                          sh_offset: usize,
+                          sh_size: usize,
+                          sh_link: u32,
+                          sh_addralign: u64,
+                          sh_entsize: u64| {
+            let base = shoff + index * 64;
+            buf[base..base + 4].copy_from_slice(&sh_name.to_le_bytes());
+            buf[base + 4..base + 8].copy_from_slice(&sh_type.to_le_bytes());
+            buf[base + 8..base + 16].copy_from_slice(&sh_flags.to_le_bytes());
+            buf[base + 24..base + 32].copy_from_slice(&(sh_offset as u64).to_le_bytes());
+            buf[base + 32..base + 40].copy_from_slice(&(sh_size as u64).to_le_bytes());
+            buf[base + 40..base + 44].copy_from_slice(&sh_link.to_le_bytes());
+            buf[base + 48..base + 56].copy_from_slice(&sh_addralign.to_le_bytes());
+            buf[base + 56..base + 64].copy_from_slice(&sh_entsize.to_le_bytes());
+        };
+
+        // Section 1: .shstrtab (SHT_STRTAB = 3)
+        write_shdr(
+            &mut bytes,
+            1,
+            1,
+            3,
+            0,
+            shstrtab_off,
+            shstrtab.len(),
+            0,
+            1,
+            0,
+        );
+        // Section 2: .dynstr (SHT_STRTAB = 3, SHF_ALLOC = 2)
+        write_shdr(&mut bytes, 2, 11, 3, 2, dynstr_off, dynstr.len(), 0, 1, 0);
+        // Section 3: .dynamic (SHT_DYNAMIC = 6, SHF_WRITE|SHF_ALLOC = 3, sh_link = 2)
+        write_shdr(
+            &mut bytes,
+            3,
+            19,
+            6,
+            3,
+            dynamic_off,
+            dynamic.len(),
+            2,
+            8,
+            16,
+        );
+        bytes
+    }
+
+    #[test]
+    fn stage_native_addon_sidecar_follows_elf_rpath_and_transitive_sibling_deps() {
+        let dir = tempfile::tempdir().unwrap();
+        let addon_pkg = dir.path().join("node_modules/@img/sharp-linux-x64");
+        let libvips_pkg = dir.path().join("node_modules/@img/sharp-libvips-linux-x64");
+        fs::create_dir_all(addon_pkg.join("lib")).unwrap();
+        fs::create_dir_all(libvips_pkg.join("lib")).unwrap();
+        fs::write(
+            addon_pkg.join("package.json"),
+            r#"{"name":"@img/sharp-linux-x64","version":"0.35.3"}"#,
+        )
+        .unwrap();
+        let entry = addon_pkg.join("lib/sharp-linux-x64-0.35.3.node");
+        let addon_elf = synthetic_elf64_shared_object(
+            &["libvips-cpp.so.8.18.3", "libc.so.6"],
+            Some("$ORIGIN/../../sharp-libvips-linux-x64/lib:$ORIGIN/../../../node_modules/@img/sharp-libvips-linux-x64/lib"),
+            None,
+        );
+        fs::write(&entry, &addon_elf).unwrap();
+
+        let libvips_cpp = libvips_pkg.join("lib/libvips-cpp.so.8.18.3");
+        let libvips_cpp_elf =
+            synthetic_elf64_shared_object(&["libvips-helper.so.1", "libm.so.6"], None, None);
+        fs::write(&libvips_cpp, &libvips_cpp_elf).unwrap();
+
+        let libvips_helper = libvips_pkg.join("lib/libvips-helper.so.1");
+        let libvips_helper_elf = synthetic_elf64_shared_object(&[], None, None);
+        fs::write(&libvips_helper, &libvips_helper_elf).unwrap();
+
+        let output = dir.path().join("app");
+        let mut ctx = CompilationContext::new(dir.path().to_path_buf());
+        ctx.native_addon_packages.insert("sharp".to_string());
+        let logical_id = "@img/sharp-linux-x64/lib/sharp-linux-x64-0.35.3.node".to_string();
+        let addon = NativeAddonModule {
+            logical_id: logical_id.clone(),
+            package: "sharp".to_string(),
+            version: "0.35.3".to_string(),
+            source_path: entry,
+            package_dir: addon_pkg,
+            entry_relative: PathBuf::from("lib/sharp-linux-x64-0.35.3.node"),
+            ship_package_payload: true,
+            reach: Default::default(),
+            node_api_imports: Default::default(),
+            #[cfg(feature = "target-wasi")]
+            wasm_archives: Vec::new(),
+        };
+        let prefix = payload_key(&addon);
+        ctx.native_addons.insert(logical_id, addon);
+
+        let root = stage_native_addon_sidecar(&ctx, &output, Some("x86_64-unknown-linux-gnu"))
+            .unwrap()
+            .unwrap();
+        let manifest_bytes = fs::read(root.join("manifest.json")).unwrap();
+        let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes).unwrap();
+        assert!(
+            !String::from_utf8_lossy(&manifest_bytes).contains(&dir.path().display().to_string())
+        );
+
+        let expected_entry = format!("{prefix}/sharp-linux-x64/lib/sharp-linux-x64-0.35.3.node");
+        assert_eq!(manifest["addons"][0]["entry"], expected_entry);
+
+        let files: BTreeSet<String> = manifest["addons"][0]["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["path"].as_str().unwrap().to_string())
+            .collect();
+        let expected_vips = format!("{prefix}/sharp-libvips-linux-x64/lib/libvips-cpp.so.8.18.3");
+        let expected_helper = format!("{prefix}/sharp-libvips-linux-x64/lib/libvips-helper.so.1");
+        assert!(
+            files.contains(&expected_vips),
+            "missing sibling shared library in manifest: {files:?}"
+        );
+        assert!(
+            files.contains(&expected_helper),
+            "missing transitive sibling shared library in manifest: {files:?}"
+        );
+
+        // Verify $ORIGIN/../../sharp-libvips-linux-x64/lib from the staged entry
+        // resolves inside the sidecar to the staged libvips-cpp.so.8.18.3.
+        let staged_entry = root.join(&expected_entry);
+        let resolved_from_origin = staged_entry
+            .parent()
+            .unwrap()
+            .join("../../sharp-libvips-linux-x64/lib/libvips-cpp.so.8.18.3")
+            .canonicalize()
+            .unwrap();
+        assert_eq!(
+            resolved_from_origin,
+            root.join(&expected_vips).canonicalize().unwrap()
+        );
+        assert!(resolved_from_origin.starts_with(root.canonicalize().unwrap()));
+    }
+
+    #[test]
+    fn stage_native_addon_sidecar_honors_runpath_origin_braces_and_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        let outside = dir.path().join("outside");
+        let addon_pkg = project.join("node_modules/@scope/addon-linux-x64");
+        let dep_pkg = project.join("node_modules/@scope/dep-linux-x64");
+        let wrong_pkg = project.join("node_modules/@scope/wrong-rpath");
+        fs::create_dir_all(addon_pkg.join("lib")).unwrap();
+        fs::create_dir_all(dep_pkg.join("lib")).unwrap();
+        fs::create_dir_all(wrong_pkg.join("lib")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+
+        let entry = addon_pkg.join("lib/addon.node");
+        let addon_elf = synthetic_elf64_shared_object(
+            &["libdep.so.1", "libescape.so.1"],
+            Some("$ORIGIN/../../wrong-rpath/lib"),
+            Some("${ORIGIN}/../../../../node_modules/@scope/dep-linux-x64/lib:${ORIGIN}/../../../../../outside"),
+        );
+        fs::write(&entry, &addon_elf).unwrap();
+        fs::write(
+            dep_pkg.join("lib/libdep.so.1"),
+            synthetic_elf64_shared_object(&[], None, None),
+        )
+        .unwrap();
+        fs::write(
+            wrong_pkg.join("lib/libdep.so.1"),
+            synthetic_elf64_shared_object(&[], None, None),
+        )
+        .unwrap();
+        fs::write(
+            outside.join("libescape.so.1"),
+            synthetic_elf64_shared_object(&[], None, None),
+        )
+        .unwrap();
+
+        let output = project.join("app");
+        let mut ctx = CompilationContext::new(project.clone());
+        ctx.native_addon_packages
+            .insert("@scope/addon-linux-x64".to_string());
+        let logical_id = "@scope/addon-linux-x64/lib/addon.node".to_string();
+        let addon = NativeAddonModule {
+            logical_id: logical_id.clone(),
+            package: "@scope/addon-linux-x64".to_string(),
+            version: "1.0.0".to_string(),
+            source_path: entry,
+            package_dir: addon_pkg,
+            entry_relative: PathBuf::from("lib/addon.node"),
+            ship_package_payload: true,
+            reach: Default::default(),
+            node_api_imports: Default::default(),
+            #[cfg(feature = "target-wasi")]
+            wasm_archives: Vec::new(),
+        };
+        let prefix = payload_key(&addon);
+        ctx.native_addons.insert(logical_id, addon);
+
+        let root = stage_native_addon_sidecar(&ctx, &output, Some("x86_64-unknown-linux-gnu"))
+            .unwrap()
+            .unwrap();
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join("manifest.json")).unwrap()).unwrap();
+        let files: BTreeSet<String> = manifest["addons"][0]["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["path"].as_str().unwrap().to_string())
+            .collect();
+
+        let expected_entry = format!("{prefix}/node_modules/@scope/addon-linux-x64/lib/addon.node");
+        let expected_dep = format!("{prefix}/node_modules/@scope/dep-linux-x64/lib/libdep.so.1");
+        assert_eq!(manifest["addons"][0]["entry"], expected_entry);
+        assert!(
+            files.contains(&expected_dep),
+            "missing RUNPATH dependency: {files:?}"
+        );
+        assert!(
+            !files.iter().any(|path| path.contains("wrong-rpath")),
+            "DT_RPATH must be ignored when DT_RUNPATH is present: {files:?}"
+        );
+        assert!(
+            !files.iter().any(|path| path.contains("libescape")),
+            "dependency outside project/node_modules boundary must not be staged: {files:?}"
+        );
+
+        let staged_entry = root.join(&expected_entry);
+        let resolved = staged_entry
+            .parent()
+            .unwrap()
+            .join("../../../../node_modules/@scope/dep-linux-x64/lib/libdep.so.1")
+            .canonicalize()
+            .unwrap();
+        assert_eq!(resolved, root.join(&expected_dep).canonicalize().unwrap());
     }
 }

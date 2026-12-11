@@ -510,8 +510,22 @@ project manifest, using exact package-relative files or directories (no globs):
 
 Paths must exist, stay inside the owning package, and exclude `.git` and nested
 `node_modules`. This changes payload selection only, without authorizing addon
-loading. Unknown data is retained by default; library dependency discovery
-across packages remains separate work.
+loading. Unknown data is retained by default.
+
+Shared libraries the addon loads from another package are shipped too. The
+compiler reads the entry's `DT_NEEDED` (ELF) or `LC_LOAD_DYLIB` (Mach-O)
+entries and resolves each through the `$ORIGIN`/`${ORIGIN}`-relative
+`DT_RPATH`/`DT_RUNPATH` or `@loader_path`-relative `LC_RPATH` entries the
+dynamic loader would search, in the loader's order (`DT_RUNPATH` hides the
+`DT_RPATH` of the object and its loaders; `@rpath` searches every loader's
+`LC_RPATH`), then follows each match the same way. A match inside the project's
+`node_modules` is shipped, and the addon's payload is staged relative to the
+common ancestor of its package and every directory those search paths climb
+to, so the unchanged search path finds the library inside the sidecar. sharp's
+`@img/sharp-linux-x64` therefore ships with `@img/sharp-libvips-linux-x64/lib`
+beside it under the payload key. System libraries, absolute search paths and
+matches outside `node_modules` are left to the target system. Fat (universal)
+Mach-O files are not inspected.
 
 Copying preserves the platform file-copy behavior, including permissions and
 macOS extended attributes. SHA-256 authentication streams with a 256 KiB
