@@ -22,12 +22,20 @@ extern "C" int perry_embedded_wasm_ld(int argc, const char **argv) {
 // every LLVM backend into perry (about 59 MB on macOS ARM64). lld needs a
 // target only for LTO, and Perry never gives it bitcode, so the backends perry
 // does not emit for (perry-codegen's `inprocess::global_init`) get empty
-// initializers. Defined beside the entry point, they resolve before the
-// linker reaches LLVM's archives; a backend missing here is only linked in.
-#define PERRY_UNUSED_TARGET(T)                                                 \
+// initializers. On Linux llvm-sys's own initializers already link every
+// TargetInfo and TargetMC, so a stub of those would be a duplicate symbol.
+// Defined beside the entry point, these resolve before the linker reaches
+// LLVM's archives; a backend missing here is only linked in.
+#if defined(__APPLE__)
+#define PERRY_UNUSED_TARGET_INFO(T)                                            \
   extern "C" void LLVMInitialize##T##TargetInfo() {}                           \
+  extern "C" void LLVMInitialize##T##TargetMC() {}
+#else
+#define PERRY_UNUSED_TARGET_INFO(T)
+#endif
+#define PERRY_UNUSED_TARGET(T)                                                 \
+  PERRY_UNUSED_TARGET_INFO(T)                                                  \
   extern "C" void LLVMInitialize##T##Target() {}                               \
-  extern "C" void LLVMInitialize##T##TargetMC() {}                             \
   extern "C" void LLVMInitialize##T##AsmPrinter() {}                           \
   extern "C" void LLVMInitialize##T##AsmParser() {}
 PERRY_UNUSED_TARGET(AMDGPU)
