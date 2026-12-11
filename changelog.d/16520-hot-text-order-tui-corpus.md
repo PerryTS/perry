@@ -1,0 +1,1 @@
+- Build: the hot text order corpus adds four terminal programs recorded on a pseudo-terminal (raw keys, prompt, resize, line reader); the order file is regenerated (#16520).
