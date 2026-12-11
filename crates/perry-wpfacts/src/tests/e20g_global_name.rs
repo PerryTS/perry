@@ -240,7 +240,8 @@ fn store_proven(src: &str, key: &str) -> bool {
 }
 
 /// RED (owner decision 2026-11-19): a program store onto a declared
-/// writable data global is a proven store site; owner 2026-11-24 (RTREAD):
+/// writable data global (`JSON`; `performance` is node's accessor pair, whose
+/// store runs its setter, so it is not one) is a proven store site; owner 2026-11-24 (RTREAD):
 /// a callable one too unless the runtime reads its name at run time
 /// (`Array` now proven); `console` and `WebAssembly` stay unproven.
 #[test]
@@ -248,13 +249,13 @@ fn e20g_declared_data_global_store_site() {
     let mut bad = Vec::new();
     for (key, store, proven) in [
         (
-            "performance",
-            "const g = globalThis as any; /*S*/ g.performance = { now: () => 0 };",
+            "JSON",
+            "const g = globalThis as any; /*S*/ g.JSON = { parse: () => 0 };",
             true,
         ),
         (
-            "performance",
-            "const g = globalThis as any; /*S*/ g[\"performance\"] = { now: () => 0 };",
+            "JSON",
+            "const g = globalThis as any; /*S*/ g[\"JSON\"] = { parse: () => 0 };",
             true,
         ),
         (
