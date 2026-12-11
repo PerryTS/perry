@@ -382,11 +382,9 @@ fn anon_shape_is_registered_before_its_shape_id_is_minted() {
     // The module-init mint, and this order, remain in an unloadable image.
     let hir = literal_module(method(METHOD, false, false));
     let permanent = compile_ir(&hir);
-    let keys = format!("@perry_class_keys_literal_method_this_test__{SHAPE} = ");
+    let keys = format!("perry_class_keys_literal_method_this_test__{SHAPE}");
     assert!(
-        permanent
-            .lines()
-            .any(|line| line.starts_with(&keys) && line.contains("@perry_seed_list_")),
+        crate::codegen::class_keys_cell_in(&permanent, &keys).is_some(),
         "a permanent image's literal keys global is the seed list cell:\n{permanent}"
     );
     assert!(first_line_with(
