@@ -161,7 +161,7 @@ fn format_parts_with_dtf_obj(
         return parts;
     }
     let mut parts = fallback_parts_with_dtf_obj(obj, ms, temporal_kind);
-    if let Some((literal, name)) = time_zone_name_suffix(obj, temporal_kind) {
+    if let Some((literal, name)) = time_zone_name_suffix(obj, ms, temporal_kind) {
         // A pattern that ends in a literal (`00 Uhr`, `0時`) runs it into the
         // zone's: one `literal= Uhr ` part, as ICU reports it.
         match parts.last_mut() {
@@ -732,6 +732,7 @@ fn build_parts_from_components(
 /// Perry ships no CLDR zone-name data here, so the label is best-effort.
 fn time_zone_name_suffix(
     obj: *const ObjectHeader,
+    ms: f64,
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> Option<(&'static str, String)> {
     use crate::temporal::TemporalKind::*;
@@ -746,17 +747,35 @@ fn time_zone_name_suffix(
     let mask = dtf_primary_mask(obj);
     let has_time = mask & 0x08 != 0 || (mask == 0 && temporal_kind == Some(Instant));
     let literal = if has_time { " " } else { ", " };
+    if matches!(style.as_str(), "shortOffset" | "longOffset") {
+        let offset = crate::date::zone_offset_seconds(&tz, (ms as i64).div_euclid(1000));
+        return Some((literal, gmt_offset_name(offset, style == "longOffset")));
+    }
     Some((literal, time_zone_name_display(&tz, &style)))
 }
 
-/// Best-effort display label for a `timeZoneName` part. Perry has no CLDR
-/// zone-name database, so this covers the UTC default and an offset zone with a
-/// plausible `GMT`/offset string; named IANA zones fall back to `GMT`.
+/// The English localized GMT format of a zone offset: `GMT-5`, `GMT+5:30`,
+/// `GMT+0` (short); `GMT-05:00`, `GMT+00:00` (long).
+fn gmt_offset_name(offset_secs: i64, long: bool) -> String {
+    let sign = if offset_secs < 0 { '-' } else { '+' };
+    let minutes = offset_secs.unsigned_abs() / 60;
+    let (h, m) = (minutes / 60, minutes % 60);
+    if long {
+        format!("GMT{sign}{h:02}:{m:02}")
+    } else if m == 0 {
+        format!("GMT{sign}{h}")
+    } else {
+        format!("GMT{sign}{h}:{m:02}")
+    }
+}
+
+/// Best-effort display label for a non-offset `timeZoneName` part. Perry has
+/// no CLDR zone-name database, so this covers the UTC default and an offset
+/// zone with a plausible `GMT` string; named IANA zones fall back to `GMT`.
 fn time_zone_name_display(time_zone: &str, style: &str) -> String {
     if time_zone == "UTC" {
         return match style {
             "long" | "longGeneric" | "shortGeneric" => "Coordinated Universal Time".to_string(),
-            "shortOffset" | "longOffset" => "GMT".to_string(),
             _ => "UTC".to_string(),
         };
     }
@@ -1275,7 +1294,7 @@ fn format_ms_with_dtf_obj(
         return icu_full::join_parts(parts);
     }
     let mut out = fallback_format_with_dtf_obj(obj, ms, temporal_kind);
-    if let Some((literal, name)) = time_zone_name_suffix(obj, temporal_kind) {
+    if let Some((literal, name)) = time_zone_name_suffix(obj, ms, temporal_kind) {
         out.push_str(literal);
         out.push_str(&name);
     }

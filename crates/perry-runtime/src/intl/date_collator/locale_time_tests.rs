@@ -453,3 +453,58 @@ fn numbering_system_option_replaces_the_locale_default() {
     assert_eq!(resolved_numbering_system("ar-EG", "{}"), "arab");
     assert_eq!(resolved_numbering_system("en-US", "{}"), "latn");
 }
+
+/// `shortOffset` / `longOffset` write the zone's offset at the formatted
+/// instant, for named and offset zones alike (#16434).
+#[test]
+fn offset_time_zone_names_carry_the_offset() {
+    let at = 1709647620000.0; // 2024-03-05T14:07Z
+    let short = |tz: &str| {
+        format!(
+            r#"{{"hour":"numeric","minute":"2-digit","timeZoneName":"shortOffset","timeZone":"{tz}"}}"#
+        )
+    };
+    let long = |tz: &str| format!(r#"{{"timeZoneName":"longOffset","timeZone":"{tz}"}}"#);
+    let cases = [
+        (
+            short("America/New_York"),
+            "9:07 AM GMT-5",
+            "hour=9;literal=:;minute=07;literal= ;dayPeriod=AM;literal= ;timeZoneName=GMT-5",
+        ),
+        (
+            short("Asia/Kolkata"),
+            "7:37 PM GMT+5:30",
+            "hour=7;literal=:;minute=37;literal= ;dayPeriod=PM;literal= ;timeZoneName=GMT+5:30",
+        ),
+        (
+            short("UTC"),
+            "2:07 PM GMT+0",
+            "hour=2;literal=:;minute=07;literal= ;dayPeriod=PM;literal= ;timeZoneName=GMT+0",
+        ),
+        (
+            short("+03:00"),
+            "5:07 PM GMT+3",
+            "hour=5;literal=:;minute=07;literal= ;dayPeriod=PM;literal= ;timeZoneName=GMT+3",
+        ),
+        (
+            long("America/New_York"),
+            "3/5/2024, GMT-05:00",
+            "month=3;literal=/;day=5;literal=/;year=2024;literal=, ;timeZoneName=GMT-05:00",
+        ),
+        (
+            long("Asia/Kolkata"),
+            "3/5/2024, GMT+05:30",
+            "month=3;literal=/;day=5;literal=/;year=2024;literal=, ;timeZoneName=GMT+05:30",
+        ),
+        (
+            long("UTC"),
+            "3/5/2024, GMT+00:00",
+            "month=3;literal=/;day=5;literal=/;year=2024;literal=, ;timeZoneName=GMT+00:00",
+        ),
+    ];
+    let cases: Vec<_> = cases
+        .iter()
+        .map(|(options, text, parts)| ("en-US", options.as_str(), at, *text, *parts))
+        .collect();
+    check(&cases);
+}

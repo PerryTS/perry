@@ -109,7 +109,7 @@ pub(super) fn range_parts(
     let fallback = |a: &[Part], b: &[Part]| merge_literals(fill_fallback(fallback_pattern, a, b));
     let single = || tagged(px.iter().cloned(), "shared");
 
-    let separator = time_zone_name_suffix(obj, temporal_kind).map(|(literal, _)| literal);
+    let separator = time_zone_name_suffix(obj, x, temporal_kind).map(|(literal, _)| literal);
     let (px, py) = (
         &split_zone_literal(px, separator),
         &split_zone_literal(py, separator),
