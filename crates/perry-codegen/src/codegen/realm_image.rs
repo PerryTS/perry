@@ -569,6 +569,27 @@ pub(crate) struct ArrayCell<'a> {
     pub(crate) owner: Option<&'a str>,
 }
 
+/// An image key list cell (layout descriptors, static seeds, class prototype
+/// key lists) is a writable `internal global` that no collector traces unless
+/// a barriered store put it in the image remembered set (`gc/image_cells.rs`).
+/// Its rules for writers, in perry-runtime `object/`:
+/// * it is emitted full (`capacity: count` below), so the only in-place
+///   append, `canonical_keys.rs` `append_at_tip`, refuses it (`:1381`) and the
+///   child list is a fresh heap backing (`extend_token`, `:1241`);
+/// * it carries `GC_FLAG_SHAPE_SHARED` (`KEY_LIST_FLAGS`), which the owned-list
+///   in-place writers refuse (`delete_rest.rs:650`,
+///   `field_set_by_name/fast_paths.rs:593`, `:682`);
+/// * deletes and attribute changes build new lists (`canonical_keys.rs`
+///   `rebuild_removing` `:1813`, `rebuild_moving_last` `:1859`,
+///   `rebuild_with_entries` `:1491`), or copy the keys into the object's
+///   overflow table first (`overflow.rs` `ensure_adding` `:445`), which every
+///   later dictionary write targets (`object/mod.rs:1843`);
+/// * `attrs_write_token` runs only on a fresh backing (`canonical_keys.rs:1301`)
+///   or at the refused tip (`:1409`);
+/// * the only stores into the cell itself are `image_keys::prepare` (once, at
+///   link, an image string or a process-lifetime symbol) and `adopt_image_key`,
+///   which returns when the slot already holds an image string (`:138`).
+/// A new writer keeps to these rules, or stores through the write barrier.
 fn emit_array_cell(
     llmod: &mut LlModule,
     name: &str,
