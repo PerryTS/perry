@@ -42,7 +42,13 @@ fn exec_sync(
     } else {
         cp_box_ptr(options_ptr as *const u8)
     };
-    let mode = cp_read_output_mode(opts_val, false);
+    // `encoding` and every later option is a Get that can run a getter and
+    // collect: the command and the options are read back from their roots.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(opts_val);
+    let cmd = scope.root_string_ptr(cmd_ptr);
+    let (mode, cmd_ptr) =
+        cmd.across_const::<StringHeader, _>(|| cp_read_output_mode(opts_val, false));
 
     if cmd_ptr.is_null() {
         return Ok(cp_box_output(b"", &mode));
@@ -57,10 +63,10 @@ fn exec_sync(
     validate::cp_validate_no_null_bytes("command", &cmd_str);
 
     // Execute the command using the shell, honoring `cwd`/`env` options.
-    let mut command = options::cp_shell_command(&cmd_str, opts_val);
-    cp_apply_options(&mut command, opts_val);
+    let mut command = options::cp_shell_command(&cmd_str, opts.get_nanbox_f64());
+    cp_apply_options(&mut command, opts.get_nanbox_f64());
 
-    let run_options = cp_read_sync_stdio_run_options(opts_val);
+    let run_options = cp_read_sync_stdio_run_options(opts.get_nanbox_f64());
     let run = cp_run_to_completion(command, &run_options);
     cp_sync_result(&run, &cmd_str, &mode)
 }
@@ -117,16 +123,22 @@ fn spawn_sync(
         String::from_utf8_lossy(std::slice::from_raw_parts(cmd_data, cmd_len)).into_owned()
     };
     validate::cp_validate_no_null_bytes("file", &cmd_str);
-    unsafe { validate::cp_validate_raw_args(args_ptr as i64) };
-
-    let opts_val = cp_options_from_raw_args(args_ptr as i64, options_ptr as i64);
-    let mode = cp_read_output_mode(opts_val, false);
+    // Every argument and every option is a Get that can run a getter and
+    // collect: the options are read back from their root, and the arguments
+    // are copied out before the first option, as node's
+    // `normalizeSpawnArguments` does.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(cp_options_from_raw_args(
+        args_ptr as i64,
+        options_ptr as i64,
+    ));
+    let arg_strs = unsafe { cp_read_arg_strings(validate::cp_validate_raw_args(args_ptr as i64)) };
+    let mode = cp_read_output_mode(opts.get_nanbox_f64(), false);
 
     // Build command (run the file directly — spawnSync does not use a shell
     // unless `shell` is set).
-    let arg_strs = unsafe { cp_read_arg_strings(args_ptr as i64) };
-    let command = cp_build_command(&cmd_str, &arg_strs, opts_val);
-    let run_options = cp_read_spawn_sync_run_options(opts_val);
+    let command = cp_build_command(&cmd_str, &arg_strs, opts.get_nanbox_f64());
+    let run_options = cp_read_spawn_sync_run_options(opts.get_nanbox_f64());
     let run = cp_run_to_completion(command, &run_options);
 
     let spawn_failed_before_pid = run.spawn_error.is_some() && run.pid.is_none();
@@ -447,17 +459,19 @@ fn exec_file_sync(file_ptr: i64, args_val: f64, opts_val: f64) -> Result<f64, Cp
     cp_require_process_support();
     let file_str = unsafe { cp_read_string_header(file_ptr) };
     validate::cp_validate_no_null_bytes("file", &file_str);
-    validate::cp_validate_args(args_val);
-    let mode = cp_read_output_mode(opts_val, false);
+    // Arguments first, then the option Gets; see `spawn_sync`.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(opts_val);
+    let arg_strs = cp_args_from_value(validate::cp_validate_args(args_val));
+    let mode = cp_read_output_mode(opts.get_nanbox_f64(), false);
     if file_str.is_empty() {
         return Ok(cp_box_output(b"", &mode));
     }
-    let arg_strs = cp_args_from_value(args_val);
-    let mut command = cp_command_for_program(&file_str, opts_val);
+    let mut command = cp_command_for_program(&file_str, opts.get_nanbox_f64());
     command.args(&arg_strs);
-    cp_apply_argv0(&mut command, opts_val);
-    cp_apply_options(&mut command, opts_val);
-    let run_options = cp_read_sync_stdio_run_options(opts_val);
+    cp_apply_argv0(&mut command, opts.get_nanbox_f64());
+    cp_apply_options(&mut command, opts.get_nanbox_f64());
+    let run_options = cp_read_sync_stdio_run_options(opts.get_nanbox_f64());
     let run = cp_run_to_completion(command, &run_options);
     cp_sync_result(&run, &cp_file_cmd_display(&file_str, &arg_strs), &mode)
 }
