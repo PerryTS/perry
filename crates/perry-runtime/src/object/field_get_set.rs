@@ -275,6 +275,8 @@ mod ic_miss_array_length_tests;
 mod map_set_receiver;
 #[cfg(test)]
 mod map_set_receiver_tests;
+#[cfg(test)]
+mod primitive_value_read_tests;
 mod probe_dispatch;
 /// #9131: per-instance `[[Prototype]]` override lookup, split out of
 /// `get_field_by_name_tail.rs` for the 2000-line cap.
@@ -360,6 +362,7 @@ pub use field_ops::{
 pub(crate) use get_field_by_name::class_value_get_field;
 pub use get_field_by_name::js_object_get_field_by_name;
 pub(crate) use get_field_by_name::primitive_number_get;
+pub(crate) use get_field_by_name::primitive_tagged_get;
 pub(crate) use get_field_by_name_tail::get_field_by_name_object_tail;
 pub(super) use has_property::native_module_own_field_by_key;
 pub(crate) use has_property::{
