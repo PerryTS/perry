@@ -371,6 +371,117 @@ impl PerryAtomImageV1 {
     }
 }
 
+/// The exported name of the program's [`PerrySeedImageV1`]: the runtime
+/// defines an empty one weakly, the driver's seed unit the program's.
+pub const PROGRAM_SEED_IMAGE_SYMBOL: &str = "perry_program_seed_image";
+
+/// [`PerrySeedImageEntryV1::node`] of a seed without an imaged list, and
+/// [`PerryTrieNodeImageV1::parent`] of a node under the trie root.
+pub const SEED_IMAGE_NO_NODE: u32 = u32::MAX;
+
+/// [`PerrySeedImageEntryV1::flags`]: every key of the seed's list is a string
+/// with no attributes whose spelling [`key_spelling_is_plain`] accepts, so
+/// the list's key facts are the plain ones (no symbol, no `call`/`apply`/
+/// `bind`, no element descriptor, enumerable, no index or internal name).
+pub const SEED_KEYS_PLAIN: u32 = 1;
+
+/// Does key enumeration decode a name that starts with `first` (an index or
+/// an internal name can only start with a digit, `_` or `#`)? The runtime's
+/// enumeration bits and the driver's plain-key rule both ask this.
+#[inline(always)]
+pub const fn key_name_needs_decoding(first: u8) -> bool {
+    first.wrapping_sub(b'0') <= 9 || first == b'_' || first == b'#'
+}
+
+/// The keys of `%Function.prototype%` a record proves absent
+/// (`RECORD_KEYS_NO_FUNCTION_METHODS` in the runtime).
+pub const FUNCTION_METHOD_KEYS: [&[u8]; 3] = [b"call", b"apply", b"bind"];
+
+/// Is `spelling` a key whose list facts are the plain ones: non-empty, not
+/// decoded by enumeration ([`key_name_needs_decoding`]), and not a
+/// [`FUNCTION_METHOD_KEYS`] name. Element descriptors need attributes, so a
+/// key without attributes never has one.
+pub fn key_spelling_is_plain(spelling: &[u8]) -> bool {
+    match spelling.first() {
+        None => false,
+        Some(&first) => {
+            !key_name_needs_decoding(first) && !FUNCTION_METHOD_KEYS.contains(&spelling)
+        }
+    }
+}
+
+/// R-SEED-IMAGE P3: the program's static seeds' key lists as the agent's
+/// canonical trie takes them at birth, and the facts of those lists. One
+/// entry per row of [`PerryProgramTableV1::seeds`] (`seed_count` equals the
+/// table's `count`). Nodes are in first-use order: the order linking the
+/// seeds one by one creates them. A node's length is its depth; its edge hash
+/// is its atom's hash (a key without attributes). `verify`
+/// (`PERRY_SEED_IMAGE_VERIFY` at compile time) makes birth also check the
+/// image against the computed link and facts.
+#[repr(C)]
+pub struct PerrySeedImageV1 {
+    pub seed_count: u32,
+    pub node_count: u32,
+    pub verify: u32,
+    pub _pad: u32,
+    pub seeds: *const PerrySeedImageEntryV1,
+    pub nodes: *const PerryTrieNodeImageV1,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PerrySeedImageEntryV1 {
+    /// The image ordinal of the seed's list node, or [`SEED_IMAGE_NO_NODE`].
+    pub node: u32,
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PerryTrieNodeImageV1 {
+    /// The image ordinal of the parent node, or [`SEED_IMAGE_NO_NODE`] for the
+    /// trie root. Always below this node's ordinal.
+    pub parent: u32,
+    pub _pad: u32,
+    /// The key's atom record (the runtime's `StaticAtom`), a string atom.
+    pub atom: *const u8,
+    /// The user address of the list cell of the first seed through this node.
+    pub cell: *const u8,
+}
+
+// Immutable program data every agent reads.
+unsafe impl Send for PerrySeedImageV1 {}
+unsafe impl Sync for PerrySeedImageV1 {}
+impl PerrySeedImageV1 {
+    /// The image of a program without one: no seeds.
+    pub const EMPTY: Self = Self {
+        seed_count: 0,
+        node_count: 0,
+        verify: 0,
+        _pad: 0,
+        seeds: core::ptr::null(),
+        nodes: core::ptr::null(),
+    };
+
+    /// # Safety
+    /// `self` is a seed image: `seed_count` entries at `seeds`.
+    pub unsafe fn seeds(&self) -> &[PerrySeedImageEntryV1] {
+        if self.seeds.is_null() {
+            return &[];
+        }
+        unsafe { core::slice::from_raw_parts(self.seeds, self.seed_count as usize) }
+    }
+
+    /// # Safety
+    /// `self` is a seed image: `node_count` nodes at `nodes`.
+    pub unsafe fn nodes(&self) -> &[PerryTrieNodeImageV1] {
+        if self.nodes.is_null() {
+            return &[];
+        }
+        unsafe { core::slice::from_raw_parts(self.nodes, self.node_count as usize) }
+    }
+}
+
 /// The program's table, named by [`PerryLayoutImageV1::program`]: `count`
 /// static seeds follow the header. The header also names the program's lazy
 /// descriptor span: contiguous static rows whose descriptor facts publish on

@@ -112,6 +112,10 @@ use crate::StringHeader;
 pub(crate) mod static_seed;
 pub(crate) use static_seed::from_static_layout;
 pub(crate) use static_seed::link_image_list;
+pub(crate) use static_seed::{
+    broken_seed_image, link_seed_image_list, note_plain_list_verified, plain_lists_verified, seed_image_verifies,
+    set_seed_image_verifies, trie_minted, SeedImageLink,
+};
 
 /// Retain the image spelling of a confirmed equal key in its existing owner.
 /// This changes only a string's representation, never its value, position,
@@ -195,6 +199,12 @@ struct Node {
     /// reached. The dictionary trigger reads it: a list no other receiver has
     /// reached is unique to the object growing it. See [`take_unique_run`].
     run: u32,
+    /// R-SEED-IMAGE P3: this published list is a seed image cell whose keys
+    /// the program's seed image proved plain (`perry_abi::SEED_KEYS_PLAIN`),
+    /// so a record without attributes on it takes `ListFacts::PLAIN`
+    /// (`shapes_store::list_facts_for`). A fact of the list; a reused node
+    /// starts without it.
+    image_plain: bool,
 }
 
 /// The shape-table half of a node's record (CKI S2), stored as the trie's
@@ -385,6 +395,7 @@ impl CanonicalTable {
                 all_ptr: true,
                 backing_slots: 0,
                 run: 0,
+                image_plain: false,
             }],
             shapes: PagedColumn::with_root(NodeShapes {
                 backing_owner: ROOT_NODE,
@@ -434,6 +445,7 @@ impl CanonicalTable {
             all_ptr,
             backing_slots: 0,
             run: 0,
+            image_plain: false,
         };
         let id = if self.free != NO_NODE {
             let id = self.free;
@@ -692,6 +704,7 @@ impl CanonicalTable {
                 all_ptr: true,
                 backing_slots: 0,
                 run: 0,
+                image_plain: false,
             };
             self.shapes[id as usize].clear();
             self.free = id;
@@ -749,6 +762,22 @@ static CANON_IN_PLACE_APPENDS: std::sync::atomic::AtomicU64 = std::sync::atomic:
 /// no canonical arrays, so `None` is not a lost answer; it is the right one.
 fn try_with_table<R>(f: impl FnOnce(&mut CanonicalTable) -> R) -> Option<R> {
     CANONICAL_KEYS.try_with(|t| f(&mut t.borrow_mut())).ok()
+}
+
+/// Is `node` the published list at `keys` that the program's seed image
+/// proved plain? `false` when the table is in use (the caller reads the
+/// list instead).
+#[inline]
+pub(crate) fn node_keys_are_plain(node: u32, keys: u64) -> bool {
+    CANONICAL_KEYS
+        .try_with(|t| {
+            t.try_borrow().is_ok_and(|t| {
+                t.nodes.get(node as usize).is_some_and(|n| {
+                    n.image_plain && n.published && n.addr as u64 == keys
+                })
+            })
+        })
+        .unwrap_or(false)
 }
 
 /// The published lists of this agent whose keys all carry default

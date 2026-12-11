@@ -187,10 +187,9 @@ impl<const GB: u32> ShapeSlab<GB> {
         record.shape_id = ShapeId(id);
         record.layout_word = word;
         record.refresh_positional();
-        record.refresh_symbol_presence();
-        record.refresh_element_kind();
-        record.refresh_function_method_absence();
-        record.refresh_enum_facts();
+        // SAFETY: the record's keys array is live while it is published.
+        let facts = unsafe { list_facts_for(&record) };
+        record.refresh_key_list_facts(&facts);
         record.refresh_runtime_base(word);
         record.probe = 0;
         unsafe {
@@ -1031,4 +1030,41 @@ impl ShapeSlab {
             self.region.capacity(),
         )
     }
+}
+
+/// The facts of `record`'s key list: the image's, when the list is a node the
+/// program's seed image proved plain (`SEED_KEYS_PLAIN`) and the record has no
+/// attribute summary, else read key by key ([`ListFacts::of`]). With
+/// `PERRY_SEED_IMAGE_VERIFY` compiled in, an image answer is checked against
+/// the read one.
+///
+/// # Safety
+/// `record.keys` is 0 or a live keys array of the record.
+#[inline]
+unsafe fn list_facts_for(record: &ShapeRecord) -> ListFacts {
+    if record.keys != 0
+        && record.logical_key_count != 0
+        && record.summary() == 0
+        && crate::object::canonical_keys::node_keys_are_plain(record.keys_node(), record.keys)
+    {
+        if crate::object::canonical_keys::seed_image_verifies() {
+            verify_plain_list(record);
+        }
+        return ListFacts::PLAIN;
+    }
+    ListFacts::of(record)
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn verify_plain_list(record: &ShapeRecord) {
+    let read = ListFacts::of(record);
+    if read != ListFacts::PLAIN {
+        eprintln!(
+            "Perry internal error: the seed image's plain key facts differ from the list's: {read:?} (keys {:#x}, {} keys)",
+            record.keys, record.logical_key_count
+        );
+        std::process::abort();
+    }
+    crate::object::canonical_keys::note_plain_list_verified();
 }
