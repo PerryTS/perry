@@ -64,10 +64,10 @@ pub(crate) struct RecvRun {
     receiver: RunReceiver,
     ok: String,
     rec: String,
-    /// The receiver's biased payload, valid wherever `ok` holds: no call
-    /// that may collect sits between it and an access of the run (the call
-    /// epoch), and a cold arm's re-proof re-derives it after its calls.
-    biased: String,
+    // No biased payload: a follower derives its own from the bits it was
+    // handed ([`follower_biased`]). The run's `ok` holds only on its hit
+    // paths, but a value carried from the head would be live on its miss
+    // paths too, across the ordinary site's calls that can move the object.
     /// The mask word the run's proofs test ([`MaskTest`]).
     test: MaskTest,
     epoch: u64,
@@ -250,7 +250,6 @@ fn run_continues(ctx: &mut FnCtx<'_>, receiver: RunReceiver) -> Option<RecvRun> 
 struct RunOut {
     receiver: RunReceiver,
     rec: String,
-    biased: String,
     test: MaskTest,
     head: bool,
     meta_ok: bool,
@@ -274,13 +273,26 @@ fn finish_run(ctx: &mut FnCtx<'_>, out: RunOut, hit_label: &str, site_label: &st
         receiver: out.receiver,
         ok,
         rec,
-        biased: out.biased,
         test: out.test,
         meta_ok: out.meta_ok,
         epoch,
         block: ctx.current_block,
         pending: None,
     });
+}
+
+/// A follower's biased payload, from the receiver bits its own read of the
+/// receiver produced (the current block). The run's `ok` says no call that
+/// may collect ran between the head and here on the hit path; on the miss
+/// path the ordinary site's calls ran, and only a value derived after them
+/// addresses the object where it is now. One `sub`, on the bits the
+/// follower's own miss path tests anyway.
+fn follower_biased(ctx: &mut FnCtx<'_>, receiver_bits: &str) -> String {
+    ctx.block().sub(
+        I64,
+        receiver_bits,
+        crate::expr::receiver_range::RECEIVER_BIAS_LITERAL,
+    )
 }
 
 /// A receiver run in flight across a construct whose calls sit only on its
@@ -405,19 +417,11 @@ pub(crate) fn cold_merge(
             ("null", fin_label.as_str()),
         ],
     );
-    let biased = blk.phi(
-        I64,
-        &[
-            (span.run.biased.as_str(), hot_label),
-            ("0", fin_label.as_str()),
-        ],
-    );
     let epoch = ctx.block().call_epoch();
     ctx.recv_run = Some(RecvRun {
         receiver: span.run.receiver,
         ok: ok.clone(),
         rec: rec.clone(),
-        biased: biased.clone(),
         test: span.run.test,
         // The cold arm may have given the object a metadata record.
         meta_ok: false,
@@ -431,7 +435,6 @@ pub(crate) fn cold_merge(
             merge: ctx.current_block,
             ok,
             rec,
-            biased,
             prev: span.run.pending,
         })),
     });
@@ -450,7 +453,6 @@ pub(crate) struct Pending {
     merge: usize,
     ok: String,
     rec: String,
-    biased: String,
     prev: Option<Box<Pending>>,
 }
 
@@ -509,9 +511,7 @@ fn emit_pending(ctx: &mut FnCtx<'_>, p: Pending, word_offset: usize, proofs: &mu
     let merge = ctx.func.block_mut(p.merge).expect("re-proof merge block");
     let set_ok = merge.set_phi_incoming(&p.ok, &fin_label, &ok);
     let set_rec = merge.set_phi_incoming(&p.rec, &fin_label, &rec);
-    // `l2c.reprove` dominates `fin`: its biased payload is valid there.
-    let set_biased = merge.set_phi_incoming(&p.biased, &fin_label, &recv.biased);
-    debug_assert!(set_ok && set_rec && set_biased);
+    debug_assert!(set_ok && set_rec);
     ctx.current_block = saved;
 }
 
@@ -702,6 +702,7 @@ pub(crate) fn begin(
     let (biased, run) = match follow {
         Some(run) => {
             crate::expr::note_site("case2c-run-follow");
+            let biased = follower_biased(ctx, receiver_bits);
             let mask = crate::runtime_abi::SHAPE_RECORD_COLOUR_MASK;
             if fold_follower_bit(ctx, &run.test, mask_word_offset(mask, bit), bit) {
                 ctx.block().cond_br(&run.ok, &load_label, &miss_label);
@@ -713,11 +714,9 @@ pub(crate) fn begin(
                 let holds = emit_record_bit(ctx.block(), &run.rec, bit, mask);
                 ctx.block().cond_br(&holds, &load_label, &miss_label);
             }
-            let biased = run.biased.clone();
             let out = RunOut {
                 receiver: run.receiver,
                 rec: run.rec,
-                biased: run.biased,
                 test: run.test,
                 head: false,
                 meta_ok: run.meta_ok,
@@ -745,7 +744,6 @@ pub(crate) fn begin(
             let out = receiver.map(|receiver| RunOut {
                 receiver,
                 rec,
-                biased: biased.clone(),
                 test: MaskTest {
                     word_offset,
                     proofs: vec![proof],
@@ -947,6 +945,7 @@ pub(crate) fn begin_store(
     let (biased, rec, holds, need_meta, run) = match follow {
         Some(run) => {
             crate::expr::note_site("case2c-run-follow");
+            let biased = follower_biased(ctx, receiver_bits);
             let check_idx = ctx.new_block("l2s.follow");
             let check_label = ctx.block_label(check_idx);
             ctx.block().cond_br(&run.ok, &check_label, &miss_label);
@@ -958,11 +957,9 @@ pub(crate) fn begin_store(
                 emit_record_bit(ctx.block(), &run.rec, bit, mask)
             };
             let need_meta = !run.meta_ok;
-            let biased = run.biased.clone();
             let out = RunOut {
                 receiver: run.receiver,
                 rec: run.rec.clone(),
-                biased: run.biased,
                 test: run.test,
                 head: false,
                 meta_ok: true,
@@ -985,7 +982,6 @@ pub(crate) fn begin_store(
             let out = receiver.map(|receiver| RunOut {
                 receiver,
                 rec: rec.clone(),
-                biased: recv.biased.clone(),
                 test: MaskTest {
                     word_offset,
                     proofs: vec![proof],
