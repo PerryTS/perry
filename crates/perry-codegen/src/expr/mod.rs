@@ -1422,6 +1422,10 @@ pub(crate) struct FnCtx<'a> {
     /// the poll contract's tolerance. Holds the counter's i32 slot; set and
     /// cleared by the packed fast-clone lowering.
     pub poll_stride_counter_slot: Option<String>,
+    /// Depth of R-LOOP-NOPOLL-CLONE fast copies being lowered
+    /// (`stmt/loops/nopoll_clone.rs`): no loop poll inside one; its emitted
+    /// call blocks are cut afterwards.
+    pub nopoll_clone_depth: u32,
     /// Update-only INTEGER accumulators (`c++` count loops) inside a packed
     /// fast clone: while a local id is in this set, `Expr::Update` touches
     /// ONLY its parallel i32 slot (a promotable alloca — the loop-carried

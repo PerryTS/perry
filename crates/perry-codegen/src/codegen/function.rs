@@ -1634,6 +1634,7 @@ pub(super) fn compile_function(
         held_lens: Vec::new(),
         loop_polls: Default::default(),
         poll_stride_counter_slot: None,
+        nopoll_clone_depth: 0,
         deferred_integer_update_accumulators: HashSet::new(),
         repsel_context_allows_canonical_i32: repsel_allows,
         // #7109 split the FIELD out of `repsel_context_allows_canonical_i32`;
