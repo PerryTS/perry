@@ -1426,6 +1426,11 @@ pub(crate) struct FnCtx<'a> {
     /// (`stmt/loops/nopoll_clone.rs`): no loop poll inside one; its emitted
     /// call blocks are cut afterwards.
     pub nopoll_clone_depth: u32,
+    /// Loops lowered so far inside a call-free clone TIER (element-shape,
+    /// stable-packed, packed-f64, callback-deopt indexed): their poll was
+    /// elided by the tier, not by a nopoll fast copy. A loop whose generic
+    /// lowering took such a tier gets no second fast copy.
+    pub call_free_tier_loops: u32,
     /// Update-only INTEGER accumulators (`c++` count loops) inside a packed
     /// fast clone: while a local id is in this set, `Expr::Update` touches
     /// ONLY its parallel i32 slot (a promotable alloca — the loop-carried

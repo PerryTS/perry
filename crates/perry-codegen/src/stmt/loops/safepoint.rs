@@ -154,6 +154,9 @@ fn emit_gc_loop_safepoint_unless(
     // call-free or it is not entered, and the slow clone — lowered after the
     // scope is popped — keeps its poll either way.
     if in_call_free_clone(ctx) {
+        if ctx.nopoll_clone_depth == 0 {
+            ctx.call_free_tier_loops += 1;
+        }
         return false;
     }
     // Only an ALLOCATING loop body can defer a collection to this poll; skip the
@@ -338,7 +341,8 @@ pub(crate) fn clear_loop_body_shadow_slots(ctx: &mut FnCtx<'_>, body: &[Stmt]) {
 /// - the packed-f64 clone and the versioned indexed-reader clone with its
 ///   callback deopt (`versioned_indexed_loop.rs`).
 ///
-/// #9379: the packed-f64 loop clone is the next body the paragraph above
+/// #9379: the packed-f64 loop clone is the next body the poll comment in
+/// `emit_gc_loop_safepoint_unless`
 /// predicted — "the next body shape admitted to the matcher that is not
 /// provably inert would delete that clone the same way", except this one
 /// IS provably inert and was simply not listed. Its entry guard proves a
