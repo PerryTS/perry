@@ -480,28 +480,50 @@ fn r_top_holds_a_spawn_that_may_use_advanced_serialization_keeps_temporal_live()
 
 #[test]
 fn r_top_holds_every_runtime_date_birth_is_declared() {
-    // Every non-test runtime path that makes a Date through the date hooks
-    // (`date_hook_slots`: code outside the Date family's own) states how the
-    // facts see it: a realm entry whose births hold Date (directly or through
-    // a birth site), or a family of `DATE_READ_FAMILIES`.
+    // Every non-test runtime path that makes a Date states the realm members
+    // whose births hold it (directly or through a birth site): a path that
+    // calls the date hooks (`date_hook_slots`: code outside the Date
+    // family's own), and every caller of a reader that makes Dates from what
+    // it reads, whoever wrote it (`READERS`: the structured-clone reader,
+    // the v8 deserializer, their wrappers). The Date is a birth of the member
+    // that reads, never of a whole family.
     enum By {
         /// The Date family's own entry (the `Date` callable / constructor).
         Date,
+        /// A reader itself (its callers are listed).
+        Reader,
         Entries(&'static [&'static str]),
-        Family(&'static str),
+        /// The read value can hold no Date: why.
+        NoDate(&'static str),
     }
+    const READERS: &[&str] = &[
+        "deserialize_nanbox_on_current_thread",
+        "deserialize_message",
+        "clone_with_transfers",
+        "v8_deserialize",
+        "v8_class_deserializer_read_value",
+        "take_runtime_port_message",
+        "deserialize_received_message",
+    ];
+    const PROCESS_LISTENERS: &[&str] = &[
+        "process.on",
+        "process.once",
+        "process.addListener",
+        "process.prependListener",
+        "process.prependOnceListener",
+    ];
+    const SPAWNS: &[&str] = &[
+        "node:child_process.spawn",
+        "node:child_process.exec",
+        "node:child_process.execFile",
+        "node:child_process.fork",
+    ];
     let declared: &[(&str, By)] = &[
         ("perry-runtime/src/object/global_this/fetch_globals.rs", By::Date),
         ("perry-runtime/src/object/class_registry/construct/builtin.rs", By::Date),
-        (
-            "perry-runtime/src/child_process/v8_serde.rs",
-            By::Entries(&[
-                "node:child_process.spawn",
-                "node:child_process.exec",
-                "node:child_process.execFile",
-                "node:child_process.fork",
-            ]),
-        ),
+        ("perry-runtime/src/child_process/v8_serde.rs", By::Reader),
+        ("perry-runtime/src/child_process/reactor.rs", By::Entries(SPAWNS)),
+        ("perry-runtime/src/process/ipc.rs", By::Entries(PROCESS_LISTENERS)),
         (
             "perry-runtime/src/fs/stats.rs",
             By::Entries(&[
@@ -519,9 +541,64 @@ fn r_top_holds_every_runtime_date_birth_is_declared() {
             ]),
         ),
         ("perry-stdlib/src/crypto/x509.rs", By::Entries(&["node:crypto.X509Certificate"])),
-        ("perry-runtime/src/thread/clone_read.rs", By::Family("thread")),
-        ("perry-runtime/src/node_api_host/values.rs", By::Family("node_api_host")),
+        ("perry-runtime/src/thread/clone_read.rs", By::Reader),
+        ("perry-runtime/src/node_api_host/values.rs", By::Entries(&["process.dlopen"])),
+        ("perry-runtime/src/builtins/globals.rs", By::Entries(&["structuredClone"])),
+        (
+            "perry-runtime/src/perf_hooks.rs",
+            By::Entries(&["Performance.prototype.mark", "Performance.prototype.measure"]),
+        ),
+        ("perry-runtime/src/thread.rs", By::Entries(&["node:perry/thread"])),
+        ("perry-runtime/src/thread/pending_results.rs", By::Entries(&["node:perry/thread"])),
+        (
+            "perry-runtime/src/node_v8.rs",
+            By::Entries(&["node:v8.deserialize", "node:v8.Deserializer", "node:v8.DefaultDeserializer"]),
+        ),
+        (
+            "perry-runtime/src/process/worker_restrictions.rs",
+            By::NoDate("a worker's argv: strings (worker_options.rs argv_string)"),
+        ),
+        (
+            "perry-runtime/src/node_submodules/diagnostics.rs",
+            By::Entries(&[
+                "node:diagnostics_channel.subscribe",
+                "%DiagChannelSubscribe%",
+                "%DiagChannelBindStore%",
+                "%DiagTraceSubscribe%",
+            ]),
+        ),
+        (
+            "perry-runtime/src/messaging.rs",
+            By::Entries(&["MessagePort.prototype", "node:worker_threads.receiveMessageOnPort"]),
+        ),
+        (
+            "perry-stdlib/src/worker_threads.rs",
+            By::Entries(&["node:worker_threads.receiveMessageOnPort"]),
+        ),
+        (
+            "perry-stdlib/src/worker_threads/channel_pump.rs",
+            By::Entries(&["MessagePort.prototype", "BroadcastChannel.prototype"]),
+        ),
+        ("perry-stdlib/src/worker_threads/direct_message.rs", By::Entries(PROCESS_LISTENERS)),
+        (
+            "perry-stdlib/src/worker_threads/environment_data.rs",
+            By::Entries(&["node:worker_threads", "node:worker_threads.getEnvironmentData"]),
+        ),
+        ("perry-stdlib/src/worker_threads/worker_pump.rs", By::Entries(&["node:worker_threads.Worker"])),
+        ("perry-stdlib/src/worker_threads/worker_error.rs", By::Entries(&["node:worker_threads.Worker"])),
+        (
+            "perry-stdlib/src/worker_threads/worker_error/properties.rs",
+            By::Entries(&["node:worker_threads.Worker"]),
+        ),
     ];
+    // A call of `f` in `code`: `f(` not part of a longer name, not its `fn`.
+    let calls = |code: &str, f: &str| {
+        let pat = format!("{f}(");
+        code.match_indices(&pat).any(|(i, _)| {
+            let before = &code[..i];
+            !before.ends_with(|c: char| c.is_alphanumeric() || c == '_') && !before.ends_with("fn ")
+        })
+    };
     let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut found = std::collections::BTreeSet::new();
     let mut stack = vec![crates.join("perry-runtime/src"), crates.join("perry-stdlib/src")];
@@ -539,12 +616,28 @@ fn r_top_holds_every_runtime_date_birth_is_declared() {
                 continue;
             }
             let text = std::fs::read_to_string(&p).unwrap();
-            // The file's own code: up to its test module.
-            let code = text.split("#[cfg(test)]\nmod ").next().unwrap();
-            if ["alloc_date_cell(", "js_date_new(", "js_date_new_from_"]
+            // The file's own code: without its out-of-line test modules
+            // (`#[cfg(test)] mod x;`), up to its inline one.
+            let lines: Vec<&str> = text.lines().collect();
+            let mut code = String::new();
+            let mut i = 0;
+            while i < lines.len() {
+                let next = lines.get(i + 1).map(|l| l.trim());
+                if lines[i].trim() == "#[cfg(test)]"
+                    && next.is_some_and(|l| l.starts_with("mod ") && l.ends_with(';'))
+                {
+                    i += 2;
+                    continue;
+                }
+                code.push_str(lines[i]);
+                code.push('\n');
+                i += 1;
+            }
+            let code = code.split("#[cfg(test)]\nmod ").next().unwrap();
+            let hooks = ["alloc_date_cell(", "js_date_new(", "js_date_new_from_"]
                 .iter()
-                .any(|f| code.contains(&format!("date_hook_slots::{f}")))
-            {
+                .any(|f| code.contains(&format!("date_hook_slots::{f}")));
+            if hooks || READERS.iter().any(|f| calls(code, f)) {
                 let rel = p.strip_prefix(&crates).unwrap().to_string_lossy().replace('\\', "/");
                 found.insert(rel);
             }
@@ -552,16 +645,17 @@ fn r_top_holds_every_runtime_date_birth_is_declared() {
     }
     let listed: std::collections::BTreeSet<String> =
         declared.iter().map(|(f, _)| f.to_string()).collect();
-    assert_eq!(found, listed, "a runtime path births a Date: declare it (R-TOP-HOLDS G2)");
+    assert_eq!(found, listed, "a runtime path births or reads a Date: declare it (R-TOP-HOLDS G2)");
     let realm = crate::native_effects::realm();
     let born = |name: &str| -> Vec<&'static str> {
         realm.iter().find(|e| e.name == name).map_or(Vec::new(), |e| e.births.to_vec())
     };
     for (file, by) in declared {
         match by {
-            By::Date => {}
+            By::Date | By::Reader | By::NoDate(_) => {}
             By::Entries(es) => {
                 for e in *es {
+                    assert!(realm.iter().any(|x| x.name == *e), "{file}: {e} is no realm entry");
                     let bs = born(e);
                     assert!(
                         bs.iter().any(|b| *b == "Date" || born(b).contains(&"Date")),
@@ -569,10 +663,28 @@ fn r_top_holds_every_runtime_date_birth_is_declared() {
                     );
                 }
             }
-            By::Family(f) => assert!(
-                crate::family_reach::date_read_family(f),
-                "{file}: {f} is no date-read family"
-            ),
         }
     }
+}
+
+#[test]
+fn r_top_holds_a_bound_method_hands_out_its_receiver_only_through_its_body() {
+    // `existsSync` answers a boolean and reads no `this`: a call makes no
+    // `node:fs.default`. An fs member whose body is undeclared keeps it.
+    let realm = crate::native_effects::realm();
+    let entry = |n: &str| realm.iter().find(|e| e.name == n).unwrap();
+    let exists = entry("node:fs.existsSync");
+    assert!(exists.births.contains(&"node:fs.default"));
+    assert!(!crate::family_reach::call_births(exists).contains(&"node:fs.default"));
+    // A declared birth stays: statSync makes the Dates of a Stats.
+    assert!(crate::family_reach::call_births(entry("node:fs.statSync")).contains(&"Date"));
+    // A member with an undeclared body may return its receiver.
+    let open: Vec<&str> = realm
+        .iter()
+        .filter(|e| e.name.starts_with("node:fs.") && e.effects.is_empty())
+        .filter(|e| e.births.contains(&"node:fs.default"))
+        .filter(|e| !crate::family_reach::call_births(e).contains(&"node:fs.default"))
+        .map(|e| e.name)
+        .collect();
+    assert!(open.is_empty(), "{open:?}");
 }
