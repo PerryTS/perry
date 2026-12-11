@@ -1,22 +1,18 @@
 use super::*;
+use crate::codegen_abi::WordSplit;
+
+/// The commit view of a Region ([`flat::Region::commit_view`]), as
+/// [`AGENT_COMMIT`] publishes it for this agent's.
+pub(super) type CommitView = (
+    std::cell::Cell<*const ()>,
+    std::cell::Cell<usize>,
+    std::cell::Cell<u32>,
+);
 
 impl ShapeSlab {
-    /// A slab that publishes nothing (tests).
+    /// A slab that publishes nothing (tests), of this target's word split.
     pub(in super::super) fn new() -> Self {
-        ShapeSlab {
-            pages: Vec::new(),
-            dict_pages: Vec::new(),
-            exotic_pages: Vec::new(),
-            region: flat::Region::new(),
-            static_rows: crate::codegen_abi::NATIVE_LAYOUT_ROWS,
-            next_row: crate::codegen_abi::NATIVE_LAYOUT_ROWS,
-            row_bound: crate::codegen_abi::NATIVE_LAYOUT_ROWS,
-            chunks: OwnedChunks::new(),
-            chunk_end: 0,
-            len: 0,
-            agent: false,
-            protos: Default::default(),
-        }
+        Self::with_split()
     }
 
     /// The agent's slab: the one [`Self::agent_record`] reads. One per
@@ -41,6 +37,28 @@ impl ShapeSlab {
         slab.publish_dir();
         slab.protos.make_agent();
         slab
+    }
+}
+
+impl<const GB: u32> ShapeSlab<GB> {
+    /// A slab that publishes nothing (tests), minting words of `GB`
+    /// generation bits.
+    pub(in super::super) fn with_split() -> Self {
+        ShapeSlab {
+            pages: Vec::new(),
+            dict_pages: Vec::new(),
+            exotic_pages: Vec::new(),
+            region: flat::Region::new(),
+            static_rows: crate::codegen_abi::NATIVE_LAYOUT_ROWS,
+            next_row: crate::codegen_abi::NATIVE_LAYOUT_ROWS,
+            row_bound: crate::codegen_abi::NATIVE_LAYOUT_ROWS,
+            chunks: OwnedChunks::new(),
+            chunk_end: 0,
+            len: 0,
+            free_rows: Vec::new(),
+            agent: false,
+            protos: Default::default(),
+        }
     }
 
     #[inline]
@@ -189,30 +207,44 @@ impl ShapeSlab {
         requested: LayoutWord,
         mut record: ShapeRecord,
     ) -> Result<PublishedShape, PublishError> {
-        if requested.row().0 >= self.static_rows {
-            return Err(PublishError::InvalidWord);
-        }
-        if Self::word_for(identity, requested.row().0, &record)? != requested {
+        // A static word is generation 0: compiled code names it as an immediate.
+        let row = Self::row_of(requested);
+        if row >= self.static_rows || Self::word_for(identity, row, 0, &record)? != requested {
             return Err(PublishError::InvalidWord);
         }
         record.set(RECORD_FLAG_EXTERNAL_CARRIER, true);
         self.publish(identity, requested, record)
     }
 
+    /// Publish `record` under `identity` at a dynamic row: the row this slab
+    /// freed last, at its next generation, or else the next fresh row of its
+    /// current chunk (claiming a chunk when the last is spent). Taking a
+    /// freed row first keeps the rows a bounded set of live shapes needs
+    /// bounded, however many are minted and retired.
     pub(in super::super) fn publish_dynamic(
         &mut self,
         identity: ShapeId,
         record: ShapeRecord,
     ) -> Result<PublishedShape, PublishError> {
+        if let Some(&entry) = self.free_rows.last() {
+            let (row, generation) = Self::unpack_free(entry);
+            let word = Self::word_for(identity, row, generation, &record)?;
+            // The free row is no present record's, so `publish` cannot take
+            // the existing-identity branch for it: a present identity is a
+            // conflict. The entry leaves the list only once it is published.
+            let published = self.publish(identity, word, record)?;
+            self.free_rows.pop();
+            return Ok(published);
+        }
         if self.next_row >= self.chunk_end {
-            let start = CHUNKS.claim(self.region.capacity())?;
+            let start = CHUNKS.claim(self.row_limit())?;
             self.chunks.push(start);
             self.next_row = start;
             self.chunk_end = start + DYNAMIC_CHUNK_ROWS;
         }
         // A present identity always carries a different row than the fresh one
         // chosen here, so `publish` reports it as a conflict.
-        let word = Self::word_for(identity, self.next_row, &record)?;
+        let word = Self::word_for(identity, self.next_row, 0, &record)?;
         let published = self.publish(identity, word, record)?;
         self.next_row += 1;
         self.row_bound = self.row_bound.max(self.next_row);
@@ -227,7 +259,7 @@ impl ShapeSlab {
     }
 
     /// The flat directory starts at row [`FUNCTION_FAMILY_ROWS`]: its base.
-    fn flat_base_of(rows: *mut ShapeRecord) -> *mut ShapeRecord {
+    pub(super) fn flat_base_of(rows: *mut ShapeRecord) -> *mut ShapeRecord {
         if rows.is_null() {
             rows
         } else {
@@ -236,13 +268,16 @@ impl ShapeSlab {
     }
 
     /// The flat directory's bound: the issued rows above the family rows.
-    fn flat_ids_of(row_bound: u32) -> usize {
+    pub(super) fn flat_ids_of(row_bound: u32) -> usize {
         row_bound.saturating_sub(crate::codegen_abi::FUNCTION_FAMILY_ROWS) as usize
     }
 
+    /// The word of `identity`'s record at `row`, the row's occupant number
+    /// `generation`.
     pub(super) fn word_for(
         identity: ShapeId,
         row: u32,
+        generation: u32,
         record: &ShapeRecord,
     ) -> Result<LayoutWord, PublishError> {
         let (band, _) = locate(identity.0);
@@ -265,7 +300,8 @@ impl ShapeSlab {
         } else {
             (band as u32, super::super::proto_id_kind(record.proto_id))
         };
-        LayoutWord::new(LayoutRow(row), band, kind).ok_or(PublishError::Capacity)
+        WordSplit::<GB>::encode(LayoutRow(row), generation, band, kind)
+            .ok_or(PublishError::Capacity)
     }
 
     #[inline(always)]
@@ -309,7 +345,7 @@ impl ShapeSlab {
                 Err(PublishError::IdentityConflict)
             };
         }
-        let row = word.row().0 as usize;
+        let row = Self::row_of(word) as usize;
         let ptr = self.region.prepare(row)?;
         if unsafe { (*ptr).present() } {
             return Err(PublishError::RowConflict);
@@ -337,7 +373,7 @@ impl ShapeSlab {
 
     /// Requires a live carrier; bounds alone do not authorize a Region read.
     pub(in super::super) unsafe fn record_for_handle(&self, word: LayoutWord) -> *mut ShapeRecord {
-        self.region.base().add(word.row().0 as usize)
+        self.region.base().add(Self::row_of(word) as usize)
     }
 
     #[cfg(test)]
@@ -349,7 +385,7 @@ impl ShapeSlab {
     /// Is `word` a row of the static prefix (an image or intrinsic layout
     /// that generated code names as an immediate)?
     pub(in super::super) fn row_is_static(&self, word: LayoutWord) -> bool {
-        word.row().0 < self.static_rows
+        Self::row_of(word) < self.static_rows
     }
 
     /// Clear the record under `id`, returning it if it was present.
@@ -371,8 +407,63 @@ impl ShapeSlab {
             *p = ShapeRecord::EMPTY;
         }
         self.len -= 1;
-        self.region.retired(previous.layout_word.row().0 as usize);
+        self.region
+            .retired(Self::row_of(previous.layout_word) as usize);
+        self.recycle_row(previous.layout_word);
         Some(previous)
+    }
+
+    /// The physical row of `word`, its generation dropped.
+    #[inline(always)]
+    pub(super) fn row_of(word: LayoutWord) -> u32 {
+        WordSplit::<GB>::row(word).0
+    }
+
+    /// Rows this slab may name: its Region's, and the row space a word of
+    /// this split can encode.
+    fn row_limit(&self) -> usize {
+        self.region
+            .capacity()
+            .min(WordSplit::<GB>::ROW_CAPACITY as usize)
+    }
+
+    fn pack_free(row: u32, generation: u32) -> u32 {
+        generation << WordSplit::<GB>::ROW_BITS | row
+    }
+
+    fn unpack_free(entry: u32) -> (u32, u32) {
+        (
+            entry & WordSplit::<GB>::ROW_BITS_MASK,
+            entry >> WordSplit::<GB>::ROW_BITS,
+        )
+    }
+
+    /// The row of the record `word` named is empty and unreferenced: offer it
+    /// to the next publication at its next generation, so a word still held
+    /// for its last occupant no longer names the new one. Not a static row
+    /// (generated code names those, and the function family words, as
+    /// immediates) and not a row with no generation left to give: those are
+    /// retired for good.
+    fn recycle_row(&mut self, word: LayoutWord) {
+        let row = Self::row_of(word);
+        if row < DYNAMIC_BASE_ROWS {
+            return;
+        }
+        if let Some(generation) = WordSplit::<GB>::next_generation(word) {
+            self.free_rows.push(Self::pack_free(row, generation));
+        }
+    }
+
+    /// Whether the record at `p` is the occupant `word` was minted for. A
+    /// word whose row was retired and reused names the new occupant's row,
+    /// but not its generation. Without generation bits there is no reuse and
+    /// nothing to tell apart.
+    ///
+    /// # Safety
+    /// `p` is a record cell of a Region.
+    #[inline(always)]
+    unsafe fn occupant_is(p: *const ShapeRecord, word: LayoutWord) -> bool {
+        GB == 0 || WordSplit::<GB>::same_generation((*p).layout_word, word)
     }
 
     /// Visit every present record in id order. The callback may write
@@ -479,10 +570,195 @@ impl ShapeSlab {
         // front from the agent's pointer block; publish it with the directory.
         crate::agent_ptrs::publish(
             crate::agent_ptrs::AGENT_PTR_SHAPE_DIR,
-            Self::ordinary_dir_addr(),
+            ShapeSlab::ordinary_dir_addr(),
         );
     }
 
+    /// The checked read of a held word (memo, record link, parameter) in the
+    /// directory `dir` and the commit view `commit` of one Region: tag, band,
+    /// row below the issued bound, record present (and, where the
+    /// reservation is not readable, row committed), and the record's
+    /// occupant the word's generation. This agent's are `AGENT_SHAPE_DIR[0]`
+    /// and `AGENT_COMMIT`. `FAMILY` also answers the function family words.
+    #[inline(always)]
+    pub(super) fn record_for_word_in<const FAMILY: bool>(
+        dir: &BandDir,
+        commit: &CommitView,
+        word: LayoutWord,
+    ) -> Option<*mut ShapeRecord> {
+        if word.0 & crate::codegen_abi::LAYOUT_TAG == 0 {
+            return None;
+        }
+        let base = dir.flat_base.get();
+        if base.is_null() {
+            return ShapeSlab::unpublished_record_for_word(word.0);
+        }
+        if word.band() >= 3 {
+            return None;
+        }
+        // Row bits = directory index (physical row - LAYOUT_ROW_BIAS) below
+        // the bound; only the function family words (top row bits) name a
+        // physical row below `flat_base`, read out of line.
+        let idx = WordSplit::<GB>::row_bits(word) as usize;
+        if idx >= dir.flat_ids.get() {
+            return if FAMILY {
+                Self::family_record_for_word_in(dir, commit, word)
+            } else {
+                None
+            };
+        }
+        if !flat::RESERVATION_READABLE
+            && !unsafe {
+                flat::committed_in(
+                    commit.0.get(),
+                    commit.1.get(),
+                    commit.2.get(),
+                    idx + crate::codegen_abi::FUNCTION_FAMILY_ROWS as usize,
+                )
+            }
+        {
+            return None;
+        }
+        // SAFETY: an issued row of the published directory.
+        let p = unsafe { base.add(idx) };
+        (unsafe { (*p).present() && Self::occupant_is(p, word) }).then_some(p)
+    }
+
+    /// [`Self::record_for_word_in`] for a word whose row bits are at or above
+    /// the directory bound: present only for a function family word
+    /// (physical rows `0..FUNCTION_FAMILY_ROWS`, below `flat_base`).
+    #[inline(never)]
+    fn family_record_for_word_in(
+        dir: &BandDir,
+        commit: &CommitView,
+        w: LayoutWord,
+    ) -> Option<*mut ShapeRecord> {
+        let family = crate::codegen_abi::FUNCTION_FAMILY_ROWS as usize;
+        let row = Self::row_of(w) as usize;
+        if row >= family
+            || !flat::RESERVATION_READABLE
+                && !unsafe {
+                    flat::committed_in(commit.0.get(), commit.1.get(), commit.2.get(), row)
+                }
+        {
+            return None;
+        }
+        let p = dir.flat_base.get().wrapping_sub(family).wrapping_add(row);
+        (unsafe { (*p).present() && Self::occupant_is(p, w) }).then_some(p)
+    }
+
+    /// Requires an existing owner/carrier; never use for identity absence checks.
+    pub(in super::super) fn handle_record_ptr(&self, word: LayoutWord) -> Option<*mut ShapeRecord> {
+        let row = Self::row_of(word);
+        if word.0 & crate::codegen_abi::LAYOUT_TAG == 0
+            || word.band() >= 3
+            || row >= self.row_bound
+            || !flat::RESERVATION_READABLE && !self.region.row_committed(row as usize)
+        {
+            return None;
+        }
+        let p = unsafe { self.record_for_handle(word) };
+        (unsafe { (*p).present() && Self::occupant_is(p, word) }).then_some(p)
+    }
+    #[cfg(test)]
+    pub(in super::super) fn region_row_committed(&self, row: usize) -> bool {
+        self.region.row_committed(row)
+    }
+    #[cfg(test)]
+    pub(in super::super) fn region_rows_per_page(&self) -> usize {
+        self.region.page / core::mem::size_of::<ShapeRecord>()
+    }
+    pub(in super::super) fn get_handle(&self, word: LayoutWord) -> Option<ShapeRecord> {
+        self.handle_record_ptr(word).map(|p| unsafe { *p })
+    }
+    pub(in super::super) fn lift_handle(&self, word: LayoutWord) -> Option<ShapeDescriptor> {
+        self.handle_record_ptr(word)
+            .map(|p| unsafe { (*p).lift(p) })
+    }
+    pub(in super::super) fn remove_handle(&mut self, word: LayoutWord) -> Option<ShapeRecord> {
+        let p = self.handle_record_ptr(word)?;
+        self.remove(unsafe { (*p).shape_id })
+    }
+    pub(in super::super) fn for_each_handle(
+        &self,
+        mut f: impl FnMut(LayoutWord, *mut ShapeRecord),
+    ) {
+        self.for_each(|_, p| f(unsafe { (*p).layout_word }, p));
+    }
+
+    #[cfg(test)]
+    pub(in super::super) fn clear(&mut self) {
+        let ids = self.ids();
+        for id in ids {
+            if let Some(r) = self.remove(id) {
+                unsafe {
+                    r.release_extras();
+                }
+            }
+        }
+        for band in 0..3 {
+            Self::free_dir(self.dir_mut(band), band);
+        }
+        // Every row the removals freed is offered again at its next
+        // generation, as after any other retirement.
+        self.publish_dir();
+        self.protos.reset();
+    }
+
+    /// Bytes held: the page directory, every allocated page and every
+    /// allocated chunk.
+    pub(in super::super) fn estimated_bytes(&self) -> usize {
+        let mut pages = 0usize;
+        let mut chunks = 0usize;
+        for page in self
+            .pages
+            .iter()
+            .chain(self.dict_pages.iter())
+            .chain(self.exotic_pages.iter())
+            .filter_map(Slot::owned)
+        {
+            pages += 1;
+            chunks += page.iter().filter(|c| !c.is_shared()).count();
+        }
+        (self.pages.capacity() + self.dict_pages.capacity() + self.exotic_pages.capacity())
+            * std::mem::size_of::<Page>()
+            + pages * PAGE_LEN * std::mem::size_of::<Slot<ChunkCells>>()
+            + chunks * CHUNK_LEN * std::mem::size_of::<*mut ShapeRecord>()
+            + self.region.committed_bytes()
+    }
+
+    /// The record Region's held OS pages.
+    pub(in super::super) fn region_pages(&self) -> usize {
+        self.region.committed_bytes() / self.region.page
+    }
+
+    /// Allocated chunks (diagnostics).
+    #[cfg(test)]
+    pub(in super::super) fn chunk_count(&self) -> usize {
+        self.pages
+            .iter()
+            .chain(self.dict_pages.iter())
+            .chain(self.exotic_pages.iter())
+            .filter_map(Slot::owned)
+            .map(|page| page.iter().filter(|c| !c.is_shared()).count())
+            .sum()
+    }
+
+    /// Free every page and chunk a directory owns, and empty it.
+    pub(super) fn free_dir(dir: &mut Vec<Page>, _band: u8) {
+        for page in dir.iter_mut() {
+            if let Some(chunks) = page.owned_mut() {
+                for chunk in chunks.iter_mut() {
+                    chunk.release();
+                }
+            }
+            page.release();
+        }
+        dir.clear();
+    }
+}
+
+impl ShapeSlab {
     /// The address of THIS thread's ordinary-band directory
     /// (`AGENT_SHAPE_DIR[0]`), as an opaque pointer for
     /// [`Self::ordinary_record_in`]. Stable for the thread's life (a
@@ -598,80 +874,12 @@ impl ShapeSlab {
         Self::agent_record_for_word_in::<false>(word)
     }
 
-    /// The checked record read; `FAMILY` also answers the function family
-    /// words (row bits at or above the bound, physical rows below `flat_base`).
+    /// The checked record read of this thread's directory; `FAMILY` also
+    /// answers the function family words (row bits at or above the bound,
+    /// physical rows below `flat_base`).
     #[inline]
     fn agent_record_for_word_in<const FAMILY: bool>(word: LayoutWord) -> Option<*mut ShapeRecord> {
-        if word.0 & crate::codegen_abi::LAYOUT_TAG == 0 {
-            return None;
-        }
-        // The checked read of a held word, answered from this thread's
-        // published directory (the same facts `handle_record_ptr` proves):
-        // tag, band, row below the issued bound, record present (and, where
-        // the reservation is not readable, row committed).
-        let dir = &AGENT_SHAPE_DIR[0];
-        let base = dir.flat_base.get();
-        if base.is_null() {
-            return Self::unpublished_record_for_word((word).0);
-        }
-        let w = word;
-        if w.band() >= 3 {
-            return None;
-        }
-        // Row bits = directory index (physical row - LAYOUT_ROW_BIAS) below
-        // the bound; only the function family words (top row bits) name a
-        // physical row below `flat_base`, read out of line.
-        let idx = w.row_bits() as usize;
-        if idx >= dir.flat_ids.get() {
-            return if FAMILY {
-                Self::family_record_for_word_present(w)
-            } else {
-                None
-            };
-        }
-        if !flat::RESERVATION_READABLE
-            && !unsafe {
-                flat::committed_in(
-                    AGENT_COMMIT.0.get(),
-                    AGENT_COMMIT.1.get(),
-                    AGENT_COMMIT.2.get(),
-                    idx + crate::codegen_abi::FUNCTION_FAMILY_ROWS as usize,
-                )
-            }
-        {
-            return None;
-        }
-        // SAFETY: an issued row of this agent's published directory.
-        let p = unsafe { base.add(idx) };
-        unsafe { (*p).present() }.then_some(p)
-    }
-
-    /// [`Self::agent_record_for_word_present`] for a word whose row bits are
-    /// at or above the directory bound: present only for a function family
-    /// word (physical rows `0..FUNCTION_FAMILY_ROWS`, below `flat_base`).
-    #[inline(never)]
-    fn family_record_for_word_present(w: LayoutWord) -> Option<*mut ShapeRecord> {
-        let family = crate::codegen_abi::FUNCTION_FAMILY_ROWS as usize;
-        let row = w.row().0 as usize;
-        if row >= family
-            || !flat::RESERVATION_READABLE
-                && !unsafe {
-                    flat::committed_in(
-                        AGENT_COMMIT.0.get(),
-                        AGENT_COMMIT.1.get(),
-                        AGENT_COMMIT.2.get(),
-                        row,
-                    )
-                }
-        {
-            return None;
-        }
-        let p = AGENT_SHAPE_DIR[0]
-            .flat_base
-            .get()
-            .wrapping_sub(family)
-            .wrapping_add(row);
-        unsafe { (*p).present() }.then_some(p)
+        Self::record_for_word_in::<FAMILY>(&AGENT_SHAPE_DIR[0], &AGENT_COMMIT, word)
     }
 
     /// A slab that publishes nothing (tests): the slab answers.
@@ -707,14 +915,18 @@ impl ShapeSlab {
     /// take the second test; band 3 is no layout word and fails it.
     #[inline(always)]
     pub(super) fn receiver_row_record(word: u32) -> Option<*mut ShapeRecord> {
-        use crate::codegen_abi::{LAYOUT_KIND_MASK, LAYOUT_SHADOW_BIT, LAYOUT_TAG};
+        use crate::codegen_abi::{
+            LAYOUT_GEN_MASK, LAYOUT_KIND_MASK, LAYOUT_SHADOW_BIT, LAYOUT_TAG,
+        };
         let dir = &AGENT_SHAPE_DIR[0];
         let bound = dir.flat_ids.get();
         // The flat directory starts at physical row LAYOUT_ROW_BIAS: a band-0
         // word's row bits are its index there; the other bands (the family
-        // words among them) take the out-of-line read.
-        let rel =
-            (word & !(LAYOUT_SHADOW_BIT | LAYOUT_KIND_MASK)).wrapping_sub(LAYOUT_TAG) as usize;
+        // words among them) take the out-of-line read. The generation is no
+        // part of the index, and is not checked: the receiver is the carrier,
+        // and retirement never drops a record a live receiver carries.
+        let rel = (word & !(LAYOUT_SHADOW_BIT | LAYOUT_KIND_MASK | LAYOUT_GEN_MASK))
+            .wrapping_sub(LAYOUT_TAG) as usize;
         if rel >= bound {
             return Self::receiver_row_record_banded(word, bound);
         }
@@ -768,56 +980,20 @@ impl ShapeSlab {
     #[inline(always)]
     fn row_record_any_band_in(dir: &BandDir, word: u32, bound: usize) -> Option<*mut ShapeRecord> {
         use crate::codegen_abi::{
-            LAYOUT_BAND_SHIFT, LAYOUT_ROW_MASK, LAYOUT_SHADOW_BIT, LAYOUT_TAG,
+            LAYOUT_BAND_SHIFT, LAYOUT_ROW_BITS_MASK, LAYOUT_SHADOW_BIT, LAYOUT_TAG,
         };
         let w = word & !LAYOUT_SHADOW_BIT;
         if w.wrapping_sub(LAYOUT_TAG) >= 3 << LAYOUT_BAND_SHIFT {
             return None;
         }
-        let row = (w.wrapping_add(crate::codegen_abi::LAYOUT_ROW_BIAS) & LAYOUT_ROW_MASK) as usize;
+        let row =
+            (w.wrapping_add(crate::codegen_abi::LAYOUT_ROW_BIAS) & LAYOUT_ROW_BITS_MASK) as usize;
         let family = crate::codegen_abi::FUNCTION_FAMILY_ROWS as usize;
         if row >= bound + family {
             return None;
         }
         // `flat_base` is row FUNCTION_FAMILY_ROWS; this read names every row.
         Some(dir.flat_base.get().wrapping_sub(family).wrapping_add(row))
-    }
-    /// Requires an existing owner/carrier; never use for identity absence checks.
-    pub(in super::super) fn handle_record_ptr(&self, word: LayoutWord) -> Option<*mut ShapeRecord> {
-        if word.0 & crate::codegen_abi::LAYOUT_TAG == 0
-            || word.band() >= 3
-            || word.row().0 >= self.row_bound
-            || !flat::RESERVATION_READABLE && !self.region.row_committed(word.row().0 as usize)
-        {
-            return None;
-        }
-        let p = unsafe { self.record_for_handle(word) };
-        unsafe { (*p).present() }.then_some(p)
-    }
-    #[cfg(test)]
-    pub(in super::super) fn region_row_committed(&self, row: usize) -> bool {
-        self.region.row_committed(row)
-    }
-    #[cfg(test)]
-    pub(in super::super) fn region_rows_per_page(&self) -> usize {
-        self.region.page / core::mem::size_of::<ShapeRecord>()
-    }
-    pub(in super::super) fn get_handle(&self, word: LayoutWord) -> Option<ShapeRecord> {
-        self.handle_record_ptr(word).map(|p| unsafe { *p })
-    }
-    pub(in super::super) fn lift_handle(&self, word: LayoutWord) -> Option<ShapeDescriptor> {
-        self.handle_record_ptr(word)
-            .map(|p| unsafe { (*p).lift(p) })
-    }
-    pub(in super::super) fn remove_handle(&mut self, word: LayoutWord) -> Option<ShapeRecord> {
-        let p = self.handle_record_ptr(word)?;
-        self.remove(unsafe { (*p).shape_id })
-    }
-    pub(in super::super) fn for_each_handle(
-        &self,
-        mut f: impl FnMut(LayoutWord, *mut ShapeRecord),
-    ) {
-        self.for_each(|_, p| f(unsafe { (*p).layout_word }, p));
     }
 
     /// [`Self::agent_record`], or `None` when the record is absent.
@@ -826,76 +1002,6 @@ impl ShapeSlab {
         let record = Self::agent_record(id);
         // SAFETY: `agent_record` never returns null or a dead cell.
         unsafe { (*record).present() }.then_some(record)
-    }
-
-    #[cfg(test)]
-    pub(in super::super) fn clear(&mut self) {
-        let ids = self.ids();
-        for id in ids {
-            if let Some(r) = self.remove(id) {
-                unsafe {
-                    r.release_extras();
-                }
-            }
-        }
-        for band in 0..3 {
-            Self::free_dir(self.dir_mut(band), band);
-        }
-        // Issued dynamic rows are never reused, including across test clears.
-        self.publish_dir();
-        self.protos.reset();
-    }
-
-    /// Bytes held: the page directory, every allocated page and every
-    /// allocated chunk.
-    pub(in super::super) fn estimated_bytes(&self) -> usize {
-        let mut pages = 0usize;
-        let mut chunks = 0usize;
-        for page in self
-            .pages
-            .iter()
-            .chain(self.dict_pages.iter())
-            .chain(self.exotic_pages.iter())
-            .filter_map(Slot::owned)
-        {
-            pages += 1;
-            chunks += page.iter().filter(|c| !c.is_shared()).count();
-        }
-        (self.pages.capacity() + self.dict_pages.capacity() + self.exotic_pages.capacity())
-            * std::mem::size_of::<Page>()
-            + pages * PAGE_LEN * std::mem::size_of::<Slot<ChunkCells>>()
-            + chunks * CHUNK_LEN * std::mem::size_of::<*mut ShapeRecord>()
-            + self.region.committed_bytes()
-    }
-
-    /// The record Region's held OS pages.
-    pub(in super::super) fn region_pages(&self) -> usize {
-        self.region.committed_bytes() / self.region.page
-    }
-
-    /// Allocated chunks (diagnostics).
-    #[cfg(test)]
-    pub(in super::super) fn chunk_count(&self) -> usize {
-        self.pages
-            .iter()
-            .chain(self.dict_pages.iter())
-            .chain(self.exotic_pages.iter())
-            .filter_map(Slot::owned)
-            .map(|page| page.iter().filter(|c| !c.is_shared()).count())
-            .sum()
-    }
-
-    /// Free every page and chunk a directory owns, and empty it.
-    pub(super) fn free_dir(dir: &mut Vec<Page>, _band: u8) {
-        for page in dir.iter_mut() {
-            if let Some(chunks) = page.owned_mut() {
-                for chunk in chunks.iter_mut() {
-                    chunk.release();
-                }
-            }
-            page.release();
-        }
-        dir.clear();
     }
 }
 

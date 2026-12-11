@@ -1,20 +1,52 @@
 //! Dense per-agent layout ABI v1. Identities and receiver words are distinct.
+//!
+//! A layout word is `TAG | shadow | band | kind | row field`. The 26-bit row
+//! field is the record's physical row minus [`LAYOUT_ROW_BIAS`], and splits
+//! into `GEN_BITS` generation bits above `26 - GEN_BITS` row bits
+//! ([`WordSplit`]). The generation names which occupant of a recycled row a
+//! word was minted for, so a word held across the row's retirement reads
+//! absent instead of naming its successor. On a 32-bit target (wasm32: one
+//! agent, a Region of `1 << 16` rows) the split is 10 generation + 16 row
+//! bits; elsewhere it is 0 + 26 and nothing is ever recycled. Static rows
+//! (images, intrinsics) and the function family words are never recycled;
+//! compiled code names only those.
 pub const LAYOUT_TAG: u32 = 0x8000_0000;
 pub const LAYOUT_SHADOW_BIT: u32 = 0x4000_0000;
 pub const LAYOUT_BAND_SHIFT: u32 = 28;
 pub const LAYOUT_BAND_MASK: u32 = 0x3000_0000;
 pub const LAYOUT_KIND_SHIFT: u32 = 26;
 pub const LAYOUT_KIND_MASK: u32 = 0x0c00_0000;
+/// The whole row field: generation bits above row bits.
 pub const LAYOUT_ROW_MASK: u32 = 0x03ff_ffff;
 pub const LAYOUT_ROW_LIMIT: u32 = 1 << 26;
 /// A word's row bits are its physical row minus this, modulo the row limit
 /// (see [`FUNCTION_LAYOUT_WORD`]).
 pub const LAYOUT_ROW_BIAS: u32 = 10;
+/// Generation bits of the row field on this target.
+pub const LAYOUT_GEN_BITS: u32 = if cfg!(target_pointer_width = "32") {
+    10
+} else {
+    0
+};
+/// Row bits of the row field on this target: the flat directory index of a
+/// word, and the row space a Region can hold.
+pub const LAYOUT_ROW_BITS: u32 = 26 - LAYOUT_GEN_BITS;
+pub const LAYOUT_ROW_BITS_MASK: u32 = (1 << LAYOUT_ROW_BITS) - 1;
+/// The generation bits of a word.
+pub const LAYOUT_GEN_MASK: u32 = LAYOUT_ROW_MASK & !LAYOUT_ROW_BITS_MASK;
 pub const LAYOUT_ORDINARY_END: u32 = 0x9000_0000;
 pub const LAYOUT_SHADOWED_BASE: u32 = 0xc000_0000;
 pub const LAYOUT_SHADOWED_END: u32 = 0xd000_0000;
-pub const LAYOUT_PROBE_INDEX_MASK: u32 = 0xb3ff_ffff;
+/// Tag, band and row bits: a word masked with this and minus [`LAYOUT_TAG`]
+/// is its flat directory index for an ordinary word, and past every bound
+/// otherwise. It drops the shadow, kind and generation bits.
+pub const LAYOUT_PROBE_INDEX_MASK: u32 = LAYOUT_TAG | LAYOUT_BAND_MASK | LAYOUT_ROW_BITS_MASK;
+/// The compiled-visible word layout is unchanged by the generation split:
+/// compiled code names only static words (generation 0), and reads a dynamic
+/// word's row only on 64-bit targets, where the generation is empty and
+/// [`LAYOUT_PROBE_INDEX_MASK`] is `0xb3ff_ffff`.
 pub const LAYOUT_WORD_ABI_VERSION: u32 = 4;
+const _: () = assert!(LAYOUT_PROBE_INDEX_MASK == 0xb3ff_ffff || LAYOUT_GEN_BITS != 0);
 pub const LAYOUT_KIND_PLAIN: u32 = 0;
 pub const LAYOUT_KIND_WORD: u32 = 1;
 pub const LAYOUT_KIND_NULL: u32 = 2;
@@ -48,29 +80,119 @@ pub struct PublishedShape {
     pub identity: ShapeId,
     pub word: LayoutWord,
 }
-impl LayoutWord {
-    /// Encoding checks capacity; masking an overflowing row is forbidden.
-    pub const fn new(row: LayoutRow, band: u32, kind: u32) -> Option<Self> {
-        if row.0 >= LAYOUT_ROW_LIMIT || band >= 3 || kind >= 4 {
-            None
+/// The generation/row split of the row field, for a generation of `GEN_BITS`
+/// bits. [`TargetSplit`] is the target's own; tests name others.
+pub struct WordSplit<const GEN_BITS: u32>;
+impl<const GEN_BITS: u32> WordSplit<GEN_BITS> {
+    pub const ROW_BITS: u32 = {
+        assert!(GEN_BITS <= 12);
+        26 - GEN_BITS
+    };
+    pub const ROW_BITS_MASK: u32 = (1 << Self::ROW_BITS) - 1;
+    pub const GEN_MASK: u32 = LAYOUT_ROW_MASK & !Self::ROW_BITS_MASK;
+    /// The newest generation a row can carry.
+    pub const GEN_MAX: u32 = (1 << GEN_BITS) - 1;
+    /// Rows a word of this split can name: a row is an index in the row bits.
+    pub const ROW_CAPACITY: u32 = 1 << Self::ROW_BITS;
+    pub const INDEX_MASK: u32 = LAYOUT_TAG | LAYOUT_BAND_MASK | Self::ROW_BITS_MASK;
+
+    /// The word of `row` at `generation`. Capacity is checked: masking an
+    /// overflowing row, or a generation past [`Self::GEN_MAX`], is forbidden.
+    /// The function family rows (below [`LAYOUT_ROW_BIAS`]) wrap to the top
+    /// row field values, which read as the newest generation of the highest
+    /// row bits no minted row reaches, and take no other generation.
+    pub const fn encode(
+        row: LayoutRow,
+        generation: u32,
+        band: u32,
+        kind: u32,
+    ) -> Option<LayoutWord> {
+        if row.0 >= Self::ROW_CAPACITY || band >= 3 || kind >= 4 || generation > Self::GEN_MAX {
+            return None;
+        }
+        let field = if row.0 < LAYOUT_ROW_BIAS {
+            if generation != 0 {
+                return None;
+            }
+            row.0.wrapping_sub(LAYOUT_ROW_BIAS) & LAYOUT_ROW_MASK
         } else {
-            Some(Self(
-                LAYOUT_TAG
-                    | band << LAYOUT_BAND_SHIFT
-                    | kind << LAYOUT_KIND_SHIFT
-                    | (row.0.wrapping_sub(LAYOUT_ROW_BIAS) & LAYOUT_ROW_MASK),
-            ))
+            generation << Self::ROW_BITS | (row.0 - LAYOUT_ROW_BIAS)
+        };
+        Some(LayoutWord(
+            LAYOUT_TAG | band << LAYOUT_BAND_SHIFT | kind << LAYOUT_KIND_SHIFT | field,
+        ))
+    }
+    /// The physical row, generation dropped.
+    #[inline(always)]
+    pub const fn row(word: LayoutWord) -> LayoutRow {
+        LayoutRow(word.0.wrapping_add(LAYOUT_ROW_BIAS) & Self::ROW_BITS_MASK)
+    }
+    /// The row bits alone (generation dropped): the flat directory index of
+    /// every word but the function family words, whose row bits are the top
+    /// ten values.
+    #[inline(always)]
+    pub const fn row_bits(word: LayoutWord) -> u32 {
+        word.0 & Self::ROW_BITS_MASK
+    }
+    #[inline(always)]
+    pub const fn generation(word: LayoutWord) -> u32 {
+        (word.0 & Self::GEN_MASK) >> Self::ROW_BITS
+    }
+    /// Do two words carry the same generation? With the row they name, the
+    /// generation is the identity of a row's occupant; band, kind and shadow
+    /// bits are facts of the occupant and are not compared.
+    #[inline(always)]
+    pub const fn same_generation(a: LayoutWord, b: LayoutWord) -> bool {
+        (a.0 ^ b.0) & Self::GEN_MASK == 0
+    }
+    /// The generation a row occupied by `word` takes at its next occupant, or
+    /// `None` when the row has no generation left (always, with no
+    /// generation bits) and must never be handed out again.
+    #[inline(always)]
+    pub const fn next_generation(word: LayoutWord) -> Option<u32> {
+        let generation = Self::generation(word);
+        if generation < Self::GEN_MAX {
+            Some(generation + 1)
+        } else {
+            None
         }
     }
+}
+/// The split of this target's words.
+pub type TargetSplit = WordSplit<LAYOUT_GEN_BITS>;
+
+impl LayoutWord {
+    /// Encoding checks capacity; masking an overflowing row is forbidden.
+    /// The word of a row's first occupant (generation 0).
+    pub const fn new(row: LayoutRow, band: u32, kind: u32) -> Option<Self> {
+        TargetSplit::encode(row, 0, band, kind)
+    }
+    /// The word of `row`'s occupant of `generation`.
+    pub const fn with_generation(
+        row: LayoutRow,
+        generation: u32,
+        band: u32,
+        kind: u32,
+    ) -> Option<Self> {
+        TargetSplit::encode(row, generation, band, kind)
+    }
+    /// The physical row. The generation is not part of it.
+    #[inline(always)]
     pub const fn row(self) -> LayoutRow {
-        LayoutRow(self.0.wrapping_add(LAYOUT_ROW_BIAS) & LAYOUT_ROW_MASK)
+        TargetSplit::row(self)
     }
     /// The row bits: the flat directory index (physical row minus
     /// [`LAYOUT_ROW_BIAS`]) of every word but the function family words,
-    /// whose row bits are the top nine.
+    /// whose row bits are the top ten values. The generation is not part of
+    /// them.
     #[inline(always)]
     pub const fn row_bits(self) -> u32 {
-        self.0 & LAYOUT_ROW_MASK
+        TargetSplit::row_bits(self)
+    }
+    /// Which occupant of its row this word names (see [`WordSplit`]).
+    #[inline(always)]
+    pub const fn generation(self) -> u32 {
+        TargetSplit::generation(self)
     }
     /// This word with the shadow bit set.
     #[inline(always)]
@@ -347,7 +469,11 @@ pub mod ffi {
 /// bits are below `LAYOUT_ROW_LIMIT - FUNCTION_FAMILY_ROWS` (the row space
 /// never exceeds the limit), and the family words (dictionary band, kind 3,
 /// the top row bits) are the last ten words below the exotic band:
-/// `0x9fff_fff6..0xa000_0000`. Each reader keeps one compare:
+/// `0x9fff_fff6..0xa000_0000`. The wrap fills the whole row field, so a
+/// family word reads as the newest generation of the top ten row-bit values;
+/// no minted word collides with it, because a minted row's row bits are at
+/// most `ROW_CAPACITY - 1 - LAYOUT_ROW_BIAS` whatever its generation. Each
+/// reader keeps one compare:
 /// unshadowed ordinary (or the zero stand-in) `< LAYOUT_ORDINARY_END`;
 /// ordinary or dictionary record `id - TAG < LAYOUT_RECORD_SPAN`;
 /// exotic or function family `id - FUNCTION_LAYOUT_WORD < EXOTIC_END - it`.
@@ -839,10 +965,140 @@ mod tests {
         assert_eq!(shadowed.0, word.0 | LAYOUT_SHADOW_BIT);
         assert_eq!(shadowed.unshadowed(), word);
         assert_eq!((word.row_bits(), shadowed.row_bits()), (7, 7));
-        assert_eq!(LayoutWord(FUNCTION_LAYOUT_WORD).row_bits(), 0x03ff_fff6);
+        assert_eq!(
+            LayoutWord(FUNCTION_LAYOUT_WORD).row_bits(),
+            TargetSplit::ROW_CAPACITY - FUNCTION_FAMILY_ROWS
+        );
         assert!(is_unshadowed_record_word(word.0) && !is_unshadowed_record_word(shadowed.0));
         assert!(is_unshadowed_record_word(0) && is_unshadowed_record_word(LAYOUT_ORDINARY_END - 1));
         assert!(!is_unshadowed_record_word(LAYOUT_ORDINARY_END));
+    }
+
+    /// The word a split gives `row` at `generation` round-trips every field,
+    /// whatever the split.
+    fn split_round_trips<const G: u32>() {
+        type S<const G: u32> = WordSplit<G>;
+        for band in 0..3 {
+            for kind in 0..4 {
+                for row in [10, 11, 17, 1 << 14, S::<G>::ROW_CAPACITY - 1] {
+                    for generation in [0, 1.min(S::<G>::GEN_MAX), S::<G>::GEN_MAX] {
+                        let w = S::<G>::encode(LayoutRow(row), generation, band, kind).unwrap();
+                        assert_eq!(S::<G>::row(w), LayoutRow(row));
+                        assert_eq!(S::<G>::row_bits(w), row - LAYOUT_ROW_BIAS);
+                        assert_eq!(S::<G>::generation(w), generation);
+                        assert_eq!((w.band(), w.kind()), (band, kind));
+                        // The shadow bit is no part of the occupant.
+                        let shadowed = w.shadowed();
+                        assert_eq!(S::<G>::row(shadowed), LayoutRow(row));
+                        assert_eq!(S::<G>::generation(shadowed), generation);
+                        assert!(S::<G>::same_generation(w, shadowed));
+                        // The index mask keeps tag, band and row bits only.
+                        assert_eq!(
+                            (w.0 & S::<G>::INDEX_MASK).wrapping_sub(LAYOUT_TAG),
+                            (band << LAYOUT_BAND_SHIFT) | (row - LAYOUT_ROW_BIAS)
+                        );
+                    }
+                }
+            }
+        }
+        // Capacity is checked, never masked.
+        assert_eq!(
+            S::<G>::encode(LayoutRow(S::<G>::ROW_CAPACITY), 0, 0, 0),
+            None
+        );
+        assert_eq!(
+            S::<G>::encode(LayoutRow(17), S::<G>::GEN_MAX + 1, 0, 0),
+            None
+        );
+        assert_eq!(S::<G>::encode(LayoutRow(17), 0, 3, 0), None);
+        assert_eq!(S::<G>::encode(LayoutRow(17), 0, 0, 4), None);
+        // The function family keeps its words, and only its own generation.
+        for row in 0..FUNCTION_FAMILY_ROWS {
+            let w = S::<G>::encode(LayoutRow(row), 0, LAYOUT_BAND_DICTIONARY, LAYOUT_KIND_MIXED)
+                .unwrap();
+            assert_eq!(w.0, FUNCTION_LAYOUT_WORD + row);
+            assert_eq!(S::<G>::row(w), LayoutRow(row));
+            assert_eq!(S::<G>::generation(w), S::<G>::GEN_MAX);
+            assert_eq!(
+                S::<G>::encode(LayoutRow(row), 1, LAYOUT_BAND_DICTIONARY, LAYOUT_KIND_MIXED),
+                None
+            );
+        }
+        // No minted word is a family word: the highest row at the newest
+        // generation stays ten values below the family's row bits, in every
+        // band and kind.
+        for band in 0..3 {
+            for kind in 0..4 {
+                let top = S::<G>::encode(
+                    LayoutRow(S::<G>::ROW_CAPACITY - 1),
+                    S::<G>::GEN_MAX,
+                    band,
+                    kind,
+                )
+                .unwrap();
+                assert_eq!(
+                    S::<G>::row_bits(top),
+                    S::<G>::ROW_CAPACITY - 1 - LAYOUT_ROW_BIAS
+                );
+                assert!(!is_function_family_word(top.0) && !is_function_differs_word(top.0));
+                assert_ne!(top.0, FUNCTION_DICTIONARY_LAYOUT_WORD);
+            }
+        }
+        // A row's generations run out: the last one has no successor.
+        let first = S::<G>::encode(LayoutRow(17), 0, 0, 0).unwrap();
+        let last = S::<G>::encode(LayoutRow(17), S::<G>::GEN_MAX, 0, 0).unwrap();
+        assert_eq!(S::<G>::next_generation(first), (G != 0).then_some(1));
+        assert_eq!(S::<G>::next_generation(last), None);
+    }
+
+    #[test]
+    fn the_generation_splits_the_row_field_for_every_width() {
+        split_round_trips::<0>();
+        split_round_trips::<4>();
+        split_round_trips::<10>();
+        assert_eq!(WordSplit::<0>::INDEX_MASK, 0xb3ff_ffff);
+        assert_eq!(WordSplit::<10>::INDEX_MASK, 0xb000_ffff);
+        assert_eq!(WordSplit::<10>::GEN_MASK, 0x03ff_0000);
+        assert_eq!(WordSplit::<10>::ROW_CAPACITY, 1 << 16);
+        assert_eq!(WordSplit::<0>::GEN_MASK, 0);
+        assert_eq!(WordSplit::<0>::GEN_MAX, 0);
+    }
+
+    #[test]
+    fn a_stale_generation_is_told_apart_from_its_successor_by_the_row_alone() {
+        type S = WordSplit<10>;
+        let old = S::encode(LayoutRow(40), 3, LAYOUT_BAND_ORDINARY, LAYOUT_KIND_PLAIN).unwrap();
+        let new = S::encode(LayoutRow(40), 4, LAYOUT_BAND_ORDINARY, LAYOUT_KIND_PLAIN).unwrap();
+        assert_ne!(old, new);
+        assert_eq!(S::row(old), S::row(new));
+        assert_eq!(S::row_bits(old), S::row_bits(new));
+        assert!(!S::same_generation(old, new));
+        assert_eq!(S::next_generation(old), Some(4));
+        // Both name the same flat index: the unchecked receiver read cannot
+        // tell them apart, the checked readers compare the generation.
+        assert_eq!(
+            (old.0 & S::INDEX_MASK).wrapping_sub(LAYOUT_TAG),
+            (new.0 & S::INDEX_MASK).wrapping_sub(LAYOUT_TAG)
+        );
+    }
+
+    #[test]
+    fn this_targets_words_follow_its_split() {
+        assert_eq!(TargetSplit::GEN_MASK, LAYOUT_GEN_MASK);
+        assert_eq!(TargetSplit::ROW_BITS_MASK, LAYOUT_ROW_BITS_MASK);
+        assert_eq!(TargetSplit::INDEX_MASK, LAYOUT_PROBE_INDEX_MASK);
+        assert_eq!(LAYOUT_ROW_BITS + LAYOUT_GEN_BITS, 26);
+        let w = LayoutWord::new(LayoutRow(17), LAYOUT_BAND_ORDINARY, LAYOUT_KIND_PLAIN).unwrap();
+        assert_eq!(w.generation(), 0);
+        assert_eq!(
+            LayoutWord::with_generation(LayoutRow(17), 0, LAYOUT_BAND_ORDINARY, LAYOUT_KIND_PLAIN),
+            Some(w)
+        );
+        assert_eq!(
+            LayoutWord::with_generation(LayoutRow(17), 1, LAYOUT_BAND_ORDINARY, LAYOUT_KIND_PLAIN)
+                .is_some(),
+            LAYOUT_GEN_BITS != 0
+        );
     }
 
     #[test]
