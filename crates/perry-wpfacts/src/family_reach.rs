@@ -233,6 +233,12 @@ pub(crate) struct Index {
     /// Root holder -> everything reachable below it: the families of its
     /// entries and of their declared births (the text part's closure).
     roots: FxHashMap<&'static str, FamilySet>,
+    /// Object entry (a namespace, prototype or exotic object that is not a
+    /// root: `process.stdin`, `process.stdio.<prototype>`) -> the families
+    /// of it, its members and what they declare born, and the holders its
+    /// members' births and its prototypes are under (R-TOP-HOLDS: what a
+    /// value of that one object reaches, finer than its root's closure).
+    objects: FxHashMap<&'static str, (FamilySet, Vec<&'static str>)>,
     /// Key -> the prototype members under that key that add a family to
     /// their holder's (`normalize` on `String.prototype`, `toLocaleString` on
     /// `Date.prototype`): the holder's own families (empty for core: its
@@ -297,6 +303,7 @@ pub(crate) fn index() -> &'static Index {
             born: realm.iter().map(|e| (e.name, e.births)).collect(),
             root_next: Default::default(),
             roots: Default::default(),
+            objects: Default::default(),
             member_keys: Default::default(),
             namespace_keys: Default::default(),
             computed: Vec::new(),
@@ -406,6 +413,45 @@ pub(crate) fn index() -> &'static Index {
                     }
                 }
             }
+        }
+        // Object entries: an object below its root is closed over its own
+        // members (the names under it) and what they declare born and
+        // inherit, each birth under its own object when it is one, else
+        // under its root.
+        let objects: crate::pts::FxHashSet<&'static str> = realm
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e.kind,
+                    RealmKind::Namespace | RealmKind::Prototype | RealmKind::Exotic
+                ) && families::entry_root(e.name) != e.name
+                    && families::entry_module(e.name).is_none()
+            })
+            .map(|e| e.name)
+            .collect();
+        let mut sorted: Vec<&perry_hir::realm_manifest::RealmEntry> = realm.iter().collect();
+        sorted.sort_unstable_by_key(|e| e.name);
+        for &o in &objects {
+            let mut set: FamilySet = 0;
+            let mut next: Vec<&'static str> = Vec::new();
+            let start = sorted.partition_point(|e| e.name < o);
+            for e in sorted[start..].iter().take_while(|e| e.name.starts_with(o)) {
+                if e.name != o && !child(o, e.name) {
+                    continue;
+                }
+                let x = ix.entries[e.name];
+                set |= x.own | x.reach;
+                for b in e.births.iter().copied().chain(e.proto) {
+                    if b == o || child(o, b) {
+                        continue;
+                    }
+                    let to = if objects.contains(b) { b } else { families::entry_root(b) };
+                    if !next.contains(&to) {
+                        next.push(to);
+                    }
+                }
+            }
+            ix.objects.insert(o, (set, next));
         }
         let of = |ix: &Index, holder: &str| ix.members.get(holder).cloned().unwrap_or_default();
         ix.string_proto = of(&ix, "String.prototype");
@@ -1048,6 +1094,12 @@ const IPC_ADVANCED_BIRTH: &str = "%ChildProcessAdvancedIpc%";
 /// addon's `napi_create_date` (node_api_host/values.rs).
 const DATE_READ_FAMILIES: &[&str] = &["thread", "messaging", "node_api_host"];
 
+/// Whether `family` is one of `DATE_READ_FAMILIES` (the runtime-birth test).
+#[cfg(test)]
+pub(crate) fn date_read_family(family: &str) -> bool {
+    DATE_READ_FAMILIES.contains(&family)
+}
+
 /// Whether realm entry `name` births the IPC birth site (spawn, exec,
 /// execFile, fork): a program call of it is bounded by its options.
 pub(crate) fn ipc_birth(name: &str) -> bool {
@@ -1093,7 +1145,12 @@ fn ipc_may_advanced(m: &Model, args: &[NodeId], spread: bool) -> bool {
             match &m.toks[t as usize] {
                 TokKind::Func(..) | TokKind::Bound(_) => {}
                 TokKind::Obj(tm, _)
-                    if matches!(m.tmpls[*tm as usize].kind, TmplKind::Lit { .. } | TmplKind::Arr { .. }) =>
+                    if matches!(
+                        m.tmpls[*tm as usize].kind,
+                        TmplKind::Lit { .. }
+                            | TmplKind::Arr { .. }
+                            | TmplKind::Class { literal_shape: true, .. }
+                    ) =>
                 {
                     let any = [m.field_any.get(&t), m.named_any.get(&t)];
                     if any.into_iter().flatten().any(|&n| may(n)) {
@@ -1193,6 +1250,11 @@ pub(crate) fn param_bound(m: &Model, reason: u32) -> Option<TopBound> {
 }
 
 /// The root of a realm holder named `name` (an entry name or a root).
+/// The object entry `name` (`Index::objects`), as a holder.
+pub(crate) fn object_holder(name: &str) -> Option<&'static str> {
+    index().objects.get_key_value(name).map(|(k, _)| *k)
+}
+
 pub(crate) fn holder_root(name: &str) -> Option<&'static str> {
     let root = families::entry_root(name);
     index().roots.get_key_value(root).map(|(k, _)| *k)
@@ -1205,6 +1267,27 @@ pub(crate) fn tok_bound(m: &Model, t: Tok) -> Option<TopBound> {
     use crate::model::TmplKind as K;
     match &m.toks[t as usize] {
         TokKind::Builtin(BuiltinNs::Other | BuiltinNs::GlobalThis) => None,
+        // process.stdin / process.stdout / process.stderr are the realm
+        // entries `process.stdin` / `.stdout` / `.stderr`: unknown code
+        // holding one reaches what that object's members produce and
+        // inherit (`Index::objects`), not all of `process`.
+        TokKind::Builtin(ns @ (BuiltinNs::Stdin | BuiltinNs::Stdout | BuiltinNs::Stderr)) => {
+            let entry = match ns {
+                BuiltinNs::Stdin => "process.stdin",
+                BuiltinNs::Stdout => "process.stdout",
+                _ => "process.stderr",
+            };
+            m.native_shape(t)
+                .and_then(|s| holder_root(s.name))
+                .or_else(|| object_holder(entry))
+                .or_else(|| holder_root(entry))
+                .map(TopBound::Holder)
+        }
+        // A method of `Object.prototype` (`o[k]` on an object whose chain
+        // ends there, or one under its own key): a member of that holder.
+        TokKind::Builtin(BuiltinNs::ObjectProtoMethod | BuiltinNs::ObjectProtoOwn(_)) => {
+            holder_root("Object.prototype").map(TopBound::Holder)
+        }
         TokKind::Builtin(_) => m
             .native_shape(t)
             .and_then(|s| holder_root(s.name))
@@ -1215,6 +1298,29 @@ pub(crate) fn tok_bound(m: &Model, t: Tok) -> Option<TopBound> {
         TokKind::BuiltinFn(_) => Some(TopBound::Propagated),
         TokKind::Obj(tm, _) | TokKind::Proto(tm) | TokKind::ClassObj(tm) => {
             match m.tmpls[*tm as usize].kind {
+                // A box (`members::box_chain`: own-keys arrays, `JSON.parse`
+                // objects, descriptors, the `requireStack` array of a require
+                // error) is an ordinary array, object or null-prototype object
+                // whose own values the model holds: bounded like a program
+                // object.
+                K::BObj { what, .. }
+                    if crate::builtins::members::box_chain(what)
+                        != crate::builtins::members::BoxChain::Unknown =>
+                {
+                    Some(TopBound::Propagated)
+                }
+                // An iterator over a source (`AsyncFromSyncIterator`, an
+                // array or string iterator) or an iterator result: a core
+                // object whose own values (the source, `value`) the model
+                // holds; its prototype chain is core.
+                K::BObj { what, .. }
+                    if (what == "IterResult"
+                        || crate::builtins::members::bobj_family(what)
+                            == crate::builtins::members::Family::Iterator)
+                        && holder_root(&bobj_holder(what)).is_none() =>
+                {
+                    Some(TopBound::Propagated)
+                }
                 K::BObj { what, .. } => holder_root(&bobj_holder(what)).map(TopBound::Holder),
                 _ => Some(TopBound::Propagated),
             }
@@ -1298,6 +1404,9 @@ fn top_holds(m: &Model) -> Result<Vec<(FamilySet, String)>, String> {
     };
     let mut escaped: Vec<Tok> = m.escaped.keys().copied().collect();
     escaped.sort_unstable();
+    // Every unbounded escaped value, named in the one reason (the first
+    // decides; the rest tell the diagnostic what else is unbounded).
+    let mut unbounded: Vec<String> = Vec::new();
     for t in escaped {
         match &m.toks[t as usize] {
             TokKind::BuiltinFn(Native::Family(_)) => {
@@ -1314,12 +1423,28 @@ fn top_holds(m: &Model) -> Result<Vec<(FamilySet, String)>, String> {
                     parent_bounds(m, *tm, &mut parents);
                 }
                 for b in parents {
-                    bound(b, format!("escaped {} (its class parent)", m.tok_name(t)), &mut roots, &mut entries)?;
+                    if let Err(e) = bound(b, format!("escaped {} (its class parent)", m.tok_name(t)), &mut roots, &mut entries) {
+                        unbounded.push(e);
+                    }
                 }
-                bound(tok_bound(m, t), format!("escaped {}", m.tok_name(t)), &mut roots, &mut entries)?;
+                if let Err(e) = bound(tok_bound(m, t), format!("escaped {}", m.tok_name(t)), &mut roots, &mut entries) {
+                    unbounded.push(e);
+                }
             }
-            _ => bound(tok_bound(m, t), format!("escaped {}", m.tok_name(t)), &mut roots, &mut entries)?,
+            _ => {
+                if let Err(e) = bound(tok_bound(m, t), format!("escaped {}", m.tok_name(t)), &mut roots, &mut entries) {
+                    unbounded.push(e);
+                }
+            }
         }
+    }
+    if let Some(first) = unbounded.first() {
+        let rest: Vec<&str> = unbounded[1..].iter().take(24).map(|e| e.as_str()).collect();
+        return Err(if rest.is_empty() {
+            first.clone()
+        } else {
+            format!("{first} (also {} more: {})", unbounded.len() - 1, rest.join(" | "))
+        });
     }
     let s = &m.family_reach;
     let mut es: Vec<_> = s.top_entries.iter().copied().collect();
@@ -1368,8 +1493,12 @@ fn top_holds(m: &Model) -> Result<Vec<(FamilySet, String)>, String> {
             if is_global_holder(r) {
                 return Err(format!("L1:an unknown value may hold the global object ({why})"));
             }
-            add(ix.root(r), &|| why.clone(), &mut out);
-            for &n in ix.root_next.get(r).map_or(&[][..], |v| &v[..]) {
+            let (fams, next) = match ix.objects.get(r) {
+                Some((set, next)) => (*set, &next[..]),
+                None => (ix.root(r), ix.root_next.get(r).map_or(&[][..], |v| &v[..])),
+            };
+            add(fams, &|| why.clone(), &mut out);
+            for &n in next {
                 if !seen.contains(n) {
                     roots.push((n, format!("{why} > {n}")));
                 }
