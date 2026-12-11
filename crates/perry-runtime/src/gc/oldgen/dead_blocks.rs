@@ -23,6 +23,10 @@ pub(crate) mod sabotage {
     /// The whole-block sweep's fast path keeps objects without recording that
     /// their block holds a live object.
     pub(crate) const FORGET_WHOLE_BLOCK_LIVE: u8 = 64;
+    /// The hole rebuild and the block cleanup after a sweep's walk name blocks
+    /// by the arena bases current then, not by its snapshot's
+    /// (R-SNAPSHOT-INDEX, FEVACMAC3).
+    pub(crate) const CURRENT_INDEX_BASES: u8 = 32;
 
     thread_local! {
         static SABOTAGE: Cell<u8> = const { Cell::new(0) };
