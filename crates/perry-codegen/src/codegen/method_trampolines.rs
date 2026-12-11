@@ -203,9 +203,10 @@ pub(super) fn emit_guarded_nonnegative_index(
     // behind one native call boundary.
     let statements = method.body.len();
     let callable_worker = llmod.callable_worker;
+    let sized_body = raw_body.clone().unwrap_or_else(|| clone_name.clone());
     let preinline = !callable_worker
         && llmod
-            .function_estimated_ir_bytes(raw_body.as_deref().unwrap_or(&clone_name))
+            .function_estimated_ir_bytes(&sized_body)
             .is_some_and(|ir_bytes| {
                 super::helpers::guarded_specialization_admits_preinline(ir_bytes, statements)
             });
@@ -218,7 +219,7 @@ pub(super) fn emit_guarded_nonnegative_index(
     let wf = llmod.define_function(public_name, DOUBLE, params);
     wf.pre_statepoint_inline = preinline;
     if callable_worker {
-        wf.defer_body_preinline(statements, clone_name.clone());
+        wf.defer_body_preinline(statements, sized_body);
     }
     let _ = wf.create_block("entry");
 

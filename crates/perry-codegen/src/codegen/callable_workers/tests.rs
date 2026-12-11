@@ -469,3 +469,44 @@ fn deferred_preinline_marks_guarded_bodies_as_the_serial_path_does() {
     body.resolve_callable_preinline(small);
     assert!(body.pre_statepoint_inline && body.guarded_preinline);
 }
+
+/// The guarded index wrapper is admitted on the size of the body its guard
+/// calls: the clone's raw-i32 body when there is one, which can be far larger
+/// than the clone's boxed shim. A worker must size the same body (#12693).
+#[test]
+fn callable_workers_size_index_wrappers_by_the_raw_body() {
+    let mut source = String::new();
+    for c in 0..70 {
+        source.push_str(&format!("class P{c} {{ m() {{ return {c}; }} }}\n"));
+    }
+    // Few statements, so only the IR size decides; the raw body is far over
+    // the budget, the boxed shim far under it.
+    let terms: Vec<String> = (0..2000).map(|k| format!("v + {k}")).collect();
+    source.push_str(&format!(
+        "class K {{ a: number[] = []; set(i: number, v: number) {{ \
+         this.a[i] = v; return [this.a[i], {}]; }} }}\n",
+        terms.join(", ")
+    ));
+    source.push_str("const k = new K(); k.a.push(1); console.log(k.set(0, 2), new P0().m());\n");
+    let ast = perry_parser::parse_typescript(&source, "index-wrapper.ts").unwrap();
+    let hir = perry_hir::lower_module(&ast, "index-wrapper", "index-wrapper.ts").unwrap();
+    let compile = |jobs| {
+        with_jobs(jobs, || {
+            crate::compile_module(
+                &hir,
+                crate::CompileOptions {
+                    emit_ir_only: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        })
+    };
+    let serial = compile(1);
+    let text = String::from_utf8_lossy(&serial);
+    assert!(
+        text.contains("__K__set$idx_u31"),
+        "index wrapper must be live"
+    );
+    assert_same(&serial, &compile(4));
+}
