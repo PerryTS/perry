@@ -43,6 +43,7 @@ pub(super) fn write_object(
                 args.unloadable_image,
             ),
             &program_layouts,
+            seed_image(args, target),
         )?;
         let seed_path = object_output_dir.join("_perry_static_shape_seeds.o");
         fs::write(&seed_path, &seed_bytes)?;
@@ -54,6 +55,33 @@ pub(super) fn write_object(
     // none of the native link machinery below (auto-optimize, stdlib, stubs,
     // link cache) applies.
     Ok(seed_path)
+}
+
+/// R-SEED-IMAGE P3: emit the seed image (`perry_abi::PerrySeedImageV1`) in
+/// the seed unit, `Some(verify)`, only for a native executable with a
+/// permanent image: a dylib's weak image symbol could resolve to another
+/// image's in its host, and a wasm runtime keeps the computed link. A
+/// dynamic-layout image has no seed unit at all.
+fn seed_image(args: &CompileArgs, target: &Option<String>) -> Option<bool> {
+    let wasm = target
+        .as_deref()
+        .is_some_and(|t| t.starts_with("wasm") || t.contains("wasi"));
+    if wasm
+        || args.output_type != "executable"
+        || !perry_codegen::CompileOptions::image_is_permanent(
+            &args.output_type,
+            args.unloadable_image,
+        )
+    {
+        return None;
+    }
+    Some(seed_image_verify())
+}
+
+/// `PERRY_SEED_IMAGE_VERIFY` at compile time: birth checks the images.
+fn seed_image_verify() -> bool {
+    std::env::var("PERRY_SEED_IMAGE_VERIFY")
+        .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "on" | "yes"))
 }
 
 /// R-SEED-IMAGE P2: the program's atom image object (`perry_codegen::stubs::
@@ -100,8 +128,7 @@ pub(super) fn write_atom_image(
     if keys.is_empty() {
         return Ok(None);
     }
-    let verify = std::env::var("PERRY_SEED_IMAGE_VERIFY")
-        .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "on" | "yes"));
+    let verify = seed_image_verify();
     let bytes = perry_codegen::stubs::generate_atom_image_object(&keys, verify, target.as_deref())?;
     let path = object_output_dir.join("_perry_atom_image.o");
     fs::write(&path, &bytes)?;

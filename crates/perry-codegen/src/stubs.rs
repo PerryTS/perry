@@ -390,12 +390,16 @@ fn static_shape_seed_ll_impl(
             .map(|(id, shape)| crate::layout_ordinals::identity_input(shape, *id)),
     )
     .expect("standalone seed plan");
-    static_shape_seed_ll_with_plan(seeds, &plan, allow_constfn, triple, true, None)
+    static_shape_seed_ll_with_plan(seeds, &plan, allow_constfn, triple, true, None, None)
 }
 
 /// `%PerryStaticSeedV1` (perry-abi): rep, request, packed names, keys, list,
 /// ConstFn entries, packed length, key count, live bound, entry count.
 const SEED_TY: &str = "{ i64, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32 }";
+/// `perry_abi::PerrySeedImageEntryV1`: node ordinal, flags.
+const SEED_ENTRY_TY: &str = "{ i32, i32 }";
+/// `perry_abi::PerryTrieNodeImageV1`: parent ordinal, pad, atom, cell.
+const SEED_NODE_TY: &str = "{ i32, i32, ptr, ptr }";
 
 pub fn static_shape_seed_ll_with_plan(
     seeds: &[(u32, crate::BirthShape)],
@@ -404,6 +408,7 @@ pub fn static_shape_seed_ll_with_plan(
     triple: Option<&str>,
     permanent_image: bool,
     layouts: Option<&crate::layout_families::ProgramLayouts>,
+    seed_image: Option<bool>,
 ) -> String {
     assert!(
         allow_constfn || seeds.iter().all(|(_, shape)| shape.constfn.is_empty()),
@@ -438,6 +443,12 @@ pub fn static_shape_seed_ll_with_plan(
     let mut fixups = Vec::new();
     // The key list cells this unit defined, one per key sequence.
     let mut lists: std::collections::BTreeSet<String> = Default::default();
+    // R-SEED-IMAGE P3: the trie nodes linking the rows one by one creates,
+    // `(parent ordinal, atom symbol)` -> ordinal, in first-use order, and one
+    // `(node, flags)` entry per row.
+    let mut trie: std::collections::HashMap<(u32, String), u32> = Default::default();
+    let mut nodes: Vec<String> = Vec::new();
+    let mut entries: Vec<String> = Vec::new();
     // The table is defined before the key lists it names: on ELF each list is
     // tied to it (`realm_image::ArrayCell::owner`).
     let mark = llmod.global_mark();
@@ -502,6 +513,7 @@ pub fn static_shape_seed_ll_with_plan(
         // strings in key order. A key the pool cannot image (empty, WTF-8)
         // leaves the seed to the by-names mint.
         let mut image = None;
+        let mut seed_node = None;
         if image_keys {
             let names: Vec<&[u8]> = shape
                 .keys
@@ -509,6 +521,7 @@ pub fn static_shape_seed_ll_with_plan(
                 .filter(|name| !name.is_empty())
                 .collect();
             let mut atom_items = Vec::new();
+            let mut atom_symbols = Vec::new();
             let mut key_records = Vec::new();
             for (slot, name) in names.iter().enumerate() {
                 let Ok(name) = std::str::from_utf8(name) else {
@@ -535,6 +548,7 @@ pub fn static_shape_seed_ll_with_plan(
                     )
                 ));
                 key_records.push(record);
+                atom_symbols.push(atom);
             }
             if names.len() == shape.key_count as usize && atom_items.len() == names.len() {
                 let list = seed_list_symbol(shape)
@@ -553,12 +567,29 @@ pub fn static_shape_seed_ll_with_plan(
                     crate::layout_desc::KEY_TY,
                     atom_items.join(", ")
                 ));
-                image = Some(format!(
-                    "ptr @perry_static_seed_atoms_{i}, ptr getelementptr (i8, ptr @{list}, i64 {})",
+                let cell = format!(
+                    "getelementptr (i8, ptr @{list}, i64 {})",
                     crate::target_layout::GC_HEADER_SIZE_BYTES
-                ));
+                );
+                image = Some(format!("ptr @perry_static_seed_atoms_{i}, ptr {cell}"));
+                if seed_image.is_some() {
+                    let mut parent = perry_abi::SEED_IMAGE_NO_NODE;
+                    for atom in &atom_symbols {
+                        parent = *trie.entry((parent, atom.clone())).or_insert_with(|| {
+                            nodes.push(format!(
+                                "{SEED_NODE_TY} {{ i32 {}, i32 0, ptr @{atom}, ptr {cell} }}",
+                                parent as i32
+                            ));
+                            (nodes.len() - 1) as u32
+                        });
+                    }
+                    let plain = names.iter().all(|name| perry_abi::key_spelling_is_plain(name));
+                    seed_node = Some((parent, if plain { perry_abi::SEED_KEYS_PLAIN } else { 0 }));
+                }
             }
         }
+        let (node, flags) = seed_node.unwrap_or((perry_abi::SEED_IMAGE_NO_NODE, 0));
+        entries.push(format!("{SEED_ENTRY_TY} {{ i32 {}, i32 {flags} }}", node as i32));
         rows.push(format!(
             "{SEED_TY} {{ i64 {}, ptr @{request}, ptr @perry_static_seed_keys_{i}, {}, {constfn}, i32 {}, i32 {}, i32 {}, i32 {} }}",
             shape.rep as i64,
@@ -577,6 +608,22 @@ pub fn static_shape_seed_ll_with_plan(
     ));
     if plan.lazy_count != 0 {
         llmod.add_raw_global("@perry_lazy_layouts = external global i8".to_string());
+    }
+    if let Some(verify) = seed_image {
+        let (n, m) = (entries.len(), nodes.len());
+        llmod.add_raw_global(format!(
+            "@perry_seed_image_entries = private unnamed_addr constant [{n} x {SEED_ENTRY_TY}] [{}], align 4",
+            entries.join(", ")
+        ));
+        llmod.add_raw_global(format!(
+            "@perry_seed_image_nodes = private unnamed_addr constant [{m} x {SEED_NODE_TY}] [{}], align 8",
+            nodes.join(", ")
+        ));
+        llmod.add_raw_global(format!(
+            "@{} = constant {{ i32, i32, i32, i32, ptr, ptr }} {{ i32 {n}, i32 {m}, i32 {}, i32 0, ptr @perry_seed_image_entries, ptr @perry_seed_image_nodes }}, align 8",
+            perry_abi::PROGRAM_SEED_IMAGE_SYMBOL,
+            u32::from(verify)
+        ));
     }
     let mut ll = String::new();
     ll.push_str("; Perry static shape seeds — generated by perry-codegen::stubs\n\n");
@@ -617,6 +664,7 @@ pub fn generate_static_shape_seed_object_with_plan(
     target: Option<&str>,
     permanent_image: bool,
     layouts: &crate::layout_families::ProgramLayouts,
+    seed_image: Option<bool>,
 ) -> Result<Vec<u8>> {
     let triple = target.and_then(crate::resolve_target_triple);
     compile_ll_to_object(
@@ -627,6 +675,7 @@ pub fn generate_static_shape_seed_object_with_plan(
             triple.as_deref(),
             permanent_image,
             Some(layouts),
+            seed_image,
         ),
         triple.as_deref(),
     )
@@ -905,6 +954,73 @@ mod tests {
             let fields: Vec<&str> = init.split(", ").take(6).collect();
             assert_eq!(fields[4], fields[5], "length == capacity: {line}");
         }
+    }
+
+    /// R-SEED-IMAGE P3: the seed image holds each key-sequence prefix once,
+    /// in the order linking the rows one by one creates them, one entry per
+    /// row naming its list's node, and the plain flag only for plain keys.
+    #[test]
+    fn the_seed_image_links_each_prefix_once_in_first_use_order() {
+        let seed = |keys: &[u8], count: u32| crate::BirthShape {
+            keys: keys.to_vec(),
+            key_count: count,
+            live: count,
+            proto: crate::BirthProto::Literal,
+            typed: None,
+            rep: 0,
+            constfn: Vec::new(),
+            private: Vec::new(),
+            brands: Vec::new(),
+            attrs: Vec::new(),
+        };
+        let seeds = [
+            (0x1000_0042, seed(b"u\0v\0", 2)),
+            (0x1000_0043, seed(b"u\0v\0w\0", 3)),
+            (0x1000_0044, seed(b"u\0x\0", 2)),
+            (0x1000_0045, seed(b"_p\0", 1)),
+            (0x1000_0046, seed(b"u\0", 1)),
+        ];
+        let plan = crate::ProgramLayoutOrdinals::assign(
+            crate::layout_ordinals::native_inputs(),
+            seeds
+                .iter()
+                .map(|(id, shape)| crate::layout_ordinals::identity_input(shape, *id)),
+        )
+        .expect("seed plan");
+        let ll = static_shape_seed_ll_with_plan(
+            &seeds,
+            &plan,
+            true,
+            Some("x86_64-unknown-linux-gnu"),
+            true,
+            None,
+            Some(false),
+        );
+        let line = |prefix: &str| {
+            ll.lines()
+                .find(|line| line.starts_with(prefix))
+                .unwrap_or_else(|| panic!("{prefix}: {ll}"))
+                .to_string()
+        };
+        let image = line("@perry_program_seed_image = ");
+        assert!(image.contains("{ i32 5, i32 5, i32 0, i32 0, ptr"), "{image}");
+        let entries = line("@perry_seed_image_entries = ");
+        let e = |node: i32, flags: u32| format!("{{ i32, i32 }} {{ i32 {node}, i32 {flags} }}");
+        let want = [e(1, 1), e(2, 1), e(3, 1), e(4, 0), e(0, 1)].join(", ");
+        assert!(entries.contains(&want), "{entries}");
+        let nodes = line("@perry_seed_image_nodes = ");
+        let parents: Vec<i32> = nodes
+            .split("{ i32, i32, ptr, ptr } { i32 ")
+            .skip(1)
+            .map(|rest| rest.split(',').next().unwrap().parse().unwrap())
+            .collect();
+        assert_eq!(parents, [-1, 0, 1, 0, -1], "{nodes}");
+        // A prefix node names the cell of the first list through it.
+        assert!(
+            nodes.contains("i64 8) }, { i32, i32, ptr, ptr } { i32 0,"),
+            "{nodes}"
+        );
+        assert!(!static_shape_seed_ll(&seeds).contains("perry_program_seed_image"));
     }
 
     #[test]

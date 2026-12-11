@@ -1310,3 +1310,39 @@ fn native_host_kind_uses_the_high_kind_bit() {
         ShapeObjectKind::OrdinaryIndexed
     );
 }
+
+/// R-SEED-IMAGE P3 identity: a list the driver calls plain
+/// (`perry_abi::key_spelling_is_plain` on every key, no attributes) reads as
+/// `ListFacts::PLAIN`, and the record facts derived from the image's answer
+/// equal those derived from the read one. Index, internal and
+/// `call`/`apply`/`bind` keys are not plain and do not read as plain.
+#[test]
+fn plain_seed_keys_read_as_the_plain_list_facts() {
+    let _gc = crate::gc::GcSuppressScope::new();
+    let cases: &[(&[&[u8]], bool)] = &[
+        (&[b"a", b"bb"], true),
+        (&[b"length", b"name", b"constructor"], true),
+        (&[b"x", b"0"], false),
+        (&[b"12"], false),
+        (&[b"call"], false),
+        (&[b"y", b"apply"], false),
+        (&[b"bind", b"z"], false),
+        (&[b"__perry_ctor_caps"], false),
+        (&[b"__wasi_state"], false),
+    ];
+    for &(names, reads_plain) in cases {
+        let keys = unsafe { crate::object::static_shapes::canonical_keys_for_names(names) };
+        let n = names.len() as u32;
+        let mut read = ShapeRecord::new(keys.arr() as u64, n, n, 0, ShapeObjectKind::Ordinary, 0);
+        let facts = unsafe { ListFacts::of(&read) };
+        let plain = names.iter().all(|name| perry_abi::key_spelling_is_plain(name));
+        assert_eq!(plain, reads_plain, "{names:?}: the plain rule");
+        assert_eq!(facts == ListFacts::PLAIN, reads_plain, "{names:?}: {facts:?}");
+        if plain {
+            let mut imaged = read;
+            imaged.refresh_key_list_facts(&ListFacts::PLAIN);
+            read.refresh_key_list_facts(&facts);
+            assert_eq!(imaged, read, "{names:?}");
+        }
+    }
+}
