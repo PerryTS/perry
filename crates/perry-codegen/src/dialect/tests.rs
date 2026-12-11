@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn split_corpus(text: &str) -> (String, Vec<String>) {
+pub(crate) fn split_corpus(text: &str) -> (String, Vec<String>) {
     let mut skeleton = String::new();
     let mut fns = Vec::new();
     let mut cur: Option<String> = None;
@@ -750,6 +750,8 @@ fn emitted_constant_forms() -> Vec<(LlvmType, String)> {
             "ptrtoint (ptr @constant_forms_global to i64)",
             // An image literal's text address (`chain_literal_part`).
             "ptrtoint (ptr getelementptr (i8, ptr getelementptr (i8, ptr @constant_forms_global, i64 8), i64 20) to i64)",
+            // A NaN-boxed image list cell (`string_pool::class_keys_cell_value`).
+            "add (i64 ptrtoint (ptr getelementptr (i8, ptr @constant_forms_global, i64 8) to i64), i64 9222527611924643840)",
             "undef",
             "poison",
         ],

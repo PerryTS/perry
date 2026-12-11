@@ -1,0 +1,1 @@
+Split native codegen reads the integer `add` constant expression that Apple and wasm module init stores for a literal's class keys cell (the NaN-boxed seed list cell). A large module such as typescript.js, compiled as a package, failed with `native IR construction failed … bad integer add (i64 ptrtoint (…), i64 9222527611924643840)` and refused to link.

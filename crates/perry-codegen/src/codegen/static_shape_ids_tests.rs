@@ -1014,6 +1014,59 @@ fn a_literal_birth_mints_its_shape_with_the_plain_prototype_on_both_routes() {
     );
 }
 
+/// R-CLASS-KEYS-IMAGE on Apple: static data there cannot carry the tagged
+/// cell, so module init stores it as a constant-expression operand. A split
+/// build reads that body back through the in-process reader, which must build
+/// the same constant (typescript.js failed with `bad integer add (…)`).
+#[test]
+fn an_apple_keys_cell_store_survives_the_split_reader() {
+    let content = BirthShape {
+        keys: b"a\0".to_vec(),
+        key_count: 1,
+        live: 1,
+        proto: BirthProto::Literal,
+        typed: None,
+        rep: 0,
+        constfn: Vec::new(),
+        private: Vec::new(),
+        brands: Vec::new(),
+        attrs: Vec::new(),
+    };
+    let ir = String::from_utf8(
+        crate::compile_module(
+            &literal_and_declared_module(),
+            crate::CompileOptions {
+                emit_ir_only: true,
+                target: Some("aarch64-apple-darwin".into()),
+                static_shape_ids: vec![(content, SHAPE_ID_BASE + 7)],
+                ..Default::default()
+            },
+        )
+        .expect("module compiles"),
+    )
+    .expect("UTF-8 IR");
+    assert!(
+        ir.lines().any(|line| line.trim_start().starts_with(
+            "store i64 add (i64 ptrtoint (ptr getelementptr (i8, ptr @perry_seed_list_6100, i64 8) to i64)"
+        )),
+        "module init no longer stores the literal's cell, so nothing is read:\n{ir}"
+    );
+    let (skeleton, fns) = crate::dialect::tests::split_corpus(&ir);
+    let ctx = inkwell::context::Context::create();
+    let module = crate::inprocess::parse_ir_text(&ctx, &skeleton, "keys_cell_skel")
+        .expect("skeleton parses");
+    for f in &fns {
+        crate::dialect::predeclare_function_from_text(&ctx, &module, f).expect("predeclare");
+    }
+    for f in &fns {
+        crate::dialect::add_function_from_text(&ctx, &module, f)
+            .unwrap_or_else(|e| panic!("{e:#}"));
+    }
+    module
+        .verify()
+        .unwrap_or_else(|e| panic!("verifier rejected native module:\n{}", e.to_string()));
+}
+
 /// DPA-F1 #1: a class keys global of an image build always names a static
 /// ordinal. A missing identity used to fall back to a runtime mint stored in
 /// a module-state global, which every agent of the image shares (perry/thread
