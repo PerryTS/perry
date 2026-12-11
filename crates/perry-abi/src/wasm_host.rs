@@ -75,6 +75,7 @@ macro_rules! wasm_host_entry_points {
             perry_wasm_host_module_exports_len(module: *mut $crate::wasm_host::c_void) -> usize;
             perry_wasm_host_module_export_at(module: *mut $crate::wasm_host::c_void, index: usize, out_name: *mut *const $crate::wasm_host::c_char, out_name_len: *mut usize, out_kind: *mut u8) -> i32;
             perry_wasm_host_module_export_func_arity(module: *mut $crate::wasm_host::c_void, index: usize) -> usize;
+            perry_wasm_host_module_export_index(module: *mut $crate::wasm_host::c_void, index: usize) -> usize;
             perry_wasm_host_module_imports_len(module: *mut $crate::wasm_host::c_void) -> usize;
             perry_wasm_host_module_import_at(module: *mut $crate::wasm_host::c_void, index: usize, out_module: *mut *const $crate::wasm_host::c_char, out_module_len: *mut usize, out_name: *mut *const $crate::wasm_host::c_char, out_name_len: *mut usize, out_kind: *mut u8) -> i32;
             perry_wasm_host_module_custom_sections_len(module: *mut $crate::wasm_host::c_void, name: *const $crate::wasm_host::c_char, name_len: usize) -> usize;
@@ -82,7 +83,6 @@ macro_rules! wasm_host_entry_points {
             perry_wasm_host_instance_new(module: *mut $crate::wasm_host::c_void, import_callback: Option<$crate::wasm_host::WasmImportCallback>, import_resolver: Option<$crate::wasm_host::WasmImportResolverCallback>, import_context: u64, out_err: *mut *mut $crate::wasm_host::c_char) -> *mut $crate::wasm_host::c_void;
             perry_wasm_host_instance_import_context(inst: *mut $crate::wasm_host::c_void) -> u64;
             perry_wasm_host_instance_drop(inst: *mut $crate::wasm_host::c_void) -> ();
-            perry_wasm_host_instance_memory_span(inst: *mut $crate::wasm_host::c_void, out_len: *mut usize) -> *mut u8;
             perry_wasm_host_instance_table_len(inst: *mut $crate::wasm_host::c_void, name: *const $crate::wasm_host::c_char, name_len: usize) -> usize;
             perry_wasm_host_instance_table_get(inst: *mut $crate::wasm_host::c_void, name: *const $crate::wasm_host::c_char, name_len: usize, index: usize, out_bits: *mut u64, out_is_null: *mut i32, out_external: *mut *mut $crate::wasm_host::c_void) -> i32;
             perry_wasm_host_instance_table_set(inst: *mut $crate::wasm_host::c_void, name: *const $crate::wasm_host::c_char, name_len: usize, index: usize, bits: u64, is_null: i32, external: *mut $crate::wasm_host::c_void) -> i32;
@@ -95,6 +95,7 @@ macro_rules! wasm_host_entry_points {
             perry_wasm_host_global_set(handle: *mut $crate::wasm_host::c_void, kind: u8, bits: u64) -> i32;
             perry_wasm_host_memory_new(initial: u32, maximum: u32) -> *mut $crate::wasm_host::c_void;
             perry_wasm_host_memory_span(handle: *mut $crate::wasm_host::c_void, out_len: *mut usize) -> *mut u8;
+            perry_wasm_host_memory_growths() -> u64;
             perry_wasm_host_memory_grow(handle: *mut $crate::wasm_host::c_void, delta: u32) -> i64;
             perry_wasm_host_table_new(element_kind: u8, initial: u32, maximum: u32) -> *mut $crate::wasm_host::c_void;
             perry_wasm_host_table_len(handle: *mut $crate::wasm_host::c_void) -> usize;

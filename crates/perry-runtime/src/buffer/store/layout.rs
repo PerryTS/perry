@@ -762,7 +762,7 @@ pub(crate) fn alloc_foreign(brand: u8, data: *mut u8, length: u32) -> *mut Buffe
     super::super::bytes::assert_allocation_allowed();
     // RULE 3: this wrapper is reached from `extern "C"` Node-API entry points
     // where a JS throw has nowhere to land, so the over-range span is clamped
-    // rather than refused — the policy `instance_memory_span` already applies
+    // rather than refused — the policy `webassembly_memory.rs` already applies
     // to a wasm memory wider than an `i32` byte count (the excess stays
     // invisible to JS instead of wrapping the header). Every caller rejects
     // an over-range length first (`node_api_host::buffers::checked_length`,
@@ -948,26 +948,6 @@ pub(crate) fn enqueue_all_foreign_finalizers() {
         enqueue_foreign_finalizer(addr);
     }
 }
-
-/// Rebind a wasm linear-memory wrapper after memory.grow relocates its bytes.
-pub(crate) fn rebind_foreign_buffer(addr: usize, data: *mut u8, length: u32) -> bool {
-    if !is_foreign_backed_buffer(addr) {
-        return false;
-    }
-    let length = crate::object::shape_rule3::clamp_plus_four_word(
-        "BufferHeader::capacity (foreign rebind)",
-        length,
-    );
-    unsafe {
-        let buffer = addr as *mut ForeignBuffer;
-        (*buffer).header.length = length;
-        (*buffer).header.capacity = length;
-        (*buffer).data = data;
-    }
-    true
-}
-
-#[inline]
 
 pub(crate) fn is_foreign_backed_buffer(addr: usize) -> bool {
     // This public-address probe must prove ownership before reading the header.
