@@ -1304,6 +1304,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     let ptrs = eligibility
         .ptrs
         .expect("eligible copied-minor decision must carry pointer classifier");
+    ptrs.malloc_swept.set(malloc_sweep_due);
     let mut phase_diag = if DIAGNOSTICS {
         PhaseDiag::enabled()
     } else {
@@ -1971,7 +1972,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     let finalization = if untraced {
         super::copying_phase::CopiedMinorFinalizationDiag::default()
     } else {
-        finalize_dead_copied_minor_from_space_side_allocations::<DIAGNOSTICS>()
+        finalize_dead_copied_minor_from_space_side_allocations::<DIAGNOSTICS>(malloc_sweep_due)
     };
     if let Some(diag) = phase_diag.as_mut().filter(|_| DIAGNOSTICS) {
         diag.add_nanos(Phase::DeadOwnerSideTablePruning, finalization.dead_owner_ns);

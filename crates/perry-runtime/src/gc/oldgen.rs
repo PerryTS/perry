@@ -593,6 +593,15 @@ unsafe fn registered_lazy_array_is_dead_post_trace(addr: usize, full_trace: bool
     )
 }
 
+/// The malloc sweep's verdict on a tracked header: it frees exactly the ones
+/// neither marked nor pinned. A cycle that sweeps malloc judges every weak
+/// reference to a malloc object by this rule too (side-table prunes in
+/// `dead_owner`, weak targets in `weakref`): once the sweep has run, the
+/// address is untracked and nothing can attribute it again.
+pub(crate) unsafe fn malloc_sweep_frees(header: *const GcHeader) -> bool {
+    !crate::gc::mark_state::is_marked_or_pinned(header)
+}
+
 pub(super) fn sweep_malloc_objects() -> u64 {
     let mut state = MallocSweepCycleState::new(true);
     state.finish_unbounded()
@@ -683,11 +692,7 @@ impl MallocSweepCycleState {
 
     fn process_sweep_header(&mut self, header: *mut GcHeader) {
         unsafe {
-            if (*header).gc_flags & GC_FLAG_PINNED != 0 {
-                crate::gc::mark_state::clear_marked(header);
-                return;
-            }
-            if crate::gc::mark_state::is_marked(header) {
+            if !malloc_sweep_frees(header) {
                 crate::gc::mark_state::clear_marked(header);
                 return;
             }
@@ -1292,6 +1297,7 @@ impl IncrementalSweepState {
         super::dead_owner::prune_dead_owner_side_tables_post_trace(
             full_trace,
             synchronous_full_trace,
+            self.malloc.sweep_malloc,
         );
         self.arena
             .note_full_dead_owners_pruned(synchronous_full_trace);

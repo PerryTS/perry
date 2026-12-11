@@ -312,7 +312,7 @@ fn tenured_owner_still_in_the_nursery_is_pruned_on_a_minor() {
     }
 
     // The fan-out a non-copying minor runs after its trace.
-    crate::gc::dead_owner::prune_dead_owner_side_tables_post_trace(false, false);
+    crate::gc::dead_owner::prune_dead_owner_side_tables_post_trace(false, false, false);
 
     let dead_kept = crate::array::test_element_shape_record_exists(dead);
     let marked_kept = crate::array::test_element_shape_record_exists(marked);

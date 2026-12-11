@@ -242,6 +242,15 @@ pub(super) fn collect() {
                 "leaf verdict dropped a leaf the precise service proves live: leaf {leaf:#x}"
             );
         }
+        // A retired extent returns to the block pool and the next young
+        // large of its size takes the same address: address-keyed side
+        // tables drop the dead leaves now, while the verdict's marks read.
+        if crate::arena::young_leaf_headers()
+            .into_iter()
+            .any(|h| !crate::gc::mark_state::is_marked_or_pinned(h))
+        {
+            super::dead_owner::prune_dead_owner_side_tables_leaf_service();
+        }
         let stats = crate::arena::finish_copied_young_large(|_| {
             unreachable!("a leaf-only collection never runs with a young container")
         });
@@ -435,6 +444,41 @@ mod tests {
                 ))),
                 0
             );
+        })
+        .join()
+        .unwrap();
+    }
+    /// WEAKKEY2: the service retires dead leaf extents to the block pool, and
+    /// the next young large of that size takes the same address back. An
+    /// address-keyed side table must not outlive its leaf: a UTF-16 index
+    /// checks only the lengths, so a reused address with equal lengths would
+    /// read the dead string's checkpoints.
+    #[test]
+    fn a_dead_leaf_leaves_no_utf16_index_behind() {
+        std::thread::spawn(|| {
+            let _guard = CopyingNurseryTestGuard::new(1);
+            let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+            gc_register_mutable_root_scanner(crate::string::scan_utf16_index_roots_mut);
+            let text = "界🦀".repeat(4096);
+            let live = crate::string::js_string_from_str(&text);
+            let dead = crate::string::js_string_from_str(&text);
+            assert!(crate::arena::exact_young_leaf_header(dead as usize).is_some());
+            js_shadow_slot_set(0, STRING_TAG | live as u64);
+            for s in [live, dead] {
+                assert_eq!(crate::string::js_string_char_code_at(s, 767), 0xdd80 as f64);
+            }
+            collect();
+            assert_eq!(
+                crate::arena::classify_heap_space(dead as usize),
+                crate::arena::HeapSpace::Unknown,
+                "premise: the unrooted leaf is retired"
+            );
+            let entries = crate::string::test_utf16_index_entries();
+            assert!(
+                !entries.iter().any(|&(owner, _)| owner == dead as usize),
+                "a retired leaf must not keep its UTF-16 index"
+            );
+            assert!(entries.iter().any(|&(owner, _)| owner == live as usize));
         })
         .join()
         .unwrap();
