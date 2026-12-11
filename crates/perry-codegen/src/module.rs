@@ -1872,6 +1872,14 @@ impl LlModule {
                         self.push_global_definition(&mut pre, &make_unique_owner_global(def));
                     }
                     pre.push('\n');
+                } else if referenced && crate::verify_facts::is_diagnostic_literal(def) {
+                    // A check-mode diagnostic literal is read by
+                    // `inprocess/verify_facts_copies.rs` after LLVM inlined:
+                    // it must be a definition in every unit whose code names
+                    // it (an `available_externally` copy of a body from
+                    // another unit does), not an external declaration.
+                    self.push_global_definition(&mut pre, def);
+                    pre.push('\n');
                 } else if referenced {
                     let decl = external_decl_for_global(def).unwrap_or_else(|| {
                         panic!("cannot form external declaration for generated global: {def}")
