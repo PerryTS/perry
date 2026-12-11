@@ -1247,6 +1247,7 @@ impl Model {
             | Cons::RequireSpec { .. }
             | Cons::ImportSpec { .. }
             | Cons::ShareBuffer { .. }
+            | Cons::ConvBufferWatch { .. }
             | Cons::StoreOut { .. }
             | Cons::SuperCtor { .. }
             | Cons::SuperCtorParent { .. }

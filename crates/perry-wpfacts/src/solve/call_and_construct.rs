@@ -1015,6 +1015,7 @@ impl Model {
                     shape: 0,
                     enumerable: false,
                     kept: false,
+                    conv: false,
                     region: self.read_region(),
                 },
             );

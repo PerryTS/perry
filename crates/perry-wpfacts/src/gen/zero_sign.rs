@@ -26,6 +26,13 @@ impl<'a> Gen<'a> {
         self.expr(fx, e)
     }
 
+    /// `expr_zs` of an operand of a numeric operator (rule R-B1-CONV,
+    /// `Gen::conv_operand`).
+    pub(crate) fn expr_conv(&mut self, fx: &Fx, e: &Expr) -> NodeId {
+        self.conv_operand = true;
+        self.expr_zs(fx, e)
+    }
+
     /// `Gen::expr`'s bookkeeping for node `n`: its uses are seen; one is
     /// sign-observing unless the parent classified it (`ok`).
     pub(crate) fn zs_mark(&mut self, n: NodeId, ok: bool) {
@@ -76,10 +83,14 @@ impl<'a> Gen<'a> {
         result: u16,
         why: &str,
         proto: Protocol,
+        conv: bool,
     ) -> NodeId {
         let r = self.m.reason(why);
         for o in operands {
-            let v = self.expr_zs(fx, o);
+            let v = match conv {
+                true => self.expr_conv(fx, o),
+                false => self.expr_zs(fx, o),
+            };
             let ext = self.sync_region();
             self.m.cons(
                 v,

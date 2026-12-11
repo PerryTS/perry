@@ -250,6 +250,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::NewTargetHard { .. }
         | Cons::NativeParent { .. }
         | Cons::ShareBuffer { .. }
+        | Cons::ConvBufferWatch { .. }
         | Cons::Captures { .. }
         | Cons::ObjTagProbe { .. }
         | Cons::StrReplace { .. }

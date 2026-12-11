@@ -1399,6 +1399,7 @@ impl Run {
                 shape: 0,
                 enumerable: false,
                 kept: false,
+                conv: false,
                 region: m.thrown,
             },
         );

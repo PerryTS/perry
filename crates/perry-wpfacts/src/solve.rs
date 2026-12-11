@@ -925,6 +925,13 @@ impl Model {
         mut c: Cons,
         frame: Option<Box<(Cons, builtins::DeclaredArm)>>,
     ) {
+        // R-B1-CONV: the read's node is converted before any value reaches it.
+        if let Cons::IdxLoad {
+            dst, conv: true, ..
+        } = c
+        {
+            self.conv_reads.insert(dst);
+        }
         // THROW-EXTENT: a protocol call a native requests runs during that
         // native's call (`Model::extent_region`).
         if let Cons::Implicit { region, .. } = &mut c {

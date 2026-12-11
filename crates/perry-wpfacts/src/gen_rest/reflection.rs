@@ -206,6 +206,7 @@ impl<'a> Gen<'a> {
                                 shape: 0,
                                 enumerable: false,
                                 kept: false,
+                                conv: false,
                                 region: self.region(),
                             },
                         );

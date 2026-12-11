@@ -444,6 +444,7 @@ pub fn map_cons(
             shape,
             enumerable,
             kept,
+            conv,
             region,
         } => IdxLoad {
             idx: n(idx),
@@ -451,6 +452,7 @@ pub fn map_cons(
             shape,
             enumerable,
             kept,
+            conv,
             region: n(region),
         },
         EnumLoad { key, dst } => EnumLoad { key, dst: n(dst) },
@@ -692,6 +694,10 @@ pub fn map_cons(
             region: n(region),
         },
         ShareBuffer { ta } => ShareBuffer { ta },
+        ConvBufferWatch { ta, look } => ConvBufferWatch {
+            ta,
+            look: if look == NO_NODE { NO_NODE } else { n(look) },
+        },
         Captures { rec, pat } => Captures { rec, pat },
         ObjTagProbe { t, key } => ObjTagProbe { t, key },
         StrReplace {
@@ -967,6 +973,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | NewTargetHard { .. }
             | NativeParent { .. }
             | ShareBuffer { .. }
+            | ConvBufferWatch { .. }
             | Captures { .. }
             | ObjTagProbe { .. }
             | StrReplace { .. }

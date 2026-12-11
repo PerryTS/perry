@@ -131,6 +131,7 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
                     shape: 0,
                     enumerable: false,
                     kept: false,
+                    conv: false,
                     region: m.thrown,
                 },
             );

@@ -420,6 +420,7 @@ pub(super) fn expand(
                             shape: 0,
                             enumerable: false,
                             kept: false,
+                            conv: false,
                             region: call.region,
                         },
                     ));

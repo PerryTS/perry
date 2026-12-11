@@ -17,6 +17,14 @@ impl<'a> Gen<'a> {
     pub(crate) fn expr(&mut self, fx: &Fx, e: &Expr) -> NodeId {
         let prev = std::mem::replace(&mut self.m.cur_fn, fx.f);
         let zs_ok = std::mem::take(&mut self.zs_ok);
+        // R-B1-CONV: only the operand itself is converted; every nested
+        // `expr` takes the flag again, so no wrapper passes it on.
+        let conv = std::mem::take(&mut self.conv_operand);
+        self.conv_here = conv
+            && matches!(
+                e,
+                Expr::IndexGet { .. } | Expr::Uint8ArrayGet { .. } | Expr::BufferIndexGet { .. }
+            );
         let seq = self.expr_seq;
         self.expr_seq += 1;
         let member_ops = self.member_ops.len();
@@ -46,6 +54,7 @@ impl<'a> Gen<'a> {
         };
         self.webs_note_expr(fx.module, e);
         let n = self.expr_inner(fx, e);
+        self.conv_here = false;
         if let (Some(p0), Some(s)) = (pos0, self.m.stop_top.as_mut()) {
             (s.gen_pos, s.gen_kind) = p0;
         }

@@ -83,6 +83,8 @@ pub const IDX_ENUM_CHAIN: u16 = 66;
 pub const IDX_HOLE_IN: u16 = 67;
 /// `Model::instanceof_walk`: the chain walk of one `instanceof` left side.
 pub const IDX_INSTANCEOF_WALK: u16 = 68;
+/// R-B1-CONV: the watch of one view's buffer (`Model::conv_buffer_watch`).
+pub const IDX_CONV_BUFFER_WATCH: u16 = 74;
 pub const IDX_OWN_PRIM: u16 = 46;
 /// `Cons::Spread` of a String source: the store of its characters (10.4.3).
 pub const IDX_SPREAD_STR: u16 = 47;
@@ -2595,6 +2597,11 @@ pub struct Model {
     /// `undefined` the solve withheld; a shrink adds it
     /// (`Model::arr_len_top`).
     pub kept_reads: crate::pts::FxHashMap<Tok, Vec<(NodeId, NodeId)>>,
+    /// Rule R-B1-CONV: the result nodes of converted reads
+    /// (`Cons::IdxLoad::conv`), whose values meet only a numeric operator.
+    /// A node, not a scoped flag: whatever reaches the read's node later
+    /// (a chain visit, a Proxy forward) meets only that operator too.
+    pub conv_reads: crate::pts::FxHashSet<NodeId>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=nohole`): no Array ever holds
     /// a hole (`hole`, `mark_hole`): its iteration never yields the
     /// `undefined` of one, a wrong claim the read's witness must catch.
