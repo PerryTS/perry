@@ -284,12 +284,19 @@ pub(crate) unsafe fn link_seed_image_list(
     if node as usize >= link.nodes.len() {
         broken_seed_image("a seed names a node past the image");
     }
+    // The image holds no GC heap pointer: the list cell is image data.
+    if !crate::value::addr_class::realm::is_image_object(cell as usize) {
+        broken_seed_image("a seed list cell is not an image object");
+    }
     with_table_or(CanonicalKeys::new(cell, count, NO_NODE), |t| {
         while link.map.len() <= node as usize {
             let image = &link.nodes[link.map.len()];
             let atom = &*(image.atom as *const crate::object::layout_desc::StaticAtom);
             if atom.kind != crate::codegen_abi::ATOM_KIND_STRING || atom.string.is_null() {
                 broken_seed_image("a node's key is not a string atom");
+            }
+            if !crate::value::addr_class::realm::is_image_object(image.cell as usize) {
+                broken_seed_image("a node's cell is not an image object");
             }
             let (parent, fresh) = if image.parent == crate::codegen_abi::SEED_IMAGE_NO_NODE {
                 (ROOT_NODE, false)
