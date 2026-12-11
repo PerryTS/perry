@@ -1168,7 +1168,7 @@ runtime_layout!(GLOBAL_OBJECT, untyped, 0x5254_0012, 0, crate::object::layout_de
     GA111 => 2,
     GA112 => 2,
     GA113 => 2,
-    GA114 => 0,
+    GA114 => 57,
     GA115 => 0,
     GA116 => 0,
     GA117 => 0,

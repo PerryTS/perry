@@ -395,6 +395,35 @@ pub(crate) extern "C" fn global_this_crypto_getter_thunk(
     super::super::native_module::webcrypto_namespace()
 }
 
+/// `get performance` (node's `defineReplaceableLazyAttribute`): the value the
+/// setter stored once it ran (captures 0 and 1), else the realm's one
+/// `performance` object, born by this first read. The receiver is ignored.
+pub(crate) extern "C" fn global_this_performance_getter_thunk(
+    closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    if crate::closure::js_closure_get_capture_bits(closure, 0) == crate::value::TAG_TRUE {
+        return f64::from_bits(crate::closure::js_closure_get_capture_bits(closure, 1));
+    }
+    crate::perf_hook_slots::performance_namespace()
+}
+
+/// `set performance`: node's setter stores the value in the pair's shared
+/// state (the getter's captures), whatever its receiver.
+pub(crate) extern "C" fn global_this_performance_setter_thunk(
+    closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    value: f64,
+) -> f64 {
+    let getter = crate::closure::js_closure_get_capture_bits(closure, 0);
+    if crate::value::JSValue::from_bits(getter).is_pointer() {
+        let getter = (getter & crate::value::POINTER_MASK) as *mut crate::closure::ClosureHeader;
+        crate::closure::js_closure_set_capture_bits(getter, 1, value.to_bits());
+        crate::closure::js_closure_set_capture_bits(getter, 0, crate::value::TAG_TRUE);
+    }
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
 fn require_webcrypto_this(this: crate::closure::JsThis) -> f64 {
     let this_value = f64::from_bits(this.bits());
     let jv = crate::value::JSValue::from_bits(this_value.to_bits());
