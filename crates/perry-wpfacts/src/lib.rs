@@ -625,6 +625,7 @@ fn generate<'a>(
     g.export_sources = cfg.export_sources.clone();
     g.roots = cfg.roots.clone();
     g.dynimport_sabotage = cfg.sabotage.as_deref() == Some("dynimport");
+    g.chain_call_sabotage = cfg.sabotage.as_deref() == Some("chaincall");
     if let Some(s) = g.m.stop_top.as_mut() {
         for (i, p) in s.paths.iter().enumerate() {
             if let Some(w) = cfg.wrap_sources.get(p) {

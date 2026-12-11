@@ -116,6 +116,7 @@ mod create_exact;
 mod create_props;
 mod creq1;
 mod cryptornd1;
+mod crypto_chain_call;
 mod ctor_observed;
 mod ctor_return;
 mod ctor_returns_object;

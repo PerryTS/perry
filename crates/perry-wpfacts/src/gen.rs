@@ -481,6 +481,10 @@ pub struct Gen<'a> {
     /// The negative control (`PERRY_FACTS_SABOTAGE=dynimport`): `import()`
     /// sites skip their module mapping (DECISIONS 226).
     pub dynimport_sabotage: bool,
+    /// The negative control (`PERRY_FACTS_SABOTAGE=chaincall`): a
+    /// handle-free hash call is read as a member of the `crypto` namespace
+    /// again (rule CHAIN-IS-CALL off; `gen_call.rs`).
+    pub chain_call_sabotage: bool,
     /// Integer intervals are generated (`FactsConfig::no_int_ranges`).
     pub int_ranges: bool,
     /// Array literals record their birth length (`solve::arr_len`;
@@ -996,6 +1000,7 @@ impl<'a> Gen<'a> {
             class_envs: FxHashMap::default(),
             export_sources: Default::default(),
             dynimport_sabotage: false,
+            chain_call_sabotage: false,
             int_ranges: true,
             arr_lengths: true,
             new_array_site: None,
