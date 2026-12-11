@@ -329,8 +329,36 @@ pub(crate) fn collect_binding_names(pat: &ast::Pat, out: &mut Vec<String>) {
     }
 }
 
-/// Static counter for generating unique synthetic names for destructuring patterns
-static DESTRUCT_COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+thread_local! {
+    /// Numbers synthetic destructuring names. A module's lowering runs on one
+    /// thread inside a [`DestructNumbering`] scope, so its names depend on that
+    /// module alone, not on what this thread or another lowered before.
+    static DESTRUCT_COUNTER: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+fn next_destruct_id() -> u32 {
+    DESTRUCT_COUNTER.with(|c| {
+        let id = c.get();
+        c.set(id + 1);
+        id
+    })
+}
+
+/// Numbers destructuring names from zero until dropped, then restores the
+/// enclosing numbering.
+pub(crate) struct DestructNumbering(u32);
+
+impl DestructNumbering {
+    pub(crate) fn begin() -> Self {
+        Self(DESTRUCT_COUNTER.with(|c| c.replace(0)))
+    }
+}
+
+impl Drop for DestructNumbering {
+    fn drop(&mut self) {
+        DESTRUCT_COUNTER.with(|c| c.set(self.0));
+    }
+}
 
 pub(crate) fn get_pat_name(pat: &ast::Pat) -> Result<String> {
     match pat {
@@ -340,11 +368,11 @@ pub(crate) fn get_pat_name(pat: &ast::Pat) -> Result<String> {
         // For complex destructuring patterns, generate synthetic names
         // The actual destructuring will be handled at the call site or as a separate pass
         ast::Pat::Array(_) => {
-            let id = DESTRUCT_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let id = next_destruct_id();
             Ok(format!("__arr_destruct_{}", id))
         }
         ast::Pat::Object(_) => {
-            let id = DESTRUCT_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let id = next_destruct_id();
             Ok(format!("__obj_destruct_{}", id))
         }
         _ => Err(anyhow!("Unsupported pattern")),
@@ -1427,3 +1455,7 @@ pub(crate) fn get_param_default(ctx: &mut LoweringContext, pat: &ast::Pat) -> Re
 // native/Node-builtin module is now handled generically by
 // `destructuring::var_decl_sources::require_resolvable_native_specifier`, which
 // subsumes the old narrow allowlist.
+
+#[cfg(test)]
+#[path = "lower_patterns_tests.rs"]
+mod tests;
