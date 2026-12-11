@@ -24,6 +24,8 @@ mod icu_full;
 mod locale_time_tests;
 #[cfg(all(test, feature = "intl-datetime"))]
 mod two_digit_date_tests;
+#[cfg(all(test, feature = "intl-full-data"))]
+mod weekday_time_tests;
 
 /// ECMA-402 FormatDateTime / HandleDateTimeValue step 1: coerce the
 /// `format`/`formatToParts` argument to a TimeClip'd integer-millisecond value.

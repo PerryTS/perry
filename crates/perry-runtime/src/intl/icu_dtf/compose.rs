@@ -171,6 +171,7 @@ pub(crate) fn format_parts(req: &FullReq) -> Option<Vec<(&'static str, String)>>
     let has_style = req.date_style.is_some() || req.time_style.is_some();
     let mut zone = None;
     let mut hour_width_adjust: Option<usize> = None;
+    let mut weekday_time = false;
     if has_style {
         if let Some(ds) = req.date_style {
             builder.date_fields = Some(if ds == Len::Full {
@@ -279,6 +280,7 @@ pub(crate) fn format_parts(req: &FullReq) -> Option<Vec<(&'static str, String)>>
         if let Some(style) = req.time_zone_name {
             zone = Some(zone_style(style, req.time_zone, req.utc_secs, prefs)?);
         }
+        weekday_time = has_weekday && !(y || m || d) && mi.is_some() && zone.is_none();
         // An abbreviated month (`{month: "short", day, year}`) is CLDR's
         // `yMMMd`; ICU4X's semantic medium length is numeric in many locales
         // (`25.10.2026` in German). Take the locale's long pattern and
@@ -333,25 +335,34 @@ pub(crate) fn format_parts(req: &FullReq) -> Option<Vec<(&'static str, String)>>
         }
         return Some(parts);
     }
-    match zone {
-        Some(style) => {
-            builder.zone_style = Some(style);
-            let formatter =
-                DateTimeFormatter::try_new(prefs, builder.build_composite().ok()?).ok()?;
-            let input = ZonedDateTime {
-                date,
-                time,
-                zone: zone_info(req.time_zone, req.utc_secs),
-            };
-            formatter.format(&input).write_to_parts(&mut sink).ok()?;
-        }
-        None => {
-            let formatter =
-                DateTimeFormatter::try_new(prefs, builder.build_composite_datetime().ok()?).ok()?;
-            formatter
-                .format(&DateTime { date, time })
-                .write_to_parts(&mut sink)
-                .ok()?;
+    if let Some(parts) = weekday_time
+        .then(|| weekday_time_parts(req, prefs, time))
+        .flatten()
+    {
+        sink.parts = parts;
+        hour_width_adjust = None;
+    } else {
+        match zone {
+            Some(style) => {
+                builder.zone_style = Some(style);
+                let formatter =
+                    DateTimeFormatter::try_new(prefs, builder.build_composite().ok()?).ok()?;
+                let input = ZonedDateTime {
+                    date,
+                    time,
+                    zone: zone_info(req.time_zone, req.utc_secs),
+                };
+                formatter.format(&input).write_to_parts(&mut sink).ok()?;
+            }
+            None => {
+                let formatter =
+                    DateTimeFormatter::try_new(prefs, builder.build_composite_datetime().ok()?)
+                        .ok()?;
+                formatter
+                    .format(&DateTime { date, time })
+                    .write_to_parts(&mut sink)
+                    .ok()?;
+            }
         }
     }
     let mut parts = sink.parts;
@@ -416,6 +427,87 @@ pub(crate) fn format_parts(req: &FullReq) -> Option<Vec<(&'static str, String)>>
         }
     }
     Some(parts)
+}
+
+/// A weekday with an hour and minute on the locale's CLDR `availableFormats`
+/// pattern (de `E, HH:mm`, ja `H:mm (E)`), as ICU's pattern generator matches
+/// it: the pattern's own hour width unless the hour is `2-digit`, its hour
+/// symbol set by the hour cycle. ICU4X joins the two with the date-time glue
+/// (`Dienstag um 14:07`). `None` for a pattern ICU4X cannot write (`B`).
+fn weekday_time_parts(
+    req: &FullReq,
+    prefs: DateTimeFormatterPreferences,
+    time: Time,
+) -> Option<Vec<(&'static str, String)>> {
+    use icu_calendar::Gregorian;
+    use icu_datetime::pattern::{DateTimePattern, FixedCalendarDateTimeNames};
+    use writeable::TryWriteable;
+    let twelve = matches!(req.hour_cycle, "h11" | "h12");
+    let skeleton = match (twelve, req.second_style.is_some()) {
+        (true, false) => "Ehm",
+        (false, false) => "EHm",
+        (true, true) => "Ehms",
+        (false, true) => "EHms",
+    };
+    let id: Locale = req.locale.parse().ok()?;
+    let chain = crate::intl::cldr::chain(&id.id.to_string());
+    let cldr = crate::intl::cldr::INTERVALS.get(&chain, &format!("available/{skeleton}"))?;
+    let weekday = if req.weekday_style == Some("long") {
+        "EEEE"
+    } else {
+        "E"
+    };
+    let hour = match req.hour_cycle {
+        "h11" => 'K',
+        "h12" => 'h',
+        "h24" => 'k',
+        _ => 'H',
+    };
+    let mut pattern = String::new();
+    let mut chars = cldr.chars().peekable();
+    let mut quoted = false;
+    while let Some(ch) = chars.next() {
+        if ch == '\'' {
+            quoted = !quoted;
+        }
+        if quoted || !ch.is_ascii_alphabetic() {
+            pattern.push(ch);
+            continue;
+        }
+        let mut width = 1;
+        while chars.peek() == Some(&ch) {
+            chars.next();
+            width += 1;
+        }
+        match ch {
+            'E' | 'c' => pattern.push_str(weekday),
+            'h' | 'H' | 'K' | 'k' => {
+                let width = if req.hour_style == Some("2-digit") {
+                    2
+                } else {
+                    width
+                };
+                pattern.extend(std::iter::repeat_n(hour, width));
+            }
+            _ => pattern.extend(std::iter::repeat_n(ch, width)),
+        }
+    }
+    let pattern: DateTimePattern = pattern.parse().ok()?;
+    let mut names: FixedCalendarDateTimeNames<Gregorian> =
+        FixedCalendarDateTimeNames::try_new(prefs).ok()?;
+    let input = DateTime {
+        date: Date::try_new_gregorian(req.year, req.month, req.day).ok()?,
+        time,
+    };
+    let mut sink = DatePartsSink::default();
+    names
+        .include_for_pattern(&pattern)
+        .ok()?
+        .format(&input)
+        .try_write_to_parts(&mut sink)
+        .ok()?
+        .ok()?;
+    Some(sink.parts)
 }
 
 #[cfg(test)]
