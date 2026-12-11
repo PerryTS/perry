@@ -625,10 +625,27 @@ pub extern "C" fn js_shape_run_static_seed() {
     crate::state::state().shapes.key_function_families();
     // SAFETY: a valid layout image names the program's table (never null).
     let program = unsafe { &*super::class_image::layout_image().program };
+    // SAFETY: the program's table: `count` seeds follow its header.
+    reserve_for_seeds(unsafe { program.seeds() });
     install_image_seeds(program);
     // Object model step 0: atoms and compiler-owned layouts, after the
     // hash-band seeds (a by-facts hit keeps their ids).
     super::layout_desc::register_static_layouts_in(program);
+}
+
+/// R-SEED-IMAGE P1: the agent's layout state is sized from the program
+/// table's counts before the seeds publish into it: one exact-facts entry per
+/// seed, and at most one trie node (and edge) per key of an image list (a
+/// list shares the nodes of its prefixes, so this bounds what the links add).
+/// The atom table is already born at its full size (`AtomTable::born`).
+pub(crate) fn reserve_for_seeds(seeds: &[crate::codegen_abi::PerryStaticSeedV1]) {
+    let nodes: usize = seeds
+        .iter()
+        .filter(|seed| !seed.list.is_null())
+        .map(|seed| seed.key_count as usize)
+        .sum();
+    super::canonical_keys::reserve_nodes(nodes);
+    crate::state::state().shapes.reserve_facts(seeds.len());
 }
 
 fn install_image_seeds(program: &crate::codegen_abi::PerryProgramTableV1) {

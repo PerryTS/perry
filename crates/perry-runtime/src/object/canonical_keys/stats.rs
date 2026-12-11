@@ -68,6 +68,14 @@ pub(crate) fn node_publishes_for_test(keys: crate::object::ObjectKeys) -> bool {
     })
 }
 
+/// The trie's sizes: nodes (len, capacity), edges (len, capacity).
+#[cfg(test)]
+pub(crate) fn sizes_for_test() -> (usize, usize, usize, usize) {
+    with_table_or((0, 0, 0, 0), |t| {
+        (t.nodes.len(), t.nodes.capacity(), t.edges.len(), t.edges.capacity())
+    })
+}
+
 #[cfg(test)]
 pub(crate) fn reset_for_test() {
     let _ = CANONICAL_KEYS.try_with(|t| *t.borrow_mut() = CanonicalTable::new());

@@ -289,3 +289,36 @@ fn nothing_before_the_seeds_publishes_an_attribute_free_list() {
         "attribute-free lists published before the static seeds"
     );
 }
+
+/// R-SEED-IMAGE P1: sized from the program table's counts before they run,
+/// the seeds link and publish without growing a table: the trie's node
+/// vector and edge map and the exact-facts map keep their capacity.
+#[test]
+fn reserved_seeds_link_without_growing_the_tables() {
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    // A fresh trie: the seed's list and its prefix are new nodes.
+    crate::object::canonical_keys::reset_for_test();
+    let list = image_list([0, 1]);
+    let mut seed = Seed::new(0x306, b"value\0done\0");
+    let rows = [seed.row(Some(keys()), list)];
+    static_shapes::reserve_for_seeds(&rows);
+    let (nodes0, node_cap0, edges0, edge_cap0) = crate::object::canonical_keys::sizes_for_test();
+    let facts_cap0 = crate::state::state().shapes.facts_capacity_for_test();
+    for row in &rows {
+        static_shapes::install_image_seed(row);
+    }
+    let (nodes1, node_cap1, edges1, edge_cap1) = crate::object::canonical_keys::sizes_for_test();
+    assert!(
+        nodes1 > nodes0 && edges1 > edges0,
+        "premise: the seed linked new nodes ({nodes0} -> {nodes1}, {edges0} -> {edges1})"
+    );
+    assert_eq!(node_cap1, node_cap0, "the node vector did not grow");
+    assert_eq!(edge_cap1, edge_cap0, "the edge map did not grow");
+    assert_eq!(
+        crate::state::state().shapes.facts_capacity_for_test(),
+        facts_cap0,
+        "the exact-facts map did not grow"
+    );
+    assert_eq!(seed.record_keys(), list as u64);
+}

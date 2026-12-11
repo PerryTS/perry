@@ -1302,6 +1302,19 @@ impl ShapeTable {
         }
     }
 
+    /// R-SEED-IMAGE P1: room for `records` more exact-facts entries, sized by
+    /// the program table before the static seeds publish their records.
+    /// Capacity only.
+    pub(crate) fn reserve_facts(&self, records: usize) {
+        self.inner.borrow_mut().by_facts.reserve(records);
+    }
+
+    /// The exact-facts map's capacity.
+    #[cfg(test)]
+    pub(crate) fn facts_capacity_for_test(&self) -> usize {
+        self.inner.borrow().by_facts.capacity()
+    }
+
     /// Gives the nine function family records their own keys `[length,
     /// name]` (INFO entries: `layout_probe::info_value` answers them from the
     /// closure's info). Once per agent at realm set-up, after the table and
