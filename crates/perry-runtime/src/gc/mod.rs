@@ -562,16 +562,8 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
         // it; without the latch the predicate is still true at the next minor
         // and the collector livelocks on fulls that free nothing.
         note_survivor_promotion_handoff_full();
-        // R-ARM-OWNS (TRIGFULL1 v2, row 6): this minor opens the budgeted
-        // full when the band has headroom; else main's synchronous full.
-        if let Some(outcome) = policy::gc_minor_try_open_escalated_full(
-            GcTriggerKind::SurvivorPromotionBytes,
-            copying,
-            moves,
-            prev_in_alloc,
-        ) {
-            return outcome;
-        }
+        // R-ESCALATION-IS-SYNC: the handoff is due only with the band at its
+        // threshold, so the arm's headroom is 0 (R-AT-THRESHOLD-IS-SYNC).
         let outcome = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
             GcTriggerKind::SurvivorPromotionBytes,
         ));
@@ -583,11 +575,14 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
     // only a full mark-sweep reclaims stubs. Escalate to a full once the arena's
     // live bytes exceed K× the last full's live set (belt-and-suspenders for
     // callers that reach a minor outside the budgeted pressure path).
+    // R-ESCALATION-IS-SYNC: the growth arm is asked only here, where it is due,
+    // so its headroom is 0 (R-AT-THRESHOLD-IS-SYNC): the synchronous full. A
+    // budgeted full opened here would promote into fresh blocks until its sweep
+    // ends, on top of the dead bytes it was started to reclaim.
     if may_escalate && arena_growth_full_escalation_due() {
-        if let Some(outcome) =
-            policy::gc_minor_try_open_escalated_full(trigger.kind, copying, moves, prev_in_alloc)
-        {
-            return outcome;
+        #[cfg(test)]
+        if policy::budgeted_test::ESCALATION_OPENS_SABOTAGED.with(std::cell::Cell::get) {
+            return policy::test_open_escalated_full(prev_in_alloc);
         }
         let outcome =
             gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(trigger.kind));
