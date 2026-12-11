@@ -818,17 +818,15 @@ pub(crate) unsafe fn nm_dispatch_crypto(ctx: &NmCtx, module_name: &str, method_n
             let undefined = f64::from_bits(JSValue::undefined().bits());
             super::native_module_crypto_random::random_fill_sync(arg(0), undefined, undefined)
         }
+        ("crypto", "createHash") => {
+            super::native_module_crypto_random::create_hash_call(args_ptr, args_len)
+        }
+        ("crypto", "createHmac") => {
+            super::native_module_crypto_random::create_hmac_call(args_ptr, args_len)
+        }
         // node:vm (createContext via #4050; rest #4079/#4087)
         ("crypto" | "crypto.webcrypto", _) => {
-            let ptr =
-                crate::value::JS_NATIVE_CRYPTO_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
-            if ptr.is_null() {
-                f64::from_bits(JSValue::undefined().bits())
-            } else {
-                let dispatch: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64 =
-                    std::mem::transmute(ptr);
-                dispatch(method_name.as_ptr(), method_name.len(), args_ptr, args_len)
-            }
+            super::native_module_crypto_random::stdlib_crypto_call(method_name, args_ptr, args_len)
         }
         ("crypto.subtle", _) => {
             let ptr = crate::value::JS_NATIVE_WEBCRYPTO_DISPATCH

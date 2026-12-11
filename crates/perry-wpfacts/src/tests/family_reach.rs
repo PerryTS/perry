@@ -781,3 +781,42 @@ fn r_top_holds_fs_sync_writes_hand_out_no_fs_namespace() {
     assert!(r.live("temporal"), "{:?}", r.dump_lines());
 }
 
+
+#[test]
+fn r_top_holds_hash_and_hmac_hand_out_no_crypto_namespace() {
+    // Freehand's transcript key: createHash(..).update(..).digest(..). The
+    // calls are declared (node 26): createHash / createHmac make a Hash /
+    // Hmac on its prototype, update returns `this`, digest a string or a
+    // Buffer, copy another Hash. None of them makes the `node:crypto`
+    // namespace, so unknown code handed the results reaches no X509
+    // Certificate Date.
+    let realm = crate::native_effects::realm();
+    for n in [
+        "node:crypto.createHash",
+        "node:crypto.createHmac",
+        "node:crypto.Hash.prototype.update",
+        "node:crypto.Hash.prototype.digest",
+        "node:crypto.Hash.prototype.copy",
+        "node:crypto.Hmac.prototype.update",
+        "node:crypto.Hmac.prototype.digest",
+    ] {
+        let e = realm.iter().find(|e| e.name == n).unwrap_or_else(|| panic!("{n}"));
+        assert!(!e.effects.is_empty(), "{n}");
+        assert!(!crate::family_reach::call_births(e).contains(&"node:crypto"), "{n}");
+    }
+    // What unknown code is handed: the digests and the random hex, as in
+    // Freehand. The hash objects stay with the program.
+    let src = "import { createHash, createHmac, randomBytes } from 'node:crypto';\n\
+               const h = createHash('sha256'); h.update('x'); const c = h.copy(); c.update('y');\n\
+               const m = createHmac('sha256', 'k').update('x');\n";
+    let calls = "createHash('sha256').update(JSON.stringify([1])).digest('hex'), h.digest('hex'), \
+                 c.digest(), m.digest('base64'), randomBytes(3).toString('hex')";
+    let r = reach(&format!("{src}{}", top_call(&format!("[{calls}]"))));
+    assert!(!r.live("temporal"), "{:?}", r.dump_lines());
+    // Twin: a Hash object handed to unknown code is still bounded by its
+    // module root (node:crypto > X509Certificate > Date): a node module
+    // object is no holder of its own (`Index::objects`; the generic rule is
+    // a design note, DESIGN-module-object-bound.md).
+    let r = reach(&format!("{src}{}", top_call(&format!("[{calls}, h]"))));
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+}
