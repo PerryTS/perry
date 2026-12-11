@@ -80,7 +80,9 @@ pub(crate) fn try_lower(
         perry_hir::tdz_check::TDZ_THROW,
         &[(DOUBLE, &name_value)],
     );
-    ctx.block().br(&merge_label);
+    // The throw does not return: nothing of the body is live after it, so
+    // its statepoint carries no roots and no value crosses it.
+    ctx.block().unreachable();
 
     ctx.current_block = merge_idx;
     Ok(Some(result))
