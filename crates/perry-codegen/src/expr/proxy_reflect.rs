@@ -701,6 +701,7 @@ pub(crate) fn put_value_index_fast_path(
     target: &Expr,
     key: &Expr,
     receiver: &Expr,
+    element_offset: u32,
 ) -> bool {
     // `PutValueSet` stores the assignment base in both `target` and `receiver`;
     // those two HIR trees describe one source evaluation, not two evaluations
@@ -773,7 +774,11 @@ pub(crate) fn put_value_index_fast_path(
     // A field declared as a typed array takes `index_set::lower`'s declared
     // element-kind store (expr/typed_element.rs).
     let recv_declared_element = super::typed_element::declared_kind(ctx, target).is_some();
-    (recv_unknown || recv_typed_array || recv_declared_element) && !key_is_static_string_or_symbol
+    // R-TA-SITE: the facts prove every receiver value an owner of one kind
+    // (expr/typed_element.rs `site_kind`).
+    let recv_site_kind = super::typed_element::site_kind(ctx, element_offset).is_some();
+    (recv_unknown || recv_typed_array || recv_declared_element || recv_site_kind)
+        && !key_is_static_string_or_symbol
 }
 
 fn try_lower_process_env_put_value_set(
@@ -1077,7 +1082,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     *strict,
                 );
             }
-            if put_value_index_fast_path(ctx, target, key, receiver) {
+            if put_value_index_fast_path(ctx, target, key, receiver, *element_offset) {
                 return super::index_set::lower(
                     ctx,
                     &Expr::IndexSet {

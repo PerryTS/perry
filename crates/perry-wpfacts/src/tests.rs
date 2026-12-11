@@ -449,6 +449,7 @@ mod switch_mask_union;
 mod switch_param_runs;
 mod sym_key_chain;
 mod sync_require;
+mod ta_elements;
 mod tdz_seed;
 mod text_site_runs;
 mod top_element_key;

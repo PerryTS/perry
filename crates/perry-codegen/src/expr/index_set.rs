@@ -574,6 +574,7 @@ pub(crate) fn lower(
             object,
             index,
             value,
+            element_offset,
             ..
         } => {
             if let Some(floor) = super::rest_elems::write_floor(ctx, expr) {
@@ -609,9 +610,14 @@ pub(crate) fn lower(
                 return Ok(result);
             }
             // A field declared as a typed array (expr/typed_element.rs).
-            if let Some(result) =
-                super::typed_element::try_lower_store(ctx, object, index, value, assignment_strict)?
-            {
+            if let Some(result) = super::typed_element::try_lower_store(
+                ctx,
+                object,
+                index,
+                value,
+                *element_offset,
+                assignment_strict,
+            )? {
                 if value_discarded {
                     return Ok(double_literal(0.0));
                 }
