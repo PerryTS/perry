@@ -85,6 +85,19 @@ impl FullOwed {
         Self { arm, headroom: threshold.saturating_sub(old_reclaim_reading()) }
     }
 
+    /// The arena-growth arm: `T` the reading that escalates the next minor, `r`
+    /// the old bytes the last collection left. 0 when the arm is due. With
+    /// arena-growth pacing disabled no reading escalates: the band.
+    pub(in crate::gc) fn growth() -> Self {
+        match super::major_pacing::major_pacing_escalation_threshold_bytes() {
+            Some(threshold) => Self {
+                arm: "growth",
+                headroom: threshold.saturating_sub(super::major_pacing::pacing_escalation_reading_bytes()),
+            },
+            None => Self::band("band"),
+        }
+    }
+
     /// Whoever owes the old reclaim now: a byte-pacing arm past its threshold
     /// (asked as at a boundary when `burst_boundary`), else the band.
     pub(in crate::gc) fn now(burst_boundary: bool) -> Self {
@@ -616,6 +629,10 @@ pub(in crate::gc) mod budgeted_test {
         /// not at the open nor at the growth points between minors.
         pub(in crate::gc) static LIMIT_ASKED_SABOTAGED: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
+        /// Sabotage: an escalating minor opens a budgeted full with the band's
+        /// headroom (before R-ESCALATION-IS-SYNC).
+        pub(in crate::gc) static ESCALATION_OPENS_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
         /// Sabotage: an arm at its threshold (H = 0) opens a budgeted cycle
         /// (step 1b) instead of its caller's synchronous full.
         pub(in crate::gc) static AT_THRESHOLD_SYNC_SABOTAGED: std::cell::Cell<bool> =
@@ -687,21 +704,14 @@ fn gc_start_budgeted_full_cycle(
         rebaseline,
         progress_kind,
         owed,
-        OpeningMinor::Run {
-            copying: super::super::CopyingFastPath::Allowed,
-            moves: super::super::FallbackMoves::LowPause,
-        },
+        OpeningMinor::Run,
     )
-    .0
 }
 
 /// Whether a budgeted full runs its own opening minor.
 #[derive(Clone, Copy)]
 enum OpeningMinor {
-    Run {
-        copying: super::super::CopyingFastPath,
-        moves: super::super::FallbackMoves,
-    },
+    Run,
     /// The minor that just ran at this point is the opening minor.
     AlreadyRan,
 }
@@ -717,14 +727,14 @@ fn sweep_units_at_open() -> usize {
         .saturating_add(malloc_object_count())
 }
 
-/// [`gc_start_budgeted_full_cycle`], with the opening minor's outcome.
+/// [`gc_start_budgeted_full_cycle`], with or without its own opening minor.
 fn gc_start_budgeted_full_cycle_with(
     trigger_kind: GcTriggerKind,
     rebaseline: BudgetedGcRebaseline,
     progress_kind: GcProgressKind,
     owed: FullOwed,
     opening: OpeningMinor,
-) -> (BudgetedGcCycle, Option<GcCollectOutcome>) {
+) -> BudgetedGcCycle {
     // #9231: budgeted cycles construct GcCycleState directly instead of
     // entering through gc_collect_{minor,full}_with_trigger, so the lazy
     // stack-map index must be built here while allocation is still legal.
@@ -741,15 +751,14 @@ fn gc_start_budgeted_full_cycle_with(
     // instructions and a longer pause, agent 11). It is a pause of this
     // low-pause cycle: a fallback (non-copying) minor takes the low-pause
     // veto and moves nothing (no old-page defrag, no heap rewrite).
-    let mut minor_outcome = None;
-    if let (true, OpeningMinor::Run { copying, moves }) = (super::super::gen_gc_enabled(), opening) {
+    if super::super::gen_gc_enabled() && matches!(opening, OpeningMinor::Run) {
         let minor_started = std::time::Instant::now();
-        minor_outcome = Some(super::super::gc_collect_minor_with_trigger_inner(
+        let _ = super::super::gc_collect_minor_with_trigger_inner(
             GcTriggerSnapshot::capture(trigger_kind),
             super::super::FullEscalation::Refused,
-            copying,
-            moves,
-        ));
+            super::super::CopyingFastPath::Allowed,
+            super::super::FallbackMoves::LowPause,
+        );
         super::instruments::note_start_minor_duration(
             minor_started
                 .elapsed()
@@ -787,7 +796,7 @@ fn gc_start_budgeted_full_cycle_with(
     }
     let mut state = GcCycleState::new_full(GcTriggerSnapshot::capture(trigger_kind));
     state.set_progress_kind(progress_kind);
-    let cycle = BudgetedGcCycle {
+    BudgetedGcCycle {
         collection_kind: state.collection_kind(),
         state,
         trigger_kind,
@@ -804,8 +813,7 @@ fn gc_start_budgeted_full_cycle_with(
         drained: false,
         assists: 0,
         cohort: None,
-    };
-    (cycle, minor_outcome)
+    }
 }
 
 fn gc_start_budgeted_minor_fallback_cycle(
@@ -949,7 +957,7 @@ fn gc_start_budgeted_cycle_for_pressure(progress_kind: GcProgressKind) -> Option
                     GcTriggerKind::ArenaBytes,
                     rebaseline,
                     progress_kind,
-                    FullOwed::band("escalation"),
+                    FullOwed::growth(),
                 )
             }
         }
@@ -970,7 +978,7 @@ fn gc_start_budgeted_cycle_for_pressure(progress_kind: GcProgressKind) -> Option
                     GcTriggerKind::MallocCount,
                     rebaseline,
                     progress_kind,
-                    FullOwed::band("escalation"),
+                    FullOwed::growth(),
                 )
             }
         }
@@ -1371,47 +1379,13 @@ fn opens_ahead(owed: FullOwed) -> bool {
     owed.headroom > 0
 }
 
-/// Row 6 of v2 §1a: a minor's escalation (promotion handoff, arena growth)
-/// opens the budgeted full instead of running a synchronous one; this minor
-/// is its opening minor (run here with the caller's copying and move policy).
-/// Returns the opening minor's outcome, or None when no full may open here
-/// (the band at its threshold included: R-AT-THRESHOLD-IS-SYNC). The minor's
-/// in-allocation flag is restored to `prev_in_alloc` only when it opens; on
-/// None the caller's synchronous full runs as on main.
-pub(in crate::gc) fn gc_minor_try_open_escalated_full(
-    trigger_kind: GcTriggerKind,
-    copying: super::super::CopyingFastPath,
-    moves: super::super::FallbackMoves,
-    prev_in_alloc: u8,
-) -> Option<GcCollectOutcome> {
-    let owed = FullOwed::band("escalation");
-    if !opens_ahead(owed)
-        || gc_budgeted_cycle_active()
-        || GC_OLD_RECLAIM_IN_PROGRESS.with(Cell::get)
-        || super::schedule::budgeted_old_reclaim_forced()
-    {
-        return None;
-    }
-    let _guard = BudgetedGcStepGuard::enter()?;
-    // The minor holds the in-allocation flag; the start guard reads the
-    // caller's own state. Blocked: the flag goes back as the minor held it.
+/// Sabotage of R-ESCALATION-IS-SYNC: the escalating minor opens a budgeted full
+/// with the old-reclaim band's headroom, not the growth arm's (which is 0).
+#[cfg(test)]
+pub(in crate::gc) fn test_open_escalated_full(prev_in_alloc: u8) -> GcCollectOutcome {
     super::super::cycle::restore_minor_in_alloc(prev_in_alloc);
-    if gc_budgeted_start_blocked() {
-        GC_FLAGS.with(|f| f.set(f.get() | GC_FLAG_IN_ALLOC));
-        return None;
-    }
-    GC_TRIGGER_BUMPED.with(|c| c.set(false));
-    let (cycle, outcome) = gc_start_budgeted_full_cycle_with(
-        trigger_kind,
-        BudgetedGcRebaseline::OldReclaim,
-        GcProgressKind::NormalIncremental,
-        owed,
-        OpeningMinor::Run { copying, moves },
-    );
-    install_old_full(cycle);
-    drop(_guard);
-    ask_open_full_limit(LimitAsk::Open);
-    outcome
+    assert!(open_old_reclaim_full("escalation", FullOwed::band("escalation")));
+    GcCollectOutcome { freed_bytes: 0, malloc_swept: false, trace: None }
 }
 
 /// Row 5 of v2 §1a: the promoted cohort at its bound opens the budgeted full
@@ -1437,7 +1411,7 @@ pub(in crate::gc) fn gc_safepoint_try_open_cohort_full(
         return false;
     };
     GC_TRIGGER_BUMPED.with(|c| c.set(false));
-    let (mut cycle, _) = gc_start_budgeted_full_cycle_with(
+    let mut cycle = gc_start_budgeted_full_cycle_with(
         GcTriggerKind::OldGenBytes,
         BudgetedGcRebaseline::OldReclaim,
         GcProgressKind::NormalIncremental,
