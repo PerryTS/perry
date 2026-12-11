@@ -11,7 +11,7 @@
 //! | ELF | `SHF_LINK_ORDER` to the body's section (`!associated`) |
 //! | Mach-O | `live_support`: kept iff it references a live atom; the record also names the code, so it is kept exactly when the code is |
 //! | COFF | the body's COMDAT, as an associative section (attached right before emission, `inprocess::function_layout`) |
-//! | wasm | nothing (wasm-ld has no such section kind): every record stays, as the old table did |
+//! | wasm | nothing (wasm-ld has no such section kind): `@llvm.used` marks every record's segment RETAIN, so every record stays, as the old table did |
 //!
 //! Every image also defines one zero record (the sentinel) and a bounds
 //! descriptor that each module's metadata owner names (a self-relative
