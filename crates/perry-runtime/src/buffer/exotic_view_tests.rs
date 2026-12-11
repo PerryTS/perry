@@ -164,6 +164,26 @@ fn an_array_buffer_index_read_is_undefined() {
     ));
 }
 
+/// The same read under a canonical numeric STRING key (`dv["0"]`, a key held
+/// in an untyped value): an ArrayBuffer / DataView has no elements, so the
+/// string is an ordinary key with no own property. A byte view (the control)
+/// still reads its byte under the string, as `u8["1"]` does in node.
+#[test]
+fn a_view_read_under_a_numeric_string_key_is_undefined() {
+    let dv = data_view(&[7, 8, 9, 10]);
+    let ab = array_buffer(&[7, 8]);
+    for recv in [boxed(dv), boxed(ab)] {
+        for name in ["0", "1"] {
+            assert!(
+                is_undefined(crate::value::js_dyn_index_get(recv, key(name))),
+                "js_dyn_index_get answered a byte for view[{name:?}]"
+            );
+        }
+    }
+    let b = node_buffer(&[1, 2, 3]);
+    assert_eq!(crate::value::js_dyn_index_get(boxed(b), key("1")), 2.0);
+}
+
 #[test]
 fn a_buffer_receiver_still_reads_its_bytes() {
     // CONTROL. `Buffer.from([1,2,3])[1]` is `2` in node, and the sabotage arm
