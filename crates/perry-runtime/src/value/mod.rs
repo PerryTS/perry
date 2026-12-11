@@ -144,6 +144,11 @@ pub(crate) use to_string_primitive::{
     function_to_string_method_result, ordinary_to_primitive_for_toprimitive, ordinary_to_primitive_number_for_add,
     to_primitive_number, OrdinaryToPrimitiveOutcome,
 };
+pub(crate) use to_string_primitive::{to_primitive_levels_check_marks, to_primitive_levels_unwind_to};
+#[cfg(any(test, target_os = "wasi"))]
+pub(crate) use to_string_primitive::to_primitive_levels_restore_depth;
+#[cfg(test)]
+pub(crate) use to_string_primitive::{test_push_catch_to_primitive, to_primitive_levels_depth};
 pub(crate) use to_string_radix::coerce_validate_radix;
 pub use to_string_radix::js_jsvalue_to_string_radix;
 
