@@ -1268,12 +1268,12 @@ pub(crate) fn param_bound(m: &Model, reason: u32) -> Option<TopBound> {
         .then_some(TopBound::Propagated)
 }
 
-/// The root of a realm holder named `name` (an entry name or a root).
 /// The object entry `name` (`Index::objects`), as a holder.
 pub(crate) fn object_holder(name: &str) -> Option<&'static str> {
     index().objects.get_key_value(name).map(|(k, _)| *k)
 }
 
+/// The root of a realm holder named `name` (an entry name or a root).
 pub(crate) fn holder_root(name: &str) -> Option<&'static str> {
     let root = families::entry_root(name);
     index().roots.get_key_value(root).map(|(k, _)| *k)
@@ -1497,7 +1497,11 @@ fn top_holds(m: &Model) -> Result<Vec<(FamilySet, String)>, String> {
             if is_global_holder(b) {
                 return Err(format!("L1:an unknown value may hold the global object ({why})"));
             }
-            if let Some(r) = holder_root(b) {
+            // A birth that is an object entry (`process.stdin`, which its
+            // async iterator hands out) is that object, closed over its own
+            // members, not every entry under its root (`process`, whose
+            // listener registrations birth a message clone).
+            if let Some(r) = object_holder(b).or_else(|| holder_root(b)) {
                 roots.push((r, format!("{why}: {b}")));
             }
         }

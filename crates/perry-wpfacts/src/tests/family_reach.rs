@@ -723,3 +723,61 @@ fn r_top_holds_a_spawn_argument_list_of_any_strings_requests_no_advanced_seriali
     let r = reach(src);
     assert!(r.live("temporal"), "{:?}", r.dump_lines());
 }
+#[test]
+fn r_top_holds_a_computed_read_on_stdin_is_bounded_by_its_members() {
+    // An unknown key on `process.stdin` selects one of its members, of its
+    // chain, or nothing: unknown code handed the value reaches no Date.
+    let read = "const w: any = (process.stdin as any)[process.argv[3] ?? 'pipe'];\n";
+    let r = reach(&format!("{read}{}", top_call("w")));
+    assert!(!r.live("temporal"), "{:?}", r.dump_lines());
+    // Twin: the program writes a Date onto the stream under some key; the
+    // computed read may find it.
+    let write = "(process.stdin as any)[process.argv[4] ?? 'when'] = new Date(0);\n";
+    let r = reach(&format!("{write}{read}{}", top_call("w")));
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+
+#[test]
+fn r_top_holds_for_await_over_stdin_reads_its_chunks_only() {
+    // admin.ts: `for await (const c of process.stdin) chunks.push(c)`; the
+    // chunks go to unknown code. The stream's async iterator hands out its
+    // chunks (strings or Buffers): unknown code handed them reaches no Date.
+    let src = format!(
+        "const chunks: any[] = [];\n\
+         async function main() {{ for await (const c of process.stdin) chunks.push(c); }}\n\
+         main().then(() => {{ {} }});\n",
+        top_call("chunks")
+    );
+    let r = reach(&src);
+    assert!(!r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+
+#[test]
+fn r_top_holds_fs_sync_writes_hand_out_no_fs_namespace() {
+    // Freehand's config writer: writeFileSync, appendFileSync, chmodSync,
+    // copyFileSync, renameSync and closeSync answer undefined, read no `this`
+    // and call no program function (node's sync forms take a string or an
+    // ArrayBufferView, never an iterable or a Promise). A call makes no
+    // `node:fs.default`, so unknown code handed the results reaches no
+    // `fs/promises` Date.
+    let realm = crate::native_effects::realm();
+    for n in ["writeFileSync", "appendFileSync", "chmodSync", "closeSync", "copyFileSync", "renameSync"] {
+        let e = realm.iter().find(|e| e.name == format!("node:fs.{n}")).unwrap();
+        assert!(!e.effects.is_empty(), "{n}");
+        assert!(!crate::family_reach::call_births(e).contains(&"node:fs.default"), "{n}");
+    }
+    let calls = "fs.writeFileSync('/tmp/a', 'x'), fs.appendFileSync('/tmp/a', 'y'), \
+                 fs.chmodSync('/tmp/a', 0o600), fs.copyFileSync('/tmp/a', '/tmp/b'), \
+                 fs.renameSync('/tmp/b', '/tmp/c'), fs.closeSync(fs.openSync('/tmp/a', 'r'))";
+    let r = reach(&format!("import * as fs from 'fs';\n{}", top_call(&format!("[{calls}]"))));
+    assert!(!r.live("temporal"), "{:?}", r.dump_lines());
+    // Twin: a Stats among the results holds Dates.
+    let r = reach(&format!(
+        "import * as fs from 'fs';\n{}",
+        top_call(&format!("[{calls}, fs.statSync('.')]"))
+    ));
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+}
+
