@@ -340,10 +340,10 @@ pub(crate) unsafe fn error_set_cause(error: *mut ErrorHeader, cause: f64) {
 
 /// Set the `stack` text, as when a cloned Error arrives from another thread.
 pub(crate) unsafe fn error_set_stack(error: *mut ErrorHeader, stack: *mut StringHeader) {
-    crate::gc::runtime_store_gc_heap_word_slot(
+    crate::gc::runtime_store_gc_ptr_slot(
         error as usize,
         &(*error).stack as *const _ as usize,
-        stack as u64,
+        stack as usize,
     );
 }
 
@@ -365,10 +365,10 @@ pub(crate) unsafe fn error_set_errors(
     error: *mut ErrorHeader,
     errors: *mut crate::array::ArrayHeader,
 ) {
-    crate::gc::runtime_store_gc_heap_word_slot(
+    crate::gc::runtime_store_gc_ptr_slot(
         error as usize,
         &(*error).errors as *const _ as usize,
-        errors as u64,
+        errors as usize,
     );
     (*error).flags |= ERROR_FLAG_HAS_ERRORS;
 }
@@ -1199,9 +1199,9 @@ pub(crate) unsafe fn forget_builtin_payload(error: *mut ErrorHeader, key: &str) 
         }
         _ => return,
     };
-    crate::gc::runtime_store_gc_heap_word_slot(error as usize, pointer_slot, 0);
+    crate::gc::runtime_store_gc_ptr_slot(error as usize, pointer_slot, 0);
     if key == "stack" {
-        crate::gc::runtime_store_gc_heap_word_slot(
+        crate::gc::runtime_store_gc_ptr_slot(
             error as usize,
             std::ptr::addr_of_mut!((*error).frames) as usize,
             0,

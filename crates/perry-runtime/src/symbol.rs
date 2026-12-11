@@ -648,10 +648,10 @@ pub(crate) unsafe fn alloc_symbol(
             id: next_id(),
         },
     );
-    crate::gc::runtime_store_gc_heap_word_slot(
+    crate::gc::runtime_store_gc_ptr_slot(
         ptr as usize,
         std::ptr::addr_of_mut!((*ptr).description) as usize,
-        description as u64,
+        description as usize,
     );
     ptr
 }

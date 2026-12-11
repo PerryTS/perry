@@ -80,6 +80,34 @@ pub(crate) unsafe fn satb_pre_store(slot: *const u64) {
     }
 }
 
+/// [`satb_pre_store`] for a slot that holds a machine pointer (`*mut T`,
+/// `usize`) rather than an eight-byte value word: log the pointer, not the
+/// eight bytes at the slot.
+///
+/// On ILP32 targets (wasm32) such a field is four bytes and the four bytes
+/// after it are another field or header padding that nothing writes (an
+/// array's `named` is followed by `_ek_pad`). Read as a `u64` the word carries
+/// whatever the nursery held there, which the drain's decode rejects as out of
+/// range; the edge is then never shaded and a reference the snapshot held is
+/// swept while its owner is still live. Native 64-bit reads the same eight
+/// bytes either way.
+///
+/// # Safety
+/// `slot` is a readable, aligned heap slot the caller is about to store into.
+#[inline(always)]
+pub(crate) unsafe fn satb_pre_store_ptr<T>(slot: *const T) {
+    const { assert!(std::mem::size_of::<T>() == std::mem::size_of::<usize>()) };
+    if satb_marking() {
+        satb_log_ptr_slot(slot as *const usize);
+    }
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn satb_log_ptr_slot(slot: *const usize) {
+    satb_log_value(slot.read() as u64);
+}
+
 /// [`satb_pre_store`] for `n` contiguous slots a dropper is about to
 /// overwrite, truncate, move over or free: one flag load per call.
 ///

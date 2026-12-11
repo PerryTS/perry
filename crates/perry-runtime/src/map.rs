@@ -1984,10 +1984,10 @@ unsafe fn ensure_capacity(map: *mut MapHeader) -> bool {
     // receive exact heap barriers; retiring the old holder stops its tracing.
     (*map).entries = (*next).entries;
     (*map).capacity = new_capacity;
-    crate::gc::runtime_store_gc_heap_word_slot(
+    crate::gc::runtime_store_gc_ptr_slot(
         map as usize,
         std::ptr::addr_of_mut!((*map).store) as usize,
-        next as u64,
+        next as usize,
     );
     crate::gc::replay_old_parent_slot_range_barriers(
         next as usize,
