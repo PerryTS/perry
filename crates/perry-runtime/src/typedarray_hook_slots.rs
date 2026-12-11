@@ -7,7 +7,7 @@ pub(crate) use crate::byte_cell_support::{
     arena_payload_has_gc_type, classify_element_read_receiver, data_ptr_mut, element_kind,
     element_length, invalidate_caches_in_range, jsvalue_to_f64, jsvalue_to_uint8, owning_u32_addr,
     strip_nanbox, throw_range_error, throw_type_error, type_for_kind,
-    typed_array_has_shared_backing, ElementReadReceiver,
+    typed_array_has_shared_backing, ElementReadReceiver, TypedArrayCell,
 };
 pub use crate::byte_cell_support::{
     class_id_for_kind, clean_ta_ptr, elem_size_for_kind, is_offheap_sidetable_alloc, kind_for_name,
@@ -519,6 +519,30 @@ pub(crate) fn typed_array_fast_index_set(ptr: usize, kind: u8, index: f64, value
         .get()
         .map_or_else(|| false, |run| run(ptr, kind, index, value))
 }
+// R-ONE-PROBE: the element helpers for a receiver its caller already admitted.
+static TYPED_ARRAY_FAST_INDEX_GET_CELL: Hook<fn(TypedArrayCell, f64) -> Option<f64>> =
+    Hook::empty();
+pub(crate) fn typed_array_fast_index_get_cell(cell: TypedArrayCell, index: f64) -> Option<f64> {
+    TYPED_ARRAY_FAST_INDEX_GET_CELL
+        .get()
+        .map_or_else(|| None, |run| run(cell, index))
+}
+static TYPED_ARRAY_FAST_INDEX_SET_CELL: Hook<fn(TypedArrayCell, f64, f64) -> bool> = Hook::empty();
+pub(crate) fn typed_array_fast_index_set_cell(
+    cell: TypedArrayCell,
+    index: f64,
+    value: f64,
+) -> bool {
+    TYPED_ARRAY_FAST_INDEX_SET_CELL
+        .get()
+        .map_or_else(|| false, |run| run(cell, index, value))
+}
+static TYPED_ARRAY_SET_ELEMENT: Hook<fn(TypedArrayCell, i64, f64)> = Hook::empty();
+pub(crate) fn typed_array_set_element(cell: TypedArrayCell, index: i64, value: f64) {
+    TYPED_ARRAY_SET_ELEMENT
+        .get()
+        .map_or_else(|| (), |run| run(cell, index, value))
+}
 static TYPED_ARRAY_FROM_SOURCE_RAW_VALUES: Hook<unsafe fn(f64) -> Vec<f64>> = Hook::empty();
 pub(crate) unsafe fn typed_array_from_source_raw_values(val: f64) -> Vec<f64> {
     TYPED_ARRAY_FROM_SOURCE_RAW_VALUES
@@ -629,6 +653,9 @@ pub(crate) fn install() {
         TO_NUMBER.set(crate::typedarray::species::to_number);
         TYPED_ARRAY_FAST_INDEX_GET.set(crate::typedarray::typed_array_fast_index_get);
         TYPED_ARRAY_FAST_INDEX_SET.set(crate::typedarray::typed_array_fast_index_set);
+        TYPED_ARRAY_FAST_INDEX_GET_CELL.set(crate::typedarray::typed_array_fast_index_get_cell);
+        TYPED_ARRAY_FAST_INDEX_SET_CELL.set(crate::typedarray::typed_array_fast_index_set_cell);
+        TYPED_ARRAY_SET_ELEMENT.set(crate::typedarray::typed_array_set_element);
         TYPED_ARRAY_FROM_SOURCE_RAW_VALUES
             .set(crate::typedarray::typed_array_from_source_raw_values);
         TYPED_ARRAY_TO_ARRAY.set(crate::typedarray::typed_array_to_array);
