@@ -245,5 +245,6 @@ pub use number_locale::js_number_to_locale_string;
 #[cfg(test)]
 pub(crate) use fn_metadata_owner::{test_bundle_names, test_publish_bundle_name};
 
+pub(crate) use fn_metadata::function_name_image_bytes;
 #[cfg(test)]
 pub(crate) use fn_metadata::registered_name_string as test_registered_name;
