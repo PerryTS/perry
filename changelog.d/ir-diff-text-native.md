@@ -1,0 +1,1 @@
+fix(codegen): the native IR reader keeps an `alloca`'s alignment and trailing metadata, so a root record keeps its `!perry.native.home` attachment and `PERRY_LLVM_INPROCESS=diff` reports byte-identical objects for the llvm-inprocess spike
