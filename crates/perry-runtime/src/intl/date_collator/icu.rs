@@ -267,3 +267,17 @@ pub(super) fn icu_numeric_time_parts(
 ) -> Option<Vec<(&'static str, String)>> {
     None
 }
+
+/// The locale a DateTimeFormat formats in: its resolved locale plus the
+/// resolved calendar when that is not the locale's own (#16436).
+pub(super) fn dtf_locale(obj: *const super::ObjectHeader) -> String {
+    use super::*;
+    let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
+    #[cfg(feature = "intl-datetime")]
+    if let Some(with_calendar) = get_string_field(obj, KEY_CALENDAR)
+        .and_then(|calendar| super::super::icu_dtf::locale_with_calendar(&locale, &calendar))
+    {
+        return with_calendar;
+    }
+    locale
+}

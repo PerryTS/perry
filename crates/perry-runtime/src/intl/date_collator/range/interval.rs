@@ -72,9 +72,8 @@ pub(super) fn range_parts(
     px: &[Part],
     py: &[Part],
 ) -> Vec<RangePart> {
-    let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
-    // The calendar the endpoint parts are written in, which is the locale's:
-    // a `calendar` option outside the locale does not reach the single format.
+    let locale = super::super::icu::dtf_locale(obj);
+    // The calendar the endpoint parts are written in.
     let calendar = crate::intl::icu_dtf::default_calendar(&locale).unwrap_or("gregory");
     let chain = cldr::chain(&locale);
     let hour_cycle = get_string_field(obj, KEY_HOUR_CYCLE);

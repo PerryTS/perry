@@ -12,8 +12,11 @@ use compare::collator_compare_order;
 pub(crate) use compare::CollatorCompareOptions;
 mod icu;
 use icu::{
-    icu_component_parts, icu_components, icu_numeric_time_parts, icu_style, icu_style_parts,
+    dtf_locale, icu_component_parts, icu_components, icu_numeric_time_parts, icu_style,
+    icu_style_parts,
 };
+#[cfg(all(test, feature = "intl-datetime"))]
+mod calendar_option_tests;
 #[cfg(all(test, feature = "intl-datetime"))]
 mod combined_date_time_tests;
 mod icu_full;
@@ -134,12 +137,13 @@ fn dtf_zone_local_secs(
     secs + crate::date::zone_offset_seconds(&tz, secs)
 }
 
-/// The locale a DateTimeFormat draws its fields in. ResolveLocale keeps a
-/// `nu` keyword in the resolved locale only when the tag itself carried it,
+/// The locale a DateTimeFormat draws its fields in: `dtf_locale` (the
+/// resolved locale with a non-default calendar), plus the numbering system.
+/// ResolveLocale keeps a `nu` keyword in the resolved locale only when the tag itself carried it,
 /// so a `numberingSystem` option other than the locale's default is added
 /// back here (`ar-EG` with `latn` writes `2:07`, not `٢:٠٧`).
 fn dtf_format_locale(obj: *const ObjectHeader) -> String {
-    let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
+    let locale = dtf_locale(obj);
     match get_string_field(obj, KEY_NUMBERING_SYSTEM) {
         Some(ns)
             if numbering_system::numbering_system_from_locale(&locale).is_none()
