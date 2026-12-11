@@ -4,7 +4,11 @@
 #
 # First the start-up and idle programs of this directory: process start to
 # the first turn and exit, the event loop waiting on timers, standard input
-# and signals. `check` runs these too. Then a fixed sample of the parity
+# and signals, and four generic terminal programs (raw-mode key loop, readline
+# prompt, full-screen redraw on resize, line-buffered reader). `check` runs
+# these too. A program that needs a terminal is fed as `< pty:FILE`: it runs
+# on a pseudo-terminal (120x40, resized once), FILE is typed after its first
+# output. Then a fixed sample of the parity
 # suites (up to 4 programs per language directory and 2 per node-suite
 # module, evenly spaced in name order; modules that need the network or a
 # terminal are left out), so the list covers what ordinary programs run.
@@ -16,6 +20,10 @@ scripts/hot_text_order/start_app.ts run
 scripts/hot_text_order/idle_timers.ts
 scripts/hot_text_order/idle_stdin.ts < scripts/hot_text_order/stdin.txt
 scripts/hot_text_order/idle_signal.ts
+scripts/hot_text_order/tty_keys.ts < pty:scripts/hot_text_order/tty_keys.input
+scripts/hot_text_order/repl_prompt.ts < pty:scripts/hot_text_order/repl_prompt.input
+scripts/hot_text_order/screen_resize.ts < pty:scripts/hot_text_order/screen_resize.input
+scripts/hot_text_order/line_reader.ts < scripts/hot_text_order/line_reader.input
 tests/parity/language/array/array_from_length_to_number.ts
 tests/parity/language/array/test_gap_10488_var_array_void_compare.ts
 tests/parity/language/array/test_gap_array_record_counted_admission.ts
