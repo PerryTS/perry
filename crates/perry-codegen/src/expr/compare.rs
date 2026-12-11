@@ -1346,6 +1346,25 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     return Ok(ctx.block().bitcast_i64_to_double(&tagged));
                 }
             }
+            if matches!(op, CompareOp::Eq | CompareOp::Ne) {
+                if let Some(equal) =
+                    crate::lower_string_method::try_lower_part_strict_eq(ctx, left, right)?
+                {
+                    let bit = if matches!(op, CompareOp::Ne) {
+                        ctx.block().xor(I1, &equal, "true")
+                    } else {
+                        equal
+                    };
+                    let tagged = ctx.block().select(
+                        I1,
+                        &bit,
+                        I64,
+                        crate::nanbox::TAG_TRUE_I64,
+                        crate::nanbox::TAG_FALSE_I64,
+                    );
+                    return Ok(ctx.block().bitcast_i64_to_double(&tagged));
+                }
+            }
             // #7979: every arm below used to lower `left`, then lower `right`,
             // then consume the original left SSA value. A call-result string
             // therefore named retired from-space whenever the right call

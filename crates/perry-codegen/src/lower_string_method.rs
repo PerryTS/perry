@@ -18,12 +18,14 @@ use crate::type_analysis::string_value_is_runtime_guaranteed;
 
 mod char_code_at;
 mod coerce;
+mod part_eq;
 use crate::types::{DOUBLE, I1, I32, I64, PTR};
 use char_code_at::lower_char_code_at_inline;
 use coerce::{
     dispatch_coercions_may_collect, later_coercion_may_collect, lower_coerced_args,
     pre_coerce_index, pre_coerce_number, pre_coerce_string, StringCoercion,
 };
+pub(crate) use part_eq::try_lower_strict_eq as try_lower_part_strict_eq;
 
 fn regexp_search_method_id(property: &str) -> String {
     match property {
@@ -176,15 +178,29 @@ pub(crate) fn try_lower_certified_string(
     callee: &Expr,
     args: &[Expr],
 ) -> Result<Option<String>> {
+    let Some(proof) = certified_string_proof(ctx, callee, args) else {
+        return Ok(None);
+    };
+    let Expr::PropertyGet {
+        object, property, ..
+    } = callee
+    else {
+        return Ok(None);
+    };
+    lower_string_method_with_proof(ctx, object, property, args, Some(proof)).map(Some)
+}
+
+/// The proof of a method call the whole-program facts certify: a string
+/// receiver that reads the original builtin, with operands it takes directly.
+fn certified_string_proof(ctx: &FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Option<StringProof> {
     use perry_hir::folded_call::{direct_string_call, Site, SITE_DIRECT_STRING};
     let Expr::PropertyGet {
-        object,
         property,
         byte_offset,
         ..
     } = callee
     else {
-        return Ok(None);
+        return None;
     };
     if ctx.wpfacts_off
         || !direct_string_call(callee, args.len())
@@ -194,15 +210,14 @@ pub(crate) fn try_lower_certified_string(
             .get(&(Site::Callee(*byte_offset), property.clone()))
             .is_some_and(|flags| flags & SITE_DIRECT_STRING != 0)
     {
-        return Ok(None);
+        return None;
     }
     debug_assert!(ctx.wpfacts.native_member_calls.contains(byte_offset));
-    let proof = if matches!(property.as_str(), "charAt" | "charCodeAt") {
+    Some(if matches!(property.as_str(), "charAt" | "charCodeAt") {
         StringProof::CertifiedEntry
     } else {
         StringProof::Proven
-    };
-    lower_string_method_with_proof(ctx, object, property, args, Some(proof)).map(Some)
+    })
 }
 
 fn lower_string_method_with_proof(
