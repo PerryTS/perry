@@ -1115,7 +1115,8 @@ mod constructor_tail_tests {
             )
             .remove(0);
         assert!(line.contains(&format!(
-            "{{ {INFO_TYPE}, i32, i32, {{ ptr, ptr, i32, i32 }} }}"
+            "{{ {}, i32, i32, {{ ptr, ptr, i32, i32 }} }}",
+            compressed_info_type()
         )));
         assert!(line.ends_with("{ ptr @ctor_layout, ptr @ctor_operands, i32 2, i32 0 } }"));
         state.facts_mut("ctor").versioned = Some(CloneTarget {
