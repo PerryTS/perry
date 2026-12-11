@@ -188,9 +188,11 @@ fn write_stderr_line(line: &str) {
         );
         let write_f64 = f64::from_bits(write_value.bits());
         if let Some(write_ptr) = closure_ptr(write_f64) {
+            // `write` is shared by both stdio streams and picks the fd from its
+            // receiver.
             js_closure_call1(
                 write_ptr,
-                crate::closure::plain_call_receiver(),
+                crate::closure::JsThis::from_f64(stderr_handle.get_nanbox_f64()),
                 line_handle.get_nanbox_f64(),
             );
             return;
