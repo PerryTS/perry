@@ -638,3 +638,268 @@ fn a_static_request_is_dropped_for_a_body_without_a_lane() {
         );
     }
 }
+
+/// R-CLASS-PROTO-IMAGE: a key list cell of the realm image, as codegen emits
+/// it for a static prototype content (`layout_desc::emit_prototype_key_lists`):
+/// `constructor, next, return`, every key `{ writable, !enumerable,
+/// configurable }`, its attribute words in the front reserve cell. The slots
+/// name the runtime's own image strings of those keys.
+#[cfg(target_pointer_width = "64")]
+mod proto_image {
+    use crate::array::ArrayHeader;
+    use crate::gc::GcHeader;
+    use crate::object::layout_desc::{layout_key_off, PerryLayoutKey, StaticAtom};
+
+    unsafe extern "C" {
+        #[link_name = "perry_image_literal_0_636f6e7374727563746f72"]
+        safe static CONSTRUCTOR: GcHeader;
+        #[link_name = "perry_image_literal_0_6e657874"]
+        safe static NEXT: GcHeader;
+        #[link_name = "perry_image_literal_0_72657475726e"]
+        safe static RETURN: GcHeader;
+    }
+
+    const fn atom(image: *const GcHeader, bytes: &[u8]) -> StaticAtom {
+        StaticAtom {
+            hash: crate::object::runtime_layouts::atom_hash(bytes),
+            string: image
+                .cast::<u8>()
+                .wrapping_add(crate::gc::GC_HEADER_SIZE)
+                .cast(),
+            kind: crate::codegen_abi::ATOM_KIND_STRING,
+            _pad: [0; 3],
+            index: 0,
+        }
+    }
+
+    static ATOMS: [StaticAtom; 3] = [
+        atom(std::ptr::addr_of!(CONSTRUCTOR), b"constructor"),
+        atom(std::ptr::addr_of!(NEXT), b"next"),
+        atom(std::ptr::addr_of!(RETURN), b"return"),
+    ];
+
+    const fn key(i: usize) -> PerryLayoutKey {
+        PerryLayoutKey {
+            atom: &ATOMS[i],
+            slot: i as u32,
+            attrs: crate::object::key_attrs::ENTRY_NON_ENUMERABLE,
+            _pad: 0,
+            off: layout_key_off(i as u32),
+        }
+    }
+
+    pub(super) static KEYS: [PerryLayoutKey; 3] = [key(0), key(1), key(2)];
+
+    #[repr(C, align(8))]
+    struct ListCell {
+        gc: GcHeader,
+        arr: ArrayHeader,
+        /// The attribute cell's word, then one word per key.
+        slots: [u64; 4],
+    }
+
+    #[repr(C, align(8))]
+    struct AttrsCell {
+        gc: GcHeader,
+        arr: ArrayHeader,
+        words: [u64; 3],
+    }
+
+    const fn header(reserved: u16, size: usize) -> GcHeader {
+        GcHeader {
+            obj_type: crate::gc::GC_TYPE_ARRAY,
+            gc_flags: crate::value::addr_class::realm::IMAGE_CELL_FLAGS
+                | crate::gc::GC_FLAG_SHAPE_SHARED,
+            _reserved: reserved,
+            size: size as u32,
+        }
+    }
+
+    const fn array(length: u32) -> ArrayHeader {
+        ArrayHeader {
+            length,
+            capacity: length,
+            named: std::ptr::null_mut(),
+            ek_prefix: 0,
+            ek_kind: 0,
+        }
+    }
+
+    #[used]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_realm"))]
+    #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryrealm$m"))]
+    #[cfg_attr(
+        not(any(target_vendor = "apple", target_os = "windows")),
+        unsafe(link_section = "perry_realm")
+    )]
+    static mut LIST: ListCell = ListCell {
+        gc: header(
+            crate::gc::GC_LAYOUT_SIDE_MASK
+                | crate::gc::GC_LAYOUT_ALL_POINTERS
+                | crate::gc::GC_ARRAY_KEY_ATTRS,
+            std::mem::size_of::<ListCell>(),
+        ),
+        arr: array(3),
+        slots: [0; 4],
+    };
+
+    #[used]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_realm"))]
+    #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryrealm$m"))]
+    #[cfg_attr(
+        not(any(target_vendor = "apple", target_os = "windows")),
+        unsafe(link_section = "perry_realm")
+    )]
+    static mut ATTRS: AttrsCell = AttrsCell {
+        gc: header(
+            crate::gc::GC_LAYOUT_POINTER_FREE,
+            std::mem::size_of::<AttrsCell>(),
+        ),
+        arr: array(3),
+        words: [0; 3],
+    };
+
+    static ONCE: std::sync::Once = std::sync::Once::new();
+
+    /// The cell, its words written once (codegen emits them at link time; a
+    /// Rust initializer cannot tag an address). The words are computed by the
+    /// encoder codegen uses (`perry_abi::canonical_key_attribute_word`).
+    pub(super) fn list() -> *mut ArrayHeader {
+        ONCE.call_once(|| unsafe {
+            let mut previous = 0;
+            let attrs = std::ptr::addr_of_mut!(ATTRS);
+            let list = std::ptr::addr_of_mut!(LIST);
+            for (i, key) in KEYS.iter().enumerate() {
+                let atom = &*key.atom;
+                previous = perry_abi::canonical_key_attribute_word(
+                    previous,
+                    key.attrs,
+                    1u16 << (atom.hash >> 60),
+                    None,
+                );
+                (*attrs).words[i] = previous;
+                (*list).slots[1 + i] =
+                    crate::JSValue::string_ptr(atom.string.cast_mut()).bits();
+            }
+            (*list).slots[0] = crate::value::POINTER_TAG
+                | (std::ptr::addr_of_mut!((*attrs).arr) as u64 & crate::value::POINTER_MASK);
+        });
+        unsafe { std::ptr::addr_of_mut!((*std::ptr::addr_of_mut!(LIST)).arr) }
+    }
+}
+
+#[cfg(target_pointer_width = "64")]
+fn image_keys_declaration(
+    cid: u32,
+    name: &[u8],
+    order: [&'static str; 2],
+    image: bool,
+) -> *mut ObjectHeader {
+    register(cid, name);
+    let (a, b) = infos();
+    let members: &'static [super::declarations::ClassMemberDecl] = Box::leak(Box::new([
+        super::declarations::ClassMemberDecl {
+            entry: a as *const u8,
+            ..super::declarations::ClassMemberDecl::native_method(
+                order[0],
+                method_body as *const u8,
+                0,
+            )
+        },
+        super::declarations::ClassMemberDecl {
+            entry: b as *const u8,
+            ..super::declarations::ClassMemberDecl::native_method(
+                order[1],
+                method_body as *const u8,
+                0,
+            )
+        },
+    ]));
+    let declaration = Box::leak(Box::new(super::declarations::ClassDeclaration {
+        prototype_keys: if image {
+            proto_image::KEYS.as_ptr()
+        } else {
+            std::ptr::null()
+        },
+        prototype_image_keys: if image {
+            proto_image::list()
+        } else {
+            std::ptr::null_mut()
+        },
+        ..super::declarations::ClassDeclaration::native(members)
+    }));
+    unsafe {
+        super::declarations::js_register_class_declaration(cid, declaration);
+    }
+    let before = born_final_builds();
+    let proto = object_of(class_decl_prototype_value(cid));
+    assert_eq!(born_final_builds(), before + 1, "born final");
+    proto
+}
+
+#[cfg(target_pointer_width = "64")]
+unsafe fn prototype_keys(proto: *mut ObjectHeader) -> (usize, Vec<(Vec<u8>, u8)>) {
+    let d = crate::object::shapes::object_shape_descriptor(proto).expect("shaped");
+    let keys = d.keys_view();
+    let list = d.keys as usize as *const crate::ArrayHeader;
+    let names = (0..d.logical_key_count)
+        .map(|pos| {
+            let s = keys.get(pos).as_string_ptr();
+            (
+                std::slice::from_raw_parts(crate::string::string_data(s), (*s).byte_len as usize)
+                    .to_vec(),
+                crate::object::key_attrs::keys_entry(list, pos),
+            )
+        })
+        .collect();
+    (list as usize, names)
+}
+
+/// R-CLASS-PROTO-IMAGE identity: a declared prototype whose declaration
+/// names an image key list cell of its keys is born on that cell (no list is
+/// grown), and the list the general key-by-key growth computes for the same
+/// keys and attributes in the same agent IS that cell. A declaration whose
+/// members disagree with the cell is born on a grown list, in its own order.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn an_image_prototype_key_list_is_the_list_the_keys_compute() {
+    crate::gc::initialize_runtime_fixture();
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::spawn(|| {
+        crate::test_support::bootstrap_test_thread();
+        let cell = proto_image::list() as usize;
+        let expected = vec![
+            (b"constructor".to_vec(), crate::object::key_attrs::ENTRY_NON_ENUMERABLE),
+            (b"next".to_vec(), crate::object::key_attrs::ENTRY_NON_ENUMERABLE),
+            (b"return".to_vec(), crate::object::key_attrs::ENTRY_NON_ENUMERABLE),
+        ];
+        unsafe {
+            // A declaration whose order disagrees with the cell never links it.
+            let swapped =
+                image_keys_declaration(0x6ea1, b"ImageKeysSwapped", ["return", "next"], true);
+            let (list, names) = prototype_keys(swapped);
+            assert_ne!(list, cell, "a disagreeing cell is not linked");
+            assert_eq!(names[1].0, b"return".to_vec());
+            assert_eq!(names[2].0, b"next".to_vec());
+
+            let imaged = image_keys_declaration(0x6ea2, b"ImageKeys", ["next", "return"], true);
+            let (list, names) = prototype_keys(imaged);
+            assert_eq!(list, cell, "the prototype's key list is the image cell");
+            assert_eq!(names, expected);
+            assert_eq!(
+                slot(imaged, 1),
+                crate::object::class_prototype_method_value_for_name(0x6ea2, "next").to_bits()
+            );
+
+            let grown = image_keys_declaration(0x6ea3, b"ImageKeysTwin", ["next", "return"], false);
+            let (list, names) = prototype_keys(grown);
+            assert_eq!(
+                list, cell,
+                "the list grown key by key for the same keys is the image cell"
+            );
+            assert_eq!(names, expected);
+        }
+    })
+    .join()
+    .unwrap();
+}

@@ -204,10 +204,20 @@ pub(super) fn decl_prototype_born_final(class_id: u32, parent_bits: u64) -> Opti
         crate::symbol::note_symbol_key_installed(s.sym);
     }
 
-    // The canonical key list with its attribute entries: one edge per key.
+    // The canonical key list with its attribute entries. R-CLASS-PROTO-IMAGE:
+    // the compiler's image cell of exactly these keys, linked as is;
+    // otherwise one edge per key.
     let proof = crate::object::canonical_keys::SharedLayout::shape_cache_entry();
-    let list = scope.root_raw_mut_ptr::<crate::ArrayHeader>(std::ptr::null_mut());
-    let mut cur = crate::object::canonical_keys::CanonicalKeys::EMPTY;
+    let imaged = image_key_list(class_id, &members, &symbols, &entries, &symbol_entries);
+    let list = scope.root_raw_mut_ptr::<crate::ArrayHeader>(
+        imaged.map_or(std::ptr::null_mut(), |keys| keys.as_ptr()),
+    );
+    let mut cur = imaged.unwrap_or(crate::object::canonical_keys::CanonicalKeys::EMPTY);
+    let (entries, symbol_entries) = if imaged.is_some() {
+        (Vec::new(), Vec::new())
+    } else {
+        (entries, symbol_entries)
+    };
     for (name, entry) in std::iter::once(b"constructor".as_slice())
         .chain(members.iter().map(|m| m.name.as_slice()))
         .zip(entries)
@@ -319,6 +329,88 @@ pub(super) fn decl_prototype_born_final(class_id: u32, parent_bits: u64) -> Opti
     #[cfg(test)]
     BORN_FINAL_BUILDS.with(|n| n.set(n.get() + 1));
     Some(proto.with_mut_ptr::<ObjectHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64)))
+}
+
+/// R-CLASS-PROTO-IMAGE: the canonical key list of the prototype of
+/// `class_id`, linked from the image cell the compiler emitted for its static
+/// content, when that cell lists exactly the keys and attribute entries this
+/// builder derives from the declaration: `constructor`, the string members in
+/// `members` order, then `symbols`. The link answers the cell, or the list a
+/// receiver published first for the same keys. `None` (nothing linked): no
+/// cell (no permanent image, no static content), or any disagreement; the
+/// caller then grows the list key by key.
+fn image_key_list(
+    class_id: u32,
+    members: &[super::state::ProtoMember],
+    symbols: &[super::declarations::DeclaredSymbolMember],
+    entries: &[u8],
+    symbol_entries: &[u8],
+) -> Option<crate::object::canonical_keys::CanonicalKeys> {
+    let declaration = super::declarations::class_declaration(class_id)?;
+    let cell = declaration.prototype_image_keys;
+    if declaration.prototype_keys.is_null() || cell.is_null() {
+        return None;
+    }
+    let count = 1 + members.len() + symbols.len();
+    if entries.len() != 1 + members.len() || symbol_entries.len() != symbols.len() {
+        return None;
+    }
+    // SAFETY: codegen emits one key record per slot of the cell, and the cell
+    // is an immutable image array (checked before its length is read).
+    unsafe {
+        if !crate::value::addr_class::realm::is_image_object(cell as usize)
+            || (*cell).length as usize != count
+        {
+            return None;
+        }
+        let keys = std::slice::from_raw_parts(declaration.prototype_keys, count);
+        for (i, key) in keys.iter().enumerate() {
+            let entry = if i <= members.len() {
+                entries[i]
+            } else {
+                symbol_entries[i - 1 - members.len()]
+            };
+            if key.atom.is_null() || key.slot as usize != i || key.attrs != entry {
+                return None;
+            }
+            if i > members.len() {
+                continue;
+            }
+            let atom = &*key.atom;
+            let name: &[u8] = if i == 0 {
+                b"constructor"
+            } else {
+                &members[i - 1].name
+            };
+            if atom.kind != crate::codegen_abi::ATOM_KIND_STRING
+                || atom.string.is_null()
+                || std::slice::from_raw_parts(
+                    crate::string::string_data(atom.string),
+                    (*atom.string).byte_len as usize,
+                ) != name
+            {
+                return None;
+            }
+        }
+        // Linking allocates nothing from the heap, as layout registration.
+        let _no_gc = crate::gc::GcSuppressScope::new();
+        if !crate::object::image_keys::prepare(keys, cell) {
+            return None;
+        }
+        let slots = crate::array::array_elements_ptr(cell) as *const u64;
+        for (i, s) in symbols.iter().enumerate() {
+            if *slots.add(1 + members.len() + i)
+                != crate::JSValue::pointer(s.sym as *const u8).bits()
+            {
+                return None;
+            }
+        }
+        crate::object::canonical_keys::link_image_list(
+            &crate::object::canonical_keys::SharedLayout::shape_cache_entry(),
+            keys,
+            cell,
+        )
+    }
 }
 
 /// A method body that is not a permanent image (a staticlib or dylib, or
