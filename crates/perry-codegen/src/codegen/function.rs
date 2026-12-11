@@ -1635,6 +1635,7 @@ pub(super) fn compile_function(
         loop_polls: Default::default(),
         poll_stride_counter_slot: None,
         nopoll_clone_depth: 0,
+        nopoll_typed: Default::default(),
         call_free_tier_loops: 0,
         deferred_integer_update_accumulators: HashSet::new(),
         repsel_context_allows_canonical_i32: repsel_allows,

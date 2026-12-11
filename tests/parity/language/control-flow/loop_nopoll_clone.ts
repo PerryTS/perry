@@ -99,3 +99,69 @@ for (const m of mixed) {
   total += m === null ? 0 : 1;
 }
 console.log("mixed", total);
+
+// Typed receivers read through const bindings are admitted once at the copy
+// entry (length and element base loaded there), and a bound that is an exact
+// int32 at entry is compared as int32. Inline and out-of-line storage, empty
+// owners, ends past the length, and bounds that are not int32.
+function cells(n: number, seed: number) {
+  const chars = new Uint32Array(n);
+  const widths = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    chars[i] = 65 + ((i + seed) % 26);
+    widths[i] = 1 + (i % 2);
+  }
+  return { chars, widths };
+}
+type Cells = ReturnType<typeof cells>;
+function unchanged(next: Cells, prev: Cells, start: number, end: number): boolean {
+  const chars = next.chars;
+  const before = prev.chars;
+  for (let at = start; at < end; at++) {
+    if (chars[at] !== before[at]) return false;
+  }
+  const widths = next.widths;
+  const widthsBefore = prev.widths;
+  for (let at = start; at < end; at++) {
+    if (widths[at] !== widthsBefore[at]) return false;
+  }
+  return true;
+}
+function unchangedAny(next: Cells, prev: Cells, start: any, end: any): number {
+  const chars = next.chars;
+  const before = prev.chars;
+  let n = 0;
+  for (let at = start; at < end; at++) {
+    if (chars[at] !== before[at]) return n;
+    n++;
+  }
+  return n;
+}
+const sizes = [0, 7, 120, 4800, 100000];
+const lines: string[] = [];
+for (const size of sizes) {
+  const x = cells(size, 0), y = cells(size, 0), z = cells(size, 3);
+  let same = 0;
+  for (let row = 0; row * 120 < size + 240; row++) {
+    if (unchanged(x, y, row * 120, (row + 1) * 120)) same++;
+    if (unchanged(x, z, row * 120, (row + 1) * 120)) same += 1000;
+  }
+  lines.push(`${size}:${same}`);
+}
+console.log("cells", lines.join(" "));
+const p = cells(300, 0), q = cells(300, 0);
+q.chars[150] = 1;
+const odd: any[] = [300, 120.5, -0, "200", 2147483648, NaN, undefined, 10.0, -5];
+console.log("bounds", odd.map((e) => unchangedAny(p, q, 0, e)).join(" "), unchangedAny(p, q, 0.5, 20), unchangedAny(p, q, "3", 20), unchangedAny(p, q, -3, 4));
+// An int32 start with a bound of any type: the copy compares in int32 only
+// when the bound is an exact int32 at entry.
+function prefix(next: Cells, prev: Cells, start: number, end: any): number {
+  const chars = next.chars;
+  const before = prev.chars;
+  for (let at = start; at < end; at++) {
+    if (chars[at] !== before[at]) return at;
+  }
+  return -1;
+}
+const ends: any[] = [300, 151, 150, 120.5, -0, "200", "x", 2147483647, 2147483648, -2147483649, NaN, undefined, null, true, 1e300];
+console.log("prefix", ends.map((e, i) => prefix(p, q, (i * 7) & 63, e)).join(" "));

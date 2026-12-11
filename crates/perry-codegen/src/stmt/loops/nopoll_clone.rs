@@ -136,7 +136,10 @@ pub(super) fn lower(
         ctx.current_block = fast;
         let f_start = ctx.func.num_blocks();
         ctx.nopoll_clone_depth += 1;
+        let hoisted = hoist_typed(ctx, condition, update, body, &generic_l);
+        let saved = std::mem::replace(&mut ctx.nopoll_typed, hoisted.unwrap_or_default());
         let r = rest(ctx, init, condition, update, body);
+        ctx.nopoll_typed = saved;
         ctx.nopoll_clone_depth -= 1;
         r?;
         if !ctx.block().is_terminated() {
@@ -167,6 +170,87 @@ pub(super) fn lower(
     ctx.block().br(if entered { &fast_l } else { &generic_l });
     ctx.current_block = join;
     Ok(())
+}
+
+/// The copy's preheader hoist: every typed receiver `id[..]` the copy reads,
+/// whose binding the loop never writes, is admitted ONCE here (owner brand of
+/// its one selected kind, else the whole loop runs generic: nothing has run
+/// yet) and its length and element base are loaded once. The copy holds no
+/// call, so nothing can move, grow, detach or rebind the receiver while it
+/// runs; views (a growable SharedArrayBuffer's included) fail the brand.
+fn hoist_typed(
+    ctx: &mut FnCtx<'_>,
+    condition: Option<&Expr>,
+    update: Option<&Expr>,
+    body: &[Stmt],
+    generic: &str,
+) -> Result<HashMap<u32, crate::expr::typed_element::HoistedOwner>> {
+    let mut kinds: std::collections::BTreeMap<u32, Option<u8>> = Default::default();
+    let mut lets = HashSet::new();
+    collect_lets(body, &mut lets);
+    {
+        let mut visit = |e: &Expr| typed_reads(ctx, e, &mut kinds);
+        condition.into_iter().chain(update).for_each(&mut visit);
+        stmt_exprs(body, &mut visit);
+    }
+    let mut out = HashMap::new();
+    for (id, kind) in kinds {
+        let Some(kind) = kind else { continue };
+        if lets.contains(&id)
+            || !ctx.locals.contains_key(&id)
+            || ctx.boxed_vars.contains(&id)
+            || writes_local(body, id)
+            || condition.into_iter().chain(update).any(|e| expr_writes(e, id))
+        {
+            continue;
+        }
+        let boxed = crate::expr::lower_expr(ctx, &Expr::LocalGet(id))?;
+        let owner = crate::expr::typed_element::emit_hoisted_owner(ctx, &boxed, kind, generic);
+        out.insert(id, owner);
+    }
+    Ok(out)
+}
+
+/// `id[..]` reads with the typed-element kind each selects; `None` once two
+/// sites of one binding disagree.
+fn typed_reads(ctx: &FnCtx<'_>, e: &Expr, kinds: &mut std::collections::BTreeMap<u32, Option<u8>>) {
+    if let Expr::IndexGet {
+        object,
+        element_offset,
+        ..
+    } = e
+    {
+        if let Expr::LocalGet(id) = object.as_ref() {
+            let kind = crate::expr::typed_element::binding_kind(ctx, *id, *element_offset);
+            let entry = kinds.entry(*id).or_insert(kind);
+            if *entry != kind {
+                *entry = None;
+            }
+        }
+    }
+    perry_hir::walker::walk_expr_children(e, &mut |c: &Expr| typed_reads(ctx, c, kinds));
+}
+
+/// Every expression of an admitted body (`Walk` refuses other statements).
+fn stmt_exprs(stmts: &[Stmt], f: &mut dyn FnMut(&Expr)) {
+    for s in stmts {
+        match s {
+            Stmt::Expr(e) | Stmt::Throw(e) | Stmt::Return(Some(e), _) => f(e),
+            Stmt::Let { init: Some(e), .. } => f(e),
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                f(condition);
+                stmt_exprs(then_branch, f);
+                if let Some(b) = else_branch {
+                    stmt_exprs(b, f);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn block_polls(block: &crate::block::LlBlock) -> bool {
