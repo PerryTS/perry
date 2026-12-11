@@ -591,6 +591,150 @@ fn knockout_the_arming_reconstruct_loses_a_store_made_before_arming() {
 // (c) adding a key: shape transition and overflow storage on the heap
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Weak references: an immortal cell is never cleared or finalized
+// ---------------------------------------------------------------------------
+
+/// A symbol cell of the realm image, as codegen emits a runtime layout's
+/// symbol key (`ATOM_KIND_IMAGE_SYMBOL`: node's `kCapture` on
+/// `EventEmitter.prototype` is one a program can read).
+#[repr(C, align(8))]
+struct ImageSymbolCell {
+    gc: GcHeader,
+    symbol: crate::symbol::SymbolHeader,
+}
+
+#[used]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_realm"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryrealm$m"))]
+#[cfg_attr(
+    not(any(target_vendor = "apple", target_os = "windows")),
+    unsafe(link_section = "perry_realm")
+)]
+static mut WEAK_IMAGE_SYMBOL: ImageSymbolCell = ImageSymbolCell {
+    gc: GcHeader {
+        obj_type: GC_TYPE_SYMBOL,
+        gc_flags: IMAGE_FLAGS,
+        _reserved: 0,
+        size: (GC_HEADER_SIZE + std::mem::size_of::<crate::symbol::SymbolHeader>()) as u32,
+    },
+    symbol: crate::symbol::SymbolHeader {
+        magic: crate::symbol::SYMBOL_MAGIC,
+        registered: 0,
+        description: std::ptr::null_mut(),
+        id: 0x1A6E,
+    },
+};
+
+/// The immortal targets a program can hold weakly: an image object, an image
+/// symbol and a runtime symbol of the process symbol space.
+fn immortal_weak_targets() -> [(&'static str, u64); 3] {
+    let image_symbol = unsafe { std::ptr::addr_of!(WEAK_IMAGE_SYMBOL.symbol) } as usize;
+    assert!(crate::value::addr_class::realm::is_image_object(
+        image_symbol
+    ));
+    let space_symbol = crate::symbol::persistent_symbol("kImgWeak") as usize;
+    assert!(!crate::value::addr_class::realm::is_image_object(
+        space_symbol
+    ));
+    [
+        ("image object", POINTER_TAG | object_user() as u64),
+        ("image symbol", POINTER_TAG | image_symbol as u64),
+        ("space symbol", POINTER_TAG | space_symbol as u64),
+    ]
+}
+
+extern "C" fn weak_cleanup(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    _held: f64,
+) -> f64 {
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+/// What survives of `target` in a program's three weak holders after one
+/// `collector` run: (WeakRef still derefs to it, the WeakMap entry keyed by it
+/// still holds its young string value, a FinalizationRegistry cleanup job was
+/// queued for it).
+fn weak_holders_after(target: u64, collector: Collector) -> (bool, bool, bool) {
+    let frame = js_shadow_frame_push(3);
+    let weak = crate::weakref::js_weakref_new(f64::from_bits(target));
+    js_shadow_slot_set(0, ptr_bits(weak as usize));
+    let map = crate::weakref::js_weakmap_new();
+    js_shadow_slot_set(1, ptr_bits(map as usize));
+    crate::weakref::js_weakmap_set(
+        f64::from_bits(ptr_bits(map as usize)),
+        f64::from_bits(target),
+        f64::from_bits(young_payload("held-by-an-immortal-key")),
+    );
+    let callback = crate::closure::js_closure_alloc(crate::fn_info!(weak_cleanup, 1), 0);
+    let registry = crate::weakref::js_finreg_new(f64::from_bits(ptr_bits(callback as usize)));
+    js_shadow_slot_set(2, ptr_bits(registry as usize));
+    crate::weakref::js_finreg_register(
+        f64::from_bits(ptr_bits(registry as usize)),
+        f64::from_bits(target),
+        f64::from_bits(crate::value::TAG_TRUE),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
+    let jobs = crate::weakref::pending_finalization_jobs_count();
+
+    collect(collector);
+
+    let weak = f64::from_bits(js_shadow_slot_get(0));
+    let map = f64::from_bits(js_shadow_slot_get(1));
+    let kept = crate::weakref::js_weakref_deref(weak).to_bits() == target;
+    let value = crate::weakref::js_weakmap_get(map, f64::from_bits(target)).to_bits();
+    let entry = value & TAG_MASK == STRING_TAG && names_live_object(value);
+    if entry {
+        unsafe { assert_string_slot(value, "held-by-an-immortal-key") };
+    }
+    let finalized = crate::weakref::pending_finalization_jobs_count() > jobs;
+    js_shadow_frame_pop(frame);
+    (kept, entry, finalized)
+}
+
+/// An immortal cell is never collected, so every collector keeps it as a
+/// WeakRef referent and as a live WeakMap key (whose value it keeps), and none
+/// finalizes it: the minor and the full give the same answer.
+#[test]
+fn an_immortal_weak_target_is_never_cleared_or_finalized_by_any_collector() {
+    let _image = ImageFixture::take();
+    let _quiet = quiet();
+    for collector in EVERY_COLLECTOR {
+        for (name, target) in immortal_weak_targets() {
+            assert_eq!(
+                weak_holders_after(target, collector),
+                (true, true, false),
+                "{collector:?} must keep the {name} in every weak holder and never finalize it"
+            );
+        }
+    }
+}
+
+/// The twin: with the old predicate (only a well-known symbol kept) a full
+/// collection clears the immortal target, drops its WeakMap value and queues
+/// its finalizer, while a copying minor still keeps it.
+#[test]
+fn knockout_the_weak_rule_clears_an_immortal_target_in_a_full_collection() {
+    let _image = ImageFixture::take();
+    let _quiet = quiet();
+    let _knock = sabotage::Guard::arm(sabotage::WEAK);
+    for (name, target) in immortal_weak_targets() {
+        for collector in [Collector::FullMarkSweep, Collector::BudgetedFull] {
+            assert_eq!(
+                weak_holders_after(target, collector),
+                (false, false, true),
+                "with the weak rule knocked out, {collector:?} should clear the {name}"
+            );
+        }
+        assert_eq!(
+            weak_holders_after(target, Collector::CopyingMinor),
+            (true, true, false),
+            "the copying minor keeps the {name} even without the rule"
+        );
+    }
+}
+
 #[test]
 fn adding_keys_to_the_image_object_survives_every_collector() {
     let _image = ImageFixture::take();

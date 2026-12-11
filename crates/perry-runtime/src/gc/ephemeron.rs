@@ -38,10 +38,11 @@ pub(super) unsafe fn value_slot_is_enabled(
             || crate::gc::mark_state::is_marked_or_pinned(key_header);
     }
     // Occupied entries have already passed CanBeHeldWeakly. Immediate class
-    // references and runtime handles have no collectible heap header.
+    // references and runtime handles have no collectible heap header; an
+    // immortal cell (realm image, symbol space) is never collected.
     crate::value::is_js_handle(f64::from_bits(key))
         || key & crate::value::TAG_MASK != crate::value::POINTER_TAG
-        || crate::symbol::is_well_known_symbol(barrier::decode_heap_addr(key))
+        || crate::weakref::weak_target_is_immortal(barrier::decode_heap_addr(key))
 }
 
 #[cfg(test)]

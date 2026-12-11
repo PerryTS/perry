@@ -385,6 +385,9 @@ pub(crate) mod sabotage {
     pub(crate) const FORWARD: u8 = 1 << 5;
     /// The full trace's shape selection: no cell is visited for its shape.
     pub(crate) const DYNAMIC: u8 = 1 << 6;
+    /// The weak target rule (`weakref::weak_target_is_immortal`): back to
+    /// the old predicate, which kept only a well-known symbol.
+    pub(crate) const WEAK: u8 = 1 << 7;
 
     thread_local! {
         static KNOCKED: Cell<u8> = const { Cell::new(0) };
