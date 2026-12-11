@@ -4270,6 +4270,7 @@ js_string_search_string_to_string	f64	f64
 js_string_search_value	f64	ptr,f64
 js_string_search_value_to_string	ptr	f64,i32s
 js_string_slice	ptr	ptr,i32s,i32s
+js_string_slice_eq	i32s	f64,f64,f64,f64
 js_string_small	ptr	ptr
 js_string_split	ptr	ptr,ptr
 js_string_split_js	f64	f64,f64,f64
@@ -4284,7 +4285,9 @@ js_string_starts_with_at	i32s	ptr,ptr,i32s
 js_string_strike	ptr	ptr
 js_string_sub	ptr	ptr
 js_string_substr	ptr	ptr,f64,f64
+js_string_substr_eq	i32s	f64,f64,f64,f64
 js_string_substring	ptr	ptr,i32s,i32s
+js_string_substring_eq	i32s	f64,f64,f64,f64
 js_string_suffix_advance	void	f64,ptr,i32s
 js_string_suffix_char_code_at	f64	f64,ptr,i32s
 js_string_suffix_length	f64	f64,ptr

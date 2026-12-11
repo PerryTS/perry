@@ -6,6 +6,7 @@ use crate::string::wtf8::{self, Wtf8Str};
 mod byte_eq;
 mod key_equal;
 mod keys;
+mod range_eq;
 pub(crate) use key_equal::key_bytes_equal;
 #[cfg(test)]
 pub(crate) use keys::test_key_byte_reads;

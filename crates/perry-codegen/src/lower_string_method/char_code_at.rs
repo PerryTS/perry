@@ -163,6 +163,10 @@ enum Op {
     /// (`expr/short_string.rs`). An out-of-range index takes the entry,
     /// which returns `""`.
     CharAt,
+    /// `s[i] === "c"` of an ASCII `c`: whether the byte is `c`, an `i1`. An
+    /// index that names no unit of `s` reads the prototype chain, which holds
+    /// no numeric key while `Pristine(String)`: unequal, else the entry.
+    IndexIs(u8),
 }
 
 /// `s.charAt(i)` through its entry (#11915), inline on an ASCII receiver:
@@ -185,6 +189,29 @@ pub(super) fn lower_char_at_inline_entry(
         idx_d,
         Some((entry, args, prove_here)),
         Op::CharAt,
+        false,
+    )
+}
+
+/// `s[i] === "c"` as an `i1`, for a one-byte `c` ([`Op::IndexIs`]): the guards
+/// of [`lower_char_code_at_inline`], an integral index, and one byte compare.
+/// Everything else reads the property through `js_string_index_get_boxed` and
+/// compares its value.
+pub(crate) fn lower_index_is_inline(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    recv_box: &str,
+    idx_d: &str,
+    unit: u8,
+) -> Option<String> {
+    debug_assert!(unit.is_ascii());
+    lower_inline(
+        ctx,
+        object,
+        recv_box,
+        idx_d,
+        Some(("js_string_index_get_boxed", &[idx_d.to_string()], false)),
+        Op::IndexIs(unit),
         false,
     )
 }
@@ -346,10 +373,22 @@ fn lower_inline(
     ctx.block()
         .cond_br(&sso_ascii, &sso_bounds_label, &slow_label);
     ctx.current_block = sso_bounds_idx;
-    let sso_oob_label = if op == Op::CharAt {
-        &slow_label
-    } else {
-        &oob_label
+    let index_oob_idx = matches!(op, Op::IndexIs(_)).then(|| ctx.new_block("cca.index_oob"));
+    let index_oob_label = index_oob_idx.map(|idx| ctx.block_label(idx));
+    let sso_oob_label = match op {
+        Op::CharAt => &slow_label,
+        Op::CharCodeAt => &oob_label,
+        Op::IndexIs(_) => index_oob_label.as_ref().expect("made above"),
+    };
+    // A fraction truncates for the methods; as a property key it names no
+    // unit.
+    let sso_in_bounds = match op {
+        Op::IndexIs(_) => {
+            let whole = ctx.block().sitofp(I32, &sso_idx_i32, DOUBLE);
+            let integral = ctx.block().fcmp("oeq", &whole, idx_d);
+            ctx.block().and(I1, &sso_in_bounds, &integral)
+        }
+        _ => sso_in_bounds,
     };
     ctx.block()
         .cond_br(&sso_in_bounds, &sso_fast_label, sso_oob_label);
@@ -363,6 +402,7 @@ fn lower_inline(
         Op::CharCodeAt => ctx.block().uitofp(I64, &sso_byte, DOUBLE),
         Op::CharAt if inline_char => crate::expr::short_string::char_value(ctx, &sso_byte),
         Op::CharAt => ascii_char_value(ctx, &sso_byte),
+        Op::IndexIs(unit) => ctx.block().icmp_eq(I64, &sso_byte, &unit.to_string()),
     };
     let sso_pred = ctx.block().label.clone();
     ctx.block().br(&merge_label);
@@ -400,6 +440,14 @@ fn lower_inline(
     };
     let idx_i32 = ctx.block().fptosi(DOUBLE, idx_d, I32);
     let in_bounds = ctx.block().icmp_ult(I32, &idx_i32, &utf16_len);
+    let in_bounds = match op {
+        Op::IndexIs(_) => {
+            let whole = ctx.block().sitofp(I32, &idx_i32, DOUBLE);
+            let integral = ctx.block().fcmp("oeq", &whole, idx_d);
+            ctx.block().and(I1, &in_bounds, &integral)
+        }
+        _ => in_bounds,
+    };
     // A validated non-ASCII payload read through a parameter's cursor
     // (#14973): an in-range index costs one decode step past the previous
     // read rather than a walk from byte 0.
@@ -442,12 +490,20 @@ fn lower_inline(
         (value, pred)
     });
     ctx.current_block = bounds_idx;
-    let oob_target = if op == Op::CharAt {
-        &slow_label
-    } else {
-        &oob_label
+    let oob_target = match op {
+        Op::CharAt => &slow_label,
+        Op::CharCodeAt => &oob_label,
+        Op::IndexIs(_) => index_oob_label.as_ref().expect("made above"),
     };
     ctx.block().cond_br(&in_bounds, &fast_label, oob_target);
+    if let Some(idx) = index_oob_idx {
+        ctx.current_block = idx;
+        let patched = crate::builtin_proto::emit_patched_test(
+            ctx,
+            crate::builtin_proto::BuiltinProto::String,
+        );
+        ctx.block().cond_br(&patched, &slow_label, &oob_label);
+    }
 
     // Fast block: one byte load, zero calls.
     ctx.current_block = fast_idx;
@@ -469,6 +525,9 @@ fn lower_inline(
                 ascii_char_value(ctx, &byte_i64)
             }
         }
+        Op::IndexIs(unit) => ctx
+            .block()
+            .icmp_eq(crate::types::I8, &byte, &unit.to_string()),
     };
     let fast_pred = ctx.block().label.clone();
     ctx.block().br(&merge_label);
@@ -483,7 +542,16 @@ fn lower_inline(
     let slow_val = if let Some((entry, args, _)) = entry {
         let mut operands: Vec<(crate::types::LlvmType, &str)> = vec![(DOUBLE, recv_box)];
         operands.extend(args.iter().map(|a| (DOUBLE, a.as_str())));
-        ctx.block().call(DOUBLE, entry, &operands)
+        let value = ctx.block().call(DOUBLE, entry, &operands);
+        match op {
+            Op::IndexIs(unit) => {
+                let lit = char::from(unit).to_string();
+                let lit_box = crate::expr::lower_expr(ctx, &Expr::String(lit.clone()))
+                    .expect("a string literal lowers to its pool load");
+                crate::expr::lower_string_literal_strict_eq(ctx, &value, &lit_box, &lit)
+            }
+            _ => value,
+        }
     } else {
         let recv_handle = str_operand_handle_tag_dispatched(ctx, object, recv_box);
         let slow_idx_i32 =
@@ -499,19 +567,22 @@ fn lower_inline(
     ctx.block().br(&merge_label);
 
     ctx.current_block = merge_idx;
-    let nan = crate::nanbox::double_literal(f64::NAN);
+    let (ty, oob_val) = match op {
+        Op::IndexIs(_) => (I1, "false".to_string()),
+        _ => (DOUBLE, crate::nanbox::double_literal(f64::NAN)),
+    };
     // `charAt` sends an out-of-range index to the entry, so its oob block is
     // unreachable; it still branches here and needs its incoming value.
     let mut incoming = vec![
         (fast_val.as_str(), fast_pred.as_str()),
         (sso_val.as_str(), sso_pred.as_str()),
-        (nan.as_str(), oob_pred.as_str()),
+        (oob_val.as_str(), oob_pred.as_str()),
         (slow_val.as_str(), slow_pred.as_str()),
     ];
     if let Some((value, pred)) = &cursor_val {
         incoming.push((value.as_str(), pred.as_str()));
     }
-    Some(ctx.block().phi(DOUBLE, &incoming))
+    Some(ctx.block().phi(ty, &incoming))
 }
 
 /// The `charCodeAt` cursor of a receiver that is a parameter the function
