@@ -12,6 +12,7 @@ pub(crate) mod alloc_life;
 pub(crate) mod alloc_sample;
 mod allocators;
 mod block;
+mod copy_bump;
 pub(crate) use block::discard_dead_payload_pages;
 mod construction;
 mod from_space;
@@ -76,6 +77,12 @@ mod tests_page_meta_audit;
 mod tests_page_walk;
 #[cfg(test)]
 mod tests_promoted_runs;
+
+pub(crate) use copy_bump::{
+    old_arena_cell, old_bump, old_note_extent_copy, SurvivorCursor, COPY_BUMP_LARGE,
+};
+#[cfg(test)]
+pub(crate) use copy_bump::sabotage as copy_bump_sabotage;
 
 // Cross-sibling shared types/thread-locals (used by sibling modules via
 // `use super::*;`). These are not part of the crate-public surface

@@ -132,6 +132,11 @@ pub(super) struct CopyingNurseryCollector<const PAR: bool = false> {
     /// R-MINOR-IN-CYCLE (TRIGFULL1): this minor runs inside an open budgeted
     /// full (`gc::minor_in_cycle`). `None` on every other minor.
     pub(super) open_full: Option<Box<OpenFullScan>>,
+    /// R-COPY-BUMP (a): this worker's survivor bump cursor
+    /// (`arena::copy_bump`), loaded at its first survivor copy.
+    pub(super) survivor_cursor: crate::arena::SurvivorCursor,
+    /// This thread's old arena, for the promoted copies' bumps.
+    pub(super) old_arena: *mut crate::arena::Arena,
 }
 
 /// What a minor inside an open budgeted full owes that full.
@@ -227,6 +232,8 @@ impl CopyingNurseryCollector {
             memo_addr: 0,
             memo_result: 0,
             open_full: super::minor_in_cycle::active().then(|| Box::new(OpenFullScan::new())),
+            survivor_cursor: crate::arena::SurvivorCursor::new(),
+            old_arena: crate::arena::old_arena_cell(),
         }
     }
 }
@@ -550,7 +557,9 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
             return old_user as usize;
         }
         let payload = total - GC_HEADER_SIZE;
-        let prior_age = copied_survival_age((*header)._reserved, flags);
+        let obj_type = (*header).obj_type;
+        let reserved = (*header)._reserved;
+        let prior_age = copied_survival_age(reserved, flags);
         let next_age = prior_age.saturating_add(1);
         // Adaptive tenuring (gc/tenuring.rs): the survivals threshold is
         // re-derived from survivor influx after every cycle. The decision is
@@ -559,50 +568,62 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
         // I1: a never-move object is promoted at its first survival, so the
         // memos that ask for it are admitted after this minor.
         let promote = flags & GC_FLAG_TENURED != 0
-            || next_age >= self.heap.promotion_policy.for_type((*header).obj_type)
-            || super::never_move::promotes_now((*header).obj_type, (*header)._reserved);
-        let new_user = if promote {
-            // The promotion's live page accounting rides on the allocation's
-            // deferred page registration (one page lookup per run, applied
-            // by the same flush).
-            crate::arena::arena_alloc_gc_promoted(
-                payload,
-                8,
-                (*header).obj_type,
-                flags & GC_FLAG_PINNED != 0
-                    || super::never_move::header_is_never_move(
-                        (*header).obj_type,
-                        (*header)._reserved,
-                    ),
-            )
-        } else {
-            crate::arena::arena_alloc_gc_survivor(payload, 8, (*header).obj_type)
+            || next_age >= self.heap.promotion_policy.for_type(obj_type)
+            || super::never_move::promotes_now(obj_type, reserved);
+        // R-COPY-BUMP (b): the copy's header is the source word with its flags
+        // and age patched, written once by `place_copy`.
+        let word = GcHeader {
+            obj_type,
+            gc_flags: GC_FLAG_ARENA
+                | flags & (GC_FLAG_SHAPE_SHARED | GC_FLAG_INTERNED | GC_FLAG_PINNED)
+                | if promote {
+                    GC_FLAG_TENURED
+                } else {
+                    GC_FLAG_HAS_SURVIVED
+                },
+            _reserved: reserved_with_copied_survival_age(
+                reserved,
+                if promote {
+                    GC_COPY_PROMOTION_SURVIVALS
+                } else {
+                    next_age
+                },
+            ),
+            size: (*header).size,
         };
-        std::ptr::copy_nonoverlapping(old_user, new_user, payload);
+        // The promotion's live page accounting rides on the allocation's
+        // deferred page registration (one page lookup per run, applied by the
+        // same flush).
+        let new_user = self.place_copy(promote, word, payload, || {
+            flags & GC_FLAG_PINNED != 0
+                || super::never_move::header_is_never_move(obj_type, reserved)
+        });
+        super::copy_place::copy_payload(old_user, new_user, payload);
 
         let new_header = header_from_user_ptr(new_user);
-        (*new_header)._reserved = reserved_with_copied_survival_age(
-            (*header)._reserved,
-            if promote {
-                GC_COPY_PROMOTION_SURVIVALS
-            } else {
-                next_age
-            },
-        );
-        layout_transfer(old_user, new_user);
-        let preserved = flags & (GC_FLAG_SHAPE_SHARED | GC_FLAG_INTERNED | GC_FLAG_PINNED);
-        (*new_header).gc_flags = GC_FLAG_ARENA
-            | preserved
-            | if promote {
-                GC_FLAG_TENURED
-            } else {
-                GC_FLAG_HAS_SURVIVED
-            };
+        // Only an array's element-shape proof is keyed by address; every other
+        // layout fact arrived with the header word. Every build takes this one
+        // gate, so the tests run the release path; test and debug builds check
+        // the funnel's precondition on the copies the gate skips.
+        if super::layout::layout_transfer_moves_a_record(obj_type, reserved) {
+            layout_transfer(old_user, new_user);
+        } else {
+            #[cfg(any(test, debug_assertions))]
+            super::layout::assert_no_record_to_move(old_user, new_user);
+        }
         crate::gc::mark_state::set_marked(new_header);
 
         set_forwarding_address(header, new_user);
         crate::gc::mark_state::clear_marked(header);
-        gc_type_after_payload_move((*header).obj_type, old_user as usize, new_user as usize);
+        // The move hook, for the types that have one (one bit of the type
+        // table), out of line.
+        #[cfg(test)]
+        let skip_hook = super::copy_place::sabotage::skips_move_hook();
+        #[cfg(not(test))]
+        let skip_hook = false;
+        if super::types::gc_type_has_move_hook(obj_type) && !skip_hook {
+            gc_type_after_payload_move(obj_type, old_user as usize, new_user as usize);
+        }
 
         // #10362: an object that provably yields no child slot is marked and
         // moved, but not QUEUED — the drain would build an iterator and find
