@@ -647,3 +647,6 @@ fn native_module_to_string_tag(module: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+#[cfg(test)]
+#[path = "to_string_tag_override_tests.rs"]
+mod override_tests;

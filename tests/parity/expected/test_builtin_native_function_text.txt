@@ -1,0 +1,59 @@
+function Uint8Array() { [native code] }
+function Float64Array() { [native code] }
+function Map() { [native code] }
+function Set() { [native code] }
+function WeakMap() { [native code] }
+function Array() { [native code] }
+function Object() { [native code] }
+function Function() { [native code] }
+function ArrayBuffer() { [native code] }
+function SharedArrayBuffer() { [native code] }
+function DataView() { [native code] }
+function Promise() { [native code] }
+function RegExp() { [native code] }
+function Date() { [native code] }
+function Error() { [native code] }
+function TypeError() { [native code] }
+function Symbol() { [native code] }
+function BigInt() { [native code] }
+function Proxy() { [native code] }
+function String() { [native code] }
+function Number() { [native code] }
+function Boolean() { [native code] }
+function push() { [native code] }
+function map() { [native code] }
+function toString() { [native code] }
+function max() { [native code] }
+function stringify() { [native code] }
+function parseInt() { [native code] }
+function slice() { [native code] }
+function get() { [native code] }
+function add() { [native code] }
+function from() { [native code] }
+function resolve() { [native code] }
+function keys() { [native code] }
+function isArray() { [native code] }
+function values() { [native code] }
+function entries() { [native code] }
+function [Symbol.split]() { [native code] }
+function [Symbol.toPrimitive]() { [native code] }
+function get size() { [native code] }
+function get byteLength() { [native code] }
+function set __proto__() { [native code] }
+function get [Symbol.toStringTag]() { [native code] }
+function () { [native code] } function () { [native code] } function () { [native code] }
+function Uint8Array() { [native code] }1
+function Map() { [native code] } function Array() { [native code] }
+log function () { [native code] } log
+error function () { [native code] } error
+warn function () { [native code] } warn
+info function () { [native code] } info
+debug function () { [native code] } debug
+dir function () { [native code] } dir
+table function () { [native code] } table
+time function () { [native code] } time
+group function () { [native code] } group
+assert function () { [native code] } assert
+function trimStart() { [native code] } function values() { [native code] }
+redefined function renamed() { [native code] } renamed
+deleted function () { [native code] } ""
