@@ -1,0 +1,1 @@
+- runtime tables (transition cache, intern table, read/store plan caches, read stub) commit their pages as they fill instead of up front (Freehand TUI idle RSS -1.4 MB) (#16479).
