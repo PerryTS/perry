@@ -1255,6 +1255,34 @@ pub fn longlived_end() -> usize {
     g + s0 + s1 + l
 }
 
+/// The global block index at which each arena after the general one starts.
+///
+/// FEVACMAC3, R-SNAPSHOT-INDEX: a sweep's `block_has_live` and block
+/// snapshots are indexed by these bases as they were when it took its
+/// snapshot (`arena_block_snapshots`), and every consumer of them names a
+/// block the same way. The arenas before the old one only grow, and a
+/// budgeted sweep spans mutator windows that grow them (an Eden block, a
+/// young-large extent, a survivor block), so bases read again after the walk
+/// name another block: old block `i` was judged by block `i + k`'s verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ArenaIndexBases {
+    pub(crate) survivor0: usize,
+    pub(crate) survivor1: usize,
+    pub(crate) old: usize,
+}
+
+pub(crate) fn arena_index_bases() -> ArenaIndexBases {
+    let g = ARENA.with(|arena| unsafe { (*arena.get()).blocks.len() });
+    let s0 = SURVIVOR_ARENA_0.with(|arena| unsafe { (*arena.get()).blocks.len() });
+    let s1 = SURVIVOR_ARENA_1.with(|arena| unsafe { (*arena.get()).blocks.len() });
+    let l = LONGLIVED_ARENA.with(|arena| unsafe { (*arena.get()).blocks.len() });
+    ArenaIndexBases {
+        survivor0: g,
+        survivor1: g + s0,
+        old: g + s0 + s1 + l,
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     /// Sabotage: list the dead cell of a dedicated large extent as a hole
@@ -1275,8 +1303,9 @@ fn large_extent_lists_holes() -> bool {
 /// invalidated dead ones (`obj_type == 0`), which the walkable-gated
 /// walkers above deliberately skip. Stepping is by `GcHeader::size`, which
 /// `invalidate_dead_old_arena_header` preserves exactly so holes remain
-/// traversable. `block_filter` receives GLOBAL block indices (same base as
-/// `arena_walk_objects_filtered`'s old-gen region).
+/// traversable. `block_filter` receives GLOBAL block indices, old block `i`
+/// as `old_block_start + i`: the caller's base, which for a sweep is its
+/// snapshot's (R-SNAPSHOT-INDEX, [`ArenaIndexBases`]).
 ///
 /// #11505: this is the old-gen free-list rebuild's walk, and it keeps
 /// `ArenaBlock::old_free_holes` in step with the list it rebuilds. The
@@ -1297,11 +1326,11 @@ fn large_extent_lists_holes() -> bool {
 /// pointer read back). A dead cell's extent is released whole by the block
 /// cleanup instead of being handed out piecewise.
 pub(crate) fn old_arena_walk_all_headers_listing_holes(
+    old_block_start: usize,
     mut block_filter: impl FnMut(usize) -> bool,
     mut callback: impl FnMut(*mut u8, usize, bool) -> bool,
 ) {
     use crate::gc::GcHeader;
-    let old_block_start = longlived_end();
     OLD_ARENA.with(|arena| {
         let arena = unsafe { &mut *arena.get() };
         for (i, block) in arena.blocks.iter_mut().enumerate() {

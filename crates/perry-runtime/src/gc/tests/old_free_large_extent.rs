@@ -44,7 +44,10 @@ fn holes_in_a_dead_large_extent() -> Vec<(usize, usize)> {
         // listed such a cell (FEVACMAC1, 4 and 8 MiB holes), so the walk
         // itself must refuse it whatever its caller selects.
         unsafe { super::super::oldgen::invalidate_dead_old_arena_header(header, total) };
-        super::super::old_free::old_free_rebuild_from_old_blocks(|_| true);
+        super::super::old_free::old_free_rebuild_from_old_blocks(
+            crate::arena::longlived_end(),
+            |_| true,
+        );
         old_free_listed_for_test()
     };
     let inside: Vec<_> = listed
