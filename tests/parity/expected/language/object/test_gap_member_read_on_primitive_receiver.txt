@@ -1,0 +1,17 @@
+number false false false undefined
+number false false false undefined
+number false false false undefined
+number false false false undefined
+string false false false undefined
+string false false false undefined
+boolean false false false undefined
+boolean false false false undefined
+bigint false false false undefined
+undefined false false false undefined
+object false false false undefined
+object false false false undefined
+object true true true x
+object false false false 1
+a:false/false/false
+b:true/true/true
+undefined undefined undefined undefined 7.0 true

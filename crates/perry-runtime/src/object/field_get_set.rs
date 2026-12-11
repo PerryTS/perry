@@ -277,6 +277,8 @@ mod map_set_receiver;
 mod map_set_receiver_tests;
 #[cfg(test)]
 mod primitive_value_read_tests;
+#[cfg(all(test, feature = "native-host-objects"))]
+mod primitive_host_read_tests;
 mod probe_dispatch;
 /// #9131: per-instance `[[Prototype]]` override lookup, split out of
 /// `get_field_by_name_tail.rs` for the 2000-line cap.

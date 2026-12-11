@@ -5,8 +5,11 @@ pub(crate) fn primitive_canonical_get(receiver: f64, key: f64, intrinsic: &str) 
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
     let key = scope.root_nanbox_f64(key);
+    // On a native host the current realm's wrapper prototype answers: under
+    // a host global the runtime realm is not populated, so its lazy family
+    // names no prototype.
     #[cfg(feature = "native-host-objects")]
-    if intrinsic == "String" {
+    {
         if let Some(prototype) =
             crate::object::global_this::host_string_intrinsics::primitive_prototype(
                 receiver.get_nanbox_f64(),
