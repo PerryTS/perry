@@ -1,6 +1,6 @@
 // Auto-generated from Perry's API manifest (#465). Do not edit by hand.
 // Source: perry-api-manifest::API_MANIFEST
-// Coverage: 1985 entries across 105 modules
+// Coverage: 2178 entries across 105 modules
 
 type PerryI8 = number & { readonly __perryI8?: never };
 type PerryI16 = number & { readonly __perryI16?: never };
@@ -2881,6 +2881,8 @@ declare module "perry/tui" {
 
 declare module "perry/ui" {
   /** stdlib */
+  export function AdBanner(...args: any[]): any;
+  /** stdlib */
   export function App(...args: any[]): any;
   /** stdlib */
   export function AttributedText(...args: any[]): any;
@@ -2891,9 +2893,19 @@ declare module "perry/ui" {
   /** stdlib */
   export function Button(...args: any[]): any;
   /** stdlib */
+  export function Calendar(...args: any[]): any;
+  /** stdlib */
   export function CameraView(...args: any[]): any;
   /** stdlib */
   export function Canvas(...args: any[]): any;
+  /** stdlib */
+  export function Chart(...args: any[]): any;
+  /** stdlib */
+  export function Combobox(...args: any[]): any;
+  /** stdlib */
+  export function DatePicker(...args: any[]): any;
+  /** stdlib */
+  export function Disclosure(...args: any[]): any;
   /** stdlib */
   export function Divider(...args: any[]): any;
   /** stdlib */
@@ -2911,15 +2923,25 @@ declare module "perry/ui" {
   /** stdlib */
   export function ImageSymbol(...args: any[]): any;
   /** stdlib */
+  export function Label(...args: any[]): any;
+  /** stdlib */
   export function LazyVStack(...args: any[]): any;
   /** stdlib */
+  export function Link(...args: any[]): any;
+  /** stdlib */
+  export function MapView(...args: any[]): any;
+  /** stdlib */
   export function NavStack(...args: any[]): any;
+  /** stdlib */
+  export function PdfView(...args: any[]): any;
   /** stdlib */
   export function Picker(...args: any[]): any;
   /** stdlib */
   export function ProgressView(...args: any[]): any;
   /** stdlib */
   export function RadioGroup(...args: any[]): any;
+  /** stdlib */
+  export function RichTextEditor(...args: any[]): any;
   /** stdlib */
   export function ScrollView(...args: any[]): any;
   /** stdlib */
@@ -2946,6 +2968,10 @@ declare module "perry/ui" {
   export function TextField(...args: any[]): any;
   /** stdlib */
   export function Toggle(...args: any[]): any;
+  /** stdlib */
+  export function TreeNode(...args: any[]): any;
+  /** stdlib */
+  export function TreeView(...args: any[]): any;
   /** stdlib */
   export function VStack(...args: any[]): any;
   /** stdlib */
@@ -2993,6 +3019,26 @@ declare module "perry/ui" {
   /** stdlib */
   export function bottomNavSetUnselectedTintColor(...args: any[]): any;
   /** stdlib */
+  export function buttonSetBordered(...args: any[]): any;
+  /** stdlib */
+  export function buttonSetContentTintColor(...args: any[]): any;
+  /** stdlib */
+  export function buttonSetDynamicContentTintColor(...args: any[]): any;
+  /** stdlib */
+  export function buttonSetFontFamily(...args: any[]): any;
+  /** stdlib */
+  export function buttonSetImage(...args: any[]): any;
+  /** stdlib */
+  export function buttonSetImagePosition(...args: any[]): any;
+  /** stdlib */
+  export function buttonSetTextColor(...args: any[]): any;
+  /** stdlib */
+  export function buttonSetTitle(...args: any[]): any;
+  /** stdlib */
+  export function calendarGetSelectedDate(...args: any[]): any;
+  /** stdlib */
+  export function calendarSetDate(...args: any[]): any;
+  /** stdlib */
   export function cameraFreeze(...args: any[]): any;
   /** stdlib */
   export function cameraRegisterFrameCallback(...args: any[]): any;
@@ -3009,11 +3055,39 @@ declare module "perry/ui" {
   /** stdlib */
   export function cameraUnregisterFrameCallback(...args: any[]): any;
   /** stdlib */
+  export function chartAddDataPoint(...args: any[]): any;
+  /** stdlib */
+  export function chartClearData(...args: any[]): any;
+  /** stdlib */
+  export function chartReload(...args: any[]): any;
+  /** stdlib */
+  export function chartSetTitle(...args: any[]): any;
+  /** stdlib */
   export function clipboardRead(...args: any[]): any;
   /** stdlib */
   export function clipboardWrite(...args: any[]): any;
   /** stdlib */
+  export function comboboxAddItem(...args: any[]): any;
+  /** stdlib */
+  export function comboboxGetValue(...args: any[]): any;
+  /** stdlib */
+  export function comboboxSetValue(...args: any[]): any;
+  /** stdlib */
+  export function commandPaletteClear(...args: any[]): any;
+  /** stdlib */
+  export function commandPaletteHide(...args: any[]): any;
+  /** stdlib */
+  export function commandPaletteRegister(...args: any[]): any;
+  /** stdlib */
+  export function commandPaletteShow(...args: any[]): any;
+  /** stdlib */
+  export function commandPaletteUnregister(...args: any[]): any;
+  /** stdlib */
   export function currentModifiers(...args: any[]): any;
+  /** stdlib */
+  export function datePickerGetSelectedDate(...args: any[]): any;
+  /** stdlib */
+  export function datePickerSetDate(...args: any[]): any;
   /** stdlib */
   export function embedNSView(...args: any[]): any;
   /** stdlib */
@@ -3027,15 +3101,31 @@ declare module "perry/ui" {
   /** stdlib */
   export function imageGallerySetIndex(...args: any[]): any;
   /** stdlib */
+  export function imageSetSize(...args: any[]): any;
+  /** stdlib */
+  export function imageSetTint(...args: any[]): any;
+  /** stdlib */
   export function isKeyDown(...args: any[]): any;
   /** stdlib */
   export function lazyvstackEndRefreshing(...args: any[]): any;
   /** stdlib */
   export function lazyvstackSetRefreshControl(...args: any[]): any;
   /** stdlib */
+  export function lazyvstackSetRowHeight(...args: any[]): any;
+  /** stdlib */
   export function lazyvstackSetScrollEndCallback(...args: any[]): any;
   /** stdlib */
+  export function lazyvstackUpdate(...args: any[]): any;
+  /** stdlib */
   export function loadImage(...args: any[]): any;
+  /** stdlib */
+  export function mapViewAddPin(...args: any[]): any;
+  /** stdlib */
+  export function mapViewClearPins(...args: any[]): any;
+  /** stdlib */
+  export function mapViewSetMapType(...args: any[]): any;
+  /** stdlib */
+  export function mapViewSetRegion(...args: any[]): any;
   /** stdlib */
   export function menuAddItem(...args: any[]): any;
   /** stdlib */
@@ -3057,6 +3147,10 @@ declare module "perry/ui" {
   /** stdlib */
   export function menuCreate(...args: any[]): any;
   /** stdlib */
+  export function navstackPop(...args: any[]): any;
+  /** stdlib */
+  export function navstackPush(...args: any[]): any;
+  /** stdlib */
   export function onActivate(...args: any[]): any;
   /** stdlib */
   export function onAppKeyDown(...args: any[]): any;
@@ -3073,9 +3167,29 @@ declare module "perry/ui" {
   /** stdlib */
   export function openFileDialog(...args: any[]): any;
   /** stdlib */
+  export function openFileDialogData(...args: any[]): any;
+  /** stdlib */
   export function openFolderDialog(...args: any[]): any;
   /** stdlib */
+  export function pdfViewGetCurrentPage(...args: any[]): any;
+  /** stdlib */
+  export function pdfViewGetPageCount(...args: any[]): any;
+  /** stdlib */
+  export function pdfViewGoToPage(...args: any[]): any;
+  /** stdlib */
+  export function pdfViewLoadFile(...args: any[]): any;
+  /** stdlib */
+  export function pdfViewSetScale(...args: any[]): any;
+  /** stdlib */
+  export function pickerAddItem(...args: any[]): any;
+  /** stdlib */
+  export function pickerGetSelected(...args: any[]): any;
+  /** stdlib */
+  export function pickerSetSelected(...args: any[]): any;
+  /** stdlib */
   export function pollOpenFile(...args: any[]): any;
+  /** stdlib */
+  export function progressviewSetValue(...args: any[]): any;
   /** stdlib */
   export function radioGroupAddItem(...args: any[]): any;
   /** stdlib */
@@ -3085,11 +3199,59 @@ declare module "perry/ui" {
   /** stdlib */
   export function registerGlobalHotkey(...args: any[]): any;
   /** stdlib */
+  export function richTextGetHtml(...args: any[]): any;
+  /** stdlib */
+  export function richTextGetString(...args: any[]): any;
+  /** stdlib */
+  export function richTextSetHtml(...args: any[]): any;
+  /** stdlib */
+  export function richTextSetString(...args: any[]): any;
+  /** stdlib */
+  export function richTextToggleBold(...args: any[]): any;
+  /** stdlib */
+  export function richTextToggleItalic(...args: any[]): any;
+  /** stdlib */
+  export function richTextToggleUnderline(...args: any[]): any;
+  /** stdlib */
+  export function routerCurrentPath(...args: any[]): any;
+  /** stdlib */
+  export function routerNavigate(...args: any[]): any;
+  /** stdlib */
+  export function routerOnChange(...args: any[]): any;
+  /** stdlib */
   export function saveFileDialog(...args: any[]): any;
+  /** stdlib */
+  export function scrollViewEndRefreshing(...args: any[]): any;
+  /** stdlib */
+  export function scrollViewGetOffset(...args: any[]): any;
+  /** stdlib */
+  export function scrollViewScrollTo(...args: any[]): any;
+  /** stdlib */
+  export function scrollViewSetChild(...args: any[]): any;
+  /** stdlib */
+  export function scrollViewSetOffset(...args: any[]): any;
+  /** stdlib */
+  export function scrollViewSetRefreshControl(...args: any[]): any;
   /** stdlib */
   export function scrollViewSetScrollEndCallback(...args: any[]): any;
   /** stdlib */
+  export function scrollviewEndRefreshing(...args: any[]): any;
+  /** stdlib */
+  export function scrollviewGetOffset(...args: any[]): any;
+  /** stdlib */
+  export function scrollviewScrollTo(...args: any[]): any;
+  /** stdlib */
+  export function scrollviewSetChild(...args: any[]): any;
+  /** stdlib */
+  export function scrollviewSetOffset(...args: any[]): any;
+  /** stdlib */
+  export function scrollviewSetRefreshControl(...args: any[]): any;
+  /** stdlib */
   export function scrollviewSetScrollEndCallback(...args: any[]): any;
+  /** stdlib */
+  export function setCornerRadius(...args: any[]): any;
+  /** stdlib */
+  export function setPadding(...args: any[]): any;
   /** stdlib */
   export function setText(...args: any[]): any;
   /** stdlib */
@@ -3100,6 +3262,122 @@ declare module "perry/ui" {
   export function sheetPresent(...args: any[]): any;
   /** stdlib */
   export function showToast(...args: any[]): any;
+  /** stdlib */
+  export function splitViewAddChild(...args: any[]): any;
+  /** stdlib */
+  export function stackSetAlignment(...args: any[]): any;
+  /** stdlib */
+  export function stackSetDetachesHidden(...args: any[]): any;
+  /** stdlib */
+  export function stackSetDistribution(...args: any[]): any;
+  /** stdlib */
+  export function stateBindSlider(...args: any[]): any;
+  /** stdlib */
+  export function stateBindTextNumeric(...args: any[]): any;
+  /** stdlib */
+  export function stateBindTextfield(...args: any[]): any;
+  /** stdlib */
+  export function stateBindToggle(...args: any[]): any;
+  /** stdlib */
+  export function stateBindVisibility(...args: any[]): any;
+  /** stdlib */
+  export function stateCreate(...args: any[]): any;
+  /** stdlib */
+  export function stateGet(...args: any[]): any;
+  /** stdlib */
+  export function stateOnChange(...args: any[]): any;
+  /** stdlib */
+  export function stateSet(...args: any[]): any;
+  /** stdlib */
+  export function tabbarAddTab(...args: any[]): any;
+  /** stdlib */
+  export function tabbarSetSelected(...args: any[]): any;
+  /** stdlib */
+  export function tableGetFilterText(...args: any[]): any;
+  /** stdlib */
+  export function tableGetSelectedRow(...args: any[]): any;
+  /** stdlib */
+  export function tableGetSelectedRowAt(...args: any[]): any;
+  /** stdlib */
+  export function tableGetSelectedRowsCount(...args: any[]): any;
+  /** stdlib */
+  export function tableSetAllowsMultipleSelection(...args: any[]): any;
+  /** stdlib */
+  export function tableSetColumnHeader(...args: any[]): any;
+  /** stdlib */
+  export function tableSetColumnWidth(...args: any[]): any;
+  /** stdlib */
+  export function tableSetFilterText(...args: any[]): any;
+  /** stdlib */
+  export function tableSetOnRowSelect(...args: any[]): any;
+  /** stdlib */
+  export function tableSetOnSortChange(...args: any[]): any;
+  /** stdlib */
+  export function tableUpdateRowCount(...args: any[]): any;
+  /** stdlib */
+  export function textSetColor(...args: any[]): any;
+  /** stdlib */
+  export function textSetDecoration(...args: any[]): any;
+  /** stdlib */
+  export function textSetDynamicColor(...args: any[]): any;
+  /** stdlib */
+  export function textSetFontFamily(...args: any[]): any;
+  /** stdlib */
+  export function textSetFontSize(...args: any[]): any;
+  /** stdlib */
+  export function textSetFontWeight(...args: any[]): any;
+  /** stdlib */
+  export function textSetLetterSpacing(...args: any[]): any;
+  /** stdlib */
+  export function textSetLineHeight(...args: any[]): any;
+  /** stdlib */
+  export function textSetNumberOfLines(...args: any[]): any;
+  /** stdlib */
+  export function textSetSelectable(...args: any[]): any;
+  /** stdlib */
+  export function textSetString(...args: any[]): any;
+  /** stdlib */
+  export function textSetTextAlignment(...args: any[]): any;
+  /** stdlib */
+  export function textSetTruncationMode(...args: any[]): any;
+  /** stdlib */
+  export function textSetWraps(...args: any[]): any;
+  /** stdlib */
+  export function textareaGetString(...args: any[]): any;
+  /** stdlib */
+  export function textareaSetString(...args: any[]): any;
+  /** stdlib */
+  export function textfieldBlurAll(...args: any[]): any;
+  /** stdlib */
+  export function textfieldFocus(...args: any[]): any;
+  /** stdlib */
+  export function textfieldGetSelectionEnd(...args: any[]): any;
+  /** stdlib */
+  export function textfieldGetSelectionStart(...args: any[]): any;
+  /** stdlib */
+  export function textfieldGetString(...args: any[]): any;
+  /** stdlib */
+  export function textfieldSetBackgroundColor(...args: any[]): any;
+  /** stdlib */
+  export function textfieldSetBorderless(...args: any[]): any;
+  /** stdlib */
+  export function textfieldSetFontSize(...args: any[]): any;
+  /** stdlib */
+  export function textfieldSetInputType(...args: any[]): any;
+  /** stdlib */
+  export function textfieldSetNextKeyView(...args: any[]): any;
+  /** stdlib */
+  export function textfieldSetOnFocus(...args: any[]): any;
+  /** stdlib */
+  export function textfieldSetOnSubmit(...args: any[]): any;
+  /** stdlib */
+  export function textfieldSetSelectionRange(...args: any[]): any;
+  /** stdlib */
+  export function textfieldSetString(...args: any[]): any;
+  /** stdlib */
+  export function textfieldSetTextColor(...args: any[]): any;
+  /** stdlib */
+  export function toggleSetState(...args: any[]): any;
   /** stdlib */
   export function toolbarAddItem(...args: any[]): any;
   /** stdlib */
@@ -3119,9 +3397,19 @@ declare module "perry/ui" {
   /** stdlib */
   export function traySetTooltip(...args: any[]): any;
   /** stdlib */
+  export function treeNodeAddChild(...args: any[]): any;
+  /** stdlib */
+  export function treeViewCollapseAll(...args: any[]): any;
+  /** stdlib */
+  export function treeViewExpandAll(...args: any[]): any;
+  /** stdlib */
+  export function treeViewGetSelectedId(...args: any[]): any;
+  /** stdlib */
   export function webviewCanGoBack(...args: any[]): any;
   /** stdlib */
   export function webviewClearCookies(...args: any[]): any;
+  /** stdlib */
+  export function webviewCreate(...args: any[]): any;
   /** stdlib */
   export function webviewEvaluateJs(...args: any[]): any;
   /** stdlib */
@@ -3133,11 +3421,105 @@ declare module "perry/ui" {
   /** stdlib */
   export function webviewReload(...args: any[]): any;
   /** stdlib */
+  export function webviewSetAllowedDomains(...args: any[]): any;
+  /** stdlib */
+  export function webviewSetEphemeral(...args: any[]): any;
+  /** stdlib */
+  export function webviewSetOnError(...args: any[]): any;
+  /** stdlib */
+  export function webviewSetOnLoaded(...args: any[]): any;
+  /** stdlib */
+  export function webviewSetOnShouldNavigate(...args: any[]): any;
+  /** stdlib */
+  export function webviewSetUserAgent(...args: any[]): any;
+  /** stdlib */
   export function wheelPickerAddItem(...args: any[]): any;
   /** stdlib */
   export function wheelPickerGetSelected(...args: any[]): any;
   /** stdlib */
   export function wheelPickerSetSelected(...args: any[]): any;
+  /** stdlib */
+  export function widgetAddChild(...args: any[]): any;
+  /** stdlib */
+  export function widgetAddChildAt(...args: any[]): any;
+  /** stdlib */
+  export function widgetAddOverlay(...args: any[]): any;
+  /** stdlib */
+  export function widgetAnimateOpacity(...args: any[]): any;
+  /** stdlib */
+  export function widgetAnimatePosition(...args: any[]): any;
+  /** stdlib */
+  export function widgetClearChildren(...args: any[]): any;
+  /** stdlib */
+  export function widgetMatchParentHeight(...args: any[]): any;
+  /** stdlib */
+  export function widgetMatchParentWidth(...args: any[]): any;
+  /** stdlib */
+  export function widgetOnDrop(...args: any[]): any;
+  /** stdlib */
+  export function widgetRemoveChild(...args: any[]): any;
+  /** stdlib */
+  export function widgetReorderChild(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetAccessibilityLabel(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetBackgroundColor(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetBackgroundGradient(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetBorderColor(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetBorderWidth(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetContextMenu(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetControlSize(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetDragFile(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetDragText(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetDragUrl(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetDynamicBackgroundColor(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetDynamicBorderColor(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetEdgeInsets(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetEnabled(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetHeight(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetHidden(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetHugging(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetMaxWidth(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetOnClick(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetOnDoubleClick(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetOnHover(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetOnMouseDown(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetOnMouseMove(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetOnMouseUp(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetOpacity(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetOverlayFrame(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetRichTooltip(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetShadow(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetTooltip(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetWidth(...args: any[]): any;
 }
 
 declare module "perry/updater" {
