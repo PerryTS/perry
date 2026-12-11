@@ -260,7 +260,7 @@ pub(crate) fn is_numeric_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         // #7700: a `Uint8ArrayGet` is a BYTE read only when its key is numeric.
         // This is the very test `arrays_finds::lower_uint8array_get_i32` applies
         // to choose between the byte accessor and
-        // `js_object_get_index_polymorphic`, so the two cannot disagree about
+        // `js_typed_array_index_get_dynamic`, so the two cannot disagree about
         // whether `u8[Symbol.iterator]` is a number — which matters wherever a
         // `true` here means "a raw double": `fcmp`-based truthiness, `fadd`
         // operands, the non-BigInt bitwise fast path.

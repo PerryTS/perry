@@ -389,7 +389,13 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
         if key_jsval.is_string() || key_jsval.is_short_string() {
             let key_ptr = js_get_string_pointer_unified(index) as *const crate::StringHeader;
             if !key_ptr.is_null() {
-                if let Some(canon) = unsafe { canonical_buffer_index(key_ptr) } {
+                // An ArrayBuffer / SharedArrayBuffer / DataView has no
+                // integer-indexed elements (#8149): its `"0"` is an ordinary
+                // key like any other, so only a byte view reads the byte.
+                let indexed = !crate::buffer::is_non_indexed_buffer_view(raw_ptr);
+                if let Some(canon) =
+                    unsafe { canonical_buffer_index(key_ptr) }.filter(|_| indexed)
+                {
                     let len = unsafe { crate::buffer::store::raw_length(buf as usize) };
                     if canon >= len {
                         return f64::from_bits(TAG_UNDEFINED);

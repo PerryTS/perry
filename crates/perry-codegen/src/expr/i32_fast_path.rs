@@ -1286,7 +1286,7 @@ fn try_lower_expr_native_i32_structural(ctx: &mut FnCtx<'_>, e: &Expr) -> Result
 
 /// Bridge an indexed-get helper's `LoweredValue` into a guaranteed-i32 SSA
 /// value. `lower_uint8array_get_i32`'s unproven-key escape (the mysql2
-/// MockBuffer probe fix in `arrays_finds.rs`) returns the polymorphic
+/// MockBuffer probe fix in `arrays_finds.rs`) returns the keyed
 /// property read as a boxed JS VALUE (`F64` rep). The i32-context callers
 /// here used to grab `.value` blindly and label that double register `i32`,
 /// emitting malformed IR — `error: '%rN' defined with type 'double' but
