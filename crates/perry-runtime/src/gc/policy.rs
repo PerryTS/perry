@@ -754,6 +754,23 @@ pub(super) fn gc_check_trigger_inlined() {
     gc_check_trigger_evaluate();
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Sabotage for the in-cycle minor's fixture: an allocation made by the
+    /// collector may step the open full, unless a budgeted step is running.
+    pub(in crate::gc) static ASSIST_IN_COLLECTOR_SABOTAGED: Cell<bool> =
+        const { Cell::new(false) };
+}
+
+#[inline(always)]
+fn assist_in_collector_sabotaged() -> bool {
+    #[cfg(test)]
+    return ASSIST_IN_COLLECTOR_SABOTAGED.with(Cell::get)
+        && !GC_BUDGETED_STEP_ACTIVE.with(Cell::get);
+    #[cfg(not(test))]
+    false
+}
+
 /// Whether an allocation point may collect now (the guards every allocation
 /// collection point answers first).
 fn allocation_point_may_collect() -> bool {
@@ -761,7 +778,15 @@ fn allocation_point_may_collect() -> bool {
     if super::host_active() {
         return false;
     }
-    if GC_BUDGETED_STEP_ACTIVE.with(Cell::get) {
+    // R-MINOR-IN-CYCLE: a collector allocates too (a promoted copy refills an
+    // old block, a survivor copy a to-space block) and never collects from
+    // there. `GC_FLAG_IN_ALLOC` cannot say so while a cycle is open: a budgeted
+    // minor holds it across its mutator windows, where an assist is owed. A
+    // copying minor beside an open full that assisted from its own refill ran
+    // the full's slices over a half-evacuated heap; the slice that ended the
+    // full dropped the young marks the minor had set, and the minor then freed
+    // live young-large containers.
+    if allocation_pacing_collector_active() && !assist_in_collector_sabotaged() {
         return false;
     }
     // Issue #62: single TLS access covers both `in_alloc` and `suppressed`.
