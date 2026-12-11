@@ -274,7 +274,7 @@ unsafe fn seal_family_prototype(family: BuiltinProto, proto: usize) {
         crate::gc_object_type_pat!() => {
             trace_seal(family, (*(proto as *const ObjectHeader)).parent_class_id);
             seal_object(proto as *mut ObjectHeader, family);
-            crate::agent_ptrs::publish_intrinsic_proto(family as usize, proto as *const ObjectHeader);
+            publish_realm_prototype(family, proto as *const ObjectHeader);
         }
         // `Array.prototype` is an Array exotic: its named members live
         // in its property bag, an ordinary object. Materialise the bag
@@ -294,11 +294,26 @@ unsafe fn seal_family_prototype(family: BuiltinProto, proto: usize) {
             seal_object(bag, family);
             if !bag.is_null() {
                 trace_seal(family, (*bag).parent_class_id);
-                crate::agent_ptrs::publish_intrinsic_proto(family as usize, bag);
+                publish_realm_prototype(family, bag);
             }
         }
         _ => {}
     }
+}
+
+/// Publish the runtime realm's sealed prototype of `family` in the family's
+/// agent slot, unless a host realm owns the slots
+/// ([`super::builtin_proto_host::host_realm_owns_slots`]): its published
+/// prototype, or the patched stand-in once withdrawn, stays until that realm
+/// ends. A lazy family born after the host published (or withdrew) is sealed
+/// all the same; only the slot is the host realm's.
+#[inline]
+fn publish_realm_prototype(family: BuiltinProto, obj: *const ObjectHeader) {
+    #[cfg(feature = "native-host-objects")]
+    if super::builtin_proto_host::host_realm_owns_slots() {
+        return;
+    }
+    crate::agent_ptrs::publish_intrinsic_proto(family as usize, obj);
 }
 
 /// Seal a host family's prototype (`Buffer.prototype`) when the member install
