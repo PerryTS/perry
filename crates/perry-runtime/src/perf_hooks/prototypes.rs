@@ -282,6 +282,7 @@ pub(crate) unsafe fn attach_perf_hooks_constructor(
     // `EventTarget.prototype`, born here with it (its first observation)
     // rather than at realm setup.
     if class_name == "Performance" {
+        // proto is held raw across this call, which can birth EventTarget.prototype: sound only because _no_move (GcSuppressScope) spans the whole function.
         let target_proto = crate::object::builtin_prototype_value("EventTarget");
         if crate::value::JSValue::from_bits(target_proto.to_bits()).is_pointer() {
             crate::object::prototype_chain::object_set_static_prototype(
