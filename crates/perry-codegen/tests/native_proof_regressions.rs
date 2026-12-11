@@ -1436,7 +1436,7 @@ fn ssa_defs(ir: &str) -> std::collections::HashMap<&str, &str> {
 /// The block an edge to `label` reaches past a call-site stack check. The
 /// stack guard (`expr::stack_guard`, 36a74ffa6a) retargets every edge into a
 /// calling block to a `stack_guard.call.*` check whose overflow arm calls
-/// `js_stack_overflow` and rejoins, so the check has exactly one successor
+/// `js_stack_overflow` and ends in `unreachable`, so the check has exactly one successor
 /// outside itself: the original target. A label that is no check is itself.
 fn through_stack_check(fn_ir: &str, label: &str) -> String {
     if !label.starts_with("stack_guard.call.") {

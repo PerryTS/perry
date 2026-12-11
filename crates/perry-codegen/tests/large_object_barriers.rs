@@ -477,7 +477,8 @@ fn apush_region_from_inbounds(ir: &str) -> ApushRegion {
     // A call-site stack check (`expr::stack_guard`, 36a74ffa6a) may sit on an
     // edge into a calling block of the push (the bookkeeping block calls the
     // layout note): every edge into that block enters `stack_guard.call.*`
-    // first, and the check rejoins it. The walk passes through those blocks
+    // first, and the check falls through into it (its overflow arm ends in
+    // `unreachable`). The walk passes through those blocks
     // (they hold no marker) so the push's own blocks behind them stay in the
     // region.
     let mut order: Vec<String> = Vec::new();
