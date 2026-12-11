@@ -213,6 +213,12 @@ pub(super) fn sources_resolve(package_dir: &Path) -> bool {
         let Ok(text) = fs::read_to_string(&file) else {
             continue;
         };
+        // `import.meta.env` is a bundler define: the published build replaced
+        // it (`@better-auth/core`'s `BETTER_AUTH_VERSION`), and Node, which
+        // provides no `import.meta.env`, runs that JavaScript; so does Perry.
+        if reads_import_meta_env(&text) {
+            return false;
+        }
         for specifier in value_import_specifiers(&text) {
             if is_relative_specifier(&specifier) {
                 match resolve_relative_import_path(&specifier, &file) {
@@ -259,6 +265,20 @@ pub(super) fn sources_resolve(package_dir: &Path) -> bool {
         }
     }
     true
+}
+
+/// True when a module's code (not its comments or strings) reads
+/// `import.meta.env`.
+pub(super) fn reads_import_meta_env(text: &str) -> bool {
+    static ENV: OnceLock<Option<perry_perex::tooling::Regex>> = OnceLock::new();
+    let env = ENV.get_or_init(|| {
+        perry_perex::tooling::Regex::new(r"\bimport\s*\.\s*meta\s*(?:\?\.|\.)\s*env\b").ok()
+    });
+    env.as_ref().is_some_and(|re| {
+        re.is_match(&super::super::cjs_wrap::detect::strip_comments_and_strings(
+            text,
+        ))
+    })
 }
 
 /// The specifiers of a module's value imports and re-exports (`import ..

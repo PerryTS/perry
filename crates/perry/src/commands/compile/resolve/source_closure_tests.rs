@@ -115,3 +115,41 @@ fn other_bindings_of_a_package_with_a_const_enum_keep_the_sources() {
     );
     assert_eq!(resolve_package_source_entry(&dir, None), Some(source));
 }
+
+/// #15179: a source reading `import.meta.env` names a define the package's
+/// bundler replaced in its published JavaScript (`@better-auth/core`'s
+/// `BETTER_AUTH_VERSION`). Node runs that JavaScript; Perry keeps it there too,
+/// also when the read sits in a source reached by a relative import.
+#[test]
+fn a_bundler_define_keeps_the_package_on_its_javascript() {
+    let root = tempfile::tempdir().unwrap();
+    let (dir, _) = package(
+        root.path(),
+        "versioned",
+        "export const version = import.meta.env.PACKAGE_VERSION;\n",
+    );
+    assert_eq!(resolve_package_source_entry(&dir, None), None);
+
+    let (dir, _) = package(
+        root.path(),
+        "versioned-deep",
+        "export { u as version } from './util.js';\n",
+    );
+    fs::write(
+        dir.join("src/util.ts"),
+        "export const u = import.meta\n  .env?.BUILD_VERSION;\n",
+    )
+    .unwrap();
+    assert_eq!(resolve_package_source_entry(&dir, None), None);
+}
+
+#[test]
+fn import_meta_env_in_a_comment_or_string_keeps_the_sources() {
+    let root = tempfile::tempdir().unwrap();
+    let (dir, source) = package(
+        root.path(),
+        "mentions-env",
+        "// the build replaces import.meta.env.X\nexport const x = ['import.meta.env', import.meta.url];\n",
+    );
+    assert_eq!(resolve_package_source_entry(&dir, None), Some(source));
+}
