@@ -64,13 +64,47 @@ fn stack_bounds() -> Option<(usize, usize)> {
     None
 }
 
-/// Publish this thread's stack limit. Idempotent; a thread whose bounds are
-/// unknown keeps the null slot and is never checked.
+thread_local! {
+    /// The exclusive top of this thread's native stack, published with the
+    /// limit; 0 while unknown. See [`on_live_native_stack`].
+    static STACK_TOP: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Is `addr` inside a live frame of the calling thread's native stack: at or
+/// above the caller's own frame and below the stack's top?
+///
+/// The collector asks this of a precise root outside every arena region
+/// (`gc::root_words::admit_precise_root_addr`): a frame-born closure (FRAMECL)
+/// has the heap birth's image with the arena flag clear, which its header
+/// alone cannot tell from a malloc cell. Its frame is a caller of the
+/// collection, so it lies in this range; a heap cell never does. A thread
+/// whose top is unknown answers false.
+#[inline]
+pub(crate) fn on_live_native_stack(addr: usize) -> bool {
+    let here = std::ptr::addr_of!(addr) as usize;
+    addr >= here && addr < STACK_TOP.with(Cell::get)
+}
+
+/// Exclusive top of the stack `bounds` describes. Windows has no stack
+/// overflow limit (`stack_bounds` is `None` there), but its frames still
+/// need [`on_live_native_stack`]: its top is the TEB's stack base.
+fn stack_top_of(bounds: Option<(usize, usize)>) -> usize {
+    #[cfg(target_os = "windows")]
+    if bounds.is_none() {
+        return crate::gc::get_stack_bottom();
+    }
+    bounds.map_or(0, |(low, size)| low.saturating_add(size))
+}
+
+/// Publish this thread's stack limit and stack top. Idempotent; a thread
+/// whose bounds are unknown keeps the null slot and is never checked.
 pub(crate) fn publish_stack_limit() {
     if LIMITS.with(|l| l.get()).0 != 0 {
         return;
     }
-    let Some((low, size)) = stack_bounds() else {
+    let bounds = stack_bounds();
+    STACK_TOP.with(|top| top.set(stack_top_of(bounds)));
+    let Some((low, size)) = bounds else {
         return;
     };
     let limit = low + reserve(size);

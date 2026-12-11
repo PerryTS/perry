@@ -43,6 +43,7 @@ mod evacuation;
 mod fetch_handle_trace;
 mod filehandle_owner_fd;
 mod forwarded_stub_membership;
+mod frame_closure_root;
 mod forwarding_target_validation;
 mod forwarding_verification;
 mod fromspace_protect;
