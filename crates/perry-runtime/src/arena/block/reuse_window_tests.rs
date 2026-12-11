@@ -339,6 +339,63 @@ fn idle_apple_block_reactivates_when_it_becomes_current() {
     });
 }
 
+#[cfg(target_vendor = "apple")]
+#[test]
+fn eden_scan_leaves_a_discarded_block_that_refuses_the_request_discarded() {
+    crate::arena::tests::run_with_fresh_arenas(|| unsafe {
+        let size = BLOCK_SIZE;
+        let kind = super::super::region::Kind::NurseryBlock;
+        let block = |offset: usize| ArenaBlock {
+            data: super::super::region::map(kind, size),
+            extent_kind: kind,
+            size,
+            bump_end: crate::arena::bump_end_for(size),
+            offset,
+            object_starts: new_object_start_bitmap(size),
+            dead_cycles: 0,
+            old_free_holes: false,
+            pinned_summary: false,
+            idle_pages_discarded: false,
+        };
+        let full = block(size);
+        let mut idle = block(0);
+        std::ptr::write_bytes(idle.data, 0xa5, idle.size);
+        assert_eq!(
+            discard_empty_block_pages(&idle),
+            idle.size + super::super::region::META
+        );
+        idle.idle_pages_discarded = true;
+        let idle_data = idle.data;
+        let mut arena = nursery_arena(vec![full, idle], HeapSpace::NurseryEden);
+        assert!(
+            super::super::region::apple_tests::info_for(idle_data).pages_reusable > 0,
+            "live subject: idle arena pages"
+        );
+
+        // Larger than the block, so neither the bump nor the whole-extent
+        // cell takes it: the scan passes the block without reactivating it.
+        assert_eq!(arena.try_alloc_after_gc(size + 64, 8), None);
+        assert_eq!(arena.current, 0);
+        assert!(arena.blocks[1].idle_pages_discarded);
+        assert!(super::super::region::apple_tests::info_for(idle_data).pages_reusable > 0);
+
+        // A request it takes reactivates it before the cycle-entry note.
+        assert_eq!(arena.try_alloc_after_gc(16, 8), Some(idle_data));
+        assert_eq!(arena.current, 1);
+        assert!(!arena.blocks[1].idle_pages_discarded);
+        assert_eq!(
+            super::super::region::apple_tests::info_for(idle_data).pages_reusable,
+            0
+        );
+
+        for block in &mut arena.blocks {
+            dealloc_for_test(block.data, block.size);
+            block.data = std::ptr::null_mut();
+            block.size = 0;
+        }
+    });
+}
+
 #[test]
 fn retiring_a_discarded_block_clears_idle_pages_discarded_before_set_current() {
     crate::arena::tests::run_with_fresh_arenas(|| unsafe {
