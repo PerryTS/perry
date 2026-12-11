@@ -39,7 +39,9 @@ mod spooled_body;
 /// A size-based decision made after worker-local operands acquire their
 /// serial spellings. Symbol digit counts are part of the existing IR budget.
 /// `closed_target` decides `closed_target_preinline` instead of the
-/// pre-statepoint admission.
+/// pre-statepoint admission. A `SelfBody` admission is a guarded body under
+/// `preinline_growth`; an `OtherBody` one is a wrapper and is not, exactly as
+/// the serial path marks them.
 pub(crate) enum PreinlineAfterNaming {
     SelfBody {
         statements: usize,
@@ -2152,6 +2154,7 @@ impl LlFunction {
         let Some(decision) = self.preinline_after_naming.take() else {
             return;
         };
+        let guarded = matches!(decision, SelfBody { .. });
         let (size, statements, closed_target) = match decision {
             SelfBody {
                 statements,
@@ -2175,7 +2178,7 @@ impl LlFunction {
             self.closed_target_preinline = admits;
         } else if admits {
             self.pre_statepoint_inline = true;
-            self.guarded_preinline = true;
+            self.guarded_preinline = guarded;
         }
     }
 }

@@ -444,3 +444,28 @@ fn callable_workers_preserve_closed_target_admission() {
         );
     }
 }
+
+/// A deferred admission resolves to the flags the serial path sets at the same
+/// site. A body admitted for itself is a guarded body and stays under the
+/// physical-site growth bound (`preinline_growth`). A wrapper sized by the
+/// body it enters is not, and the serial path never marks it guarded. A worker
+/// that marks it anyway exposes it to that bound, and the bound then removes
+/// an admission the serial compile keeps (#12693).
+#[test]
+fn deferred_preinline_marks_guarded_bodies_as_the_serial_path_does() {
+    use crate::types::DOUBLE;
+    let small = |_: &str| Some(64);
+    let mut wrapper = crate::function::LlFunction::new("wrapper", DOUBLE, vec![]);
+    wrapper.defer_body_preinline(1, "wrapper$idx".into());
+    wrapper.resolve_callable_preinline(small);
+    assert!(wrapper.pre_statepoint_inline);
+    assert!(
+        !wrapper.guarded_preinline,
+        "a wrapper is not a guarded body"
+    );
+    let mut body = crate::function::LlFunction::new("body", DOUBLE, vec![]);
+    body.create_block("entry").ret(DOUBLE, "0.0");
+    body.defer_self_preinline(1);
+    body.resolve_callable_preinline(small);
+    assert!(body.pre_statepoint_inline && body.guarded_preinline);
+}
