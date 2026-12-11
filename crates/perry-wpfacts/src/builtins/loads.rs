@@ -1370,9 +1370,11 @@ fn stdio_union_load(
                 let f = builtin_fn(m, "TTY stdio stream own method");
                 m.add_tok(dst, f);
             }
-            members::StdioHas::Realm(..) => {
-                let e = members::realm_entry(start).expect("declared layout");
-                if !hostval_member(m, t, e, a, name, false, dst) {
+            // The declaration that holds the key: the TTY layout owns the
+            // plain birth's keys (`members::stdio_layouts`), so its
+            // declaration is the plain stream's, not one on the TTY chain.
+            members::StdioHas::Realm(_, at) => {
+                if !hostval_member(m, t, at, a, name, false, dst) {
                     anyfall("undeclared stdio stream member value", &start, &name);
                     undescribed_member(m, dst);
                 }

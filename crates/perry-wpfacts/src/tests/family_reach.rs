@@ -383,15 +383,14 @@ fn the_famreach_sabotage_says_never_at_the_source() {
 // R-TOP-HOLDS (design TEMPKEY1 §5): an unknown value holds only what the
 // program hands unknown code and what the realm entries that make one birth.
 
-/// A ⊤ function value whose bound is the stdin stream (a computed method of
-/// `process.stdin`), called with `arg`.
+/// A ⊤ function value called with `arg`: what the runtime hands a
+/// `process.stdin` 'data' listener (a process event handler only the
+/// runtime calls; its parameters hold what ⊤ holds, bounded by the stream's
+/// holder), called when it is a function.
 fn top_call(arg: &str) -> String {
     format!(
-        "const k = process.argv[2] ?? 'read';\n\
-         const s: any = process.stdin;\n\
-         const v: any = s[k]();\n\
-         if (typeof v === 'function') v({arg});\n\
-         console.log(typeof v);\n"
+        "process.stdin.on('data', (v: any) => {{ if (typeof v === 'function') v({arg}); }});\n\
+         console.log('ok');\n"
     )
 }
 
@@ -702,4 +701,25 @@ fn r_top_holds_a_named_read_on_the_stdin_chain_is_its_declared_member() {
     );
     let r = reach(&src);
     assert!(!r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+
+#[test]
+fn r_top_holds_a_spawn_argument_list_of_any_strings_requests_no_advanced_serialization() {
+    // bash.ts / mcp.ts: `spawn("bash", ["-c", command], { stdio })`, the
+    // argument list holding strings the program reads: an Array operand is
+    // the argument list (node normalizeSpawnArguments), never the options.
+    let src = "import { spawn } from 'child_process';\n\
+         const cmd = process.argv[2] ?? 'true';\n\
+         const child: any = spawn('bash', ['-c', cmd], { stdio: ['pipe', 'pipe', 'pipe', 'ipc'] });\n\
+         child.on('message', (m: any) => console.log(typeof m));\n";
+    let r = reach(src);
+    assert!(!r.live("temporal"), "{:?}", r.dump_lines());
+    // Twin: the same strings as the options' `serialization` may request it.
+    let src = "import { spawn } from 'child_process';\n\
+         const cmd = process.argv[2] ?? 'json';\n\
+         const child: any = spawn('bash', ['-c', cmd], { stdio: ['pipe', 'pipe', 'pipe', 'ipc'], serialization: cmd as any });\n\
+         child.on('message', (m: any) => console.log(typeof m));\n";
+    let r = reach(src);
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
 }
