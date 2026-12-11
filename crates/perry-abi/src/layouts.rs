@@ -260,13 +260,19 @@ unsafe impl Sync for PerryLayoutImageV1 {}
 /// next to the image that owns the program rows).
 pub const EMPTY_PROGRAM_TABLE_SYMBOL: &str = "perry_empty_program_table";
 
+/// The one address of [`PerryProgramTableV1::EMPTY`] that
+/// [`PerryLayoutImageV1::RUNTIME`] names. A repeated bind compares images
+/// with `==`, program address included, and a `&CONST` promoted at two use
+/// sites may get two addresses (Mach-O keeps them apart).
+pub static EMPTY_PROGRAM_TABLE: PerryProgramTableV1 = PerryProgramTableV1::EMPTY;
+
 impl PerryLayoutImageV1 {
     pub const RUNTIME: Self = Self {
         abi_version: LAYOUT_WORD_ABI_VERSION,
         static_rows: NATIVE_LAYOUT_ROWS,
         family_first: NATIVE_LAYOUT_ROWS,
         family_count: 0,
-        program: &PerryProgramTableV1::EMPTY,
+        program: &EMPTY_PROGRAM_TABLE,
     };
     /// The header's facts with its program table's span. Without a span the
     /// class families follow the native rows; a span lies in the static rows,
