@@ -26,10 +26,25 @@ fn reserve(size: usize) -> usize {
     (1 << 20).min(size / 4)
 }
 
+/// What a thread published about its native stack.
+#[derive(Clone, Copy)]
+struct Published {
+    /// The armed limit, and the lower one in force while
+    /// [`js_stack_overflow`] builds its error; 0 while unknown.
+    limit: usize,
+    relaxed: usize,
+    /// `[low, top)` of the stack: the top is 0 while unknown, the low 0 where
+    /// only the top is known. See [`on_live_native_stack`].
+    low: usize,
+    top: usize,
+}
+
+// One raw slot, not `perry_thread_local!`: `publish_stack_limit` runs inside
+// the hot-TLS fill, which that macro's accessor would re-enter.
 thread_local! {
-    /// `(limit, relaxed)` this thread published: the armed limit, and the
-    /// lower one in force while [`js_stack_overflow`] builds its error.
-    static LIMITS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    static LIMITS: Cell<Published> = const {
+        Cell::new(Published { limit: 0, relaxed: 0, low: 0, top: 0 })
+    };
 }
 
 /// `(lowest usable address, size)` of the calling thread's stack.
@@ -64,13 +79,6 @@ fn stack_bounds() -> Option<(usize, usize)> {
     None
 }
 
-thread_local! {
-    /// `(low, exclusive top)` of this thread's native stack, published with
-    /// the limit; the top is 0 while unknown, the low 0 where only the top is
-    /// known. See [`on_live_native_stack`].
-    static STACK_RANGE: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
-}
-
 /// Is `addr` inside a live frame of the calling thread's native stack: at or
 /// above the caller's own frame and below the stack's top?
 ///
@@ -83,7 +91,7 @@ thread_local! {
 #[inline]
 pub(crate) fn on_live_native_stack(addr: usize) -> bool {
     let here = std::ptr::addr_of!(addr) as usize;
-    addr >= here && addr < STACK_RANGE.with(Cell::get).1
+    addr >= here && addr < LIMITS.with(Cell::get).top
 }
 
 /// Does the caller run on the stack this thread published? [`on_live_native_stack`]
@@ -92,7 +100,7 @@ pub(crate) fn on_live_native_stack(addr: usize) -> bool {
 #[cfg(any(test, debug_assertions))]
 #[inline(never)]
 pub(crate) fn runs_on_published_stack() -> bool {
-    let (low, top) = STACK_RANGE.with(Cell::get);
+    let Published { low, top, .. } = LIMITS.with(Cell::get);
     let here = std::ptr::addr_of!(low) as usize;
     top == 0 || (low <= here && here < top)
 }
@@ -111,16 +119,25 @@ fn stack_range_of(bounds: Option<(usize, usize)>) -> (usize, usize) {
 /// Publish this thread's stack limit and stack top. Idempotent; a thread
 /// whose bounds are unknown keeps the null slot and is never checked.
 pub(crate) fn publish_stack_limit() {
-    if LIMITS.with(|l| l.get()).0 != 0 {
+    if LIMITS.with(Cell::get).limit != 0 {
         return;
     }
     let bounds = stack_bounds();
-    STACK_RANGE.with(|range| range.set(stack_range_of(bounds)));
-    let Some((low, size)) = bounds else {
+    let (range_low, top) = stack_range_of(bounds);
+    let (limit, relaxed) = bounds.map_or((0, 0), |(low, size)| {
+        (low + reserve(size), low + reserve(size) / 2)
+    });
+    LIMITS.with(|l| {
+        l.set(Published {
+            limit,
+            relaxed,
+            low: range_low,
+            top,
+        })
+    });
+    if limit == 0 {
         return;
-    };
-    let limit = low + reserve(size);
-    LIMITS.with(|l| l.set((limit, low + reserve(size) / 2)));
+    }
     publish(AGENT_PTR_STACK_LIMIT, limit as *const u8);
 }
 
@@ -151,7 +168,7 @@ pub(crate) fn check_native_stack() {
 #[optimize(size)]
 #[inline(never)]
 pub extern "C-unwind" fn js_stack_overflow() -> ! {
-    let (limit, relaxed) = LIMITS.with(|l| l.get());
+    let Published { limit, relaxed, .. } = LIMITS.with(Cell::get);
     let armed = crate::agent_ptrs::read(AGENT_PTR_STACK_LIMIT) as usize;
     if limit == 0 || armed != limit {
         eprintln!("RangeError: Maximum call stack size exceeded");
@@ -224,7 +241,7 @@ mod tests {
     fn published_limit_is_below_the_current_frame() {
         std::thread::spawn(|| {
             super::publish_stack_limit();
-            let (limit, relaxed) = super::LIMITS.with(|l| l.get());
+            let super::Published { limit, relaxed, .. } = super::LIMITS.with(|l| l.get());
             assert!(relaxed < limit);
             let here = &limit as *const usize as usize;
             assert!(
