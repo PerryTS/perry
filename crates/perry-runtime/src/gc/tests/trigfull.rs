@@ -2076,8 +2076,8 @@ struct ParkAtThreshold {
 
 /// A rooted 48 MiB live set (the large band), a full begun at a boundary,
 /// then two dropped 36 MiB bursts of old 4 MiB buffers: the burst arm owes at
-/// its threshold (`H = 0`). The program parks with one slice allowed before
-/// its timer wake, then reaches a precise safepoint (where an open full at
+/// its threshold (`H = 0`). The program parks with one single-call slice allowed
+/// before its timer wake, then reaches a precise safepoint (where an open full at
 /// `R* = goal` drains `by=limit`).
 fn park_at_threshold(sabotaged: bool) -> ParkAtThreshold {
     std::thread::spawn(move || unsafe {
@@ -2103,6 +2103,9 @@ fn park_at_threshold(sabotaged: bool) -> ParkAtThreshold {
             crate::buffer::js_buffer_alloc((4 * MIB) as i32, 13);
         }
         let owed = super::super::allocation_pacing::owing_arm(true);
+        // One slice of one stepper call: a slice is otherwise a wall-clock
+        // budget, and a fast build finishes this small full inside it.
+        set_test_slice_us(Some(0));
         set_test_max_slices(Some(1));
         use policy::budgeted_test as sw;
         sw::PARK_AT_THRESHOLD_SYNC_SABOTAGED.with(|s| s.set(sabotaged));
@@ -2122,6 +2125,7 @@ fn park_at_threshold(sabotaged: bool) -> ParkAtThreshold {
         }
         sw::PARK_AT_THRESHOLD_SYNC_SABOTAGED.with(|s| s.set(false));
         set_test_max_slices(None);
+        set_test_slice_us(None);
         let still = crate::value::JSValue::from_bits(js_shadow_slot_get(0))
             .as_pointer::<crate::buffer::BufferHeader>();
         assert_eq!(crate::buffer::js_buffer_get(still, 0), 37, "the live set survived");
