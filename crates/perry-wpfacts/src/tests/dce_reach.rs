@@ -486,15 +486,88 @@ for (const K of [A, B]) new K([[\"a\", 1]]);\n";
 /// ECMA-262 27.1.4.12 / 27.1.4.4: `take` and `drop` convert their limit with
 /// ToNumber, so a program `valueOf` on it runs.
 #[test]
-fn iterator_take_limit_runs_its_value_of() {
-    let src = "function mark() { return 0; }\n\
+fn iterator_take_and_drop_limits_run_their_value_of() {
+    for helper in ["take", "drop"] {
+        let src = format!(
+            "function mark() {{ return 0; }}\n\
 const P: any = Iterator.prototype;\n\
-const plain: any = { next() { return { value: 1, done: true }; } };\n\
-P.take.call(plain, { valueOf() { mark(); return 1; } });\n";
+const plain: any = {{ next() {{ return {{ value: 1, done: true }}; }} }};\n\
+P.{helper}.call(plain, {{ valueOf() {{ mark(); return 1; }} }});\n"
+        );
+        let pf = facts(&src);
+        assert!(pf.body_reach.complete, "{helper}: solve completes");
+        assert!(
+            !pf.body_reach.inactive(&ident(id_of(&src, "mark"))),
+            "{helper}: the limit's valueOf runs"
+        );
+    }
+}
+
+/// ECMA-262 27.2.4.1.2 / 27.2.4.5.1: an item's rejection rejects the
+/// `Promise.all` / `Promise.race` capability, so a program constructor's
+/// reject callback receives the item's reason.
+#[test]
+fn promise_combinator_item_rejection_reaches_the_capability_reject() {
+    for name in ["all", "race"] {
+        let src = format!(
+            "function mark() {{ return 0; }}\n\
+class C {{\n\
+  constructor(ex: any) {{ ex(() => {{}}, (e: any) => e.run()); }}\n\
+  static resolve(v: any) {{ return Promise.resolve(v); }}\n\
+}}\n\
+Promise.{name}.call(C, [Promise.reject({{ run() {{ mark(); }} }})]);\n\
+console.log(\"ok\");\n"
+        );
+        let pf = facts(&src);
+        assert!(pf.body_reach.complete, "{name}: solve completes");
+        assert!(
+            !pf.body_reach.inactive(&ident(id_of(&src, "mark"))),
+            "{name}: the item's reason reaches the reject callback"
+        );
+    }
+}
+
+/// ECMA-262 27.2.4.1 step 4 IfAbruptRejectPromise: what GetIterator throws
+/// rejects the capability, so a program constructor's reject callback
+/// receives the thrown value.
+#[test]
+fn promise_combinator_iterator_throw_reaches_the_capability_reject() {
+    for name in ["all", "allSettled", "race", "any"] {
+        let src = format!(
+            "function mark() {{ return 0; }}\n\
+class C {{\n\
+  constructor(ex: any) {{ ex(() => {{}}, (e: any) => e.run()); }}\n\
+  static resolve(v: any) {{ return Promise.resolve(v); }}\n\
+}}\n\
+const bad: any = {{ [Symbol.iterator]() {{ throw {{ run() {{ mark(); }} }}; }} }};\n\
+Promise.{name}.call(C, bad);\n\
+console.log(\"ok\");\n"
+        );
+        let pf = facts(&src);
+        assert!(pf.body_reach.complete, "{name}: solve completes");
+        assert!(
+            !pf.body_reach.inactive(&ident(id_of(&src, "mark"))),
+            "{name}: the thrown value reaches the reject callback"
+        );
+    }
+}
+
+/// ECMA-262 27.2.4.7.1 PromiseResolve(C, x): with a constructor `this` other
+/// than `%Promise%` the result is the capability's promise, the object
+/// `new C(executor)` made, so a method of C called on it runs.
+#[test]
+fn promise_resolve_with_a_program_constructor_returns_its_instance() {
+    let src = "function mark() { return 0; }\n\
+class C {\n\
+  constructor(ex: any) { ex(() => {}, () => {}); }\n\
+  m() { mark(); }\n\
+}\n\
+const r: any = Promise.resolve.call(C, 1);\n\
+r.m();\n";
     let pf = facts(src);
     assert!(pf.body_reach.complete);
     assert!(
         !pf.body_reach.inactive(&ident(id_of(src, "mark"))),
-        "the limit's valueOf runs"
+        "C.prototype.m runs on the result"
     );
 }

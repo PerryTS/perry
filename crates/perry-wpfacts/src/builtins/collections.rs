@@ -18,7 +18,8 @@ pub(in crate::builtins) use calls::{
 pub(in crate::builtins) use function_proto::{bound_into_result, function_method};
 pub(crate) use iteration::ASYNC_FROM_SYNC_MEMBERS;
 pub(in crate::builtins) use iteration::{
-    async_from_sync_call, async_from_sync_member, entry_pairs, iter_over, iterate, iterator_method,
+    async_from_sync_call, async_from_sync_member, entry_pairs, iter_over, iterate, iterate_in,
+    iterator_method,
 };
 pub(crate) use iteration::{WK_ASYNC_ITERATOR, WK_ITERATOR, WK_PREFIX};
 pub(crate) use species::construct_into;
