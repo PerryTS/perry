@@ -1,11 +1,16 @@
-//! CLDR currency plural names, display names and fraction digits from ICU4X
-//! `icu_experimental` compiled data, symbols from the generated CLDR table
-//! (`intl-display-names`; symbols, plural names and digits with `intl-full-data`).
+//! CLDR currency display names, symbols and currency patterns from ICU4X
+//! `icu_experimental` compiled data (`intl-display-names`), and with
+//! `intl-full-data` plural names, fraction digits and the generated CLDR
+//! table's symbols.
 
+use icu_experimental::dimension::currency::CurrencyType;
 use icu_experimental::dimension::provider::currency::displayname::CurrencyDisplaynameV1;
 #[cfg(feature = "intl-full-data")]
+use icu_experimental::dimension::provider::currency::extended::CurrencyExtendedDataV1;
+#[cfg(feature = "intl-full-data")]
+use icu_experimental::dimension::provider::currency::fractions::CurrencyFractionsV1;
 use icu_experimental::dimension::provider::currency::{
-    extended::CurrencyExtendedDataV1, fractions::CurrencyFractionsV1,
+    essentials::CurrencyEssentialsV1, symbols::CurrencySymbolsV1,
 };
 use icu_experimental::provider::Baked;
 use icu_provider::{
@@ -71,8 +76,79 @@ pub(crate) fn display_name(locale: &str, code: &str) -> Option<String> {
 #[cfg(feature = "intl-full-data")]
 pub(crate) fn fraction_digits(code: &str) -> Option<u32> {
     let response = DataProvider::<CurrencyFractionsV1>::load(&Baked, Default::default()).ok()?;
-    let lower = code.to_ascii_lowercase();
-    let currency =
-        icu_experimental::dimension::currency::CurrencyType::try_from_str(&lower).ok()?;
+    let currency = CurrencyType::try_from_str(&code.to_ascii_lowercase()).ok()?;
     Some(response.payload.get().resolve(currency).digits as u32)
+}
+
+/// `number` (the formatted magnitude, without its sign) placed with the
+/// currency on the locale's CLDR currency pattern: `display` is
+/// `currencyDisplay` (`symbol`, `narrowSymbol` or `code`). The caller writes
+/// the sign before the result, as UTS #35 forms an implicit negative pattern;
+/// `None` for a negative value whose locale has an explicit one.
+pub(crate) fn pattern_parts(
+    locale: &str,
+    code: &str,
+    display: &str,
+    negative: bool,
+    number: Vec<(&'static str, String)>,
+) -> Option<Vec<(&'static str, String)>> {
+    const NUMBER: char = '\u{e000}';
+    const CURRENCY: char = '\u{e001}';
+    let loc = data_locale(locale)?;
+    let currency = CurrencyType::try_from_str(&code.to_ascii_lowercase()).ok()?;
+    let mut buffer = tinystr::TinyAsciiStr::EMPTY;
+    let mut load_symbol = |width| {
+        let attributes = CurrencySymbolsV1::make_attributes(currency, width, &mut buffer);
+        DataProvider::<CurrencySymbolsV1>::load(&Baked, request(attributes, &loc))
+            .ok()
+            .map(|response| {
+                let symbol = response.payload.get();
+                (
+                    symbol.as_str().to_string(),
+                    symbol.starts_with_letter(),
+                    symbol.ends_with_letter(),
+                )
+            })
+    };
+    let (symbol, starts_alpha, ends_alpha) = match display {
+        "code" => None,
+        "narrowSymbol" => {
+            load_symbol(CurrencySymbolsV1::NARROW).or_else(|| load_symbol(CurrencySymbolsV1::SHORT))
+        }
+        _ => load_symbol(CurrencySymbolsV1::SHORT),
+    }
+    .unwrap_or_else(|| (code.to_ascii_uppercase(), true, true));
+    let essentials = DataProvider::<CurrencyEssentialsV1>::load(
+        &Baked,
+        request(DataMarkerAttributes::empty(), &loc),
+    )
+    .ok()?;
+    let essentials = essentials.payload.get();
+    if negative && essentials.get_negative(starts_alpha, ends_alpha).is_some() {
+        return None;
+    }
+    let text = essentials
+        .get_positive(starts_alpha, ends_alpha)
+        .interpolate_to_string((NUMBER.to_string(), CURRENCY.to_string()));
+    let (mut number, mut symbol) = (Some(number), Some(symbol));
+    let mut parts = Vec::new();
+    let mut literal = String::new();
+    for ch in text.chars() {
+        if ch != NUMBER && ch != CURRENCY {
+            literal.push(ch);
+            continue;
+        }
+        if !literal.is_empty() {
+            parts.push(("literal", std::mem::take(&mut literal)));
+        }
+        if ch == NUMBER {
+            parts.extend(number.take()?);
+        } else {
+            parts.push(("currency", symbol.take()?));
+        }
+    }
+    if !literal.is_empty() {
+        parts.push(("literal", literal));
+    }
+    (number.is_none() && symbol.is_none()).then_some(parts)
 }
