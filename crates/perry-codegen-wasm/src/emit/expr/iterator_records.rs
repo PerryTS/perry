@@ -39,6 +39,24 @@ impl<'a> FuncEmitCtx<'a> {
                 self.emit_bridge(func, "rt_getIterator", std::slice::from_ref(&**value));
                 true
             }
+            Expr::GetAsyncIterator(value) => {
+                self.emit_bridge(func, "rt_getAsyncIterator", std::slice::from_ref(&**value));
+                true
+            }
+            // How a step of a lowered async generator ends: the operand is awaited, or is
+            // the request's iterator result (`async_generator_new` in wasm_runtime.js).
+            Expr::AsyncStepChain { value, .. } => {
+                self.emit_bridge(
+                    func,
+                    "async_generator_await",
+                    std::slice::from_ref(&**value),
+                );
+                true
+            }
+            Expr::AsyncStepDone { value, .. } => {
+                self.emit_bridge(func, "async_generator_done", std::slice::from_ref(&**value));
+                true
+            }
             Expr::IteratorToArray(value) | Expr::ForOfToArray(value) => {
                 self.emit_bridge(func, "rt_iterableToArray", std::slice::from_ref(&**value));
                 true
