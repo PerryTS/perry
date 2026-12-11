@@ -172,7 +172,11 @@ fn utf8_stream_sync_write_end_and_close_preserve_normal_flow() {
     let path_text = path.to_string_lossy().into_owned();
     let path_value = scope.root_nanbox_f64(string_value(path_text.as_bytes()));
     let flags = scope.root_nanbox_f64(string_value(b"w"));
-    let fd = crate::fs::js_fs_open_sync(path_value.get_nanbox_f64(), flags.get_nanbox_f64());
+    let fd = crate::fs::js_fs_open_sync(
+        path_value.get_nanbox_f64(),
+        flags.get_nanbox_f64(),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
 
     let options = crate::object::js_object_alloc(0, 3);
     crate::object::js_object_set_field_by_name(options, crate::string::canonical_key(b"fd"), fd);

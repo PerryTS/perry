@@ -143,6 +143,28 @@ pub(crate) unsafe fn fs_open_sync_result(
     path_value: f64,
     flags_value: f64,
 ) -> Result<i32, (std::io::Error, String)> {
+    fs_open_sync_mode_result(path_value, flags_value, None)
+}
+
+/// Pass `mode` to `open(2)`: the umask applies, and only an open that
+/// creates the file uses it.
+fn apply_open_mode(opts: &mut fs::OpenOptions, mode: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(mode & 0o7777);
+    }
+    #[cfg(not(unix))]
+    let _ = (opts, mode);
+}
+
+/// `fs.open*(path, flags, mode)`: `mode` is node's file mode (default
+/// `0o666`).
+pub(crate) unsafe fn fs_open_sync_mode_result(
+    path_value: f64,
+    flags_value: f64,
+    mode: Option<u32>,
+) -> Result<i32, (std::io::Error, String)> {
     crate::fs::validate::validate_path("path", path_value);
     let path_str = match decode_path_value(path_value) {
         Some(s) => s,
@@ -162,7 +184,8 @@ pub(crate) unsafe fn fs_open_sync_result(
             return Err((enoent_os_error(), path_str));
         }
     }
-    let (opts, append_mode) = open_options_from_flags(flags_value);
+    let (mut opts, append_mode) = open_options_from_flags(flags_value);
+    apply_open_mode(&mut opts, mode);
     match opts.open(crate::agent_state::os_path_str(&path_str)) {
         Ok(file) => Ok(register_opened_file(file, &path_str, append_mode)),
         Err(err) => Err((err, path_str)),
@@ -214,11 +237,11 @@ pub(crate) fn fs_open_path_str_result(path_str: &str, flags: &str) -> Result<i32
 // The path; the flags are a number or a flag string read as it is (no
 // coercion); the fd is a number.
 crate::realm_decl! { "node:fs.openSync", effects = { path(arg(0)); stores(fresh); returns(prim(num)) } }
-/// `fs.openSync(path, flags)` — small fd registry for deterministic tests.
+/// `fs.openSync(path, flags, mode)` — small fd registry for deterministic tests.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_fs_open_sync(path_value: f64, flags_value: f64) -> f64 {
+pub extern "C" fn js_fs_open_sync(path_value: f64, flags_value: f64, mode_value: f64) -> f64 {
     unsafe {
-        match fs_open_sync_result(path_value, flags_value) {
+        match fs_open_sync_mode_result(path_value, flags_value, super::mode_arg(mode_value)) {
             Ok(fd) => fd as f64,
             Err((err, path)) => crate::exception::throw_core(fs_error(&err, "open", &path)),
         }

@@ -776,7 +776,14 @@ pub extern "C" fn js_fs_open_callback(path_value: f64, arg1: f64, arg2: f64, arg
     } else {
         arg1
     };
-    let fd = match unsafe { fs_open_sync_result(path_value, flags) } {
+    // `open(path, flags, mode, callback)`: the mode precedes a callback in
+    // the fourth slot.
+    let mode = if extract_closure_ptr(arg3).is_null() {
+        None
+    } else {
+        super::mode_arg(arg2)
+    };
+    let fd = match unsafe { fs_open_sync_mode_result(path_value, flags, mode) } {
         Ok(fd) => fd as f64,
         Err((err, path)) => unsafe {
             call_cb_err2(cb, build_fs_error_value(&err, "open", &path));

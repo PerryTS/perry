@@ -31,6 +31,7 @@ fn write_file_consumes_readable(auto_close: bool) {
     let fd = js_fs_open_sync(
         string_value(input.to_str().unwrap().as_bytes()),
         string_value(b"r"),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
     );
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(object_value(crate::object::js_object_alloc(0, 0)));
@@ -219,7 +220,11 @@ fn public_deferred_case(preparation: u8, auto_close: bool) {
     std::fs::write(&input, DEFERRED_INPUT).unwrap();
     let scope = crate::gc::RuntimeHandleScope::new();
     let path = scope.root_nanbox_f64(string_value(input.to_str().unwrap().as_bytes()));
-    let fd = js_fs_open_sync(path.get_nanbox_f64(), string_value(b"r"));
+    let fd = js_fs_open_sync(
+        path.get_nanbox_f64(),
+        string_value(b"r"),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
     let options = scope.root_nanbox_f64(object_value(crate::object::js_object_alloc(0, 0)));
     set_object_field_rooted(&scope, &options, b"fd", fd);
     set_object_field_rooted(&scope, &options, b"autoClose", bool_value(auto_close));
@@ -360,7 +365,11 @@ fn public_deferred_write_file_keeps_destination_fd_open() {
     let scope = crate::gc::RuntimeHandleScope::new();
     let input = scope.root_nanbox_f64(string_value(input.to_str().unwrap().as_bytes()));
     let output_path = scope.root_nanbox_f64(string_value(output.to_str().unwrap().as_bytes()));
-    let fd = js_fs_open_sync(output_path.get_nanbox_f64(), string_value(b"w"));
+    let fd = js_fs_open_sync(
+        output_path.get_nanbox_f64(),
+        string_value(b"w"),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
     let stream = scope.root_nanbox_f64(js_fs_create_read_stream(
         input.get_nanbox_f64(),
         undefined_value(),
@@ -396,7 +405,11 @@ fn public_deferred_write_file_rejection_keeps_destination_fd_and_closes_source()
     let scope = crate::gc::RuntimeHandleScope::new();
     let input_path = scope.root_nanbox_f64(string_value(input.to_str().unwrap().as_bytes()));
     let output_path = scope.root_nanbox_f64(string_value(output.to_str().unwrap().as_bytes()));
-    let fd = js_fs_open_sync(output_path.get_nanbox_f64(), string_value(b"r"));
+    let fd = js_fs_open_sync(
+        output_path.get_nanbox_f64(),
+        string_value(b"r"),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
     let stream = scope.root_nanbox_f64(js_fs_create_read_stream(
         input_path.get_nanbox_f64(),
         undefined_value(),
