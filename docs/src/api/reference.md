@@ -2,7 +2,7 @@
 
 This page is auto-generated from Perry's compile-time API manifest (`perry-api-manifest::API_MANIFEST`). It is the source of truth for what `perry compile` accepts; references to symbols not listed here produce `R005 UnimplementedApi` (issue #463). Stubs (#464) are flagged ⚠ — they link cleanly but no-op at runtime on the chosen target.
 
-Total: 2926 entries across 107 modules.
+Total: 2924 entries across 107 modules.
 
 ## Modules
 
@@ -2369,7 +2369,6 @@ Total: 2926 entries across 107 modules.
 - `getOSVersion` — module
 - `getSafeAreaInsets` — module
 - `hapticPlay` — module
-- `hapticPlay` — module
 - `imagePickerPick` — module
 - `isDarkMode` — module
 - `keychainDelete` — module
@@ -2379,7 +2378,6 @@ Total: 2926 entries across 107 modules.
 - `networkOnChange` — module
 - `networkStopOnChange` — module
 - `notificationCancel` — module
-- `notificationOnBackgroundReceive` — module
 - `notificationOnBackgroundReceive` — module
 - `notificationOnReceive` — module
 - `notificationOnTap` — module
