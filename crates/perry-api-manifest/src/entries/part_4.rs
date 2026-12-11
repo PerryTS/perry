@@ -706,7 +706,12 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/system", "appOnOpenUrl", false, None),
     method("perry/system", "appGetLaunchUrl", false, None),
     method("perry/system", "hapticPlay", false, None),
-    method("perry/system", "notificationOnBackgroundReceive", false, None),
+    method(
+        "perry/system",
+        "notificationOnBackgroundReceive",
+        false,
+        None,
+    ),
     // --- perry/background (issue #538) — BGTaskScheduler / WorkManager. ---
     method("perry/background", "registerTask", false, None),
     method("perry/background", "schedule", false, None),

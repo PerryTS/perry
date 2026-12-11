@@ -100,7 +100,10 @@ fn every_perry_dispatch_row_is_a_manifest_member() {
                 .map(move |row| format!("{module}.{}", row.method))
         })
         .collect();
-    assert!(missing.is_empty(), "missing from the API manifest: {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "missing from the API manifest: {missing:?}"
+    );
 }
 
 #[test]
