@@ -759,6 +759,25 @@ fn data_url_dynamic_import_installs_dyn_eval() {
     );
 }
 
+/// Dynamic code installs the `Intl` namespace but not the `Intl.DisplayNames`
+/// name tables (about 7 MB): those follow the source text.
+#[test]
+fn dynamic_code_does_not_install_the_display_name_tables() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut ctx = CompilationContext::new(dir.path().to_path_buf());
+    ctx.uses_data_url_dynamic_import = true;
+    let selected = |ctx: &CompilationContext, feature: &str| {
+        auto_optimized_cross_features(ctx, &BTreeSet::new(), &[])
+            .iter()
+            .any(|f| f == feature)
+    };
+    assert!(selected(&ctx, "perry-runtime/dyn-eval"));
+    assert!(selected(&ctx, "perry-runtime/intl-namespace"));
+    assert!(!selected(&ctx, "perry-runtime/intl-display-names"));
+    ctx.uses_intl_display_names = true;
+    assert!(selected(&ctx, "perry-runtime/intl-display-names"));
+}
+
 /// perry never builds an archive while compiling a program, so the workspace
 /// build must produce every archive a program can link: the runtime, the
 /// stdlib, the WebAssembly host and every routed wrapper of
