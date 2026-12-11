@@ -400,13 +400,18 @@ pub(crate) fn weak_target_should_clear(
     if !valid_ptrs.contains(&ptr) {
         return !crate::symbol::is_well_known_symbol(ptr);
     }
+    let header = unsafe { header_from_user_addr(ptr) };
+    // Old / longlived target in a minor: unmarked != dead, keep. A malloc
+    // target is judged by the malloc sweep's rule when this minor sweeps
+    // malloc: the sweep frees it (WEAKKEY3, as the copied minor does).
     if minor_only && !crate::arena::pointer_in_nursery(ptr) {
-        return false;
+        return valid_ptrs.sweeps_malloc()
+            && unsafe {
+                (*header).gc_flags & crate::gc::GC_FLAG_ARENA == 0
+                    && crate::gc::malloc_sweep_frees(header)
+            };
     }
-    unsafe {
-        let header = header_from_user_addr(ptr);
-        !header_is_live(header)
-    }
+    unsafe { !header_is_live(header) }
 }
 
 /// Parent-only half of [`is_weak_target_trace_slot`]: can `header` own a weak
