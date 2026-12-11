@@ -232,14 +232,7 @@ pub(super) fn optimize_and_emit(
         enforce_rs4gc_instruction_budget(module, budget, &pre_sizes, &rewritten_functions)?;
     }
 
-    let pipeline = match opt {
-        '0' => "default<O0>",
-        '1' => "default<O1>",
-        '2' => "default<O2>",
-        's' => "default<Os>",
-        'z' => "default<Oz>",
-        _ => "default<O3>",
-    };
+    let pipeline = optimization_pipeline(opt);
     let optimize_started = std::time::Instant::now();
     module
         .run_passes(pipeline, &tm, PassBuilderOptions::create())
@@ -315,6 +308,25 @@ pub(super) fn optimize_and_emit(
         stats.emit_secs = emit_started.elapsed().as_secs_f64();
     }
     Ok(pieces)
+}
+
+/// LLVM 23 rejects `default<Os>`/`default<Oz>`: size optimization is `O2`
+/// plus the `optsize`/`minsize` function attributes, which
+/// `linker::application_size_function_attrs` already writes on every
+/// definition the size levels apply to.
+pub(super) fn optimization_pipeline(opt: char) -> &'static str {
+    match opt {
+        '0' => "default<O0>",
+        '1' => "default<O1>",
+        '2' => "default<O2>",
+        #[cfg(not(perry_llvm23))]
+        's' => "default<Os>",
+        #[cfg(not(perry_llvm23))]
+        'z' => "default<Oz>",
+        #[cfg(perry_llvm23)]
+        's' | 'z' => "default<O2>",
+        _ => "default<O3>",
+    }
 }
 
 /// Copy the LLVM payload, excluding its storage terminator. Inkwell 0.9

@@ -194,10 +194,7 @@ fn split_slow_arms(
         };
         unsafe {
             let term = term.as_value_ref();
-            if LLVMGetInstructionOpcode(term) != LLVMOpcode::LLVMBr
-                || LLVMIsConditional(term) == 0
-                || !branches_on_leaf_call(LLVMGetCondition(term))
-            {
+            if !super::branch::is_cond_br(term) || !branches_on_leaf_call(LLVMGetCondition(term)) {
                 continue;
             }
             for (start, merge) in [(0, 1), (1, 0)] {
@@ -214,12 +211,12 @@ fn split_slow_arms(
                         inst = LLVMGetNextInstruction(inst);
                     }
                     let next = LLVMGetBasicBlockTerminator(block);
-                    block = match LLVMGetInstructionOpcode(next) {
-                        LLVMOpcode::LLVMBr if LLVMIsConditional(next) == 0 => {
-                            LLVMGetSuccessor(next, 0)
-                        }
-                        LLVMOpcode::LLVMInvoke => LLVMGetNormalDest(next),
-                        _ => break,
+                    block = if super::branch::is_uncond_br(next) {
+                        LLVMGetSuccessor(next, 0)
+                    } else if LLVMGetInstructionOpcode(next) == LLVMOpcode::LLVMInvoke {
+                        LLVMGetNormalDest(next)
+                    } else {
+                        break;
                     };
                 }
                 if block == merge && collects {
