@@ -1,5 +1,24 @@
 use super::WEAK_HOLDERS;
 
+/// Record `record`'s job as a weak pass that found its target dead would:
+/// the cell becomes `Queued` and its registry is recorded under `domain`.
+fn seed_recorded_cell(
+    registry: f64,
+    record: f64,
+    domain: Option<crate::async_context::JobDomainToken>,
+) {
+    use super::*;
+    let record_ptr = js_nanbox_get_pointer(record) as *mut ObjectHeader;
+    unsafe {
+        write_object_field_bits_raw(
+            record_ptr,
+            FINREG_RECORD_STATE_FIELD,
+            FinregCellState::Queued.bits(),
+        );
+    }
+    record_registry_job(registry, domain);
+}
+
 #[test]
 fn cancellation_releases_finalization_records_without_delivering_cleanup_callbacks() {
     use super::*;
@@ -38,17 +57,10 @@ fn cancellation_releases_finalization_records_without_delivering_cleanup_callbac
         let entries = unsafe { object_field_bits(reg, FINREG_ENTRIES_FIELD) };
         let entries = (entries & POINTER_MASK) as *mut ArrayHeader;
         let record = js_array_get_f64(entries, js_array_length(entries) - 1);
-        PENDING_FINALIZATION_JOBS.with(|jobs| {
-            jobs.borrow_mut().push(PendingFinalizationJob {
-                registry: registry.get_nanbox_f64(),
-                record,
-                callback: callback.get_nanbox_f64(),
-                held,
-                domain: Some(owner.token()),
-            })
-        });
+        seed_recorded_cell(registry.get_nanbox_f64(), record, Some(owner.token()));
     }
-    assert_eq!(pending_finalization_jobs_count(), 2);
+    // One job per registry: both cells ride on it.
+    assert_eq!(pending_finalization_jobs_count(), 1);
     let before = registry.get_nanbox_f64().to_bits();
     crate::gc::gc_collect_minor();
     assert_ne!(before, registry.get_nanbox_f64().to_bits());
@@ -194,15 +206,7 @@ fn empty_checkpoint_delivers_recorded_finalization_job() {
         let record = js_array_get_f64((entries & POINTER_MASK) as *mut ArrayHeader, 0);
         let owner = crate::async_context::job_domain::JobDomain::new();
         let sibling = crate::async_context::job_domain::JobDomain::new();
-        PENDING_FINALIZATION_JOBS.with(|jobs| {
-            jobs.borrow_mut().push(PendingFinalizationJob {
-                registry: registry.get_nanbox_f64(),
-                record,
-                callback: callback.get_nanbox_f64(),
-                held: 41.0,
-                domain: Some(owner.token()),
-            })
-        });
+        seed_recorded_cell(registry.get_nanbox_f64(), record, Some(owner.token()));
         assert!(!crate::promise::microtasks::empty_checkpoint_eligible_for_test());
         sibling.run(|| {
             assert!(!eligible_finalization_jobs_pending());
