@@ -8,9 +8,14 @@ native targets. [WASI_P1_HOSTING.md](WASI_P1_HOSTING.md) is the unrelated
 `node:wasi` input support.
 
 `--target wasip1` is a sibling of `--target wasi`. It reuses the same wasm32
-lowering, the same wasi-sdk link recipe and the same runtime layout, and emits
+lowering and the same runtime layout, and emits
 a **core module** (not a component) for hosts that provide
-`wasi_snapshot_preview1`. Reusable component authoring stays on the Component
+`wasi_snapshot_preview1`. It links with `wasm-ld` alone: the runtime archive
+bundles wasi-libc's `crt1-command.o` and `libc.a`, so wasi-sdk is optional.
+The linker is wasi-sdk's `wasm-ld` when `WASI_SDK_PATH` (or `/opt/wasi-sdk`)
+holds one, else `wasm-ld` on `PATH` (LLVM's lld).
+`PERRY_EXTRA_LINK_ARGS` reaches `wasm-ld` directly; a clang-style `-Wl,a,b`
+is unwrapped to `a b`. Reusable component authoring stays on the Component
 Model; see [the roadmap decision](WASI_ROADMAP.md#decision-support-p1-inputs-and-a-qualified-p1-output).
 
 How it landed:
