@@ -117,11 +117,11 @@ pub(crate) fn test_materialize_realm_owned_roots() {
         let _ = create_fs_constants_object();
     }
     for (name, cache) in [
-        ("os.constants", &OS_CONSTANTS_CACHE),
-        ("os.constants.signals", &OS_CONSTANTS_SIGNALS_CACHE),
-        ("os.constants.errno", &OS_CONSTANTS_ERRNO_CACHE),
-        ("os.constants.priority", &OS_CONSTANTS_PRIORITY_CACHE),
-        ("os.constants.dlopen", &OS_CONSTANTS_DLOPEN_CACHE),
+        ("os.constants", OS_CONSTANTS_CACHE.erase()),
+        ("os.constants.signals", OS_CONSTANTS_SIGNALS_CACHE.erase()),
+        ("os.constants.errno", OS_CONSTANTS_ERRNO_CACHE.erase()),
+        ("os.constants.priority", OS_CONSTANTS_PRIORITY_CACHE.erase()),
+        ("os.constants.dlopen", OS_CONSTANTS_DLOPEN_CACHE.erase()),
     ] {
         let _ = create_cached_sub_namespace(name, cache);
     }
@@ -134,74 +134,74 @@ pub(crate) fn test_materialize_realm_owned_roots() {
 pub(crate) fn test_realm_owned_root_snapshot() -> Vec<(&'static str, usize, u64)> {
     let mut roots = Vec::new();
     for (name, slot) in [
-        ("HTTP_METHODS_CACHE", &HTTP_METHODS_CACHE),
-        ("FS_CONSTANTS_CACHE", &FS_CONSTANTS_CACHE),
-        ("OS_CONSTANTS_CACHE", &OS_CONSTANTS_CACHE),
-        ("OS_CONSTANTS_SIGNALS_CACHE", &OS_CONSTANTS_SIGNALS_CACHE),
-        ("OS_CONSTANTS_ERRNO_CACHE", &OS_CONSTANTS_ERRNO_CACHE),
-        ("OS_CONSTANTS_PRIORITY_CACHE", &OS_CONSTANTS_PRIORITY_CACHE),
-        ("OS_CONSTANTS_DLOPEN_CACHE", &OS_CONSTANTS_DLOPEN_CACHE),
+        ("HTTP_METHODS_CACHE", HTTP_METHODS_CACHE.erase()),
+        ("FS_CONSTANTS_CACHE", FS_CONSTANTS_CACHE.erase()),
+        ("OS_CONSTANTS_CACHE", OS_CONSTANTS_CACHE.erase()),
+        ("OS_CONSTANTS_SIGNALS_CACHE", OS_CONSTANTS_SIGNALS_CACHE.erase()),
+        ("OS_CONSTANTS_ERRNO_CACHE", OS_CONSTANTS_ERRNO_CACHE.erase()),
+        ("OS_CONSTANTS_PRIORITY_CACHE", OS_CONSTANTS_PRIORITY_CACHE.erase()),
+        ("OS_CONSTANTS_DLOPEN_CACHE", OS_CONSTANTS_DLOPEN_CACHE.erase()),
     ] {
         roots.push((name, slot.test_slot_addr(), slot.load(Ordering::Acquire)));
     }
     for (name, slot) in [
-        ("TYPED_ARRAY_INTRINSIC_PTR", &TYPED_ARRAY_INTRINSIC_PTR),
+        ("TYPED_ARRAY_INTRINSIC_PTR", TYPED_ARRAY_INTRINSIC_PTR.erase()),
         (
             "TYPED_ARRAY_INTRINSIC_PROTO_PTR",
-            &TYPED_ARRAY_INTRINSIC_PROTO_PTR,
+            TYPED_ARRAY_INTRINSIC_PROTO_PTR.erase(),
         ),
         (
             "GENERATOR_FUNCTION_INTRINSIC_PTR",
-            &GENERATOR_FUNCTION_INTRINSIC_PTR,
+            GENERATOR_FUNCTION_INTRINSIC_PTR.erase(),
         ),
         (
             "GENERATOR_INTRINSIC_PROTO_PTR",
-            &GENERATOR_INTRINSIC_PROTO_PTR,
+            GENERATOR_INTRINSIC_PROTO_PTR.erase(),
         ),
-        ("GENERATOR_PROTOTYPE_PTR", &GENERATOR_PROTOTYPE_PTR),
+        ("GENERATOR_PROTOTYPE_PTR", GENERATOR_PROTOTYPE_PTR.erase()),
         (
             "ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR",
-            &ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR,
+            ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR.erase(),
         ),
         (
             "ASYNC_GENERATOR_INTRINSIC_PROTO_PTR",
-            &ASYNC_GENERATOR_INTRINSIC_PROTO_PTR,
+            ASYNC_GENERATOR_INTRINSIC_PROTO_PTR.erase(),
         ),
         (
             "ASYNC_GENERATOR_PROTOTYPE_PTR",
-            &ASYNC_GENERATOR_PROTOTYPE_PTR,
+            ASYNC_GENERATOR_PROTOTYPE_PTR.erase(),
         ),
-        ("OBJECT_INTRINSIC_PTR", &OBJECT_INTRINSIC_PTR),
-        ("OBJECT_INTRINSIC_PROTO_PTR", &OBJECT_INTRINSIC_PROTO_PTR),
-        ("LOCAL_STORAGE_PTR", &LOCAL_STORAGE_PTR),
-        ("SESSION_STORAGE_PTR", &SESSION_STORAGE_PTR),
+        ("OBJECT_INTRINSIC_PTR", OBJECT_INTRINSIC_PTR.erase()),
+        ("OBJECT_INTRINSIC_PROTO_PTR", OBJECT_INTRINSIC_PROTO_PTR.erase()),
+        ("LOCAL_STORAGE_PTR", LOCAL_STORAGE_PTR.erase()),
+        ("SESSION_STORAGE_PTR", SESSION_STORAGE_PTR.erase()),
         (
             "ITERATOR_PROTOTYPE_PTR",
-            &iterator_prototypes::ITERATOR_PROTOTYPE_PTR,
+            iterator_prototypes::ITERATOR_PROTOTYPE_PTR.erase(),
         ),
         (
             "ARRAY_ITERATOR_PROTOTYPE_PTR",
-            &iterator_prototypes::ARRAY_ITERATOR_PROTOTYPE_PTR,
+            iterator_prototypes::ARRAY_ITERATOR_PROTOTYPE_PTR.erase(),
         ),
         (
             "MAP_ITERATOR_PROTOTYPE_PTR",
-            &iterator_prototypes::MAP_ITERATOR_PROTOTYPE_PTR,
+            iterator_prototypes::MAP_ITERATOR_PROTOTYPE_PTR.erase(),
         ),
         (
             "SET_ITERATOR_PROTOTYPE_PTR",
-            &iterator_prototypes::SET_ITERATOR_PROTOTYPE_PTR,
+            iterator_prototypes::SET_ITERATOR_PROTOTYPE_PTR.erase(),
         ),
         (
             "STRING_ITERATOR_PROTOTYPE_PTR",
-            &iterator_prototypes::STRING_ITERATOR_PROTOTYPE_PTR,
+            iterator_prototypes::STRING_ITERATOR_PROTOTYPE_PTR.erase(),
         ),
         (
             "REGEXP_STRING_ITERATOR_PROTOTYPE_PTR",
-            &iterator_prototypes::REGEXP_STRING_ITERATOR_PROTOTYPE_PTR,
+            iterator_prototypes::REGEXP_STRING_ITERATOR_PROTOTYPE_PTR.erase(),
         ),
         (
             "ITERATOR_HELPER_PROTOTYPE_PTR",
-            &iterator_prototypes::ITERATOR_HELPER_PROTOTYPE_PTR,
+            iterator_prototypes::ITERATOR_HELPER_PROTOTYPE_PTR.erase(),
         ),
     ] {
         roots.push((

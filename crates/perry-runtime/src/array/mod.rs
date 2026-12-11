@@ -402,7 +402,7 @@ pub(crate) use self::flat_clone::{
     dense_spread_copy, dense_spread_source, flattenable_array_ptr, plain_call_spread_source,
 };
 pub(crate) use self::header::{
-    array_byte_size, array_gc_header, array_has_element_descriptors,
+    array_byte_size, array_byte_size_within_ceiling, array_gc_header, array_has_element_descriptors,
     array_has_element_descriptors_resolved, array_has_named_layout, array_has_plain_shape_resolved,
     array_is_frozen, array_is_sealed_or_no_extend, array_numeric_layout_resolved,
     array_numeric_raw_f64_get, array_numeric_raw_f64_push_inbounds_resolved,

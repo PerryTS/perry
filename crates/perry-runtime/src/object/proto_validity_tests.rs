@@ -115,12 +115,12 @@ fn the_generator_and_iterator_prototypes_keep_their_born_lineage() {
     let _ = crate::object::iterator_ctor::iterator_prototype_object();
     let mut holders = Vec::new();
     for slot in [
-        &crate::object::GENERATOR_PROTOTYPE_PTR,
-        &crate::object::ASYNC_GENERATOR_PROTOTYPE_PTR,
-        &crate::object::iterator_prototypes::MAP_ITERATOR_PROTOTYPE_PTR,
-        &crate::object::iterator_prototypes::SET_ITERATOR_PROTOTYPE_PTR,
-        &crate::object::iterator_prototypes::STRING_ITERATOR_PROTOTYPE_PTR,
-        &crate::object::iterator_prototypes::REGEXP_STRING_ITERATOR_PROTOTYPE_PTR,
+        crate::object::GENERATOR_PROTOTYPE_PTR.erase(),
+        crate::object::ASYNC_GENERATOR_PROTOTYPE_PTR.erase(),
+        crate::object::iterator_prototypes::MAP_ITERATOR_PROTOTYPE_PTR.erase(),
+        crate::object::iterator_prototypes::SET_ITERATOR_PROTOTYPE_PTR.erase(),
+        crate::object::iterator_prototypes::STRING_ITERATOR_PROTOTYPE_PTR.erase(),
+        crate::object::iterator_prototypes::REGEXP_STRING_ITERATOR_PROTOTYPE_PTR.erase(),
     ] {
         holders.push(
             slot.load(std::sync::atomic::Ordering::Acquire) as *mut crate::object::ObjectHeader
