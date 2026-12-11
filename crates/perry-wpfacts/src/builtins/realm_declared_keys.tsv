@@ -6116,6 +6116,7 @@ native	node:process	threadCpuUsage	node:process.threadCpuUsage
 native	node:process	umask	node:process.umask
 native	node:process	unref	process.unref
 native	node:process	uptime	process.uptime
+native	node:process.NodeEnvironmentFlagsSet.prototype	has	node:process.NodeEnvironmentFlagsSet.prototype.has
 native	node:process._events	__defineGetter__	Object.prototype.__defineGetter__
 native	node:process._events	__defineSetter__	Object.prototype.__defineSetter__
 native	node:process._events	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -6187,7 +6188,7 @@ native	node:process.allowedNodeEnvironmentFlags	delete	Set.prototype.delete
 native	node:process.allowedNodeEnvironmentFlags	difference	Set.prototype.difference
 native	node:process.allowedNodeEnvironmentFlags	entries	Set.prototype.entries
 native	node:process.allowedNodeEnvironmentFlags	forEach	Set.prototype.forEach
-native	node:process.allowedNodeEnvironmentFlags	has	Set.prototype.has
+native	node:process.allowedNodeEnvironmentFlags	has	node:process.NodeEnvironmentFlagsSet.prototype.has
 native	node:process.allowedNodeEnvironmentFlags	hasOwnProperty	Object.prototype.hasOwnProperty
 native	node:process.allowedNodeEnvironmentFlags	intersection	Set.prototype.intersection
 native	node:process.allowedNodeEnvironmentFlags	isDisjointFrom	Set.prototype.isDisjointFrom
@@ -10048,7 +10049,7 @@ native	process.allowedNodeEnvironmentFlags	delete	Set.prototype.delete
 native	process.allowedNodeEnvironmentFlags	difference	Set.prototype.difference
 native	process.allowedNodeEnvironmentFlags	entries	Set.prototype.entries
 native	process.allowedNodeEnvironmentFlags	forEach	Set.prototype.forEach
-native	process.allowedNodeEnvironmentFlags	has	Set.prototype.has
+native	process.allowedNodeEnvironmentFlags	has	node:process.NodeEnvironmentFlagsSet.prototype.has
 native	process.allowedNodeEnvironmentFlags	hasOwnProperty	Object.prototype.hasOwnProperty
 native	process.allowedNodeEnvironmentFlags	intersection	Set.prototype.intersection
 native	process.allowedNodeEnvironmentFlags	isDisjointFrom	Set.prototype.isDisjointFrom
