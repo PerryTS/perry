@@ -572,7 +572,8 @@ impl ArenaBlock {
 
     /// Reactivate released pages before the block is handed out. Idle discard
     /// never touches the current block, and every bump target becomes current
-    /// before any of its bytes are written, so this is off the bump path. A
+    /// before any of its bytes are written (the slow arm's cycle-entry note,
+    /// which writes first, reactivates it itself), so this is off the bump path. A
     /// large extent is written only while freshly installed, with no discard.
     #[inline]
     fn prepare_reuse(&mut self) {
@@ -940,6 +941,18 @@ impl Arena {
             return None;
         }
         let before = self.blocks[idx].offset;
+        if self.space == HeapSpace::NurseryEden
+            && self.blocks[idx].bump_target()
+            && self.blocks[idx].allocation_start(size, align).is_some()
+        {
+            // The cycle's TAMS is the block's top when the cycle first enters
+            // it: record it before the cell goes in, not after. The note writes
+            // the block's mark metadata, so released pages come back first,
+            // and only for a block that takes the cell: the forward scan
+            // passes blocks that refuse it, and they stay discarded.
+            self.blocks[idx].prepare_reuse();
+            super::inline::note_cycle_entry(self.blocks[idx].data, before);
+        }
         let ptr = self.blocks[idx].alloc(size, align)?;
         self.note_allocation(self.blocks[idx].offset - before, size >= 16 * 1024);
         if self.generation == HeapGeneration::Old {

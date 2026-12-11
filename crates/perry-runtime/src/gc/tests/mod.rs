@@ -132,6 +132,7 @@ mod shadow_stack_ops;
 mod shape_descriptor_authority;
 mod shape_keys_descriptor_edge;
 mod shape_young_log_release;
+mod slow_arm_birth;
 mod smoke;
 mod split_producer;
 mod stamped_shape_keys_satb;
