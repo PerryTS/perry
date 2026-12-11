@@ -22,9 +22,10 @@ mod environment_tests;
 mod exec_env;
 mod metadata_values;
 pub(crate) use env_misc::{
-    exit_after_current_thread_collection_teardown, format_out_of_range_number,
-    process_env_delete_field, process_env_get_field, process_env_has_field, process_env_set_field,
-    refresh_process_env, run_process_exit_sequence, scan_process_env_cache_roots_mut,
+    exit_after_current_thread_collection_teardown, exit_without_exit_listeners,
+    format_out_of_range_number, process_env_delete_field, process_env_get_field,
+    process_env_has_field, process_env_set_field, refresh_process_env, run_process_exit_sequence,
+    scan_process_env_cache_roots_mut,
 };
 mod finalization;
 pub(crate) mod ipc;

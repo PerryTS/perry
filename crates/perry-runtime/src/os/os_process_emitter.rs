@@ -715,8 +715,20 @@ pub(crate) fn test_process_event_listener_root_snapshot() -> usize {
     })
 }
 
+/// Report `error` to 'uncaughtException' listeners; with none, end the
+/// process. A listener that throws ends it too (Node's `_fatalException`):
+/// its error never reaches the listeners, so a listener that always throws
+/// cannot loop.
 pub fn emit_process_uncaught_exception(error: f64) {
-    if !emit_process_event("uncaughtException", &[error]) {
+    let mut handled = false;
+    if crate::exception::trap(|| handled = emit_process_event("uncaughtException", &[error]))
+        .is_none()
+    {
+        let thrown = crate::exception::js_get_exception();
+        crate::exception::js_clear_exception();
+        crate::exception::exit_on_uncaught_listener_throw(thrown);
+    }
+    if !handled {
         crate::exception::exit_on_uncaught(error);
     }
 }
