@@ -513,9 +513,9 @@ fn render_definition(
         (versioned_mask as i64).to_string()
     };
     // Preserve the C layout while emitting two independent 32-bit values.
-    // A masked 64-bit symbol difference is not a portable object relocation.
-    let compressed_in_mask = source_in_mask && source_encoding.as_ref().unwrap().2.is_some();
-    let info_type = if compressed_in_mask {
+    // A 64-bit symbol difference is not a portable object relocation: a
+    // wasm32 object has none, and the raw source read back as zeros there.
+    let info_type = if source_in_mask {
         compressed_info_type()
     } else {
         INFO_TYPE.to_string()
@@ -528,11 +528,11 @@ fn render_definition(
     } else {
         info_type
     };
-    let mask_field = if compressed_in_mask {
+    let mask_field = if source_in_mask {
         let (delta, _, offset) = source_encoding.as_ref().unwrap();
         format!(
             "<2 x i32> <i32 trunc (i64 {delta} to i32), i32 {}>",
-            offset.unwrap()
+            offset.unwrap_or(0)
         )
     } else {
         format!("i64 {versioned_mask_value}")
@@ -1048,8 +1048,8 @@ mod tests {
         );
         assert!(line.contains("ptr @perry_closure_m__9$info to i64"));
         assert!(line.contains("ptr null, i32 31"));
-        assert!(line.contains("i64 sub (i64 ptrtoint"));
-        assert!(line.ends_with(")), i16 1 }"));
+        assert!(line.contains("<2 x i32> <i32 trunc (i64 sub (i64 ptrtoint"));
+        assert!(line.ends_with(" to i32), i32 0>, i16 1 }"));
     }
 
     #[test]

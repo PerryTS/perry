@@ -757,8 +757,8 @@ pub struct JsFunctionInfo {
     plain_params: u16,
     /// The versioned-loop clone's boxed-capture mask. When
     /// [`FN_HAS_SOURCE`] is set and `versioned_code` is null, this otherwise
-    /// idle word instead carries the signed 64-bit raw-source displacement,
-    /// or the two 32-bit source-block parts licensed by FN_SOURCE_BLOCKS.
+    /// idle word instead carries `{ i32 displacement, u32 decoded offset }`:
+    /// the offset is zero for a raw source and licensed by FN_SOURCE_BLOCKS.
     pub versioned_boxed_mask: u64,
     /// Slots every function object of this body carries after its captures
     /// (the family's own keys, numbered from `1 + captures`). The collector
