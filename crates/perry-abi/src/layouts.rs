@@ -893,7 +893,17 @@ mod tests {
             (0, 1, 3, 0x9ffffff6),
             (8, 1, 3, 0x9ffffffe),
             (9, 1, 3, 0x9fffffff),
-            (LAYOUT_ROW_LIMIT - 1, 0, 3, 0x8ffffff5),
+            // The highest row this target's words can name.
+            (
+                TargetSplit::ROW_CAPACITY - 1,
+                0,
+                3,
+                if cfg!(target_pointer_width = "32") {
+                    0x8c00fff5
+                } else {
+                    0x8ffffff5
+                },
+            ),
         ] {
             assert_eq!(
                 LayoutWord::new(LayoutRow(row), band, kind).unwrap().0,
@@ -914,7 +924,7 @@ mod tests {
             assert!(!is_ordinary_record_word(w.0) && !is_unshadowed_record_word(w.0));
             assert_eq!(w.flat_index(LAYOUT_ROW_LIMIT as usize), None);
         }
-        let top = LayoutWord::new(LayoutRow(LAYOUT_ROW_LIMIT - 1), 1, 3)
+        let top = LayoutWord::new(LayoutRow(TargetSplit::ROW_CAPACITY - 1), 1, 3)
             .unwrap()
             .0;
         assert!(top < FUNCTION_LAYOUT_WORD && !is_exotic_or_family_word(top));

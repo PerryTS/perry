@@ -568,7 +568,9 @@ fn a_bounded_live_set_needs_a_bounded_number_of_rows() {
             assert!(slab.handle_record_ptr(previous.word).is_none());
         }
     }
-    let issued = slab.row_bound - super::DYNAMIC_BASE_ROWS;
+    // This slab's own chunks: the chunk allocator is process-wide, so where
+    // its rows start depends on what other tests claimed before.
+    let issued = slab.chunks.len() as u32 * super::DYNAMIC_CHUNK_ROWS;
     let occupants = WordSplit::<3>::GEN_MAX + 1;
     assert!(
         issued <= (mints / occupants + 2).next_multiple_of(super::DYNAMIC_CHUNK_ROWS),
