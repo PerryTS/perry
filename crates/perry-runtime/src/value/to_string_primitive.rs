@@ -227,6 +227,49 @@ pub(crate) unsafe fn ordinary_to_primitive_with_invoker(
     throw_cannot_convert_to_primitive()
 }
 
+/// `ToPrimitive(O, hint)` (7.1.1) for a built-in instance whose cell is not an
+/// `ObjectHeader`: an ArrayBuffer, SharedArrayBuffer, DataView, Buffer, typed
+/// array or Date. `@@toPrimitive`, then OrdinaryToPrimitive (7.1.1.1), each
+/// method read by `[[Get]]`: own properties first (an own `valueOf`, a
+/// `defineProperty`d `toString`), then the prototype chain (a subclass's
+/// methods, then the built-in prototype's). The built-in conversion (the
+/// element join, the UTF-8 decode, the date string, `[object ArrayBuffer]`)
+/// is the inherited method itself, so an instance with no override of its own
+/// answers exactly as before.
+///
+/// `hint`: 0 = default, 1 = number, 2 = string. `to_primitive_ran`: the
+/// caller already found no `@@toPrimitive` (it is read once per conversion).
+pub(crate) unsafe fn exotic_instance_to_primitive(
+    value: f64,
+    hint: i32,
+    to_primitive_ran: bool,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value_handle = scope.root_nanbox_f64(value);
+    let hint_name: &[u8] = match hint {
+        1 => b"number",
+        2 => b"string",
+        _ => b"default",
+    };
+    if !to_primitive_ran {
+        if let Some(primitive) =
+            custom_to_primitive(value_handle.get_nanbox_f64(), hint_name).primitive_or_throw()
+        {
+            return primitive;
+        }
+    }
+    // Bound the recursion as `ordinary_to_primitive_string` does: a method
+    // that coerces `this` again re-enters here.
+    let depth = TO_PRIMITIVE_DEPTH.with(|c| c.get());
+    if depth >= 200 {
+        throw_cannot_convert_to_primitive();
+    }
+    TO_PRIMITIVE_DEPTH.with(|c| c.set(depth + 1));
+    let primitive = ordinary_to_primitive_for_toprimitive(value_handle.get_nanbox_f64(), hint == 2);
+    TO_PRIMITIVE_DEPTH.with(|c| c.set(depth));
+    primitive
+}
+
 /// Outcome of resolving a function/closure's custom `toString`/`valueOf` for
 /// the string-hint `ToPrimitive`. Distinct from a bare `Option` so the
 /// "no custom method at all" case (fall back to the function's own source
@@ -551,19 +594,11 @@ pub(crate) unsafe fn ordinary_to_primitive_number_for_add(
     if (value.to_bits() & 0xFFFF_0000_0000_0000) == POINTER_TAG {
         let addr = (value.to_bits() & POINTER_MASK) as usize;
         if crate::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some() {
-            if let Some(p) = crate::typedarray_props::typed_array_own_to_primitive_number(
-                addr,
+            // `valueOf` then `toString`, each through [[Get]]: an own or a
+            // subclass method answers; else `%TypedArray%.prototype.toString`.
+            return OrdinaryToPrimitiveOutcome::Primitive(ordinary_to_primitive_for_toprimitive(
                 value_handle.get_nanbox_f64(),
-            ) {
-                return OrdinaryToPrimitiveOutcome::Primitive(p);
-            }
-            let addr = (value_handle.get_nanbox_f64().to_bits() & POINTER_MASK) as usize;
-            let joined = crate::typedarray_hook_slots::js_typed_array_join(
-                addr as *const crate::typedarray_hook_slots::TypedArrayHeader,
-                std::ptr::null(),
-            );
-            return OrdinaryToPrimitiveOutcome::Primitive(crate::value::js_nanbox_string(
-                joined as i64,
+                false,
             ));
         }
         // A callable closure is not an `ObjectHeader`; the `valueOf`/`toString`
