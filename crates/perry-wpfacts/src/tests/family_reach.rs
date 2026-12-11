@@ -257,6 +257,28 @@ fn l4_an_observed_entry_makes_what_it_declares_born_live() {
 }
 
 #[test]
+fn a_date_under_an_unknown_key_keeps_temporal_live() {
+    // `Date.prototype.toTemporalInstant` is the one Temporal entry outside
+    // the `Temporal` binding: a computed key on a Date may name it.
+    let r = reach(
+        "const k = process.argv[2] ?? 'getTime';\n\
+         const d: any = new Date(0);\nconsole.log(typeof d[k]());\n",
+    );
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+    // The member read by name is the entry, L2.
+    let r = reach("const d: any = new Date(0);\nconsole.log(typeof d.toTemporalInstant);\n");
+    assert_eq!(
+        reason(&r, "temporal"),
+        "L2:Date.prototype.toTemporalInstant",
+        "{:?}",
+        r.dump_lines()
+    );
+    // Twin: a static key of another member names no Temporal entry.
+    let r = reach("const d = new Date(0);\nconsole.log(d.getTime());\n");
+    assert!(!r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+#[test]
 fn every_realm_entry_is_classified() {
     for e in crate::native_effects::realm() {
         assert!(

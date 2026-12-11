@@ -104,7 +104,9 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
         id: "temporal",
         requires: &["bigint"],
         holders: &["Temporal"],
-        members: &[],
+        // The one Temporal entry outside the `Temporal` binding (Temporal
+        // proposal): its thunk calls the temporal install's slot.
+        members: &["Date.prototype.toTemporalInstant"],
         modules: &[],
     },
     RuntimeFamily {
