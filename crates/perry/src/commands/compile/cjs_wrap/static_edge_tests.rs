@@ -74,6 +74,23 @@ fn an_es_module_target_is_not_an_edge() {
     );
 }
 
+/// #15749: an unconditional `require()` of an ES module still evaluates it at
+/// the call. Its import is the deferred `_lazyreq_N` binding, never an adopted
+/// alias import that would make the target Eager.
+#[test]
+fn an_unconditional_require_of_an_es_module_is_deferred_to_the_call() {
+    let source = wrapped(
+        "console.log('before');\nconst ns = require('./esm.mjs');\nconsole.log(ns.value);\n",
+    );
+    assert!(source.contains("import _lazyreq_0 from "), "{source}");
+    assert!(!source.contains("import ns from "), "{source}");
+    assert!(
+        source.contains("const ns = require('./esm.mjs');"),
+        "{source}"
+    );
+    assert!(source.contains("__perry_cjs_require_deferred("), "{source}");
+}
+
 #[test]
 fn an_adopted_alias_declaration_becomes_its_edge_statement() {
     // The alias binding is the hoisted import; the target still evaluates

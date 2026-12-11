@@ -513,6 +513,17 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     let parent_sensitive_specs = parent_sensitive_require_specs(&all_require_specs, source_path);
     lazy_specs.extend(cyclic_specs.iter().cloned());
     lazy_specs.extend(parent_sensitive_specs.iter().cloned());
+    // `require()` of an ES module evaluates it at the call (#15749). A hoisted
+    // import of it would make it Eager, evaluated before this module's body.
+    lazy_specs.extend(
+        require_specs
+            .iter()
+            .filter(|spec| {
+                super::super::resolve::resolve_relative_import_path(spec, source_path)
+                    .is_some_and(|target| is_es_module_target(&target))
+            })
+            .cloned(),
+    );
 
     // A literal require of a compiled CommonJS module is a static edge, one
     // per specifier (index into `require_specs`): the target evaluates when

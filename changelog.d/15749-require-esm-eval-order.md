@@ -1,0 +1,1 @@
+- `require()` of an ES module from a CommonJS file evaluates the module at the call, as Node does, instead of before the requiring file's first statement (#15749).
