@@ -854,6 +854,41 @@ impl<T: 'static, const GUARD: usize> HotCell<T, GUARD> {
     }
 }
 
+/// The value of an expression-form [`crate::perry_thread_local`] before and
+/// after its first touch: `None` until the declaration's resolver runs its
+/// initialiser ([`HotCell::lazy_value_addr`]). It has drop glue exactly when
+/// `T` has, so the declaration's `GUARD` and destructor are unchanged.
+#[doc(hidden)]
+pub struct LazySlot<T>(UnsafeCell<Option<T>>);
+
+impl<T> LazySlot<T> {
+    pub const EMPTY: Self = Self(UnsafeCell::new(None));
+}
+
+impl<T: 'static, const GUARD: usize> HotCell<LazySlot<T>, GUARD> {
+    /// The address of this thread's value, made by `init` on the first touch.
+    ///
+    /// As with std's lazy storage, an initialiser that touched the same
+    /// declaration (and so filled it) is overwritten by the outer value; the
+    /// address stays the same, so an address it published still names it.
+    #[doc(hidden)]
+    pub fn lazy_value_addr(&self, init: impl FnOnce() -> T) -> *mut u8 {
+        let slot = self.inner.0.get();
+        // SAFETY: the calling thread's own storage; no reference into the
+        // slot is held across `init`, which may touch it again.
+        unsafe {
+            if (*slot).is_none() {
+                let value = init();
+                drop((*slot).replace(value));
+            }
+            match &mut *slot {
+                Some(value) => value as *mut T as *mut u8,
+                None => std::hint::unreachable_unchecked(),
+            }
+        }
+    }
+}
+
 /// Nulls this thread's cached pointer when the value it points into is about
 /// to be destroyed.
 struct SlotGuard {
@@ -1175,21 +1210,7 @@ macro_rules! __perry_thread_local_one {
         }
         $crate::__perry_thread_local_cfg! { [$($attrs)*] []
             const _: () = {
-                // `GUARD` is 1 exactly when `$t` has drop glue, so the guard —
-                // and with it the thread-local's destructor — exists exactly when
-                // a cached address could otherwise outlive the value.
-                type Storage = $crate::tls_hot::HotCell<$t, { ::core::mem::needs_drop::<$t>() as usize }>;
-                $crate::__perry_thread_local_storage!(Storage, $($init)+);
-                impl $crate::tls_hot::HotResolve for $name {
-                    fn resolve(idx: u32) -> ::core::result::Result<*mut u8, $crate::tls_hot::AccessError> {
-                        STORAGE.try_with(|cell| {
-                            // A guard ignores an uncached index at teardown; for a
-                            // drop-free T this operation is empty by construction.
-                            cell.arm_guard(idx);
-                            cell.value_addr()
-                        })
-                    }
-                }
+                $crate::__perry_thread_local_resolver! { $name, $t, $($init)+ }
             };
         }
         $($attrs)*
@@ -1200,6 +1221,73 @@ macro_rules! __perry_thread_local_one {
             $crate::tls_hot::HotKey::new($crate::tls_hot::SlotId::named(concat!(
                 module_path!(), "::", stringify!($name), "@", line!(), ":", column!()
             )));
+    };
+}
+
+/// The storage and the resolver of one declaration.
+///
+/// `GUARD` is 1 exactly when `$t` has drop glue, so the guard (and with it the
+/// thread-local's destructor) exists exactly when a cached address could
+/// otherwise outlive the value.
+///
+/// The `const` form hands its initialiser to `std::thread_local!` as is. The
+/// expression form keeps std's storage `const` too, an empty [`LazySlot`], and
+/// runs the initialiser here, in Perry code, on the first touch. std's lazy
+/// storage would run it inside `get_or_init_slow`, whose unreachable-state
+/// abort formats an `io::Error`: an edge every first touch of every
+/// expression-form thread-local carried into the GC effects analysis.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __perry_thread_local_resolver {
+    ($name:ident, $t:ty, const $init:block) => {
+        type Storage = $crate::tls_hot::HotCell<$t, { ::core::mem::needs_drop::<$t>() as usize }>;
+        $crate::__perry_thread_local_storage!(Storage, const $init);
+        impl $crate::tls_hot::HotResolve for $name {
+            fn resolve(idx: u32) -> ::core::result::Result<*mut u8, $crate::tls_hot::AccessError> {
+                STORAGE.try_with(|cell| {
+                    // A guard ignores an uncached index at teardown; for a
+                    // drop-free T this operation is empty by construction.
+                    cell.arm_guard(idx);
+                    cell.value_addr()
+                })
+            }
+        }
+    };
+    ($name:ident, $t:ty, expr ($init:expr_2021)) => {
+        #[cfg(not(target_os = "android"))]
+        type Storage = $crate::tls_hot::HotCell<
+            $crate::tls_hot::LazySlot<$t>,
+            { ::core::mem::needs_drop::<$t>() as usize },
+        >;
+        #[cfg(not(target_os = "android"))]
+        ::std::thread_local! {
+            static STORAGE: Storage = const { <Storage>::new($crate::tls_hot::LazySlot::EMPTY) };
+        }
+        #[cfg(not(target_os = "android"))]
+        impl $crate::tls_hot::HotResolve for $name {
+            fn resolve(idx: u32) -> ::core::result::Result<*mut u8, $crate::tls_hot::AccessError> {
+                STORAGE.try_with(|cell| {
+                    let value = cell.lazy_value_addr(|| $init);
+                    // A guard ignores an uncached index at teardown; for a
+                    // drop-free T this operation is empty by construction.
+                    cell.arm_guard(idx);
+                    value
+                })
+            }
+        }
+        #[cfg(target_os = "android")]
+        type Storage = $crate::tls_hot::HotCell<$t, { ::core::mem::needs_drop::<$t>() as usize }>;
+        #[cfg(target_os = "android")]
+        $crate::__perry_thread_local_storage!(Storage, expr ($init));
+        #[cfg(target_os = "android")]
+        impl $crate::tls_hot::HotResolve for $name {
+            fn resolve(idx: u32) -> ::core::result::Result<*mut u8, $crate::tls_hot::AccessError> {
+                STORAGE.try_with(|cell| {
+                    cell.arm_guard(idx);
+                    cell.value_addr()
+                })
+            }
+        }
     };
 }
 

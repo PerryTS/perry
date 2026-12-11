@@ -520,7 +520,14 @@ pub static perry_test_layout_descriptors: u8 = 1;
 #[cold]
 #[inline(never)]
 pub(crate) fn undefined_runtime_layout(name: &'static str) -> ! {
-    eprintln!("Perry internal error: runtime layout {name} is born, but the program's realm does not reach it");
+    // Through `raw_stderr`, not `eprintln!`: layout derivation sits under GC
+    // leaves (`perry_family_run_admits`), whose graph must not hold `core::fmt`
+    // or an `io::Error` drop.
+    crate::raw_stderr::Line::new()
+        .str("Perry internal error: runtime layout ")
+        .str(name)
+        .str(" is born, but the program's realm does not reach it")
+        .emit();
     std::process::abort()
 }
 

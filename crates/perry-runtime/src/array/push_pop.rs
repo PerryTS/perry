@@ -251,7 +251,15 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         {
             return ptr::null_mut();
         }
-        let new_capacity = super::alloc::array_capacity_or_throw(wanted);
+        // The no-collect form has just declined every request past the
+        // ceiling, so `wanted` is its capacity as is. Only the collecting form
+        // can answer with the RangeError, and the no-collect one carries no
+        // edge to the throw at all (`js_array_grow_for_push` is a GC leaf).
+        let new_capacity = if MAY_COLLECT {
+            super::alloc::array_capacity_or_throw(wanted)
+        } else {
+            wanted
+        };
         // A named-property reserve (`named_props.rs`) travels with the array:
         // the replacement allocation keeps the same number of physical slots
         // in front of logical element 0, so `capacity` excludes them on both
@@ -269,8 +277,15 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
             };
         }
         let reserve = crate::array::key_attrs_reserve(arr);
-        let old_size = array_byte_size(old_capacity as usize + reserve);
-        let new_size = array_byte_size(new_capacity as usize + reserve);
+        // The source is a live allocation, so its size is within the ceiling.
+        // The no-collect form declined a target past it above; only the
+        // collecting form can still meet the RangeError here.
+        let old_size = array_byte_size_within_ceiling(old_capacity as usize + reserve);
+        let new_size = if MAY_COLLECT {
+            array_byte_size(new_capacity as usize + reserve)
+        } else {
+            array_byte_size_within_ceiling(new_capacity as usize + reserve)
+        };
 
         // A growth stub outlives the array operation: aliases can keep its
         // address and `clean_arr_ptr` follows it on a later access. Therefore

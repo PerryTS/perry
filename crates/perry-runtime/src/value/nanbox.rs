@@ -420,29 +420,31 @@ struct FfiSsoSlot {
     bytes: [u8; crate::value::SHORT_STRING_MAX_LEN],
 }
 
+/// A ring slot before its first use.
+const FFI_SSO_SLOT_EMPTY: FfiSsoSlot = FfiSsoSlot {
+    gc_header: crate::gc::GcHeader {
+        obj_type: crate::gc::GC_TYPE_STRING,
+        gc_flags: 0,
+        _reserved: 0,
+        size: std::mem::size_of::<FfiSsoSlot>() as u32,
+    },
+    header: crate::string::StringHeader {
+        utf16_len: 0,
+        byte_len: 0,
+        capacity: 0,
+        refcount: 0,
+        flags: 0,
+    },
+    bytes: [0; crate::value::SHORT_STRING_MAX_LEN],
+};
+
+// `const`-initialised, inline in the thread's TLS block: no lazy initializer
+// and no destructor, so the first touch from `js_ffi_arg_ptr` (a GC leaf)
+// runs no std lazy-init path (whose re-entrancy abort writes through
+// `std::io`).
 crate::perry_thread_local! {
-    static FFI_SSO_RING: std::cell::UnsafeCell<(usize, Box<[FfiSsoSlot]>)> = std::cell::UnsafeCell::new((
-        0,
-        (0..FFI_SSO_SLOTS)
-            .map(|_| FfiSsoSlot {
-                gc_header: crate::gc::GcHeader {
-                    obj_type: crate::gc::GC_TYPE_STRING,
-                    gc_flags: 0,
-                    _reserved: 0,
-                    size: std::mem::size_of::<FfiSsoSlot>() as u32,
-                },
-                header: crate::string::StringHeader {
-                    utf16_len: 0,
-                    byte_len: 0,
-                    capacity: 0,
-                    refcount: 0,
-                    flags: 0,
-                },
-                bytes: [0; crate::value::SHORT_STRING_MAX_LEN],
-            })
-            .collect::<Vec<_>>()
-            .into_boxed_slice(),
-    ));
+    static FFI_SSO_RING: std::cell::UnsafeCell<(usize, [FfiSsoSlot; FFI_SSO_SLOTS])> =
+        const { std::cell::UnsafeCell::new((0, [FFI_SSO_SLOT_EMPTY; FFI_SSO_SLOTS])) };
 }
 
 /// Unbox `value` to the raw pointer a native entry expects, copying an SSO

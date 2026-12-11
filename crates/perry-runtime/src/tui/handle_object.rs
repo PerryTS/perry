@@ -100,14 +100,14 @@ impl TuiKind {
 }
 
 crate::perry_thread_local! {
-    static STATE_PROTOTYPE_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static REF_BOX_PROTOTYPE_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static APP_PROTOTYPE_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static STDOUT_PROTOTYPE_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static FOCUS_MANAGER_PROTOTYPE_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static APP_SINGLETON_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static STDOUT_SINGLETON_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static FOCUS_MANAGER_SINGLETON_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static STATE_PROTOTYPE_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static REF_BOX_PROTOTYPE_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static APP_PROTOTYPE_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static STDOUT_PROTOTYPE_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static FOCUS_MANAGER_PROTOTYPE_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static APP_SINGLETON_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static STDOUT_SINGLETON_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static FOCUS_MANAGER_SINGLETON_SLOT: AtomicI64 = const { AtomicI64::new(0) };
 }
 
 /// Per-kind prototype singletons, one per realm. Every handle of that kind
@@ -115,41 +115,43 @@ crate::perry_thread_local! {
 /// same rooting contract as the `%IteratorPrototype%` tower and the
 /// `Timeout`/`Immediate` prototypes, and scanned from the same place
 /// (`object::scan_object_cache_roots_mut`).
-pub(crate) static STATE_PROTOTYPE_PTR: crate::object::RealmAtomicI64 =
+pub(crate) static STATE_PROTOTYPE_PTR: crate::object::RealmAtomicI64<STATE_PROTOTYPE_SLOT> =
     crate::object::RealmAtomicI64::new(&STATE_PROTOTYPE_SLOT);
-pub(crate) static REF_BOX_PROTOTYPE_PTR: crate::object::RealmAtomicI64 =
+pub(crate) static REF_BOX_PROTOTYPE_PTR: crate::object::RealmAtomicI64<REF_BOX_PROTOTYPE_SLOT> =
     crate::object::RealmAtomicI64::new(&REF_BOX_PROTOTYPE_SLOT);
-pub(crate) static APP_PROTOTYPE_PTR: crate::object::RealmAtomicI64 =
+pub(crate) static APP_PROTOTYPE_PTR: crate::object::RealmAtomicI64<APP_PROTOTYPE_SLOT> =
     crate::object::RealmAtomicI64::new(&APP_PROTOTYPE_SLOT);
-pub(crate) static STDOUT_PROTOTYPE_PTR: crate::object::RealmAtomicI64 =
+pub(crate) static STDOUT_PROTOTYPE_PTR: crate::object::RealmAtomicI64<STDOUT_PROTOTYPE_SLOT> =
     crate::object::RealmAtomicI64::new(&STDOUT_PROTOTYPE_SLOT);
-pub(crate) static FOCUS_MANAGER_PROTOTYPE_PTR: crate::object::RealmAtomicI64 =
-    crate::object::RealmAtomicI64::new(&FOCUS_MANAGER_PROTOTYPE_SLOT);
+pub(crate) static FOCUS_MANAGER_PROTOTYPE_PTR: crate::object::RealmAtomicI64<
+    FOCUS_MANAGER_PROTOTYPE_SLOT,
+> = crate::object::RealmAtomicI64::new(&FOCUS_MANAGER_PROTOTYPE_SLOT);
 
 /// The three singleton handles. `useApp()` returned the same id on every call
 /// so that reference semantics stayed stable across renders (ink's `useApp()`
 /// does the same); with objects, "the same id" has to become "the same
 /// object" or `useApp() === useApp()` would break. This is the resource ->
 /// object mapping at singleton scale.
-pub(crate) static APP_SINGLETON_PTR: crate::object::RealmAtomicI64 =
+pub(crate) static APP_SINGLETON_PTR: crate::object::RealmAtomicI64<APP_SINGLETON_SLOT> =
     crate::object::RealmAtomicI64::new(&APP_SINGLETON_SLOT);
-pub(crate) static STDOUT_SINGLETON_PTR: crate::object::RealmAtomicI64 =
+pub(crate) static STDOUT_SINGLETON_PTR: crate::object::RealmAtomicI64<STDOUT_SINGLETON_SLOT> =
     crate::object::RealmAtomicI64::new(&STDOUT_SINGLETON_SLOT);
-pub(crate) static FOCUS_MANAGER_SINGLETON_PTR: crate::object::RealmAtomicI64 =
-    crate::object::RealmAtomicI64::new(&FOCUS_MANAGER_SINGLETON_SLOT);
+pub(crate) static FOCUS_MANAGER_SINGLETON_PTR: crate::object::RealmAtomicI64<
+    FOCUS_MANAGER_SINGLETON_SLOT,
+> = crate::object::RealmAtomicI64::new(&FOCUS_MANAGER_SINGLETON_SLOT);
 
 /// GC roots for the prototypes and the three singletons. Called from
 /// `object::scan_object_cache_roots_mut`, beside the timer prototypes.
 pub(crate) fn scan_tui_handle_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     for slot in [
-        &STATE_PROTOTYPE_PTR,
-        &REF_BOX_PROTOTYPE_PTR,
-        &APP_PROTOTYPE_PTR,
-        &STDOUT_PROTOTYPE_PTR,
-        &FOCUS_MANAGER_PROTOTYPE_PTR,
-        &APP_SINGLETON_PTR,
-        &STDOUT_SINGLETON_PTR,
-        &FOCUS_MANAGER_SINGLETON_PTR,
+        STATE_PROTOTYPE_PTR.erase(),
+        REF_BOX_PROTOTYPE_PTR.erase(),
+        APP_PROTOTYPE_PTR.erase(),
+        STDOUT_PROTOTYPE_PTR.erase(),
+        FOCUS_MANAGER_PROTOTYPE_PTR.erase(),
+        APP_SINGLETON_PTR.erase(),
+        STDOUT_SINGLETON_PTR.erase(),
+        FOCUS_MANAGER_SINGLETON_PTR.erase(),
     ] {
         slot.with_slot(|slot| {
             visitor.visit_atomic_i64_slot(slot, Ordering::Acquire, Ordering::Release);
@@ -422,13 +424,13 @@ fn build_prototype(kind: TuiKind) -> *mut crate::object::ObjectHeader {
     proto
 }
 
-fn prototype_slot(kind: TuiKind) -> Option<&'static crate::object::RealmAtomicI64> {
+fn prototype_slot(kind: TuiKind) -> Option<crate::object::RealmAtomicI64Ref> {
     Some(match kind {
-        TuiKind::State => &STATE_PROTOTYPE_PTR,
-        TuiKind::RefBox => &REF_BOX_PROTOTYPE_PTR,
-        TuiKind::App => &APP_PROTOTYPE_PTR,
-        TuiKind::Stdout => &STDOUT_PROTOTYPE_PTR,
-        TuiKind::FocusManager => &FOCUS_MANAGER_PROTOTYPE_PTR,
+        TuiKind::State => STATE_PROTOTYPE_PTR.erase(),
+        TuiKind::RefBox => REF_BOX_PROTOTYPE_PTR.erase(),
+        TuiKind::App => APP_PROTOTYPE_PTR.erase(),
+        TuiKind::Stdout => STDOUT_PROTOTYPE_PTR.erase(),
+        TuiKind::FocusManager => FOCUS_MANAGER_PROTOTYPE_PTR.erase(),
         TuiKind::Widget => return None,
     })
 }
@@ -482,9 +484,9 @@ pub(crate) fn tui_object(kind: TuiKind, id: i64) -> i64 {
 /// a rooted slot rather than being re-minted per call.
 pub(crate) fn tui_singleton(kind: TuiKind, id: i64) -> i64 {
     let slot = match kind {
-        TuiKind::App => &APP_SINGLETON_PTR,
-        TuiKind::Stdout => &STDOUT_SINGLETON_PTR,
-        TuiKind::FocusManager => &FOCUS_MANAGER_SINGLETON_PTR,
+        TuiKind::App => APP_SINGLETON_PTR.erase(),
+        TuiKind::Stdout => STDOUT_SINGLETON_PTR.erase(),
+        TuiKind::FocusManager => FOCUS_MANAGER_SINGLETON_PTR.erase(),
         _ => return tui_object(kind, id),
     };
     let existing = slot.load(Ordering::Acquire);
