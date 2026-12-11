@@ -14,6 +14,9 @@ struct Cx<'a> {
     /// Locals with a definition holding a run-time-key read, directly or
     /// through another such local.
     key_read_locals: HashSet<LocalId>,
+    /// Locals with a definition holding a run-time-key `prototype` read,
+    /// directly or through another such local.
+    prototype_read_locals: HashSet<LocalId>,
 }
 
 fn pattern_needs_properties(pattern: &str, flags: &str) -> bool {
@@ -258,6 +261,25 @@ fn runtime_key_read(expr: &Expr) -> bool {
     matches!(expr, Expr::IndexGet { index, .. } | Expr::ReflectGet { key: index, .. } if open_key(index))
 }
 
+/// A `prototype` member read through a key that may name a producer.
+fn prototype_key_read(expr: &Expr) -> bool {
+    let prototype = |object: &Expr| match object {
+        Expr::PropertyGet { property, .. } => property == "prototype",
+        Expr::IndexGet { index, .. } => {
+            matches!(index.as_ref(), Expr::String(k) if k == "prototype")
+        }
+        _ => false,
+    };
+    matches!(expr, Expr::IndexGet { object, index, .. } | Expr::ReflectGet { target: object, key: index, .. }
+        if open_key(index) && prototype(object))
+}
+
+/// A run-time-key `prototype` read, or a local that may hold one.
+fn prototype_read(cx: &Cx, expr: &Expr) -> bool {
+    prototype_key_read(expr)
+        || matches!(expr, Expr::LocalGet(id) if cx.prototype_read_locals.contains(id))
+}
+
 /// A run-time-key read, or a local that may hold one.
 fn derived_read(cx: &Cx, expr: &Expr) -> bool {
     runtime_key_read(expr) || matches!(expr, Expr::LocalGet(id) if cx.key_read_locals.contains(id))
@@ -273,15 +295,26 @@ fn getter_returns_runtime_read(cx: &Cx, body: &[Stmt]) -> bool {
     found
 }
 
-/// Returns the closed locals and the locals that may hold a run-time-key read.
-fn local_facts(module: &Module) -> (HashSet<LocalId>, HashSet<LocalId>) {
+struct LocalFacts {
+    closed: HashSet<LocalId>,
+    key_reads: HashSet<LocalId>,
+    prototype_reads: HashSet<LocalId>,
+    /// Some function returns a run-time-key `prototype` read directly.
+    returns_prototype_read: bool,
+    /// Locals some function returns.
+    returned: HashSet<LocalId>,
+}
+
+/// A definition worth following: a copy of a local, or a run-time-key read
+/// (`None`) flagged when it reads a `prototype`.
+type Defs = Vec<(LocalId, Option<LocalId>, bool)>;
+
+fn local_facts(module: &Module) -> LocalFacts {
     use perry_hir::tdz_check::{for_each_expr_stmt_deep, for_each_stmt_deep};
-    type Defs = Vec<(LocalId, Option<LocalId>)>;
-    /// A definition worth following: a read (`None`) or a copy of a local.
     fn followed(id: LocalId, value: &Expr, defs: &mut Defs) {
         match value {
-            Expr::LocalGet(source) => defs.push((id, Some(*source))),
-            _ if runtime_key_read(value) => defs.push((id, None)),
+            Expr::LocalGet(source) => defs.push((id, Some(*source), false)),
+            _ if runtime_key_read(value) => defs.push((id, None, prototype_key_read(value))),
             _ => {}
         }
     }
@@ -305,7 +338,15 @@ fn local_facts(module: &Module) -> (HashSet<LocalId>, HashSet<LocalId>) {
         walk_expr_children(expr, &mut |child| writes(child, open, defs));
     }
     let (mut fresh, mut open, mut defs) = (HashSet::new(), HashSet::new(), Defs::new());
+    let (mut returns_prototype_read, mut returned) = (false, HashSet::new());
     let mut visit = |stmt: &Stmt| {
+        match stmt {
+            Stmt::Return(Some(Expr::LocalGet(id)), _) => {
+                returned.insert(*id);
+            }
+            Stmt::Return(Some(e), _) => returns_prototype_read |= prototype_key_read(e),
+            _ => {}
+        }
         if let Stmt::Let { id, init, .. } = stmt {
             if let Some(init) = init {
                 followed(*id, init, &mut defs);
@@ -343,24 +384,53 @@ fn local_facts(module: &Module) -> (HashSet<LocalId>, HashSet<LocalId>) {
         false
     });
     let mut copies: std::collections::HashMap<LocalId, Vec<LocalId>> = Default::default();
-    let mut work = Vec::new();
-    for (id, source) in &defs {
-        match source {
-            Some(source) => copies.entry(*source).or_default().push(*id),
-            None => work.push(*id),
+    for (id, source, _) in &defs {
+        if let Some(source) = source {
+            copies.entry(*source).or_default().push(*id);
         }
     }
-    let mut key_reads = HashSet::new();
-    while let Some(id) = work.pop() {
-        if key_reads.insert(id) {
-            work.extend(copies.get(&id).into_iter().flatten().copied());
+    let reach = |seed: &dyn Fn(bool) -> bool| {
+        let mut work: Vec<LocalId> = defs
+            .iter()
+            .filter(|(_, source, proto)| source.is_none() && seed(*proto))
+            .map(|(id, ..)| *id)
+            .collect();
+        let mut reached = HashSet::new();
+        while let Some(id) = work.pop() {
+            if reached.insert(id) {
+                work.extend(copies.get(&id).into_iter().flatten().copied());
+            }
         }
+        reached
+    };
+    LocalFacts {
+        closed: &fresh - &open,
+        key_reads: reach(&|_| true),
+        prototype_reads: reach(&|proto| proto),
+        returns_prototype_read,
+        returned,
     }
-    (&fresh - &open, key_reads)
 }
 
 fn expression(cx: &Cx, expr: &Expr) -> bool {
     let module = cx.module;
+    // A run-time-key `prototype` read can only be a String.prototype
+    // producer once its value leaves a member read or a followed binding:
+    // a built-in handed it as a callback (`map(f, thisArg)`) calls it with a
+    // receiver and no call site names it (#16420).
+    if !matches!(
+        expr,
+        Expr::PropertyGet { .. }
+            | Expr::IndexGet { .. }
+            | Expr::ReflectGet { .. }
+            | Expr::LocalSet(..)
+    ) {
+        let mut found = false;
+        walk_expr_children(expr, &mut |child| found |= prototype_read(cx, child));
+        if found {
+            return true;
+        }
+    }
     match expr {
         Expr::RegExp { pattern, flags } => return pattern_needs_properties(pattern, flags),
         // The walker does not enter function bodies.
@@ -564,12 +634,20 @@ pub(super) fn needed(module: &Module) -> bool {
                 .is_some_and(|(_, name)| regexp(name))
     }) || super::global_object::may_escape(module)
         || {
-            let (closed_locals, key_read_locals) = local_facts(module);
+            let facts = local_facts(module);
             let cx = Cx {
                 module,
-                closed_locals,
-                key_read_locals,
+                closed_locals: facts.closed,
+                key_read_locals: facts.key_reads,
+                prototype_read_locals: facts.prototype_reads,
             };
+            // A returned `prototype` read reaches whatever the caller does
+            // with it, callback positions included.
+            if facts.returns_prototype_read
+                || !facts.returned.is_disjoint(&cx.prototype_read_locals)
+            {
+                return true;
+            }
             // A class's computed member or field key defines that member.
             let member_keys: HashSet<*const Expr> = module
                 .classes

@@ -56,13 +56,20 @@ producer called later (`const f = value[key]; f.call(receiver, pattern)`,
 whole parent chain is declared classes ending at a root and no constructor on
 it returns a value.
 
+A run-time-key read of a `prototype` member (`C.prototype[key]`,
+`C['prototype'][key]`, `Reflect.get(C.prototype, key)`), or a local holding
+one, retains the tables wherever its value goes other than a member read or a
+followed local binding, and whenever a function returns it: a built-in handed
+it as a callback (`['a'].map(String.prototype[key], 'xa')`) calls it with a
+receiver that no call site names (#16420).
+
 Other values derived from a run-time-key read stay untracked, because no
 static rule short of treating every computed read as a producer covers them:
 a value that reaches a callee through a return value, a field or a container
 other than an object or array literal, where the callee is a property, an
 indexed element or `call` on one. Examples are
-`[k].map(n => String.prototype[n])[0].call(subject, pattern)` and
-`function get(n) { return String.prototype[n]; } get(k).call(subject, pattern)`. The same holds for a protocol method read
+`const P = String.prototype; [k].map(n => P[n])[0].call(subject, pattern)` and
+`const P = String.prototype; ['a'].map(P[k], subject)`. The same holds for a protocol method read
 through a run-time key and stored where the runtime's own `split` or
 `matchAll` later invokes it. None of these returns a wrong match: compiling a
 pattern that needs membership without the installer panics in Perex, and the

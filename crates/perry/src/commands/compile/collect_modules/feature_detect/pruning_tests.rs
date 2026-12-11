@@ -227,3 +227,29 @@ fn static_initializers_can_expose_the_constructor_through_this() {
     );
     assert!(ctx.uses_regex);
 }
+
+/// #16420: a `prototype` member read through a run-time key, handed to a
+/// built-in that calls it back, compiles its argument with no regex token.
+#[cfg(not(feature = "native-frontend-host"))]
+#[test]
+fn computed_prototype_reads_in_callback_positions_keep_the_engine() {
+    for source in [
+        r#"const k = "match"; console.log(["a"].map((String.prototype as any)[k], "xa"));"#,
+        r#"const k = process.argv[2]; console.log(["a"].map((String.prototype as any)[k], "xa"));"#,
+        r#"const k = process.argv[2]; ["a"].forEach((String.prototype as any)[k], "xa");"#,
+        r#"const k = process.argv[2]; console.log(Array.from(["a"], (String.prototype as any)[k], "xa"));"#,
+        r#"const f = (String.prototype as any)[process.argv[2]]; console.log(["a"].map(f, "xa"));"#,
+        r#"const f = (String.prototype as any)[process.argv[2]]; const g = f; console.log(["a"].filter(g, "xa"));"#,
+        r#"const S: any = String; console.log(["a"].map(S.prototype[process.argv[2]], "xa"));"#,
+        r#"function pick(k: string) { return (String.prototype as any)[k]; } console.log(["a"].map(pick(process.argv[2]), "xa"));"#,
+    ] {
+        assert!(detect_for_source(source).uses_regex, "{source}");
+    }
+    for source in [
+        r#"const handlers: any = { a: (x: any) => x }; console.log(["a"].map(handlers[process.argv[2]]));"#,
+        r#"const xs = [1, 2]; console.log(xs.map((_, i) => xs[i]), xs[Number(process.argv[2])]);"#,
+        r#"const k = process.argv[2]; console.log(typeof (String.prototype as any)[k].length);"#,
+    ] {
+        assert!(!detect_for_source(source).uses_regex, "{source}");
+    }
+}
