@@ -246,7 +246,12 @@ fn coalesce_escape_sequences(raw: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
 /// Classify reader blocks after synchronous JS for this event-loop turn has
 /// settled the stream mode. This keeps physical I/O single-owned without
 /// exposing producer-thread scheduling as observable listener behavior.
-fn route_pending_stdin_input() {
+/// Returns whether this pass observed EOF with every reader block drained,
+/// i.e. whether it flushed the final partial line. The pump dispatches the
+/// EOF events from this one observation: re-reading EOF later in the same
+/// tick could see it published after this pass, and fire close (ending a
+/// `for await`) before the final line is ever routed.
+fn route_pending_stdin_input() -> bool {
     if STDIN_DESTROYED.load(Ordering::Acquire) {
         if let Ok(mut pending) = PENDING_INPUT.lock() {
             pending.clear();
@@ -254,7 +259,7 @@ fn route_pending_stdin_input() {
         if let Ok(mut line) = PENDING_LINE_BYTES.lock() {
             line.clear();
         }
-        return;
+        return stdin_eof_input_drained();
     }
 
     let blocks = PENDING_INPUT
@@ -312,7 +317,8 @@ fn route_pending_stdin_input() {
     // EOF is published after the reader has enqueued its final block. The
     // producer may publish it while this pump is still classifying an earlier
     // snapshot, so flush only when no later block remains in PENDING_INPUT.
-    if stdin_eof_input_drained() {
+    let eof_drained = stdin_eof_input_drained();
+    if eof_drained {
         if !line_buf.is_empty() {
             if (STDIN_DATA_FLOWING.load(Ordering::Acquire)
                 || STDIN_PULL_MODE.load(Ordering::Acquire))
@@ -333,6 +339,7 @@ fn route_pending_stdin_input() {
             }
         }
     }
+    eof_drained
 }
 
 /// Whether physical EOF has been observed and every preceding reader block
@@ -358,7 +365,7 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
         return 0;
     }
     let mut fired: i32 = 0;
-    route_pending_stdin_input();
+    let eof_drained = route_pending_stdin_input();
 
     // Drain raw- or cooked-mode byte chunks → 'data' / 'keypress' callbacks.
     let chunks: Vec<Vec<u8>> = if STDIN_DESTROYED.load(Ordering::Acquire) {
@@ -414,7 +421,7 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
     // JS busy loop: one registered listener meant a callback invocation on
     // every event-loop iteration forever, and the non-zero `fired` return
     // kept the loop hot.
-    let readable_eof_due = stdin_eof_input_drained()
+    let readable_eof_due = eof_drained
         && !READABLE_EOF_NOTIFIED.load(Ordering::Acquire)
         && !STDIN_DESTROYED.load(Ordering::Acquire);
     if !chunks.is_empty() || readable_eof_due {
@@ -580,13 +587,19 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
             js_closure_call1(closure, perry_runtime::closure::plain_call_receiver(), arg);
             fired += 1;
         }
+        // `for await (const line of rl)` is one more 'line' listener: it
+        // buffers lines that arrive before its next `next()`.
+        if stdin_async_iter_open() {
+            deliver_async_iter_line(STDIN_READLINE_HANDLE, line);
+            fired += 1;
+        }
     }
 
     // Physical EOF closes an active readline interface and independently
     // emits process.stdin's end/close events. `rl.close()` may already have
     // fired the first event without stdin actually ending, so the two
     // one-shot states must not be conflated.
-    if stdin_eof_input_drained() {
+    if eof_drained {
         let readline_close_already = CLOSE_FIRED.with(|f| {
             let was = *f.borrow();
             *f.borrow_mut() = true;
@@ -632,6 +645,11 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
             }
         }
         if !readline_close_already {
+            // A resolved `next()` is work for this tick: count it so the loop
+            // runs its reaction before deciding the program is idle.
+            if end_async_iter(STDIN_READLINE_HANDLE) {
+                fired += 1;
+            }
             let cb = CLOSE_CALLBACK.with(|c| c.borrow_mut().take());
             if let Some(cb_i64) = cb {
                 let closure = cb_i64 as *const ClosureHeader;
@@ -698,9 +716,13 @@ pub extern "C" fn js_readline_has_active() -> i32 {
             .map(|v| !v.is_empty())
             .unwrap_or(false);
     let has_line_callbacks = QUESTION_CALLBACK.with(|c| c.borrow().is_some())
-        || LINE_CALLBACK.with(|c| c.borrow().is_some());
-    let has_readline_close_cb =
-        !CLOSE_FIRED.with(|f| *f.borrow()) && CLOSE_CALLBACK.with(|c| c.borrow().is_some());
+        || LINE_CALLBACK.with(|c| c.borrow().is_some())
+        || stdin_async_iter_open();
+    // An open `for await` over the stdin interface listens for close too:
+    // it must see the EOF dispatch that ends it.
+    let has_readline_close_cb = (!CLOSE_FIRED.with(|f| *f.borrow())
+        && CLOSE_CALLBACK.with(|c| c.borrow().is_some()))
+        || stdin_async_iter_open();
     // `end`/`close` listeners alone do not start the reader, so they hold the
     // loop only while another consumer has it running.
     let has_stdin_end_cb = !STDIN_END_FIRED.load(Ordering::Acquire)
