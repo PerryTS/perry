@@ -157,6 +157,8 @@ pub(super) fn enqueue(
             fulfilled,
             context,
         ));
+        // Load-bearing order: this must clear the completion word before the caller runs
+        // complete_step, which treats a non-zero word as a pending completion to run.
         store_promise_jsvalue_slot(promise, word, 0.0);
         store_promise_next_slot(
             promise,
