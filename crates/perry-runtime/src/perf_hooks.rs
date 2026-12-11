@@ -324,7 +324,11 @@ pub fn performance_namespace() -> f64 {
     if cached != 0 {
         return f64::from_bits(cached);
     }
-    let obj = crate::realm_decl! { birth crate::object::js_object_alloc(0, 0); realm { performance, kind = namespace, extends = Performance.prototype, members = { }; } };
+    // The R node `performance` is the global key as well as this object, and
+    // the key's value is the accessor pair `performance.<get>`/`<set>` (born
+    // with the key when the realm is populated), so reaching the key births
+    // both accessor functions, as `navigator` births `navigator.<get>`.
+    let obj = crate::realm_decl! { birth crate::object::js_object_alloc(0, 0); realm { performance, kind = namespace, extends = Performance.prototype, members = { }, births = ["performance.<get>", "performance.<set>"]; } };
     let ns = link_perf_prototype(crate::value::js_nanbox_pointer(obj as i64), "Performance");
     PERFORMANCE_NS.with(|c| c.set(ns.to_bits()));
     ns
