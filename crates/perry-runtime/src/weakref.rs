@@ -992,9 +992,15 @@ pub(crate) fn weak_target_should_clear_copied(
         // Band-id handle / non-heap pointer → not collectible → keep.
         None => false,
         Some(cp) => {
-            // Old / longlived / malloc target in a minor: unmarked ≠ dead → keep.
+            // Old / longlived target in a minor: unmarked ≠ dead → keep. A
+            // malloc target is judged by the malloc sweep's rule when this
+            // minor sweeps malloc: the sweep frees it (WEAKKEY2).
             if !crate::arena::pointer_in_nursery(ptr) {
-                return false;
+                return ptrs.sweeps_malloc()
+                    && unsafe {
+                        (*cp.header).gc_flags & crate::gc::GC_FLAG_ARENA == 0
+                            && crate::gc::malloc_sweep_frees(cp.header)
+                    };
             }
             // Nursery/survivor target this minor traced: dead iff not MARKED|PINNED.
             unsafe { !header_is_live(cp.header) }
