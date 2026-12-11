@@ -181,6 +181,7 @@ use pin::{note_preflight_skipped, note_preflight_walked, young_pin_latch_armed};
 // `regex` prefetches its owner-table walks through this too.
 pub(crate) mod prefetch;
 
+mod copy_place;
 mod copying;
 mod leaf_escape;
 mod leaf_service;
