@@ -1472,6 +1472,7 @@ fn named_wasi_constructor_uses_registered_native_export() {
     }
 }
 
+mod type_only_import_receivers;
 mod worker_constructor_imports;
 
 /// The wrapper of a computed-key object literal captures the enclosing

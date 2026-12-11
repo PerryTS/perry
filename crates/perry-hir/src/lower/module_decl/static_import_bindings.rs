@@ -70,17 +70,19 @@ pub(crate) fn pre_register_static_import_bindings(
         for specifier in &import_decl.specifiers {
             match specifier {
                 ast::ImportSpecifier::Named(named) => {
+                    let local = named.local.sym.to_string();
                     if import_decl.type_only || named.is_type_only {
+                        ctx.type_only_import_names.insert(local);
                         continue;
                     }
-                    let local = named.local.sym.to_string();
                     ctx.register_imported_func(local.clone(), local);
                 }
                 ast::ImportSpecifier::Default(default) => {
+                    let local = default.local.sym.to_string();
                     if import_decl.type_only {
+                        ctx.type_only_import_names.insert(local);
                         continue;
                     }
-                    let local = default.local.sym.to_string();
                     ctx.register_imported_func(local.clone(), local.clone());
                     if source == "react" {
                         ctx.react_default_import_local = Some(local);
