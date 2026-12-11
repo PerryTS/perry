@@ -46,7 +46,7 @@ pub(crate) unsafe fn array_property_bag_resolved(
 }
 
 pub(super) unsafe fn publish_named(arr: *mut ArrayHeader, named: *mut crate::object::ObjectHeader) {
-    crate::gc::satb_pre_store(std::ptr::addr_of!((*arr).named) as *const u64);
+    crate::gc::satb_pre_store_ptr(std::ptr::addr_of!((*arr).named));
     // GC_STORE_AUDIT(BARRIERED): traced raw header child; barrier receives the equivalent boxed pointer.
     (*arr).named = named;
     crate::gc::runtime_write_barrier_slot(

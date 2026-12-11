@@ -968,10 +968,10 @@ unsafe fn ensure_capacity(set: *mut SetHeader) -> bool {
     // GC_STORE_AUDIT(BARRIERED): publish the owned store and copied young slots.
     (*set).elements = (*next).elements;
     (*set).capacity = new_capacity;
-    crate::gc::runtime_store_gc_heap_word_slot(
+    crate::gc::runtime_store_gc_ptr_slot(
         set as usize,
         std::ptr::addr_of_mut!((*set).store) as usize,
-        next as u64,
+        next as usize,
     );
     crate::gc::replay_old_parent_slot_range_barriers(
         next as usize,

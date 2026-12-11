@@ -26,11 +26,9 @@ pub(super) unsafe fn store_promise_closure_slot(
     value: ClosurePtr,
 ) {
     // GC_STORE_AUDIT(BARRIERED): Promise raw closure fields are GC heap words.
-    crate::gc::runtime_store_resolved_gc_heap_word_slot(
-        promise as usize,
-        slot as usize,
-        value as u64,
-    );
+    // Pointer-width: `on_fulfilled`, `on_rejected` and `next` are adjacent
+    // four-byte fields on wasm32.
+    crate::gc::runtime_store_resolved_gc_ptr_slot(promise as usize, slot as usize, value as usize);
 }
 
 #[inline]
@@ -40,11 +38,7 @@ pub(super) unsafe fn store_promise_next_slot(
     value: *mut Promise,
 ) {
     // GC_STORE_AUDIT(BARRIERED): Promise raw next fields are GC heap words.
-    crate::gc::runtime_store_resolved_gc_heap_word_slot(
-        promise as usize,
-        slot as usize,
-        value as u64,
-    );
+    crate::gc::runtime_store_resolved_gc_ptr_slot(promise as usize, slot as usize, value as usize);
 }
 
 // Unhandled-rejection tracking (HostPromiseRejectionTracker) lives in
