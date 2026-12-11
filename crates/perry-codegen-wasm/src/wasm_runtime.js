@@ -222,7 +222,7 @@ function buildImports() {
         if (bits === TAG_TRUE) return 1;
         const tag = bits >> 48n;
         if (tag === STRING_TAG) return stringTable[Number(bits & 0xFFFFFFFFn)].length > 0 ? 1 : 0;
-        if (tag === POINTER_TAG) return 1; // objects are truthy
+        if (tag === POINTER_TAG) return handleStore.get(Number(bits & 0xFFFFFFFFn)) === 0n ? 0 : 1;
         return (val === 0 || Number.isNaN(val)) ? 0 : 1;
       },
       js_strict_eq: (a, b) => toJsValue(a) === toJsValue(b) ? 1 : 0,
@@ -2464,11 +2464,17 @@ const __memDispatch = {
   js_ushr: (a, b) => a >>> b,
   js_neg: (a) => -a,
   js_bitnot: (a) => ~a,
+  js_inc: (a) => { let v = a; return ++v; },
+  js_dec: (a) => { let v = a; return --v; },
+  // ToNumeric: double negation keeps a bigint a bigint and -0 as -0.
+  to_numeric: (a) => -(-a),
   js_lt: (a, b) => a < b,
   js_le: (a, b) => a <= b,
   js_gt: (a, b) => a > b,
   js_ge: (a, b) => a >= b,
   bigint_coerce: (val) => BigInt(val),
+  bigint_as_int_n: (bits, val) => BigInt.asIntN(bits, val),
+  bigint_as_uint_n: (bits, val) => BigInt.asUintN(bits, val),
   is_null_or_undefined: (val) => (val === null || val === undefined) ? 1 : 0,
   // SameValue: NaN is itself and 0 is not -0, unlike `===`.
   object_is: (a, b) => Object.is(a, b),
@@ -3762,6 +3768,9 @@ function __jsValueToBits(v) {
     const id = allocHandle(v);
     return (POINTER_TAG << 48n) | BigInt(id);
   }
+  // A worker's bridges are stubs, so a bigint handle could be passed through but never
+  // operated on; refuse it rather than hand the closure a Number.
+  if (typeof v === "bigint") throw new TypeError("perry/thread: a BigInt cannot be passed to a worker on the web target");
   _f64[0] = Number(v); return _u64[0];
 }
 

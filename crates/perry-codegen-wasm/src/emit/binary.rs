@@ -65,6 +65,37 @@ impl<'a> FuncEmitCtx<'a> {
         for (slot, operand) in operands.iter().enumerate() {
             self.emit_store_arg(func, slot as u32, operand);
         }
+        self.emit_guarded_frame(func, count, bridge, op);
+    }
+
+    /// `++` / `--` of the i64 on the stack, leaving the updated value: f64 ±1 for a
+    /// plain number, else `js_inc` / `js_dec`, so a bigint steps by `1n` and a string,
+    /// `null` or boolean is converted first, as JS does.
+    pub(super) fn emit_guarded_step(&mut self, func: &mut Function, increment: bool) {
+        func.instruction(&Instruction::LocalSet(self.temp_store_local));
+        self.emit_frame_begin(func, 1);
+        self.emit_slot_addr(func, 0);
+        func.instruction(&Instruction::LocalGet(self.temp_store_local));
+        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+            offset: 0,
+            align: 3,
+            memory_index: 0,
+        }));
+        let (bridge, step) = if increment {
+            ("js_inc", Instruction::F64Add)
+        } else {
+            ("js_dec", Instruction::F64Sub)
+        };
+        let op = NumericOp {
+            convert: &[],
+            finish: vec![f64_const(1.0), step, Instruction::I64ReinterpretF64],
+        };
+        self.emit_guarded_frame(func, 1, bridge, op);
+    }
+
+    /// The guard and both branches of a guarded operator whose `count` operands are
+    /// already stored in the open frame.
+    fn emit_guarded_frame(&mut self, func: &mut Function, count: u32, bridge: &str, op: NumericOp) {
         // Every NaN-boxed tag lies in 0x7FFC..=0x7FFF, the values whose top 14 bits are set.
         for slot in 0..count {
             self.emit_slot_load(func, slot);

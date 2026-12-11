@@ -628,8 +628,8 @@ impl<'a> FuncEmitCtx<'a> {
     /// temp locals do not survive the expressions that produced them. Slot 2
     /// carries the updated value to `setter`; the result is the updated value
     /// for prefix and the old one for postfix. The old value goes through
-    /// `number_coerce` first, so `null`, booleans and strings update as numbers
-    /// instead of as NaN-box bits.
+    /// `to_numeric` first, so `null`, booleans and strings update as numbers and a
+    /// bigint stays a bigint.
     fn emit_member_update(
         &mut self,
         func: &mut Function,
@@ -666,15 +666,9 @@ impl<'a> FuncEmitCtx<'a> {
             align: 3,
             memory_index: 0,
         }));
-        self.emit_memcall(func, "number_coerce", 1);
+        self.emit_memcall(func, "to_numeric", 1);
         func.instruction(&Instruction::LocalTee(self.temp_local));
-        func.instruction(&Instruction::F64ReinterpretI64);
-        func.instruction(&f64_const(1.0));
-        func.instruction(&match op {
-            BinaryOp::Sub => Instruction::F64Sub,
-            _ => Instruction::F64Add,
-        });
-        func.instruction(&Instruction::I64ReinterpretF64);
+        self.emit_guarded_step(func, !matches!(op, BinaryOp::Sub));
         func.instruction(&Instruction::LocalSet(self.temp_result_local));
         self.emit_slot_addr(func, 2);
         func.instruction(&Instruction::LocalGet(self.temp_result_local));

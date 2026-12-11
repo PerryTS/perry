@@ -92,13 +92,7 @@ impl<'a> FuncEmitCtx<'a> {
                 let idx = self.local_map[id];
                 self.emit_local_or_global_get(func, id);
                 func.instruction(&Instruction::LocalTee(self.temp_local));
-                func.instruction(&Instruction::F64ReinterpretI64);
-                func.instruction(&f64_const(1.0));
-                func.instruction(&match op {
-                    UpdateOp::Increment => Instruction::F64Add,
-                    UpdateOp::Decrement => Instruction::F64Sub,
-                });
-                func.instruction(&Instruction::I64ReinterpretF64);
+                self.emit_guarded_step(func, matches!(op, UpdateOp::Increment));
                 self.emit_box_set(func, idx);
                 if !*prefix {
                     func.instruction(&Instruction::Drop);
@@ -106,83 +100,32 @@ impl<'a> FuncEmitCtx<'a> {
                 }
             }
             Expr::Update { id, op, prefix } => {
+                let increment = matches!(op, UpdateOp::Increment);
                 if let Some(&gidx) = self
                     .emitter
                     .module_let_globals
                     .get(&(self.emitter.current_mod_idx, *id))
                 {
+                    // A module-level let lives in a WASM global; x++ leaves the old value
+                    // below the update, ++x reads the global back.
+                    func.instruction(&Instruction::GlobalGet(gidx));
+                    if !*prefix {
+                        func.instruction(&Instruction::GlobalGet(gidx));
+                    }
+                    self.emit_guarded_step(func, increment);
+                    func.instruction(&Instruction::GlobalSet(gidx));
                     if *prefix {
-                        // ++x on a module-level let: increment the backing WASM
-                        // global and leave the new value on the stack.
                         func.instruction(&Instruction::GlobalGet(gidx));
-                        func.instruction(&Instruction::F64ReinterpretI64);
-                        func.instruction(&f64_const(1.0));
-                        match op {
-                            UpdateOp::Increment => {
-                                func.instruction(&Instruction::F64Add);
-                            }
-                            UpdateOp::Decrement => {
-                                func.instruction(&Instruction::F64Sub);
-                            }
-                        };
-                        func.instruction(&Instruction::I64ReinterpretF64);
-                        func.instruction(&Instruction::GlobalSet(gidx));
-                        func.instruction(&Instruction::GlobalGet(gidx));
-                    } else {
-                        // x++ on a module-level let: return the old value while
-                        // persisting the incremented value to the backing global.
-                        func.instruction(&Instruction::GlobalGet(gidx));
-                        // Compute new value
-                        func.instruction(&Instruction::GlobalGet(gidx));
-                        func.instruction(&Instruction::F64ReinterpretI64);
-                        func.instruction(&f64_const(1.0));
-                        match op {
-                            UpdateOp::Increment => {
-                                func.instruction(&Instruction::F64Add);
-                            }
-                            UpdateOp::Decrement => {
-                                func.instruction(&Instruction::F64Sub);
-                            }
-                        };
-                        func.instruction(&Instruction::I64ReinterpretF64);
-                        func.instruction(&Instruction::GlobalSet(gidx));
-                        // Old value (i64) is still on stack
                     }
                 } else if let Some(&idx) = self.local_map.get(id) {
+                    func.instruction(&Instruction::LocalGet(idx));
                     if *prefix {
-                        // ++x: increment then return new value
-                        // local is i64, convert to f64, add 1, convert back
-                        func.instruction(&Instruction::LocalGet(idx));
-                        func.instruction(&Instruction::F64ReinterpretI64);
-                        func.instruction(&f64_const(1.0));
-                        match op {
-                            UpdateOp::Increment => {
-                                func.instruction(&Instruction::F64Add);
-                            }
-                            UpdateOp::Decrement => {
-                                func.instruction(&Instruction::F64Sub);
-                            }
-                        };
-                        func.instruction(&Instruction::I64ReinterpretF64);
+                        self.emit_guarded_step(func, increment);
                         func.instruction(&Instruction::LocalTee(idx));
                     } else {
-                        // x++: return old value, then increment
                         func.instruction(&Instruction::LocalGet(idx));
-                        // Compute new value
-                        func.instruction(&Instruction::LocalGet(idx));
-                        func.instruction(&Instruction::F64ReinterpretI64);
-                        func.instruction(&f64_const(1.0));
-                        match op {
-                            UpdateOp::Increment => {
-                                func.instruction(&Instruction::F64Add);
-                            }
-                            UpdateOp::Decrement => {
-                                func.instruction(&Instruction::F64Sub);
-                            }
-                        };
-                        func.instruction(&Instruction::I64ReinterpretF64);
+                        self.emit_guarded_step(func, increment);
                         func.instruction(&Instruction::LocalSet(idx));
-                        // Old value (i64) is still on stack
                     }
                 } else {
                     func.instruction(&Instruction::I64Const(TAG_UNDEFINED as i64));
