@@ -160,8 +160,11 @@ pub(crate) fn describe(groups: &BTreeSet<DynamicGroup>) -> String {
         .join(", ")
 }
 
-/// `-v`: the excluded groups a static use still links. `selected` is the
-/// `perry-runtime/<feature>` list the feature selection produced.
+/// `-v`: the excluded groups the link still carries, because something other
+/// than a run-time string selects them: a static use, a native addon that can
+/// reach the whole runtime, or (for `diagnostics`) a GC diagnostics variable
+/// set while compiling. `selected` is the `perry-runtime/<feature>` list the
+/// feature selection produced.
 pub(crate) fn report_still_linked(excluded: &BTreeSet<DynamicGroup>, selected: &[String]) {
     let kept: BTreeSet<DynamicGroup> = excluded
         .iter()
@@ -176,7 +179,7 @@ pub(crate) fn report_still_linked(excluded: &BTreeSet<DynamicGroup>, selected: &
         .collect();
     if !kept.is_empty() {
         eprintln!(
-            "  Dynamic code: still linked because of static use: {}",
+            "  Dynamic code: excluded but still linked (static use, native addon or GC diagnostics variable): {}",
             describe(&kept)
         );
     }

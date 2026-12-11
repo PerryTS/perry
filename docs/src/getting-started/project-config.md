@@ -146,7 +146,8 @@ Nothing is excluded by default.
 An unknown group, a non-array value or a subsystem dynamic code always needs
 (`regex-unicode`, `json`, `math`, ...) fails the compile with the list of valid names.
 The compile prints `Dynamic code: excluding <groups>`; with `-v` it also names
-an excluded group that is still linked because the program uses it statically.
+the excluded groups that are still linked because something other than a run-time
+string selects them (see below).
 
 An exclusion removes only what a run-time string would add. The paths it covers:
 
@@ -165,6 +166,8 @@ a key that turns out to name an excluded member finds it absent.
 A static use keeps its subsystem: `new Intl.NumberFormat(...)`, `toLocaleString`, a
 `Temporal` reference (also `Reflect.get(globalThis, "Temporal")`, whose key is a literal),
 `import "node:http2"`, `process.send` and the like link what they need whatever the list says.
+So does a native addon that can reach the whole runtime, and a GC diagnostics variable such
+as `PERRY_GC_LOG=1` set while compiling keeps `diagnostics`.
 
 At run time an excluded subsystem is absent, not broken: `new Intl.X(...)`
 inside the interpreted code throws a `TypeError` (the member is `undefined`),

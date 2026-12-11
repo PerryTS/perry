@@ -333,7 +333,8 @@ pub(crate) fn build_optimized_libs(
         eprintln!("  libraries: prebuilt runtime/stdlib archives with selected installs");
     }
     if matches!(format, OutputFormat::Text) && verbose > 0 && !ctx.dynamic_code_exclude.is_empty() {
-        // An excluded group a static use keeps is still linked: name it.
+        // Name the excluded groups something else still selects (a static
+        // use, a native addon, a GC diagnostics variable).
         let selected = auto_optimized_cross_features(ctx, &features, cli_features);
         super::super::dynamic_code::report_still_linked(&ctx.dynamic_code_exclude, &selected);
     }
