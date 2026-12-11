@@ -1612,6 +1612,17 @@ unsafe fn write_ordinary_own_value(
     }
 }
 
+/// Is `GetMethod(obj, @@iterator)` still the %Array.prototype.values% the
+/// arguments object was born with? The birth word proves the own data
+/// property is in slot 2 (a delete or an accessor leaves the word), the slot
+/// says whether a store replaced its value. `false` means: read the member.
+///
+/// # Safety
+/// `obj` is a live arguments object ([`is_arguments_object`]).
+pub(crate) unsafe fn arguments_iterate_as_born(obj: *const ObjectHeader) -> bool {
+    birth_word_strict((*obj).parent_class_id).is_some() && arguments_iterator_is_intrinsic(obj)
+}
+
 /// Slot 2 (@@iterator) still holds %Array.prototype.values%.
 unsafe fn arguments_iterator_is_intrinsic(obj: *const ObjectHeader) -> bool {
     let word =

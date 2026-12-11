@@ -518,25 +518,10 @@ pub(super) unsafe fn proxy_delete_str_key_or_throw(proxy: f64, key_bytes: &[u8])
     }
 }
 
-/// `ToIntegerOrInfinity(ToNumber(v))` — NaN → 0, ±Infinity preserved. The
-/// sibling `generic_object` helper skips the ToNumber step (its callers'
-/// args are pre-coerced); trap-routed args arrive as arbitrary NaN-boxed
-/// values, so coerce first.
-fn to_integer_or_infinity_coerced(v: f64) -> f64 {
-    let n = crate::builtins::js_number_coerce(v);
-    if n.is_nan() {
-        0.0
-    } else if n.is_infinite() {
-        n
-    } else {
-        n.trunc()
-    }
-}
-
 /// Resolve a relative-index argument (`splice`/`fill` start, `fill` end) to
 /// an absolute index clamped to `[0, len]`.
 fn proxy_relative_index(v: f64, len: u64) -> u64 {
-    let n = to_integer_or_infinity_coerced(v);
+    let n = crate::builtins::js_to_integer_or_infinity(v);
     if n < 0.0 {
         (len as f64 + n).max(0.0) as u64
     } else {
@@ -759,7 +744,7 @@ pub(super) fn proxy_array_mutator(
                 } else if args_len == 1 {
                     len - actual_start
                 } else {
-                    let dc = to_integer_or_infinity_coerced(arg(1));
+                    let dc = crate::builtins::js_to_integer_or_infinity(arg(1));
                     dc.max(0.0).min((len - actual_start) as f64) as u64
                 };
                 // ArrayCreate throws RangeError for a count ≥ 2^32 (test262

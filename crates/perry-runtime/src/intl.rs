@@ -57,9 +57,9 @@ use method_install::{
 };
 mod rooted_fields;
 use rooted_fields::{
-    get_field, get_field_from_raw_handle, get_field_from_value_handle, get_number_field,
-    get_option_value, get_string_field, get_string_field_from_raw_handle, set_builtin_attrs,
-    set_field, set_internal_field, set_internal_field_from_raw_handle,
+    define_builtin_field, get_field, get_field_from_raw_handle, get_field_from_value_handle,
+    get_number_field, get_option_value, get_string_field, get_string_field_from_raw_handle,
+    set_builtin_attrs, set_field, set_internal_field, set_internal_field_from_raw_handle,
 };
 mod slot_record;
 use slot_record::{attach_slot_record, slot_holder, slot_record};

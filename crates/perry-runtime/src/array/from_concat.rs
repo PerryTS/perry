@@ -200,12 +200,16 @@ pub extern "C" fn js_array_from_value(boxed: f64) -> *mut ArrayHeader {
     } else {
         bits as usize
     };
-    unsafe {
-        if let Some(arr) =
-            crate::object::arguments_object_to_array(ptr_bits as *const crate::object::ObjectHeader)
+    let obj = ptr_bits as *const crate::object::ObjectHeader;
+    if crate::object::is_arguments_object(obj) {
+        if unsafe { super::iterator::arguments_walk_is_intrinsic(obj) }
+            && let Some(arr) = unsafe { crate::object::arguments_object_to_array(obj) }
         {
             return arr;
         }
+        let undefined = f64::from_bits(TAG_UNDEFINED);
+        let result = array_from_full(undefined, boxed, undefined, undefined);
+        return crate::value::js_nanbox_get_pointer(result) as *mut ArrayHeader;
     }
     // A raw ArrayBuffer / SharedArrayBuffer / DataView is NOT array-like: it
     // has no `length` property and no [[Symbol.iterator]], so
@@ -789,7 +793,10 @@ fn classify_iter_source(items: f64) -> IterSourceKind {
         {
             return IterSourceKind::Snapshot;
         }
-        if crate::object::is_arguments_object(raw as *const crate::object::ObjectHeader) {
+        let obj = raw as *const crate::object::ObjectHeader;
+        if crate::object::is_arguments_object(obj)
+            && unsafe { super::iterator::arguments_walk_is_intrinsic(obj) }
+        {
             return IterSourceKind::Snapshot;
         }
     }
@@ -985,7 +992,18 @@ pub fn array_from_full(c: f64, items: f64, mapfn: f64, this_arg: f64) -> f64 {
 
     // Array GetMethod reads the fixed member once, before Construct. Retain
     // a custom method across that call; nullish methods choose array-like
-    // access, and only the intrinsic permits the live element walk.
+    // access, and only the intrinsic permits the live element walk. An
+    // arguments object's own member is read the same way.
+    let read_once = |value: f64| {
+        let value = scope.root_nanbox_f64(value);
+        let nullish = matches!(value.get_nanbox_u64(), TAG_UNDEFINED | TAG_NULL);
+        if !nullish && !crate::proxy::is_callable_function(value.get_nanbox_f64()) {
+            throw_not_iterable("object");
+        }
+        (!nullish, Some(value))
+    };
+    let arguments = crate::value::js_nanbox_get_pointer(items.get_nanbox_f64())
+        as *const crate::object::ObjectHeader;
     let (iterable, method) =
         if crate::value::addr_class::pointer_value_header(items.get_nanbox_u64())
             .is_some_and(|header| crate::gc_type_is_array!(header.obj_type))
@@ -998,14 +1016,18 @@ pub fn array_from_full(c: f64, items: f64, mapfn: f64, this_arg: f64) -> f64 {
             if matches!(method, super::iterator_method::IteratorMethod::Intrinsic) {
                 (true, None)
             } else {
-                let value = unsafe { super::iterator_method::read_method(&items, method) };
-                let value = scope.root_nanbox_f64(value);
-                let nullish = matches!(value.get_nanbox_u64(), TAG_UNDEFINED | TAG_NULL);
-                if !nullish && !crate::proxy::is_callable_function(value.get_nanbox_f64()) {
-                    throw_not_iterable("object");
-                }
-                (!nullish, Some(value))
+                read_once(unsafe { super::iterator_method::read_method(&items, method) })
             }
+        } else if crate::object::is_arguments_object(arguments)
+            && !unsafe { crate::object::arguments_iterate_as_born(arguments) }
+        {
+            let symbol = crate::symbol::well_known_symbol("iterator");
+            read_once(unsafe {
+                crate::symbol::js_object_get_symbol_property(
+                    items.get_nanbox_f64(),
+                    crate::value::js_nanbox_pointer(symbol as i64),
+                )
+            })
         } else {
             (items_is_iterable(items.get_nanbox_f64()), None)
         };

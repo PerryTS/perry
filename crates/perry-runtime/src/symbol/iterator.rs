@@ -259,16 +259,20 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
     {
         return unsafe { crate::array::array_shape_iterator(val_h.get_nanbox_f64()) };
     }
-    // Arguments objects iterate like arrays (spec:
-    // `arguments[Symbol.iterator] === Array.prototype.values`). They are plain
-    // objects with no @@iterator slot, so route them through the array iterator
-    // so `for…of`, destructuring, and Array.from drive `.next()` correctly.
+    // An arguments object is born with an own `@@iterator`,
+    // %Array.prototype.values% (10.4.4.6 step 7). While it holds that value
+    // the live arguments iterator is what the call returns; a replaced,
+    // deleted or accessor member is read and called like any object's.
     {
         let jsv = crate::value::JSValue::from_bits((val_h.get_nanbox_f64()).to_bits());
         if jsv.is_pointer() {
             let ptr = jsv.as_pointer::<crate::object::ObjectHeader>();
             if crate::object::is_arguments_object(ptr) {
-                return crate::array::arguments_values_iter(ptr);
+                if unsafe { crate::object::arguments_iterate_as_born(ptr) } {
+                    return crate::array::arguments_values_iter(ptr);
+                }
+                return get_iterator_from_method(val_h.get_nanbox_f64())
+                    .unwrap_or_else(|| throw_value_not_iterable(val_h.get_nanbox_f64()));
             }
         }
     }

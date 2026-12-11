@@ -79,15 +79,12 @@ fn attach_prototype(constructor_value: f64, methods: &[(&str, u32)]) -> f64 {
         constructor_name.len() as u32,
     );
     let constructor_key_handle = scope.root_string_ptr(constructor_key);
-    js_object_set_field_by_name(
+    super::super::define_builtin_data_property(
         prototype_handle.get_raw_mut_ptr(),
         constructor_key_handle.get_raw_mut_ptr(),
         crate::value::js_nanbox_pointer(
             constructor_handle.get_raw_mut_ptr::<crate::closure::ClosureHeader>() as i64,
         ),
-    );
-    super::super::set_builtin_property_attrs(
-        prototype_handle.get_raw_mut_ptr::<ObjectHeader>() as usize,
         constructor_name.to_string(),
         super::super::PropertyAttrs::new(true, false, true),
     );
