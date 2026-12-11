@@ -471,34 +471,37 @@ mod tests {
         let bytes = family_bit("typedarray");
         let typedarray = "js_runtime_install_typedarray".to_string();
         let date = "js_runtime_install_date".to_string();
-        let on = selected(&["typedarray", "date"]);
-        let off = selected(&["date"]);
+        // Temporal is fact-linked too (`full` links it when live): selected
+        // and live in every case here, so it stays as the detector chose.
+        let temporal = "js_runtime_install_temporal".to_string();
+        let on = selected(&["typedarray", "temporal", "date"]);
+        let off = selected(&["temporal", "date"]);
         let never = Some(all_families() & !bytes);
         // Never by the fact: dropped although the detector selected it, and claimed.
         for mode in [Shrink, Full] {
             let (callees, claim) = callees_by_fact(&on, never, false, mode);
-            assert_eq!(callees, vec![date.clone()]);
+            assert_eq!(callees, vec![temporal.clone(), date.clone()]);
             assert_eq!(claim, bytes);
         }
         // Never, and the detector did not select it: the binary is the
         // detector's, with no claim; `full` claims.
         assert_eq!(
             callees_by_fact(&off, never, false, Shrink),
-            (vec![date.clone()], 0)
+            (vec![temporal.clone(), date.clone()], 0)
         );
         assert_eq!(
             callees_by_fact(&off, never, false, Full),
-            (vec![date.clone()], bytes)
+            (vec![temporal.clone(), date.clone()], bytes)
         );
         // Live by the fact, missed by the detector: the detector's answer;
         // `full` links it. No claim.
         assert_eq!(
-            callees_by_fact(&off, Some(bytes), false, Shrink),
-            (vec![date.clone()], 0)
+            callees_by_fact(&off, Some(bytes | family_bit("temporal")), false, Shrink),
+            (vec![temporal.clone(), date.clone()], 0)
         );
         assert_eq!(
-            callees_by_fact(&off, Some(bytes), false, Full),
-            (vec![date.clone(), typedarray.clone()], 0)
+            callees_by_fact(&off, Some(bytes | family_bit("temporal")), false, Full),
+            (vec![temporal.clone(), date.clone(), typedarray.clone()], 0)
         );
         // No fact, the switch off, or check mode with the witnesses: the
         // detector, and no claim.
@@ -515,7 +518,7 @@ mod tests {
             (vec![RUNTIME_INSTALL_COMPILED_SYMBOL.to_string()], 0)
         );
         // The order is the table's, as the detector's list is.
-        let both = selected(&["typedarray", "date", "os"]);
+        let both = selected(&["typedarray", "temporal", "date", "os"]);
         for mode in [Shrink, Full] {
             assert_eq!(
                 callees_by_fact(&both, Some(all_families()), false, mode).0,
