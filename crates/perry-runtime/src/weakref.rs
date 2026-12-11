@@ -377,6 +377,24 @@ unsafe fn header_is_live(header: *mut crate::gc::GcHeader) -> bool {
     crate::gc::mark_state::is_marked_or_pinned(header)
 }
 
+/// Is `ptr` an immortal cell: one no collector owns and none ever frees, so a
+/// weak reference to it is never cleared and its finalizer never runs? A
+/// cell of the realm image (`value::addr_class::realm`) or of the process
+/// immortal symbol space (every well-known, Intl and runtime symbol). Both are
+/// address-range proofs that read no memory. A full collection's valid-pointer
+/// set holds neither, and the copying minor's classifier answers neither, so
+/// this is the full's (and the ephemeron key test's) half of the answer the
+/// minor already gives.
+#[inline]
+pub(crate) fn weak_target_is_immortal(ptr: usize) -> bool {
+    #[cfg(test)]
+    if crate::gc::image_cells::sabotage::knocked(crate::gc::image_cells::sabotage::WEAK) {
+        // The old predicate: only a well-known symbol was kept.
+        return crate::symbol::is_well_known_symbol(ptr);
+    }
+    crate::value::addr_class::realm::is_image_object(ptr) || crate::symbol::in_symbol_space(ptr)
+}
+
 pub(crate) fn weak_target_should_clear(
     target_bits: u64,
     valid_ptrs: &crate::gc::ValidPointerSet,
@@ -398,7 +416,7 @@ pub(crate) fn weak_target_should_clear(
         return false;
     };
     if !valid_ptrs.contains(&ptr) {
-        return !crate::symbol::is_well_known_symbol(ptr);
+        return !weak_target_is_immortal(ptr);
     }
     let header = unsafe { header_from_user_addr(ptr) };
     // Old / longlived target in a minor: unmarked != dead, keep. A malloc
