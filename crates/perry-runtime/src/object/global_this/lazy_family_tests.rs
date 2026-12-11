@@ -1682,3 +1682,62 @@ fn vm_realm_before_thread_typed_arrays_keeps_them_unborn() {
         .join()
         .unwrap();
 }
+
+/// LAZYFIX1: a WeakMap / WeakSet born before its family. Its birth layout
+/// names its [[Prototype]] through the CLASS identity word, which only the
+/// family's birth writes; the instance's allocation births the family, so an
+/// inherited `Object.prototype` member read off the first instance resolves
+/// (an unwritten word read as no [[Prototype]]: `undefined`).
+#[test]
+fn branded_instance_births_its_family_first() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            fetch_globals::core_realm_for_test();
+            let families: [(crate::object::BuiltinConstructorIdentity, u32, extern "C" fn() -> *mut ObjectHeader); 2] = [
+                (
+                    crate::object::BuiltinConstructorIdentity::WeakMap,
+                    crate::weakref::CLASS_ID_WEAKMAP,
+                    crate::weakref::js_weakmap_new,
+                ),
+                (
+                    crate::object::BuiltinConstructorIdentity::WeakSet,
+                    crate::weakref::CLASS_ID_WEAKSET,
+                    crate::weakref::js_weakset_new,
+                ),
+            ];
+            for (identity, class, alloc) in families {
+                let name = identity.declaration().name;
+                assert_eq!(
+                    crate::array::intrinsic_prototype_addr_if_bound(identity),
+                    0,
+                    "{name} is born at realm setup"
+                );
+                let proto_id = crate::object::shapes::PROTO_ID_CLASS | u64::from(class);
+                assert_eq!(crate::object::shapes::identity_prototype_word(proto_id), 0);
+                let scope = crate::gc::RuntimeHandleScope::new();
+                let obj = scope.root_raw_mut_ptr(alloc());
+                let proto = crate::array::intrinsic_prototype_addr_if_bound(identity);
+                assert_ne!(proto, 0, "a {name} instance births its family");
+                assert_eq!(
+                    crate::object::shapes::identity_prototype_word(proto_id),
+                    crate::value::js_nanbox_pointer(proto as i64).to_bits(),
+                    "{name}: the birth writes the instance's identity word"
+                );
+                for member in ["hasOwnProperty", "valueOf", "isPrototypeOf", "propertyIsEnumerable"] {
+                    let key = crate::string::js_string_from_bytes(member.as_ptr(), member.len() as u32);
+                    let value = obj.with_mut_ptr::<ObjectHeader, _>(|obj| {
+                        crate::object::js_object_get_field_by_name_f64(obj, key)
+                    });
+                    assert!(
+                        crate::object::property_ops::common::is_callable(value),
+                        "{name} instance: inherited {member} is a function"
+                    );
+                }
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
