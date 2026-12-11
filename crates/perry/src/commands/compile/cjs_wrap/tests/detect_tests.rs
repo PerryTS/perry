@@ -2,6 +2,7 @@
 //! strings/templates/regexes, and the #851 / #5498 hybrid-module cases.
 //! Split out of `cjs_wrap/tests.rs` to stay under the 2,000-line cap (#10750).
 
+use super::super::detect::is_commonjs_file;
 use super::{is_commonjs, wrap_commonjs, PathBuf};
 
 #[test]
@@ -223,4 +224,57 @@ fn issue_5498_shebang_cjs_wraps_and_parses() {
         "wrapped shebang module must parse, got:\n{}",
         wrapped
     );
+}
+
+/// A package directory whose manifest has the given `"type"`.
+fn package(kind: Option<&str>) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = match kind {
+        Some(kind) => format!(r#"{{"name":"p","type":"{kind}"}}"#),
+        None => r#"{"name":"p"}"#.to_string(),
+    };
+    std::fs::write(dir.path().join("package.json"), manifest).unwrap();
+    dir
+}
+
+#[test]
+fn a_value_read_of_exports_or_module_is_commonjs_unless_declared_esm() {
+    let plain = package(None);
+    let commonjs = package(Some("commonjs"));
+    let esm = package(Some("module"));
+    for source in [
+        // @protobufjs/base64: an alias of the binding, no `exports.` token.
+        "\"use strict\";\nvar base64 = exports;\nbase64.length = function (s) { return s.length; };\n",
+        "var m = module; m.id;",
+        "(function (f) { if (typeof exports === \"object\") f(exports); else f(this.X = {}); })(function (e) { e.n = 1; });",
+        // An `await` inside a function is not module syntax.
+        "var e = exports; e.f = async function () { await 1; }; e.g = async () => { for await (const x of []) x; };",
+    ] {
+        assert!(is_commonjs_file(source, &plain.path().join("a.js")), "{source}");
+        assert!(is_commonjs_file(source, &commonjs.path().join("a.js")), "{source}");
+        assert!(is_commonjs_file(source, &esm.path().join("a.cjs")), "{source}");
+        assert!(!is_commonjs_file(source, &esm.path().join("a.js")), "{source}");
+        assert!(!is_commonjs_file(source, &plain.path().join("a.mjs")), "{source}");
+    }
+}
+
+#[test]
+fn module_syntax_and_other_names_do_not_select_commonjs() {
+    let plain = package(None);
+    for source in [
+        "var o = { exports: 1, module() { return 2; } }; o?.exports;",
+        "declare module \"x\" { const y: number; }\nconsole.log(1);",
+        "module Foo { const y = 1; }",
+        "const s = \"exports\"; // module\nconsole.log(s);",
+        "const module = {}; const k = 'x'; module[k] = 1;",
+        "export const e = typeof exports;",
+        "const u = import.meta.url; typeof module;",
+        "if (typeof module) { await 1; }",
+        "for await (const x of []) { typeof exports; }",
+    ] {
+        assert!(
+            !is_commonjs_file(source, &plain.path().join("a.ts")),
+            "{source}"
+        );
+    }
 }
