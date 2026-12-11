@@ -20,6 +20,14 @@ fn reaches_at_run_time(ctx: &CompilationContext, group: DynamicGroup) -> bool {
             || ctx.reached_by_run_time_key.contains(&group))
 }
 
+/// A process IPC channel can exist: a static use, or a `globalThis` value used
+/// with a run-time key (`globalThis[name]`) unless the host excluded `ipc`.
+/// Gates the producers an IPC message can need (RegExp, BigInt, thread codec).
+fn ipc_channel_possible(ctx: &CompilationContext) -> bool {
+    ctx.uses_proc_ipc
+        || (ctx.global_object_escapes && !ctx.dynamic_code_exclude.contains(&DynamicGroup::Ipc))
+}
+
 fn needs_http2_constants(ctx: &CompilationContext) -> bool {
     ctx.native_module_imports.contains("http2") || reaches_at_run_time(ctx, DynamicGroup::Http2)
 }
@@ -291,7 +299,7 @@ pub(crate) fn auto_optimized_cross_features(
     // V8/IPC/worker deserialization can materialize a RegExp supplied by
     // another program, even when this program has no RegExp literal.
     if ctx.uses_regex
-        || ctx.uses_proc_ipc
+        || ipc_channel_possible(ctx)
         || super::resolves_builtins_at_run_time(ctx)
         || ctx.native_module_imports.contains("v8")
         || ctx.native_module_imports.contains("worker_threads")
@@ -302,7 +310,7 @@ pub(crate) fn auto_optimized_cross_features(
     // Native producers can compile patterns or deserialize programs without a
     // RegExp HIR node. Their inputs are open unless the whole source is owned.
     if ctx.uses_regex_unicode
-        || ctx.uses_proc_ipc
+        || ipc_channel_possible(ctx)
         || super::resolves_builtins_at_run_time(ctx)
         || ctx.uses_worker_threads
         || ctx.needs_ui
@@ -380,7 +388,7 @@ pub(crate) fn auto_optimized_cross_features(
     if features.contains("crypto")
         || features.contains("database-sqlite")
         || ctx.uses_bigint
-        || ctx.uses_proc_ipc
+        || ipc_channel_possible(ctx)
         || super::resolves_builtins_at_run_time(ctx)
         || ctx.uses_temporal
         || ctx
@@ -410,7 +418,7 @@ pub(crate) fn auto_optimized_cross_features(
     }
     if ctx.uses_date
         || super::resolves_builtins_at_run_time(ctx)
-        || ctx.uses_proc_ipc
+        || ipc_channel_possible(ctx)
         || ctx.native_addons_reach(NodeApiReach::Date)
         || ctx.native_module_imports.iter().any(|m| {
             matches!(
@@ -436,7 +444,7 @@ pub(crate) fn auto_optimized_cross_features(
     }
     if ctx.uses_os
         || super::resolves_builtins_at_run_time(ctx)
-        || ctx.uses_proc_ipc
+        || ipc_channel_possible(ctx)
         || addon_world
         || ctx.native_module_imports.iter().any(|m| {
             matches!(
@@ -484,7 +492,7 @@ pub(crate) fn auto_optimized_cross_features(
         cross_features.push("perry-runtime/navigator".to_string());
     }
     if ctx.uses_typedarray
-        || ctx.uses_proc_ipc
+        || ipc_channel_possible(ctx)
         || super::resolves_builtins_at_run_time(ctx)
         || ctx.uses_thread_codec
         || ctx.uses_fetch
@@ -523,7 +531,7 @@ pub(crate) fn auto_optimized_cross_features(
     // Clone-producing APIs and worker completions share the thread codec.
     if ctx.uses_thread_codec
         || ctx.uses_worker_threads
-        || ctx.uses_proc_ipc
+        || ipc_channel_possible(ctx)
         || ctx.uses_global_atomics
         || super::resolves_builtins_at_run_time(ctx)
         || addon_world
@@ -558,7 +566,7 @@ pub(crate) fn auto_optimized_cross_features(
     if ctx.uses_turnloop
         || io_module
         || ctx.uses_fetch
-        || ctx.uses_proc_ipc
+        || ipc_channel_possible(ctx)
         || super::resolves_builtins_at_run_time(ctx)
         || features.contains("async-runtime")
     {

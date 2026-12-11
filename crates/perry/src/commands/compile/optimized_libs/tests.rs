@@ -1234,9 +1234,25 @@ fn regex_unicode_install_selection_covers_external_producers() {
     assert!(selected(&ctx));
 }
 
-/// The perry-runtime features `auto_optimized_cross_features` selects.
+/// The perry-runtime features `auto_optimized_cross_features` selects, with the
+/// GC diagnostic knobs cleared: a runner that sets one keeps `diagnostics`.
 fn selected_runtime_features(ctx: &CompilationContext) -> BTreeSet<String> {
-    auto_optimized_cross_features(ctx, &BTreeSet::new(), &[])
+    const KNOBS: [&str; 4] = [
+        "PERRY_GC_DIAG",
+        "PERRY_GC_LOG",
+        "PERRY_GC_VERIFY_EVACUATION",
+        "PERRY_GC_TRACE",
+    ];
+    let _guard = env_lock();
+    let saved: Vec<_> = KNOBS.iter().map(|k| (*k, std::env::var(k).ok())).collect();
+    for knob in KNOBS {
+        set_env_var(knob, None);
+    }
+    let selected = auto_optimized_cross_features(ctx, &BTreeSet::new(), &[]);
+    for (knob, value) in saved {
+        set_env_var(knob, value.as_deref());
+    }
+    selected
         .iter()
         .filter_map(|f| f.strip_prefix("perry-runtime/"))
         .map(str::to_string)
@@ -1423,6 +1439,25 @@ fn dynamic_code_exclude_covers_a_global_object_used_by_a_run_time_key() {
     for feature in ["global-math", "global-json"] {
         assert!(excluded.contains(feature), "{feature}: {excluded:?}");
     }
+}
+
+#[test]
+fn dynamic_code_exclude_covers_the_ipc_channel_of_an_escaped_global_object() {
+    if ran_in_isolated_child(
+        "dynamic_code_exclude_covers_the_ipc_channel_of_an_escaped_global_object",
+    ) {
+        return;
+    }
+    // `globalThis[name]` can reach `process.send`; only that escape is in play.
+    let workspace_root = find_perry_workspace_root().expect("workspace root");
+    let escaping = |exclude: &[DynamicGroup]| {
+        let mut ctx = CompilationContext::new(workspace_root.clone());
+        ctx.global_object_escapes = true;
+        ctx.dynamic_code_exclude = exclude.iter().copied().collect();
+        selected_runtime_features(&ctx)
+    };
+    assert!(escaping(&[]).contains("proc-ipc"));
+    assert!(!escaping(&[DynamicGroup::Ipc]).contains("proc-ipc"));
 }
 
 #[test]

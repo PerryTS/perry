@@ -1221,6 +1221,12 @@ fn detect_optional_feature_usage_with_capabilities(
         {
             ctx.uses_temporal = true;
         }
+        // `Reflect.get(globalThis, "Temporal")` names the global by a literal
+        // through an escaped global object: a static use, not run-time reach.
+        // (`Intl` and the URL family already match their quoted names above.)
+        if global_object::may_escape(hir_module) && hir_debug.contains("String(\"Temporal\")") {
+            ctx.uses_temporal = true;
+        }
     }
 
     // #5140 — detect native `EventEmitter` construction. The `EventEmitter`
@@ -2127,6 +2133,52 @@ class C {
             );
         }
     }
+    #[test]
+    fn a_literal_global_name_through_an_escaped_global_object_is_a_static_use() {
+        for source in [
+            r#"const g = globalThis; consume(g); console.log(Reflect.get(globalThis, "Temporal"));"#,
+            r#"const g = globalThis; consume(g); console.log(g["Temporal"]);"#,
+        ] {
+            let ctx = detect_for_source(source);
+            assert!(ctx.uses_temporal, "{source}");
+        }
+        for (source, url, intl) in [
+            (
+                r#"consume(globalThis); console.log(Reflect.get(globalThis, "URL"));"#,
+                true,
+                false,
+            ),
+            (
+                r#"consume(globalThis); console.log(Reflect.get(globalThis, "URLSearchParams"));"#,
+                true,
+                false,
+            ),
+            (
+                r#"consume(globalThis); console.log(Reflect.get(globalThis, "Intl"));"#,
+                false,
+                true,
+            ),
+        ] {
+            let ctx = detect_for_source(source);
+            assert_eq!(
+                (ctx.uses_url, ctx.uses_intl_namespace),
+                (url, intl),
+                "{source}"
+            );
+        }
+        // A run-time key stays run-time reach.
+        let ctx = detect_for_source(
+            "consume(globalThis); console.log(Reflect.get(globalThis, process.argv[2]));",
+        );
+        assert!(!ctx.uses_temporal && ctx.global_object_escapes);
+    }
+
+    #[test]
+    fn a_global_object_escape_alone_is_not_a_static_ipc_use() {
+        let ctx = detect_for_source("const host = globalThis; console.log(host[process.argv[2]]);");
+        assert!(ctx.global_object_escapes && !ctx.uses_proc_ipc);
+    }
+
     #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn escaped_globals_keep_json_namespace_available() {

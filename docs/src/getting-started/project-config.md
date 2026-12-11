@@ -148,16 +148,30 @@ An unknown group, a non-array value or a subsystem dynamic code always needs
 The compile prints `Dynamic code: excluding <groups>`; with `-v` it also names
 an excluded group that is still linked because the program uses it statically.
 
-An exclusion removes only what a run-time string would add: dynamic code,
-`process.getBuiltinModule`, or a `globalThis` value used with a run-time key
-such as `globalThis[name]`. A static use keeps its subsystem:
-`new Intl.NumberFormat(...)`, `toLocaleString`, a `Temporal` reference,
-`import "node:http2"` and the like link what they need whatever the list says.
+An exclusion removes only what a run-time string would add. The paths it covers:
+
+- dynamic code (`new Function`, `eval`);
+- `process.getBuiltinModule(...)`;
+- a `globalThis` value used with a run-time key, such as `globalThis[name]` or
+  `Reflect.get(globalThis, name)`, which can name `Intl`, `Temporal`, `URL`, `process.send` and
+  the like;
+- a computed read on `Date` or `process`, such as `Date[key]` or `process[key]`. Excluding
+  `temporal` removes what `Date[key]` needs for `toTemporalInstant`; excluding `diagnostics`
+  removes what `process[key]` needs for `process.report`.
+
+Check the run-time-key uses in your program (and its dependencies) before excluding a group:
+a key that turns out to name an excluded member finds it absent.
+
+A static use keeps its subsystem: `new Intl.NumberFormat(...)`, `toLocaleString`, a
+`Temporal` reference (also `Reflect.get(globalThis, "Temporal")`, whose key is a literal),
+`import "node:http2"`, `process.send` and the like link what they need whatever the list says.
 
 At run time an excluded subsystem is absent, not broken: `new Intl.X(...)`
 inside the interpreted code throws a `TypeError` (the member is `undefined`),
-`toLocaleString` falls back to its non-Intl form, `Temporal` is an empty object and
-`process.getBuiltinModule` can no longer reach an excluded Node module (`node:test`, `node:http2`).
+`toLocaleString` falls back to its non-Intl form, `Temporal` is an empty object, and the
+`node:test` runner is not linked. `process.getBuiltinModule("node:http2")` still returns the
+module, but with `http2` excluded its constant tables (`http2.constants`, `sensitiveHeaders`)
+are missing.
 List a group only when the generated code does not use it.
 
 #### `codegen`

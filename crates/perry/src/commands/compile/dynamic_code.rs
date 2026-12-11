@@ -69,7 +69,7 @@ impl DynamicGroup {
     }
 
     /// Whether a `globalThis` value used by a run-time key can reach the
-    /// subsystem (it can reach the globals, not the Node modules).
+    /// subsystem (it can reach the globals and `process`, not the Node modules).
     pub(crate) const fn reached_by_global_escape(self) -> bool {
         matches!(
             self,
@@ -77,6 +77,7 @@ impl DynamicGroup {
                 | DynamicGroup::Temporal
                 | DynamicGroup::Diagnostics
                 | DynamicGroup::Url
+                | DynamicGroup::Ipc
         )
     }
 
