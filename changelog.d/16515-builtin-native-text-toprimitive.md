@@ -1,0 +1,1 @@
+- Runtime: builtin functions print their native source text with their own name; exotic instances convert to primitives through @@toPrimitive/valueOf/toString in order; Object.prototype.toString reads @@toStringTag first; console methods are anonymous bound functions as in node (#16515).
