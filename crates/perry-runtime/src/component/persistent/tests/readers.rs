@@ -201,7 +201,8 @@ fn abandoned_unobserved_reads_are_weak_and_queue_soft_collection() {
             .is_undefined(),
         "producer must not root an unobserved public Promise/reader cycle"
     );
-    assert!(crate::weakref::pending_finalization_jobs_count() >= 2);
+    // One job per registry with recorded cells; both reads share one registry.
+    assert!(crate::weakref::pending_finalization_jobs_count() >= 1);
     // Explicit full GC delivers recorded jobs to nextTick; inspect custody
     // before that delivery, then run the actual queued callbacks.
     crate::gc::js_gc_collect();

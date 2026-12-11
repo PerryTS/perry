@@ -35,7 +35,8 @@ fn finalization_delivery_keeps_every_pending_job_rooted_across_init_hook_collect
         resource::wrap(owner.get_nanbox_f64(), token, true);
     }
     crate::gc::gc_collect_minor();
-    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 3);
+    // One registry holds the three cells: one job.
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 1);
     let count = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
         crate::array::js_array_alloc_with_length(1) as i64,
     ));
@@ -61,15 +62,17 @@ fn finalization_delivery_keeps_every_pending_job_rooted_across_init_hook_collect
     crate::async_hooks::js_async_hook_enable(crate::value::js_nanbox_get_pointer(
         hook.get_nanbox_f64(),
     ));
-    crate::weakref::drain_pending_finalization_jobs();
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 1);
     crate::async_hooks::js_async_hook_disable(crate::value::js_nanbox_get_pointer(
         hook.get_nanbox_f64(),
     ));
     assert_eq!(
         crate::array::js_array_get_f64(array_pointer(count.get_nanbox_f64()).unwrap(), 0),
-        3.0,
-        "each job must run the collecting init hook"
+        0.0,
+        "the registry job is a host task: no async resource, no init hook (Node)"
     );
+    // The queued tick alone roots the registry and its recorded cells.
+    crate::gc::gc_collect_minor();
     crate::promise::js_promise_run_microtasks();
     let pending = unsafe { &(*context::get(owner.get_nanbox_f64())).pending_collections };
     let mut tokens: Vec<_> = pending
