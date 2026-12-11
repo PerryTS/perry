@@ -744,11 +744,33 @@ unsafe fn nanbox_buffer_from_slice(bytes: &[u8]) -> f64 {
     }
 }
 
+/// RFC 9180 §4.1 `ExtractAndExpand` for DHKEM(X25519, HKDF-SHA256): the
+/// shared secret node's `encapsulate` / `decapsulate` return, derived from the
+/// raw X25519 output `dh`, the ephemeral public key `enc` and the recipient's
+/// public key.
+fn x25519_dhkem_shared_secret(dh: &[u8; 32], enc: &[u8; 32], recipient: &[u8; 32]) -> [u8; 32] {
+    const SUITE_ID: &[u8] = b"KEM\x00\x20";
+    let labeled_ikm = [b"HPKE-v1".as_slice(), SUITE_ID, b"eae_prk", dh].concat();
+    let labeled_info = [
+        32u16.to_be_bytes().as_slice(),
+        b"HPKE-v1",
+        SUITE_ID,
+        b"shared_secret",
+        enc,
+        recipient,
+    ]
+    .concat();
+    let mut shared = [0u8; 32];
+    Hkdf::<Sha256>::new(Some(&[]), &labeled_ikm)
+        .expand(&labeled_info, &mut shared)
+        .expect("32 bytes is a valid HKDF-SHA256 output length");
+    shared
+}
+
 /// `crypto.encapsulate(publicKey)` for Perry's X25519 KeyObject surrogate.
 ///
 /// Node returns `{ sharedKey, ciphertext }` where the ciphertext is the
-/// ephemeral public key. Decapsulation with the private key recomputes the
-/// same X25519 shared secret.
+/// ephemeral public key and `sharedKey` is the RFC 9180 DHKEM shared secret.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_encapsulate(key_val: f64) -> *mut ObjectHeader {
     let public_value = match crypto_key_input_to_public_pem(key_val.to_bits()) {
@@ -783,13 +805,11 @@ pub unsafe extern "C" fn js_crypto_encapsulate(key_val: f64) -> *mut ObjectHeade
     if !shared.was_contributory() {
         throw_kem_failed("Encapsulation");
     }
+    let shared =
+        x25519_dhkem_shared_secret(shared.as_bytes(), ephemeral_public.as_bytes(), &public);
 
     let obj = js_object_alloc(0, 2);
-    set_object_value_field(
-        obj,
-        b"sharedKey",
-        nanbox_buffer_from_slice(shared.as_bytes()),
-    );
+    set_object_value_field(obj, b"sharedKey", nanbox_buffer_from_slice(&shared));
     set_object_value_field(
         obj,
         b"ciphertext",
@@ -842,12 +862,16 @@ pub unsafe extern "C" fn js_crypto_decapsulate(
         Err(_) => return alloc_buffer_from_slice(&[]),
     };
     let private = x25519_dalek::StaticSecret::from(private);
-    let public = x25519_dalek::PublicKey::from(ciphertext);
-    let secret = private.diffie_hellman(&public);
+    let recipient = x25519_dalek::PublicKey::from(&private);
+    let secret = private.diffie_hellman(&x25519_dalek::PublicKey::from(ciphertext));
     if !secret.was_contributory() {
         throw_kem_failed("Decapsulation");
     }
-    alloc_buffer_from_slice(secret.as_bytes())
+    alloc_buffer_from_slice(&x25519_dhkem_shared_secret(
+        secret.as_bytes(),
+        &ciphertext,
+        recipient.as_bytes(),
+    ))
 }
 
 #[unsafe(no_mangle)]
@@ -865,3 +889,7 @@ pub unsafe extern "C" fn js_crypto_decapsulate_async(
     call_node_style_callback2(callback_bits, f64::from_bits(JSValue::null().bits()), value);
     f64::from_bits(JSValue::undefined().bits())
 }
+
+#[cfg(test)]
+#[path = "kem_tests.rs"]
+mod kem_tests;
