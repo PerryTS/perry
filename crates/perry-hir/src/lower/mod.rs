@@ -176,6 +176,7 @@ pub(crate) use array_fold::{
 mod lower_module_fn;
 mod module_assigned_bindings;
 mod module_strict;
+pub mod class_tdz;
 mod module_tdz;
 pub use lower_module_fn::{
     lower_module, lower_module_full, lower_module_full_with_browser_context,

@@ -617,9 +617,12 @@ pub(crate) fn emit_module_globals(
                             } else {
                                 // #11826: an importer reading a binding that is
                                 // still in its dead zone (an import cycle) throws.
-                                let tdz_name = tdz_seeded
-                                    .contains(id)
-                                    .then(|| llmod.add_string_constant(name));
+                                let tdz_name = tdz_seeded.contains(id).then(|| {
+                                    llmod.add_string_constant(
+                                        perry_hir::lower::class_tdz::class_of_binding(name)
+                                            .unwrap_or(name.as_str()),
+                                    )
+                                });
                                 let getter = llmod.define_function(&getter_name, DOUBLE, vec![]);
                                 let _ = getter.create_block("entry");
                                 let blk = getter.block_mut(0).unwrap();
