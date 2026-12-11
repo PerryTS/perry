@@ -881,8 +881,11 @@ pub(crate) unsafe fn class_object_add_internal(
         {
             return;
         }
+        // `from` is the shape the class carried before the define, not the
+        // one it carries now, and nothing pins it until here: a held word,
+        // checked.
         crate::object::shapes::note_external_shape_carrier(
-            crate::object::shapes::shape_descriptor_of_receiver((from).0),
+            crate::object::shapes::shape_descriptor_for_word(from),
         );
         crate::object::shapes::note_external_shape_carrier(Some(d));
         cell.set(W_EDGES + 2 * free, from.0 as u64 | (to.0 as u64) << 32);
@@ -1466,7 +1469,9 @@ pub(crate) unsafe fn record_instance_link(
     };
     let linked = crate::object::shapes::object_shape_stamp(inst);
     let (Some(from), Some(to)) = (
-        crate::object::shapes::shape_descriptor_of_receiver((birth).0),
+        // `birth` is the shape `inst` was allocated in, not the one it carries
+        // now, and nothing pins it until below: a held word, checked.
+        crate::object::shapes::shape_descriptor_for_word(birth),
         crate::object::shapes::object_shape_descriptor(inst),
     ) else {
         return;

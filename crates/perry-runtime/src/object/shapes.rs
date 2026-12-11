@@ -2853,12 +2853,14 @@ pub(crate) fn shape_record_of_function_receiver(shape_id: u32) -> Option<ShapeRe
 /// general lookup's band selection. No prototype word or pointer is memoized.
 #[inline(always)]
 pub(crate) fn plain_birth_rep_for_word(shape_id: LayoutWord, field_count: u32) -> Option<u64> {
-    // Unchecked on purpose (it runs on every object-literal birth): the callers'
-    // words come from the carried keyless-birth memo or from published literal
-    // layouts, both of which keep their records alive.
+    // The word is a held one: a memo that a collection may have pruned and
+    // whose row may have been reused for another shape. The row's occupant
+    // must be the one the word names, or the birth would stamp a stale word
+    // that receiver readers trust. The check is one compare of the generation
+    // bits on a record already loaded, and no code at all on 64-bit targets.
     // SAFETY: the directory is this agent's live published ordinary band.
     let record =
-        unsafe { ShapeSlab::ordinary_record_in(ShapeSlab::ordinary_dir_addr(), shape_id) }?;
+        unsafe { ShapeSlab::ordinary_record_checked_in(ShapeSlab::ordinary_dir_addr(), shape_id) }?;
     // A word that names no ordinary row is rejected above; one that names a
     // row must name a live record.
     debug_assert!(
@@ -3858,7 +3860,8 @@ thread_local! {
 /// The cache strongly roots `target_keys`, so copying GC rewrites both that
 /// edge and the descriptor named by `target_shape_id` while the stable IDs stay
 /// unchanged. Entries are learned only after the slow path has published the
-/// successor, and ShapeIds are never reused.
+/// successor, and a ShapeId is never reused (a dense row may be, at the next
+/// generation of its word, which a held word's checked read compares).
 #[inline]
 pub(crate) unsafe fn install_cached_object_shape_transition(
     obj: *mut crate::object::ObjectHeader,
@@ -5364,9 +5367,10 @@ pub(crate) fn shape_is_keyless_birth_of(
 /// identity `proto_id`, whose `count` keys are its `count` live inline
 /// slots, generation 0, no tombstones, default attributes and no special
 /// (ConstFn) lane? That is the construction's recorded FINAL shape (the one
-/// its full sequence of transitions reached). ShapeIds are never reused, so a
-/// present record still names the key list it was recorded with. One
-/// directory read; no descriptor copy.
+/// its full sequence of transitions reached). A ShapeId is never reused and
+/// the read is checked against the word's generation, so a present record
+/// still names the key list it was recorded with. One directory read; no
+/// descriptor copy.
 #[inline]
 pub(crate) fn shape_is_filled_birth(
     id: LayoutWord,

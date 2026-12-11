@@ -204,9 +204,10 @@ pub(crate) fn keyless_birth_width(proto_id: u64, prototype_shape: LayoutWord) ->
 }
 
 /// The existing relationship was published only after the complete floor
-/// birth proof resolved. ShapeIds are never reused and those zero-key facts
-/// are immutable. A shared producer layout can name another prototype's
-/// relationship, so every reuse still checks the actual serial and presence.
+/// birth proof resolved. A ShapeId is never reused, the checked read compares
+/// a reused row's generation, and those zero-key facts are immutable. A
+/// shared producer layout can name another prototype's relationship, so every
+/// reuse still checks the actual serial and presence.
 #[inline]
 fn linked_birth_record(id: LayoutWord, proto_id: u64) -> Option<(LayoutWord, *mut ShapeRecord)> {
     if id == LayoutWord(0) {
@@ -289,9 +290,10 @@ pub(crate) fn created_birth_shape(
     }
     // A floor birth already resolved these exact facts while selecting its
     // allocation width. Tracking/wider births require a different live bound.
-    // The proof was resolved from the complete immutable facts above. Shape
-    // ids are never reused: only its presence and the requested prototype
-    // identity need checking here, rather than comparing that tuple again.
+    // The proof was resolved from the complete immutable facts above. A
+    // ShapeId is never reused and the checked read compares a reused row's
+    // generation: only its presence and the requested prototype identity
+    // need checking here, rather than comparing that tuple again.
     // A full collection can retire an uncarried shape between uses.
     if birth.width == 0
         && birth.proto_id == proto_id

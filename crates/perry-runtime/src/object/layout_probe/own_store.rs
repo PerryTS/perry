@@ -1023,12 +1023,15 @@ pub(super) unsafe fn class_next(c: *const crate::closure::ClosureHeader) -> Opti
 /// `flat_base`, as `ShapeSlab::receiver_row_record_banded`), or null.
 #[inline(always)]
 pub(super) unsafe fn family_record_of(dir: *const u8, word: LayoutWord) -> *mut ShapeRecord {
-    use crate::codegen_abi::{LAYOUT_BAND_SHIFT, LAYOUT_ROW_MASK, LAYOUT_SHADOW_BIT, LAYOUT_TAG};
+    use crate::codegen_abi::{
+        LAYOUT_BAND_SHIFT, LAYOUT_ROW_BITS_MASK, LAYOUT_SHADOW_BIT, LAYOUT_TAG,
+    };
     let w = word.0 & !LAYOUT_SHADOW_BIT;
     if w.wrapping_sub(LAYOUT_TAG) >= 3 << LAYOUT_BAND_SHIFT {
         return std::ptr::null_mut();
     }
-    let row = (w.wrapping_add(crate::codegen_abi::LAYOUT_ROW_BIAS) & LAYOUT_ROW_MASK) as usize;
+    // The row bits alone: the generation of a word is no part of its row.
+    let row = (w.wrapping_add(crate::codegen_abi::LAYOUT_ROW_BIAS) & LAYOUT_ROW_BITS_MASK) as usize;
     let family = crate::codegen_abi::FUNCTION_FAMILY_ROWS as usize;
     if row >= family {
         return std::ptr::null_mut();
