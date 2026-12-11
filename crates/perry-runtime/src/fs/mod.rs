@@ -671,6 +671,11 @@ fn open_file_for_read_flag(path: &str, flag: &str) -> std::io::Result<fs::File> 
     opts.open(crate::agent_state::os_path_str(path))
 }
 
+// node writeFileSync: getOptions (encoding, signal), validateBoolean(flush),
+// the data a string or ArrayBufferView (never an iterable or a Promise), then
+// getValidatedPath / the fd and the open with flag and mode. It calls no
+// program function, keeps nothing of the program's and answers undefined.
+crate::realm_decl! { "node:fs.writeFileSync", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); reads(field(arg(2), encoding)); reads(field(arg(2), signal)); coerce(field(arg(2), signal), ShallowInspect); reads(field(arg(2), flush)); reads(field(arg(2), flag)); reads(field(arg(2), flags)); reads(field(arg(2), mode)); stores(fresh); returns(prim(undefined)) } }
 /// Write content to a file synchronously.
 /// Returns 1 on success and throws a Node-shaped fs error on failure (#9421).
 ///
@@ -689,14 +694,17 @@ pub extern "C" fn js_fs_write_file_sync_options(
     options_value: f64,
 ) -> i32 {
     unsafe {
-        match write_file_path_or_fd_result(path_value, content_value, options_value) {
+        match write_file_sync_result(path_value, content_value, options_value) {
             Ok(()) => 1,
-            // Native fs failures, program Promise/iterator values and hook-built abort errors mix here.
+            // Native fs failures and argument TypeErrors: no program value is consumed.
             Err(err) => crate::exception::throw_open(err),
         }
     }
 }
 
+// node appendFileSync: getOptions, then writeFileSync with flag 'a': the
+// data a string or ArrayBufferView, the path or fd validated, the open with
+// flag and mode. It calls no program function and answers undefined.
 /// Append content to a file synchronously.
 /// Returns 1 on success and throws a Node-shaped fs error on failure (#9421).
 /// Accepts NaN-boxed string values
@@ -767,6 +775,7 @@ pub(crate) unsafe fn js_fs_append_file_result(
         .map_err(|err| fs_error(&err, "write", &path_str))
 }
 
+crate::realm_decl! { "node:fs.appendFileSync", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); reads(field(arg(2), encoding)); reads(field(arg(2), flag)); reads(field(arg(2), flags)); reads(field(arg(2), mode)); stores(fresh); returns(prim(undefined)) } }
 /// Append content to a file synchronously.
 /// Returns 1 on success and throws a Node-shaped fs error on failure (#9421).
 #[unsafe(no_mangle)]
@@ -1077,6 +1086,8 @@ pub(crate) unsafe fn js_fs_chmod_result(
     }
 }
 
+// node chmodSync: getValidatedPath, parseFileMode, the chmod.
+crate::realm_decl! { "node:fs.chmodSync", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// Change file permissions (POSIX mode bits). Accepts NaN-boxed string path + numeric mode (e.g. 0o755).
 /// Returns 1 on success and throws a Node-shaped fs error on failure.
 #[unsafe(no_mangle)]
@@ -1209,6 +1220,8 @@ unsafe fn build_eisdir_rm_error(path: &str) -> crate::error::CoreError {
     crate::error::CoreError::error(msg_ptr)
 }
 
+// node chownSync: getValidatedPath, uid and gid validated, the chown; it calls no program function.
+crate::realm_decl! { "node:fs.chownSync", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// `fs.chownSync(path, uid, gid)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_chown_sync(path_value: f64, uid_value: f64, gid_value: f64) -> i32 {
@@ -1223,6 +1236,8 @@ pub extern "C" fn js_fs_chown_sync(path_value: f64, uid_value: f64, gid_value: f
     }
 }
 
+// node lchownSync: getValidatedPath, uid and gid validated, the lchown; it calls no program function.
+crate::realm_decl! { "node:fs.lchownSync", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// `fs.lchownSync(path, uid, gid)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_lchown_sync(path_value: f64, uid_value: f64, gid_value: f64) -> i32 {
@@ -1569,6 +1584,8 @@ pub(crate) unsafe fn js_fs_rename_result(
     }
 }
 
+// node renameSync: getValidatedPath on both paths, the rename.
+crate::realm_decl! { "node:fs.renameSync", effects = { path(arg(0)); path(arg(1)); stores(fresh); returns(prim(undefined)) } }
 /// `fs.renameSync(from, to)` — returns 1 on success, throws on failure.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_rename_sync(from_value: f64, to_value: f64) -> i32 {
@@ -1629,6 +1646,8 @@ pub(crate) unsafe fn js_fs_copy_file_result(
     }
 }
 
+// node copyFileSync: getValidatedPath on src and dest, the mode, the copy.
+crate::realm_decl! { "node:fs.copyFileSync", effects = { path(arg(0)); path(arg(1)); coerce(arg(2), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_copy_file_sync_flags(
     from_value: f64,
@@ -1981,6 +2000,8 @@ pub(crate) unsafe fn validate_rmdir_options(
     ))
 }
 
+// node rmdirSync: getValidatedPath, the options' recursive, the rmdir; it calls no program function.
+crate::realm_decl! { "node:fs.rmdirSync", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); reads(field(arg(1), recursive)); coerce(field(arg(1), recursive), ToPrimitive); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_rmdir_sync_options(path_value: f64, options_value: f64) -> i32 {
     unsafe {
@@ -2018,6 +2039,8 @@ pub(crate) unsafe fn js_fs_link_result(
     }
 }
 
+// node linkSync: getValidatedPath on both paths, the link; it calls no program function.
+crate::realm_decl! { "node:fs.linkSync", effects = { path(arg(0)); path(arg(1)); stores(fresh); returns(prim(undefined)) } }
 /// `fs.linkSync(existingPath, newPath)` — create a hard link.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_link_sync(from_value: f64, to_value: f64) -> i32 {
@@ -2063,6 +2086,8 @@ pub(crate) unsafe fn js_fs_symlink_result(
     }
 }
 
+// node symlinkSync: getValidatedPath on target and path, the type, the symlink; it calls no program function.
+crate::realm_decl! { "node:fs.symlinkSync", effects = { path(arg(0)); path(arg(1)); coerce(arg(2), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// `fs.symlinkSync(target, path)` — create a symbolic link.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_symlink_sync(target_value: f64, path_value: f64) -> i32 {
@@ -2164,6 +2189,8 @@ pub extern "C" fn js_fs_access_sync_throw(path_value: f64) -> f64 {
     js_fs_access_sync_throw_mode(path_value, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
+// node accessSync: getValidatedPath, the mode, the access check; it calls no program function.
+crate::realm_decl! { "node:fs.accessSync", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_access_sync_throw_mode(path_value: f64, mode_value: f64) -> f64 {
     validate::validate_path("path", path_value);

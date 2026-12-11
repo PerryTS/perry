@@ -148,6 +148,8 @@ pub extern "C" fn js_fs_utimes_sync(path_value: f64, atime_value: f64, mtime_val
     }
 }
 
+// node lutimesSync: getValidatedPath, the two times, the lutimes; it calls no program function.
+crate::realm_decl! { "node:fs.lutimesSync", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// `fs.lutimesSync(path, atime, mtime)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_lutimes_sync(path_value: f64, atime_value: f64, mtime_value: f64) -> i32 {
@@ -200,6 +202,8 @@ pub(crate) unsafe fn js_fs_futimes_result(
     })
 }
 
+// node futimesSync: the fd and the two times validated, the futimes; it calls no program function.
+crate::realm_decl! { "node:fs.futimesSync", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// `fs.futimesSync(fd, atime, mtime)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_futimes_sync(fd_value: f64, atime_value: f64, mtime_value: f64) -> i32 {
