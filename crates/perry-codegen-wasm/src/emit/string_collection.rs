@@ -45,6 +45,23 @@ impl WasmModuleEmitter {
             "parse_int",
             "parse_float",
             "js_mod",
+            "js_sub",
+            "js_mul",
+            "js_div",
+            "js_pow",
+            "js_bitand",
+            "js_bitor",
+            "js_bitxor",
+            "js_shl",
+            "js_shr",
+            "js_ushr",
+            "js_neg",
+            "js_bitnot",
+            "js_lt",
+            "js_le",
+            "js_gt",
+            "js_ge",
+            "bigint_coerce",
             "is_null_or_undefined",
             "object_new",
             "object_set",
@@ -650,7 +667,7 @@ impl WasmModuleEmitter {
                 self.collect_strings_in_expr(value);
                 self.collect_strings_in_expr(body);
             }
-            Expr::String(s) => {
+            Expr::String(s) | Expr::BigInt(s) => {
                 self.intern_string(s);
             }
             Expr::WellKnownSymbol(name) => {
