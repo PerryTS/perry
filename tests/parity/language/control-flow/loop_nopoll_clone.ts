@@ -165,3 +165,36 @@ function prefix(next: Cells, prev: Cells, start: number, end: any): number {
 }
 const ends: any[] = [300, 151, 150, 120.5, -0, "200", "x", 2147483647, 2147483648, -2147483649, NaN, undefined, null, true, 1e300];
 console.log("prefix", ends.map((e, i) => prefix(p, q, (i * 7) & 63, e)).join(" "));
+// An array grown by push before the loop (its header forwarded), read in a
+// for-of and a counted loop, then grown again and read again; a second
+// holder of the same array reads the same contents.
+function grown(n: number): string {
+  const ranges: { lo: number; hi: number; k: number }[] = [];
+  for (let i = 0; i < n; i++) ranges.push({ lo: i * 10, hi: i * 10 + 15, k: i & 3 });
+  const alias = ranges;
+  const out: number[] = [];
+  for (let at = 0; at < n * 10; at += 7) {
+    let kind = 0;
+    for (const r of ranges) {
+      if (r.lo <= at && at <= r.hi) {
+        kind = r.k;
+      }
+    }
+    let hits = 0;
+    for (let j = 0; j < ranges.length; j++) {
+      if (ranges[j].lo <= at) hits++;
+    }
+    out.push(kind * 1000 + hits);
+  }
+  for (let i = 0; i < n; i++) ranges.push({ lo: -i, hi: i, k: 1 });
+  let after = 0;
+  for (const r of ranges) {
+    if (r.lo <= 0) after += r.hi;
+  }
+  let viaAlias = 0;
+  for (let j = 0; j < alias.length; j++) {
+    if (alias[j].lo <= 0) viaAlias += alias[j].hi;
+  }
+  return `${out.length}:${out.reduce((a, b) => a + b, 0)}:${after}:${viaAlias}:${alias === ranges}`;
+}
+console.log("grown", [0, 1, 7, 33, 200].map(grown).join(" "));

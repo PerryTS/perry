@@ -100,7 +100,23 @@ pub(super) fn emit_prime_call(
 /// The guard's first half: the receiver's site globals and one load of its
 /// word. Returns the word.
 pub(super) fn emit_guard_word(ctx: &mut FnCtx<'_>, rv: &mut Receiver) -> (Sites, String) {
-    let sites: Sites = region_guard::state_globals(ctx);
+    let sig = (rv.keys.clone(), rv.stored_mask, rv.boxed_mask, rv.r_mask);
+    let shared = (ctx.nopoll_clone_depth > 0)
+        .then(|| ctx.nopoll_region_sites.get(&sig).cloned())
+        .flatten();
+    let sites: Sites = match shared {
+        // R-NOPOLL-IC: a fast copy reads the word its generic copy primes.
+        Some((word_g, tries_g)) => Sites { word_g, tries_g },
+        None => {
+            let sites = region_guard::state_globals(ctx);
+            if ctx.nopoll_clone_depth == 0 {
+                ctx.nopoll_region_sites
+                    .entry(sig)
+                    .or_insert_with(|| (sites.word_g.clone(), sites.tries_g.clone()));
+            }
+            sites
+        }
+    };
     rv.sites = Some((sites.word_g.clone(), sites.tries_g.clone()));
     note(ctx, Route::RloopGuard);
     let word = ctx.block().load_atomic_monotonic(I64, &sites.word_g, 8);
