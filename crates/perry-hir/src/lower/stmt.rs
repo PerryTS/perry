@@ -15,6 +15,37 @@ use crate::ir::*;
 mod class_expression_declarator;
 pub(crate) use class_expression_declarator::lower_class_expression_declarator;
 
+/// Opens a top-level class declaration's own evaluation statements (#15750).
+pub(super) fn push_class_start(
+    ctx: &mut LoweringContext,
+    module: &mut Module,
+    class: &Class,
+    byte_offset: u32,
+) {
+    if !class.is_nested {
+        let id = ctx.fresh_local();
+        module
+            .init
+            .push(super::class_tdz::start(id, &class.name, byte_offset));
+    }
+}
+
+/// Initializes a top-level class's outer binding once its static elements
+/// have run, before its decorators (#15750).
+pub(super) fn push_class_binding(
+    ctx: &mut LoweringContext,
+    module: &mut Module,
+    class: &Class,
+    byte_offset: u32,
+) {
+    if !class.is_nested {
+        let id = ctx.fresh_local();
+        module
+            .init
+            .push(super::class_tdz::marker(id, &class.name, byte_offset));
+    }
+}
+
 /// #7544: the type of a `for (let|const <ident> = <init>; …)` head binding.
 ///
 /// Delegates to the SAME `infer_decl_type` a statement-level `let x = <init>`
@@ -1164,6 +1195,7 @@ fn lower_stmt_inner(
                 ast::Decl::Class(class_decl) => {
                     let binding_name = class_decl.ident.sym.to_string();
                     let mut class = lower_class_decl(ctx, class_decl, false)?;
+                    push_class_start(ctx, module, &class, class_decl.class.span.lo.0);
                     // R9BIRTH6: the init index its evaluation starts at.
                     class.decl_stmt = (!class.is_nested).then_some(module.init.len() as u32);
                     // #5833: give the class NAME a real mutable lexical
@@ -1257,6 +1289,7 @@ fn lower_stmt_inner(
                             &class.static_methods,
                         ),
                     );
+                    push_class_binding(ctx, module, &class, class_decl.class.span.lo.0);
                     append_legacy_decorator_init_for_class(ctx, &mut module.init, &class);
                     push_class_dedup(module, class);
                 }

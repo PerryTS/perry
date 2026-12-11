@@ -273,6 +273,14 @@ pub(super) fn build(
         let flat = perry_hir::flatten_exports(&target_name, &lookup);
         let mut entries: Vec<perry_codegen::NamespaceEntry> = Vec::new();
         for fe in flat {
+            // A class dead-zone marker is exported only for importers in the
+            // class's import cycle to read; it is no namespace member (#15750).
+            if fe
+                .name
+                .starts_with(perry_hir::lower::class_tdz::CLASS_BINDING_PREFIX)
+            {
+                continue;
+            }
             // Locate source module's HIR (where the binding lives).
             let source_mod = module_name_to_module
                 .get(&fe.source_module)

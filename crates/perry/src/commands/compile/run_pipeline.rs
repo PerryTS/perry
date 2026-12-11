@@ -156,6 +156,10 @@ pub fn run_with_parse_cache(
         });
     }
 
+    // #15750: needs the whole static import graph, and runs before every
+    // backend and HIR transform reads the module bodies.
+    class_tdz::apply(&mut ctx);
+
     if let Some(result) = tiny_program::try_compile(&args, &ctx, format, verbose)? {
         return Ok(result);
     }
