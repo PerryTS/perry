@@ -874,7 +874,18 @@ fn an_image_prototype_key_list_is_the_list_the_keys_compute() {
             (b"return".to_vec(), crate::object::key_attrs::ENTRY_NON_ENUMERABLE),
         ];
         unsafe {
-            // A declaration whose order disagrees with the cell never links it.
+            // A declaration whose source order disagrees with the cell never
+            // links it. Without a recorded source order members are ranked by
+            // name (`order_class_string_members`), which would read
+            // ["return", "next"] back as next, return: the cell's own order.
+            for (order, name) in [&b"return"[..], &b"next"[..]].into_iter().enumerate() {
+                super::registration::record_class_string_member_order(
+                    0x6ea1,
+                    name.to_vec(),
+                    false,
+                    order as u32,
+                );
+            }
             let swapped =
                 image_keys_declaration(0x6ea1, b"ImageKeysSwapped", ["return", "next"], true);
             let (list, names) = prototype_keys(swapped);

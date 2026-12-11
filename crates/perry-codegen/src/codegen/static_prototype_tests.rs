@@ -266,10 +266,13 @@ fn a_static_prototype_declaration_names_its_image_key_list() {
         "export class Img { next() { return 1; } get size() { return 2; } }",
         0,
     );
+    // Static prototype contents are collected for an executable only
+    // (`static_constfn::enabled`); the default options name no output type.
     let content = crate::module_birth_shapes(
         &hir,
         crate::CompileOptions {
             emit_ir_only: true,
+            output_type: "executable".to_string(),
             ..Default::default()
         },
     )
@@ -288,6 +291,7 @@ fn a_static_prototype_declaration_names_its_image_key_list() {
                 &hir,
                 crate::CompileOptions {
                     emit_ir_only: true,
+                    output_type: "executable".to_string(),
                     static_shape_ids: ids,
                     unloadable_image,
                     ..Default::default()
