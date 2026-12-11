@@ -1162,12 +1162,13 @@ fn ipc_may_advanced(m: &Model, args: &[NodeId], spread: bool) -> bool {
         for t in nd.pts.to_sorted() {
             match &m.toks[t as usize] {
                 TokKind::Func(..) | TokKind::Bound(_) => {}
+                // An Array is the argument list (`ArrayIsArray(args)`), never
+                // the options: what its elements hold requests nothing.
+                TokKind::Obj(tm, _) if matches!(m.tmpls[*tm as usize].kind, TmplKind::Arr { .. }) => {}
                 TokKind::Obj(tm, _)
                     if matches!(
                         m.tmpls[*tm as usize].kind,
-                        TmplKind::Lit { .. }
-                            | TmplKind::Arr { .. }
-                            | TmplKind::Class { literal_shape: true, .. }
+                        TmplKind::Lit { .. } | TmplKind::Class { literal_shape: true, .. }
                     ) =>
                 {
                     let any = [m.field_any.get(&t), m.named_any.get(&t)];

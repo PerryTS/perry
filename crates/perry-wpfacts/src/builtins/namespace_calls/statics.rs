@@ -458,6 +458,15 @@ pub(in crate::builtins) fn ns_method_inner(
                 stream_write(m, ns, call)
             })
         }
+        // `process.stdin[Symbol.asyncIterator]()` (for-await over stdin):
+        // perry-runtime node_stream/async_iterator.rs `ns_async_iterator`,
+        // the realm's `process.stdin["@@asyncIterator"]`, a closure over the
+        // stream: an async iterator whose steps settle with iterator results
+        // of the stream's chunks, a Buffer or (after `setEncoding`) a
+        // string. It hands the stream to no one.
+        (BuiltinNs::Stdin, n) if n == WK_ASYNC_ITERATOR => {
+            host_call(m, ns, n, n, call, |m| stdin_async_iterator(m, call))
+        }
         // STDOUT-CHAIN: a stdio stream is one of two layouts
         // (`members::stdio_layouts`). A key they do not hold alike calls
         // each layout's value: none where the layout lacks the key or holds
@@ -1105,6 +1114,20 @@ fn statics_ignore_this(ns: BuiltinNs) -> bool {
         ns,
         BuiltinNs::Object | BuiltinNs::Reflect | BuiltinNs::Math | BuiltinNs::Json
     )
+}
+
+/// The async iterator `process.stdin[Symbol.asyncIterator]()` returns,
+/// born at `call`: an iterator of the async-from-sync kind
+/// (`members::ASYNC_FROM_SYNC_ITERATOR`, whose `next` settles a promise with
+/// an iterator result) yielding the stream's chunks: a Buffer or a string.
+fn stdin_async_iterator(m: &mut Model, call: CallId) {
+    let it = site_tmpl(m, call, crate::builtins::ASYNC_FROM_SYNC_ITERATOR_KIND);
+    let chunk = site_tmpl(m, call, "Buffer");
+    let ea = m.atom("#elems");
+    let e = m.field(it, ea);
+    m.add_tok(e, chunk);
+    m.add_prim(e, prim::STR);
+    ret_tok(m, call, it);
 }
 
 /// STDOUT-CHAIN: a call of what one layout of a stdio stream holds
