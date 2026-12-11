@@ -256,7 +256,9 @@ pub(super) fn retained_source_for_info(info: &crate::closure::JsFunctionInfo) ->
         }
         let (displacement, byte_len) = if info.versioned_code.is_null() {
             (
-                info.versioned_boxed_mask as i64 as isize,
+                std::ptr::addr_of!(info.versioned_boxed_mask)
+                    .cast::<i32>()
+                    .read_unaligned() as isize,
                 info.versioned_captures as usize,
             )
         } else {

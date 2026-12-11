@@ -5233,7 +5233,7 @@ jobs:
         key: wasi-native
         save: "true"
     - name: WASI native EH toolchain and codegen regression
-      run: cargo test --locked --profile perry-dev -p perry-codegen --lib --features target-wasi wasm_eh -- --test-threads=1
+      run: cargo test --locked --profile perry-dev -p perry-codegen --lib --features target-wasi -- --test-threads=1 wasm_eh wasm_function_records
     - name: Link-argument and flavour unit tests (feature-enabled)
       shell: bash
       run: |

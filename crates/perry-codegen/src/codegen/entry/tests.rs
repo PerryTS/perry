@@ -884,6 +884,24 @@ fn module_stack_identity_is_static_without_startup_registration() {
     );
 }
 
+/// wasm-ld ties no record to its body and collects an unreferenced segment,
+/// so on wasm every record is `@llvm.used`; ELF keeps it with the body.
+#[test]
+fn wasm_function_records_survive_the_link() {
+    let used = |target: &str| {
+        let mut opts = entry_opts("executable");
+        opts.target = Some(target.into());
+        opts.app_metadata.module_source_path = Some("/app/main.mts".into());
+        let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
+        ir.lines()
+            .find(|line| line.starts_with("@llvm.used = "))
+            .is_some_and(|line| line.contains("ptr @main$fnrec"))
+    };
+    #[cfg(feature = "target-wasi")]
+    assert!(used("wasm32-unknown-wasip1"));
+    assert!(!used("x86_64-unknown-linux-gnu"));
+}
+
 #[test]
 fn dependency_stack_identity_belongs_to_the_source_body() {
     let mut opts = entry_opts("executable");

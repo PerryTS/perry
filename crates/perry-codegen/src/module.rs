@@ -697,6 +697,9 @@ impl LlModule {
         for (ordinal, body) in bodies.iter().enumerate() {
             self.note_fn_info(body, |f| f.metadata = Some((owner.clone(), ordinal as u32)));
             self.add_raw_global(crate::fn_record::record_line(format, body));
+            if format == crate::fn_record::RecordFormat::Wasm {
+                self.add_used_global(&format!("{body}$fnrec"));
+            }
         }
         if !bodies.is_empty() {
             for (name, line) in crate::fn_record::image_lines(format) {
