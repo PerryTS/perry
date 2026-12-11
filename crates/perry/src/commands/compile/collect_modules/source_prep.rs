@@ -31,7 +31,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use anyhow::{anyhow, Result};
 
 use super::super::cjs_wrap::{
-    extract_require_specifiers, is_commonjs, wrap_commonjs_with_addon_paths,
+    extract_require_specifiers, is_commonjs_file, wrap_commonjs_with_addon_paths,
 };
 use super::super::{
     is_declaration_file, is_in_compile_package, is_in_compile_package_dir,
@@ -284,7 +284,7 @@ pub(super) fn prepare_from_raw(
     // rewritten to ESM here so `require("literal")` lands as a static namespace
     // import and flows through the normal resolution + init-order + codegen
     // path. A file that already has top-level `import`/`export` is not
-    // CommonJS (`is_commonjs` returns false) and is left untouched.
+    // CommonJS (`is_commonjs_file` returns false) and is left untouched.
     // The explicit CommonJS entry format supplies its wrapper bindings even
     // when the body only reads them and has no heuristic CJS source tokens.
     let is_cjs_entry = class.is_entry
@@ -294,7 +294,7 @@ pub(super) fn prepare_from_raw(
             == Some("cjs");
     let was_cjs_wrapped = !perry_hir::NATIVE_FRONTEND_HOST
         && class.wrap_eligible
-        && (is_cjs_entry || is_commonjs(&raw_source));
+        && (is_cjs_entry || is_commonjs_file(&raw_source, canonical));
     let cjs_worker_filenames = if was_cjs_wrapped {
         super::worker_url::cjs_filenames(&raw_source, canonical)
     } else {
