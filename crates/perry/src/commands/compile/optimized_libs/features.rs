@@ -325,14 +325,17 @@ pub(crate) fn auto_optimized_cross_features(
     if ctx.uses_intl_segmenter {
         cross_features.push("perry-runtime/intl-segmenter".to_string());
     }
-    // `Intl.*` namespace surface and the `Intl.DisplayNames` name tables — see
-    // perry-runtime's `intl-namespace` and `intl-display-names`. A deferred
-    // dynamic-code site can construct `Intl.…` from a runtime string, so force
-    // both on there too (mirrors the dyn-eval regex rule).
+    // `Intl.*` namespace surface — see perry-runtime's `intl-namespace`. A
+    // deferred dynamic-code site can construct `Intl.…` from a runtime string,
+    // so force it on there too (mirrors the dyn-eval regex rule).
     if ctx.uses_intl_namespace || needs_dyn_eval {
         cross_features.push("perry-runtime/intl-namespace".to_string());
     }
-    if ctx.uses_intl_display_names || needs_dyn_eval {
+    // The `Intl.DisplayNames` name tables (`intl-display-names`, about 7 MB)
+    // follow the source text alone. Dynamic code does not select them: the
+    // constructor and its validation belong to `intl-namespace`, and without
+    // the tables `of` returns its `fallback`.
+    if ctx.uses_intl_display_names {
         cross_features.push("perry-runtime/intl-display-names".to_string());
     }
     let io_module = ctx.native_module_imports.iter().any(|module| {
