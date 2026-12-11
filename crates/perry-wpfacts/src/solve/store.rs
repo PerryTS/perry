@@ -1084,12 +1084,18 @@ impl Model {
         if !theirs {
             self.census_store_ctx(Some((site, self.store_at)));
             if !builtins::builtin_function(self, t) {
-                let value = if self.non_enumerable_define(site) {
-                    builtins::WriteValue::NonEnumerable(src)
+                // A named [[Set]] (no definition, no element) keeps a realm
+                // accessor it meets (10.1.9.2): `note_native_set_write`.
+                if matches!(wkey, Key::Named(_)) && !num_only && !self.own_define_site(site) {
+                    builtins::note_native_set_write(self, t, Some(wkey), &what, src);
                 } else {
-                    builtins::WriteValue::Value(src)
-                };
-                builtins::note_native_data_write(self, t, Some(wkey), &what, value);
+                    let value = if self.non_enumerable_define(site) {
+                        builtins::WriteValue::NonEnumerable(src)
+                    } else {
+                        builtins::WriteValue::Value(src)
+                    };
+                    builtins::note_native_data_write(self, t, Some(wkey), &what, value);
+                }
             }
             self.census_store_ctx(None);
         }

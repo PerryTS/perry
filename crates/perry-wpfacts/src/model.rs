@@ -1095,6 +1095,12 @@ pub struct NativeWrite {
     /// Values of this entry linked to an enumerable read, owned by that entry.
     pub enum_values: Option<NodeId>,
     pub absent: bool,
+    /// Every write of this entry was a named program [[Set]]
+    /// (`native_protocol::note_native_set_write`): none defined, deleted or
+    /// handed the key to unknown code. A [[Set]] that meets an accessor runs
+    /// its setter and keeps the accessor (ECMA-262 10.1.9.2 steps 3-7);
+    /// every other writer may replace it (10.1.6.3, 10.1.10).
+    pub sets_only: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
