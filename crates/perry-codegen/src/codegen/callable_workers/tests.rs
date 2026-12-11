@@ -378,3 +378,69 @@ fn callable_workers_preserve_object_bytes() {
         );
     }
 }
+
+/// Whether an ordinary method joins the closed-target inliner is decided by
+/// its lowered size against a fixed budget. A worker lowers with its own
+/// literal numbering, so the size it sees is not the serial one: the decision
+/// waits until the body carries its module names. Seventy classes come before
+/// `K` and intern a thousand literals, so `K.m`'s literal symbols are longer
+/// in the serial numbering than in its worker's; at the boundary of the
+/// budget the two decisions differ unless the worker defers (#12693).
+#[test]
+fn callable_workers_preserve_closed_target_admission() {
+    let source = |statements: usize| {
+        let mut s = String::new();
+        for c in 0..70 {
+            let strings: Vec<String> = (0..15).map(|i| format!("'c{c}s{i}'")).collect();
+            s.push_str(&format!(
+                "class C{c} {{ m() {{ return [{}]; }} }}\n",
+                strings.join(", ")
+            ));
+        }
+        s.push_str("class K { m() { let x = '';\n");
+        for j in 0..statements {
+            s.push_str(&format!("x = 'k{j}';\n"));
+        }
+        s.push_str("return x; } }\nconsole.log(new K().m(), new C0().m());\n");
+        let ast = perry_parser::parse_typescript(&s, "closed-target.ts").unwrap();
+        perry_hir::lower_module(&ast, "closed-target", "closed-target.ts").unwrap()
+    };
+    let admitted = |hir: &perry_hir::Module, jobs| {
+        let mut opts = crate::CompileOptions {
+            emit_ir_only: true,
+            ..Default::default()
+        };
+        super::super::ensure_layout_plan(hir, &mut opts).unwrap();
+        let mut lowered = with_jobs(jobs, || super::super::lower_module(hir, opts, None))
+            .unwrap()
+            .unwrap();
+        let llmod = &mut lowered.llmod;
+        (0..llmod.function_count())
+            .find_map(|i| {
+                let f = llmod.function_mut(i)?;
+                f.name
+                    .ends_with("__K__m")
+                    .then_some(f.closed_target_preinline)
+            })
+            .expect("K.m is lowered")
+    };
+    // The largest body the serial path admits.
+    let (mut lo, mut hi) = (20, 2000);
+    assert!(admitted(&source(lo), 1) && !admitted(&source(hi), 1));
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2;
+        if admitted(&source(mid), 1) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    for statements in [lo, hi] {
+        let hir = source(statements);
+        assert_eq!(
+            admitted(&hir, 4),
+            admitted(&hir, 1),
+            "closed-target admission of a {statements}-statement K.m"
+        );
+    }
+}
