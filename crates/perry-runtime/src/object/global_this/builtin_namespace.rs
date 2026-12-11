@@ -109,8 +109,7 @@ pub(super) fn create(members: &[Member]) -> *mut ObjectHeader {
         for (i, member) in members.iter().enumerate() {
             let value = match member.value {
                 Value::Method(info, length) => {
-                    let closure =
-                        super::install_static::create_builtin_method(member.name, info, length);
+                    let closure = create_member(member.name, info, length);
                     if closure.is_null() {
                         crate::value::TAG_UNDEFINED
                     } else {
@@ -128,6 +127,59 @@ pub(super) fn create(members: &[Member]) -> *mut ObjectHeader {
         }
     }
     obj
+}
+
+/// A namespace member function (R-FN-STATICS, lazy realm step 3 Q7-B): born
+/// bag-less from its static record when the record states the member's `name`
+/// (an image string, `with_name`) and its spec `length`. Those are the
+/// function's intrinsic own keys, answered from the record until the first
+/// own-key operation births its bag through the closure funnel
+/// (`closure::props::born_bag_of` / `bag_born`), as for every bag-less
+/// function. A record that does not state both keeps the eager metadata birth.
+#[inline(always)]
+fn create_member(
+    name: &str,
+    info: *const crate::closure::JsFunctionInfo,
+    length: u32,
+) -> *mut crate::closure::ClosureHeader {
+    if !record_states_name_and_length(info, name, length) {
+        return super::install_static::create_builtin_method(name, info, length);
+    }
+    let closure = crate::closure::js_closure_alloc(info, 0);
+    if closure.is_null() {
+        return closure;
+    }
+    // SAFETY: `info` is a non-null static record (checked above).
+    if unsafe { (*info).flags } & crate::closure::FN_NON_CONSTRUCTOR == 0 {
+        super::super::native_module::set_builtin_closure_non_constructable(closure as usize);
+    }
+    closure
+}
+
+/// Does the static record `info` carry `name` as its image name and `length`
+/// as its spec length (the values the eager birth would define)?
+fn record_states_name_and_length(
+    info: *const crate::closure::JsFunctionInfo,
+    name: &str,
+    length: u32,
+) -> bool {
+    // SAFETY: a member record is null or a static `JsFunctionInfo`.
+    let Some(record) = (unsafe { info.as_ref() }) else {
+        return false;
+    };
+    if record.flags & crate::codegen_abi::FN_HAS_NAME == 0 {
+        return false;
+    }
+    let record_length = if record.flags & crate::closure::FN_HAS_LENGTH != 0 {
+        record.length
+    } else if record.flags & crate::closure::FN_HAS_DECLARED != 0 {
+        u32::from(record.declared)
+    } else {
+        return false;
+    };
+    // SAFETY: the record's name range is static image data (FN_HAS_NAME).
+    let named = unsafe { crate::builtins::function_name_image_bytes(info) };
+    record_length == length && named == Some(name.as_bytes())
 }
 
 #[cfg(test)]

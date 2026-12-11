@@ -146,6 +146,26 @@ pub(crate) unsafe fn function_name_for_closure(
     with_function_name_for_closure(closure, str::to_owned)
 }
 
+/// The name range a record states for itself (`FN_HAS_NAME`): its bytes, static
+/// data of the record. `None` for a record without one.
+///
+/// # Safety
+/// `info` is null or a live function info whose flags license its ranges.
+pub(crate) unsafe fn function_name_image_bytes(
+    info: *const crate::closure::JsFunctionInfo,
+) -> Option<&'static [u8]> {
+    let record = info.as_ref()?;
+    if record.flags & crate::codegen_abi::FN_HAS_NAME == 0 {
+        return None;
+    }
+    let base = info.cast::<u8>();
+    let source_tail = crate::codegen_abi::function_source_tail_size(record);
+    let tail = base.add(std::mem::size_of::<crate::closure::JsFunctionInfo>() + source_tail);
+    let delta = tail.cast::<i32>().read_unaligned();
+    let len = tail.add(4).cast::<u32>().read_unaligned() as usize;
+    Some(std::slice::from_raw_parts(descriptor_pointer(base, delta), len))
+}
+
 /// The former registered-name consumers retain owned-before-borrowed
 /// precedence; intrinsic `.name` readers below retain info-name precedence.
 /// Both use the closure's explicit metadata owner, never its code as a key.
