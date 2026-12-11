@@ -1164,34 +1164,45 @@ impl FnInfoState {
             let current = self.facts.entry(body).or_default();
             let changed = previous.flags ^ incoming.flags;
             current.flags = (current.flags & !changed) | (incoming.flags & changed);
-            macro_rules! field {
-                ($name:ident) => {
-                    if incoming.$name != previous.$name {
-                        assert!(
-                            current.$name == previous.$name || current.$name == incoming.$name,
-                            "conflicting callable function metadata"
-                        );
-                        current.$name = incoming.$name;
-                    }
+            // Every fact a worker can note crosses the merge: the list names
+            // each field of `FnInfoFacts` (the destructuring below fails to
+            // compile when one is missing), so no fact is set in a worker and
+            // dropped here (R-ARGC `argument_count` was, #16445).
+            macro_rules! fields {
+                ($($name:ident),* $(,)?) => {
+                    let FnInfoFacts { flags: _, $($name: _),* } = &incoming;
+                    $(
+                        if incoming.$name != previous.$name {
+                            assert!(
+                                current.$name == previous.$name || current.$name == incoming.$name,
+                                "conflicting callable function metadata"
+                            );
+                            current.$name = incoming.$name;
+                        }
+                    )*
                 };
             }
-            field!(rest_fixed);
-            field!(length);
-            field!(declared);
-            field!(trusted);
-            field!(versioned);
-            field!(source);
-            field!(name);
-            field!(fixed_generator_state);
-            field!(returns_capture);
-            field!(constructor_layout);
-            field!(private_resume_frame);
-            field!(private_async_resume_frame);
-            field!(call_entry);
-            field!(call_entry_offset_words);
-            field!(metadata);
-            field!(module_frame);
-            field!(definition);
+            fields!(
+                rest_fixed,
+                length,
+                declared,
+                trusted,
+                versioned,
+                source,
+                name,
+                fixed_generator_state,
+                returns_capture,
+                constructor_layout,
+                private_resume_frame,
+                private_async_resume_frame,
+                call_entry,
+                call_entry_offset_words,
+                argument_count,
+                metadata,
+                module_frame,
+                definition,
+                born_own_slots,
+            );
         }
     }
 }
@@ -1258,6 +1269,21 @@ mod definition_tail_tests {
 #[cfg(test)]
 mod callable_merge_tests {
     use super::*;
+    #[test]
+    fn callable_merge_keeps_a_counting_body_and_its_born_slots() {
+        // R-ARGC: a closure lowered on a worker (a module with 64+ callables)
+        // notes that its trailing slot is the argument count. Dropped at the
+        // merge, its generic entry bundles the arguments and the body reads
+        // the bundle pointer as the count.
+        let base = FnInfoState::default();
+        let mut worker = base.clone();
+        worker.facts_mut("counting").argument_count = true;
+        worker.facts_mut("born").born_own_slots = Some(2);
+        let mut merged = base.clone();
+        merged.merge_callable(&base, worker);
+        assert!(merged.facts("counting").argument_count);
+        assert_eq!(merged.facts("born").born_own_slots, Some(2));
+    }
     #[test]
     fn callable_merge_keeps_explicit_default_body_info() {
         let base = FnInfoState::default();

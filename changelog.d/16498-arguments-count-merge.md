@@ -1,0 +1,1 @@
+fix(codegen): a function that reads only `arguments.length` sees the real argument count again in modules lowered on parallel workers (64+ callables): the worker merge carried every function fact except the R-ARGC count slot (#16445), so its entry passed the arguments array as the count (PerryCode workbench `@IServiceName-decorator` error).
