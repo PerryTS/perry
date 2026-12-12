@@ -395,6 +395,11 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             // constructor, so there is one per realm whichever side asks first.
             let bound = crate::array::intrinsic_constructor_addr_if_bound(declaration.identity);
             if bound != 0 {
+                if name == "Storage" {
+                    // The accessors bound ahead of `Storage` (below), also when
+                    // a storage read before the global birthed the family.
+                    crate::web_storage::install_global_accessors(singleton());
+                }
                 let name_key = super::global_name_key(name.as_bytes());
                 bind_global(singleton(), on_layout, name_key, crate::value::js_nanbox_pointer(bound as i64), name.as_bytes(), super::super::PropertyAttrs::new(true, false, true));
                 continue;
