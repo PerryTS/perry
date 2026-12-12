@@ -15,6 +15,10 @@ use crate::snap_image::format::{self, Image, Val};
 #[unsafe(no_mangle)]
 pub extern "C" fn js_cteval_enter(runner: extern "C" fn()) {
     if std::env::var_os("PERRY_CTEVAL_OUT").is_none() {
+        // Verify mode: the runner runs the inits again and the cut compares.
+        if verifying() {
+            runner();
+        }
         return;
     }
     runner();
@@ -30,9 +34,6 @@ pub extern "C" fn js_cteval_enter(runner: extern "C" fn()) {
 /// `roots` holds `n` addresses of live JSValue words; `names` is `len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_cteval_cut(roots: *const *const u64, n: usize, names: *const u8, len: usize) {
-    let Some(out) = std::env::var_os("PERRY_CTEVAL_OUT") else {
-        return;
-    };
     // SAFETY: the runner's constant tables.
     let (addrs, names) = unsafe {
         (
