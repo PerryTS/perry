@@ -92,8 +92,18 @@ pub(crate) fn active() -> Option<Arc<Collector>> {
 }
 
 /// The class the runtime declares for `symbol` (`cteval!`); `None` trips.
+/// LLVM intrinsics are no runtime entries: they are operations on their
+/// operands (`llvm.*`, and the C memory primitives LLVM lowers them to).
 pub fn declared(symbol: &str) -> Option<Class> {
+    if is_intrinsic(symbol) {
+        return Some(Class::Pure);
+    }
     perry_realm_table::cteval_class(symbol)
+}
+
+/// An LLVM intrinsic or the libc memory primitive an intrinsic lowers to.
+pub fn is_intrinsic(symbol: &str) -> bool {
+    symbol.starts_with("llvm.") || matches!(symbol, "memcpy" | "memmove" | "memset")
 }
 
 /// `@`-references of one IR line, skipping string literals.
@@ -147,7 +157,9 @@ pub(crate) fn capture(
 pub struct Verdict {
     pub prefix: String,
     pub candidate: bool,
-    /// Why not: `entry`, `deferred`, `class`, `trip:<entries>`, `dep:<prefixes>`.
+    /// Why not: `entry`, `class`, `no-init`, `trip:<entries>`, `dep:<prefixes>`.
+    /// A deferred module (a dynamic `import()` target) is a candidate like
+    /// any other: its lazy init attaches when it fires.
     pub reason: String,
     /// The runtime entries its init reaches (declared or not).
     pub entries: BTreeSet<String>,
@@ -203,15 +215,15 @@ pub fn solve(units: &[Unit], class_of: &dyn Fn(&str) -> Option<Class>) -> Vec<Ve
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
+        // `dispatch` reaches realm natives by value: it trips until the
+        // runner gates the natives it reaches (DESIGN s3).
         let trips: Vec<&str> = entries
             .iter()
-            .filter(|e| class_of(e).is_none())
+            .filter(|e| !matches!(class_of(e), Some(Class::Pure | Class::Static)))
             .map(String::as_str)
             .collect();
         let reason = if u.entry {
             "entry".to_owned()
-        } else if u.deferred {
-            "deferred".to_owned()
         } else if u.has_classes {
             "class".to_owned()
         } else if !defs.contains_key(root.as_str()) {

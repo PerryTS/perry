@@ -11,9 +11,10 @@ fn unit(prefix: &str, refs: &[(&str, &[&str])]) -> Unit {
     }
 }
 
-/// The runtime's own declarations decide; nothing else is allowed.
+/// The runtime's own declarations (and LLVM intrinsics) decide; nothing else
+/// is allowed.
 fn declared(s: &str) -> Option<Class> {
-    perry_realm_table::cteval_class(s)
+    super::declared(s)
 }
 
 fn verdict<'a>(v: &'a [Verdict], p: &str) -> &'a Verdict {
@@ -123,7 +124,7 @@ fn every_reached_entry_is_declared_or_the_module_trips() {
 }
 
 #[test]
-fn entry_and_deferred_modules_are_not_candidates() {
+fn the_entry_is_not_a_candidate_and_a_deferred_module_is() {
     let mut e = unit("e", &[("e__init_body", &[])]);
     e.entry = true;
     e.init_order = vec!["b".into(), "a".into()];
@@ -134,8 +135,8 @@ fn entry_and_deferred_modules_are_not_candidates() {
     let units = [e, d, a, b];
     let v = solve(&units, &declared);
     assert_eq!(verdict(&v, "e").reason, "entry");
-    assert_eq!(verdict(&v, "d").reason, "deferred");
-    assert_eq!(ordered(&units, &v), ["b", "a"]);
+    assert!(verdict(&v, "d").candidate, "{v:?}");
+    assert_eq!(ordered(&units, &v), ["b", "a", "d"]);
 }
 
 #[test]
@@ -149,4 +150,13 @@ fn the_runner_calls_inits_in_order_and_names_every_root() {
     assert!(ll.contains("[3 x ptr] [ptr @perry_global_b__2, ptr @perry_global_a__1, ptr @perry_global_a__3]"), "{ll}");
     assert!(ll.contains("call void @js_cteval_cut(ptr @perry_cteval_roots, i64 3"), "{ll}");
     assert!(ll.contains("b\\09perry_global_b__2\\0A"), "{ll}");
+}
+
+#[test]
+fn llvm_intrinsics_are_pure_and_dispatch_trips_until_its_gate() {
+    let a = unit("a", &[("a__init_body", &["llvm.threadlocal.address.p0", "llvm.memcpy.p0.p0.i64", "memset"])]);
+    assert!(verdict(&solve(&[a], &declared), "a").candidate);
+    assert_eq!(declared("js_native_call_method_by_id"), Some(Class::Dispatch));
+    let b = unit("b", &[("b__init_body", &["js_native_call_method_by_id"])]);
+    assert_eq!(verdict(&solve(&[b], &declared), "b").reason, "trip:js_native_call_method_by_id");
 }
