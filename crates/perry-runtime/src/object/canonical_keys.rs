@@ -113,9 +113,11 @@ pub(crate) mod static_seed;
 pub(crate) use static_seed::from_static_layout;
 pub(crate) use static_seed::link_image_list;
 pub(crate) use static_seed::{
-    broken_seed_image, link_seed_image_list, note_plain_list_verified, plain_lists_verified, seed_image_verifies,
-    set_seed_image_verifies, trie_minted, SeedImageLink,
+    birth_seed_nodes, broken_seed_image, note_plain_list_verified, plain_lists_verified, seed_image_node_keys,
+    seed_image_verifies, set_seed_image_verifies, trie_minted,
 };
+#[cfg(test)]
+pub(crate) use static_seed::{with_node_row_sabotage, NodeRowSabotage};
 
 /// Retain the image spelling of a confirmed equal key in its existing owner.
 /// This changes only a string's representation, never its value, position,

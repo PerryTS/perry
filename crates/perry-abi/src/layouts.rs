@@ -450,7 +450,7 @@ impl PerryAtomImageV2 {
 pub const PROGRAM_SEED_IMAGE_SYMBOL: &str = "perry_program_seed_image";
 
 /// [`PerrySeedImageEntryV1::node`] of a seed without an imaged list, and
-/// [`PerryTrieNodeImageV1::parent`] of a node under the trie root.
+/// [`PerryTrieNodeImageV2::parent`] of a node under the trie root.
 pub const SEED_IMAGE_NO_NODE: u32 = u32::MAX;
 
 /// [`PerrySeedImageEntryV1::flags`]: every key of the seed's list is a string
@@ -499,7 +499,7 @@ pub struct PerrySeedImageV1 {
     pub verify: u32,
     pub _pad: u32,
     pub seeds: *const PerrySeedImageEntryV1,
-    pub nodes: *const PerryTrieNodeImageV1,
+    pub nodes: *const PerryTrieNodeImageV2,
 }
 
 #[repr(C)]
@@ -510,15 +510,21 @@ pub struct PerrySeedImageEntryV1 {
     pub flags: u32,
 }
 
+/// SEEDLINK S2: one node of the agent's canonical trie as birth starts it:
+/// the trie's node row minus its bucket link. Image ordinal `i` is node id
+/// `i + 1` (the root is 0): seeds are the first lists an agent links, so the
+/// table holds only its root when birth copies the rows.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct PerryTrieNodeImageV1 {
+pub struct PerryTrieNodeImageV2 {
     /// The image ordinal of the parent node, or [`SEED_IMAGE_NO_NODE`] for the
     /// trie root. Always below this node's ordinal.
     pub parent: u32,
-    pub _pad: u32,
-    /// The key's atom record (the runtime's `StaticAtom`), a string atom.
-    pub atom: *const u8,
+    /// The node's depth: its list's length.
+    pub len: u32,
+    /// The appended key's edge hash: its atom's hash (a key without
+    /// attributes, `edge_hash_with_entry(hash, 0)`).
+    pub edge_hash: u64,
     /// The user address of the list cell of the first seed through this node.
     pub cell: *const u8,
 }
@@ -548,7 +554,7 @@ impl PerrySeedImageV1 {
 
     /// # Safety
     /// `self` is a seed image: `node_count` nodes at `nodes`.
-    pub unsafe fn nodes(&self) -> &[PerryTrieNodeImageV1] {
+    pub unsafe fn nodes(&self) -> &[PerryTrieNodeImageV2] {
         if self.nodes.is_null() {
             return &[];
         }

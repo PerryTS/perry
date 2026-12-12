@@ -443,3 +443,71 @@ fn sabotage_a_seeded_list_with_spare_room_is_written_in_place_and_the_audit_goes
     };
     unsafe { mutate_the_seeded_list(list, parent, &before) };
 }
+
+/// SEEDLINK S2: the seed image's node rows born into the agent's fresh trie,
+/// then a seed published on its born node. Answers (birth took the rows and
+/// refused a second birth, the seed's keys are its cell on node 2, a by-names
+/// walk of the same keys reaches the cell and mints nothing).
+fn born_seed_rows_walk(
+    sabotage: Option<crate::object::canonical_keys::NodeRowSabotage>,
+) -> (bool, bool, bool) {
+    use crate::codegen_abi::{PerryTrieNodeImageV2, SEED_IMAGE_NO_NODE};
+    use crate::object::canonical_keys as ck;
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    let list = image_list([0, 1]);
+    let k = keys();
+    let rows = unsafe {
+        [
+            PerryTrieNodeImageV2 {
+                parent: SEED_IMAGE_NO_NODE,
+                len: 1,
+                edge_hash: (*k[0].atom).hash,
+                cell: list as *const u8,
+            },
+            PerryTrieNodeImageV2 {
+                parent: 0,
+                len: 2,
+                edge_hash: (*k[1].atom).hash,
+                cell: list as *const u8,
+            },
+        ]
+    };
+    ck::reset_for_test();
+    let birth = || unsafe {
+        let _no_gc = GcSuppressScope::new();
+        let born = ck::birth_seed_nodes(&rows);
+        let again = ck::birth_seed_nodes(&rows);
+        let seeded =
+            ck::seed_image_node_keys(&ck::SharedLayout::shape_cache_entry(), 1, list, 2, true);
+        (
+            born && !again,
+            seeded.node() == 2 && seeded.view().arr() as usize == list as usize,
+        )
+    };
+    let (born, published) = match sabotage {
+        Some(which) => ck::with_node_row_sabotage(which, birth),
+        None => birth(),
+    };
+    let minted = ck::trie_minted();
+    let walked = by_names(&[b"value", b"done"]) == list as u64 && ck::trie_minted() == minted;
+    (born, published, walked)
+}
+
+#[test]
+fn born_seed_rows_are_the_nodes_a_walk_of_their_keys_reaches() {
+    let (born, published, walked) = born_seed_rows_walk(None);
+    assert!(born, "a fresh trie takes the rows once");
+    assert!(published, "the seed's keys are its cell on its born node");
+    assert!(walked, "a walk of the same keys reaches the born nodes and mints none");
+}
+
+/// Twin: a birth that does not enter the rows' edges leaves the walk to mint
+/// a second list for the same keys.
+#[test]
+fn sabotaged_birth_without_edges_lets_a_walk_mint_a_second_list() {
+    let (_, _, walked) = born_seed_rows_walk(Some(
+        crate::object::canonical_keys::NodeRowSabotage::BirthSkipsEdges,
+    ));
+    assert!(!walked, "the twin must go red: without edges the walk mints its own list");
+}
