@@ -166,7 +166,11 @@ per application: the compiler refuses to replace modified HTML or JavaScript.
 Rebuilding an unchanged module needs no replacement. For a changed module,
 Perry uses atomic file exchange on supported macOS and Linux filesystems.
 If safe exchange is unavailable, choose a new output directory with `-o`;
-Perry leaves the existing module in place.
+Perry leaves the existing module in place. New files require a filesystem
+that can publish a staged file without overwriting an existing name. Perry
+never streams a partial module into the served path. If an exchange displaces
+a concurrent edit, check the diagnostic for the active module and backup path
+before restoring the edit.
 
 This target needs a compiler built with `target-wasi` and the same runtime and
 linker as `--target wasip1`. The page displays standard output and errors as
