@@ -38,14 +38,20 @@ mod spooled_body;
 
 /// A size-based decision made after worker-local operands acquire their
 /// serial spellings. Symbol digit counts are part of the existing IR budget.
+/// `closed_target` decides `closed_target_preinline` instead of the
+/// pre-statepoint admission. A `SelfBody` admission is a guarded body under
+/// `preinline_growth`; an `OtherBody` one is a wrapper and is not, exactly as
+/// the serial path marks them.
 pub(crate) enum PreinlineAfterNaming {
     SelfBody {
         statements: usize,
         name_bytes: usize,
+        closed_target: bool,
     },
     OtherBody {
         statements: usize,
         symbol: String,
+        closed_target: bool,
     },
 }
 
@@ -2115,13 +2121,30 @@ pub(crate) use owned::OwnedFunction;
 
 impl LlFunction {
     pub(crate) fn defer_self_preinline(&mut self, statements: usize) {
+        self.defer_self(statements, false);
+    }
+    pub(crate) fn defer_body_preinline(&mut self, statements: usize, symbol: String) {
+        self.defer_body(statements, symbol, false);
+    }
+    pub(crate) fn defer_self_closed_target(&mut self, statements: usize) {
+        self.defer_self(statements, true);
+    }
+    pub(crate) fn defer_body_closed_target(&mut self, statements: usize, symbol: String) {
+        self.defer_body(statements, symbol, true);
+    }
+    fn defer_self(&mut self, statements: usize, closed_target: bool) {
         self.preinline_after_naming = Some(PreinlineAfterNaming::SelfBody {
             statements,
             name_bytes: self.name.len(),
+            closed_target,
         });
     }
-    pub(crate) fn defer_body_preinline(&mut self, statements: usize, symbol: String) {
-        self.preinline_after_naming = Some(PreinlineAfterNaming::OtherBody { statements, symbol });
+    fn defer_body(&mut self, statements: usize, symbol: String, closed_target: bool) {
+        self.preinline_after_naming = Some(PreinlineAfterNaming::OtherBody {
+            statements,
+            symbol,
+            closed_target,
+        });
     }
     pub(crate) fn cancel_deferred_preinline(&mut self) {
         self.preinline_after_naming = None;
@@ -2131,21 +2154,31 @@ impl LlFunction {
         let Some(decision) = self.preinline_after_naming.take() else {
             return;
         };
-        let (size, statements) = match decision {
+        let guarded = matches!(decision, SelfBody { .. });
+        let (size, statements, closed_target) = match decision {
             SelfBody {
                 statements,
                 name_bytes,
+                closed_target,
             } => (
                 Some(self.estimated_ir_bytes() - self.name.len() + name_bytes),
                 statements,
+                closed_target,
             ),
-            OtherBody { statements, symbol } => (body_size(&symbol), statements),
+            OtherBody {
+                statements,
+                symbol,
+                closed_target,
+            } => (body_size(&symbol), statements, closed_target),
         };
-        if size.is_some_and(|size| {
+        let admits = size.is_some_and(|size| {
             crate::codegen::helpers::guarded_specialization_admits_preinline(size, statements)
-        }) {
+        });
+        if closed_target {
+            self.closed_target_preinline = admits;
+        } else if admits {
             self.pre_statepoint_inline = true;
-            self.guarded_preinline = true;
+            self.guarded_preinline = guarded;
         }
     }
 }

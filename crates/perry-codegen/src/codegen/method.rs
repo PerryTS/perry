@@ -1922,13 +1922,19 @@ pub(super) fn compile_method(
         && !method.is_generator
         && !method.was_plain_async
     {
+        let callable_worker = llmod.callable_worker;
         let lowered = llmod
             .function_mut(lowered_function_index)
             .expect("just-lowered method function");
-        lowered.closed_target_preinline = super::helpers::guarded_specialization_admits_preinline(
-            lowered.estimated_ir_bytes(),
-            method.body.len(),
-        );
+        if callable_worker {
+            lowered.defer_self_closed_target(method.body.len());
+        } else {
+            lowered.closed_target_preinline =
+                super::helpers::guarded_specialization_admits_preinline(
+                    lowered.estimated_ir_bytes(),
+                    method.body.len(),
+                );
+        }
     }
     publish_lowered_fn_artifacts(llmod, artifacts);
     // The Phase 5a and nonnegative-index clones are purely additive: the
