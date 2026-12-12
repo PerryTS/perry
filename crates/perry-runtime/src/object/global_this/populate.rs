@@ -376,6 +376,19 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             }
             continue;
         }
+        if name == "Function" && owns_thread_entries {
+            // %Function% / %Function.prototype% are born on their own (a
+            // class value needs them without the realm global,
+            // `ensure_function_intrinsics`); the thread's realm global adopts
+            // them. A `vm`/eval realm births its own family below.
+            let _ = super::function_intrinsic::ensure_function_intrinsics();
+            let ctor = crate::array::intrinsic_constructor_addr_if_bound(declaration.identity);
+            if ctor != 0 {
+                let name_key = super::global_name_key(b"Function");
+                bind_global(singleton(), on_layout, name_key, crate::value::js_nanbox_pointer(ctor as i64), name.as_bytes(), super::super::PropertyAttrs::new(true, false, true));
+            }
+            continue;
+        }
         let closure_ptr =
             super::super::global_this_tables::alloc_builtin_constructor(declaration.identity);
         if closure_ptr.is_null() {
@@ -404,7 +417,7 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             }
             crate::value::js_nanbox_pointer(closure_ptr as i64)
         } else {
-            birth_family(declaration, closure_ptr, &singleton, &mut birth)
+            birth_family(declaration, closure_ptr, owns_thread_entries, &singleton, &mut birth)
         };
         if phases == RealmPhases::Rest {
             // The replace-lock of a phase-B family prototype is set here,
@@ -1088,16 +1101,18 @@ fn link_interface_parent(
 // for both callers (the population and `birth_lazy_family`): the realm global
 // comes as `&dyn Fn`, so the body is not monomorphized per caller.
 #[optimize(size)]
-fn birth_family(
+pub(super) fn birth_family(
     declaration: &BuiltinConstructorDeclaration,
     closure_ptr: *mut crate::closure::ClosureHeader,
+    thread_realm: bool,
     singleton: &dyn Fn() -> *mut ObjectHeader,
     state: &mut FamilyBirthState,
 ) -> f64 {
     let name = declaration.name;
     // R-V: only the thread's realm writes the thread's [[Intrinsics]] entries
     // and its `Error` root; a `vm` realm's births stay in its own global.
-    let thread_realm = super::fetch_globals::is_thread_realm_global(singleton());
+    // The caller says which realm: `ensure_function_intrinsics` births the
+    // thread's Function family before its realm global exists.
     // The same gate for the noters this birth reaches without the realm
     // global (a prototype's declared instance layout, Array's values).
     let _realm_birth = crate::array::RealmBirthScope::enter(thread_realm);
@@ -1604,6 +1619,7 @@ fn birth_lazy_family_trapped(
             birth_family(
                 declaration,
                 ctor as *mut crate::closure::ClosureHeader,
+                true,
                 &|| global,
                 &mut state,
             );

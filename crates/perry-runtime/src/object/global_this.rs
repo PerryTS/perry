@@ -79,6 +79,8 @@ pub(crate) mod host_reflect_intrinsics;
 pub(crate) mod host_regexp_intrinsics;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_string_intrinsics;
+mod function_intrinsic;
+pub(crate) use function_intrinsic::ensure_function_intrinsics;
 mod object_intrinsic;
 pub(super) mod phase_rows;
 mod populate;
