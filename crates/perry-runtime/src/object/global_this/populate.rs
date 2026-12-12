@@ -1217,6 +1217,8 @@ pub(super) fn birth_family(
         }
         proto
     };
+    // SAFETY: a live newborn prototype (or null).
+    let decl_fill = unsafe { crate::object::runtime_layouts::decl_fill_of(proto_obj) };
     if declaration.prototype_callable {
         // The declaration is immutable birth metadata, independent of the
         // public name/property. Publish the callable shape and header fact.
@@ -1263,13 +1265,19 @@ pub(super) fn birth_family(
             b"constructor".as_ptr(),
             "constructor".len() as u32,
         );
-        super::super::define_builtin_data_property(
-            proto_obj,
-            ctor_key,
-            ctor_value,
-            "constructor".to_string(),
-            super::super::PropertyAttrs::new(true, false, true),
-        );
+        if let Some(fill) = decl_fill {
+            // R-DECL-FILL: `constructor` is the layout's first key.
+            // SAFETY: position 0 of the newborn's own declared layout, once.
+            unsafe { fill.fill(crate::object::runtime_layouts::DECL_FILL_CONSTRUCTOR, ctor_value) };
+        } else {
+            super::super::define_builtin_data_property(
+                proto_obj,
+                ctor_key,
+                ctor_value,
+                "constructor".to_string(),
+                super::super::PropertyAttrs::new(true, false, true),
+            );
+        }
         if is_web_fetch_constructor(name) {
             super::super::define_builtin_data_property(
                 proto_obj,
@@ -1318,6 +1326,12 @@ pub(super) fn birth_family(
             crate::external_family::birth(declaration.identity, proto_obj);
         }
         populate_builtin_prototype_methods(name, proto_obj);
+        if decl_fill.is_some() {
+            // After the last fill, the chain node is set up once (one copy
+            // of its chain image). SAFETY: the filled prototype, marked at
+            // birth, in this birth's no-move window.
+            unsafe { crate::object::layout_probe::chain_glue::establish(proto_obj as usize) };
+        }
         crate::event_target_hook_slots::prototype_install_constructor_constants(
             name,
             closure_ptr.cast(),

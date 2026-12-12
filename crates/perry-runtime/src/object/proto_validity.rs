@@ -83,23 +83,25 @@ pub(crate) unsafe fn mark_object_as_prototype(obj: usize) -> Option<u64> {
 /// # Safety
 /// `obj` is a live, unpublished `GC_TYPE_OBJECT` newborn, old and never
 /// moving; collection is suppressed by the caller.
-pub(crate) unsafe fn mark_born_prototype(obj: *mut crate::object::ObjectHeader) {
+///
+/// The birth is the 0 -> 1 transition, so the caller establishes the chain
+/// node (`chain_glue::establish`): at once for a layout whose population
+/// defines its members, after the last fill for one filled slot by slot
+/// (R-DECL-FILL). False when no meta record could be made.
+pub(crate) unsafe fn mark_born_prototype(obj: *mut crate::object::ObjectHeader) -> bool {
     let meta = crate::object::object_meta_ensure(
         crate::meta_obj_runtime_born!(obj),
         crate::object::MetaReason::BecomesPrototype,
     );
     if meta.is_null() {
-        return;
+        return false;
     }
     ANY_PROTOTYPE_MARKED.store(true, Ordering::Relaxed);
     crate::gc::never_move::request_never_move(obj as usize);
     // GC_STORE_AUDIT(POINTER_FREE): scalar classification bit.
     (*meta).flags |= crate::object::OBJECT_META_FLAG_IS_PROTOTYPE;
     keep_prototype_in_record(obj, meta);
-    // The birth is the transition: the node is built from the layout's key
-    // list (its slots are holes until population fills them, and a desc hit
-    // on a hole continues in the walk at the holder).
-    crate::object::layout_probe::chain_glue::establish(obj as usize);
+    true
 }
 
 /// Serials below this are reserved for INTRINSIC prototypes, assigned at

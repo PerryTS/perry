@@ -1045,8 +1045,67 @@ pub(crate) unsafe fn alloc_layout_prototype(
     // Every birth on this layout is a prototype: marked now, it never leaves
     // the layout for a private lineage.
     let _no_move = crate::gc::GcSuppressScope::new();
-    super::proto_validity::mark_born_prototype(obj);
+    // The birth is the transition. A layout the runtime fills slot by slot
+    // ([`DeclFill`]) establishes its chain node once, after its last fill
+    // (one image copy of the filled object); any other is established now,
+    // from the layout's key list (its slots are holes until population fills
+    // them, and a desc hit on a hole continues in the walk at the holder).
+    if super::proto_validity::mark_born_prototype(obj)
+        && !super::runtime_layouts::declared_fill_layout(id)
+    {
+        super::layout_probe::chain_glue::establish(obj as usize);
+    }
     obj
+}
+
+/// R-DECL-FILL: the runtime's population of a builtin prototype born on its
+/// declared layout ([`alloc_layout_prototype`]). The layout
+/// already holds every key and its attribute entry (the spec descriptor), so
+/// a member is not defined but filled: one barriered store of its value into
+/// its declared slot. No key lookup, no attribute record, no shape
+/// publication, no symbol store path and no chain mutation: the object's
+/// keys and word never change, and its chain node is established after the
+/// last fill. A program write after birth takes the ordinary funnel.
+#[derive(Clone, Copy)]
+pub(crate) struct DeclFill {
+    obj: *mut ObjectHeader,
+    desc: *const PerryLayoutDesc,
+}
+
+impl DeclFill {
+    /// The fill of `obj`, born on `desc` whose layout word is `word` (the
+    /// layout's `WORD` constant). Aborts on any other object: a fill writes
+    /// slots by the layout's positions, so it is sound only on that layout.
+    ///
+    /// # Safety
+    /// `obj` is the live prototype newborn, `desc` its registered descriptor.
+    pub(crate) unsafe fn of(obj: *mut ObjectHeader, desc: *const PerryLayoutDesc, word: u32) -> Self {
+        if obj.is_null() || (*obj).parent_class_id != word {
+            eprintln!("Perry internal error: a declared fill on another layout (word {word:#x})");
+            std::process::abort();
+        }
+        Self { obj, desc }
+    }
+
+    /// Store `value` into the slot of key position `pos` of the layout. Each
+    /// position is filled once, from the hole the birth left.
+    ///
+    /// # Safety
+    /// `pos` is a key position of the layout (the positions named beside it
+    /// in `runtime_layouts`, checked against its atoms by test).
+    pub(crate) unsafe fn fill(self, pos: u32, value: f64) {
+        let d = &*self.desc;
+        debug_assert!(pos < d.key_count);
+        let slot = (*d.keys.add(pos as usize)).slot as usize;
+        let slot_addr = crate::meta_slots_of!(crate::meta_obj_runtime_born!(self.obj)).add(slot);
+        debug_assert_eq!(*slot_addr, crate::value::TAG_HOLE, "declared slot {pos} filled twice");
+        crate::gc::runtime_store_object_jsvalue_slot(
+            self.obj as usize,
+            slot_addr as usize,
+            slot,
+            value.to_bits(),
+        );
+    }
 }
 
 /// The position of `atom` in `desc`'s key sequence, or -1 (§3.7's probe of

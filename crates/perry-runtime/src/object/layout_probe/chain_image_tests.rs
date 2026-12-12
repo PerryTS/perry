@@ -284,3 +284,77 @@ fn an_ancestor_write_after_birth_clears_the_images() {
         assert_eq!(image_verify::difference(fnode, (*fnode).desc), None, "Function.prototype desc is not the build");
     });
 }
+
+/// R-DECL-FILL (DYNP D7): the declared layout is the only authority for a
+/// filled prototype's attributes, so each member's observable descriptor is
+/// checked against the spec here: every declared slot is filled, every
+/// method is the function of its own name (or the spec's alias), `size` is
+/// a getter-only accessor and `@@toStringTag` is read-only data.
+#[test]
+fn filled_map_and_set_prototypes_have_their_spec_descriptors() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    on_a_fresh_thread(|| unsafe {
+        let _scope = crate::gc::RuntimeHandleScope::new();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let _ = crate::object::js_get_global_this();
+        let text = |s: &str| {
+            let p = crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
+            f64::from_bits(crate::js_nanbox_string(p as i64).to_bits())
+        };
+        let sym = |s: &str| {
+            let p = crate::symbol::well_known_symbol(s);
+            f64::from_bits(crate::value::JSValue::pointer(p as *const u8).bits())
+        };
+        let get = |o: f64, k: &str| crate::value::js_get_property(o, k.as_ptr() as i64, k.len() as i64);
+        let is_true = |v: f64| v.to_bits() == crate::value::TAG_TRUE;
+        let same_text = |v: f64, s: &str| crate::string::js_string_equals_value(v, text(s)) != 0;
+        // (key, method name | "get size" for the accessor | tag for @@toStringTag)
+        let map: &[(&str, bool, &str)] = &[
+            ("constructor", false, "Map"), ("size", false, "get size"), ("clear", false, "clear"),
+            ("delete", false, "delete"), ("entries", false, "entries"), ("forEach", false, "forEach"),
+            ("get", false, "get"), ("has", false, "has"), ("keys", false, "keys"), ("set", false, "set"),
+            ("values", false, "values"), ("iterator", true, "entries"), ("toStringTag", true, "Map"),
+        ];
+        let set: &[(&str, bool, &str)] = &[
+            ("constructor", false, "Set"), ("size", false, "get size"), ("union", false, "union"),
+            ("intersection", false, "intersection"), ("difference", false, "difference"),
+            ("symmetricDifference", false, "symmetricDifference"), ("isSubsetOf", false, "isSubsetOf"),
+            ("isSupersetOf", false, "isSupersetOf"), ("isDisjointFrom", false, "isDisjointFrom"),
+            ("add", false, "add"), ("clear", false, "clear"), ("delete", false, "delete"),
+            ("entries", false, "entries"), ("forEach", false, "forEach"), ("has", false, "has"),
+            ("keys", false, "values"), ("values", false, "values"), ("iterator", true, "values"),
+            ("toStringTag", true, "Set"),
+        ];
+        for (family, rows) in [("Map", map), ("Set", set)] {
+            let obj = born_prototype(family);
+            let ov = crate::value::js_nanbox_pointer(obj as i64);
+            let (keys, _) = crate::object::object_keys_and_live_slot_count(obj);
+            assert_eq!(keys.count() as usize, rows.len(), "{family}: own keys");
+            assert!(!node_of(obj).is_null(), "{family}: no node after the fill");
+            for &(k, symbol, want) in rows {
+                let key = if symbol { sym(k) } else { text(k) };
+                let d = crate::object::js_object_get_own_property_descriptor(ov, key);
+                assert!(!is_true(get(d, "enumerable")), "{family}.{k} enumerable");
+                assert!(is_true(get(d, "configurable")), "{family}.{k} configurable");
+                if k == "size" {
+                    assert_eq!(get(d, "set").to_bits(), crate::value::TAG_UNDEFINED, "{family}.size set");
+                    assert!(same_text(get(get(d, "get"), "name"), want), "{family}.size getter name");
+                } else if k == "toStringTag" {
+                    assert!(!is_true(get(d, "writable")), "{family}[@@toStringTag] writable");
+                    assert!(same_text(get(d, "value"), want), "{family}[@@toStringTag]");
+                } else {
+                    assert!(is_true(get(d, "writable")), "{family}.{k} writable");
+                    assert!(same_text(get(get(d, "value"), "name"), want), "{family}.{k} name");
+                }
+            }
+            let alias = if family == "Map" { "entries" } else { "values" };
+            assert_eq!(
+                crate::symbol::js_object_get_symbol_property(ov, sym("iterator")).to_bits(),
+                get(ov, alias).to_bits(),
+                "{family}[@@iterator] is {family}.prototype.{alias}"
+            );
+        }
+        let sp = crate::value::js_nanbox_pointer(born_prototype("Set") as i64);
+        assert_eq!(get(sp, "keys").to_bits(), get(sp, "values").to_bits(), "Set keys === values");
+    });
+}

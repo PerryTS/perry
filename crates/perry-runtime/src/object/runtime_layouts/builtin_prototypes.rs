@@ -372,3 +372,144 @@ pub(crate) unsafe fn on_declared_prototype_layout(obj: *const crate::object::Obj
     ]
     .contains(&id)
 }
+
+/// Is layout `id` one the runtime fills slot by slot (R-DECL-FILL,
+/// `layout_desc::DeclFill`)? Its prototype's chain node is established after
+/// the last fill, not at birth. A compare against the fixed words.
+#[inline]
+pub(crate) fn declared_fill_layout(id: u32) -> bool {
+    id == MAP_PROTOTYPE::WORD || id == SET_PROTOTYPE::WORD
+}
+
+/// The fill of `obj` when it is a prototype newborn on a layout the runtime
+/// fills ([`declared_fill_layout`]), else None.
+///
+/// # Safety
+/// `obj` is null or a live `ObjectHeader`.
+pub(crate) unsafe fn decl_fill_of(
+    obj: *mut crate::object::ObjectHeader,
+) -> Option<crate::object::layout_desc::DeclFill> {
+    if obj.is_null() {
+        return None;
+    }
+    let word = (*obj).parent_class_id;
+    let desc = match word {
+        w if w == MAP_PROTOTYPE::WORD => MAP_PROTOTYPE::desc(),
+        w if w == SET_PROTOTYPE::WORD => SET_PROTOTYPE::desc(),
+        _ => return None,
+    };
+    Some(crate::object::layout_desc::DeclFill::of(obj, desc, word))
+}
+
+/// `constructor`'s position in every filled layout: its first key.
+pub(crate) const DECL_FILL_CONSTRUCTOR: u32 = 0;
+const _: () = assert!(map_proto_pos::CONSTRUCTOR == DECL_FILL_CONSTRUCTOR);
+const _: () = assert!(set_proto_pos::CONSTRUCTOR == DECL_FILL_CONSTRUCTOR);
+
+/// R-DECL-FILL: the key positions of [`MAP_PROTOTYPE`] (its key order).
+pub(crate) mod map_proto_pos {
+    pub(crate) const CONSTRUCTOR: u32 = 0;
+    pub(crate) const SIZE: u32 = 1;
+    pub(crate) const CLEAR: u32 = 2;
+    pub(crate) const DELETE: u32 = 3;
+    pub(crate) const ENTRIES: u32 = 4;
+    pub(crate) const FOR_EACH: u32 = 5;
+    pub(crate) const GET: u32 = 6;
+    pub(crate) const HAS: u32 = 7;
+    pub(crate) const KEYS: u32 = 8;
+    pub(crate) const SET: u32 = 9;
+    pub(crate) const VALUES: u32 = 10;
+    pub(crate) const ITERATOR: u32 = 11;
+    pub(crate) const TO_STRING_TAG: u32 = 12;
+}
+
+/// R-DECL-FILL: the key positions of [`SET_PROTOTYPE`] (its key order). The
+/// seven set-methods members take `UNION..UNION + 7` in
+/// `set_methods::methods()` order.
+pub(crate) mod set_proto_pos {
+    pub(crate) const CONSTRUCTOR: u32 = 0;
+    pub(crate) const SIZE: u32 = 1;
+    pub(crate) const UNION: u32 = 2;
+    pub(crate) const ADD: u32 = 9;
+    pub(crate) const CLEAR: u32 = 10;
+    pub(crate) const DELETE: u32 = 11;
+    pub(crate) const ENTRIES: u32 = 12;
+    pub(crate) const FOR_EACH: u32 = 13;
+    pub(crate) const HAS: u32 = 14;
+    pub(crate) const KEYS: u32 = 15;
+    pub(crate) const VALUES: u32 = 16;
+    pub(crate) const ITERATOR: u32 = 17;
+    pub(crate) const TO_STRING_TAG: u32 = 18;
+}
+
+#[cfg(test)]
+mod decl_fill_positions {
+    use super::*;
+
+    /// Every named fill position is the layout key of that member.
+    #[test]
+    fn map_and_set_fill_positions_name_their_layout_keys() {
+        crate::object::layout_desc::register_static_layouts();
+        unsafe fn at(d: *const PerryLayoutDesc, pos: u32) -> *const StaticAtom {
+            (*(*d).keys.add(pos as usize)).atom
+        }
+        let m = MAP_PROTOTYPE::desc();
+        let s = SET_PROTOTYPE::desc();
+        use map_proto_pos as mp;
+        use set_proto_pos as sp;
+        let map_rows: [(u32, &StaticAtom); 13] = [
+            (mp::CONSTRUCTOR, &BP_ATOM_CONSTRUCTOR),
+            (mp::SIZE, &CP_ATOM_SIZE),
+            (mp::CLEAR, &CP_ATOM_CLEAR),
+            (mp::DELETE, &CP_ATOM_DELETE),
+            (mp::ENTRIES, &BP_ATOM_ENTRIES),
+            (mp::FOR_EACH, &BP_ATOM_FOR_EACH),
+            (mp::GET, &CP_ATOM_GET),
+            (mp::HAS, &CP_ATOM_HAS),
+            (mp::KEYS, &BP_ATOM_KEYS),
+            (mp::SET, &CP_ATOM_SET),
+            (mp::VALUES, &BP_ATOM_VALUES),
+            (mp::ITERATOR, &ATOM_SYMBOL_ITERATOR),
+            (mp::TO_STRING_TAG, &ATOM_SYMBOL_TO_STRING_TAG),
+        ];
+        let set_rows: [(u32, &StaticAtom); 19] = [
+            (sp::CONSTRUCTOR, &BP_ATOM_CONSTRUCTOR),
+            (sp::SIZE, &CP_ATOM_SIZE),
+            (sp::UNION, &CP_ATOM_UNION),
+            (sp::UNION + 1, &CP_ATOM_INTERSECTION),
+            (sp::UNION + 2, &CP_ATOM_DIFFERENCE),
+            (sp::UNION + 3, &CP_ATOM_SYMMETRIC_DIFFERENCE),
+            (sp::UNION + 4, &CP_ATOM_IS_SUBSET_OF),
+            (sp::UNION + 5, &CP_ATOM_IS_SUPERSET_OF),
+            (sp::UNION + 6, &CP_ATOM_IS_DISJOINT_FROM),
+            (sp::ADD, &CP_ATOM_ADD),
+            (sp::CLEAR, &CP_ATOM_CLEAR),
+            (sp::DELETE, &CP_ATOM_DELETE),
+            (sp::ENTRIES, &BP_ATOM_ENTRIES),
+            (sp::FOR_EACH, &BP_ATOM_FOR_EACH),
+            (sp::HAS, &CP_ATOM_HAS),
+            (sp::KEYS, &BP_ATOM_KEYS),
+            (sp::VALUES, &BP_ATOM_VALUES),
+            (sp::ITERATOR, &ATOM_SYMBOL_ITERATOR),
+            (sp::TO_STRING_TAG, &ATOM_SYMBOL_TO_STRING_TAG),
+        ];
+        unsafe {
+            assert_eq!((*m).key_count as usize, map_rows.len());
+            assert_eq!((*s).key_count as usize, set_rows.len());
+            for (pos, atom) in map_rows {
+                assert!(std::ptr::eq(at(m, pos), atom), "Map.prototype position {pos}");
+            }
+            for (pos, atom) in set_rows {
+                assert!(std::ptr::eq(at(s, pos), atom), "Set.prototype position {pos}");
+            }
+        }
+        let names: Vec<&str> = crate::object::collection_proto_thunks::set_methods::methods()
+            .iter()
+            .map(|(n, _, _)| *n)
+            .collect();
+        assert_eq!(
+            names,
+            ["union", "intersection", "difference", "symmetricDifference", "isSubsetOf", "isSupersetOf", "isDisjointFrom"]
+        );
+    }
+}
