@@ -1,0 +1,118 @@
+//! CTEVAL P1a: the candidate set and the roots-only capture on a small program.
+//!
+//! `PERRY_CTEVAL=1` compiles the program with the runner; the compiler runs it
+//! to the cut and writes `<exe>.cteval.tsv` (the verdicts) and
+//! `<exe>.cteval.txt` (the captured roots, per-module totals, cells). Linux
+//! x86_64 only: the capture reads the allocators' cells there.
+
+#![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+
+use std::path::Path;
+use std::process::Command;
+
+fn compile(dir: &Path, files: &[(&str, &str)]) -> (String, String, String) {
+    for (name, src) in files {
+        std::fs::write(dir.join(name), src).expect("write source");
+    }
+    let exe = dir.join("main_bin");
+    let out = Command::new(env!("CARGO_BIN_EXE_perry"))
+        .current_dir(dir)
+        .env("PERRY_CTEVAL", "1")
+        .args(["compile", "main.ts", "-o"])
+        .arg(&exe)
+        .arg("--no-cache")
+        .output()
+        .expect("run perry compile");
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "compile failed\n{stderr}");
+    let tsv = std::fs::read_to_string(dir.join("main_bin.cteval.tsv")).expect("verdicts");
+    let txt = std::fs::read_to_string(dir.join("main_bin.cteval.txt")).unwrap_or_default();
+    // Without PERRY_CTEVAL_OUT the runner stays out of the way.
+    let run = Command::new(&exe).current_dir(dir).output().expect("run binary");
+    assert!(run.status.success(), "binary failed: {}", String::from_utf8_lossy(&run.stderr));
+    (tsv, txt, String::from_utf8_lossy(&run.stdout).into_owned())
+}
+
+fn verdict<'a>(tsv: &'a str, module: &str) -> Vec<&'a str> {
+    tsv.lines()
+        .map(|l| l.split('\t').collect::<Vec<_>>())
+        .find(|f| f[0].ends_with(module))
+        .unwrap_or_else(|| panic!("no verdict for {module}\n{tsv}"))
+}
+
+const TABLE: &str = r#"
+export const WIDTHS = new Uint8Array(4);
+WIDTHS[0] = 1;
+WIDTHS[1] = 2;
+WIDTHS[3] = 7;
+export const NAMES = new Set(["alpha", "beta"]);
+export const GRID = [[1, 2], [3, [4, 5]], []];
+export const TOTAL = GRID.length + WIDTHS.length;
+"#;
+
+#[test]
+fn a_pure_table_module_is_captured_from_its_roots() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (tsv, txt, stdout) = compile(
+        dir.path(),
+        &[
+            ("table.ts", TABLE),
+            (
+                "main.ts",
+                r#"import { WIDTHS, NAMES, GRID, TOTAL } from "./table";
+console.log(WIDTHS[3], NAMES.has("beta"), (GRID[1][1] as number[])[1], TOTAL);
+"#,
+            ),
+        ],
+    );
+    assert_eq!(stdout, "7 true 5 7\n");
+    let table = verdict(&tsv, "table_ts");
+    assert_eq!(table[1], "yes", "{tsv}");
+    assert_eq!(verdict(&tsv, "main_ts")[2], "entry");
+    // The dump: the four module globals, each a cell or the number.
+    let roots: Vec<&str> = txt.lines().filter(|l| l.starts_with("root\t")).collect();
+    assert_eq!(roots.len(), 4, "{txt}");
+    assert!(roots.iter().any(|r| r.ends_with("\tnumber 7")), "{txt}");
+    assert_eq!(roots.iter().filter(|r| r.contains("\tcell ")).count(), 3, "{txt}");
+    let module = txt
+        .lines()
+        .find(|l| l.starts_with("module\t") && l.contains("table_ts"))
+        .unwrap_or_else(|| panic!("{txt}"));
+    // Typed array + its buffer, a Set + its storage, four arrays at least.
+    let cells: usize = module.split("\tcells ").nth(1).unwrap().split('\t').next().unwrap().parse().unwrap();
+    assert!(cells >= 7, "{module}");
+    eprintln!("{txt}");
+}
+
+#[test]
+fn an_impure_init_or_import_is_not_a_candidate() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (tsv, _txt, _) = compile(
+        dir.path(),
+        &[
+            ("table.ts", TABLE),
+            ("seed.ts", "export const SEED = Math.random();\n"),
+            ("clock.ts", "export const T0 = Date.now();\n"),
+            ("env.ts", "export const HOME = process.env.HOME;\n"),
+            ("user.ts", "import { SEED } from \"./seed\";\nexport const S2 = [SEED, 2];\n"),
+            ("shape.ts", "export class Point { x = 1; }\nexport const ORIGIN = 3;\n"),
+            (
+                "main.ts",
+                r#"import { WIDTHS } from "./table";
+import { T0 } from "./clock";
+import { HOME } from "./env";
+import { S2 } from "./user";
+import { Point, ORIGIN } from "./shape";
+console.log(WIDTHS[3], typeof T0, typeof HOME, S2.length, new Point().x + ORIGIN);
+"#,
+            ),
+        ],
+    );
+    assert_eq!(verdict(&tsv, "table_ts")[1], "yes", "{tsv}");
+    for m in ["seed_ts", "clock_ts", "env_ts"] {
+        let v = verdict(&tsv, m);
+        assert!(v[1] == "no" && v[2].starts_with("trip:"), "{m}: {tsv}");
+    }
+    assert_eq!(verdict(&tsv, "user_ts")[2], "dep:".to_owned() + verdict(&tsv, "seed_ts")[0], "{tsv}");
+    assert_eq!(verdict(&tsv, "shape_ts")[2], "class", "{tsv}");
+}
