@@ -181,9 +181,20 @@ fn object_prototype_builtin_invokes_to_string_without_self_redispatch() {
 
 #[test]
 fn collection_prototypes_install_the_generic_locale_string_thunk() {
+    // Map and Set prototypes are born on their declared layouts (R-DECL-FILL):
+    // populating them onto another object is refused by the fill guard, so they
+    // are read through the realm's own prototypes. WeakMap and WeakSet still
+    // populate onto any object.
     for builtin in ["Map", "Set", "WeakMap", "WeakSet"] {
-        let proto = crate::object::js_object_alloc(0, 0);
-        crate::object::global_this::populate_builtin_prototype_methods(builtin, proto);
+        let proto = if matches!(builtin, "Map" | "Set") {
+            let value = crate::JSValue::from_bits(crate::object::builtin_prototype_value(builtin).to_bits());
+            assert!(value.is_pointer(), "{builtin}.prototype must be born");
+            value.as_pointer::<crate::object::ObjectHeader>().cast_mut()
+        } else {
+            let proto = crate::object::js_object_alloc(0, 0);
+            crate::object::global_this::populate_builtin_prototype_methods(builtin, proto);
+            proto
+        };
         let key = crate::string::js_string_from_bytes(b"toLocaleString".as_ptr(), 14);
         let method = crate::object::js_object_get_field_by_name(proto, key);
         assert!(
