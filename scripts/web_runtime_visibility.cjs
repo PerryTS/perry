@@ -22,7 +22,7 @@ App({
 })
 `;
 
-async function check(engine, output) {
+async function check(engine, output, restricted) {
     const browser = await engine.launch();
     try {
         const page = await browser.newPage({ serviceWorkers: "block" });
@@ -34,7 +34,11 @@ async function check(engine, output) {
         ));
         await page.route("**/*", route => {
             const path = assets.get(route.request().url());
-            return path ? route.fulfill({ path }) : route.abort();
+            if (!path) return route.abort();
+            if (restricted && route.request().resourceType() === "document") {
+                return route.fulfill({ path, headers: { "Content-Security-Policy": "style-src 'self'" } });
+            }
+            return route.fulfill({ path });
         });
         await page.goto(origin + "/index.html");
         const yes = page.getByText("Yes", { exact: true });
@@ -61,7 +65,8 @@ async function check(engine, output) {
         assert.equal(await no.isVisible(), false);
         assert.equal(await extra.isVisible(), true);
         assert.deepEqual(errors, []);
-        console.log(engine.name() + ": visibility toggled, flex restored, callbacks disposed");
+        const mode = restricted ? " (style-src 'self')" : "";
+        console.log(engine.name() + mode + ": visibility toggled, flex restored, click after teardown ignored");
     } finally {
         await browser.close();
     }
@@ -75,8 +80,10 @@ async function main() {
         const output = join(root, "dist");
         execFileSync(compiler, ["compile", "--no-cache", "visibility.ts", "--target", "web-runtime",
             "-o", output], { cwd: root, timeout: 120000, stdio: "inherit" });
-        await check(chromium, output);
-        await check(webkit, output);
+        for (const engine of [chromium, webkit]) {
+            await check(engine, output, false);
+            await check(engine, output, true);
+        }
     } finally {
         rmSync(root, { recursive: true, force: true });
     }

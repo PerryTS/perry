@@ -33,7 +33,8 @@ truthy and the second when it is falsy. Pass zero for no second widget.
 It renders immediately, then after numeric labels and before change
 listeners on each write. The DOM sink `env.perry_ui_set_widget_hidden`
 takes a widget handle and an i64 hidden flag (0 or 1). It leaves the
-widget mounted and preserves its display style, including flex layout.
+widget mounted and restores its inline display value and priority when
+shown. Visibility does not require the page to allow inline stylesheets.
 
 The guest button wrapper calls `perry_web_callback_retain(closure: f64) -> i32`
 once per registration. Zero means rejection. Multiple registrations of the
