@@ -68,7 +68,7 @@ mod rest_fields;
 mod rooted;
 mod shadow_writes;
 mod ta_elements;
-pub use shadow_writes::ShadowWrites;
+pub use shadow_writes::{ShadowLists, ShadowWrites};
 pub mod signatures;
 mod solve;
 mod summary;
@@ -509,6 +509,10 @@ pub struct ProgramFacts {
     /// or its prototype (`shadow_writes`): the shadow-test proof codegen
     /// reads. Empty when the solve aborted.
     pub shadow_writes: std::collections::BTreeMap<u32, ShadowWrites>,
+    /// GUARDS3: the program-wide name lists a class's `shadow_writes` entry
+    /// includes by its `*_top`/`*_num` bits (`ShadowWrites::inst_named`,
+    /// `proto_named`), held once. Empty when the solve aborted.
+    pub shadow_lists: ShadowLists,
     module_digests: Vec<u64>,
     /// FRAMECL S0: the closure literals passed as arguments, judged by the
     /// whole-program parameter fates (`frame_closures`). Census only.
@@ -1734,7 +1738,7 @@ fn compute_act<'a>(
             })
             .collect()
     };
-    let shadow_writes = if stats.aborted {
+    let (shadow_writes, shadow_lists) = if stats.aborted {
         Default::default()
     } else {
         shadow_writes::shadow_writes(&g.m)
@@ -1846,6 +1850,7 @@ fn compute_act<'a>(
         typed_metadata_written,
         array_methods_written,
         shadow_writes,
+        shadow_lists,
         fnproto_borrow_written,
         module_paths: sorted.iter().map(|(p, _)| p.to_string()).collect(),
         templates,

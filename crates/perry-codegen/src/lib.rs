@@ -175,7 +175,7 @@ pub use layout_desc::create_families::{
 };
 pub use proto_constants::{
     program_proto_census_key, program_shadow_writes_key, set_program_proto_census,
-    set_program_shadow_writes, ClassShadowWrites,
+    set_program_shadow_writes, ClassShadowWrites, ProgramShadowWrites,
 };
 // #11394: whole-program set of methods written onto a builtin prototype.
 pub use lower_call::property_get::patched_proto::{

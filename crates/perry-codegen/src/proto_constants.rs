@@ -54,16 +54,50 @@ fn with_census<R>(f: impl FnOnce(&perry_hir::ProtoCensus) -> R) -> Option<R> {
 /// prototype (wpfacts `ShadowWrites`, the solver's own record): the proof
 /// that replaces a binding site's shadow-bit tests. `Some(why)` for a write
 /// that may give any key (or, `proto_relinked`, a new [[Prototype]]).
+/// `*_top`/`*_num`: the side also receives every key of the program-wide
+/// list `ProgramShadowWrites::top`/`num` (held once, not per class).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ClassShadowWrites {
     pub inst_names: std::collections::BTreeSet<String>,
+    pub inst_top: bool,
+    pub inst_num: bool,
     pub inst_any: Option<String>,
     pub proto_names: std::collections::BTreeSet<String>,
+    pub proto_top: bool,
+    pub proto_num: bool,
     pub proto_any: Option<String>,
     pub proto_relinked: Option<String>,
 }
 
-type ShadowWritesMap = std::collections::BTreeMap<u32, ClassShadowWrites>;
+/// GUARDS3: the program's shadow-write facts: per class id the blockers,
+/// and once the program-wide name lists (wpfacts `ShadowLists`): `top` the
+/// keys a store or delete through ⊤ may write, `num` the numeric prototype
+/// keys a number-only key store may write.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ProgramShadowWrites {
+    pub classes: std::collections::BTreeMap<u32, ClassShadowWrites>,
+    pub top: std::collections::BTreeSet<String>,
+    pub num: std::collections::BTreeSet<String>,
+}
+
+impl ProgramShadowWrites {
+    /// Some write may give an instance of `c` the key `m` by name.
+    fn inst_named(&self, c: &ClassShadowWrites, m: &str) -> bool {
+        c.inst_names.contains(m)
+            || (c.inst_top && self.top.contains(m))
+            || (c.inst_num && self.num.contains(m))
+    }
+
+    /// Some write may give, change or delete the key `m` on `c`'s prototype
+    /// by name.
+    fn proto_named(&self, c: &ClassShadowWrites, m: &str) -> bool {
+        c.proto_names.contains(m)
+            || (c.proto_top && self.top.contains(m))
+            || (c.proto_num && self.num.contains(m))
+    }
+}
+
+type ShadowWritesMap = ProgramShadowWrites;
 
 static PROGRAM_SHADOW_WRITES: RwLock<Option<(std::sync::Arc<ShadowWritesMap>, String)>> =
     RwLock::new(None);
@@ -75,7 +109,7 @@ pub fn set_program_shadow_writes(writes: Option<ShadowWritesMap>) {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         w.hash(&mut h);
-        let key = format!("{}:{:016x}", w.len(), h.finish());
+        let key = format!("{}:{:016x}", w.classes.len(), h.finish());
         (std::sync::Arc::new(w), key)
     });
 }
@@ -109,7 +143,7 @@ pub(crate) fn chain_blocker(receiver: Option<u32>, chain: &[u32], method: &str) 
     let Some(w) = shadow_writes() else {
         return Some("no facts".into());
     };
-    let class = |id: u32| w.get(&id).ok_or_else(|| format!("no entry {id}"));
+    let class = |id: u32| w.classes.get(&id).ok_or_else(|| format!("no entry {id}"));
     if let Some(cid) = receiver {
         let c = match class(cid) {
             Ok(c) => c,
@@ -118,7 +152,7 @@ pub(crate) fn chain_blocker(receiver: Option<u32>, chain: &[u32], method: &str) 
         if let Some(why) = &c.inst_any {
             return Some(format!("instance any: {why}"));
         }
-        if c.inst_names.contains(method) {
+        if w.inst_named(c, method) {
             return Some("instance named write".into());
         }
     }
@@ -134,7 +168,7 @@ pub(crate) fn chain_blocker(receiver: Option<u32>, chain: &[u32], method: &str) 
         if let Some(why) = &c.proto_relinked {
             return Some(format!("prototype relinked: {why}"));
         }
-        if c.proto_names.contains(method) {
+        if w.proto_named(c, method) {
             return Some("prototype named write".into());
         }
     }
@@ -145,7 +179,7 @@ pub(crate) fn chain_blocker(receiver: Option<u32>, chain: &[u32], method: &str) 
     if let Some(why) = &c.proto_any {
         return Some(format!("holder any: {why}"));
     }
-    if c.proto_names.contains(method) {
+    if w.proto_named(c, method) {
         return Some("holder named write".into());
     }
     None
