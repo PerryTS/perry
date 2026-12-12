@@ -1,7 +1,8 @@
 //! Compile-time evaluation of pure module top-level code (CTEVAL), P1a: the
 //! candidate set and the runner unit.
 //!
-//! With `PERRY_CTEVAL=1` the driver installs a [`Collector`]; every module's
+//! For a program CTEVAL applies to (on by default, `PERRY_CTEVAL=0` is off;
+//! perry `commands/compile/cteval.rs` `start`) the driver installs a [`Collector`]; every module's
 //! codegen records the references of its finished functions and globals. The
 //! driver then [`solve`]s the candidate set: a module whose init reaches only
 //! runtime entries the runtime declares (`cteval!`, perry-runtime-manifest
@@ -16,9 +17,40 @@ use std::sync::{Arc, Mutex};
 use anyhow::{bail, Result};
 use perry_runtime_manifest::cteval::Class;
 
-/// `PERRY_CTEVAL` set while compiling.
+/// How a compile asked for CTEVAL (`PERRY_CTEVAL` while compiling).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// `PERRY_CTEVAL=0`: never.
+    Off,
+    /// Unset (or empty): on for every program it applies to, quietly. The
+    /// driver keeps it off when the installation has no runner archives.
+    Default,
+    /// Any other value: on, with the summary on stderr and the reports
+    /// beside the executable; missing runner archives are an error.
+    Explicit,
+}
+
+/// The mode of this compile.
+pub fn mode() -> Mode {
+    match std::env::var_os("PERRY_CTEVAL") {
+        None => Mode::Default,
+        Some(v) if v.is_empty() => Mode::Default,
+        Some(v) if v == "0" => Mode::Off,
+        Some(_) => Mode::Explicit,
+    }
+}
+
+/// CTEVAL not switched off. Whether a program gets it is the driver's
+/// decision: codegen asks [`session_active`], never this.
 pub fn enabled() -> bool {
-    std::env::var_os("PERRY_CTEVAL").is_some_and(|v| !v.is_empty() && v != "0")
+    mode() != Mode::Off
+}
+
+/// The driver installed a collector for this program: its non-entry modules
+/// get weak globals and an attach flag. A program CTEVAL does not apply to
+/// compiles exactly as with `PERRY_CTEVAL=0`.
+pub fn session_active() -> bool {
+    active().is_some()
 }
 
 /// The symbol of the generated runner the entry hands to `js_cteval_enter`.

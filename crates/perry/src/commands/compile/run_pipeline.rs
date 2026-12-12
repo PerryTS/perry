@@ -435,7 +435,6 @@ fn compile_target(
     // Target dir name for the cache layout. Using the resolved LLVM triple
     // keeps cross-compile caches from colliding with native-host caches.
     let cache_target_dir = target.as_deref().unwrap_or("host");
-    let object_cache = ObjectCache::new(&ctx.cache_dir, cache_target_dir, cache_enabled);
     let perry_version = env!("CARGO_PKG_VERSION");
 
     let dynamic_imports::DynamicImportTables {
@@ -789,6 +788,9 @@ fn compile_target(
         },
         args.output_type == "executable",
     )?;
+    // A CTEVAL build compiles every module: the candidate set comes from
+    // each module's codegen, which a cached object would skip.
+    let object_cache = ObjectCache::new(&ctx.cache_dir, cache_target_dir, cache_enabled && cteval.is_none());
     let source_need = super::source_need::start(need, &dropped_source, source_need_seconds)?;
     // fninfer (decision 140): per-function inferred signatures over the
     // final HIR. Measurement dump only (`PERRY_FNINFER_DUMP=<path>`).

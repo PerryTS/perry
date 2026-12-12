@@ -230,7 +230,7 @@ pub(super) fn compile_module_init(
     // the image unit sets for an imaged module. The init then runs its
     // prologue (strings, roots, registrations, namespace) and skips its
     // statements: the module globals already hold their image values.
-    let cteval_attach = (crate::codegen::cteval::enabled()
+    let cteval_attach = (crate::codegen::cteval::session_active()
         && !is_entry
         && !browser_eval
         && !llmod.program_has_worker

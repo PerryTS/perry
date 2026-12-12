@@ -1,13 +1,16 @@
-//! CTEVAL (`PERRY_CTEVAL=1`), P1a: the candidate set, the runner unit and the
-//! capture run.
+//! CTEVAL: the candidate set, the runner unit and the capture run.
 //!
-//! `start` installs the codegen collector for a plain host program (no
-//! Worker, no top-level await, no `--target`, Linux x86_64). After codegen,
-//! `runner_object` solves the candidate set (perry-codegen `cteval`), writes
-//! `<exe>.cteval.tsv` (one verdict per module) and the runner object the link
-//! adds. After the link, `run` runs the program with `PERRY_CTEVAL_OUT`: the
-//! runner runs the candidate inits, images their module values and exits; the
-//! summary goes to stderr, the dump to `<exe>.cteval.txt`.
+//! On by default; `PERRY_CTEVAL=0` turns it off and `PERRY_CTEVAL=1` asks
+//! for it explicitly (perry-codegen `cteval::Mode`). `start` installs the
+//! codegen collector for a plain host program (no Worker, no top-level await,
+//! no `--target`, Linux x86_64, the runner archives installed). After
+//! codegen, `runner_object` solves the candidate set (perry-codegen
+//! `cteval`), writes the verdicts (`<exe>.cteval.tsv`) and the runner object
+//! the link adds. After the link, `run` runs the program with
+//! `PERRY_CTEVAL_OUT`: the runner runs the candidate inits, images their
+//! module values and exits. An explicit build prints the summary on stderr
+//! and writes the reports beside the executable; a default build is quiet
+//! and keeps them in the link's object directory.
 
 // The compiler reads the image the runner wrote, in the runtime's own format.
 #[allow(dead_code)]
@@ -28,6 +31,41 @@ use std::sync::Arc;
 pub(super) struct Session {
     collector: Arc<Collector>,
     _scope: cteval::Scope,
+    /// `PERRY_CTEVAL` set to on: summary on stderr, reports beside the
+    /// executable, a missing runner archive is an error.
+    explicit: bool,
+}
+
+/// The longest a runner may take. A candidate init is pure, so one that runs
+/// longer than this would also hold up every start of the program; the
+/// compile then links the program without an image (it stays correct).
+const RUNNER_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// `<name><suffix>` of a runner's runtime archive: `libperry_runtime.a` ->
+/// `libperry_runtime_cteval.a` (also the `_instr` variants).
+fn runner_archive(archive: &Path) -> Result<PathBuf> {
+    let name = archive.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let (stem, ext) = name
+        .rsplit_once('.')
+        .with_context(|| format!("runtime archive with no extension: {}", archive.display()))?;
+    Ok(archive.with_file_name(format!("{stem}_cteval.{ext}")))
+}
+
+/// The runner archive this installation lacks, if it lacks one: the runner
+/// links `<runtime>_cteval` and `<stdlib>_cteval` beside the archives the
+/// program links (`scripts/build_cteval_runtime.sh`, shipped by the Linux
+/// x86_64 release packages).
+fn missing_runner_archive() -> Option<String> {
+    let runtime = match super::find_runtime_library(None) {
+        Ok(r) => r,
+        // The link reports a missing runtime itself.
+        Err(_) => return Some("libperry_runtime.a".to_owned()),
+    };
+    std::iter::once(runtime)
+        .chain(super::find_stdlib_library(None))
+        .filter_map(|a| runner_archive(&a).ok())
+        .find(|r| !r.is_file())
+        .map(|r| r.display().to_string())
 }
 
 /// What the program may do that starts another agent. The image's program
@@ -94,11 +132,15 @@ pub(super) fn start(
     agents: AgentReach,
     output_is_executable: bool,
 ) -> Result<Option<Session>> {
-    if !cteval::enabled() {
-        return Ok(None);
-    }
+    let explicit = match cteval::mode() {
+        cteval::Mode::Off => return Ok(None),
+        cteval::Mode::Default => false,
+        cteval::Mode::Explicit => true,
+    };
     if let Some(why) = agents.off_reason() {
-        eprintln!("[cteval] off: {why}");
+        if explicit {
+            eprintln!("[cteval] off: {why}");
+        }
         return Ok(None);
     }
     let tla = ctx.native_modules.values().any(|m| m.has_top_level_await);
@@ -108,16 +150,32 @@ pub(super) fn start(
         (target.is_some(), "a --target build"),
         (!host, "the host is not Linux x86_64"),
         (!output_is_executable, "the output is not an executable"),
+        (ctx.needs_geisterhand, "the program links the geisterhand runtime"),
     ];
     if let Some((_, why)) = off.iter().find(|(on, _)| *on) {
-        eprintln!("[cteval] off: {why}");
+        if explicit {
+            eprintln!("[cteval] off: {why}");
+        }
         return Ok(None);
+    }
+    // A default build of an installation without the runner archives
+    // compiles the program as with PERRY_CTEVAL=0 and says so; an explicit
+    // one fails at the runner link (`runner_libs`).
+    if !explicit {
+        if let Some(missing) = missing_runner_archive() {
+            eprintln!(
+                "perry: CTEVAL off: the runner archive {missing} is not installed \
+                 (build it with scripts/build_cteval_runtime.sh; PERRY_CTEVAL=0 turns CTEVAL off)"
+            );
+            return Ok(None);
+        }
     }
     let collector = Arc::new(Collector::default());
     let scope = cteval::install(Arc::clone(&collector))?;
     Ok(Some(Session {
         collector,
         _scope: scope,
+        explicit,
     }))
 }
 
@@ -156,16 +214,12 @@ impl Session {
             return Ok((runtime.to_path_buf(), stdlib.cloned()));
         }
         let runner = |archive: &Path| -> Result<PathBuf> {
-            let name = archive.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-            let (stem, ext) = name
-                .rsplit_once('.')
-                .with_context(|| format!("runtime archive with no extension: {}", archive.display()))?;
-            let path = archive.with_file_name(format!("{stem}_cteval.{ext}"));
+            let path = runner_archive(archive)?;
             anyhow::ensure!(
                 path.is_file(),
-                "PERRY_CTEVAL=1: the runner's runtime archive {} is missing. Build it with \
+                "CTEVAL: the runner's runtime archive {} is missing. Build it with \
                  scripts/build_cteval_runtime.sh from the perry workspace (with \
-                 PERRY_RUNTIME_INSTRUMENTS=1 for an instrumented compile), or unset PERRY_CTEVAL.",
+                 PERRY_RUNTIME_INSTRUMENTS=1 for an instrumented compile), or set PERRY_CTEVAL=0.",
                 path.display()
             );
             Ok(path)
@@ -176,12 +230,28 @@ impl Session {
         Ok((runtime, stdlib))
     }
 
+    /// An explicit build: the summary goes to stderr.
+    pub(super) fn explicit(&self) -> bool {
+        self.explicit
+    }
+
+    /// Where report `<exe><suffix>` goes: beside the executable for an
+    /// explicit build, in the link's object directory `dir` otherwise.
+    fn report(&self, exe: &Path, dir: &Path, suffix: &str) -> PathBuf {
+        if self.explicit {
+            return PathBuf::from(format!("{}{suffix}", exe.display()));
+        }
+        let name = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        dir.join(format!("{name}{suffix}"))
+    }
+
     /// Solves the candidate set and writes the runner object into `dir`.
     pub(super) fn runner_object(&self, dir: &Path, exe: &Path) -> Result<PathBuf> {
+        let started = std::time::Instant::now();
         let units = self.collector.units();
         let verdicts = cteval::solve(&units, &cteval::declared);
         let order = cteval::ordered(&units, &verdicts);
-        let tsv = PathBuf::from(format!("{}.cteval.tsv", exe.display()));
+        let tsv = self.report(exe, dir, ".cteval.tsv");
         let mut out = std::io::BufWriter::new(std::fs::File::create(&tsv)?);
         writeln!(out, "module\tcandidate\treason\tentries\tdeps")?;
         for v in &verdicts {
@@ -196,12 +266,15 @@ impl Session {
             )?;
         }
         out.flush()?;
-        eprintln!(
-            "[cteval] {} of {} modules are candidates (verdicts: {})",
-            order.len(),
-            verdicts.len(),
-            tsv.display()
-        );
+        if self.explicit {
+            eprintln!(
+                "[cteval] {} of {} modules are candidates, solved in {} ms (verdicts: {})",
+                order.len(),
+                verdicts.len(),
+                started.elapsed().as_millis(),
+                tsv.display()
+            );
+        }
         let bytes = cteval::runner_object(&units, &order, None)?;
         let path = dir.join("_perry_cteval_runner.o");
         std::fs::write(&path, bytes).with_context(|| format!("write {}", path.display()))?;
@@ -213,17 +286,32 @@ impl Session {
     pub(super) fn run(&self, exe: &Path, dir: &Path) -> Result<Option<PathBuf>> {
         // A bare relative name would be looked up in PATH.
         let exe = &std::path::absolute(exe).with_context(|| format!("resolve {}", exe.display()))?;
-        let out = PathBuf::from(format!("{}.cteval", exe.display()));
+        let out = std::path::absolute(self.report(exe, dir, ".cteval"))?;
         let _ = std::fs::remove_file(&out);
         let started = std::time::Instant::now();
-        let st = std::process::Command::new(exe)
+        let mut child = std::process::Command::new(exe)
             .env("PERRY_CTEVAL_OUT", &out)
             .stdin(std::process::Stdio::null())
-            .status()
+            .spawn()
             .with_context(|| format!("run {}", exe.display()))?;
+        let st = loop {
+            if let Some(st) = child.try_wait().with_context(|| format!("wait for {}", exe.display()))? {
+                break st;
+            }
+            if started.elapsed() > RUNNER_LIMIT {
+                let _ = child.kill();
+                let _ = child.wait();
+                eprintln!(
+                    "perry: CTEVAL runner stopped after {} s: the program is linked without an image",
+                    RUNNER_LIMIT.as_secs()
+                );
+                return Ok(None);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
         let ms = started.elapsed().as_millis();
         if !st.success() {
-            eprintln!("[cteval] runner failed ({st}) after {ms} ms: no image");
+            eprintln!("perry: CTEVAL runner failed ({st}) after {ms} ms: the program is linked without an image");
             return Ok(None);
         }
         let txt = PathBuf::from(format!("{}.txt", out.display()));
@@ -234,7 +322,9 @@ impl Session {
             .filter(|l| l.starts_with("module\t") && l.ends_with("\timaged"))
             .filter_map(|l| l.split('\t').nth(1))
             .collect();
-        eprintln!("[cteval] runner {ms} ms; {head}; captured clean {}", imaged.len());
+        if self.explicit {
+            eprintln!("[cteval] runner {ms} ms; {head}; captured clean {}", imaged.len());
+        }
         let img = format_read::decode(&std::fs::read(&out).with_context(|| format!("read {}", out.display()))?)
             .map_err(|e| anyhow::anyhow!("cteval image {}: {e}", out.display()))?;
         // The inits that tripped (the dispatch gate) or threw keep their
@@ -245,14 +335,14 @@ impl Session {
             .filter_map(|l| l.split_once('\t'))
             .map(|(m, why)| (m.to_owned(), why.to_owned()))
             .collect();
-        if !trips.is_empty() {
+        if self.explicit && !trips.is_empty() {
             eprintln!("[cteval] {} candidate inits tripped at run time", trips.len());
         }
         let units = self.collector.units();
         let verdicts = cteval::solve(&units, &cteval::declared);
         let order = cteval::ordered(&units, &verdicts);
         let plan = plan(&img, &cteval::runner_roots(&units, &order), &verdicts, &order, &trips, exe)?;
-        let rep = PathBuf::from(format!("{}.cteval.image.tsv", exe.display()));
+        let rep = self.report(exe, dir, ".cteval.image.tsv");
         let mut w = std::io::BufWriter::new(std::fs::File::create(&rep)?);
         writeln!(w, "module\tstatus\tcells\tbytes")?;
         for (m, s, c, b) in &plan.report {
@@ -260,20 +350,30 @@ impl Session {
         }
         w.flush()?;
         let bytes: usize = plan.cells.iter().map(|c| c.bytes.len()).sum();
-        eprintln!(
-            "[cteval] imaged {} of {} candidates: {} cells, {} bytes ({})",
-            plan.modules.len(),
-            order.len(),
-            plan.cells.len(),
-            bytes,
-            rep.display()
-        );
+        if self.explicit {
+            eprintln!(
+                "[cteval] imaged {} of {} candidates: {} cells, {} bytes ({})",
+                plan.modules.len(),
+                order.len(),
+                plan.cells.len(),
+                bytes,
+                rep.display()
+            );
+        }
         if plan.modules.is_empty() {
             return Ok(None);
         }
+        let emit = std::time::Instant::now();
         let obj = cteval::image_object(&plan.cells, &plan.modules, None)?;
         let path = dir.join("_perry_cteval_image.o");
         std::fs::write(&path, obj).with_context(|| format!("write {}", path.display()))?;
+        if self.explicit {
+            eprintln!(
+                "[cteval] image read and plan {} ms, image object {} ms",
+                (emit - started).as_millis().saturating_sub(ms),
+                emit.elapsed().as_millis()
+            );
+        }
         Ok(Some(path))
     }
 }

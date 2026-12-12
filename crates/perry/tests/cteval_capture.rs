@@ -448,3 +448,75 @@ fn a_native_getter_run_by_a_read_trips_its_module() {
     assert_eq!(stdout, "false\n");
     assert_runtime_call_trip(&status);
 }
+
+/// Compile `main.ts` beside TABLE with `PERRY_CTEVAL` as given (`None`:
+/// unset, the default) and return (compile stderr, the binary's stdout, its
+/// stderr under `PERRY_CTEVAL_VERIFY=1`, which names the attached roots of an
+/// imaged program).
+fn compile_mode(dir: &Path, cteval: Option<&str>) -> (String, String, String) {
+    std::fs::write(dir.join("table.ts"), TABLE).expect("write table");
+    std::fs::write(
+        dir.join("main.ts"),
+        "import { WIDTHS, NAMES, TOTAL } from \"./table\";\nconsole.log(WIDTHS[3], NAMES.has(\"beta\"), TOTAL);\n",
+    )
+    .expect("write main");
+    let exe = dir.join("main_bin");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_perry"));
+    cmd.current_dir(dir).env_remove("PERRY_CTEVAL");
+    if let Some(v) = cteval {
+        cmd.env("PERRY_CTEVAL", v);
+    }
+    let out = cmd
+        .args(["compile", "main.ts", "-o"])
+        .arg(&exe)
+        .arg("--no-cache")
+        .output()
+        .expect("run perry compile");
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "compile failed\n{stderr}");
+    let run = Command::new(&exe).current_dir(dir).output().expect("run binary");
+    assert!(run.status.success(), "binary failed: {}", String::from_utf8_lossy(&run.stderr));
+    let verify = Command::new(&exe)
+        .current_dir(dir)
+        .env("PERRY_CTEVAL_VERIFY", "1")
+        .output()
+        .expect("run binary (verify)");
+    assert!(verify.status.success(), "verify run failed: {}", String::from_utf8_lossy(&verify.stderr));
+    (
+        stderr,
+        String::from_utf8_lossy(&run.stdout).into_owned(),
+        String::from_utf8_lossy(&verify.stderr).into_owned(),
+    )
+}
+
+/// CTEVAL is on by default: with `PERRY_CTEVAL` unset the pure table module is
+/// imaged (the verify run attaches its roots and finds no diff), the compile
+/// prints nothing about it and leaves no report beside the executable. Needs
+/// the runner archives beside the runtime (scripts/build_cteval_runtime.sh).
+#[test]
+fn cteval_is_on_by_default_and_quiet() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (stderr, stdout, verify) = compile_mode(dir.path(), None);
+    assert_eq!(stdout, "7 true 7\n");
+    assert!(!stderr.contains("[cteval]") && !stderr.contains("CTEVAL"), "{stderr}");
+    assert!(
+        verify.contains("cteval verify: attached roots") && verify.contains("diffs 0"),
+        "not imaged by default\ncompile: {stderr}\nverify: {verify}"
+    );
+    for suffix in [".cteval", ".cteval.tsv", ".cteval.txt", ".cteval.trips", ".cteval.image.tsv"] {
+        assert!(
+            !dir.path().join(format!("main_bin{suffix}")).exists(),
+            "default build left main_bin{suffix} beside the executable"
+        );
+    }
+}
+
+/// `PERRY_CTEVAL=0` is the off switch: nothing is imaged and the program runs
+/// its inits.
+#[test]
+fn perry_cteval_zero_turns_it_off() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (stderr, stdout, verify) = compile_mode(dir.path(), Some("0"));
+    assert_eq!(stdout, "7 true 7\n");
+    assert!(!verify.contains("cteval verify: attached"), "imaged with PERRY_CTEVAL=0\n{stderr}\n{verify}");
+}
