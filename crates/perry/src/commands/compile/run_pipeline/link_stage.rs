@@ -606,6 +606,12 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // CTEVAL: the runner's link wraps every `dispatch` entry with the
     // runtime's gate; the program's own link below does not.
     let cteval_wrap = cteval.as_ref().map(|c| snap_image::ExtraLinkArgs::append(&c.wrap_args()));
+    // ... and links the runner's runtime archives, whose call funnels check
+    // what runtime code calls (`Session::runner_libs`).
+    let (first_runtime_lib, first_stdlib_lib) = match &cteval {
+        Some(c) => c.runner_libs(&runtime_lib, stdlib_lib.as_ref())?,
+        None => (runtime_lib.clone(), stdlib_lib.clone()),
+    };
     let link_cache_status = build_and_run_link(
         &args.input,
         &ctx,
@@ -613,8 +619,8 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         &image_objs,
         &image_fps,
         &compiled_features,
-        &runtime_lib,
-        &stdlib_lib,
+        &first_runtime_lib,
+        &first_stdlib_lib,
         geisterhand_libs.as_ref(),
         &optimized_libs.well_known_libs,
         optimized_libs.prefer_well_known_before_stdlib,

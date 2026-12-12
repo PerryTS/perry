@@ -293,6 +293,10 @@ unsafe fn call_closure_body(
     args_ptr: *const f64,
     args_len: usize,
 ) -> f64 {
+    #[cfg(perry_cteval_runner)]
+    if let Some(info) = info {
+        cteval_callee!("call_closure_body", info);
+    }
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
     let arg_at = |i: usize| -> f64 {
         if i < args_len && !args_ptr.is_null() {
