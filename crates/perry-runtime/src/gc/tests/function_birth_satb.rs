@@ -12,12 +12,30 @@
 //! traced a rooted holder, case B in the post-remark window. The twin clears
 //! the colour and drops the SATB log around the birth in case B and shows the
 //! prototype lost (same structure as `lazy_birth_satb.rs`).
+//!
+//! The other births without a realm global take the same post-remark case
+//! and twin: a lone regex-family birth (REGEXREALM,
+//! `birth_without_realm_global(%RegExp%)`: the family's own builders, its
+//! prototype born old) and a namespace birth (GLOBALLAZY1, `Math` through
+//! `js_global_unbuilt_get`: the namespace builder under its own
+//! `RealmBirthScope`, the object noted in the realm's namespace cell). The
+//! namespace and its methods are born young (a root of the realm's namespace
+//! cell carries them through the minor); the old objects that read births and
+//! only the birth colour keeps are the Function family it births first, the
+//! [[Prototype]] of every Math method.
 
 use super::super::barrier::satb::SATB_LOG_SABOTAGED;
 use super::super::*;
 use super::support::*;
 
 const CLASS_ID: i32 = 4242;
+
+unsafe extern "C-unwind" {
+    /// The compiled static read of a core data global whose binding slot
+    /// missed (`error/global_ref.rs`), called through its ABI symbol as
+    /// compiled code calls it.
+    fn js_global_unbuilt_get(pos: u32) -> f64;
+}
 
 fn trace_snapshot() -> GcTriggerSnapshot {
     GcTriggerSnapshot {
@@ -40,12 +58,60 @@ enum When {
     AfterRemark,
 }
 
+/// The birth a fixture runs while the full is open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Subject {
+    /// The first class value mint births the Function family.
+    ClassValue,
+    /// A lone regex-family birth: `%RegExp%` with no realm global.
+    RegexFamily,
+    /// A compiled read of `Math` before the realm global exists.
+    MathNamespace,
+}
+
+fn regexp_identity() -> crate::object::BuiltinConstructorIdentity {
+    crate::object::BuiltinConstructorIdentity::for_name("RegExp").expect("RegExp is declared")
+}
+
+/// Is the subject's family or namespace still unborn (and the realm global)?
+fn subject_unborn(subject: Subject) -> bool {
+    let no_global = !crate::object::global_this_is_materialized();
+    no_global
+        && match subject {
+            Subject::ClassValue => {
+                crate::closure::shape::FUNCTION_PROTOTYPE_PTR
+                    .load(std::sync::atomic::Ordering::Acquire)
+                    == 0
+            }
+            Subject::RegexFamily => {
+                crate::array::intrinsic_pair_addr_if_bound(regexp_identity()) == (0, 0)
+            }
+            Subject::MathNamespace => {
+                crate::closure::shape::FUNCTION_PROTOTYPE_PTR
+                    .load(std::sync::atomic::Ordering::Acquire)
+                    == 0
+                    && !crate::value::JSValue::from_bits(
+                        crate::array::realm_namespace_value("Math").to_bits(),
+                    )
+                    .is_pointer()
+            }
+        }
+}
+
 /// Mint the first class value while a sliced full is open at `when`, finish
 /// the full, then a minor; report whether `Function.prototype` survived with
 /// its identity, the class constructor linked to it and a working call.
 /// `sabotaged`: the birth runs with the birth colour cleared and the SATB log
 /// dropped.
 fn function_birth_during_full(when: When, sabotaged: bool) -> bool {
+    birth_during_full(Subject::ClassValue, when, sabotaged)
+}
+
+/// Run `subject`'s birth while a sliced full is open at `when`, finish the
+/// full, then a minor; report whether the born object (Function.prototype,
+/// RegExp.prototype, the Math namespace) survived with its identity, its
+/// realm cell and a working call. `sabotaged` as above.
+fn birth_during_full(subject: Subject, when: When, sabotaged: bool) -> bool {
     std::thread::Builder::new()
         .stack_size(16 << 20)
         .spawn(move || unsafe {
@@ -55,13 +121,19 @@ fn function_birth_during_full(when: When, sabotaged: bool) -> bool {
             reset_global_roots();
             let _roots = ShadowAndGlobalRootResetGuard;
             crate::gc::ensure_gc_initialized();
-            // No realm global: the class mint is the family's first birth.
+            // No realm global: the subject is the family's first birth.
             assert_eq!(
                 crate::closure::shape::FUNCTION_PROTOTYPE_PTR
                     .load(std::sync::atomic::Ordering::Acquire),
                 0,
                 "premise: Function is not born yet"
             );
+            assert!(subject_unborn(subject), "premise: the subject is not born yet");
+            if subject == Subject::MathNamespace {
+                // What a program that reads `Math` installs at start-up: the
+                // namespace factory (no globalThis touch).
+                crate::feature_hooks::js_runtime_install_global_math();
+            }
             crate::weakref::test_support::clear_weak_holders();
             let mut weak_roots = Vec::new();
             for _ in 0..if when == When::AfterRemark { 8 } else { 0 } {
@@ -129,61 +201,153 @@ fn function_birth_during_full(when: When, sabotaged: bool) -> bool {
                 "premise: the cycle births black"
             );
 
-            assert_eq!(
-                crate::closure::shape::FUNCTION_PROTOTYPE_PTR
-                    .load(std::sync::atomic::Ordering::Acquire),
-                0,
-                "premise: nothing before the class mint births Function"
-            );
-            // THE SUBJECT: the first class value mint births the Function family.
+            assert!(subject_unborn(subject), "premise: nothing before the birth births the subject");
+            // THE SUBJECT: the birth without a realm global.
             if sabotaged {
                 super::super::barrier::set_birth_extra_flags(0);
                 SATB_LOG_SABOTAGED.with(|s| s.set(true));
             }
-            let class = crate::object::class_value::js_class_value(CLASS_ID);
+            let mut class = 0f64;
+            match subject {
+                Subject::ClassValue => {
+                    class = crate::object::class_value::js_class_value(CLASS_ID);
+                }
+                Subject::RegexFamily => {
+                    assert!(
+                        crate::object::birth_without_realm_global(regexp_identity()),
+                        "RegExp has its own birth point"
+                    );
+                }
+                Subject::MathNamespace => {
+                    let pos = perry_abi::REALM_GLOBAL_KEYS
+                        .iter()
+                        .position(|k| *k == "Math")
+                        .expect("Math is a declared core global");
+                    class = js_global_unbuilt_get(pos as u32);
+                }
+            }
             if sabotaged {
                 SATB_LOG_SABOTAGED.with(|s| s.set(false));
                 super::super::barrier::set_birth_extra_flags(GC_FLAG_MARKED);
             }
-            let proto = crate::closure::shape::FUNCTION_PROTOTYPE_PTR
-                .load(std::sync::atomic::Ordering::Acquire) as usize;
-            assert_ne!(proto, 0, "the class mint did not birth Function");
-            assert!(!crate::arena::pointer_in_nursery(proto), "premise: the prototype is born old");
+            let born_addr = || -> usize {
+                match subject {
+                    Subject::ClassValue | Subject::MathNamespace => {
+                        crate::closure::shape::FUNCTION_PROTOTYPE_PTR
+                            .load(std::sync::atomic::Ordering::Acquire)
+                            as usize
+                    }
+                    Subject::RegexFamily => {
+                        crate::array::intrinsic_prototype_addr_if_bound(regexp_identity())
+                    }
+                }
+            };
+            let math_ns = || -> usize {
+                let v = crate::array::realm_namespace_value("Math").to_bits();
+                if crate::value::JSValue::from_bits(v).is_pointer() {
+                    (v & POINTER_MASK) as usize
+                } else {
+                    0
+                }
+            };
+            let proto = born_addr();
+            assert_ne!(proto, 0, "the birth did not bind its object");
+            assert!(!crate::arena::pointer_in_nursery(proto), "premise: the object is born old");
+            assert!(
+                !crate::object::global_this_is_materialized(),
+                "premise: the birth built no realm global"
+            );
+            if subject == Subject::MathNamespace {
+                assert_ne!(math_ns(), 0, "the read noted the namespace in its realm cell");
+                assert_eq!(
+                    class.to_bits() & POINTER_MASK,
+                    math_ns() as u64,
+                    "the compiled read answers the namespace in the realm cell"
+                );
+            }
             if !sabotaged {
-                assert!(is_marked(proto), "Function.prototype is born marked");
+                assert!(is_marked(proto), "the born object is born marked");
             }
 
             let _ = state.run_to_completion();
 
             if !heap_objects().contains(&proto) {
-                // The realm names a freed prototype: leave without touching it.
+                // The realm names a freed object: leave without touching it.
                 drop(Box::from_raw(chain_root));
                 drop(Box::from_raw(marker_root));
                 return false;
             }
             let _ = gc_collect_minor();
-            let proto_after = crate::closure::shape::FUNCTION_PROTOTYPE_PTR
-                .load(std::sync::atomic::Ordering::Acquire) as usize;
-            assert_eq!(proto_after, proto, "the never-moving prototype moved");
-            // The class constructor is pinned old and never moves.
-            let class_after = crate::object::class_value::js_class_value(CLASS_ID);
-            assert_eq!(class_after.to_bits(), class.to_bits(), "the class value changed");
-            let want = crate::value::POINTER_TAG | proto as u64;
-            assert_eq!(
-                crate::object::js_object_get_prototype_of(class_after).to_bits(),
-                want,
-                "the class constructor's [[Prototype]] is Function.prototype"
-            );
-            assert_eq!(
-                crate::array::function_prototype_addr(),
-                proto,
-                "the identity reader answers the born prototype"
-            );
+            assert_eq!(born_addr(), proto, "the never-moving object moved");
             let key = crate::string::js_string_from_bytes(b"k".as_ptr(), 1u32);
             let k = f64::from_bits(crate::value::STRING_TAG | key as u64);
-            let r = crate::object::builtin_proto::complete_call(class_after, b"hasOwnProperty", &[k])
-                .to_bits();
-            assert_eq!(r, crate::value::TAG_FALSE, "a method call through the chain");
+            match subject {
+                Subject::ClassValue => {
+                    // The class constructor is pinned old and never moves.
+                    let class_after = crate::object::class_value::js_class_value(CLASS_ID);
+                    assert_eq!(class_after.to_bits(), class.to_bits(), "the class value changed");
+                    let want = crate::value::POINTER_TAG | proto as u64;
+                    assert_eq!(
+                        crate::object::js_object_get_prototype_of(class_after).to_bits(),
+                        want,
+                        "the class constructor's [[Prototype]] is Function.prototype"
+                    );
+                    assert_eq!(
+                        crate::array::function_prototype_addr(),
+                        proto,
+                        "the identity reader answers the born prototype"
+                    );
+                    let r = crate::object::builtin_proto::complete_call(
+                        class_after,
+                        b"hasOwnProperty",
+                        &[k],
+                    )
+                    .to_bits();
+                    assert_eq!(r, crate::value::TAG_FALSE, "a method call through the chain");
+                }
+                Subject::RegexFamily => {
+                    let ctor = crate::array::intrinsic_constructor_addr_if_bound(regexp_identity());
+                    assert_ne!(ctor, 0, "the RegExp constructor stays bound");
+                    let proto_v = crate::value::js_nanbox_pointer(proto as i64);
+                    let exec = crate::string::js_string_from_bytes(b"exec".as_ptr(), 4u32);
+                    let exec = f64::from_bits(crate::value::STRING_TAG | exec as u64);
+                    let r = crate::object::builtin_proto::complete_call(
+                        proto_v,
+                        b"hasOwnProperty",
+                        &[exec],
+                    )
+                    .to_bits();
+                    assert_eq!(r, crate::value::TAG_TRUE, "RegExp.prototype keeps its members");
+                    let r = crate::object::builtin_proto::complete_call(
+                        proto_v,
+                        b"hasOwnProperty",
+                        &[k],
+                    )
+                    .to_bits();
+                    assert_eq!(r, crate::value::TAG_FALSE, "a method call through the chain");
+                }
+                Subject::MathNamespace => {
+                    // The young namespace, carried through the minor by its cell.
+                    let ns = crate::value::js_nanbox_pointer(math_ns() as i64);
+                    let abs = crate::string::js_string_from_bytes(b"abs".as_ptr(), 3u32);
+                    let abs = crate::object::js_object_get_field_by_name(
+                        (ns.to_bits() & POINTER_MASK) as *const crate::object::ObjectHeader,
+                        abs,
+                    );
+                    let want = crate::value::POINTER_TAG | proto as u64;
+                    assert_eq!(
+                        crate::object::js_object_get_prototype_of(f64::from_bits(abs.bits()))
+                            .to_bits(),
+                        want,
+                        "Math.abs's [[Prototype]] is the born Function.prototype"
+                    );
+                    let r = crate::object::builtin_proto::complete_call(ns, b"abs", &[-3.0]);
+                    assert_eq!(r, 3.0, "Math.abs through the born namespace");
+                    let r = crate::object::builtin_proto::complete_call(ns, b"hasOwnProperty", &[k])
+                        .to_bits();
+                    assert_eq!(r, crate::value::TAG_FALSE, "a method call through the chain");
+                }
+            }
             let stats = verify_old_to_young_edges_covered();
             assert_eq!(stats.missing_edges, 0, "an old-to-young edge is unremembered");
             drop(Box::from_raw(chain_root));
@@ -210,5 +374,31 @@ fn with_the_birth_colour_and_log_sabotaged_a_post_remark_function_birth_is_lost(
     assert!(
         !function_birth_during_full(When::AfterRemark, true),
         "with no black birth and no log nothing keeps a Function.prototype born after the last root observation"
+    );
+}
+
+#[test]
+fn a_regex_family_born_alone_after_the_final_remark_survives() {
+    assert!(birth_during_full(Subject::RegexFamily, When::AfterRemark, false));
+}
+
+#[test]
+fn with_the_birth_colour_and_log_sabotaged_a_post_remark_regex_family_birth_is_lost() {
+    assert!(
+        !birth_during_full(Subject::RegexFamily, When::AfterRemark, true),
+        "with no black birth and no log nothing keeps a RegExp.prototype born after the last root observation"
+    );
+}
+
+#[test]
+fn a_math_namespace_born_by_an_unbuilt_global_read_after_the_final_remark_survives() {
+    assert!(birth_during_full(Subject::MathNamespace, When::AfterRemark, false));
+}
+
+#[test]
+fn with_the_birth_colour_and_log_sabotaged_a_post_remark_math_namespace_birth_is_lost() {
+    assert!(
+        !birth_during_full(Subject::MathNamespace, When::AfterRemark, true),
+        "with no black birth and no log nothing keeps the Function.prototype a post-remark Math read births"
     );
 }
