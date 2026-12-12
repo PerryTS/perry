@@ -1543,6 +1543,7 @@ js_fetch_handle_kind	i8u	usize
 js_fetch_headers_prototype	ptr	
 js_fetch_headers_to_json	i64	f64
 js_fetch_input_ptr	i64	f64
+js_fetch_is_userland_object	i32s	f64
 js_fetch_notify_signal_aborted	void	i64
 js_fetch_or_value_super	f64	f64,f64,ptr,usize
 js_fetch_post	ptr	ptr,ptr,ptr
