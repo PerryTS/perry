@@ -1643,9 +1643,11 @@ pub enum GuardWake {
 }
 
 mod node_constraints;
+mod node_vec;
 mod succ_list;
 pub use cons::*;
 pub use node_constraints::NodeConstraints;
+pub use node_vec::NodeVec;
 pub use succ_list::SuccList;
 pub mod range;
 pub use range::{Iv, RangeOp, Rg};
@@ -1991,9 +1993,9 @@ pub struct Model {
     pub site_toks: FxHashMap<TmplId, Vec<Tok>>,
     pub tmpls: Vec<Template>,
     pub funcs: Vec<FuncInfo>,
-    pub nodes: Vec<Node>,
+    pub nodes: NodeVec<Node>,
     pub node_names: Vec<String>,
-    pub labels: Vec<&'static str>,
+    pub labels: NodeVec<&'static str>,
     /// Points-to entries ever inserted (work bound; see `max_pts`).
     pub pts_entries: u64,
     pub max_pts: u64,
@@ -4517,7 +4519,7 @@ pub struct Model {
     pub cur_fn: FnIdx,
     /// Owner of each node: the function whose body made it (`Gen::tmp`,
     /// `Gen::tok_node`, `Gen::local`), `NO_FN` for every other node.
-    pub node_fn: Vec<FnIdx>,
+    pub node_fn: NodeVec<FnIdx>,
     /// (node, function): a function references a node another function
     /// owns (a local, a parameter, or the enclosing `this` of an arrow).
     pub captures: crate::pts::FxHashSet<(NodeId, FnIdx)>,
