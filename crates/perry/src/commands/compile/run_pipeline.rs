@@ -38,6 +38,8 @@ mod imported_classes;
 mod link_stage;
 mod module_job;
 mod module_options;
+#[cfg(feature = "target-wasi")]
+mod web_runtime;
 use dylib_target::{apple_dylib_cross_target, apple_sdk_sysroot, verify_dylib_target_linkable};
 
 mod artifacts;
@@ -81,7 +83,7 @@ fn is_wrapped_cjs(module: &perry_hir::Module) -> bool {
 /// Pass `None` for the batch-compile path.
 pub fn run_with_parse_cache(
     args: CompileArgs,
-    mut parse_cache: Option<&mut ParseCache>,
+    parse_cache: Option<&mut ParseCache>,
     format: OutputFormat,
     use_color: bool,
     verbose: u8,
@@ -94,6 +96,22 @@ pub fn run_with_parse_cache(
     // #13717: fail an unrecognized explicit `--target` up-front, before any
     // object is emitted for the host triple.
     validate_explicit_target(args.target.as_deref())?;
+    if args.target.as_deref() == Some(explicit_target::WEB_RUNTIME) {
+        #[cfg(feature = "target-wasi")]
+        return web_runtime::compile(args, parse_cache, format, use_color, verbose);
+        #[cfg(not(feature = "target-wasi"))]
+        bail!("--target web-runtime requires a Perry build with --features target-wasi");
+    }
+    compile_target(args, parse_cache, format, use_color, verbose)
+}
+
+fn compile_target(
+    mut args: CompileArgs,
+    mut parse_cache: Option<&mut ParseCache>,
+    format: OutputFormat,
+    use_color: bool,
+    verbose: u8,
+) -> Result<CompileResult> {
     #[cfg(feature = "target-wasi")]
     if args.target.as_deref() == Some("wasi") {
         perry_codegen::wasi_toolchain::check()?;
