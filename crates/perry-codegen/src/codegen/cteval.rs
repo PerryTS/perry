@@ -494,6 +494,12 @@ pub fn runner_ll(units: &[Unit], order: &[String]) -> String {
         roots.len(),
         list.join(", ")
     ));
+    let flags: Vec<String> = roots.iter().map(|(p, _)| format!("ptr @{}", attach_flag(p))).collect();
+    ll.push_str(&format!(
+        "@perry_cteval_flags = private constant [{} x ptr] [{}]\n",
+        roots.len(),
+        flags.join(", ")
+    ));
     let names: String = roots.iter().map(|(p, g)| format!("{p}\t{g}\n")).collect();
     ll.push_str(&format!(
         "@perry_cteval_names = private constant [{} x i8] c\"{}\"\n\n",
@@ -501,6 +507,10 @@ pub fn runner_ll(units: &[Unit], order: &[String]) -> String {
         bytes_ll(names.as_bytes())
     ));
     ll.push_str(&format!("define void @{RUNNER}() #0 {{\nentry:\n"));
+    ll.push_str(&format!(
+        "  call void @js_cteval_begin(ptr @perry_cteval_roots, ptr @perry_cteval_flags, i64 {})\n",
+        roots.len()
+    ));
     for p in order {
         ll.push_str(&format!("  call void @{p}__init()\n"));
     }
