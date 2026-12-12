@@ -720,10 +720,20 @@ pub(crate) fn default_calendar(locale: &str) -> Option<&'static str> {
 /// The `a` day-period name of `hour`:`minute`, to tell a pattern's `a` from
 /// its flexible `B` (zh-TW `凌晨`).
 pub(crate) fn am_pm_name(locale: &str, hour: u8, minute: u8) -> Option<String> {
+    day_period_name(locale, "a", hour, minute)
+}
+
+/// The flexible `B` day-period name of `hour`:`minute` (zh-TW `凌晨`), which
+/// an interval pattern writes even where the single format writes `a`.
+pub(crate) fn flexible_day_period_name(locale: &str, hour: u8, minute: u8) -> Option<String> {
+    day_period_name(locale, "B", hour, minute)
+}
+
+fn day_period_name(locale: &str, letter: &str, hour: u8, minute: u8) -> Option<String> {
     use icu_calendar::Gregorian;
     use icu_datetime::pattern::{DateTimePattern, FixedCalendarDateTimeNames};
     use writeable::TryWriteable;
-    let pattern: DateTimePattern = "a".parse().ok()?;
+    let pattern: DateTimePattern = letter.parse().ok()?;
     let mut names: FixedCalendarDateTimeNames<Gregorian> =
         FixedCalendarDateTimeNames::try_new(prefs(locale, None, None)?).ok()?;
     let input = DateTime {

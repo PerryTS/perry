@@ -278,7 +278,7 @@ fn time_zone_name_follows_the_locale_time() {
 
 /// `formatRange` / `formatRangeToParts` text of a fresh DateTimeFormat over
 /// `[0, end]`, parts as `source:type=value`.
-fn range_and_parts(locale: &str, options: &str, end: f64) -> (String, String) {
+pub(super) fn range_and_parts(locale: &str, options: &str, end: f64) -> (String, String) {
     let global = crate::object::js_get_global_this();
     let scope = crate::gc::RuntimeHandleScope::new();
     let ctor = get(get(global, "Intl"), "DateTimeFormat");

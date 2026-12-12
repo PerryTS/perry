@@ -245,3 +245,31 @@ fn an_era_only_instant_formats_as_the_date_of_the_same_instant() {
         .collect();
     assert_eq!(parts, date, "formatToParts(Instant)");
 }
+
+/// A component time formats with the `a` period (zh-TW `上午`), while its
+/// range takes the interval pattern's flexible `B` (`凌晨`), as Node writes it.
+#[test]
+fn a_component_time_range_writes_the_flexible_day_period() {
+    let hm = r#"{"hour":"numeric","minute":"numeric","timeZone":"UTC"}"#;
+    let h = r#"{"hour":"numeric","timeZone":"UTC"}"#;
+    check(&[(
+        "zh-TW",
+        hm,
+        0.0,
+        "上午12:00",
+        "dayPeriod=上午;hour=12;literal=:;minute=00",
+    )]);
+    let cases: &[(&str, f64, &str, &str)] = &[
+        (hm, 3600000.0, "凌晨12:00至1:00", "shared:dayPeriod=凌晨;startRange:hour=12;startRange:literal=:;startRange:minute=00;shared:literal=至;endRange:hour=1;endRange:literal=:;endRange:minute=00"),
+        (h, 3600000.0, "凌晨12時至1時", "shared:dayPeriod=凌晨;startRange:hour=12;shared:literal=時至;endRange:hour=1;shared:literal=時"),
+        (hm, 46800000.0, "凌晨12:00至下午1:00", "startRange:dayPeriod=凌晨;startRange:hour=12;startRange:literal=:;startRange:minute=00;shared:literal=至;endRange:dayPeriod=下午;endRange:hour=1;endRange:literal=:;endRange:minute=00"),
+    ];
+    for &(options, end, text, parts) in cases {
+        let got = super::locale_time_tests::range_and_parts("zh-TW", options, end);
+        assert_eq!(
+            got,
+            (text.to_string(), parts.to_string()),
+            "zh-TW {options} [0, {end}]"
+        );
+    }
+}
