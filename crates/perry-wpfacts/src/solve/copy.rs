@@ -63,7 +63,7 @@ impl Model {
         }
         #[cfg(any(test, debug_assertions))]
         assert!(
-            !self.nodes[b as usize].const_src,
+            !self.nodes[b as usize].const_src(),
             "R-CONST-SRC: an edge into constant source node {b} ({})",
             self.labels[b as usize]
         );
@@ -388,8 +388,8 @@ impl Model {
         }
         self.add_sy(dst, &[], prim, strs, syms);
         let node = &mut self.nodes[dst as usize];
-        if !node.in_wl {
-            node.in_wl = true;
+        if !node.in_wl() {
+            node.set_in_wl(true);
             self.wl.push_back(dst);
         }
     }

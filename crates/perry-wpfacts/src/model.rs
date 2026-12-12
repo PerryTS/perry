@@ -1684,9 +1684,6 @@ pub struct Node {
     pub(crate) lexical_cell: Option<crate::summary::packet::Cell>,
     pub pts: Pts,
     pub prim: u16,
-    /// Refuted own-test evidence, outside the value lattice. Only
-    /// OwnTest(Refuted) propagates it; value-copy edges do not.
-    pub own_refuted: bool,
     pub delta: crate::delta::Pending,
     pub dprim: u16,
     /// The string constants the node may hold (`StrSet`): `STRS_NONE`
@@ -1695,19 +1692,14 @@ pub struct Node {
     /// `prim` has `prim::STR`. It only grows. `STRS_RUN` marks a set that
     /// may hold a String a rule made.
     pub strs: StrSet,
-    /// `strs` grew since the node was last popped.
-    pub dstrs: bool,
     /// Rule SYM-ID (DECISIONS 243 (6)): the identities of the Symbols the
     /// node may hold (`StrSet` of symbol key atoms: `@@__perry_wk_<name>`,
     /// `@@__perry_sf_<s>`, `@@__perry_sy_<site>`): `STRS_NONE` without a
     /// Symbol, `STRS_TOP` for a Symbol of unknown identity. Nonzero exactly
     /// when `prim` has `prim::SYMBOL`. It only grows.
     pub syms: StrSet,
-    /// `syms` grew since the node was last popped.
-    pub dsyms: bool,
     pub succ: Vec<NodeId>,
     pub cons: NodeConstraints,
-    pub in_wl: bool,
     /// A delivery left out a marker that reads as ⊤ here (DECISIONS 42):
     /// this node no longer holds every value of its sources, so it never
     /// takes a source's set by sharing (`copy_to`, `try_copy_delivery`).
@@ -1740,37 +1732,10 @@ pub struct Node {
     /// The result node of a run: what it returns of no parameter of the
     /// run leaves through it as one marker (MRK, `Model::crosses`).
     pub result: bool,
-    /// A field node of a marker (its any-key, keyed and all-fields
-    /// nodes): it holds the marker's reach markers as themselves.
-    pub of_marker: bool,
-    /// NATIVE-SITE (widened): a node a builtin model made past the work
-    /// bound, shared by every run of the model at its call
-    /// (`Model::native_site`): it is of no run (`Model::set_native_frame`).
-    pub native_shared: bool,
-    /// R-CONST-SRC: a constant source node (`Model::tok_src`,
-    /// `Model::prim_src`). It holds its one value and takes no in-edge;
-    /// the checked builds assert that. A call other callers join takes
-    /// its own node in its place (`Model::own_call_operands`).
-    pub const_src: bool,
-    /// ENUM3: a field node whose key a store or a definition made an
-    /// enumerable property of its object (`Model::field`); one only a read
-    /// made (`Model::field_r`) is none until a write comes (ECMA-262
-    /// 10.1.8.1 OrdinaryGet makes no property; 10.1.11 OrdinaryOwnPropertyKeys
-    /// lists the properties there are). Not a class body's method, getter or
-    /// setter, nor a class's `prototype` or `constructor` (15.7.14
-    /// ClassDefinitionEvaluation, 10.2.8 MakeMethod with enumerable false).
-    pub enum_key: bool,
-    /// DEADFN15: a rest array arriving here may be reached by another
-    /// activation of its function (`Model::rest_front_watch`).
-    pub front_watch: bool,
     /// The integer interval of the Numbers it holds (`range::Iv`).
     pub range: range::Iv,
-    /// The interval grew since the node was last delivered.
-    pub drange: bool,
     /// Growths of `range` so far (widening, `range::WIDEN_STEPS`).
     pub rsteps: u8,
-    /// The result node of a `Cons::Range` rule: its interval is the rule's.
-    pub ruled: bool,
     /// Rule INT-OR-NAN (ECMA-262 7.1.4 ToNumber): some Number it holds may
     /// be other than NaN, an infinity, `-0` or an integer in
     /// `[-2^53, 2^53]`. Beside `range`: a node whose interval is top because
@@ -1784,28 +1749,93 @@ pub struct Node {
     pub crange: range::Iv,
     /// Growths of `crange` so far.
     pub csteps: u8,
-    /// The result node of a code-interval rule (`RangeOp::SClip`).
-    pub cruled: bool,
-    /// The node is an int consumer's operand: an element key, a bitwise
-    /// operand (`demand`).
-    pub int_use: bool,
     /// One of its values can reach an int consumer (`demand::solve`).
     pub int_demand: bool,
+    /// The node's one-bit fields (`node_flags!` below): read and written
+    /// through their accessors.
+    flags: u32,
+}
+
+/// One-bit fields of a node, stored as bits of `Node::flags`: `f()` reads
+/// one, `set_f(v)` writes it.
+macro_rules! node_flags {
+    ($($(#[$doc:meta])* $bit:literal $get:ident $set:ident;)*) => {
+        impl Node {
+            $(
+                $(#[$doc])*
+                #[inline]
+                pub fn $get(&self) -> bool {
+                    self.flags & (1 << $bit) != 0
+                }
+                #[inline]
+                pub fn $set(&mut self, v: bool) {
+                    if v {
+                        self.flags |= 1 << $bit;
+                    } else {
+                        self.flags &= !(1 << $bit);
+                    }
+                }
+            )*
+        }
+    };
+}
+
+node_flags! {
+    /// Refuted own-test evidence, outside the value lattice. Only
+    /// OwnTest(Refuted) propagates it; value-copy edges do not.
+    0 own_refuted set_own_refuted;
+    /// `strs` grew since the node was last popped.
+    1 dstrs set_dstrs;
+    /// `syms` grew since the node was last popped.
+    2 dsyms set_dsyms;
+    3 in_wl set_in_wl;
+    /// A field node of a marker (its any-key, keyed and all-fields
+    /// nodes): it holds the marker's reach markers as themselves.
+    4 of_marker set_of_marker;
+    /// NATIVE-SITE (widened): a node a builtin model made past the work
+    /// bound, shared by every run of the model at its call
+    /// (`Model::native_site`): it is of no run (`Model::set_native_frame`).
+    5 native_shared set_native_shared;
+    /// R-CONST-SRC: a constant source node (`Model::tok_src`,
+    /// `Model::prim_src`). It holds its one value and takes no in-edge;
+    /// the checked builds assert that. A call other callers join takes
+    /// its own node in its place (`Model::own_call_operands`).
+    6 const_src set_const_src;
+    /// ENUM3: a field node whose key a store or a definition made an
+    /// enumerable property of its object (`Model::field`); one only a read
+    /// made (`Model::field_r`) is none until a write comes (ECMA-262
+    /// 10.1.8.1 OrdinaryGet makes no property; 10.1.11 OrdinaryOwnPropertyKeys
+    /// lists the properties there are). Not a class body's method, getter or
+    /// setter, nor a class's `prototype` or `constructor` (15.7.14
+    /// ClassDefinitionEvaluation, 10.2.8 MakeMethod with enumerable false).
+    7 enum_key set_enum_key;
+    /// DEADFN15: a rest array arriving here may be reached by another
+    /// activation of its function (`Model::rest_front_watch`).
+    8 front_watch set_front_watch;
+    /// The interval grew since the node was last delivered.
+    9 drange set_drange;
+    /// The result node of a `Cons::Range` rule: its interval is the rule's.
+    10 ruled set_ruled;
+    /// The result node of a code-interval rule (`RangeOp::SClip`).
+    11 cruled set_cruled;
+    /// The node is an int consumer's operand: an element key, a bitwise
+    /// operand (`demand`).
+    12 int_use set_int_use;
     /// −0 tolerance (`zero_sign`): every use of the node's value is one the
     /// solve sees (an expression the generator classified, a copy, a rule, a
     /// field or element slot, a function's result). A node without it is
     /// used by code the solve does not see, so the sign of a zero it holds
     /// counts as observed.
-    pub zs_known: bool,
+    13 zs_known set_zs_known;
     /// −0 tolerance: a use observes the sign of a zero the node holds (a
     /// division, `Object.is`, a native argument, any unclassified use).
-    pub zs_use: bool,
+    14 zs_use set_zs_use;
     /// −0 tolerance: one of its values can reach a use that observes the
     /// sign of a zero (`zero_sign::solve`).
-    pub zsign: bool,
+    15 zsign set_zsign;
     /// −0 tolerance: the node keeps its integer interval although it may
     /// hold `-0`, which no use observes (`zero_sign::solve`).
-    pub zs_tol: bool,
+    16 zs_tol set_zs_tol;
 }
 
 /// A store site: where, and whether it is a construction-phase writer for
