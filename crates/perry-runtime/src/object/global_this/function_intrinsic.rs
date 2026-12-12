@@ -68,7 +68,6 @@ pub(crate) fn ensure_function_intrinsics() -> *mut ObjectHeader {
                 identity.declaration(),
                 ctor,
                 true,
-                &|| std::ptr::null_mut(),
                 &mut state,
             );
             let proto = loaded();
