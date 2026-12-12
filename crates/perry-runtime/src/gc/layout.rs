@@ -68,7 +68,9 @@ pub(crate) use test_accessors::{
 };
 #[cfg(test)]
 pub(in crate::gc) use test_accessors::{test_reset_trace_slot_reads, test_trace_slot_reads};
-pub(crate) use transfer::layout_transfer;
+#[cfg(any(test, debug_assertions))]
+pub(crate) use transfer::assert_no_record_to_move;
+pub(crate) use transfer::{layout_transfer, layout_transfer_moves_a_record};
 
 // NaN-boxing tag constants (duplicated from value.rs to avoid circular deps)
 

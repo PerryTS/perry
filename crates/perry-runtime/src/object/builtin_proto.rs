@@ -274,7 +274,7 @@ unsafe fn seal_family_prototype(family: BuiltinProto, proto: usize) {
         crate::gc_object_type_pat!() => {
             trace_seal(family, (*(proto as *const ObjectHeader)).parent_class_id);
             seal_object(proto as *mut ObjectHeader, family);
-            crate::agent_ptrs::publish_intrinsic_proto(family as usize, proto as *const ObjectHeader);
+            publish_realm_prototype(family, proto as *const ObjectHeader);
         }
         // `Array.prototype` is an Array exotic: its named members live
         // in its property bag, an ordinary object. Materialise the bag
@@ -294,11 +294,26 @@ unsafe fn seal_family_prototype(family: BuiltinProto, proto: usize) {
             seal_object(bag, family);
             if !bag.is_null() {
                 trace_seal(family, (*bag).parent_class_id);
-                crate::agent_ptrs::publish_intrinsic_proto(family as usize, bag);
+                publish_realm_prototype(family, bag);
             }
         }
         _ => {}
     }
+}
+
+/// Publish the runtime realm's sealed prototype of `family` in the family's
+/// agent slot, unless a host realm owns the slots
+/// ([`super::builtin_proto_host::host_realm_owns_slots`]): its published
+/// prototype, or the patched stand-in once withdrawn, stays until that realm
+/// ends. A lazy family born after the host published (or withdrew) is sealed
+/// all the same; only the slot is the host realm's.
+#[inline]
+fn publish_realm_prototype(family: BuiltinProto, obj: *const ObjectHeader) {
+    #[cfg(feature = "native-host-objects")]
+    if super::builtin_proto_host::host_realm_owns_slots() {
+        return;
+    }
+    crate::agent_ptrs::publish_intrinsic_proto(family as usize, obj);
 }
 
 /// Seal a host family's prototype (`Buffer.prototype`) when the member install
@@ -1433,13 +1448,13 @@ fn receiver_fact(recv: f64) -> Option<ReceiverFact> {
         _ => return None,
     };
     // The receiver's own link: an array's header bit; a Map, Set or Date
-    // cell's meta record (its own `[[Prototype]]` or an own key lives there).
+    // cell's own `[[Prototype]]` or own key (two words of its meta record).
     let own = if family == BuiltinProto::Array {
         header._reserved & crate::gc::GC_ARRAY_CUSTOM_PROTO != 0
     } else {
         let addr = (bits & crate::value::POINTER_MASK) as usize;
         // SAFETY: `header` is this live cell's validated header.
-        unsafe { super::cell_meta::builtin_cell_has_meta(addr, header.obj_type) }
+        unsafe { super::cell_meta::builtin_cell_has_own_key_or_proto(addr, header.obj_type) }
     };
     Some(ReceiverFact::Builtin(family, own))
 }

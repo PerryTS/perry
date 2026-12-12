@@ -1,0 +1,1 @@
+A loop body region whose entry tests read a possibly-String local no longer emits invalid IR (an unterminated block) or an unbalanced string addref; the entry branch is written to the last block the tests opened.

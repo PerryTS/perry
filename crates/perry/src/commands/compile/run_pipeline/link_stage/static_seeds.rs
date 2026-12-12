@@ -43,6 +43,7 @@ pub(super) fn write_object(
                 args.unloadable_image,
             ),
             &program_layouts,
+            seed_image(args, target),
         )?;
         let seed_path = object_output_dir.join("_perry_static_shape_seeds.o");
         fs::write(&seed_path, &seed_bytes)?;
@@ -54,4 +55,82 @@ pub(super) fn write_object(
     // none of the native link machinery below (auto-optimize, stdlib, stubs,
     // link cache) applies.
     Ok(seed_path)
+}
+
+/// R-SEED-IMAGE P3: emit the seed image (`perry_abi::PerrySeedImageV1`) in
+/// the seed unit, `Some(verify)`, only for a native executable with a
+/// permanent image: a dylib's weak image symbol could resolve to another
+/// image's in its host, and a wasm runtime keeps the computed link. A
+/// dynamic-layout image has no seed unit at all.
+fn seed_image(args: &CompileArgs, target: &Option<String>) -> Option<bool> {
+    let wasm = target
+        .as_deref()
+        .is_some_and(|t| t.starts_with("wasm") || t.contains("wasi"));
+    if wasm
+        || args.output_type != "executable"
+        || !perry_codegen::CompileOptions::image_is_permanent(
+            &args.output_type,
+            args.unloadable_image,
+        )
+    {
+        return None;
+    }
+    Some(seed_image_verify())
+}
+
+/// `PERRY_SEED_IMAGE_VERIFY` at compile time: birth checks the images.
+fn seed_image_verify() -> bool {
+    std::env::var("PERRY_SEED_IMAGE_VERIFY")
+        .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "on" | "yes"))
+}
+
+/// R-SEED-IMAGE P2: the program's atom image object (`perry_codegen::stubs::
+/// atom_image_ll`), from the key records the program's objects define: every
+/// object here is in the link, so the image covers exactly those records. Only
+/// for an executable with a permanent image: a dylib's weak image symbol could
+/// resolve to another image's in its host. Any object the scan cannot read
+/// leaves the program without an image (the runtime then computes its table).
+pub(super) fn write_atom_image(
+    args: &CompileArgs,
+    obj_paths: &[PathBuf],
+    object_output_dir: &PathBuf,
+    dynamic_layouts: bool,
+    target: &Option<String>,
+) -> Result<Option<PathBuf>> {
+    use object::{Object, ObjectSymbol};
+    if dynamic_layouts
+        || args.output_type != "executable"
+        || !perry_codegen::CompileOptions::image_is_permanent(
+            &args.output_type,
+            args.unloadable_image,
+        )
+    {
+        return Ok(None);
+    }
+    let mut keys = std::collections::BTreeSet::new();
+    for path in obj_paths {
+        let Ok(bytes) = fs::read(path) else {
+            return Ok(None);
+        };
+        let Ok(file) = object::File::parse(&*bytes) else {
+            return Ok(None);
+        };
+        for symbol in file.symbols().filter(|s| s.is_definition()) {
+            if let Some(key) = symbol
+                .name()
+                .ok()
+                .and_then(perry_codegen::stubs::key_record_spelling)
+            {
+                keys.insert(key);
+            }
+        }
+    }
+    if keys.is_empty() {
+        return Ok(None);
+    }
+    let verify = seed_image_verify();
+    let bytes = perry_codegen::stubs::generate_atom_image_object(&keys, verify, target.as_deref())?;
+    let path = object_output_dir.join("_perry_atom_image.o");
+    fs::write(&path, &bytes)?;
+    Ok(Some(path))
 }

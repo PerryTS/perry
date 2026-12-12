@@ -1095,6 +1095,12 @@ pub struct NativeWrite {
     /// Values of this entry linked to an enumerable read, owned by that entry.
     pub enum_values: Option<NodeId>,
     pub absent: bool,
+    /// Every write of this entry was a named program [[Set]]
+    /// (`native_protocol::note_native_set_write`): none defined, deleted or
+    /// handed the key to unknown code. A [[Set]] that meets an accessor runs
+    /// its setter and keeps the accessor (ECMA-262 10.1.9.2 steps 3-7);
+    /// every other writer may replace it (10.1.6.3, 10.1.10).
+    pub sets_only: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -2727,8 +2733,10 @@ pub struct Model {
     /// lost beside ⊤ (`escaped_beside_top`), so the census still finds a
     /// method's home field after ⊤ covered it there. `None` otherwise.
     pub k3_held: Option<crate::pts::FxHashMap<NodeId, Vec<Tok>>>,
-    /// The work counter when the last late-escape prune ran.
+    /// The work counter when the last late-escape prune ended.
     pub late_esc_at: u64,
+    /// The work the last late-escape prune took.
+    pub late_esc_cost: u64,
     pub reasons: Vec<String>,
     pub reason_index: FxHashMap<String, u32>,
     pub top_node: NodeId,

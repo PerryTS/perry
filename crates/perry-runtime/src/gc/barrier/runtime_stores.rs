@@ -37,6 +37,37 @@ pub(crate) unsafe fn runtime_store_resolved_gc_heap_word_slot(
     runtime_write_barrier_resolved_slot(parent_user, slot_addr, value_bits);
 }
 
+/// [`runtime_store_gc_heap_word_slot`] for a slot that holds a machine pointer
+/// (`*mut T`, `*const T`, `usize`) instead of an eight-byte value word.
+///
+/// The slot is `usize`-wide, so on ILP32 targets (wasm32) it is four bytes and
+/// the four after it are another field or padding. The word-slot helper reads
+/// and writes eight: the pre-store log takes the neighbour for the pointer's
+/// high half and drops the edge, and the store zeroes the neighbour.
+pub(crate) fn runtime_store_gc_ptr_slot(parent_user: usize, slot_addr: usize, value: usize) {
+    unsafe {
+        super::satb::satb_pre_store_ptr(slot_addr as *const usize);
+        std::ptr::write(slot_addr as *mut usize, value);
+    }
+    runtime_write_barrier_gc_slot(parent_user, slot_addr, value as u64);
+}
+
+/// [`runtime_store_resolved_gc_heap_word_slot`] for a pointer-width slot; see
+/// [`runtime_store_gc_ptr_slot`].
+///
+/// # Safety
+/// As [`runtime_store_resolved_gc_heap_word_slot`].
+#[inline]
+pub(crate) unsafe fn runtime_store_resolved_gc_ptr_slot(
+    parent_user: usize,
+    slot_addr: usize,
+    value: usize,
+) {
+    super::satb::satb_pre_store_ptr(slot_addr as *const usize);
+    std::ptr::write(slot_addr as *mut usize, value);
+    runtime_write_barrier_resolved_slot(parent_user, slot_addr, value as u64);
+}
+
 #[inline]
 pub(crate) fn runtime_store_gc_jsvalue_slot(parent_user: usize, slot_addr: usize, value_bits: u64) {
     runtime_store_gc_heap_word_slot(parent_user, slot_addr, value_bits);

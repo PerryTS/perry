@@ -234,12 +234,17 @@ fn reclaim_one_block(how: Reclaim, block_has_live: &[bool], dying_idx: usize) {
             return;
         }
         Reclaim::StepwiseFull => {
-            crate::arena::OldArenaReclaimDeadBlocksState::new_full(block_has_live, &snapshots)
+            crate::arena::OldArenaReclaimDeadBlocksState::new_full(
+                block_has_live,
+                &snapshots,
+                crate::arena::longlived_end(),
+            )
         }
         Reclaim::StepwiseSelected => crate::arena::OldArenaReclaimDeadBlocksState::new_selected(
             block_has_live,
             &snapshots,
             &selected,
+            crate::arena::longlived_end(),
         ),
     };
     while !stepwise.step(1) {}

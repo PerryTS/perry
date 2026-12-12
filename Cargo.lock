@@ -4951,6 +4951,7 @@ dependencies = [
  "fslock",
  "libc",
  "log",
+ "mimalloc",
  "notify",
  "object 0.41.0",
  "p256",
@@ -5948,6 +5949,8 @@ dependencies = [
  "tempfile",
  "wasi-common",
  "wasmi 1.1.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "wasmi_core 1.1.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "wasmparser 0.239.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "wat",
  "wiggle",
 ]
@@ -5958,6 +5961,8 @@ version = "0.5.1663"
 dependencies = [
  "perry-abi",
  "wasmi 1.1.0",
+ "wasmi_core 1.1.0",
+ "wasmparser 0.239.0",
  "wat",
 ]
 

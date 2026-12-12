@@ -1984,10 +1984,10 @@ unsafe fn ensure_capacity(map: *mut MapHeader) -> bool {
     // receive exact heap barriers; retiring the old holder stops its tracing.
     (*map).entries = (*next).entries;
     (*map).capacity = new_capacity;
-    crate::gc::runtime_store_gc_heap_word_slot(
+    crate::gc::runtime_store_gc_ptr_slot(
         map as usize,
         std::ptr::addr_of_mut!((*map).store) as usize,
-        next as u64,
+        next as usize,
     );
     crate::gc::replay_old_parent_slot_range_barriers(
         next as usize,
@@ -2346,12 +2346,15 @@ pub unsafe extern "C-unwind" fn js_declared_map_get(receiver: f64, key: f64) -> 
     let receiver_value = crate::value::JSValue::from_bits(receiver.to_bits());
     if receiver_value.is_pointer() {
         let raw = receiver_value.as_pointer::<MapHeader>();
-        // Metadata carries subclass brands, custom prototypes and own
-        // properties. Only an unmodified native receiver proves the builtin.
+        // An own key or an own `[[Prototype]]` (a subclass instance, a
+        // relinked receiver) withdraws the builtin; private metadata does not.
         if matches!(
             crate::value::addr_class::try_read_gc_header(raw as usize),
             Some(header) if header.obj_type == crate::gc::GC_TYPE_MAP
-        ) && (*raw).meta.is_null()
+        ) && !crate::object::cell_meta::builtin_cell_has_own_key_or_proto(
+            raw as usize,
+            crate::gc::GC_TYPE_MAP,
+        )
             && crate::object::builtin_proto::pristine(
                 crate::object::builtin_proto::BuiltinProto::Map,
             )

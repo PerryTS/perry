@@ -1,0 +1,1 @@
+On wasm32, a method call on a boolean works again after a property is added to `Boolean.prototype`, and a non-integral number no longer faults when `Number.prototype` was changed: a runtime read on a Boolean, BigInt or Number base no longer passes through a pointer-width handle that dropped the value's tag.

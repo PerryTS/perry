@@ -225,6 +225,8 @@ pub extern "C" fn js_fs_open_sync(path_value: f64, flags_value: f64) -> f64 {
     }
 }
 
+// node closeSync: validate the fd, the close.
+crate::realm_decl! { "node:fs.closeSync", effects = { coerce(arg(0), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// `fs.closeSync(fd)` — close a registry fd.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_close_sync(fd_value: f64) -> i32 {
@@ -690,6 +692,8 @@ pub extern "C" fn js_fs_write_sync_options_dispatch(
     }
 }
 
+// node readvSync: the fd validated, the read into each buffer, the byte count; it calls no program function.
+crate::realm_decl! { "node:fs.readvSync", effects = { coerce(arg(0), ShallowInspect); coerce(arg(2), ShallowInspect); stores_bytes(elems(arg(1))); stores(fresh); returns(prim(num)) } }
 /// `fs.readvSync(fd, buffers[, position])` — deterministic Buffer[] subset.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_readv_sync(fd_value: f64, buffers_value: f64, position_value: f64) -> f64 {
@@ -787,6 +791,8 @@ pub extern "C" fn js_fs_readv_sync(fd_value: f64, buffers_value: f64, position_v
     })
 }
 
+// node writevSync: the fd validated, each buffer written, the byte count; it calls no program function.
+crate::realm_decl! { "node:fs.writevSync", effects = { coerce(arg(0), ShallowInspect); coerce(arg(2), ShallowInspect); reads(elems(arg(1))); stores(fresh); returns(prim(num)) } }
 /// `fs.writevSync(fd, buffers[, position])` — deterministic Buffer[] subset.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_writev_sync(fd_value: f64, buffers_value: f64, position_value: f64) -> f64 {
@@ -932,6 +938,8 @@ pub extern "C" fn js_fs_statfs_sync(path_value: f64) -> f64 {
     js_fs_statfs_sync_options(path_value, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
+// node statfsSync: getValidatedPath, options.bigint, the StatFs record.
+crate::realm_decl! { "node:fs.statfsSync", effects = { path(arg(0)); reads(field(arg(1), bigint)); stores(fresh); returns(fresh(Object.prototype, fields = {type: prim(num | bigint), bsize: prim(num | bigint), frsize: prim(num | bigint), blocks: prim(num | bigint), bfree: prim(num | bigint), bavail: prim(num | bigint), files: prim(num | bigint), ffree: prim(num | bigint)})) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_statfs_sync_options(path_value: f64, options_value: f64) -> f64 {
     // #2921 — Node validates `path` and surfaces filesystem errors instead of

@@ -1313,6 +1313,49 @@ static GC_TYPE_KNOWN_BITS: [u8; 32] = {
     bits
 };
 
+/// One bit per type id whose relocation runs a move hook (`move_hook_kind`),
+/// from the same descriptor table: a copier tests the bit and calls
+/// [`gc_type_after_payload_move`] only for those types (R-COPY-BUMP b).
+static GC_TYPE_MOVE_HOOK_BITS: [u8; 32] = {
+    let infos = byte_type_infos();
+    let mut bits = [0u8; 32];
+    let mut kind = 0usize;
+    while kind < infos.len() {
+        if infos[kind].type_id != 0 && !matches!(infos[kind].move_hook_kind, GcMoveHookKind::None) {
+            bits[kind >> 3] |= 1 << (kind & 7);
+        }
+        kind += 1;
+    }
+    bits
+};
+
+/// Does relocating an object of `obj_type` run a move hook?
+#[inline(always)]
+pub(crate) fn gc_type_has_move_hook(obj_type: u8) -> bool {
+    GC_TYPE_MOVE_HOOK_BITS[(obj_type >> 3) as usize] >> (obj_type & 7) & 1 != 0
+}
+
+#[cfg(test)]
+mod move_hook_bits_tests {
+    use super::*;
+
+    /// The bit is the descriptor's `move_hook_kind`, for every type id the
+    /// header byte can hold: `gc_type_after_payload_move` does nothing exactly
+    /// where the bit is clear.
+    #[test]
+    fn move_hook_bits_are_the_descriptor_table() {
+        let mut hooked = 0;
+        for obj_type in 0..=u8::MAX {
+            let has = gc_type_info(obj_type)
+                .is_some_and(|info| !matches!(info.move_hook_kind, GcMoveHookKind::None));
+            assert_eq!(gc_type_has_move_hook(obj_type), has, "type {obj_type:#x}");
+            hooked += usize::from(has);
+        }
+        // Map, Set, their owned stores, the async snapshot holder, lazy arrays.
+        assert!(hooked >= 6, "only {hooked} hooked types");
+    }
+}
+
 /// One bit per type id whose dead objects owe the sweep per-object work: a
 /// finalize hook (native backing, side stores, tapes, byte stores, promise
 /// contexts), or no descriptor at all. Derived at compile time from the same

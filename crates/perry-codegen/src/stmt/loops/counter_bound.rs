@@ -128,7 +128,8 @@ pub(in crate::stmt) fn for_init_literal_counter(
 /// [`emit_guarded_i32_bound`], told the counter's value at loop entry when the
 /// loop's own init sets it to an int32 literal (`for_init_literal_counter`):
 /// a private counter is then seeded with that literal instead of re-checking
-/// its f64 slot at run time.
+/// its f64 slot at run time. Without one, the private counter is seeded from
+/// the f64 slot under a bit-exact int32 test (range, integral, not -0).
 #[allow(clippy::too_many_arguments)]
 pub(in crate::stmt) fn emit_guarded_i32_bound_with_start(
     ctx: &mut FnCtx<'_>,
@@ -263,13 +264,13 @@ pub(in crate::stmt) fn emit_guarded_i32_bound_with_start(
     ctx.current_block = counter_conv_idx;
     let c_i32 = ctx.block().fptosi(DOUBLE, &c_dbl, I32);
     let c_roundtrip = ctx.block().sitofp(I32, &c_i32, DOUBLE);
-    let mut c_is_integral = ctx.block().fcmp("oeq", &c_roundtrip, &c_dbl);
-    if extra_body_increments.is_some() {
-        // An empty loop must preserve an observable -0 counter.
-        let bits = ctx.block().bitcast_double_to_i64(&c_dbl);
-        let not_negative_zero = ctx.block().icmp_ne(I64, &bits, "9223372036854775808");
-        c_is_integral = ctx.block().and(I1, &c_is_integral, &not_negative_zero);
-    }
+    // Bit-exact, so -0 misses too: the i32 copy (`i32_counter`) makes this
+    // slot the counter's only storage, and an i32 cannot hold -0 (an empty
+    // loop would publish +0). A -0 start only costs the generic compare.
+    let c_is_integral = ctx.block().fcmp("oeq", &c_roundtrip, &c_dbl);
+    let bits = ctx.block().bitcast_double_to_i64(&c_dbl);
+    let not_negative_zero = ctx.block().icmp_ne(I64, &bits, "9223372036854775808");
+    let c_is_integral = ctx.block().and(I1, &c_is_integral, &not_negative_zero);
     ctx.block().store(I32, &c_i32, &counter_i32_slot);
     ctx.block().store(I1, &c_is_integral, &flag_slot);
     ctx.block().br(&merge_label);

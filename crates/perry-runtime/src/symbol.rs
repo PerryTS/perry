@@ -648,10 +648,10 @@ pub(crate) unsafe fn alloc_symbol(
             id: next_id(),
         },
     );
-    crate::gc::runtime_store_gc_heap_word_slot(
+    crate::gc::runtime_store_gc_ptr_slot(
         ptr as usize,
         std::ptr::addr_of_mut!((*ptr).description) as usize,
-        description as u64,
+        description as usize,
     );
     ptr
 }
@@ -786,11 +786,11 @@ pub(crate) fn store_class_static_symbol_root(class_id: u32, sym_key: usize, valu
 }
 
 /// Is the raw word `addr` a cell of the process immortal symbol space
-/// ([`space::holds`]: range and cell stride, no read)? For the snapshot
-/// census key-name rule, which names a persistent symbol by what it is
-/// (kind and description), never by its cell address: cells are bump
-/// allocated in creation order, so an address is a creation ordinal.
-#[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
+/// ([`space::holds`]: range and cell stride, no read)? For the weak target
+/// rule (`weakref::weak_target_is_immortal`: such a cell is never cleared),
+/// and for the snapshot census key-name rule, which names a persistent symbol
+/// by what it is (kind and description), never by its cell address: cells are
+/// bump allocated in creation order, so an address is a creation ordinal.
 #[inline(always)]
 pub(crate) fn in_symbol_space(addr: usize) -> bool {
     space::holds(addr)

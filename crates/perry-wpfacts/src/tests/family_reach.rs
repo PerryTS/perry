@@ -257,6 +257,28 @@ fn l4_an_observed_entry_makes_what_it_declares_born_live() {
 }
 
 #[test]
+fn a_date_under_an_unknown_key_keeps_temporal_live() {
+    // `Date.prototype.toTemporalInstant` is the one Temporal entry outside
+    // the `Temporal` binding: a computed key on a Date may name it.
+    let r = reach(
+        "const k = process.argv[2] ?? 'getTime';\n\
+         const d: any = new Date(0);\nconsole.log(typeof d[k]());\n",
+    );
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+    // The member read by name is the entry, L2.
+    let r = reach("const d: any = new Date(0);\nconsole.log(typeof d.toTemporalInstant);\n");
+    assert_eq!(
+        reason(&r, "temporal"),
+        "L2:Date.prototype.toTemporalInstant",
+        "{:?}",
+        r.dump_lines()
+    );
+    // Twin: a static key of another member names no Temporal entry.
+    let r = reach("const d = new Date(0);\nconsole.log(d.getTime());\n");
+    assert!(!r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+#[test]
 fn every_realm_entry_is_classified() {
     for e in crate::native_effects::realm() {
         assert!(
@@ -355,4 +377,446 @@ fn the_famreach_sabotage_says_never_at_the_source() {
     assert!(!r.live("typedarray"));
     assert_eq!(reason(&r, "typedarray"), "none");
     assert_ne!(r.never() & families::family_bit("typedarray"), 0);
+}
+
+
+// R-TOP-HOLDS (design TEMPKEY1 §5): an unknown value holds only what the
+// program hands unknown code and what the realm entries that make one birth.
+
+/// A ⊤ function value called with `arg`: what the runtime hands a
+/// `process.stdin` 'data' listener (a process event handler only the
+/// runtime calls; its parameters hold what ⊤ holds, bounded by the stream's
+/// holder), called when it is a function.
+fn top_call(arg: &str) -> String {
+    format!(
+        "process.stdin.on('data', (v: any) => {{ if (typeof v === 'function') v({arg}); }});\n\
+         console.log('ok');\n"
+    )
+}
+
+#[test]
+fn r_top_holds_an_unknown_callee_given_no_date_keeps_temporal_never() {
+    // (a)
+    let r = reach(&top_call("1"));
+    assert!(!r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+#[test]
+fn r_top_holds_a_date_handed_to_an_unknown_callee_keeps_temporal_live() {
+    // (b)
+    let r = reach(&top_call("new Date(0)"));
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+#[test]
+fn r_top_holds_a_computed_key_on_a_date_keeps_temporal_live() {
+    // (c)
+    let r = reach("const k = process.argv[2] ?? 'getTime';\nconst d: any = new Date(0);\nconsole.log(typeof d[k]);\n");
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+#[test]
+fn r_top_holds_the_member_name_built_from_constants_keeps_temporal_live() {
+    // (d)
+    let r = reach("const n = 'toTemporal' + 'Instant';\nconst d: any = new Date(0);\nconsole.log(typeof d[n]);\n");
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+#[test]
+fn r_top_holds_the_global_object_under_an_unknown_key_keeps_temporal_live() {
+    // (e)
+    let r = reach("const k = process.argv[2] ?? 'Math';\nconst g: any = (globalThis as any)[k];\nconsole.log(typeof g);\n");
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+#[test]
+fn r_top_holds_a_date_birthing_entry_handed_to_unknown_code_keeps_temporal_live() {
+    // (f) fs.statSync births the Dates of a Stats (fs/stats.rs).
+    let r = reach(&format!("import * as fs from 'fs';\n{}", top_call("fs.statSync")));
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+    let r = reach(&format!("import * as fs from 'fs';\n{}", top_call("fs.statSync('.')")));
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+    // Twin: an entry that births no Date.
+    let r = reach(&format!("import * as fs from 'fs';\n{}", top_call("fs.existsSync")));
+    assert!(!r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+#[test]
+fn r_top_holds_an_unbounded_origin_makes_every_family_live() {
+    // (g) A body-less `declare function`'s result: no rule bounds it.
+    let r = reach("declare function hostValue(): any;\nconst h = hostValue();\nconsole.log(typeof h);\n");
+    assert_eq!(r.never(), 0, "{:?}", r.dump_lines());
+}
+
+/// A spawn whose ChildProcess unknown code holds, with options `opts`.
+fn spawn_with(opts: &str) -> String {
+    format!(
+        "import {{ spawn }} from 'child_process';\n\
+         const child: any = spawn('true', ['-x'], {opts});\n\
+         child.on('message', (m: any) => console.log(typeof m));\n"
+    )
+}
+
+#[test]
+fn r_top_holds_a_spawn_without_advanced_serialization_births_no_date() {
+    for opts in ["{ stdio: 'inherit' }", "{ stdio: ['pipe', 'pipe', 'pipe', 'ipc'], serialization: 'json' }"] {
+        let r = reach(&spawn_with(opts));
+        assert!(!r.live("temporal"), "{opts}: {:?}", r.dump_lines());
+    }
+}
+
+#[test]
+fn r_top_holds_a_spawn_that_may_use_advanced_serialization_keeps_temporal_live() {
+    for opts in [
+        "{ stdio: ['pipe', 'pipe', 'pipe', 'ipc'], serialization: 'advanced' }",
+        "{ serialization: process.argv[2] as any }",
+        "JSON.parse(process.argv[2] ?? '{}')",
+    ] {
+        let r = reach(&spawn_with(opts));
+        assert!(r.live("temporal"), "{opts}: {:?}", r.dump_lines());
+    }
+}
+
+#[test]
+fn r_top_holds_every_runtime_date_birth_is_declared() {
+    // Every non-test runtime path that makes a Date states the realm members
+    // whose births hold it (directly or through a birth site): a path that
+    // calls the date hooks (`date_hook_slots`: code outside the Date
+    // family's own), and every caller of a reader that makes Dates from what
+    // it reads, whoever wrote it (`READERS`: the structured-clone reader,
+    // the v8 deserializer, their wrappers). The Date is a birth of the member
+    // that reads, never of a whole family.
+    enum By {
+        /// The Date family's own entry (the `Date` callable / constructor).
+        Date,
+        /// A reader itself (its callers are listed).
+        Reader,
+        Entries(&'static [&'static str]),
+        /// The read value can hold no Date: why.
+        NoDate(&'static str),
+    }
+    const READERS: &[&str] = &[
+        "deserialize_nanbox_on_current_thread",
+        "deserialize_message",
+        "clone_with_transfers",
+        "v8_deserialize",
+        "v8_class_deserializer_read_value",
+        "take_runtime_port_message",
+        "deserialize_received_message",
+    ];
+    const PROCESS_LISTENERS: &[&str] = &[
+        "process.on",
+        "process.once",
+        "process.addListener",
+        "process.prependListener",
+        "process.prependOnceListener",
+    ];
+    const SPAWNS: &[&str] = &[
+        "node:child_process.spawn",
+        "node:child_process.exec",
+        "node:child_process.execFile",
+        "node:child_process.fork",
+    ];
+    let declared: &[(&str, By)] = &[
+        ("perry-runtime/src/object/global_this/fetch_globals.rs", By::Date),
+        ("perry-runtime/src/object/class_registry/construct/builtin.rs", By::Date),
+        ("perry-runtime/src/child_process/v8_serde.rs", By::Reader),
+        ("perry-runtime/src/child_process/reactor.rs", By::Entries(SPAWNS)),
+        ("perry-runtime/src/process/ipc.rs", By::Entries(PROCESS_LISTENERS)),
+        (
+            "perry-runtime/src/fs/stats.rs",
+            By::Entries(&[
+                "node:fs.stat",
+                "node:fs.statSync",
+                "node:fs.lstat",
+                "node:fs.lstatSync",
+                "node:fs.fstat",
+                "node:fs.fstatSync",
+                "node:fs.watchFile",
+                "node:fs.Stats",
+                "node:fs/promises.stat",
+                "node:fs/promises.lstat",
+                "node:fs/promises.open",
+            ]),
+        ),
+        ("perry-stdlib/src/crypto/x509.rs", By::Entries(&["node:crypto.X509Certificate"])),
+        ("perry-runtime/src/thread/clone_read.rs", By::Reader),
+        ("perry-runtime/src/node_api_host/values.rs", By::Entries(&["process.dlopen"])),
+        ("perry-runtime/src/builtins/globals.rs", By::Entries(&["structuredClone"])),
+        (
+            "perry-runtime/src/perf_hooks.rs",
+            By::Entries(&["Performance.prototype.mark", "Performance.prototype.measure"]),
+        ),
+        ("perry-runtime/src/thread.rs", By::Entries(&["node:perry/thread"])),
+        ("perry-runtime/src/thread/pending_results.rs", By::Entries(&["node:perry/thread"])),
+        (
+            "perry-runtime/src/node_v8.rs",
+            By::Entries(&["node:v8.deserialize", "node:v8.Deserializer", "node:v8.DefaultDeserializer"]),
+        ),
+        (
+            "perry-runtime/src/process/worker_restrictions.rs",
+            By::NoDate("a worker's argv: strings (worker_options.rs argv_string)"),
+        ),
+        (
+            "perry-runtime/src/node_submodules/diagnostics.rs",
+            By::Entries(&[
+                "node:diagnostics_channel.subscribe",
+                "%DiagChannelSubscribe%",
+                "%DiagChannelBindStore%",
+                "%DiagTraceSubscribe%",
+            ]),
+        ),
+        (
+            "perry-runtime/src/messaging.rs",
+            By::Entries(&["MessagePort.prototype", "node:worker_threads.receiveMessageOnPort"]),
+        ),
+        (
+            "perry-stdlib/src/worker_threads.rs",
+            By::Entries(&["node:worker_threads.receiveMessageOnPort"]),
+        ),
+        (
+            "perry-stdlib/src/worker_threads/channel_pump.rs",
+            By::Entries(&["MessagePort.prototype", "BroadcastChannel.prototype"]),
+        ),
+        ("perry-stdlib/src/worker_threads/direct_message.rs", By::Entries(PROCESS_LISTENERS)),
+        (
+            "perry-stdlib/src/worker_threads/environment_data.rs",
+            By::Entries(&["node:worker_threads", "node:worker_threads.getEnvironmentData"]),
+        ),
+        ("perry-stdlib/src/worker_threads/worker_pump.rs", By::Entries(&["node:worker_threads.Worker"])),
+        ("perry-stdlib/src/worker_threads/worker_error.rs", By::Entries(&["node:worker_threads.Worker"])),
+        (
+            "perry-stdlib/src/worker_threads/worker_error/properties.rs",
+            By::Entries(&["node:worker_threads.Worker"]),
+        ),
+    ];
+    // A call of `f` in `code`: `f(` not part of a longer name, not its `fn`.
+    let calls = |code: &str, f: &str| {
+        let pat = format!("{f}(");
+        code.match_indices(&pat).any(|(i, _)| {
+            let before = &code[..i];
+            !before.ends_with(|c: char| c.is_alphanumeric() || c == '_') && !before.ends_with("fn ")
+        })
+    };
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut found = std::collections::BTreeSet::new();
+    let mut stack = vec![crates.join("perry-runtime/src"), crates.join("perry-stdlib/src")];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let p = e.unwrap().path();
+            let name = p.file_name().unwrap().to_string_lossy().to_string();
+            if p.is_dir() {
+                if name != "tests" {
+                    stack.push(p);
+                }
+                continue;
+            }
+            if !name.ends_with(".rs") || name.contains("test") || name == "date_hook_slots.rs" {
+                continue;
+            }
+            let text = std::fs::read_to_string(&p).unwrap();
+            // The file's own code: without its out-of-line test modules
+            // (`#[cfg(test)] mod x;`), up to its inline one.
+            let lines: Vec<&str> = text.lines().collect();
+            let mut code = String::new();
+            let mut i = 0;
+            while i < lines.len() {
+                let next = lines.get(i + 1).map(|l| l.trim());
+                if lines[i].trim() == "#[cfg(test)]"
+                    && next.is_some_and(|l| l.starts_with("mod ") && l.ends_with(';'))
+                {
+                    i += 2;
+                    continue;
+                }
+                code.push_str(lines[i]);
+                code.push('\n');
+                i += 1;
+            }
+            let code = code.split("#[cfg(test)]\nmod ").next().unwrap();
+            let hooks = ["alloc_date_cell(", "js_date_new(", "js_date_new_from_"]
+                .iter()
+                .any(|f| code.contains(&format!("date_hook_slots::{f}")));
+            if hooks || READERS.iter().any(|f| calls(code, f)) {
+                let rel = p.strip_prefix(&crates).unwrap().to_string_lossy().replace('\\', "/");
+                found.insert(rel);
+            }
+        }
+    }
+    let listed: std::collections::BTreeSet<String> =
+        declared.iter().map(|(f, _)| f.to_string()).collect();
+    assert_eq!(found, listed, "a runtime path births or reads a Date: declare it (R-TOP-HOLDS G2)");
+    let realm = crate::native_effects::realm();
+    let born = |name: &str| -> Vec<&'static str> {
+        realm.iter().find(|e| e.name == name).map_or(Vec::new(), |e| e.births.to_vec())
+    };
+    for (file, by) in declared {
+        match by {
+            By::Date | By::Reader | By::NoDate(_) => {}
+            By::Entries(es) => {
+                for e in *es {
+                    assert!(realm.iter().any(|x| x.name == *e), "{file}: {e} is no realm entry");
+                    let bs = born(e);
+                    assert!(
+                        bs.iter().any(|b| *b == "Date" || born(b).contains(&"Date")),
+                        "{file}: {e} births {bs:?}, no Date"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn r_top_holds_a_bound_method_hands_out_its_receiver_only_through_its_body() {
+    // `existsSync` answers a boolean and reads no `this`: a call makes no
+    // `node:fs.default`. An fs member whose body is undeclared keeps it.
+    let realm = crate::native_effects::realm();
+    let entry = |n: &str| realm.iter().find(|e| e.name == n).unwrap();
+    let exists = entry("node:fs.existsSync");
+    assert!(exists.births.contains(&"node:fs.default"));
+    assert!(!crate::family_reach::call_births(exists).contains(&"node:fs.default"));
+    // A declared birth stays: statSync makes the Dates of a Stats.
+    assert!(crate::family_reach::call_births(entry("node:fs.statSync")).contains(&"Date"));
+    // A member with an undeclared body may return its receiver.
+    let open: Vec<&str> = realm
+        .iter()
+        .filter(|e| e.name.starts_with("node:fs.") && e.effects.is_empty())
+        .filter(|e| e.births.contains(&"node:fs.default"))
+        .filter(|e| !crate::family_reach::call_births(e).contains(&"node:fs.default"))
+        .map(|e| e.name)
+        .collect();
+    assert!(open.is_empty(), "{open:?}");
+}
+
+#[test]
+fn r_top_holds_a_named_read_on_the_stdin_chain_is_its_declared_member() {
+    // A key on the TTY layout's chain (`setRawMode`, `pipe`) or owned by
+    // both layouts (`isPaused`, `readableFlowing`) reads its declaration,
+    // never the generic built-in function.
+    let src = format!(
+        "const s: any = process.stdin;\n\
+         const w = [s.setRawMode, s.pipe, s.isPaused, s.readableFlowing, s.prependListener];\n\
+         {}",
+        top_call("w")
+    );
+    let r = reach(&src);
+    assert!(!r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+
+#[test]
+fn r_top_holds_a_spawn_argument_list_of_any_strings_requests_no_advanced_serialization() {
+    // bash.ts / mcp.ts: `spawn("bash", ["-c", command], { stdio })`, the
+    // argument list holding strings the program reads: an Array operand is
+    // the argument list (node normalizeSpawnArguments), never the options.
+    let src = "import { spawn } from 'child_process';\n\
+         const cmd = process.argv[2] ?? 'true';\n\
+         const child: any = spawn('bash', ['-c', cmd], { stdio: ['pipe', 'pipe', 'pipe', 'ipc'] });\n\
+         child.on('message', (m: any) => console.log(typeof m));\n";
+    let r = reach(src);
+    assert!(!r.live("temporal"), "{:?}", r.dump_lines());
+    // Twin: the same strings as the options' `serialization` may request it.
+    let src = "import { spawn } from 'child_process';\n\
+         const cmd = process.argv[2] ?? 'json';\n\
+         const child: any = spawn('bash', ['-c', cmd], { stdio: ['pipe', 'pipe', 'pipe', 'ipc'], serialization: cmd as any });\n\
+         child.on('message', (m: any) => console.log(typeof m));\n";
+    let r = reach(src);
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+}
+#[test]
+fn r_top_holds_a_computed_read_on_stdin_is_bounded_by_its_members() {
+    // An unknown key on `process.stdin` selects one of its members, of its
+    // chain, or nothing: unknown code handed the value reaches no Date.
+    let read = "const w: any = (process.stdin as any)[process.argv[3] ?? 'pipe'];\n";
+    let r = reach(&format!("{read}{}", top_call("w")));
+    assert!(!r.live("temporal"), "{:?}", r.dump_lines());
+    // Twin: the program writes a Date onto the stream under some key; the
+    // computed read may find it.
+    let write = "(process.stdin as any)[process.argv[4] ?? 'when'] = new Date(0);\n";
+    let r = reach(&format!("{write}{read}{}", top_call("w")));
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+
+#[test]
+fn r_top_holds_for_await_over_stdin_reads_its_chunks_only() {
+    // admin.ts: `for await (const c of process.stdin) chunks.push(c)`; the
+    // chunks go to unknown code. The stream's async iterator hands out its
+    // chunks (strings or Buffers): unknown code handed them reaches no Date.
+    let src = format!(
+        "const chunks: any[] = [];\n\
+         async function main() {{ for await (const c of process.stdin) chunks.push(c); }}\n\
+         main().then(() => {{ {} }});\n",
+        top_call("chunks")
+    );
+    let r = reach(&src);
+    assert!(!r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+
+#[test]
+fn r_top_holds_fs_sync_writes_hand_out_no_fs_namespace() {
+    // Freehand's config writer: writeFileSync, appendFileSync, chmodSync,
+    // copyFileSync, renameSync and closeSync answer undefined, read no `this`
+    // and call no program function (node's sync forms take a string or an
+    // ArrayBufferView, never an iterable or a Promise). A call makes no
+    // `node:fs.default`, so unknown code handed the results reaches no
+    // `fs/promises` Date.
+    let realm = crate::native_effects::realm();
+    for n in ["writeFileSync", "appendFileSync", "chmodSync", "closeSync", "copyFileSync", "renameSync"] {
+        let e = realm.iter().find(|e| e.name == format!("node:fs.{n}")).unwrap();
+        assert!(!e.effects.is_empty(), "{n}");
+        assert!(!crate::family_reach::call_births(e).contains(&"node:fs.default"), "{n}");
+    }
+    let calls = "fs.writeFileSync('/tmp/a', 'x'), fs.appendFileSync('/tmp/a', 'y'), \
+                 fs.chmodSync('/tmp/a', 0o600), fs.copyFileSync('/tmp/a', '/tmp/b'), \
+                 fs.renameSync('/tmp/b', '/tmp/c'), fs.closeSync(fs.openSync('/tmp/a', 'r'))";
+    let r = reach(&format!("import * as fs from 'fs';\n{}", top_call(&format!("[{calls}]"))));
+    assert!(!r.live("temporal"), "{:?}", r.dump_lines());
+    // Twin: a Stats among the results holds Dates.
+    let r = reach(&format!(
+        "import * as fs from 'fs';\n{}",
+        top_call(&format!("[{calls}, fs.statSync('.')]"))
+    ));
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
+}
+
+
+#[test]
+fn r_top_holds_hash_and_hmac_hand_out_no_crypto_namespace() {
+    // Freehand's transcript key: createHash(..).update(..).digest(..). The
+    // calls are declared (node 26): createHash / createHmac make a Hash /
+    // Hmac on its prototype, update returns `this`, digest a string or a
+    // Buffer, copy another Hash. None of them makes the `node:crypto`
+    // namespace, so unknown code handed the results reaches no X509
+    // Certificate Date.
+    let realm = crate::native_effects::realm();
+    for n in [
+        "node:crypto.createHash",
+        "node:crypto.createHmac",
+        "node:crypto.Hash.prototype.update",
+        "node:crypto.Hash.prototype.digest",
+        "node:crypto.Hash.prototype.copy",
+        "node:crypto.Hmac.prototype.update",
+        "node:crypto.Hmac.prototype.digest",
+    ] {
+        let e = realm.iter().find(|e| e.name == n).unwrap_or_else(|| panic!("{n}"));
+        assert!(!e.effects.is_empty(), "{n}");
+        assert!(!crate::family_reach::call_births(e).contains(&"node:crypto"), "{n}");
+    }
+    // What unknown code is handed: the digests and the random hex, as in
+    // Freehand. The hash objects stay with the program.
+    let src = "import { createHash, createHmac, randomBytes } from 'node:crypto';\n\
+               const h = createHash('sha256'); h.update('x'); const c = h.copy(); c.update('y');\n\
+               const m = createHmac('sha256', 'k').update('x');\n";
+    let calls = "createHash('sha256').update(JSON.stringify([1])).digest('hex'), h.digest('hex'), \
+                 c.digest(), m.digest('base64'), randomBytes(3).toString('hex')";
+    let r = reach(&format!("{src}{}", top_call(&format!("[{calls}]"))));
+    assert!(!r.live("temporal"), "{:?}", r.dump_lines());
+    // Twin: a Hash object handed to unknown code is still bounded by its
+    // module root (node:crypto > X509Certificate > Date): a node module
+    // object is no holder of its own (`Index::objects`; the generic rule is
+    // a design note, DESIGN-module-object-bound.md).
+    let r = reach(&format!("{src}{}", top_call(&format!("[{calls}, h]"))));
+    assert!(r.live("temporal"), "{:?}", r.dump_lines());
 }

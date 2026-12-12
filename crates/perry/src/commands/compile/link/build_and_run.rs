@@ -1315,6 +1315,7 @@ pub(crate) fn build_and_run_link(
                     // forwarding — see native_features.rs.
                     native_features::apply_native_library_override(
                         &mut cargo_cmd,
+                        args_input,
                         &ctx.project_root,
                         &native_lib.module,
                         matches!(format, OutputFormat::Text),

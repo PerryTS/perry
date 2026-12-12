@@ -13,14 +13,19 @@ impl Model {
     /// ends an exact object's exactness (rule ARGS-POS, `index_slots_merge`).
     /// (An `arguments` object lowered as the rest local takes them as the
     /// rest array does, below.)
-    fn args_unknown(&mut self, fi: &FuncInfo, why: impl Fn(&Self) -> String + Copy) {
-        self.add_top(fi.args_all, why);
+    fn args_unknown(
+        &mut self,
+        fi: &FuncInfo,
+        bound: Option<crate::family_reach::TopBound>,
+        why: impl Fn(&Self) -> String + Copy,
+    ) {
+        self.add_top_bounded(fi.args_all, bound, why);
         if let Some((o, _)) = fi
             .arguments
             .filter(|a| fi.has_arguments && fi.rest != Some(a.0))
         {
             let d = self.rest_elem_node(o, None);
-            self.add_top(d, why);
+            self.add_top_bounded(d, bound, why);
             self.add_prim(d, prim::ALL);
         }
     }
@@ -172,6 +177,7 @@ impl Model {
                 region,
                 ret,
                 "a native hands a value to unknown code, which may throw",
+                Some(crate::family_reach::TopBound::Propagated),
             );
             if let Some(s) = self.stop_top.as_mut() {
                 s.hand = None;
@@ -709,7 +715,8 @@ impl Model {
                 Some(a) => self.edge(a, p),
                 None => {
                     if !contract_only {
-                        self.add_top(p, why);
+                        let bound = crate::family_reach::param_bound(self, reason);
+                        self.add_top_bounded(p, bound, why);
                         self.add_prim(p, prim::ALL);
                     }
                 }
@@ -720,7 +727,8 @@ impl Model {
         // (a store into its elements is no store into ⊤).
         if let Some(rest) = fi.rest {
             let r = self.field_any_node_of_node(rest);
-            self.add_top(r, why);
+            let bound = crate::family_reach::param_bound(self, reason);
+            self.add_top_bounded(r, bound, why);
             self.add_prim(r, prim::ALL);
         }
         if self.contract_fns.contains(&f) {
@@ -740,14 +748,14 @@ impl Model {
                     }
                 }
             }
-            self.args_unknown(&fi, why);
+            self.args_unknown(&fi, crate::family_reach::param_bound(self, reason), why);
             self.contract_rets.push((f, fi.ret));
             if self.unknown_caller(f, reason) {
                 self.sink_node(fi.ret, reason);
             }
             return;
         }
-        self.args_unknown(&fi, why);
+        self.args_unknown(&fi, crate::family_reach::param_bound(self, reason), why);
         // A constructor's `this` is the instance it makes, whoever calls:
         // its result escapes as before. The activation pass (DECISIONS 225)
         // is the coarser analysis whose escapes cover the final solve's:
@@ -1224,7 +1232,7 @@ impl Model {
         if !published {
             self.fn_props_top.insert(t);
             let all = self.all_fields(t);
-            self.add_top_held(all, t, |m| {
+            self.add_top_held(all, t, Some(crate::family_reach::TopBound::Propagated), |m| {
                 format!(
                     "property of an escaped function: {}",
                     m.reasons[reason as usize]
@@ -1233,7 +1241,7 @@ impl Model {
             self.add_prim(all, prim::ALL);
         }
         let w = self.node_l("escaped-store");
-        self.add_top_held(w, t, |m| {
+        self.add_top_held(w, t, Some(crate::family_reach::TopBound::Propagated), |m| {
             format!(
                 "stored into an escaped function: {}",
                 m.reasons[reason as usize]
@@ -1246,7 +1254,7 @@ impl Model {
     /// A named property `n` of function `t` whose properties left
     /// (`escape_props`): unknown code writes it and reads what it holds.
     pub(crate) fn escape_prop(&mut self, t: Tok, n: NodeId, reason: u32) {
-        self.add_top_held(n, t, |m| {
+        self.add_top_held(n, t, Some(crate::family_reach::TopBound::Propagated), |m| {
             format!(
                 "property of an escaped function {t}: {}",
                 m.reasons[reason as usize]
@@ -1463,7 +1471,7 @@ impl Model {
         }
         if wr {
             let any = self.any_key_node(t);
-            self.add_top_held(any, t, |m| {
+            self.add_top_held(any, t, Some(crate::family_reach::TopBound::Propagated), |m| {
                 format!(
                     "field of escaped {}: {}",
                     m.tok_kind_word(t),
@@ -1476,7 +1484,13 @@ impl Model {
         if self.array_buffer_view(t) {
             let a = self.internal_atom(VIEWED_BUFFER);
             let v = self.field(t, a);
-            self.add_top_held(v, t, |m| {
+            let at = std::panic::Location::caller();
+            let sab = crate::family_reach::holder_root("SharedArrayBuffer")
+                .map(crate::family_reach::TopBound::Holder);
+            crate::family_reach::top_origin(self, sab, at);
+            let ab = crate::family_reach::holder_root("ArrayBuffer")
+                .map(crate::family_reach::TopBound::Holder);
+            self.add_top_held(v, t, ab, |m| {
                 format!("buffer of an escaped view: {}", m.reasons[reason as usize])
             });
             self.cons(v, Cons::TopSink { reason });
@@ -1499,7 +1513,7 @@ impl Model {
         // every getter runs and its result reaches unknown code.
         let w = self.node_l("escaped-store");
         if wr {
-            self.add_top_held(w, t, |m| {
+            self.add_top_held(w, t, Some(crate::family_reach::TopBound::Propagated), |m| {
                 format!(
                     "stored into an escaped {}: {}",
                     m.tok_kind_word(t),
@@ -1535,7 +1549,7 @@ impl Model {
                 // Unknown code may construct it with unknown arguments.
                 let ret = self.node_l("top-new");
                 let args_n = self.node_l("top-args");
-                self.add_top(args_n, |m| {
+                self.add_top_bounded(args_n, Some(crate::family_reach::TopBound::Propagated), |m| {
                     format!(
                         "constructor args from unknown code: {}",
                         m.reasons[reason as usize]

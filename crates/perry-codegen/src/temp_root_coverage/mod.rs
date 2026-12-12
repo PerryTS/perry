@@ -142,6 +142,7 @@ pub(crate) fn module_with_init(name: &str, init: Vec<Stmt>) -> Module {
         imports: Vec::new(),
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        imported_globals: Vec::new(),
         exports: Vec::new(),
         classes: Vec::new(),
         interfaces: Vec::new(),

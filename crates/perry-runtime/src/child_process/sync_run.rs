@@ -123,19 +123,23 @@ pub(super) fn cp_read_run_options(opts_val: f64) -> CpRunOptions {
         return options;
     }
 
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(opts_val);
     if let Some(input) = cp_read_input_bytes(cp_get_field(opts_val, b"input")) {
         options.input = Some(input);
     }
 
-    cp_read_timing_and_buffer_options(opts_val, &mut options);
+    cp_read_timing_and_buffer_options(opts.get_nanbox_f64(), &mut options);
     options
 }
 
 /// Read spawnSync options, including the stdio capture policy used to shape
 /// `stdout`/`stderr`/`output`.
 pub(super) fn cp_read_spawn_sync_run_options(opts_val: f64) -> CpRunOptions {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(opts_val);
     let mut options = cp_read_run_options(opts_val);
-    let stdio = cp_read_stdio(opts_val, 3);
+    let stdio = cp_read_stdio(opts.get_nanbox_f64(), 3);
     options.stdio = [
         stdio.first().copied().unwrap_or(CpStdio::Pipe),
         stdio.get(1).copied().unwrap_or(CpStdio::Pipe),
@@ -147,8 +151,10 @@ pub(super) fn cp_read_spawn_sync_run_options(opts_val: f64) -> CpRunOptions {
 /// Read sync exec options, including explicit stdio policies that affect
 /// return and thrown-error output slots.
 pub(super) fn cp_read_sync_stdio_run_options(opts_val: f64) -> CpRunOptions {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(opts_val);
     let mut options = cp_read_run_options(opts_val);
-    let stdio = cp_read_stdio(opts_val, 3);
+    let stdio = cp_read_stdio(opts.get_nanbox_f64(), 3);
     options.stdio = [
         stdio.first().copied().unwrap_or(CpStdio::Pipe),
         stdio.get(1).copied().unwrap_or(CpStdio::Pipe),
@@ -174,22 +180,29 @@ pub(super) fn cp_read_async_run_options(opts_val: f64) -> CpRunOptions {
     options
 }
 
+/// Each read is a Get that can run a getter and collect: the options object is
+/// read back from its root for every one.
 fn cp_read_timing_and_buffer_options(opts_val: f64, options: &mut CpRunOptions) {
-    options.kill_signal = cp_read_kill_signal(opts_val);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(opts_val);
+    options.kill_signal = cp_read_kill_signal(opts.get_nanbox_f64());
     #[cfg(windows)]
     {
-        options.argv0 = super::options::cp_read_argv0(opts_val);
-        options.clear_environment = cp_object_ptr(cp_get_field(opts_val, b"env")).is_some();
-        options.detached = cp_get_field(opts_val, b"detached").to_bits() == crate::value::TAG_TRUE;
+        options.argv0 = super::options::cp_read_argv0(opts.get_nanbox_f64());
+        options.clear_environment =
+            cp_object_ptr(cp_get_field(opts.get_nanbox_f64(), b"env")).is_some();
+        options.detached =
+            cp_get_field(opts.get_nanbox_f64(), b"detached").to_bits() == crate::value::TAG_TRUE;
     }
 
-    if let Some(timeout) = cp_read_option_number(opts_val, b"timeout") {
+    if let Some(timeout) = cp_read_option_number(opts.get_nanbox_f64(), b"timeout") {
         if timeout > 0.0 {
             options.timeout = Some(Duration::from_millis(timeout as u64));
         }
     }
 
-    let max_buffer = JSValue::from_bits(cp_get_field(opts_val, b"maxBuffer").to_bits());
+    let max_buffer =
+        JSValue::from_bits(cp_get_field(opts.get_nanbox_f64(), b"maxBuffer").to_bits());
     if !max_buffer.is_undefined() && !max_buffer.is_null() {
         let max_buffer = max_buffer.to_number();
         if max_buffer == f64::INFINITY {

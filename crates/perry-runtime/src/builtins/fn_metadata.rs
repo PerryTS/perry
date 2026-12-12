@@ -146,6 +146,26 @@ pub(crate) unsafe fn function_name_for_closure(
     with_function_name_for_closure(closure, str::to_owned)
 }
 
+/// The name range a record states for itself (`FN_HAS_NAME`): its bytes, static
+/// data of the record. `None` for a record without one.
+///
+/// # Safety
+/// `info` is null or a live function info whose flags license its ranges.
+pub(crate) unsafe fn function_name_image_bytes(
+    info: *const crate::closure::JsFunctionInfo,
+) -> Option<&'static [u8]> {
+    let record = info.as_ref()?;
+    if record.flags & crate::codegen_abi::FN_HAS_NAME == 0 {
+        return None;
+    }
+    let base = info.cast::<u8>();
+    let source_tail = crate::codegen_abi::function_source_tail_size(record);
+    let tail = base.add(std::mem::size_of::<crate::closure::JsFunctionInfo>() + source_tail);
+    let delta = tail.cast::<i32>().read_unaligned();
+    let len = tail.add(4).cast::<u32>().read_unaligned() as usize;
+    Some(std::slice::from_raw_parts(descriptor_pointer(base, delta), len))
+}
+
 /// The former registered-name consumers retain owned-before-borrowed
 /// precedence; intrinsic `.name` readers below retain info-name precedence.
 /// Both use the closure's explicit metadata owner, never its code as a key.
@@ -256,7 +276,9 @@ pub(super) fn retained_source_for_info(info: &crate::closure::JsFunctionInfo) ->
         }
         let (displacement, byte_len) = if info.versioned_code.is_null() {
             (
-                info.versioned_boxed_mask as i64 as isize,
+                std::ptr::addr_of!(info.versioned_boxed_mask)
+                    .cast::<i32>()
+                    .read_unaligned() as isize,
                 info.versioned_captures as usize,
             )
         } else {
@@ -281,23 +303,113 @@ pub(super) fn retained_source_for_info(info: &crate::closure::JsFunctionInfo) ->
 }
 
 pub fn function_source_for_info_or_native(info: &crate::closure::JsFunctionInfo) -> String {
+    function_source_for_info(info).unwrap_or_else(|| {
+        native_function_text(&registered_name_string(info).unwrap_or_default())
+    })
+}
+
+/// The retained source of a body, if it has one.
+fn function_source_for_info(info: &crate::closure::JsFunctionInfo) -> Option<String> {
     // Immutable info ranges retain their established precedence over explicit
     // registration; registered reads separately use owned-before-borrowed.
-    if let Some(source) = retained_source_for_info(info) {
-        return source;
-    }
-    if let Some(source) = Record::for_info(info).and_then(|r| r.source(info)) {
-        return source;
-    }
-    let name = registered_name_string(info).unwrap_or_default();
+    retained_source_for_info(info).or_else(|| Record::for_info(info).and_then(|r| r.source(info)))
+}
+
+/// The NativeFunction text (ECMA-262 20.2.3.5 Function.prototype.toString):
+/// `function <PropertyName>() { [native code] }`, with an empty name for a
+/// function that has none (a bound function, an anonymous built-in).
+pub(crate) fn native_function_text(name: &str) -> String {
     format!("function {name}() {{ [native code] }}")
+}
+
+/// `Function.prototype.toString` of a function object with no compiled source
+/// of its own: its body's retained source, else the NativeFunction text over
+/// its [[InitialName]].
+///
+/// # Safety
+/// `closure` is a live closure cell whose info is `info`.
+pub(crate) unsafe fn function_source_for_closure_info(
+    closure: *const crate::closure::ClosureHeader,
+    info: &crate::closure::JsFunctionInfo,
+) -> String {
+    if let Some(source) = function_source_for_info(info) {
+        return source;
+    }
+    native_function_text(&builtin_initial_name(closure, info).unwrap_or_default())
+}
+
+/// A built-in function's [[InitialName]] (10.3.4 CreateBuiltinFunction runs
+/// SetFunctionName once, at birth).
+///
+/// - A built-in constructor carries its immutable construct identity in its
+///   header; the identity names it (`Map`, `Uint8Array`), before its family
+///   is born too.
+/// - A body that names itself (`with_name`, an image name, a registered
+///   name) answers with that name.
+/// - Any other runtime-native built-in got its name as the own `name` data
+///   property of its birth (`set_bound_native_closure_metadata`), the one
+///   place the runtime records it: `push`, `get [Symbol.toStringTag]`,
+///   `[Symbol.split]`.
+///
+/// A bound function (10.4.1.3 BoundFunctionCreate) has no [[InitialName]]:
+/// its text is anonymous, as in node.
+///
+/// # Safety
+/// `closure` is a live closure cell whose info is `info`.
+unsafe fn builtin_initial_name(
+    closure: *const crate::closure::ClosureHeader,
+    info: &crate::closure::JsFunctionInfo,
+) -> Option<String> {
+    let header = closure.as_ref()?;
+    if let Some(identity) =
+        crate::object::BuiltinConstructorIdentity::from_header(header.capture_count)
+    {
+        return Some(identity.name().to_owned());
+    }
+    if let Some(name) = registered_name_string(info).filter(|name| !name.is_empty()) {
+        return Some(name);
+    }
+    if header.code() == crate::closure::BOUND_FUNCTION_FUNC_PTR
+        || info.flags & crate::codegen_abi::FN_COMPILED_BODY != 0
+        || node_creates_bound(closure)
+    {
+        return None;
+    }
+    let value = crate::closure::closure_get_own_dynamic_prop(closure as usize, "name")?;
+    if !crate::value::JSValue::from_bits(value.to_bits()).is_any_string() {
+        return None;
+    }
+    // An inline (SSO) name is materialized; nothing after this reads the
+    // closure.
+    let name = crate::value::js_get_string_pointer_unified(value) as *const crate::StringHeader;
+    if name.is_null() {
+        return None;
+    }
+    let bytes = std::slice::from_raw_parts(
+        (name as *const u8).add(std::mem::size_of::<crate::StringHeader>()),
+        (*name).byte_len as usize,
+    );
+    std::str::from_utf8(bytes).ok().map(str::to_owned)
+}
+/// Whether node creates this built-in as a bound function, so its text is
+/// anonymous: the console methods (node binds each one to its console in
+/// `lib/internal/console/constructor.js`). No other built-in function of the
+/// common globals is bound in node 26.
+///
+/// # Safety
+/// `closure` is a live closure cell.
+unsafe fn node_creates_bound(closure: *const crate::closure::ClosureHeader) -> bool {
+    let value = crate::value::js_nanbox_pointer(closure as i64);
+    crate::object::native_module::bound_native_callable_module_and_method(value)
+        .is_some_and(|(module, _)| {
+            crate::object::native_module::normalize_native_module_alias(&module) == "console"
+        })
 }
 pub fn function_source_for_func_ptr(code: usize) -> String {
     if let Some(source) = super::fn_metadata_owner::source_for_code(code) {
         return source;
     }
-    let name = super::fn_metadata_owner::name_for_code(code).unwrap_or_default();
-    format!("function {name}() {{ [native code] }}")
+    native_function_text(&super::fn_metadata_owner::name_for_code(code).unwrap_or_default())
 }
 #[cfg(test)]
 mod descriptor_name_tests {
@@ -404,3 +516,6 @@ mod compressed_source_tests {
         }
     }
 }
+#[cfg(test)]
+#[path = "fn_metadata_initial_name_tests.rs"]
+mod initial_name_tests;

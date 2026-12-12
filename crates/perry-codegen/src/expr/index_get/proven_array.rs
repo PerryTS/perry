@@ -284,6 +284,14 @@ fn field_home(ctx: &FnCtx<'_>, holder: &Expr, property: &str) -> Option<(FieldHo
     Some((which, proof.slot))
 }
 
+/// R-NOPOLL-HEAL: `receiver` is a binding a nopoll fast copy healed and
+/// tested live at its entry (`ctx.nopoll_live`). The copy holds no call,
+/// and growth and evacuation forward a header only inside one, so the
+/// header stays live for the whole copy: its reads skip the forwarded test.
+pub(crate) fn live_here(ctx: &FnCtx<'_>, receiver: Receiver) -> bool {
+    matches!(receiver, Receiver::Local(id) if ctx.nopoll_live.contains(&id))
+}
+
 /// Do the facts give the receiver expression an `Arr` representation, i.e.
 /// prove every value it holds an Array (a heap pointer)?
 pub(crate) fn receiver_is_proven_array(ctx: &FnCtx<'_>, object: &Expr) -> bool {
@@ -317,7 +325,7 @@ pub(crate) fn lower_length(ctx: &mut FnCtx<'_>, object: &Expr) -> anyhow::Result
     let arr_box = crate::expr::lower_expr(ctx, object)?;
     let bits = ctx.block().bitcast_double_to_i64(&arr_box);
     let handle = ctx.block().and(I64, &bits, POINTER_MASK_I64);
-    if rep.unmoved() {
+    if rep.unmoved() || live_here(ctx, receiver) {
         let ptr = ctx.block().inttoptr(I64, &handle);
         let len = ctx.block().load(I32, &ptr);
         return Ok(Some(ctx.block().uitofp(I32, &len, DOUBLE)));
@@ -597,7 +605,7 @@ fn lower_rep(
     };
     let bits = ctx.block().bitcast_double_to_i64(arr_box);
     let handle = ctx.block().and(I64, &bits, POINTER_MASK_I64);
-    if !r.unmoved() {
+    if !r.unmoved() && !live_here(ctx, read.receiver) {
         // Growth moves the storage and forwards this header.
         let word = super::guarded_array::emit_array_guard_word(ctx.block(), &handle);
         let moved = ctx.block().and(I32, &word, FORWARDED_I32);

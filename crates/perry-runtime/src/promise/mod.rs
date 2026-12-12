@@ -925,7 +925,7 @@ pub(crate) fn set_promise_context_snapshot(promise: *mut Promise, snapshot: Asyn
         // an explicitly captured EMPTY context without allocating a holder.
         (*promise)._shape_word_pad[0] = 1;
         if !snapshot.is_empty() {
-            crate::gc::satb_pre_store(std::ptr::addr_of!((*promise).callback_context) as *const u64);
+            crate::gc::satb_pre_store_ptr(std::ptr::addr_of!((*promise).callback_context));
             (*promise).callback_context = crate::async_context::alloc_snapshot_holder(snapshot);
             crate::gc::runtime_write_barrier_resolved_slot(
                 promise as usize,

@@ -26,6 +26,7 @@ impl<'a> Gen<'a> {
         has_object: bool,
         method: &str,
         args: &[Expr],
+        arg_nodes: &[NodeId],
     ) -> NodeId {
         // The canonical HIR native binding fixes the operation. Only the
         // synchronous UTF-8 overload returns a primitive String; its path,
@@ -39,8 +40,17 @@ impl<'a> Gen<'a> {
         {
             self.prim_node(prim::STR)
         } else {
+            let bound = crate::family_reach::entry_name(&format!("node:{module}.{method}"))
+                .map(|e| match crate::family_reach::ipc_birth(e) {
+                    true => crate::family_reach::ipc_call(&mut self.m, e, arg_nodes, false),
+                    false => crate::family_reach::TopBound::Entry(e),
+                })
+                .or_else(|| {
+                    crate::family_reach::holder_root(&format!("node:{module}"))
+                        .map(crate::family_reach::TopBound::Holder)
+                });
             self.m
-                .top_val(&format!("result of native module {module}.{method}"))
+                .top_val_bounded(&format!("result of native module {module}.{method}"), bound)
         }
     }
 }

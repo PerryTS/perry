@@ -26,6 +26,10 @@
 //! element kind is settled before the value is written
 //! ([`emit_array_store_kind_value`]).
 //!
+//! An append (`index == length`) into a FULL array grows it through push's
+//! `js_array_grow_for_push` and re-enters the live head with room
+//! (R-APPEND-GROW, [`AppendGrow`]); a declined grow takes the exact store.
+//!
 //! # The number-over-number arm
 //!
 //! A store whose value is statically a Number (`value_is_numeric`) first
@@ -286,6 +290,7 @@ pub(super) fn emit_guarded_inbounds_array_store(
     layout_note_needed: bool,
     write_barrier_needed: bool,
     value_is_numeric: bool,
+    append_grow: AppendGrow,
     fallback: impl FnOnce(&mut FnCtx<'_>) -> Result<()>,
 ) -> Result<()> {
     emit_guarded_inbounds_array_store_keyed(
@@ -297,8 +302,56 @@ pub(super) fn emit_guarded_inbounds_array_store(
         layout_note_needed,
         write_barrier_needed,
         value_is_numeric,
+        append_grow,
         fallback,
     )
+}
+
+/// R-APPEND-GROW: what the guarded tier does with an append
+/// (`idx == length`) that finds the array full.
+///
+/// The append is admitted by everything push's inline grow requires (the
+/// guard word: an ordinary non-forwarded array, no element descriptors, not
+/// frozen / sealed / non-extensible, a null named layout so `length` is
+/// writable; then the default prototype chain), so it asks
+/// `js_array_grow_for_push` for room, exactly as a full push does. The helper
+/// never collects, runs JavaScript or throws; it declines (null) anything
+/// else (an old or large source, `length >= 1e8`), which takes the exact
+/// store unchanged. A grown head re-enters `<prefix>.deref.live`, so the
+/// store itself is the unchanged in-capacity append.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AppendGrow {
+    /// No inline grow: a full array takes the exact store (a receiver that
+    /// may not be an Array at all, or `PERRY_PUSH_GROW_INLINE=0`).
+    Off,
+    /// Grow, and leave the forwarding stub for the receiver's holder (a
+    /// property, a capture): the exact store has no binding to heal either.
+    Forwarded,
+    /// Grow, and write the grown head back to local `id` through the exact
+    /// store's chain (`index_set::emit_local_head_writeback`).
+    Local(u32),
+}
+
+impl AppendGrow {
+    /// The grow for a receiver expression: its binding when it is a local.
+    pub(super) fn for_receiver(object: &perry_hir::Expr) -> Self {
+        if !super::array_push::grow_for_push_enabled() {
+            return Self::Off;
+        }
+        match object {
+            perry_hir::Expr::LocalGet(id) => Self::Local(*id),
+            _ => Self::Forwarded,
+        }
+    }
+
+    /// [`Self::Forwarded`] unless `PERRY_PUSH_GROW_INLINE=0`.
+    pub(super) fn forwarded() -> Self {
+        if super::array_push::grow_for_push_enabled() {
+            Self::Forwarded
+        } else {
+            Self::Off
+        }
+    }
 }
 
 /// The key of a guarded store: an already-materialized `i32`, or a DOUBLE key
@@ -325,6 +378,7 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
     // number-over-number arm (module docs). The general arm settles the kind
     // before the store for every value (`emit_array_store_kind_value`).
     value_is_numeric: bool,
+    append_grow: AppendGrow,
     fallback: impl FnOnce(&mut FnCtx<'_>) -> Result<()>,
 ) -> Result<()> {
     // An operand may have emitted a throw + unreachable. LlBlock drops
@@ -452,17 +506,70 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
         }
     };
     let idx_i32 = idx_i32.as_str();
+    let grow_idx =
+        (append_grow != AppendGrow::Off).then(|| ctx.new_block(&format!("{}.grow", block_prefix)));
     {
         // `idx <u capacity` (a negative index wraps high). With the
         // `[length, capacity)` hole invariant (`array_truncate_length`), a
         // non-hole slot below capacity is below `length`, so the probe below
         // is the whole bounds test.
+        let full_label = grow_idx
+            .map(|idx| ctx.block_label(idx))
+            .unwrap_or_else(|| slow_label.clone());
         let blk = ctx.block();
         let arr_ptr = blk.inttoptr(I64, &live_handle);
         let capacity_ptr = blk.gep(I8, &arr_ptr, &[(I64, "4")]);
         let capacity = blk.load(I32, &capacity_ptr);
         let within_capacity = blk.icmp_ult(I32, idx_i32, &capacity);
-        blk.cond_br(&within_capacity, &probe_label, &slow_label);
+        blk.cond_br(&within_capacity, &probe_label, &full_label);
+    }
+    if let Some(grow_idx) = grow_idx {
+        // R-APPEND-GROW ([`AppendGrow`]): `idx >=u capacity >= length`, so
+        // `idx == length` is an append into a full array. The guard word was
+        // proved on `live_handle`; the add's prototype test is the hole
+        // arm's own. Anything else (a key past the length, a declined grow)
+        // is the exact store, as before.
+        ctx.current_block = grow_idx;
+        let call_idx = ctx.new_block(&format!("{}.grow.call", block_prefix));
+        let grown_idx = ctx.new_block(&format!("{}.grown", block_prefix));
+        let (call_label, grown_label) = (ctx.block_label(call_idx), ctx.block_label(grown_idx));
+        {
+            let blk = ctx.block();
+            let arr_ptr = blk.inttoptr(I64, &live_handle);
+            let length = blk.load(I32, &arr_ptr);
+            let at_length = blk.icmp_eq(I32, idx_i32, &length);
+            let reserved = emit_array_reserved(blk, &live_handle);
+            let default_chain =
+                super::array_proto_guard::emit_array_default_prototype_chain(blk, &reserved);
+            let can_grow = blk.and(I1, &at_length, &default_chain);
+            blk.cond_br(&can_grow, &call_label, &slow_label);
+        }
+        ctx.current_block = call_idx;
+        let grown = {
+            let blk = ctx.block();
+            let grown = blk.call(
+                I64,
+                super::array_push::GROW_FOR_PUSH,
+                &[(I64, &live_handle)],
+            );
+            let declined = blk.icmp_eq(I64, &grown, "0");
+            blk.cond_br(&declined, &slow_label, &grown_label);
+            grown
+        };
+        ctx.current_block = grown_idx;
+        if let AppendGrow::Local(id) = append_grow {
+            super::index_set::emit_local_head_writeback(ctx, id, &grown)?;
+        }
+        // The grown head has room, the copied `_reserved` facts and holes in
+        // `[length, capacity)`: the in-capacity append below stores into it.
+        ctx.block().br(&live_deref_label);
+        let grown_end = ctx.block_label(ctx.current_block);
+        let patched = ctx
+            .func
+            .block_mut(live_deref_idx)
+            .expect("deref.live exists")
+            .add_phi_incoming(&live_handle, &grown, &grown_end);
+        assert!(patched, "deref.live opens with the head phi");
     }
 
     // The slot must hold a value: an own data property, so the store is a
@@ -489,8 +596,8 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
         // array extensible with no named layout, so its `length` is
         // writable. An append (`idx == length`) publishes `length = idx + 1`
         // before the store, which the frontier row below requires. A full
-        // array keeps the exact store, which writes a grown head back to the
-        // receiver's binding.
+        // array grows first (`<prefix>.grow`, [`AppendGrow`]) and comes back
+        // here with room.
         let blk = ctx.block();
         let arr_ptr = blk.inttoptr(I64, &live_handle);
         let length = blk.load(I32, &arr_ptr);
@@ -675,6 +782,10 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
     ctx.current_block = merge_idx;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "index_append_grow_tests.rs"]
+mod append_grow_tests;
 
 #[cfg(test)]
 mod tests {

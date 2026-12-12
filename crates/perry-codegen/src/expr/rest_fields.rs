@@ -63,20 +63,31 @@ pub(crate) fn class_lanes(
     class_ids: &std::collections::HashMap<String, u32>,
     name: &str,
 ) -> u32 {
+    let (Some(class), Some(&cid)) = (classes.get(name), class_ids.get(name)) else {
+        return 0;
+    };
+    let keys = class.fields.iter().map(|f| f.name.as_str());
+    lanes_at(facts, layouts, cid, keys)
+}
+
+/// [`class_lanes`] of class `cid`, whose fields are `keys` in slot order.
+fn lanes_at<'k>(
+    facts: &crate::codegen::ElisionFacts,
+    layouts: &crate::layout_families::ProgramLayouts,
+    cid: u32,
+    keys: impl Iterator<Item = &'k str>,
+) -> u32 {
     if facts.rest_keys.is_empty() {
         return 0;
     }
-    let (Some(class), Some(cid)) = (classes.get(name), class_ids.get(name)) else {
-        return 0;
-    };
-    let Some(fc) = facts.classes.get(cid) else {
+    let Some(fc) = facts.classes.get(&cid) else {
         return 0;
     };
     // A class born with its keys takes its lanes from its birth rep; one
     // born at its static family layout (`layout_families`, planned before
     // the facts) is not, so it has none. A class born keyless gets them
     // after its definitions whatever its birth.
-    if layouts.families.get(cid).is_some_and(|f| f.born_with_keys) {
+    if layouts.families.get(&cid).is_some_and(|f| f.born_with_keys) {
         return 0;
     }
     // A class born keyless at its static family layout stores each key at
@@ -85,20 +96,20 @@ pub(crate) fn class_lanes(
     // the facts name (`FactsField::slot`: every site's proof and the
     // runtime's lane mask), so a field whose family slot is another one has
     // no lane, and its sites take their ordinary tiers.
-    let family = layouts.families.get(cid);
+    let family = layouts.families.get(&cid);
     let mut mask = 0u32;
-    for (slot, f) in class.fields.iter().enumerate() {
+    for (slot, key) in keys.enumerate() {
         let slot = slot as u32;
         if slot >= LANE_SLOTS {
             break;
         }
-        if !family_keeps_lane(family, &f.name, slot) {
+        if !family_keeps_lane(family, key, slot) {
             continue;
         }
         if fc
             .fields
             .iter()
-            .any(|ff| ff.key == f.name && ff.rest && ff.slot == slot)
+            .any(|ff| ff.key == key && ff.rest && ff.slot == slot)
         {
             mask |= 1 << slot;
         }
@@ -234,7 +245,8 @@ fn site_slot(ctx: &FnCtx<'_>, property: &str, byte_offset: u32) -> Option<u32> {
 
 /// The lanes of program class `cid` as this module sees it: its local class,
 /// or the imported stub(s) `class_ids` registers under the source module's id
-/// (a stub's HIR id is 0, so `class_name_of` misses it). `None` when this
+/// (a stub's HIR id is 0, so `class_name_of` misses it), or an object-literal
+/// class of another module (`ProgramLayouts::literal_keys`). `None` when this
 /// module knows no class of that id, or its names disagree.
 fn class_lane_mask(ctx: &FnCtx<'_>, cid: u32) -> Option<u32> {
     let mut names: Vec<String> = wpfacts_access::class_name_of(ctx, cid)
@@ -254,7 +266,11 @@ fn class_lane_mask(ctx: &FnCtx<'_>, cid: u32) -> Option<u32> {
         }
         mask = Some(m);
     }
-    mask
+    mask.or_else(|| {
+        let keys = ctx.program_layouts.literal_keys.get(&cid)?;
+        let keys = keys.iter().map(String::as_str);
+        Some(lanes_at(&ctx.wpfacts, &ctx.program_layouts, cid, keys))
+    })
 }
 
 /// Does program class `cid` have an I32 lane at `slot` here? `None`: this

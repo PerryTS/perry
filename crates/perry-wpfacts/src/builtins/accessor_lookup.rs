@@ -366,7 +366,10 @@ pub(crate) fn lookup_native_descriptor(
         TokKind::Builtin(ns) => {
             if members::ns_member(ns, &name) != Some(None) || native_accessor_written(m, holder, a)
             {
-                m.add_top(dst, |_| "unrepresented native accessor descriptor".into());
+                // An accessor of the namespace's realm entry: what calling it
+                // reaches is under that entry's root (R-TOP-HOLDS).
+                let bound = crate::family_reach::tok_bound(m, holder);
+                m.add_top_bounded(dst, bound, |_| "unrepresented native accessor descriptor".into());
             } else {
                 native_accessor_known(m, holder, a, dst, setter);
                 m.native_missing

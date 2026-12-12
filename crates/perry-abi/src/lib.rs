@@ -33,7 +33,7 @@ pub use layouts::*;
 pub mod realm_header;
 pub mod realm_phase;
 pub use realm_phase::{
-    realm_core_global, realm_data_global, realm_global_position, realm_rest_global,
+    realm_accessor_global, realm_core_global, realm_data_global, realm_global_position, realm_rest_global,
     realm_value_global, REALM_CORE_GLOBALS, REALM_GLOBAL_KEYS, REALM_REST_GLOBALS,
     REALM_REST_NAMES, REALM_UNBOUND_POISON, REALM_VALUE_GLOBALS,
 };
@@ -757,8 +757,8 @@ pub struct JsFunctionInfo {
     plain_params: u16,
     /// The versioned-loop clone's boxed-capture mask. When
     /// [`FN_HAS_SOURCE`] is set and `versioned_code` is null, this otherwise
-    /// idle word instead carries the signed 64-bit raw-source displacement,
-    /// or the two 32-bit source-block parts licensed by FN_SOURCE_BLOCKS.
+    /// idle word instead carries `{ i32 displacement, u32 decoded offset }`:
+    /// the offset is zero for a raw source and licensed by FN_SOURCE_BLOCKS.
     pub versioned_boxed_mask: u64,
     /// Slots every function object of this body carries after its captures
     /// (the family's own keys, numbered from `1 + captures`). The collector
@@ -1441,6 +1441,7 @@ pub struct WasmEhCheckpoint {
     pub derived_super_binding: u64,
     pub private_member_access_hints: u64,
     pub namespace_override: u64,
+    pub to_primitive: u64,
 }
 
 /// One canonical key's immutable attribute word, including cumulative prefix

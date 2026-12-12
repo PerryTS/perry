@@ -10,6 +10,7 @@ pub(in crate::builtins) fn builtin_fn(m: &mut Model, why: &'static str) -> Tok {
     if m.explain {
         *m.bf_mints.entry(why).or_insert(0) += 1;
     }
+    anyfall("generic builtin-fn minted", &why, &"");
     m.tok(TokKind::BuiltinFn(Native::Any))
 }
 

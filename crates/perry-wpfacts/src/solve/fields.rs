@@ -424,7 +424,7 @@ impl Model {
         if d == TOP {
             let r = self.reason("spread into a value from unmodeled code");
             let all = if s == TOP {
-                self.top_src("spread of ⊤ into ⊤")
+                self.top_src_bounded("spread of ⊤ into ⊤", Some(crate::family_reach::TopBound::Propagated))
             } else if builtins::builtin_function(self, s) {
                 let read = self.node_l("spread-native-fields");
                 self.builtin_field_use(s, Key::any(), ChainAct::Load(read, self.thrown));
@@ -496,7 +496,12 @@ impl Model {
                 Some(dg) if s == TOP && from != NO_NODE => Some(dg.cause_node.replace(from)),
                 _ => None,
             };
-            self.add_top(fa_d, |_| "spread of an unmodeled object".into());
+            let bound = if s == TOP {
+                Some(crate::family_reach::TopBound::Propagated)
+            } else {
+                crate::family_reach::tok_bound(self, s)
+            };
+            self.add_top_bounded(fa_d, bound, |_| "spread of an unmodeled object".into());
             if let (Some(dg), Some(saved)) = (self.diagnostic.as_mut(), saved) {
                 dg.cause_node = saved;
             }
@@ -924,7 +929,12 @@ impl Model {
             crate::builtins::declared_own_values(self, t, dst);
         }
         if opaque {
-            self.add_top(dst, |_| "own values of an unmodeled object".into());
+            let bound = if t == TOP {
+                Some(crate::family_reach::TopBound::Propagated)
+            } else {
+                crate::family_reach::tok_bound(self, t)
+            };
+            self.add_top_bounded(dst, bound, |_| "own values of an unmodeled object".into());
             self.add_prim(dst, prim::ALL);
         }
         if t == TOP {

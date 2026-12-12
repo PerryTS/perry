@@ -77,3 +77,42 @@ fn unknown_core_export_keeps_the_node_diagnostic() {
         "{err}"
     );
 }
+
+/// Every function a `perry/*` dispatch table lowers is a manifest member, so
+/// the gate never turns a supported call into a deferred throw.
+#[test]
+fn every_perry_dispatch_row_is_a_manifest_member() {
+    let tables: [(&str, &[perry_dispatch::MethodRow]); 8] = [
+        ("perry/ui", perry_dispatch::PERRY_UI_TABLE),
+        ("perry/system", perry_dispatch::PERRY_SYSTEM_TABLE),
+        ("perry/i18n", perry_dispatch::PERRY_I18N_TABLE),
+        ("perry/ios", perry_dispatch::PERRY_IOS_TABLE),
+        ("perry/updater", perry_dispatch::PERRY_UPDATER_TABLE),
+        ("perry/media", perry_dispatch::PERRY_MEDIA_TABLE),
+        ("perry/background", perry_dispatch::PERRY_BACKGROUND_TABLE),
+        ("perry/audio", perry_dispatch::PERRY_AUDIO_TABLE),
+    ];
+    let missing: Vec<String> = tables
+        .iter()
+        .flat_map(|(module, rows)| {
+            rows.iter()
+                .filter(|row| perry_api_manifest::module_lacks_member(module, row.method))
+                .map(move |row| format!("{module}.{}", row.method))
+        })
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "missing from the API manifest: {missing:?}"
+    );
+}
+
+#[test]
+fn perry_ui_text_styling_lowers_to_its_runtime_call() {
+    let hir = lower(
+        "import { Text, textSetFontSize, textSetColor } from \"perry/ui\";\n\
+         const t = Text(\"x\"); textSetFontSize(t, 20); textSetColor(t, 1, 0, 0, 1);",
+        true,
+    )
+    .expect("supported perry/ui setters must lower in strict mode");
+    assert!(!hir.contains("not implemented"), "{hir}");
+}

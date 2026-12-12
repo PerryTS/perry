@@ -1,4 +1,4 @@
-//! Published buffers and span facts belong to the context's collecting bag.
+//! Memory objects and links belong to the context's collecting bag.
 use super::super::*;
 use super::support::*;
 #[test]
@@ -15,16 +15,16 @@ fn check() {
     let target_value = f64::from_bits(ptr_bits(target as usize));
     let context = crate::wasm_instance_state::new(f64::from_bits(crate::value::TAG_UNDEFINED));
     crate::wasm_instance_state::attach(f64::from_bits(ptr_bits(owner as usize)), context);
-    crate::wasm_instance_state::set_buffer(context, target_value);
-    crate::wasm_instance_state::set_memory_span(
-        context,
-        crate::wasm_instance_state::MemorySpan {
-            instance: 0,
-            data: 37,
-            len: 5,
-            rebound: true,
-        },
-    );
+    // Index 1 first: an export can reach a later memory before an earlier one.
+    crate::wasm_instance_state::set_memory(context, 1, target_value);
+    // A chain of links, with a cycle back to the owner's context.
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let table = crate::wasm_instance_state::new(undefined);
+    let other = crate::wasm_instance_state::new(undefined);
+    crate::wasm_instance_state::link(context, table);
+    crate::wasm_instance_state::link(other, table);
+    crate::wasm_instance_state::link(other, context);
+    crate::wasm_instance_state::link(table, undefined);
     let weak = crate::weakref::js_weakref_new(target_value);
     js_shadow_slot_set(0, ptr_bits(owner as usize));
     js_shadow_slot_set(1, ptr_bits(weak as usize));
@@ -32,8 +32,17 @@ fn check() {
     let moved = f64::from_bits(js_shadow_slot_get(0));
     assert_ne!(js_shadow_slot_get(0) & POINTER_MASK, owner as u64);
     let context = crate::wasm_instance_state::from_owner(moved);
-    let span = crate::wasm_instance_state::memory_span(context).unwrap();
-    assert_eq!((span.data, span.len, span.rebound), (37, 5, true));
+    let reached = crate::wasm_instance_state::reachable(vec![context, context]);
+    assert_eq!(reached.len(), 3);
+    for start in &reached {
+        assert_eq!(crate::wasm_instance_state::reachable(vec![*start]).len(), 3);
+    }
+    assert_eq!(crate::wasm_instance_state::memory_count(context), 2);
+    assert!(crate::wasm_instance_state::memory(context, 0).is_none());
+    assert_eq!(
+        crate::wasm_instance_state::memory(context, 1).map(f64::to_bits),
+        Some(target_value.to_bits())
+    );
     js_gc_collect();
     assert_eq!(
         crate::weakref::js_weakref_deref(f64::from_bits(js_shadow_slot_get(1))).to_bits(),
@@ -41,10 +50,7 @@ fn check() {
         "only the context bag retains this weak target"
     );
     let fresh = crate::wasm_instance_state::new(f64::from_bits(crate::value::TAG_UNDEFINED));
-    assert_eq!(
-        crate::wasm_instance_state::buffer(fresh).to_bits(),
-        crate::value::TAG_UNDEFINED
-    );
+    assert!(crate::wasm_instance_state::memory(fresh, 0).is_none());
     js_shadow_slot_set(0, 0);
     js_gc_collect();
     assert_eq!(

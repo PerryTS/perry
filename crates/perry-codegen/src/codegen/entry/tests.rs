@@ -94,6 +94,7 @@ fn empty_module() -> Module {
         imports: Vec::new(),
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        imported_globals: Vec::new(),
         exports: Vec::new(),
         classes: Vec::new(),
         interfaces: Vec::new(),
@@ -882,6 +883,24 @@ fn module_stack_identity_is_static_without_startup_registration() {
         !ir.contains("call void @js_register_function_metadata"),
         "{ir}"
     );
+}
+
+/// wasm-ld ties no record to its body and collects an unreferenced segment,
+/// so on wasm every record is `@llvm.used`; ELF keeps it with the body.
+#[test]
+fn wasm_function_records_survive_the_link() {
+    let used = |target: &str| {
+        let mut opts = entry_opts("executable");
+        opts.target = Some(target.into());
+        opts.app_metadata.module_source_path = Some("/app/main.mts".into());
+        let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
+        ir.lines()
+            .find(|line| line.starts_with("@llvm.used = "))
+            .is_some_and(|line| line.contains("ptr @main$fnrec"))
+    };
+    #[cfg(feature = "target-wasi")]
+    assert!(used("wasm32-unknown-wasip1"));
+    assert!(!used("x86_64-unknown-linux-gnu"));
 }
 
 #[test]

@@ -1,0 +1,1 @@
+- fix(gc): the stack range that root admission checks (#16538) is published in the existing stack-guard thread-local instead of a new raw `thread_local!`, which the TLS budget check rejected; #16538's changelog fragment is renamed to its PR number.

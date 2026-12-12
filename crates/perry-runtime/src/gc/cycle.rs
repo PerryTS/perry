@@ -1126,7 +1126,13 @@ impl GcCycleState {
         // region the root scan's frames are about to occupy; zero it so a
         // conservative scan does not read them as roots (#10182).
         scrub_dead_stack_below();
-        self.valid_ptrs = Some(ValidPointerSet::new());
+        // A minor whose sweep frees malloc judges weak references to malloc
+        // objects by that sweep (`sweep_malloc` below); a full sweeps by marks.
+        let malloc_swept = self
+            .minor
+            .as_ref()
+            .is_some_and(|minor| minor.malloc_sweep_due);
+        self.valid_ptrs = Some(ValidPointerSet::for_cycle(malloc_swept));
         if self.minor.is_none() {
             begin_full_trace();
         }

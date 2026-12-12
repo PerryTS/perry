@@ -396,7 +396,7 @@ fn escape_for_llvm_ir(bytes: &[u8]) -> String {
     s
 }
 
-fn fnv1a(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for &byte in bytes {
         hash ^= byte as u64;

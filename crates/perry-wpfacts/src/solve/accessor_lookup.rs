@@ -40,6 +40,15 @@ impl Model {
             self.with_b(|m| {
                 builtins::lookup_native_descriptor(m, origin, holder, key, dst, setter)
             });
+        } else if key.is_any() {
+            // R-VISIT-ONCE: the query reached this holder before (a holder is in
+            // the prototype sets of several links of one chain). A
+            // computed key neither shadows nor stops (`shadow_key`,
+            // `stops_at`: named keys only), so that visit went on through
+            // `chain_from`: its walk from here is attached (`chain_done`),
+            // and the accessors the holder gains since reach `dst`
+            // (`lookups_get`). Nothing below adds anything.
+            return;
         }
         if let Some(a) = self.shadow_key(holder, key) {
             self.note_shadowed(holder, a, act, false);

@@ -22,6 +22,7 @@ pub mod eval_classifier;
 pub mod fn_proto;
 pub mod folded_call;
 pub mod fx;
+pub mod imported_globals;
 pub mod ir;
 pub mod js_transform;
 pub(crate) mod jsx;

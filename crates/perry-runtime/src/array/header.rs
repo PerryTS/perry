@@ -1835,6 +1835,16 @@ pub(crate) fn array_byte_size(slots: usize) -> usize {
     if slots > super::alloc::ARRAY_MAX_CAPACITY as usize {
         super::alloc::array_length_range_error()
     }
+    array_byte_size_within_ceiling(slots)
+}
+
+/// [`array_byte_size`] for a slot count the caller has already held to
+/// [`super::alloc::ARRAY_MAX_CAPACITY`] (an existing allocation, or a request
+/// a non-collecting path declined past the ceiling). It carries no edge to
+/// the RangeError throw.
+#[inline]
+pub(crate) fn array_byte_size_within_ceiling(slots: usize) -> usize {
+    debug_assert!(slots <= super::alloc::ARRAY_MAX_CAPACITY as usize);
     std::mem::size_of::<ArrayHeader>() + slots * std::mem::size_of::<f64>()
 }
 

@@ -61,7 +61,7 @@ realm_names! {
     /// entry: the global object itself (a value that shows every slot) and
     /// the accessors (their getters run with the global as `this`).
     REALM_VALUE_GLOBALS, REALM_VALUE_NAMES, realm_value_global:
-        "globalThis" "global" "localStorage" "sessionStorage" "crypto" "navigator"
+        "globalThis" "global" "localStorage" "sessionStorage" "crypto" "navigator" "performance"
 }
 
 realm_names! {
@@ -90,7 +90,7 @@ realm_names! {
         "clearInterval" "setImmediate" "clearImmediate" "queueMicrotask" "gc" "parseInt"
         "parseFloat" "isNaN" "isFinite" "encodeURI" "decodeURI" "encodeURIComponent"
         "decodeURIComponent" "escape" "unescape" "console" "process" "Math" "JSON" "Reflect"
-        "performance" "Performance" "NaN" "Infinity" "undefined"
+        "Performance" "NaN" "Infinity" "undefined"
 }
 
 /// The realm global's declared keys in declaration order: key `i` is the
@@ -270,6 +270,18 @@ pub const fn realm_global_position(name: &str) -> Option<u32> {
 /// compiled global read loads from the global binding object's slot.
 pub fn realm_data_global(name: &str) -> Option<u32> {
     if realm_value_global(name) || !(realm_core_global(name) || realm_rest_global(name)) {
+        return None;
+    }
+    realm_global_position(name)
+}
+
+/// A declared ACCESSOR global with its declared position: a name of
+/// [`REALM_VALUE_GLOBALS`] other than the global object itself (`globalThis`,
+/// `global`). Phase A binds its slot to the accessor pair, so a compiled
+/// static read calls the pair's getter on the core realm
+/// (`js_global_accessor_get`) without completing the realm.
+pub fn realm_accessor_global(name: &str) -> Option<u32> {
+    if !realm_value_global(name) || matches!(name, "globalThis" | "global") {
         return None;
     }
     realm_global_position(name)

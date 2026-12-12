@@ -1096,6 +1096,8 @@ pub struct CompilationContext {
     /// Native capabilities and computed member keys may occur in different modules.
     pub uses_computed_member_keys: bool,
     pub uses_date_computed_member_keys: bool,
+    /// `Date` named in the source, as against reached through an escaped global object.
+    pub uses_date_named: bool,
     pub uses_file_handle_capability: bool,
     pub uses_bun_file_capability: bool,
     pub uses_turnloop: bool,
@@ -1151,6 +1153,17 @@ pub struct CompilationContext {
     /// module is only known at runtime, so auto-optimized runtimes must retain
     /// optional builtin namespace data such as the HTTP/2 key tables.
     pub uses_get_builtin_module: bool,
+    /// A module uses the global object as a value (`globalThis[k]`, `show(
+    /// globalThis)`), which reaches every global by a run-time key. Like a
+    /// dynamic-code site, this is reach the source never names:
+    /// `perry.dynamicCode.exclude` may leave its subsystems out, while a
+    /// static use (`Temporal.Now`) is recorded in the `uses_*` flags instead.
+    pub global_object_escapes: bool,
+    /// Subsystems a run-time key can reach through a name the source never
+    /// spells: `Date` read by a computed member (`toTemporalInstant`) and
+    /// `process` read by one (`process.report`). Recorded apart from the
+    /// `uses_*` flags so `perry.dynamicCode.exclude` can leave them out.
+    pub reached_by_run_time_key: std::collections::BTreeSet<super::dynamic_code::DynamicGroup>,
     /// A module can obtain `node:module` without importing it by name: the
     /// global object used as a value (`globalThis[k]`), `process` read under
     /// an opaque computed key (`process[k]`, so `getBuiltinModule`), or the
@@ -1369,6 +1382,12 @@ pub struct CompilationContext {
     /// one combined diagnostic naming every offending site so the
     /// reviewer can fix the whole surface at once.
     pub lockdown: bool,
+    /// `perry.dynamicCode.exclude` in package.json: subsystems the host
+    /// leaves out although a dynamic-code site (or a `globalThis` value used
+    /// by a run-time key) could reach them. Empty by default: nothing is
+    /// excluded. A static use (`Intl.NumberFormat`, `Temporal.Now`, ...) still
+    /// keeps its subsystem.
+    pub dynamic_code_exclude: std::collections::BTreeSet<super::dynamic_code::DynamicGroup>,
     /// #502: host-controlled URL/host egress allowlist
     /// (`perry.allowedHosts: [...]` in `package.json`). When
     /// non-empty, the compile-time egress pass walks every
@@ -1499,6 +1518,24 @@ impl std::fmt::Debug for CompilationContext {
             .field("js_modules", &self.js_modules.len())
             .field("type_checker", &self.type_checker.is_some())
             .finish()
+    }
+}
+
+#[cfg(test)]
+impl CompilationContext {
+    /// `Temporal` is linked by a static use or a run-time key (test helper).
+    pub(crate) fn temporal_reached(&self) -> bool {
+        self.uses_temporal
+            || self
+                .reached_by_run_time_key
+                .contains(&super::dynamic_code::DynamicGroup::Temporal)
+    }
+    /// The diagnostics subsystem likewise.
+    pub(crate) fn diagnostics_reached(&self) -> bool {
+        self.uses_diagnostics
+            || self
+                .reached_by_run_time_key
+                .contains(&super::dynamic_code::DynamicGroup::Diagnostics)
     }
 }
 
@@ -1634,6 +1671,7 @@ impl CompilationContext {
             uses_json_engine: false,
             uses_computed_member_keys: false,
             uses_date_computed_member_keys: false,
+            uses_date_named: false,
             uses_file_handle_capability: false,
             uses_bun_file_capability: false,
             uses_turnloop: false,
@@ -1654,6 +1692,8 @@ impl CompilationContext {
             uses_child_process: false,
             uses_node_test: false,
             uses_get_builtin_module: false,
+            global_object_escapes: false,
+            reached_by_run_time_key: Default::default(),
             reaches_node_module_by_value: false,
             uses_dynamic_native_constants: false,
             uses_upgrade_to_tls: false,
@@ -1695,6 +1735,7 @@ impl CompilationContext {
             emit_attest: false,
             emit_sandbox: false,
             lockdown: false,
+            dynamic_code_exclude: Default::default(),
             allowed_hosts: Vec::new(),
             allow_dynamic_hosts: false,
             allow_native_library: Vec::new(),

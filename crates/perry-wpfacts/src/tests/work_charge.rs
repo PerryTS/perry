@@ -49,8 +49,8 @@ fn work_charge_counts_every_step() {
     );
 }
 
-/// The count decides the domain: a bound between the old and the new count stops the precise solve
-/// under R-WORK (the fallback finishes) and does not under the old accounting.
+/// The count decides where an explicit limit stops: a limit between the old and the new count stops
+/// the solve under R-WORK (no fact claimed; the compile fails) and does not under the old accounting.
 #[test]
 fn work_charge_moves_the_bound() {
     let new = stats(None, Some(0)).work;
@@ -59,13 +59,13 @@ fn work_charge_moves_the_bound() {
     let bound = old + (new - old) / 2;
     let charged = stats(None, Some(bound));
     assert!(
-        charged.widened,
-        "precise solve past the bound {bound}: work {}",
+        charged.aborted,
+        "solve stopped at the limit {bound}: work {}",
         charged.work
     );
     let uncharged = stats(Some("work"), Some(bound));
     assert!(
-        !uncharged.widened,
+        !uncharged.aborted,
         "old accounting stays under {bound}: work {}",
         uncharged.work
     );

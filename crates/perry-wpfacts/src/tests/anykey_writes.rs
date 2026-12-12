@@ -107,15 +107,12 @@ fn subtle_digest_writes_no_runtime_object() {
 }
 
 /// The `PERRY_FACTS_STOP_ON_ANYKEY` check (`topstop::capture_anykey_on`) on
-/// `src`, solved whole program under the work bound `bound` (`Some(small)`:
-/// past the switch, widened): the any-key write blocks it captured, and
-/// whether the solve widened.
-fn anykey_blocks(src: &str, bound: Option<u64>) -> (Vec<String>, bool) {
+/// `src`, solved whole program: the any-key write blocks it captured.
+fn anykey_blocks(src: &str) -> Vec<String> {
     crate::topstop::capture_anykey_on();
-    let mut cfg = crate::FactsConfig::default();
-    cfg.max_work = bound;
-    let pf = super::facts_with(src, cfg);
-    (crate::topstop::take_captured(), pf.stats.widened)
+    let pf = super::facts_with(src, crate::FactsConfig::default());
+    assert!(!pf.stats.aborted, "{:?}", pf.stats);
+    crate::topstop::take_captured()
 }
 
 const CAPTURE_STACK: &str = "function mark(o: any) { Error.captureStackTrace(o); }\n\
@@ -201,9 +198,8 @@ fn annexb_define_on_a_realm_object_writes_its_keys_alone() {
 /// any key), with its program position.
 #[test]
 fn the_anykey_check_names_a_store_under_an_unknown_key() {
-    let (b, _) = anykey_blocks(
+    let b = anykey_blocks(
         "const k = String(Math.random());\n(Math as any)[k] = 1;\nconsole.log(Math.max(1, 2));\n",
-        None,
     );
     assert!(
         b.iter()
@@ -212,8 +208,8 @@ fn the_anykey_check_names_a_store_under_an_unknown_key() {
     );
 }
 
-/// The check on every fixture above, in the full solve and past the work
-/// bound (widened): no runtime object is written under every key.
+/// The check on every fixture above: no runtime object is written under
+/// every key.
 #[test]
 fn the_anykey_check_passes_on_the_fixtures() {
     for src in [
@@ -224,10 +220,7 @@ fn the_anykey_check_passes_on_the_fixtures() {
         CONSOLE_DEFINE,
         ANNEXB_REALM,
     ] {
-        for bound in [None, Some(1_000)] {
-            let (b, widened) = anykey_blocks(src, bound);
-            assert_eq!(widened, bound.is_some(), "{src}");
-            assert!(b.is_empty(), "bound {bound:?}: {src}\n{}", b.join("\n"));
-        }
+        let b = anykey_blocks(src);
+        assert!(b.is_empty(), "{src}\n{}", b.join("\n"));
     }
 }

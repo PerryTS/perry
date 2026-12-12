@@ -1259,6 +1259,7 @@ impl Model {
                     ProxyOperand::Trap | ProxyOperand::Contract => {
                         let r = self.reason(&format!("Proxy operand of rule {} (no Proxy model)", c.kind_name()));
                         self.escape(t, r);
+                        crate::family_reach::top_origin(self, None, std::panic::Location::caller());
                         self.apply_inner(n, c, Tokens::Slice(&[TOP]), 0);
                     }
                 }

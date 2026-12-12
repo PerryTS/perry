@@ -162,6 +162,7 @@ pub(crate) use console::{
 };
 
 pub(crate) use fn_metadata::{
+    function_source_for_closure_info,
     function_has_registered_name, function_name_for_closure, function_name_image,
     function_name_is_empty, function_name_matches_closure, registered_name_for_closure,
 };
@@ -210,7 +211,8 @@ pub(crate) use globals::snap_pending_ticks;
 #[cfg(all(test, perry_gc_instruments))]
 pub(crate) use globals::test_push_tick;
 pub(crate) use globals::{
-    discard_cancelled_microtasks, drain_queued_microtasks_count, queued_microtasks_pending,
+    discard_cancelled_microtasks, drain_queued_microtasks_count, queue_host_job_tick,
+    queued_microtasks_pending,
 };
 
 /// #6943: inertness predicate for the `js_string_coerce`-as-property-key
@@ -245,5 +247,6 @@ pub use number_locale::js_number_to_locale_string;
 #[cfg(test)]
 pub(crate) use fn_metadata_owner::{test_bundle_names, test_publish_bundle_name};
 
+pub(crate) use fn_metadata::function_name_image_bytes;
 #[cfg(test)]
 pub(crate) use fn_metadata::registered_name_string as test_registered_name;

@@ -61,6 +61,7 @@ fn ensure_runtime_archives() {
                     "/../../scripts/gc_call_effects/sidecars.sh"
                 ))
                 .args(["--cargo-profile", "debug"])
+                .env("CARGO_TARGET_DIR", wasm_host_target_dir())
                 .status()
                 .is_ok_and(|status| status.success()),
             "scripts/gc_call_effects/sidecars.sh failed"

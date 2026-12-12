@@ -13,11 +13,12 @@
 //!   runtime (feature `contract-checks`) checks every dynamic operation
 //!   against them;
 //! - `PERRY_FACTS_REPORT=1` prints the pass statistics and wall time;
-//! - `PERRY_FACTS_MAX_WORK` (default `DEFAULT_MAX_WORK`): a deterministic
-//!   work bound on the precise solve (token propagations); past it the
-//!   program is solved in the finite fallback domain instead. 0 = none;
-//! - `PERRY_FACTS_MAX_PTS` (default 256M): the same switch on points-to
-//!   entries (and nodes = entries / 8) of the precise solve;
+//! - `PERRY_FACTS_MAX_WORK` (default none): an explicit deterministic work
+//!   limit on the solve (token propagations). The analysis has no cheaper
+//!   mode (owner 2026-12-12): it runs to its fixpoint, and past a set limit
+//!   the compile fails with an error naming the limit. 0 = none;
+//! - `PERRY_FACTS_MAX_PTS` (default none): the same limit on points-to
+//!   entries (and nodes = entries / 8);
 //! - `PERRY_FACTS_BUDGET_SECS` (default off): an optional wall-clock bound;
 //!   past it the program gets no facts (machine-dependent, so never the
 //!   default);
@@ -41,13 +42,6 @@ use perry_wpfacts::elide_enabled;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-// Solve-work bound (see `perry_wpfacts::FactsConfig::max_work`):
-// 1,000 million (owner 2026-11-15; was 200 million). With `this` bound per
-// (receiver, key), shared accessor walks and groups, tsc needed 45M, fastify 59M, Effect 27M,
-// zod 3.9M, commander 1.8M; the Next.js server (~3G) still stops at the
-// bound and gets no facts.
-use perry_wpfacts::DEFAULT_MAX_WORK;
 
 /// ASSUMED (owner 2026-11-16, "Assume it for now", interim until an exact
 /// link-time check of each library's imports): the native-library externs
@@ -169,45 +163,29 @@ pub(crate) fn export_sources(ctx: &super::CompilationContext) -> perry_wpfacts::
     out
 }
 
-/// The precise solve's bounds (work, points-to entries). Every precise
-/// solve of the compile has them: the facts' and the activation pass's.
-/// Points-to entries bound memory: 256M entries (32M nodes) is what fits a
-/// 40 GB build host; past either bound the finite fallback takes over
-/// (WIDEN24).
-fn precise_bounds() -> (u64, u64) {
+/// The solve's explicit limits (work, points-to entries), default none
+/// (owner 2026-12-12: the precise analysis runs to its fixpoint, or the
+/// compile fails at a limit set here; there is no fallback to switch to).
+fn precise_bounds() -> (Option<u64>, Option<u64>) {
     (
-        env_count("PERRY_FACTS_MAX_WORK").unwrap_or(DEFAULT_MAX_WORK),
-        env_count("PERRY_FACTS_MAX_PTS").unwrap_or(perry_wpfacts::DEFAULT_MAX_PTS),
+        env_count("PERRY_FACTS_MAX_WORK"),
+        env_count("PERRY_FACTS_MAX_PTS"),
     )
 }
 
-/// The activation pass's bounds: the precise solve's (`precise_bounds`).
-/// It is a precise solve of the same program on the same host, and past
-/// them it finishes in the finite fallback like the facts do, its live
-/// `import()` sites included. With R-WORK charging every solver step, the
-/// old 100x work bound and 1e9 entries outran the host's memory first
-/// (Skelpo: 4.2e9 work, 75M nodes, out of memory at 35 GB inside this pass,
-/// which then dropped no module). `PERRY_DYNAMIC_REACH_MAX_WORK` still sets
-/// its work bound alone. `PERRY_ACTIVATION_BOUND_SABOTAGE=1` restores the
-/// old bounds (negative control).
-fn activation_bounds() -> (u64, u64) {
-    if std::env::var("PERRY_ACTIVATION_BOUND_SABOTAGE").as_deref() == Ok("1") {
-        return (DEFAULT_MAX_WORK * 100, 1_000_000_000);
-    }
+/// The activation pass's explicit limits: the solve's (`precise_bounds`);
+/// `PERRY_DYNAMIC_REACH_MAX_WORK` sets its work limit alone.
+fn activation_bounds() -> (Option<u64>, Option<u64>) {
     let (work, pts) = precise_bounds();
-    (
-        env_count("PERRY_DYNAMIC_REACH_MAX_WORK").unwrap_or(work),
-        pts,
-    )
+    (env_count("PERRY_DYNAMIC_REACH_MAX_WORK").or(work), pts)
 }
 
-#[cfg(test)]
-mod activation_bound_tests {
-    /// The activation pass switches to the finite fallback at the precise
-    /// solve's bounds, not past them (`activation_bounds`).
-    #[test]
-    fn activation_pass_stops_at_the_precise_bounds() {
-        assert_eq!(super::activation_bounds(), super::precise_bounds());
+/// A solve stopped at an explicit limit: the compile fails with its
+/// one-line error (it never continues in a cheaper analysis).
+fn fail_at_limit(error: Option<&str>) {
+    if let Some(e) = error {
+        eprintln!("error: {e}");
+        std::process::exit(1);
     }
 }
 
@@ -376,9 +354,9 @@ pub(crate) fn run(
         wl_order: None,
         // Past the wall budget the program gets no facts (sound).
         budget_secs: env_count("PERRY_FACTS_BUDGET_SECS").filter(|&s| s != 0),
-        max_work: Some(precise_bounds().0),
+        max_work: precise_bounds().0,
         profile: std::env::var("PERRY_FACTS_PROFILE").is_ok_and(|v| v == "1"),
-        max_pts: Some(precise_bounds().1),
+        max_pts: precise_bounds().1,
         export_sources,
         explain: std::env::var("PERRY_FACTS_EXPLAIN").is_ok_and(|v| v == "1")
             || perry_codegen::fallback_diag::enabled(),
@@ -416,6 +394,7 @@ pub(crate) fn run(
     // profile lines must agree).
     let check = std::env::var("PERRY_FACTS_ACTIVATION_CHECK").is_ok_and(|v| v == "1");
     let pf = perry_wpfacts::compute_with(&list, &cfg, activation.filter(|_| !check));
+    fail_at_limit(pf.bound_error.as_deref());
     // The blocker ledger (`PERRY_FACTS_LEDGER`) solved with the realm never
     // held: its facts never reach codegen; the compile stops here.
     if std::env::var_os("PERRY_FACTS_LEDGER").is_some_and(|v| !v.is_empty()) {
@@ -1161,6 +1140,11 @@ fn elision_for(
         out.primitive_elements
             .extend(mb.primitive_elements.iter().copied());
     }
+    // Typed-array element sites (wpfacts `ta_elements`, R-TA-SITE): empty
+    // with `PERRY_FACTS_TA_ELEMENTS=0`.
+    if perry_wpfacts::ta_elements_enabled() {
+        out.ta_elements.extend(mb.ta_elements.iter().copied());
+    }
     for (id, b) in &mb.locals {
         if let Some(o) = &b.indexed_owner {
             out.indexed_owners.insert(
@@ -1443,6 +1427,47 @@ pub(crate) fn trunc_locals(
     pf.bindings_for(&path.display().to_string())
         .map(|mb| mb.trunc_locals.iter().copied().collect())
         .unwrap_or_default()
+}
+
+/// Every import name the facts prove to be one `const` of another module is
+/// read as that module's global (`perry_hir::imported_globals`).
+pub(crate) fn link_imported_consts(
+    pf: &Option<Arc<perry_wpfacts::ProgramFacts>>,
+    modules: &mut std::collections::BTreeMap<PathBuf, perry_hir::Module>,
+) {
+    let Some(pf) = pf else { return };
+    if pf.stats.aborted || !elide_enabled() {
+        return;
+    }
+    let paths: Vec<PathBuf> = modules.keys().cloned().collect();
+    for path in paths {
+        let Some(mb) = pf.bindings_for(&path.display().to_string()) else {
+            continue;
+        };
+        let mut ids = std::collections::HashMap::new();
+        let mut globals = Vec::new();
+        for c in &mb.imported_consts {
+            let Some(from) = modules.get(Path::new(&c.module)) else {
+                continue;
+            };
+            let ty = from.init.iter().find_map(|s| match s {
+                perry_hir::Stmt::Let { id, ty, .. } if *id == c.origin => Some(ty),
+                _ => None,
+            });
+            let Some(ty) = ty else { continue };
+            ids.insert(c.local.clone(), c.id);
+            globals.push(perry_hir::imported_globals::ImportedGlobal {
+                id: c.id,
+                module: from.name.clone(),
+                origin: c.origin,
+                ty: perry_hir::imported_globals::portable_type(ty),
+            });
+        }
+        let module = modules.get_mut(&path).expect("path is a key");
+        if perry_hir::imported_globals::link_imports(module, &ids) > 0 {
+            module.imported_globals = globals;
+        }
+    }
 }
 
 /// MATHC1: the namespace pair offsets of module `path` whose generic call is
@@ -1801,8 +1826,8 @@ pub(crate) fn activation(
             .filter(|s| !s.is_empty()),
         profile: std::env::var("PERRY_FACTS_PROFILE").is_ok_and(|v| v == "1"),
         budget_secs: env_count("PERRY_FACTS_BUDGET_SECS").filter(|&s| s != 0),
-        max_work: Some(activation_bounds().0),
-        max_pts: Some(activation_bounds().1),
+        max_work: activation_bounds().0,
+        max_pts: activation_bounds().1,
         export_sources,
         dynamic_code_reach: dynamic_code_reach.clone(),
         data_url_import,
@@ -1819,7 +1844,9 @@ pub(crate) fn activation(
         .iter()
         .map(|(p, m)| (p.clone(), m.as_ref()))
         .collect();
-    Some(perry_wpfacts::activation(&list, &cfg))
+    let activation = perry_wpfacts::activation(&list, &cfg);
+    fail_at_limit(activation.bound_error());
+    Some(activation)
 }
 
 fn facts_inputs(

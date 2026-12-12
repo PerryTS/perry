@@ -348,6 +348,15 @@ pub(crate) fn hand_to_worker_base(value: f64) {
     }
 }
 
+/// An 'uncaughtException' listener threw `value`: Node does not report it to
+/// the listeners again; it prints it and exits with 7, without `exit`
+/// listeners. A worker's base trap takes it like any uncaught exception.
+pub(crate) fn exit_on_uncaught_listener_throw(value: f64) -> ! {
+    hand_to_worker_base(value);
+    print_uncaught(value);
+    crate::process::exit_without_exit_listeners(7)
+}
+
 /// End this thread's JS for an uncaught exception: a worker's base trap
 /// takes it, and anywhere else it is printed and the process exits with 1.
 pub(crate) fn exit_on_uncaught(value: f64) -> ! {
@@ -375,6 +384,12 @@ pub fn js_call_catching(f: impl FnOnce() -> f64) -> Result<f64, f64> {
 /// (with code 1, BEFORE the report, #9403 — verified against node 26.5.1
 /// with the two streams separated), then the report, then exit with the
 /// status the listeners may have rewritten via `process.exitCode`.
+///
+/// The process ends the way `process.exit()` and an unhandled rejection end
+/// it: no `atexit` handlers and no C++ static destructors. Those run while
+/// the program's other threads still run (audio, rendering, a VM's JIT
+/// threads on Android). An Android app logged a SIGSEGV after the report in
+/// 2 of 3 runs; that the handlers cause it is suspected, not confirmed.
 fn exit_uncaught(value: f64) -> ! {
     let status = crate::process::run_process_exit_sequence(Some(1));
     print_uncaught(value);
@@ -388,7 +403,19 @@ fn exit_uncaught(value: f64) -> ! {
             "uncaught exception off the agent's thread",
         );
     }
-    std::process::exit(status);
+    // `exit` flushed these on its way out: Rust's buffered stdout (a
+    // `process.stdout.write` tail with no newline) and C stdio (a native
+    // library's `printf`). Flush them here so only the handlers are skipped.
+    {
+        use std::io::Write;
+        let _ = crate::agent_state::stdio::stdout().flush();
+        let _ = crate::agent_state::stdio::stderr().flush();
+    }
+    #[cfg(unix)]
+    unsafe {
+        libc::fflush(std::ptr::null_mut());
+    }
+    crate::process::exit_after_current_thread_collection_teardown(status)
 }
 
 /// `PERRY_TRACE_THROW=1`: report every thrown value and the native call chain

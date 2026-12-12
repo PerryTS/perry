@@ -1569,7 +1569,12 @@ pub static PERRY_EMPTY_SHAPE_DIR: SharedEmpty<BandDir> = SharedEmpty(BandDir::em
 /// that one ~196 KB allocation moved the GC arena's pages relative to the
 /// page-class table window and cost +2.3% instructions (1.65 M vs 0.20 M
 /// registered-page misses in `classify_heap_generation`).
-pub(crate) struct ShapeSlab {
+///
+/// `GB` is the number of generation bits of the words it mints
+/// ([`crate::codegen_abi::WordSplit`]): this target's own by default, a
+/// narrower or wider split in tests, which can then exercise row reuse on a
+/// target whose own split has no generation.
+pub(crate) struct ShapeSlab<const GB: u32 = { crate::codegen_abi::LAYOUT_GEN_BITS }> {
     pages: Vec<Page>,
     dict_pages: Vec<Page>,
     /// The exotic-receiver band (`shapes::EXOTIC_SHAPE_ID_BASE`).
@@ -1590,6 +1595,14 @@ pub(crate) struct ShapeSlab {
     chunk_end: u32,
     /// Present records.
     len: usize,
+    /// Dynamic rows this slab freed, each packed as its next generation above
+    /// its row bits (the row field of the word it will mint): the next
+    /// publication takes the newest first, so a row is reused before a fresh
+    /// one is claimed. Only this slab's own chunks ever appear here, which
+    /// keeps `(row, generation)` unique across agents. A row whose
+    /// generations are spent never enters (so with no generation bits,
+    /// nothing does).
+    free_rows: Vec<u32>,
     /// This is the agent's slab (the runtime state's shape table), so it
     /// publishes its directories into [`AGENT_SHAPE_DIR`]. A slab a test
     /// builds on its own does not.
@@ -1598,7 +1611,7 @@ pub(crate) struct ShapeSlab {
     pub(super) protos: super::shapes_prototype::ProtoWords,
 }
 
-impl Drop for ShapeSlab {
+impl<const GB: u32> Drop for ShapeSlab<GB> {
     fn drop(&mut self) {
         if self.agent {
             for band in &AGENT_SHAPE_DIR[..3] {
@@ -2062,6 +2075,7 @@ mod special;
 
 #[path = "shapes_store_symbol_presence.rs"]
 mod symbol_presence;
+use symbol_presence::ListFacts;
 
 #[path = "shapes_store/transitions.rs"]
 mod transitions;
@@ -2099,7 +2113,8 @@ impl ChunkAllocator {
         }
     }
 
-    /// Claim a chunk; returns its first row. `capacity` is the Region's rows.
+    /// Claim a chunk; returns its first row. `capacity` is the rows the
+    /// caller can name: its Region's, and those a word can encode.
     pub(super) fn claim(&self, capacity: usize) -> Result<u32, PublishError> {
         use std::sync::atomic::Ordering::Relaxed;
         let fresh = self.next.try_update(Relaxed, Relaxed, |k| {
@@ -2112,9 +2127,9 @@ impl ChunkAllocator {
         // word, so a reused chunk would give a dead agent's word to a new
         // shape and a stale (word, slot) proof could answer for it: a wrong
         // answer is worse than the clean fatal error raised when fresh chunk
-        // space is exhausted. Freed chunks stay on the list for bookkeeping;
-        // sound reuse (a memo epoch or a proof that no memo names the chunk)
-        // is later work.
+        // space is exhausted. Freed chunks stay on the list for bookkeeping.
+        // (Rows are reused only inside the slab that owns their chunk, at a
+        // new generation: see `ShapeSlab::free_rows`.)
         match fresh {
             Ok(k) => Ok(DYNAMIC_BASE_ROWS + k * DYNAMIC_CHUNK_ROWS),
             Err(_) => Err(PublishError::Capacity),

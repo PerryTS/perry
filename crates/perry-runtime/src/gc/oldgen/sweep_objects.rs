@@ -16,6 +16,9 @@ pub(super) struct ArenaSweepObjectsState {
     old_page_tally: crate::arena::OldPageSweepTally,
     block_snapshots: Vec<crate::arena::ArenaBlockSnapshot>,
     block_has_live: Vec<bool>,
+    /// R-SNAPSHOT-INDEX: the region bases of `block_snapshots`, taken with
+    /// it. Every consumer of `block_has_live` names a block by them.
+    bases: crate::arena::ArenaIndexBases,
     resettable_general_n: usize,
     old_block_start: usize,
     do_age_bump: bool,
@@ -84,6 +87,7 @@ impl ArenaSweepObjectsState {
     ) -> Self {
         let n_blocks = crate::arena::arena_block_count();
         let block_snapshots = crate::arena::arena_block_snapshots();
+        let bases = crate::arena::arena_index_bases();
         crate::arena::old_pages_reset_sweep_accounting();
         // #11842: no hole may be handed out while this walk runs; the walk's
         // end lists them again (`push_live_block_holes`).
@@ -98,8 +102,9 @@ impl ArenaSweepObjectsState {
             old_page_tally: Default::default(),
             block_snapshots,
             block_has_live: vec![false; n_blocks],
-            resettable_general_n: crate::arena::general_block_count(),
-            old_block_start: crate::arena::longlived_end(),
+            bases,
+            resettable_general_n: bases.survivor0,
+            old_block_start: bases.old,
             do_age_bump,
             reclaim_dead_old_blocks,
             minor_sweep,
@@ -281,11 +286,11 @@ impl ArenaSweepObjectsState {
     /// tree to find no hole.
     pub(super) fn push_live_block_holes(&mut self) {
         if self.reclaim_dead_old_blocks {
-            let old_block_start = self.old_block_start;
+            let old_block_start = self.index_bases().old;
             let block_has_live = &self.block_has_live;
             let hole_free = &self.hole_free;
             let mut skipped = 0u64;
-            super::old_free_rebuild_from_old_blocks(|block_idx| {
+            super::old_free_rebuild_from_old_blocks(old_block_start, |block_idx| {
                 if block_idx < old_block_start
                     || !block_has_live.get(block_idx).copied().unwrap_or(false)
                 {
@@ -534,6 +539,20 @@ impl ArenaSweepObjectsState {
 
     pub(super) fn block_snapshots(&self) -> &[crate::arena::ArenaBlockSnapshot] {
         &self.block_snapshots
+    }
+
+    /// R-SNAPSHOT-INDEX: the bases `block_has_live` and `block_snapshots`
+    /// are indexed by, for the hole rebuild and the block cleanup after the
+    /// walk. Never the current ones: a budgeted sweep's windows grow the
+    /// arenas before the old one.
+    pub(super) fn index_bases(&self) -> crate::arena::ArenaIndexBases {
+        #[cfg(test)]
+        if super::dead_blocks::sabotage::get() & super::dead_blocks::sabotage::CURRENT_INDEX_BASES
+            != 0
+        {
+            return crate::arena::arena_index_bases();
+        }
+        self.bases
     }
 
     pub(super) fn maybe_print_diag(&self) {

@@ -238,7 +238,8 @@ pub(crate) fn function_source_for_closure(closure: usize) -> String {
             return crate::builtins::function_source_for_func_ptr(func_ptr);
         }
         if let Some(info) = crate::closure::closure_info(closure_ptr) {
-            return crate::builtins::function_source_for_info_or_native(info);
+            // SAFETY: a closure cell with a validated info.
+            return unsafe { crate::builtins::function_source_for_closure_info(closure_ptr, info) };
         }
         crate::builtins::function_source_for_func_ptr(0)
     })

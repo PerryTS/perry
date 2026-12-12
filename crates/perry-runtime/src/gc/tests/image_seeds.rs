@@ -20,6 +20,9 @@ struct ListCell {
     gc: GcHeader,
     arr: ArrayHeader,
     slots: [u64; 2],
+    /// Room past the cell's own slots, for the sabotage twin only (the header's
+    /// size and the array's capacity do not cover it).
+    spare: u64,
 }
 
 const LIST_CELL: u32 = (GC_HEADER_SIZE + std::mem::size_of::<ArrayHeader>() + 16) as u32;
@@ -43,6 +46,7 @@ const fn list_cell() -> ListCell {
         // Written by `image_list` (a Rust initializer cannot tag an address);
         // codegen emits the tagged words at link time.
         slots: [0, 0],
+        spare: 0,
     }
 }
 
@@ -321,4 +325,121 @@ fn reserved_seeds_link_without_growing_the_tables() {
         "the exact-facts map did not grow"
     );
     assert_eq!(seed.record_keys(), list as u64);
+}
+
+/// R-SEED-IMAGE write audit: the bytes of the image list cell (header, array
+/// header, slots). Every later write must copy out to the heap, so these never
+/// change; the collector's remembered set covers a heap edge only if one is
+/// ever stored, and none is.
+fn cell_bytes() -> Vec<u8> {
+    unsafe {
+        let cell = std::ptr::addr_of!(LIST).cast::<u8>();
+        std::slice::from_raw_parts(cell, std::mem::size_of::<ListCell>()).to_vec()
+    }
+}
+
+fn assert_cell_untouched(before: &[u8], what: &str) {
+    assert!(cell_bytes() == before, "the image list cell changed: {what}");
+}
+
+/// The seeded `{value, done}` parent as the trie names it.
+unsafe fn seeded_parent(list: *mut ArrayHeader) -> crate::object::canonical_keys::CanonicalKeys {
+    let names: [&[u8]; 2] = [b"value", b"done"];
+    let arr = crate::object::alloc::build_keys_source_array(std::ptr::null_mut(), 0, &names);
+    crate::gc::layout_init_all_pointer_slots(arr as *mut u8);
+    let parent = crate::object::canonical_keys::canonicalize(
+        &crate::object::canonical_keys::SharedLayout::shape_cache_entry(),
+        arr,
+        2,
+    );
+    assert_eq!(parent.as_ptr(), list, "the seeded list is the trie's list");
+    parent
+}
+
+/// Extend the seeded list with run-time keys (a heap string, a Symbol, an
+/// attributed accessor-like entry), remove a key and redefine attributes: each
+/// answer is a heap list, the image cell never changes, and the collections
+/// in between leave the cell and the seeded record alone.
+unsafe fn mutate_the_seeded_list(
+    list: *mut ArrayHeader,
+    parent: crate::object::canonical_keys::CanonicalKeys,
+    before: &[u8],
+) {
+    use crate::object::canonical_keys::{self as ck, Appended};
+    let proof = ck::SharedLayout::shape_cache_entry();
+    let heap_key = crate::string::js_string_from_bytes(b"runtimeKey".as_ptr(), 10);
+    let symbol = crate::JSValue::from_bits(crate::symbol::js_symbol_new_empty().to_bits());
+    let mut children = Vec::new();
+    children.push(ck::extend_key(&proof, parent, heap_key));
+    assert_cell_untouched(before, "a heap string key was appended");
+    children.push(ck::extend_slot(&proof, parent, Appended::Slot(symbol), 0));
+    assert_cell_untouched(before, "a Symbol key was appended");
+    children.push(ck::extend_key_with_entry(&proof, parent, heap_key, 1));
+    assert_cell_untouched(before, "a key with a non-default attribute entry was appended");
+    gc_collect_minor();
+    gc_collect_full_mark_sweep_with_trigger(trigger());
+    gc_collect_minor();
+    assert_cell_untouched(before, "a minor and a full collection ran");
+    let view = parent.view();
+    children.push(ck::rebuild_removing(&proof, view, 0));
+    children.push(ck::rebuild_with_entries(&proof, view, 0, |_, _, entry| entry | 1));
+    assert_cell_untouched(before, "a key was removed and attributes redefined");
+    for child in &children {
+        assert_ne!(child.as_ptr(), list, "a write answered the image cell itself");
+        assert!(
+            !crate::value::addr_class::realm::is_image_object(child.as_ptr() as usize),
+            "a run-time list lives on the heap"
+        );
+    }
+    gc_collect_full_mark_sweep_with_trigger(trigger());
+    gc_collect_minor();
+    assert_cell_untouched(before, "a second minor and full collection ran");
+    assert_eq!(seeded_parent(list).as_ptr(), list, "the seed's list is still the cell");
+}
+
+#[test]
+fn run_time_keys_extend_a_seeded_list_by_copy_and_never_write_the_image_cell() {
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    let list = image_list([0, 1]);
+    let mut seed = Seed::new(0x305, b"value\0done\0");
+    static_shapes::install_image_seed(&seed.row(Some(keys()), list));
+    let before = cell_bytes();
+    unsafe { mutate_the_seeded_list(list, seeded_parent(list), &before) };
+    assert_eq!(seed.record_keys(), list as u64);
+}
+
+/// Sabotage twin: the same run, but the cell is given room past its keys (as
+/// if codegen emitted spare capacity), so the trie's tip append writes the new
+/// key INTO the image cell. The audit above must see it.
+#[test]
+#[should_panic(expected = "the image list cell changed")]
+fn sabotage_a_seeded_list_with_spare_room_is_written_in_place_and_the_audit_goes_red() {
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    let list = image_list([0, 1]);
+    let mut seed = Seed::new(0x306, b"value\0done\0");
+    static_shapes::install_image_seed(&seed.row(Some(keys()), list));
+    struct Restore(*mut ArrayHeader);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            unsafe {
+                (*self.0).length = 2;
+                (*self.0).capacity = 2;
+                (*std::ptr::addr_of_mut!(LIST)).spare = 0;
+            }
+        }
+    }
+    let _restore = Restore(list);
+    let before = cell_bytes();
+    let parent = unsafe { seeded_parent(list) };
+    unsafe { (*list).capacity = 3 };
+    let before = {
+        let mut b = before;
+        // The capacity word is the sabotage itself, not a write the audit hunts.
+        let at = GC_HEADER_SIZE + std::mem::offset_of!(ArrayHeader, capacity);
+        b[at..at + 4].copy_from_slice(&3u32.to_ne_bytes());
+        b
+    };
+    unsafe { mutate_the_seeded_list(list, parent, &before) };
 }

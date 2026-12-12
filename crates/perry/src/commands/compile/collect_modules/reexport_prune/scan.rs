@@ -50,7 +50,7 @@ impl Scanner {
         ctx.resolve_inputs.insert(canonical.clone());
         let mut result = Summary::default();
         let parsed = std::fs::read_to_string(path).ok().and_then(|source| {
-            if super::super::super::cjs_wrap::is_commonjs(&source) {
+            if super::super::super::cjs_wrap::is_commonjs_file(&source, path) {
                 return None;
             }
             perry_parser::parse_typescript(&source, &path.to_string_lossy()).ok()

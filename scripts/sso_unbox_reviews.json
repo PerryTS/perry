@@ -245,7 +245,7 @@
       "path": "crates/perry-runtime/src/layout_slot.rs",
       "function": "js_object_rest_get",
       "body_sha256": "e58d8efc89ba36cd1795475d64311735f31e35dcbdccfaf385f01ecc2d390975",
-      "claim": "Reviewed 2026-11-15 (introduced by 7ac81a80bf, #14436): the only caller is codegen's complete_get in perry-codegen/src/expr/rest_fields.rs, whose key operand is key_box: a load from the property's string-literal handle global. Literals are always heap strings, so the masked key is a heap header. Re-reviewed 2026-11-24: site_slot lost its offset-0 gate; complete_get and key_box are unchanged.",
+      "claim": "Reviewed 2026-11-15 (introduced by 7ac81a80bf, #14436): the only caller is codegen's complete_get in perry-codegen/src/expr/rest_fields.rs, whose key operand is key_box: a load from the property's string-literal handle global. Literals are always heap strings, so the masked key is a heap header. Re-reviewed 2026-11-24: site_slot lost its offset-0 gate; complete_get and key_box are unchanged. Re-reviewed 2026-12-10: the lanes of an imported literal class are read from ProgramLayouts::literal_keys; complete_get and key_box are unchanged.",
       "rule": "mask-cast",
       "support_files": [
         "crates/perry-codegen/src/expr/rest_fields.rs"
@@ -432,7 +432,7 @@
     {
       "path": "crates/perry-runtime/src/object/key_add_edge.rs",
       "function": "stamp",
-      "body_sha256": "4b4ea8166f214e6dcc27b9571c98db77a2310eba6d4608e16fa08cd49898c125",
+      "body_sha256": "c1222e16bb526ac46e870b28d238e204a1b0e0dee09f572916261118c9393fc5",
       "claim": "Reviewed 2026-12-02 (introduced by 81da24ee08): stamp's one caller is step in key_add_edge.rs, whose one caller is probe_add in layout_probe/write.rs, which returns ADD_DECLINED for every key not tagged exactly STRING_TAG before it reaches step; step also requires the key to equal the target record's stored atom.",
       "rule": "mask-cast",
       "support_files": [
@@ -469,10 +469,10 @@
     "crates/perry-runtime/src/object/property_ops/put_value.rs": "0e60aa3bf7aa2ba0d3a9e88c4651474a37beea83e476724191c2612b5c5890fe",
     "crates/perry-runtime/src/array/join.rs": "2d72374fd2442b1a24f9624b37018dc4b01ab527ce02c87ac82b6c2ab3cc277d",
     "crates/perry-runtime/src/dgram/listeners.rs": "8e447c1cbf5278a055f8770b5415db63d937ff7b4a70705d65253240f071d7dd",
-    "crates/perry-codegen/src/expr/rest_fields.rs": "2ffc83d22e72c424584be9dea2293eb28705234f88e477e6f0a4e48d2404a789",
+    "crates/perry-codegen/src/expr/rest_fields.rs": "92065e113b8835c2b9cc606e2fb48ad9ffea6075d2eb7ddbc61aaacda599b173",
     "crates/perry-runtime/src/object/layout_probe/computed.rs": "9f2e015cd5f42da5715b70bcb2408a984da577f489ee9eb2e7dc3a236e64e639",
     "crates/perry-runtime/src/object/property_key.rs": "2e3f26154c1475d2edb973978fecf308b240b4dafbc9abb32652a1ac26ff7e1e",
-    "crates/perry-runtime/src/object/key_add_edge.rs": "6296fba2605300c33099427d0e6b1939808886568bb1f2a457191f4a9d2421db",
+    "crates/perry-runtime/src/object/key_add_edge.rs": "5caf0d4dfb296c746ad5e9d1b6cf22e12c532c5a7239c73f0a018802d1d8842b",
     "crates/perry-runtime/src/object/layout_probe.rs": "394b44b72e13a3b991211652f678efbfcedf9a3c0c721fe7cf4e8bca5a6d4b9f",
     "crates/perry-runtime/src/object/layout_probe/write.rs": "6aac6a212e7f5be8f7003bc1457cabe1c6383eb2ff3d130ba34410e1aef07d04",
     "crates/perry-runtime/src/object/global_this/host_string_intrinsics.rs": "a67b5a298814ef331adea438044aafebf594389e7540877c285b16e162f77c8e"

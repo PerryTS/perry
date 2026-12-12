@@ -241,7 +241,7 @@ pub(crate) unsafe fn step(
     let Some(slot_bits) = lane_bits((*t).rep, slot, bits) else {
         return false;
     };
-    stamp(obj, LayoutWord(e.target), e.flags, key_bits, (*t).keys);
+    stamp(obj, LayoutWord(e.target), e.flags, key_bits, t);
     let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
     let _ = crate::gc::runtime_store_jsvalue_slot_layout_deferred(
         obj as usize,
@@ -273,7 +273,13 @@ fn lane_bits(rep: u64, slot: u32, bits: u64) -> Option<u64> {
 /// The key add's stamp of `target` on `obj` (the funnel's `KeyAdd`
 /// publication, less what the module doc proves decided).
 #[inline(always)]
-unsafe fn stamp(obj: *mut ObjectHeader, target: LayoutWord, flags: u32, key_bits: u64, keys: u64) {
+unsafe fn stamp(
+    obj: *mut ObjectHeader,
+    target: LayoutWord,
+    flags: u32,
+    key_bits: u64,
+    t: *const ShapeRecord,
+) {
     let previous = (*obj).parent_class_id;
     let any_member = (*obj).class_id == 0
         || (*obj).class_id >= crate::object::class_registry::SYNTHETIC_CLASS_ID_BASE;
@@ -293,8 +299,14 @@ unsafe fn stamp(obj: *mut ObjectHeader, target: LayoutWord, flags: u32, key_bits
         )
     }
     .0;
+    // As the funnel's stamp: during an incremental full's mark, log the
+    // target's keys slot so this cycle shades the keys array a receiver
+    // traced before this stamp now names (the table holds it only weakly).
+    if crate::gc::satb_marking() {
+        crate::gc::satb_pre_store(std::ptr::addr_of!((*t).keys));
+    }
     if !crate::arena::pointer_in_nursery(obj as usize) {
-        note_old_carrier(target, keys);
+        note_old_carrier(target, (*t).keys);
     }
     crate::object::shapes::store_kind::check_store_facts(obj);
 }

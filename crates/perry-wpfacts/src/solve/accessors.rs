@@ -188,7 +188,8 @@ impl Model {
                 ));
                 self.cons(src, Cons::TopSink { reason });
                 let v = self.node_l("realm-setter-undeclared");
-                self.add_top(v, |_| {
+                let bound = crate::family_reach::tok_bound(self, holder);
+                self.add_top_bounded(v, bound, |_| {
                     format!("store through realm accessor {what}: setter effects undeclared")
                 });
                 let n = self.node_l("realm-setter-this");
@@ -639,6 +640,54 @@ impl Model {
         }
     }
 
+    /// The walks that reached `holder` (`visits`) under a key that may name
+    /// accessor key `key`.
+    fn visits_of_key(&self, holder: Tok, key: Atom) -> Vec<(Tok, Key, ChainAct)> {
+        let k = Key::Named(key);
+        let wildcard = self.atoms[key as usize] == crate::STAR_KEY;
+        self.visits
+            .get(&holder)
+            .map(|v| {
+                v.iter()
+                    .copied()
+                    .filter(|&(_, kk, _)| {
+                        wildcard || kk == k || (kk.is_any() && self.shape_admits(holder, kk, key))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Accessor `f` joined (holder, `key`): each descriptor query among
+    /// `visits` (those of the holder, `visits_of_key`) that asks for its
+    /// half and may name `key` holds it, as `accessor_functions` gives it
+    /// to the queries that reach the holder later. A query reaches each
+    /// holder once (`lookup_holder`): this is how it sees what the holder
+    /// gains after.
+    fn lookups_get(&mut self, visits: &[(Tok, Key, ChainAct)], key: Atom, f: Tok, setter: bool) {
+        let wildcard = self.atoms[key as usize] == crate::STAR_KEY;
+        for &(_, query, act) in visits {
+            if let ChainAct::Lookup {
+                dst,
+                setter: wanted,
+            } = act
+            {
+                if wanted == setter && (wildcard || self.key_may_name(query, key)) {
+                    self.add_tok(dst, f);
+                }
+            }
+        }
+    }
+
+    /// A class body (or a stand-in) declares accessor `f` on `holder`
+    /// under `key` during generation: the descriptor queries that already
+    /// reached the holder hold it (`lookups_get`), as for one the solve
+    /// installs (`accessor_installed`).
+    pub(crate) fn declared_accessor(&mut self, holder: Tok, key: Atom, f: Tok, setter: bool) {
+        let visits = self.visits_of_key(holder, key);
+        self.lookups_get(&visits, key, f, setter);
+    }
+
     /// Accessor `f` was installed on (holder, key) while solving. With
     /// `replay`, lookups that reached the holder before it had a group for
     /// this key run it now; later ones find it through the group.
@@ -652,29 +701,8 @@ impl Model {
     ) {
         let k = Key::Named(key);
         let wildcard = self.atoms[key as usize] == crate::STAR_KEY;
-        let visits: Vec<_> = self
-            .visits
-            .get(&holder)
-            .map(|v| {
-                v.iter()
-                    .copied()
-                    .filter(|&(_, kk, _)| {
-                        wildcard || kk == k || (kk.is_any() && self.shape_admits(holder, kk, key))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        for &(_, query, act) in &visits {
-            if let ChainAct::Lookup {
-                dst,
-                setter: wanted,
-            } = act
-            {
-                if wanted == setter && (wildcard || self.key_may_name(query, key)) {
-                    self.add_tok(dst, f);
-                }
-            }
-        }
+        let visits = self.visits_of_key(holder, key);
+        self.lookups_get(&visits, key, f, setter);
         let visits: Vec<_> = visits
             .into_iter()
             .filter(|&(_, _, act)| !matches!(act, ChainAct::Lookup { .. }))

@@ -1,0 +1,831 @@
+//! R-LOOP-NOPOLL-CLONE: a loop copy whose emitted blocks hold no call has no
+//! back-edge GC poll.
+//!
+//! Every `for` (counted loops, and the for-of array record, which is a `for`
+//! whose condition is `arrayRecordForBound`) reaches this wrapper once its
+//! init has run. An admitted loop is lowered twice:
+//!
+//! ```text
+//! entry:          br nopoll.fast           (or nopoll.generic, see below)
+//! nopoll.generic: today's lowering of the loop, every tier, every poll;
+//!                 entered at its condition with all loop state in locals
+//! nopoll.fast:    the same loop again, inside a call-free-clone scope, so
+//!                 `emit_gc_loop_safepoint` emits nothing
+//! ```
+//!
+//! The proof is the EMITTED fast copy, not the HIR. After lowering it, every
+//! block of the copy that holds a call (any call or invoke other than an
+//! `llvm.*` intrinsic or inline asm) is CUT: each edge into it from a
+//! call-free block of the copy is redirected to `nopoll.generic`, and the cut
+//! block is left unreachable. The reachable fast copy therefore holds no call
+//! by construction: it cannot allocate, collect, run JavaScript, or grow,
+//! forward or detach a receiver. Its cold arms (an out-of-bounds typed read,
+//! a record read miss, a property-get miss, a slow compare, the region
+//! G-body, ...) are exactly the cut blocks; they leave the copy and the
+//! generic copy runs the rest of the loop with its polls.
+//!
+//! # GC
+//!
+//! The loop poll drains this thread's own deferred collection
+//! (`GC_SAFEPOINT_PENDING` is per thread; `PERRY_GC_POLL_ARMED` is only a
+//! process-wide superset of it, `perry-runtime/src/gc/poll_arm.rs`). Every
+//! writer of that flag is inside a call, and the fast copy makes none, so it
+//! cannot arm a collection, and a deferral already pending at loop entry waits
+//! exactly as it does for every call-free loop (`loop_may_allocate`): no trip
+//! bound is needed. A sliced full collection moves objects only inside a step,
+//! which also needs a call. The worker interrupt poll
+//! (`inprocess/loop_interrupt.rs`) is placed by LLVM after optimization at
+//! every final back-edge and is not affected. Typed arrays over a growable
+//! SharedArrayBuffer are views: the typed-element arm sends them to its
+//! runtime exit (a call), so they are always cut.
+//!
+//! With neither a call nor the poll's volatile load in the copy, the
+//! per-element receiver work (array head, forwarded bit, length; typed-array
+//! length, owner flag, data pointer) has no clobber in the loop and is
+//! hoisted by LLVM.
+//!
+//! # Replay
+//!
+//! A cut taken mid-iteration re-runs that iteration from the generic copy's
+//! condition. [`admit`] accepts only loops where that is unobservable: the
+//! condition only reads; the body only reads, writes its own locals and
+//! transfers control until at most one write of an outer local, after which
+//! nothing else is evaluated; and when the body can write, the update is the
+//! counter's increment and the counter provably holds a Number (so every cut
+//! in the update's lowering needs a non-Number counter and is dead).
+
+use std::collections::{HashMap, HashSet};
+
+use anyhow::Result;
+use perry_hir::{BinaryOp, CompareOp, Expr, Stmt};
+
+use crate::expr::FnCtx;
+use crate::inst::LlInst;
+
+type LowerRest =
+    fn(&mut FnCtx<'_>, Option<&Stmt>, Option<&Expr>, Option<&Expr>, &[Stmt]) -> Result<()>;
+
+/// `PERRY_LOOP_NOPOLL=0` lowers every loop once (A/B arm).
+fn enabled() -> bool {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_LOOP_NOPOLL").ok().as_deref(),
+            Some("0") | Some("off") | Some("false")
+        )
+    })
+}
+
+fn diag() -> bool {
+    std::env::var("PERRY_LOOP_NOPOLL_DIAG").as_deref() == Ok("1")
+}
+
+/// Lower the loop after its init: once, or as a generic copy plus a
+/// call-free fast copy.
+pub(super) fn lower(
+    ctx: &mut FnCtx<'_>,
+    init: Option<&Stmt>,
+    condition: Option<&Expr>,
+    update: Option<&Expr>,
+    body: &[Stmt],
+    rest: LowerRest,
+) -> Result<()> {
+    if !enabled()
+        || ctx.nopoll_clone_depth > 0
+        || !ctx.pending_labels.is_empty()
+        || ctx.block().is_terminated()
+        || !admit(init, condition, update, body)
+    {
+        return rest(ctx, init, condition, update, body);
+    }
+    let entry = ctx.current_block;
+    let generic = ctx.new_block("nopoll.generic");
+    let fast = ctx.new_block("nopoll.fast");
+    let join = ctx.new_block("nopoll.join");
+    let generic_l = ctx.block_label(generic);
+    let fast_l = ctx.block_label(fast);
+    let join_l = ctx.block_label(join);
+
+    // The generic copy first: whether it polls decides whether a fast copy
+    // has anything to remove. Its region words are recorded for the fast
+    // copy (R-NOPOLL-IC); the enclosing split's keep theirs and gain these.
+    let outer_sites = std::mem::take(&mut ctx.nopoll_region_sites);
+    ctx.current_block = generic;
+    let g_start = ctx.func.num_blocks();
+    let tier_loops = ctx.call_free_tier_loops;
+    rest(ctx, init, condition, update, body)?;
+    // A call-free clone tier already took this loop: its fast clone holds no
+    // poll and its slow clone is the only one that polls. A second copy would
+    // duplicate the clone and its guards for nothing.
+    let tier_took = ctx.call_free_tier_loops != tier_loops;
+    if !ctx.block().is_terminated() {
+        ctx.block().br(&join_l);
+    }
+    let g_end = ctx.func.num_blocks();
+    let polls = std::iter::once(generic)
+        .chain(g_start..g_end)
+        .any(|b| block_polls(&ctx.func.blocks()[b]));
+
+    let mut entered = false;
+    if tier_took && diag() {
+        eprintln!(
+            "[perry nopoll] {} fast copy skipped: clone tier",
+            ctx.func.name
+        );
+    }
+    let live = if polls && !tier_took {
+        healed_receivers(ctx, init, condition, update, body)
+    } else {
+        Vec::new()
+    };
+    if polls && !tier_took {
+        ctx.current_block = fast;
+        let f_start = ctx.func.num_blocks();
+        ctx.nopoll_clone_depth += 1;
+        let hoisted = hoist_typed(ctx, condition, update, body, &generic_l);
+        let saved = std::mem::replace(&mut ctx.nopoll_typed, hoisted.unwrap_or_default());
+        let saved_live = std::mem::replace(&mut ctx.nopoll_live, live.iter().copied().collect());
+        let r = rest(ctx, init, condition, update, body);
+        ctx.nopoll_typed = saved;
+        ctx.nopoll_live = saved_live;
+        ctx.nopoll_clone_depth -= 1;
+        r?;
+        if !ctx.block().is_terminated() {
+            ctx.block().br(&join_l);
+        }
+        let f_end = ctx.func.num_blocks();
+        let outcome = cut(ctx, entry, fast, f_start, f_end, &generic_l);
+        entered = outcome.is_ok();
+        if diag() {
+            eprintln!(
+                "[perry nopoll] {} fast copy {} ({} blocks)",
+                ctx.func.name,
+                match outcome {
+                    Ok(()) => "entered".to_string(),
+                    Err(why) => format!("discarded: {why}"),
+                },
+                f_end - f_start + 1
+            );
+        }
+    }
+    if !entered {
+        ctx.current_block = fast;
+        if !ctx.block().is_terminated() {
+            ctx.block().unreachable();
+        }
+    }
+    let mine = std::mem::replace(&mut ctx.nopoll_region_sites, outer_sites);
+    for (sig, sites) in mine {
+        ctx.nopoll_region_sites.entry(sig).or_insert(sites);
+    }
+    ctx.current_block = entry;
+    if entered {
+        // R-NOPOLL-HEAL: the copy's array bindings are healed and tested
+        // live before the split; the copy reads them from their slots.
+        for &id in &live {
+            crate::expr::heal_holder::heal_at_entry(ctx, id, &generic_l)?;
+        }
+    }
+    ctx.block().br(if entered { &fast_l } else { &generic_l });
+    ctx.current_block = join;
+    Ok(())
+}
+
+/// The copy's preheader hoist: every typed receiver `id[..]` the copy reads,
+/// whose binding the loop never writes, is admitted ONCE here (owner brand of
+/// its one selected kind, else the whole loop runs generic: nothing has run
+/// yet) and its length and element base are loaded once. The copy holds no
+/// call, so nothing can move, grow, detach or rebind the receiver while it
+/// runs; views (a growable SharedArrayBuffer's included) fail the brand.
+fn hoist_typed(
+    ctx: &mut FnCtx<'_>,
+    condition: Option<&Expr>,
+    update: Option<&Expr>,
+    body: &[Stmt],
+    generic: &str,
+) -> Result<HashMap<u32, crate::expr::typed_element::HoistedOwner>> {
+    let mut kinds: std::collections::BTreeMap<u32, Option<u8>> = Default::default();
+    let mut lets = HashSet::new();
+    collect_lets(body, &mut lets);
+    {
+        let mut visit = |e: &Expr| typed_reads(ctx, e, &mut kinds);
+        condition.into_iter().chain(update).for_each(&mut visit);
+        stmt_exprs(body, &mut visit);
+    }
+    let mut out = HashMap::new();
+    for (id, kind) in kinds {
+        let Some(kind) = kind else { continue };
+        if lets.contains(&id)
+            || !ctx.locals.contains_key(&id)
+            || ctx.boxed_vars.contains(&id)
+            || writes_local(body, id)
+            || condition.into_iter().chain(update).any(|e| expr_writes(e, id))
+        {
+            continue;
+        }
+        let boxed = crate::expr::lower_expr(ctx, &Expr::LocalGet(id))?;
+        let owner = crate::expr::typed_element::emit_hoisted_owner(ctx, &boxed, kind, generic);
+        out.insert(id, owner);
+    }
+    Ok(out)
+}
+
+/// R-NOPOLL-HEAL: the bindings the copy reads that the split heals and tests
+/// live (`heal_holder::entry_healable`), the loop writing none of them (init
+/// included) and the body declaring none.
+fn healed_receivers(
+    ctx: &FnCtx<'_>,
+    init: Option<&Stmt>,
+    condition: Option<&Expr>,
+    update: Option<&Expr>,
+    body: &[Stmt],
+) -> Vec<u32> {
+    let mut ids = std::collections::BTreeSet::new();
+    {
+        let mut visit = |e: &Expr| local_reads(e, &mut ids);
+        condition.into_iter().chain(update).for_each(&mut visit);
+        stmt_exprs(body, &mut visit);
+    }
+    let mut lets = HashSet::new();
+    collect_lets(body, &mut lets);
+    if let Some(init) = init {
+        collect_lets(std::slice::from_ref(init), &mut lets);
+    }
+    ids.into_iter()
+        .filter(|&id| {
+            !lets.contains(&id)
+                && !writes_local(body, id)
+                && !init.is_some_and(|s| writes_local(std::slice::from_ref(s), id))
+                && !condition.into_iter().chain(update).any(|e| expr_writes(e, id))
+                && crate::expr::heal_holder::entry_healable(ctx, id)
+        })
+        .collect()
+}
+
+fn local_reads(e: &Expr, out: &mut std::collections::BTreeSet<u32>) {
+    if let Expr::LocalGet(id) = e {
+        out.insert(*id);
+    }
+    perry_hir::walker::walk_expr_children(e, &mut |c: &Expr| local_reads(c, out));
+}
+
+/// `id[..]` reads with the typed-element kind each selects; `None` once two
+/// sites of one binding disagree.
+fn typed_reads(ctx: &FnCtx<'_>, e: &Expr, kinds: &mut std::collections::BTreeMap<u32, Option<u8>>) {
+    if let Expr::IndexGet {
+        object,
+        element_offset,
+        ..
+    } = e
+    {
+        if let Expr::LocalGet(id) = object.as_ref() {
+            let kind = crate::expr::typed_element::binding_kind(ctx, *id, *element_offset);
+            let entry = kinds.entry(*id).or_insert(kind);
+            if *entry != kind {
+                *entry = None;
+            }
+        }
+    }
+    perry_hir::walker::walk_expr_children(e, &mut |c: &Expr| typed_reads(ctx, c, kinds));
+}
+
+/// Every expression of an admitted body (`Walk` refuses other statements).
+fn stmt_exprs(stmts: &[Stmt], f: &mut dyn FnMut(&Expr)) {
+    for s in stmts {
+        match s {
+            Stmt::Expr(e) | Stmt::Throw(e) | Stmt::Return(Some(e), _) => f(e),
+            Stmt::Let { init: Some(e), .. } => f(e),
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                f(condition);
+                stmt_exprs(then_branch, f);
+                if let Some(b) = else_branch {
+                    stmt_exprs(b, f);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn block_polls(block: &crate::block::LlBlock) -> bool {
+    block.insts().iter().any(|inst| match inst {
+        LlInst::Call { callee, .. } => callee == "js_gc_loop_safepoint",
+        LlInst::Raw(s) => s.contains("@js_gc_loop_safepoint("),
+        _ => false,
+    })
+}
+
+/// Any call the copy could make: the rule every call-free clone scan uses
+/// (`LlInst::is_gc_unsafe_call`: not an `llvm.*` intrinsic, not inline asm,
+/// not the `js_shadow_slot_set` TLS store that `precise_roots` rewrites into a
+/// plain root-slot store), plus raw invokes. Two more callees cannot
+/// allocate, collect or run JavaScript and are not calls in the final code:
+/// `js_shadow_slot_bind`, which `precise_roots` also lowers to a root-slot
+/// store, and `perry_array_index_normalize_i32`, the module's own
+/// `memory(none)` index helper (`expr/index_key.rs`) that LLVM inlines.
+fn inst_is_call(inst: &LlInst) -> bool {
+    const NOT_CALLS: [&str; 2] = ["js_shadow_slot_bind", "perry_array_index_normalize_i32"];
+    let exempt = match inst {
+        LlInst::Call { callee, .. } => NOT_CALLS.contains(&callee.as_str()),
+        LlInst::Raw(s) => {
+            s.matches("call ").count() == 1
+                && NOT_CALLS.iter().any(|c| s.contains(&format!("@{c}(")))
+        }
+        _ => false,
+    };
+    if exempt {
+        return false;
+    }
+    if inst.is_gc_unsafe_call() {
+        return true;
+    }
+    match inst {
+        LlInst::Raw(s) => {
+            let t = s.trim_start();
+            (t.starts_with("invoke") || t.contains(" invoke "))
+                && !t.contains(" asm ")
+                && t.find('@')
+                    .map_or(true, |at| !t[at + 1..].starts_with("llvm."))
+        }
+        _ => false,
+    }
+}
+
+fn is_label_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '.' || c == '$' || c == '-'
+}
+
+fn raw_labels(s: &str) -> Vec<String> {
+    s.split("label %")
+        .skip(1)
+        .map(|x| x.chars().take_while(|c| is_label_char(*c)).collect())
+        .collect()
+}
+
+fn successors(block: &crate::block::LlBlock) -> Vec<String> {
+    match block.insts().last() {
+        Some(LlInst::Br { label, .. }) => vec![label.clone()],
+        Some(LlInst::CondBr { t, f, .. }) => vec![t.clone(), f.clone()],
+        Some(LlInst::Raw(s)) => raw_labels(s),
+        _ => Vec::new(),
+    }
+}
+
+fn redirect_raw(s: &str, cut: &HashSet<String>, to: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(at) = rest.find("label %") {
+        let head = at + "label %".len();
+        out.push_str(&rest[..head]);
+        let tail = &rest[head..];
+        let len = tail
+            .char_indices()
+            .find(|(_, c)| !is_label_char(*c))
+            .map_or(tail.len(), |(i, _)| i);
+        let name = &tail[..len];
+        out.push_str(if cut.contains(name) { to } else { name });
+        rest = &tail[len..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Cut every call block of the fast copy (`fast` plus `start..end`): its
+/// call-free predecessors in the copy branch to `generic` instead. Err (nothing
+/// changed, with the reason) when the copy cannot be proven call-free that way.
+fn cut(
+    ctx: &mut FnCtx<'_>,
+    entry: usize,
+    fast: usize,
+    start: usize,
+    end: usize,
+    generic: &str,
+) -> Result<(), String> {
+    let range: Vec<usize> = std::iter::once(fast).chain(start..end).collect();
+    let in_range: HashSet<usize> = range.iter().copied().collect();
+    let blocks = ctx.func.blocks();
+    let index: HashMap<&str, usize> = range
+        .iter()
+        .map(|&b| (blocks[b].label.as_str(), b))
+        .collect();
+    let calls: HashSet<usize> = range
+        .iter()
+        .copied()
+        .filter(|&b| blocks[b].insts().iter().any(inst_is_call))
+        .collect();
+    if calls.is_empty() {
+        return Ok(());
+    }
+    if calls.contains(&fast) {
+        return Err("call in the entry block".into());
+    }
+    // The copy is a region: nothing outside it (the entry is still open)
+    // jumps into it, so its only way in is `fast`.
+    for (b, block) in blocks.iter().enumerate() {
+        if b == entry || in_range.contains(&b) {
+            continue;
+        }
+        if successors(block)
+            .iter()
+            .any(|s| index.contains_key(s.as_str()))
+        {
+            return Err(format!("{} jumps into the copy", block.label));
+        }
+    }
+    let cut_labels: HashSet<String> = calls.iter().map(|&b| blocks[b].label.clone()).collect();
+    // A cut block's phis would name a predecessor that no longer jumps there.
+    for &b in &range {
+        if calls.contains(&b) {
+            continue;
+        }
+        for s in successors(&blocks[b]) {
+            if let Some(&t) = index.get(s.as_str()) {
+                if calls.contains(&t)
+                    && matches!(blocks[t].insts().first(), Some(LlInst::Phi { .. }))
+                {
+                    let call = blocks[t].insts().iter().find(|i| inst_is_call(i));
+                    return Err(format!(
+                        "cut block {} starts with a phi (call {:.160})",
+                        blocks[t].label,
+                        call.map(|c| {
+                            let mut out = String::new();
+                            c.render_into(&mut out);
+                            out
+                        })
+                        .unwrap_or_default()
+                    ));
+                }
+            }
+        }
+    }
+    let blocks = ctx.func.blocks_mut();
+    for &b in &range {
+        if calls.contains(&b) {
+            continue;
+        }
+        let Some(last) = blocks[b].insts_mut().last_mut() else {
+            continue;
+        };
+        match last {
+            LlInst::Br { label, .. } => {
+                if cut_labels.contains(label.as_str()) {
+                    *label = generic.to_string();
+                }
+            }
+            LlInst::CondBr { t, f, .. } => {
+                if cut_labels.contains(t.as_str()) {
+                    *t = generic.to_string();
+                }
+                if cut_labels.contains(f.as_str()) {
+                    *f = generic.to_string();
+                }
+            }
+            LlInst::Raw(s) => {
+                if raw_labels(s).iter().any(|l| cut_labels.contains(l)) {
+                    *s = redirect_raw(s, &cut_labels, generic);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------ admission
+
+/// The HIR side: is replaying an iteration from its condition unobservable,
+/// and is there anything for a call-free copy to run?
+fn admit(
+    init: Option<&Stmt>,
+    condition: Option<&Expr>,
+    update: Option<&Expr>,
+    body: &[Stmt],
+) -> bool {
+    let (Some(condition), Some(update)) = (condition, update) else {
+        return false;
+    };
+    let record = record_locals(condition, body);
+    let mut walk = Walk {
+        body_locals: HashSet::new(),
+        allowed: record
+            .clone()
+            .map(|(s, o)| vec![s, o])
+            .unwrap_or_default()
+            .into_iter()
+            .collect(),
+        record: record.is_some(),
+        written: false,
+        ok: true,
+    };
+    collect_lets(body, &mut walk.body_locals);
+    walk.expr(condition);
+    if walk.written || !walk.ok {
+        return false;
+    }
+    walk.stmts(body);
+    if !walk.ok {
+        return false;
+    }
+    let Some(counter) = counter_update(update) else {
+        return false;
+    };
+    if !walk.written {
+        return true;
+    }
+    // The body can write: the update must have no live cut.
+    counter_is_number(init, counter)
+        && !writes_local(body, counter)
+        && !expr_writes(condition, counter)
+}
+
+/// The for-of record's bookkeeping locals (completion state, step output):
+/// the generic copy's head re-establishes both.
+fn record_locals(condition: &Expr, body: &[Stmt]) -> Option<(u32, u32)> {
+    let Expr::Compare {
+        op: CompareOp::Lt,
+        right,
+        ..
+    } = condition
+    else {
+        return None;
+    };
+    let Expr::NativeMethodCall {
+        module,
+        method,
+        args,
+        ..
+    } = right.as_ref()
+    else {
+        return None;
+    };
+    if module != "__perry_runtime" || method != "arrayRecordForBound" || args.len() != 5 {
+        return None;
+    }
+    let Expr::LocalSet(state, _) = &args[4] else {
+        return None;
+    };
+    let Some(Stmt::Expr(Expr::LocalSet(output, value))) = body.first() else {
+        return None;
+    };
+    match value.as_ref() {
+        Expr::NativeMethodCall { module, method, .. }
+            if module == "__perry_runtime" && method == "arrayRecordForValue" =>
+        {
+            Some((*state, *output))
+        }
+        _ => None,
+    }
+}
+
+/// The counter an update steps: `i++`, `++i`, `i += k` / `i = i + k` with a
+/// numeric literal `k`, or the record's `arrayRecordForUpdate(mode, i++)`.
+fn counter_update(update: &Expr) -> Option<u32> {
+    match update {
+        Expr::Update { id, .. } => Some(*id),
+        Expr::LocalSet(id, value) => match value.as_ref() {
+            Expr::Binary {
+                op: BinaryOp::Add,
+                left,
+                right,
+                ..
+            } if matches!(left.as_ref(), Expr::LocalGet(l) if l == id)
+                && matches!(right.as_ref(), Expr::Integer(_) | Expr::Number(_)) =>
+            {
+                Some(*id)
+            }
+            _ => None,
+        },
+        Expr::NativeMethodCall {
+            module,
+            method,
+            args,
+            ..
+        } if module == "__perry_runtime" && method == "arrayRecordForUpdate" && args.len() == 2 => {
+            counter_update(&args[1])
+        }
+        _ => None,
+    }
+}
+
+/// The counter starts as a Number: a numeric literal, or the record's
+/// `arrayRecordIndex(0)`.
+fn counter_is_number(init: Option<&Stmt>, counter: u32) -> bool {
+    let Some(Stmt::Let {
+        id,
+        init: Some(value),
+        ..
+    }) = init
+    else {
+        return false;
+    };
+    if *id != counter {
+        return false;
+    }
+    match value {
+        Expr::Integer(_) | Expr::Number(_) => true,
+        Expr::NativeMethodCall {
+            module,
+            method,
+            args,
+            ..
+        } => {
+            module == "__perry_runtime"
+                && method == "arrayRecordIndex"
+                && matches!(args.as_slice(), [Expr::Integer(_) | Expr::Number(_)])
+        }
+        _ => false,
+    }
+}
+
+fn expr_writes(e: &Expr, id: u32) -> bool {
+    let hit = match e {
+        Expr::LocalSet(l, _) => *l == id,
+        Expr::Update { id: l, .. } => *l == id,
+        _ => false,
+    };
+    if hit {
+        return true;
+    }
+    let mut found = false;
+    perry_hir::walker::walk_expr_children(e, &mut |c: &Expr| {
+        if !found && expr_writes(c, id) {
+            found = true;
+        }
+    });
+    found
+}
+
+fn writes_local(stmts: &[Stmt], id: u32) -> bool {
+    stmts.iter().any(|s| match s {
+        Stmt::Expr(e) | Stmt::Throw(e) | Stmt::Return(Some(e), _) => expr_writes(e, id),
+        Stmt::Let { id: l, init, .. } => {
+            *l == id || init.as_ref().is_some_and(|e| expr_writes(e, id))
+        }
+        Stmt::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            expr_writes(condition, id)
+                || writes_local(then_branch, id)
+                || else_branch.as_ref().is_some_and(|b| writes_local(b, id))
+        }
+        Stmt::Return(None, _) | Stmt::Break | Stmt::Continue => false,
+        // Anything else is refused by the walk anyway.
+        _ => true,
+    })
+}
+
+fn collect_lets(stmts: &[Stmt], out: &mut HashSet<u32>) {
+    for s in stmts {
+        match s {
+            Stmt::Let { id, .. } => {
+                out.insert(*id);
+            }
+            Stmt::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                collect_lets(then_branch, out);
+                if let Some(b) = else_branch {
+                    collect_lets(b, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Evaluation-order walk: reads, then at most one outer write, then nothing.
+struct Walk {
+    body_locals: HashSet<u32>,
+    allowed: HashSet<u32>,
+    record: bool,
+    written: bool,
+    ok: bool,
+}
+
+impl Walk {
+    fn local_write(&mut self, id: u32) {
+        if self.written {
+            self.ok = false;
+        } else if !(self.body_locals.contains(&id) || self.allowed.contains(&id)) {
+            self.written = true;
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        if !self.ok {
+            return;
+        }
+        if self.written {
+            // Nothing may be evaluated after the write: a cut there would
+            // replay it.
+            self.ok = false;
+            return;
+        }
+        match e {
+            Expr::LocalSet(id, value) => {
+                self.expr(value);
+                if self.ok {
+                    self.local_write(*id);
+                }
+            }
+            Expr::Update { id, .. } => self.local_write(*id),
+            Expr::Undefined
+            | Expr::Null
+            | Expr::Bool(_)
+            | Expr::Number(_)
+            | Expr::Integer(_)
+            | Expr::String(_)
+            | Expr::WtfString(_)
+            | Expr::LocalGet(_) => {}
+            Expr::PropertyGet { .. }
+            | Expr::IndexGet { .. }
+            | Expr::Binary { .. }
+            | Expr::Unary { .. }
+            | Expr::Compare { .. }
+            | Expr::Logical { .. }
+            | Expr::Conditional { .. }
+            | Expr::TypeOf(_)
+            | Expr::Void(_)
+            | Expr::MathFloor(_)
+            | Expr::MathTrunc(_)
+            | Expr::MathAbs(_)
+            | Expr::MathMin(_)
+            | Expr::MathMax(_)
+            | Expr::MathImul(..)
+            | Expr::Uint8ArrayLength(_)
+            | Expr::Uint8ArrayGet { .. }
+            | Expr::BufferIndexGet { .. } => self.children(e),
+            Expr::NativeMethodCall { module, method, .. }
+                if self.record
+                    && module == "__perry_runtime"
+                    && method.starts_with("arrayRecord") =>
+            {
+                self.children(e)
+            }
+            _ => self.ok = false,
+        }
+    }
+
+    fn children(&mut self, e: &Expr) {
+        perry_hir::walker::walk_expr_children(e, &mut |c: &Expr| self.expr(c));
+    }
+
+    fn stmts(&mut self, stmts: &[Stmt]) {
+        for s in stmts {
+            if !self.ok {
+                return;
+            }
+            self.stmt(s);
+        }
+    }
+
+    fn stmt(&mut self, s: &Stmt) {
+        match s {
+            Stmt::Let { init, .. } => {
+                if let Some(e) = init {
+                    self.expr(e);
+                } else if self.written {
+                    self.ok = false;
+                }
+            }
+            Stmt::Expr(e) => self.expr(e),
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                self.expr(condition);
+                let before = self.written;
+                self.stmts(then_branch);
+                let after_then = self.written;
+                self.written = before;
+                if let Some(b) = else_branch {
+                    self.stmts(b);
+                }
+                self.written |= after_then;
+            }
+            Stmt::Return(value, _) => {
+                if self.written {
+                    self.ok = false;
+                } else if let Some(e) = value {
+                    self.expr(e);
+                }
+            }
+            Stmt::Break | Stmt::Continue => {
+                if self.written {
+                    self.ok = false;
+                }
+            }
+            _ => self.ok = false,
+        }
+    }
+}

@@ -1824,6 +1824,7 @@ impl<'a> Gen<'a> {
             let ft = self.m.funcs[f as usize].token;
             self.m.accessors.entry((holder, a)).or_default().0.push(ft);
             push_unique(self.m.accessor_keys.entry(holder).or_default(), a);
+            self.m.declared_accessor(holder, a, ft, false);
         }
         for (name, s) in &c.setters {
             let fname = format!("{}::set {name}", c.name);
@@ -1851,6 +1852,7 @@ impl<'a> Gen<'a> {
             let ft = self.m.funcs[f as usize].token;
             self.m.accessors.entry((holder, a)).or_default().1.push(ft);
             push_unique(self.m.accessor_keys.entry(holder).or_default(), a);
+            self.m.declared_accessor(holder, a, ft, true);
         }
         for ((cm, named), method_key) in c.computed_members.iter().zip(named).zip(method_named) {
             let f = self.register_fn(
@@ -1898,6 +1900,7 @@ impl<'a> Gen<'a> {
                 let e = self.m.accessors.entry((holder, a)).or_default();
                 if setter { &mut e.1 } else { &mut e.0 }.push(ft);
                 push_unique(self.m.accessor_keys.entry(holder).or_default(), a);
+                self.m.declared_accessor(holder, a, ft, setter);
                 continue;
             }
             let holder = if cm.is_static { cobj } else { proto };

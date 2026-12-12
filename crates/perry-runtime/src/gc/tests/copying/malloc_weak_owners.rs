@@ -114,3 +114,144 @@ fn a_malloc_sweeping_minor_prunes_the_utf16_index_of_a_dead_malloc_string() {
         "a live malloc string keeps its index"
     );
 }
+
+/// WEAKKEY3: the fallback (non-copying) minor sweeps malloc too when it is due
+/// (the cycle's `sweep_malloc`), so its weak judges follow the same rule.
+fn collect_malloc_sweeping_fallback_minor(trigger_guard: &GcTriggerThresholdTestGuard) {
+    let _barrier_guard = GeneratedWriteBarrierTestGuard::inactive();
+    trigger_guard.make_malloc_sweep_due();
+    let trace = collect_minor_trace(GcTriggerKind::ArenaBytes);
+    assert_copied_minor_trace(
+        &trace,
+        false,
+        CopiedMinorFallbackReason::BarriersInactive,
+        true,
+    );
+}
+
+fn malloc_test_closure() -> *mut u8 {
+    let target = gc_malloc(
+        std::mem::size_of::<crate::closure::ClosureHeader>(),
+        GC_TYPE_CLOSURE,
+    );
+    unsafe {
+        init_test_closure(target);
+    }
+    target
+}
+
+#[test]
+fn a_malloc_sweeping_fallback_minor_clears_a_weakref_to_its_dead_malloc_target() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    activate_malloc_registry_for_tests();
+    let target = malloc_test_closure();
+    let wr = crate::weakref::js_weakref_new(f64::from_bits(ptr_bits(target as usize)));
+    js_shadow_slot_set(0, ptr_bits(wr as usize));
+
+    collect_malloc_sweeping_fallback_minor(&trigger_guard);
+
+    assert!(
+        !malloc_user_ptr_tracked(target),
+        "premise: the weak-only malloc target is swept"
+    );
+    let wr_now = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
+    let deref = crate::weakref::js_weakref_deref(f64::from_bits(ptr_bits(wr_now))).to_bits();
+    assert_eq!(
+        deref,
+        crate::value::TAG_UNDEFINED,
+        "the fallback minor that frees a malloc target must clear the WeakRef naming it"
+    );
+}
+
+#[test]
+fn a_malloc_sweeping_fallback_minor_keeps_a_weakref_to_its_live_malloc_target() {
+    let _guard = CopyingNurseryTestGuard::new(2);
+    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    activate_malloc_registry_for_tests();
+    let target = malloc_test_closure();
+    let wr = crate::weakref::js_weakref_new(f64::from_bits(ptr_bits(target as usize)));
+    js_shadow_slot_set(0, ptr_bits(wr as usize));
+    js_shadow_slot_set(1, ptr_bits(target as usize));
+
+    collect_malloc_sweeping_fallback_minor(&trigger_guard);
+
+    assert!(malloc_user_ptr_tracked(target));
+    let wr_now = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
+    let deref = crate::weakref::js_weakref_deref(f64::from_bits(ptr_bits(wr_now))).to_bits();
+    assert_eq!(deref & POINTER_MASK, target as u64);
+}
+
+#[test]
+fn a_malloc_sweeping_fallback_minor_drops_the_weakmap_entry_of_its_dead_malloc_key() {
+    let _guard = CopyingNurseryTestGuard::new(2);
+    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    activate_malloc_registry_for_tests();
+    let map = crate::weakref::js_weakmap_new();
+    js_shadow_slot_set(0, ptr_bits(map as usize));
+    let dead = malloc_test_closure();
+    let live = malloc_test_closure();
+    js_shadow_slot_set(1, ptr_bits(live as usize));
+    let map_v = f64::from_bits(js_shadow_slot_get(0));
+    crate::weakref::js_weakmap_set(map_v, f64::from_bits(ptr_bits(dead as usize)), 1.0);
+    crate::weakref::js_weakmap_set(map_v, f64::from_bits(ptr_bits(live as usize)), 2.0);
+
+    collect_malloc_sweeping_fallback_minor(&trigger_guard);
+
+    assert!(
+        !malloc_user_ptr_tracked(dead),
+        "premise: the weak-only malloc key is swept"
+    );
+    assert!(malloc_user_ptr_tracked(live));
+    let map_now = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::ObjectHeader;
+    let storage = unsafe { crate::weakref::storage::owned_storage(map_now) };
+    assert!(
+        unsafe { (*storage).find(ptr_bits(dead as usize)) }.is_none(),
+        "the fallback minor that frees a malloc key must drop its WeakMap entry"
+    );
+    assert_eq!(
+        crate::weakref::js_weakmap_get(
+            f64::from_bits(js_shadow_slot_get(0)),
+            f64::from_bits(js_shadow_slot_get(1))
+        ),
+        2.0
+    );
+}
+
+extern "C" fn weakkey3_finreg_callback(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    _held: f64,
+) -> f64 {
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+#[test]
+fn a_malloc_sweeping_fallback_minor_enqueues_cleanup_for_its_dead_malloc_target() {
+    let _guard = CopyingNurseryTestGuard::new(2);
+    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    activate_malloc_registry_for_tests();
+    let cb = crate::closure::js_closure_alloc(crate::fn_info!(weakkey3_finreg_callback, 1), 0);
+    let reg = crate::weakref::js_finreg_new(f64::from_bits(ptr_bits(cb as usize)));
+    js_shadow_slot_set(0, ptr_bits(reg as usize));
+    let target = malloc_test_closure();
+    crate::weakref::js_finreg_register(
+        f64::from_bits(js_shadow_slot_get(0)),
+        f64::from_bits(ptr_bits(target as usize)),
+        f64::from_bits(crate::value::TAG_TRUE),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 0);
+
+    collect_malloc_sweeping_fallback_minor(&trigger_guard);
+
+    assert!(
+        !malloc_user_ptr_tracked(target),
+        "premise: the registered malloc target is swept"
+    );
+    assert_eq!(
+        crate::weakref::pending_finalization_jobs_count(),
+        1,
+        "the fallback minor that frees a registered malloc target must enqueue its cleanup"
+    );
+}

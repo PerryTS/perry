@@ -89,7 +89,8 @@ const CLASS_DECL_ROLE_MASK: u32 = CLASS_DECL_ANONYMOUS | CLASS_DECL_DECLARED;
 
 /// A class's instance members, in definition order, the compiler's candidate
 /// shape for its prototype birth (0 for none) and summary flags. Layout
-/// shared with codegen (`{ ptr, i32, i32, i32, i32 }`).
+/// shared with codegen
+/// (`{ ptr, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr }`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ClassDeclaration {
@@ -106,6 +107,15 @@ pub struct ClassDeclaration {
     pub instance_variants: *const crate::object::layout_desc::PerryFamilyVariants,
     /// Own-field initializer `fn(this: f64) -> f64`, for a default derived ctor.
     pub default_derived_initializer: *const u8,
+    /// R-CLASS-PROTO-IMAGE: the key records of the prototype's static
+    /// content (`constructor`, the string members, then the known-symbol
+    /// members, each with its attribute entry), one per slot of
+    /// `prototype_image_keys`; null with it.
+    pub prototype_keys: *const crate::object::layout_desc::PerryLayoutKey,
+    /// The canonical key list of those records as an immutable image cell
+    /// (its length is the record count), or null. The prototype's birth
+    /// links it instead of growing a list key by key.
+    pub prototype_image_keys: *mut crate::array::ArrayHeader,
 }
 
 // SAFETY: image constants (or leaked test copies): never written after
@@ -134,6 +144,8 @@ impl ClassDeclaration {
             instance_layout: std::ptr::null(),
             instance_variants: std::ptr::null(),
             default_derived_initializer: std::ptr::null(),
+            prototype_keys: std::ptr::null(),
+            prototype_image_keys: std::ptr::null_mut(),
         }
     }
 
@@ -1375,6 +1387,8 @@ fn test_declare_member_with(
         instance_layout: std::ptr::null(),
         instance_variants: std::ptr::null(),
         default_derived_initializer: std::ptr::null(),
+        prototype_keys: std::ptr::null(),
+        prototype_image_keys: std::ptr::null_mut(),
     }));
     if let Ok(mut index) = CLASS_DECLARATIONS.write() {
         index
@@ -1449,6 +1463,8 @@ pub(crate) fn test_declare_computed_member(
         instance_layout: std::ptr::null(),
         instance_variants: std::ptr::null(),
         default_derived_initializer: std::ptr::null(),
+        prototype_keys: std::ptr::null(),
+        prototype_image_keys: std::ptr::null_mut(),
     }));
     if let Ok(mut index) = CLASS_DECLARATIONS.write() {
         index
@@ -1490,6 +1506,8 @@ pub(crate) fn test_declare_birth_layout(class_id: u32, identity: u32, word: u32)
         instance_layout: std::ptr::null(),
         instance_variants: std::ptr::null(),
         default_derived_initializer: std::ptr::null(),
+        prototype_keys: std::ptr::null(),
+        prototype_image_keys: std::ptr::null_mut(),
     }));
     if let Ok(mut index) = CLASS_DECLARATIONS.write() {
         index
@@ -1525,6 +1543,8 @@ pub(crate) fn test_set_method_entry(class_id: u32, name: &str, entry: usize) {
         instance_layout: std::ptr::null(),
         instance_variants: std::ptr::null(),
         default_derived_initializer: std::ptr::null(),
+        prototype_keys: std::ptr::null(),
+        prototype_image_keys: std::ptr::null_mut(),
     }));
     if let Ok(mut index) = CLASS_DECLARATIONS.write() {
         index

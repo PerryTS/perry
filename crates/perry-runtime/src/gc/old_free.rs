@@ -577,14 +577,17 @@ pub(super) fn old_free_rebuild_from_live_old_blocks(
     block_has_live: &[bool],
     old_block_start: usize,
 ) {
-    old_free_rebuild_from_old_blocks(|block_idx| {
+    old_free_rebuild_from_old_blocks(old_block_start, |block_idx| {
         block_idx >= old_block_start && block_has_live.get(block_idx).copied().unwrap_or(false)
     });
 }
 
 /// [`old_free_rebuild_from_live_old_blocks`] over the old blocks `parse`
-/// selects (global block indices).
-pub(super) fn old_free_rebuild_from_old_blocks(parse: impl FnMut(usize) -> bool) {
+/// selects (global block indices, old block `i` as `old_block_start + i`).
+pub(super) fn old_free_rebuild_from_old_blocks(
+    old_block_start: usize,
+    parse: impl FnMut(usize) -> bool,
+) {
     old_free_clear();
     // The raw-headers walker is load-bearing: the walkable-gated walkers
     // (`arena_walk_objects_filtered` and friends) step over invalidated
@@ -593,6 +596,7 @@ pub(super) fn old_free_rebuild_from_old_blocks(parse: impl FnMut(usize) -> bool)
     // `old_free_holes` bit from the callback's answer, which is what lets
     // the block reset sites skip the chain walk for a block with no hole.
     crate::arena::old_arena_walk_all_headers_listing_holes(
+        old_block_start,
         parse,
         |header_ptr, _block_idx, collecting_holder| {
             let header = header_ptr as *mut GcHeader;

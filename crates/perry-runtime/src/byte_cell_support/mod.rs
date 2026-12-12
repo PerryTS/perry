@@ -22,8 +22,8 @@ thread_local! { static TEST_TA_REGISTRY_PROBES: std::cell::Cell<u64> = const { s
 pub(crate) enum ElementReadReceiver {
     /// A registered %TypedArray% (or a `GC_TYPE_TYPED_ARRAY` /
     /// `GC_TYPE_NATIVE_TYPED_VIEW` allocation the registry does not know)
-    /// at this de-NaN-boxed address. Stay on the typed element path.
-    TypedArray(usize),
+    /// at this de-NaN-boxed address, admitted. Stay on the typed element path.
+    TypedArray(TypedArrayCell),
     /// NOT a typed array. Read it through the ordinary `[[Get]]`
     /// ([`crate::value::js_dyn_index_get`]) with this NaN-boxed receiver,
     /// re-tagged the way the value reached codegen before codegen masked
@@ -32,6 +32,104 @@ pub(crate) enum ElementReadReceiver {
     /// Nothing indexable — a masked-away non-pointer tag (`42 as any`), a
     /// null receiver, or an address no managed header backs. `undefined`.
     Absent,
+}
+
+/// A %TypedArray% cell the allocator proved (R-ONE-PROBE): the receiver of
+/// one generic element operation, admitted once at the operation's entry.
+///
+/// Built only from a [`ByteCell`](crate::buffer::header::ByteCell) whose
+/// admitted type byte is a typed-array type, and `ByteCell::admit` is the only
+/// way to get one of those, so a helper that takes a `TypedArrayCell` reads
+/// the header, owner link and payload without asking `byte_cell_is_owned`
+/// again. Everything it answers is a property of the admitted cell that no
+/// store, detach or resize changes (the brand, the view bit, the owner a view
+/// was born on); the length is read from the cell when asked, because a
+/// detach or resize does change it.
+///
+/// The witness is valid until the operation runs user code or may collect: it
+/// is not `Copy`, and [`TypedArrayCell::across`] consumes it and admits the
+/// cell's post-call address again.
+pub(crate) struct TypedArrayCell(crate::buffer::header::ByteCell);
+
+impl TypedArrayCell {
+    /// The admission: a typed-array cell at `addr`, or `None`.
+    #[inline(always)]
+    pub(crate) fn admit(addr: usize) -> Option<TypedArrayCell> {
+        TypedArrayCell::of_cell(crate::buffer::header::ByteCell::admit(addr)?)
+    }
+
+    /// An admitted byte cell that is a typed array.
+    #[inline(always)]
+    pub(crate) fn of_cell(cell: crate::buffer::header::ByteCell) -> Option<TypedArrayCell> {
+        crate::gc::is_typed_array_type(cell.obj_type()).then_some(TypedArrayCell(cell))
+    }
+
+    #[inline(always)]
+    pub(crate) fn addr(&self) -> usize {
+        self.0.addr()
+    }
+
+    #[inline(always)]
+    pub(crate) fn ptr(&self) -> *mut TypedArrayHeader {
+        self.0.addr() as *mut TypedArrayHeader
+    }
+
+    /// The element kind, from the admitted type byte.
+    #[inline(always)]
+    pub(crate) fn kind(&self) -> u8 {
+        BRAND_KINDS[(self.0.obj_type() & 0x1f) as usize]
+    }
+
+    /// `[[ArrayLength]]` now (0 once detached or out of bounds).
+    #[inline(always)]
+    pub(crate) fn length(&self) -> u32 {
+        unsafe { crate::buffer::store::length(self.addr()) as u32 }
+    }
+
+    /// A view on a `NativeArena` owner ([`crate::native_arena::is_native_typed_view`]).
+    #[inline(always)]
+    pub(crate) fn is_native_view(&self) -> bool {
+        crate::gc::is_byte_view_type(self.0.obj_type())
+            && unsafe {
+                (*crate::buffer::store::header(crate::buffer::store::owner(self.addr()))).obj_type
+                    == crate::gc::GC_TYPE_NATIVE_ARENA_OWNER
+            }
+    }
+
+    /// A native-arena view throws `TypeError` once its arena is disposed
+    /// ([`crate::native_arena::validate_view_alive`]); every other cell passes.
+    #[inline(always)]
+    pub(crate) fn validate_native_view_alive(&self) {
+        if self.is_native_view() {
+            unsafe {
+                crate::native_arena::validate_view_alive(
+                    crate::native_arena::native_view_from_typed_array(self.ptr()),
+                )
+            }
+        }
+    }
+
+    /// The elements live in a SharedArrayBuffer ([`typed_array_has_shared_backing`]).
+    #[inline(always)]
+    pub(crate) fn has_shared_backing(&self) -> bool {
+        unsafe {
+            (*crate::buffer::store::header(crate::buffer::store::owner(self.addr()))).obj_type
+                & !0x20
+                == crate::gc::GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER
+        }
+    }
+
+    /// Run `f`, which may run user code (`valueOf`, `Symbol.toPrimitive`) or
+    /// collect, with the cell rooted; then admit the cell at its post-call
+    /// address. The witness is consumed, so nothing proven before `f` is
+    /// carried past it. `None` only if the rooted cell no longer admits.
+    #[inline]
+    pub(crate) fn across<R>(self, f: impl FnOnce() -> R) -> (R, Option<TypedArrayCell>) {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let rooted = scope.root_raw_mut_ptr(self.ptr());
+        let (result, ta) = rooted.across_mut::<TypedArrayHeader, _>(f);
+        (result, TypedArrayCell::admit(ta as usize))
+    }
 }
 
 #[inline]
@@ -133,8 +231,7 @@ pub(crate) fn test_typed_array_registry_probe_count() -> u64 {
 pub fn lookup_typed_array_kind(addr: usize) -> Option<u8> {
     #[cfg(test)]
     TEST_TA_REGISTRY_PROBES.with(|c| c.set(c.get().wrapping_add(1)));
-    let ty = crate::buffer::header::byte_cell_type(addr)?;
-    crate::gc::is_typed_array_type(ty).then(|| BRAND_KINDS[(ty & 0x1f) as usize])
+    TypedArrayCell::admit(addr).map(|cell| cell.kind())
 }
 
 #[inline]
@@ -151,13 +248,9 @@ pub fn register_typed_array(ptr: *const TypedArrayHeader, expected: u8) {
 
 pub(crate) fn typed_array_has_shared_backing(ptr: *const TypedArrayHeader) -> bool {
     let ptr = clean_ta_ptr(ptr);
-    if lookup_typed_array_kind(ptr as usize).is_none() {
-        return false;
-    }
-    unsafe {
-        (*crate::buffer::store::header(crate::buffer::store::owner(ptr as usize))).obj_type & !0x20
-            == crate::gc::GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER
-    }
+    #[cfg(test)]
+    TEST_TA_REGISTRY_PROBES.with(|c| c.set(c.get().wrapping_add(1)));
+    TypedArrayCell::admit(ptr as usize).is_some_and(|cell| cell.has_shared_backing())
 }
 
 #[inline]
@@ -221,10 +314,10 @@ pub(crate) fn classify_element_read_receiver(raw: u64) -> ElementReadReceiver {
     // No hand-rolled address floor: every probe below is either a side-table
     // lookup (safe for any bit pattern) or `try_read_gc_header`, which
     // magnitude-classifies — handle band included — before it dereferences.
-    if let Some((addr, ty)) = crate::buffer::header::byte_cell_of_word(raw) {
-        if crate::gc::is_typed_array_type(ty) {
-            return ElementReadReceiver::TypedArray(addr);
-        }
+    if let Some(cell) =
+        crate::buffer::header::ByteCell::of_word(raw).and_then(TypedArrayCell::of_cell)
+    {
+        return ElementReadReceiver::TypedArray(cell);
     }
     let addr = strip_nanbox(raw);
     // Only a POSITIVELY identified receiver is diverted. `try_read_gc_header`

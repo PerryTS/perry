@@ -45,7 +45,14 @@ pub(crate) fn lower_for(
     // PR-D: the element bases this loop holds (`stmt::field_base`).
     let controls: Vec<&perry_hir::Expr> = condition.into_iter().chain(update).collect();
     let based = super::field_base::begin(ctx, condition, &controls, body)?;
-    let lowered = lower_for_after_bases(ctx, init, condition, update, body);
+    let lowered = super::super::nopoll_clone::lower(
+        ctx,
+        init,
+        condition,
+        update,
+        body,
+        lower_for_after_bases,
+    );
     super::field_base::end(ctx, based);
     lowered
 }

@@ -762,6 +762,31 @@ mod tests {
     }
 
     #[test]
+    fn an_indexed_set_still_proves_its_builtin_methods() {
+        // The index lives in the Set's meta record; that record is private
+        // state, not an own key or an own `[[Prototype]]`.
+        let set = js_set_alloc(16);
+        for i in 0..64 {
+            js_set_add(set, i as f64);
+        }
+        unsafe {
+            assert!(!index_ptr(set).is_null());
+            assert!(!crate::object::cell_meta::set_cell_meta(set).is_null());
+            assert!(!crate::object::cell_meta::builtin_cell_has_own_key_or_proto(
+                set as usize,
+                crate::gc::GC_TYPE_SET
+            ));
+            // An own key withdraws the proof.
+            assert!(crate::object::cell_expando_ensure(set as usize).is_some());
+            assert!(crate::object::cell_meta::builtin_cell_has_own_key_or_proto(
+                set as usize,
+                crate::gc::GC_TYPE_SET
+            ));
+            finalize_set_side_allocation_for_gc(set);
+        }
+    }
+
+    #[test]
     fn hash_collisions_use_live_values_and_tombstones_preserve_probe_chains() {
         let set = js_set_alloc(16);
         for i in 0..12 {

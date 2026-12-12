@@ -31,7 +31,7 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 
 crate::perry_thread_local! {
-    static NULL_STUB_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static NULL_STUB_SLOT: AtomicI64 = const { AtomicI64::new(0) };
 }
 
 /// The realm's stub object. A GC pointer in a static, so it is scanned from
@@ -39,7 +39,7 @@ crate::perry_thread_local! {
 /// keep it alive and to rewrite the slot when a moving collection relocates
 /// it. Without the rewrite every later stub would be a stale address, which is
 /// strictly worse than the static it replaces.
-pub(crate) static NULL_STUB_PTR: crate::object::RealmAtomicI64 =
+pub(crate) static NULL_STUB_PTR: crate::object::RealmAtomicI64<NULL_STUB_SLOT> =
     crate::object::RealmAtomicI64::new(&NULL_STUB_SLOT);
 
 /// GC root for the stub singleton.

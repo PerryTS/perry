@@ -19,12 +19,12 @@ pub(crate) use budgeted::{
 };
 pub(in crate::gc) use budgeted::{
     gc_budgeted_full_cycle_active, gc_budgeted_full_holds_young_out, gc_drain_active_budgeted_cycle, gc_idle_reclaim_step,
-    gc_idle_reclaim_try_start, gc_minor_try_open_escalated_full, gc_park_try_start_old_reclaim,
+    gc_idle_reclaim_try_start, gc_park_try_start_old_reclaim,
     pace_open_full_after_minor, ask_open_full_limit, BudgetedGcTrigger, LimitAsk,
 };
 #[cfg(test)]
 pub(in crate::gc) use budgeted::{
-    budgeted_test, test_assist_step, test_automatic_work_units_ceiling, test_charge_pacer,
+    budgeted_test, test_open_escalated_full, test_assist_step, test_automatic_work_units_ceiling, test_charge_pacer,
     test_full_reading_parts, test_mature_reading, test_open_full_assists, test_open_full_remaining,
     test_open_full_goal, test_open_old_full_at_safepoint, test_open_full_pacer, test_set_full_bytes_per_work_unit,
 };

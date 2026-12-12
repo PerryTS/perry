@@ -705,7 +705,7 @@ pub(super) fn collection_iterator(what: &str) -> &'static str {
 }
 
 /// The family of a builtin object template kind (`TmplKind::BObj::what`).
-pub(super) fn bobj_family(what: &str) -> Family {
+pub(crate) fn bobj_family(what: &str) -> Family {
     match what {
         "Map" | "Set" | "WeakMap" | "WeakSet" => Family::Collection,
         ANY_ITERATOR
@@ -1634,38 +1634,133 @@ fn realm_layout_find(start: &str, name: &str) -> StdioHas {
     }
 }
 
-/// STDOUT-CHAIN: `process.stdout` / `process.stderr` is one of the two
-/// objects `build_stream_object_with_write` makes, chosen at run time by
-/// `tty::is_tty_fd`: the realm's `process.stdout` / `process.stderr` birth
-/// (its declared own keys, on `process.stdio.<prototype>`'s chain, which
-/// holds `write`), or the TTY layout (`TTY_WRITE_OWN` on `TTY_WRITE_PROTO`'s
-/// declared chain, which holds `write` too). The realm name
-/// of the plain birth and what each layout holds under `name`; `None`: not a
-/// stdio write stream, or the rule is off.
-pub(super) fn stdio_layouts(ns: BuiltinNs, name: &str) -> Option<(&'static str, [StdioHas; 2])> {
-    let entry = match ns {
-        BuiltinNs::Stdout => "process.stdout",
-        BuiltinNs::Stderr => "process.stderr",
-        _ => return None,
-    };
+/// The [[Prototype]] of the TTY layout of `process.stdin`
+/// (`tty::attach_tty_constructor_prototype`, class `CLASS_ID_TTY_READ_STREAM`:
+/// `node:tty.ReadStream.prototype`, extending `node:net.Socket.prototype`).
+pub(super) const TTY_READ_PROTO: &str = "node:tty.ReadStream.prototype";
+
+/// The own data keys of `process.stdin` (both layouts) the realm does not
+/// declare a value kind for: `readableFlowing` is `STDIN_FLOWING_FIELD`,
+/// `null` until the stream flows or pauses, then a boolean
+/// (os_process_streams.rs `stdin_flowing_value`).
+const STDIN_UNDECLARED_OWN: &[(&str, Mem)] =
+    &[("readableFlowing", Mem::Prim(prim::NULL | prim::BOOL))];
+
+/// The two layouts of one stdio stream and what each holds under a key
+/// (`stdio_layouts`).
+#[derive(Clone, Copy)]
+pub(super) struct StdioLayouts {
+    /// The realm name of the plain (non-TTY) birth.
+    pub entry: &'static str,
+    /// Where each layout's lookup starts: the plain birth, the TTY layout's
+    /// prototype.
+    pub starts: [&'static str; 2],
+    /// The builtin prototype of each layout's chain a program write of the
+    /// key may land on before the intrinsics (`intrinsic_miss_on`).
+    pub holders: [Option<&'static str>; 2],
+    /// What each layout holds under the key.
+    pub has: [StdioHas; 2],
+}
+
+/// STDOUT-CHAIN: a stdio stream is one of the two objects
+/// `build_stream_object_with_write` makes, chosen at run time by
+/// `tty::is_tty_fd`:
+/// - `process.stdout` / `process.stderr`: the realm's birth (its declared own
+///   keys, on `process.stdio.<prototype>`'s chain, which holds `write`), or
+///   the TTY layout (`TTY_WRITE_OWN` on `TTY_WRITE_PROTO`'s declared chain,
+///   which holds `write` too);
+/// - `process.stdin`: one key list in both layouts (the realm's
+///   `process.stdin` birth declares it), on `Object.prototype` (plain) or on
+///   `TTY_READ_PROTO`'s declared chain (TTY: `setRawMode`, then
+///   `node:stream.Readable.prototype` and `EventEmitter.prototype`).
+///
+/// What each layout holds under `name`; `None`: not a stdio stream, or the
+/// rule is off.
+pub(super) fn stdio_layouts(ns: BuiltinNs, name: &str) -> Option<StdioLayouts> {
     if !stdout_chain() {
         return None;
     }
-    let plain = realm_layout_find(entry, name);
-    let tty = match find(TTY_WRITE_OWN, name) {
-        Some(mem) => StdioHas::TtyOwn(mem),
-        None => realm_layout_find(TTY_WRITE_PROTO, name),
-    };
-    Some((entry, [plain, tty]))
+    Some(match ns {
+        BuiltinNs::Stdout | BuiltinNs::Stderr => {
+            let entry = if ns == BuiltinNs::Stdout {
+                "process.stdout"
+            } else {
+                "process.stderr"
+            };
+            let tty = match find(TTY_WRITE_OWN, name) {
+                Some(mem) => StdioHas::TtyOwn(mem),
+                None => realm_layout_find(TTY_WRITE_PROTO, name),
+            };
+            StdioLayouts {
+                entry,
+                starts: [entry, TTY_WRITE_PROTO],
+                holders: [Some(STDIO_PROTO), Some(TTY_WRITE_PROTO)],
+                has: [realm_layout_find(entry, name), tty],
+            }
+        }
+        BuiltinNs::Stdin => {
+            let entry = "process.stdin";
+            let plain = match find(STDIN_UNDECLARED_OWN, name) {
+                Some(mem) => StdioHas::TtyOwn(mem),
+                None => realm_layout_find(entry, name),
+            };
+            // The TTY layout owns the plain birth's keys: the same
+            // declarations; past them, its own chain.
+            let tty = match plain {
+                StdioHas::Realm(_, at) if at.name == entry => plain,
+                StdioHas::TtyOwn(_) => plain,
+                _ => realm_layout_find(TTY_READ_PROTO, name),
+            };
+            StdioLayouts {
+                entry,
+                starts: [entry, TTY_READ_PROTO],
+                holders: [None, Some(TTY_READ_PROTO)],
+                has: [plain, tty],
+            }
+        }
+        _ => return None,
+    })
 }
 
-/// `ns_member` of a stdio write stream (`stdio_layouts`): absent from both
+/// Every key an unknown key may select on stdio stream `ns`
+/// (`stdio_layouts`): the keys each layout owns (the realm's birth of the
+/// stream; a write stream's TTY layout `TTY_WRITE_OWN`), those the realm
+/// declares on each layout's chain, and `__proto__`. A stdio stream is a
+/// realm object (DECISIONS 250: locked) the program writes no key of unless
+/// `opaque_written` says so, so a [[Get]] under any other key finds nothing
+/// (`undefined`). `None`: not a stdio stream, the rule is off, or a link of
+/// a chain is not declared.
+pub(super) fn stdio_any_keys(ns: BuiltinNs) -> Option<Vec<String>> {
+    let l = stdio_layouts(ns, "")?;
+    let own = match ns {
+        BuiltinNs::Stdin => STDIN_UNDECLARED_OWN,
+        _ => TTY_WRITE_OWN,
+    };
+    let mut out: Vec<String> = own.iter().map(|(n, _)| n.to_string()).collect();
+    for start in l.starts {
+        let mut at = Some(start);
+        while let Some(name) = at {
+            at = realm_entry(name)?.proto;
+        }
+        out.extend(realm_chain_keys(realm_entry(start)?));
+    }
+    out.push("__proto__".to_string());
+    out.sort();
+    out.dedup();
+    Some(out)
+}
+
+/// `ns_member` of a stdio stream (`stdio_layouts`): absent from both
 /// layouts reads `undefined`; an own member of both of one kind, or one
 /// declaration both chains reach (`Object.prototype`'s), is that member. A
 /// key the layouts hold apart is no one member (`loads::ns_load` reads each
 /// layout's value).
 fn stdio_member(ns: BuiltinNs, name: &str) -> Option<Option<Option<Mem>>> {
-    let (entry, [plain, tty]) = stdio_layouts(ns, name)?;
+    let StdioLayouts {
+        entry,
+        has: [plain, tty],
+        ..
+    } = stdio_layouts(ns, name)?;
     Some(match (plain, tty) {
         (StdioHas::Absent, StdioHas::Absent) => Some(None),
         (StdioHas::Realm(p, holder), StdioHas::TtyOwn(mem))

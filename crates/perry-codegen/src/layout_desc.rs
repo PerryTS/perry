@@ -430,6 +430,114 @@ fn symbol_atom(
     (name, hash)
 }
 
+thread_local! {
+    /// R-CLASS-PROTO-IMAGE: the module (by prefix) whose prototype key lists
+    /// were emitted last, and per class id the key records global and the
+    /// user address of its image list cell.
+    static MODULE_PROTOTYPE_KEYS: RefCell<(String, BTreeMap<u32, (String, String)>)> =
+        RefCell::new((String::new(), BTreeMap::new()));
+}
+
+/// R-CLASS-PROTO-IMAGE: the key records and image list cell of the prototype
+/// of class `cid` this module (`module_prefix`) emitted, as the two pointer
+/// constants of its class declaration (`ptr @records`, `ptr <cell>`).
+pub(crate) fn prototype_key_list(module_prefix: &str, cid: u32) -> Option<(String, String)> {
+    MODULE_PROTOTYPE_KEYS.with(|m| {
+        let m = m.borrow();
+        (m.0 == module_prefix).then(|| m.1.get(&cid).cloned()).flatten()
+    })
+}
+
+/// R-CLASS-PROTO-IMAGE: for each static prototype content of this module
+/// (`static_shape_ids::module_static_prototypes`), its key records
+/// (`constructor`, the string members, the known-symbol members; slot =
+/// position, the content's attribute entries) and their canonical key list as
+/// an image cell, the R-CLASS-KEYS-IMAGE form applied to the prototype. The
+/// prototype's birth links the cell instead of growing the list key by key.
+/// A content with a key that is no atom gets neither.
+fn emit_prototype_key_lists(
+    llmod: &mut LlModule,
+    strings: &mut StringPool,
+    atoms: &mut BTreeMap<String, String>,
+    module_prefix: &str,
+) {
+    let triple = llmod.target_triple.clone();
+    for (cid, shape) in crate::codegen::static_shape_ids::module_static_prototypes() {
+        let names: Vec<&[u8]> = shape
+            .keys
+            .split(|b| *b == 0)
+            .take(shape.key_count as usize)
+            .collect();
+        if names.len() != shape.key_count as usize
+            || shape.attrs.len() != names.len()
+            || names.first() != Some(&b"constructor".as_slice())
+        {
+            continue;
+        }
+        let mut keys = Vec::with_capacity(names.len());
+        for (i, name) in names.iter().enumerate() {
+            let Ok(name) = std::str::from_utf8(name) else {
+                break;
+            };
+            let key = if let Some(symbol) = name.strip_prefix('\u{1}') {
+                let image = if let Some(index) = symbol.strip_prefix("@@wk:") {
+                    match index.parse() {
+                        Ok(index) => create_families::ImageKey::WellKnown(index),
+                        Err(_) => break,
+                    }
+                } else if let Some(desc) = symbol.strip_prefix("@@for:") {
+                    create_families::ImageKey::Registered(desc.to_string())
+                } else {
+                    break;
+                };
+                symbol_atom(llmod, strings, atoms, module_prefix, &image)
+            } else {
+                match atom(llmod, strings, atoms, name) {
+                    Some(atom) => (atom, fnv1a(name.as_bytes())),
+                    None => break,
+                }
+            };
+            keys.push((key.0, key.1, shape.attrs[i], i as u32));
+        }
+        if keys.len() != names.len() {
+            continue;
+        }
+        let records = format!("perry_proto_keys_{cid}");
+        let items: Vec<String> = keys
+            .iter()
+            .map(|(a, _, attrs, slot)| {
+                format!(
+                    "{KEY_TY} {{ ptr @{a}, i32 {slot}, i8 {}, i8 0, i16 {} }}",
+                    *attrs as i8,
+                    key_off(&triple, crate::target_layout::HeaderForm::Meta, *slot)
+                )
+            })
+            .collect();
+        // The records are defined before the list: on ELF the list is tied to
+        // them (`realm_image::ArrayCell::owner`), and the class declaration
+        // names both.
+        llmod.add_raw_global(format!(
+            "@{records} = internal constant [{} x {KEY_TY}] [{}], align 8",
+            items.len(),
+            items.join(", ")
+        ));
+        let cell = crate::codegen::realm_image::emit_layout_key_list(
+            llmod,
+            &format!("{records}_image_keys"),
+            &keys,
+            &records,
+        );
+        if cell == "null" {
+            continue;
+        }
+        MODULE_PROTOTYPE_KEYS.with(|m| {
+            m.borrow_mut()
+                .1
+                .insert(cid, (format!("@{records}"), cell));
+        });
+    }
+}
+
 /// Emit a carried prototype layout's descriptor: its keys in order (slot =
 /// position) with their attribute entries, its key index, and its
 /// [[Prototype]] word.
@@ -915,6 +1023,7 @@ pub(crate) fn emit_module_layouts(
     namespace: &[crate::NamespaceEntry],
     adopts_cjs_exports: bool,
 ) -> usize {
+    MODULE_PROTOTYPE_KEYS.with(|m| *m.borrow_mut() = (module_prefix.to_string(), BTreeMap::new()));
     if !layouts_enabled(permanent_image, &llmod.target_triple) {
         return 0;
     }
@@ -940,6 +1049,7 @@ pub(crate) fn emit_module_layouts(
         ".perrylay$m",
     );
     let mut n = 0usize;
+    emit_prototype_key_lists(llmod, strings, &mut atoms, module_prefix);
     // Step 1: the carried family states first (generated code references
     // them by name), then every literal family as static data.
     let carried: Vec<FamilyLayout> = MODULE_FAMILIES.with(|m| m.borrow().layouts.clone());

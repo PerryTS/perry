@@ -697,6 +697,9 @@ impl LlModule {
         for (ordinal, body) in bodies.iter().enumerate() {
             self.note_fn_info(body, |f| f.metadata = Some((owner.clone(), ordinal as u32)));
             self.add_raw_global(crate::fn_record::record_line(format, body));
+            if format == crate::fn_record::RecordFormat::Wasm {
+                self.add_used_global(&format!("{body}$fnrec"));
+            }
         }
         if !bodies.is_empty() {
             for (name, line) in crate::fn_record::image_lines(format) {
@@ -955,18 +958,17 @@ impl LlModule {
     /// The TLS specifier is part of the symbol's identity, so a declaration
     /// must match the definition or the link fails with
     /// "TLS definition ... mismatches non-TLS reference".
+    ///
+    /// Several callers can name one global (an imported object that has
+    /// methods and is read as the exporter's global): they share the one
+    /// declaration, in `globals`, where the owner bookkeeping sees it.
     pub fn add_external_module_state_global(&mut self, name: &str, ty: LlvmType) {
-        if self.program_has_worker {
-            // Same collection as `add_external_global`. Pushing to
-            // `declarations` instead put the line outside the owner/dedup
-            // bookkeeping that `globals` gets, and `freeze_unit` then copied
-            // it into every codegen unit on top of whatever the globals path
-            // already emitted — "error: redefinition of global".
-            self.globals
-                .push(format!("@{} = external thread_local global {}", name, ty));
+        let tls = if self.program_has_worker {
+            "thread_local "
         } else {
-            self.add_external_global(name, ty);
-        }
+            ""
+        };
+        self.add_external_declaration(format!("@{name} = external {tls}global {ty}"));
     }
 
     /// Module-private read-only constant. Goes into `.rodata` instead of
