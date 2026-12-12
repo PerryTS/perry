@@ -17,6 +17,7 @@ The compiler uses the UI dispatch table's existing State operations:
 | `perry_ui_state_set` | state: i64, value: f64 | void |
 | `perry_ui_state_on_change` | state: i64, closure: f64 | void |
 | `perry_ui_state_bind_text_numeric` | state: i64, text: i64, prefix: i64, suffix: i64 | void |
+| `perry_ui_state_bind_visibility` | state: i64, show: i64, hide: i64 | void |
 
 A stale read returns Perry `undefined`. Stale writes and registrations are
 ignored. Bind copies the two guest StringHeader affixes (zero means empty)
@@ -25,6 +26,15 @@ listeners with the assigned value in registration order. Numeric labels
 support numbers and strings, not arbitrary object coercion. The adapter's
 `env.perry_ui_text_set_string(text: i64, text_ptr: i64)` must copy the guest
 string synchronously, before reentering the guest or returning.
+
+`stateBindVisibility(state, show, hide)` takes two widget handles, not a
+widget and a boolean. The guest shows the first widget when the value is
+truthy and the second when it is falsy. Pass zero for no second widget.
+It renders immediately, then after numeric labels and before change
+listeners on each write. The DOM sink `env.perry_ui_set_widget_hidden`
+takes a widget handle and an i64 hidden flag (0 or 1). It leaves the
+widget mounted and restores its inline display value and priority when
+shown. Visibility does not require the page to allow inline stylesheets.
 
 The guest button wrapper calls `perry_web_callback_retain(closure: f64) -> i32`
 once per registration. Zero means rejection. Multiple registrations of the
@@ -35,7 +45,7 @@ same closure share a mutable GC slot but own distinct IDs.
 - `perry_web_callback_invoke(id: i32) -> i32` calls a live button closure
   with no arguments. Remove the DOM listener and call
   `perry_web_callback_release(id: i32) -> i32` when detaching it.
-- `perry_web_state_release(state: i64) -> i32` drops the value, label bindings
+- `perry_web_state_release(state: i64) -> i32` drops the value, label and visibility bindings
   and change subscriptions. It does not release independently retained buttons.
 - The calls above return one on success, zero for an unknown or released ID.
   At teardown detach DOM listeners and call `perry_web_dispose() -> void`

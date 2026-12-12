@@ -6,6 +6,8 @@ function callWasmClosure(callback) {
 
 function createWebDomImports({ getMemory, resolveCallback, onRun }) {
   const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+  // Stacks set display:flex inline. Preserve it without requiring a stylesheet.
+  const hiddenDisplays = new WeakMap();
 
   function readString(pointer) {
     if (!pointer) return "";
@@ -27,6 +29,22 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
     },
     perry_ui_text_set_string(widget, text) {
       perry_ui_text_set_string(Number(widget), readString(text));
+    },
+    perry_ui_set_widget_hidden(widget, hidden) {
+      const element = uiGet(Number(widget));
+      if (!element) return;
+      element.hidden = hidden !== 0n;
+      const style = element.style;
+      if (element.hidden) {
+        if (!hiddenDisplays.has(element)) {
+          hiddenDisplays.set(element, [style.display, style.getPropertyPriority("display")]);
+        }
+        style.setProperty("display", "none", "important");
+      } else if (hiddenDisplays.has(element)) {
+        const [display, priority] = hiddenDisplays.get(element);
+        style.setProperty("display", display, priority);
+        hiddenDisplays.delete(element);
+      }
     },
     perry_ui_widget_add_child(parent, child) {
       perry_ui_widget_add_child(Number(parent), Number(child));

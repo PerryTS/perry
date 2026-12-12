@@ -50,11 +50,76 @@ use std::cell::{Cell, RefCell};
 thread_local! {
     static STATE: Cell<i64> = const { Cell::new(0) };
     static EVENTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static ON_HIDDEN: Cell<Option<fn()>> = const { Cell::new(None) };
 }
 
 pub(super) fn set_text(handle: i64, ptr: i64) {
     let text = string::string_as_str(ptr as *const _);
     EVENTS.with_borrow_mut(|events| events.push(format!("{handle}: {text}")));
+}
+
+pub(super) fn set_hidden(handle: i64, hidden: i64) {
+    EVENTS.with_borrow_mut(|events| events.push(format!("{handle}: hidden={hidden}")));
+    if let Some(action) = ON_HIDDEN.take() {
+        action();
+    }
+}
+
+#[test]
+fn visibility_reloads_between_sinks_on_nested_write_and_disposal() {
+    let state = perry_ui_state_create(0.0);
+    STATE.set(state);
+    ON_HIDDEN.set(Some(|| perry_ui_state_set(STATE.get(), 1.0)));
+    perry_ui_state_bind_visibility(state, 11, 12);
+    assert_eq!(
+        EVENTS.take(),
+        [
+            "11: hidden=1",
+            "11: hidden=0",
+            "12: hidden=1",
+            "12: hidden=1"
+        ]
+    );
+    ON_HIDDEN.set(Some(|| perry_web_dispose()));
+    perry_ui_state_set(state, 0.0);
+    assert_eq!(EVENTS.take(), ["11: hidden=1"]);
+    perry_ui_state_set(state, 1.0);
+    assert!(EVENTS.take().is_empty());
+}
+
+#[test]
+fn visibility_renders_both_branches_before_listeners_and_stops_on_release() {
+    let _nursery = gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    gc::register_runtime_handle_root_scanner_for_tests();
+
+    let state = perry_ui_state_create(boxed("initial string"));
+    STATE.set(state);
+    gc::gc_collect_minor();
+    perry_ui_state_bind_visibility(-1, 1, 2);
+    perry_ui_state_bind_visibility(state, 11, 12);
+    perry_ui_state_bind_visibility(state, 13, 0);
+    assert_eq!(
+        EVENTS.take(),
+        ["11: hidden=0", "12: hidden=1", "13: hidden=0"]
+    );
+
+    perry_ui_state_set(state, f64::from_bits(value::TAG_FALSE));
+    assert_eq!(
+        EVENTS.take(),
+        ["11: hidden=1", "12: hidden=0", "13: hidden=1"]
+    );
+    perry_ui_state_on_change(state, callback(&COLLECT));
+    perry_ui_state_on_change(state, callback(&OBSERVE));
+    perry_ui_state_set(state, boxed("new string"));
+    assert_eq!(
+        EVENTS.take(),
+        ["11: hidden=0", "12: hidden=1", "13: hidden=0", "new string"]
+    );
+    perry_ui_state_bind_visibility(state, 14, 15);
+    perry_ui_state_set(state, 0.0);
+    assert!(EVENTS.take().is_empty());
 }
 
 extern "C" fn click(_: *const ClosureHeader, _: JsThis) -> f64 {
