@@ -157,7 +157,7 @@ pub(crate) use records::{CanonicalKeys, LiveObject, SharedLayout};
 
 /// No trie node: an owned (dictionary) list, or a list whose holder never
 /// learned one. Shared with `ObjectKeys` and the shape record's packed field.
-pub(crate) const NO_NODE: u32 = u32::MAX;
+pub(crate) const NO_NODE: u32 = perry_abi::facts::NO_NODE;
 /// Node ids are below this: the shape record carries a node in 24 bits
 /// (`ShapeRecord::keys_node`), beside the element kind's byte. An encoding
 /// capacity, like the ShapeId space: ids of pruned nodes are reused, so it
@@ -165,7 +165,7 @@ pub(crate) const NO_NODE: u32 = u32::MAX;
 /// ShapeId exhaustion does.
 pub(crate) const NODE_ID_LIMIT: u32 = (1 << 24) - 1;
 /// The permanent empty node. Its optional backing follows the weak prune.
-pub(crate) const ROOT_NODE: u32 = 0;
+pub(crate) const ROOT_NODE: u32 = perry_abi::facts::ROOT_NODE;
 
 struct Node {
     /// Weak backing array. A published node's list is its first `len`

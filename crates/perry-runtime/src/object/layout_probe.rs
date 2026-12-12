@@ -524,24 +524,26 @@ unsafe fn colour_masks(rec: &ShapeRecord) -> ([u64; 2], [u64; 2]) {
         } else {
             0
         };
-        if entry
-            & (crate::object::key_attrs::ENTRY_ACCESSOR_MASK
-                | crate::object::key_attrs::ENTRY_PRIVATE)
-            != 0
-        {
-            continue;
+        // The per-position rule the driver's seed image rows share
+        // (`perry_abi::facts::colour_position`).
+        let (read, write) = perry_abi::facts::colour_position(
+            bit,
+            slot,
+            storage,
+            inline,
+            rec.lane(storage),
+            rec.lane_is_constfn(storage),
+            entry
+                & (crate::object::key_attrs::ENTRY_ACCESSOR_MASK
+                    | crate::object::key_attrs::ENTRY_PRIVATE)
+                == 0,
+            entry & crate::object::key_attrs::ENTRY_NON_WRITABLE == 0,
+            store_layout,
+        );
+        if read {
+            mask[(bit / 64) as usize] |= 1u64 << (bit % 64);
         }
-        // An I32 lane's word is no JS value: a 2c arm never reads it.
-        if (rec.lane(storage) == crate::object::field_rep::REP_SPECIAL)
-            && !rec.lane_is_constfn(storage)
-        {
-            continue;
-        }
-        mask[(bit / 64) as usize] |= 1u64 << (bit % 64);
-        if store_layout
-            && entry & crate::object::key_attrs::ENTRY_NON_WRITABLE == 0
-            && rec.lane(storage) != crate::object::field_rep::REP_SPECIAL
-        {
+        if write {
             store[(bit / 64) as usize] |= 1u64 << (bit % 64);
         }
     }
