@@ -3481,6 +3481,14 @@ pub struct Model {
     /// Lookups that visited a holder token: replayed when an accessor is
     /// installed on it later.
     pub visits: FxHashMap<Tok, crate::pts::FxHashSet<(Tok, Key, ChainAct)>>,
+    /// The entries of `visits` whose act is not a descriptor query
+    /// (`ChainAct::Lookup`), arranged by key: (holder, origin, key, act) under
+    /// a computed key, (holder, origin, act) per named key. Each is added
+    /// when `visit_insert` adds it to `visits`, and neither ever loses one, so
+    /// they hold the same entries; `deferred_walks` takes the ones a new
+    /// accessor key restarts from here instead of scanning every holder.
+    pub visits_any: Vec<(Tok, Tok, Key, ChainAct)>,
+    pub visits_named: FxHashMap<Atom, Vec<(Tok, Tok, ChainAct)>>,
     /// SPREADOWN: the copies (spread, rest, `Object.assign`) from a builtin
     /// function value, by source: the any-key node each copies into. A
     /// native minted later that may denote the source joins them
@@ -4728,7 +4736,15 @@ impl Model {
     /// `visits.insert` of one chain-walk registration (one probe of work).
     pub(crate) fn visit_insert(&mut self, t: Tok, v: (Tok, Key, ChainAct)) -> bool {
         self.charge_step(1);
-        self.visits.entry(t).or_default().insert(v)
+        let new = self.visits.entry(t).or_default().insert(v);
+        let (origin, key, act) = v;
+        if new && !matches!(act, ChainAct::Lookup { .. }) {
+            match key {
+                Key::Any(_) => self.visits_any.push((t, origin, key, act)),
+                Key::Named(a) => self.visits_named.entry(a).or_default().push((t, origin, act)),
+            }
+        }
+        new
     }
 
     /// The program observes the identity of what `n` holds.
