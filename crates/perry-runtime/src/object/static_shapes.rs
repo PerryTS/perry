@@ -621,13 +621,16 @@ pub extern "C" fn js_shape_run_static_seed() {
     // under its atoms, and a by-names mint stores the atoms the pools find.
     // Descriptors still follow the seeds and share their ids.
     super::layout_desc::seed_static_atoms();
-    // The function family records take their info keys before any closure is observed.
-    crate::state::state().shapes.key_function_families();
     // SAFETY: a valid layout image names the program's table (never null).
     let program = unsafe { &*super::class_image::layout_image().program };
     // SAFETY: the program's table: `count` seeds follow its header.
     reserve_for_seeds(unsafe { program.seeds() });
+    // SEEDLINK S2: the seeds' lists are the agent's first trie nodes (birth
+    // copies them from the image), so they go in before any other list.
     install_image_seeds(program);
+    // The function family records take their info keys before any closure is
+    // observed; no closure exists before the seeds are in.
+    crate::state::state().shapes.key_function_families();
     // Object model step 0: atoms and compiler-owned layouts, after the
     // hash-band seeds (a by-facts hit keeps their ids).
     super::layout_desc::register_static_layouts_in(program);
@@ -661,15 +664,23 @@ fn install_image_seeds(program: &crate::codegen_abi::PerryProgramTableV1) {
             }
             // SAFETY: the program's seed image: its entries and nodes.
             let (entries, nodes) = unsafe { (image.seeds(), image.nodes()) };
-            let mut link = super::canonical_keys::SeedImageLink::new(nodes);
+            // Birth copies the image's nodes into the agent's trie; the seeds
+            // then publish their lists on them. A trie that already holds a
+            // list links each seed from its keys instead.
+            let born = {
+                let _no_gc = crate::gc::GcSuppressScope::new();
+                // SAFETY: the program's seed image's nodes; GC is suppressed.
+                unsafe { super::canonical_keys::birth_seed_nodes(nodes) }
+            };
             for (seed, entry) in seeds.iter().zip(entries) {
-                install_seed(seed, Some((&mut link, *entry)));
+                install_seed(seed, born.then_some(*entry));
             }
             if verify {
                 eprintln!(
-                    "perry-seed-image: seeds verified ({} seeds, {} nodes, {} plain lists)",
+                    "perry-seed-image: seeds verified ({} seeds, {} nodes, born={}, {} plain lists)",
                     seeds.len(),
                     nodes.len(),
+                    born,
                     super::canonical_keys::plain_lists_verified()
                 );
             }
@@ -789,10 +800,7 @@ unsafe fn verify_seed_link(
 
 fn install_seed(
     seed: &crate::codegen_abi::PerryStaticSeedV1,
-    image: Option<(
-        &mut super::canonical_keys::SeedImageLink<'_>,
-        crate::codegen_abi::PerrySeedImageEntryV1,
-    )>,
+    image: Option<crate::codegen_abi::PerrySeedImageEntryV1>,
 ) {
     let count = seed.key_count;
     if count == 0 || seed.packed.is_null() || seed.packed_len == 0 {
@@ -812,12 +820,12 @@ fn install_seed(
     } else {
         // Linking allocates nothing from the heap, as layout registration.
         let _no_gc = crate::gc::GcSuppressScope::new();
-        match image.filter(|(_, entry)| entry.node != crate::codegen_abi::SEED_IMAGE_NO_NODE) {
-            // SAFETY: the program's seed image names this seed's list.
-            Some((link, entry)) => unsafe {
-                let keys = super::canonical_keys::link_seed_image_list(
+        match image.filter(|entry| entry.node != crate::codegen_abi::SEED_IMAGE_NO_NODE) {
+            // SAFETY: the agent's trie was born from the program's seed
+            // image, which names this seed's list and node.
+            Some(entry) => unsafe {
+                let keys = super::canonical_keys::seed_image_node_keys(
                     &super::canonical_keys::SharedLayout::shape_cache_entry(),
-                    link,
                     entry.node,
                     seed.list as *mut ArrayHeader,
                     count,

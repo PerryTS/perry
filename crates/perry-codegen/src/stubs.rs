@@ -398,8 +398,8 @@ fn static_shape_seed_ll_impl(
 const SEED_TY: &str = "{ i64, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32 }";
 /// `perry_abi::PerrySeedImageEntryV1`: node ordinal, flags.
 const SEED_ENTRY_TY: &str = "{ i32, i32 }";
-/// `perry_abi::PerryTrieNodeImageV1`: parent ordinal, pad, atom, cell.
-const SEED_NODE_TY: &str = "{ i32, i32, ptr, ptr }";
+/// `perry_abi::PerryTrieNodeImageV2`: parent ordinal, length, edge hash, cell.
+const SEED_NODE_TY: &str = "{ i32, i32, i64, ptr }";
 
 pub fn static_shape_seed_ll_with_plan(
     seeds: &[(u32, crate::BirthShape)],
@@ -573,12 +573,16 @@ pub fn static_shape_seed_ll_with_plan(
                 );
                 image = Some(format!("ptr @perry_static_seed_atoms_{i}, ptr {cell}"));
                 if seed_image.is_some() {
+                    // SEEDLINK S2: the node rows birth copies; a key without
+                    // attributes has its atom's hash as its edge hash.
                     let mut parent = perry_abi::SEED_IMAGE_NO_NODE;
-                    for atom in &atom_symbols {
+                    for (depth, (atom, name)) in atom_symbols.iter().zip(&names).enumerate() {
                         parent = *trie.entry((parent, atom.clone())).or_insert_with(|| {
                             nodes.push(format!(
-                                "{SEED_NODE_TY} {{ i32 {}, i32 0, ptr @{atom}, ptr {cell} }}",
-                                parent as i32
+                                "{SEED_NODE_TY} {{ i32 {}, i32 {}, i64 {}, ptr {cell} }}",
+                                parent as i32,
+                                depth + 1,
+                                crate::strings::fnv1a(name) as i64
                             ));
                             (nodes.len() - 1) as u32
                         });
@@ -1085,15 +1089,27 @@ mod tests {
         let want = [e(1, 1), e(2, 1), e(3, 1), e(4, 0), e(0, 1)].join(", ");
         assert!(entries.contains(&want), "{entries}");
         let nodes = line("@perry_seed_image_nodes = ");
-        let parents: Vec<i32> = nodes
-            .split("{ i32, i32, ptr, ptr } { i32 ")
+        let rows: Vec<(i32, u32, i64)> = nodes
+            .split("{ i32, i32, i64, ptr } { i32 ")
             .skip(1)
-            .map(|rest| rest.split(',').next().unwrap().parse().unwrap())
+            .map(|rest| {
+                let mut f = rest.split(", ");
+                let parent = f.next().unwrap().parse().unwrap();
+                let len = f.next().unwrap().trim_start_matches("i32 ").parse().unwrap();
+                let hash = f.next().unwrap().trim_start_matches("i64 ").parse().unwrap();
+                (parent, len, hash)
+            })
             .collect();
+        let parents: Vec<i32> = rows.iter().map(|r| r.0).collect();
         assert_eq!(parents, [-1, 0, 1, 0, -1], "{nodes}");
+        // SEEDLINK S2: a node's length is its depth, its edge hash its key's
+        // atom hash.
+        let lens: Vec<u32> = rows.iter().map(|r| r.1).collect();
+        assert_eq!(lens, [1, 2, 3, 2, 1], "{nodes}");
+        assert_eq!(rows[0].2, crate::strings::fnv1a(b"u") as i64, "{nodes}");
         // A prefix node names the cell of the first list through it.
         assert!(
-            nodes.contains("i64 8) }, { i32, i32, ptr, ptr } { i32 0,"),
+            nodes.contains("i64 8) }, { i32, i32, i64, ptr } { i32 0,"),
             "{nodes}"
         );
         assert!(!static_shape_seed_ll(&seeds).contains("perry_program_seed_image"));
