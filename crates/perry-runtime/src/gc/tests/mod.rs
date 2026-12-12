@@ -67,6 +67,7 @@ mod image_seeds;
 mod incremental_sweep_reclaim;
 mod inline_generation_gate_contract;
 mod inline_pointer_bearing_contract;
+mod function_birth_satb;
 mod json_parse_scalar;
 mod json_stringify_output;
 mod key_add_edge_satb;
