@@ -18,27 +18,76 @@ const PAGE: &str = r#"<!doctype html>
 const HOST: &str = include_str!("perry-host.js");
 
 // Unlike a single -o file, a directory may already contain the user's site.
-fn check_destination(dir: &Path, wasm: &str, host: &str) -> Result<()> {
-    let mut generated = false;
+fn check_destination(dir: &Path, wasm: &str, host: &str) -> Result<bool> {
+    let mut matching_host = false;
     for (name, expected) in [("index.html", PAGE), ("perry-host.js", host)] {
         let path = dir.join(name);
-        if path.try_exists()? {
-            let meta = path.symlink_metadata()?;
-            if !meta.is_file()
-                || meta.len() != expected.len() as u64
-                || fs::read(&path)? != expected.as_bytes()
-            {
-                bail!(
-                    "web-runtime will not overwrite {}; choose an empty output directory",
-                    path.display()
-                );
-            }
-            generated = true;
+        let meta = match path.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        };
+        if !meta.is_file()
+            || meta.len() != expected.len() as u64
+            || fs::read(&path)? != expected.as_bytes()
+        {
+            bail!(
+                "web-runtime will not overwrite {}; choose an empty output directory",
+                path.display()
+            );
         }
+        matching_host |= name == "perry-host.js";
     }
     let module = dir.join(wasm);
-    if module.try_exists()? && (!generated || !module.symlink_metadata()?.is_file()) {
-        bail!("web-runtime will not overwrite {}", module.display());
+    match module.symlink_metadata() {
+        Ok(meta) if meta.is_file() && (matching_host || dir.join("index.html").try_exists()?) => {
+            Ok(matching_host)
+        }
+        Ok(_) => bail!("web-runtime will not overwrite {}", module.display()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn publish(dir: &Path, stage: &Path, wasm: &str, host: &str, owned: bool) -> Result<()> {
+    let source = stage.join(wasm);
+    let module = dir.join(wasm);
+    let replace = check_destination(dir, wasm, host)? && owned;
+    // The HTML is identical across apps. Without the matching host, only
+    // recover a missing companion if the existing module needs no replacement.
+    let reuse = !replace && module.try_exists()?;
+    if reuse
+        && (module.metadata()?.len() != source.metadata()?.len()
+            || fs::read(&module)? != fs::read(&source)?)
+    {
+        bail!(
+            "web-runtime will not overwrite {}; choose an empty output directory",
+            module.display()
+        );
+    }
+
+    // Reserve the module name before installing a host that identifies it.
+    if !replace && !reuse {
+        fs::hard_link(&source, &module)?;
+    }
+
+    // Never rename over a companion. A hard link publishes a complete file
+    // only if the destination is absent, even if an editor won the race.
+    for (name, contents) in [("perry-host.js", host), ("index.html", PAGE)] {
+        let path = stage.join(name);
+        fs::write(&path, contents)?;
+        if let Err(e) = fs::hard_link(&path, dir.join(name)) {
+            if e.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(e).with_context(|| format!("publishing {}", dir.join(name).display()));
+            }
+        }
+    }
+    let still_owned = check_destination(dir, wasm, host)?;
+    if !still_owned || !dir.join("index.html").try_exists()? {
+        bail!("web-runtime output changed during publication");
+    }
+    if replace {
+        fs::rename(source, module)?;
     }
     Ok(())
 }
@@ -63,7 +112,7 @@ pub(super) fn compile(
     let host = HOST.replacen("__PERRY_WASM_FILE__", &serde_json::to_string(&wasm)?, 1);
     fs::create_dir_all(&dir)
         .with_context(|| format!("creating web-runtime output directory {}", dir.display()))?;
-    check_destination(&dir, &wasm, &host)?;
+    let owned = check_destination(&dir, &wasm, &host)?;
 
     // A P1 cache hit alone cannot prove that the two companion files still exist.
     let stage = tempfile::tempdir_in(&dir)?;
@@ -75,12 +124,7 @@ pub(super) fn compile(
         return Ok(result);
     }
 
-    fs::write(stage.path().join("perry-host.js"), host)?;
-    fs::write(stage.path().join("index.html"), PAGE)?;
-    for name in [wasm.as_str(), "perry-host.js", "index.html"] {
-        fs::rename(stage.path().join(name), dir.join(name))
-            .with_context(|| format!("publishing {}", dir.join(name).display()))?;
-    }
+    publish(&dir, stage.path(), &wasm, &host, owned)?;
     result.target = WEB_RUNTIME.into();
     result.output_path = dir.join("index.html");
     match format {
@@ -100,14 +144,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rebuild_recognizes_the_page_but_rejects_an_edited_host() {
+    fn a_generic_page_cannot_authorize_replacing_an_unrelated_module() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
+        let stage = tempfile::tempdir_in(root).unwrap();
+        fs::write(stage.path().join("app.wasm"), b"compiled").unwrap();
         fs::write(root.join("app.wasm"), b"previous").unwrap();
         assert!(check_destination(root, "app.wasm", HOST).is_err());
         fs::write(root.join("index.html"), PAGE).unwrap();
-        check_destination(root, "app.wasm", HOST).unwrap();
-        fs::write(root.join("perry-host.js"), "user script").unwrap();
-        assert!(check_destination(root, "app.wasm", HOST).is_err());
+        let owned = check_destination(root, "app.wasm", HOST).unwrap();
+        assert!(publish(root, stage.path(), "app.wasm", HOST, owned).is_err());
+        assert_eq!(fs::read(root.join("app.wasm")).unwrap(), b"previous");
+        assert!(!root.join("perry-host.js").exists());
+    }
+
+    #[test]
+    fn edits_during_compilation_survive_publication() {
+        for name in ["index.html", "perry-host.js"] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let stage = tempfile::tempdir_in(root).unwrap();
+            fs::write(root.join("index.html"), PAGE).unwrap();
+            fs::write(root.join("perry-host.js"), HOST).unwrap();
+            fs::write(root.join("app.wasm"), b"previous").unwrap();
+            let owned = check_destination(root, "app.wasm", HOST).unwrap();
+            fs::write(root.join(name), "edited").unwrap();
+            fs::write(stage.path().join("app.wasm"), b"compiled").unwrap();
+            assert!(publish(root, stage.path(), "app.wasm", HOST, owned).is_err());
+            assert_eq!(fs::read(root.join(name)).unwrap(), b"edited");
+            assert_eq!(fs::read(root.join("app.wasm")).unwrap(), b"previous");
+        }
     }
 }
