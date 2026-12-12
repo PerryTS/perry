@@ -19,6 +19,13 @@ mod update_policy;
 
 use crate::cli::{dotenv, logger, terminal_progress, utc};
 
+
+// mimalloc for the compiler process (compiled programs get theirs from perry-runtime).
+// Not in test builds: the dev-dependency perry-runtime already sets a global allocator there.
+#[cfg(all(unix, target_pointer_width = "64", not(test)))]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 use std::io::IsTerminal;

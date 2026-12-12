@@ -4950,6 +4950,7 @@ dependencies = [
  "fslock",
  "libc",
  "log",
+ "mimalloc",
  "notify",
  "object 0.41.0",
  "p256",
