@@ -106,7 +106,126 @@ targets, 3,885,914 → 4,025,427 bytes reachable directly from exports and
 roots change. Absolute paths affect output bytes; moving the empty fixture
 up two directories reduced it by 131 bytes.
 
-**Proposed regression test:** in the size harness, compile blank and
-comment-only `app.ts` at the same path and assert the CJS support object
-appears only in the blank link map. Keep both fixtures labeled separately,
-not a hard byte threshold. Do not remove the marker-package behavior.
+## Integrated counter — b8353ae6ee checkout
+
+The CLI now builds `// Empty` plus LF at `empty/app.ts`, archives that
+directory as `comment/`, then builds the zero-byte marker at the same path.
+The test checks both link maps for the application object under the same
+build directory and the synthetic CJS object only in the marker build.
+Both ran silently in both engines before and after metadata trimming.
+The marker added 147,928 raw and 48,567 gzip bytes in this run. The test
+guards reachability, not byte counts or a change to marker semantics.
+
+These are frozen **ff6d477eb6** binaries, not a rebuild of the checkout.
+The CLI and runtime sources match; the revisions differ in codegen.
+
+- Compiler SHA-256: `0d87245182cd4646143bafe615d621e5b83c3564e46661a0c6b9772234cb4db7`
+- Archive SHA-256: `7861bf9678adada3f9b727bc7e4b9ccafdbe236972e580b1277cd3ba461f53f4`
+
+### What the counter adds
+
+Each cell is raw / gzip-9 bytes. These builds used one directory and one
+`counter.ts` path, not the CLI's separate `console/app.ts` fixture.
+
+| Asset | Console | Counter | Increase |
+| --- | ---: | ---: | ---: |
+| WASM | 6,733,466 / 2,282,893 | 7,278,164 / 2,461,207 | 544,698 / 178,314 |
+| Host JS | 7,405 / 2,533 | 18,934 / 6,473 | 11,529 / 3,940 |
+| HTML | 251 / 194 | 251 / 194 | 0 / 0 |
+| Whole page | 6,741,122 / 2,285,620 | 7,297,349 / 2,467,874 | 556,227 / 182,254 |
+
+Guest code grew from 6,146,039 to 6,511,331 bytes (+365,292), data from
+563,900 to 742,098 (+178,198), and other sections by 1,208. Using the
+CODE input-row method above, the runtime archive accounts for 363,442
+of the extra code bytes, the application object for 1,841 and feature
+installs for 9. This measures linked inputs, not bytes executed on click.
+Guest growth accounts for 97.8% of the gzip page increase.
+
+### Reversible link probe
+
+With the same environment and versions as above, run from the repository:
+
+```sh
+probe=$(mktemp -d) && (
+set -eu
+example="$PWD/docs/examples/ui/counter.ts"
+cd "$probe" || exit 1
+printf 'Probe directory: %s\n' "$PWD"
+export TMPDIR="$PWD" PERRY_NO_AUTO_OPTIMIZE=1
+for source in console counter; do
+    if [ "$source" = console ]; then
+        printf 'console.log("hello");\n' > counter.ts
+    else
+        cp "$example" counter.ts
+    fi
+    for arm in normal o3; do
+        out="$source-$arm"
+        export PERRY_EXTRA_LINK_ARGS="-Map=$out.map"
+        if [ "$arm" = o3 ]; then export PERRY_EXTRA_LINK_ARGS="$PERRY_EXTRA_LINK_ARGS -O3"; fi
+        "$PERRY_BIN" compile counter.ts --target web-runtime --no-cache -o "$out"
+    done
+    diff -rq "$source-normal" "$source-o3"
+done
+)
+```
+
+Profile the three files per directory with `web_runtime_size.profile`
+and sum each metric independently. Increasing wasm-ld's optimization
+level with `-O3` saved **0 raw and 0 gzip bytes**: all three assets were
+byte-identical for each pair. Explicit `--compress-relocations` also
+produced identical files; the stripped link already requests it
+(`link/wasi.rs`, `link_args`). Neither flag justifies a new default.
+This tests linker options, not rebuilding the archive for size.
+
+For each arm, `node perry-host.js` and Wasmtime on `counter.wasm` in the
+**console** directory printed `hello` plus LF, empty stderr, exit 0.
+For UI, run the following from the repository root in the same shell
+after a successful probe. With `playwright-core` and Chromium installed,
+this checks both existing outputs without recompiling. For a new shell,
+set `probe` to the absolute directory printed above.
+
+```sh
+node -e '
+const { chromium } = require("playwright-core");
+const { check } = require("./scripts/web_runtime_counter.cjs");
+(async () => {
+    for (const dir of process.argv.slice(1)) await check(chromium, dir);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+' "${probe:?run the probe first}/counter-normal" "$probe/counter-o3"
+```
+
+The check served the three local assets by interception,
+aborted other requests, and observed 0 → 3 via real button clicks, then
+30 after 27 DOM clicks, exit 0 on disposal and no update on another
+click. No page errors occurred. The UI was not run as a console program.
+
+### Isolating two installer calls
+
+The counter's feature installer calls the JSON engine and Unicode property
+installers even though this particular counter does not need them. To measure
+their marginal cost, capture the same counter link with wasm-ld's
+`--reproduce`, resolve the captured import allowlist inside the replay
+directory, and require a byte-identical replay before changing anything.
+In disposable links only, use `--wrap` with a three-byte no-op function body
+for `js_runtime_install_regex_unicode`, `js_runtime_install_json_engine`,
+or both. Leave the global text installer intact. These are not shipping flags.
+
+| Calls suppressed | Page raw | Page gzip-9 | Page Brotli-6 | Gzip saved |
+| --- | ---: | ---: | ---: | ---: |
+| Neither | 7,297,349 | 2,467,873 | 1,960,460 | 0 |
+| Unicode | 7,074,426 | 2,402,721 | 1,901,498 | 65,152 |
+| JSON | 7,051,881 | 2,381,831 | 1,889,239 | 86,042 |
+| Both | 6,828,895 | 2,317,582 | 1,831,593 | 150,291 |
+
+Compare within this replay, not across scratch paths. JS and HTML were
+identical across all four arms. The combined gzip saving was 903 bytes less
+than the sum of the two isolated savings. Every arm reached 30 and disposed
+in offline Chromium and WebKit.
+
+The counter is not a safety test for dropping either installer. Literal
+and dynamically constructed Unicode property regexes matched Node normally
+but failed without Unicode installation. A dynamic input to `JSON.parse`
+still produced 42 in the generated Node host and Wasmtime without the JSON
+installer because the application referenced the parser directly. That test
+does not exercise indirect consumers. Any narrower selection must account
+for other producers, not just syntax in the entry point.
