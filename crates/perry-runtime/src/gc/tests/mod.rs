@@ -78,6 +78,7 @@ mod large_extent_not_bump_target;
 mod layout_inline_mask;
 mod layout_pointer_free_hazard;
 mod layout_trace;
+mod lazy_birth_satb;
 mod lazy_intrinsic_towers;
 mod lazy_tape_side_alloc;
 mod leaf_escape;
