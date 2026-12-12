@@ -192,6 +192,7 @@ pub(crate) use leaf_service::{remember_promoted_large_container, repair_promoted
 pub(crate) fn probe_leaf_escape_store(parent_addr: usize, child_addr: usize) {
     leaf_escape::probe_store(parent_addr, child_addr);
 }
+mod copying_array_scan;
 mod copying_first_cycle;
 mod copying_object_scan;
 mod copying_parent_facts;

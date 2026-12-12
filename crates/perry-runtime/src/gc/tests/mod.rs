@@ -27,6 +27,7 @@ mod concat_site;
 mod conservative_resolve;
 mod contract;
 mod copy_slot_decode;
+mod copying_array_scan;
 mod copy_slot_hoists;
 mod copying;
 mod copy_cursor;
