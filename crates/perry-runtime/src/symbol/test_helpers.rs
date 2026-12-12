@@ -51,3 +51,22 @@ fn symbol_identity_keeps_creation_order_and_distinctness() {
         assert_eq!(super::js_symbol_equals(a, a), 1);
     }
 }
+
+#[test]
+fn well_known_symbols_take_fixed_image_ordinals() {
+    // CHAINIMG P0: a well-known symbol's id is the realm image identity of
+    // its `@@name` cell, whatever was born before it, so its key hash is a
+    // build-time constant. It ranks ahead of every dynamic birth.
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let dynamic = super::creation_order(super::next_id());
+    for (number, name) in perry_abi::WELL_KNOWN_SYMBOLS.iter().enumerate() {
+        let sym = super::well_known_symbol(name);
+        let want = perry_abi::symbol_identity(perry_abi::IMAGE_SYMBOL_ORDINAL_BASE + number as u64);
+        unsafe {
+            assert_eq!((*sym).id, want, "{name}");
+            assert_eq!(super::creation_order((*sym).id), number as u64, "{name}");
+            assert!(super::creation_order((*sym).id) < dynamic);
+        }
+        assert_eq!(super::well_known_symbol_id(name), want);
+    }
+}
