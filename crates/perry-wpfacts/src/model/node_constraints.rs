@@ -129,6 +129,11 @@ impl NodeConstraints {
 
     fn push(&mut self, entry: Entry) {
         let at = self.list.len() as u32;
+        // Most nodes hold one or two rules: grow a short list 1, 2, 4 (a
+        // `Vec` starts at four entries), then double as `push` does.
+        if self.list.len() == self.list.capacity() && self.list.len() < 4 {
+            self.list.reserve_exact(self.list.len().max(1));
+        }
         self.list.push(entry);
         let len = self.list.len();
         let grow = match &self.index {
