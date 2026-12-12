@@ -735,6 +735,7 @@ accessor	node:module.SourceMap.prototype	payload	node:module.SourceMap.prototype
 accessor	node:module._extensions	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:module.builtinModules	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:net.BlockList.prototype	rules	node:net.BlockList.prototype.rules.<get>
+accessor	node:net.Server.prototype	listening	node:net.Server.prototype.listening.<get>
 accessor	node:net.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:os.constants	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:os.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
@@ -5345,7 +5346,11 @@ native	node:http.STATUS_CODES	propertyIsEnumerable	Object.prototype.propertyIsEn
 native	node:http.STATUS_CODES	toLocaleString	Object.prototype.toLocaleString
 native	node:http.STATUS_CODES	toString	Object.prototype.toString
 native	node:http.STATUS_CODES	valueOf	Object.prototype.valueOf
+native	node:http.Server.prototype	close	node:http.Server.prototype.close
+native	node:http.Server.prototype	closeAllConnections	node:http.Server.prototype.closeAllConnections
+native	node:http.Server.prototype	closeIdleConnections	node:http.Server.prototype.closeIdleConnections
 native	node:http.Server.prototype	constructor	node:http.Server
+native	node:http.Server.prototype	setTimeout	node:http.Server.prototype.setTimeout
 native	node:http.ServerResponse.prototype	_finish	node:http.ServerResponse.prototype._finish
 native	node:http.ServerResponse.prototype	_implicitHeader	node:http.ServerResponse.prototype._implicitHeader
 native	node:http.ServerResponse.prototype	assignSocket	node:http.ServerResponse.prototype.assignSocket
@@ -5833,8 +5838,13 @@ native	node:net.BlockList.prototype	check	node:net.BlockList.prototype.check
 native	node:net.BlockList.prototype	constructor	node:net.BlockList
 native	node:net.BlockList.prototype	fromJSON	node:net.BlockList.prototype.fromJSON
 native	node:net.BlockList.prototype	toJSON	node:net.BlockList.prototype.toJSON
+native	node:net.Server.prototype	address	node:net.Server.prototype.address
+native	node:net.Server.prototype	close	node:net.Server.prototype.close
 native	node:net.Server.prototype	constructor	node:net.Server
+native	node:net.Server.prototype	getConnections	node:net.Server.prototype.getConnections
 native	node:net.Server.prototype	listen	node:net.Server.prototype.listen
+native	node:net.Server.prototype	ref	node:net.Server.prototype.ref
+native	node:net.Server.prototype	unref	node:net.Server.prototype.unref
 native	node:net.Socket.prototype	constructor	node:net.Socket
 native	node:net.default	BlockList	node:net.BlockList
 native	node:net.default	Server	node:net.Server

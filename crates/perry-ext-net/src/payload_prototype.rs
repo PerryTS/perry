@@ -98,31 +98,10 @@ macro_rules! method0 {
             unsafe { $body(this.as_f64()) }
         }
     };
-    ($name:ident as $js:literal, $body:expr_2021) => {
-        unsafe extern "C" fn $name(_: *const RawClosureHeader, this: JsThis) -> f64 {
-            if let Some(value) = aliased_server_call(this, $js, &[]) {
-                return value;
-            }
-            $body(this.as_f64())
-        }
-    };
 }
 macro_rules! method1 {
     ($name:ident, $body:expr_2021) => {
         unsafe extern "C" fn $name(_: *const RawClosureHeader, this: JsThis, a: f64) -> f64 {
-            $body(this.as_f64(), a)
-        }
-    };
-    ($name:ident as $js:literal, $body:expr_2021) => {
-        unsafe extern "C" fn $name(_: *const RawClosureHeader, this: JsThis, a: f64) -> f64 {
-            let args = if JsValue::from_bits(a.to_bits()).is_undefined() {
-                &[][..]
-            } else {
-                std::slice::from_ref(&a)
-            };
-            if let Some(value) = aliased_server_call(this, $js, args) {
-                return value;
-            }
             $body(this.as_f64(), a)
         }
     };
@@ -177,15 +156,45 @@ unsafe extern "C" fn listen(_: *const RawClosureHeader, this: JsThis, rest: f64)
     }
     super::payload_server::listen(this.as_f64(), &args)
 }
-method1!(close_server as "close", super::payload_server::close);
-method0!(server_address as "address", super::payload_server::address);
-method1!(connections as "getConnections", super::payload_server::get_connections);
-method0!(server_reference as "ref", |owner| super::payload_server::set_ref(
-    owner, true
-));
-method0!(server_unreference as "unref", |owner| super::payload_server::set_ref(
-    owner, false
-));
+// The server methods are plain functions: the realm reader resolves each
+// declared body by name, and sees no function a macro arm generates.
+fn optional_arg(a: &f64) -> &[f64] {
+    if JsValue::from_bits(a.to_bits()).is_undefined() {
+        &[]
+    } else {
+        std::slice::from_ref(a)
+    }
+}
+unsafe extern "C" fn close_server(_: *const RawClosureHeader, this: JsThis, a: f64) -> f64 {
+    if let Some(value) = aliased_server_call(this, "close", optional_arg(&a)) {
+        return value;
+    }
+    super::payload_server::close(this.as_f64(), a)
+}
+unsafe extern "C" fn server_address(_: *const RawClosureHeader, this: JsThis) -> f64 {
+    if let Some(value) = aliased_server_call(this, "address", &[]) {
+        return value;
+    }
+    super::payload_server::address(this.as_f64())
+}
+unsafe extern "C" fn connections(_: *const RawClosureHeader, this: JsThis, a: f64) -> f64 {
+    if let Some(value) = aliased_server_call(this, "getConnections", optional_arg(&a)) {
+        return value;
+    }
+    super::payload_server::get_connections(this.as_f64(), a)
+}
+unsafe extern "C" fn server_reference(_: *const RawClosureHeader, this: JsThis) -> f64 {
+    if let Some(value) = aliased_server_call(this, "ref", &[]) {
+        return value;
+    }
+    super::payload_server::set_ref(this.as_f64(), true)
+}
+unsafe extern "C" fn server_unreference(_: *const RawClosureHeader, this: JsThis) -> f64 {
+    if let Some(value) = aliased_server_call(this, "unref", &[]) {
+        return value;
+    }
+    super::payload_server::set_ref(this.as_f64(), false)
+}
 method3!(keep_alive, |owner, _, _, _| {
     socket::link(owner);
     owner
@@ -465,10 +474,36 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
             })] reference export crate::payload_prototype::listen, 1; with_rest(0), with_flags(perry_ffi::FN_BUILTIN)),
             0,
         );
-        methods!(proto; "close" => close_server/1/1,
-            "address" => server_address/0/0, "getConnections" => connections/1/1,
-            "ref" => server_reference/0/0, "unref" => server_unreference/0/0
+        // Each member is declared on `node:net.Server.prototype`
+        // (prototype_objects.rs): an undeclared one reads absent to wpfacts.
+        proto.method(
+            "close",
+            perry_ffi::fn_info!(#[realm("node:net.Server.prototype.close")] reference export crate::payload_prototype::close_server, 1; with_flags(perry_ffi::FN_BUILTIN)),
+            1,
         );
-        getters!(proto; "listening" => listening);
+        proto.method(
+            "address",
+            perry_ffi::fn_info!(#[realm("node:net.Server.prototype.address")] reference export crate::payload_prototype::server_address, 0; with_flags(perry_ffi::FN_BUILTIN)),
+            0,
+        );
+        proto.method(
+            "getConnections",
+            perry_ffi::fn_info!(#[realm("node:net.Server.prototype.getConnections")] reference export crate::payload_prototype::connections, 1; with_flags(perry_ffi::FN_BUILTIN)),
+            1,
+        );
+        proto.method(
+            "ref",
+            perry_ffi::fn_info!(#[realm("node:net.Server.prototype.ref")] reference export crate::payload_prototype::server_reference, 0; with_flags(perry_ffi::FN_BUILTIN)),
+            0,
+        );
+        proto.method(
+            "unref",
+            perry_ffi::fn_info!(#[realm("node:net.Server.prototype.unref")] reference export crate::payload_prototype::server_unreference, 0; with_flags(perry_ffi::FN_BUILTIN)),
+            0,
+        );
+        proto.getter(
+            "listening",
+            perry_ffi::fn_info!(#[realm("node:net.Server.prototype.listening.<get>")] reference export crate::payload_prototype::listening, 0; with_flags(perry_ffi::FN_BUILTIN)),
+        );
     }
 }
