@@ -304,7 +304,8 @@ fn publish(
             if name == "perry-host.js" {
                 if let Some(old) = initial.host.filter(|old| *old != host) {
                     previous_host =
-                        replace_file(&path, &dest, Sha256::digest(old).into(), exchange)?;
+                        replace_file(&path, &dest, Sha256::digest(old).into(), exchange)?
+                            .map(|backup| (backup, old));
                     continue;
                 }
             }
@@ -339,16 +340,47 @@ fn publish(
     let result = finish_publication(result, created);
     // An exchange can report a displaced edit after the new module is live.
     // Only undo a host switch if publication failed before that point.
-    if let (Err(failure), Some(backup), false) = (&result, previous_host, module_exchanged) {
-        replace_file(
-            &backup.path().join("previous"),
-            &dir.join("perry-host.js"),
-            Sha256::digest(host).into(),
-            exchange,
-        )
-        .with_context(|| format!("{failure:#}; restoring perry-host.js"))?;
+    if let (Err(failure), Some((backup, old)), false) = (&result, previous_host, module_exchanged) {
+        restore_host(backup, &dir.join("perry-host.js"), old, host, exchange)
+            .with_context(|| format!("{failure:#}; restoring perry-host.js"))?;
     }
     result
+}
+
+fn restore_host(
+    backup: tempfile::TempDir,
+    host: &Path,
+    original: &str,
+    installed: &str,
+    swap: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> Result<()> {
+    // Staging may have exhausted the filesystem. Exchange the retained entry
+    // directly and keep it on failure, including a displaced concurrent edit.
+    let saved = backup.path().join("previous");
+    let verify = |path: &Path, contents: &str| -> Result<()> {
+        let expected: [u8; 32] = Sha256::digest(contents).into();
+        if !path.symlink_metadata()?.is_file() || fingerprint(path)? != expected {
+            bail!(
+                "web-runtime output changed during rollback: {}",
+                path.display()
+            );
+        }
+        Ok(())
+    };
+    let result = (|| {
+        verify(&saved, original)?;
+        verify(host, installed)?;
+        swap(&saved, host)?;
+        verify(&saved, installed)?;
+        verify(host, original)
+    })();
+    result.with_context(|| {
+        let location = backup.keep().join("previous");
+        format!(
+            "host rollback failed; recovery file retained at {}",
+            location.display()
+        )
+    })
 }
 
 fn finish_publication(
@@ -500,6 +532,42 @@ mod tests {
         );
         assert_eq!(fs::read(root.join("app.wasm")).unwrap(), b"plain");
         assert!(!root.join("index.html").exists());
+    }
+
+    #[test]
+    fn failed_host_rollback_keeps_the_original_file_and_reports_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = dir.path().join("perry-host.js");
+        fs::write(&host, HOST).unwrap();
+        let backup = tempfile::tempdir_in(dir.path()).unwrap();
+        let saved = backup.path().join("previous");
+        fs::write(&saved, "original").unwrap();
+        let error = restore_host(backup, &host, "original", HOST, |staged, _| {
+            assert_eq!(staged, saved);
+            Err(io::ErrorKind::StorageFull.into())
+        })
+        .unwrap_err();
+        assert_eq!(fs::read_to_string(&host).unwrap(), HOST);
+        assert_eq!(fs::read_to_string(&saved).unwrap(), "original");
+        assert!(format!("{error:#}").contains(&saved.display().to_string()));
+    }
+
+    #[test]
+    fn rollback_preserves_an_edit_displaced_by_the_exchange() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = dir.path().join("perry-host.js");
+        fs::write(&host, HOST).unwrap();
+        let backup = tempfile::tempdir_in(dir.path()).unwrap();
+        let saved = backup.path().join("previous");
+        fs::write(&saved, "original").unwrap();
+        let error = restore_host(backup, &host, "original", HOST, |staged, public| {
+            fs::write(public, fs::read(staged)?)?;
+            fs::write(staged, "edited")
+        })
+        .unwrap_err();
+        assert_eq!(fs::read_to_string(&host).unwrap(), "original");
+        assert_eq!(fs::read_to_string(&saved).unwrap(), "edited");
+        assert!(format!("{error:#}").contains(&saved.display().to_string()));
     }
 
     #[test]
