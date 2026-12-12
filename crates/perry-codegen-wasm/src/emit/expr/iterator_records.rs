@@ -153,9 +153,8 @@ impl<'a> FuncEmitCtx<'a> {
                 func.instruction(&Instruction::I64Eq);
             }
             _ => {
-                self.emit_frame_begin(func, 1);
-                self.emit_store_arg(func, 0, condition);
-                self.emit_memcall_i32(func, "is_truthy", 1);
+                self.emit_expr(func, condition);
+                func.instruction(&Instruction::Call(self.emitter.inline_ops.is_truthy));
             }
         }
     }

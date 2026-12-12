@@ -296,12 +296,18 @@ impl WasmModuleEmitter {
             // Memory-based bridge (Firefox NaN canonicalization workaround)
             mem_call: next_import(),
             mem_call_i32: next_import(),
+            str_nonempty: next_import(),
+            handle_is_truthy: next_import(),
+            str_eq_id: next_import(),
+            handle_strict_eq: next_import(),
         };
         self.num_imports = import_idx;
         self.rt = Some(rt);
 
         // Additional types for new phases
         let t_void_i32 = self.get_type_idx(vec![], vec![ValType::I32]);
+        let t_i32_i32 = self.get_type_idx(vec![ValType::I32], vec![ValType::I32]);
+        let t_i32_i32_i32 = self.get_type_idx(vec![ValType::I32, ValType::I32], vec![ValType::I32]);
 
         // Build import tables dynamically from struct fields
         // Each entry: (name, type_idx)
@@ -559,6 +565,10 @@ impl WasmModuleEmitter {
                     vec![ValType::I32],
                 )
             }), // (func_name_id, arg_count, base_addr) -> i32
+            ("str_nonempty", t_i32_i32),
+            ("handle_is_truthy", t_i32_i32),
+            ("str_eq_id", t_i32_i32_i32),
+            ("handle_strict_eq", t_i32_i32_i32),
         ];
 
         // Collect all closures from all modules (they need function indices too).
@@ -763,6 +773,7 @@ impl WasmModuleEmitter {
         let init_strings_idx = user_func_idx;
         let init_strings_type = t_void;
         user_func_idx += 1;
+        self.inline_ops = InlineOps::reserve(&mut user_func_idx);
 
         // Register user functions from all modules (skip async ones).
         // FuncId is only unique within a module, so we build per-module func_maps
@@ -1307,6 +1318,7 @@ impl WasmModuleEmitter {
         let mut func_section = FunctionSection::new();
         // __init_strings
         func_section.function(init_strings_type);
+        self.register_inline_op_types(&mut func_section);
         // User functions (skip async — they are imports)
         for (_, module) in modules {
             for func in &module.functions {
@@ -1590,6 +1602,7 @@ impl WasmModuleEmitter {
             func.instruction(&Instruction::End);
             code_section.function(&func);
         }
+        self.emit_inline_op_functions(&mut code_section);
 
         // User functions (skip async — they are JS bridge imports).
         // Swap in the per-module func_map so FuncRef(id) resolves correctly within each module.
