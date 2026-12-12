@@ -247,3 +247,39 @@ fn int_compare_slow_arm_does_not_reenter_the_rule() {
         }
     }
 }
+
+const LOOP: &str = r#"
+export function same(a: any, b: any, start: number, end: number): number {
+  for (let at = start; at < end; at++) { if (a[at] !== b[at]) return 0; }
+  return 1;
+}
+"#;
+
+/// R4: the call-free copy tests `start` and `end` once against both
+/// receivers' lengths (`nopoll.ranged`), and its counter reads then branch to
+/// their loads unconditionally.
+#[test]
+fn counted_copy_tests_its_range_once() {
+    let ir = ir(LOOP, 5);
+    let f = body(&ir, "same");
+    assert!(f.contains("nopoll.ranged"), "no entry range test:\n{f}");
+    let entry = f
+        .lines()
+        .position(|l| l.contains("label %nopoll.ranged.") && l.trim().starts_with("br i1 "))
+        .expect("the entry test branches to the ranged copy");
+    let window = f.lines().take(entry).collect::<Vec<_>>();
+    assert!(
+        window.iter().rev().take(16).any(|l| l.contains("fcmp ole double")),
+        "the entry test must compare `end` with a length:\n{f}"
+    );
+    let unconditional = f
+        .lines()
+        .filter(|l| l.trim().starts_with("br label %tael.get.load."))
+        .count();
+    assert!(unconditional >= 2, "the ranged reads keep a bounds test:\n{f}");
+}
+
+#[test]
+fn counted_copy_without_its_range_test_goes_red() {
+    sabotaged_run("counted_copy_tests_its_range_once", "r4");
+}

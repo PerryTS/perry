@@ -228,7 +228,130 @@ fn hoist_typed(
         let owner = crate::expr::typed_element::emit_hoisted_owner(ctx, &boxed, kind, generic);
         out.insert(id, owner);
     }
+    range_test(ctx, condition, update, body, generic, &mut out)?;
     Ok(out)
+}
+
+/// R-NOPOLL-RANGE: in a copy counting `for (..; c < end; c++)`, where neither
+/// the body nor the update writes `end` and only the update writes `c`, one
+/// test at entry, after the receivers are admitted, proves every value the
+/// counter takes in the copy an exact integer in `[0, len)` for each admitted
+/// receiver read as `id[c]`: `c` starts as an integer `>= 0`, grows by one,
+/// and every read runs under `c < end <= len`. The copy holds no call, so
+/// nothing writes `c`, `end` or the receiver's length meanwhile. Those reads
+/// then emit no bounds test; any test failing runs the whole loop generic
+/// (nothing has run yet).
+fn range_test(
+    ctx: &mut FnCtx<'_>,
+    condition: Option<&Expr>,
+    update: Option<&Expr>,
+    body: &[Stmt],
+    generic: &str,
+    owners: &mut HashMap<u32, crate::expr::typed_element::HoistedOwner>,
+) -> Result<()> {
+    use crate::types::{DOUBLE, I1, I32};
+    let (Some(condition), Some(update)) = (condition, update) else {
+        return Ok(());
+    };
+    let Some(counter) = unit_increment(update) else {
+        return Ok(());
+    };
+    let Expr::Compare {
+        op: CompareOp::Lt,
+        left,
+        right: end,
+        ..
+    } = condition
+    else {
+        return Ok(());
+    };
+    if !matches!(left.as_ref(), Expr::LocalGet(c) if *c == counter) {
+        return Ok(());
+    }
+    match end.as_ref() {
+        Expr::LocalGet(e) if *e != counter && !writes_local(body, *e) && !expr_writes(update, *e) => {}
+        Expr::Integer(_) | Expr::Number(_) => {}
+        _ => return Ok(()),
+    }
+    if writes_local(body, counter) {
+        return Ok(());
+    }
+    let mut read = std::collections::BTreeSet::new();
+    {
+        let mut visit = |e: &Expr| counter_reads(e, counter, &mut read);
+        visit(condition);
+        visit(update);
+        stmt_exprs(body, &mut visit);
+    }
+    read.retain(|id| owners.contains_key(id));
+    if read.is_empty() {
+        return Ok(());
+    }
+    if !crate::expr::typed_element::sabotaged("r4") {
+        let start = crate::expr::lower_expr(ctx, &Expr::LocalGet(counter))?;
+        let end = crate::expr::lower_expr(ctx, end)?;
+        let blk = ctx.block();
+        let converted = blk.fptosi(DOUBLE, &start, I32);
+        let index = blk.freeze(I32, &converted);
+        let back = blk.sitofp(I32, &index, DOUBLE);
+        let exact = blk.fcmp("oeq", &back, &start);
+        let nonnegative = blk.icmp_sge(I32, &index, "0");
+        let mut ok = blk.and(I1, &exact, &nonnegative);
+        for id in &read {
+            let len = blk.sitofp(I32, &owners[id].len, DOUBLE);
+            let within = blk.fcmp("ole", &end, &len);
+            ok = blk.and(I1, &ok, &within);
+        }
+        let ranged = ctx.new_block("nopoll.ranged");
+        let ranged_l = ctx.block_label(ranged);
+        ctx.block().cond_br(&ok, &ranged_l, generic);
+        ctx.current_block = ranged;
+    }
+    for id in read {
+        if let Some(owner) = owners.get_mut(&id) {
+            owner.ranged = Some(counter);
+        }
+    }
+    Ok(())
+}
+
+/// `c++`, `++c` or `c = c + 1`.
+fn unit_increment(update: &Expr) -> Option<u32> {
+    match update {
+        Expr::Update {
+            id,
+            op: perry_hir::UpdateOp::Increment,
+            ..
+        } => Some(*id),
+        Expr::LocalSet(id, value) => {
+            let Expr::Binary {
+                op: BinaryOp::Add,
+                left,
+                right,
+                ..
+            } = value.as_ref()
+            else {
+                return None;
+            };
+            let own = matches!(left.as_ref(), Expr::LocalGet(l) if l == id);
+            let one = matches!(right.as_ref(), Expr::Integer(1))
+                || matches!(right.as_ref(), Expr::Number(n) if *n == 1.0);
+            (own && one).then_some(*id)
+        }
+        _ => None,
+    }
+}
+
+/// The bindings read as `id[counter]`.
+fn counter_reads(e: &Expr, counter: u32, out: &mut std::collections::BTreeSet<u32>) {
+    if let Expr::IndexGet { object, index, .. } = e {
+        if let (Expr::LocalGet(id), Expr::LocalGet(key)) = (object.as_ref(), index.as_ref()) {
+            if *key == counter {
+                out.insert(*id);
+            }
+        }
+    }
+    perry_hir::walker::walk_expr_children(e, &mut |c: &Expr| counter_reads(c, counter, out));
 }
 
 /// R-NOPOLL-HEAL: the bindings the copy reads that the split heals and tests
