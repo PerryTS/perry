@@ -1448,13 +1448,13 @@ fn receiver_fact(recv: f64) -> Option<ReceiverFact> {
         _ => return None,
     };
     // The receiver's own link: an array's header bit; a Map, Set or Date
-    // cell's meta record (its own `[[Prototype]]` or an own key lives there).
+    // cell's own `[[Prototype]]` or own key (two words of its meta record).
     let own = if family == BuiltinProto::Array {
         header._reserved & crate::gc::GC_ARRAY_CUSTOM_PROTO != 0
     } else {
         let addr = (bits & crate::value::POINTER_MASK) as usize;
         // SAFETY: `header` is this live cell's validated header.
-        unsafe { super::cell_meta::builtin_cell_has_meta(addr, header.obj_type) }
+        unsafe { super::cell_meta::builtin_cell_has_own_key_or_proto(addr, header.obj_type) }
     };
     Some(ReceiverFact::Builtin(family, own))
 }
