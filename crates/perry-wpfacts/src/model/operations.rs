@@ -369,11 +369,16 @@ impl Model {
         }
         let a = self.fresh_atom(label);
         self.internal_atoms.insert(label.to_owned(), a);
+        let i = a as usize;
+        if self.atom_internal.len() <= i {
+            self.atom_internal.resize(i + 1, false);
+        }
+        self.atom_internal[i] = true;
         a
     }
 
     pub(crate) fn is_internal_atom(&self, a: Atom) -> bool {
-        self.internal_atoms.get(&self.atoms[a as usize]) == Some(&a)
+        self.atom_internal.get(a as usize).copied().unwrap_or(false)
     }
 
     fn fresh_atom(&mut self, s: &str) -> Atom {

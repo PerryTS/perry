@@ -2273,6 +2273,10 @@ pub struct Model {
     /// Internal slots and solver index slots inhabit a separate key space
     /// from JavaScript strings of the same spelling (ECMA-262 6.1.7.2).
     pub internal_atoms: FxHashMap<String, Atom>,
+    /// `atom_internal[a]`: atom `a` is the one `internal_atom` minted for its
+    /// label (the value of `internal_atoms` under it). Set when it is minted;
+    /// atoms past the end are not internal.
+    pub atom_internal: Vec<bool>,
     pub calls: Vec<CallSite>,
     pub stores: Vec<StoreSite>,
     /// (target fns node, bound this, bound args)
