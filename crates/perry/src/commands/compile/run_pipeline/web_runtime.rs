@@ -226,8 +226,12 @@ fn replace_file(
         || !fingerprint(&saved).is_ok_and(|hash| hash == expected)
     {
         let location = backup.keep().join("previous");
-        // A second exchange could itself displace another editor's write.
-        let status = if module.symlink_metadata().is_ok_and(|m| m.is_file())
+        let status = if module
+            .file_name()
+            .is_some_and(|name| name == "perry-host.js")
+        {
+            "host exchange displaced an unexpected file"
+        } else if module.symlink_metadata().is_ok_and(|m| m.is_file())
             && fingerprint(module).is_ok_and(|hash| hash == compiled)
         {
             "new module is active"
@@ -304,8 +308,7 @@ fn publish(
             if name == "perry-host.js" {
                 if let Some(old) = initial.host.filter(|old| *old != host) {
                     previous_host =
-                        replace_file(&path, &dest, Sha256::digest(old).into(), exchange)?
-                            .map(|backup| (backup, old));
+                        switch_host(&path, &dest, old, host, exchange)?.map(|backup| (backup, old));
                     continue;
                 }
             }
@@ -343,6 +346,37 @@ fn publish(
     if let (Err(failure), Some((backup, old)), false) = (&result, previous_host, module_exchanged) {
         restore_host(backup, &dir.join("perry-host.js"), old, host, exchange)
             .with_context(|| format!("{failure:#}; restoring perry-host.js"))?;
+    }
+    result
+}
+
+fn switch_host(
+    source: &Path,
+    host: &Path,
+    original: &str,
+    installed: &str,
+    swap: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> Result<Option<tempfile::TempDir>> {
+    // A racing edit can become the displaced file. Reserve a known-good
+    // host before committing so recovery never has to overwrite that edit.
+    let fallback = tempfile::tempdir_in(host.parent().unwrap())?;
+    fs::write(fallback.path().join("previous"), original)?;
+    let mut exchanged = false;
+    let result = replace_file(
+        source,
+        host,
+        Sha256::digest(original).into(),
+        |saved, public| {
+            swap(saved, public)?;
+            exchanged = true;
+            Ok(())
+        },
+    );
+    if let Err(failure) = &result {
+        if exchanged {
+            restore_host(fallback, host, original, installed, exchange)
+                .with_context(|| format!("{failure:#}; restoring perry-host.js"))?;
+        }
     }
     result
 }
@@ -532,6 +566,27 @@ mod tests {
         );
         assert_eq!(fs::read(root.join("app.wasm")).unwrap(), b"plain");
         assert!(!root.join("index.html").exists());
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn host_exchange_conflict_restores_dom_and_keeps_the_displaced_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = dir.path().join("perry-host.js");
+        let staged = dir.path().join("staged");
+        let dom = with_dom(HOST);
+        fs::write(&host, &dom).unwrap();
+        fs::write(&staged, HOST).unwrap();
+        let error = switch_host(&staged, &host, &dom, HOST, |saved, public| {
+            fs::write(public, "external")?;
+            exchange(saved, public)
+        })
+        .unwrap_err()
+        .to_string();
+        let (_, backup) = error.split_once("displaced file saved at ").unwrap();
+        assert_eq!(fs::read(backup).unwrap(), b"external");
+        assert_eq!(fs::read(&host).unwrap().len(), dom.len());
+        assert_eq!(fs::read_to_string(host).unwrap(), dom);
     }
 
     #[test]
