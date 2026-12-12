@@ -21,6 +21,12 @@ pub struct StaticAtom {
     pub index: u32,
 }
 
+// The driver counts `perry_atoms` records by this size (`link_stage/static_seeds.rs`).
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(
+    std::mem::size_of::<StaticAtom>() as u64 == crate::codegen_abi::STATIC_ATOM_RECORD_BYTES
+);
+
 /// The entry module supplies the strong, immutable program descriptor.
 /// Runtime-only binaries use this empty weak definition. Its address is
 /// resolved by the linker, never registered, memoized or changed at startup.

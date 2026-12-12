@@ -90,12 +90,20 @@ fn seed_image_verify() -> bool {
 /// for an executable with a permanent image: a dylib's weak image symbol could
 /// resolve to another image's in its host. Any object the scan cannot read
 /// leaves the program without an image (the runtime then computes its table).
+///
+/// SEEDLINK S1: the image also carries the first agent's atom slot array,
+/// sized for the runtime atoms birth adds: the `perry_atoms` records of the
+/// program's objects plus those of `runtime_archives` (the archives the link
+/// resolves the runtime from), counted from their section headers
+/// ([`atom_record_bound`]). Without a readable archive there is no slot array
+/// (birth places the image into a table of its own, as before).
 pub(super) fn write_atom_image(
     args: &CompileArgs,
     obj_paths: &[PathBuf],
     object_output_dir: &PathBuf,
     dynamic_layouts: bool,
     target: &Option<String>,
+    runtime_archives: &[PathBuf],
 ) -> Result<Option<PathBuf>> {
     use object::{Object, ObjectSymbol};
     if dynamic_layouts
@@ -108,6 +116,7 @@ pub(super) fn write_atom_image(
         return Ok(None);
     }
     let mut keys = std::collections::BTreeSet::new();
+    let mut program_atom_records = 0u64;
     for path in obj_paths {
         let Ok(bytes) = fs::read(path) else {
             return Ok(None);
@@ -115,6 +124,7 @@ pub(super) fn write_atom_image(
         let Ok(file) = object::File::parse(&*bytes) else {
             return Ok(None);
         };
+        program_atom_records += atom_section_records(&file);
         for symbol in file.symbols().filter(|s| s.is_definition()) {
             if let Some(key) = symbol
                 .name()
@@ -129,8 +139,55 @@ pub(super) fn write_atom_image(
         return Ok(None);
     }
     let verify = seed_image_verify();
-    let bytes = perry_codegen::stubs::generate_atom_image_object(&keys, verify, target.as_deref())?;
+    let bound = atom_record_bound(runtime_archives).map(|archive| (archive + program_atom_records) as usize);
+    let bytes =
+        perry_codegen::stubs::generate_atom_image_object(&keys, verify, bound, target.as_deref())?;
     let path = object_output_dir.join("_perry_atom_image.o");
     fs::write(&path, &bytes)?;
     Ok(Some(path))
+}
+
+/// The `perry_atoms` records of one object: its atoms sections' bytes over
+/// the record size (ELF `perry_atoms`, Mach-O `__perry_atoms`, COFF
+/// `.perryatm$m`).
+fn atom_section_records<'d, R: object::ReadRef<'d>>(file: &object::File<'d, R>) -> u64 {
+    use object::{Object, ObjectSection};
+    file.sections()
+        .filter(|s| matches!(s.name(), Ok("perry_atoms" | "__perry_atoms" | ".perryatm$m")))
+        .map(|s| s.size())
+        .sum::<u64>()
+        / perry_abi::STATIC_ATOM_RECORD_BYTES
+}
+
+/// SEEDLINK S1: the most `perry_atoms` records the link can pull from the
+/// runtime `archives`: every record of every member, a member that two
+/// archives both hold (the stdlib archive embeds the runtime crate's objects
+/// under the same member names) counted once, since the linker takes one
+/// definition of its symbols. Derived from the link's own inputs, never a
+/// tuning number. Reads section headers only. `None` without a readable
+/// archive.
+fn atom_record_bound(archives: &[PathBuf]) -> Option<u64> {
+    let mut seen = std::collections::HashSet::new();
+    let mut records = 0u64;
+    let mut read_any = false;
+    for archive in archives {
+        let Ok(file) = fs::File::open(archive) else {
+            continue;
+        };
+        let data = object::ReadCache::new(file);
+        let Ok(members) = object::read::archive::ArchiveFile::parse(&data) else {
+            continue;
+        };
+        read_any = true;
+        for member in members.members().flatten() {
+            let (offset, size) = member.file_range();
+            if !seen.insert((member.name().to_vec(), size)) {
+                continue;
+            }
+            if let Ok(object) = object::File::parse(data.range(offset, size)) {
+                records += atom_section_records(&object);
+            }
+        }
+    }
+    read_any.then_some(records)
 }

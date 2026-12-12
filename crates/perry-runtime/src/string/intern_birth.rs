@@ -24,7 +24,7 @@ impl AtomTable {
         // SAFETY: every string seeded is an immutable, immortal image string.
         unsafe {
             match program_atom_image() {
-                Some(image) => table.seed_from_image(image),
+                Some(image) => table.seed_from_image(image, &IMAGE_SLOTS_CLAIMED),
                 None => table.seed_program_names(),
             }
         };
@@ -73,16 +73,33 @@ impl AtomTable {
     /// section holds a record the image does not cover: every program object
     /// is in the link, so a section of exactly `key_records` records is the
     /// image's own.
-    pub(super) unsafe fn seed_from_image(&mut self, image: &crate::codegen_abi::PerryAtomImageV1) {
+    ///
+    /// SEEDLINK S1: the first agent (`claimed` was clear) takes the driver's
+    /// slot array, which already holds the one-character strings and the
+    /// entries, as its table's storage: nothing is zero-filled or placed.
+    /// Every other agent places them into a table of its own.
+    pub(super) unsafe fn seed_from_image(
+        &mut self,
+        image: &crate::codegen_abi::PerryAtomImageV2,
+        claimed: &std::sync::atomic::AtomicBool,
+    ) {
         use crate::object::layout_desc::{atom_bytes, image_atoms};
         use crate::object::runtime_layouts::{atom_hash, PERRY_ASCII_CHARS};
         let keys = key_records();
-        self.reserve(PERRY_ASCII_CHARS.0.len() + image_atoms().count() + keys.len());
-        for (byte, &string) in PERRY_ASCII_CHARS.0.iter().enumerate() {
-            self.place_new(atom_hash(&[byte as u8]), string);
-        }
-        for entry in image.entries() {
-            self.place_new(entry.hash, entry.string.cast());
+        if let Some(slots) = claim_image_slots(image, claimed) {
+            // The runtime atoms seeded below normally fit (the capacity bounds
+            // them); a table that does not fit grows to the heap on the way.
+            self.slots = AtomSlots::Image(slots);
+            self.len = PERRY_ASCII_CHARS.0.len() + image.count as usize;
+            self.sync_probe();
+        } else {
+            self.reserve(PERRY_ASCII_CHARS.0.len() + image_atoms().count() + keys.len());
+            for (byte, &string) in PERRY_ASCII_CHARS.0.iter().enumerate() {
+                self.place_new(atom_hash(&[byte as u8]), string);
+            }
+            for entry in image.entries() {
+                self.place_new(entry.hash, entry.string.cast());
+            }
         }
         for atom in image_atoms() {
             if let Some(bytes) = atom_bytes(atom)
@@ -150,19 +167,58 @@ impl AtomTable {
     }
 }
 
+// The driver's slot rows are this agent's table entries.
+#[cfg(not(feature = "external-gc"))]
+const _: () = {
+    assert!(
+        std::mem::size_of::<AtomEntry>() == std::mem::size_of::<crate::codegen_abi::PerryAtomSlotV2>()
+    );
+    assert!(
+        std::mem::align_of::<AtomEntry>()
+            == std::mem::align_of::<crate::codegen_abi::PerryAtomSlotV2>()
+    );
+};
+
+/// Set by the agent that took the image's slot array: one owner, ever. A
+/// worker (or any later agent) places the image's entries into its own table.
+static IMAGE_SLOTS_CLAIMED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// The image's slot array, if it has one and `claimed` was clear (it is set
+/// now). Only the claiming agent ever reads or writes the array afterwards.
+fn claim_image_slots(
+    image: &crate::codegen_abi::PerryAtomImageV2,
+    claimed: &std::sync::atomic::AtomicBool,
+) -> Option<&'static mut [AtomEntry]> {
+    if cfg!(feature = "external-gc")
+        || image.slots.is_null()
+        || !(image.slot_count as usize).is_power_of_two()
+    {
+        return None;
+    }
+    if claimed.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return None;
+    }
+    // SAFETY: the driver's writable `perry_atom_slots` array of `slot_count`
+    // rows, each an `AtomEntry` (asserted above); claimed exactly once.
+    Some(unsafe {
+        std::slice::from_raw_parts_mut(image.slots.cast::<AtomEntry>(), image.slot_count as usize)
+    })
+}
+
 /// The program's atom image: the driver's seed unit defines it, a runtime
 /// without a program (or an image compiled before it) has this empty one.
 #[cfg(not(target_family = "wasm"))]
 #[used(linker)]
 #[linkage = "weak"]
 #[unsafe(export_name = "perry_program_atom_image")]
-static PROGRAM_ATOM_IMAGE: crate::codegen_abi::PerryAtomImageV1 =
-    crate::codegen_abi::PerryAtomImageV1::EMPTY;
+static PROGRAM_ATOM_IMAGE: crate::codegen_abi::PerryAtomImageV2 =
+    crate::codegen_abi::PerryAtomImageV2::EMPTY;
 
 /// The image birth takes, if the program has one. Read through the address
 /// (the definition is weak: the program's replaces it at link time).
 #[cfg(not(target_family = "wasm"))]
-fn program_atom_image() -> Option<&'static crate::codegen_abi::PerryAtomImageV1> {
+fn program_atom_image() -> Option<&'static crate::codegen_abi::PerryAtomImageV2> {
     // The external-gc build tags program atoms as roots per entry; it keeps
     // the computed birth.
     if cfg!(feature = "external-gc") {
@@ -347,7 +403,12 @@ mod tests {
     /// The driver's image of this binary's key records (`static_seeds.rs`
     /// with `stubs::atom_image_ll`): one entry per spelling longer than one
     /// byte, its image string and stored hash; `key_records` = `covered`.
-    fn image_of_key_records(covered: usize) -> &'static crate::codegen_abi::PerryAtomImageV1 {
+    /// `runtime_bound` Some(n): with the driver's slot array for n runtime
+    /// atoms (`codegen_abi::atom_slot_capacity`, `place_atom_slots`).
+    fn image_of_key_records(
+        covered: usize,
+        runtime_bound: Option<usize>,
+    ) -> &'static crate::codegen_abi::PerryAtomImageV2 {
         let mut seen = std::collections::BTreeSet::new();
         let mut entries = Vec::new();
         let mut records = 0usize;
@@ -362,15 +423,38 @@ mod tests {
             }
         }
         assert!(records >= 1, "the test binary holds key records");
-        let mut words = vec![0u64; 2 + 2 * entries.len()];
+        let mut words = vec![0u64; 3 + 2 * entries.len()];
         words[0] = entries.len() as u64 | ((covered.min(records) as u64) << 32);
+        if let Some(bound) = runtime_bound {
+            use crate::object::runtime_layouts::{atom_hash, PERRY_ASCII_CHARS};
+            let ascii = PERRY_ASCII_CHARS.0.iter().enumerate();
+            let rows = ascii
+                .map(|(b, &s)| (atom_hash(&[b as u8]), s as u64))
+                .chain(entries.iter().copied());
+            let capacity = crate::codegen_abi::atom_slot_capacity(
+                PERRY_ASCII_CHARS.0.len() + entries.len() + bound,
+            );
+            let mut slots = vec![0u64; 2 * capacity];
+            for (i, row) in crate::codegen_abi::place_atom_slots(rows, capacity)
+                .into_iter()
+                .enumerate()
+            {
+                if let Some((hash, string)) = row {
+                    slots[2 * i] = hash;
+                    slots[2 * i + 1] = string;
+                }
+            }
+            words[1] = (capacity as u64) << 32;
+            words[2] = Box::leak(slots.into_boxed_slice()).as_mut_ptr() as u64;
+        }
         for (i, (hash, string)) in entries.into_iter().enumerate() {
-            words[2 + 2 * i] = hash;
-            words[3 + 2 * i] = string;
+            words[3 + 2 * i] = hash;
+            words[4 + 2 * i] = string;
         }
         let words: &'static [u64] = Box::leak(words.into_boxed_slice());
-        // SAFETY: a header of four u32 then `count` {u64, ptr} entries.
-        unsafe { &*(words.as_ptr() as *const crate::codegen_abi::PerryAtomImageV1) }
+        // SAFETY: a header of four u32 and the slot pointer, then `count`
+        // {u64, ptr} entries.
+        unsafe { &*(words.as_ptr() as *const crate::codegen_abi::PerryAtomImageV2) }
     }
 
     /// Identity: a table born from the image holds exactly the atoms the
@@ -384,9 +468,10 @@ mod tests {
             computed.seed_program_names();
             let records = key_records().iter().filter(|s| !s.is_null()).count();
             for covered in [records, records.saturating_sub(1)] {
-                let image = image_of_key_records(covered);
+                let image = image_of_key_records(covered, None);
                 let mut seeded = AtomTable::new();
-                seeded.seed_from_image(image);
+                seeded.seed_from_image(image, &std::sync::atomic::AtomicBool::new(false));
+                assert!(!seeded.slots.is_image(), "no slot array: a table of its own");
                 seeded.same_atoms_as(&computed).unwrap();
                 computed.same_atoms_as(&seeded).unwrap();
                 let image_string = &LITERAL.string as *const StringHeader;
@@ -396,6 +481,59 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// SEEDLINK S1: the first agent's table IS the driver's slot array (no
+    /// placement, no growth) and holds exactly the computed atoms; a later
+    /// agent finds the array claimed and births a table of its own with the
+    /// same atoms. With a bound below the runtime atoms the binary links
+    /// (program run-time atoms past the archive bound alike), the claimed
+    /// table grows to the heap and still holds every atom.
+    #[test]
+    fn claimed_image_slots_are_the_first_agents_table() {
+        unsafe {
+            let mut computed = AtomTable::new();
+            computed.seed_program_names();
+            let records = key_records().iter().filter(|s| !s.is_null()).count();
+            let runtime = crate::object::layout_desc::image_atoms().count();
+            let claimed = std::sync::atomic::AtomicBool::new(false);
+            let image = image_of_key_records(records, Some(runtime));
+            let slots = image.slots as usize;
+            let mut first = AtomTable::new();
+            first.seed_from_image(image, &claimed);
+            assert!(first.slots.is_image(), "the first agent claims the slot array");
+            assert_eq!(first.slots.as_ptr() as usize, slots);
+            assert_eq!(first.slots.len(), image.slot_count as usize);
+            first.same_atoms_as(&computed).unwrap();
+            computed.same_atoms_as(&first).unwrap();
+            let mut worker = AtomTable::new();
+            worker.seed_from_image(image, &claimed);
+            assert!(!worker.slots.is_image(), "a later agent never touches the array");
+            worker.same_atoms_as(&computed).unwrap();
+
+            let small = image_of_key_records(records, Some(0));
+            let mut grown = AtomTable::new();
+            grown.seed_from_image(small, &std::sync::atomic::AtomicBool::new(false));
+            assert!(
+                runtime == 0 || !grown.slots.is_image(),
+                "past the bound the table moves to the heap"
+            );
+            grown.same_atoms_as(&computed).unwrap();
+            computed.same_atoms_as(&grown).unwrap();
+        }
+    }
+
+    /// An image without a slot array, or one already claimed, is never
+    /// claimed (again).
+    #[test]
+    fn image_slots_are_claimed_once() {
+        let records = key_records().iter().filter(|s| !s.is_null()).count();
+        let flag = std::sync::atomic::AtomicBool::new(false);
+        assert!(claim_image_slots(image_of_key_records(records, None), &flag).is_none());
+        assert!(!flag.load(std::sync::atomic::Ordering::Relaxed));
+        let image = image_of_key_records(records, Some(8));
+        assert!(claim_image_slots(image, &flag).is_some());
+        assert!(claim_image_slots(image, &flag).is_none());
     }
 
     /// The runtime's own image is the empty weak one: no program image.
