@@ -148,24 +148,21 @@ fn one_proto_filter_per_given_node() {
     );
 }
 
-/// E: every configuration has the precise-solve bounds; `Some(0)` is none,
-/// and the finite fallback has none.
+/// E: the solve has no limit unless one is set (owner 2026-12-12); `Some(0)`
+/// is none.
 #[test]
-fn every_config_has_the_precise_bounds() {
-    let d = FactsConfig::default();
-    assert_eq!(
-        d.solve_bounds(false),
-        (
-            crate::DEFAULT_MAX_PTS,
-            crate::DEFAULT_MAX_WORK,
-            (crate::DEFAULT_MAX_PTS / 8) as usize
-        )
-    );
-    assert_eq!(d.solve_bounds(true), (0, 0, 0));
+fn limits_are_explicit_only() {
+    assert_eq!(FactsConfig::default().solve_bounds(), (0, 0, 0));
     let none = FactsConfig {
         max_pts: Some(0),
         max_work: Some(0),
         ..FactsConfig::default()
     };
-    assert_eq!(none.solve_bounds(false), (0, 0, 0));
+    assert_eq!(none.solve_bounds(), (0, 0, 0));
+    let set = FactsConfig {
+        max_pts: Some(800),
+        max_work: Some(5),
+        ..FactsConfig::default()
+    };
+    assert_eq!(set.solve_bounds(), (800, 5, 100));
 }

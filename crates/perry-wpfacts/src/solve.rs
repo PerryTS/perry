@@ -166,9 +166,9 @@ impl Model {
         }
         self.add_tokens_v(n, Tokens::Slice(toks), prim, strs, syms);
     }
-    /// Past one of the precise solve's deterministic bounds: work, nodes or
-    /// points-to entries. Each selects the finite fallback (the owner of the
-    /// graph regenerates it), instead of a program without facts.
+    /// Past one of the solve's explicit deterministic limits (default none):
+    /// work, nodes or points-to entries. The compile then fails
+    /// (`Model::bound_error`); there is no cheaper mode.
     pub(crate) fn work_exceeded(&self) -> bool {
         (self.max_work != 0 && self.work_total() > self.max_work)
             || (self.max_nodes != 0 && self.nodes.len() > self.max_nodes)
@@ -209,8 +209,33 @@ impl Model {
         )
     }
 
-    /// Stop the precise graph. Its owner regenerates from the semantic
-    /// inputs after dropping the graph, including pending notifications.
+    /// The one-line error of a solve stopped at an explicit limit: the
+    /// pass, the limit, what it reached, and the variable that sets it.
+    pub(crate) fn bound_error(&self, pass: &str, t0: std::time::Instant) -> String {
+        let work_knob = if pass == "activation pass" {
+            "PERRY_DYNAMIC_REACH_MAX_WORK / PERRY_FACTS_MAX_WORK"
+        } else {
+            "PERRY_FACTS_MAX_WORK"
+        };
+        let mut knobs = Vec::new();
+        if self.max_work != 0 && self.work_total() > self.max_work {
+            knobs.push(work_knob);
+        }
+        if (self.max_nodes != 0 && self.nodes.len() > self.max_nodes)
+            || (self.max_pts != 0 && self.pts_entries > self.max_pts)
+        {
+            knobs.push("PERRY_FACTS_MAX_PTS");
+        }
+        format!(
+            "wpfacts {pass} stopped at an explicit limit: {} ({:.0} ms); the limit is set by {}; unset it to run the analysis to its fixpoint",
+            self.bound_reason(),
+            t0.elapsed().as_secs_f64() * 1000.0,
+            knobs.join(", ")
+        )
+    }
+
+    /// Stop the graph at an explicit limit; the compile fails
+    /// (`Model::bound_error`).
     pub(crate) fn past_work_bound(&mut self) -> bool {
         let over = self.work_exceeded();
         if over {
