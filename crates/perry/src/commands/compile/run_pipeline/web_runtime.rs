@@ -3,8 +3,9 @@ use super::super::wasi_flavour::Flavour;
 use super::explicit_target::WEB_RUNTIME;
 use super::{CompileArgs, CompileResult, OutputFormat, ParseCache};
 use anyhow::{bail, Context, Result};
+use sha2::{Digest, Sha256};
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 
 const PAGE: &str = r#"<!doctype html>
@@ -18,8 +19,27 @@ const PAGE: &str = r#"<!doctype html>
 "#;
 const HOST: &str = include_str!("perry-host.js");
 
-// Unlike a single -o file, a directory may already contain the user's site.
-fn check_destination(dir: &Path, wasm: &str, host: &str) -> Result<bool> {
+#[derive(PartialEq, Eq)]
+enum Module {
+    Missing,
+    Unowned,
+    Replace([u8; 32]),
+}
+
+fn fingerprint(path: &Path) -> io::Result<[u8; 32]> {
+    let mut file = fs::File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut chunk = [0; 16384];
+    loop {
+        let n = file.read(&mut chunk)?;
+        if n == 0 {
+            return Ok(hash.finalize().into());
+        }
+        hash.update(&chunk[..n]);
+    }
+}
+
+fn check_destination(dir: &Path, wasm: &str, host: &str) -> Result<Module> {
     let mut matching_host = false;
     for (name, expected) in [("index.html", PAGE), ("perry-host.js", host)] {
         let path = dir.join(name);
@@ -41,19 +61,42 @@ fn check_destination(dir: &Path, wasm: &str, host: &str) -> Result<bool> {
     }
     let module = dir.join(wasm);
     match module.symlink_metadata() {
-        Ok(meta) if meta.is_file() && (matching_host || dir.join("index.html").try_exists()?) => {
-            Ok(matching_host)
-        }
+        Ok(meta) if meta.is_file() && matching_host => Ok(Module::Replace(fingerprint(&module)?)),
+        Ok(meta) if meta.is_file() && dir.join("index.html").try_exists()? => Ok(Module::Unowned),
         Ok(_) => bail!("web-runtime will not overwrite {}", module.display()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Module::Missing),
         Err(e) => Err(e.into()),
+    }
+}
+
+fn same_file(file: &fs::File, path: &Path) -> bool {
+    let (Ok(open), Ok(current)) = (file.metadata(), path.symlink_metadata()) else {
+        return false;
+    };
+    if !current.is_file() || open.len() != current.len() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        open.dev() == current.dev() && open.ino() == current.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        open.created()
+            .is_ok_and(|time| Some(time) == current.created().ok())
     }
 }
 
 fn copy_new(source: &Path, destination: &Path) -> io::Result<()> {
     let mut input = fs::File::open(source)?;
     let mut output = fs::File::create_new(destination)?;
-    io::copy(&mut input, &mut output)?;
+    if let Err(error) = io::copy(&mut input, &mut output) {
+        if same_file(&output, destination) {
+            let _ = fs::remove_file(destination);
+        }
+        return Err(error);
+    }
     Ok(())
 }
 
@@ -68,47 +111,106 @@ fn publish_new(source: &Path, destination: &Path) -> io::Result<()> {
     }
 }
 
-fn publish(dir: &Path, stage: &Path, wasm: &str, host: &str, owned: bool) -> Result<()> {
+// Claim the actual file before checking it. A writer that wins the race
+// for the vacant name must not be overwritten, even during restoration.
+fn replace_module(source: &Path, module: &Path, expected: [u8; 32]) -> Result<()> {
+    let backup = tempfile::tempdir_in(module.parent().unwrap())?;
+    let saved = backup.path().join("previous.wasm");
+    let mut previous = tempfile::TempPath::try_from_path(&saved)?;
+    previous.disable_cleanup(true);
+    fs::rename(module, &saved)?;
+    let result = (|| {
+        if !saved.symlink_metadata()?.is_file() || fingerprint(&saved)? != expected {
+            bail!(
+                "web-runtime output changed during compilation: {}",
+                module.display()
+            );
+        }
+        publish_new(source, module)?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        if let Err(restore) = previous.persist_noclobber(module) {
+            let location = backup.keep().join("previous.wasm");
+            bail!(
+                "{error:#}; could not restore {}: {restore}; previous file saved at {}",
+                module.display(),
+                location.display()
+            );
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn publish(dir: &Path, stage: &Path, wasm: &str, host: &str, initial: Module) -> Result<()> {
+    // Two Perry processes must not adopt each other's newly created companions
+    // while one of them can still roll back. Compilation itself stays parallel.
+    struct Publishing(std::path::PathBuf);
+    impl Drop for Publishing {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir(&self.0);
+        }
+    }
+    let lock = dir.join(".perry-web-publish");
+    fs::create_dir(&lock)
+        .with_context(|| format!("reserving {} for publication", lock.display()))?;
+    let _publishing = Publishing(lock);
     let source = stage.join(wasm);
     let module = dir.join(wasm);
-    let replace = check_destination(dir, wasm, host)? && owned;
-    // The HTML is identical across apps. Without the matching host, only
-    // recover a missing companion if the existing module needs no replacement.
-    let reuse = !replace && module.try_exists()?;
-    if reuse
-        && (module.metadata()?.len() != source.metadata()?.len()
-            || fs::read(&module)? != fs::read(&source)?)
-    {
+    if check_destination(dir, wasm, host)? != initial {
+        bail!(
+            "web-runtime output changed during compilation: {}",
+            module.display()
+        );
+    }
+    if initial == Module::Unowned && fingerprint(&module)? != fingerprint(&source)? {
         bail!(
             "web-runtime will not overwrite {}; choose an empty output directory",
             module.display()
         );
     }
 
-    // Reserve the module name before installing a host that identifies it.
-    if !replace && !reuse {
-        publish_new(&source, &module)
-            .with_context(|| format!("publishing {}", module.display()))?;
-    }
-
-    // Existing companions are checked below, never replaced.
-    for (name, contents) in [("perry-host.js", host), ("index.html", PAGE)] {
-        let path = stage.join(name);
-        fs::write(&path, contents)?;
-        if let Err(e) = publish_new(&path, &dir.join(name)) {
-            if e.kind() != std::io::ErrorKind::AlreadyExists {
-                return Err(e).with_context(|| format!("publishing {}", dir.join(name).display()));
+    // Install the module last so a failed companion write cannot strand it.
+    let mut created = Vec::new();
+    let result = (|| {
+        for (name, contents) in [("perry-host.js", host), ("index.html", PAGE)] {
+            let path = stage.join(name);
+            let dest = dir.join(name);
+            fs::write(&path, contents)?;
+            match publish_new(&path, &dest) {
+                Ok(()) => created.push((fs::File::open(&dest)?, dest, contents)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e).with_context(|| format!("publishing {}", dest.display())),
+            }
+        }
+        let current = check_destination(dir, wasm, host)?;
+        if !dir.join("perry-host.js").try_exists()? || !dir.join("index.html").try_exists()? {
+            bail!("web-runtime output changed during publication");
+        }
+        match initial {
+            Module::Missing => publish_new(&source, &module)
+                .with_context(|| format!("publishing {}", module.display())),
+            Module::Unowned if current == Module::Replace(fingerprint(&source)?) => Ok(()),
+            Module::Replace(digest) if current == initial => {
+                replace_module(&source, &module, digest)
+            }
+            _ => bail!(
+                "web-runtime output changed during publication: {}",
+                module.display()
+            ),
+        }
+    })();
+    if result.is_err() {
+        for (file, path, contents) in created.into_iter().rev() {
+            if same_file(&file, &path)
+                && fs::read(&path).is_ok_and(|bytes| bytes == contents.as_bytes())
+            {
+                let _ = fs::remove_file(path);
             }
         }
     }
-    let still_owned = check_destination(dir, wasm, host)?;
-    if !still_owned || !dir.join("index.html").try_exists()? {
-        bail!("web-runtime output changed during publication");
-    }
-    if replace {
-        fs::rename(source, module)?;
-    }
-    Ok(())
+    result
 }
 
 pub(super) fn compile(
@@ -131,7 +233,7 @@ pub(super) fn compile(
     let host = HOST.replacen("__PERRY_WASM_FILE__", &serde_json::to_string(&wasm)?, 1);
     fs::create_dir_all(&dir)
         .with_context(|| format!("creating web-runtime output directory {}", dir.display()))?;
-    let owned = check_destination(&dir, &wasm, &host)?;
+    let initial = check_destination(&dir, &wasm, &host)?;
 
     // A P1 cache hit alone cannot prove that the two companion files still exist.
     let stage = tempfile::tempdir_in(&dir)?;
@@ -143,7 +245,7 @@ pub(super) fn compile(
         return Ok(result);
     }
 
-    publish(&dir, stage.path(), &wasm, &host, owned)?;
+    publish(&dir, stage.path(), &wasm, &host, initial)?;
     result.target = WEB_RUNTIME.into();
     result.output_path = dir.join("index.html");
     match format {
@@ -188,27 +290,87 @@ mod tests {
         fs::write(root.join("app.wasm"), b"previous").unwrap();
         assert!(check_destination(root, "app.wasm", HOST).is_err());
         fs::write(root.join("index.html"), PAGE).unwrap();
-        let owned = check_destination(root, "app.wasm", HOST).unwrap();
-        assert!(publish(root, stage.path(), "app.wasm", HOST, owned).is_err());
+        let initial = check_destination(root, "app.wasm", HOST).unwrap();
+        assert!(publish(root, stage.path(), "app.wasm", HOST, initial).is_err());
         assert_eq!(fs::read(root.join("app.wasm")).unwrap(), b"previous");
         assert!(!root.join("perry-host.js").exists());
     }
 
     #[test]
+    fn failed_page_publication_can_be_retried_without_deleting_existing_files() {
+        for existing in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let stage = tempfile::tempdir_in(root).unwrap();
+            fs::write(stage.path().join("app.wasm"), b"compiled").unwrap();
+            if existing {
+                fs::write(root.join("perry-host.js"), HOST).unwrap();
+            }
+            let initial = check_destination(root, "app.wasm", HOST).unwrap();
+            fs::create_dir(stage.path().join("index.html")).unwrap();
+            assert!(publish(root, stage.path(), "app.wasm", HOST, initial).is_err());
+            assert!(!root.join("app.wasm").exists());
+            assert_eq!(root.join("perry-host.js").exists(), existing);
+            fs::remove_dir(stage.path().join("index.html")).unwrap();
+            let retry = check_destination(root, "app.wasm", HOST).unwrap();
+            publish(root, stage.path(), "app.wasm", HOST, retry).unwrap();
+            assert_eq!(fs::read(root.join("app.wasm")).unwrap(), b"compiled");
+        }
+    }
+
+    #[test]
+    fn a_failed_exclusive_copy_leaves_no_partial_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("incomplete");
+        assert!(copy_new(dir.path(), &output).is_err());
+        assert!(!output.exists());
+    }
+
+    #[test]
+    fn a_competing_publisher_keeps_its_reservation() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let stage = tempfile::tempdir_in(root).unwrap();
+        let reservation = root.join(".perry-web-publish");
+        fs::create_dir(&reservation).unwrap();
+        fs::write(stage.path().join("app.wasm"), b"compiled").unwrap();
+        assert!(publish(root, stage.path(), "app.wasm", HOST, Module::Missing).is_err());
+        assert!(reservation.is_dir());
+        assert!(!root.join("perry-host.js").exists());
+    }
+
+    #[test]
+    fn a_module_changed_after_the_final_check_is_restored() {
+        let dir = tempfile::tempdir().unwrap();
+        let module = dir.path().join("app.wasm");
+        let source = dir.path().join("staged");
+        fs::write(&source, b"compiled").unwrap();
+        fs::write(&module, b"previous").unwrap();
+        let expected = fingerprint(&module).unwrap();
+        fs::write(&module, b"external").unwrap();
+        assert!(replace_module(&source, &module, expected).is_err());
+        assert_eq!(fs::read(&module).unwrap(), b"external");
+        replace_module(&source, &module, fingerprint(&module).unwrap()).unwrap();
+        assert_eq!(fs::read(&module).unwrap(), b"compiled");
+    }
+
+    #[test]
     fn edits_during_compilation_survive_publication() {
-        for name in ["index.html", "perry-host.js"] {
+        for name in ["index.html", "perry-host.js", "app.wasm"] {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
             let stage = tempfile::tempdir_in(root).unwrap();
             fs::write(root.join("index.html"), PAGE).unwrap();
             fs::write(root.join("perry-host.js"), HOST).unwrap();
             fs::write(root.join("app.wasm"), b"previous").unwrap();
-            let owned = check_destination(root, "app.wasm", HOST).unwrap();
+            let initial = check_destination(root, "app.wasm", HOST).unwrap();
             fs::write(root.join(name), "edited").unwrap();
             fs::write(stage.path().join("app.wasm"), b"compiled").unwrap();
-            assert!(publish(root, stage.path(), "app.wasm", HOST, owned).is_err());
+            assert!(publish(root, stage.path(), "app.wasm", HOST, initial).is_err());
             assert_eq!(fs::read(root.join(name)).unwrap(), b"edited");
-            assert_eq!(fs::read(root.join("app.wasm")).unwrap(), b"previous");
+            if name != "app.wasm" {
+                assert_eq!(fs::read(root.join("app.wasm")).unwrap(), b"previous");
+            }
         }
     }
 }
