@@ -1,0 +1,1 @@
+- Runtime: `class C extends Error` (or any builtin global) no longer builds the whole global object when no realm global exists yet; the parent edge is recorded and resolved on first use (Freehand --version -38%) (#16563).
