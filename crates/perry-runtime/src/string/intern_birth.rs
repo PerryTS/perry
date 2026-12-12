@@ -75,9 +75,10 @@ impl AtomTable {
     /// image's own.
     ///
     /// SEEDLINK S1: the first agent (`claimed` was clear) takes the driver's
-    /// slot array, which already holds the one-character strings and the
-    /// entries, as its table's storage: nothing is zero-filled or placed.
-    /// Every other agent places them into a table of its own.
+    /// slot array (zero-initialised by the loader) as its table's storage and
+    /// writes the one-character strings and the entries at the slots the
+    /// driver placed them in (`slot_of`): nothing is zero-filled, hashed or
+    /// probed. Every other agent places them into a table of its own.
     pub(super) unsafe fn seed_from_image(
         &mut self,
         image: &crate::codegen_abi::PerryAtomImageV2,
@@ -89,8 +90,21 @@ impl AtomTable {
         if let Some(slots) = claim_image_slots(image, claimed) {
             // The runtime atoms seeded below normally fit (the capacity bounds
             // them); a table that does not fit grows to the heap on the way.
+            let slot_of = std::slice::from_raw_parts(
+                image.slot_of,
+                PERRY_ASCII_CHARS.0.len() + image.count as usize,
+            );
+            let (ascii_slots, entry_slots) = slot_of.split_at(PERRY_ASCII_CHARS.0.len());
+            for ((byte, &string), &slot) in PERRY_ASCII_CHARS.0.iter().enumerate().zip(ascii_slots) {
+                // GC_STORE_AUDIT(ROOT): as `place_new`: an immutable, non-moving image string; no GC allocation.
+                slots[slot as usize] = AtomEntry::new(atom_hash(&[byte as u8]), string);
+            }
+            for (entry, &slot) in image.entries().iter().zip(entry_slots) {
+                // GC_STORE_AUDIT(ROOT): as `place_new`: an immutable, non-moving image string; no GC allocation.
+                slots[slot as usize] = AtomEntry::new(entry.hash, entry.string.cast());
+            }
             self.slots = AtomSlots::Image(slots);
-            self.len = PERRY_ASCII_CHARS.0.len() + image.count as usize;
+            self.len = slot_of.len();
             self.sync_probe();
         } else {
             self.reserve(PERRY_ASCII_CHARS.0.len() + image_atoms().count() + keys.len());
@@ -197,6 +211,7 @@ fn claim_image_slots(
 ) -> Option<&'static mut [AtomEntry]> {
     if cfg!(feature = "external-gc")
         || image.slots.is_null()
+        || image.slot_of.is_null()
         || !(image.slot_count as usize).is_power_of_two()
     {
         return None;
@@ -409,7 +424,8 @@ mod tests {
     /// with `stubs::atom_image_ll`): one entry per spelling longer than one
     /// byte, its image string and stored hash; `key_records` = `covered`.
     /// `runtime_bound` Some(n): with the driver's slot array for n runtime
-    /// atoms (`codegen_abi::atom_slot_capacity`, `place_atom_slots`).
+    /// atoms (`codegen_abi::atom_slot_capacity`, `atom_slot_indices`): zeroed
+    /// storage and the slot of each row.
     fn image_of_key_records(
         covered: usize,
         runtime_bound: Option<usize>,
@@ -428,37 +444,29 @@ mod tests {
             }
         }
         assert!(records >= 1, "the test binary holds key records");
-        let mut words = vec![0u64; 3 + 2 * entries.len()];
+        let mut words = vec![0u64; 4 + 2 * entries.len()];
         words[0] = entries.len() as u64 | ((covered.min(records) as u64) << 32);
         if let Some(bound) = runtime_bound {
             use crate::object::runtime_layouts::{atom_hash, PERRY_ASCII_CHARS};
-            let ascii = PERRY_ASCII_CHARS.0.iter().enumerate();
-            let rows = ascii
-                .map(|(b, &s)| (atom_hash(&[b as u8]), s as u64))
-                .chain(entries.iter().copied());
+            let hashes = (0..PERRY_ASCII_CHARS.0.len())
+                .map(|b| atom_hash(&[b as u8]))
+                .chain(entries.iter().map(|&(hash, _)| hash));
             let capacity = crate::codegen_abi::atom_slot_capacity(
                 PERRY_ASCII_CHARS.0.len() + entries.len() + bound,
             );
-            let mut slots = vec![0u64; 2 * capacity];
-            for (i, row) in crate::codegen_abi::place_atom_slots(rows, capacity)
-                .into_iter()
-                .enumerate()
-            {
-                if let Some((hash, string)) = row {
-                    slots[2 * i] = hash;
-                    slots[2 * i + 1] = string;
-                }
-            }
+            let slot_of = crate::codegen_abi::atom_slot_indices(hashes, capacity);
+            let slots = vec![0u64; 2 * capacity];
             words[1] = (capacity as u64) << 32;
             words[2] = Box::leak(slots.into_boxed_slice()).as_mut_ptr() as u64;
+            words[3] = Box::leak(slot_of.into_boxed_slice()).as_ptr() as u64;
         }
         for (i, (hash, string)) in entries.into_iter().enumerate() {
-            words[3 + 2 * i] = hash;
-            words[4 + 2 * i] = string;
+            words[4 + 2 * i] = hash;
+            words[5 + 2 * i] = string;
         }
         let words: &'static [u64] = Box::leak(words.into_boxed_slice());
-        // SAFETY: a header of four u32 and the slot pointer, then `count`
-        // {u64, ptr} entries.
+        // SAFETY: a header of four u32, the slot and slot-index pointers, then
+        // `count` {u64, ptr} entries.
         unsafe { &*(words.as_ptr() as *const crate::codegen_abi::PerryAtomImageV2) }
     }
 
