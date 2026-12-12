@@ -279,67 +279,13 @@ pub(crate) fn temporal_locale_string_at(
 
     #[cfg(not(feature = "intl-datetime"))]
     let _ = instant;
-    #[cfg(feature = "intl-full-data")]
-    if let Some((utc_ms, time_zone)) = instant {
-        if use_icu && era_opt.is_none() && day_period_opt.is_none() && fractional_digits.is_none() {
-            // hour12 overrides both the hourCycle option and a `-u-hc` keyword.
-            let ext_hc = unicode_extension_keyword(&locale, "hc");
-            let effective_hc = if hour12.is_some() {
-                None
-            } else {
-                hour_cycle.as_deref().or(ext_hc.as_deref())
-            };
-            // ECMA-402 ToDateTimeOptions for a Date: `required`/`defaults` are
-            // date/date (toLocaleDateString), time/time (toLocaleTimeString)
-            // and any/all (toLocaleString); defaults are all "numeric", and
-            // era/timeZoneName do not count as requested fields.
-            let (want_date, want_time) = match ctx {
-                TemporalLocaleCtx::PlainDate => (true, false),
-                TemporalLocaleCtx::PlainTime => (false, true),
-                _ => (true, true),
-            };
-            let has_date_field = weekday_opt.is_some()
-                || year_opt.is_some()
-                || month_opt.is_some()
-                || day_opt.is_some();
-            let has_time_field = day_period_opt.is_some()
-                || hour_opt.is_some()
-                || minute_opt.is_some()
-                || second_opt.is_some()
-                || fractional_digits.is_some();
-            let need_defaults =
-                !has_style && !(want_date && has_date_field) && !(want_time && has_time_field);
-            fn pick(given: Option<&str>, default_on: bool) -> Option<&str> {
-                given.or(if default_on { Some("numeric") } else { None })
-            }
-            let request = super::icu_full::DateRequest {
-                locale: &locale,
-                time_zone,
-                date_style: date_style.as_deref(),
-                time_style: time_style.as_deref(),
-                year: pick(year_opt.as_deref(), need_defaults && want_date),
-                month: pick(month_opt.as_deref(), need_defaults && want_date),
-                day: pick(day_opt.as_deref(), need_defaults && want_date),
-                weekday: weekday_opt.as_deref(),
-                hour: pick(hour_opt.as_deref(), need_defaults && want_time),
-                minute: pick(minute_opt.as_deref(), need_defaults && want_time),
-                second: pick(second_opt.as_deref(), need_defaults && want_time),
-                time_zone_name: tz_name_opt.as_deref(),
-                hour12,
-                hour_cycle: effective_hc,
-            };
-            if let Some(parts) = super::icu_full::icu_parts_at(&request, utc_ms) {
-                return string_value(&super::icu_full::join_parts(parts));
-            }
-        }
-    }
-
     // A `Date`'s component fields take the locale's CLDR patterns, as in
     // `Intl.DateTimeFormat`, whose ToDateTimeOptions defaults each field of
     // the method's class to `numeric`. A `Temporal.Instant` asked only for an
     // era takes the same defaults (date and time), so it formats as the Date
     // of the same instant does (test262 intl402/Temporal/Instant/prototype/
-    // toLocaleString/era.js).
+    // toLocaleString/era.js). This runs before the `intl-full-data` composer
+    // below, so both builds format these fields alike.
     #[cfg(feature = "intl-datetime")]
     let era_only_instant = matches!(ctx, TemporalLocaleCtx::Instant)
         && era_opt.is_some()
@@ -400,6 +346,61 @@ pub(crate) fn temporal_locale_string_at(
             hour_cycle_in.as_deref(),
         ) {
             return string_value(&parts.into_iter().map(|(_, v)| v).collect::<String>());
+        }
+    }
+
+    #[cfg(feature = "intl-full-data")]
+    if let Some((utc_ms, time_zone)) = instant {
+        if use_icu && era_opt.is_none() && day_period_opt.is_none() && fractional_digits.is_none() {
+            // hour12 overrides both the hourCycle option and a `-u-hc` keyword.
+            let ext_hc = unicode_extension_keyword(&locale, "hc");
+            let effective_hc = if hour12.is_some() {
+                None
+            } else {
+                hour_cycle.as_deref().or(ext_hc.as_deref())
+            };
+            // ECMA-402 ToDateTimeOptions for a Date: `required`/`defaults` are
+            // date/date (toLocaleDateString), time/time (toLocaleTimeString)
+            // and any/all (toLocaleString); defaults are all "numeric", and
+            // era/timeZoneName do not count as requested fields.
+            let (want_date, want_time) = match ctx {
+                TemporalLocaleCtx::PlainDate => (true, false),
+                TemporalLocaleCtx::PlainTime => (false, true),
+                _ => (true, true),
+            };
+            let has_date_field = weekday_opt.is_some()
+                || year_opt.is_some()
+                || month_opt.is_some()
+                || day_opt.is_some();
+            let has_time_field = day_period_opt.is_some()
+                || hour_opt.is_some()
+                || minute_opt.is_some()
+                || second_opt.is_some()
+                || fractional_digits.is_some();
+            let need_defaults =
+                !has_style && !(want_date && has_date_field) && !(want_time && has_time_field);
+            fn pick(given: Option<&str>, default_on: bool) -> Option<&str> {
+                given.or(if default_on { Some("numeric") } else { None })
+            }
+            let request = super::icu_full::DateRequest {
+                locale: &locale,
+                time_zone,
+                date_style: date_style.as_deref(),
+                time_style: time_style.as_deref(),
+                year: pick(year_opt.as_deref(), need_defaults && want_date),
+                month: pick(month_opt.as_deref(), need_defaults && want_date),
+                day: pick(day_opt.as_deref(), need_defaults && want_date),
+                weekday: weekday_opt.as_deref(),
+                hour: pick(hour_opt.as_deref(), need_defaults && want_time),
+                minute: pick(minute_opt.as_deref(), need_defaults && want_time),
+                second: pick(second_opt.as_deref(), need_defaults && want_time),
+                time_zone_name: tz_name_opt.as_deref(),
+                hour12,
+                hour_cycle: effective_hc,
+            };
+            if let Some(parts) = super::icu_full::icu_parts_at(&request, utc_ms) {
+                return string_value(&super::icu_full::join_parts(parts));
+            }
         }
     }
 
