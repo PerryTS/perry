@@ -58,15 +58,12 @@ def verify(bundle, revision, version, target=TARGET):
         entries = archive.getmembers()
         extra = notices(target)
         expected = {LIBRARY, "manifest.json", *extra}
-        names = {item.name for item in entries}
-        error = ("WASI bundle for target wasm32-wasip1 must contain exactly the runtime, "
-                 "its manifest and wasi-libc-NOTICES.txt" if extra else
-                 "WASI bundle must contain exactly the runtime and its manifest")
-        # Recognize both layouts first so a cross-target bundle reports the target mismatch.
-        common = {LIBRARY, "manifest.json"}
-        if (len(entries) != len(names) or names not in (common, common | {NOTICE})
+        if (len(entries) != len(expected) or {item.name for item in entries} != expected
                 or any(not item.isfile() for item in entries)):
-            raise ValueError(error)
+            if extra:
+                raise ValueError(f"WASI bundle for target {target} must contain exactly the runtime, "
+                                 f"its manifest and {NOTICE}")
+            raise ValueError("WASI bundle must contain exactly the runtime and its manifest")
         if archive.getmember("manifest.json").size > 65536:
             raise ValueError("Oversized WASI manifest")
         manifest = json.load(archive.extractfile("manifest.json"))
@@ -74,8 +71,6 @@ def verify(bundle, revision, version, target=TARGET):
                 or manifest.get("source_revision") != revision
                 or manifest.get("perry_version") != version):
             raise ValueError("WASI bundle does not match the requested source, version, or target")
-        if names != expected:
-            raise ValueError(error)
         files = manifest.get("files")
         if (not isinstance(files, list) or len(files) != 1 + len(extra)
                 or not isinstance(files[0], dict) or files[0].get("path") != LIBRARY):
