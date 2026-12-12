@@ -92,9 +92,7 @@ fn copy_new(source: &Path, destination: &Path) -> io::Result<()> {
     let mut input = fs::File::open(source)?;
     let mut output = fs::File::create_new(destination)?;
     if let Err(error) = io::copy(&mut input, &mut output) {
-        if same_file(&output, destination) {
-            let _ = fs::remove_file(destination);
-        }
+        rollback(&output, destination, None).map_err(io::Error::other)?;
         return Err(error);
     }
     Ok(())
@@ -111,27 +109,31 @@ fn publish_new(source: &Path, destination: &Path) -> io::Result<()> {
     }
 }
 
-// Claim the actual file before checking it. A writer that wins the race
-// for the vacant name must not be overwritten, even during restoration.
-fn replace_module(source: &Path, module: &Path, expected: [u8; 32]) -> Result<()> {
+// Claim the actual directory entry before deciding whether it belongs to us.
+// Never unlink a public name after checking it: an editor can replace it.
+fn rollback(file: &fs::File, module: &Path, contents: Option<&str>) -> Result<()> {
+    if !same_file(file, module) {
+        return Ok(());
+    }
     let backup = tempfile::tempdir_in(module.parent().unwrap())?;
-    let saved = backup.path().join("previous.wasm");
+    let saved = backup.path().join("previous");
     let mut previous = tempfile::TempPath::try_from_path(&saved)?;
     previous.disable_cleanup(true);
     fs::rename(module, &saved)?;
     let result = (|| {
-        if !saved.symlink_metadata()?.is_file() || fingerprint(&saved)? != expected {
+        if !same_file(file, &saved)
+            || contents.is_some_and(|s| !fs::read(&saved).is_ok_and(|bytes| bytes == s.as_bytes()))
+        {
             bail!(
-                "web-runtime output changed during compilation: {}",
+                "web-runtime output changed during rollback: {}",
                 module.display()
             );
         }
-        publish_new(source, module)?;
         Ok(())
     })();
     if let Err(error) = result {
         if let Err(restore) = previous.persist_noclobber(module) {
-            let location = backup.keep().join("previous.wasm");
+            let location = backup.keep().join("previous");
             bail!(
                 "{error:#}; could not restore {}: {restore}; previous file saved at {}",
                 module.display(),
@@ -143,19 +145,78 @@ fn replace_module(source: &Path, module: &Path, expected: [u8; 32]) -> Result<()
     Ok(())
 }
 
-fn publish(dir: &Path, stage: &Path, wasm: &str, host: &str, initial: Module) -> Result<()> {
-    // Two Perry processes must not adopt each other's newly created companions
-    // while one of them can still roll back. Compilation itself stays parallel.
-    struct Publishing(std::path::PathBuf);
-    impl Drop for Publishing {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir(&self.0);
+fn replace_module(source: &Path, module: &Path, expected: [u8; 32]) -> Result<()> {
+    if !module.symlink_metadata()?.is_file() || fingerprint(module)? != expected {
+        bail!(
+            "web-runtime output changed during compilation: {}",
+            module.display()
+        );
+    }
+    // Keep the served name live. Where exchange is available, retain the
+    // displaced entry until we know no external editor won the last race.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let backup = tempfile::tempdir_in(module.parent().unwrap())?;
+        let saved = backup.path().join("previous.wasm");
+        fs::rename(source, &saved)?;
+        let a = CString::new(saved.as_os_str().as_bytes())?;
+        let b = CString::new(module.as_os_str().as_bytes())?;
+        // SAFETY: both paths are live, NUL-terminated strings for this call.
+        let rc = unsafe {
+            #[cfg(target_os = "macos")]
+            {
+                libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP)
+            }
+            #[cfg(target_os = "linux")]
+            {
+                use libc::{renameat2, AT_FDCWD, RENAME_EXCHANGE};
+                renameat2(AT_FDCWD, a.as_ptr(), AT_FDCWD, b.as_ptr(), RENAME_EXCHANGE)
+            }
+        };
+        if rc != 0 {
+            let error = io::Error::last_os_error();
+            use io::ErrorKind::{InvalidInput, Unsupported};
+            if matches!(error.kind(), Unsupported | InvalidInput)
+                && fingerprint(module)? == expected
+            {
+                return Ok(fs::rename(saved, module)?);
+            }
+            return Err(error.into());
+        }
+        if !saved.symlink_metadata().is_ok_and(|m| m.is_file())
+            || !fingerprint(&saved).is_ok_and(|hash| hash == expected)
+        {
+            let location = backup.keep().join("previous.wasm");
+            bail!(
+                "concurrent change to {}; displaced file saved at {}",
+                module.display(),
+                location.display()
+            );
         }
     }
-    let lock = dir.join(".perry-web-publish");
-    fs::create_dir(&lock)
-        .with_context(|| format!("reserving {} for publication", lock.display()))?;
-    let _publishing = Publishing(lock);
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    fs::rename(source, module)?;
+    Ok(())
+}
+
+fn publication_lock(dir: &Path) -> Result<fs::File> {
+    #[cfg(unix)]
+    let file = fs::File::open(dir)?;
+    #[cfg(not(unix))]
+    let file = {
+        let id = Sha256::digest(dir.canonicalize()?.as_os_str().as_encoded_bytes());
+        let path = std::env::temp_dir().join(format!("perry-web-{id:x}.lock"));
+        fs::File::options().create(true).append(true).open(path)?
+    };
+    file.try_lock()
+        .with_context(|| format!("reserving {} for publication", dir.display()))?;
+    Ok(file)
+}
+
+fn publish(dir: &Path, stage: &Path, wasm: &str, host: &str, initial: Module) -> Result<()> {
+    let _publishing = publication_lock(dir)?;
     let source = stage.join(wasm);
     let module = dir.join(wasm);
     if check_destination(dir, wasm, host)? != initial {
@@ -203,11 +264,7 @@ fn publish(dir: &Path, stage: &Path, wasm: &str, host: &str, initial: Module) ->
     })();
     if result.is_err() {
         for (file, path, contents) in created.into_iter().rev() {
-            if same_file(&file, &path)
-                && fs::read(&path).is_ok_and(|bytes| bytes == contents.as_bytes())
-            {
-                let _ = fs::remove_file(path);
-            }
+            rollback(&file, &path, Some(contents))?;
         }
     }
     result
@@ -331,12 +388,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let stage = tempfile::tempdir_in(root).unwrap();
-        let reservation = root.join(".perry-web-publish");
-        fs::create_dir(&reservation).unwrap();
+        let reservation = publication_lock(root).unwrap();
         fs::write(stage.path().join("app.wasm"), b"compiled").unwrap();
         assert!(publish(root, stage.path(), "app.wasm", HOST, Module::Missing).is_err());
-        assert!(reservation.is_dir());
         assert!(!root.join("perry-host.js").exists());
+        drop(reservation);
+        publish(root, stage.path(), "app.wasm", HOST, Module::Missing).unwrap();
+    }
+
+    #[test]
+    fn rollback_restores_an_edited_companion() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index.html");
+        fs::write(&path, PAGE).unwrap();
+        let file = fs::File::open(&path).unwrap();
+        fs::write(&path, "edited").unwrap();
+        assert!(rollback(&file, &path, Some(PAGE)).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"edited");
     }
 
     #[test]
