@@ -488,7 +488,10 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
     // #3662: Map/Set/WeakMap/WeakSet prototypes get brand-checking thunks
     // (own module, to keep this file under the 2000-line gate).
     if collection_proto_thunks::install_collection_proto_methods(builtin_name, proto_obj) {
-        set_intrinsic_to_string_tag(proto_obj, builtin_name);
+        // Map/Set fill their tag into its declared slot (R-DECL-FILL).
+        if !unsafe { crate::object::runtime_layouts::on_declared_prototype_layout(proto_obj) } {
+            set_intrinsic_to_string_tag(proto_obj, builtin_name);
+        }
         return;
     }
     // #7947: WeakRef / FinalizationRegistry prototypes get brand-checking
