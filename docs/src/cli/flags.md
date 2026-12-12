@@ -140,6 +140,7 @@ Use `--target` to cross-compile:
 | `harmonyos-simulator` | HarmonyOS Simulator | x86_64 OHOS simulator output |
 | `wasm` | WebAssembly | Self-contained HTML with WASM or raw `.wasm` binary |
 | `web` | Web | Outputs HTML file with JS |
+| `web-runtime` | Browser (experimental) | Runs a Preview 1 module with Perry's Rust runtime; see [web-runtime](#experimental-web-runtime) |
 | `windows` | Windows | Win32/GDI executable for the native Windows host architecture; x64 when cross-compiling from another OS |
 | `windows-x86_64` | Windows x64 | Explicit x64 MSVC target |
 | `windows-aarch64` | Windows ARM64 | Explicit ARM64 MSVC target (`windows-arm64` is accepted as an alias) |
@@ -149,6 +150,26 @@ Use `--target` to cross-compile:
 | `linux-aarch64` (`linux-arm64`) | Linux arm64 (glibc) | Explicit aarch64 GNU target |
 | `linux-musl` (`linux-x86_64-musl`) | Linux x64 (musl) | Fully static headless/server target |
 | `linux-aarch64-musl` | Linux arm64 (musl) | Fully static headless/server target |
+
+## Experimental web-runtime
+
+```bash
+perry compile app.ts --target web-runtime -o dist/
+python3 -m http.server 8000 --directory dist --bind 127.0.0.1
+```
+
+Open `http://127.0.0.1:8000/` in a browser with WebAssembly JavaScript Promise
+Integration (JSPI). Serve the files over HTTP rather than opening a file URL.
+The output directory (default: `dist`) contains `index.html`, `perry-host.js` and
+`app.wasm`. The module name follows the input filename. Use a separate directory
+per application: the compiler refuses to replace modified HTML or JavaScript.
+
+This target needs a compiler built with `target-wasi` and the same runtime and
+linker as `--target wasip1`. The page displays standard output and errors as
+text. For a terminal check, run `node dist/perry-host.js` with Node 26.
+The host provides clocks, timers and randomness, not a filesystem, sockets or
+DOM widgets. Use `--target web` for the existing UI backend. Library output and
+`--no-link` are not supported for pages.
 
 ## Output Types
 
