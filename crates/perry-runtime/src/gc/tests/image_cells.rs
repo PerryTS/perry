@@ -1735,3 +1735,157 @@ fn knockout_the_copying_root_pass_loses_the_grown_head() {
 fn knockout_the_post_move_rewrite_loses_the_grown_head_in_an_evacuating_minor() {
     grown_head_lost_without(sabotage::REWRITE, Collector::EvacuatingMinor);
 }
+
+// ---------------------------------------------------------------------------
+// R-HEAL-HOLDER into an image holder slot (perry-codegen `expr/heal_holder.rs`)
+// ---------------------------------------------------------------------------
+
+/// The image object's `done` slot holds the program Array (what the image or
+/// a module init left there); the Array grows into a stub; then the generated
+/// heal runs on that holder: read the stub word, resolve the live head with
+/// `js_array_forwarded_head` (`clean_owned_arr_ptr`), and, while the holder
+/// still holds the stub, store the head with the field store's barrier (the
+/// slot write, the #7511 gate, `js_write_barrier_slot`). `knock` disables one
+/// clause for the heal store only. Returns the healed head.
+fn heal_image_holder(third: &str, knock: Option<u8>) -> usize {
+    let stub_bits = POINTER_TAG | grow_user() as u64;
+    // Image to image: nothing collectable, so the holder is not remembered.
+    unsafe {
+        *done_slot() = stub_bits;
+        js_write_barrier_slot(POINTER_TAG | object_user() as u64, done_slot() as u64, stub_bits);
+    }
+    assert!(!crate::gc::image_cells::image_cell_remembered(object_header()));
+    grow_image_array(third);
+    unsafe {
+        let read = *done_slot();
+        assert_eq!(read, stub_bits);
+        assert_ne!((*grow_header()).gc_flags & GC_FLAG_FORWARDED, 0, "the holder names a stub");
+        let head = crate::array::js_array_forwarded_head((read & POINTER_MASK) as i64) as usize;
+        assert_eq!(head, forwarding_word(), "the resolver returns the live head");
+        let _knock = knock.map(sabotage::Guard::arm);
+        if *done_slot() == read {
+            let healed = POINTER_TAG | head as u64;
+            *done_slot() = healed;
+            assert!(parent_flags_may_need_remembering((*object_header()).gc_flags));
+            js_write_barrier_slot(POINTER_TAG | object_user() as u64, done_slot() as u64, healed);
+        }
+        head
+    }
+}
+
+/// The healed holder names the live head the stub forwards to.
+fn holder_names_the_head() -> bool {
+    let word = unsafe { *done_slot() };
+    word == POINTER_TAG | forwarding_word() as u64 && names_live_object(word)
+}
+
+#[test]
+fn a_heal_into_an_image_holder_survives_every_collector() {
+    for collector in EVERY_COLLECTOR {
+        let _cell = GrowCell::take();
+        let _quiet = quiet();
+        let _verify = VerifyEvacuationTestGuard::on();
+        let third = format!("healed-{collector:?}");
+        heal_image_holder(&third, None);
+        assert!(
+            crate::gc::image_cells::image_cell_remembered(object_header()),
+            "the heal store is barriered: the holder is remembered"
+        );
+        for _ in 0..2 {
+            collect(collector);
+            assert!(holder_names_the_head(), "{collector:?}: the holder lost the head");
+            assert_head_live(&third);
+        }
+        collect(Collector::FullMarkSweep);
+        assert!(holder_names_the_head(), "{collector:?}: the holder lost the head in a full");
+    }
+}
+
+/// The twin: without the barrier on the heal store, the holder is not
+/// remembered, so a copying minor moves the head (the stub's forwarding word,
+/// a root, follows it) and leaves the holder naming the old address.
+#[test]
+fn knockout_the_heal_barrier_leaves_the_image_holder_stale() {
+    let _cell = GrowCell::take();
+    let _quiet = quiet();
+    // The stale holder is the subject; the verifier would abort on it.
+    let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
+    let healed = heal_image_holder("stale-holder", Some(sabotage::BARRIER));
+    assert!(!crate::gc::image_cells::image_cell_remembered(object_header()));
+    collect(Collector::CopyingMinor);
+    assert_ne!(forwarding_word(), healed, "the copying minor moved the head");
+    assert!(
+        !holder_names_the_head(),
+        "with the heal barrier knocked out the holder should still name the moved-from head"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// A worker never reaches a program cell
+// ---------------------------------------------------------------------------
+
+/// Does `bits` (a tagged pointer or a raw word) name a program cell address?
+fn names_program_image(bits: u64) -> bool {
+    let addr = if bits >> 48 == 0 { bits } else { bits & POINTER_MASK } as usize;
+    let (start, end) = crate::value::addr_class::program_image::bounds();
+    addr >= start && addr < end
+}
+
+/// CTEVAL forced on beside a worker: the primary agent grows and writes its
+/// program cell (an imaged module value), then a worker's realm is born by
+/// the evacuation. The copy is of the static realm alone: no program cell is
+/// a source, no copied word names one, so the worker sees none of the
+/// primary's pushes or writes; it evaluates its modules itself (its module
+/// values are its own births). The primary's cell keeps its own grown head.
+#[test]
+fn a_worker_realm_never_sees_the_primary_program_cells() {
+    let _cell = GrowCell::take();
+    let _quiet = quiet();
+    let head = grow_image_array("primary-push");
+    let mut realm_cells = 0usize;
+    crate::value::addr_class::realm::for_each_cell(&mut |_| realm_cells += 1);
+    let evacuation = crate::gc::image_evacuate::evacuate_realm_image();
+    assert!(
+        evacuation.cell_count() <= realm_cells,
+        "the copy sources realm cells only"
+    );
+    assert_eq!(evacuation.forward(grow_user() as usize), None, "no copy of the program cell");
+    assert_eq!(evacuation.forward(head), None);
+    for copy in evacuation.copies() {
+        let size = unsafe { (*copy).size } as usize;
+        let mut at = copy as usize + GC_HEADER_SIZE;
+        while at + 8 <= copy as usize + size {
+            let bits = unsafe { std::ptr::read(at as *const u64) };
+            assert!(!names_program_image(bits), "a worker copy names a program cell: {bits:#x}");
+            assert_ne!(bits & POINTER_MASK, head as u64, "a worker copy names the primary's head");
+            at += 8;
+        }
+    }
+    assert!(
+        crate::gc::image_evacuate::words_pointing_into_image(&evacuation).is_empty(),
+        "every realm word was forwarded into the worker's copies"
+    );
+    // The worker's own module value: a fresh birth in its heap, `[1, 2]`.
+    let fresh = crate::array::js_array_alloc(2);
+    unsafe {
+        let fresh = crate::array::js_array_push_jsvalue(fresh, 1.0f64.to_bits());
+        let fresh = crate::array::js_array_push_jsvalue(fresh, 2.0f64.to_bits());
+        assert_eq!((*fresh).length, 2, "the worker's value is not the primary's grown one");
+        assert!(!crate::value::addr_class::program_image::contains(fresh as usize));
+    }
+    // The primary still sees its own grown value.
+    assert_head_live("primary-push");
+}
+
+/// A realm cell the primary wrote to name a program cell would carry that
+/// edge into a worker's copy: the evacuation refuses it (a primary-written
+/// cell is never a source).
+#[test]
+#[should_panic(expected = "primary-written")]
+fn a_worker_realm_copy_refuses_a_primary_written_program_edge() {
+    let _cell = GrowCell::take();
+    let _quiet = quiet();
+    let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
+    unsafe { *done_slot() = POINTER_TAG | grow_user() as u64 };
+    let _ = crate::gc::image_evacuate::evacuate_realm_image();
+}

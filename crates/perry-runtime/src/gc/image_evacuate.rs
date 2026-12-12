@@ -60,7 +60,21 @@ fn forward_bits(evacuation: &RealmEvacuation, bits: u64) -> Option<u64> {
         .map(|new_addr| tag | new_addr as u64)
 }
 
-/// Copy every image cell into this agent's heap and forward the copies' slots.
+/// Does `bits` (a tagged pointer or a raw pointer word) name a CTEVAL program
+/// cell (`value::addr_class::program_image`)?
+fn names_program_cell(bits: u64) -> bool {
+    let tag = bits & TAG_MASK;
+    let addr = if bits >> 48 == 0 {
+        bits as usize
+    } else if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
+        (bits & POINTER_MASK) as usize
+    } else {
+        return false;
+    };
+    crate::value::addr_class::program_image::contains(addr)
+}
+
+/// Copy every realm cell into this agent's heap and forward the copies' slots.
 /// No collection runs in between: the copies are unreachable until the caller
 /// roots what it needs.
 pub(crate) fn evacuate_realm_image() -> RealmEvacuation {
@@ -117,6 +131,16 @@ pub(crate) fn evacuate_realm_image() -> RealmEvacuation {
         let user = unsafe { (copy as *mut u8).add(GC_HEADER_SIZE) } as usize;
         unsafe {
             visit_gc_rewrite_slots::<{ cfg!(test) }>(copy, |slot| {
+                // A realm word naming a program cell was written by the
+                // primary agent: copying it would hand this agent the
+                // primary's module value. Cold (once per agent birth), so
+                // checked in every build.
+                assert!(
+                    !names_program_cell(slot.read()),
+                    "a worker's realm copy would name a program cell ({:#x}): a primary-written \
+                     cell is never a source",
+                    slot.read()
+                );
                 let Some(new_bits) = forward_bits(&evacuation, slot.read()) else {
                     return;
                 };
