@@ -79,11 +79,11 @@ pub(crate) fn evacuate_realm_image() -> RealmEvacuation {
         // contents are its live head's, so the copy is born from the head.
         // Followed read-only (no chain compression: the cell is the primary
         // agent's).
+        // The chain is finite by construction (each stub names a later
+        // allocation), so it is followed to its end.
         let mut source = header;
-        let mut hops = 0;
-        while (*source).gc_flags & GC_FLAG_FORWARDED != 0 && hops < 64 {
+        while (*source).gc_flags & GC_FLAG_FORWARDED != 0 {
             source = header_from_user_ptr(forwarding_address(source));
-            hops += 1;
         }
         let payload = (*source).size as usize - GC_HEADER_SIZE;
         let user = crate::arena::arena_alloc_gc(payload, 8, (*header).obj_type);
