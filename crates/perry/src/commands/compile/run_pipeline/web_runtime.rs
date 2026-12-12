@@ -18,6 +18,19 @@ const PAGE: &str = r#"<!doctype html>
 "#;
 const HOST: &str = include_str!("perry-host.js");
 
+fn with_dom(host: &str) -> String {
+    let mut page = host.to_owned();
+    page.push_str("\nfunction createPerryDomSession(getGuest) {\n");
+    page.push_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../perry-codegen-wasm/src/ui_dom.js"
+    )));
+    page.push_str(include_str!("web-dom.js"));
+    page.push_str(include_str!("dom-session.js"));
+    page.push_str("\n}\n");
+    page
+}
+
 #[derive(PartialEq, Eq)]
 enum Module {
     Missing,
@@ -331,17 +344,26 @@ pub(super) fn compile(
     let host = HOST.replacen("__PERRY_WASM_FILE__", &serde_json::to_string(&wasm)?, 1);
     fs::create_dir_all(&dir)
         .with_context(|| format!("creating web-runtime output directory {}", dir.display()))?;
-    let initial = check_destination(&dir, &wasm, &host)?;
+    let initial = check_destination(&dir, &wasm, &host)
+        .or_else(|_| check_destination(&dir, &wasm, &with_dom(&host)))?;
 
     // A P1 cache hit alone cannot prove that the two companion files still exist.
     let stage = tempfile::tempdir_in(&dir)?;
     args.output = Some(stage.path().join(&wasm));
-    let mut result =
-        super::compile_target(args, parse_cache, OutputFormat::Json, use_color, verbose)?;
+    let mut ui = false;
+    let mut result = super::compile_target(
+        args,
+        parse_cache,
+        OutputFormat::Json,
+        use_color,
+        verbose,
+        Some(&mut ui),
+    )?;
     if result.target == "module-graph" {
         return Ok(result);
     }
 
+    let host = if ui { with_dom(&host) } else { host };
     publish(&dir, stage.path(), &wasm, &host, initial)?;
     result.target = WEB_RUNTIME.into();
     result.output_path = dir.join("index.html");

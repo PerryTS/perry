@@ -77,6 +77,7 @@ pub(super) fn link(
             super::super::super::link::wasi::link_wasi(
                 flavour,
                 web_loop,
+                web_loop && ctx.needs_ui,
                 &obj_paths,
                 &runtime_lib,
                 &exe_path,

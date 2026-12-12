@@ -175,8 +175,11 @@ before restoring the edit.
 This target needs a compiler built with `target-wasi` and the same runtime and
 linker as `--target wasip1`. The page displays standard output and errors as
 text. For a terminal check, run `node dist/perry-host.js` with Node 26.
-The host provides clocks, timers and randomness, not a filesystem, sockets or
-DOM widgets. Use `--target web` for the existing UI backend. Library output and
+The host provides clocks, timers and randomness, not a filesystem or sockets.
+For a browser UI, try `perry compile docs/examples/ui/counter.ts --target web-runtime -o counter/`.
+The [experimental DOM adapter](../ui/web-dom.md) supports the counter subset of
+`perry/ui`: App, VStack, Text, Button and reactive State. UI pages require a browser.
+Use `--target web` for the broader existing UI backend. Library output and
 `--no-link` are not supported for pages.
 
 Programs that can queue work keep the normal WASI startup and exit sequence
@@ -184,7 +187,7 @@ unless an embedding adapter requests control with `js_set_event_loop_host_driven
 before the entry point returns. After that handoff, the host waits for each
 `perry_web_loop_turn` to finish and schedules the next turn using the delay
 returned by the Rust runtime. A negative delay means idle. If the adapter
-releases control during a wait, the pending wake does not run another turn.
+is no longer in control when a wait ends, the pending wake does not run another turn.
 Programs proven synchronous omit these exports. Use a matching Preview 1
 runtime archive.
 

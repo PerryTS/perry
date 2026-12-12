@@ -145,21 +145,26 @@ async function run() {
         sched_yield: () => 0,
         proc_exit(code) { throw new Exit(code); },
     };
+    const dom = browser && typeof createPerryDomSession === "function"
+        ? createPerryDomSession(() => instance.exports) : null;
     for (const imp of WebAssembly.Module.imports(module)) {
+        if (imp.module === "env" && dom && Object.hasOwn(dom.env, imp.name)) continue;
         if (imp.module !== "wasi_snapshot_preview1") {
             throw new Error("Unsupported web-runtime import: " + imp.module + "." + imp.name);
         }
         if (!Object.hasOwn(wasi, imp.name)) wasi[imp.name] = () => NOSYS;
     }
-    instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi });
     try {
+        instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi, env: dom?.env });
         await WebAssembly.promising(instance.exports._start)();
-        await drainHostTurns(instance.exports);
+        if (dom) await dom.start();
+        else await drainHostTurns(instance.exports);
         return 0;
     } catch (error) {
         if (error instanceof Exit) return error.code;
         throw error;
     } finally {
+        dom?.stop();
         if (browser) output.append(decoders[1].decode(), decoders[2].decode());
     }
 }

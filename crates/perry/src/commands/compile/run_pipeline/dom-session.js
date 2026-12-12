@@ -1,0 +1,94 @@
+// Imported callbacks carry registry IDs. Queue them until the guest has
+// unwound, including when a timer or another callback suspends in JSPI.
+const clicks = [];
+const detached = [];
+let timer, busy = false, disposed = false, ready = false;
+let finish, fail;
+let invoke, turn;
+const env = createWebDomImports({
+    getMemory: () => getGuest().memory,
+    resolveCallback(id) {
+        if (!id) throw new Error("Cannot retain Button callback");
+        const callback = () => {
+            if (disposed) return;
+            clicks.push(id);
+            schedule(0);
+        };
+        callback.id = id;
+        return callback;
+    },
+    onRun() { getGuest().js_set_event_loop_host_driven(1); },
+});
+
+const observer = new MutationObserver(records => {
+    if (!records.some(r => r.removedNodes.length)) return;
+    for (const [handle, element] of uiHandles) {
+        if (!element.isConnected && element._perryCallback) {
+            detached.push(element._perryCallback.id);
+            element._perryCallback = undefined;
+            uiHandles.delete(handle);
+        }
+    }
+    if (detached.length) schedule(0);
+});
+
+function schedule(delay) {
+    if (!ready || busy || disposed) return;
+    clearTimeout(timer);
+    timer = setTimeout(pump, Math.min(Math.ceil(delay), 2147483647));
+}
+
+function stop(event) {
+    if (event?.persisted) return;
+    disposed = true;
+    clearTimeout(timer);
+    observer.disconnect();
+    removeEventListener("pagehide", stop);
+    if (busy || !ready) return;
+    ready = false;
+    for (const element of uiHandles.values()) element._perryCallback = undefined;
+    uiHandles.clear();
+    clicks.length = detached.length = 0;
+    try {
+        getGuest().perry_web_dispose();
+        finish();
+    } catch (error) { fail(error); }
+}
+
+async function pump() {
+    if (disposed || busy) return;
+    const guest = getGuest();
+    if (!guest.js_event_loop_host_driven()) return stop();
+    busy = true;
+    let delay = -1;
+    try {
+        while (detached.length) guest.perry_web_callback_release(detached.pop());
+        if (clicks.length) await invoke(clicks.shift());
+        if (!disposed && guest.js_event_loop_host_driven()) delay = await turn();
+    } catch (error) {
+        disposed = true;
+        fail(error);
+    } finally {
+        busy = false;
+        if (disposed || !guest.js_event_loop_host_driven()) stop();
+        else if (clicks.length || detached.length) schedule(0);
+        else if (delay >= 0) schedule(delay);
+    }
+}
+
+function start() {
+    const guest = getGuest();
+    if (!guest.js_event_loop_host_driven()) return;
+    invoke = WebAssembly.promising(guest.perry_web_callback_invoke);
+    turn = WebAssembly.promising(guest.perry_web_loop_turn);
+    return new Promise((resolve, reject) => {
+        finish = resolve;
+        fail = reject;
+        ready = true;
+        if (disposed) return stop();
+        observer.observe(document.body, { childList: true, subtree: true });
+        schedule(0);
+    });
+}
+addEventListener("pagehide", stop);
+return { env, start, stop };
