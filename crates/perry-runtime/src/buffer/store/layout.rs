@@ -216,14 +216,14 @@ pub(crate) fn byte_cell_is_owned(addr: usize, obj_type: u8) -> bool {
 }
 
 /// A byte cell of the program image (a CTEVAL-imaged `Uint8Array`): codegen
-/// laid it out in the realm section with a well-formed image header of this
+/// laid it out in the program_image section with a well-formed image header of this
 /// type. Asked only after the allocator proofs fail.
 #[cold]
 #[inline(never)]
 fn byte_cell_in_image(addr: usize, obj_type: u8) -> bool {
-    crate::value::addr_class::realm::is_image_object(addr)
+    crate::value::addr_class::program_image::contains(addr)
         // SAFETY: a range-checked, validated image cell header.
-        && unsafe { crate::value::addr_class::realm::header(addr) }
+        && unsafe { crate::value::addr_class::program_image::header(addr) }
             .is_some_and(|h| unsafe { h.as_ref() }.obj_type == obj_type)
 }
 
