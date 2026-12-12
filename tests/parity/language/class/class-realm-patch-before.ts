@@ -1,15 +1,19 @@
-// CLASSREALM: a Function.prototype patch before the class's first use is
-// observed by the class, its methods and every other function.
-(Function.prototype as any).tag = function (this: Function) {
-  return "tag:" + this.name;
-};
+// CLASSREALM + DEC 250: a Function.prototype write before the class's first
+// use meets the sealed intrinsic; the class then links to that same object.
+let outcome = "ok";
+try {
+  Function.prototype.toString = function (this: Function) {
+    return "patched";
+  };
+} catch (e) {
+  outcome = (e as Error).message;
+}
+console.log("patch", outcome);
 class K {
   static m(): number {
     return 2;
   }
 }
 console.log("static", K.m());
-console.log("class tag", (K as any).tag());
-console.log("method tag", (K.m as any).tag());
-console.log("fn tag", (function named() {} as any).tag());
-console.log("has", "tag" in K, Object.prototype.hasOwnProperty.call(K, "tag"));
+console.log("same toString", K.toString === Function.prototype.toString);
+console.log("proto", Object.getPrototypeOf(K) === Function.prototype);

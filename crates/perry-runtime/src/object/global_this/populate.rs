@@ -1320,7 +1320,9 @@ pub(super) fn birth_family(
             // SAFETY: as above; runtime layouts name it by this serial.
             unsafe { crate::object::builtin_proto::seal_runtime_prototype(proto_obj, serial) };
         }
-        if name == "Function" {
+        // The thread realm only (R-V): a vm realm publishing its own here made
+        // every later class value of the program link to the vm Function.prototype.
+        if name == "Function" && thread_realm {
             crate::closure::shape::FUNCTION_PROTOTYPE_PTR
                 .store(proto_obj as i64, std::sync::atomic::Ordering::Release);
         }
