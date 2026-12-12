@@ -67,6 +67,7 @@ pub(super) fn init_write_state_from_options(
     let mut state = StreamState::new(StreamKind::Write);
     state.path = path_from_value(path_value);
     state.flags = file_options_flag(options_value, "w");
+    state.mode = write_mode_from_options(options_value);
     state.high_water_mark =
         option_usize_default(options_value, b"highWaterMark", WRITE_STREAM_DEFAULT_HWM);
     state.start = option_u64(options_value, b"start");
