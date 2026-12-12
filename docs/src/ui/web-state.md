@@ -56,3 +56,21 @@ registrations wait until the next write. Nested writes run synchronously;
 the outer notification keeps its own argument rooted. Releasing the state
 during a callback cancels its remaining notifications. Moving collection
 rewrites the registry slots and temporary runtime handles independently.
+
+## Toggle and Slider
+
+The guest constructors use the same callback registry as Button. The DOM
+copies the Toggle label synchronously and sends checkbox changes as 0 or 1.
+Slider starts at the lower bound and sends numeric input events. Creating
+a control does not set a State cell: the slider example starts at 0 while
+its label shows the initial State value of 50.
+
+The session queues the ID and primitive event value together and awaits
+`perry_web_control_invoke(id: i32, input: f64) -> i32` on the same queue as
+button clicks. Rust looks up the control kind, boxes Toggle values as Perry
+booleans and passes finite, in-range Slider values as numbers. Invalid
+values, button IDs and released IDs return zero without calling the closure.
+Detach and disposal revoke these registrations just like button callbacks.
+
+With a web-runtime compiler, WASIP1 archive and local Playwright browsers,
+run `node scripts/web_runtime_controls.cjs` to check both documented examples.

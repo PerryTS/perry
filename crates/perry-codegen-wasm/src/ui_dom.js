@@ -98,6 +98,32 @@ function perry_ui_button_create(label, callback) {
   el.addEventListener("click", () => { if (el._perryCallback !== undefined) callWasmClosure(el._perryCallback); });
   return uiAlloc(el);
 }
+// @dom typed-controls
+function perry_ui_toggle_create(label, callback) {
+  const wrap = document.createElement("label");
+  wrap.style.display = "flex"; wrap.style.alignItems = "center"; wrap.style.gap = "8px";
+  const inp = document.createElement("input"); inp.type = "checkbox";
+  wrap.appendChild(inp);
+  if (label) { const sp = document.createElement("span"); sp.textContent = label; wrap.appendChild(sp); }
+  wrap._perryCallback = callback;
+  wrap._inp = inp;
+  // `Toggle(label, onChange: (value: boolean) => void)`: the callback receives the
+  // boolean itself, so `value === true` holds there.
+  inp.addEventListener("change", () => {
+    if (wrap._perryCallback !== undefined) callWasmClosure(wrap._perryCallback, inp.checked);
+  });
+  return uiAlloc(wrap);
+}
+function perry_ui_slider_create(min, max, callback) {
+  // Codegen emits 3-arg Slider(min, max, onChange); default initial=min
+  const el = document.createElement("input"); el.type = "range";
+  el.min = min || 0; el.max = max || 100; el.value = el.min; el.step = "any";
+  el._perryCallback = callback;
+  el.addEventListener("input", () => {
+    if (el._perryCallback !== undefined) callWasmClosure(el._perryCallback, parseFloat(el.value));
+  });
+  return uiAlloc(el);
+}
 // @dom spacer
 function perry_ui_spacer_create() {
   const el = document.createElement("div"); el.style.flex = "1 1 0%"; return uiAlloc(el);
