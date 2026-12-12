@@ -18,7 +18,7 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
   }
 
   // perry-dispatch's Text, textSetString and widgetAddChild take raw Str
-  // pointers and Widget handles. Native lowering expands App and VStack
+  // pointers and Widget handles. Native lowering expands App and stacks
   // into positional calls, not the legacy options/children forms.
   return {
     __proto__: null,
@@ -33,6 +33,12 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
     },
     perry_ui_vstack_create(spacing) {
       return BigInt(perry_ui_vstack_create(spacing));
+    },
+    perry_ui_hstack_create(spacing) {
+      return BigInt(perry_ui_hstack_create(spacing));
+    },
+    perry_ui_spacer_create() {
+      return BigInt(perry_ui_spacer_create());
     },
     // The guest retains the closure and forwards only an opaque i32 ID.
     perry_web_button_create(label, callbackId) {
