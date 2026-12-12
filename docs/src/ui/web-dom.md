@@ -11,6 +11,9 @@ In a browser with JSPI, open `http://127.0.0.1:8000/` and click **Increment**.
 The TypeScript callback updates [guest State](web-state.md) and its listener
 sets the label. The browser does not implement a second state store.
 The supported subset is deliberately small: other UI imports can fail at link time.
+Rebuilding the same entry point in the same directory can add or remove UI.
+The compiler switches between its two generated hosts, but refuses to replace
+a modified host. Use an empty directory if the filesystem lacks atomic exchange.
 
 The legacy HTML backend and the web-runtime counter use the same DOM
 functions for App, VStack, Text and Button. The shared source is
@@ -29,7 +32,9 @@ functions for the Wasm `env` namespace, not a complete import object.
 - `resolveCallback(id)` returns a zero-argument host function for an opaque
   i32 ID. The guest retains the closure before importing
   `perry_web_button_create(label, id)`. The host owns invocation and release;
-  the button stores only the function, never a boxed guest value.
+  the button stores only the function, never a boxed guest value. A removed
+  subtree releases its buttons unless they are reattached before the observer
+  runs. Unrelated removals do not affect buttons waiting to be mounted.
 - `onRun(app)` receives the i64 app handle when the guest runs the app.
   The loader owns event-loop handoff.
 

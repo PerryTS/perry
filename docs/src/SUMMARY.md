@@ -49,6 +49,7 @@
   - [Styling Support Matrix](ui/styling-matrix.md)
 - [State Management](ui/state.md)
   - [Web Runtime State and Listener Lifetime](ui/web-state.md)
+  - [Web Runtime DOM Adapter](ui/web-dom.md)
 - [Events](ui/events.md)
 - [Canvas](ui/canvas.md)
 - [Menus](ui/menus.md)

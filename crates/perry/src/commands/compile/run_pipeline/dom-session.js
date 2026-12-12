@@ -21,9 +21,10 @@ const env = createWebDomImports({
 });
 
 const observer = new MutationObserver(records => {
-    if (!records.some(r => r.removedNodes.length)) return;
+    const removed = records.flatMap(record => Array.from(record.removedNodes));
+    if (!removed.length) return;
     for (const [handle, element] of uiHandles) {
-        if (!element.isConnected && element._perryCallback) {
+        if (element._perryCallback && !element.isConnected && removed.some(node => node.contains(element))) {
             detached.push(element._perryCallback.id);
             element._perryCallback = undefined;
             uiHandles.delete(handle);

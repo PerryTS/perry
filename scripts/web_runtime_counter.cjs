@@ -1,7 +1,7 @@
 // Compile the documented example and exercise the real guest, not a JS State substitute.
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
-const { copyFileSync, mkdtempSync, rmSync } = require("node:fs");
+const { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join, resolve } = require("node:path");
 const { chromium, webkit } = require("playwright-core");
@@ -20,7 +20,30 @@ async function check(engine, output) {
             const path = assets.get(route.request().url());
             return path ? route.fulfill({ path }) : route.abort();
         });
+        // Delay mounting the guest's button until an unrelated removal has been observed.
+        await page.addInitScript(() => {
+            const instantiate = WebAssembly.instantiate;
+            WebAssembly.instantiate = (module, imports) => {
+                const env = imports.env;
+                const create = env.perry_web_button_create;
+                const add = env.perry_ui_widget_add_child;
+                let pending;
+                env.perry_web_button_create = (...args) => (pending = create(...args));
+                env.perry_ui_widget_add_child = (parent, child) => {
+                    if (child !== pending) return add(parent, child);
+                    window.mountButton = () => add(parent, child);
+                };
+                return instantiate(module, imports);
+            };
+        });
         await page.goto(origin + "/index.html");
+        await page.locator("#perry-root span").waitFor({ timeout: 10000 });
+        await page.evaluate(async () => {
+            document.body.appendChild(document.createElement("div")).remove();
+            await new Promise(resolve => setTimeout(resolve, 0));
+            window.mountButton();
+        });
+        assert.equal(await page.locator("#perry-root button").count(), 1);
         const button = page.getByRole("button", { name: "Increment" });
         await button.waitFor({ timeout: 10000 });
         assert.equal(await page.title(), "Counter");
@@ -50,12 +73,23 @@ async function main() {
     const compiler = resolve(process.env.PERRY_BIN || join(__dirname, "../target/release/perry"));
     const root = mkdtempSync(join(tmpdir(), "perry-counter-"));
     try {
-        copyFileSync(join(__dirname, "../docs/examples/ui/counter.ts"), join(root, "counter.ts"));
+        const source = join(root, "counter.ts");
+        const example = join(__dirname, "../docs/examples/ui/counter.ts");
+        copyFileSync(example, source);
         const output = join(root, "dist");
-        execFileSync(compiler, ["compile", "--no-cache", "counter.ts", "--target", "web-runtime",
+        const compile = () => execFileSync(compiler, ["compile", "--no-cache", "counter.ts", "--target", "web-runtime",
             "-o", output], { cwd: root, timeout: 120000, stdio: "inherit" });
+        compile();
         await check(chromium, output);
         await check(webkit, output);
+        const host = () => readFileSync(join(output, "perry-host.js"), "utf8");
+        const ui = host();
+        writeFileSync(source, 'console.log("plain");\n');
+        compile();
+        assert.doesNotMatch(host(), /function createPerryDomSession/);
+        copyFileSync(example, source);
+        compile();
+        assert.equal(host(), ui);
     } finally {
         rmSync(root, { recursive: true, force: true });
     }
