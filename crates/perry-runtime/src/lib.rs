@@ -1543,3 +1543,6 @@ pub mod snap_census;
     allow(unused_imports)
 )]
 mod snap_image;
+// CTEVAL runner half: `js_cteval_enter` / `js_cteval_cut` (compile-time
+// evaluation of pure module inits, `PERRY_CTEVAL`).
+pub mod cteval;
