@@ -277,8 +277,78 @@ pub(crate) fn temporal_locale_string_at(
         )
     };
 
-    #[cfg(not(feature = "intl-full-data"))]
+    #[cfg(not(feature = "intl-datetime"))]
     let _ = instant;
+    // A `Date`'s component fields take the locale's CLDR patterns, as in
+    // `Intl.DateTimeFormat`, whose ToDateTimeOptions defaults each field of
+    // the method's class to `numeric`. A `Temporal.Instant` asked only for an
+    // era takes the same defaults (date and time), so it formats as the Date
+    // of the same instant does (test262 intl402/Temporal/Instant/prototype/
+    // toLocaleString/era.js). This runs before the `intl-full-data` composer
+    // below, so both builds format these fields alike.
+    #[cfg(feature = "intl-datetime")]
+    let era_only_instant = matches!(ctx, TemporalLocaleCtx::Instant)
+        && era_opt.is_some()
+        && [
+            &year_opt,
+            &month_opt,
+            &day_opt,
+            &hour_opt,
+            &minute_opt,
+            &second_opt,
+        ]
+        .iter()
+        .all(|v| v.is_none());
+    #[cfg(feature = "intl-datetime")]
+    if (instant.is_some() || era_only_instant)
+        && !has_style
+        && weekday_opt.is_none()
+        && day_period_opt.is_none()
+        && tz_name_opt.is_none()
+        && fractional_digits.is_none()
+        && get_opt("calendar").is_none()
+        && get_opt("numberingSystem").is_none()
+        && crate::intl::icu_dtf::default_calendar(&locale) == Some("gregory")
+    {
+        let (want_date, want_time) = match ctx {
+            TemporalLocaleCtx::PlainDate => (true, false),
+            TemporalLocaleCtx::PlainTime => (false, true),
+            _ => (true, true),
+        };
+        let has_date_field = year_opt.is_some() || month_opt.is_some() || day_opt.is_some();
+        let has_time_field = hour_opt.is_some() || minute_opt.is_some() || second_opt.is_some();
+        let defaults = !(want_date && has_date_field) && !(want_time && has_time_field);
+        fn pick(given: &Option<String>, on: bool) -> Option<&str> {
+            given.as_deref().or(on.then_some("numeric"))
+        }
+        let hour_cycle_in = if hour12.is_some() {
+            None
+        } else {
+            hour_cycle
+                .clone()
+                .or_else(|| unicode_extension_keyword(&locale, "hc"))
+        };
+        if let Some(parts) = super::icu::numeric_time_parts_at(
+            &locale,
+            secs,
+            [
+                pick(&year_opt, defaults && want_date),
+                pick(&month_opt, defaults && want_date),
+                pick(&day_opt, defaults && want_date),
+            ],
+            era_opt.as_deref(),
+            [
+                pick(&hour_opt, defaults && want_time),
+                pick(&minute_opt, defaults && want_time),
+                pick(&second_opt, defaults && want_time),
+            ],
+            hour12,
+            hour_cycle_in.as_deref(),
+        ) {
+            return string_value(&parts.into_iter().map(|(_, v)| v).collect::<String>());
+        }
+    }
+
     #[cfg(feature = "intl-full-data")]
     if let Some((utc_ms, time_zone)) = instant {
         if use_icu && era_opt.is_none() && day_period_opt.is_none() && fractional_digits.is_none() {

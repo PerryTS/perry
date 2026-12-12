@@ -26,6 +26,8 @@ mod full_time;
 #[cfg(feature = "intl-full-data")]
 pub(crate) use compose::{format_parts, zone_name, FullReq};
 use default_numeric_patterns::YMD_PATTERNS;
+mod two_digit_numeric_patterns;
+use two_digit_numeric_patterns::YMMDD_PATTERNS;
 mod numeric_time;
 pub(crate) use numeric_time::{format_numeric_time_parts, NumericTimeReq};
 
@@ -179,6 +181,7 @@ fn icu_hour_cycle(hc: &str) -> HourCycle {
     }
 }
 
+#[cfg(feature = "intl-full-data")]
 fn is_date_part(kind: &str) -> bool {
     matches!(
         kind,
@@ -340,9 +343,12 @@ pub(crate) fn format_components_parts(req: &CompReq) -> Option<Vec<(&'static str
     let has_weekday = req.weekday_style.is_some();
     let has_date = req.has_year || req.has_month || req.has_day || has_weekday;
     let has_time = req.has_hour || req.has_minute || req.has_second;
+    // `yMd`, or `yMMdd` with a two-digit month and day.
     let numeric_ymd = req.year_style == Some("numeric")
-        && req.month_style == Some("numeric")
-        && req.day_style == Some("numeric")
+        && matches!(
+            (req.month_style, req.day_style),
+            (Some("numeric"), Some("numeric")) | (Some("2-digit"), Some("2-digit"))
+        )
         && !has_weekday
         && !has_time;
 
@@ -476,15 +482,27 @@ impl PartsWrite for DatePartsSink {
     }
 }
 
-fn ymd_pattern(locale: &Locale) -> Option<&'static str> {
-    // The table holds canonical CLDR locale identifiers; walk the CLDR parent
+/// The locale's `yMd` pattern, or with `two_digit` its `yMMdd` pattern, which
+/// is the `yMd` one with a two-digit month and day unless `YMMDD_PATTERNS`
+/// lists it.
+fn ymd_pattern(locale: &Locale, two_digit: bool) -> Option<&'static str> {
+    // The tables hold canonical CLDR locale identifiers; walk the CLDR parent
     // chain (zh-HK reads zh-Hant-HK's `d/M/y`, not zh's `y/M/d`).
     let id = locale.id.to_string();
-    crate::intl::cldr::chain(&id).iter().find_map(|candidate| {
-        YMD_PATTERNS
-            .binary_search_by(|entry| entry.0.cmp(candidate.as_str()))
+    let find = |table: &[(&str, &'static str)], candidate: &str| {
+        table
+            .binary_search_by(|entry| entry.0.cmp(candidate))
             .ok()
-            .map(|index| YMD_PATTERNS[index].1)
+            .map(|index| table[index].1)
+    };
+    crate::intl::cldr::chain(&id).iter().find_map(|candidate| {
+        let ymd = find(YMD_PATTERNS, candidate)?;
+        Some(
+            two_digit
+                .then(|| find(YMMDD_PATTERNS, candidate))
+                .flatten()
+                .unwrap_or(ymd),
+        )
     })
 }
 
@@ -527,11 +545,13 @@ fn is_zero_digit(c: char) -> bool {
 /// skeleton. ICU4X 2.x compiles semantic field sets but no longer exposes its
 /// classical skeleton matcher at runtime, and semantic `YMD::short()` is not
 /// the same pattern: for example, it yields `05.01.2026` in German and
-/// `2026/01/05` in Japanese. The small generated table carries just `yMd`'s
-/// localized pattern; ICU still supplies calendar conversion and digits.
+/// `2026/01/05` in Japanese. The small generated tables carry just the `yMd`
+/// and `yMMdd` (two-digit month and day) localized patterns; ICU still
+/// supplies calendar conversion and digits.
 fn format_default_numeric_parts(req: &CompReq) -> Option<Vec<(&'static str, String)>> {
     let locale: Locale = req.locale.parse().ok()?;
-    let pattern = ymd_pattern(&locale)?;
+    let two_digit = req.month_style == Some("2-digit");
+    let pattern = ymd_pattern(&locale, two_digit)?;
     let mut builder = FieldSetBuilder::default();
     builder.date_fields = Some(DateFields::YMD);
     builder.length = Some(Length::Short);
@@ -589,7 +609,7 @@ fn format_default_numeric_parts(req: &CompReq) -> Option<Vec<(&'static str, Stri
                 'M' => push_part(
                     &mut parts,
                     "month",
-                    if width == 1 {
+                    if width == 1 && !two_digit {
                         without_numeric_padding(month)
                     } else {
                         month
@@ -598,7 +618,7 @@ fn format_default_numeric_parts(req: &CompReq) -> Option<Vec<(&'static str, Stri
                 'd' => push_part(
                     &mut parts,
                     "day",
-                    if width == 1 {
+                    if width == 1 && !two_digit {
                         without_numeric_padding(day)
                     } else {
                         day
@@ -700,10 +720,20 @@ pub(crate) fn default_calendar(locale: &str) -> Option<&'static str> {
 /// The `a` day-period name of `hour`:`minute`, to tell a pattern's `a` from
 /// its flexible `B` (zh-TW `凌晨`).
 pub(crate) fn am_pm_name(locale: &str, hour: u8, minute: u8) -> Option<String> {
+    day_period_name(locale, "a", hour, minute)
+}
+
+/// The flexible `B` day-period name of `hour`:`minute` (zh-TW `凌晨`), which
+/// an interval pattern writes even where the single format writes `a`.
+pub(crate) fn flexible_day_period_name(locale: &str, hour: u8, minute: u8) -> Option<String> {
+    day_period_name(locale, "B", hour, minute)
+}
+
+fn day_period_name(locale: &str, letter: &str, hour: u8, minute: u8) -> Option<String> {
     use icu_calendar::Gregorian;
     use icu_datetime::pattern::{DateTimePattern, FixedCalendarDateTimeNames};
     use writeable::TryWriteable;
-    let pattern: DateTimePattern = "a".parse().ok()?;
+    let pattern: DateTimePattern = letter.parse().ok()?;
     let mut names: FixedCalendarDateTimeNames<Gregorian> =
         FixedCalendarDateTimeNames::try_new(prefs(locale, None, None)?).ok()?;
     let input = DateTime {

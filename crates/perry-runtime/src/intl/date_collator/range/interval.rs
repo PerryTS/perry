@@ -416,6 +416,13 @@ fn interval(
             previous = Some(pattern);
             (field.chars().eq([key])).then_some(pattern)
         })?;
+        // Where the locale's hour intervals write the flexible period (zh-Hant
+        // `Bh:mm至h:mm`), ICU writes each `a` as `B` too (ICU-20383).
+        let pattern = if items.split(RS).any(|item| has_unquoted(item, 'B')) {
+            std::borrow::Cow::Owned(replace_unquoted(pattern, 'a', 'B'))
+        } else {
+            std::borrow::Cow::Borrowed(pattern)
+        };
         Some((candidate, pattern))
     };
     let mut extended = skeleton.to_vec();
@@ -429,7 +436,7 @@ fn interval(
         lookup(&extended)?
     };
     let skeleton = &extended[..];
-    let mut tokens = tokenize(pattern);
+    let mut tokens = tokenize(&pattern);
     adjust_widths(&mut tokens, &candidate, skeleton);
     apply_hour_cycle(&mut tokens, ctx.hour_cycle);
     let split = first_repeat(&tokens)?;
@@ -448,6 +455,35 @@ fn interval(
     render_half(ctx, &mut out, first, &common, start, "startRange")?;
     render_half(ctx, &mut out, second, &common, end, "endRange")?;
     Some(out)
+}
+
+/// Whether `pattern` has `letter` outside quotes.
+fn has_unquoted(pattern: &str, letter: char) -> bool {
+    let mut quoted = false;
+    pattern.chars().any(|ch| {
+        if ch == '\'' {
+            quoted = !quoted;
+        }
+        !quoted && ch == letter
+    })
+}
+
+/// `pattern` with each unquoted `from` written as `to`.
+fn replace_unquoted(pattern: &str, from: char, to: char) -> String {
+    let mut quoted = false;
+    pattern
+        .chars()
+        .map(|ch| {
+            if ch == '\'' {
+                quoted = !quoted;
+            }
+            if !quoted && ch == from {
+                to
+            } else {
+                ch
+            }
+        })
+        .collect()
 }
 
 /// The skeleton letter whose interval pattern applies: the largest field that
@@ -741,7 +777,12 @@ fn render_field(ctx: &Ctx, letter: char, count: usize, end: &Endpoint) -> Option
         'M' | 'L' => numeric("month", None, Some(month)),
         'd' => numeric("day", None, Some(day)),
         'E' | 'c' => text("weekday"),
-        'a' | 'b' | 'B' => text("dayPeriod"),
+        // The single format of a component time writes `a` (zh-TW `上午`);
+        // an interval pattern's `B` is the flexible period (`凌晨`).
+        'B' => crate::intl::icu_dtf::flexible_day_period_name(ctx.locale, hour as u8, minute as u8)
+            .map(|name| ("dayPeriod", name))
+            .or_else(|| text("dayPeriod")),
+        'a' | 'b' => text("dayPeriod"),
         'h' => numeric("hour", Some((hour + 11) % 12 + 1), None),
         'K' => numeric("hour", Some(hour % 12), None),
         'H' => numeric("hour", Some(hour), None),

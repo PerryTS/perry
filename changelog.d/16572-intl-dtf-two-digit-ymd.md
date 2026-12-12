@@ -1,0 +1,1 @@
+- `Intl.DateTimeFormat` with `{year: "numeric", month: "2-digit", day: "2-digit"}` follows the locale's pattern, calendar and digits: `05.03.2024` in `de-DE`, `05/03/2567` in `th-TH`, `٠٥‏/٠٣‏/٢٠٢٤` in `ar-EG`, instead of `03/05/2024` everywhere. `scripts/gen_intl_ymmdd_patterns.mjs` generates the locales whose pattern is not the `yMd` one widened.
