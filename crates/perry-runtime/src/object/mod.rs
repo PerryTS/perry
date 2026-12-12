@@ -162,7 +162,7 @@ pub(crate) mod store_key;
 #[cfg(feature = "dyn-eval")]
 pub(crate) use global_this::install_dyn_eval;
 pub(crate) use global_this::{
-    birth_lazy_family, birth_unborn_family_of, unborn_declared_statics_of,
+    birth_lazy_family, birth_unborn_family_of, birth_without_realm_global, unborn_declared_statics_of,
 };
 #[cfg(feature = "temporal")]
 pub(crate) use global_this::{
