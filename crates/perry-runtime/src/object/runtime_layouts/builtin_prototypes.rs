@@ -353,19 +353,22 @@ pub(crate) const ARRAY_PROTOTYPE_ITERATOR_SLOT: u32 = 0;
 /// Is `obj` on a builtin prototype's declared layout? Such a
 /// prototype's layout is its authority for life (only a program write moves
 /// it, and sets its shadow bit): nothing the runtime learns about it is
-/// stamped as another layout id. A compare against a fixed set of layouts.
+/// stamped as another layout id. A compare against the layouts' fixed words,
+/// which are constants whether or not the program defines the layout: a
+/// program whose realm does not reach `Set.prototype` carries no
+/// `SET_PROTOTYPE` descriptor, and asking about another prototype must not
+/// read it (`desc()` aborts there).
 ///
 /// # Safety
 /// `obj` is a live `ObjectHeader`.
 pub(crate) unsafe fn on_declared_prototype_layout(obj: *const crate::object::ObjectHeader) -> bool {
     let id = crate::object::layout_desc::layout_id_of_word((*obj).parent_class_id);
     [
-        OBJECT_PROTOTYPE::desc(),
-        FUNCTION_PROTOTYPE::desc(),
-        ARRAY_PROTOTYPE_NAMED::desc(),
-        MAP_PROTOTYPE::desc(),
-        SET_PROTOTYPE::desc(),
+        OBJECT_PROTOTYPE::WORD,
+        FUNCTION_PROTOTYPE::WORD,
+        ARRAY_PROTOTYPE_NAMED::WORD,
+        MAP_PROTOTYPE::WORD,
+        SET_PROTOTYPE::WORD,
     ]
-    .iter()
-    .any(|d| (**d).layout_id == id)
+    .contains(&id)
 }
