@@ -1731,6 +1731,26 @@ pub fn lower_module_full_with_browser_context(
         module.init = implicit_globals;
     }
 
+    // The module's `import.meta` object, after its `require` loader (the
+    // loader's initializer is inserted in front of it just below).
+    if let (Some((id, offset)), Some((require_id, _))) =
+        (ctx.import_meta_object_local, ctx.import_meta_require_local)
+    {
+        let init = super::expr_misc::import_meta_object_init(&ctx, require_id, offset);
+        module.init.insert(
+            0,
+            Stmt::Let {
+                lexical: false,
+                byte_offset: offset,
+                id,
+                name: format!("__perry_import_meta_{id}"),
+                ty: Type::Any,
+                mutable: false,
+                init: Some(init),
+            },
+        );
+    }
+
     if let Some((id, require_offset)) = ctx.import_meta_require_local {
         let (url, _, _) = super::expr_misc::import_meta_paths(&ctx);
         // Reuse createRequire's synchronous builtin/compiled-module resolver,
