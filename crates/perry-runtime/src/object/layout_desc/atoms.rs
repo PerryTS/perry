@@ -98,7 +98,7 @@ pub(crate) unsafe fn atom_bytes<'a>(atom: *const StaticAtom) -> Option<&'a [u8]>
 /// `(bytes, hash, mask bit, slot)`. Codegen marks a coloured string atom with
 /// `_pad[0] = 1` and `index = bit | slot << 8` (`perry-codegen`
 /// `layout_desc::atom`); the entry module emits one for every coloured key.
-pub(crate) fn coloured_atoms() -> Vec<(&'static [u8], u64, u32, u32)> {
+pub(crate) fn coloured_atoms() -> Vec<(&'static [u8], u64, u32, u32, *const StringHeader)> {
     let mut out = Vec::new();
     unsafe {
         for atom in image_atoms() {
@@ -107,7 +107,7 @@ pub(crate) fn coloured_atoms() -> Vec<(&'static [u8], u64, u32, u32)> {
             }
             if let Some(bytes) = atom_bytes(atom) {
                 let index = (*atom).index;
-                out.push((bytes, (*atom).hash, index & 0xFF, index >> 8));
+                out.push((bytes, (*atom).hash, index & 0xFF, index >> 8, (*atom).string));
             }
         }
     }

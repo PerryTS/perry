@@ -566,6 +566,53 @@ impl ShapeRecord {
         self.flags_and_kind = (self.flags_and_kind & !RECORD_BIRTHS_MASK) | bits;
     }
 
+    /// SEEDLINK S3: the record every plain seed is born from: `Ordinary`,
+    /// generation 0, no hole, the default prototype (no identity cell),
+    /// summary 0, no special lane, an external carrier as a static
+    /// publication is (`ShapeSlab::publish_static`).
+    pub(super) fn plain_seed_template() -> ShapeRecord {
+        let mut record = ShapeRecord::new(0, 0, 0, 0, ShapeObjectKind::Ordinary, 0)
+            .with_proto_id(super::PROTO_ID_DEFAULT)
+            .with_summary(0);
+        record.set(RECORD_FLAG_EXTERNAL_CARRIER, true);
+        record
+    }
+
+    /// SEEDLINK S3: [`Self::plain_seed_template`] carrying one imaged seed:
+    /// its image list `keys` (proved plain, `ListFacts::PLAIN`) on `node`,
+    /// `count` keys, `live` inline slots, `rep`, the static `id` and `word`
+    /// of its request, and its colour masks. Every field `write_record`
+    /// derives from the list is derived here by the record's own refreshes;
+    /// the prototype cell and runtime base stay 0 (a default prototype, a
+    /// list with no symbol key).
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub(super) fn with_seed_row(
+        mut self,
+        keys: u64,
+        count: u32,
+        live: u32,
+        rep: u64,
+        node: u32,
+        id: ShapeId,
+        word: LayoutWord,
+        colour_mask: [u64; 2],
+        colour_store_mask: [u64; 2],
+    ) -> ShapeRecord {
+        self.keys = keys;
+        self.logical_key_count = count;
+        self.live_inline_slot_count = live;
+        self.rep = rep;
+        self.set_keys_node(node);
+        self.shape_id = id;
+        self.layout_word = word;
+        self.refresh_positional();
+        self.refresh_key_list_facts(&ListFacts::PLAIN);
+        self.colour_mask = colour_mask;
+        self.colour_store_mask = colour_store_mask;
+        self
+    }
+
     /// A fresh, facts-indexed record with every liveness bit clear.
     pub(super) fn new(
         keys: u64,

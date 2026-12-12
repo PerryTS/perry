@@ -12,6 +12,9 @@
 pub const NO_NODE: u32 = u32::MAX;
 /// The permanent empty node, the trie root (`canonical_keys::ROOT_NODE`).
 pub const ROOT_NODE: u32 = 0;
+/// The default [[Prototype]] identity (`shapes::PROTO_ID_DEFAULT`): answered
+/// from the realm, never a word a record carries.
+pub const PROTO_ID_DEFAULT: u64 = 0;
 /// The domain tag of a list folded as its trie node.
 pub const LIST_NODE_DOMAIN: u64 = 0x4c4e_4f44 << 32;
 

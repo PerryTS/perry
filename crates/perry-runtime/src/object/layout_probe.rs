@@ -368,6 +368,20 @@ static COLOUR_SLOTS: [std::cell::Cell<u32>; 127] = [const { std::cell::Cell::new
 #[thread_local]
 static COLOUR_BY_HASH: [std::cell::Cell<u8>; 256] = [const { std::cell::Cell::new(0) }; 256];
 
+/// SEEDLINK S3: the colour bits whose agent atom is the program's image atom
+/// of the key (the string an image key list holds), written by
+/// [`seed_colours`]. A seed image row's mask bit counts only here: for a key
+/// whose agent atom is a run-time one, the image list's word is not
+/// [`COLOUR_ATOMS`]'s, so no record of that list carries the bit.
+#[thread_local]
+static COLOUR_SEEDED: std::cell::Cell<[u64; 2]> = std::cell::Cell::new([0; 2]);
+
+/// [`COLOUR_SEEDED`].
+#[inline]
+pub(crate) fn seeded_colours() -> [u64; 2] {
+    COLOUR_SEEDED.get()
+}
+
 #[cfg(feature = "external-gc")]
 pub(crate) fn reset_native_atom_colours() {
     for entry in &COLOUR_ATOMS {
@@ -379,6 +393,7 @@ pub(crate) fn reset_native_atom_colours() {
     for entry in &COLOUR_BY_HASH {
         entry.set(0);
     }
+    COLOUR_SEEDED.set([0; 2]);
 }
 
 /// Colour this agent's atoms of the program's coloured keys (object model
@@ -387,7 +402,8 @@ pub(crate) fn reset_native_atom_colours() {
 pub(crate) fn seed_colours() {
     verify::init();
     crate::object::layout_desc::family_diag_init();
-    for (bytes, hash, bit, slot) in crate::object::layout_desc::coloured_atoms() {
+    let atoms = crate::object::layout_desc::coloured_atoms();
+    for &(bytes, hash, bit, slot, _) in &atoms {
         // SAFETY: the agent's atom table is live; `bytes` is image data.
         if let Some(a) = unsafe { crate::string::set_atom_colour(bytes, hash, bit, slot) } {
             COLOUR_ATOMS[bit as usize].set(a as usize);
@@ -396,6 +412,16 @@ pub(crate) fn seed_colours() {
             unsafe { seed_flagless_colour(a, hash, bit, slot) };
         }
     }
+    let mut seeded = [0u64; 2];
+    for &(_, _, bit, _, image) in &atoms {
+        if bit < perry_abi::facts::COLOUR_BITS
+            && COLOUR_ATOMS[bit as usize].get() == image as usize
+            && image as usize != 0
+        {
+            seeded[(bit / 64) as usize] |= 1u64 << (bit % 64);
+        }
+    }
+    COLOUR_SEEDED.set(seeded);
 }
 
 /// Give the coloured key `bit` the immutable atom `a` that cannot carry its
