@@ -66,7 +66,7 @@ pub(crate) fn record(g: &Gen) {
             continue;
         }
         let node = &m.nodes[n as usize];
-        let mut next: Vec<NodeId> = node.succ.clone();
+        let mut next: Vec<NodeId> = node.succ.to_vec();
         next.extend(node.cons.iter().filter_map(|c| result_dst(m, c)));
         work.extend(
             next.into_iter()

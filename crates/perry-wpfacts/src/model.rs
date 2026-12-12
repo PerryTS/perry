@@ -1643,8 +1643,10 @@ pub enum GuardWake {
 }
 
 mod node_constraints;
+mod succ_list;
 pub use cons::*;
 pub use node_constraints::NodeConstraints;
+pub use succ_list::SuccList;
 pub mod range;
 pub use range::{Iv, RangeOp, Rg};
 
@@ -1698,7 +1700,7 @@ pub struct Node {
     /// Symbol, `STRS_TOP` for a Symbol of unknown identity. Nonzero exactly
     /// when `prim` has `prim::SYMBOL`. It only grows.
     pub syms: StrSet,
-    pub succ: Vec<NodeId>,
+    pub succ: SuccList,
     pub cons: NodeConstraints,
     /// A delivery left out a marker that reads as ⊤ here (DECISIONS 42):
     /// this node no longer holds every value of its sources, so it never
