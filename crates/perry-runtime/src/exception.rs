@@ -408,8 +408,8 @@ fn exit_uncaught(value: f64) -> ! {
     // library's `printf`). Flush them here so only the handlers are skipped.
     {
         use std::io::Write;
-        let _ = std::io::stdout().flush();
-        let _ = std::io::stderr().flush();
+        let _ = crate::agent_state::stdio::stdout().flush();
+        let _ = crate::agent_state::stdio::stderr().flush();
     }
     #[cfg(unix)]
     unsafe {
