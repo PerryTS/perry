@@ -24,8 +24,16 @@ struct Registry {
     callbacks: Vec<Callback>,
 }
 
-thread_local! {
+crate::perry_thread_local! {
     static UI: RefCell<Registry> = RefCell::default();
+}
+
+fn with_registry<T>(f: impl FnOnce(&Registry) -> T) -> T {
+    UI.with(|ui| f(&ui.borrow()))
+}
+
+fn with_registry_mut<T>(f: impl FnOnce(&mut Registry) -> T) -> T {
+    UI.with(|ui| f(&mut ui.borrow_mut()))
 }
 
 impl Registry {
@@ -54,7 +62,7 @@ impl Registry {
 }
 
 fn scan(visitor: &mut gc::RuntimeRootVisitor<'_>) {
-    UI.with_borrow_mut(|ui| {
+    with_registry_mut(|ui| {
         for state in ui.states.values_mut() {
             visitor.visit_nanbox_f64_slot(&mut state.value);
         }
@@ -71,7 +79,7 @@ fn register() {
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_state_create(initial: f64) -> i64 {
     register();
-    UI.with_borrow_mut(|ui| {
+    with_registry_mut(|ui| {
         let Some(id) = ui.issue() else { return 0 };
         let handle = i64::from(id);
         ui.states.insert(
@@ -87,7 +95,7 @@ pub extern "C" fn perry_ui_state_create(initial: f64) -> i64 {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_state_get(handle: i64) -> f64 {
-    UI.with_borrow(|ui| {
+    with_registry(|ui| {
         ui.states
             .get(&handle)
             .map_or(f64::from_bits(value::TAG_UNDEFINED), |s| s.value)
@@ -96,7 +104,7 @@ pub extern "C" fn perry_ui_state_get(handle: i64) -> f64 {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_state_set(handle: i64, value: f64) {
-    let Some((labels, listeners)) = UI.with_borrow_mut(|ui| {
+    let Some((labels, listeners)) = with_registry_mut(|ui| {
         let state = ui.states.get_mut(&handle)?;
         state.value = value;
         Some((state.labels.len(), state.listeners.len()))
@@ -113,7 +121,7 @@ pub extern "C" fn perry_ui_state_set(handle: i64, value: f64) {
     }
     for index in 0..listeners {
         let Some(callback) =
-            UI.with_borrow(|ui| Some(ui.states.get(&handle)?.listeners.get(index)?.get()))
+            with_registry(|ui| Some(ui.states.get(&handle)?.listeners.get(index)?.get()))
         else {
             return;
         };
@@ -140,7 +148,7 @@ fn invoke(callback: f64, arg: Option<f64>) {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_state_on_change(handle: i64, callback: f64) {
-    UI.with_borrow_mut(|ui| {
+    with_registry_mut(|ui| {
         if ui.states.contains_key(&handle) && is_callback(callback) {
             let slot = ui.retain(callback);
             ui.states.get_mut(&handle).unwrap().listeners.push(slot);
@@ -150,7 +158,7 @@ pub extern "C" fn perry_ui_state_on_change(handle: i64, callback: f64) {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_web_state_release(handle: i64) -> i32 {
-    UI.with_borrow_mut(|ui| {
+    with_registry_mut(|ui| {
         let removed = ui.states.remove(&handle).is_some();
         ui.prune();
         i32::from(removed)
@@ -163,7 +171,7 @@ pub extern "C" fn perry_web_callback_retain(callback: f64) -> i32 {
         return 0;
     }
     register();
-    UI.with_borrow_mut(|ui| {
+    with_registry_mut(|ui| {
         let Some(id) = ui.issue() else { return 0 };
         let slot = ui.retain(callback);
         ui.buttons.insert(id, slot);
@@ -173,7 +181,7 @@ pub extern "C" fn perry_web_callback_retain(callback: f64) -> i32 {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_web_callback_invoke(id: i32) -> i32 {
-    let Some(callback) = UI.with_borrow(|ui| ui.buttons.get(&id).map(|c| c.get())) else {
+    let Some(callback) = with_registry(|ui| ui.buttons.get(&id).map(|c| c.get())) else {
         return 0;
     };
     invoke(callback, None);
@@ -182,7 +190,7 @@ pub extern "C" fn perry_web_callback_invoke(id: i32) -> i32 {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_web_callback_release(id: i32) -> i32 {
-    UI.with_borrow_mut(|ui| {
+    with_registry_mut(|ui| {
         let removed = ui.buttons.remove(&id).is_some();
         ui.prune();
         i32::from(removed)
@@ -191,7 +199,7 @@ pub extern "C" fn perry_web_callback_release(id: i32) -> i32 {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_web_dispose() {
-    UI.with_borrow_mut(|ui| {
+    with_registry_mut(|ui| {
         *ui = Registry {
             last_id: ui.last_id,
             ..Registry::default()
@@ -235,7 +243,7 @@ pub extern "C" fn perry_ui_state_bind_text_numeric(
     prefix: i64,
     suffix: i64,
 ) {
-    let index = UI.with_borrow_mut(|ui| {
+    let index = with_registry_mut(|ui| {
         let state = ui.states.get_mut(&handle)?;
         let index = state.labels.len();
         state.labels.push(Rc::new(Label {
@@ -252,7 +260,7 @@ pub extern "C" fn perry_ui_state_bind_text_numeric(
 }
 
 fn render(handle: i64, index: usize) {
-    let Some((label, value)) = UI.with_borrow(|ui| {
+    let Some((label, value)) = with_registry(|ui| {
         let state = ui.states.get(&handle)?;
         Some((state.labels.get(index)?.clone(), state.value))
     }) else {
