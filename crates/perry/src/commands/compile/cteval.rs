@@ -137,6 +137,45 @@ impl Session {
             .join(" ")
     }
 
+    /// The archives the runner links in place of the program's `runtime` and
+    /// `stdlib`: the same archives built as the runner's runtime
+    /// (`<name>_cteval.a` beside each, `scripts/build_cteval_runtime.sh`),
+    /// whose call funnels check every callee a candidate init's runtime code
+    /// calls. The program's own link keeps the ordinary archives, which have
+    /// no check. A missing runner archive is an error: the runner never runs
+    /// without its checks.
+    pub(super) fn runner_libs(
+        &self,
+        runtime: &Path,
+        stdlib: Option<&PathBuf>,
+    ) -> Result<(PathBuf, Option<PathBuf>)> {
+        // Sabotage switch for the gate's tests only: the runner links the
+        // program's archives, with no funnel check.
+        if std::env::var_os("PERRY_CTEVAL_NO_GATE").is_some() {
+            eprintln!("[cteval] PERRY_CTEVAL_NO_GATE: the runner links the program's runtime archives");
+            return Ok((runtime.to_path_buf(), stdlib.cloned()));
+        }
+        let runner = |archive: &Path| -> Result<PathBuf> {
+            let name = archive.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            let (stem, ext) = name
+                .rsplit_once('.')
+                .with_context(|| format!("runtime archive with no extension: {}", archive.display()))?;
+            let path = archive.with_file_name(format!("{stem}_cteval.{ext}"));
+            anyhow::ensure!(
+                path.is_file(),
+                "PERRY_CTEVAL=1: the runner's runtime archive {} is missing. Build it with \
+                 scripts/build_cteval_runtime.sh from the perry workspace (with \
+                 PERRY_RUNTIME_INSTRUMENTS=1 for an instrumented compile), or unset PERRY_CTEVAL.",
+                path.display()
+            );
+            Ok(path)
+        };
+        let runtime = runner(runtime)?;
+        super::runtime_compat::ensure_runtime_library_compatible(&runtime)?;
+        let stdlib = stdlib.map(|s| runner(s)).transpose()?;
+        Ok((runtime, stdlib))
+    }
+
     /// Solves the candidate set and writes the runner object into `dir`.
     pub(super) fn runner_object(&self, dir: &Path, exe: &Path) -> Result<PathBuf> {
         let units = self.collector.units();

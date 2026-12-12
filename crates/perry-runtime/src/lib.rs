@@ -103,6 +103,22 @@ macro_rules! cteval {
     ($($declaration:tt)*) => {};
 }
 
+/// The CTEVAL runner's check of a runtime-internal call of a function value
+/// (`cteval_callee!("funnel", info)`), written in every runtime funnel that
+/// enters a callee's body. A declared-pure entry can call a function value
+/// from inside the runtime (ToPrimitive's `valueOf`/`toString`, a getter, an
+/// iteration callback), where the runner link's `--wrap` gate does not
+/// reach; the funnel is where such a callee would run. Only the runner's
+/// runtime (`PERRY_RUNTIME_CTEVAL_RUNNER=1`, `cfg(perry_cteval_runner)`,
+/// `scripts/build_cteval_runtime.sh`) checks: in every other build this
+/// expands to nothing, so a program's runtime has no trace of it.
+macro_rules! cteval_callee {
+    ($funnel:literal, $info:expr_2021) => {
+        #[cfg(perry_cteval_runner)]
+        $crate::cteval_gate::runner_callee($funnel, $info);
+    };
+}
+
 // Declared FIRST and with `#[macro_use]`: `per_test_global!` has to be in
 // scope for every module below it. See its module docs for #7672.
 #[macro_use]

@@ -32,6 +32,7 @@ macro_rules! closure_call_dispatch {
                     info
                 }
             };
+            cteval_callee!("dispatch_call", info);
             let func_ptr = info.code;
             if checked.is_none() && plain_admits(info, $n) {
                 return unsafe {
@@ -83,6 +84,7 @@ macro_rules! native_bound_call {
     ($closure:ident, $info:ident; $receiver:ident $(, $arg:ident)*) => {
         if std::ptr::eq($info, &super::bound_intrinsic::CALL_INFO) {
             let entry = unsafe { &*(js_closure_get_capture_ptr($closure, 5) as *const JsFunctionInfo) };
+            cteval_callee!("native_bound_call", entry);
             let argc = 0usize $(+ { let _ = stringify!($arg); 1 })*;
             if entry.flags & (crate::closure::FN_BUILTIN | crate::closure::FN_REST_MASK)
                 == crate::closure::FN_BUILTIN
@@ -133,6 +135,7 @@ macro_rules! closure_call_entry {
                 let Some(info) = crate::closure::closure_info(closure) else {
                     return $dispatch(closure, this $(, $a)*, None);
                 };
+                cteval_callee!("js_closure_call", info);
                 if plain_admits(info, $n) {
                     // SAFETY: `code` is the body of the live function object
                     // `closure`, plain for this argument count.
@@ -294,6 +297,7 @@ pub(super) unsafe fn dispatch_body_slice(
     this: JsThis,
     args: &[f64],
 ) -> f64 {
+    cteval_callee!("dispatch_body_slice", info);
     if let Some(entry) = info.call_entry() {
         if info.flags & FN_REST_MASK == 0 {
             return crate::closure::body_call::call_entry_plain_slice(closure, entry, this, args);

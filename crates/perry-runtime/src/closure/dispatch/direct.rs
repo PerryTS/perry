@@ -174,6 +174,11 @@ macro_rules! define_direct_call_site {
             /// Resolve `closure` once, before the loop.
             #[inline]
             pub fn resolve(closure: *const ClosureHeader) -> Self {
+                // The runner's runtime checks every call at its entry
+                // (`cteval_callee!`), so its loops take the dispatcher.
+                if cfg!(perry_cteval_runner) {
+                    return $site($slow);
+                }
                 $site(resolve_direct_func_ptr(closure, $arity).map_or($slow, |func_ptr| unsafe {
                     crate::closure::body_call::js_body_fn!(func_ptr; $($arg),+)
                 }))

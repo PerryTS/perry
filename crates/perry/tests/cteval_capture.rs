@@ -379,3 +379,72 @@ fn import_meta_held_as_a_value_turns_cteval_off() {
         BY_NAME,
     );
 }
+
+/// Compile `m.ts` (one export `N`) beside a `main.ts` that prints it, and
+/// return the module's image status and the program's output.
+fn runtime_call_case(m: &str) -> (String, String) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (tsv, _txt, stdout) = compile(
+        dir.path(),
+        &[
+            ("m.ts", m),
+            ("main.ts", "import { N } from \"./m\";\nconsole.log(String(N));\n"),
+        ],
+    );
+    assert_eq!(verdict(&tsv, "m_ts")[1], "yes", "{tsv}");
+    (image_status(dir.path(), "m_ts"), stdout)
+}
+
+/// The runner's runtime checks the callee in the funnel itself, so a native
+/// that a declared-pure entry calls from inside the runtime trips its module.
+fn assert_runtime_call_trip(status: &str) {
+    assert!(
+        status.starts_with("not-imaged")
+            && status.contains("trip:")
+            && status.contains("runtime call of a native function"),
+        "{status}"
+    );
+}
+
+/// ToPrimitive: `p - 1` is the declared-pure `js_dynamic_sub`, whose
+/// ToPrimitive calls `p.valueOf`, here `Object.prototype.toString` (a native
+/// not declared pure), from inside the runtime. The runner's call funnel
+/// trips the module.
+/// Sabotage twin: `PERRY_CTEVAL_NO_GATE=1` links the runner with the
+/// program's archives (no funnel check), the module is imaged, and this test
+/// fails.
+#[test]
+fn to_primitive_reaching_an_undeclared_native_trips_its_module() {
+    let (status, stdout) = runtime_call_case(
+        "const o: any = { a: 1 };\nconst p: any = { valueOf: o.toString };\nexport const N: number = p - 1;\n",
+    );
+    assert_eq!(stdout, "NaN\n");
+    assert_runtime_call_trip(&status);
+}
+
+/// An iteration callback: the declared-pure `js_array_filter` calls its
+/// callback, here `Object.prototype.toString`, from inside the runtime.
+/// Sabotage twin: `PERRY_CTEVAL_NO_GATE=1`, the module is imaged, this test
+/// fails.
+#[test]
+fn an_iteration_callback_that_is_an_undeclared_native_trips_its_module() {
+    let (status, stdout) = runtime_call_case(
+        "const o: any = { a: 1 };\nconst xs: number[] = [1, 2, 3];\nexport const N: number[] = xs.filter(o.toString);\n",
+    );
+    assert_eq!(stdout, "1,2,3\n");
+    assert_runtime_call_trip(&status);
+}
+
+/// A native getter run by a read: `o.__proto__` is the declared-pure read,
+/// which runs the `Object.prototype.__proto__` getter (a native not declared
+/// pure) from inside the runtime.
+/// Sabotage twin: `PERRY_CTEVAL_NO_GATE=1`, the module is imaged, this test
+/// fails.
+#[test]
+fn a_native_getter_run_by_a_read_trips_its_module() {
+    let (status, stdout) = runtime_call_case(
+        "const o: any = { a: 1 };\nexport const N: any = o.__proto__ === null;\n",
+    );
+    assert_eq!(stdout, "false\n");
+    assert_runtime_call_trip(&status);
+}

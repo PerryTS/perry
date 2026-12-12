@@ -60,6 +60,11 @@ fn admitted(v: f64) -> Result<(), String> {
     let Some(info) = closure_info(v) else {
         return Err("a callee that is no function value".to_owned());
     };
+    admitted_info(info)
+}
+
+/// [`admitted`] for the callee's static info.
+fn admitted_info(info: &crate::closure::JsFunctionInfo) -> Result<(), String> {
     if info.flags & perry_abi::FN_COMPILED_BODY != 0 {
         return Ok(());
     }
@@ -336,6 +341,23 @@ fn check_callee(entry: &str, closure: *const crate::closure::ClosureHeader) {
     let v = f64::from_bits(POINTER_TAG | (closure as u64 & POINTER_MASK));
     if let Err(why) = admitted(v) {
         trip(entry, format!("call of {why}"));
+    }
+}
+
+/// The runner runtime's funnel check (`cteval_callee!`, runner archives
+/// only): a runtime funnel is about to enter the body of `info`. While a
+/// candidate init runs, the callee must be [`admitted`] whoever called the
+/// funnel: compiled code, or a runtime entry (ToPrimitive, a getter run by a
+/// read, an iteration builtin's callback) the link wrap cannot see. Reads
+/// the static info only; a trip throws, so nothing the caller holds is used
+/// after it.
+#[cfg(perry_cteval_runner)]
+#[inline(never)]
+pub(crate) fn runner_callee(funnel: &'static str, info: &crate::closure::JsFunctionInfo) {
+    if on() {
+        if let Err(why) = admitted_info(info) {
+            trip(funnel, format!("runtime call of {why}"));
+        }
     }
 }
 
