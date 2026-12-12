@@ -145,59 +145,81 @@ fn rollback(file: &fs::File, module: &Path, contents: Option<&str>) -> Result<()
     Ok(())
 }
 
-fn replace_module(source: &Path, module: &Path, expected: [u8; 32]) -> Result<()> {
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn exchange(saved: &Path, module: &Path) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let a = CString::new(saved.as_os_str().as_bytes())?;
+    let b = CString::new(module.as_os_str().as_bytes())?;
+    // SAFETY: both paths are live, NUL-terminated strings for this call.
+    let rc = unsafe {
+        #[cfg(target_os = "macos")]
+        {
+            libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP)
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use libc::{renameat2, AT_FDCWD, RENAME_EXCHANGE};
+            renameat2(AT_FDCWD, a.as_ptr(), AT_FDCWD, b.as_ptr(), RENAME_EXCHANGE)
+        }
+    };
+
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn exchange(_saved: &Path, _module: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+fn replace_module(
+    source: &Path,
+    module: &Path,
+    expected: [u8; 32],
+    exchange_files: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> Result<()> {
+    let unchanged = fingerprint(source)? == expected;
     if !module.symlink_metadata()?.is_file() || fingerprint(module)? != expected {
         bail!(
             "web-runtime output changed during compilation: {}",
             module.display()
         );
     }
-    // Keep the served name live. Where exchange is available, retain the
-    // displaced entry until we know no external editor won the last race.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    {
-        use std::ffi::CString;
-        use std::os::unix::ffi::OsStrExt;
-        let backup = tempfile::tempdir_in(module.parent().unwrap())?;
-        let saved = backup.path().join("previous.wasm");
-        fs::rename(source, &saved)?;
-        let a = CString::new(saved.as_os_str().as_bytes())?;
-        let b = CString::new(module.as_os_str().as_bytes())?;
-        // SAFETY: both paths are live, NUL-terminated strings for this call.
-        let rc = unsafe {
-            #[cfg(target_os = "macos")]
-            {
-                libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP)
-            }
-            #[cfg(target_os = "linux")]
-            {
-                use libc::{renameat2, AT_FDCWD, RENAME_EXCHANGE};
-                renameat2(AT_FDCWD, a.as_ptr(), AT_FDCWD, b.as_ptr(), RENAME_EXCHANGE)
-            }
-        };
-        if rc != 0 {
-            let error = io::Error::last_os_error();
-            use io::ErrorKind::{InvalidInput, Unsupported};
-            if matches!(error.kind(), Unsupported | InvalidInput)
-                && fingerprint(module)? == expected
-            {
-                return Ok(fs::rename(saved, module)?);
-            }
-            return Err(error.into());
-        }
-        if !saved.symlink_metadata().is_ok_and(|m| m.is_file())
-            || !fingerprint(&saved).is_ok_and(|hash| hash == expected)
-        {
-            let location = backup.keep().join("previous.wasm");
-            bail!(
-                "concurrent change to {}; displaced file saved at {}",
-                module.display(),
-                location.display()
-            );
-        }
+    // The publication lock coordinates Perry processes, not external editors.
+    // Never emulate exchange with a check followed by unconditional replacement.
+    if unchanged {
+        return Ok(());
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    fs::rename(source, module)?;
+    let backup = tempfile::tempdir_in(module.parent().unwrap())?;
+    let saved = backup.path().join("previous.wasm");
+    fs::rename(source, &saved)?;
+    if let Err(error) = exchange_files(&saved, module) {
+        use io::ErrorKind::{InvalidInput, Unsupported};
+        if matches!(error.kind(), Unsupported | InvalidInput) {
+            return Err(error).with_context(|| {
+                format!(
+                    "cannot safely replace {}; choose an empty output directory",
+                    module.display()
+                )
+            });
+        }
+        return Err(error).with_context(|| format!("exchanging {}", module.display()));
+    }
+    if !saved.symlink_metadata().is_ok_and(|m| m.is_file())
+        || !fingerprint(&saved).is_ok_and(|hash| hash == expected)
+    {
+        let location = backup.keep().join("previous.wasm");
+        bail!(
+            "concurrent change to {}; displaced file saved at {}",
+            module.display(),
+            location.display()
+        );
+    }
+
     Ok(())
 }
 
@@ -254,7 +276,7 @@ fn publish(dir: &Path, stage: &Path, wasm: &str, host: &str, initial: Module) ->
                 .with_context(|| format!("publishing {}", module.display())),
             Module::Unowned if current == Module::Replace(fingerprint(&source)?) => Ok(()),
             Module::Replace(digest) if current == initial => {
-                replace_module(&source, &module, digest)
+                replace_module(&source, &module, digest, exchange)
             }
             _ => bail!(
                 "web-runtime output changed during publication: {}",
@@ -262,12 +284,22 @@ fn publish(dir: &Path, stage: &Path, wasm: &str, host: &str, initial: Module) ->
             ),
         }
     })();
-    if result.is_err() {
-        for (file, path, contents) in created.into_iter().rev() {
-            rollback(&file, &path, Some(contents))?;
+    finish_publication(result, created)
+}
+
+fn finish_publication(
+    result: Result<()>,
+    created: Vec<(fs::File, std::path::PathBuf, &str)>,
+) -> Result<()> {
+    let Err(mut failure) = result else {
+        return Ok(());
+    };
+    for (file, path, contents) in created.into_iter().rev() {
+        if let Err(error) = rollback(&file, &path, Some(contents)) {
+            failure = failure.context(format!("rollback of {}: {error:#}", path.display()));
         }
     }
-    result
+    Err(failure)
 }
 
 pub(super) fn compile(
@@ -416,10 +448,70 @@ mod tests {
         fs::write(&module, b"previous").unwrap();
         let expected = fingerprint(&module).unwrap();
         fs::write(&module, b"external").unwrap();
-        assert!(replace_module(&source, &module, expected).is_err());
+        assert!(replace_module(&source, &module, expected, exchange).is_err());
         assert_eq!(fs::read(&module).unwrap(), b"external");
-        replace_module(&source, &module, fingerprint(&module).unwrap()).unwrap();
+        let updated = replace_module(&source, &module, fingerprint(&module).unwrap(), exchange);
+        match updated {
+            Ok(()) => assert_eq!(fs::read(&module).unwrap(), b"compiled"),
+            Err(error) => {
+                assert!(
+                    error.to_string().contains("empty output directory"),
+                    "{error:#}"
+                );
+                assert_eq!(fs::read(&module).unwrap(), b"external");
+            }
+        }
+    }
+
+    #[test]
+    fn identical_module_needs_no_exchange() {
+        let dir = tempfile::tempdir().unwrap();
+        let module = dir.path().join("app.wasm");
+        let source = dir.path().join("staged");
+        fs::write(&source, b"compiled").unwrap();
+        fs::write(&module, b"compiled").unwrap();
+        replace_module(&source, &module, fingerprint(&module).unwrap(), |_, _| {
+            panic!("identical output must not need exchange")
+        })
+        .unwrap();
         assert_eq!(fs::read(&module).unwrap(), b"compiled");
+    }
+
+    #[test]
+    fn unavailable_exchange_never_replaces_the_served_module() {
+        for kind in [io::ErrorKind::Unsupported, io::ErrorKind::InvalidInput] {
+            let dir = tempfile::tempdir().unwrap();
+            let module = dir.path().join("app.wasm");
+            let staged = dir.path().join("staged");
+            fs::write(&module, b"previous").unwrap();
+            fs::write(&staged, b"compiled").unwrap();
+            let expected = fingerprint(&module).unwrap();
+            let result = replace_module(&staged, &module, expected, |_, _| Err(kind.into()));
+            assert_eq!(fs::read(&module).unwrap(), b"previous");
+            assert!(result
+                .unwrap_err()
+                .to_string()
+                .contains("empty output directory"));
+        }
+    }
+
+    #[test]
+    fn rollback_continues_after_an_edited_page_and_reports_both_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = dir.path().join("perry-host.js");
+        let page = dir.path().join("index.html");
+        fs::write(&host, HOST).unwrap();
+        fs::write(&page, PAGE).unwrap();
+        let created = vec![
+            (fs::File::open(&host).unwrap(), host.clone(), HOST),
+            (fs::File::open(&page).unwrap(), page.clone(), PAGE),
+        ];
+        fs::write(&page, "edited").unwrap();
+        let error = finish_publication(Err(anyhow::anyhow!("module failed")), created).unwrap_err();
+        assert!(!host.exists());
+        assert_eq!(fs::read(&page).unwrap(), b"edited");
+        let diagnostic = format!("{error:#}");
+        assert!(diagnostic.contains("module failed") && diagnostic.contains("index.html"));
     }
 
     #[test]

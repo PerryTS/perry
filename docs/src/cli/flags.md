@@ -163,6 +163,10 @@ Integration (JSPI). Serve the files over HTTP rather than opening a file URL.
 The output directory (default: `dist`) contains `index.html`, `perry-host.js` and
 `app.wasm`. The module name follows the input filename. Use a separate directory
 per application: the compiler refuses to replace modified HTML or JavaScript.
+Rebuilding an unchanged module needs no replacement. For a changed module,
+Perry uses atomic file exchange on supported macOS and Linux filesystems.
+If safe exchange is unavailable, choose a new output directory with `-o`;
+Perry leaves the existing module in place.
 
 This target needs a compiler built with `target-wasi` and the same runtime and
 linker as `--target wasip1`. The page displays standard output and errors as
