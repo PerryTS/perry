@@ -49,13 +49,215 @@ pub unsafe extern "C" fn js_cteval_cut(roots: *const *const u64, n: usize, names
             (m.to_owned(), g.to_owned())
         })
         .collect();
+    let Some(out) = std::env::var_os("PERRY_CTEVAL_OUT") else {
+        if verifying() {
+            verify_cut(addrs, &names);
+        }
+        return;
+    };
     let ok = capture(&out, &words, &names);
     std::process::exit(if ok { 0 } else { 70 });
 }
 
+/// `PERRY_CTEVAL_VERIFY` set (and not `0`) on a binary with an image.
+fn verifying() -> bool {
+    std::env::var_os("PERRY_CTEVAL_VERIFY").is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+/// Verify mode: (root index, image word) of every attached root, kept by
+/// [`js_cteval_begin`] for the cut.
+static VERIFY: std::sync::Mutex<Option<Vec<(usize, u64)>>> = std::sync::Mutex::new(None);
+
+/// The runner's first call. Verify mode: remembers the image value of every
+/// root whose module is attached, then clears every attach flag, so the inits
+/// the runner calls next run their statements as a program without an image
+/// would. Otherwise nothing.
+///
+/// # Safety
+/// `roots` and `flags` hold `n` addresses each: a module global and its
+/// module's attach flag.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_cteval_begin(roots: *const *const u64, flags: *const *mut u8, n: usize) {
+    if std::env::var_os("PERRY_CTEVAL_OUT").is_some() || !verifying() {
+        return;
+    }
+    // SAFETY: the runner's constant tables.
+    let (roots, flags) = unsafe { (std::slice::from_raw_parts(roots, n), std::slice::from_raw_parts(flags, n)) };
+    let mut saved = Vec::new();
+    for i in 0..n {
+        // SAFETY: a live attach flag and module global.
+        unsafe {
+            if std::ptr::read_volatile(flags[i]) != 0 {
+                saved.push((i, std::ptr::read_volatile(roots[i])));
+            }
+        }
+    }
+    for &f in flags {
+        // SAFETY: as above.
+        unsafe { std::ptr::write_volatile(f, 0) };
+    }
+    *VERIFY.lock().unwrap_or_else(|e| e.into_inner()) = Some(saved);
+}
+
+/// The structural comparison of verify mode: an image graph against the graph
+/// the inits built again. Cells pair one to one (identity is part of the
+/// value); paired cells have the same type, size, non-slot bytes and slot
+/// offsets, and their slots compare in turn.
+struct Verify {
+    pairs: std::collections::HashMap<usize, usize>,
+    back: std::collections::HashMap<usize, usize>,
+    work: Vec<(String, usize, usize)>,
+    diffs: Vec<String>,
+}
+
+impl Verify {
+    fn split(bits: u64) -> (u64, usize) {
+        use crate::value::{BIGINT_TAG, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK};
+        let tag = bits & TAG_MASK;
+        if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
+            (tag, (bits & POINTER_MASK) as usize)
+        } else {
+            (0, bits as usize)
+        }
+    }
+
+    fn word(&mut self, path: String, image: u64, fresh: u64) {
+        if image == fresh {
+            return;
+        }
+        let ((ti, ai), (tf, af)) = (Self::split(image), Self::split(fresh));
+        if ti != tf || !crate::value::addr_class::realm::is_image_object(ai) || af == 0 {
+            self.diffs.push(format!("{path}: image {image:#x} fresh {fresh:#x}"));
+            return;
+        }
+        match (self.pairs.get(&ai), self.back.get(&af)) {
+            (Some(&f), _) if f != af => {
+                self.diffs.push(format!("{path}: image cell {ai:#x} pairs {f:#x} and {af:#x}"));
+            }
+            (_, Some(&i)) if i != ai => {
+                self.diffs.push(format!("{path}: fresh cell {af:#x} pairs {i:#x} and {ai:#x}"));
+            }
+            (Some(_), _) => {}
+            _ => {
+                self.pairs.insert(ai, af);
+                self.back.insert(af, ai);
+                self.work.push((path, ai, af));
+            }
+        }
+    }
+
+    /// Own traced slots of a cell: (offset from the header, bits).
+    fn slots(header: usize) -> Vec<(usize, u64)> {
+        let mut out = Vec::new();
+        // SAFETY: a live cell (an image cell or one the inits just built).
+        unsafe {
+            crate::gc::image_cells::visit_cell_slots_raw(header as *mut crate::gc::GcHeader, &mut |slot, bits, own| {
+                if own {
+                    out.push((slot.wrapping_sub(header), bits));
+                }
+            });
+        }
+        out.sort_unstable();
+        out
+    }
+
+    fn cell(&mut self, path: &str, ai: usize, af: usize) {
+        use crate::gc::{GcHeader, GC_HEADER_SIZE};
+        let (hi, hf) = (ai - GC_HEADER_SIZE, af - GC_HEADER_SIZE);
+        // SAFETY: both are cell user addresses (see `word`).
+        let (gi, gf) = unsafe { (&*(hi as *const GcHeader), &*(hf as *const GcHeader)) };
+        if gi.obj_type != gf.obj_type || gi.size != gf.size || gi._reserved != gf._reserved {
+            self.diffs.push(format!(
+                "{path}: header type {}/{} size {}/{} layout {:#x}/{:#x}",
+                gi.obj_type, gf.obj_type, gi.size, gf.size, gi._reserved, gf._reserved
+            ));
+            return;
+        }
+        let (si, sf) = (Self::slots(hi), Self::slots(hf));
+        if si.iter().map(|s| s.0).ne(sf.iter().map(|s| s.0)) {
+            self.diffs.push(format!("{path}: slot offsets differ ({} / {})", si.len(), sf.len()));
+            return;
+        }
+        let size = gi.size as usize;
+        // SAFETY: `size` bytes from each header.
+        let (bi, bf) = unsafe {
+            (std::slice::from_raw_parts(hi as *const u8, size), std::slice::from_raw_parts(hf as *const u8, size))
+        };
+        let mut o = GC_HEADER_SIZE;
+        for &(s, _) in si.iter().chain(std::iter::once(&(size, 0))) {
+            if let Some(d) = (o..s.min(size)).find(|&k| bi[k] != bf[k]) {
+                self.diffs.push(format!("{path}: type {} byte {d} image {:#x} fresh {:#x}", gi.obj_type, bi[d], bf[d]));
+                return;
+            }
+            o = s + 8;
+        }
+        for ((off, wi), (_, wf)) in si.into_iter().zip(sf) {
+            self.word(format!("{path}+{off}"), wi, wf);
+        }
+    }
+
+    fn run(&mut self) {
+        while let Some((path, ai, af)) = self.work.pop() {
+            self.cell(&path, ai, af);
+            if self.diffs.len() >= 16 {
+                return;
+            }
+        }
+    }
+}
+
+/// The verify cut: each attached root's image value against the value the
+/// inits computed again. Exits 72 on a difference; otherwise the program goes
+/// on with the values the inits computed.
+fn verify_cut(addrs: &[*const u64], names: &[(String, String)]) {
+    let Some(saved) = VERIFY.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+        return;
+    };
+    let mut v = Verify {
+        pairs: Default::default(),
+        back: Default::default(),
+        work: Vec::new(),
+        diffs: Vec::new(),
+    };
+    for &(i, image) in &saved {
+        // SAFETY: a module global.
+        let fresh = unsafe { std::ptr::read_volatile(addrs[i]) };
+        let name = names.get(i).map_or("?".to_owned(), |(m, g)| format!("{m}.{g}"));
+        v.word(name, image, fresh);
+        v.run();
+    }
+    // `PERRY_CTEVAL_VERIFY=quiet` prints differences only (parity runs).
+    let quiet = std::env::var_os("PERRY_CTEVAL_VERIFY").is_some_and(|v| v == "quiet");
+    if !quiet || !v.diffs.is_empty() {
+        eprintln!(
+        "perry: cteval verify: attached roots {} cells {} diffs {}",
+        saved.len(),
+        v.pairs.len(),
+        v.diffs.len()
+        );
+    }
+    if !v.diffs.is_empty() {
+        for d in &v.diffs {
+            eprintln!("perry: cteval verify: {d}");
+        }
+        std::process::exit(72);
+    }
+}
+
+
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 fn capture(out: &std::ffi::OsStr, words: &[u64], names: &[(String, String)]) -> bool {
-    let (img, vals) = crate::snap_image::build_from(None, Vec::new(), true, Some(words));
+    let (mut img, vals) = crate::snap_image::build_from(None, Vec::new(), true, Some(words));
+    // Each root's form, by root index: the compiler emits the module globals from these.
+    img.words = vals
+        .iter()
+        .enumerate()
+        .map(|(i, v)| format::Word {
+            region: format::WORD_DATA,
+            off: i as u64,
+            val: v.clone(),
+        })
+        .collect();
     let text = dump(&img, words, &vals, names);
     let mut txt = std::path::PathBuf::from(out).into_os_string();
     txt.push(".txt");

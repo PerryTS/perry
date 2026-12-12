@@ -437,6 +437,17 @@ pub(crate) fn build_from(
                 // table: its form is the shape slab (a `format::PENDING`
                 // bit), not this cell.
                 if !own {
+                    // CTEVAL (roots only): a record minted at run time has no
+                    // form in the attached program; one in the binary has.
+                    if roots.is_some() && !(slot >= w.exe.0 && slot < w.exe.1) {
+                        img.stops.push(Stop {
+                            cell: i as u32,
+                            obj_type: t,
+                            kind: format::STOP_RUNTIME_SHAPE,
+                            off: 0,
+                            value: slot as u64,
+                        });
+                    }
                     return;
                 }
                 let off = slot.wrapping_sub(h);

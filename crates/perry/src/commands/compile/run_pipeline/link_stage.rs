@@ -624,7 +624,33 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     drop(image_args);
     snap_image::verify(&exe_path, &mut image_prep)?;
     if let Some(c) = &cteval {
-        c.run(&exe_path)?;
+        // The image unit replaces the imaged modules' globals and attach
+        // flags: link again with it (the first link was the runner's).
+        if let Some(image) = c.run(&exe_path, &object_output_dir)? {
+            let mut objs = image_objs.clone();
+            let mut fps = image_fps.clone();
+            objs.push(image.clone());
+            fps.push(None);
+            obj_cleanup_paths.push(image);
+            build_and_run_link(
+                &args.input,
+                &ctx,
+                target.as_deref(),
+                &objs,
+                &fps,
+                &compiled_features,
+                &runtime_lib,
+                &stdlib_lib,
+                geisterhand_libs.as_ref(),
+                &optimized_libs.well_known_libs,
+                optimized_libs.prefer_well_known_before_stdlib,
+                &wasm_host_lib,
+                &exe_path,
+                format,
+                args.debug_symbols,
+                verbose,
+            )?;
+        }
     }
 
     // Approved Node-API payloads are a relocatable authenticated sibling of

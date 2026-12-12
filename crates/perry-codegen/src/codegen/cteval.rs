@@ -341,6 +341,112 @@ pub fn ordered(units: &[Unit], verdicts: &[Verdict]) -> Vec<String> {
     out
 }
 
+/// A word of an image cell or a module global, as the image unit writes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImageWord {
+    /// Bits stored as they are.
+    Bits(u64),
+    /// The user address of image cell `index`, plus `tag`.
+    Cell { index: u32, tag: u64 },
+    /// `symbol + offset`, plus `tag`: a place in the binary.
+    Symbol { symbol: String, offset: u64, tag: u64 },
+}
+
+/// One captured cell to emit.
+#[derive(Clone, Debug)]
+pub struct ImageCell {
+    /// The cell's index in the image (its symbol).
+    pub index: u32,
+    pub obj_type: u8,
+    pub reserved: u16,
+    /// The whole cell, header included; slot words are zero.
+    pub bytes: Vec<u8>,
+    pub slots: Vec<(u32, ImageWord)>,
+    /// The imaged module whose roots reach it first: its attach flag is the
+    /// cell's ELF owner.
+    pub module: String,
+}
+
+/// One imaged module: its prefix and its module globals with their values.
+#[derive(Clone, Debug)]
+pub struct ImagedModule {
+    pub prefix: String,
+    pub globals: Vec<(String, ImageWord)>,
+}
+
+fn cell_symbol(index: u32) -> String {
+    format!("perry_cteval_cell_{index}")
+}
+
+fn image_slot(w: &ImageWord) -> super::realm_image::Slot {
+    use super::realm_image::Slot;
+    match w {
+        ImageWord::Bits(b) => Slot::Bits(*b),
+        ImageWord::Cell { index, tag } => Slot::Cell(cell_symbol(*index), *tag),
+        ImageWord::Symbol { symbol, offset, tag } => Slot::Address {
+            symbol: symbol.clone(),
+            offset: *offset,
+            tag: *tag,
+        },
+    }
+}
+
+/// The image unit: per imaged module its attach flag (one) and its module
+/// globals with their image values, then every cell through the realm image
+/// emitters (`realm_image::captured`). Symbols the words name are declared.
+pub fn image_ll(cells: &[ImageCell], modules: &[ImagedModule], triple: &str) -> String {
+    use super::realm_image::{captured, Slot};
+    let mut llmod = crate::module::LlModule::new(triple.to_owned());
+    let mut externs: BTreeSet<String> = BTreeSet::new();
+    let mut note = |w: &ImageWord| {
+        if let ImageWord::Symbol { symbol, .. } = w {
+            externs.insert(symbol.clone());
+        }
+    };
+    for m in modules {
+        m.globals.iter().for_each(|(_, w)| note(w));
+    }
+    for c in cells {
+        c.slots.iter().for_each(|(_, w)| note(w));
+    }
+    for s in &externs {
+        llmod.add_raw_global(format!("@{} = external global i8", super::realm_image::llvm_identifier(s)));
+    }
+    for m in modules {
+        llmod.add_raw_global(format!("@{} = global i8 1", attach_flag(&m.prefix)));
+    }
+    for m in modules {
+        for (g, w) in &m.globals {
+            let (ty, init) = super::realm_image::global_word(triple, &image_slot(w));
+            llmod.add_raw_global(format!("@{g} = global {ty} {init}, align 8"));
+        }
+    }
+    for c in cells {
+        let slots: Vec<(u32, Slot)> = c.slots.iter().map(|(o, w)| (*o, image_slot(w))).collect();
+        let owner = attach_flag(&c.module);
+        captured::emit_captured_cell(
+            &mut llmod,
+            &cell_symbol(c.index),
+            &captured::CapturedCell {
+                exported: false,
+                obj_type: c.obj_type,
+                reserved: c.reserved,
+                bytes: &c.bytes,
+                slots: &slots,
+                owner: Some(&owner),
+            },
+        );
+    }
+    llmod.to_ir()
+}
+
+/// The image unit as an object.
+pub fn image_object(cells: &[ImageCell], modules: &[ImagedModule], target: Option<&str>) -> Result<Vec<u8>> {
+    let resolved = target.and_then(crate::resolve_target_triple);
+    let triple = resolved.clone().unwrap_or_else(|| "x86_64-unknown-linux-gnu".to_owned());
+    crate::linker::compile_ll_to_object(&image_ll(cells, modules, &triple), resolved.as_deref())
+}
+
 fn bytes_ll(b: &[u8]) -> String {
     let mut s = String::new();
     for &c in b {
@@ -353,10 +459,9 @@ fn bytes_ll(b: &[u8]) -> String {
     s
 }
 
-/// The runner unit: `perry_cteval_runner` runs each candidate's init in
-/// order, then `js_cteval_cut(roots, n, names, len)` with every candidate
-/// module global; `names` holds one `<prefix>\t<global>\n` line per root.
-pub fn runner_ll(units: &[Unit], order: &[String]) -> String {
+/// The runner's roots in root order: (prefix, module global) of every
+/// candidate, in init order.
+pub fn runner_roots(units: &[Unit], order: &[String]) -> Vec<(String, String)> {
     let by: HashMap<&str, &Unit> = units.iter().map(|u| (u.prefix.as_str(), u)).collect();
     let mut roots: Vec<(String, String)> = Vec::new();
     for p in order {
@@ -364,10 +469,21 @@ pub fn runner_ll(units: &[Unit], order: &[String]) -> String {
             roots.extend(u.module_globals().into_iter().map(|g| (p.clone(), g)));
         }
     }
+    roots
+}
+
+/// The runner unit: `perry_cteval_runner` hands every candidate module global
+/// and its module's attach flag to `js_cteval_begin(roots, flags, n)`, runs
+/// each candidate's init in order, then `js_cteval_cut(roots, n, names, len)`;
+/// `names` holds one `<prefix>\t<global>\n` line per root.
+pub fn runner_ll(units: &[Unit], order: &[String]) -> String {
+    let roots = runner_roots(units, order);
     let mut ll = String::from("; Perry CTEVAL runner, generated by perry-codegen::codegen::cteval\n\n");
+    ll.push_str("declare void @js_cteval_begin(ptr, ptr, i64)\n");
     ll.push_str("declare void @js_cteval_cut(ptr, i64, ptr, i64)\n");
     for p in order {
         ll.push_str(&format!("declare void @{p}__init()\n"));
+        ll.push_str(&format!("@{} = external global i8\n", attach_flag(p)));
     }
     for (_, g) in &roots {
         ll.push_str(&format!("@{g} = external global double\n"));
