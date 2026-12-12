@@ -61,6 +61,7 @@ impl WasmModuleEmitter {
             "object_set_dynamic",
             "object_delete",
             "object_delete_dynamic",
+            "object_update_prop",
             "for_in_keys",
             "object_keys",
             "object_values",
