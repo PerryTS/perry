@@ -20,6 +20,7 @@ fn image_layouts() -> Vec<(&'static str, Option<&'static str>, *const ObjectHead
         ("ARRAY_PROTOTYPE_NAMED", Some("OBJECT_PROTOTYPE"), named),
         ("MAP_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("Map")),
         ("SET_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("Set")),
+        ("REGEXP_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("RegExp")),
     ]
 }
 
@@ -357,4 +358,82 @@ fn filled_map_and_set_prototypes_have_their_spec_descriptors() {
         let sp = crate::value::js_nanbox_pointer(born_prototype("Set") as i64);
         assert_eq!(get(sp, "keys").to_bits(), get(sp, "values").to_bits(), "Set keys === values");
     });
+}
+
+/// D7 for the families filled after Map/Set (CHAINIMG): each filled
+/// prototype checked against its spec descriptors. A row is (key, symbol?,
+/// kind, want): `m` builtin method / `w` WebIDL method (enumerable), its
+/// function named `want`; `g` / `G` getter-only accessor (`G` enumerable),
+/// its getter named `want`; `t` read-only `@@toStringTag` / `d` writable data,
+/// the string `want`.
+#[test]
+fn filled_family_prototypes_have_their_spec_descriptors() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    on_a_fresh_thread(|| unsafe {
+        let _scope = crate::gc::RuntimeHandleScope::new();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let _ = crate::object::js_get_global_this();
+        let text = |s: &str| {
+            let p = crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
+            f64::from_bits(crate::js_nanbox_string(p as i64).to_bits())
+        };
+        let sym = |s: &str| {
+            let p = crate::symbol::well_known_symbol(s);
+            f64::from_bits(crate::value::JSValue::pointer(p as *const u8).bits())
+        };
+        let get = |o: f64, k: &str| crate::value::js_get_property(o, k.as_ptr() as i64, k.len() as i64);
+        let is_true = |v: f64| v.to_bits() == crate::value::TAG_TRUE;
+        let same_text = |v: f64, s: &str| crate::string::js_string_equals_value(v, text(s)) != 0;
+        for (family, rows) in family_fill_rows() {
+            let obj = born_prototype(family);
+            assert!(!obj.is_null(), "{family}: not born");
+            let ov = crate::value::js_nanbox_pointer(obj as i64);
+            let (keys, _) = crate::object::object_keys_and_live_slot_count(obj);
+            assert_eq!(keys.count() as usize, rows.len(), "{family}: own keys");
+            assert!(!node_of(obj).is_null(), "{family}: no node after the fill");
+            for &(k, symbol, kind, want) in rows {
+                let key = if symbol { sym(k) } else { text(k) };
+                let d = crate::object::js_object_get_own_property_descriptor(ov, key);
+                let enumerable = matches!(kind, b'w' | b'G');
+                assert_eq!(is_true(get(d, "enumerable")), enumerable, "{family}.{k} enumerable");
+                assert!(is_true(get(d, "configurable")), "{family}.{k} configurable");
+                match kind {
+                    b'g' | b'G' => {
+                        assert_eq!(get(d, "set").to_bits(), crate::value::TAG_UNDEFINED, "{family}.{k} set");
+                        assert!(same_text(get(get(d, "get"), "name"), want), "{family}.{k} getter name");
+                    }
+                    b't' | b'd' => {
+                        assert_eq!(is_true(get(d, "writable")), kind == b'd', "{family}.{k} writable");
+                        assert!(same_text(get(d, "value"), want), "{family}.{k} value");
+                    }
+                    _ => {
+                        assert!(is_true(get(d, "writable")), "{family}.{k} writable");
+                        assert!(same_text(get(get(d, "value"), "name"), want), "{family}.{k} name");
+                    }
+                }
+            }
+        }
+    });
+}
+
+type FillRow = (&'static str, bool, u8, &'static str);
+
+/// The rows of [`filled_family_prototypes_have_their_spec_descriptors`], in
+/// each layout's key order.
+fn family_fill_rows() -> Vec<(&'static str, &'static [FillRow])> {
+    vec![
+        ("RegExp", &[
+            ("constructor", false, b'm', "RegExp"), ("flags", false, b'g', "get flags"),
+            ("source", false, b'g', "get source"), ("global", false, b'g', "get global"),
+            ("ignoreCase", false, b'g', "get ignoreCase"), ("multiline", false, b'g', "get multiline"),
+            ("dotAll", false, b'g', "get dotAll"), ("sticky", false, b'g', "get sticky"),
+            ("unicode", false, b'g', "get unicode"), ("unicodeSets", false, b'g', "get unicodeSets"),
+            ("hasIndices", false, b'g', "get hasIndices"), ("exec", false, b'm', "exec"),
+            ("test", false, b'm', "test"), ("compile", false, b'm', "compile"),
+            ("toString", false, b'm', "toString"), ("match", true, b'm', "[Symbol.match]"),
+            ("search", true, b'm', "[Symbol.search]"), ("matchAll", true, b'm', "[Symbol.matchAll]"),
+            ("split", true, b'm', "[Symbol.split]"), ("replace", true, b'm', "[Symbol.replace]"),
+        ]),
+        // FAMILY_ROWS
+    ]
 }

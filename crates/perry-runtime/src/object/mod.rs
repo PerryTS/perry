@@ -134,6 +134,7 @@ pub(crate) use census::object_tables_census;
 #[cfg(test)]
 mod bound_method_receiver_tests;
 mod collection_proto_thunks;
+pub(crate) mod decl_fill_members;
 mod data_view_registry;
 mod dataview_proto_thunks;
 pub(crate) mod date_proto_thunks;

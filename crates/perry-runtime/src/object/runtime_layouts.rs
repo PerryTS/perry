@@ -593,6 +593,7 @@ pub(crate) mod intrinsic_private_atoms {
     );
 }
 include!("runtime_layouts/builtin_prototypes.rs");
+include!("runtime_layouts/family_prototypes.rs");
 include!("runtime_layouts/node_prototypes.rs");
 include!("runtime_layouts/node_prototype_birth.rs");
 
@@ -1345,6 +1346,9 @@ const fn runtime_layout_word(name: &str) -> u32 {
     }
     if same(name, "SET_PROTOTYPE") {
         return crate::codegen_abi::native_layout_word("SET_PROTOTYPE", 0);
+    }
+    if same(name, "REGEXP_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("REGEXP_PROTOTYPE", 0);
     }
     if same(name, "HTTP_SERVER") {
         return crate::codegen_abi::native_layout_word("HTTP_SERVER", 1);

@@ -111,6 +111,12 @@ pub(super) fn prototype(expression: &str, entry: &[Token<'_>]) -> Result<Value, 
     )
     .or_else(|_| {
         descriptor(
+            include_str!("../../perry-runtime/src/object/runtime_layouts/family_prototypes.rs"),
+            name,
+        )
+    })
+    .or_else(|_| {
+        descriptor(
             include_str!("../../perry-runtime/src/object/runtime_layouts/node_prototypes.rs"),
             name,
         )
