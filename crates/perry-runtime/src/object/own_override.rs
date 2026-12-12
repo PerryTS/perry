@@ -202,7 +202,7 @@ pub(crate) fn note_exotic_named_prop_install(owner: usize) {
     }
 }
 
-crate::cteval!(dispatch);
+crate::cteval!(pure);
 /// May `recv` own a property named `name` that must beat a builtin?
 ///
 /// `1` = maybe (take the universal dispatcher), `0` = provably not (take the

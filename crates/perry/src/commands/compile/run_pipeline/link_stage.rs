@@ -603,6 +603,9 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         &wasm_host_lib,
     )?;
 
+    // CTEVAL: the runner's link wraps every `dispatch` entry with the
+    // runtime's gate; the program's own link below does not.
+    let cteval_wrap = cteval.as_ref().map(|c| snap_image::ExtraLinkArgs::append(&c.wrap_args()));
     let link_cache_status = build_and_run_link(
         &args.input,
         &ctx,
@@ -621,17 +624,22 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         args.debug_symbols,
         verbose,
     )?;
+    drop(cteval_wrap);
     drop(image_args);
     snap_image::verify(&exe_path, &mut image_prep)?;
     if let Some(c) = &cteval {
-        // The image unit replaces the imaged modules' globals and attach
-        // flags: link again with it (the first link was the runner's).
-        if let Some(image) = c.run(&exe_path, &object_output_dir)? {
+        // The program's link: no gate wrappers, and the image unit (when a
+        // module is imaged) replaces the imaged modules' globals and attach
+        // flags (the first link was the runner's).
+        let image = c.run(&exe_path, &object_output_dir)?;
+        {
             let mut objs = image_objs.clone();
             let mut fps = image_fps.clone();
-            objs.push(image.clone());
-            fps.push(None);
-            obj_cleanup_paths.push(image);
+            if let Some(image) = image {
+                objs.push(image.clone());
+                fps.push(None);
+                obj_cleanup_paths.push(image);
+            }
             build_and_run_link(
                 &args.input,
                 &ctx,

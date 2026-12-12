@@ -791,7 +791,7 @@ pub unsafe extern "C-unwind" fn js_method_call_value_apply(func: f64, recv: f64,
 /// Can reading `name` off `recv` run code or throw? A nullish receiver throws,
 /// a Proxy anywhere on the chain traps, and an accessor anywhere on the chain
 /// runs its getter. Each holder shape answers whether the key is an accessor.
-unsafe fn lookup_is_observable(recv: f64, name: &[u8]) -> bool {
+pub(crate) unsafe fn lookup_is_observable(recv: f64, name: &[u8]) -> bool {
     let bits = recv.to_bits();
     if bits == crate::value::TAG_UNDEFINED || bits == crate::value::TAG_NULL {
         return true;

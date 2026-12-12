@@ -18,8 +18,10 @@ pub enum Class {
     /// Registers static per-module data the attached program registers again,
     /// unchanged.
     Static,
-    /// Reaches realm natives by value: allowed only with the runner's native
-    /// gate.
+    /// Reaches realm natives by value: allowed because the runner link wraps
+    /// it (`--wrap`) with the runtime's dispatch gate (runtime `cteval.rs`,
+    /// `__wrap_<entry>`), which trips the module unless the native it
+    /// resolves is a compiled function or a builtin declared pure.
     Dispatch,
 }
 
@@ -165,6 +167,25 @@ pub fn parse(source: &str, path: &str) -> Result<Vec<Declaration>, String> {
                     return Err(err("a list declaration names at least one entry"));
                 }
                 for name in names {
+                    // A builtin function value, named by the realm path its
+                    // `#[realm(..)]` attribute in this file declares: the
+                    // runner's dispatch gate admits that native by value.
+                    if name.contains('.') {
+                        if class != Class::Pure {
+                            return Err(err(&format!("the builtin `{name}` can only be declared pure")));
+                        }
+                        if !name.bytes().all(|b| is_ident(b) || b == b'.' || b == b'%') {
+                            return Err(err(&format!("`{name}` is not a realm path")));
+                        }
+                        let declared = [format!("realm({name},"), format!("realm({name})"), format!("realm(\"{name}\"")]
+                            .iter()
+                            .any(|attr| source.contains(attr.as_str()));
+                        if !declared {
+                            return Err(err(&format!("no `#[realm({name})]` builtin in this file")));
+                        }
+                        push(name);
+                        continue;
+                    }
                     if !name.bytes().all(is_ident) {
                         return Err(err(&format!("`{name}` is not an entry name")));
                     }
@@ -278,6 +299,38 @@ mod tests {
         let d = parse(src, "a.rs").unwrap();
         assert_eq!(d.iter().map(|d| d.symbol.as_str()).collect::<Vec<_>>(), ["js_b", "js_c"]);
         assert!(parse("crate::cteval!(pure: js_missing);\nentries! { js_b = 1 }\n", "a.rs").is_err());
+    }
+
+    /// A `dispatch` entry is allowed only because the runner link wraps it:
+    /// the runtime's gate must define its `__wrap_`.
+    #[test]
+    fn every_dispatch_entry_has_its_gate() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../perry-runtime/src");
+        let gate = std::fs::read_to_string(src.join("cteval_gate.rs")).unwrap();
+        for d in read(&src).unwrap().iter().filter(|d| d.class == Class::Dispatch) {
+            assert!(
+                gate.contains(&format!("/ __wrap_{} /", d.symbol)),
+                "{} ({}:{}) is dispatch with no gate in cteval_gate.rs",
+                d.symbol,
+                d.source,
+                d.line
+            );
+        }
+    }
+
+    #[test]
+    fn a_builtin_is_declared_by_the_realm_path_of_its_attribute() {
+        let src = "crate::cteval!(pure: Set.prototype.add, %TypedArray%.prototype.fill);\n\
+                   fn_info!(#[realm(Set.prototype.add)] export a, 1);\n\
+                   fn_info!(#[realm(\"%TypedArray%.prototype.fill\", spec = {})] export b, 3);\n";
+        let d = parse(src, "a.rs").unwrap();
+        assert_eq!(
+            d.iter().map(|d| d.symbol.as_str()).collect::<Vec<_>>(),
+            ["Set.prototype.add", "%TypedArray%.prototype.fill"]
+        );
+        // Not in this file, or not pure: refused.
+        assert!(parse("crate::cteval!(pure: Map.prototype.set);\nfn_info!(#[realm(Set.prototype.add)] export a, 1);\n", "a.rs").is_err());
+        assert!(parse("crate::cteval!(dispatch: Set.prototype.add);\nfn_info!(#[realm(Set.prototype.add)] export a, 1);\n", "a.rs").is_err());
     }
 
     #[test]

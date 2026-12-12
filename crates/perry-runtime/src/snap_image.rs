@@ -487,6 +487,32 @@ pub(crate) fn build_from(
             &mut slots,
             &mut img.stops,
         );
+        // CTEVAL (roots only): an owner byte cell whose bytes live out of
+        // line (a native backing, a raw pointer in the cell) is imaged in its
+        // inline form: the store, then the bytes, out-of-line flag cleared.
+        let (mut reserved, mut size) = (reserved, size);
+        if roots.is_some()
+            && crate::gc::is_byte_family_type(t)
+            && reserved & crate::codegen_abi::BYTES_OUT_OF_LINE != 0
+        {
+            // SAFETY: a live byte cell of the allocators.
+            if let Some((len, cap, data)) = unsafe { crate::buffer::store::owner_extent(h + GC_HEADER_SIZE) } {
+                let total = (GC_HEADER_SIZE + crate::codegen_abi::BYTES_STORE + cap as usize + 7) & !7;
+                bytes.truncate(GC_HEADER_SIZE + crate::codegen_abi::BYTES_STORE);
+                bytes.extend_from_slice(data);
+                bytes.resize(total, 0);
+                reserved &= !crate::codegen_abi::BYTES_OUT_OF_LINE;
+                size = total as u32;
+                let g = bytes.as_mut_ptr() as *mut GcHeader;
+                // SAFETY: the copied header at the start of `bytes`.
+                unsafe {
+                    std::ptr::addr_of_mut!((*g)._reserved).write_unaligned(reserved);
+                    std::ptr::addr_of_mut!((*g).size).write_unaligned(size);
+                }
+                let _ = len;
+                slots.retain(|s| (s.0 as usize) < GC_HEADER_SIZE + crate::codegen_abi::BYTES_STORE);
+            }
+        }
         slots.sort_by_key(|s| s.0);
         img.cells.push(Cell {
             obj_type: t,

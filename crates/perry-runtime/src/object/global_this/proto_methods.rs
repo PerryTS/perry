@@ -1,5 +1,8 @@
 use super::*;
 
+// CTEVAL: pushing onto the receiver array is a value of its operands.
+crate::cteval!(pure: Array.prototype.push);
+
 /// The prototype's Fetch getter delegates to the native storage of its
 /// receiver, including a source-compiled subclass's stashed native handle.
 /// A real accessor lane must carry this body rather than a no-op placeholder.

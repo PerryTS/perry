@@ -58,7 +58,6 @@ pub(crate) unsafe fn call_getter(
     Some(f64::from_bits(v.bits()))
 }
 
-crate::cteval!(dispatch);
 /// The read of `key` on the POINTER-tagged receiver whose payload is
 /// `obj_handle`, after the probe declined it.
 ///
@@ -241,7 +240,6 @@ pub(crate) fn get_field_by_name_of_value(receiver: f64, key: *const crate::Strin
     super::js_object_get_field_by_name_f64(bits as usize as *const ObjectHeader, key)
 }
 
-crate::cteval!(dispatch);
 /// The complete keyed read `obj[key]` (a string or symbol key the site does
 /// not name) after the probe declined it. `dynamic` is a site whose key may
 /// be any value (the by-value operation); otherwise a symbol key reads the

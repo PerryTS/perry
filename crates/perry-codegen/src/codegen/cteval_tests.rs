@@ -144,8 +144,8 @@ fn the_runner_calls_inits_in_order_and_names_every_root() {
     let a = unit("a", &[("a__init_body", &[]), ("perry_global_a__3", &[]), ("perry_global_a__1", &[])]);
     let b = unit("b", &[("b__init_body", &[]), ("perry_global_b__2", &[]), ("perry_global_b__2x", &[])]);
     let ll = runner_ll(&[a, b], &["b".into(), "a".into()]);
-    let bi = ll.find("call void @b__init()").unwrap();
-    let ai = ll.find("call void @a__init()").unwrap();
+    let bi = ll.find("call void @js_cteval_run(ptr @b__init, ptr @perry_cteval_mod_0, i64 1)").unwrap();
+    let ai = ll.find("call void @js_cteval_run(ptr @a__init, ptr @perry_cteval_mod_1, i64 1)").unwrap();
     assert!(bi < ai, "{ll}");
     assert!(ll.contains("[3 x ptr] [ptr @perry_global_b__2, ptr @perry_global_a__1, ptr @perry_global_a__3]"), "{ll}");
     assert!(ll.contains("call void @js_cteval_cut(ptr @perry_cteval_roots, i64 3"), "{ll}");
@@ -153,12 +153,33 @@ fn the_runner_calls_inits_in_order_and_names_every_root() {
 }
 
 #[test]
-fn llvm_intrinsics_are_pure_and_dispatch_trips_until_its_gate() {
+fn llvm_intrinsics_are_pure_and_dispatch_is_gated_at_run_time() {
     let a = unit("a", &[("a__init_body", &["llvm.threadlocal.address.p0", "llvm.memcpy.p0.p0.i64", "memset"])]);
     assert!(verdict(&solve(&[a], &declared), "a").candidate);
+    // A dispatch entry is allowed: the runner link wraps it with the gate.
     assert_eq!(declared("js_native_call_method_by_id"), Some(Class::Dispatch));
+    assert!(dispatch_entries().contains(&"js_native_call_method_by_id"));
     let b = unit("b", &[("b__init_body", &["js_native_call_method_by_id"])]);
-    assert_eq!(verdict(&solve(&[b], &declared), "b").reason, "trip:js_native_call_method_by_id");
+    assert!(verdict(&solve(&[b], &declared), "b").candidate);
+    // Entries that run getters with no gate stay undeclared.
+    let c = unit("c", &[("c__init_body", &["js_object_get_field_slow"])]);
+    assert_eq!(verdict(&solve(&[c], &declared), "c").reason, "trip:js_object_get_field_slow");
+}
+
+#[test]
+fn the_runner_declares_the_pure_builtins_to_the_gate() {
+    let pure = pure_builtins();
+    for b in ["Array.prototype.push", "Set.prototype.add", "%TypedArray%.prototype.fill"] {
+        assert!(pure.contains(&b), "{pure:?}");
+    }
+    let infos = pure_builtin_infos();
+    assert_eq!(infos.len(), pure.len());
+    assert!(infos.iter().all(|i| i.starts_with("perry_fn_info_")), "{infos:?}");
+    let a = unit("a", &[("a__init_body", &[]), ("perry_global_a__1", &[])]);
+    let ll = runner_ll(&[a], &["a".into()]);
+    assert!(ll.contains(&format!("[{} x ptr]", infos.len())), "{ll}");
+    let d = ll.find("call void @js_cteval_declare(ptr @perry_cteval_pure").unwrap();
+    assert!(d < ll.find("call void @js_cteval_run(").unwrap(), "{ll}");
 }
 
 #[test]

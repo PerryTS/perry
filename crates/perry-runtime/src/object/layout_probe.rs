@@ -896,6 +896,7 @@ unsafe fn entry_load(table: *const KeyIndex, entry: u32, i: u32) -> u32 {
     }
 }
 
+crate::cteval!(dispatch);
 /// The value of key `key_bits` (atom hash `hash`) read from the object at
 /// `obj_biased + RECEIVER_HANDLE_FLOOR`, or `TAG_HOLE` when the probe cannot
 /// answer (the site's slow operation then does).

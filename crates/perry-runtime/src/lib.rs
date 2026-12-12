@@ -1546,3 +1546,7 @@ mod snap_image;
 // CTEVAL runner half: `js_cteval_enter` / `js_cteval_cut` (compile-time
 // evaluation of pure module inits, `PERRY_CTEVAL`).
 pub mod cteval;
+// CTEVAL dispatch gate: `__wrap_<entry>` for every `cteval!(dispatch)` entry,
+// reached only from a runner link that passes `--wrap` (zero cost elsewhere).
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+mod cteval_gate;

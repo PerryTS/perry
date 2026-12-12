@@ -16,6 +16,9 @@
 
 use super::*;
 
+// CTEVAL: adding to the receiver Set is a value of its operands.
+crate::cteval!(pure: Set.prototype.add);
+
 crate::perry_thread_local! {
     static BUILTIN_MAP_SET_VALUE_BITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static BUILTIN_SET_ADD_VALUE_BITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };

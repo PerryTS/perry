@@ -6,7 +6,10 @@
 //! it calls the generated runner, which runs the candidate module inits and
 //! hands their module globals to [`js_cteval_cut`]: the cut images the cells
 //! those roots reach (roots only: never the collector's other roots), writes
-//! the image to `PERRY_CTEVAL_OUT` and a text dump to `<out>.txt`, and exits.
+//! the image to `PERRY_CTEVAL_OUT`, a text dump to `<out>.txt` and the modules
+//! that tripped to `<out>.trips`, and exits. The runner binary's link wraps
+//! every `dispatch` entry with the gate in `cteval_gate`; a program link does
+//! not, so the gate costs a program nothing.
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 use crate::snap_image::format::{self, Image, Val};
@@ -56,8 +59,65 @@ pub unsafe extern "C" fn js_cteval_cut(roots: *const *const u64, n: usize, names
         }
         return;
     };
+    // The modules whose init tripped or threw: the compiler keeps their
+    // normal init (and drops what they import or are imported by).
+    let trips: String = TRIPS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .map(|(m, why)| format!("{m}\t{why}\n"))
+        .collect();
+    let mut trips_path = std::path::PathBuf::from(&out).into_os_string();
+    trips_path.push(".trips");
+    if std::fs::write(&trips_path, trips).is_err() {
+        std::process::exit(70);
+    }
     let ok = capture(&out, &words, &names);
     std::process::exit(if ok { 0 } else { 70 });
+}
+
+/// True while the capture run executes a candidate init: the dispatch gate
+/// (`cteval_gate`, linked in by the runner link's `--wrap`) checks only then.
+pub(crate) static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The first trip of the running init: why (the entry and the native).
+pub(crate) static TRIP: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// (module, why) of every init that tripped or threw during the capture.
+static TRIPS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Attached inits that threw in verify mode (each a difference).
+static VERIFY_THROWS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// The runner's call of one candidate init. The capture runs it with the
+/// dispatch gate on and under a trap: a trip (the gate throws, and records
+/// the trip even if the init catches that throw) or any throw marks only
+/// this module, and the run goes on with the next init. Verify mode runs it
+/// under the trap too; a throw there is a difference.
+///
+/// # Safety
+/// `init` is a module's `__init`; `name` is `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_cteval_run(init: extern "C-unwind" fn(), name: *const u8, len: usize) {
+    use std::sync::atomic::Ordering;
+    // SAFETY: the runner's constant module name.
+    let name = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(name, len) }).into_owned();
+    let capture = std::env::var_os("PERRY_CTEVAL_OUT").is_some();
+    *TRIP.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    RUNNING.store(capture, Ordering::SeqCst);
+    let outcome = crate::exception::catch_js_throw(|| init());
+    RUNNING.store(false, Ordering::SeqCst);
+    let trip = TRIP.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let why = match (trip, outcome) {
+        (Some(why), _) => why,
+        (None, Err(_)) => "throw".to_owned(),
+        (None, Ok(())) => return,
+    };
+    if capture {
+        TRIPS.lock().unwrap_or_else(|e| e.into_inner()).push((name, why));
+    } else {
+        VERIFY_THROWS.lock().unwrap_or_else(|e| e.into_inner()).push(format!("init of {name}: {why}"));
+    }
 }
 
 /// `PERRY_CTEVAL_VERIFY` set (and not `0`) on a binary with an image.
@@ -169,6 +229,44 @@ impl Verify {
         let (hi, hf) = (ai - GC_HEADER_SIZE, af - GC_HEADER_SIZE);
         // SAFETY: both are cell user addresses (see `word`).
         let (gi, gf) = unsafe { (&*(hi as *const GcHeader), &*(hf as *const GcHeader)) };
+        // The runtime's own recognizers must read the attached image cell as
+        // they read the fresh one: an image cell lives outside the heap, and a
+        // recognizer that proves a cell by its allocator would not see it.
+        let view = |a: usize| {
+            (
+                crate::buffer::store::layout::byte_cell_type(a),
+                crate::byte_cell_support::lookup_typed_array_kind(a),
+                crate::closure::is_closure_ptr(a),
+            )
+        };
+        if view(ai) != view(af) {
+            self.diffs.push(format!(
+                "{path}: type {} reads as {:?} attached, {:?} fresh",
+                gi.obj_type,
+                view(ai),
+                view(af)
+            ));
+            return;
+        }
+        // An owner byte cell: the image holds it inline, a fresh one may hold
+        // its bytes out of line; compare the extent and the bytes the runtime
+        // reads, then the link.
+        if gi.obj_type == gf.obj_type && crate::gc::is_byte_family_type(gi.obj_type) {
+            // SAFETY: live byte cells.
+            if let (Some(i), Some(f)) = unsafe {
+                (crate::buffer::store::owner_extent(ai), crate::buffer::store::owner_extent(af))
+            } {
+                if (i.0, i.1) != (f.0, f.1) || i.2 != f.2 {
+                    self.diffs.push(format!("{path}: byte owner length {}/{} capacity {}/{} or bytes differ", i.0, f.0, i.1, f.1));
+                    return;
+                }
+                let link = crate::codegen_abi::BYTES_LINK;
+                // SAFETY: the link word of each cell.
+                let (li, lf) = unsafe { (*((ai + link) as *const u64), *((af + link) as *const u64)) };
+                self.word(format!("{path}+link"), li, lf);
+                return;
+            }
+        }
         if gi.obj_type != gf.obj_type || gi.size != gf.size || gi._reserved != gf._reserved {
             self.diffs.push(format!(
                 "{path}: header type {}/{} size {}/{} layout {:#x}/{:#x}",
@@ -229,6 +327,7 @@ fn verify_cut(addrs: &[*const u64], names: &[(String, String)]) {
         v.word(name, image, fresh);
         v.run();
     }
+    v.diffs.extend(VERIFY_THROWS.lock().unwrap_or_else(|e| e.into_inner()).drain(..));
     // `PERRY_CTEVAL_VERIFY=quiet` prints differences only (parity runs).
     let quiet = std::env::var_os("PERRY_CTEVAL_VERIFY").is_some_and(|v| v == "quiet");
     if !quiet || !v.diffs.is_empty() {
