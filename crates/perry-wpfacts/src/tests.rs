@@ -480,7 +480,6 @@ mod weakref_new;
 mod weakref_ownless;
 mod webs;
 mod webs_solver;
-mod work_bound_widen;
 mod work_charge;
 mod worker_value;
 mod wrapper_proto_of;
@@ -901,9 +900,9 @@ fn bounds_hold_during_generation() {
     }
     let full = facts(&src);
     assert!(!full.stats.aborted);
-    // A node bound (max_pts / 8) far below what generation creates: the
-    // precise generation stops at it and the finite fallback (no size bound)
-    // solves the program instead; it does not abort.
+    // An explicit node limit (max_pts / 8) far below what generation
+    // creates: the analysis stops at it, claims nothing and names the limit
+    // (the compile fails; there is no fallback).
     let bounded = facts_with(
         &src,
         FactsConfig {
@@ -911,8 +910,12 @@ fn bounds_hold_during_generation() {
             ..Default::default()
         },
     );
-    assert!(!bounded.stats.aborted && bounded.stats.widened);
-    assert!(!bounded.templates.is_empty() && !bounded.sites.is_empty());
+    assert!(bounded.stats.aborted && !bounded.stats.widened);
+    let e = bounded.bound_error.as_deref().unwrap_or_default();
+    assert!(
+        e.contains("max_nodes") && e.contains("PERRY_FACTS_MAX_PTS"),
+        "{e}"
+    );
 }
 
 /// Re-binding a bound function (`f = f.bind(x)` in a loop) and calling or
@@ -1940,7 +1943,6 @@ mod evteff;
 mod f3native;
 mod f4native;
 mod f5fpcall;
-pub(crate) mod fb_rules;
 mod fetch_body_readers;
 mod fn_number_key;
 mod forin1;
@@ -1990,7 +1992,6 @@ mod native_dispatch;
 mod native_dispatch_builtin;
 #[cfg(feature = "native-frontend-host")]
 mod native_language_apply;
-mod native_site;
 mod native_stdin_handle;
 mod navigator_decl;
 mod navigator_store;
@@ -2109,7 +2110,6 @@ mod w3k;
 mod w3l;
 mod wbound;
 mod whyhold1;
-mod widened_births;
 mod widened_finite_keys;
 mod worker_msg;
 mod worker_then;
