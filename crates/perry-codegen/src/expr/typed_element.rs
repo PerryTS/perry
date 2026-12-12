@@ -902,6 +902,187 @@ pub(crate) fn try_lower_read_i32(
     })
 }
 
+/// One side of an R-TA-INT-CMP compare.
+enum IntOperand<'e> {
+    /// `object[index]` of an integer kind; `object` and `index` are each a
+    /// binding read or a numeric literal.
+    Element {
+        object: &'e Expr,
+        index: &'e Expr,
+        kind: u8,
+        proven: bool,
+    },
+    /// An integer Number: a literal, or a module `const` the facts prove one
+    /// integer (`facts_const_number`), whose read is still lowered in order
+    /// (its dead-zone check).
+    Constant(i64, Option<&'e Expr>),
+}
+
+/// Re-evaluating it is unobservable and yields the same value: a binding
+/// read (no user code, no write) or a literal.
+fn reevaluable(e: &Expr) -> bool {
+    matches!(e, Expr::LocalGet(_) | Expr::Integer(_) | Expr::Number(_))
+}
+
+const SAFE_INTEGER: f64 = 9_007_199_254_740_992.0;
+
+fn int_operand<'e>(ctx: &FnCtx<'_>, e: &'e Expr) -> Option<IntOperand<'e>> {
+    match e {
+        Expr::IndexGet {
+            object,
+            index,
+            element_offset,
+            ..
+        } => {
+            if !reevaluable(object) || !reevaluable(index) {
+                return None;
+            }
+            let (kind, proven) = selected_kind(ctx, object, *element_offset)?;
+            if !is_int_kind(kind) || !key_is_element_candidate(ctx, index) {
+                return None;
+            }
+            Some(IntOperand::Element {
+                object,
+                index,
+                kind,
+                proven,
+            })
+        }
+        Expr::Integer(n) if (*n as f64).abs() <= SAFE_INTEGER => {
+            Some(IntOperand::Constant(*n, None))
+        }
+        Expr::Number(n) if n.is_finite() && n.fract() == 0.0 && n.abs() <= SAFE_INTEGER => {
+            Some(IntOperand::Constant(*n as i64, None))
+        }
+        Expr::LocalGet(id) => super::literals_vars::facts_const_number::value(ctx, *id)
+            .filter(|n| (*n as f64).abs() <= SAFE_INTEGER)
+            .map(|n| IntOperand::Constant(n, Some(e))),
+        _ => None,
+    }
+}
+
+/// R-TA-INT-CMP: a compare whose operands are integer-kind element reads, or
+/// one such read and an integer constant. Both operands are Numbers whenever
+/// every read is admitted inline, and integers, so every operator (`===`,
+/// `==`, `!==`, `!=`, `<`, `<=`, `>`, `>=`) is one signed `icmp` of the
+/// elements widened to i64 (no NaN, no -0 can occur). The operands' parts
+/// are evaluated in order, each read admitted (owner, integral key, bounds)
+/// and loaded before the next operand is evaluated. Any guard failing sends
+/// the whole compare to its existing lowering (`slow_boxed`, the boxed
+/// compare without this rule), which evaluates the
+/// operands again in order: every part is a binding read or a literal, and
+/// what ran before the failing guard (reads, pure tests, loads) has no
+/// effect, so the second evaluation is the only observable one. Returns the
+/// result as `i1`.
+pub(crate) fn try_lower_int_compare<'f>(
+    ctx: &mut FnCtx<'f>,
+    op: CompareOp,
+    left: &Expr,
+    right: &Expr,
+    slow_boxed: impl FnOnce(&mut FnCtx<'f>) -> Result<String>,
+) -> Result<Option<String>> {
+    if ctx.disable_buffer_fast_path || ctx.ta_int_cmp_off {
+        return Ok(None);
+    }
+    let Some(l) = int_operand(ctx, left) else {
+        return Ok(None);
+    };
+    let Some(r) = int_operand(ctx, right) else {
+        return Ok(None);
+    };
+    if matches!(
+        (&l, &r),
+        (IntOperand::Constant(..), IntOperand::Constant(..))
+    ) {
+        return Ok(None);
+    }
+    let pred = match op {
+        CompareOp::Eq | CompareOp::LooseEq => "eq",
+        CompareOp::Ne | CompareOp::LooseNe => "ne",
+        CompareOp::Lt => "slt",
+        CompareOp::Le => "sle",
+        CompareOp::Gt => "sgt",
+        CompareOp::Ge => "sge",
+    };
+    let slow = ctx.new_block("tael.icmp.slow");
+    let done = ctx.new_block("tael.icmp.done");
+    let slow_l = ctx.block_label(slow);
+    let done_l = ctx.block_label(done);
+    let mut lanes = Vec::with_capacity(2);
+    let mut notes = Vec::new();
+    for operand in [&l, &r] {
+        match operand {
+            IntOperand::Element {
+                object,
+                index,
+                kind,
+                proven,
+            } => {
+                let integer_index =
+                    super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
+                let (hoisted, in_range) = hoisted_for(ctx, object, index, *kind);
+                let boxed = super::lower_expr(ctx, object)?;
+                let key = super::lower_expr(ctx, index)?;
+                let admit = Admit {
+                    kind: *kind,
+                    integer_index,
+                    proven: *proven,
+                    hoisted: hoisted.as_ref(),
+                    in_range,
+                    drop_bounds: sabotaged("r2"),
+                };
+                let ptr = emit_admitted_address(ctx, &boxed, &key, &admit, &slow_l);
+                lanes.push(emit_int_lane(ctx.block(), &ptr, *kind, I64));
+                notes.push(format!("kind={kind}"));
+                notes.push(proof_note(*proven).to_string());
+            }
+            IntOperand::Constant(value, read) => {
+                if let Some(read) = read {
+                    super::lower_expr(ctx, read)?;
+                }
+                lanes.push(value.to_string());
+            }
+        }
+    }
+    let blk = ctx.block();
+    let bit = blk.fresh_reg();
+    blk.emit_raw(format!(
+        "{bit} = icmp {pred} i64 {}, {}",
+        lanes[0], lanes[1]
+    ));
+    let fast_end = blk.label.clone();
+    blk.br(&done_l);
+    ctx.current_block = slow;
+    // The slow path is the generic compare: it must not take this rule
+    // again (it would re-enter here for the same compare and never end).
+    let was_off = std::mem::replace(&mut ctx.ta_int_cmp_off, true);
+    let boxed = slow_boxed(ctx);
+    ctx.ta_int_cmp_off = was_off;
+    let boxed = boxed?;
+    let bits = ctx.block().bitcast_double_to_i64(&boxed);
+    let slow_bit = ctx.block().icmp_eq(I64, &bits, crate::nanbox::TAG_TRUE_I64);
+    let slow_end = ctx.block().label.clone();
+    ctx.block().br(&done_l);
+    ctx.current_block = done;
+    let result = ctx
+        .block()
+        .phi(I1, &[(&bit, &fast_end), (&slow_bit, &slow_end)]);
+    notes.push(format!("op={op:?}"));
+    ctx.record_lowered_value(
+        "Compare",
+        None,
+        "ordinary_expr_value.typed_element_int_compare_i1",
+        &crate::native_value::LoweredValue::i1(result.clone()),
+        None,
+        None,
+        None,
+        false,
+        false,
+        notes,
+    );
+    Ok(Some(result))
+}
+
 /// An element read of a declared typed array, or an immutable binding of one.
 /// A selection hint only: the relational lowering below is exact for every
 /// value, so a wrong hint costs speed, never an answer.

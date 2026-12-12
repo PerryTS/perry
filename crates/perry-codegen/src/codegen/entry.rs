@@ -1315,6 +1315,7 @@ pub(super) fn compile_module_entry(
             poll_stride_counter_slot: None,
             nopoll_clone_depth: 0,
             nopoll_typed: Default::default(),
+            ta_int_cmp_off: false,
             nopoll_live: Default::default(),
             nopoll_region_sites: Default::default(),
             call_free_tier_loops: 0,
