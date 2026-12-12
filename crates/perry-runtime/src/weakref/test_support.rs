@@ -123,6 +123,25 @@ pub(crate) fn weak_holder_addresses() -> Vec<usize> {
     addresses
 }
 
+/// `js_weakref_new` without the `%WeakRef.prototype%` read: a WeakRef holder
+/// for a fixture that must not touch globalThis, whose first touch births every
+/// intrinsic family (`function_birth_satb.rs` needs Function unborn).
+pub(crate) fn weakref_without_realm(target: f64) -> *mut crate::object::ObjectHeader {
+    use super::*;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target_handle = scope.root_nanbox_f64(target);
+    let obj = scope.root_raw_mut_ptr(js_object_alloc(CLASS_ID_WEAKREF, 0));
+    obj.with_mut_ptr::<ObjectHeader, _>(|obj| unsafe {
+        define_internal_slot(
+            obj,
+            &crate::object::runtime_layouts::NP_SYMBOL_WEAK_REF_TARGET,
+            target_handle.get_nanbox_u64(),
+        );
+    });
+    obj.with_mut_ptr(|obj| weak_holder_register(obj));
+    obj.with_mut_ptr(|obj| obj)
+}
+
 pub(crate) fn register_weak_holder_address(addr: usize) {
     WEAK_HOLDERS.with(|holders| {
         holders.borrow_mut().insert(addr);

@@ -1,0 +1,214 @@
+//! The Function family born by the first class value while an incremental full
+//! marks (CLASSREALM, `ensure_function_intrinsics`) keeps its prototype and
+//! the class's link to it through the sweep.
+//!
+//! The first class value mint (`js_class_value`) reads `%Function.prototype%`
+//! for the class constructor's [[Prototype]]; with no realm global yet that
+//! births the Function family alone: an old prototype (and `%Object.prototype%`
+//! before it) plus a young constructor. When the mark has already traced the
+//! roots, or when the birth lands after the final root remark, only
+//! allocate-black keeps the newborn (`GcCycleState::new_full` sets the birth
+//! colour, `gc_note_cycle_birth` seeds the mark). Case A births after the mark
+//! traced a rooted holder, case B in the post-remark window. The twin clears
+//! the colour and drops the SATB log around the birth in case B and shows the
+//! prototype lost (same structure as `lazy_birth_satb.rs`).
+
+use super::super::barrier::satb::SATB_LOG_SABOTAGED;
+use super::super::*;
+use super::support::*;
+
+const CLASS_ID: i32 = 4242;
+
+fn trace_snapshot() -> GcTriggerSnapshot {
+    GcTriggerSnapshot {
+        kind: GcTriggerKind::Manual,
+        steps_before: Some(GcStepSnapshot::current()),
+    }
+}
+
+const NUMBER: u64 = 0x4045_0000_0000_0000; // 42.0
+
+fn is_marked(user: usize) -> bool {
+    unsafe { crate::gc::mark_state::is_marked(header_from_user_ptr(user as *const u8)) }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum When {
+    /// During mark propagation, after the rooted holder was traced.
+    AfterHolderTraced,
+    /// In the post-remark mutator window: no root observation follows.
+    AfterRemark,
+}
+
+/// Mint the first class value while a sliced full is open at `when`, finish
+/// the full, then a minor; report whether `Function.prototype` survived with
+/// its identity, the class constructor linked to it and a working call.
+/// `sabotaged`: the birth runs with the birth colour cleared and the SATB log
+/// dropped.
+fn function_birth_during_full(when: When, sabotaged: bool) -> bool {
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || unsafe {
+            let _copying = CopyingNurseryTestGuard::new(1);
+            let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+            let _scan = ConservativeScanDisabledGuard::new();
+            reset_global_roots();
+            let _roots = ShadowAndGlobalRootResetGuard;
+            crate::gc::ensure_gc_initialized();
+            // No realm global: the class mint is the family's first birth.
+            assert_eq!(
+                crate::closure::shape::FUNCTION_PROTOTYPE_PTR
+                    .load(std::sync::atomic::Ordering::Acquire),
+                0,
+                "premise: Function is not born yet"
+            );
+            crate::weakref::test_support::clear_weak_holders();
+            let mut weak_roots = Vec::new();
+            for _ in 0..if when == When::AfterRemark { 8 } else { 0 } {
+                let (target, _) = alloc_old_test_object(0);
+                // Not `js_weakref_new`: its `%WeakRef.prototype%` read is globalThis'
+                // first touch, which would birth Function before the cycle opens.
+                let weak = crate::weakref::test_support::weakref_without_realm(f64::from_bits(
+                    ptr_bits(target as usize),
+                ));
+                let root = Box::into_raw(Box::new(ptr_bits(weak as usize)));
+                js_gc_register_global_root(root as i64);
+                weak_roots.push(root);
+            }
+            // A rooted old marker: traced at the root scan.
+            let (marker, _) = alloc_old_test_object(0);
+            let marker_root = Box::into_raw(Box::new(ptr_bits(marker as usize)));
+            js_gc_register_global_root(marker_root as i64);
+            promote_young_space_for_tests();
+            let holder = (*marker_root & POINTER_MASK) as usize;
+
+            // A long old chain keeps the cycle marking while the birth lands.
+            let mut next = NUMBER;
+            let mut tail = 0usize;
+            for i in 0..256 {
+                let (c, c_fields) = alloc_old_test_object(1);
+                c_fields.write(next);
+                next = ptr_bits(c as usize);
+                if i == 0 {
+                    tail = c as usize;
+                }
+            }
+            let chain_root = Box::into_raw(Box::new(next));
+            js_gc_register_global_root(chain_root as i64);
+
+            let mut state = GcCycleState::new_full(trace_snapshot());
+            state.set_progress_kind(GcProgressKind::NormalIncremental);
+            match when {
+                When::AfterHolderTraced => {
+                    for _ in 0..100_000 {
+                        if satb_marking() && is_marked(holder) {
+                            break;
+                        }
+                        state.step(GcWorkBudget::bounded(1));
+                    }
+                    assert!(
+                        satb_marking() && is_marked(holder) && !is_marked(tail),
+                        "premise: the roots are traced while the cycle still marks"
+                    );
+                }
+                When::AfterRemark => {
+                    let mut steps = 0usize;
+                    while state.atomic_finalize_subphase_for_tests() != Some("weak_processing")
+                        || crate::weakref::test_support::full_weak_processing_work_units() < 1
+                    {
+                        state.step(GcWorkBudget::bounded(1));
+                        steps += 1;
+                        assert!(steps < 200_000, "premise: weak processing was never reached");
+                    }
+                    assert!(is_marked(tail), "premise: the mark is complete");
+                }
+            }
+            assert_ne!(
+                gc_birth_extra_flags() & GC_FLAG_MARKED,
+                0,
+                "premise: the cycle births black"
+            );
+
+            assert_eq!(
+                crate::closure::shape::FUNCTION_PROTOTYPE_PTR
+                    .load(std::sync::atomic::Ordering::Acquire),
+                0,
+                "premise: nothing before the class mint births Function"
+            );
+            // THE SUBJECT: the first class value mint births the Function family.
+            if sabotaged {
+                super::super::barrier::set_birth_extra_flags(0);
+                SATB_LOG_SABOTAGED.with(|s| s.set(true));
+            }
+            let class = crate::object::class_value::js_class_value(CLASS_ID);
+            if sabotaged {
+                SATB_LOG_SABOTAGED.with(|s| s.set(false));
+                super::super::barrier::set_birth_extra_flags(GC_FLAG_MARKED);
+            }
+            let proto = crate::closure::shape::FUNCTION_PROTOTYPE_PTR
+                .load(std::sync::atomic::Ordering::Acquire) as usize;
+            assert_ne!(proto, 0, "the class mint did not birth Function");
+            assert!(!crate::arena::pointer_in_nursery(proto), "premise: the prototype is born old");
+            if !sabotaged {
+                assert!(is_marked(proto), "Function.prototype is born marked");
+            }
+
+            let _ = state.run_to_completion();
+
+            if !heap_objects().contains(&proto) {
+                // The realm names a freed prototype: leave without touching it.
+                drop(Box::from_raw(chain_root));
+                drop(Box::from_raw(marker_root));
+                return false;
+            }
+            let _ = gc_collect_minor();
+            let proto_after = crate::closure::shape::FUNCTION_PROTOTYPE_PTR
+                .load(std::sync::atomic::Ordering::Acquire) as usize;
+            assert_eq!(proto_after, proto, "the never-moving prototype moved");
+            // The class constructor is pinned old and never moves.
+            let class_after = crate::object::class_value::js_class_value(CLASS_ID);
+            assert_eq!(class_after.to_bits(), class.to_bits(), "the class value changed");
+            let want = crate::value::POINTER_TAG | proto as u64;
+            assert_eq!(
+                crate::object::js_object_get_prototype_of(class_after).to_bits(),
+                want,
+                "the class constructor's [[Prototype]] is Function.prototype"
+            );
+            assert_eq!(
+                crate::array::function_prototype_addr(),
+                proto,
+                "the identity reader answers the born prototype"
+            );
+            let key = crate::string::js_string_from_bytes(b"k".as_ptr(), 1u32);
+            let k = f64::from_bits(crate::value::STRING_TAG | key as u64);
+            let r = crate::object::builtin_proto::complete_call(class_after, b"hasOwnProperty", &[k])
+                .to_bits();
+            assert_eq!(r, crate::value::TAG_FALSE, "a method call through the chain");
+            let stats = verify_old_to_young_edges_covered();
+            assert_eq!(stats.missing_edges, 0, "an old-to-young edge is unremembered");
+            drop(Box::from_raw(chain_root));
+            drop(Box::from_raw(marker_root));
+            true
+        })
+        .expect("spawn function-birth fixture thread")
+        .join()
+        .expect("function-birth fixture thread must not panic")
+}
+
+#[test]
+fn a_function_family_born_by_the_first_class_value_after_the_roots_were_traced_survives() {
+    assert!(function_birth_during_full(When::AfterHolderTraced, false));
+}
+
+#[test]
+fn a_function_family_born_by_the_first_class_value_after_the_final_remark_survives() {
+    assert!(function_birth_during_full(When::AfterRemark, false));
+}
+
+#[test]
+fn with_the_birth_colour_and_log_sabotaged_a_post_remark_function_birth_is_lost() {
+    assert!(
+        !function_birth_during_full(When::AfterRemark, true),
+        "with no black birth and no log nothing keeps a Function.prototype born after the last root observation"
+    );
+}
