@@ -72,15 +72,16 @@ static VERIFY: std::sync::Mutex<Option<Vec<(usize, u64)>>> = std::sync::Mutex::n
 /// The runner's first call. Verify mode: remembers the image value of every
 /// root whose module is attached, then clears every attach flag, so the inits
 /// the runner calls next run their statements as a program without an image
-/// would. Otherwise nothing.
+/// would. Returns whether the runner runs every candidate init (the capture)
+/// rather than the attached ones (verify mode).
 ///
 /// # Safety
 /// `roots` and `flags` hold `n` addresses each: a module global and its
 /// module's attach flag.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_cteval_begin(roots: *const *const u64, flags: *const *mut u8, n: usize) {
+pub unsafe extern "C" fn js_cteval_begin(roots: *const *const u64, flags: *const *mut u8, n: usize) -> bool {
     if std::env::var_os("PERRY_CTEVAL_OUT").is_some() || !verifying() {
-        return;
+        return true;
     }
     // SAFETY: the runner's constant tables.
     let (roots, flags) = unsafe { (std::slice::from_raw_parts(roots, n), std::slice::from_raw_parts(flags, n)) };
@@ -98,6 +99,7 @@ pub unsafe extern "C" fn js_cteval_begin(roots: *const *const u64, flags: *const
         unsafe { std::ptr::write_volatile(f, 0) };
     }
     *VERIFY.lock().unwrap_or_else(|e| e.into_inner()) = Some(saved);
+    false
 }
 
 /// The structural comparison of verify mode: an image graph against the graph
