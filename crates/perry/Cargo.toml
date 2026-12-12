@@ -212,4 +212,5 @@ perry-dispatch.workspace = true
 dotenvy = "0.15"
 
 [build-dependencies]
+cc = "1"
 winresource = "0.1.31"

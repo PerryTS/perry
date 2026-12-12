@@ -856,6 +856,8 @@ jobs:
       # installing a second LLVM copy on the noble runner for these two legs.
       - uses: ./.github/actions/setup-llvm22
         if: matrix.old_glibc_image == '' && matrix.musl_image == ''
+        with:
+          static-lld: ${{ matrix.wasi && 'true' || 'false' }}
 
       # Preserve the current third-party dependency cache during the mbx
       # rollout. Workspace fingerprints are evicted below for #4856 safety.
@@ -1515,8 +1517,18 @@ jobs:
         run: |
           set -euo pipefail
           compiler="target/${{ matrix.target }}/prod/perry"
-          if [[ "$RUNNER_OS" == Windows ]]; then compiler="$compiler.exe"; fi
-          python scripts/wasi_release_check.py --compiler "$compiler" --target wasm32-wasip1 \
+          probe_path="$PATH"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            compiler="$compiler.exe"
+          else
+            # A host wasm-ld would mask a release built without lld. Wasmtime is
+            # already an absolute path; only the runner and Node need PATH.
+            export WASI_SDK_PATH="$RUNNER_TEMP/no-wasi-sdk"
+            probe_path="$(mktemp -d "$RUNNER_TEMP/wasip1-tools.XXXXXX")"
+            ln -s "$(command -v python)" "$probe_path/python"
+            ln -s "$(command -v node)" "$probe_path/node"
+          fi
+          PATH="$probe_path" python scripts/wasi_release_check.py --compiler "$compiler" --target wasm32-wasip1 \
             --bundle wasip1-release/perry-cross-wasm32-wasip1.tar.gz --revision "$EXPECTED_SHA" \
             --output "$RUNNER_TEMP/perry-wasip1-release-validation"
           python scripts/wasi_release.py install --target wasm32-wasip1 --revision "$EXPECTED_SHA" \

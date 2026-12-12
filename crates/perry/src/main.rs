@@ -6,6 +6,7 @@ mod apple_jwt;
 mod cli;
 mod commands;
 mod compat_reports;
+mod embedded_wasm_ld;
 mod install_channel;
 #[cfg(test)]
 mod panic_profile_contract;
@@ -295,6 +296,7 @@ pub(crate) fn compiler_stack_bytes() -> usize {
 }
 
 fn main() -> Result<()> {
+    embedded_wasm_ld::run_if_requested();
     // Install a panic hook that prints a Perry-formatted `Error:` line before
     // the default backtrace dump. Without this, a panic deep in the compile
     // pipeline (or a stack overflow that DOES surface as a panic before the

@@ -4940,6 +4940,7 @@ name = "perry"
 version = "0.5.1663"
 dependencies = [
  "anyhow",
+ "cc",
  "clap",
  "console",
  "dialoguer",
