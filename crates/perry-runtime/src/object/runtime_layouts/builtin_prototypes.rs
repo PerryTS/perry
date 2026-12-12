@@ -23,6 +23,11 @@ const BUILTIN_ACCESSOR: u8 = crate::object::key_attrs::ENTRY_NON_ENUMERABLE
     | crate::object::key_attrs::ENTRY_ACCESSOR
     | crate::object::key_attrs::ENTRY_HAS_GET
     | crate::object::key_attrs::ENTRY_HAS_SET;
+/// `Function.prototype[@@hasInstance]` (ECMA-262 20.2.3.6): not writable,
+/// not enumerable, not configurable.
+const BUILTIN_FROZEN: u8 = crate::object::key_attrs::ENTRY_NON_WRITABLE
+    | crate::object::key_attrs::ENTRY_NON_ENUMERABLE
+    | crate::object::key_attrs::ENTRY_NON_CONFIGURABLE;
 
 /// `ShapeObjectKind::OrdinaryUnmarked` / `CallableOrdinary` codes: a store is
 /// never admitted on a builtin prototype by its layout alone, so every write
@@ -198,7 +203,7 @@ runtime_layout!(FUNCTION_PROTOTYPE, untyped, kind = LAYOUT_KIND_CALLABLE, 0x5254
     BP_ATOM_TO_STRING @ 8 => BUILTIN_METHOD,
     BP_ATOM_ARGUMENTS @ 2 => BUILTIN_ACCESSOR,
     BP_ATOM_CALLER @ 3 => BUILTIN_ACCESSOR,
-    ATOM_SYMBOL_HAS_INSTANCE,
+    ATOM_SYMBOL_HAS_INSTANCE => BUILTIN_FROZEN,
 ], realm = ["Function.prototype"]);
 
 // `%Array.prototype%`'s named layout (`ArrayHeader.named`, object model step
