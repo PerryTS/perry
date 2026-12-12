@@ -125,15 +125,19 @@ pub(crate) const IMAGE_CELL_FLAGS: u8 = crate::gc::GC_FLAG_MARKED | crate::gc::G
 
 /// A well-formed image cell header at `header_addr`: a known GC type, the
 /// image flags and no allocator flag, a size that is a multiple of eight and
-/// ends inside the section.
+/// ends inside the section. A plain Array cell may also be forwarded: it grew
+/// past its capacity and is now an immortal stub naming its live head
+/// (`gc::image_cells::install_image_forwarding`). Its size and type stay.
 #[inline]
 unsafe fn cell_header_is_well_formed(header_addr: usize, end: usize) -> bool {
     let gc = &*(header_addr as *const GcHeader);
     let size = gc.size as usize;
+    let flags =
+        gc.gc_flags & (IMAGE_CELL_FLAGS | crate::gc::GC_FLAG_ARENA | crate::gc::GC_FLAG_FORWARDED);
     crate::gc::gc_type_is_known(gc.obj_type)
-        && gc.gc_flags
-            & (IMAGE_CELL_FLAGS | crate::gc::GC_FLAG_ARENA | crate::gc::GC_FLAG_FORWARDED)
-            == IMAGE_CELL_FLAGS
+        && (flags == IMAGE_CELL_FLAGS
+            || (flags == IMAGE_CELL_FLAGS | crate::gc::GC_FLAG_FORWARDED
+                && crate::gc_type_is_array!(gc.obj_type)))
         && size >= GC_HEADER_SIZE
         && size % 8 == 0
         && header_addr

@@ -306,9 +306,17 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         // its handle is reloaded; birth the target old instead so the
         // post-collection source cannot acquire the same old->young
         // forwarding edge.
+        //
+        // An image source is the exception: its stub is immortal and its
+        // forwarding word is a root every collector visits, copies through and
+        // rewrites (`gc::image_cells::install_image_forwarding`), so a young
+        // target is as safe behind it as behind any remembered image slot.
         let source_generation = crate::arena::classify_heap_generation(arr as usize);
-        let source_requires_old_target = (*old_header).gc_flags & gc::GC_FLAG_TENURED != 0
-            || !matches!(source_generation, crate::arena::HeapGeneration::Nursery);
+        let source_is_image = growth::growth_stub_source(arr as usize)
+            == growth::GrowthStubSource::Image;
+        let source_requires_old_target = !source_is_image
+            && ((*old_header).gc_flags & gc::GC_FLAG_TENURED != 0
+                || !matches!(source_generation, crate::arena::HeapGeneration::Nursery));
         if !MAY_COLLECT
             && (source_requires_old_target
                 || crate::gc_type_is_not_array!((*old_header).obj_type)
@@ -405,8 +413,11 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         // store's dirty-page coverage can be TRANSLATED to the new address
         // instead of re-derived from 3 M slot values. Falls back to the full
         // value-derived replay whenever the translation declines.
+        // An image source has no slot bits to translate (its coverage is the
+        // whole cell, `gc::image_cells`): an old replacement re-derives its own.
         if young.is_null()
             && (shifted
+                || source_is_image
                 || !gc::relocate_copied_old_object_remembered_slots(
                     new_ptr as usize,
                     arr as usize,
@@ -443,6 +454,9 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
                     std::ptr::NonNull::new(old_header)
                 }
             });
+        // The installer admits by the source's shape (`growth_stub_source`):
+        // an arena cell or an image cell; anything else is not an Array this
+        // runtime births, so a refusal here is a broken invariant.
         if MAY_COLLECT {
             assert!(
                 installed,
@@ -462,7 +476,10 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         // not a workload threshold. Smaller ranges contain no releasable page
         // and need no OS page-size query during small-array startup work.
         let stub_bytes = std::mem::size_of::<u64>();
-        let discard_pages = old_size - stub_bytes >= crate::arena::GENERATION_PAGE_SIZE;
+        // An image cell's bytes are the program's data section: never
+        // returned to the OS (the stub is immortal and the cell keeps its extent).
+        let discard_pages =
+            !source_is_image && old_size - stub_bytes >= crate::arena::GENERATION_PAGE_SIZE;
         #[cfg(feature = "external-gc")]
         let discard_pages = discard_pages && !gc::host_active();
         if discard_pages {

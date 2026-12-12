@@ -1509,3 +1509,222 @@ mod under_a_host_heap {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// (e) an image Array grown past its capacity: an immortal forwarding stub
+// whose forwarding word is a root of every collection (CTEVAL: a module's
+// imaged `point` takes `point.push(3)`)
+// ---------------------------------------------------------------------------
+
+#[repr(C, align(8))]
+struct ArrayCellFixture {
+    gc: GcHeader,
+    array: crate::array::ArrayHeader,
+    slots: [u64; 2],
+}
+
+const ARRAY_CELL: u32 =
+    (GC_HEADER_SIZE + std::mem::size_of::<crate::array::ArrayHeader>() + 16) as u32;
+
+/// Parked like the object cell (see `PARKED`) until a test takes it.
+const fn array_cell() -> ArrayCellFixture {
+    ArrayCellFixture {
+        gc: GcHeader {
+            obj_type: PARKED,
+            gc_flags: IMAGE_FLAGS,
+            _reserved: GC_LAYOUT_SIDE_MASK | GC_LAYOUT_ALL_POINTERS,
+            size: ARRAY_CELL,
+        },
+        array: crate::array::ArrayHeader {
+            length: 2,
+            capacity: 2,
+            named: std::ptr::null_mut(),
+            ek_prefix: 0,
+            ek_kind: 0,
+        },
+        slots: [crate::value::TAG_UNDEFINED; 2],
+    }
+}
+
+#[used]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_realm"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryrealm$m"))]
+#[cfg_attr(
+    not(any(target_vendor = "apple", target_os = "windows")),
+    unsafe(link_section = "perry_realm")
+)]
+static mut GROW_CELL: ArrayCellFixture = array_cell();
+
+fn grow_cell() -> *mut ArrayCellFixture {
+    std::ptr::addr_of_mut!(GROW_CELL)
+}
+fn grow_header() -> *mut GcHeader {
+    unsafe { std::ptr::addr_of_mut!((*grow_cell()).gc) }
+}
+fn grow_user() -> *mut crate::array::ArrayHeader {
+    unsafe { std::ptr::addr_of_mut!((*grow_cell()).array) }
+}
+
+/// The image plus a live `[1, 2]` Array cell at capacity; restored (parked,
+/// unforwarded) on drop, before the image fixture forgets its set.
+struct GrowCell {
+    _image: ImageFixture,
+}
+
+impl GrowCell {
+    fn take() -> Self {
+        let image = ImageFixture::take();
+        unsafe {
+            *grow_cell() = array_cell();
+            (*grow_cell()).gc.obj_type = GC_TYPE_ARRAY;
+            (*grow_cell()).slots = [1.0f64.to_bits(), 2.0f64.to_bits()];
+        }
+        Self { _image: image }
+    }
+}
+
+impl Drop for GrowCell {
+    fn drop(&mut self) {
+        unsafe { *grow_cell() = array_cell() };
+    }
+}
+
+fn forwarding_word() -> usize {
+    unsafe {
+        assert_ne!((*grow_header()).gc_flags & GC_FLAG_FORWARDED, 0);
+        forwarding_address(grow_header()) as usize
+    }
+}
+
+/// `point.push("third-…")` on the image cell: the growth retires the cell
+/// into a stub and returns the young head.
+fn grow_image_array(third: &str) -> usize {
+    let head = crate::array::js_array_push_jsvalue(grow_user(), young_payload(third)) as usize;
+    assert_ne!(head, grow_user() as usize, "the push must reallocate");
+    assert!(
+        matches!(
+            crate::arena::classify_heap_generation(head),
+            crate::arena::HeapGeneration::Nursery
+        ),
+        "an image source may forward into the nursery"
+    );
+    assert_eq!(forwarding_word(), head);
+    head
+}
+
+/// The stub still resolves to a live `[1, 2, third]` head at its forwarding
+/// word. Asks the heap first, never dereferencing a lost head.
+fn assert_head_live(third: &str) -> usize {
+    let head = forwarding_word();
+    assert!(
+        names_live_object(POINTER_TAG | head as u64),
+        "the forwarding word names no live object: {head:#x}"
+    );
+    assert_eq!(crate::array::clean_arr_ptr(grow_user()) as usize, head);
+    unsafe {
+        let arr = head as *const crate::array::ArrayHeader;
+        assert_eq!((*arr).length, 3);
+        let elements = crate::array::array_elements_ptr(arr) as *const u64;
+        assert_eq!(*elements, 1.0f64.to_bits());
+        assert_eq!(*elements.add(1), 2.0f64.to_bits());
+        assert_string_slot(*elements.add(2), third);
+    }
+    head
+}
+
+#[test]
+fn growing_an_image_array_installs_a_remembered_immortal_stub() {
+    let _cell = GrowCell::take();
+    let _quiet = quiet();
+    grow_image_array("third");
+    assert!(
+        crate::gc::image_cells::image_cell_remembered(grow_header()),
+        "the stub store is barriered: the cell is remembered"
+    );
+    // The section walk and the tracked-header admission accept the stub.
+    let mut walked = false;
+    crate::value::addr_class::realm::for_each_cell(&mut |h| walked |= h == grow_header());
+    assert!(walked, "the image walk steps over a forwarded cell");
+    assert!(unsafe {
+        crate::value::addr_class::try_read_tracked_gc_header(grow_user() as usize).is_some()
+    });
+    assert_head_live("third");
+}
+
+/// The young head is moved by two collections in a row (copied twice, or
+/// evacuated then promoted); the forwarding word follows it each time, and a
+/// full collection then keeps it as an image→old edge.
+fn young_head_moves_twice(collector: Collector) {
+    let _cell = GrowCell::take();
+    let _quiet = quiet();
+    let _verify = VerifyEvacuationTestGuard::on();
+    let third = format!("third-{collector:?}");
+    let born = grow_image_array(&third);
+    collect(collector);
+    let first = assert_head_live(&third);
+    assert_ne!(first, born, "{collector:?} must move the young head");
+    collect(collector);
+    let second = assert_head_live(&third);
+    collect(Collector::FullMarkSweep);
+    assert_head_live(&third);
+    let _ = second;
+}
+
+#[test]
+fn a_young_grown_head_moved_twice_by_the_copying_minor_stays_reachable() {
+    young_head_moves_twice(Collector::CopyingMinor);
+}
+
+#[test]
+fn a_young_grown_head_evacuated_twice_stays_reachable() {
+    young_head_moves_twice(Collector::EvacuatingMinor);
+}
+
+#[test]
+fn a_young_grown_head_survives_every_collector() {
+    for collector in EVERY_COLLECTOR {
+        let _cell = GrowCell::take();
+        let _quiet = quiet();
+        let _verify = VerifyEvacuationTestGuard::on();
+        let third = format!("every-{collector:?}");
+        grow_image_array(&third);
+        collect(collector);
+        assert_head_live(&third);
+        collect(collector);
+        assert_head_live(&third);
+        collect(Collector::FullMarkSweep);
+        assert_head_live(&third);
+    }
+}
+
+/// The sabotage twins: knock out one clause, grow, collect; the head is lost.
+fn grown_head_lost_without(clause: u8, collector: Collector) {
+    let _cell = GrowCell::take();
+    let _quiet = quiet();
+    // The knockout loses the head on purpose: its loss is the subject.
+    let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
+    let _knock = sabotage::Guard::arm(clause);
+    grow_image_array("doomed-head");
+    collect(collector);
+    collect(Collector::FullMarkSweep);
+    let head = forwarding_word();
+    assert!(
+        !names_live_object(POINTER_TAG | head as u64),
+        "with clause {clause:#x} knocked out, {collector:?} should have lost the grown head"
+    );
+}
+
+#[test]
+fn knockout_the_stub_barrier_loses_the_grown_head_in_a_copying_minor() {
+    grown_head_lost_without(sabotage::BARRIER, Collector::CopyingMinor);
+}
+
+#[test]
+fn knockout_the_copying_root_pass_loses_the_grown_head() {
+    grown_head_lost_without(sabotage::COPY, Collector::CopyingMinor);
+}
+
+#[test]
+fn knockout_the_post_move_rewrite_loses_the_grown_head_in_an_evacuating_minor() {
+    grown_head_lost_without(sabotage::REWRITE, Collector::EvacuatingMinor);
+}
