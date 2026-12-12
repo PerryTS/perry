@@ -4,6 +4,7 @@ use super::explicit_target::WEB_RUNTIME;
 use super::{CompileArgs, CompileResult, OutputFormat, ParseCache};
 use anyhow::{bail, Context, Result};
 use std::fs;
+use std::io;
 use std::path::Path;
 
 const PAGE: &str = r#"<!doctype html>
@@ -49,6 +50,24 @@ fn check_destination(dir: &Path, wasm: &str, host: &str) -> Result<bool> {
     }
 }
 
+fn copy_new(source: &Path, destination: &Path) -> io::Result<()> {
+    let mut input = fs::File::open(source)?;
+    let mut output = fs::File::create_new(destination)?;
+    io::copy(&mut input, &mut output)?;
+    Ok(())
+}
+
+// Some volumes support neither a no-replace rename nor hard links. In that
+// case reserve the destination atomically; fs::copy would truncate a racing file.
+fn publish_new(source: &Path, destination: &Path) -> io::Result<()> {
+    let staged = tempfile::TempPath::try_from_path(source)?;
+    match staged.persist_noclobber(destination) {
+        Ok(()) => Ok(()),
+        Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => Err(e.error),
+        Err(e) => copy_new(&e.path, destination),
+    }
+}
+
 fn publish(dir: &Path, stage: &Path, wasm: &str, host: &str, owned: bool) -> Result<()> {
     let source = stage.join(wasm);
     let module = dir.join(wasm);
@@ -68,15 +87,15 @@ fn publish(dir: &Path, stage: &Path, wasm: &str, host: &str, owned: bool) -> Res
 
     // Reserve the module name before installing a host that identifies it.
     if !replace && !reuse {
-        fs::hard_link(&source, &module)?;
+        publish_new(&source, &module)
+            .with_context(|| format!("publishing {}", module.display()))?;
     }
 
-    // Never rename over a companion. A hard link publishes a complete file
-    // only if the destination is absent, even if an editor won the race.
+    // Existing companions are checked below, never replaced.
     for (name, contents) in [("perry-host.js", host), ("index.html", PAGE)] {
         let path = stage.join(name);
         fs::write(&path, contents)?;
-        if let Err(e) = fs::hard_link(&path, dir.join(name)) {
+        if let Err(e) = publish_new(&path, &dir.join(name)) {
             if e.kind() != std::io::ErrorKind::AlreadyExists {
                 return Err(e).with_context(|| format!("publishing {}", dir.join(name).display()));
             }
@@ -142,6 +161,23 @@ pub(super) fn compile(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exclusive_copy_creates_missing_files_but_never_truncates_a_competing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let staged = dir.path().join("staged");
+        let output = dir.path().join("app.wasm");
+        fs::write(&staged, b"\0asm\xff").unwrap();
+        copy_new(&staged, &output).unwrap();
+        assert_eq!(fs::read(&output).unwrap(), b"\0asm\xff");
+
+        fs::write(&output, b"edited").unwrap();
+        assert_eq!(
+            copy_new(&staged, &output).unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(&output).unwrap(), b"edited");
+    }
 
     #[test]
     fn a_generic_page_cannot_authorize_replacing_an_unrelated_module() {
