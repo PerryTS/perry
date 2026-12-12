@@ -1100,7 +1100,7 @@ fn solve(
     result
 }
 
-fn tokens(line: &str, marker: u8) -> Vec<String> {
+pub(crate) fn tokens(line: &str, marker: u8) -> Vec<String> {
     let bytes = line.as_bytes();
     let mut out = vec![];
     let mut i = 0;
@@ -1166,7 +1166,7 @@ fn registration(line: &str) -> bool {
     .any(|name| line.contains(&format!("@{name}(")))
 }
 
-fn executable_references(lines: &[String]) -> Vec<String> {
+pub(crate) fn executable_references(lines: &[String]) -> Vec<String> {
     let mut definitions: HashMap<String, (Vec<String>, Vec<String>)> = HashMap::new();
     let mut work = vec![];
     let mut loads = vec![];

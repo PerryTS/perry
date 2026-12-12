@@ -1,0 +1,331 @@
+//! Compile-time evaluation of pure module top-level code (CTEVAL), P1a: the
+//! candidate set and the runner unit.
+//!
+//! With `PERRY_CTEVAL=1` the driver installs a [`Collector`]; every module's
+//! codegen records the references of its finished functions and globals. The
+//! driver then [`solve`]s the candidate set: a module whose init reaches only
+//! runtime entries the runtime declares (`cteval!`, perry-runtime-manifest
+//! `cteval`), defines no class, and whose imports are candidates. The runner
+//! unit ([`runner_ll`]) calls the candidates' inits in program order and hands
+//! their module globals to `js_cteval_cut`, which captures the values those
+//! roots reach. Undeclared entries trip: nothing is allowed by omission.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
+
+use anyhow::{bail, Result};
+use perry_runtime_manifest::cteval::Class;
+
+/// `PERRY_CTEVAL` set while compiling.
+pub fn enabled() -> bool {
+    std::env::var_os("PERRY_CTEVAL").is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+/// The symbol of the generated runner the entry hands to `js_cteval_enter`.
+pub const RUNNER: &str = "perry_cteval_runner";
+
+/// What one module's codegen recorded.
+#[derive(Clone, Debug, Default)]
+pub struct Unit {
+    pub prefix: String,
+    pub entry: bool,
+    pub deferred: bool,
+    pub has_classes: bool,
+    /// Defined function or global -> the symbols its executable lines (or its
+    /// initializer) reference.
+    pub refs: Vec<(String, Vec<String>)>,
+    /// The entry's module init order (non-entry prefixes); empty elsewhere.
+    pub init_order: Vec<String>,
+}
+
+impl Unit {
+    fn init(&self) -> String {
+        format!("{}__init", self.prefix)
+    }
+
+    /// The module globals (`perry_global_<prefix>__<id>`): the roots of the capture.
+    pub fn module_globals(&self) -> Vec<String> {
+        let head = format!("perry_global_{}__", self.prefix);
+        let mut out: Vec<String> = self
+            .refs
+            .iter()
+            .filter(|(s, _)| s.strip_prefix(&head).is_some_and(|id| id.bytes().all(|b| b.is_ascii_digit())))
+            .map(|(s, _)| s.clone())
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+}
+
+#[derive(Default)]
+pub struct Collector {
+    units: Mutex<Vec<Unit>>,
+}
+
+impl Collector {
+    pub fn units(&self) -> Vec<Unit> {
+        self.units.lock().unwrap().clone()
+    }
+}
+
+static ACTIVE: Mutex<Option<Arc<Collector>>> = Mutex::new(None);
+
+pub struct Scope;
+impl Drop for Scope {
+    fn drop(&mut self) {
+        *ACTIVE.lock().unwrap() = None;
+    }
+}
+
+pub fn install(c: Arc<Collector>) -> Result<Scope> {
+    let mut a = ACTIVE.lock().unwrap();
+    if a.is_some() {
+        bail!("cteval collector already active in this compiler process");
+    }
+    *a = Some(c);
+    Ok(Scope)
+}
+
+pub(crate) fn active() -> Option<Arc<Collector>> {
+    ACTIVE.lock().unwrap().clone()
+}
+
+/// The class the runtime declares for `symbol` (`cteval!`); `None` trips.
+pub fn declared(symbol: &str) -> Option<Class> {
+    perry_realm_table::cteval_class(symbol)
+}
+
+/// `@`-references of one IR line, skipping string literals.
+fn at_refs(line: &str, out: &mut Vec<String>) {
+    out.extend(super::reach_report::tokens(line, b'@'));
+}
+
+/// Records the finished functions and globals of one module.
+pub(crate) fn capture(
+    c: &Collector,
+    prefix: &str,
+    entry: bool,
+    deferred: bool,
+    has_classes: bool,
+    init_order: &[String],
+    llmod: &crate::module::LlModule,
+) {
+    let mut refs = Vec::new();
+    for f in llmod.diagnostic_functions() {
+        let mut lines = Vec::new();
+        f.for_each_final_line::<std::convert::Infallible>(&mut |l| {
+            lines.push(l.to_owned());
+            Ok(())
+        })
+        .unwrap();
+        refs.push((f.name.clone(), super::reach_report::executable_references(&lines)));
+    }
+    for block in llmod.diagnostic_globals() {
+        for line in block.lines() {
+            let line = line.trim();
+            if let Some((lhs, rhs)) = line.strip_prefix('@').and_then(|l| l.split_once(" = ")) {
+                let name = lhs.trim().trim_matches('"').to_owned();
+                let mut r = Vec::new();
+                at_refs(rhs, &mut r);
+                refs.push((name, r));
+            }
+        }
+    }
+    c.units.lock().unwrap().push(Unit {
+        prefix: prefix.to_owned(),
+        entry,
+        deferred,
+        has_classes,
+        refs,
+        init_order: init_order.to_vec(),
+    });
+}
+
+/// One module's verdict.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Verdict {
+    pub prefix: String,
+    pub candidate: bool,
+    /// Why not: `entry`, `deferred`, `class`, `trip:<entries>`, `dep:<prefixes>`.
+    pub reason: String,
+    /// The runtime entries its init reaches (declared or not).
+    pub entries: BTreeSet<String>,
+    pub deps: Vec<String>,
+}
+
+/// The candidate set. Reach runs from `<p>__init_body` over every defined
+/// symbol of the program (not into another module's `__init`: that is the
+/// dependency edge, read from `<p>__init_evaluate`). A reached symbol no
+/// unit defines is a runtime entry and must be declared.
+pub fn solve(units: &[Unit], class_of: &dyn Fn(&str) -> Option<Class>) -> Vec<Verdict> {
+    let mut defs: HashMap<&str, &[String]> = HashMap::new();
+    for u in units {
+        for (s, r) in &u.refs {
+            defs.entry(s.as_str()).or_insert(r.as_slice());
+        }
+    }
+    let inits: BTreeSet<String> = units.iter().map(Unit::init).collect();
+    let mut out: Vec<Verdict> = Vec::new();
+    for u in units {
+        let root = format!("{}__init_body", u.prefix);
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        let mut entries = BTreeSet::new();
+        let mut work: Vec<&str> = Vec::new();
+        if let Some((k, _)) = defs.get_key_value(root.as_str()) {
+            seen.insert(k);
+            work.push(k);
+        }
+        while let Some(s) = work.pop() {
+            for r in defs.get(s).copied().unwrap_or(&[]) {
+                if inits.contains(r) {
+                    continue;
+                }
+                match defs.get_key_value(r.as_str()) {
+                    Some((k, _)) => {
+                        if seen.insert(k) {
+                            work.push(k);
+                        }
+                    }
+                    None => {
+                        entries.insert(r.clone());
+                    }
+                }
+            }
+        }
+        let deps: Vec<String> = defs
+            .get(format!("{}__init_evaluate", u.prefix).as_str())
+            .copied()
+            .unwrap_or(&[])
+            .iter()
+            .filter(|r| inits.contains(*r) && **r != u.init())
+            .map(|r| r.trim_end_matches("__init").to_owned())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let trips: Vec<&str> = entries
+            .iter()
+            .filter(|e| class_of(e).is_none())
+            .map(String::as_str)
+            .collect();
+        let reason = if u.entry {
+            "entry".to_owned()
+        } else if u.deferred {
+            "deferred".to_owned()
+        } else if u.has_classes {
+            "class".to_owned()
+        } else if !defs.contains_key(root.as_str()) {
+            "no-init".to_owned()
+        } else if !trips.is_empty() {
+            format!("trip:{}", trips.join(","))
+        } else {
+            String::new()
+        };
+        out.push(Verdict {
+            prefix: u.prefix.clone(),
+            candidate: reason.is_empty(),
+            reason,
+            entries,
+            deps,
+        });
+    }
+    // An import that is not a candidate disqualifies.
+    let mut changed = true;
+    while changed {
+        changed = false;
+        let ok: BTreeMap<String, bool> =
+            out.iter().map(|v| (v.prefix.clone(), v.candidate)).collect();
+        for v in out.iter_mut().filter(|v| v.candidate) {
+            let bad: Vec<&str> = v
+                .deps
+                .iter()
+                .filter(|d| !ok.get(*d).copied().unwrap_or(false))
+                .map(String::as_str)
+                .collect();
+            if !bad.is_empty() {
+                v.candidate = false;
+                v.reason = format!("dep:{}", bad.join(","));
+                changed = true;
+            }
+        }
+    }
+    out
+}
+
+/// The candidates in program init order (the entry's order; any candidate the
+/// order omits follows, by prefix).
+pub fn ordered(units: &[Unit], verdicts: &[Verdict]) -> Vec<String> {
+    let cand: BTreeSet<&str> =
+        verdicts.iter().filter(|v| v.candidate).map(|v| v.prefix.as_str()).collect();
+    let order = units.iter().find(|u| u.entry).map(|u| u.init_order.clone()).unwrap_or_default();
+    let mut out: Vec<String> = order.into_iter().filter(|p| cand.contains(p.as_str())).collect();
+    let have: BTreeSet<String> = out.iter().cloned().collect();
+    out.extend(cand.iter().filter(|p| !have.contains(**p)).map(|p| p.to_string()));
+    out
+}
+
+fn bytes_ll(b: &[u8]) -> String {
+    let mut s = String::new();
+    for &c in b {
+        if c.is_ascii_graphic() && c != b'"' && c != b'\\' || c == b' ' {
+            s.push(c as char);
+        } else {
+            s.push_str(&format!("\\{c:02X}"));
+        }
+    }
+    s
+}
+
+/// The runner unit: `perry_cteval_runner` runs each candidate's init in
+/// order, then `js_cteval_cut(roots, n, names, len)` with every candidate
+/// module global; `names` holds one `<prefix>\t<global>\n` line per root.
+pub fn runner_ll(units: &[Unit], order: &[String]) -> String {
+    let by: HashMap<&str, &Unit> = units.iter().map(|u| (u.prefix.as_str(), u)).collect();
+    let mut roots: Vec<(String, String)> = Vec::new();
+    for p in order {
+        if let Some(u) = by.get(p.as_str()) {
+            roots.extend(u.module_globals().into_iter().map(|g| (p.clone(), g)));
+        }
+    }
+    let mut ll = String::from("; Perry CTEVAL runner, generated by perry-codegen::codegen::cteval\n\n");
+    ll.push_str("declare void @js_cteval_cut(ptr, i64, ptr, i64)\n");
+    for p in order {
+        ll.push_str(&format!("declare void @{p}__init()\n"));
+    }
+    for (_, g) in &roots {
+        ll.push_str(&format!("@{g} = external global double\n"));
+    }
+    let list: Vec<String> = roots.iter().map(|(_, g)| format!("ptr @{g}")).collect();
+    ll.push_str(&format!(
+        "@perry_cteval_roots = private constant [{} x ptr] [{}]\n",
+        roots.len(),
+        list.join(", ")
+    ));
+    let names: String = roots.iter().map(|(p, g)| format!("{p}\t{g}\n")).collect();
+    ll.push_str(&format!(
+        "@perry_cteval_names = private constant [{} x i8] c\"{}\"\n\n",
+        names.len(),
+        bytes_ll(names.as_bytes())
+    ));
+    ll.push_str(&format!("define void @{RUNNER}() #0 {{\nentry:\n"));
+    for p in order {
+        ll.push_str(&format!("  call void @{p}__init()\n"));
+    }
+    ll.push_str(&format!(
+        "  call void @js_cteval_cut(ptr @perry_cteval_roots, i64 {}, ptr @perry_cteval_names, i64 {})\n  ret void\n}}\n\n",
+        roots.len(),
+        names.len()
+    ));
+    ll.push_str("attributes #0 = { noinline \"frame-pointer\"=\"all\" }\n");
+    ll
+}
+
+/// The runner unit as an object.
+pub fn runner_object(units: &[Unit], order: &[String], target: Option<&str>) -> Result<Vec<u8>> {
+    let triple = target.and_then(crate::resolve_target_triple);
+    crate::linker::compile_ll_to_object(&runner_ll(units, order), triple.as_deref())
+}
+
+#[cfg(test)]
+#[path = "cteval_tests.rs"]
+mod tests;

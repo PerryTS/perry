@@ -1,0 +1,152 @@
+use super::*;
+
+fn unit(prefix: &str, refs: &[(&str, &[&str])]) -> Unit {
+    Unit {
+        prefix: prefix.into(),
+        refs: refs
+            .iter()
+            .map(|(s, r)| (s.to_string(), r.iter().map(|x| x.to_string()).collect()))
+            .collect(),
+        ..Unit::default()
+    }
+}
+
+/// The runtime's own declarations decide; nothing else is allowed.
+fn declared(s: &str) -> Option<Class> {
+    perry_realm_table::cteval_class(s)
+}
+
+fn verdict<'a>(v: &'a [Verdict], p: &str) -> &'a Verdict {
+    v.iter().find(|v| v.prefix == p).unwrap()
+}
+
+#[test]
+fn a_module_reaching_only_declared_entries_is_a_candidate() {
+    let a = unit(
+        "a",
+        &[
+            ("a__init_body", &["js_set_alloc", "a_helper", "perry_global_a__1"]),
+            ("a_helper", &["js_set_add", "js_array_alloc"]),
+            ("perry_global_a__1", &[]),
+        ],
+    );
+    let v = solve(&[a.clone()], &declared);
+    assert!(verdict(&v, "a").candidate, "{v:?}");
+    assert_eq!(a.module_globals(), ["perry_global_a__1"]);
+}
+
+#[test]
+fn math_random_date_and_process_env_trip() {
+    for host in ["js_math_random", "js_date_now", "js_date_new", "js_process_env_get"] {
+        assert!(declared(host).is_none(), "{host} must not be declared");
+        let a = unit("a", &[("a__init_body", &["a_f"]), ("a_f", &[host])]);
+        let v = solve(&[a], &declared);
+        let a = verdict(&v, "a");
+        assert!(!a.candidate);
+        assert_eq!(a.reason, format!("trip:{host}"));
+    }
+}
+
+#[test]
+fn an_impure_import_disqualifies() {
+    let dep = unit("dep", &[("dep__init_body", &["js_date_now"]), ("dep__init", &[])]);
+    let user = unit(
+        "user",
+        &[
+            ("user__init_body", &["js_array_alloc"]),
+            ("user__init_evaluate", &["dep__init", "user__init"]),
+            ("user__init", &[]),
+        ],
+    );
+    let v = solve(&[dep, user], &declared);
+    assert_eq!(verdict(&v, "dep").reason, "trip:js_date_now");
+    let user = verdict(&v, "user");
+    assert!(!user.candidate);
+    assert_eq!(user.reason, "dep:dep");
+    assert_eq!(user.deps, ["dep"]);
+}
+
+#[test]
+fn a_pure_import_keeps_the_candidate_and_its_init_is_not_followed() {
+    let dep = unit("dep", &[("dep__init_body", &["js_set_alloc"]), ("dep__init", &["js_date_now"])]);
+    let user = unit(
+        "user",
+        &[
+            ("user__init_body", &["dep__init", "dep_f"]),
+            ("user__init_evaluate", &["dep__init"]),
+        ],
+    );
+    let dep_f = unit("dep2", &[("dep_f", &["js_eq"])]);
+    let v = solve(&[dep, user, dep_f], &declared);
+    assert!(verdict(&v, "user").candidate, "{v:?}");
+}
+
+#[test]
+fn a_class_disqualifies() {
+    let mut a = unit("a", &[("a__init_body", &["js_array_alloc"])]);
+    a.has_classes = true;
+    let v = solve(&[a], &declared);
+    assert_eq!(verdict(&v, "a").reason, "class");
+}
+
+#[test]
+fn a_class_entry_trips_even_without_the_hir_flag() {
+    let a = unit("a", &[("a__init_body", &["js_class_new_instance"])]);
+    let v = solve(&[a], &declared);
+    assert!(verdict(&v, "a").reason.starts_with("trip:"));
+}
+
+#[test]
+fn an_undeclared_entry_reached_through_a_closure_info_trips() {
+    // `fn$info` global -> its body: the body's entries count.
+    let a = unit(
+        "a",
+        &[
+            ("a__init_body", &["js_closure_alloc_singleton", "a_cb$info", "js_closure_call1"]),
+            ("a_cb$info", &["a_cb"]),
+            ("a_cb", &["js_fs_read_file_sync"]),
+        ],
+    );
+    let v = solve(&[a], &declared);
+    assert_eq!(verdict(&v, "a").reason, "trip:js_fs_read_file_sync");
+}
+
+#[test]
+fn every_reached_entry_is_declared_or_the_module_trips() {
+    let a = unit("a", &[("a__init_body", &["js_set_add", "js_array_alloc", "js_os_platform", "js_eq"])]);
+    let v = solve(&[a], &declared);
+    let a = verdict(&v, "a");
+    for e in &a.entries {
+        assert!(declared(e).is_some() || a.reason.contains(e.as_str()), "{e} neither declared nor tripped");
+    }
+    assert!(!a.candidate);
+}
+
+#[test]
+fn entry_and_deferred_modules_are_not_candidates() {
+    let mut e = unit("e", &[("e__init_body", &[])]);
+    e.entry = true;
+    e.init_order = vec!["b".into(), "a".into()];
+    let mut d = unit("d", &[("d__init_body", &[])]);
+    d.deferred = true;
+    let a = unit("a", &[("a__init_body", &[])]);
+    let b = unit("b", &[("b__init_body", &[])]);
+    let units = [e, d, a, b];
+    let v = solve(&units, &declared);
+    assert_eq!(verdict(&v, "e").reason, "entry");
+    assert_eq!(verdict(&v, "d").reason, "deferred");
+    assert_eq!(ordered(&units, &v), ["b", "a"]);
+}
+
+#[test]
+fn the_runner_calls_inits_in_order_and_names_every_root() {
+    let a = unit("a", &[("a__init_body", &[]), ("perry_global_a__3", &[]), ("perry_global_a__1", &[])]);
+    let b = unit("b", &[("b__init_body", &[]), ("perry_global_b__2", &[]), ("perry_global_b__2x", &[])]);
+    let ll = runner_ll(&[a, b], &["b".into(), "a".into()]);
+    let bi = ll.find("call void @b__init()").unwrap();
+    let ai = ll.find("call void @a__init()").unwrap();
+    assert!(bi < ai, "{ll}");
+    assert!(ll.contains("[3 x ptr] [ptr @perry_global_b__2, ptr @perry_global_a__1, ptr @perry_global_a__3]"), "{ll}");
+    assert!(ll.contains("call void @js_cteval_cut(ptr @perry_cteval_roots, i64 3"), "{ll}");
+    assert!(ll.contains("b\\09perry_global_b__2\\0A"), "{ll}");
+}
