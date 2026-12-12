@@ -684,15 +684,6 @@ pub(super) unsafe fn generate_named_key_pair(
     Ok(obj.get_raw_mut_ptr::<ObjectHeader>())
 }
 
-/// node's `ERR_CRYPTO_OPERATION_FAILED` for a key `encapsulate` /
-/// `decapsulate` cannot use, or a ciphertext of the wrong length.
-fn throw_kem_failed(operation: &str) -> ! {
-    perry_runtime::fs::validate::throw_error_with_code(
-        &format!("{operation} failed"),
-        "ERR_CRYPTO_OPERATION_FAILED",
-    )
-}
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_diffie_hellman(
     options_val: f64,
@@ -744,16 +735,84 @@ unsafe fn nanbox_buffer_from_slice(bytes: &[u8]) -> f64 {
     }
 }
 
+/// RFC 9180 §4.1 `ExtractAndExpand` for DHKEM(X25519, HKDF-SHA256): the
+/// shared secret node's `encapsulate` / `decapsulate` return, derived from the
+/// raw X25519 output `dh`, the ephemeral public key `enc` and the recipient's
+/// public key.
+fn x25519_dhkem_shared_secret(dh: &[u8; 32], enc: &[u8; 32], recipient: &[u8; 32]) -> [u8; 32] {
+    const SUITE_ID: &[u8] = b"KEM\x00\x20";
+    let labeled_ikm = [b"HPKE-v1".as_slice(), SUITE_ID, b"eae_prk", dh].concat();
+    let labeled_info = [
+        32u16.to_be_bytes().as_slice(),
+        b"HPKE-v1",
+        SUITE_ID,
+        b"shared_secret",
+        enc,
+        recipient,
+    ]
+    .concat();
+    let mut shared = [0u8; 32];
+    Hkdf::<Sha256>::new(Some(&[]), &labeled_ikm)
+        .expand(&labeled_info, &mut shared)
+        .expect("32 bytes is a valid HKDF-SHA256 output length");
+    shared
+}
+
+/// The KEM operation `encapsulate` / `decapsulate` could not complete: node
+/// reports it as `ERR_CRYPTO_OPERATION_FAILED`, thrown by the synchronous form
+/// and passed to the callback by the asynchronous one.
+struct KemFailed;
+
+/// node's `ERR_CRYPTO_OPERATION_FAILED` for a key `encapsulate` /
+/// `decapsulate` cannot use, or a ciphertext of the wrong length.
+fn throw_kem_failed(operation: &str) -> ! {
+    perry_runtime::fs::validate::throw_error_with_code(
+        &format!("{operation} failed"),
+        "ERR_CRYPTO_OPERATION_FAILED",
+    )
+}
+
+/// Delivers a KEM job's `(err, value)` on a later turn, as node's
+/// `DERIVEBITSREQUEST` job does: the caller returns first, and an operation
+/// failure reaches the callback instead of the caller.
+unsafe fn schedule_kem_callback(
+    callback_bits: f64,
+    outcome: Result<f64, KemFailed>,
+    operation: &str,
+) {
+    const CODE: &str = "ERR_CRYPTO_OPERATION_FAILED";
+    let null = f64::from_bits(JSValue::null().bits());
+    let undefined = f64::from_bits(JSValue::undefined().bits());
+    let (err, value) = match outcome {
+        Ok(value) => (null, value),
+        Err(KemFailed) => {
+            let message = format!("{operation} failed");
+            let error = perry_runtime::error::js_error_value_with_code(
+                message.as_ptr(),
+                message.len(),
+                CODE.as_ptr(),
+                CODE.len(),
+                0,
+            );
+            (error, undefined)
+        }
+    };
+    schedule_node_style_callback2(callback_bits, err, value, "DERIVEBITSREQUEST");
+}
+
 /// `crypto.encapsulate(publicKey)` for Perry's X25519 KeyObject surrogate.
 ///
 /// Node returns `{ sharedKey, ciphertext }` where the ciphertext is the
-/// ephemeral public key. Decapsulation with the private key recomputes the
-/// same X25519 shared secret.
+/// ephemeral public key and `sharedKey` is the RFC 9180 DHKEM shared secret.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_encapsulate(key_val: f64) -> *mut ObjectHeader {
+    encapsulate(key_val).unwrap_or_else(|KemFailed| throw_kem_failed("Encapsulation"))
+}
+
+unsafe fn encapsulate(key_val: f64) -> Result<*mut ObjectHeader, KemFailed> {
     let public_value = match crypto_key_input_to_public_pem(key_val.to_bits()) {
         Some(value) => value,
-        None => return js_object_alloc(0, 0),
+        None => return Ok(js_object_alloc(0, 0)),
     };
     if let Some((algorithm, public_der)) = pq_public_key_from_pem(&public_value) {
         // ML-KEM.Encaps (FIPS 203). An ML-DSA key cannot encapsulate.
@@ -762,17 +821,15 @@ pub unsafe extern "C" fn js_crypto_encapsulate(key_val: f64) -> *mut ObjectHeade
         } else {
             pq_encapsulate(algorithm, &public_der)
         };
-        let Some((ciphertext, shared)) = encapsulated else {
-            throw_kem_failed("Encapsulation");
-        };
+        let (ciphertext, shared) = encapsulated.ok_or(KemFailed)?;
         let obj = js_object_alloc(0, 2);
         set_object_value_field(obj, b"sharedKey", nanbox_buffer_from_slice(&shared));
         set_object_value_field(obj, b"ciphertext", nanbox_buffer_from_slice(&ciphertext));
-        return obj;
+        return Ok(obj);
     }
     let public = match parse_x25519_public_surrogate(&public_value) {
         Some(public) => public,
-        None => return js_object_alloc(0, 0),
+        None => return Ok(js_object_alloc(0, 0)),
     };
     let mut seed = [0u8; 32];
     rand::rng().fill_bytes(&mut seed);
@@ -781,32 +838,26 @@ pub unsafe extern "C" fn js_crypto_encapsulate(key_val: f64) -> *mut ObjectHeade
     let peer_public = x25519_dalek::PublicKey::from(public);
     let shared = private.diffie_hellman(&peer_public);
     if !shared.was_contributory() {
-        throw_kem_failed("Encapsulation");
+        return Err(KemFailed);
     }
+    let shared =
+        x25519_dhkem_shared_secret(shared.as_bytes(), ephemeral_public.as_bytes(), &public);
 
     let obj = js_object_alloc(0, 2);
-    set_object_value_field(
-        obj,
-        b"sharedKey",
-        nanbox_buffer_from_slice(shared.as_bytes()),
-    );
+    set_object_value_field(obj, b"sharedKey", nanbox_buffer_from_slice(&shared));
     set_object_value_field(
         obj,
         b"ciphertext",
         nanbox_buffer_from_slice(ephemeral_public.as_bytes()),
     );
-    obj
+    Ok(obj)
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_encapsulate_async(key_val: f64, callback_bits: f64) -> f64 {
-    let result = js_crypto_encapsulate(key_val);
-    let value = if result.is_null() {
-        f64::from_bits(JSValue::undefined().bits())
-    } else {
-        f64::from_bits(JSValue::pointer(result as *const u8).bits())
-    };
-    call_node_style_callback2(callback_bits, f64::from_bits(JSValue::null().bits()), value);
+    let outcome =
+        encapsulate(key_val).map(|obj| f64::from_bits(JSValue::pointer(obj as *const u8).bits()));
+    schedule_kem_callback(callback_bits, outcome, "Encapsulation");
     f64::from_bits(JSValue::undefined().bits())
 }
 
@@ -816,9 +867,17 @@ pub unsafe extern "C" fn js_crypto_decapsulate(
     key_val: f64,
     ciphertext_val: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
+    decapsulate(key_val, ciphertext_val)
+        .unwrap_or_else(|KemFailed| throw_kem_failed("Decapsulation"))
+}
+
+unsafe fn decapsulate(
+    key_val: f64,
+    ciphertext_val: f64,
+) -> Result<*mut perry_runtime::buffer::BufferHeader, KemFailed> {
     let private_value = match crypto_key_input_to_private_pem(key_val.to_bits()) {
         Some(value) => value,
-        None => return alloc_buffer_from_slice(&[]),
+        None => return Ok(alloc_buffer_from_slice(&[])),
     };
     if let Some((algorithm, private_der)) = pq_private_key_from_pem(&private_value) {
         let ciphertext = crypto_value_bytes(ciphertext_val);
@@ -827,27 +886,27 @@ pub unsafe extern "C" fn js_crypto_decapsulate(
         } else {
             pq_decapsulate(algorithm, &private_der, &ciphertext)
         };
-        return match shared {
-            Some(shared) => alloc_buffer_from_slice(&shared),
-            None => throw_kem_failed("Decapsulation"),
-        };
+        return shared
+            .map(|shared| alloc_buffer_from_slice(&shared))
+            .ok_or(KemFailed);
     }
     let private = match parse_x25519_private_surrogate(&private_value) {
         Some(private) => private,
-        None => return alloc_buffer_from_slice(&[]),
+        None => return Ok(alloc_buffer_from_slice(&[])),
     };
     let ciphertext = crypto_value_bytes(ciphertext_val);
-    let ciphertext: [u8; 32] = match ciphertext.as_slice().try_into() {
-        Ok(bytes) => bytes,
-        Err(_) => return alloc_buffer_from_slice(&[]),
-    };
+    let ciphertext: [u8; 32] = ciphertext.as_slice().try_into().map_err(|_| KemFailed)?;
     let private = x25519_dalek::StaticSecret::from(private);
-    let public = x25519_dalek::PublicKey::from(ciphertext);
-    let secret = private.diffie_hellman(&public);
+    let recipient = x25519_dalek::PublicKey::from(&private);
+    let secret = private.diffie_hellman(&x25519_dalek::PublicKey::from(ciphertext));
     if !secret.was_contributory() {
-        throw_kem_failed("Decapsulation");
+        return Err(KemFailed);
     }
-    alloc_buffer_from_slice(secret.as_bytes())
+    Ok(alloc_buffer_from_slice(&x25519_dhkem_shared_secret(
+        secret.as_bytes(),
+        &ciphertext,
+        recipient.as_bytes(),
+    )))
 }
 
 #[unsafe(no_mangle)]
@@ -856,12 +915,12 @@ pub unsafe extern "C" fn js_crypto_decapsulate_async(
     ciphertext_val: f64,
     callback_bits: f64,
 ) -> f64 {
-    let buf = js_crypto_decapsulate(key_val, ciphertext_val);
-    let value = if buf.is_null() {
-        f64::from_bits(JSValue::undefined().bits())
-    } else {
-        f64::from_bits(JSValue::pointer(buf as *const u8).bits())
-    };
-    call_node_style_callback2(callback_bits, f64::from_bits(JSValue::null().bits()), value);
+    let outcome = decapsulate(key_val, ciphertext_val)
+        .map(|buf| f64::from_bits(JSValue::pointer(buf as *const u8).bits()));
+    schedule_kem_callback(callback_bits, outcome, "Decapsulation");
     f64::from_bits(JSValue::undefined().bits())
 }
+
+#[cfg(test)]
+#[path = "kem_tests.rs"]
+mod kem_tests;
