@@ -6,6 +6,10 @@ function callWasmClosure(callback) {
 
 function createWebDomImports({ getMemory, resolveCallback, onRun }) {
   const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+  // Inline flex on stacks overrides the browser's default [hidden] rule.
+  const style = document.createElement("style");
+  style.textContent = "#perry-root[hidden], #perry-root [hidden] { display: none !important; }";
+  document.head.appendChild(style);
 
   function readString(pointer) {
     if (!pointer) return "";
@@ -27,6 +31,10 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
     },
     perry_ui_text_set_string(widget, text) {
       perry_ui_text_set_string(Number(widget), readString(text));
+    },
+    perry_ui_set_widget_hidden(widget, hidden) {
+      const element = uiGet(Number(widget));
+      if (element) element.hidden = hidden !== 0n;
     },
     perry_ui_widget_add_child(parent, child) {
       perry_ui_widget_add_child(Number(parent), Number(child));

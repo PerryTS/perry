@@ -14,6 +14,7 @@ struct State {
     value: f64,
     listeners: Vec<Callback>,
     labels: Vec<Rc<Label>>,
+    visibility: Vec<Visibility>,
 }
 
 #[derive(Default)]
@@ -104,10 +105,14 @@ pub extern "C" fn perry_ui_state_get(handle: i64) -> f64 {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_state_set(handle: i64, value: f64) {
-    let Some((labels, listeners)) = with_registry_mut(|ui| {
+    let Some((labels, visibility, listeners)) = with_registry_mut(|ui| {
         let state = ui.states.get_mut(&handle)?;
         state.value = value;
-        Some((state.labels.len(), state.listeners.len()))
+        Some((
+            state.labels.len(),
+            state.visibility.len(),
+            state.listeners.len(),
+        ))
     }) else {
         return;
     };
@@ -118,6 +123,9 @@ pub extern "C" fn perry_ui_state_set(handle: i64, value: f64) {
     let argument = scope.root_nanbox_f64(value);
     for index in 0..labels {
         render(handle, index);
+    }
+    for index in 0..visibility {
+        render_visibility(handle, index);
     }
     for index in 0..listeners {
         let Some(callback) =
@@ -205,6 +213,60 @@ pub extern "C" fn perry_web_dispose() {
             ..Registry::default()
         };
     });
+}
+
+#[derive(Clone, Copy)]
+struct Visibility {
+    widget: i64,
+    inverse: bool,
+    emit: fn(i64, i64),
+}
+
+#[cfg(not(test))]
+fn set_hidden(widget: i64, hidden: i64) {
+    #[link(wasm_import_module = "env")]
+    unsafe extern "C" {
+        fn perry_ui_set_widget_hidden(handle: i64, hidden: i64);
+    }
+    unsafe { perry_ui_set_widget_hidden(widget, hidden) }
+}
+
+#[cfg(test)]
+use tests::set_hidden;
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_state_bind_visibility(handle: i64, show: i64, hide: i64) {
+    let Some(indices) = with_registry_mut(|ui| {
+        let bindings = &mut ui.states.get_mut(&handle)?.visibility;
+        let start = bindings.len();
+        for (widget, inverse) in [(show, false), (hide, true)] {
+            if widget > 0 {
+                bindings.push(Visibility {
+                    widget,
+                    inverse,
+                    emit: set_hidden,
+                });
+            }
+        }
+        Some(start..bindings.len())
+    }) else {
+        return;
+    };
+    for index in indices {
+        render_visibility(handle, index);
+    }
+}
+
+fn render_visibility(handle: i64, index: usize) {
+    // The first widget's sink can synchronously replace or release the state.
+    let Some((binding, current)) = with_registry(|ui| {
+        let state = ui.states.get(&handle)?;
+        Some((*state.visibility.get(index)?, state.value))
+    }) else {
+        return;
+    };
+    let truthy = value::js_is_truthy(current) != 0;
+    (binding.emit)(binding.widget, i64::from(truthy == binding.inverse));
 }
 
 struct Label {
