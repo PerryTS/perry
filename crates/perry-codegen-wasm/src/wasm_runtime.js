@@ -38,11 +38,16 @@ function u64ToF64(u) { _u64[0] = u; return _f64[0]; }
 // Without this, V8/SpiderMonkey auto-coerce `undefined` via BigInt(undefined) and
 // throw "Cannot convert undefined to a BigInt". `prefix` is the count of leading
 // args already on the call (e.g. 1 for the receiver, or closure capture count).
-// A function with a rest parameter exports its slot as `__wasm_rest_<index>`; the
-// arguments from that slot on become one array, as a direct call packs them. The last
-// `caps` arguments are a class's captures, the constructor's last parameters.
-function __padBigintArgs(fn, prefix, bigintArgs, caps = 0) {
-  const rest = wasmInstance?.exports['__wasm_rest_' + fn.name];
+// A function with a rest parameter exports its slot as `__wasm_rest_slot_<table_idx>`,
+// keyed by its `__indirect_function_table` slot so post-link optimizers (`wasm-opt -Oz`)
+// that renumber or merge functions do not break packing. When `tableSlot < 0`, falls back
+// to the legacy `__wasm_rest_<fn.name>` export. The arguments from that slot on become
+// one array, as a direct call packs them. The last `caps` arguments are a class's
+// captures, the constructor's last parameters.
+function __padBigintArgs(fn, prefix, bigintArgs, caps = 0, tableSlot = -1) {
+  const rest = (typeof tableSlot === 'number' && tableSlot >= 0)
+    ? wasmInstance?.exports['__wasm_rest_slot_' + (tableSlot | 0)]
+    : wasmInstance?.exports['__wasm_rest_' + fn.name];
   const captures = bigintArgs.splice(bigintArgs.length - caps);
   if (rest) {
     const at = __Math.max(0, rest.value - (prefix | 0));
@@ -542,34 +547,38 @@ function buildImports() {
       closure_call_0: (handle) => {
         const c = getHandle(handle);
         if (!c || !wasmInstance) return u64ToF64(TAG_UNDEFINED);
-        const fn = wasmInstance.exports.__indirect_function_table?.get(c.funcIdx | 0);
+        const slot = c.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return u64ToF64(TAG_UNDEFINED);
         // Pad for omitted TS optional params (Issue #1035).
-        const padded = __padBigintArgs(fn, c.captures.length, []);
+        const padded = __padBigintArgs(fn, c.captures.length, [], 0, slot);
         return u64ToF64(fn(...c.captures, ...padded));
       },
       closure_call_1: (handle, a0) => {
         const c = getHandle(handle);
         if (!c || !wasmInstance) return u64ToF64(TAG_UNDEFINED);
-        const fn = wasmInstance.exports.__indirect_function_table?.get(c.funcIdx | 0);
+        const slot = c.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return u64ToF64(TAG_UNDEFINED);
-        const padded = __padBigintArgs(fn, c.captures.length, [f64ToU64(a0)]);
+        const padded = __padBigintArgs(fn, c.captures.length, [f64ToU64(a0)], 0, slot);
         return u64ToF64(fn(...c.captures, ...padded));
       },
       closure_call_2: (handle, a0, a1) => {
         const c = getHandle(handle);
         if (!c || !wasmInstance) return u64ToF64(TAG_UNDEFINED);
-        const fn = wasmInstance.exports.__indirect_function_table?.get(c.funcIdx | 0);
+        const slot = c.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return u64ToF64(TAG_UNDEFINED);
-        const padded = __padBigintArgs(fn, c.captures.length, [f64ToU64(a0), f64ToU64(a1)]);
+        const padded = __padBigintArgs(fn, c.captures.length, [f64ToU64(a0), f64ToU64(a1)], 0, slot);
         return u64ToF64(fn(...c.captures, ...padded));
       },
       closure_call_3: (handle, a0, a1, a2) => {
         const c = getHandle(handle);
         if (!c || !wasmInstance) return u64ToF64(TAG_UNDEFINED);
-        const fn = wasmInstance.exports.__indirect_function_table?.get(c.funcIdx | 0);
+        const slot = c.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return u64ToF64(TAG_UNDEFINED);
-        const padded = __padBigintArgs(fn, c.captures.length, [f64ToU64(a0), f64ToU64(a1), f64ToU64(a2)]);
+        const padded = __padBigintArgs(fn, c.captures.length, [f64ToU64(a0), f64ToU64(a1), f64ToU64(a2)], 0, slot);
         return u64ToF64(fn(...c.captures, ...padded));
       },
       // closure_call_spread(handle, args_array_handle) -> result
@@ -577,9 +586,10 @@ function buildImports() {
         const c = getHandle(handle);
         const args = getHandle(argsHandle) || [];
         if (!c || !wasmInstance) return u64ToF64(TAG_UNDEFINED);
-        const fn = wasmInstance.exports.__indirect_function_table?.get(c.funcIdx | 0);
+        const slot = c.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return u64ToF64(TAG_UNDEFINED);
-        const padded = __padBigintArgs(fn, c.captures.length, args.map(v => f64ToU64(fromJsValue(v))));
+        const padded = __padBigintArgs(fn, c.captures.length, args.map(v => f64ToU64(fromJsValue(v))), 0, slot);
         return u64ToF64(fn(...c.captures, ...padded));
       },
 
@@ -591,10 +601,11 @@ function buildImports() {
         const arr = getHandle(handle);
         const cb = getHandle(cbHandle);
         if (!arr || !cb || !wasmInstance) return nanboxPointer(allocHandle([]));
-        const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
+        const slot = cb.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return nanboxPointer(allocHandle([]));
         const result = arr.map((v, i) => {
-          const r = __invokeWasmCallback(fn, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr));
+          const r = __invokeWasmCallback(fn, slot, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr));
           return __bitsToJsValue(r);
         });
         return nanboxPointer(allocHandle(result));
@@ -603,10 +614,11 @@ function buildImports() {
         const arr = getHandle(handle);
         const cb = getHandle(cbHandle);
         if (!arr || !cb || !wasmInstance) return nanboxPointer(allocHandle([]));
-        const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
+        const slot = cb.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return nanboxPointer(allocHandle([]));
         const result = arr.filter((v, i) => {
-          const r = __invokeWasmCallback(fn, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr));
+          const r = __invokeWasmCallback(fn, slot, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr));
           const rv = __bitsToJsValue(r);
           if (rv === true) return true;
           if (rv === false || rv === null || rv === undefined) return false;
@@ -618,20 +630,22 @@ function buildImports() {
         const arr = getHandle(handle);
         const cb = getHandle(cbHandle);
         if (!arr || !cb || !wasmInstance) return;
-        const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
+        const slot = cb.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return;
-        arr.forEach((v, i) => __invokeWasmCallback(fn, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr)));
+        arr.forEach((v, i) => __invokeWasmCallback(fn, slot, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr)));
       },
       array_reduce: (handle, cbHandle, initial) => {
         const arr = getHandle(handle);
         const cb = getHandle(cbHandle);
         if (!arr || !cb || !wasmInstance) return u64ToF64(TAG_UNDEFINED);
-        const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
+        const slot = cb.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return u64ToF64(TAG_UNDEFINED);
         let acc = isUndefined(initial) ? __jsValueToBits(arr[0]) : f64ToU64(initial);
         const startIdx = isUndefined(initial) ? 1 : 0;
         for (let i = startIdx; i < arr.length; i++) {
-          acc = __invokeWasmCallback(fn, ...cb.captures, acc, __jsValueToBits(arr[i]), __jsValueToBits(i), __jsValueToBits(arr));
+          acc = __invokeWasmCallback(fn, slot, ...cb.captures, acc, __jsValueToBits(arr[i]), __jsValueToBits(i), __jsValueToBits(arr));
         }
         return u64ToF64(acc);
       },
@@ -639,11 +653,12 @@ function buildImports() {
         const arr = getHandle(handle);
         const cb = getHandle(cbHandle);
         if (!arr || !cb || !wasmInstance) return u64ToF64(TAG_UNDEFINED);
-        const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
+        const slot = cb.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return u64ToF64(TAG_UNDEFINED);
         for (let i = 0; i < arr.length; i++) {
           const vBits = __jsValueToBits(arr[i]);
-          const r = __invokeWasmCallback(fn, ...cb.captures, vBits, __jsValueToBits(i), __jsValueToBits(arr));
+          const r = __invokeWasmCallback(fn, slot, ...cb.captures, vBits, __jsValueToBits(i), __jsValueToBits(arr));
           if (__bitsToJsValue(r)) return fromJsValue(arr[i]);
         }
         return u64ToF64(TAG_UNDEFINED);
@@ -652,10 +667,11 @@ function buildImports() {
         const arr = getHandle(handle);
         const cb = getHandle(cbHandle);
         if (!arr || !cb || !wasmInstance) return -1;
-        const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
+        const slot = cb.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return -1;
         for (let i = 0; i < arr.length; i++) {
-          const r = __invokeWasmCallback(fn, ...cb.captures, __jsValueToBits(arr[i]), __jsValueToBits(i), __jsValueToBits(arr));
+          const r = __invokeWasmCallback(fn, slot, ...cb.captures, __jsValueToBits(arr[i]), __jsValueToBits(i), __jsValueToBits(arr));
           if (__bitsToJsValue(r)) return i;
         }
         return -1;
@@ -669,26 +685,29 @@ function buildImports() {
         }
         const cb = getHandle(cbHandle);
         if (!cb || !wasmInstance) { arr.sort(); return handle; }
-        const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
+        const slot = cb.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) { arr.sort(); return handle; }
-        arr.sort((a, b) => { const r = __invokeWasmCallback(fn, ...cb.captures, __jsValueToBits(a), __jsValueToBits(b)); return __bitsToJsValue(r); });
+        arr.sort((a, b) => { const r = __invokeWasmCallback(fn, slot, ...cb.captures, __jsValueToBits(a), __jsValueToBits(b)); return __bitsToJsValue(r); });
         return handle;
       },
       array_some: (handle, cbHandle) => {
         const arr = getHandle(handle);
         const cb = getHandle(cbHandle);
         if (!arr || !cb || !wasmInstance) return 0;
-        const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
+        const slot = cb.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return 0;
-        return arr.some((v, i) => __bitsToJsValue(__invokeWasmCallback(fn, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr)))) ? 1 : 0;
+        return arr.some((v, i) => __bitsToJsValue(__invokeWasmCallback(fn, slot, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr)))) ? 1 : 0;
       },
       array_every: (handle, cbHandle) => {
         const arr = getHandle(handle);
         const cb = getHandle(cbHandle);
         if (!arr || !cb || !wasmInstance) return 0;
-        const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
+        const slot = cb.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return 0;
-        return arr.every((v, i) => __bitsToJsValue(__invokeWasmCallback(fn, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr)))) ? 1 : 0;
+        return arr.every((v, i) => __bitsToJsValue(__invokeWasmCallback(fn, slot, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr)))) ? 1 : 0;
       },
 
       // ===== Phase 3: Classes =====
@@ -717,11 +736,12 @@ function buildImports() {
           while (cls) {
             const methods = classMethodTable[cls];
             if (methods && mname in methods) {
-              const fn = wasmInstance?.exports.__indirect_function_table?.get(methods[mname].funcIdx);
+              const slot = methods[mname].funcIdx | 0;
+              const fn = wasmInstance?.exports.__indirect_function_table?.get(slot);
               if (fn) {
                 const args = getHandle(argsHandle) || [];
                 // Pad for omitted TS optional params (Issue #1035).
-                const padded = __padBigintArgs(fn, 1, args.map(v => f64ToU64(fromJsValue(v))));
+                const padded = __padBigintArgs(fn, 1, args.map(v => f64ToU64(fromJsValue(v))), 0, slot);
                 return u64ToF64(fn(f64ToU64(handle), ...padded));
               }
             }
@@ -1223,8 +1243,9 @@ function buildImports() {
         const cb = getHandle(closureHandle);
         if (!cb || !wasmInstance) return 0;
         const id = setTimeout(() => {
-          const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
-          if (fn) fn(...__padBigintArgs(fn, 0, [...cb.captures])); // captures are already BigInt
+          const slot = cb.funcIdx | 0;
+          const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
+          if (fn) fn(...__padBigintArgs(fn, 0, [...cb.captures], 0, slot)); // captures are already BigInt
         }, delay);
         return id;
       },
@@ -1232,8 +1253,9 @@ function buildImports() {
         const cb = getHandle(closureHandle);
         if (!cb || !wasmInstance) return 0;
         const id = setInterval(() => {
-          const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
-          if (fn) fn(...__padBigintArgs(fn, 0, [...cb.captures])); // captures are already BigInt
+          const slot = cb.funcIdx | 0;
+          const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
+          if (fn) fn(...__padBigintArgs(fn, 0, [...cb.captures], 0, slot)); // captures are already BigInt
         }, delay);
         return id;
       },
@@ -1389,8 +1411,9 @@ function buildImports() {
         if (!p || !(p instanceof Promise)) return handle;
         const newP = p.then(val => {
           if (cb && wasmInstance) {
-            const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
-            if (fn) return u64ToF64(fn(...__padBigintArgs(fn, 0, [...cb.captures, __jsValueToBits(val)])));
+            const slot = cb.funcIdx | 0;
+            const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
+            if (fn) return u64ToF64(fn(...__padBigintArgs(fn, 0, [...cb.captures, __jsValueToBits(val)], 0, slot)));
           }
           return fromJsValue(val);
         });
@@ -1948,13 +1971,14 @@ function __classCtor(className, ctorIdx, caps, base, init = 0) {
     if (init & 1) __memDispatch.host_super_init(self, args);
     if (init & 2) __memDispatch.error_super_init(self, init & 4 ? args[0] : undefined);
     if (ctorIdx < 0) return self;
-    const impl = wasmInstance.exports.__indirect_function_table.get(ctorIdx);
+    const slot = ctorIdx | 0;
+    const impl = wasmInstance.exports.__indirect_function_table.get(slot);
     // The constructor's trailing params are the class's captures (see
     // `synthesize_class_captures`): an evaluation passes its own.
     const envCaps = evaluated ? __evaluationOf(ctor).caps : [];
     args.push(...envCaps);
     const result = __bitsToJsValue(
-      __invokeConstructor(impl, envCaps.length, __jsValueToBits(self), ...args.map(__jsValueToBits)));
+      __invokeConstructor(impl, envCaps.length, slot, __jsValueToBits(self), ...args.map(__jsValueToBits)));
     // [[Construct]]: only an object result replaces the instance; `return;` yields undefined.
     return result !== null && (typeof result === 'object' || typeof result === 'function') ? result : self;
   };
@@ -2086,14 +2110,15 @@ function __defineHidden(target, key, value) {
 // `evaluation`, a class expression's evaluation, supplies its captures.
 function __classStaticMethodFn(template, name, info, evaluation) {
   const fn = function (...args) {
-    const impl = wasmInstance.exports.__indirect_function_table.get(info.funcIdx);
+    const slot = info.funcIdx | 0;
+    const impl = wasmInstance.exports.__indirect_function_table.get(slot);
     const bits = args.map(__jsValueToBits);
     const outerThis = __classStaticThis;
     const outerCall = __classEnvCall;
     if (this !== undefined) __classStaticThis = { template, method: name, value: this, outer: outerThis };
     if (evaluation) __classEnvCall = { receiver: undefined, evaluation };
     try {
-      return __bitsToJsValue(__invokeWasmCallback(impl, ...bits));
+      return __bitsToJsValue(__invokeWasmCallback(impl, slot, ...bits));
     } finally {
       __classStaticThis = outerThis;
       __classEnvCall = outerCall;
@@ -2112,8 +2137,9 @@ function __arrayCallback(cb) {
     return (...bits) => __jsValueToBits(cb(...bits.map(__bitsToJsValue)));
   }
   if (!cb || typeof cb.funcIdx === 'undefined' || !wasmInstance) return undefined;
-  const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
-  return fn && ((...bits) => __invokeWasmCallback(fn, ...cb.captures, ...bits));
+  const slot = cb.funcIdx | 0;
+  const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
+  return fn && ((...bits) => __invokeWasmCallback(fn, slot, ...cb.captures, ...bits));
 }
 // An array callback as a host array method calls it; a value that is not a Perry
 // callable is passed on for the host to call or reject.
@@ -2133,12 +2159,13 @@ function __classStaticMethodValue(cls, name) {
 }
 // A compiled member called on `self`, in `evaluation`'s capture environment.
 function __classMemberCall(funcIdx, evaluation, self, args) {
-  const impl = wasmInstance.exports.__indirect_function_table.get(funcIdx);
+  const slot = funcIdx | 0;
+  const impl = wasmInstance.exports.__indirect_function_table.get(slot);
   const bits = args.map(__jsValueToBits);
   const outer = __classEnvCall;
   if (evaluation) __classEnvCall = { receiver: self, evaluation };
   try {
-    return __bitsToJsValue(__invokeWasmCallback(impl, __jsValueToBits(self), ...bits));
+    return __bitsToJsValue(__invokeWasmCallback(impl, slot, __jsValueToBits(self), ...bits));
   } finally {
     __classEnvCall = outer;
   }
@@ -2146,13 +2173,14 @@ function __classMemberCall(funcIdx, evaluation, self, args) {
 // A static block runs with `this` = the evaluation it initializes, in that
 // evaluation's capture environment (static code reads it with no receiver).
 function __classStaticRun(template, value, funcIdx) {
-  const impl = wasmInstance.exports.__indirect_function_table.get(funcIdx);
+  const slot = funcIdx | 0;
+  const impl = wasmInstance.exports.__indirect_function_table.get(slot);
   const outerThis = __classStaticThis;
   const outerCall = __classEnvCall;
   __classStaticThis = { template, value };
   __classEnvCall = { receiver: undefined, evaluation: value };
   try {
-    return __bitsToJsValue(__invokeWasmCallback(impl));
+    return __bitsToJsValue(__invokeWasmCallback(impl, slot));
   } finally {
     __classStaticThis = outerThis;
     __classEnvCall = outerCall;
@@ -2220,9 +2248,10 @@ function __generatorResume(gen, op, arg, method) {
   if (op === 0) sent.value = arg;
   let value;
   try {
-    const fn = wasmInstance.exports.__indirect_function_table.get(record.funcIdx | 0);
+    const slot = record.funcIdx | 0;
+    const fn = wasmInstance.exports.__indirect_function_table.get(slot);
     const args = (nextOnly ? [arg] : [op, arg]).map(__jsValueToBits);
-    value = __bitsToJsValue(__invokeWasmCallback(fn, ...record.captures, ...args));
+    value = __bitsToJsValue(__invokeWasmCallback(fn, slot, ...record.captures, ...args));
   } catch (error) {
     done.value = true;
     throw error;
@@ -2831,34 +2860,38 @@ const __memDispatch = {
   closure_call_0: (closure) => {
     if (typeof closure === 'function') return __callHostFunction(closure, []);
     if (!closure || typeof closure.funcIdx === 'undefined' || !wasmInstance) return undefined;
-    const fn = wasmInstance.exports.__indirect_function_table?.get(closure.funcIdx | 0);
+    const slot = closure.funcIdx | 0;
+    const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
     if (!fn) return undefined;
     // Pad for omitted TS optional params (Issue #1035).
-    const padded = __padBigintArgs(fn, closure.captures.length, []);
+    const padded = __padBigintArgs(fn, closure.captures.length, [], 0, slot);
     return __bitsToJsValue(fn(...closure.captures, ...padded));
   },
   closure_call_1: (closure, a0) => {
     if (typeof closure === 'function') return __callHostFunction(closure, [a0]);
     if (!closure || typeof closure.funcIdx === 'undefined' || !wasmInstance) return undefined;
-    const fn = wasmInstance.exports.__indirect_function_table?.get(closure.funcIdx | 0);
+    const slot = closure.funcIdx | 0;
+    const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
     if (!fn) return undefined;
-    const padded = __padBigintArgs(fn, closure.captures.length, [__jsValueToBits(a0)]);
+    const padded = __padBigintArgs(fn, closure.captures.length, [__jsValueToBits(a0)], 0, slot);
     return __bitsToJsValue(fn(...closure.captures, ...padded));
   },
   closure_call_2: (closure, a0, a1) => {
     if (typeof closure === 'function') return __callHostFunction(closure, [a0, a1]);
     if (!closure || typeof closure.funcIdx === 'undefined' || !wasmInstance) return undefined;
-    const fn = wasmInstance.exports.__indirect_function_table?.get(closure.funcIdx | 0);
+    const slot = closure.funcIdx | 0;
+    const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
     if (!fn) return undefined;
-    const padded = __padBigintArgs(fn, closure.captures.length, [__jsValueToBits(a0), __jsValueToBits(a1)]);
+    const padded = __padBigintArgs(fn, closure.captures.length, [__jsValueToBits(a0), __jsValueToBits(a1)], 0, slot);
     return __bitsToJsValue(fn(...closure.captures, ...padded));
   },
   closure_call_3: (closure, a0, a1, a2) => {
     if (typeof closure === 'function') return __callHostFunction(closure, [a0, a1, a2]);
     if (!closure || typeof closure.funcIdx === 'undefined' || !wasmInstance) return undefined;
-    const fn = wasmInstance.exports.__indirect_function_table?.get(closure.funcIdx | 0);
+    const slot = closure.funcIdx | 0;
+    const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
     if (!fn) return undefined;
-    const padded = __padBigintArgs(fn, closure.captures.length, [__jsValueToBits(a0), __jsValueToBits(a1), __jsValueToBits(a2)]);
+    const padded = __padBigintArgs(fn, closure.captures.length, [__jsValueToBits(a0), __jsValueToBits(a1), __jsValueToBits(a2)], 0, slot);
     return __bitsToJsValue(fn(...closure.captures, ...padded));
   },
   // `new callee(...args)` with a callee known only at run time (`new Map()` reaches here
@@ -2868,9 +2901,10 @@ const __memDispatch = {
   new_dynamic: (callee, ...args) => {
     if (typeof callee === 'function') return __constructHostFunction(callee, args);
     if (!callee || typeof callee.funcIdx === 'undefined' || !wasmInstance) return undefined;
-    const fn = wasmInstance.exports.__indirect_function_table?.get(callee.funcIdx | 0);
+    const slot = callee.funcIdx | 0;
+    const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
     if (!fn) return undefined;
-    const padded = __padBigintArgs(fn, callee.captures.length, args.map(__jsValueToBits));
+    const padded = __padBigintArgs(fn, callee.captures.length, args.map(__jsValueToBits), 0, slot);
     return __bitsToJsValue(fn(...callee.captures, ...padded));
   },
   reflect_apply: (fn, thisArg, args) => {
@@ -2885,9 +2919,10 @@ const __memDispatch = {
     const argArr = Array.isArray(args) ? args : [];
     if (typeof closure === 'function') return __callHostFunction(closure, argArr);
     if (!closure || typeof closure.funcIdx === 'undefined' || !wasmInstance) return undefined;
-    const fn = wasmInstance.exports.__indirect_function_table?.get(closure.funcIdx | 0);
+    const slot = closure.funcIdx | 0;
+    const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
     if (!fn) return undefined;
-    const padded = __padBigintArgs(fn, closure.captures.length, argArr.map(v => __jsValueToBits(v)));
+    const padded = __padBigintArgs(fn, closure.captures.length, argArr.map(v => __jsValueToBits(v)), 0, slot);
     // A void function's export returns `undefined`, not bits.
     const result = fn(...closure.captures, ...padded);
     return result === undefined ? undefined : __bitsToJsValue(result);
@@ -3152,12 +3187,13 @@ const __memDispatch = {
       while (cls) {
         const methods = classMethodTable[cls];
         if (methods && mname in methods) {
-          const fn = wasmInstance?.exports.__indirect_function_table?.get(methods[mname].funcIdx);
+          const slot = methods[mname].funcIdx | 0;
+          const fn = wasmInstance?.exports.__indirect_function_table?.get(slot);
           if (fn) {
             const args = Array.isArray(argsArr) ? argsArr : [];
             // WASM functions use i64 (BigInt) params/returns.
             // Pad for omitted TS optional params (Issue #1035).
-            const padded = __padBigintArgs(fn, 1, args.map(v => __jsValueToBits(v)));
+            const padded = __padBigintArgs(fn, 1, args.map(v => __jsValueToBits(v)), 0, slot);
             return __bitsToJsValue(fn(__jsValueToBits(obj), ...padded));
           }
         }
@@ -3460,8 +3496,9 @@ const __memDispatch = {
   // `super(...args)`: the parent's compiled constructor at table slot `ctorIdx` runs
   // on `self` with `args`, then the parent's captures `caps`.
   super_call_spread: (self, ctorIdx, args, caps) => {
-    const impl = wasmInstance.exports.__indirect_function_table.get(ctorIdx | 0);
-    __invokeConstructor(impl, caps.length, __jsValueToBits(self), ...[...args, ...caps].map(__jsValueToBits));
+    const slot = ctorIdx | 0;
+    const impl = wasmInstance.exports.__indirect_function_table.get(slot);
+    __invokeConstructor(impl, caps.length, slot, __jsValueToBits(self), ...[...args, ...caps].map(__jsValueToBits));
     return undefined;
   },
   // `super(msg)` in a class extending a built-in Error: the instance is a plain
@@ -3593,12 +3630,12 @@ const __memDispatch = {
   set_timeout: (closure, delay) => {
     if (typeof closure === 'function') return setTimeout(closure, delay);
     if (!closure || typeof closure.funcIdx === 'undefined' || !wasmInstance) return 0;
-    return setTimeout(() => { const fn = wasmInstance.exports.__indirect_function_table?.get(closure.funcIdx | 0); if (fn) fn(...__padBigintArgs(fn, 0, [...closure.captures])); }, delay);
+    return setTimeout(() => { const slot = closure.funcIdx | 0; const fn = wasmInstance.exports.__indirect_function_table?.get(slot); if (fn) fn(...__padBigintArgs(fn, 0, [...closure.captures], 0, slot)); }, delay);
   },
   set_interval: (closure, delay) => {
     if (typeof closure === 'function') return setInterval(closure, delay);
     if (!closure || typeof closure.funcIdx === 'undefined' || !wasmInstance) return 0;
-    return setInterval(() => { const fn = wasmInstance.exports.__indirect_function_table?.get(closure.funcIdx | 0); if (fn) fn(...__padBigintArgs(fn, 0, [...closure.captures])); }, delay);
+    return setInterval(() => { const slot = closure.funcIdx | 0; const fn = wasmInstance.exports.__indirect_function_table?.get(slot); if (fn) fn(...__padBigintArgs(fn, 0, [...closure.captures], 0, slot)); }, delay);
   },
   clear_timeout: (id) => { clearTimeout(id); },
   clear_interval: (id) => { clearInterval(id); },
@@ -3652,8 +3689,9 @@ const __memDispatch = {
     if (!p || !(p instanceof Promise)) return p;
     const newP = p.then(val => {
       if (closure && typeof closure.funcIdx !== 'undefined' && wasmInstance) {
-        const fn = wasmInstance.exports.__indirect_function_table?.get(closure.funcIdx | 0);
-        if (fn) return __bitsToJsValue(fn(...__padBigintArgs(fn, 0, [...closure.captures, __jsValueToBits(val)])));
+        const slot = closure.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
+        if (fn) return __bitsToJsValue(fn(...__padBigintArgs(fn, 0, [...closure.captures, __jsValueToBits(val)], 0, slot)));
       }
       return val;
     });
@@ -3782,12 +3820,13 @@ self.onmessage = async function(e) {
     if (!wasmInst) { self.postMessage({ type: "error", message: "Worker not initialized" }); return; }
 
     const table = wasmInst.exports.__indirect_function_table;
-    const fn = table.get(msg.funcIdx | 0);
+    const slot = msg.funcIdx | 0;
+    const fn = table.get(slot);
     if (!fn) { self.postMessage({ type: "error", message: "Function not found at index " + msg.funcIdx }); return; }
 
     const captures = (msg.captures || []).map(c => __jsValueToBits(c));
     // A rest parameter's exported slot counts the captures; the arguments from it on become one array.
-    const rest = wasmInst.exports["__wasm_rest_" + fn.name];
+    const rest = wasmInst.exports["__wasm_rest_slot_" + slot];
     const call = (...args) => {
       if (rest) {
         while (args.length < rest.value) args.push(TAG_UNDEFINED);
@@ -3896,12 +3935,13 @@ self.onmessage = async function(e) {
   function mapSequential(array, closure) {
     const table = wasmInstance?.exports?.__indirect_function_table;
     if (!table) return array;
-    const fn = table.get(closure.funcIdx | 0);
+    const slot = closure.funcIdx | 0;
+    const fn = table.get(slot);
     if (!fn) return array;
     const captures = (closure.captures || []);
     const results = [];
     for (let i = 0; i < array.length; i++) {
-      const resultBits = fn(...captures, ...__padBigintArgs(fn, captures.length, [__jsValueToBits(array[i])]));
+      const resultBits = fn(...captures, ...__padBigintArgs(fn, captures.length, [__jsValueToBits(array[i])], 0, slot));
       results.push(__bitsToJsValue(resultBits));
     }
     return results;
@@ -3910,12 +3950,13 @@ self.onmessage = async function(e) {
   function filterSequential(array, closure) {
     const table = wasmInstance?.exports?.__indirect_function_table;
     if (!table) return array;
-    const fn = table.get(closure.funcIdx | 0);
+    const slot = closure.funcIdx | 0;
+    const fn = table.get(slot);
     if (!fn) return array;
     const captures = (closure.captures || []);
     const results = [];
     for (let i = 0; i < array.length; i++) {
-      const resultBits = fn(...captures, ...__padBigintArgs(fn, captures.length, [__jsValueToBits(array[i])]));
+      const resultBits = fn(...captures, ...__padBigintArgs(fn, captures.length, [__jsValueToBits(array[i])], 0, slot));
       const jsResult = __bitsToJsValue(resultBits);
       if (jsResult !== undefined && jsResult !== null && jsResult !== false && jsResult !== 0 && jsResult !== "") {
         results.push(array[i]);
@@ -3927,10 +3968,11 @@ self.onmessage = async function(e) {
   function spawnSequential(closure) {
     const table = wasmInstance?.exports?.__indirect_function_table;
     if (!table) return undefined;
-    const fn = table.get(closure.funcIdx | 0);
+    const slot = closure.funcIdx | 0;
+    const fn = table.get(slot);
     if (!fn) return undefined;
     const captures = (closure.captures || []);
-    return __bitsToJsValue(fn(...__padBigintArgs(fn, 0, [...captures])));
+    return __bitsToJsValue(fn(...__padBigintArgs(fn, 0, [...captures], 0, slot)));
   }
 
   return {
@@ -4028,14 +4070,14 @@ function uiAlloc(el) {
 }
 function uiGet(h) { return uiHandles.get(h); }
 
-function __invokeWasmCallback(fn, ...bigintArgs) {
-  return __invokeConstructor(fn, 0, ...bigintArgs);
+function __invokeWasmCallback(fn, tableSlot, ...bigintArgs) {
+  return __invokeConstructor(fn, 0, tableSlot, ...bigintArgs);
 }
 
 // `__invokeWasmCallback` of a constructor whose last `caps` arguments are its class's
 // captures.
-function __invokeConstructor(fn, caps, ...bigintArgs) {
-  const result = fn(...__padBigintArgs(fn, 0, bigintArgs, caps));
+function __invokeConstructor(fn, caps, tableSlot, ...bigintArgs) {
+  const result = fn(...__padBigintArgs(fn, 0, bigintArgs, caps, tableSlot));
   __memDispatch.propagate_exception(true);
   return result;
 }
@@ -4056,12 +4098,13 @@ function callWasmClosure(closureVal, ...extraArgs) {
   if (!closure) return u64ToF64(TAG_UNDEFINED);
   if (typeof closure === 'function') return fromJsValue(closure(...extraArgs.map(v => typeof v === 'number' ? v : fromJsValue(v))));
   if (typeof closure.funcIdx !== 'undefined' && wasmInstance) {
-    const fn = wasmInstance.exports.__indirect_function_table.get(closure.funcIdx | 0);
+    const slot = closure.funcIdx | 0;
+    const fn = wasmInstance.exports.__indirect_function_table.get(slot);
     // Extra args need to be BigInt (i64) for WASM functions. Captures are already BigInt.
     const wasmArgs = extraArgs.map(v => __jsValueToBits(v));
     if (fn) {
       const captures = closure.captures || [];
-      const result = fn(...captures, ...__padBigintArgs(fn, captures.length, wasmArgs));
+      const result = fn(...captures, ...__padBigintArgs(fn, captures.length, wasmArgs, 0, slot));
       return (typeof result === 'bigint') ? __bitsToJsValue(result) : undefined;
     }
   }
@@ -7063,10 +7106,11 @@ function __classDispatch(objVal, mname, rawArgs) {
       // Own keys only (see __classHasMethod): `in` finds Object.prototype's `toString`
       // in a subclass's table and hands a host function to Table.get.
       if (methods && __hasOwn(methods, mname)) {
-        const fn = wasmInstance?.exports.__indirect_function_table?.get(methods[mname].funcIdx);
+        const slot = methods[mname].funcIdx | 0;
+        const fn = wasmInstance?.exports.__indirect_function_table?.get(slot);
         if (fn) {
           // Pad for omitted TS optional params (Issue #1035).
-          const padded = __padBigintArgs(fn, 1, rawArgs.map(v => __jsValueToBits(v)));
+          const padded = __padBigintArgs(fn, 1, rawArgs.map(v => __jsValueToBits(v)), 0, slot);
           return __bitsToJsValue(fn(__jsValueToBits(objVal), ...padded));
         }
       }
