@@ -76,6 +76,7 @@ def profile(path):
 
 
 FIXTURES = {
+    "comment": "// Empty\n",
     "empty": "",
     "console": 'console.log("hello");\n',
     "path": 'import { join } from "node:path";\nconsole.log(join("a", "b"));\n',
@@ -117,7 +118,9 @@ def experiment(root):
         "fixtures": {},
     }
     for name, source in FIXTURES.items():
-        work = root / name
+        # Absolute paths affect the guest. Archive the comment build before
+        # compiling the blank CommonJS marker at exactly the same path.
+        work = root / ("empty" if name == "comment" else name)
         work.mkdir()
         (work / "app.ts").write_bytes(source.encode())
         oracle = run(work, "node", "app.ts")
@@ -140,6 +143,8 @@ def experiment(root):
             "baseline": measure(baseline, oracle),
             "trimmed": measure(trimmed, oracle),
         }
+        if name == "comment":
+            work.rename(root / name)
     return report
 
 

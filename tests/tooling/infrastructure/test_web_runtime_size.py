@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -30,9 +31,20 @@ class SizeAudit(unittest.TestCase):
                          "requires a pinned web-runtime toolchain")
     def test_scratch_experiment_checks_outputs_and_retains_code(self):
         with tempfile.TemporaryDirectory() as tmp:
-            report = measure("--out", Path(tmp) / "build")
-            expected = {"empty": "", "console": "hello\n", "path": "a/b\n", "timer": "promise\ntimer\n"}
+            root = Path(tmp).resolve() / "build"
+            report = measure("--out", root)
+            expected = {"empty": "", "comment": "", "console": "hello\n",
+                        "path": "a/b\n", "timer": "promise\ntimer\n"}
             self.assertEqual(set(report["fixtures"]), set(expected))
+            for name, source in [("empty", b""), ("comment", b"// Empty\n")]:
+                self.assertEqual((root / name / "app.ts").read_bytes(), source)
+                self.assertEqual(report["fixtures"][name]["source_sha256"],
+                                 hashlib.sha256(source).hexdigest())
+                link_map = (root / name / "link.map").read_text()
+                objects = re.escape(str(root / "empty")) + r"/perry-objs-[^/\n]+/"
+                self.assertTrue(re.search(objects + r"app_ts\.o:\(", link_map), name)
+                support = r"/[^/\s]*perry_synthetic_modules_perry_cjs_[0-9a-f]+_mjs\.o:\("
+                self.assertEqual(bool(re.search(support, link_map)), name == "empty", name)
             for name, stdout in expected.items():
                 case = report["fixtures"][name]
                 for arm in ("baseline", "trimmed"):
