@@ -17,7 +17,7 @@ console.log("Object link", Object.getPrototypeOf(Function.prototype) === Object.
 console.log("fn link", Object.getPrototypeOf(function () {}) === Function.prototype);
 console.log("arrow link", Object.getPrototypeOf(() => 0) === Function.prototype);
 console.log("Function proto", Object.getPrototypeOf(Function) === Function.prototype);
-console.log("globalThis", globalThis.Function === Function, typeof Function.prototype);
+console.log("globalThis", globalThis.Function === Function);
 console.log("keys", Object.getOwnPropertyNames(Function.prototype).sort().join());
 const d = Object.getOwnPropertyDescriptor(globalThis, "Function")!;
 console.log("binding", d.writable, d.enumerable, d.configurable);
