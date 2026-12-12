@@ -146,11 +146,11 @@ Guest growth accounts for 97.8% of the gzip page increase.
 With the same environment and versions as above, run from the repository:
 
 ```sh
-(
+probe=$(mktemp -d) && (
 set -eu
 example="$PWD/docs/examples/ui/counter.ts"
-probe=$(mktemp -d) || exit 1
 cd "$probe" || exit 1
+printf 'Probe directory: %s\n' "$PWD"
 export TMPDIR="$PWD" PERRY_NO_AUTO_OPTIMIZE=1
 for source in console counter; do
     if [ "$source" = console ]; then
@@ -179,9 +179,22 @@ This tests linker options, not rebuilding the archive for size.
 
 For each arm, `node perry-host.js` and Wasmtime on `counter.wasm` in the
 **console** directory printed `hello` plus LF, empty stderr, exit 0.
-For UI, run the `check(chromium, output)` function from
-`scripts/web_runtime_counter.cjs` on each counter directory instead of
-its compile driver. It served the three local assets by interception,
+For UI, run the following from the repository root in the same shell
+after a successful probe. With `playwright-core` and Chromium installed,
+this checks both existing outputs without recompiling. For a new shell,
+set `probe` to the absolute directory printed above.
+
+```sh
+node -e '
+const { chromium } = require("playwright-core");
+const { check } = require("./scripts/web_runtime_counter.cjs");
+(async () => {
+    for (const dir of process.argv.slice(1)) await check(chromium, dir);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+' "${probe:?run the probe first}/counter-normal" "$probe/counter-o3"
+```
+
+The check served the three local assets by interception,
 aborted other requests, and observed 0 → 3 via real button clicks, then
 30 after 27 DOM clicks, exit 0 on disposal and no update on another
 click. No page errors occurred. The UI was not run as a console program.
