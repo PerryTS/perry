@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Artifact-boundary regressions; execution qualification uses wasi_run.py."""
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -16,6 +17,7 @@ import wasi_release as release
 
 REVISION = "a" * 40
 VERSION = "1.2.3"
+P2_CONTENTS_ERROR = "^WASI bundle must contain exactly the runtime and its manifest$"
 
 
 class BundleTests:
@@ -44,7 +46,10 @@ class BundleTests:
     def test_runtime_is_installed_without_native_archives_or_repository_files(self):
         target = self.root / f"installed/{self.TARGET}/release"
         release.install(self.bundle, target, REVISION, VERSION, self.TARGET)
-        self.assertEqual({p.name for p in target.iterdir()}, {release.LIBRARY, "manifest.json"})
+        expected = {release.LIBRARY, "manifest.json"}
+        if self.TARGET == "wasm32-wasip1":
+            expected.add("wasi-libc-NOTICES.txt")
+        self.assertEqual({p.name for p in target.iterdir()}, expected)
         self.assertEqual((target / release.LIBRARY).read_bytes(), self.runtime.read_bytes())
         manifest = json.loads((target / "manifest.json").read_text())
         self.assertEqual(manifest["source_revision"], REVISION)
@@ -84,7 +89,8 @@ class BundleTests:
                     item.type, item.linkname = tarfile.SYMTYPE, "outside"
                 return [(item, contents)] + entries[1:]
             self.rewrite(change)
-            with self.subTest(variant=variant), self.assertRaises(ValueError):
+            message = "wasi-libc-NOTICES" if self.TARGET == "wasm32-wasip1" else P2_CONTENTS_ERROR
+            with self.subTest(variant=variant), self.assertRaisesRegex(ValueError, message):
                 release.verify(self.bundle, REVISION, VERSION, self.TARGET)
         self.assertFalse((self.root / "manifest.json").exists())
 
@@ -99,7 +105,7 @@ class BundleTests:
                 result.append((item, contents))
             return result
         self.rewrite(change)
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "target"):
             release.verify(self.bundle, REVISION, VERSION, self.TARGET)
 
     def test_missing_runtime_and_invalid_archive_are_not_published(self):
@@ -122,7 +128,8 @@ class BundleTests:
         other = next(t for t in release.TARGETS if t != self.TARGET)
         self.assertEqual(self.bundle.name, f"perry-cross-{self.TARGET}.tar.gz")
         self.assertEqual(json.loads(self.manifest())["target_triple"], self.TARGET)
-        with self.assertRaisesRegex(ValueError, "target"):
+        message = P2_CONTENTS_ERROR if other == "wasm32-wasip2" else "wasi-libc-NOTICES"
+        with self.assertRaisesRegex(ValueError, message):
             release.verify(self.bundle, REVISION, VERSION, other)
 
     def manifest(self):
@@ -133,6 +140,18 @@ class BundleTests:
 class Wasip2BundleTests(BundleTests, unittest.TestCase):
     TARGET = "wasm32-wasip2"
 
+    def test_extra_notice_is_rejected_before_reading_the_manifest(self):
+        original = self.bundle.read_bytes()
+        for invalid in (b"{", b"x" * 65537):
+            def change(entries):
+                return [(item, invalid if item.name == "manifest.json" else data)
+                        for item, data in entries] + [(tarfile.TarInfo("wasi-libc-NOTICES.txt"), b"extra")]
+
+            self.bundle.write_bytes(original)
+            self.rewrite(change)
+            with self.subTest(size=len(invalid)), self.assertRaisesRegex(ValueError, P2_CONTENTS_ERROR):
+                release.verify(self.bundle, REVISION, VERSION, self.TARGET)
+
     def test_the_default_target_is_wasip2(self):
         # Callers that name no target keep today's bundle byte for byte.
         default = release.package(self.runtime, self.root / "default", REVISION, VERSION)
@@ -141,6 +160,44 @@ class Wasip2BundleTests(BundleTests, unittest.TestCase):
 
 class Wasip1BundleTests(BundleTests, unittest.TestCase):
     TARGET = "wasm32-wasip1"
+
+    def test_notices_are_installed_and_listed_in_the_manifest(self):
+        target = self.root / "installed"
+        release.install(self.bundle, target, REVISION, VERSION, self.TARGET)
+        notice = target / "wasi-libc-NOTICES.txt"
+        data = notice.read_bytes()
+        for marker in (b"musl", b"Nuxi", b"Regents of the University of California", b"Doug Lea"):
+            self.assertIn(marker, data)
+        self.assertIn({"path": notice.name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()},
+                      json.loads(self.manifest())["files"])
+
+    def test_missing_or_substituted_notices_cannot_replace_the_runtime(self):
+        name = "wasi-libc-NOTICES.txt"
+        target = self.root / "installed"
+        target.mkdir()
+        (target / release.LIBRARY).write_bytes(b"previous")
+        original = self.bundle.read_bytes()
+        for replacement in (None, b"wrong notice"):
+            def change(entries):
+                result = []
+                for item, data in entries:
+                    if item.name == name:
+                        if replacement is None:
+                            continue
+                        data = replacement
+                    elif item.name == "manifest.json" and replacement:
+                        manifest = json.loads(data)
+                        for entry in manifest["files"]:
+                            if entry["path"] == name:
+                                entry.update(size=len(replacement), sha256=hashlib.sha256(replacement).hexdigest())
+                        data = json.dumps(manifest).encode()
+                    result.append((item, data))
+                return result
+            self.bundle.write_bytes(original)
+            self.rewrite(change)
+            with self.subTest(replacement=replacement), self.assertRaises(ValueError):
+                release.install(self.bundle, target, REVISION, VERSION, self.TARGET)
+            self.assertEqual((target / release.LIBRARY).read_bytes(), b"previous")
 
 
 if __name__ == "__main__":
