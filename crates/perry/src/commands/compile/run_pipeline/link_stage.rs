@@ -51,6 +51,7 @@ pub(super) struct LinkInputs {
     pub(super) program_static_seeds: std::sync::Mutex<BTreeMap<u32, perry_codegen::BirthShape>>,
     pub(super) project_root: PathBuf,
     pub(super) reach_report: Option<super::super::reach_report::Session>,
+    pub(super) cteval: Option<super::super::cteval::Session>,
     pub(super) source_need: Option<super::super::source_need::Session>,
     pub(super) statepoint_report_format: Option<StatepointReportFormat>,
     pub(super) target: Option<String>,
@@ -95,6 +96,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         program_static_seeds,
         project_root,
         reach_report,
+        cteval,
         source_need,
         statepoint_report_format,
         target,
@@ -437,6 +439,13 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         &object_output_dir,
         &target,
     )?;
+    // CTEVAL: the runner unit the entry hands to `js_cteval_enter`.
+    if let Some(c) = &cteval {
+        let runner = c.runner_object(&object_output_dir, &exe_path)?;
+        obj_cleanup_paths.push(runner.clone());
+        obj_fingerprints.push(None);
+        obj_paths.push(runner);
+    }
 
     match format {
         OutputFormat::Text => {
@@ -614,6 +623,9 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     )?;
     drop(image_args);
     snap_image::verify(&exe_path, &mut image_prep)?;
+    if let Some(c) = &cteval {
+        c.run(&exe_path)?;
+    }
 
     // Approved Node-API payloads are a relocatable authenticated sibling of
     // the executable. Run this even on a link-cache hit so a changed payload

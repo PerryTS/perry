@@ -652,6 +652,10 @@ fn eligibility(args: &CompileArgs, project_root: &Path) -> Result<(), String> {
     if args.explain_lowering {
         return Err("explain-lowering".to_string());
     }
+    // So must a CTEVAL build: the candidate set comes from codegen.
+    if perry_codegen::codegen::cteval::enabled() {
+        return Err("cteval".to_string());
+    }
     // A reach census must run even when an identical finished build exists.
     if std::env::var_os("PERRY_REACH_REPORT").is_some() {
         return Err("reach-report".to_string());

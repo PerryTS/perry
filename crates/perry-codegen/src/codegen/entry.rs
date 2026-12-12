@@ -205,6 +205,9 @@ pub(super) fn compile_module_entry(
     // Image run (`PERRY_SNAP_IMAGE_RUN` set while compiling): a plain program
     // only; one with top-level await or a worker has no image.
     let snap_image = crate::stubs::snap_image_run() && !entry_in_init;
+    // CTEVAL (`PERRY_CTEVAL`, the driver installs the collector only for a
+    // plain host program): the runner takes over here when the run asks.
+    let cteval = super::cteval::active().is_some() && !entry_in_init;
     if !is_entry || entry_in_init {
         module_init::compile_module_init(
             llmod,
@@ -243,6 +246,10 @@ pub(super) fn compile_module_entry(
                 llmod.declare_function(&format!("{}__init", prefix), VOID, &[]);
             }
             llmod.declare_function(&format!("__perry_prepare_literals_{}", prefix), VOID, &[]);
+        }
+        if is_entry && cteval {
+            llmod.declare_function("js_cteval_enter", VOID, &[PTR]);
+            llmod.declare_function(super::cteval::RUNNER, VOID, &[]);
         }
         if is_entry && snap_image {
             llmod.declare_function("js_snap_image_begin", VOID, &[PTR, PTR, PTR, PTR]);
@@ -945,6 +952,12 @@ pub(super) fn compile_module_entry(
             // registrations), right before the first module body, so none of
             // them is program state. Deferred pools prepare in their own wrapper
             // and stay after the baseline.
+            // CTEVAL: with `PERRY_CTEVAL_OUT` set at run time the runtime runs
+            // the candidate inits and captures their module values, then
+            // exits; otherwise it returns at once.
+            if cteval {
+                blk.call_void("js_cteval_enter", &[(PTR, &format!("@{}", super::cteval::RUNNER))]);
+            }
             if snap_image {
                 let a = crate::stubs::SNAP_TLS_ANCHORS.map(|n| format!("@{n}"));
                 blk.call_void(

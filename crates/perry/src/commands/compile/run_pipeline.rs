@@ -757,6 +757,12 @@ pub fn run_with_parse_cache(
     )?;
     let realm_reach = realm_reach::close(&ctx)?;
     let reach_report = super::reach_report::start(&ctx, args.output_type != "executable")?;
+    let cteval = super::cteval::start(
+        &ctx,
+        target.as_deref(),
+        program_has_worker,
+        args.output_type == "executable",
+    )?;
     let source_need = super::source_need::start(need, &dropped_source, source_need_seconds)?;
     // fninfer (decision 140): per-function inferred signatures over the
     // final HIR. Measurement dump only (`PERRY_FNINFER_DUMP=<path>`).
@@ -935,6 +941,7 @@ pub fn run_with_parse_cache(
         program_static_seeds,
         project_root,
         reach_report,
+        cteval,
         source_need,
         statepoint_report_format,
         target,
