@@ -1301,6 +1301,9 @@ pub struct LoweringContext {
     /// One module-owned loader shared by first-class import.meta.require reads.
     /// With the offset of the first read, which creates it.
     pub(crate) import_meta_require_local: Option<(LocalId, u32)>,
+    /// The module's one `import.meta` object, for bare `import.meta` uses.
+    /// With the offset of the first use, which creates it.
+    pub(crate) import_meta_object_local: Option<(LocalId, u32)>,
     /// Pre-scanned constant environment for `new Function` / `Function(...)`
     /// argument resolution (single-assignment module vars, `toString`-bearing
     /// object literals, counters). Built once per module in
