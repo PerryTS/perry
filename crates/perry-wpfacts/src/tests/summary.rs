@@ -322,7 +322,7 @@ fn body_encoding_is_inert_and_does_not_snapshot_incoming_values() {
                         n.pts.to_sorted(),
                         n.prim,
                         n.obs,
-                        n.succ.clone(),
+                        n.succ.to_vec(),
                         n.cons.len(),
                     )
                 })
