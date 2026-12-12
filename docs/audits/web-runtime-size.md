@@ -146,9 +146,11 @@ Guest growth accounts for 97.8% of the gzip page increase.
 With the same environment and versions as above, run from the repository:
 
 ```sh
+(
+set -eu
 example="$PWD/docs/examples/ui/counter.ts"
-probe=$(mktemp -d)
-cd "$probe"
+probe=$(mktemp -d) || exit 1
+cd "$probe" || exit 1
 export TMPDIR="$PWD" PERRY_NO_AUTO_OPTIMIZE=1
 for source in console counter; do
     if [ "$source" = console ]; then
@@ -164,6 +166,7 @@ for source in console counter; do
     done
     diff -rq "$source-normal" "$source-o3"
 done
+)
 ```
 
 Profile the three files per directory with `web_runtime_size.profile`
@@ -182,3 +185,34 @@ its compile driver. It served the three local assets by interception,
 aborted other requests, and observed 0 → 3 via real button clicks, then
 30 after 27 DOM clicks, exit 0 on disposal and no update on another
 click. No page errors occurred. The UI was not run as a console program.
+
+### Isolating two installer calls
+
+The counter's feature installer calls the JSON engine and Unicode property
+installers even though this particular counter does not need them. To measure
+their marginal cost, capture the same counter link with wasm-ld's
+`--reproduce`, resolve the captured import allowlist inside the replay
+directory, and require a byte-identical replay before changing anything.
+In disposable links only, use `--wrap` with a three-byte no-op function body
+for `js_runtime_install_regex_unicode`, `js_runtime_install_json_engine`,
+or both. Leave the global text installer intact. These are not shipping flags.
+
+| Calls suppressed | Page raw | Page gzip-9 | Page Brotli-6 | Gzip saved |
+| --- | ---: | ---: | ---: | ---: |
+| Neither | 7,297,349 | 2,467,873 | 1,960,460 | 0 |
+| Unicode | 7,074,426 | 2,402,721 | 1,901,498 | 65,152 |
+| JSON | 7,051,881 | 2,381,831 | 1,889,239 | 86,042 |
+| Both | 6,828,895 | 2,317,582 | 1,831,593 | 150,291 |
+
+Compare within this replay, not across scratch paths. JS and HTML were
+identical across all four arms. The combined gzip saving was 903 bytes less
+than the sum of the two isolated savings. Every arm reached 30 and disposed
+in offline Chromium and WebKit.
+
+The counter is not a safety test for dropping either installer. Literal
+and dynamically constructed Unicode property regexes matched Node normally
+but failed without Unicode installation. A dynamic input to `JSON.parse`
+still produced 42 in the generated Node host and Wasmtime without the JSON
+installer because the application referenced the parser directly. That test
+does not exercise indirect consumers. Any narrower selection must account
+for other producers, not just syntax in the entry point.
