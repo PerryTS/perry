@@ -6,6 +6,7 @@ accessor	%Global%	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__
 accessor	%Global%	crypto	crypto.<get>
 accessor	%Global%	localStorage	localStorage.<get>	localStorage.<set>
 accessor	%Global%	navigator	navigator.<get>
+accessor	%Global%	performance	performance.<get>	performance.<set>
 accessor	%Global%	sessionStorage	sessionStorage.<get>	sessionStorage.<set>
 accessor	%IteratorPrototype%	constructor	%IteratorPrototype%.constructor.<get>	%IteratorPrototype%.constructor.<set>
 accessor	%ReadableStatePrototype%	autoDestroy	%ReadableStatePrototype%.autoDestroy.<get>	%ReadableStatePrototype%.autoDestroy.<set>
@@ -4469,7 +4470,12 @@ native	node:crypto.Certificate	valueOf	Object.prototype.valueOf
 native	node:crypto.Cipheriv.prototype	constructor	node:crypto.Cipheriv
 native	node:crypto.Decipheriv.prototype	constructor	node:crypto.Decipheriv
 native	node:crypto.Hash.prototype	constructor	node:crypto.Hash.prototype.constructor
+native	node:crypto.Hash.prototype	copy	node:crypto.Hash.prototype.copy
+native	node:crypto.Hash.prototype	digest	node:crypto.Hash.prototype.digest
+native	node:crypto.Hash.prototype	update	node:crypto.Hash.prototype.update
 native	node:crypto.Hmac.prototype	constructor	node:crypto.Hmac.prototype.constructor
+native	node:crypto.Hmac.prototype	digest	node:crypto.Hmac.prototype.digest
+native	node:crypto.Hmac.prototype	update	node:crypto.Hmac.prototype.update
 native	node:crypto.KeyObject.prototype	constructor	node:crypto.KeyObject
 native	node:crypto.Sign.prototype	constructor	node:crypto.Sign
 native	node:crypto.Verify.prototype	constructor	node:crypto.Verify
@@ -10500,12 +10506,15 @@ native	process.stdin	constructor	Object
 native	process.stdin	destroy	process.stdin.destroy
 native	process.stdin	emit	process.stdin.emit
 native	process.stdin	hasOwnProperty	Object.prototype.hasOwnProperty
+native	process.stdin	isPaused	process.stdin.isPaused
 native	process.stdin	isPrototypeOf	Object.prototype.isPrototypeOf
 native	process.stdin	listeners	process.stdin.listeners
 native	process.stdin	off	process.stdin.off
 native	process.stdin	on	process.stdin.on
 native	process.stdin	once	process.stdin.once
 native	process.stdin	pause	process.stdin.pause
+native	process.stdin	prependListener	process.stdin.prependListener
+native	process.stdin	prependOnceListener	process.stdin.prependOnceListener
 native	process.stdin	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	process.stdin	read	process.stdin.read
 native	process.stdin	ref	process.stdin.ref
