@@ -95,6 +95,48 @@ pub(super) fn is_pipeline_stream(value: f64) -> bool {
         || is_fs_write_stream(value)
 }
 
+/// A non-source pipeline stage node's `Duplex.from` rejects with
+/// `ERR_INVALID_ARG_TYPE`: a non-string primitive, or an object with none of
+/// the stream, iterator, promise, web-stream or `{ readable, writable }`
+/// surface (a crypto `Hash` used where a stream belongs, say).
+pub(super) fn is_invalid_pipeline_stage(value: f64) -> bool {
+    let jsval = JSValue::from_bits(value.to_bits());
+    if jsval.is_any_string() || is_callable_value(value) || is_array_like_value(value) {
+        return false;
+    }
+    if object_ptr_from_value(value).is_none() {
+        return jsval.is_undefined()
+            || jsval.is_null()
+            || jsval.is_bool()
+            || jsval.is_number()
+            || jsval.is_bigint();
+    }
+    if is_pipeline_stream(value) {
+        return false;
+    }
+    const SURFACE: [&[u8]; 9] = [
+        b"pipe",
+        b"on",
+        b"write",
+        b"next",
+        b"then",
+        b"getReader",
+        b"getWriter",
+        b"readable",
+        b"writable",
+    ];
+    // Each key string allocates and can move the stage: read it from a root.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stage = scope.root_nanbox_f64(value);
+    !SURFACE.iter().any(|name| {
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        object_ptr_from_value(stage.get_nanbox_f64()).is_some_and(|obj| {
+            let found = crate::object::js_object_get_field_by_name_f64(obj, key);
+            !JSValue::from_bits(found.to_bits()).is_undefined()
+        })
+    })
+}
+
 /// `fs.createWriteStream` objects are their own object type (own `write`, `end`
 /// and `on` methods over the fs stream registry) and carry none of the hidden
 /// classic-stream flags, so the flag checks alone cannot tell one from an
