@@ -21,6 +21,8 @@ fn image_layouts() -> Vec<(&'static str, Option<&'static str>, *const ObjectHead
         ("MAP_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("Map")),
         ("SET_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("Set")),
         ("REGEXP_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("RegExp")),
+        ("TEXT_DECODER_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("TextDecoder")),
+        ("EVENT_TARGET_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("EventTarget")),
     ]
 }
 
@@ -433,6 +435,16 @@ fn family_fill_rows() -> Vec<(&'static str, &'static [FillRow])> {
             ("toString", false, b'm', "toString"), ("match", true, b'm', "[Symbol.match]"),
             ("search", true, b'm', "[Symbol.search]"), ("matchAll", true, b'm', "[Symbol.matchAll]"),
             ("split", true, b'm', "[Symbol.split]"), ("replace", true, b'm', "[Symbol.replace]"),
+        ]),
+        ("TextDecoder", &[
+            ("constructor", false, b'm', "TextDecoder"), ("decode", false, b'w', "decode"),
+            ("encoding", false, b'G', "get encoding"), ("fatal", false, b'G', "get fatal"),
+            ("ignoreBOM", false, b'G', "get ignoreBOM"), ("toStringTag", true, b't', "TextDecoder"),
+        ]),
+        ("EventTarget", &[
+            ("constructor", false, b'm', "EventTarget"), ("addEventListener", false, b'w', "addEventListener"),
+            ("removeEventListener", false, b'w', "removeEventListener"),
+            ("dispatchEvent", false, b'w', "dispatchEvent"), ("toStringTag", true, b't', "EventTarget"),
         ]),
         // FAMILY_ROWS
     ]

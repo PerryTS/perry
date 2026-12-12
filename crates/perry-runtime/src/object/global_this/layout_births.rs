@@ -47,6 +47,24 @@ pub(super) fn declared_layout_prototype(name: &str) -> Option<*mut ObjectHeader>
                 0,
             ); realm { RegExp.prototype, members = { constructor; flags = accessor(get = "RegExp.prototype.flags.<get>"); source = accessor(get = "RegExp.prototype.source.<get>"); global = accessor(get = "RegExp.prototype.global.<get>"); ignoreCase = accessor(get = "RegExp.prototype.ignoreCase.<get>"); multiline = accessor(get = "RegExp.prototype.multiline.<get>"); dotAll = accessor(get = "RegExp.prototype.dotAll.<get>"); sticky = accessor(get = "RegExp.prototype.sticky.<get>"); unicode = accessor(get = "RegExp.prototype.unicode.<get>"); unicodeSets = accessor(get = "RegExp.prototype.unicodeSets.<get>"); hasIndices = accessor(get = "RegExp.prototype.hasIndices.<get>"); exec; test; compile; toString; [Symbol.match]; [Symbol.search]; [Symbol.matchAll]; [Symbol.split]; [Symbol.replace]; }; } }
         }
+    } else if name == "TextDecoder" {
+        // CHAINIMG: born on `runtime_layouts::TEXT_DECODER_PROTOTYPE`; its population fills its slots (R-DECL-FILL).
+        // SAFETY: a registered runtime descriptor with the default prototype.
+        unsafe {
+            crate::realm_decl! { birth crate::object::layout_desc::alloc_layout_prototype(
+                crate::object::runtime_layouts::TEXT_DECODER_PROTOTYPE::desc(),
+                0,
+            ); realm { TextDecoder.prototype, members = { constructor; decode, attrs = writable | enumerable | configurable; encoding = accessor(get = "TextDecoder.prototype.encoding.<get>"), attrs = enumerable | configurable; fatal = accessor(get = "TextDecoder.prototype.fatal.<get>"), attrs = enumerable | configurable; ignoreBOM = accessor(get = "TextDecoder.prototype.ignoreBOM.<get>"), attrs = enumerable | configurable; [Symbol.toStringTag] = "TextDecoder"; }; } }
+        }
+    } else if name == "EventTarget" {
+        // CHAINIMG: born on `runtime_layouts::EVENT_TARGET_PROTOTYPE`; its population fills its slots (R-DECL-FILL).
+        // SAFETY: a registered runtime descriptor with the default prototype.
+        unsafe {
+            crate::realm_decl! { birth crate::object::layout_desc::alloc_layout_prototype(
+                crate::object::runtime_layouts::EVENT_TARGET_PROTOTYPE::desc(),
+                0,
+            ); realm { EventTarget.prototype, members = { constructor; addEventListener, attrs = writable | enumerable | configurable; removeEventListener, attrs = writable | enumerable | configurable; dispatchEvent, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "EventTarget"; }; } }
+        }
     } else {
         return None;
     };

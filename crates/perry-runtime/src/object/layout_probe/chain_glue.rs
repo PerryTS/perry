@@ -230,6 +230,8 @@ pub(crate) fn image_of_word(word: u32) -> Option<&'static cd::ChainImage> {
         w if w == rl::MAP_PROTOTYPE::WORD => Some(&img::MAP_PROTOTYPE),
         w if w == rl::SET_PROTOTYPE::WORD => Some(&img::SET_PROTOTYPE),
         w if w == rl::REGEXP_PROTOTYPE::WORD => Some(&img::REGEXP_PROTOTYPE),
+        w if w == rl::TEXT_DECODER_PROTOTYPE::WORD => Some(&img::TEXT_DECODER_PROTOTYPE),
+        w if w == rl::EVENT_TARGET_PROTOTYPE::WORD => Some(&img::EVENT_TARGET_PROTOTYPE),
         _ => None,
     }
 }

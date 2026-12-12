@@ -370,6 +370,8 @@ pub(crate) unsafe fn on_declared_prototype_layout(obj: *const crate::object::Obj
         MAP_PROTOTYPE::WORD,
         SET_PROTOTYPE::WORD,
         REGEXP_PROTOTYPE::WORD,
+        TEXT_DECODER_PROTOTYPE::WORD,
+        EVENT_TARGET_PROTOTYPE::WORD,
     ]
     .contains(&id)
 }
@@ -380,6 +382,8 @@ pub(crate) unsafe fn on_declared_prototype_layout(obj: *const crate::object::Obj
 #[inline]
 pub(crate) fn declared_fill_layout(id: u32) -> bool {
     id == MAP_PROTOTYPE::WORD || id == SET_PROTOTYPE::WORD || id == REGEXP_PROTOTYPE::WORD
+        || id == TEXT_DECODER_PROTOTYPE::WORD
+        || id == EVENT_TARGET_PROTOTYPE::WORD
 }
 
 /// The fill of `obj` when it is a prototype newborn on a layout the runtime
@@ -398,9 +402,29 @@ pub(crate) unsafe fn decl_fill_of(
         w if w == MAP_PROTOTYPE::WORD => MAP_PROTOTYPE::desc(),
         w if w == SET_PROTOTYPE::WORD => SET_PROTOTYPE::desc(),
         w if w == REGEXP_PROTOTYPE::WORD => REGEXP_PROTOTYPE::desc(),
+        w if w == TEXT_DECODER_PROTOTYPE::WORD => TEXT_DECODER_PROTOTYPE::desc(),
+        w if w == EVENT_TARGET_PROTOTYPE::WORD => EVENT_TARGET_PROTOTYPE::desc(),
         _ => return None,
     };
     Some(crate::object::layout_desc::DeclFill::of(obj, desc, word))
+}
+
+/// The fill position of `@@toStringTag` in `obj`'s declared layout, when the
+/// layout is filled and declares one: the WebIDL tag installer fills it.
+///
+/// # Safety
+/// `obj` is null or a live `ObjectHeader`.
+pub(crate) unsafe fn decl_fill_tag_position(obj: *const crate::object::ObjectHeader) -> Option<u32> {
+    if obj.is_null() {
+        return None;
+    }
+    match (*obj).parent_class_id {
+        w if w == MAP_PROTOTYPE::WORD => Some(map_proto_pos::TO_STRING_TAG),
+        w if w == SET_PROTOTYPE::WORD => Some(set_proto_pos::TO_STRING_TAG),
+        w if w == TEXT_DECODER_PROTOTYPE::WORD => Some(text_decoder_proto_pos::TO_STRING_TAG),
+        w if w == EVENT_TARGET_PROTOTYPE::WORD => Some(event_target_proto_pos::TO_STRING_TAG),
+        _ => None,
+    }
 }
 
 /// `constructor`'s position in every filled layout: its first key.

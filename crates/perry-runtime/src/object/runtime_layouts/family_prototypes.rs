@@ -198,6 +198,67 @@ pub(crate) mod regexp_proto_pos {
 }
 const _: () = assert!(regexp_proto_pos::CONSTRUCTOR == DECL_FILL_CONSTRUCTOR);
 
+/// A WebIDL operation: writable, enumerable, configurable.
+const WEB_METHOD: u8 = 0;
+/// A WebIDL read-only attribute: a getter-only accessor, enumerable,
+/// configurable.
+const WEB_GETTER: u8 = crate::object::key_attrs::ENTRY_ACCESSOR | crate::object::key_attrs::ENTRY_HAS_GET;
+/// A builtin data property: writable, not enumerable, configurable.
+const BUILTIN_DATA: u8 = crate::object::key_attrs::ENTRY_NON_ENUMERABLE;
+
+/// The keys `%TextDecoder.prototype%`, `%EventTarget.prototype%` and
+/// `%Error.prototype%` add.
+mod web_prototype_atoms {
+    use super::*;
+    runtime_atom!(TD_ATOM_DECODE, "decode", "6465636f6465");
+    runtime_atom!(reuse TD_ATOM_ENCODING, "encoding", "656e636f64696e67");
+    runtime_atom!(TD_ATOM_FATAL, "fatal", "666174616c");
+    runtime_atom!(TD_ATOM_IGNORE_BOM, "ignoreBOM", "69676e6f7265424f4d");
+    runtime_atom!(ET_ATOM_ADD_EVENT_LISTENER, "addEventListener", "6164644576656e744c697374656e6572");
+    runtime_atom!(ET_ATOM_REMOVE_EVENT_LISTENER, "removeEventListener", "72656d6f76654576656e744c697374656e6572");
+    runtime_atom!(ET_ATOM_DISPATCH_EVENT, "dispatchEvent", "64697370617463684576656e74");
+    runtime_atom!(reuse ER_ATOM_MESSAGE, "message", "6d657373616765");
+}
+use web_prototype_atoms::*;
+
+// `%TextDecoder.prototype%` (WHATWG Encoding §5.2), in the realm's own-key order.
+runtime_layout!(TEXT_DECODER_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0016, 0,
+    crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
+    BP_ATOM_CONSTRUCTOR => BUILTIN_METHOD,
+    TD_ATOM_DECODE => WEB_METHOD,
+    TD_ATOM_ENCODING => WEB_GETTER,
+    TD_ATOM_FATAL => WEB_GETTER,
+    TD_ATOM_IGNORE_BOM => WEB_GETTER,
+    ATOM_SYMBOL_TO_STRING_TAG => BUILTIN_READ_ONLY,
+], realm = ["TextDecoder.prototype"]);
+
+// `%EventTarget.prototype%` (WHATWG DOM §2.7), in the realm's own-key order.
+runtime_layout!(EVENT_TARGET_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0017, 0,
+    crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
+    BP_ATOM_CONSTRUCTOR => BUILTIN_METHOD,
+    ET_ATOM_ADD_EVENT_LISTENER => WEB_METHOD,
+    ET_ATOM_REMOVE_EVENT_LISTENER => WEB_METHOD,
+    ET_ATOM_DISPATCH_EVENT => WEB_METHOD,
+    ATOM_SYMBOL_TO_STRING_TAG => BUILTIN_READ_ONLY,
+], realm = ["EventTarget.prototype"]);
+
+/// R-DECL-FILL: the key positions of [`TEXT_DECODER_PROTOTYPE`].
+pub(crate) mod text_decoder_proto_pos {
+    pub(crate) const DECODE: u32 = 1;
+    pub(crate) const ENCODING: u32 = 2;
+    pub(crate) const FATAL: u32 = 3;
+    pub(crate) const IGNORE_BOM: u32 = 4;
+    pub(crate) const TO_STRING_TAG: u32 = 5;
+}
+
+/// R-DECL-FILL: the key positions of [`EVENT_TARGET_PROTOTYPE`]: its three
+/// operations take `ADD_EVENT_LISTENER..+3` in the installer's order.
+pub(crate) mod event_target_proto_pos {
+    pub(crate) const ADD_EVENT_LISTENER: u32 = 1;
+    pub(crate) const TO_STRING_TAG: u32 = 4;
+}
+
+
 #[cfg(test)]
 mod family_fill_positions {
     use super::*;
@@ -241,6 +302,23 @@ mod family_fill_positions {
             (rp::MATCH + 2, &ATOM_SYMBOL_MATCH_ALL),
             (rp::MATCH + 3, &ATOM_SYMBOL_SPLIT),
             (rp::MATCH + 4, &ATOM_SYMBOL_REPLACE),
+        ]);
+        use text_decoder_proto_pos as tp;
+        check("TextDecoder.prototype", TEXT_DECODER_PROTOTYPE::desc(), &[
+            (DECL_FILL_CONSTRUCTOR, &BP_ATOM_CONSTRUCTOR),
+            (tp::DECODE, &TD_ATOM_DECODE),
+            (tp::ENCODING, &TD_ATOM_ENCODING),
+            (tp::FATAL, &TD_ATOM_FATAL),
+            (tp::IGNORE_BOM, &TD_ATOM_IGNORE_BOM),
+            (tp::TO_STRING_TAG, &ATOM_SYMBOL_TO_STRING_TAG),
+        ]);
+        use event_target_proto_pos as ep;
+        check("EventTarget.prototype", EVENT_TARGET_PROTOTYPE::desc(), &[
+            (DECL_FILL_CONSTRUCTOR, &BP_ATOM_CONSTRUCTOR),
+            (ep::ADD_EVENT_LISTENER, &ET_ATOM_ADD_EVENT_LISTENER),
+            (ep::ADD_EVENT_LISTENER + 1, &ET_ATOM_REMOVE_EVENT_LISTENER),
+            (ep::ADD_EVENT_LISTENER + 2, &ET_ATOM_DISPATCH_EVENT),
+            (ep::TO_STRING_TAG, &ATOM_SYMBOL_TO_STRING_TAG),
         ]);
     }
 }
