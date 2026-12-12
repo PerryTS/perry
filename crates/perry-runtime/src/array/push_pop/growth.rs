@@ -64,21 +64,23 @@ pub(in crate::array) enum GrowthStubSource {
     /// stub is retained until unreachable and its target must not be a
     /// copying-nursery cell when the source is old.
     Collected,
-    /// A realm image cell: immortal, never moves, its forwarding word is a
-    /// root of every collection (`gc::image_cells::install_image_forwarding`).
+    /// A CTEVAL program cell (`program_image`): immortal, never moves, its
+    /// forwarding word is a root of every collection
+    /// (`gc::image_cells::install_image_forwarding`). A realm cell is static
+    /// and never grows, so it is not one.
     Image,
     /// Anything else: an external host heap's cell (the host transfers the
     /// identity) or an allocation no growth may retire. A tracked malloc
     /// Array does not exist: Arrays are born on arena pages (young, old,
-    /// young large) or in the image; only the external host allocates them
-    /// elsewhere.
+    /// young large) or in the program image; only the external host allocates
+    /// them elsewhere. A realm Array that would grow lands here too.
     Foreign,
 }
 
 /// Classify a growth source by its address (see [`GrowthStubSource`]).
 #[inline]
 pub(in crate::array) fn growth_stub_source(user_addr: usize) -> GrowthStubSource {
-    if crate::value::addr_class::realm::is_image_object(user_addr) {
+    if crate::value::addr_class::program_image::contains(user_addr) {
         GrowthStubSource::Image
     } else if crate::arena::classify_heap_space_in_range(user_addr).is_some() {
         // The page proof `try_read_tracked_gc_header` admits arena storage by.

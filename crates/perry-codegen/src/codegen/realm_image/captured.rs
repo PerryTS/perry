@@ -6,11 +6,13 @@
 //! (`IMAGE_CELL_FLAGS`: marked and pinned) in place of the allocator's. Its
 //! traced words are link-time constants through [`slot_init`], so they follow
 //! the same per-target rules as every other image cell (relocation, split
-//! halves, startup tagging), and it lives in the `perry_realm` section, so the
-//! collector treats it as every realm image cell (`gc/image_cells.rs`): never
-//! moved or swept, a later heap store into it remembered.
+//! halves, startup tagging). It lives in the `perry_program` section, not in
+//! `perry_realm`: the realm holds static cells shared by every agent, while a
+//! program cell is the primary agent's module value, written and grown after
+//! the image. The collector treats both as image cells (`gc/image_cells.rs`):
+//! never moved or swept, a later heap store into it remembered.
 
-use super::{section, slot_init, Slot, TagFixup, GC_HEADER_SIZE, IMAGE_CELL_FLAGS};
+use super::{program_section, slot_init, Slot, TagFixup, GC_HEADER_SIZE, IMAGE_CELL_FLAGS};
 use crate::module::LlModule;
 
 pub(crate) struct CapturedCell<'a> {
@@ -94,7 +96,7 @@ pub(crate) fn emit_captured_cell(
         "@{name} = {linkage}global <{{ {} }}> <{{ {} }}>, section \"{}\", align 8{associated}",
         types.join(", "),
         inits.join(", "),
-        section(&triple)
+        program_section(&triple)
     ));
     fixups
 }

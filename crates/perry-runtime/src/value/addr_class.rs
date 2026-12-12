@@ -594,7 +594,9 @@ unsafe fn tracked_gc_header_admitting(
             // attribution source: executable string literals, and the cells
             // of the realm image (a static seed's key list, an image object),
             // which no host heap owns.
-            None => image::header(addr).or_else(|| realm::header(addr))?,
+            None => image::header(addr)
+                .or_else(|| realm::header(addr))
+                .or_else(|| program_image::header(addr))?,
         };
         return admit((*header.as_ptr()).obj_type).then_some(header);
     }
@@ -606,8 +608,11 @@ unsafe fn tracked_gc_header_admitting(
         crate::gc::gc_malloc_header_is_tracked,
     ) else {
         // Outside every allocator: an immutable image string, or a cell of the
-        // realm image (WRT): both are immortal and admitted by their sections.
-        let header = image::header(addr).or_else(|| realm::header(addr))?;
+        // realm image (WRT), or a CTEVAL program cell: all immortal and
+        // admitted by their sections.
+        let header = image::header(addr)
+            .or_else(|| realm::header(addr))
+            .or_else(|| program_image::header(addr))?;
         return admit((*header.as_ptr()).obj_type).then_some(header);
     };
     if header_addr % std::mem::align_of::<GcHeader>() != 0 {
@@ -960,6 +965,9 @@ pub(crate) fn is_static_string_address(addr: usize) -> bool {
 
 #[path = "addr_class/realm.rs"]
 pub(crate) mod realm;
+
+#[path = "addr_class/program_image.rs"]
+pub(crate) mod program_image;
 
 /// Validate the string layout after the canonical ownership/type admission.
 /// The empty singleton has no GC header and is admitted by exact identity.
