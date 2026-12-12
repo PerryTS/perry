@@ -4016,18 +4016,12 @@ let currentException = NO_EXCEPTION;
 // ===== Perry UI Runtime (DOM-based, for --target wasm) =====
 // Ported from perry-codegen-js/web_runtime.js — maps perry/ui widgets to DOM elements.
 
-const uiHandles = new Map();   // handle_id -> DOM element or state object
+// @dom handles
 const uiStates = new Map();    // handle_id -> { _value, subscribers[] }
-let uiNextHandle = 1;
+// @dom next-handle
 const perryImageCache = new Map();
 
-function uiAlloc(el) {
-  const h = uiNextHandle++;
-  uiHandles.set(h, el);
-  return h;
-}
-function uiGet(h) { return uiHandles.get(h); }
-
+// @dom allocation
 function __invokeWasmCallback(fn, ...bigintArgs) {
   return __invokeConstructor(fn, 0, ...bigintArgs);
 }
@@ -4068,34 +4062,7 @@ function callWasmClosure(closureVal, ...extraArgs) {
   return u64ToF64(TAG_UNDEFINED);
 }
 
-// CSS Reset for UI
-(function() {
-  const s = document.createElement("style");
-  s.textContent = `
-*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { width: 100vw; height: 100vh; overflow: hidden;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-#perry-root { display: flex; flex-direction: column; width: 100%; flex: 1 1 0%; min-height: 0; overflow: hidden; }
-button { cursor: pointer; padding: 6px 16px; border: 1px solid #ccc; border-radius: 6px; background: transparent; font: inherit; color: inherit; }
-button:hover { opacity: 0.85; }
-button:active { opacity: 0.7; }
-input[type="text"], input[type="tel"], input[type="email"], input[type="number"], input[type="url"], input[type="search"], input[type="password"], select, textarea { padding: 6px 10px; border: 1px solid #ccc; border-radius: 6px; font: inherit; }
-input[type="range"] { width: 100%; }
-hr { border: none; border-top: 1px solid #ddd; margin: 4px 0; }
-fieldset { border: 1px solid #ddd; border-radius: 8px; padding: 12px; }
-legend { font-weight: 600; padding: 0 6px; }
-details::details-content { display: flex; flex-direction: column; gap: inherit; }
-progress { width: 100%; }
-  `;
-  document.head.appendChild(s);
-})();
-
-function uiGetRoot() {
-  let r = document.getElementById("perry-root");
-  if (!r) { r = document.createElement("div"); r.id = "perry-root"; document.body.appendChild(r); }
-  return r;
-}
-
+// @dom root
 // State system
 function uiStateCreate(initial) {
   const h = uiNextHandle++;
@@ -4150,34 +4117,7 @@ function perry_ui_show_toast(message) {
   drain();
 }
 
-function perry_ui_app_create(titleOrOpts, _width, _height) {
-  let title = "Perry App", bodyH;
-  if (typeof titleOrOpts === "object" && titleOrOpts !== null) {
-    title = titleOrOpts.title || title;
-    bodyH = titleOrOpts.body;
-  } else { title = titleOrOpts || title; }
-  document.title = title;
-  // The browser window is the app's window: `width` and `height` are a native
-  // window's initial size, and the user resizes that window, so the root fills
-  // the viewport instead of drawing a fixed-size box inside it.
-  const root = uiGetRoot();
-  root.style.width = "100%"; root.style.height = "100%";
-  const h = uiAlloc(root);
-  if (bodyH !== undefined) { const bodyEl = uiGet(bodyH); if (bodyEl) root.appendChild(bodyEl); }
-  return h;
-}
-function perry_ui_vstack_create(spacing, children) {
-  const el = document.createElement("div");
-  el.style.display = "flex"; el.style.flexDirection = "column";
-  if (spacing) el.style.gap = spacing + "px";
-  // A stack starts from its content's size, as a native one does; a sibling with a
-  // low hugging priority takes the free space (widgetSetHugging).
-  el.style.flex = "1 1 auto"; el.style.minHeight = "0"; el.style.overflow = "auto";
-  el._perryStack = true;
-  const h = uiAlloc(el);
-  if (Array.isArray(children)) { for (var i = 0; i < children.length; i++) { var c = uiGet(children[i]); if (c) { el.appendChild(c); uiStackItem(el, c); } } }
-  return h;
-}
+// @dom containers
 function perry_ui_hstack_create(spacing, children) {
   const el = document.createElement("div");
   el.style.display = "flex"; el.style.flexDirection = "row"; el.style.alignItems = "center";
@@ -4192,24 +4132,7 @@ function perry_ui_zstack_create() {
   el.style.position = "relative"; el.style.display = "flex"; el.style.flex = "1 1 0%";
   return uiAlloc(el);
 }
-function perry_ui_text_create(text, id) {
-  const el = document.createElement("span");
-  el.textContent = (text !== undefined && text !== null) ? String(text) : "";
-  const h = uiAlloc(el);
-  // Issue #1392 — 2-arg `Text(content, id)` form. The state_desugar pass
-  // emits `count.text()` as `Text("<initial>", "__state_N")`; the id string
-  // is reused as the keyed-state key, so registering the widget here lets
-  // `setText(id, …)` and `__state_set("__state_N", …)` find and re-render it.
-  if (typeof id === "string" && id.length > 0) uiTextRegister(h, id);
-  return h;
-}
-function perry_ui_button_create(label, callback) {
-  const el = document.createElement("button");
-  el.textContent = (typeof label === 'string') ? label : String(label ?? "");
-  el._perryCallback = callback;
-  el.addEventListener("click", () => { if (el._perryCallback !== undefined) callWasmClosure(el._perryCallback); });
-  return uiAlloc(el);
-}
+// @dom controls
 function perry_ui_textfield_create(placeholder, callback) {
   const el = document.createElement("input"); el.type = "text";
   el.placeholder = placeholder || "";
@@ -4446,28 +4369,7 @@ function perry_ui_textarea_set_string(h, text) { const el = uiGet(h); if (el) el
 function perry_ui_textarea_get_string(h) { const el = uiGet(h); return el ? el.value : ""; }
 
 // ---------- Child management ----------
-function perry_ui_widget_add_child(parentH, childH) {
-  const p = uiGet(parentH), c = uiGet(childH);
-  if (p && c) { p.appendChild(c); uiStackItem(p, c); }
-}
-// Sizes `child` along `stack`'s main axis as the stack's distribution says
-// (stackSetDistribution): equal shares for FillEqually, shares by content for
-// FillProportionally. Under Fill, the default, a row gives its free width to a
-// child stack that has no hugging priority of its own, since a native stack view
-// hugs its content at low priority; widgetSetHugging decides for everything else.
-function uiStackItem(stack, child) {
-  if (!stack._perryStack) return;
-  const row = stack.style.flexDirection === "row";
-  const distribution = stack._perryDistribution;
-  if (distribution === 1 || distribution === 2) {
-    child.style.flex = distribution === 1 ? "1 1 0%" : "1 1 auto";
-  } else if (row && child._perryStack && child._perryHugging === undefined) {
-    // Weight 1 on top of its content: a sibling with a low hugging priority of its
-    // own (weight 250 - priority) takes nearly all the free width, as it would natively.
-    child.style.flex = "1 1 auto";
-  } else return;
-  if (row) child.style.minWidth = "0"; else child.style.minHeight = "0";
-}
+// @dom children
 // The widgets added to `el`: a Section's legend or a Disclosure's summary is its title.
 function uiChildren(el) { return Array.from(el.children).filter(c => c !== el._perryTitle); }
 function perry_ui_widget_remove_all_children(h) {
@@ -4882,15 +4784,11 @@ function perry_ui_state_bind_textfield(stateH, widgetH) {
 // mirrors the native runtime (perry-runtime/src/ui_text_registry.rs:
 // js_state_init / js_state_get / js_state_set + perry_arkts_set_text).
 const keyedStates = new Map();    // synth id -> current value
-const uiTextIds = new Map();      // text id  -> [widget handle, ...]
+// @dom text-ids
 const keyedNavstack = new Map();  // synth id -> [{ name, handle }, ...]
 const keyedForeach = new Map();   // synth id -> [{ host, render }, ...]
 
-function uiTextRegister(handle, id) {
-  let list = uiTextIds.get(id);
-  if (!list) { list = []; uiTextIds.set(id, list); }
-  list.push(handle);
-}
+// @dom register-text
 
 function perry_ui_set_text(id, value) {
   const list = uiTextIds.get(id);
@@ -4947,7 +4845,7 @@ function perry_ui_navstack_register_route(id, name, body) {
 }
 
 // ---------- Text/Button/TextField ops ----------
-function perry_ui_text_set_string(h, text) { const el = uiGet(h); if (el) el.textContent = String(text ?? ""); }
+// @dom update-text
 function perry_ui_text_set_selectable(h, selectable) { const el = uiGet(h); if (el) el.style.userSelect = selectable ? "text" : "none"; }
 function perry_ui_text_set_wraps(h) { const el = uiGet(h); if (el) el.style.wordWrap = "break-word"; }
 function perry_ui_text_set_color(h, r, g, b, a) { perry_ui_set_foreground(h, r, g, b, a); }
@@ -5592,11 +5490,7 @@ function perry_ui_window_show(windowH) { const win = uiGet(windowH); if (win) wi
 function perry_ui_window_close(windowH) { const win = uiGet(windowH); if (win) win.style.display = "none"; }
 
 // ---------- App lifecycle ----------
-function perry_ui_app_run() { /* In browser, app is already running */ }
-function perry_ui_app_set_body(appH, rootH) {
-  const app = uiGet(appH), root = uiGet(rootH);
-  if (app && root) { app.innerHTML = ""; app.appendChild(root); }
-}
+// @dom lifecycle
 function perry_ui_app_set_min_size(appH, w, h) { /* no-op in web */ }
 function perry_ui_app_set_max_size(appH, w, h) { /* no-op in web */ }
 function perry_ui_app_on_activate(callback) { document.addEventListener("visibilitychange", () => { if (!document.hidden) callWasmClosure(callback); }); }
