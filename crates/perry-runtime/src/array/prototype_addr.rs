@@ -653,7 +653,11 @@ fn realm_intrinsic_incomplete(
 ) -> usize {
     let mut addr = 0;
     if !crate::object::global_this_is_materialized() {
-        crate::object::realm_core();
+        // A family with its own birth point is born alone; any other first
+        // touch builds the realm.
+        if !crate::object::birth_without_realm_global(identity) {
+            crate::object::realm_core();
+        }
         addr = cell.get();
     }
     if addr == 0 && !crate::object::realm_is_complete() {
