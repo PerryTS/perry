@@ -24,6 +24,14 @@ pub fn enabled() -> bool {
 /// The symbol of the generated runner the entry hands to `js_cteval_enter`.
 pub const RUNNER: &str = "perry_cteval_runner";
 
+/// The attach flag of module `prefix`: every non-entry module of a
+/// `PERRY_CTEVAL` build defines it weak, zero; the image unit defines it one
+/// for an imaged module. A set flag makes the module's init skip its
+/// statements: its globals already hold the image.
+pub fn attach_flag(prefix: &str) -> String {
+    format!("perry_cteval_attach_{prefix}")
+}
+
 /// What one module's codegen recorded.
 #[derive(Clone, Debug, Default)]
 pub struct Unit {

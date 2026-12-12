@@ -1452,6 +1452,7 @@ fn lower_module(
         &module_prefix,
         &cjs_property_exports,
         global_transfer::enabled(thread_agents, opts.program_has_worker),
+        cteval::enabled() && !opts.is_entry_module && !opts.program_has_worker,
     );
     cross_module.module_global_proven_types = module_global_proven_types;
     cross_module.module_global_transfers = module_global_transfers;

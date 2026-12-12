@@ -226,6 +226,20 @@ pub(super) fn compile_module_init(
         &init_name,
         cross_module.app_metadata.module_source_path.as_deref(),
     );
+    // CTEVAL attach (`codegen::cteval`): the module's weak attach flag, which
+    // the image unit sets for an imaged module. The init then runs its
+    // prologue (strings, roots, registrations, namespace) and skips its
+    // statements: the module globals already hold their image values.
+    let cteval_attach = (crate::codegen::cteval::enabled()
+        && !is_entry
+        && !browser_eval
+        && !llmod.program_has_worker
+        && !cross_module.program_has_tla
+        && hir.async_init_function.is_none())
+    .then(|| crate::codegen::cteval::attach_flag(module_prefix));
+    if let Some(flag) = &cteval_attach {
+        llmod.add_weak_global(flag, I8, "0");
+    }
     let ic_base = llmod.ic_counter;
     let buffer_alias_scopes = llmod.buffer_alias_scope_allocator();
     // A browser V2 body returns its script completion value to the host.
@@ -809,12 +823,28 @@ pub(super) fn compile_module_init(
     if self_namespace_populated {
         populate(&mut ctx);
     }
+    let attached = cteval_attach.as_ref().map(|flag| {
+        let set = ctx.block().load(I8, &format!("@{flag}"));
+        let set = ctx.block().icmp_ne(I8, &set, "0");
+        let run = ctx.new_block("cteval.run");
+        let attached = ctx.new_block("cteval.attached");
+        let (run_label, attached_label) = (ctx.block_label(run), ctx.block_label(attached));
+        ctx.block().cond_br(&set, &attached_label, &run_label);
+        ctx.current_block = run;
+        (attached, attached_label)
+    });
     crate::expr::agent_ptr::begin_activation(&mut ctx);
     stmt::lower_top_level_stmts(&mut ctx, &hir.init)
         .with_context(|| format!("lowering init statements of module '{}'", hir.name))?;
     crate::expr::agent_ptr::finish_activation(&mut ctx);
     if hir.async_init_function.is_none() {
         init_static_fields_late(&mut ctx, hir)?;
+    }
+    if let Some((attached, label)) = attached {
+        if !ctx.block().is_terminated() {
+            ctx.block().br(&label);
+        }
+        ctx.current_block = attached;
     }
 
     // Issue #100: populate `@__perry_ns_<module_prefix>` from the
