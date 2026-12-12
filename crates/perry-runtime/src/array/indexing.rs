@@ -286,6 +286,7 @@ crate::entry_contracts::kind_entry! {
     }
 }
 
+crate::cteval!(pure);
 /// Perry-GC leaf half of `.length` (#11522): the plain-array fast lane, or
 /// `-1` for every receiver it cannot serve.
 ///
@@ -328,6 +329,7 @@ pub(crate) fn array_value_length(value: f64) -> Option<f64> {
 #[used(compiler)]
 static KEEP_ARRAY_LENGTH_LEAF: extern "C" fn(*const ArrayHeader) -> i64 = js_array_length_leaf;
 
+crate::cteval!(pure);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_length(arr: *const ArrayHeader) -> u32 {
     // Fast lane: a live plain array on an arena page. The proxy, Set/Map,

@@ -58,6 +58,7 @@ pub(crate) unsafe fn call_getter(
     Some(f64::from_bits(v.bits()))
 }
 
+crate::cteval!(dispatch);
 /// The read of `key` on the POINTER-tagged receiver whose payload is
 /// `obj_handle`, after the probe declined it.
 ///
@@ -133,6 +134,7 @@ pub extern "C-unwind" fn js_object_get_field_slow(
     super::ic_miss::get_field_miss(obj, key)
 }
 
+crate::cteval!(pure);
 /// The complete read of `key` on any receiver value `obj_bits`: the
 /// non-pointer tag ladder, else [`js_object_get_field_slow`]. Outlined sites
 /// call it after their probe declined.
@@ -154,6 +156,7 @@ pub extern "C-unwind" fn js_object_get_field_value(
     js_object_get_field_nonptr(obj_bits, key, site_id)
 }
 
+crate::cteval!(pure);
 /// The read of `key` on a receiver that is not a heap object pointer: a heap
 /// or short string, an INT32 class reference, `null`/`undefined` (which
 /// throw), a small native handle, any other primitive.
@@ -238,6 +241,7 @@ pub(crate) fn get_field_by_name_of_value(receiver: f64, key: *const crate::Strin
     super::js_object_get_field_by_name_f64(bits as usize as *const ObjectHeader, key)
 }
 
+crate::cteval!(dispatch);
 /// The complete keyed read `obj[key]` (a string or symbol key the site does
 /// not name) after the probe declined it. `dynamic` is a site whose key may
 /// be any value (the by-value operation); otherwise a symbol key reads the

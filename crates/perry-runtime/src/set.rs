@@ -985,6 +985,7 @@ unsafe fn ensure_capacity(set: *mut SetHeader) -> bool {
     true
 }
 
+crate::cteval!(pure);
 /// Allocate a new empty set with the given initial capacity
 #[unsafe(no_mangle)]
 pub extern "C" fn js_set_alloc(capacity: u32) -> *mut SetHeader {
@@ -1124,6 +1125,7 @@ crate::entry_contracts::kind_entry! {
     }
 }
 
+crate::cteval!(pure);
 /// Add a value to the set
 /// Returns the set pointer (always the same, stable address)
 #[unsafe(no_mangle)]
@@ -1821,6 +1823,7 @@ pub extern "C" fn js_set_from_array(arr: *const crate::array::ArrayHeader) -> *m
     set_handle.get_raw_mut_ptr::<SetHeader>()
 }
 
+crate::cteval!(pure);
 /// Create a Set from any iterable JS value (for `new Set(iter)`).
 ///
 /// Takes a NaN-boxed value and dispatches by tag:

@@ -82,6 +82,7 @@ fn with_exception_state<R>(f: impl FnOnce(*mut ExceptionState) -> R) -> R {
 // The landing pad's restore.
 // ---------------------------------------------------------------------------
 
+crate::cteval!(pure);
 /// The first call of every landing pad, generated or the trap shim's:
 /// `js_eh_pad_enter(llvm.stacksave(), handle_height)`. Pops, on every managed
 /// stack, the entries pushed by frames the throw abandoned — those whose mark
@@ -110,6 +111,7 @@ pub extern "C" fn js_eh_pad_enter(sp: *const u8, handle_height: u64) {
     with_exception_state(|s| unsafe { (*s).in_pad_enter = false });
 }
 
+crate::cteval!(pure);
 /// The runtime-handle stack's height, read where a generated handler scope is
 /// entered and in the trap shim before its `invoke`; the scope's pads pass it
 /// back to [`js_eh_pad_enter`] (see `marks`). `u64` on
@@ -447,6 +449,7 @@ fn trace_throw(value: f64, kind: ThrowKind) {
     );
 }
 
+crate::cteval!(pure);
 /// Throw an exception with the given value
 ///
 /// `C-unwind` is required for the landingpad transport: when the fast walker
@@ -471,6 +474,7 @@ pub(crate) fn test_throw(value: f64) -> ! {
     js_throw(value)
 }
 
+crate::cteval!(pure);
 /// A `throw` whose handler is a scope of the throwing function itself: the
 /// generated code makes the value pending here, restores the managed stacks
 /// (`js_eh_pad_enter`, as the scope's landing pad does) and branches to the
@@ -589,6 +593,7 @@ pub extern "C" fn js_clear_exception() {
     });
 }
 
+crate::cteval!(pure);
 /// A `catch` clause's entry: take the pending exception and clear it.
 /// Lexical handlers require no registration to pop.
 #[unsafe(no_mangle)]

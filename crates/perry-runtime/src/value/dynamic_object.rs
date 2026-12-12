@@ -195,6 +195,7 @@ pub extern "C" fn js_value_length_f64(value: f64) -> f64 {
     0.0
 }
 
+crate::cteval!(pure);
 /// Read `.length` with ordinary JavaScript property semantics.
 ///
 /// [`js_value_length_f64`] is deliberately numeric: array internals feed its

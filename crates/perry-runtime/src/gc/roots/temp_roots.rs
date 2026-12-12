@@ -120,6 +120,7 @@ index still addresses a live slot. Reported once per process.",
         .emit();
 }
 
+crate::cteval!(pure);
 /// Push `value` and return the index generated code must pass to
 /// `js_gc_temp_root_get` / `js_gc_temp_root_set` / `js_gc_temp_root_truncate`.
 /// The slot belongs to the caller's frame (`caller_frame_mark`): a compiled
@@ -148,6 +149,7 @@ pub(crate) fn temp_root_push_at(value: u64, mark: usize) -> u32 {
     }
 }
 
+crate::cteval!(pure);
 /// Read slot `idx` back. Generated code must use this value, not the register
 /// it pushed: an evacuating cycle rewrites the slot in place.
 #[unsafe(no_mangle)]
@@ -170,6 +172,7 @@ pub extern "C" fn js_gc_temp_root_set(idx: u32, value: u64) {
     }
 }
 
+crate::cteval!(pure);
 /// Drop slot `base` and every slot above it.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_gc_temp_root_truncate(base: u32) {

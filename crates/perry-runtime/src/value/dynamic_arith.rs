@@ -641,6 +641,7 @@ unsafe extern "C" fn dynamic_add_non_plain(a: f64, b: f64) -> f64 {
     a_num + b_num
 }
 
+crate::cteval!(pure);
 /// Dynamic subtract: BigInt - BigInt if either operand is BigInt, else f64 - f64.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_sub(a: f64, b: f64) -> f64 {
@@ -950,6 +951,7 @@ pub unsafe extern "C" fn js_dynamic_bitand(a: f64, b: f64) -> f64 {
     (dyn_to_int32(a) & dyn_to_int32(b)) as f64
 }
 
+crate::cteval!(pure);
 /// Dynamic bitwise OR: BigInt | if either operand is BigInt, else i32 | for numbers.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_bitor(a: f64, b: f64) -> f64 {

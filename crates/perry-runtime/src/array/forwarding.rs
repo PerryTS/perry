@@ -100,6 +100,7 @@ pub(crate) fn clean_owned_arr_ptr(arr: *const ArrayHeader) -> *const ArrayHeader
     }
 }
 
+crate::cteval!(pure);
 /// R-HEAL-HOLDER's resolver: the live head of the Array whose (forwarded)
 /// header `arr` names; null when `arr` is not a tracked `GC_TYPE_ARRAY`.
 /// Generated code calls it on a proven-Array use's forwarded arm, then stores
