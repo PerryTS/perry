@@ -335,16 +335,19 @@ pub const PROGRAM_ATOM_IMAGE_SYMBOL: &str = "perry_program_atom_image";
 /// compile time) makes birth also compute the table from the sections and
 /// compare.
 ///
-/// SEEDLINK S1 (V2): `slots` is the agent's atom slot array as the driver
-/// laid it out (`perry_atom_slots`, writable data): `slot_count` (a power of
-/// two, 0 = none) [`PerryAtomSlotV2`] rows holding the 128 one-character
-/// strings and then the entries, each placed by [`place_atom_slots`]. The
-/// first agent claims it and uses it as its table's storage; every other agent
-/// places the same entries into a table of its own. Its capacity is
-/// [`atom_slot_capacity`] of the atoms birth tables (one-character strings,
-/// entries, and the bound on the runtime archive's atom records the link can
-/// pull): a derived bound, not a tuning constant. A table that outgrows it
-/// moves to the Rust heap like any table that grows.
+/// SEEDLINK S1 (V2): `slots` is the first agent's atom slot array
+/// (`perry_atom_slots`): `slot_count` (a power of two, 0 = none)
+/// [`PerryAtomSlotV2`] rows, zero-initialised storage (`.bss`: no file bytes),
+/// and `slot_of` the slot of each row birth puts there, as
+/// [`atom_slot_indices`] places them: the 128 one-character strings (byte
+/// order), then the entries (entry order). The first agent claims the array,
+/// writes each row at its slot (no hash, no probe) and keeps it as its
+/// table's storage; every other agent places the entries into a table of its
+/// own. Its capacity is [`atom_slot_capacity`] of the distinct atoms birth
+/// tables (one-character strings, entries, and the other atom spellings the
+/// link's objects and runtime archive define): a derived count, not a tuning
+/// constant. A table that outgrows it moves to the Rust heap like any table
+/// that grows.
 #[repr(C)]
 pub struct PerryAtomImageV2 {
     pub count: u32,
@@ -352,6 +355,8 @@ pub struct PerryAtomImageV2 {
     pub verify: u32,
     pub slot_count: u32,
     pub slots: *mut PerryAtomSlotV2,
+    /// `128 + count` slot indices when `slots` is non-null.
+    pub slot_of: *const u32,
     pub entries: [PerryAtomImageEntryV1; 0],
 }
 
@@ -387,24 +392,27 @@ pub fn atom_slot_capacity(atoms: usize) -> usize {
     atoms.saturating_mul(2).next_power_of_two().max(256)
 }
 
-/// `rows` (hash, item) placed in order into `capacity` (a power of two) slots,
-/// each at its [`atom_home`] or the first empty slot after it, as the
-/// runtime's table places a new atom. The rows' spellings are distinct.
-pub fn place_atom_slots<T>(
-    rows: impl IntoIterator<Item = (u64, T)>,
+/// The slot of each of `hashes` placed in order into `capacity` (a power of
+/// two, at most 2^32) slots, each at its [`atom_home`] or the first empty slot
+/// after it, as the runtime's table places a new atom. The rows' spellings are
+/// distinct and fewer than `capacity`.
+pub fn atom_slot_indices(
+    hashes: impl IntoIterator<Item = u64>,
     capacity: usize,
-) -> alloc::vec::Vec<Option<(u64, T)>> {
-    assert!(capacity.is_power_of_two());
+) -> alloc::vec::Vec<u32> {
+    assert!(capacity.is_power_of_two() && capacity as u64 <= 1 << 32);
     let mask = capacity - 1;
-    let mut slots: alloc::vec::Vec<Option<(u64, T)>> = (0..capacity).map(|_| None).collect();
-    for (hash, item) in rows {
+    let mut filled = alloc::vec![false; capacity];
+    let mut indices = alloc::vec::Vec::new();
+    for hash in hashes {
         let mut i = atom_home(hash, mask);
-        while slots[i].is_some() {
+        while filled[i] {
             i = (i + 1) & mask;
         }
-        slots[i] = Some((hash, item));
+        filled[i] = true;
+        indices.push(i as u32);
     }
-    slots
+    indices
 }
 
 #[repr(C)]
@@ -426,6 +434,7 @@ impl PerryAtomImageV2 {
         verify: 0,
         slot_count: 0,
         slots: core::ptr::null_mut(),
+        slot_of: core::ptr::null(),
         entries: [],
     };
 
