@@ -369,6 +369,7 @@ pub(crate) unsafe fn on_declared_prototype_layout(obj: *const crate::object::Obj
         ARRAY_PROTOTYPE_NAMED::WORD,
         MAP_PROTOTYPE::WORD,
         SET_PROTOTYPE::WORD,
+        REGEXP_PROTOTYPE::WORD,
     ]
     .contains(&id)
 }
@@ -378,7 +379,7 @@ pub(crate) unsafe fn on_declared_prototype_layout(obj: *const crate::object::Obj
 /// the last fill, not at birth. A compare against the fixed words.
 #[inline]
 pub(crate) fn declared_fill_layout(id: u32) -> bool {
-    id == MAP_PROTOTYPE::WORD || id == SET_PROTOTYPE::WORD
+    id == MAP_PROTOTYPE::WORD || id == SET_PROTOTYPE::WORD || id == REGEXP_PROTOTYPE::WORD
 }
 
 /// The fill of `obj` when it is a prototype newborn on a layout the runtime
@@ -396,6 +397,7 @@ pub(crate) unsafe fn decl_fill_of(
     let desc = match word {
         w if w == MAP_PROTOTYPE::WORD => MAP_PROTOTYPE::desc(),
         w if w == SET_PROTOTYPE::WORD => SET_PROTOTYPE::desc(),
+        w if w == REGEXP_PROTOTYPE::WORD => REGEXP_PROTOTYPE::desc(),
         _ => return None,
     };
     Some(crate::object::layout_desc::DeclFill::of(obj, desc, word))

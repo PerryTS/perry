@@ -229,6 +229,7 @@ pub(crate) fn image_of_word(word: u32) -> Option<&'static cd::ChainImage> {
         w if w == rl::ARRAY_PROTOTYPE_NAMED::WORD => Some(&img::ARRAY_PROTOTYPE_NAMED),
         w if w == rl::MAP_PROTOTYPE::WORD => Some(&img::MAP_PROTOTYPE),
         w if w == rl::SET_PROTOTYPE::WORD => Some(&img::SET_PROTOTYPE),
+        w if w == rl::REGEXP_PROTOTYPE::WORD => Some(&img::REGEXP_PROTOTYPE),
         _ => None,
     }
 }
