@@ -300,7 +300,10 @@ pub(super) fn prepare_from_raw(
     } else {
         Vec::new()
     };
-    let class_family_syntax = Some(super::super::cjs_wrap::family_syntax::analyze(&raw_source));
+    let class_family_syntax = Some(super::super::cjs_wrap::family_syntax::analyze_path(
+        &raw_source,
+        canonical,
+    ));
     let mut messages = Vec::new();
     let mut computed_require_warnings = Vec::new();
     let mut wrap_dump = None;

@@ -62,8 +62,11 @@ fn analyze(
     messages: &mut Vec<String>,
     computed_require_warnings: Option<&mut Vec<String>>,
 ) -> RequireSites {
-    let Ok(module) = perry_parser::parse_typescript_with_warnings(source, "requires.cjs", messages)
-    else {
+    let Ok(module) = perry_parser::parse_typescript_with_warnings(
+        source,
+        &super::analysis_filename(path, "requires"),
+        messages,
+    ) else {
         return RequireSites {
             deferred: super::extract_requires::function_local_specs(source),
             calls: Vec::new(),
@@ -368,6 +371,21 @@ impl Visit for Requires {
 mod tests {
     use super::deferred_require_specs;
     use swc_ecma_visit::VisitWith;
+
+    #[test]
+    fn typescript_modules_are_analyzed_as_typescript() {
+        let source = "const o = { a: \"x\" } as const;\nconst fs = require(\"fs\");\n";
+        let mut messages = Vec::new();
+        let sites = super::deferred_require_specs_for_path(
+            source,
+            std::path::Path::new("/app/main.ts"),
+            &mut messages,
+            None,
+        );
+        assert!(messages.is_empty(), "{messages:?}");
+        assert_eq!(sites.calls.len(), 1);
+        assert_eq!(sites.calls[0].2, "fs");
+    }
 
     #[test]
     fn literal_only_modules_skip_scoped_diagnostic_analysis() {

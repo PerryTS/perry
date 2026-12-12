@@ -99,5 +99,22 @@ pub(super) use wrap::static_edge_target;
 use wrap::wrap_commonjs_for_target;
 pub(super) use wrap::wrap_commonjs_with_addon_paths;
 
+/// The name an internal analysis parses a module's source under: `<stem>.cjs`
+/// (a CommonJS script), or `<stem>.cts` / `<stem>.tsx` when the module is
+/// TypeScript. Parsed as JavaScript, TypeScript-only syntax that JavaScript
+/// recovers from (`x as const`, `x satisfies T`) prints a spurious
+/// "Parse warning: ... TS1005".
+fn analysis_filename(path: &std::path::Path, stem: &str) -> String {
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    match extension.as_deref() {
+        Some("ts" | "mts" | "cts") => format!("{stem}.cts"),
+        Some("tsx") => format!("{stem}.tsx"),
+        _ => format!("{stem}.cjs"),
+    }
+}
+
 #[cfg(test)]
 mod tests;

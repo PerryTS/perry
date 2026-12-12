@@ -1436,7 +1436,7 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     let end_exports = if is_entry_module || flat_default_class.is_some() {
         None
     } else {
-        super::end_exports::end_exports(source)
+        super::end_exports::end_exports(source, source_path)
     }
     .filter(|e| body_for_iife.get(..e.stmt.1) == source.get(..e.stmt.1));
     let (body_for_iife, end_prelude) = match &end_exports {
