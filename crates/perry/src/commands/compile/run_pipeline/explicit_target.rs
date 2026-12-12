@@ -8,6 +8,7 @@ use anyhow::{bail, Result};
 /// exactly once, here; the dispatch and [`validate_explicit_target`] both read
 /// these lists so backend target coverage cannot drift (#13717).
 pub(super) const WEB_TARGET_NAMES: &[&str] = &["web", "wasm"];
+pub(super) const WEB_RUNTIME: &str = "web-runtime";
 pub(super) const IOS_WIDGET_TARGET_NAMES: &[&str] = &["ios-widget", "ios-widget-simulator"];
 pub(super) const WATCHOS_WIDGET_TARGET_NAMES: &[&str] =
     &["watchos-widget", "watchos-widget-simulator"];
@@ -16,6 +17,7 @@ pub(super) const WEAROS_TILE_TARGET_NAMES: &[&str] = &["wearos-tile"];
 
 const BACKEND_TARGET_NAME_GROUPS: &[&[&str]] = &[
     WEB_TARGET_NAMES,
+    &[WEB_RUNTIME],
     IOS_WIDGET_TARGET_NAMES,
     WATCHOS_WIDGET_TARGET_NAMES,
     ANDROID_WIDGET_TARGET_NAMES,
@@ -102,6 +104,7 @@ mod explicit_target_validation_tests {
     #[test]
     fn dispatch_only_target_names_are_not_rejected() {
         assert!(validate_explicit_target(Some("web")).is_ok());
+        assert!(validate_explicit_target(Some("web-runtime")).is_ok());
         assert!(validate_explicit_target(Some("wearos-tile")).is_ok());
     }
 

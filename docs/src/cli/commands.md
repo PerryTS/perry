@@ -89,7 +89,7 @@ perry main.ts -o app
 
 | Flag | Description |
 |------|-------------|
-| `-o, --output <PATH>` | Output file path |
+| `-o, --output <PATH>` | Output file path, or a directory for [web-runtime](flags.md#experimental-web-runtime) |
 | `--target <TARGET>` | Platform target (see [Compiler Flags](flags.md)) |
 | `--output-type <TYPE>` | `executable` (default) or `dylib` (plugin) |
 | `--print-hir` | Print HIR intermediate representation |
