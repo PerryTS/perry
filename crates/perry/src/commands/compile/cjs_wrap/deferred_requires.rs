@@ -56,29 +56,17 @@ pub(super) struct RequireSites {
     pub(super) destructured_calls: Vec<(usize, usize)>,
 }
 
-/// The name `analyze` parses under: a CommonJS script, in TypeScript syntax
-/// when the module is TypeScript (`x as const` is not JavaScript).
-fn analysis_filename(path: &std::path::Path) -> &'static str {
-    let extension = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase);
-    match extension.as_deref() {
-        Some("ts" | "mts" | "cts") => "requires.cts",
-        Some("tsx") => "requires.tsx",
-        _ => "requires.cjs",
-    }
-}
-
 fn analyze(
     source: &str,
     path: &std::path::Path,
     messages: &mut Vec<String>,
     computed_require_warnings: Option<&mut Vec<String>>,
 ) -> RequireSites {
-    let Ok(module) =
-        perry_parser::parse_typescript_with_warnings(source, analysis_filename(path), messages)
-    else {
+    let Ok(module) = perry_parser::parse_typescript_with_warnings(
+        source,
+        &super::analysis_filename(path, "requires"),
+        messages,
+    ) else {
         return RequireSites {
             deferred: super::extract_requires::function_local_specs(source),
             calls: Vec::new(),

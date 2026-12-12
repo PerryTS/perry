@@ -246,8 +246,20 @@ impl Visit for Scan {
     }
 }
 
+/// [`analyze_path`] for a CommonJS script (the tests' fixtures).
+#[cfg(test)]
 pub(crate) fn analyze(source: &str) -> ClassFamilySyntax {
-    let Ok(module) = perry_parser::parse_typescript(source, "family.cjs") else {
+    analyze_as(source, "family.cjs")
+}
+
+/// The class-family syntax census of the module at `path`, parsed in
+/// TypeScript syntax when the module is TypeScript.
+pub(crate) fn analyze_path(source: &str, path: &std::path::Path) -> ClassFamilySyntax {
+    analyze_as(source, &super::analysis_filename(path, "family"))
+}
+
+fn analyze_as(source: &str, filename: &str) -> ClassFamilySyntax {
+    let Ok(module) = perry_parser::parse_typescript(source, filename) else {
         return ClassFamilySyntax {
             writes: vec![(Some(String::new()), String::new())],
             module_capability_uses: 1,
@@ -387,6 +399,30 @@ pub(crate) fn analyze(source: &str) -> ClassFamilySyntax {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn internal_analyses_parse_a_typescript_module_as_typescript() {
+        // `x as const` is recoverable as JavaScript, with a TS1005 warning
+        // the compile printed for every TypeScript module that used it.
+        let source = "const o = { a: \"x\" } as const;\nmodule.exports = o;\n";
+        let warnings = |path: &str, stem: &str| {
+            let mut w = Vec::new();
+            let name = super::super::analysis_filename(std::path::Path::new(path), stem);
+            perry_parser::parse_typescript_with_warnings(source, &name, &mut w).unwrap();
+            w
+        };
+        for stem in ["family", "end", "requires"] {
+            for path in ["/app/main.ts", "/app/m.MTS", "/app/m.cts", "/app/view.tsx"] {
+                assert!(warnings(path, stem).is_empty(), "{path} {stem}");
+            }
+            assert!(!warnings("/app/main.js", stem).is_empty(), "{stem}");
+        }
+        let syntax = analyze_path(source, std::path::Path::new("/app/main.ts"));
+        assert!(!syntax
+            .writes
+            .iter()
+            .any(|(source, key)| source.as_deref() == Some("") && key.is_empty()));
+    }
 
     #[test]
     fn a_parse_failure_cannot_close_any_program_namespace() {
