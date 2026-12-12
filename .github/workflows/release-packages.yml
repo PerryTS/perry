@@ -1517,13 +1517,18 @@ jobs:
         run: |
           set -euo pipefail
           compiler="target/${{ matrix.target }}/prod/perry"
+          probe_path="$PATH"
           if [[ "$RUNNER_OS" == Windows ]]; then
             compiler="$compiler.exe"
           else
-            # The compiler's built-in lld links: no wasi-sdk, so no wasm-ld.
+            # A host wasm-ld would mask a release built without lld. Wasmtime is
+            # already an absolute path; only the runner and Node need PATH.
             export WASI_SDK_PATH="$RUNNER_TEMP/no-wasi-sdk"
+            probe_path="$(mktemp -d "$RUNNER_TEMP/wasip1-tools.XXXXXX")"
+            ln -s "$(command -v python)" "$probe_path/python"
+            ln -s "$(command -v node)" "$probe_path/node"
           fi
-          python scripts/wasi_release_check.py --compiler "$compiler" --target wasm32-wasip1 \
+          PATH="$probe_path" python scripts/wasi_release_check.py --compiler "$compiler" --target wasm32-wasip1 \
             --bundle wasip1-release/perry-cross-wasm32-wasip1.tar.gz --revision "$EXPECTED_SHA" \
             --output "$RUNNER_TEMP/perry-wasip1-release-validation"
           python scripts/wasi_release.py install --target wasm32-wasip1 --revision "$EXPECTED_SHA" \
