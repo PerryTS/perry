@@ -102,7 +102,7 @@ pub fn run_with_parse_cache(
         #[cfg(not(feature = "target-wasi"))]
         bail!("--target web-runtime requires a Perry build with --features target-wasi");
     }
-    compile_target(args, parse_cache, format, use_color, verbose)
+    compile_target(args, parse_cache, format, use_color, verbose, None)
 }
 
 fn compile_target(
@@ -111,6 +111,7 @@ fn compile_target(
     format: OutputFormat,
     use_color: bool,
     verbose: u8,
+    web_ui: Option<&mut bool>,
 ) -> Result<CompileResult> {
     #[cfg(feature = "target-wasi")]
     let web_runtime = args.target.as_deref() == Some(explicit_target::WEB_RUNTIME);
@@ -934,10 +935,13 @@ fn compile_target(
         verbose,
     )?;
 
+    if let Some(ui) = web_ui {
+        *ui = ctx.needs_ui;
+    }
     link_stage::finish(link_stage::LinkInputs {
         args,
         #[cfg(feature = "target-wasi")]
-        web_loop: web_runtime && !program_is_synchronous,
+        web_loop: web_runtime && (ctx.needs_ui || !program_is_synchronous),
         native_class_receipt,
         build_cache_probe,
         build_cache_stats,

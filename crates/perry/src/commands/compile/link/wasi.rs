@@ -323,6 +323,7 @@ pub(crate) fn archive_library(
 pub(crate) fn link_wasi(
     flavour: Flavour,
     web_loop: bool,
+    web_ui: bool,
     objects: &[PathBuf],
     runtime: &Path,
     output: &Path,
@@ -383,6 +384,24 @@ pub(crate) fn link_wasi(
         keep_symbols,
         HostBindings::for_link(web_loop),
     );
+    // Keep the import list alive until the linker has read it. Other unresolved
+    // symbols, including unsupported UI calls, remain hard link errors.
+    let _dom_imports = if web_ui && flavour == Flavour::P1 {
+        use std::io::Write;
+        let mut file = tempfile::NamedTempFile::new()?;
+        file.write_all(include_bytes!("web_dom_imports.txt"))?;
+        args.push(format!("--allow-undefined-file={}", file.path().display()));
+        for symbol in [
+            "perry_web_callback_invoke",
+            "perry_web_callback_release",
+            "perry_web_dispose",
+        ] {
+            args.push(format!("--export={symbol}"));
+        }
+        Some(file)
+    } else {
+        None
+    };
     if optimizer.is_some() && flavour == Flavour::P2 {
         args.insert(0, "-Wl,--skip-wit-component".to_string());
     }
