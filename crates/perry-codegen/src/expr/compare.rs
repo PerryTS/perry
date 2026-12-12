@@ -1300,6 +1300,29 @@ fn finite_numeric_literal(ctx: &mut FnCtx<'_>, operand: &Expr) -> Result<Option<
 }
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
+    // R-TA-INT-CMP: integer element reads compare as integers.
+    if let Expr::Compare {
+        op, left, right, ..
+    } = expr
+    {
+        if let Some(bit) = super::typed_element::try_lower_int_compare(ctx, *op, left, right, |ctx| {
+            lower_unfused(ctx, expr)
+        })? {
+            let tagged = ctx.block().select(
+                I1,
+                &bit,
+                I64,
+                crate::nanbox::TAG_TRUE_I64,
+                crate::nanbox::TAG_FALSE_I64,
+            );
+            return Ok(ctx.block().bitcast_i64_to_double(&tagged));
+        }
+    }
+    lower_unfused(ctx, expr)
+}
+
+/// The compare lowering without R-TA-INT-CMP (its own slow path).
+pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     match expr {
         Expr::Compare {
             op, left, right, ..

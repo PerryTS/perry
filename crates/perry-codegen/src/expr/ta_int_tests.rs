@@ -162,3 +162,88 @@ fn bitwise_reads_take_the_int_lane() {
 fn bitwise_leaf_without_its_bounds_test_goes_red() {
     sabotaged_run("bitwise_reads_take_the_int_lane", "r1");
 }
+
+const CMP: &str = r#"
+export function cmp(a: any, b: any, i: number): number {
+  if (a[i] !== b[i]) return 1;
+  if (a[i] >= 2147483648) return 2;
+  if (-1 < b[i]) return 3;
+  return 0;
+}
+"#;
+
+/// R2: integer element compares are one `icmp` of the lanes widened to i64,
+/// every read bounds-guarded into the compare's own slow arm; no `fcmp uno`
+/// NaN test on the fused path.
+#[test]
+fn int_element_compares_are_integer_compares() {
+    for (kind, widen) in [(1u8, "zext i8"), (0, "sext i8"), (4, "sext i32"), (5, "zext i32")] {
+        let ir = ir(CMP, kind);
+        let f = body(&ir, "cmp");
+        assert!(
+            guarded_edges(f, "tael.get.load", "tael.icmp.slow") >= 4,
+            "kind {kind}: each fused read needs its bounds-guarded edge:\n{f}"
+        );
+        assert!(f.contains("icmp ne i64"), "kind {kind}: no fused `!==`:\n{f}");
+        assert!(
+            f.contains(", 2147483648\n") && f.contains("icmp sge i64"),
+            "kind {kind}: no fused `>=` against the constant:\n{f}"
+        );
+        assert!(f.contains("icmp slt i64 -1, "), "kind {kind}: no fused `-1 <`:\n{f}");
+        assert!(f.contains(&format!("{widen} ")) && f.contains(" to i64"));
+    }
+    // A float kind keeps the existing lowering.
+    let ir = ir(CMP, 7);
+    assert!(!body(&ir, "cmp").contains("tael.icmp.slow"));
+}
+
+#[test]
+fn int_compare_without_its_bounds_test_goes_red() {
+    sabotaged_run("int_element_compares_are_integer_compares", "r2");
+}
+
+const CMP_VALUES: &str = r#"
+export function vals(a: any, b: any, i: number): number {
+  const lt = a[i] < b[i];
+  const eq = a[i] == 7;
+  let n = 0;
+  if (lt) n += 1;
+  if (eq) n += 2;
+  if (a[i] <= b[i]) n += 4;
+  return n;
+}
+"#;
+
+fn labels(f: &str, block: &str) -> usize {
+    f.lines()
+        .filter(|l| l.starts_with(&format!("{block}.")) && l.trim_end().ends_with(':'))
+        .count()
+}
+
+/// R2's slow arm is the generic compare and never the rule again: every
+/// fused compare (in branch position and in value position) has exactly one
+/// slow arm and one join, and no slow arm branches into another slow arm.
+/// Before the fix the slow arm re-entered the rule for the same compare and
+/// the compiler overflowed its stack here.
+#[test]
+fn int_compare_slow_arm_does_not_reenter_the_rule() {
+    for (src, name, fused) in [(CMP, "cmp", 3usize), (CMP_VALUES, "vals", 3)] {
+        let ir = ir(src, 1);
+        let f = body(&ir, name);
+        assert_eq!(labels(f, "tael.icmp.slow"), fused, "{name}: slow arms:\n{f}");
+        assert_eq!(labels(f, "tael.icmp.done"), fused, "{name}: joins:\n{f}");
+        let mut in_slow = false;
+        for l in f.lines() {
+            if l.starts_with("tael.icmp.slow.") {
+                in_slow = true;
+            } else if l.starts_with("tael.icmp.done.") {
+                in_slow = false;
+            } else if in_slow {
+                assert!(
+                    !l.contains("label %tael.icmp.slow."),
+                    "{name}: a slow arm re-entered the rule:\n{f}"
+                );
+            }
+        }
+    }
+}
