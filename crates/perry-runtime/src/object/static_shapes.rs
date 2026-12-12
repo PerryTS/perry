@@ -667,21 +667,41 @@ fn install_image_seeds(program: &crate::codegen_abi::PerryProgramTableV1) {
             // Birth copies the image's nodes into the agent's trie; the seeds
             // then publish their lists on them. A trie that already holds a
             // list links each seed from its keys instead.
-            let born = {
+            // SEEDLINK S3: then the plain seeds' records are born from
+            // their rows; the other seeds publish as before.
+            let mut born_rows = vec![0u64; seeds.len().div_ceil(64)];
+            let (born, records) = {
                 let _no_gc = crate::gc::GcSuppressScope::new();
-                // SAFETY: the program's seed image's nodes; GC is suppressed.
-                unsafe { super::canonical_keys::birth_seed_nodes(nodes) }
+                // SAFETY: the program's seed image's nodes and rows; GC is
+                // suppressed.
+                unsafe {
+                    let born = super::canonical_keys::birth_seed_nodes(nodes);
+                    let records = if born {
+                        shapes::birth_seed_records(seeds, entries, &mut born_rows)
+                    } else {
+                        0
+                    };
+                    (born, records)
+                }
             };
-            for (seed, entry) in seeds.iter().zip(entries) {
+            for (i, (seed, entry)) in seeds.iter().zip(entries).enumerate() {
+                if born_rows[i / 64] >> (i % 64) & 1 != 0 {
+                    // SAFETY: a born row's request, read for the census.
+                    census_layout_request("seed", seed.request, unsafe {
+                        (*seed.request).layout_word
+                    });
+                    continue;
+                }
                 install_seed(seed, born.then_some(*entry));
             }
             if verify {
                 eprintln!(
-                    "perry-seed-image: seeds verified ({} seeds, {} nodes, born={}, {} plain lists)",
+                    "perry-seed-image: seeds verified ({} seeds, {} nodes, born={}, {} plain lists, records born={})",
                     seeds.len(),
                     nodes.len(),
                     born,
-                    super::canonical_keys::plain_lists_verified()
+                    super::canonical_keys::plain_lists_verified(),
+                    records
                 );
             }
         }
@@ -800,7 +820,7 @@ unsafe fn verify_seed_link(
 
 fn install_seed(
     seed: &crate::codegen_abi::PerryStaticSeedV1,
-    image: Option<crate::codegen_abi::PerrySeedImageEntryV1>,
+    image: Option<crate::codegen_abi::PerrySeedImageEntryV2>,
 ) {
     let count = seed.key_count;
     if count == 0 || seed.packed.is_null() || seed.packed_len == 0 {

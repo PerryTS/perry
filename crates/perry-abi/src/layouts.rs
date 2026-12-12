@@ -45,7 +45,7 @@ pub const LAYOUT_PROBE_INDEX_MASK: u32 = LAYOUT_TAG | LAYOUT_BAND_MASK | LAYOUT_
 /// compiled code names only static words (generation 0), and reads a dynamic
 /// word's row only on 64-bit targets, where the generation is empty and
 /// [`LAYOUT_PROBE_INDEX_MASK`] is `0xb3ff_ffff`.
-pub const LAYOUT_WORD_ABI_VERSION: u32 = 4;
+pub const LAYOUT_WORD_ABI_VERSION: u32 = 5;
 const _: () = assert!(LAYOUT_PROBE_INDEX_MASK == 0xb3ff_ffff || LAYOUT_GEN_BITS != 0);
 pub const LAYOUT_KIND_PLAIN: u32 = 0;
 pub const LAYOUT_KIND_WORD: u32 = 1;
@@ -449,15 +449,21 @@ impl PerryAtomImageV2 {
 /// defines an empty one weakly, the driver's seed unit the program's.
 pub const PROGRAM_SEED_IMAGE_SYMBOL: &str = "perry_program_seed_image";
 
-/// [`PerrySeedImageEntryV1::node`] of a seed without an imaged list, and
+/// [`PerrySeedImageEntryV2::node`] of a seed without an imaged list, and
 /// [`PerryTrieNodeImageV2::parent`] of a node under the trie root.
 pub const SEED_IMAGE_NO_NODE: u32 = u32::MAX;
 
-/// [`PerrySeedImageEntryV1::flags`]: every key of the seed's list is a string
+/// [`PerrySeedImageEntryV2::flags`]: every key of the seed's list is a string
 /// with no attributes whose spelling [`key_spelling_is_plain`] accepts, so
 /// the list's key facts are the plain ones (no symbol, no `call`/`apply`/
 /// `bind`, no element descriptor, enumerable, no index or internal name).
 pub const SEED_KEYS_PLAIN: u32 = 1;
+
+/// [`PerrySeedImageEntryV2::flags`] (SEEDLINK S3): the seed's record is born
+/// from the row (its facts key and colour masks), not interned at birth. Set
+/// only with [`SEED_KEYS_PLAIN`], for a plain literal seed: default
+/// prototype, no ConstFn body, no private key, brand or attribute.
+pub const SEED_RECORD_IMAGED: u32 = 2;
 
 /// Does key enumeration decode a name that starts with `first` (an index or
 /// an internal name can only start with a digit, `_` or `#`)? The runtime's
@@ -498,17 +504,28 @@ pub struct PerrySeedImageV1 {
     pub node_count: u32,
     pub verify: u32,
     pub _pad: u32,
-    pub seeds: *const PerrySeedImageEntryV1,
+    pub seeds: *const PerrySeedImageEntryV2,
     pub nodes: *const PerryTrieNodeImageV2,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct PerrySeedImageEntryV1 {
+pub struct PerrySeedImageEntryV2 {
     /// The image ordinal of the seed's list node, or [`SEED_IMAGE_NO_NODE`].
     pub node: u32,
     pub flags: u32,
+    /// [`SEED_RECORD_IMAGED`]: the record's exact-facts key, folded by the
+    /// driver with [`crate::facts`] (list = node `ordinal + 1`, generation 0,
+    /// no hole, `Ordinary`, default prototype, summary 0, the seed's rep).
+    pub facts: u64,
+    /// [`SEED_RECORD_IMAGED`]: the record's colour masks for the driver's key
+    /// colouring ([`crate::facts::colour_position`]); birth keeps the bits
+    /// the agent seeded on the image atoms.
+    pub colour_mask: [u64; 2],
+    pub colour_store_mask: [u64; 2],
 }
+
+const _: () = assert!(core::mem::size_of::<PerrySeedImageEntryV2>() == 48);
 
 /// SEEDLINK S2: one node of the agent's canonical trie as birth starts it:
 /// the trie's node row minus its bucket link. Image ordinal `i` is node id
@@ -545,7 +562,7 @@ impl PerrySeedImageV1 {
 
     /// # Safety
     /// `self` is a seed image: `seed_count` entries at `seeds`.
-    pub unsafe fn seeds(&self) -> &[PerrySeedImageEntryV1] {
+    pub unsafe fn seeds(&self) -> &[PerrySeedImageEntryV2] {
         if self.seeds.is_null() {
             return &[];
         }

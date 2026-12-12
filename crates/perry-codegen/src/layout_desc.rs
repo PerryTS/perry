@@ -873,6 +873,12 @@ fn module_literals(hir: &HirModule) -> Vec<Vec<String>> {
     out
 }
 
+/// The program's colour `(bit, slot)` of `key` on this thread, as [`atom`]
+/// emits it into the key's atom.
+pub(crate) fn colour_of(key: &str) -> Option<(u32, u32)> {
+    COLOURS.with(|c| c.borrow().get(key).copied())
+}
+
 /// Install the program's key colouring on this thread, which [`atom`] reads:
 /// the static seed unit emits atoms outside any module's codegen.
 pub(crate) fn set_colours(layouts: &ProgramLayouts) {

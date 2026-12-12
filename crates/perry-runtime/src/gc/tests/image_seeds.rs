@@ -511,3 +511,104 @@ fn sabotaged_birth_without_edges_lets_a_walk_mint_a_second_list() {
     ));
     assert!(!walked, "the twin must go red: without edges the walk mints its own list");
 }
+
+/// SEEDLINK S3: the `{value, done}` seed's record born from its image row
+/// (node ordinal 1 = node 2, plain, imaged) after its trie rows. Answers:
+/// the verifier's difference (`None`: the born record is the computed one,
+/// indexed and in its family), and whether an intern of the same facts
+/// returns the born word without minting.
+fn born_seed_record(
+    sabotage: Option<shapes::SeedRecordSabotage>,
+) -> (Option<&'static str>, bool) {
+    use crate::codegen_abi::{
+        PerrySeedImageEntryV2, PerryTrieNodeImageV2, SEED_IMAGE_NO_NODE, SEED_KEYS_PLAIN,
+        SEED_RECORD_IMAGED,
+    };
+    use crate::object::canonical_keys as ck;
+    use perry_abi::facts as f;
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    let list = image_list([0, 1]);
+    let k = keys();
+    let rows = unsafe {
+        [
+            PerryTrieNodeImageV2 {
+                parent: SEED_IMAGE_NO_NODE,
+                len: 1,
+                edge_hash: (*k[0].atom).hash,
+                cell: list as *const u8,
+            },
+            PerryTrieNodeImageV2 {
+                parent: 0,
+                len: 2,
+                edge_hash: (*k[1].atom).hash,
+                cell: list as *const u8,
+            },
+        ]
+    };
+    ck::reset_for_test();
+    let mut seed = Seed::new(0x3a5, b"value\0done\0");
+    let row = seed.row(Some(k), list);
+    let word = seed.word();
+    let entry = PerrySeedImageEntryV2 {
+        node: 1,
+        flags: SEED_KEYS_PLAIN | SEED_RECORD_IMAGED,
+        facts: f::integrity_facts_key(
+            f::facts_finish(f::facts_fold_scalars(f::list_identity(2, 0), 2, 2, 0, 0, 0, 0, 0, 0)),
+            0,
+        ),
+        // A bit this agent did not seed: birth must drop it.
+        colour_mask: [1 << 5, 0],
+        colour_store_mask: [1 << 5, 0],
+    };
+    let birth = || unsafe {
+        let _no_gc = GcSuppressScope::new();
+        assert!(ck::birth_seed_nodes(&rows));
+        let mut born = [0u64];
+        assert_eq!(shapes::birth_seed_records(&[row], &[entry], &mut born), 1);
+        assert_eq!(born[0], 1);
+        shapes::born_seed_record_differs(&row, &entry, word)
+    };
+    let differs = match sabotage {
+        Some(which) => shapes::with_seed_record_sabotage(which, birth),
+        None => birth(),
+    };
+    let keys = unsafe {
+        let _no_gc = GcSuppressScope::new();
+        ck::seed_image_node_keys(&ck::SharedLayout::shape_cache_entry(), 1, list, 2, true)
+    };
+    let interned = shapes::shape_descriptor_ensure(keys.view(), 2, 2).ok() == Some(word);
+    (differs, interned)
+}
+
+#[test]
+fn born_seed_records_are_the_computed_records() {
+    let (differs, interned) = born_seed_record(None);
+    assert_eq!(differs, None, "the born record is the computed one, indexed, in its family");
+    assert!(interned, "an intern of the seed's facts returns the born word");
+}
+
+/// Twin: a record born outside the exact-facts index lets an intern of the
+/// same facts mint a second word.
+#[test]
+fn sabotaged_record_birth_without_the_facts_index_lets_an_intern_mint_a_second_word() {
+    let (differs, interned) = born_seed_record(Some(shapes::SeedRecordSabotage::SkipFactsIndex));
+    assert_eq!(differs, Some("exact-facts index"));
+    assert!(!interned, "the twin must go red: the intern mints its own word");
+}
+
+/// Twin: a row bit the agent did not seed, kept, is a colour the record's
+/// receivers do not hold.
+#[test]
+fn sabotaged_record_birth_keeping_unseeded_colours_differs_from_the_computed_record() {
+    let (differs, _) = born_seed_record(Some(shapes::SeedRecordSabotage::UnmaskedColours));
+    assert_eq!(differs, Some("record fields"), "the twin must go red: the masks differ");
+}
+
+/// Twin: a record indexed under another facts key is not found by its own.
+#[test]
+fn sabotaged_record_birth_under_a_wrong_facts_key_is_caught_by_the_verifier() {
+    let (differs, interned) = born_seed_record(Some(shapes::SeedRecordSabotage::WrongFactsKey));
+    assert_eq!(differs, Some("exact-facts index"), "the twin must go red");
+    assert!(!interned);
+}

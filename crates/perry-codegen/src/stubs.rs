@@ -396,10 +396,70 @@ fn static_shape_seed_ll_impl(
 /// `%PerryStaticSeedV1` (perry-abi): rep, request, packed names, keys, list,
 /// ConstFn entries, packed length, key count, live bound, entry count.
 const SEED_TY: &str = "{ i64, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32 }";
-/// `perry_abi::PerrySeedImageEntryV1`: node ordinal, flags.
-const SEED_ENTRY_TY: &str = "{ i32, i32 }";
+/// `perry_abi::PerrySeedImageEntryV2`: node ordinal, flags, facts key,
+/// colour mask, colour store mask.
+const SEED_ENTRY_TY: &str = "{ i32, i32, i64, [2 x i64], [2 x i64] }";
 /// `perry_abi::PerryTrieNodeImageV2`: parent ordinal, length, edge hash, cell.
 const SEED_NODE_TY: &str = "{ i32, i32, i64, ptr }";
+
+/// SEEDLINK S3: is `shape`'s record born from its image row? A plain
+/// literal: default prototype, no ConstFn body, private key, brand or
+/// attribute, at least one key (the caller checked the keys are plain).
+fn seed_record_imageable(shape: &crate::BirthShape) -> bool {
+    shape.key_count != 0
+        && matches!(shape.proto, crate::BirthProto::Literal)
+        && shape.constfn.is_empty()
+        && shape.private.is_empty()
+        && shape.brands.is_empty()
+        && shape.attrs.is_empty()
+}
+
+/// SEEDLINK S3: an imaged seed's row facts, by the runtime's own rules
+/// (`perry_abi::facts`): its exact-facts key (its list is born as node
+/// `ordinal + 1`; generation 0, no hole, `Ordinary`, the default prototype,
+/// summary 0, its rep, no integrity) and its colour masks (key position `s`
+/// is storage slot `s`: plain keys keep no slots of their own).
+fn seed_record_row(shape: &crate::BirthShape, ordinal: u32, names: &[&[u8]]) -> (u64, [u64; 2], [u64; 2]) {
+    use perry_abi::facts;
+    let facts_key = facts::integrity_facts_key(
+        facts::facts_finish(facts::facts_fold_scalars(
+            facts::list_identity(ordinal + 1, 0),
+            shape.key_count,
+            shape.live,
+            0,
+            perry_abi::ShapeObjectKind::Ordinary.code(),
+            0,
+            facts::PROTO_ID_DEFAULT,
+            0,
+            shape.rep,
+        )),
+        0,
+    );
+    let mut colour = [0u64; 2];
+    let mut store = [0u64; 2];
+    for (s, name) in names.iter().enumerate().take(256) {
+        let Some((bit, slot)) = std::str::from_utf8(name)
+            .ok()
+            .and_then(crate::layout_desc::colour_of)
+        else {
+            continue;
+        };
+        // A later position naming the same key owns the property.
+        if names[s + 1..].contains(name) {
+            continue;
+        }
+        let lane = if s < 32 { (shape.rep >> (2 * s)) & 3 } else { 0 };
+        let (read, write) =
+            facts::colour_position(bit, slot, s as u32, shape.live, lane, false, true, true, true);
+        if read {
+            colour[(bit / 64) as usize] |= 1u64 << (bit % 64);
+        }
+        if write {
+            store[(bit / 64) as usize] |= 1u64 << (bit % 64);
+        }
+    }
+    (facts_key, colour, store)
+}
 
 pub fn static_shape_seed_ll_with_plan(
     seeds: &[(u32, crate::BirthShape)],
@@ -514,6 +574,7 @@ pub fn static_shape_seed_ll_with_plan(
         // leaves the seed to the by-names mint.
         let mut image = None;
         let mut seed_node = None;
+        let mut seed_record = None;
         if image_keys {
             let names: Vec<&[u8]> = shape
                 .keys
@@ -589,11 +650,29 @@ pub fn static_shape_seed_ll_with_plan(
                     }
                     let plain = names.iter().all(|name| perry_abi::key_spelling_is_plain(name));
                     seed_node = Some((parent, if plain { perry_abi::SEED_KEYS_PLAIN } else { 0 }));
+                    if plain && seed_record_imageable(shape) {
+                        seed_record = Some(seed_record_row(shape, parent, &names));
+                    }
                 }
             }
         }
-        let (node, flags) = seed_node.unwrap_or((perry_abi::SEED_IMAGE_NO_NODE, 0));
-        entries.push(format!("{SEED_ENTRY_TY} {{ i32 {}, i32 {flags} }}", node as i32));
+        let (node, mut flags) = seed_node.unwrap_or((perry_abi::SEED_IMAGE_NO_NODE, 0));
+        let (facts, colour, store) = match seed_record {
+            Some((facts, colour, store)) => {
+                flags |= perry_abi::SEED_RECORD_IMAGED;
+                (facts, colour, store)
+            }
+            None => (0, [0; 2], [0; 2]),
+        };
+        entries.push(format!(
+            "{SEED_ENTRY_TY} {{ i32 {}, i32 {flags}, i64 {}, [2 x i64] [i64 {}, i64 {}], [2 x i64] [i64 {}, i64 {}] }}",
+            node as i32,
+            facts as i64,
+            colour[0] as i64,
+            colour[1] as i64,
+            store[0] as i64,
+            store[1] as i64
+        ));
         rows.push(format!(
             "{SEED_TY} {{ i64 {}, ptr @{request}, ptr @perry_static_seed_keys_{i}, {}, {constfn}, i32 {}, i32 {}, i32 {}, i32 {} }}",
             shape.rep as i64,
@@ -616,7 +695,7 @@ pub fn static_shape_seed_ll_with_plan(
     if let Some(verify) = seed_image {
         let (n, m) = (entries.len(), nodes.len());
         llmod.add_raw_global(format!(
-            "@perry_seed_image_entries = private unnamed_addr constant [{n} x {SEED_ENTRY_TY}] [{}], align 4",
+            "@perry_seed_image_entries = private unnamed_addr constant [{n} x {SEED_ENTRY_TY}] [{}], align 8",
             entries.join(", ")
         ));
         llmod.add_raw_global(format!(
@@ -1085,9 +1164,33 @@ mod tests {
         let image = line("@perry_program_seed_image = ");
         assert!(image.contains("{ i32 5, i32 5, i32 0, i32 0, ptr"), "{image}");
         let entries = line("@perry_seed_image_entries = ");
-        let e = |node: i32, flags: u32| format!("{{ i32, i32 }} {{ i32 {node}, i32 {flags} }}");
-        let want = [e(1, 1), e(2, 1), e(3, 1), e(4, 0), e(0, 1)].join(", ");
-        assert!(entries.contains(&want), "{entries}");
+        let got: Vec<(i32, u32)> = entries
+            .split("{ i32, i32, i64, [2 x i64], [2 x i64] } { i32 ")
+            .skip(1)
+            .map(|rest| {
+                let mut f = rest.split(", ");
+                let node = f.next().unwrap().parse().unwrap();
+                let flags = f.next().unwrap().trim_start_matches("i32 ").parse().unwrap();
+                (node, flags)
+            })
+            .collect();
+        // SEEDLINK S3: every plain literal's record is imaged.
+        let (p, r) = (perry_abi::SEED_KEYS_PLAIN, perry_abi::SEED_RECORD_IMAGED);
+        assert_eq!(got, [(1, p | r), (2, p | r), (3, p | r), (4, 0), (0, p | r)], "{entries}");
+        // The row's facts key is the shared fold of its born node (ordinal
+        // 1 is node 2), two keys, two live slots.
+        let want = perry_abi::facts::facts_finish(perry_abi::facts::facts_fold_scalars(
+            perry_abi::facts::LIST_NODE_DOMAIN | 2,
+            2,
+            2,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ));
+        assert!(entries.contains(&format!("i32 1, i32 3, i64 {}, ", want as i64)), "{entries}");
         let nodes = line("@perry_seed_image_nodes = ");
         let rows: Vec<(i32, u32, i64)> = nodes
             .split("{ i32, i32, i64, ptr } { i32 ")

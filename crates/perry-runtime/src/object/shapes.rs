@@ -113,6 +113,13 @@ pub(crate) use shapes_evaluation_brand::{
 };
 #[path = "shapes_worker_seed.rs"]
 mod shapes_worker_seed;
+#[path = "shapes_seed_records.rs"]
+mod shapes_seed_records;
+#[cfg(test)]
+pub(crate) use shapes_seed_records::{with_seed_record_sabotage, SeedRecordSabotage};
+pub(crate) use shapes_seed_records::birth_seed_records;
+#[cfg(test)]
+pub(crate) use shapes_seed_records::born_seed_record_differs;
 #[cfg(test)]
 pub(crate) use shapes_prototype::clear_class_identity_words;
 #[cfg(any(test, debug_assertions))]
@@ -5166,7 +5173,7 @@ pub(crate) unsafe fn restamp_object_proto_id(obj: *mut crate::object::ObjectHead
 // ---------------------------------------------------------------------------
 
 /// The default prototype identity: the realm's `Object.prototype`.
-pub(crate) const PROTO_ID_DEFAULT: u64 = 0;
+pub(crate) const PROTO_ID_DEFAULT: u64 = perry_abi::facts::PROTO_ID_DEFAULT;
 /// A null [[Prototype]].
 pub(crate) const PROTO_ID_NULL: u64 = u64::MAX;
 const PROTO_ID_TAG_SHIFT: u32 = 62;
