@@ -1,5 +1,4 @@
 //! Package an ordinary Preview 1 executable, not the legacy web backend's ABI.
-use super::super::wasi_flavour::Flavour;
 use super::explicit_target::WEB_RUNTIME;
 use super::{CompileArgs, CompileResult, OutputFormat, ParseCache};
 use anyhow::{bail, Context, Result};
@@ -336,7 +335,6 @@ pub(super) fn compile(
 
     // A P1 cache hit alone cannot prove that the two companion files still exist.
     let stage = tempfile::tempdir_in(&dir)?;
-    args.target = Some(Flavour::P1.target().into());
     args.output = Some(stage.path().join(&wasm));
     let mut result =
         super::compile_target(args, parse_cache, OutputFormat::Json, use_color, verbose)?;

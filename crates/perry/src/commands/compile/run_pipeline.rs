@@ -113,7 +113,11 @@ fn compile_target(
     verbose: u8,
 ) -> Result<CompileResult> {
     #[cfg(feature = "target-wasi")]
-    if args.target.as_deref() == Some("wasi") {
+    let web_runtime = args.target.as_deref() == Some(explicit_target::WEB_RUNTIME);
+    #[cfg(feature = "target-wasi")]
+    if web_runtime {
+        args.target = Some(super::wasi_flavour::Flavour::P1.target().into());
+    } else if args.target.as_deref() == Some("wasi") {
         perry_codegen::wasi_toolchain::check()?;
     }
     let session_knobs::SessionKnobs {
@@ -932,6 +936,8 @@ fn compile_target(
 
     link_stage::finish(link_stage::LinkInputs {
         args,
+        #[cfg(feature = "target-wasi")]
+        web_loop: web_runtime && !program_is_synchronous,
         native_class_receipt,
         build_cache_probe,
         build_cache_stats,

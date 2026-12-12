@@ -23,6 +23,18 @@ function now(id) {
     return id === 0 ? BigInt(Date.now()) * 1000000n : BigInt(Math.floor(performance.now() * 1e6));
 }
 
+// Never re-enter a guest while its startup or a previous turn is suspended.
+// Even a zero deadline yields to the browser between immediate callbacks.
+async function drainHostTurns(guest) {
+    if (!guest.js_event_loop_host_driven?.()) return;
+    const turn = WebAssembly.promising(guest.perry_web_loop_turn);
+    do {
+        const delay = await turn();
+        if (delay < 0 || !guest.js_event_loop_host_driven()) return;
+        await new Promise(resolve => setTimeout(resolve, Math.min(Math.ceil(delay), 2147483647)));
+    } while (guest.js_event_loop_host_driven());
+}
+
 async function run() {
     if (!WebAssembly.Suspending || !WebAssembly.promising) {
         throw new Error("web-runtime requires WebAssembly JavaScript Promise Integration (JSPI).");
@@ -142,6 +154,7 @@ async function run() {
     instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi });
     try {
         await WebAssembly.promising(instance.exports._start)();
+        await drainHostTurns(instance.exports);
         return 0;
     } catch (error) {
         if (error instanceof Exit) return error.code;
