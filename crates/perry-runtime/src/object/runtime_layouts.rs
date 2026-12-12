@@ -445,6 +445,14 @@ macro_rules! runtime_layout {
                     definition()
                 }
             }
+            /// Whether this program defines the layout (its realm reaches
+            /// it). A birth that may run in a program without it asks first
+            /// and takes another path instead of aborting in [`desc`].
+            #[inline(always)]
+            #[allow(dead_code)]
+            pub fn defined() -> bool {
+                !definition().is_null()
+            }
             /// The layout symbol's address, or null when the program does
             /// not define it.
             #[cfg(not(target_os = "windows"))]
@@ -1741,7 +1749,8 @@ const TEST_LAYOUT_ROWS: u32 = 13;
 #[cfg(not(test))]
 const TEST_LAYOUT_ROWS: u32 = 0;
 
-/// The word of test-band row `k` (`k < TEST_LAYOUT_ROWS`): rows 0..10 are
+/// The word of test-band row `k`; `k >= TEST_LAYOUT_ROWS` names a row past
+/// the band (the family rows a literal test descriptor takes). Rows 0..10 are
 /// the `runtime_layout!` test layouts above, 10..13 the hand-written test
 /// descriptors (`decl_prototype_birth_tests`, `class_family_birth`,
 /// `hole_tests`). Counted from the native rows, so a native row added on

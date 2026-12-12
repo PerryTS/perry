@@ -6,7 +6,26 @@ use super::*;
 
 /// The prototype of family `name` born on its declared layout, or None when
 /// the family is born elsewhere (`birth_family`).
+///
+/// A family's layout is defined only in a program whose realm reaches it.
+/// The runtime can still birth the family there indirectly (the realm core
+/// attaches `Performance`, which extends `EventTarget`, in a program that
+/// never names `EventTarget`): the family then takes the generic birth, and
+/// its population defines its members (`decl_fill_of` is None off the layout).
 pub(super) fn declared_layout_prototype(name: &str) -> Option<*mut ObjectHeader> {
+    use crate::object::runtime_layouts as rl;
+    let defined = match name {
+        "Map" => rl::MAP_PROTOTYPE::defined(),
+        "Set" => rl::SET_PROTOTYPE::defined(),
+        "RegExp" => rl::REGEXP_PROTOTYPE::defined(),
+        "TextDecoder" => rl::TEXT_DECODER_PROTOTYPE::defined(),
+        "EventTarget" => rl::EVENT_TARGET_PROTOTYPE::defined(),
+        "Error" => rl::ERROR_PROTOTYPE::defined(),
+        _ => true,
+    };
+    if !defined {
+        return None;
+    }
     let proto = if name == "Function" {
         // Born on its static layout (`runtime_layouts::FUNCTION_PROTOTYPE`,
         // a callable ordinary kind); the population fills its slots.
