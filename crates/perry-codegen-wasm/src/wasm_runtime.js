@@ -4118,15 +4118,6 @@ function perry_ui_show_toast(message) {
 }
 
 // @dom containers
-function perry_ui_hstack_create(spacing, children) {
-  const el = document.createElement("div");
-  el.style.display = "flex"; el.style.flexDirection = "row"; el.style.alignItems = "center";
-  if (spacing) el.style.gap = spacing + "px";
-  el._perryStack = true;
-  const h = uiAlloc(el);
-  if (Array.isArray(children)) { for (var i = 0; i < children.length; i++) { var c = uiGet(children[i]); if (c) { el.appendChild(c); uiStackItem(el, c); } } }
-  return h;
-}
 function perry_ui_zstack_create() {
   const el = document.createElement("div");
   el.style.position = "relative"; el.style.display = "flex"; el.style.flex = "1 1 0%";
@@ -4181,9 +4172,7 @@ function perry_ui_scrollview_create() {
   el.style.overflow = "auto"; el.style.flex = "1 1 0%"; el.style.minHeight = "0";
   return uiAlloc(el);
 }
-function perry_ui_spacer_create() {
-  const el = document.createElement("div"); el.style.flex = "1 1 0%"; return uiAlloc(el);
-}
+// @dom spacer
 function perry_ui_divider_create() { return uiAlloc(document.createElement("hr")); }
 function perry_ui_progressview_create(value) {
   const el = document.createElement("progress");

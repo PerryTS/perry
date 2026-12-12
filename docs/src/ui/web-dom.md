@@ -15,8 +15,20 @@ Rebuilding the same entry point in the same directory can add or remove UI.
 The compiler switches between its two generated hosts, but refuses to replace
 a modified host. Use an empty directory if the filesystem lacks atomic exchange.
 
-The legacy HTML backend and the web-runtime counter use the same DOM
-functions for App, VStack, Text and Button. The shared source is
+The legacy HTML backend and web-runtime use the same DOM functions for
+App, VStack, HStack, Spacer, Text and Button. For a horizontal counter,
+import `HStack` and `Spacer` from `perry/ui` and replace the example's body:
+
+```typescript,no-test
+body: HStack(12, [
+    Text(`Count: ${count.value}`),
+    Spacer(),
+    Button("Increment", () => count.set(count.value + 1)),
+]),
+```
+
+The spacer takes the row's remaining width, with a 12 px gap on each side.
+The shared source is
 `crates/perry-codegen-wasm/src/ui_dom.js`. Each `// @dom` section occupies the
 matching slot in `wasm_runtime.js` before minification. Keep the two sets of
 markers in the same order. The legacy `__perryUiDispatch` table and
@@ -50,3 +62,5 @@ offline browser contexts and checks the label changes after memory growth.
 This tests the import seam, not guest State, GC or the compiler.
 `node scripts/web_runtime_counter.cjs` compiles the real counter with
 `PERRY_BIN` (default: `target/release/perry`) and exercises guest callbacks in both browsers.
+`node scripts/web_runtime_layout.cjs` compiles nested stacks and checks
+child order, zero and nonzero gaps, equal spacer growth and the guest callback.
