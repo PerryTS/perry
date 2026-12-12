@@ -550,6 +550,7 @@ fn uint8array_length_or_throw(val: f64) -> u32 {
     integer as u32
 }
 
+crate::cteval!(pure);
 /// `new Uint8Array(length)` — zero-filled buffer marked as Uint8Array.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_uint8array_alloc(length: i32) -> *mut BufferHeader {

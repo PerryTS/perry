@@ -290,6 +290,7 @@ fn build_namespace_object(
     }
 }
 
+crate::cteval!(static);
 /// A module namespace born in its compiler-owned final layout: `desc` is the
 /// module's namespace descriptor (`perry-codegen` `layout_desc::
 /// namespace_layout`): its export names in sorted order (ECMA-262 10.4.6,

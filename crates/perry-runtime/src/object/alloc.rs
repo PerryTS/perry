@@ -612,6 +612,7 @@ pub extern "C" fn js_object_alloc_class_inline_keys_stamped(
     )
 }
 
+crate::cteval!(static);
 /// Build (or fetch from SHAPE_CACHE) the keys_array for a class.
 /// Called ONCE per class at module init time; the resulting pointer
 /// is cached in a per-class global by the codegen and then passed

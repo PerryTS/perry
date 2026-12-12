@@ -155,6 +155,7 @@ pub(crate) fn check_native_stack() {
     }
 }
 
+crate::cteval!(pure);
 /// Called by a function prologue whose frame is below this thread's limit.
 /// Never returns (it throws, or exits when the error itself overflows).
 ///

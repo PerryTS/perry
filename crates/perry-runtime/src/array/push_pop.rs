@@ -37,6 +37,7 @@ unsafe fn resolved_plain_array_flags(arr: *const ArrayHeader) -> Option<u16> {
     (crate::gc_type_is_array!((*gc_header).obj_type)).then(|| (*gc_header)._reserved)
 }
 
+crate::cteval!(pure);
 /// Guard called from the static `push_single`/`push` codegen path so that
 /// frozen + non-writable-`length` checks fire even for `arr.push()` with no
 /// arguments.  ECMA-262 §23.1.3.21 always performs `Set(O,"length",…,true)`;
@@ -66,6 +67,7 @@ pub extern "C" fn js_array_grow(arr: *mut ArrayHeader, min_capacity: u32) -> *mu
     unsafe { grow_backing::<true>(arr, min_capacity) }
 }
 
+crate::cteval!(pure);
 /// Room for one more element in a plain array whose push admission generated
 /// code has just proved, without collecting.
 ///
@@ -916,6 +918,7 @@ pub(super) fn proxy_array_fill(
     }
 }
 
+crate::cteval!(pure);
 /// Returns a pointer to the (possibly reallocated) array
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_push_f64(arr: *mut ArrayHeader, value: f64) -> *mut ArrayHeader {

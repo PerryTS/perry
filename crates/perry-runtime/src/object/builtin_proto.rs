@@ -1839,6 +1839,7 @@ pub(crate) unsafe fn call_unknown_collection_method(recv: f64, name: &[u8], args
         .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
+crate::cteval!(dispatch);
 /// [`js_builtin_proto_generic_call`] for a receiver read with its arguments
 /// in registers: the generic arm of a guarded site then needs no argument
 /// buffer, only the call (#11915 inline-size rule).
@@ -1847,6 +1848,7 @@ pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call0(recv: f64, method
     js_builtin_proto_generic_call(GENERIC_RECEIVER, recv, method_id, std::ptr::null(), 0)
 }
 
+crate::cteval!(dispatch);
 /// See [`js_builtin_proto_generic_call0`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call1(
@@ -1858,6 +1860,7 @@ pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call1(
     js_builtin_proto_generic_call(GENERIC_RECEIVER, recv, method_id, args.as_ptr(), 1)
 }
 
+crate::cteval!(dispatch);
 /// See [`js_builtin_proto_generic_call0`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call2(

@@ -248,6 +248,7 @@ pub extern "C" fn js_value_to_string_with_encoding(value: f64, enc_tag: i32) -> 
     crate::value::js_jsvalue_to_string(value)
 }
 
+crate::cteval!(pure);
 /// `value.toString(arg)` where `arg` is statically a *string* and `value` is
 /// NOT statically a string/array. The arg is ambiguous: for a `Buffer`
 /// receiver it is an encoding name; for a `Number`/`BigInt` receiver it is the

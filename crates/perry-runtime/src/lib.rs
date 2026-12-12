@@ -89,6 +89,20 @@ static GLOBAL: alloc_census::CensusAlloc<std::alloc::System> =
 static GLOBAL: alloc_census::CensusAlloc<wasm_discard::DiscardAlloc> =
     alloc_census::CensusAlloc(wasm_discard::DiscardAlloc);
 
+/// Compile-time evaluation (CTEVAL) sandbox declaration of a runtime entry: a
+/// module init the compiler runs at build time may call the entry. Written
+/// directly above the entry `fn` (`cteval!(pure);`), or above the macro
+/// invocation that generates entries, naming them (`cteval!(pure: js_a, js_b);`).
+/// Classes: `pure` (a value of its operands and fresh cells), `static`
+/// (registers static per-module data that attach repeats unchanged),
+/// `dispatch` (reaches realm natives by value; the runner gates the native).
+/// Expands to nothing: the compiler reads the declarations from this source
+/// (perry-runtime-manifest `cteval`). An entry with no declaration trips.
+#[macro_export]
+macro_rules! cteval {
+    ($($declaration:tt)*) => {};
+}
+
 // Declared FIRST and with `#[macro_use]`: `per_test_global!` has to be in
 // scope for every module below it. See its module docs for #7672.
 #[macro_use]

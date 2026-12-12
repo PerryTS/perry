@@ -904,6 +904,7 @@ pub(super) fn drain_incremental_mark_barrier_seeds(valid_ptrs: &ValidPointerSet)
     }
 }
 
+crate::cteval!(static);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_gc_write_barriers_emitted(active: u32) {
     if active != 0 {

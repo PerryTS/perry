@@ -682,6 +682,7 @@ pub extern "C" fn js_dyn_index_set(obj: f64, index: f64, value: f64) -> f64 {
     js_dyn_index_set_strict(obj, index, value, 0)
 }
 
+crate::cteval!(pure);
 /// Strictness-aware entry point for generated computed assignments. Keep the
 /// three-argument export above for runtime callers that intentionally retain
 /// the historical sloppy-assignment behavior.
