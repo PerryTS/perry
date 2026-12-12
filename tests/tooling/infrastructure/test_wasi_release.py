@@ -88,7 +88,9 @@ class BundleTests:
                     item.type, item.linkname = tarfile.SYMTYPE, "outside"
                 return [(item, contents)] + entries[1:]
             self.rewrite(change)
-            with self.subTest(variant=variant), self.assertRaises(ValueError):
+            message = ("wasi-libc-NOTICES" if self.TARGET == "wasm32-wasip1" else
+                       "^WASI bundle must contain exactly the runtime and its manifest$")
+            with self.subTest(variant=variant), self.assertRaisesRegex(ValueError, message):
                 release.verify(self.bundle, REVISION, VERSION, self.TARGET)
         self.assertFalse((self.root / "manifest.json").exists())
 
