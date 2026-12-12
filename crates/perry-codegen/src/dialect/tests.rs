@@ -410,6 +410,43 @@ entry:
     );
 }
 
+/// A compiler-owned root record (`LlFunction::alloca_entry_root_record`) is
+/// an entry alloca tagged `!perry.native.home !{}`, and `native_homes::retain`
+/// keeps only the homes that carry it. The reader must build the attachment
+/// and the alignment written before it, or a natively built function loses
+/// its published homes and its statepoints differ from the text arm's.
+#[test]
+fn alloca_keeps_its_alignment_and_native_home_attachment() {
+    let ir = r#"define void @root_record() {
+entry:
+  %rec = alloca [6 x ptr addrspace(1)], align 16, !perry.native.home !{}
+  store ptr addrspace(1) null, ptr %rec, align 8
+  ret void
+}
+"#;
+    let llvm_ctx = Context::create();
+    let llvm_module = crate::inprocess::parse_ir_text(&llvm_ctx, ir, "home_llvm")
+        .expect("LLVM parses the fixture");
+    let llvm = print_function(&llvm_module, "root_record");
+    assert!(
+        llvm.contains("align 16, !perry.native.home !"),
+        "fixture lost its home attachment:\n{llvm}"
+    );
+    let (skeleton, fns) = split_corpus(ir);
+    let ctx = Context::create();
+    let module =
+        crate::inprocess::parse_ir_text(&ctx, &skeleton, "home_reader").expect("skeleton parses");
+    for f in &fns {
+        predeclare_function_from_text(&ctx, &module, f).expect("predeclare");
+        add_function_from_text(&ctx, &module, f).unwrap_or_else(|e| panic!("{e:#}"));
+    }
+    module
+        .verify()
+        .unwrap_or_else(|e| panic!("verifier rejected native module:\n{}", e.to_string()));
+    let reader = print_function(&module, "root_record");
+    assert_same_function_print("root record alloca", &llvm, &reader);
+}
+
 /// The `format!` templates `expr/channel.rs` emits for its `<4 x i32>` SIMD
 /// byte-channel reduction, in emission order. The fixture below is BUILT from
 /// these strings rather than duplicating them, and each is asserted to still
