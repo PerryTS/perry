@@ -178,6 +178,8 @@ mod builtin_proto_entries;
 #[cfg(feature = "native-host-objects")]
 pub mod builtin_proto_host;
 pub(crate) mod chain_desc;
+#[path = "runtime_layouts/builtin_chain_image.rs"]
+pub(crate) mod builtin_chain_image;
 pub mod handle_expando;
 pub(crate) mod http_handle_prototype;
 pub(crate) mod owned_state_bag;
