@@ -96,6 +96,8 @@ impl Session {
     /// Runs the linked program to the cut, prints the image summary and
     /// writes the image unit's object into `dir` when a module is imaged.
     pub(super) fn run(&self, exe: &Path, dir: &Path) -> Result<Option<PathBuf>> {
+        // A bare relative name would be looked up in PATH.
+        let exe = &std::path::absolute(exe).with_context(|| format!("resolve {}", exe.display()))?;
         let out = PathBuf::from(format!("{}.cteval", exe.display()));
         let _ = std::fs::remove_file(&out);
         let started = std::time::Instant::now();
