@@ -701,7 +701,7 @@ pub(crate) fn probe(m: &Model) -> Vec<String> {
             } else if len.is_empty() {
                 "birth".to_string()
             } else {
-                format!("[{},{}]", len.lo, len.hi)
+                format!("[{},{}]", { len.lo }, { len.hi })
             };
             out.push(format!(
                 "# rest arr {what} at_rest=0 why={} len={len}",
