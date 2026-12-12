@@ -345,6 +345,11 @@ pub extern "C-unwind" fn js_global_accessor_get(
         obj = crate::agent_ptrs::read(crate::agent_ptrs::AGENT_PTR_GLOBAL_WHOLE);
     }
     let obj = if obj.is_null() {
+        if !crate::object::global_this_is_materialized() {
+            if let Some(value) = untouched_accessor_global_value(key_bits) {
+                return value;
+            }
+        }
         let global = crate::object::global_this::js_get_global_core();
         crate::value::js_nanbox_get_pointer(global) as *const crate::object::ObjectHeader
     } else {
@@ -380,6 +385,35 @@ pub extern "C-unwind" fn js_global_accessor_get(
             Some(acc) => crate::object::field_get_set::call_getter(obj, acc).unwrap_or(declined),
             None => declined,
         }
+    }
+}
+
+/// The value a read of the accessor global `key_bits` answers while this
+/// thread's realm global does not exist yet, without birthing it: what the
+/// global's getter returns on its first call, or `None` (the caller births
+/// the core and calls the getter) for a getter whose answer lives in its own
+/// closure state (`navigator` keeps the object it built in a capture).
+///
+/// Before the global exists no program code has held it, so no define,
+/// delete or [[Set]] has touched the key: the slot would hold the declared
+/// pair in its initial state. The getters named here answer a per-thread
+/// object their getter thunk births the same way (`get performance` with
+/// its setter not yet run: the realm's one `performance` object;
+/// `get crypto`: the `crypto.webcrypto` namespace; `get localStorage` and
+/// `get sessionStorage`: the thread's storage object), so the later read
+/// through the born global's pair answers the same object.
+fn untouched_accessor_global_value(key_bits: u64) -> Option<f64> {
+    let mut key_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    // SAFETY: the key word is a compiled property-key constant.
+    let key = unsafe {
+        crate::string::js_string_key_bytes(crate::JSValue::from_bits(key_bits), &mut key_buf)
+    }?;
+    match key {
+        b"performance" => Some(crate::perf_hook_slots::performance_namespace()),
+        b"crypto" => Some(crate::object::native_module::webcrypto_namespace()),
+        b"localStorage" => Some(crate::web_storage::local_storage_global_value()),
+        b"sessionStorage" => Some(crate::web_storage::session_storage_global_value()),
+        _ => None,
     }
 }
 
