@@ -5,7 +5,7 @@ use super::{CompileArgs, CompileResult, OutputFormat, ParseCache};
 use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::Path;
 
 const PAGE: &str = r#"<!doctype html>
@@ -89,10 +89,41 @@ fn same_file(file: &fs::File, path: &Path) -> bool {
 }
 
 fn copy_new(source: &Path, destination: &Path) -> io::Result<()> {
-    let mut input = fs::File::open(source)?;
-    let mut output = fs::File::create_new(destination)?;
+    copy_new_from(fs::File::open(source)?, destination)
+}
+
+// A failed copy owns only the bytes actually written, not every edit made
+// through another handle to the same file.
+struct CopyOutput {
+    file: fs::File,
+    written: Sha256,
+}
+
+impl Write for CopyOutput {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.file.write(buf)?;
+        self.written.update(&buf[..n]);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+fn copy_new_from(mut input: impl Read, destination: &Path) -> io::Result<()> {
+    let mut output = CopyOutput {
+        file: fs::File::create_new(destination)?,
+        written: Sha256::new(),
+    };
     if let Err(error) = io::copy(&mut input, &mut output) {
-        rollback(&output, destination, None).map_err(io::Error::other)?;
+        let expected = output.written.finalize().into();
+        if let Err(cleanup) = rollback(&output.file, destination, expected) {
+            return Err(io::Error::new(
+                error.kind(),
+                format!("{error}; {cleanup:#}"),
+            ));
+        }
         return Err(error);
     }
     Ok(())
@@ -111,9 +142,15 @@ fn publish_new(source: &Path, destination: &Path) -> io::Result<()> {
 
 // Claim the actual directory entry before deciding whether it belongs to us.
 // Never unlink a public name after checking it: an editor can replace it.
-fn rollback(file: &fs::File, module: &Path, contents: Option<&str>) -> Result<()> {
+fn rollback(file: &fs::File, module: &Path, expected: [u8; 32]) -> Result<()> {
     if !same_file(file, module) {
         return Ok(());
+    }
+    if fingerprint(module)? != expected {
+        bail!(
+            "web-runtime output changed during rollback: {}",
+            module.display()
+        );
     }
     let backup = tempfile::tempdir_in(module.parent().unwrap())?;
     let saved = backup.path().join("previous");
@@ -121,9 +158,7 @@ fn rollback(file: &fs::File, module: &Path, contents: Option<&str>) -> Result<()
     previous.disable_cleanup(true);
     fs::rename(module, &saved)?;
     let result = (|| {
-        if !same_file(file, &saved)
-            || contents.is_some_and(|s| !fs::read(&saved).is_ok_and(|bytes| bytes == s.as_bytes()))
-        {
+        if !same_file(file, &saved) || !fingerprint(&saved).is_ok_and(|hash| hash == expected) {
             bail!(
                 "web-runtime output changed during rollback: {}",
                 module.display()
@@ -223,6 +258,17 @@ fn replace_module(
     Ok(())
 }
 
+#[cfg(any(not(unix), test))]
+fn open_lock_file(path: &Path) -> io::Result<fs::File> {
+    // Windows LockFileEx does not accept an append-only handle.
+    fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+}
+
 fn publication_lock(dir: &Path) -> Result<fs::File> {
     #[cfg(unix)]
     let file = fs::File::open(dir)?;
@@ -230,7 +276,7 @@ fn publication_lock(dir: &Path) -> Result<fs::File> {
     let file = {
         let id = Sha256::digest(dir.canonicalize()?.as_os_str().as_encoded_bytes());
         let path = std::env::temp_dir().join(format!("perry-web-{id:x}.lock"));
-        fs::File::options().create(true).append(true).open(path)?
+        open_lock_file(&path)?
     };
     file.try_lock()
         .with_context(|| format!("reserving {} for publication", dir.display()))?;
@@ -295,7 +341,7 @@ fn finish_publication(
         return Ok(());
     };
     for (file, path, contents) in created.into_iter().rev() {
-        if let Err(error) = rollback(&file, &path, Some(contents)) {
+        if let Err(error) = rollback(&file, &path, Sha256::digest(contents.as_bytes()).into()) {
             failure = failure.context(format!("rollback of {}: {error:#}", path.display()));
         }
     }
@@ -416,6 +462,53 @@ mod tests {
     }
 
     #[test]
+    fn failed_copy_preserves_an_in_place_edit_of_the_same_length() {
+        struct EditThenFail<'a>(&'a Path);
+        impl Read for EditThenFail<'_> {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                assert_eq!(fs::read(self.0)?, b"staged");
+                fs::write(self.0, b"edited")?;
+                Err(io::Error::other("interrupted copy"))
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.wasm");
+        let input = b"staged".as_slice().chain(EditThenFail(&path));
+        let error = copy_new_from(input, &path).unwrap_err().to_string();
+        assert!(error.contains("interrupted copy") && error.contains("changed during rollback"));
+        assert_eq!(fs::read(&path).unwrap(), b"edited");
+    }
+
+    #[test]
+    fn failed_copy_removes_only_its_unmodified_prefix() {
+        struct Fail;
+        impl Read for Fail {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("interrupted copy"))
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.wasm");
+        let input = b"staged".as_slice().chain(Fail);
+        assert!(copy_new_from(input, &path).is_err());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn lock_file_is_readable_without_truncating_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("publisher.lock");
+        fs::write(&path, "marker").unwrap();
+        let mut file = open_lock_file(&path).unwrap();
+        file.try_lock().unwrap();
+        let mut data = String::new();
+        file.read_to_string(&mut data).unwrap();
+        assert_eq!(data, "marker");
+    }
+
+    #[test]
     fn a_competing_publisher_keeps_its_reservation() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -435,7 +528,7 @@ mod tests {
         fs::write(&path, PAGE).unwrap();
         let file = fs::File::open(&path).unwrap();
         fs::write(&path, "edited").unwrap();
-        assert!(rollback(&file, &path, Some(PAGE)).is_err());
+        assert!(rollback(&file, &path, Sha256::digest(PAGE.as_bytes()).into()).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"edited");
     }
 
