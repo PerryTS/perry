@@ -68,6 +68,8 @@ impl LoweringContext {
             class_method_names: HashMap::new(),
             class_native_extends: Vec::new(),
             class_field_types: HashMap::new(),
+            imported_class_fields: None,
+            imported_class_accessors: None,
             enums: Vec::new(),
             pending_body_enums: Vec::new(),
             interfaces: Vec::new(),

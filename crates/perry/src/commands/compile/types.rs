@@ -1197,7 +1197,7 @@ pub struct CompilationContext {
     /// elsewhere) silently iterates 0 times because the iterable's static
     /// type is unknown and the `SetValues`/`MapEntries` wrap is skipped at
     /// `lower_decl.rs:3737-3747`. See ECS demo-simple repro / #412.
-    pub cross_module_class_field_types: HashMap<String, Vec<(String, perry_hir::types::Type)>>,
+    pub cross_module_class_field_types: perry_hir::ImportedClassFields,
     /// #10848: program-wide union of built-in members the program replaces
     /// (`console.log = f`, `Object.defineProperty(Math, "max", …)`, …),
     /// scanned from each module's AST before it is lowered and installed on
@@ -1220,7 +1220,7 @@ pub struct CompilationContext {
     /// constructor writes as data fields when `x` is an inherited accessor
     /// from an imported superclass. Getter and setter names stay separate so
     /// imported accessors preserve their JavaScript descriptor capabilities.
-    pub cross_module_class_accessors: HashMap<String, perry_hir::ClassAccessorNames>,
+    pub cross_module_class_accessors: perry_hir::ImportedClassAccessors,
     /// Minimum Windows version for `--target windows` builds. One of `"7"`,
     /// `"8"`, `"10"`. `"10"` (default) means "no subsystem version suffix";
     /// `"7"` and `"8"` emit `,5.1` / `,6.02` on the linker `/SUBSYSTEM:` flag
@@ -1699,13 +1699,13 @@ impl CompilationContext {
             uses_upgrade_to_tls: false,
             uses_dns: false,
             needs_thread: false,
-            cross_module_class_field_types: HashMap::new(),
+            cross_module_class_field_types: Default::default(),
             patched_builtins: Default::default(),
             realm_reach: Default::default(),
             patched_builtins_lowered_modules: 0,
             patched_builtins_grew_after_lower: false,
             proto_census: Default::default(),
-            cross_module_class_accessors: HashMap::new(),
+            cross_module_class_accessors: Default::default(),
             min_windows_version: "10".to_string(),
             windows_subsystem: "auto".to_string(),
             entry_canonical: None,
