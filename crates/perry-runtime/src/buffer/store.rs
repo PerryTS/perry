@@ -272,6 +272,22 @@ pub(crate) unsafe fn out_of_bounds(addr: usize) -> bool {
             && cell.length as usize * element_size(addr) > available - offset)
 }
 
+/// An owner byte cell's extent and bytes, wherever they live (inline after
+/// the store, or out of line): `(length, capacity, the capacity bytes)`.
+/// `None` for a view. CTEVAL images an out-of-line owner in its inline form
+/// and verify compares owners by these.
+///
+/// # Safety
+/// `addr` is a live byte cell.
+pub(crate) unsafe fn owner_extent(addr: usize) -> Option<(u32, u32, &'static [u8])> {
+    if is_view(addr) {
+        return None;
+    }
+    let cell = &*(addr as *const BufferHeader);
+    let bytes = std::slice::from_raw_parts(owner_data(addr), cell.capacity as usize);
+    Some((cell.length, cell.capacity, bytes))
+}
+
 pub(crate) unsafe fn data(addr: usize) -> *mut u8 {
     if is_view(addr) {
         owner_data(owner(addr)).add((*(addr as *const BufferHeader)).capacity as usize)

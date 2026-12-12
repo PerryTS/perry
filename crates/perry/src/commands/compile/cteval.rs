@@ -61,6 +61,21 @@ pub(super) fn start(
 }
 
 impl Session {
+    /// The runner link's arguments: every `dispatch` entry wrapped with the
+    /// runtime's gate (`__wrap_<entry>`, runtime `cteval_gate.rs`).
+    pub(super) fn wrap_args(&self) -> String {
+        // Sabotage switch for the gate's tests only: no wrappers, no gate.
+        if std::env::var_os("PERRY_CTEVAL_NO_GATE").is_some() {
+            eprintln!("[cteval] PERRY_CTEVAL_NO_GATE: the runner links without the dispatch gate");
+            return String::new();
+        }
+        cteval::dispatch_entries()
+            .iter()
+            .map(|e| format!("-Wl,--wrap={e}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     /// Solves the candidate set and writes the runner object into `dir`.
     pub(super) fn runner_object(&self, dir: &Path, exe: &Path) -> Result<PathBuf> {
         let units = self.collector.units();
@@ -122,10 +137,21 @@ impl Session {
         eprintln!("[cteval] runner {ms} ms; {head}; captured clean {}", imaged.len());
         let img = format_read::decode(&std::fs::read(&out).with_context(|| format!("read {}", out.display()))?)
             .map_err(|e| anyhow::anyhow!("cteval image {}: {e}", out.display()))?;
+        // The inits that tripped (the dispatch gate) or threw keep their
+        // normal init.
+        let trips: BTreeMap<String, String> = std::fs::read_to_string(format!("{}.trips", out.display()))
+            .with_context(|| format!("read {}.trips", out.display()))?
+            .lines()
+            .filter_map(|l| l.split_once('\t'))
+            .map(|(m, why)| (m.to_owned(), why.to_owned()))
+            .collect();
+        if !trips.is_empty() {
+            eprintln!("[cteval] {} candidate inits tripped at run time", trips.len());
+        }
         let units = self.collector.units();
         let verdicts = cteval::solve(&units, &cteval::declared);
         let order = cteval::ordered(&units, &verdicts);
-        let plan = plan(&img, &cteval::runner_roots(&units, &order), &verdicts, &order, exe)?;
+        let plan = plan(&img, &cteval::runner_roots(&units, &order), &verdicts, &order, &trips, exe)?;
         let rep = PathBuf::from(format!("{}.cteval.image.tsv", exe.display()));
         let mut w = std::io::BufWriter::new(std::fs::File::create(&rep)?);
         writeln!(w, "module\tstatus\tcells\tbytes")?;
@@ -246,6 +272,7 @@ fn plan(
     roots: &[(String, String)],
     verdicts: &[cteval::Verdict],
     order: &[String],
+    trips: &BTreeMap<String, String>,
     exe: &Path,
 ) -> Result<Plan> {
     use format::Val;
@@ -323,6 +350,11 @@ fn plan(
                 }
             }
             cell_words.insert(c, ws);
+        }
+        if let Some(t) = trips.get(m) {
+            // The report keeps one line per module: no tabs or commas in the reason.
+            let t: String = t.chars().take(160).collect();
+            bad.push(format!("trip:{}", t.replace(['\t', ','], " ")));
         }
         bad.sort();
         bad.dedup();

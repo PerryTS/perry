@@ -20,7 +20,7 @@ pub(crate) use proto_chain::{
     array_custom_prototype, array_holes_are_absent, array_spec_get, array_spec_has_index,
 };
 use proto_chain::{array_object_proto_index_owner, ArrayCustomProto};
-pub(crate) use read_cold::perry_array_read_cold_shared;
+pub(crate) use read_cold::{cteval_read_runs_no_code, perry_array_read_cold_shared};
 
 const MAX_DENSE_ARRAY_GROW_LENGTH: u32 = 1_000_000;
 

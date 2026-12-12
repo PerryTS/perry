@@ -201,17 +201,30 @@ pub(crate) fn byte_cell_is_owned(addr: usize, obj_type: u8) -> bool {
     }
     #[cfg(target_os = "linux")]
     {
-        byte_cell_in_any_region(addr, obj_type)
+        byte_cell_in_any_region(addr, obj_type) || byte_cell_in_image(addr, obj_type)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        (crate::gc::gc_type_is_known(obj_type)
+        byte_cell_in_image(addr, obj_type)
+            || (crate::gc::gc_type_is_known(obj_type)
             && unsafe {
                 crate::value::addr_class::try_read_tracked_gc_header_of_type(addr, obj_type)
             }
             .is_some())
             || byte_cell_in_any_region(addr, obj_type)
     }
+}
+
+/// A byte cell of the program image (a CTEVAL-imaged `Uint8Array`): codegen
+/// laid it out in the realm section with a well-formed image header of this
+/// type. Asked only after the allocator proofs fail.
+#[cold]
+#[inline(never)]
+fn byte_cell_in_image(addr: usize, obj_type: u8) -> bool {
+    crate::value::addr_class::realm::is_image_object(addr)
+        // SAFETY: a range-checked, validated image cell header.
+        && unsafe { crate::value::addr_class::realm::header(addr) }
+            .is_some_and(|h| unsafe { h.as_ref() }.obj_type == obj_type)
 }
 
 /// The process-wide arm of [`byte_cell_is_owned`]: a cell of another thread's
