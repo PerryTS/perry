@@ -65,8 +65,6 @@ async function check(engine, output, restricted) {
         assert.equal(await no.isVisible(), false);
         assert.equal(await extra.isVisible(), true);
         assert.deepEqual(errors, []);
-        const mode = restricted ? " (style-src 'self')" : "";
-        console.log(engine.name() + mode + ": visibility toggled, flex restored, click after teardown ignored");
     } finally {
         await browser.close();
     }
@@ -83,6 +81,7 @@ async function main() {
         for (const engine of [chromium, webkit]) {
             await check(engine, output, false);
             await check(engine, output, true);
+            console.log(engine.name() + ": visibility toggled, flex restored, callbacks disposed");
         }
     } finally {
         rmSync(root, { recursive: true, force: true });
