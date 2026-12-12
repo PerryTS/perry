@@ -1300,12 +1300,15 @@ pub unsafe extern "C-unwind" fn js_readonly_set_has(receiver: f64, value: f64) -
     let receiver_value = crate::value::JSValue::from_bits(receiver.to_bits());
     if receiver_value.is_pointer() {
         let raw = receiver_value.as_pointer::<SetHeader>();
-        // Metadata carries subclass brands, custom prototypes and own
-        // properties. Only an unmodified native receiver proves the builtin.
+        // An own key or an own `[[Prototype]]` (a subclass instance, a
+        // relinked receiver) withdraws the builtin; private metadata does not.
         if matches!(
             crate::value::addr_class::try_read_gc_header(raw as usize),
             Some(header) if header.obj_type == crate::gc::GC_TYPE_SET
-        ) && (*raw).meta.is_null()
+        ) && !crate::object::cell_meta::builtin_cell_has_own_key_or_proto(
+            raw as usize,
+            crate::gc::GC_TYPE_SET,
+        )
             && crate::object::builtin_proto::pristine(
                 crate::object::builtin_proto::BuiltinProto::Set,
             )

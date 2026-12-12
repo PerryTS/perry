@@ -145,28 +145,31 @@ pub(crate) unsafe fn cell_expando_get(user_ptr: usize) -> Option<*mut ObjectHead
     )
 }
 
-/// Does a Map, Set or Date cell carry a meta record: an own property or its
-/// own `[[Prototype]]` (both live there)? Without one the cell reads every
-/// key it is asked for from its family's intrinsic prototype. The one
-/// receiver proof behind `builtin_proto::receiver_pristine` and the
-/// `builtin_method` entries; `false` for every other kind.
+/// Does a Map, Set or Date cell own a property or its own `[[Prototype]]`?
+/// Without either the cell reads every key it is asked for from its family's
+/// intrinsic prototype. The one receiver proof behind
+/// `builtin_proto::receiver_pristine`, the `builtin_method` entries and the
+/// declared-collection entries; `false` for every other kind.
+///
+/// The meta record is not the proof: it also carries runtime-private words
+/// [[Get]] never reads (a Set's hash index in `native_state`, a Set member's
+/// `key_identity`), so every Set past the linear-probe size and every cell
+/// that is a Set member has one. An own key lives in the `expando` bag
+/// (`exotic_expando::property_bag`), an own link in `prototype`
+/// (`prototype_chain::object_static_prototype`): those two words are the
+/// whole answer.
 ///
 /// # Safety
 /// `user_ptr` is a live cell whose GC header type is `obj_type`.
 #[inline(always)]
-pub(crate) unsafe fn builtin_cell_has_meta(user_ptr: usize, obj_type: u8) -> bool {
-    match obj_type {
-        crate::gc::GC_TYPE_MAP => {
-            !map_cell_meta(user_ptr as *const crate::map::MapHeader).is_null()
-        }
-        crate::gc::GC_TYPE_SET => {
-            !set_cell_meta(user_ptr as *const crate::set::SetHeader).is_null()
-        }
-        crate::gc::GC_TYPE_DATE_CELL => {
-            !(*date_cell_meta_slot(user_ptr as *mut crate::date::DateCell)).is_null()
-        }
-        _ => false,
-    }
+pub(crate) unsafe fn builtin_cell_has_own_key_or_proto(user_ptr: usize, obj_type: u8) -> bool {
+    let meta = match obj_type {
+        crate::gc::GC_TYPE_MAP => map_cell_meta(user_ptr as *const crate::map::MapHeader),
+        crate::gc::GC_TYPE_SET => set_cell_meta(user_ptr as *const crate::set::SetHeader),
+        crate::gc::GC_TYPE_DATE_CELL => *date_cell_meta_slot(user_ptr as *mut crate::date::DateCell),
+        _ => return false,
+    };
+    !meta.is_null() && ((*meta).prototype != 0 || (*meta).expando != 0)
 }
 
 /// The meta word of a Map cell (its own header carries it, not an `ObjectHeader`).
