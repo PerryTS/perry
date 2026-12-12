@@ -5,7 +5,7 @@ use super::{CompileArgs, CompileResult, OutputFormat, ParseCache};
 use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::Path;
 
 const PAGE: &str = r#"<!doctype html>
@@ -88,56 +88,12 @@ fn same_file(file: &fs::File, path: &Path) -> bool {
     }
 }
 
-fn copy_new(source: &Path, destination: &Path) -> io::Result<()> {
-    copy_new_from(fs::File::open(source)?, destination)
-}
-
-// A failed copy owns only the bytes actually written, not every edit made
-// through another handle to the same file.
-struct CopyOutput {
-    file: fs::File,
-    written: Sha256,
-}
-
-impl Write for CopyOutput {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let n = self.file.write(buf)?;
-        self.written.update(&buf[..n]);
-        Ok(n)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.file.flush()
-    }
-}
-
-fn copy_new_from(mut input: impl Read, destination: &Path) -> io::Result<()> {
-    let mut output = CopyOutput {
-        file: fs::File::create_new(destination)?,
-        written: Sha256::new(),
-    };
-    if let Err(error) = io::copy(&mut input, &mut output) {
-        let expected = output.written.finalize().into();
-        if let Err(cleanup) = rollback(&output.file, destination, expected) {
-            return Err(io::Error::new(
-                error.kind(),
-                format!("{error}; {cleanup:#}"),
-            ));
-        }
-        return Err(error);
-    }
-    Ok(())
-}
-
-// Some volumes support neither a no-replace rename nor hard links. In that
-// case reserve the destination atomically; fs::copy would truncate a racing file.
+// A browser may request the public name immediately. Only publish a complete
+// staged file; copying into an exclusively created name would expose a prefix.
 fn publish_new(source: &Path, destination: &Path) -> io::Result<()> {
-    let staged = tempfile::TempPath::try_from_path(source)?;
-    match staged.persist_noclobber(destination) {
-        Ok(()) => Ok(()),
-        Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => Err(e.error),
-        Err(e) => copy_new(&e.path, destination),
-    }
+    tempfile::TempPath::try_from_path(source)?
+        .persist_noclobber(destination)
+        .map_err(|error| error.error)
 }
 
 // Claim the actual directory entry before deciding whether it belongs to us.
@@ -217,7 +173,7 @@ fn replace_module(
     expected: [u8; 32],
     exchange_files: impl FnOnce(&Path, &Path) -> io::Result<()>,
 ) -> Result<()> {
-    let unchanged = fingerprint(source)? == expected;
+    let compiled = fingerprint(source)?;
     if !module.symlink_metadata()?.is_file() || fingerprint(module)? != expected {
         bail!(
             "web-runtime output changed during compilation: {}",
@@ -226,7 +182,7 @@ fn replace_module(
     }
     // The publication lock coordinates Perry processes, not external editors.
     // Never emulate exchange with a check followed by unconditional replacement.
-    if unchanged {
+    if compiled == expected {
         return Ok(());
     }
     let backup = tempfile::tempdir_in(module.parent().unwrap())?;
@@ -248,8 +204,16 @@ fn replace_module(
         || !fingerprint(&saved).is_ok_and(|hash| hash == expected)
     {
         let location = backup.keep().join("previous.wasm");
+        // A second exchange could itself displace another editor's write.
+        let status = if module.symlink_metadata().is_ok_and(|m| m.is_file())
+            && fingerprint(module).is_ok_and(|hash| hash == compiled)
+        {
+            "new module is active"
+        } else {
+            "cannot confirm which module is active"
+        };
         bail!(
-            "concurrent change to {}; displaced file saved at {}",
+            "concurrent change to {}; {status}; displaced file saved at {}",
             module.display(),
             location.display()
         );
@@ -400,17 +364,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn exclusive_copy_creates_missing_files_but_never_truncates_a_competing_file() {
+    fn publication_installs_complete_files_without_clobbering_a_competing_file() {
         let dir = tempfile::tempdir().unwrap();
         let staged = dir.path().join("staged");
         let output = dir.path().join("app.wasm");
         fs::write(&staged, b"\0asm\xff").unwrap();
-        copy_new(&staged, &output).unwrap();
+        publish_new(&staged, &output).unwrap();
         assert_eq!(fs::read(&output).unwrap(), b"\0asm\xff");
 
+        fs::write(&staged, b"new").unwrap();
         fs::write(&output, b"edited").unwrap();
         assert_eq!(
-            copy_new(&staged, &output).unwrap_err().kind(),
+            publish_new(&staged, &output).unwrap_err().kind(),
             std::io::ErrorKind::AlreadyExists
         );
         assert_eq!(fs::read(&output).unwrap(), b"edited");
@@ -451,49 +416,6 @@ mod tests {
             publish(root, stage.path(), "app.wasm", HOST, retry).unwrap();
             assert_eq!(fs::read(root.join("app.wasm")).unwrap(), b"compiled");
         }
-    }
-
-    #[test]
-    fn a_failed_exclusive_copy_leaves_no_partial_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let output = dir.path().join("incomplete");
-        assert!(copy_new(dir.path(), &output).is_err());
-        assert!(!output.exists());
-    }
-
-    #[test]
-    fn failed_copy_preserves_an_in_place_edit_of_the_same_length() {
-        struct EditThenFail<'a>(&'a Path);
-        impl Read for EditThenFail<'_> {
-            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-                assert_eq!(fs::read(self.0)?, b"staged");
-                fs::write(self.0, b"edited")?;
-                Err(io::Error::other("interrupted copy"))
-            }
-        }
-
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("app.wasm");
-        let input = b"staged".as_slice().chain(EditThenFail(&path));
-        let error = copy_new_from(input, &path).unwrap_err().to_string();
-        assert!(error.contains("interrupted copy") && error.contains("changed during rollback"));
-        assert_eq!(fs::read(&path).unwrap(), b"edited");
-    }
-
-    #[test]
-    fn failed_copy_removes_only_its_unmodified_prefix() {
-        struct Fail;
-        impl Read for Fail {
-            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-                Err(io::Error::other("interrupted copy"))
-            }
-        }
-
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("app.wasm");
-        let input = b"staged".as_slice().chain(Fail);
-        assert!(copy_new_from(input, &path).is_err());
-        assert!(!path.exists());
     }
 
     #[test]
@@ -568,6 +490,27 @@ mod tests {
         })
         .unwrap();
         assert_eq!(fs::read(&module).unwrap(), b"compiled");
+    }
+
+    #[test]
+    fn exchange_conflict_reports_the_active_module_and_preserves_the_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let module = dir.path().join("app.wasm");
+        let staged = dir.path().join("staged");
+        fs::write(&module, b"original").unwrap();
+        fs::write(&staged, b"compiled").unwrap();
+        let expected = fingerprint(&module).unwrap();
+        let result = replace_module(&staged, &module, expected, |saved, public| {
+            // Model a successful exchange that displaced a last-moment edit.
+            let compiled = fs::read(saved)?;
+            fs::write(saved, b"external")?;
+            fs::write(public, compiled)
+        });
+        let error = result.unwrap_err().to_string();
+        assert_eq!(fs::read(&module).unwrap(), b"compiled");
+        let (_, backup) = error.split_once("displaced file saved at ").unwrap();
+        assert_eq!(fs::read(backup).unwrap(), b"external");
+        assert!(error.contains("new module is active"), "{error}");
     }
 
     #[test]
