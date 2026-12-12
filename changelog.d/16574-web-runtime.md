@@ -1,0 +1,1 @@
+`perry compile app.ts --target web-runtime -o dist/` now builds an experimental browser page using Perry's Rust runtime and a WebAssembly Preview 1 module. Serve the generated directory over HTTP in a browser with JSPI support. This target requires a compiler built with `target-wasi` and the WASIP1 runtime. The existing `web` and `wasm` targets are unchanged.
