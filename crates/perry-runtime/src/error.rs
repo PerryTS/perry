@@ -1023,6 +1023,7 @@ fn coerce_error_message_value(value: f64) -> Option<*mut StringHeader> {
     Some(crate::builtins::js_string_coerce(value))
 }
 
+crate::cteval!(pure);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_error_new_from_value(value: f64) -> *mut ErrorHeader {
     js_error_new_kind_from_value(ERROR_KIND_ERROR, value)
@@ -1371,6 +1372,7 @@ fn throw_reference_error_message(message: &'static [u8]) -> ! {
     crate::exception::throw_core(crate::error::CoreError::reference_error(msg))
 }
 
+crate::cteval!(pure);
 /// Temporal Dead Zone ReferenceError. Thrown when a lexical `let`/`const`/
 /// `class` binding is read, `typeof`-d, or compound-assigned before its
 /// declaration has been evaluated — i.e. while its box still holds the
@@ -1424,6 +1426,7 @@ pub extern "C" fn js_throw_reference_error_super_delete() -> f64 {
     throw_reference_error_message(b"Unsupported reference to 'super'")
 }
 
+crate::cteval!(pure);
 /// A derived constructor whose body never calls `super()` leaves `this`
 /// uninitialized; the implicit `return this` (or any `this` access) throws a
 /// ReferenceError per ECMAScript. Refs class/subclass/builtin-objects/*/

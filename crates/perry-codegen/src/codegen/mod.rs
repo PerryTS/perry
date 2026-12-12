@@ -29,6 +29,7 @@
 //! Anything else (objects, arrays, classes, closures, async, imports, …)
 //! errors with an actionable "Phase X not yet supported" message.
 
+pub mod cteval;
 pub mod reach_report;
 pub(crate) mod realm_image;
 pub mod source_need;
@@ -1451,6 +1452,7 @@ fn lower_module(
         &module_prefix,
         &cjs_property_exports,
         global_transfer::enabled(thread_agents, opts.program_has_worker),
+        cteval::enabled() && !opts.is_entry_module && !opts.program_has_worker,
     );
     cross_module.module_global_proven_types = module_global_proven_types;
     cross_module.module_global_transfers = module_global_transfers;
@@ -2181,6 +2183,17 @@ fn lower_module(
     llmod.number_loop_metadata();
     llmod.publish_native_rep_records(typed_clone_rejection_records);
 
+    if let Some(c) = cteval::active() {
+        cteval::capture(
+            &c,
+            &module_prefix,
+            opts.is_entry_module,
+            opts.deferred_module_prefixes.contains(&module_prefix),
+            hir.classes.iter().any(|c| !cteval::shape_only(c)),
+            &opts.non_entry_module_prefixes,
+            &llmod,
+        );
+    }
     if let Some(census) = &reach_census {
         census.bind_namespace_getters(&hir.name, &module_prefix, &opts.namespace_entries);
         census.capture(&hir.name, &llmod)?;

@@ -1007,7 +1007,7 @@ fn facts_of(g: &Gen, nodes: &[NodeId]) -> BindingFacts {
         let node = &m.nodes[n as usize];
         out.prims |= node.prim;
         out.int_demand |= node.int_demand;
-        out.zero_tol |= node.zs_tol;
+        out.zero_tol |= node.zs_tol();
         if i == 0 {
             range = node.range;
             unbounded = range.is_top() || range.is_empty();
@@ -1355,7 +1355,7 @@ pub(crate) fn rep_probe(g: &Gen) -> Vec<String> {
                             } else if nd.range.is_empty() {
                                 "none".to_string()
                             } else {
-                                format!("[{},{}]", nd.range.lo, nd.range.hi)
+                                format!("[{},{}]", { nd.range.lo }, { nd.range.hi })
                             };
                             format!("{:#x}/{}/{r}", nd.prim, nd.pts.to_sorted().len())
                         })
@@ -1373,7 +1373,7 @@ pub(crate) fn rep_probe(g: &Gen) -> Vec<String> {
                     ));
                 }
             }
-            if !(matches!(b.rep, Rep::F64 | Rep::I32) || b.int_range.is_some() || node.int_use) {
+            if !(matches!(b.rep, Rep::F64 | Rep::I32) || b.int_range.is_some() || node.int_use()) {
                 continue;
             }
             let range = b
@@ -1387,7 +1387,7 @@ pub(crate) fn rep_probe(g: &Gen) -> Vec<String> {
                 b.prims,
                 (b.other || !b.class_ids.is_empty()) as u8,
                 b.int_demand as u8,
-                node.int_use as u8,
+                node.int_use() as u8,
             ));
         }
     }
@@ -1427,7 +1427,7 @@ fn rest_probe(m: &Model) -> Vec<String> {
                 other |= !node.pts.is_empty();
                 range = range.join(node.range);
                 demand |= node.int_demand;
-                zsign |= node.zsign;
+                zsign |= node.zsign();
             }
             if prims & crate::model::prim::NUM == 0 {
                 return None;
@@ -1435,7 +1435,7 @@ fn rest_probe(m: &Model) -> Vec<String> {
             let range = if range.is_top() || range.is_empty() {
                 "top".to_string()
             } else {
-                format!("[{},{}]", range.lo, range.hi)
+                format!("[{},{}]", { range.lo }, { range.hi })
             };
             Some(format!(
                 "# rest {what} prims={prims:#x} other={} range={range} demand={} zsign={}",

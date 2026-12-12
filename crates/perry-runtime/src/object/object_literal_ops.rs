@@ -120,6 +120,7 @@ pub unsafe extern "C" fn js_object_literal_set_computed(
     value
 }
 
+crate::cteval!(pure);
 /// `{ ...src, k: v }`: a static key of a source-ordered object literal is
 /// `CreateDataPropertyOrThrow(obj, "k", v)` on the literal's own fresh object
 /// (PropertyDefinitionEvaluation), never `[[Set]]`: an accessor for `k` on

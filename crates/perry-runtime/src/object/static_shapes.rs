@@ -1099,6 +1099,7 @@ fn publish_layout_facts(
     census_layout_request(path, static_request, (word).0)
 }
 
+crate::cteval!(static);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_layout_for_class_keys_static(
     keys: u64,

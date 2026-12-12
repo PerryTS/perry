@@ -89,6 +89,36 @@ static GLOBAL: alloc_census::CensusAlloc<std::alloc::System> =
 static GLOBAL: alloc_census::CensusAlloc<wasm_discard::DiscardAlloc> =
     alloc_census::CensusAlloc(wasm_discard::DiscardAlloc);
 
+/// Compile-time evaluation (CTEVAL) sandbox declaration of a runtime entry: a
+/// module init the compiler runs at build time may call the entry. Written
+/// directly above the entry `fn` (`cteval!(pure);`), or above the macro
+/// invocation that generates entries, naming them (`cteval!(pure: js_a, js_b);`).
+/// Classes: `pure` (a value of its operands and fresh cells), `static`
+/// (registers static per-module data that attach repeats unchanged),
+/// `dispatch` (reaches realm natives by value; the runner gates the native).
+/// Expands to nothing: the compiler reads the declarations from this source
+/// (perry-runtime-manifest `cteval`). An entry with no declaration trips.
+#[macro_export]
+macro_rules! cteval {
+    ($($declaration:tt)*) => {};
+}
+
+/// The CTEVAL runner's check of a runtime-internal call of a function value
+/// (`cteval_callee!("funnel", info)`), written in every runtime funnel that
+/// enters a callee's body. A declared-pure entry can call a function value
+/// from inside the runtime (ToPrimitive's `valueOf`/`toString`, a getter, an
+/// iteration callback), where the runner link's `--wrap` gate does not
+/// reach; the funnel is where such a callee would run. Only the runner's
+/// runtime (`PERRY_RUNTIME_CTEVAL_RUNNER=1`, `cfg(perry_cteval_runner)`,
+/// `scripts/build_cteval_runtime.sh`) checks: in every other build this
+/// expands to nothing, so a program's runtime has no trace of it.
+macro_rules! cteval_callee {
+    ($funnel:literal, $info:expr_2021) => {
+        #[cfg(perry_cteval_runner)]
+        $crate::cteval_gate::runner_callee($funnel, $info);
+    };
+}
+
 // Declared FIRST and with `#[macro_use]`: `per_test_global!` has to be in
 // scope for every module below it. See its module docs for #7672.
 #[macro_use]
@@ -1529,3 +1559,10 @@ pub mod snap_census;
     allow(unused_imports)
 )]
 mod snap_image;
+// CTEVAL runner half: `js_cteval_enter` / `js_cteval_cut` (compile-time
+// evaluation of pure module inits, `PERRY_CTEVAL`).
+pub mod cteval;
+// CTEVAL dispatch gate: `__wrap_<entry>` for every `cteval!(dispatch)` entry,
+// reached only from a runner link that passes `--wrap` (zero cost elsewhere).
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+mod cteval_gate;

@@ -942,7 +942,7 @@ impl Model {
         if node.param {
             return self.is_marker(t);
         }
-        if node.obs || node.sink || node.of_marker || !self.is_marker(t) {
+        if node.obs || node.sink || node.of_marker() || !self.is_marker(t) {
             return false;
         }
         match self.fam_home(t) {

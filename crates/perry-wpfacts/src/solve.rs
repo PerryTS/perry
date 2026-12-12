@@ -269,7 +269,7 @@ impl Model {
     ) {
         #[cfg(any(test, debug_assertions))]
         assert!(
-            !self.nodes[n as usize].const_src,
+            !self.nodes[n as usize].const_src(),
             "R-CONST-SRC: a value added into constant source node {n} ({})",
             self.labels[n as usize]
         );
@@ -387,6 +387,7 @@ impl Model {
         // ⊤ arrived: a member listed before it and escaped since is that ⊤
         // now, and leaves the set (rebuilt) and the node's delta.
         if top_new {
+            self.set_top_holder(n);
             if self.ledger.is_some() || self.k3_held.is_some() {
                 let gone: Vec<Tok> = self.nodes[n as usize]
                     .pts
@@ -465,16 +466,16 @@ impl Model {
         }
         // A Number brings its interval: the delivering edge's, else ⊤. A
         // rule's result takes its interval from the rule only.
-        if prim & prim::NUM != 0 && !node.ruled {
+        if prim & prim::NUM != 0 && !node.ruled() {
             changed |= grow_range(node, iv.num);
             if iv.frac && !node.frac {
                 node.frac = true;
-                node.drange = true;
+                node.set_drange(true);
                 changed = true;
             }
         }
         // A String brings its code interval the same way.
-        if prim & prim::STR != 0 && !node.cruled {
+        if prim & prim::STR != 0 && !node.cruled() {
             changed |= grow_crange(node, iv.chr);
         }
         if prim & prim::STR != 0 {
@@ -495,8 +496,8 @@ impl Model {
             changed |= self.join_syms(n, syms);
         }
         let node = &mut self.nodes[n as usize];
-        if changed && !node.in_wl {
-            node.in_wl = true;
+        if changed && !node.in_wl() {
+            node.set_in_wl(true);
             self.wl.push_back(n);
         }
     }
@@ -1152,13 +1153,13 @@ impl Model {
             // seeds) is subsumed.
             let d = &mut self.nodes[dst as usize];
             if matches!(op, RangeOp::SClip(_)) {
-                if !d.cruled {
-                    d.cruled = true;
+                if !d.cruled() {
+                    d.set_cruled(true);
                     d.crange = Iv::EMPTY;
                     d.csteps = 0;
                 }
-            } else if !d.ruled {
-                d.ruled = true;
+            } else if !d.ruled() {
+                d.set_ruled(true);
                 d.range = Iv::EMPTY;
                 d.rsteps = 0;
             }

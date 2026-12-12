@@ -388,8 +388,8 @@ fn why_probe(m: &Model, text: &str, seed: &[bool], from: &[NodeId], copies: &[(N
         let own = format!(
             "{}[{}{}]",
             m.node_names.get(x as usize).map_or("?", |s| s.as_str()),
-            if nd.zs_use { "u" } else { "" },
-            if nd.zs_known { "k" } else { "" }
+            if nd.zs_use() { "u" } else { "" },
+            if nd.zs_known() { "k" } else { "" }
         );
         match orig.get(&x) {
             Some(&o) => format!(
@@ -401,9 +401,9 @@ fn why_probe(m: &Model, text: &str, seed: &[bool], from: &[NodeId], copies: &[(N
     };
     let reason = |x: NodeId| {
         let nd = &m.nodes[x as usize];
-        if nd.zs_use {
+        if nd.zs_use() {
             "a use the generator did not classify, or a native's argument"
-        } else if !nd.zs_known {
+        } else if !nd.zs_known() {
             "a node whose uses the generator does not see"
         } else {
             "a sign-observing constraint, or an unseen slot"
@@ -418,7 +418,7 @@ fn why_probe(m: &Model, text: &str, seed: &[bool], from: &[NodeId], copies: &[(N
         let TokKind::Obj(tm, _) = m.toks[t as usize] else {
             continue;
         };
-        if !m.tmpls[tm as usize].display.contains(text) || !m.nodes[x as usize].zsign {
+        if !m.tmpls[tm as usize].display.contains(text) || !m.nodes[x as usize].zsign() {
             continue;
         }
         let mut path = vec![x];
@@ -472,7 +472,7 @@ pub(crate) fn solve(m: &mut Model) -> u32 {
     }
     for k in known {
         if k != NO_NODE {
-            m.nodes[k as usize].zs_known = true;
+            m.nodes[k as usize].set_zs_known(true);
         }
     }
     // A summarized function's instance copies the body's nodes: a copy's
@@ -486,15 +486,15 @@ pub(crate) fn solve(m: &mut Model) -> u32 {
         });
     }
     for &(o, c) in &copies {
-        let (k, u) = (m.nodes[o as usize].zs_known, m.nodes[o as usize].zs_use);
+        let (k, u) = (m.nodes[o as usize].zs_known(), m.nodes[o as usize].zs_use());
         let nd = &mut m.nodes[c as usize];
-        nd.zs_known |= k;
-        nd.zs_use |= u;
+        nd.set_zs_known(nd.zs_known() | k);
+        nd.set_zs_use(nd.zs_use() | u);
     }
     // Seeds.
     let mut seed = vec![false; n];
     for (i, nd) in m.nodes.iter().enumerate() {
-        seed[i] = nd.zs_use || (!nd.zs_known && nd.prim & prim::NUM != 0);
+        seed[i] = nd.zs_use() || (!nd.zs_known() && nd.prim & prim::NUM != 0);
     }
     let trace = std::env::var("PERRY_FACTS_ZERO_SIGN_WHY").ok();
     let mut slot_toks: Vec<crate::model::Tok> = m
@@ -565,7 +565,7 @@ pub(crate) fn solve(m: &mut Model) -> u32 {
     let mut work: Vec<NodeId> = Vec::new();
     for (i, nd) in m.nodes.iter_mut().enumerate() {
         if seed[i] {
-            nd.zsign = true;
+            nd.set_zsign(true);
             work.push(i as NodeId);
         }
     }
@@ -578,8 +578,8 @@ pub(crate) fn solve(m: &mut Model) -> u32 {
         let (a, b) = (start[d as usize] as usize, start[d as usize + 1] as usize);
         for &s in &preds[a..b] {
             let node = &mut m.nodes[s as usize];
-            if !node.zsign {
-                node.zsign = true;
+            if !node.zsign() {
+                node.set_zsign(true);
                 work.push(s);
                 if let Some(x) = from.get_mut(s as usize) {
                     *x = d;
@@ -596,11 +596,11 @@ pub(crate) fn solve(m: &mut Model) -> u32 {
         if !nd.range.nz {
             continue;
         }
-        if nd.zsign {
+        if nd.zsign() {
             nd.range = crate::model::Iv::TOP;
         } else {
             nd.range = nd.range.strip();
-            nd.zs_tol = true;
+            nd.set_zs_tol(true);
             tolerated += (nd.prim & prim::NUM != 0) as u32;
         }
     }

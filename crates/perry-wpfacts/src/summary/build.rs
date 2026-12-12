@@ -1753,7 +1753,7 @@ fn args_index_reads(
         let nd = &nodes[n as usize];
         (labels[n as usize] == "NUMLIT"
             && nd.range.lo == nd.range.hi
-            && (0..=u32::MAX as i64).contains(&nd.range.lo))
+            && (0..=u32::MAX as i64).contains(&{ nd.range.lo }))
         .then_some(nd.range.lo as u32)
     };
     let mut reads = Vec::new();
@@ -2039,8 +2039,8 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
                 |&t| !matches!(m.toks[t as usize], TokKind::Obj(_, c) if callix.contains_key(&c)),
             )
             .collect();
-        if !toks.is_empty() || node.prim != 0 || node.own_refuted {
-            s.seeds.push((slot[&x], toks, node.prim, node.own_refuted));
+        if !toks.is_empty() || node.prim != 0 || node.own_refuted() {
+            s.seeds.push((slot[&x], toks, node.prim, node.own_refuted()));
         }
         for &y in node.succ.iter() {
             if !lit_own.contains(&y) && role(&lex, &dof, &oset, f, y) != Role::Inner {

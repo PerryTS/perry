@@ -231,7 +231,7 @@ pub(crate) fn solve(m: &mut Model) {
     drop(fill);
     let mut work: Vec<NodeId> = Vec::new();
     for (i, node) in m.nodes.iter_mut().enumerate() {
-        if node.int_use {
+        if node.int_use() {
             node.int_demand = true;
             work.push(i as NodeId);
         }

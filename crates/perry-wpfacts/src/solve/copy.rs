@@ -63,7 +63,7 @@ impl Model {
         }
         #[cfg(any(test, debug_assertions))]
         assert!(
-            !self.nodes[b as usize].const_src,
+            !self.nodes[b as usize].const_src(),
             "R-CONST-SRC: an edge into constant source node {b} ({})",
             self.labels[b as usize]
         );
@@ -355,6 +355,10 @@ impl Model {
         let boundary = self.nodes[dst as usize].succ.len() as u32;
         let old = std::mem::replace(&mut self.nodes[dst as usize].pts, pts);
         self.sets.release(old);
+        // The set is the source's, so it holds ⊤ when the source's does.
+        if self.is_top_holder(src) {
+            self.set_top_holder(dst);
+        }
         let extra = self
             .pending
             .append_to(&mut self.nodes[dst as usize].delta, batch, boundary);
@@ -388,8 +392,8 @@ impl Model {
         }
         self.add_sy(dst, &[], prim, strs, syms);
         let node = &mut self.nodes[dst as usize];
-        if !node.in_wl {
-            node.in_wl = true;
+        if !node.in_wl() {
+            node.set_in_wl(true);
             self.wl.push_back(dst);
         }
     }

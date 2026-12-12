@@ -344,13 +344,27 @@ fn cell_headers() -> Vec<usize> {
 /// changed since `begin`.
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) fn build(base: Option<&Baseline>, pre: Vec<(usize, usize)>, live: bool) -> Image {
+    build_from(base, pre, live, None).0
+}
+
+/// [`build`], or with `roots` the image of the cells those root words reach
+/// alone (CTEVAL: a program's module globals), with each root's form.
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+pub(crate) fn build_from(
+    base: Option<&Baseline>,
+    pre: Vec<(usize, usize)>,
+    live: bool,
+    roots: Option<&[u64]>,
+) -> (Image, Vec<Val>) {
     use crate::gc::{GcHeader, GC_HEADER_SIZE};
     let mut headers = cell_headers();
     // The shape records minted since the baseline name their key lists and prototypes, and
     // the trie names the backings of its new and changed nodes: the state at the cut holds
     // them even where no live object does, so they are roots of the mark.
     let mut mint = base.map(|b| crate::object::shapes::snap_image_mint_collect(&b.shapes));
-    if live {
+    if let Some(r) = roots {
+        headers = mark_live(headers, |v| r.iter().for_each(|&b| v(b)));
+    } else if live {
         headers = mark_live(headers, |v| {
             crate::gc::image_visit_roots(v);
             if let (Some(b), Some(m)) = (base, &mint) {
@@ -393,6 +407,9 @@ pub(crate) fn build(base: Option<&Baseline>, pre: Vec<(usize, usize)>, live: boo
             sym: crate::symbol::snap_image_space(),
         }
     };
+    let root_vals: Vec<Val> = roots.map_or(Vec::new(), |r| {
+        r.iter().map(|&b| w.val(b).unwrap_or(Val::Opaque(b))).collect()
+    });
     let mut img = Image::default();
     for (i, &h) in headers.iter().enumerate() {
         let hp = h as *mut GcHeader;
@@ -420,6 +437,17 @@ pub(crate) fn build(base: Option<&Baseline>, pre: Vec<(usize, usize)>, live: boo
                 // table: its form is the shape slab (a `format::PENDING`
                 // bit), not this cell.
                 if !own {
+                    // CTEVAL (roots only): a record minted at run time has no
+                    // form in the attached program; one in the binary has.
+                    if roots.is_some() && !(slot >= w.exe.0 && slot < w.exe.1) {
+                        img.stops.push(Stop {
+                            cell: i as u32,
+                            obj_type: t,
+                            kind: format::STOP_RUNTIME_SHAPE,
+                            off: 0,
+                            value: slot as u64,
+                        });
+                    }
                     return;
                 }
                 let off = slot.wrapping_sub(h);
@@ -459,6 +487,32 @@ pub(crate) fn build(base: Option<&Baseline>, pre: Vec<(usize, usize)>, live: boo
             &mut slots,
             &mut img.stops,
         );
+        // CTEVAL (roots only): an owner byte cell whose bytes live out of
+        // line (a native backing, a raw pointer in the cell) is imaged in its
+        // inline form: the store, then the bytes, out-of-line flag cleared.
+        let (mut reserved, mut size) = (reserved, size);
+        if roots.is_some()
+            && crate::gc::is_byte_family_type(t)
+            && reserved & crate::codegen_abi::BYTES_OUT_OF_LINE != 0
+        {
+            // SAFETY: a live byte cell of the allocators.
+            if let Some((len, cap, data)) = unsafe { crate::buffer::store::owner_extent(h + GC_HEADER_SIZE) } {
+                let total = (GC_HEADER_SIZE + crate::codegen_abi::BYTES_STORE + cap as usize + 7) & !7;
+                bytes.truncate(GC_HEADER_SIZE + crate::codegen_abi::BYTES_STORE);
+                bytes.extend_from_slice(data);
+                bytes.resize(total, 0);
+                reserved &= !crate::codegen_abi::BYTES_OUT_OF_LINE;
+                size = total as u32;
+                let g = bytes.as_mut_ptr() as *mut GcHeader;
+                // SAFETY: the copied header at the start of `bytes`.
+                unsafe {
+                    std::ptr::addr_of_mut!((*g)._reserved).write_unaligned(reserved);
+                    std::ptr::addr_of_mut!((*g).size).write_unaligned(size);
+                }
+                let _ = len;
+                slots.retain(|s| (s.0 as usize) < GC_HEADER_SIZE + crate::codegen_abi::BYTES_STORE);
+            }
+        }
         slots.sort_by_key(|s| s.0);
         img.cells.push(Cell {
             obj_type: t,
@@ -579,7 +633,7 @@ pub(crate) fn build(base: Option<&Baseline>, pre: Vec<(usize, usize)>, live: boo
         }
         None => img.pending = format::PENDING,
     }
-    img
+    (img, root_vals)
 }
 
 /// The address ranges of `/proc/self/maps` now.
@@ -640,7 +694,7 @@ fn merged(mut v: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
     test,
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
 ))]
-fn mark_live(headers: Vec<usize>, roots: impl FnOnce(&mut dyn FnMut(u64))) -> Vec<usize> {
+pub(crate) fn mark_live(headers: Vec<usize>, roots: impl FnOnce(&mut dyn FnMut(u64))) -> Vec<usize> {
     use crate::gc::{GcHeader, GC_HEADER_SIZE};
     use crate::value::{BIGINT_TAG, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK};
     let cell_of = |hs: &[usize], bits: u64| -> Option<usize> {

@@ -689,6 +689,7 @@ pub extern "C" fn js_array_sort_default(arr: *mut ArrayHeader) -> *mut ArrayHead
     }
 }
 
+crate::cteval!(pure);
 /// Validate a `sort` / `toSorted` comparator argument (#2796).
 ///
 /// Per ECMA-262, the comparator must be either `undefined` or a callable

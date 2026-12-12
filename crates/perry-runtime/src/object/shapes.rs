@@ -3708,6 +3708,7 @@ pub const REGION_LOOP_WORD_VALUE_TEST: u64 = 1 << 63;
 /// so F is entered only through the full guard.
 pub const REGION_LOOP_WORD_PRESENCE_TEST: u64 = 1 << 62;
 
+crate::cteval!(pure);
 /// Compute a loop region's word ([`js_region_loop_pack`]) and publish it; the
 /// loop-region publisher, with a single atomic word for the id and slots.
 /// `last` is non-zero on the site's final bounded attempt: a refusal then

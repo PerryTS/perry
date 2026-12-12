@@ -7,6 +7,7 @@
 use super::*;
 use crate::{js_string_from_bytes, JSValue, StringHeader};
 
+crate::cteval!(pure);
 /// ECMA-262 JSON.parse step 1: `JText = ? ToString(text)`. Coerces the
 /// argument to a heap string with full ToString semantics (so `null` → "null",
 /// `123` → "123", `true` → "true", etc.), but — unlike `String(x)` — throws a
@@ -516,6 +517,7 @@ pub(crate) fn tape_route_eligible(len: usize, bytes: &[u8]) -> bool {
     }
 }
 
+crate::cteval!(pure);
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_json_parse(text_ptr: *const StringHeader) -> JSValue {
     if text_ptr.is_null() {

@@ -26,10 +26,26 @@
 //! cell count. Stores made before #7187's lazy arming are recovered by the
 //! arming reconstruct, which walks the image.
 //!
+//! The image is two sections: the realm (`value::addr_class::realm`, static
+//! cells shared by every agent) and the CTEVAL program image
+//! (`value::addr_class::program_image`, the primary agent's module values,
+//! which programs write and grow). Both are immortal and never move, so this
+//! file treats them alike ([`is_image_cell`], [`for_each_image_cell`]).
+//!
 //! The set is per agent (thread). The primary agent uses the image in place;
-//! a worker agent never reaches it, because its realm is an evacuated copy
-//! ([`evacuate_realm_image`]).
+//! a worker agent never reaches it: its realm is an evacuated copy of the
+//! realm section alone ([`evacuate_realm_image`]), and it never gets program
+//! cells (CTEVAL images no program that may start an agent; a worker
+//! evaluates its modules itself).
 use super::*;
+
+/// Is `addr` (a user address) an image cell of either section? Range tests,
+/// no load.
+#[inline]
+pub(crate) fn is_image_cell(addr: usize) -> bool {
+    crate::value::addr_class::realm::is_image_object(addr)
+        || crate::value::addr_class::program_image::contains(addr)
+}
 
 crate::perry_thread_local! {
     /// Header addresses of the image cells that have held a collectable child
@@ -42,9 +58,67 @@ crate::perry_thread_local! {
 /// non-generic entry into the shared rewrite-slot decoder. The paths are cold
 /// (bounded by the image) and sit inside hot collector functions; a generic
 /// visitor inlined at each of them grew `.text` by about 20 KB.
+///
+/// A forwarded cell (an image Array that grew past its capacity,
+/// [`install_image_forwarding`]) has one slot: its forwarding word, a raw
+/// pointer to the live head. The layout decoder yields nothing for a
+/// forwarded header (its payload is no longer the layout's), so without this
+/// arm every image path would lose the head: no root, no copy, no rewrite.
 #[inline(never)]
-unsafe fn visit_cell_slots(header: *mut GcHeader, visit: &mut dyn FnMut(GcMutableSlot)) {
+pub(super) unsafe fn visit_cell_slots(header: *mut GcHeader, visit: &mut dyn FnMut(GcMutableSlot)) {
+    if let Some(slot) = forwarded_cell_slot(header) {
+        visit(slot);
+        return;
+    }
     visit_gc_rewrite_slots_shared::<{ cfg!(test) }>(header, visit);
+}
+
+/// The forwarding word of a forwarded image cell as a parent-owned raw
+/// pointer slot, or `None` for a cell that is not forwarded.
+#[inline]
+pub(super) unsafe fn forwarded_cell_slot(header: *mut GcHeader) -> Option<GcMutableSlot> {
+    if (*header).gc_flags & GC_FLAG_FORWARDED == 0 {
+        return None;
+    }
+    debug_assert!(crate::gc_type_is_array!((*header).obj_type));
+    Some(GcMutableSlot::pointer(
+        (header as *mut u8).add(GC_HEADER_SIZE) as *mut usize,
+    ))
+}
+
+/// Retire the image Array cell `header` into a forwarding stub naming
+/// `new_user_addr` (array growth, or the resolver's chain compression).
+///
+/// An image cell is immortal and its address is the Array's identity (module
+/// globals, other image cells and compiled code name it), so unlike a heap
+/// growth stub this one is never freed and its forwarding word is a root:
+/// every collector visits it through [`visit_cell_slots`], which keeps the
+/// head alive, copies a young head and rewrites the word when the head moves.
+/// The store is therefore a barriered store of a heap pointer into an image
+/// cell: the SATB pre-store logs the word it replaces while a cycle marks,
+/// and the write barrier's image arm remembers the cell
+/// ([`remember_image_parent`]) whatever the head's generation. Before lazy
+/// arming the barrier records nothing; the arming reconstruct finds the
+/// forwarded cell through the same visitor.
+///
+/// # Safety
+/// `header` is an image cell of a plain Array type and `new_user_addr` a
+/// live Array head; no safepoint between the caller's admission and here.
+pub(crate) unsafe fn install_image_forwarding(header: *mut GcHeader, new_user_addr: *mut u8) {
+    let parent = header as usize + GC_HEADER_SIZE;
+    // Only a program cell grows: a realm cell is static.
+    debug_assert!(crate::value::addr_class::program_image::contains(parent));
+    debug_assert!(crate::gc_type_is_array!((*header).obj_type));
+    let slot = parent as *mut usize;
+    satb_pre_store_ptr(slot as *const usize);
+    // GC_STORE_AUDIT(BARRIERED): the forwarding word of an image stub, a
+    // root of every collection once remembered just below.
+    set_forwarding_address(header, new_user_addr);
+    runtime_write_barrier_slot(
+        parent,
+        slot as usize,
+        crate::value::js_nanbox_pointer(new_user_addr as i64).to_bits(),
+    );
 }
 
 /// Is `child_addr` a cell some collector owns, so that an image slot holding
@@ -84,6 +158,11 @@ pub(super) fn remember_image_cell(parent_addr: usize) -> bool {
     if sabotage::knocked(sabotage::BARRIER) {
         return false;
     }
+    // A program cell is the primary agent's: no other agent stores into one.
+    debug_assert!(
+        !crate::value::addr_class::program_image::contains(parent_addr) || agent_uses_image(),
+        "a non-primary agent stored into program cell {parent_addr:#x}"
+    );
     let header = parent_addr - GC_HEADER_SIZE;
     IMAGE_REMEMBERED.with(|set| set.borrow_mut().insert(header))
 }
@@ -284,7 +363,7 @@ pub(super) unsafe fn visit_image_roots_copying<const DIAGNOSTICS: bool>(
             changed |= slot.read() != before;
             rewritten += usize::from(slot.read() != before);
         });
-        if changed {
+        if changed && (*header).gc_flags & GC_FLAG_FORWARDED == 0 {
             run_gc_rewrite_hook(
                 (*header).obj_type,
                 (header as *mut u8).add(GC_HEADER_SIZE) as usize,
@@ -316,7 +395,15 @@ pub(super) fn rewrite_image_roots(valid_ptrs: &ValidPointerSet) {
         return;
     }
     for header in root_cells(false) {
-        unsafe { rewrite_heap_object_fields::<{ cfg!(test) }>(header, valid_ptrs) };
+        unsafe {
+            // `rewrite_heap_object_fields` skips a forwarded header (a heap
+            // original is dead); a forwarded image cell is a live root whose
+            // forwarding word must follow its head.
+            match forwarded_cell_slot(header) {
+                Some(slot) => rewrite_mutable_slot(slot, valid_ptrs),
+                None => rewrite_heap_object_fields::<{ cfg!(test) }>(header, valid_ptrs),
+            }
+        }
     }
 }
 
@@ -325,6 +412,7 @@ pub(super) fn rewrite_image_roots(valid_ptrs: &ValidPointerSet) {
 pub(super) fn for_each_image_cell(mut visit: impl FnMut(*mut GcHeader)) {
     if agent_uses_image() {
         crate::value::addr_class::realm::for_each_cell(&mut visit);
+        crate::value::addr_class::program_image::for_each_cell(&mut visit);
     }
 }
 

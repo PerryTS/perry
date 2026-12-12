@@ -550,6 +550,7 @@ pub(crate) fn set_safepoint_pending(pending: bool) {
     });
 }
 
+crate::cteval!(pure);
 /// Phase 2 of the moving-GC project: codegen emits a call to this at loop
 /// back-edges. At a back-edge the loop-body expression has completed, so no
 /// heap value lives in an unspilled register (every live value is a named local
@@ -583,6 +584,7 @@ pub extern "C" fn js_gc_loop_safepoint() {
     js_gc_loop_safepoint_armed(0, 0, 0);
 }
 
+crate::cteval!(pure);
 /// x86-64 Linux: the same unarmed path written out (load the word through the
 /// GOT, compare, return: one instruction fewer than rustc's load, test,
 /// branch), so the armed path can hand the body its caller's frame

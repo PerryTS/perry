@@ -53,6 +53,7 @@ pub(super) struct LinkInputs {
     pub(super) program_static_seeds: std::sync::Mutex<BTreeMap<u32, perry_codegen::BirthShape>>,
     pub(super) project_root: PathBuf,
     pub(super) reach_report: Option<super::super::reach_report::Session>,
+    pub(super) cteval: Option<super::super::cteval::Session>,
     pub(super) source_need: Option<super::super::source_need::Session>,
     pub(super) statepoint_report_format: Option<StatepointReportFormat>,
     pub(super) target: Option<String>,
@@ -99,6 +100,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         program_static_seeds,
         project_root,
         reach_report,
+        cteval,
         source_need,
         statepoint_report_format,
         target,
@@ -442,6 +444,13 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         &object_output_dir,
         &target,
     )?;
+    // CTEVAL: the runner unit the entry hands to `js_cteval_enter`.
+    if let Some(c) = &cteval {
+        let runner = c.runner_object(&object_output_dir, &exe_path)?;
+        obj_cleanup_paths.push(runner.clone());
+        obj_fingerprints.push(None);
+        obj_paths.push(runner);
+    }
 
     match format {
         OutputFormat::Text => {
@@ -599,6 +608,15 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         &wasm_host_lib,
     )?;
 
+    // CTEVAL: the runner's link wraps every `dispatch` entry with the
+    // runtime's gate; the program's own link below does not.
+    let cteval_wrap = cteval.as_ref().map(|c| snap_image::ExtraLinkArgs::append(&c.wrap_args()));
+    // ... and links the runner's runtime archives, whose call funnels check
+    // what runtime code calls (`Session::runner_libs`).
+    let (first_runtime_lib, first_stdlib_lib) = match &cteval {
+        Some(c) => c.runner_libs(&runtime_lib, stdlib_lib.as_ref())?,
+        None => (runtime_lib.clone(), stdlib_lib.clone()),
+    };
     let link_cache_status = build_and_run_link(
         &args.input,
         &ctx,
@@ -606,8 +624,8 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         &image_objs,
         &image_fps,
         &compiled_features,
-        &runtime_lib,
-        &stdlib_lib,
+        &first_runtime_lib,
+        &first_stdlib_lib,
         geisterhand_libs.as_ref(),
         &optimized_libs.well_known_libs,
         optimized_libs.prefer_well_known_before_stdlib,
@@ -617,8 +635,42 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         args.debug_symbols,
         verbose,
     )?;
+    drop(cteval_wrap);
     drop(image_args);
     snap_image::verify(&exe_path, &mut image_prep)?;
+    if let Some(c) = &cteval {
+        // The program's link: no gate wrappers, and the image unit (when a
+        // module is imaged) replaces the imaged modules' globals and attach
+        // flags (the first link was the runner's).
+        let image = c.run(&exe_path, &object_output_dir)?;
+        {
+            let mut objs = image_objs.clone();
+            let mut fps = image_fps.clone();
+            if let Some(image) = image {
+                objs.push(image.clone());
+                fps.push(None);
+                obj_cleanup_paths.push(image);
+            }
+            build_and_run_link(
+                &args.input,
+                &ctx,
+                target.as_deref(),
+                &objs,
+                &fps,
+                &compiled_features,
+                &runtime_lib,
+                &stdlib_lib,
+                geisterhand_libs.as_ref(),
+                &optimized_libs.well_known_libs,
+                optimized_libs.prefer_well_known_before_stdlib,
+                &wasm_host_lib,
+                &exe_path,
+                format,
+                args.debug_symbols,
+                verbose,
+            )?;
+        }
+    }
 
     // Approved Node-API payloads are a relocatable authenticated sibling of
     // the executable. Run this even on a link-cache hit so a changed payload

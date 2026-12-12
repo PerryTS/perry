@@ -83,7 +83,7 @@ pub(crate) fn grow_crange(node: &mut Node, iv: Iv) -> bool {
     } else {
         Iv::TOP
     };
-    node.drange = true;
+    node.set_drange(true);
     true
 }
 
@@ -101,7 +101,7 @@ pub(crate) fn grow_range(node: &mut Node, iv: Iv) -> bool {
     } else {
         joined
     };
-    node.drange = true;
+    node.set_drange(true);
     true
 }
 
@@ -134,6 +134,6 @@ pub(crate) fn grow_rule_range(node: &mut Node, iv: Iv) -> bool {
     } else {
         joined
     };
-    node.drange = true;
+    node.set_drange(true);
     true
 }

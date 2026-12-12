@@ -340,7 +340,7 @@ impl Model {
         }
         let node = &mut self.nodes[n as usize];
         node.strs = new;
-        node.dstrs = true;
+        node.set_dstrs(true);
         true
     }
 
@@ -369,7 +369,7 @@ impl Model {
         }
         let node = &mut self.nodes[n as usize];
         node.syms = new;
-        node.dsyms = true;
+        node.set_dsyms(true);
         true
     }
 

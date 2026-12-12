@@ -779,6 +779,16 @@ fn compile_target(
     )?;
     let realm_reach = realm_reach::close(&ctx)?;
     let reach_report = super::reach_report::start(&ctx, args.output_type != "executable")?;
+    let cteval = super::cteval::start(
+        &ctx,
+        target.as_deref(),
+        super::cteval::AgentReach {
+            worker: program_has_worker,
+            thread_agents: program_has_thread_agents,
+            builtins_by_runtime_name: program_may_register_loader_hooks,
+        },
+        args.output_type == "executable",
+    )?;
     let source_need = super::source_need::start(need, &dropped_source, source_need_seconds)?;
     // fninfer (decision 140): per-function inferred signatures over the
     // final HIR. Measurement dump only (`PERRY_FNINFER_DUMP=<path>`).
@@ -959,6 +969,7 @@ fn compile_target(
         program_static_seeds,
         project_root,
         reach_report,
+        cteval,
         source_need,
         statepoint_report_format,
         target,

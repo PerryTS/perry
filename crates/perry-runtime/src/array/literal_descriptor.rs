@@ -134,6 +134,7 @@ pub extern "C" fn js_value_from_literal_descriptor(
     materialize(bytes, len, shapes, shape_count, &[], sources)
 }
 
+crate::cteval!(pure);
 /// A descriptor whose tree also holds fresh closures (node 8): `births` are
 /// their records, `capture_indices`/`words` the caller's capture source words
 /// (`crate::closure::births`). The closures are born in tree order, the order

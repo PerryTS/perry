@@ -96,6 +96,7 @@ pub(super) fn collect(
             .as_deref()
             == Some("1");
     let cache_enabled = std::env::var_os("PERRY_REACH_REPORT").is_none()
+        && !perry_codegen::codegen::cteval::enabled()
         && std::env::var_os(super::super::source_need::KNOB).is_none()
         && !args.no_cache
         && !cache_env_disabled

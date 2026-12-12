@@ -4,6 +4,7 @@ use crate::object::class_image::ImageTable;
 use std::borrow::Cow;
 use std::sync::RwLock;
 
+crate::cteval!(static);
 /// Register a class id so `js_value_typeof` can distinguish class refs
 /// (INT32-tagged with class_id payload) from real int32 numeric values.
 #[unsafe(no_mangle)]
@@ -239,6 +240,7 @@ pub fn class_ref_inspect_label(class_id: u32) -> String {
     }
 }
 
+crate::cteval!(static);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_register_class_length(class_id: u32, length: u32) {
     if class_id == 0 {

@@ -229,7 +229,7 @@ pub(crate) fn collect(
             } else if len.is_empty() {
                 "birth".to_string()
             } else {
-                format!("[{},{}]", len.lo, len.hi)
+                format!("[{},{}]", { len.lo }, { len.hi })
             };
             p.push(format!(
                 "# list_cap module={} local={} tmpl={} sites={} repeated={} open={} single={} len={len} cap={}",
