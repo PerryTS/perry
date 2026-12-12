@@ -117,6 +117,61 @@ console.log(WIDTHS[3], typeof T0, typeof HOME, S2.length, new Point().x + ORIGIN
     assert_eq!(verdict(&tsv, "shape_ts")[2], "class", "{tsv}");
 }
 
+fn image_status(dir: &Path, module: &str) -> String {
+    let tsv = std::fs::read_to_string(dir.join("main_bin.cteval.image.tsv")).unwrap_or_default();
+    tsv.lines()
+        .find(|l| l.split('\t').next().is_some_and(|m| m.ends_with(module)))
+        .map(|l| l.split('\t').nth(1).unwrap_or("").to_owned())
+        .unwrap_or_else(|| panic!("no image status for {module}\n{tsv}"))
+}
+
+/// The dispatch gate: a by-value method call is allowed in a candidate (the
+/// runner link wraps the dispatch entry), and at run time the native it
+/// resolves decides. `push` is declared pure (`Array.prototype.push`), so its
+/// module is imaged; `sort` is not, so its module trips and keeps its init.
+/// Sabotage twin: `PERRY_CTEVAL_NO_GATE=1` links the runner without the gate,
+/// the `sort` module is imaged, and this test fails.
+#[test]
+fn a_by_value_call_of_an_undeclared_native_trips_its_module() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (tsv, _txt, stdout) = compile(
+        dir.path(),
+        &[
+            ("sorts.ts", "const box: any[] = [[3, 1, 2], \"s\"];\nexport const ORDER = box[0].sort();\n"),
+            ("pushes.ts", "function grow(x: any, v: number) { x.push(v); return x; }\nexport const LIST = grow([1], 2);\n"),
+            ("main.ts", "import { ORDER } from \"./sorts\";\nimport { LIST } from \"./pushes\";\nconsole.log(ORDER.join(\",\"), LIST.join(\",\"));\n"),
+        ],
+    );
+    assert_eq!(stdout, "1,2,3 1,2\n");
+    assert_eq!(verdict(&tsv, "sorts_ts")[1], "yes", "{tsv}");
+    assert_eq!(verdict(&tsv, "pushes_ts")[1], "yes", "{tsv}");
+    let sorts = image_status(dir.path(), "sorts_ts");
+    assert!(sorts.starts_with("not-imaged") && sorts.contains("trip:") && sorts.contains("sort"), "{sorts}");
+    assert_eq!(image_status(dir.path(), "pushes_ts"), "imaged");
+}
+
+/// A candidate init that throws marks only its own module: the capture goes
+/// on and images the others.
+#[test]
+fn a_throwing_init_trips_only_its_module() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (_tsv, _txt, stdout) = compile(
+        dir.path(),
+        &[
+            ("table.ts", "export const GRID = [[1, 2], [3]];\nexport const TOTAL = GRID.length + 5;\n"),
+            ("bad.ts", "export const XS: number[] = [1];\nif (XS.length > 0) {\n  throw 7;\n}\n"),
+            (
+                "main.ts",
+                "import { TOTAL } from \"./table\";\nasync function main() {\n  try {\n    await import(\"./bad\");\n    console.log(\"no throw\");\n  } catch (e) {\n    console.log(\"caught\", e);\n  }\n}\nconsole.log(TOTAL);\nmain();\n",
+            ),
+        ],
+    );
+    assert_eq!(stdout, "7\ncaught 7\n");
+    let bad = image_status(dir.path(), "bad_ts");
+    assert!(bad.starts_with("not-imaged") && bad.contains("trip:throw"), "{bad}");
+    assert_eq!(image_status(dir.path(), "table_ts"), "imaged");
+}
+
 /// Compile `main.ts` with `PERRY_CTEVAL=1` and return the compiler's stderr;
 /// the compile must succeed.
 fn compile_stderr(dir: &Path, main: &str) -> String {
