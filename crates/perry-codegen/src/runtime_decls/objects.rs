@@ -443,6 +443,7 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     // site's (ShapeId, slot) word): its getter's value, or `TAG_HOLE` when
     // the slot is no longer that accessor.
     module.declare_function("js_global_accessor_get", DOUBLE, &[I32, I64, PTR]);
+    module.declare_function("js_global_unbuilt_get", DOUBLE, &[I32]);
     module.declare_function("perry_shape_dir_cell", PTR, &[]);
     // Object model step 5: the unknown-receiver probe (agent directory,
     // receiver payload minus the handle floor, key atom bits, atom hash).

@@ -894,9 +894,7 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
 #[cold]
 #[inline(never)]
 pub(super) fn alias_to_string_late() {
-    let global =
-        crate::value::js_nanbox_get_pointer(fetch_globals::realm_core()) as *mut ObjectHeader;
-    super::populate::alias_typed_array_proto_to_string(global);
+    super::populate::alias_typed_array_proto_to_string();
 }
 
 /// Public accessor for the `%TypedArray%.prototype` object. Returns the cached

@@ -420,7 +420,7 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             bind_lazy_constructor(declaration, closure_ptr);
             crate::value::js_nanbox_pointer(closure_ptr as i64)
         } else {
-            birth_family(declaration, closure_ptr, owns_thread_entries, &singleton, &mut birth)
+            birth_family(declaration, closure_ptr, owns_thread_entries, &mut birth)
         };
         if phases == RealmPhases::Rest {
             // The replace-lock of a phase-B family prototype is set here,
@@ -679,7 +679,16 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
         }
         let name_bytes = name.as_bytes();
         let name_key = super::global_name_key(name_bytes);
-        let ns_value = if matches!(name, "console" | "process") {
+        let early = if owns_thread_entries && realm_built_namespace(name).is_some() {
+            crate::array::realm_namespace_value(name)
+        } else {
+            f64::from_bits(crate::value::TAG_UNDEFINED)
+        };
+        let ns_value = if JSValue::from_bits(early.to_bits()).is_pointer() {
+            // Born before this realm global existed
+            // (`namespace_without_realm_global`): the global adopts it.
+            early
+        } else if matches!(name, "console" | "process") {
             // #6230: dynamic method calls on the namespace *value* (`const p =
             // process; p.exit(1)`, `process["exit"](1)`, dynamic `console.log`)
             // need the module's runtime dispatch bucket. It is NOT installed
@@ -690,12 +699,8 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             // `js_install_global_value_surfaces` at every site that can yield
             // one of these values (see perry-codegen `global_value_installs`).
             js_create_native_module_namespace(name_bytes.as_ptr(), name_bytes.len())
-        } else if name == "Math" {
-            crate::value::js_nanbox_pointer(super::web_hooks::math_namespace() as i64)
-        } else if name == "JSON" {
-            crate::value::js_nanbox_pointer(super::web_hooks::json_namespace() as i64)
-        } else if name == "Reflect" {
-            crate::value::js_nanbox_pointer(super::web_hooks::reflect_namespace() as i64)
+        } else if let Some(create) = realm_built_namespace(name) {
+            crate::value::js_nanbox_pointer(create() as i64)
         } else if name == "WebAssembly" {
             super::global_this_webassembly::create_webassembly_namespace()
         } else {
@@ -872,7 +877,7 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
         // ECMA-262 §23.2.3.33: `%TypedArray%.prototype.toString` must be the
         // same function object as `Array.prototype.toString`. Alias it now that
         // both the Array constructor and the TypedArray intrinsic are set up.
-        alias_typed_array_proto_to_string(singleton());
+        alias_typed_array_proto_to_string();
         // #10497: memoize the intrinsic prototype identities while every
         // `globalThis.<Builtin>` still names its intrinsic — before any user code
         // can reassign the writable `globalThis.Function`.
@@ -1101,14 +1106,13 @@ fn link_interface_parent(
 /// the constructor's own properties, the prototype's members and hooks, and
 /// the realm's [[Intrinsics]] entry. Returns the constructor value.
 // Once per family, compacted like the population that calls it. One instance
-// for both callers (the population and `birth_lazy_family`): the realm global
-// comes as `&dyn Fn`, so the body is not monomorphized per caller.
+// for every caller (the population, `birth_lazy_family`,
+// `ensure_function_intrinsics`). It reads nothing of the realm global.
 #[optimize(size)]
 pub(super) fn birth_family(
     declaration: &BuiltinConstructorDeclaration,
     closure_ptr: *mut crate::closure::ClosureHeader,
     thread_realm: bool,
-    singleton: &dyn Fn() -> *mut ObjectHeader,
     state: &mut FamilyBirthState,
 ) -> f64 {
     let name = declaration.name;
@@ -1142,7 +1146,7 @@ pub(super) fn birth_family(
         let built = crate::object::TYPED_ARRAY_INTRINSIC_PTR.load(Ordering::Acquire) == 0;
         state.typed_array_intrinsic_ctor = ensure_typed_array_intrinsic().0;
         if built {
-            alias_typed_array_proto_to_string(singleton());
+            alias_typed_array_proto_to_string();
         }
     }
     let typed_array_intrinsic_ctor = state.typed_array_intrinsic_ctor;
@@ -1588,18 +1592,17 @@ fn bind_lazy_constructor(
 /// Can `declaration`'s family be born while this thread has no realm global?
 /// A `lazy` family whose birth reads nothing of that global: not one whose
 /// members come from outside (`external`), not a phase-B family (its phase
-/// is the complete realm), not `Array` (its birth aliases
-/// `%TypedArray%.prototype.toString` through the global) or `Number` (it
-/// aliases the global `parseFloat`/`parseInt`), not a typed-array kind (the
-/// shared `%TypedArray%` is linked through the global), and not an interface
-/// child (it links to its parent's constructor as the global bound it).
+/// is the complete realm), not `Number` (it aliases the global
+/// `parseFloat`/`parseInt`), and not an interface child (it links to its
+/// parent's constructor as the global bound it). `Array` and the typed-array
+/// kinds qualify: `%TypedArray%.prototype.toString` is aliased from the
+/// realm's `%Array.prototype%` entry, never through the global.
 fn born_without_realm_global(declaration: &BuiltinConstructorDeclaration) -> bool {
     let name = declaration.name;
     declaration.lazy
         && !declaration.external
         && !declaration.phase_b
-        && !matches!(name, "Array" | "Number")
-        && !is_typed_array_kind(name)
+        && name != "Number"
         && !INTERFACE_PARENTS.iter().any(|&(child, _, _)| child == name)
 }
 
@@ -1614,13 +1617,31 @@ fn born_without_realm_global(declaration: &BuiltinConstructorDeclaration) -> boo
 pub(crate) fn birth_without_realm_global(
     identity: crate::object::BuiltinConstructorIdentity,
 ) -> bool {
+    if bind_without_realm_global(identity) == 0 {
+        return false;
+    }
+    if identity.declaration().name != "Function" {
+        birth_lazy_family(identity);
+    }
+    true
+}
+
+/// The constructor half of [`birth_without_realm_global`]: the family's
+/// constructor bound as realm phase A binds it, and nothing else (the rest
+/// is born at the first ask for its prototype, as after phase A). Its
+/// address, or 0 for a family without its own birth point. The answer of a
+/// compiled read of the family's global before the realm global exists
+/// (`js_global_unbuilt_get`); the global, when built, adopts it.
+pub(crate) fn bind_without_realm_global(
+    identity: crate::object::BuiltinConstructorIdentity,
+) -> usize {
     let declaration = identity.declaration();
     if declaration.name == "Function" {
         let _ = super::function_intrinsic::ensure_function_intrinsics();
-        return true;
+        return crate::array::intrinsic_constructor_addr_if_bound(identity);
     }
     if !born_without_realm_global(declaration) {
-        return false;
+        return 0;
     }
     // As for %Object% and %Function%: this birth can precede js_gc_init.
     crate::gc::ensure_gc_initialized();
@@ -1636,8 +1657,60 @@ pub(crate) fn birth_without_realm_global(
             }
         });
     }
-    birth_lazy_family(identity);
-    true
+    crate::array::intrinsic_constructor_addr_if_bound(identity)
+}
+
+/// A namespace a compiled read of its global births before the realm global
+/// exists: a phase-A namespace object the realm builds itself (`Math`,
+/// `JSON`, `Reflect`), not a node module's namespace (`console`, `process`,
+/// installed by the read's own installer) and not a phase-B one. Built as
+/// the population builds it and noted in the realm's namespace cell (a GC
+/// root); the global, when built, adopts it. Its address, or 0.
+pub(crate) fn namespace_without_realm_global(name: &str) -> usize {
+    const IN_REST: u64 = super::phase_rows::rest_mask(GLOBAL_THIS_BUILTIN_NAMESPACES);
+    let Some(index) = GLOBAL_THIS_BUILTIN_NAMESPACES.iter().position(|n| *n == name) else {
+        return 0;
+    };
+    if IN_REST & (1 << index) != 0 {
+        return 0;
+    }
+    let existing = crate::array::realm_namespace_value(name);
+    if JSValue::from_bits(existing.to_bits()).is_pointer() {
+        return (existing.to_bits() & crate::value::POINTER_MASK) as usize;
+    }
+    let Some(create) = realm_built_namespace(name) else {
+        return 0;
+    };
+    crate::gc::ensure_gc_initialized();
+    let _ = super::function_intrinsic::ensure_function_intrinsics();
+    {
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let _realm = crate::snap_census::realm_build();
+        let _thread_realm = crate::array::RealmBirthScope::enter(true);
+        let ns = crate::object::own_override::as_builtin_definition(create);
+        if !ns.is_null() {
+            crate::array::note_realm_namespace(name, ns as usize);
+        }
+    }
+    // Read back from the cell: the collection the closed window owes may
+    // have moved it.
+    let born = crate::array::realm_namespace_value(name);
+    if JSValue::from_bits(born.to_bits()).is_pointer() {
+        (born.to_bits() & crate::value::POINTER_MASK) as usize
+    } else {
+        0
+    }
+}
+
+/// The realm's own builder of the namespace `name` (the population's
+/// branch), `None` for a namespace whose value is not the realm's object.
+fn realm_built_namespace(name: &str) -> Option<fn() -> *mut ObjectHeader> {
+    match name {
+        "Math" => Some(super::web_hooks::math_namespace),
+        "JSON" => Some(super::web_hooks::json_namespace),
+        "Reflect" => Some(super::web_hooks::reflect_namespace),
+        _ => None,
+    }
 }
 
 pub(crate) fn birth_lazy_family(identity: crate::object::BuiltinConstructorIdentity) {
@@ -1710,7 +1783,6 @@ fn birth_lazy_family_trapped(
                 declaration,
                 ctor as *mut crate::closure::ClosureHeader,
                 true,
-                &|| global,
                 &mut state,
             );
             // The rest of a complete birth, once (R-BIRTH-COMPLETE): the
@@ -1722,7 +1794,7 @@ fn birth_lazy_family_trapped(
             let proto = crate::array::intrinsic_prototype_addr_if_bound(identity);
             crate::array::note_prototype_addr_row(identity, proto);
             if declaration.name == "Array" {
-                alias_typed_array_proto_to_string(global);
+                alias_typed_array_proto_to_string();
             }
             if declaration.name == "Number" {
                 alias_number_statics_at_birth();
@@ -1873,7 +1945,7 @@ fn unborn_lazy_identity(
 // Inlined into its callers (the population's two copies, and `%TypedArray%`'s
 // late build), as it was when the population was its only caller.
 #[inline(always)]
-pub(super) fn alias_typed_array_proto_to_string(_singleton_at_entry: *mut ObjectHeader) {
+pub(super) fn alias_typed_array_proto_to_string() {
     let ta_proto_addr = crate::object::TYPED_ARRAY_INTRINSIC_PROTO_PTR.load(Ordering::Acquire);
     if ta_proto_addr == 0 {
         return;
