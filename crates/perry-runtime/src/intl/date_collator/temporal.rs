@@ -277,7 +277,7 @@ pub(crate) fn temporal_locale_string_at(
         )
     };
 
-    #[cfg(not(feature = "intl-full-data"))]
+    #[cfg(not(feature = "intl-datetime"))]
     let _ = instant;
     #[cfg(feature = "intl-full-data")]
     if let Some((utc_ms, time_zone)) = instant {
@@ -331,6 +331,59 @@ pub(crate) fn temporal_locale_string_at(
             if let Some(parts) = super::icu_full::icu_parts_at(&request, utc_ms) {
                 return string_value(&super::icu_full::join_parts(parts));
             }
+        }
+    }
+
+    // A `Date`'s component fields take the locale's CLDR patterns, as in
+    // `Intl.DateTimeFormat`, whose ToDateTimeOptions defaults each field of
+    // the method's class to `numeric`.
+    #[cfg(feature = "intl-datetime")]
+    if instant.is_some()
+        && !has_style
+        && weekday_opt.is_none()
+        && day_period_opt.is_none()
+        && tz_name_opt.is_none()
+        && fractional_digits.is_none()
+        && get_opt("calendar").is_none()
+        && get_opt("numberingSystem").is_none()
+        && crate::intl::icu_dtf::default_calendar(&locale) == Some("gregory")
+    {
+        let (want_date, want_time) = match ctx {
+            TemporalLocaleCtx::PlainDate => (true, false),
+            TemporalLocaleCtx::PlainTime => (false, true),
+            _ => (true, true),
+        };
+        let has_date_field = year_opt.is_some() || month_opt.is_some() || day_opt.is_some();
+        let has_time_field = hour_opt.is_some() || minute_opt.is_some() || second_opt.is_some();
+        let defaults = !(want_date && has_date_field) && !(want_time && has_time_field);
+        fn pick(given: &Option<String>, on: bool) -> Option<&str> {
+            given.as_deref().or(on.then_some("numeric"))
+        }
+        let hour_cycle_in = if hour12.is_some() {
+            None
+        } else {
+            hour_cycle
+                .clone()
+                .or_else(|| unicode_extension_keyword(&locale, "hc"))
+        };
+        if let Some(parts) = super::icu::numeric_time_parts_at(
+            &locale,
+            secs,
+            [
+                pick(&year_opt, defaults && want_date),
+                pick(&month_opt, defaults && want_date),
+                pick(&day_opt, defaults && want_date),
+            ],
+            era_opt.as_deref(),
+            [
+                pick(&hour_opt, defaults && want_time),
+                pick(&minute_opt, defaults && want_time),
+                pick(&second_opt, defaults && want_time),
+            ],
+            hour12,
+            hour_cycle_in.as_deref(),
+        ) {
+            return string_value(&parts.into_iter().map(|(_, v)| v).collect::<String>());
         }
     }
 

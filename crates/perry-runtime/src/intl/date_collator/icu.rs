@@ -171,7 +171,6 @@ pub(super) fn icu_numeric_time_parts(
     ms: f64,
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> Option<Vec<(&'static str, String)>> {
-    use super::super::icu_dtf::{self, NumericTimeReq};
     use super::*;
     let s = |key: &str| get_string_field(obj, key);
     if temporal_kind.is_some()
@@ -183,26 +182,60 @@ pub(super) fn icu_numeric_time_parts(
     {
         return None;
     }
-    let (year_opt, month_opt, day_opt) = (s(KEY_YEAR), s(KEY_MONTH), s(KEY_DAY));
-    let numeric_date = [&year_opt, &month_opt, &day_opt]
-        .iter()
-        .all(|v| v.as_deref() == Some("numeric"));
-    let any_date = year_opt.is_some() || month_opt.is_some() || day_opt.is_some();
-    let era = s(KEY_ERA);
-    if (any_date && !numeric_date) || (era.is_some() && !numeric_date) {
-        return None;
-    }
     let locale = s(KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
     let hour12 = {
         let v = JSValue::from_bits(get_field(obj, KEY_HOUR12).to_bits());
         v.is_bool().then(|| v.as_bool())
     };
-    let hour_cycle = icu_dtf::resolve_hour_cycle(&locale, hour12, s(KEY_HOUR_CYCLE).as_deref());
     let secs = dtf_zone_local_secs(obj, (ms as i64).div_euclid(1000), None);
-    let (year, month, day, hour, minute, second) = crate::date::timestamp_to_components(secs);
+    let (year_opt, month_opt, day_opt) = (s(KEY_YEAR), s(KEY_MONTH), s(KEY_DAY));
     let (hour_opt, minute_opt, second_opt) = (s(KEY_HOUR), s(KEY_MINUTE), s(KEY_SECOND));
+    numeric_time_parts_at(
+        &locale,
+        secs,
+        [
+            year_opt.as_deref(),
+            month_opt.as_deref(),
+            day_opt.as_deref(),
+        ],
+        s(KEY_ERA).as_deref(),
+        [
+            hour_opt.as_deref(),
+            minute_opt.as_deref(),
+            second_opt.as_deref(),
+        ],
+        hour12,
+        s(KEY_HOUR_CYCLE).as_deref(),
+    )
+}
+
+/// [`icu_numeric_time_parts`] from option values: `secs` is wall-clock in the
+/// format's zone and `hour_cycle` the `hourCycle` option or `-u-hc` keyword.
+/// `None` unless the date run is absent or a numeric Y/M/D (`numeric` or
+/// `2-digit` month and day), with an era only beside an all-`numeric` date.
+#[cfg(feature = "intl-datetime")]
+pub(super) fn numeric_time_parts_at(
+    locale: &str,
+    secs: i64,
+    [year_opt, month_opt, day_opt]: [Option<&str>; 3],
+    era: Option<&str>,
+    [hour_opt, minute_opt, second_opt]: [Option<&str>; 3],
+    hour12: Option<bool>,
+    hour_cycle: Option<&str>,
+) -> Option<Vec<(&'static str, String)>> {
+    use super::super::icu_dtf::{self, NumericTimeReq};
+    let numeric_date = match (year_opt, month_opt, day_opt) {
+        (Some("numeric"), Some(m @ ("numeric" | "2-digit")), Some(d)) if m == d => Some(m),
+        _ => None,
+    };
+    let any_date = year_opt.is_some() || month_opt.is_some() || day_opt.is_some();
+    if (any_date && numeric_date.is_none()) || (era.is_some() && numeric_date != Some("numeric")) {
+        return None;
+    }
+    let hour_cycle = icu_dtf::resolve_hour_cycle(locale, hour12, hour_cycle);
+    let (year, month, day, hour, minute, second) = crate::date::timestamp_to_components(secs);
     icu_dtf::format_numeric_time_parts(&NumericTimeReq {
-        locale: &locale,
+        locale,
         year,
         month: month as u8,
         day: day as u8,
@@ -210,10 +243,10 @@ pub(super) fn icu_numeric_time_parts(
         minute: minute as u8,
         second: second as u8,
         numeric_date,
-        era_style: era.as_deref(),
-        hour_style: hour_opt.as_deref(),
-        minute_style: minute_opt.as_deref(),
-        second_style: second_opt.as_deref(),
+        era_style: era,
+        hour_style: hour_opt,
+        minute_style: minute_opt,
+        second_style: second_opt,
         hour_cycle,
     })
 }

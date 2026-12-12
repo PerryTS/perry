@@ -181,6 +181,7 @@ fn icu_hour_cycle(hc: &str) -> HourCycle {
     }
 }
 
+#[cfg(feature = "intl-full-data")]
 fn is_date_part(kind: &str) -> bool {
     matches!(
         kind,
