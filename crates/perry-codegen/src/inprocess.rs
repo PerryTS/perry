@@ -17,6 +17,7 @@
 
 mod assemble;
 pub(crate) use assemble::assemble_text;
+mod branch;
 mod coff;
 mod cold_paths;
 #[cfg(test)]
