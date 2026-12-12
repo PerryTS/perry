@@ -141,6 +141,27 @@ mod builtin_prototype_atoms {
     runtime_atom!(BP_ATOM_CONCAT, "concat", "636f6e636174");
 }
 pub(crate) use builtin_prototype_atoms::*;
+
+/// The keys `%Map.prototype%` and `%Set.prototype%` add (CHAINIMG P2); a key
+/// another layout already declares is reused.
+mod collection_prototype_atoms {
+    use super::*;
+    runtime_atom!(reuse CP_ATOM_SIZE, "size", "73697a65");
+    runtime_atom!(reuse CP_ATOM_GET, "get", "676574");
+    runtime_atom!(reuse CP_ATOM_HAS, "has", "686173");
+    runtime_atom!(reuse CP_ATOM_SET, "set", "736574");
+    runtime_atom!(CP_ATOM_CLEAR, "clear", "636c656172");
+    runtime_atom!(CP_ATOM_DELETE, "delete", "64656c657465");
+    runtime_atom!(CP_ATOM_ADD, "add", "616464");
+    runtime_atom!(CP_ATOM_UNION, "union", "756e696f6e");
+    runtime_atom!(CP_ATOM_INTERSECTION, "intersection", "696e74657273656374696f6e");
+    runtime_atom!(CP_ATOM_DIFFERENCE, "difference", "646966666572656e6365");
+    runtime_atom!(CP_ATOM_SYMMETRIC_DIFFERENCE, "symmetricDifference", "73796d6d6574726963446966666572656e6365");
+    runtime_atom!(CP_ATOM_IS_SUBSET_OF, "isSubsetOf", "69735375627365744f66");
+    runtime_atom!(CP_ATOM_IS_SUPERSET_OF, "isSupersetOf", "697353757065727365744f66");
+    runtime_atom!(CP_ATOM_IS_DISJOINT_FROM, "isDisjointFrom", "69734469736a6f696e7446726f6d");
+}
+use collection_prototype_atoms::*;
 pub(crate) use native_constructor_atoms::NC_ATOM_PROTOTYPE as BP_ATOM_PROTOTYPE;
 
 /// `Symbol.hasInstance` as a layout key (a well-known symbol atom).
@@ -162,6 +183,36 @@ static ATOM_SYMBOL_HAS_INSTANCE: StaticAtom = StaticAtom {
 };
 wasm_atom!(ATOM_SYMBOL_HAS_INSTANCE);
 const WELL_KNOWN_SYMBOL_HAS_INSTANCE: u32 = 2;
+
+/// `Symbol.toStringTag` as a layout key (a well-known symbol atom).
+#[used(linker)]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
+#[cfg_attr(
+    not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
+    unsafe(link_section = "perry_atoms")
+)]
+#[linkage = "weak_odr"]
+#[unsafe(export_name = "perry_atom_well_known_toStringTag")]
+static ATOM_SYMBOL_TO_STRING_TAG: StaticAtom = StaticAtom {
+    hash: crate::codegen_abi::well_known_symbol_atom_hash(WELL_KNOWN_SYMBOL_TO_STRING_TAG),
+    string: std::ptr::null(),
+    kind: crate::codegen_abi::ATOM_KIND_WELL_KNOWN_SYMBOL,
+    _pad: [0; 3],
+    index: WELL_KNOWN_SYMBOL_TO_STRING_TAG,
+};
+wasm_atom!(ATOM_SYMBOL_TO_STRING_TAG);
+const WELL_KNOWN_SYMBOL_TO_STRING_TAG: u32 = 4;
+const _: () = assert!(
+    crate::codegen_abi::WELL_KNOWN_SYMBOLS[WELL_KNOWN_SYMBOL_TO_STRING_TAG as usize].len() == 11,
+    "`toStringTag` is well-known symbol 4"
+);
+
+/// A getter-only accessor (`Map.prototype.size`): not enumerable,
+/// configurable.
+const BUILTIN_GETTER: u8 = crate::object::key_attrs::ENTRY_NON_ENUMERABLE
+    | crate::object::key_attrs::ENTRY_ACCESSOR
+    | crate::object::key_attrs::ENTRY_HAS_GET;
 const _: () = assert!(
     crate::codegen_abi::WELL_KNOWN_SYMBOLS[WELL_KNOWN_SYMBOL_HAS_INSTANCE as usize].len() == 11,
     "`hasInstance` is well-known symbol 2"
@@ -252,6 +303,50 @@ runtime_layout!(ARRAY_PROTOTYPE_NAMED, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5
     BP_ATOM_JOIN => BUILTIN_METHOD,
     BP_ATOM_CONCAT => BUILTIN_METHOD,
 ], realm = ["Array.prototype"]);
+// `%Map.prototype%` (ECMA-262 §24.1.3), in the realm's own-key order (the
+// order its population defines them). `@@iterator` is `entries` itself.
+runtime_layout!(MAP_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0013, 0,
+    crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
+    BP_ATOM_CONSTRUCTOR => BUILTIN_METHOD,
+    CP_ATOM_SIZE => BUILTIN_GETTER,
+    CP_ATOM_CLEAR => BUILTIN_METHOD,
+    CP_ATOM_DELETE => BUILTIN_METHOD,
+    BP_ATOM_ENTRIES => BUILTIN_METHOD,
+    BP_ATOM_FOR_EACH => BUILTIN_METHOD,
+    CP_ATOM_GET => BUILTIN_METHOD,
+    CP_ATOM_HAS => BUILTIN_METHOD,
+    BP_ATOM_KEYS => BUILTIN_METHOD,
+    CP_ATOM_SET => BUILTIN_METHOD,
+    BP_ATOM_VALUES => BUILTIN_METHOD,
+    ATOM_SYMBOL_ITERATOR => BUILTIN_METHOD,
+    ATOM_SYMBOL_TO_STRING_TAG => BUILTIN_READ_ONLY,
+], realm = ["Map.prototype"]);
+
+// `%Set.prototype%` (ECMA-262 §24.2.4 and the set-methods proposal), in the
+// realm's own-key order. `values` and `@@iterator` are `keys` itself.
+runtime_layout!(SET_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0014, 0,
+    crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
+    BP_ATOM_CONSTRUCTOR => BUILTIN_METHOD,
+    CP_ATOM_SIZE => BUILTIN_GETTER,
+    CP_ATOM_UNION => BUILTIN_METHOD,
+    CP_ATOM_INTERSECTION => BUILTIN_METHOD,
+    CP_ATOM_DIFFERENCE => BUILTIN_METHOD,
+    CP_ATOM_SYMMETRIC_DIFFERENCE => BUILTIN_METHOD,
+    CP_ATOM_IS_SUBSET_OF => BUILTIN_METHOD,
+    CP_ATOM_IS_SUPERSET_OF => BUILTIN_METHOD,
+    CP_ATOM_IS_DISJOINT_FROM => BUILTIN_METHOD,
+    CP_ATOM_ADD => BUILTIN_METHOD,
+    CP_ATOM_CLEAR => BUILTIN_METHOD,
+    CP_ATOM_DELETE => BUILTIN_METHOD,
+    BP_ATOM_ENTRIES => BUILTIN_METHOD,
+    BP_ATOM_FOR_EACH => BUILTIN_METHOD,
+    CP_ATOM_HAS => BUILTIN_METHOD,
+    BP_ATOM_KEYS => BUILTIN_METHOD,
+    BP_ATOM_VALUES => BUILTIN_METHOD,
+    ATOM_SYMBOL_ITERATOR => BUILTIN_METHOD,
+    ATOM_SYMBOL_TO_STRING_TAG => BUILTIN_READ_ONLY,
+], realm = ["Set.prototype"]);
+
 /// The fixed slot of `Symbol.iterator` in [`ARRAY_PROTOTYPE_NAMED`].
 pub(crate) const ARRAY_PROTOTYPE_ITERATOR_SLOT: u32 = 0;
 
@@ -268,6 +363,8 @@ pub(crate) unsafe fn on_declared_prototype_layout(obj: *const crate::object::Obj
         OBJECT_PROTOTYPE::desc(),
         FUNCTION_PROTOTYPE::desc(),
         ARRAY_PROTOTYPE_NAMED::desc(),
+        MAP_PROTOTYPE::desc(),
+        SET_PROTOTYPE::desc(),
     ]
     .iter()
     .any(|d| (**d).layout_id == id)

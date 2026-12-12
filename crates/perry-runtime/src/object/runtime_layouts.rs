@@ -1340,6 +1340,12 @@ const fn runtime_layout_word(name: &str) -> u32 {
     if same(name, "FUNCTION_PROTOTYPE") {
         return crate::codegen_abi::native_layout_word("FUNCTION_PROTOTYPE", 0);
     }
+    if same(name, "MAP_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("MAP_PROTOTYPE", 0);
+    }
+    if same(name, "SET_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("SET_PROTOTYPE", 0);
+    }
     if same(name, "HTTP_SERVER") {
         return crate::codegen_abi::native_layout_word("HTTP_SERVER", 1);
     }
