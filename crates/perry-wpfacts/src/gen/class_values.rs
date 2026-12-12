@@ -725,6 +725,7 @@ impl<'a> Gen<'a> {
         if !ks.contains(&a) {
             ks.push(a);
         }
+        self.m.declared_accessor(inst, a, t, false);
         Some(t)
     }
 
@@ -762,6 +763,7 @@ impl<'a> Gen<'a> {
         if !ks.contains(&a) {
             ks.push(a);
         }
+        self.m.declared_accessor(proto, a, t, false);
         t
     }
 
