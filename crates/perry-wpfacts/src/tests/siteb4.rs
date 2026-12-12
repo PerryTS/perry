@@ -147,7 +147,7 @@ fn whole_inh(mods: &[(&str, String)], inherited: &Inherited) -> crate::ProgramFa
                         &path,
                         1000,
                         None,
-                        Some(&by),
+                        Some(&std::sync::Arc::new(by)),
                     )
                     .expect("lowers")
                     .0
