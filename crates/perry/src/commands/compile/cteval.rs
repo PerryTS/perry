@@ -34,8 +34,30 @@ pub(super) struct Session {
 /// cells are the primary agent's module values (perry-runtime
 /// `value::addr_class::program_image`): another agent must evaluate its
 /// modules itself and never reach them, so CTEVAL images only a program that
-/// starts no agent. The answer is conservative: a path no literal names
-/// counts as "may".
+/// starts no agent.
+///
+/// Rule: CTEVAL is off unless the program's shape proves that no agent can
+/// start. An agent starts only through worker_threads or perry/thread. A
+/// program reaches worker_threads either by naming it (an import, a literal
+/// anywhere after constant folding, a `new Worker`, a worker URL entry:
+/// `worker`) or by resolving a builtin from a run-time string. The second
+/// needs a loader, and every loader is one of: a dynamic `import()` or
+/// `require()` whose specifier is not a literal resolved at compile time,
+/// `process.getBuiltinModule`, the `node:module` loader (`createRequire`,
+/// `module.require`, `require` or `module` as a value), dynamic code (`eval`,
+/// `Function`, also reached through a constructor by value), or an addon
+/// that reaches the world. A loader can also be fetched without naming it,
+/// through an object that holds one: the process object, the global object
+/// or `import.meta` used as a value or read by a run-time key. The facts that
+/// flag these (`dynamic_imports::may_register_loader_hooks`) are computed
+/// over the lowered HIR of every module, and each flags the whole class of
+/// expression, not a list of known call names: an expression the walk cannot
+/// prove closed counts as "may".
+/// Soundness: with all three fields false there is no expression that can
+/// produce a worker_threads or perry/thread value, so no second agent exists
+/// at run time and no agent other than the primary can read a program cell.
+/// The runtime backstops the static fact: a program compiled without worker
+/// entries refuses `new Worker` (ERR_WORKER_NOT_COMPILED).
 pub(super) struct AgentReach {
     /// `new Worker`, a worker URL entry or any literal naming worker_threads.
     pub(super) worker: bool,

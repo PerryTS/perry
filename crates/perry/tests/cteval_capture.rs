@@ -148,13 +148,20 @@ fn assert_off(main: &str, why: &str) {
     assert!(!dir.path().join("main_bin.cteval.tsv").exists(), "no verdicts when off");
 }
 
-const NAME: &str = "const n = [\"node\", \"work\" + \"er_threads\"].join(\":\");\n";
+/// The builtin's name built at run time. String concatenation is not enough:
+/// the compiler folds `"work" + "er_threads"` into the literal, and the
+/// literal alone turns CTEVAL off as "the program has a Worker", so the test
+/// would not reach the run-time-name path it is about.
+const NAME: &str = "const n = [\"node\", [\"work\", \"er_threads\"].join(\"\")].join(\":\");\n";
+/// Every fixture also runs under node (type stripping), which needs the
+/// extension on a relative specifier.
+const HEAD: &str = "import { WIDTHS } from \"./table.ts\";\n";
 const BY_NAME: &str = "the program may resolve a builtin module by a run-time name";
 
 #[test]
 fn a_literal_worker_turns_cteval_off() {
     assert_off(
-        "import { WIDTHS } from \"./table\";\nimport { isMainThread } from \"node:worker_threads\";\nconsole.log(WIDTHS[3], isMainThread);\n",
+        "import { WIDTHS } from \"./table.ts\";\nimport { isMainThread } from \"node:worker_threads\";\nconsole.log(WIDTHS[3], isMainThread);\n",
         "the program has a Worker",
     );
 }
@@ -162,7 +169,7 @@ fn a_literal_worker_turns_cteval_off() {
 #[test]
 fn a_computed_import_turns_cteval_off() {
     assert_off(
-        &format!("import {{ WIDTHS }} from \"./table\";\n{NAME}console.log(WIDTHS[3]);\nif (WIDTHS[3] === 0) import(n).then((m: any) => console.log(typeof m));\n"),
+        &format!("{HEAD}{NAME}console.log(WIDTHS[3]);\nif (WIDTHS[3] === 0) import(n).then((m: any) => console.log(typeof m));\n"),
         BY_NAME,
     );
 }
@@ -170,7 +177,7 @@ fn a_computed_import_turns_cteval_off() {
 #[test]
 fn a_computed_get_builtin_module_turns_cteval_off() {
     assert_off(
-        &format!("import {{ WIDTHS }} from \"./table\";\n{NAME}const wt: any = process.getBuiltinModule(n);\nconsole.log(WIDTHS[3], typeof wt);\n"),
+        &format!("{HEAD}{NAME}const wt: any = process.getBuiltinModule(n);\nconsole.log(WIDTHS[3], typeof wt);\n"),
         BY_NAME,
     );
 }
@@ -179,7 +186,7 @@ fn a_computed_get_builtin_module_turns_cteval_off() {
 fn a_loader_held_as_a_value_turns_cteval_off() {
     // A ⊤ callee: the loader is read as a value and called through it.
     assert_off(
-        &format!("import {{ WIDTHS }} from \"./table\";\n{NAME}const load: any = process.getBuiltinModule;\nconsole.log(WIDTHS[3], typeof load.call(process, n));\n"),
+        &format!("{HEAD}{NAME}const load: any = process.getBuiltinModule;\nconsole.log(WIDTHS[3], typeof load.call(process, n));\n"),
         BY_NAME,
     );
 }
@@ -188,7 +195,7 @@ fn a_loader_held_as_a_value_turns_cteval_off() {
 fn a_computed_global_read_turns_cteval_off() {
     // A ⊤ callee reached through the global object by a run-time key.
     assert_off(
-        &format!("import {{ WIDTHS }} from \"./table\";\n{NAME}const key = [\"pro\", \"cess\"].join(\"\");\nconst p: any = (globalThis as any)[key];\nconsole.log(WIDTHS[3], typeof p.getBuiltinModule(n));\n"),
+        &format!("{HEAD}{NAME}const key = [\"pro\", \"cess\"].join(\"\");\nconst p: any = (globalThis as any)[key];\nconsole.log(WIDTHS[3], typeof p.getBuiltinModule(n));\n"),
         BY_NAME,
     );
 }
@@ -196,7 +203,7 @@ fn a_computed_global_read_turns_cteval_off() {
 #[test]
 fn a_create_require_turns_cteval_off() {
     assert_off(
-        &format!("import {{ WIDTHS }} from \"./table\";\nimport {{ createRequire }} from \"node:module\";\n{NAME}const r = createRequire(import.meta.url);\nconsole.log(WIDTHS[3], typeof r(n));\n"),
+        &format!("{HEAD}import {{ createRequire }} from \"node:module\";\n{NAME}const r = createRequire(import.meta.url);\nconsole.log(WIDTHS[3], typeof r(n));\n"),
         BY_NAME,
     );
 }
@@ -204,7 +211,7 @@ fn a_create_require_turns_cteval_off() {
 #[test]
 fn dynamic_code_turns_cteval_off() {
     assert_off(
-        "import { WIDTHS } from \"./table\";\nconst src = [\"typeof process.getBuiltinModule\", \"('node:work\" + \"er_threads')\"].join(\"\");\nconsole.log(WIDTHS[3], eval(src));\n",
+        "import { WIDTHS } from \"./table.ts\";\nconst src = [\"typeof process.getBuiltinModule\", \"('node:work\" + \"er_threads')\"].join(\"\");\nconsole.log(WIDTHS[3], eval(src));\n",
         BY_NAME,
     );
 }
@@ -212,7 +219,40 @@ fn dynamic_code_turns_cteval_off() {
 #[test]
 fn perry_thread_agents_turn_cteval_off() {
     assert_off(
-        "import { WIDTHS } from \"./table\";\nimport { parallelMap } from \"perry/thread\";\nconsole.log(WIDTHS[3], parallelMap([1, 2], (x: number) => x * 2).length);\n",
+        "import { WIDTHS } from \"./table.ts\";\nimport { parallelMap } from \"perry/thread\";\nconsole.log(WIDTHS[3], parallelMap([1, 2], (x: number) => x * 2).length);\n",
         "the program starts perry/thread agents",
+    );
+}
+
+#[test]
+fn process_held_as_a_value_turns_cteval_off() {
+    assert_off(
+        &format!("{HEAD}{NAME}const p: any = process;\nconsole.log(WIDTHS[3], typeof p.getBuiltinModule(n));\n"),
+        BY_NAME,
+    );
+}
+
+#[test]
+fn the_global_object_held_as_a_value_turns_cteval_off() {
+    assert_off(
+        &format!("{HEAD}{NAME}const g: any = globalThis;\nconsole.log(WIDTHS[3], typeof g.process.getBuiltinModule(n));\n"),
+        BY_NAME,
+    );
+}
+
+#[test]
+fn the_function_constructor_by_value_turns_cteval_off() {
+    // Dynamic code reached without naming `eval` or `Function`.
+    assert_off(
+        &format!("{HEAD}{NAME}const F: any = (() => 0).constructor;\nconsole.log(WIDTHS[3], typeof F(\"return process\")().getBuiltinModule(n));\n"),
+        BY_NAME,
+    );
+}
+
+#[test]
+fn import_meta_held_as_a_value_turns_cteval_off() {
+    assert_off(
+        &format!("{HEAD}{NAME}const m: any = import.meta;\nconsole.log(WIDTHS[3], typeof m.url);\n"),
+        BY_NAME,
     );
 }
