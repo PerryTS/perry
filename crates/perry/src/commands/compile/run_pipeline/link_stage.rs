@@ -225,12 +225,24 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     }
     // R-SEED-IMAGE P2: the atom image covers the key records of every object
     // the link holds so far (the program's modules, the seed unit, installs).
+    // SEEDLINK S1: its slot array is sized by the runtime archives' atom
+    // records (a Geisterhand runtime is built later: no slot array).
+    let atom_archives: Vec<PathBuf> = if ctx.needs_geisterhand {
+        Vec::new()
+    } else {
+        find_runtime_library(target.as_deref())
+            .ok()
+            .into_iter()
+            .chain(stdlib_lib_resolved.clone())
+            .collect()
+    };
     if let Some(atom_image) = static_seeds::write_atom_image(
         &args,
         &obj_paths,
         &object_output_dir,
         program_layout_ordinals.dynamic_layouts,
         &target,
+        &atom_archives,
     )? {
         obj_cleanup_paths.push(atom_image.clone());
         obj_paths.push(atom_image);

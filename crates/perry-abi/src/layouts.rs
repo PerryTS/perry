@@ -320,7 +320,7 @@ const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 64);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 48);
 
-/// The exported name of the program's [`PerryAtomImageV1`]: the runtime
+/// The exported name of the program's [`PerryAtomImageV2`]: the runtime
 /// defines an empty one weakly, the driver's seed unit the program's.
 pub const PROGRAM_ATOM_IMAGE_SYMBOL: &str = "perry_program_atom_image";
 
@@ -334,13 +334,77 @@ pub const PROGRAM_ATOM_IMAGE_SYMBOL: &str = "perry_program_atom_image";
 /// no record the image does not cover. `verify` (`PERRY_SEED_IMAGE_VERIFY` at
 /// compile time) makes birth also compute the table from the sections and
 /// compare.
+///
+/// SEEDLINK S1 (V2): `slots` is the agent's atom slot array as the driver
+/// laid it out (`perry_atom_slots`, writable data): `slot_count` (a power of
+/// two, 0 = none) [`PerryAtomSlotV2`] rows holding the 128 one-character
+/// strings and then the entries, each placed by [`place_atom_slots`]. The
+/// first agent claims it and uses it as its table's storage; every other agent
+/// places the same entries into a table of its own. Its capacity is
+/// [`atom_slot_capacity`] of the atoms birth tables (one-character strings,
+/// entries, and the bound on the runtime archive's atom records the link can
+/// pull): a derived bound, not a tuning constant. A table that outgrows it
+/// moves to the Rust heap like any table that grows.
 #[repr(C)]
-pub struct PerryAtomImageV1 {
+pub struct PerryAtomImageV2 {
     pub count: u32,
     pub key_records: u32,
     pub verify: u32,
-    pub _pad: u32,
+    pub slot_count: u32,
+    pub slots: *mut PerryAtomSlotV2,
     pub entries: [PerryAtomImageEntryV1; 0],
+}
+
+/// The bytes of one `perry_atoms` record (the runtime's `StaticAtom`, codegen's
+/// `ATOM_TY`) on a 64-bit target: a `perry_atoms` section of a link input
+/// holds its size over this many records.
+pub const STATIC_ATOM_RECORD_BYTES: u64 = 24;
+
+/// One row of [`PerryAtomImageV2::slots`]: the runtime's atom table entry
+/// (`string/atom_entry.rs` `AtomEntry`, asserted equal in size and
+/// alignment). `string` null is an empty slot.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PerryAtomSlotV2 {
+    pub hash: u64,
+    pub string: *const u8,
+}
+
+/// The atom table's first slot for `hash` under `mask` (capacity - 1).
+/// FNV-1a ends in a multiply, so its low bits depend only on the low bits of
+/// the input bytes and cluster for ASCII keys that differ in their last
+/// characters; the well-mixed high half is folded in. The runtime's table and
+/// the driver's slot image both place by this one rule.
+#[inline(always)]
+pub fn atom_home(hash: u64, mask: usize) -> usize {
+    ((hash ^ (hash >> 32)) as usize) & mask
+}
+
+/// The capacity of an atom table that takes `atoms` distinct atoms without
+/// growing: the runtime grows a table once `(len + 1) * 2` exceeds its
+/// capacity, and starts at 256.
+pub fn atom_slot_capacity(atoms: usize) -> usize {
+    atoms.saturating_mul(2).next_power_of_two().max(256)
+}
+
+/// `rows` (hash, item) placed in order into `capacity` (a power of two) slots,
+/// each at its [`atom_home`] or the first empty slot after it, as the
+/// runtime's table places a new atom. The rows' spellings are distinct.
+pub fn place_atom_slots<T>(
+    rows: impl IntoIterator<Item = (u64, T)>,
+    capacity: usize,
+) -> alloc::vec::Vec<Option<(u64, T)>> {
+    assert!(capacity.is_power_of_two());
+    let mask = capacity - 1;
+    let mut slots: alloc::vec::Vec<Option<(u64, T)>> = (0..capacity).map(|_| None).collect();
+    for (hash, item) in rows {
+        let mut i = atom_home(hash, mask);
+        while slots[i].is_some() {
+            i = (i + 1) & mask;
+        }
+        slots[i] = Some((hash, item));
+    }
+    slots
 }
 
 #[repr(C)]
@@ -352,15 +416,16 @@ pub struct PerryAtomImageEntryV1 {
 }
 
 // Immutable program data every agent reads.
-unsafe impl Send for PerryAtomImageV1 {}
-unsafe impl Sync for PerryAtomImageV1 {}
-impl PerryAtomImageV1 {
+unsafe impl Send for PerryAtomImageV2 {}
+unsafe impl Sync for PerryAtomImageV2 {}
+impl PerryAtomImageV2 {
     /// The image of a program without one: no entries, nothing covered.
     pub const EMPTY: Self = Self {
         count: 0,
         key_records: 0,
         verify: 0,
-        _pad: 0,
+        slot_count: 0,
+        slots: core::ptr::null_mut(),
         entries: [],
     };
 
