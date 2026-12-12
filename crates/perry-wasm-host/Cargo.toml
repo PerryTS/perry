@@ -29,7 +29,7 @@ wasmparser = { version = "0.239", default-features = false }
 # Keep the interpreter and syscall engine independent: no Wasmtime compiler.
 wasi-common = { version = "36.0.12", default-features = false, features = ["sync"] }
 wiggle = { version = "36.0.12", default-features = false }
-cap-std = "3.4.4"
+cap-std = "4.0.3"
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 
