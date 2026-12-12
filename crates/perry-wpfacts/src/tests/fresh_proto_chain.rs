@@ -104,5 +104,5 @@ fn fresh_accessor_is_present_without_proving_an_own_data_read() {
     assert!(m
         .fields
         .get(&(holder, key))
-        .is_none_or(|&n| !m.nodes[n as usize].enum_key));
+        .is_none_or(|&n| !m.nodes[n as usize].enum_key()));
 }

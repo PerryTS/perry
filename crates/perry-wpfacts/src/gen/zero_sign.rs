@@ -40,8 +40,8 @@ impl<'a> Gen<'a> {
             return;
         }
         let nd = &mut self.m.nodes[n as usize];
-        nd.zs_known = true;
-        nd.zs_use |= !ok;
+        nd.set_zs_known(true);
+        nd.set_zs_use(nd.zs_use() | !ok);
     }
 
     /// A node of the generator's own whose values reach only nodes the
@@ -50,7 +50,7 @@ impl<'a> Gen<'a> {
     /// bound, which only a loop test's clip reads.
     pub(crate) fn zs_carrier(&mut self, n: NodeId) {
         if self.m.zero_sign {
-            self.m.nodes[n as usize].zs_known = true;
+            self.m.nodes[n as usize].set_zs_known(true);
         }
     }
 
@@ -116,7 +116,7 @@ impl Model {
         }
         for &n in nodes {
             if n != NO_NODE {
-                self.nodes[n as usize].zs_use = true;
+                self.nodes[n as usize].set_zs_use(true);
             }
         }
     }

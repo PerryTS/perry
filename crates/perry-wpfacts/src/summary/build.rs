@@ -2039,8 +2039,8 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
                 |&t| !matches!(m.toks[t as usize], TokKind::Obj(_, c) if callix.contains_key(&c)),
             )
             .collect();
-        if !toks.is_empty() || node.prim != 0 || node.own_refuted {
-            s.seeds.push((slot[&x], toks, node.prim, node.own_refuted));
+        if !toks.is_empty() || node.prim != 0 || node.own_refuted() {
+            s.seeds.push((slot[&x], toks, node.prim, node.own_refuted()));
         }
         for &y in node.succ.iter() {
             if !lit_own.contains(&y) && role(&lex, &dof, &oset, f, y) != Role::Inner {

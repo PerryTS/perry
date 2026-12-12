@@ -617,7 +617,7 @@ impl Model {
         }
         if let Some(k) = shared {
             self.native_site_nodes.insert(k, id);
-            self.nodes[id as usize].native_shared = true;
+            self.nodes[id as usize].set_native_shared(true);
         }
         id
     }
@@ -685,7 +685,7 @@ impl Model {
     /// caller's run).
     pub(crate) fn set_native_frame(&mut self, n: NodeId, frame: u32) {
         let node = &mut self.nodes[n as usize];
-        if !node.native_shared {
+        if !node.native_shared() {
             node.frame = frame;
         }
     }
@@ -840,7 +840,7 @@ impl Model {
         {
             self.packet_scope = scope;
         }
-        self.nodes[n as usize].const_src = true;
+        self.nodes[n as usize].set_const_src(true);
         n
     }
 
@@ -851,7 +851,7 @@ impl Model {
     /// other reader of that value shares.
     pub(crate) fn own_call_operands(&mut self, mut cs: CallSite) -> CallSite {
         let own = |m: &mut Self, n: &mut NodeId| {
-            if m.nodes[*n as usize].const_src {
+            if m.nodes[*n as usize].const_src() {
                 let r = m.node_l("call-operand");
                 m.edge(*n, r);
                 *n = r;

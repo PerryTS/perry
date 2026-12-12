@@ -649,14 +649,14 @@ impl Model {
                 if self
                     .fields
                     .get(&(t, proto))
-                    .is_some_and(|&f| self.nodes[f as usize].enum_key)
+                    .is_some_and(|&f| self.nodes[f as usize].enum_key())
                 {
                     self.enum_key_named(o, src, site, proto);
                 }
             } else {
                 let names = self.field_keys.get(&t).cloned().unwrap_or_default();
                 for a in names {
-                    if self.nodes[self.fields[&(t, a)] as usize].enum_key {
+                    if self.nodes[self.fields[&(t, a)] as usize].enum_key() {
                         self.enum_key_named(o, src, site, a);
                     }
                 }
@@ -1078,10 +1078,10 @@ impl Model {
     pub(crate) fn refute_own_test(&mut self, n: NodeId) {
         let mut pending = vec![n];
         while let Some(n) = pending.pop() {
-            if self.nodes[n as usize].own_refuted {
+            if self.nodes[n as usize].own_refuted() {
                 continue;
             }
-            self.nodes[n as usize].own_refuted = true;
+            self.nodes[n as usize].set_own_refuted(true);
             let cs: Vec<_> = self.nodes[n as usize].cons.iter().copied().collect();
             for c in cs {
                 if self.sum_skip(n, &c) {
@@ -1109,7 +1109,7 @@ impl Model {
     /// A constraint attached after its predicate was refuted sees that
     /// marker too, including constraints instantiated from summaries.
     pub(super) fn own_refuted_cons(&mut self, n: NodeId, c: Cons) {
-        if !self.nodes[n as usize].own_refuted || self.sum_skip(n, &c) {
+        if !self.nodes[n as usize].own_refuted() || self.sum_skip(n, &c) {
             return;
         }
         match c {

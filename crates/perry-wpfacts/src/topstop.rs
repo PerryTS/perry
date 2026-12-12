@@ -707,7 +707,7 @@ impl Model {
             "  node:    {rn} `{}` made at {} native_shared={} ({} values)\n",
             self.labels[rn as usize],
             made(rn),
-            self.nodes[rn as usize].native_shared,
+            self.nodes[rn as usize].native_shared(),
             self.nodes[rn as usize].pts.len()
         ));
         let mut k = 0;
@@ -722,7 +722,7 @@ impl Model {
                     "  from:    node {a} `{}` made at {} native_shared={} at {}\n",
                     self.labels[a as usize],
                     made(a),
-                    nd.native_shared,
+                    nd.native_shared(),
                     self.pos_text(self.node_program_pos(a))
                 ));
             }

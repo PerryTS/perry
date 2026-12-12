@@ -98,8 +98,8 @@ impl Model {
                         ci += 1;
                     }
                     let node = &mut self.nodes[n as usize];
-                    if !node.in_wl {
-                        node.in_wl = true;
+                    if !node.in_wl() {
+                        node.set_in_wl(true);
                         self.wl.push_back(n);
                     }
                 }
@@ -250,7 +250,7 @@ impl Model {
             if self.inert_node(n) {
                 // D2: an inert body's node keeps what it holds; its
                 // activation re-delivers it (`wake_activated`).
-                self.nodes[n as usize].in_wl = false;
+                self.nodes[n as usize].set_in_wl(false);
                 continue;
             }
             if self.profile.is_some() && self.pops & 0x3ffff == 0 {
@@ -274,19 +274,23 @@ impl Model {
             }
             let (dprim, dstrs, dsyms, drange) = {
                 let node = &mut self.nodes[n as usize];
-                node.in_wl = false;
+                node.set_in_wl(false);
                 self.pending.take(&mut node.delta, &mut delta);
-                (
+                let taken = (
                     std::mem::take(&mut node.dprim),
-                    std::mem::take(&mut node.dstrs),
-                    std::mem::take(&mut node.dsyms),
-                    std::mem::take(&mut node.drange) && node.prim & (prim::NUM | prim::STR) != 0,
-                )
+                    node.dstrs(),
+                    node.dsyms(),
+                    node.drange() && node.prim & (prim::NUM | prim::STR) != 0,
+                );
+                node.set_dstrs(false);
+                node.set_dsyms(false);
+                node.set_drange(false);
+                taken
             };
             if delta.is_empty() && dprim == 0 && !dstrs && !dsyms && !drange {
                 continue;
             }
-            if self.nodes[n as usize].front_watch && !delta.is_empty() {
+            if self.nodes[n as usize].front_watch() && !delta.is_empty() {
                 let ts: Vec<Tok> = delta.iter().copied().collect();
                 self.rest_front_arrived(n, &ts);
             }

@@ -65,7 +65,7 @@ impl Model {
             return n;
         }
         let n = self.node_named("arr-len", || format!("arr-len({t})"));
-        self.nodes[n as usize].ruled = true;
+        self.nodes[n as usize].set_ruled(true);
         self.arr_len.insert(t, n);
         // A literal's or `new Array(k)`'s birth length, or the interval a
         // copy is born with (rule COPY-LEN, `arr_copy_len`).
@@ -284,8 +284,8 @@ impl Model {
     fn arr_len_grow(&mut self, n: NodeId, iv: Iv) {
         if crate::solve::grow_range(&mut self.nodes[n as usize], iv) {
             let d = &mut self.nodes[n as usize];
-            if !d.in_wl {
-                d.in_wl = true;
+            if !d.in_wl() {
+                d.set_in_wl(true);
                 self.wl.push_back(n);
             }
         }

@@ -67,7 +67,7 @@ impl Model {
             }
             let names = self.field_keys.get(&t).cloned().unwrap_or_default();
             for a in names {
-                if self.nodes[self.fields[&(t, a)] as usize].enum_key {
+                if self.nodes[self.fields[&(t, a)] as usize].enum_key() {
                     self.forin_copy_named(t, o, site, c, a);
                 }
             }

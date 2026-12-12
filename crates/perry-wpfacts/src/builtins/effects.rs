@@ -1461,7 +1461,7 @@ impl Run {
         match o {
             RealmOperand::Integer(value) => {
                 let n = m.node_l("native-integer");
-                m.nodes[n as usize].ruled = true;
+                m.nodes[n as usize].set_ruled(true);
                 m.nodes[n as usize].range = Iv::literal(f64::from(*value));
                 m.add_prim(n, prim::NUM);
                 n

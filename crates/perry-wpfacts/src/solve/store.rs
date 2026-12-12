@@ -380,7 +380,7 @@ impl Model {
             self.mark_hard(t, Hard::E7Delete, reason);
         }
         for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
-            if self.nodes[self.fields[&(t, a)] as usize].enum_key {
+            if self.nodes[self.fields[&(t, a)] as usize].enum_key() {
                 self.delete_enum_named(t, a, reason);
             }
         }
