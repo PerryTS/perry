@@ -9,19 +9,9 @@ impl<'a> FuncEmitCtx<'a> {
     pub(super) fn try_emit_expr_regex_globals(&mut self, func: &mut Function, expr: &Expr) -> bool {
         match expr {
             Expr::RegExp { pattern, flags } => {
-                let pat_id = self
-                    .emitter
-                    .string_map
-                    .get(pattern.as_str())
-                    .copied()
-                    .unwrap_or(0);
+                let pat_id = self.emitter.intern_string(pattern);
                 let pat_bits = (STRING_TAG << 48) | (pat_id as u64);
-                let flags_id = self
-                    .emitter
-                    .string_map
-                    .get(flags.as_str())
-                    .copied()
-                    .unwrap_or(0);
+                let flags_id = self.emitter.intern_string(flags);
                 let flags_bits = (STRING_TAG << 48) | (flags_id as u64);
                 self.emit_frame_begin(func, 2);
                 self.emit_store_const(func, 0, f64::from_bits(pat_bits));
