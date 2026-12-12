@@ -117,57 +117,102 @@ console.log(WIDTHS[3], typeof T0, typeof HOME, S2.length, new Point().x + ORIGIN
     assert_eq!(verdict(&tsv, "shape_ts")[2], "class", "{tsv}");
 }
 
-fn image_status(dir: &Path, module: &str) -> String {
-    let tsv = std::fs::read_to_string(dir.join("main_bin.cteval.image.tsv")).unwrap_or_default();
-    tsv.lines()
-        .find(|l| l.split('\t').next().is_some_and(|m| m.ends_with(module)))
-        .map(|l| l.split('\t').nth(1).unwrap_or("").to_owned())
-        .unwrap_or_else(|| panic!("no image status for {module}\n{tsv}"))
+/// Compile `main.ts` with `PERRY_CTEVAL=1` and return the compiler's stderr;
+/// the compile must succeed.
+fn compile_stderr(dir: &Path, main: &str) -> String {
+    std::fs::write(dir.join("table.ts"), TABLE).expect("write table");
+    std::fs::write(dir.join("main.ts"), main).expect("write main");
+    let out = Command::new(env!("CARGO_BIN_EXE_perry"))
+        .current_dir(dir)
+        .env("PERRY_CTEVAL", "1")
+        .args(["compile", "main.ts", "-o"])
+        .arg(dir.join("main_bin"))
+        .arg("--no-cache")
+        .output()
+        .expect("run perry compile");
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "compile failed\n{stderr}");
+    stderr
 }
 
-/// The dispatch gate: a by-value method call is allowed in a candidate (the
-/// runner link wraps the dispatch entry), and at run time the native it
-/// resolves decides. `push` is declared pure (`Array.prototype.push`), so its
-/// module is imaged; `sort` is not, so its module trips and keeps its init.
-/// Sabotage twin: `PERRY_CTEVAL_NO_GATE=1` links the runner without the gate,
-/// the `sort` module is imaged, and this test fails.
-#[test]
-fn a_by_value_call_of_an_undeclared_native_trips_its_module() {
+/// A program that may start another agent is never imaged: its program cells
+/// would be the primary agent's, and a worker evaluates its modules itself.
+/// Every path that reaches a Worker without naming worker_threads counts.
+fn assert_off(main: &str, why: &str) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let (tsv, _txt, stdout) = compile(
-        dir.path(),
-        &[
-            ("sorts.ts", "const box: any[] = [[3, 1, 2], \"s\"];\nexport const ORDER = box[0].sort();\n"),
-            ("pushes.ts", "function grow(x: any, v: number) { x.push(v); return x; }\nexport const LIST = grow([1], 2);\n"),
-            ("main.ts", "import { ORDER } from \"./sorts\";\nimport { LIST } from \"./pushes\";\nconsole.log(ORDER.join(\",\"), LIST.join(\",\"));\n"),
-        ],
+    let stderr = compile_stderr(dir.path(), main);
+    assert!(
+        stderr.contains(&format!("[cteval] off: {why}")),
+        "expected CTEVAL off ({why})\n{stderr}"
     );
-    assert_eq!(stdout, "1,2,3 1,2\n");
-    assert_eq!(verdict(&tsv, "sorts_ts")[1], "yes", "{tsv}");
-    assert_eq!(verdict(&tsv, "pushes_ts")[1], "yes", "{tsv}");
-    let sorts = image_status(dir.path(), "sorts_ts");
-    assert!(sorts.starts_with("not-imaged") && sorts.contains("trip:") && sorts.contains("sort"), "{sorts}");
-    assert_eq!(image_status(dir.path(), "pushes_ts"), "imaged");
+    assert!(!dir.path().join("main_bin.cteval.tsv").exists(), "no verdicts when off");
 }
 
-/// A candidate init that throws marks only its own module: the capture goes
-/// on and images the others.
+const NAME: &str = "const n = [\"node\", \"work\" + \"er_threads\"].join(\":\");\n";
+const BY_NAME: &str = "the program may resolve a builtin module by a run-time name";
+
 #[test]
-fn a_throwing_init_trips_only_its_module() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let (_tsv, _txt, stdout) = compile(
-        dir.path(),
-        &[
-            ("table.ts", "export const GRID = [[1, 2], [3]];\nexport const TOTAL = GRID.length + 5;\n"),
-            ("bad.ts", "export const XS: number[] = [1];\nif (XS.length > 0) {\n  throw 7;\n}\n"),
-            (
-                "main.ts",
-                "import { TOTAL } from \"./table\";\nasync function main() {\n  try {\n    await import(\"./bad\");\n    console.log(\"no throw\");\n  } catch (e) {\n    console.log(\"caught\", e);\n  }\n}\nconsole.log(TOTAL);\nmain();\n",
-            ),
-        ],
+fn a_literal_worker_turns_cteval_off() {
+    assert_off(
+        "import { WIDTHS } from \"./table\";\nimport { isMainThread } from \"node:worker_threads\";\nconsole.log(WIDTHS[3], isMainThread);\n",
+        "the program has a Worker",
     );
-    assert_eq!(stdout, "7\ncaught 7\n");
-    let bad = image_status(dir.path(), "bad_ts");
-    assert!(bad.starts_with("not-imaged") && bad.contains("trip:throw"), "{bad}");
-    assert_eq!(image_status(dir.path(), "table_ts"), "imaged");
+}
+
+#[test]
+fn a_computed_import_turns_cteval_off() {
+    assert_off(
+        &format!("import {{ WIDTHS }} from \"./table\";\n{NAME}console.log(WIDTHS[3]);\nif (WIDTHS[3] === 0) import(n).then((m: any) => console.log(typeof m));\n"),
+        BY_NAME,
+    );
+}
+
+#[test]
+fn a_computed_get_builtin_module_turns_cteval_off() {
+    assert_off(
+        &format!("import {{ WIDTHS }} from \"./table\";\n{NAME}const wt: any = process.getBuiltinModule(n);\nconsole.log(WIDTHS[3], typeof wt);\n"),
+        BY_NAME,
+    );
+}
+
+#[test]
+fn a_loader_held_as_a_value_turns_cteval_off() {
+    // A ⊤ callee: the loader is read as a value and called through it.
+    assert_off(
+        &format!("import {{ WIDTHS }} from \"./table\";\n{NAME}const load: any = process.getBuiltinModule;\nconsole.log(WIDTHS[3], typeof load.call(process, n));\n"),
+        BY_NAME,
+    );
+}
+
+#[test]
+fn a_computed_global_read_turns_cteval_off() {
+    // A ⊤ callee reached through the global object by a run-time key.
+    assert_off(
+        &format!("import {{ WIDTHS }} from \"./table\";\n{NAME}const key = [\"pro\", \"cess\"].join(\"\");\nconst p: any = (globalThis as any)[key];\nconsole.log(WIDTHS[3], typeof p.getBuiltinModule(n));\n"),
+        BY_NAME,
+    );
+}
+
+#[test]
+fn a_create_require_turns_cteval_off() {
+    assert_off(
+        &format!("import {{ WIDTHS }} from \"./table\";\nimport {{ createRequire }} from \"node:module\";\n{NAME}const r = createRequire(import.meta.url);\nconsole.log(WIDTHS[3], typeof r(n));\n"),
+        BY_NAME,
+    );
+}
+
+#[test]
+fn dynamic_code_turns_cteval_off() {
+    assert_off(
+        "import { WIDTHS } from \"./table\";\nconst src = [\"typeof process.getBuiltinModule\", \"('node:work\" + \"er_threads')\"].join(\"\");\nconsole.log(WIDTHS[3], eval(src));\n",
+        BY_NAME,
+    );
+}
+
+#[test]
+fn perry_thread_agents_turn_cteval_off() {
+    assert_off(
+        "import { WIDTHS } from \"./table\";\nimport { parallelMap } from \"perry/thread\";\nconsole.log(WIDTHS[3], parallelMap([1, 2], (x: number) => x * 2).length);\n",
+        "the program starts perry/thread agents",
+    );
 }
