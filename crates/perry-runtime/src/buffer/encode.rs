@@ -320,6 +320,7 @@ pub extern "C" fn js_buffer_print(buf_ptr: *const BufferHeader) {
     }
 }
 
+crate::cteval!(pure);
 /// Get the length of a buffer
 #[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_length(buf_ptr: *const BufferHeader) -> i32 {
