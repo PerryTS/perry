@@ -19,22 +19,29 @@ enum Entry {
     Pending(Box<(Cons, DeclaredArm)>),
     /// A rule an inert body attached to a node it does not own (D2,
     /// `Model::foreign_rule`): set aside, it is no member of the set. Only
-    /// such a rule is rewritten in place (detached, then restored).
-    Aside(Cons),
+    /// such a rule is rewritten in place (detached, then restored). Boxed,
+    /// as the arms are: `Rule` is then the one variant that holds a `Cons`
+    /// by value, and an entry is no larger than its rule.
+    Aside(Box<Cons>),
     AsidePending(Box<(Cons, DeclaredArm)>),
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<Entry>() == std::mem::size_of::<Cons>());
 
 impl Entry {
     fn rule(&self) -> &Cons {
         match self {
-            Self::Rule(c) | Self::Aside(c) => c,
+            Self::Rule(c) => c,
+            Self::Aside(c) => c,
             Self::Pending(frame) | Self::AsidePending(frame) => &frame.0,
         }
     }
 
     fn rule_mut(&mut self) -> &mut Cons {
         match self {
-            Self::Rule(c) | Self::Aside(c) => c,
+            Self::Rule(c) => c,
+            Self::Aside(c) => c,
             Self::Pending(frame) | Self::AsidePending(frame) => &mut frame.0,
         }
     }
@@ -123,7 +130,7 @@ impl NodeConstraints {
     pub(crate) fn set_aside(&mut self, rule: Cons, arm: Option<Box<(Cons, DeclaredArm)>>) {
         self.push(match arm {
             Some(frame) => Entry::AsidePending(frame),
-            None => Entry::Aside(rule),
+            None => Entry::Aside(Box::new(rule)),
         });
     }
 
@@ -159,7 +166,7 @@ impl NodeConstraints {
         let rule = *entry.rule();
         let plain = match entry {
             Entry::Rule(_) | Entry::Pending(_) => Entry::Rule(rule),
-            Entry::Aside(_) | Entry::AsidePending(_) => Entry::Aside(rule),
+            Entry::Aside(_) | Entry::AsidePending(_) => Entry::Aside(Box::new(rule)),
         };
         match std::mem::replace(entry, plain) {
             Entry::Pending(frame) | Entry::AsidePending(frame) => Some(frame.1),
