@@ -74,18 +74,23 @@ pub(crate) fn evacuate_realm_image() -> RealmEvacuation {
         {
             return;
         }
+        // The source is a static realm cell, never a program cell: the walk is
+        // the realm section's, whose cells never grow into stubs. A program
+        // cell is the primary agent's (written and grown after the image), so
+        // copying one would hand this agent primary-heap pointers no collector
+        // of its own sees; a worker evaluates its modules itself instead.
+        debug_assert!(
+            !crate::value::addr_class::program_image::contains(header as usize + GC_HEADER_SIZE),
+            "the realm copy reached a program cell"
+        );
+        debug_assert_eq!(
+            (*header).gc_flags & GC_FLAG_FORWARDED,
+            0,
+            "a realm cell is never a forwarding stub"
+        );
+        let source = header;
         let size = (*header).size as usize;
-        // A forwarded cell (an image Array that grew) is a stub: the Array's
-        // contents are its live head's, so the copy is born from the head.
-        // Followed read-only (no chain compression: the cell is the primary
-        // agent's).
-        // The chain is finite by construction (each stub names a later
-        // allocation), so it is followed to its end.
-        let mut source = header;
-        while (*source).gc_flags & GC_FLAG_FORWARDED != 0 {
-            source = header_from_user_ptr(forwarding_address(source));
-        }
-        let payload = (*source).size as usize - GC_HEADER_SIZE;
+        let payload = size - GC_HEADER_SIZE;
         let user = crate::arena::arena_alloc_gc(payload, 8, (*header).obj_type);
         let copy = header_from_user_ptr(user);
         // Kind facts live in `_reserved` (an object's [[Call]] bit); the

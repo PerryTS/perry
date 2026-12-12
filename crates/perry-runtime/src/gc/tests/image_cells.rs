@@ -1546,12 +1546,13 @@ const fn array_cell() -> ArrayCellFixture {
     }
 }
 
+/// A CTEVAL program cell: only those grow (a realm cell is static).
 #[used]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_realm"))]
-#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryrealm$m"))]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_program"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryprog$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows")),
-    unsafe(link_section = "perry_realm")
+    unsafe(link_section = "perry_program")
 )]
 static mut GROW_CELL: ArrayCellFixture = array_cell();
 
@@ -1641,10 +1642,16 @@ fn growing_an_image_array_installs_a_remembered_immortal_stub() {
         crate::gc::image_cells::image_cell_remembered(grow_header()),
         "the stub store is barriered: the cell is remembered"
     );
-    // The section walk and the tracked-header admission accept the stub.
+    // The program walk and the tracked-header admission accept the stub; the
+    // realm walk (static cells, a worker's realm copy) never sees it.
     let mut walked = false;
-    crate::value::addr_class::realm::for_each_cell(&mut |h| walked |= h == grow_header());
-    assert!(walked, "the image walk steps over a forwarded cell");
+    crate::value::addr_class::program_image::for_each_cell(&mut |h| walked |= h == grow_header());
+    assert!(walked, "the program walk steps over a forwarded cell");
+    let mut in_realm = false;
+    crate::value::addr_class::realm::for_each_cell(&mut |h| in_realm |= h == grow_header());
+    assert!(!in_realm, "a program cell is not a realm cell");
+    assert!(!crate::value::addr_class::realm::is_image_object(grow_user() as usize));
+    assert!(unsafe { crate::value::addr_class::realm::header(grow_user() as usize) }.is_none());
     assert!(unsafe {
         crate::value::addr_class::try_read_tracked_gc_header(grow_user() as usize).is_some()
     });

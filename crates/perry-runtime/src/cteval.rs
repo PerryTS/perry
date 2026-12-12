@@ -189,7 +189,7 @@ impl Verify {
             return;
         }
         let ((ti, ai), (tf, af)) = (Self::split(image), Self::split(fresh));
-        if ti != tf || !crate::value::addr_class::realm::is_image_object(ai) || af == 0 {
+        if ti != tf || !crate::gc::image_cells::is_image_cell(ai) || af == 0 {
             self.diffs.push(format!("{path}: image {image:#x} fresh {fresh:#x}"));
             return;
         }

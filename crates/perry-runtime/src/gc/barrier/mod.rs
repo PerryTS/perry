@@ -1470,7 +1470,7 @@ fn relocate_old_object_remembered_slots(
     if !barrier_parent_addr_is_dereferenceable(new_parent_addr) {
         return true;
     }
-    if crate::value::addr_class::realm::is_image_object(new_parent_addr) {
+    if super::image_cells::is_image_cell(new_parent_addr) {
         // An image parent's coverage is its cell, not slots (`gc::image_cells`).
         super::image_cells::remember_image_cell(new_parent_addr);
         return true;
@@ -1576,7 +1576,7 @@ pub(crate) fn barrier_remembering_parent(parent_addr: usize) -> Option<Rememberi
         // Before the malloc arm: an image cell's header passes the structural
         // malloc test (known type, no ARENA flag) but is no malloc cell.
         crate::arena::HeapGeneration::Unknown
-            if crate::value::addr_class::realm::is_image_object(parent_addr) =>
+            if super::image_cells::is_image_cell(parent_addr) =>
         {
             Some(RememberingParent::Image)
         }

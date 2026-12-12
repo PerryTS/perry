@@ -74,6 +74,19 @@ pub(crate) fn section(triple: &str) -> &'static str {
     }
 }
 
+/// The CTEVAL program image's section per object format (perry-runtime
+/// `value::addr_class::program_image`): build-time module values, which the
+/// program writes and grows, kept apart from the static realm cells.
+pub(crate) fn program_section(triple: &str) -> &'static str {
+    if triple.contains("apple") {
+        "__DATA,__perry_program"
+    } else if triple.contains("windows") {
+        ".perryprog$m"
+    } else {
+        "perry_program"
+    }
+}
+
 /// A value slot of an image object.
 #[derive(Clone, Debug)]
 pub(crate) enum Slot {
