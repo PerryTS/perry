@@ -75,15 +75,25 @@ pub(crate) fn evacuate_realm_image() -> RealmEvacuation {
             return;
         }
         let size = (*header).size as usize;
-        let payload = size - GC_HEADER_SIZE;
+        // A forwarded cell (an image Array that grew) is a stub: the Array's
+        // contents are its live head's, so the copy is born from the head.
+        // Followed read-only (no chain compression: the cell is the primary
+        // agent's).
+        let mut source = header;
+        let mut hops = 0;
+        while (*source).gc_flags & GC_FLAG_FORWARDED != 0 && hops < 64 {
+            source = header_from_user_ptr(forwarding_address(source));
+            hops += 1;
+        }
+        let payload = (*source).size as usize - GC_HEADER_SIZE;
         let user = crate::arena::arena_alloc_gc(payload, 8, (*header).obj_type);
         let copy = header_from_user_ptr(user);
         // Kind facts live in `_reserved` (an object's [[Call]] bit); the
         // allocator owns the flags and size.
-        (*copy)._reserved = (*header)._reserved;
+        (*copy)._reserved = (*source)._reserved;
         // GC_STORE_AUDIT(INIT): an unpublished copy, filled byte for byte; its
         // pointer slots are forwarded and barriered below.
-        std::ptr::copy_nonoverlapping((header as *const u8).add(GC_HEADER_SIZE), user, payload);
+        std::ptr::copy_nonoverlapping((source as *const u8).add(GC_HEADER_SIZE), user, payload);
         if crate::gc_type_is_object!((*copy).obj_type)
             && !crate::arena::pointer_in_nursery(user as usize)
         {

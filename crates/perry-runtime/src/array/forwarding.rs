@@ -60,10 +60,16 @@ pub(super) unsafe fn follow_array_forwarding(
         // corrupt target/cycle returns above and must not rewrite a stub with
         // an address that has not been proved to be a tracked array.
         if steps > 1 && !first_forwarded_header.is_null() {
-            crate::gc::set_forwarding_address(
-                first_forwarded_header,
-                cleaned as *mut ArrayHeader as *mut u8,
-            );
+            let head = cleaned as *mut ArrayHeader as *mut u8;
+            if crate::value::addr_class::realm::is_image_object(
+                first_forwarded_header as usize + crate::gc::GC_HEADER_SIZE,
+            ) {
+                // An image stub's forwarding word is a collector root: the
+                // rewrite is the same barriered store as its install.
+                crate::gc::image_cells::install_image_forwarding(first_forwarded_header, head);
+            } else {
+                crate::gc::set_forwarding_address(first_forwarded_header, head);
+            }
         }
     }
     Some((cleaned, tracked_header))
