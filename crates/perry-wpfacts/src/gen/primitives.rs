@@ -45,10 +45,10 @@ impl<'a> Gen<'a> {
         if iv.is_top() {
             return self.prim_node(prim::STR);
         }
-        if let Some(&n) = self.str_lits.get(&iv.lo) {
+        if let Some(&n) = self.str_lits.get(&{ iv.lo }) {
             return n;
         }
-        let n = self.m.node_named("STRLIT", || format!("STRLIT{}", iv.lo));
+        let n = self.m.node_named("STRLIT", || format!("STRLIT{}", { iv.lo }));
         {
             let nd = &mut self.m.nodes[n as usize];
             nd.cruled = true;
@@ -121,10 +121,10 @@ impl<'a> Gen<'a> {
         if iv.is_top() || !self.int_ranges {
             return self.prim_node(prim::NUM);
         }
-        if let Some(&n) = self.num_lits.get(&iv.lo) {
+        if let Some(&n) = self.num_lits.get(&{ iv.lo }) {
             return n;
         }
-        let n = self.m.node_named("NUMLIT", || format!("NUMLIT{}", iv.lo));
+        let n = self.m.node_named("NUMLIT", || format!("NUMLIT{}", { iv.lo }));
         {
             let nd = &mut self.m.nodes[n as usize];
             nd.ruled = true;

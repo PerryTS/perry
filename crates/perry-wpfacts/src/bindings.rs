@@ -1355,7 +1355,7 @@ pub(crate) fn rep_probe(g: &Gen) -> Vec<String> {
                             } else if nd.range.is_empty() {
                                 "none".to_string()
                             } else {
-                                format!("[{},{}]", nd.range.lo, nd.range.hi)
+                                format!("[{},{}]", { nd.range.lo }, { nd.range.hi })
                             };
                             format!("{:#x}/{}/{r}", nd.prim, nd.pts.to_sorted().len())
                         })
@@ -1435,7 +1435,7 @@ fn rest_probe(m: &Model) -> Vec<String> {
             let range = if range.is_top() || range.is_empty() {
                 "top".to_string()
             } else {
-                format!("[{},{}]", range.lo, range.hi)
+                format!("[{},{}]", { range.lo }, { range.hi })
             };
             Some(format!(
                 "# rest {what} prims={prims:#x} other={} range={range} demand={} zsign={}",
