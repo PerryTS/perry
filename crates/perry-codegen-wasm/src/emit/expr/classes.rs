@@ -59,8 +59,10 @@ impl<'a> FuncEmitCtx<'a> {
                         .iter()
                         .chain(mutable_captures.iter())
                         .map(|id| local_map.get(id).copied());
-                    let this_cap = (this == ClosureThis::Captured)
-                        .then_some(Some(self.this_local.unwrap_or(0)));
+                    // In a static method, `this` is the class it read on entry.
+                    let this_cap = (this == ClosureThis::Captured).then_some(Some(
+                        self.this_local.or(self.static_this_local).unwrap_or(0),
+                    ));
                     for (i, local) in cap_locals.chain(this_cap).enumerate() {
                         // Duplicate closure handle (it's returned by closure_new)
                         // closure_set_capture(handle, idx, value) -> handle (chaining)
@@ -119,6 +121,16 @@ impl<'a> FuncEmitCtx<'a> {
                 self.emit_store_arg(func, 0, obj);
                 self.emit_store_const(func, 1, params as f64);
                 self.emit_memcall(func, "generator_new", 2);
+            }
+            // A lowered async generator: the runtime wraps its step closure in one.
+            Expr::LinkGeneratorPrototype {
+                obj,
+                is_async: true,
+                ..
+            } => {
+                self.emit_frame_begin(func, 1);
+                self.emit_store_arg(func, 0, obj);
+                self.emit_memcall(func, "async_generator_new", 1);
             }
             Expr::LinkGeneratorPrototype { obj, .. } => self.emit_expr(func, obj),
             Expr::SetFunctionPrototype {
@@ -184,7 +196,7 @@ impl<'a> FuncEmitCtx<'a> {
                             self.emit_expr(func, &args[1]);
                         } else {
                             // Empty flags string
-                            let empty_id = self.emitter.string_map.get("").copied().unwrap_or(0);
+                            let empty_id = self.emitter.intern_string("");
                             let empty_bits = (STRING_TAG << 48) | (empty_id as u64);
                             func.instruction(&Instruction::I64Const(empty_bits as i64));
                         }
@@ -321,12 +333,7 @@ impl<'a> FuncEmitCtx<'a> {
                 }
 
                 // User-defined class instantiation
-                let class_name_id = self
-                    .emitter
-                    .string_map
-                    .get(class_name.as_str())
-                    .copied()
-                    .unwrap_or(0);
+                let class_name_id = self.emitter.intern_string(class_name);
                 let class_bits = (STRING_TAG << 48) | (class_name_id as u64);
                 let host_base = self.host_base_parent(class_name);
                 self.emit_frame_begin(func, if host_base.is_some() { 3 } else { 2 });
@@ -354,20 +361,19 @@ impl<'a> FuncEmitCtx<'a> {
                     .copied();
                 // An implicit constructor forwards its args to the built-in's; a
                 // synthesized one (field initializers only) then takes none.
-                let forwarded = host_base.is_some()
+                let is_error = self.extends_builtin_error(class_name);
+                let forwarded = (host_base.is_some() || is_error)
                     && (ctor.is_none()
                         || self
                             .emitter
                             .implicit_ctor_classes
                             .contains(class_name.as_str()));
-                if forwarded {
-                    self.emit_host_super_init(func, args);
-                }
-                if self.extends_builtin_error(class_name) {
-                    // An Error's message is "" until a `super(msg)` sets it. With no
-                    // compiled constructor, the implicit one forwards its args there.
-                    let fwd: &[Expr] = if ctor.is_none() { args } else { &[] };
+                if is_error {
+                    // An Error's message is "" until a `super(msg)` sets it.
+                    let fwd: &[Expr] = if forwarded { args } else { &[] };
                     self.emit_error_super_init(func, fwd);
+                } else if forwarded {
+                    self.emit_host_super_init(func, args);
                 }
                 // Call the compiled constructor if it exists
                 if let Some(ctor_idx) = ctor {
@@ -457,14 +463,18 @@ impl<'a> FuncEmitCtx<'a> {
                             let implicit = &self.emitter.implicit_ctor_classes;
                             let forwarded = implicit.contains(parent_name)
                                 && !implicit.contains(current_class)
-                                && self.host_base_parent(current_class).is_some();
+                                && self.has_builtin_base(current_class);
                             // A synthesized constructor's own parameters are already the
                             // parent's, a rest one packed.
                             let passes_params_on =
                                 self.emitter.forwarding_ctor_classes.contains(current_class);
                             if forwarded {
                                 func.instruction(&Instruction::LocalGet(0));
-                                self.emit_host_super_init(func, args);
+                                if self.extends_builtin_error(current_class) {
+                                    self.emit_error_super_init(func, args);
+                                } else {
+                                    self.emit_host_super_init(func, args);
+                                }
                                 func.instruction(&Instruction::Drop);
                             }
                             let ctor_args: &[Expr] = if forwarded { &[] } else { args };
@@ -547,10 +557,14 @@ impl<'a> FuncEmitCtx<'a> {
                     let implicit = &self.emitter.implicit_ctor_classes;
                     let forwarded = implicit.contains(parent_name)
                         && !implicit.contains(&current_class)
-                        && self.host_base_parent(&current_class).is_some();
+                        && self.has_builtin_base(&current_class);
                     let ctor_args = if forwarded {
                         func.instruction(&Instruction::LocalGet(0));
-                        self.emit_host_super_init_list(func, &list);
+                        if self.extends_builtin_error(&current_class) {
+                            self.emit_error_super_init(func, &[first_element(list)]);
+                        } else {
+                            self.emit_host_super_init_list(func, &list);
+                        }
                         func.instruction(&Instruction::Drop);
                         Expr::Array(Vec::new(), None)
                     } else {
@@ -583,15 +597,8 @@ impl<'a> FuncEmitCtx<'a> {
                     self.emit_memcall(func, "super_call_spread", 4);
                     func.instruction(&Instruction::Drop);
                 } else if self.extends_builtin_error(&current_class) {
-                    let message = Expr::IndexGet {
-                        object: Box::new(list),
-                        index: Box::new(Expr::Number(0.0)),
-                        byte_offset: 0,
-                        byte_end: 0,
-                        element_offset: 0,
-                    };
                     func.instruction(&Instruction::LocalGet(0));
-                    self.emit_error_super_init(func, &[message]);
+                    self.emit_error_super_init(func, &[first_element(list)]);
                     func.instruction(&Instruction::Drop);
                 } else if self.host_base_parent(&current_class).is_some() {
                     func.instruction(&Instruction::LocalGet(0));
@@ -628,6 +635,7 @@ impl<'a> FuncEmitCtx<'a> {
                 static_init_order,
                 captured_args,
                 definition_steps,
+                evaluated_parent,
                 ..
             } if named_statics.is_empty()
                 && computed_keys.is_empty()
@@ -641,11 +649,18 @@ impl<'a> FuncEmitCtx<'a> {
                 let ctor_slot = self.class_ctor_slot(template);
                 let caps = Expr::Array(captured_args.clone(), None);
                 let (base, init) = self.builtin_base_init(template);
+                let parent = evaluated_parent.as_deref().unwrap_or(&Expr::Undefined);
                 self.emit_class_bridge(
                     func,
                     "class_fresh",
                     template,
-                    &[&Expr::Number(ctor_slot), &caps, &base, &Expr::Number(init)],
+                    &[
+                        &Expr::Number(ctor_slot),
+                        &caps,
+                        &base,
+                        &Expr::Number(init),
+                        parent,
+                    ],
                 );
                 self.tdz_suppressed = outer;
             }
@@ -833,19 +848,9 @@ impl<'a> FuncEmitCtx<'a> {
                     }
                 }
                 // Fallback: bridge dispatch via mem_call
-                let class_id = self
-                    .emitter
-                    .string_map
-                    .get(class_name.as_str())
-                    .copied()
-                    .unwrap_or(0);
+                let class_id = self.emitter.intern_string(class_name);
                 let class_bits = (STRING_TAG << 48) | (class_id as u64);
-                let method_id = self
-                    .emitter
-                    .string_map
-                    .get(method_name.as_str())
-                    .copied()
-                    .unwrap_or(0);
+                let method_id = self.emitter.intern_string(method_name);
                 let method_bits = (STRING_TAG << 48) | (method_id as u64);
                 // The frame is open before any slot store; the args array is built in
                 // frames above it.
@@ -893,12 +898,7 @@ impl<'a> FuncEmitCtx<'a> {
                             func.instruction(&Instruction::I64ReinterpretF64);
                         }
                         EnumResolvedValue::String(s) => {
-                            let id = self
-                                .emitter
-                                .string_map
-                                .get(s.as_str())
-                                .copied()
-                                .unwrap_or(0);
+                            let id = self.emitter.intern_string(&s);
                             let bits = (STRING_TAG << 48) | (id as u64);
                             func.instruction(&Instruction::I64Const(bits as i64));
                         }
@@ -908,34 +908,26 @@ impl<'a> FuncEmitCtx<'a> {
                     func.instruction(&Instruction::I64ReinterpretF64);
                 } else {
                     // Fallback: return the member name as a string
-                    let id = self
-                        .emitter
-                        .string_map
-                        .get(member_name.as_str())
-                        .copied()
-                        .unwrap_or(0);
+                    let id = self.emitter.intern_string(member_name);
                     let bits = (STRING_TAG << 48) | (id as u64);
                     func.instruction(&Instruction::I64Const(bits as i64));
                 }
             }
 
-            // `x instanceof C` with C a value that may be a class-expression evaluation.
+            // `x instanceof C` with C a value.
             Expr::InstanceOf {
                 expr,
                 ty,
                 ty_expr: Some(ty_expr),
             } if !matches!(**ty_expr, Expr::ClassRef(_)) => {
-                self.emit_class_bridge(func, "class_instanceof_value", ty, &[expr, ty_expr]);
+                let external = Expr::Bool(is_external_value(ty_expr));
+                let args = [&**expr, &**ty_expr, &external];
+                self.emit_class_bridge(func, "class_instanceof_value", ty, &args);
             }
             // --- InstanceOf ---
             Expr::InstanceOf { expr, ty, .. } => {
                 self.emit_expr(func, expr);
-                let type_id = self
-                    .emitter
-                    .string_map
-                    .get(ty.as_str())
-                    .copied()
-                    .unwrap_or(0);
+                let type_id = self.emitter.intern_string(ty);
                 let type_bits = (STRING_TAG << 48) | (type_id as u64);
                 self.emit_frame_begin(func, 2);
                 func.instruction(&Instruction::LocalSet(self.temp_local));
@@ -985,19 +977,43 @@ impl<'a> FuncEmitCtx<'a> {
         class_name: &str,
         args: &[&Expr],
     ) {
-        let class_id = self
-            .emitter
-            .string_map
-            .get(class_name)
-            .copied()
-            .unwrap_or(0);
-        let class_bits = (STRING_TAG << 48) | (class_id as u64);
         self.emit_frame_begin(func, args.len() as u32 + 1);
-        self.emit_store_const(func, 0, f64::from_bits(class_bits));
+        self.emit_store_const(func, 0, self.class_name_value(class_name));
         for (i, arg) in args.iter().enumerate() {
             self.emit_store_arg(func, i as u32 + 1, arg);
         }
         self.emit_memcall(func, bridge, args.len() as u32 + 1);
+    }
+
+    /// Call `bridge(class_name, evaluation, args...)`, `evaluation` being the value on
+    /// top of the operand stack.
+    pub(in crate::emit) fn emit_class_bridge_on(
+        &mut self,
+        func: &mut Function,
+        bridge: &str,
+        class_name: &str,
+        args: &[&Expr],
+    ) {
+        func.instruction(&Instruction::LocalSet(self.temp_store_local));
+        self.emit_frame_begin(func, args.len() as u32 + 2);
+        self.emit_store_const(func, 0, self.class_name_value(class_name));
+        self.emit_slot_addr(func, 1);
+        func.instruction(&Instruction::LocalGet(self.temp_store_local));
+        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+            offset: 0,
+            align: 3,
+            memory_index: 0,
+        }));
+        for (i, arg) in args.iter().enumerate() {
+            self.emit_store_arg(func, i as u32 + 2, arg);
+        }
+        self.emit_memcall(func, bridge, args.len() as u32 + 2);
+    }
+
+    /// `class_name` as the string value a class bridge takes.
+    fn class_name_value(&self, class_name: &str) -> f64 {
+        let class_id = self.emitter.intern_string(class_name);
+        f64::from_bits((STRING_TAG << 48) | (class_id as u64))
     }
 }
 
@@ -1014,10 +1030,8 @@ impl<'a> FuncEmitCtx<'a> {
     ) {
         let class_id = self
             .current_class
-            .as_ref()
-            .and_then(|name| self.emitter.string_map.get(name.as_str()))
-            .copied()
-            .unwrap_or(0);
+            .as_deref()
+            .map_or(0, |name| self.emitter.intern_string(name));
         let class_bits = (STRING_TAG << 48) | (class_id as u64);
         let store = Instruction::I64Store(wasm_encoder::MemArg {
             offset: 0,
@@ -1046,12 +1060,34 @@ impl<'a> FuncEmitCtx<'a> {
     }
 }
 
-impl FuncEmitCtx<'_> {
+/// `list[0]`.
+fn first_element(list: Expr) -> Expr {
+    Expr::IndexGet {
+        object: Box::new(list),
+        index: Box::new(Expr::Number(0.0)),
+        byte_offset: 0,
+        byte_end: 0,
+        element_offset: 0,
+    }
+}
+
+/// Whether `expr` reads a module's export or a global, which may have no value on this
+/// target where Node has one.
+pub(in crate::emit) fn is_external_value(expr: &Expr) -> bool {
+    match expr {
+        Expr::ExternFuncRef { .. } | Expr::NativeModuleRef(_) | Expr::GlobalGet(_) => true,
+        Expr::PropertyGet { object, .. } => is_external_value(object),
+        Expr::Call { callee, .. } => matches!(&**callee, Expr::ExternFuncRef { .. }),
+        _ => false,
+    }
+}
+
+impl WasmModuleEmitter {
     /// Whether `class_name`'s chain of user classes ends at a built-in Error.
-    fn extends_builtin_error(&self, class_name: &str) -> bool {
+    pub(in crate::emit) fn extends_builtin_error(&self, class_name: &str) -> bool {
         let mut name = class_name;
-        while let Some(parent) = self.emitter.class_parent_map.get(name) {
-            if !self.emitter.user_classes.contains(parent) {
+        while let Some(parent) = self.class_parent_map.get(name) {
+            if !self.user_classes.contains(parent) {
                 return BUILTIN_ERROR_PARENTS.contains(&parent.as_str());
             }
             name = parent;
@@ -1059,32 +1095,12 @@ impl FuncEmitCtx<'_> {
         false
     }
 
-    /// What `new` on an evaluation of `class_name` does for a built-in parent, as the
-    /// `Expr::New` arm does for a declared class: the host base the instance is made
-    /// from (or `undefined`), and the `init` bits of `__classCtor` (1: the implicit
-    /// constructor forwards its args to the host base, 2: the parent is an Error,
-    /// 4: that Error takes the forwarded message).
-    pub(in crate::emit) fn builtin_base_init(&self, class_name: &str) -> (Expr, f64) {
-        let ctor = self.emitter.class_ctor_map.get(class_name);
-        let implicit = ctor.is_none() || self.emitter.implicit_ctor_classes.contains(class_name);
-        let host = self.host_base_parent(class_name);
-        let mut init = 0u8;
-        if host.is_some() && implicit {
-            init |= 1;
-        }
-        if self.extends_builtin_error(class_name) {
-            init |= if ctor.is_none() { 2 | 4 } else { 2 };
-        }
-        let base = host.map_or(Expr::Undefined, |h| Expr::String(h.to_string()));
-        (base, f64::from(init))
-    }
-
     /// The built-in at the end of `class_name`'s chain of user classes, when it is one
     /// whose instances carry internal state that a plain object lacks.
-    fn host_base_parent(&self, class_name: &str) -> Option<&'static str> {
+    pub(in crate::emit) fn host_base_parent(&self, class_name: &str) -> Option<&'static str> {
         let mut name = class_name;
-        while let Some(parent) = self.emitter.class_parent_map.get(name) {
-            if !self.emitter.user_classes.contains(parent) {
+        while let Some(parent) = self.class_parent_map.get(name) {
+            if !self.user_classes.contains(parent) {
                 return HOST_BASE_PARENTS
                     .iter()
                     .copied()
@@ -1093,6 +1109,46 @@ impl FuncEmitCtx<'_> {
             name = parent;
         }
         None
+    }
+
+    /// What `new` on an evaluation of `class_name` does for a built-in parent, as the
+    /// `Expr::New` arm does for a declared class: the host base the instance is made
+    /// from (or `undefined`), and the `init` bits of `__classCtor` (1: the implicit
+    /// constructor forwards its args to the host base, 2: the parent is an Error,
+    /// 4: that Error takes the forwarded message).
+    pub(in crate::emit) fn builtin_base_init(&self, class_name: &str) -> (Expr, f64) {
+        let ctor = self.class_ctor_map.get(class_name);
+        let implicit = ctor.is_none() || self.implicit_ctor_classes.contains(class_name);
+        let host = self.host_base_parent(class_name);
+        let mut init = 0u8;
+        if host.is_some() && implicit {
+            init |= 1;
+        }
+        if self.extends_builtin_error(class_name) {
+            init |= if implicit { 2 | 4 } else { 2 };
+        }
+        let base = host.map_or(Expr::Undefined, |h| Expr::String(h.to_string()));
+        (base, f64::from(init))
+    }
+}
+
+impl FuncEmitCtx<'_> {
+    fn extends_builtin_error(&self, class_name: &str) -> bool {
+        self.emitter.extends_builtin_error(class_name)
+    }
+
+    fn host_base_parent(&self, class_name: &str) -> Option<&'static str> {
+        self.emitter.host_base_parent(class_name)
+    }
+
+    /// Whether `super(...)` up `class_name`'s chain of user classes ends at a built-in
+    /// that takes its arguments.
+    fn has_builtin_base(&self, class_name: &str) -> bool {
+        self.extends_builtin_error(class_name) || self.host_base_parent(class_name).is_some()
+    }
+
+    pub(in crate::emit) fn builtin_base_init(&self, class_name: &str) -> (Expr, f64) {
+        self.emitter.builtin_base_init(class_name)
     }
 
     /// Stack: [instance] -> [instance], with the built-in's constructor applied to

@@ -1489,6 +1489,9 @@ mod tdz_cell;
 #[path = "class_value_tests.rs"]
 mod class_value;
 
+#[path = "private_name_tests.rs"]
+mod private_name;
+
 #[path = "weak_ref_tests.rs"]
 mod weak_ref;
 
@@ -1537,6 +1540,9 @@ mod object_prototype_method;
 #[path = "string_position_tests.rs"]
 mod string_position;
 
+#[path = "async_generator_tests.rs"]
+mod async_generator;
+
 #[path = "class_descriptor_tests.rs"]
 mod class_descriptor;
 
@@ -1561,6 +1567,9 @@ mod typed_array;
 #[path = "rest_param_tests.rs"]
 mod rest_param;
 
+#[path = "rest_slot_abi_tests.rs"]
+mod rest_slot_abi;
+
 #[path = "module_namespace_tests.rs"]
 mod module_namespace;
 
@@ -1578,6 +1587,9 @@ mod parse_int_radix;
 
 #[path = "async_operator_tests.rs"]
 mod async_operator;
+
+#[path = "array_is_array_tests.rs"]
+mod array_is_array;
 
 #[path = "async_array_method_tests.rs"]
 mod async_array_method;
@@ -1619,3 +1631,18 @@ mod array_iterator;
 
 #[path = "web_layout_tests.rs"]
 mod web_layout;
+
+#[path = "async_class_tests.rs"]
+mod async_class;
+
+#[path = "string_table_tests.rs"]
+mod string_table;
+
+#[path = "host_coercion_tests.rs"]
+mod host_coercion;
+
+#[path = "join_conversion_tests.rs"]
+mod join_conversion;
+
+#[path = "prune_rt_strings_tests.rs"]
+mod prune_rt_strings;

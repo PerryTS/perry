@@ -14,6 +14,8 @@ const __JSON = { parse: JSON.parse, stringify: JSON.stringify };
 // The runtime calls functions and checks own keys through these: a program may overwrite
 // `Function.prototype.call` / `apply`, `Object.prototype.hasOwnProperty` or `Reflect.apply`.
 const __reflectApply = Reflect.apply;
+// OrdinaryHasInstance, which `instanceof` runs for a constructor with no `[Symbol.hasInstance]`.
+const __ordinaryHasInstance = Function.prototype[Symbol.hasInstance];
 const __hasOwn = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
 
 const TAG_UNDEFINED = 0x7FFC_0000_0000_0001n;
@@ -38,11 +40,16 @@ function u64ToF64(u) { _u64[0] = u; return _f64[0]; }
 // Without this, V8/SpiderMonkey auto-coerce `undefined` via BigInt(undefined) and
 // throw "Cannot convert undefined to a BigInt". `prefix` is the count of leading
 // args already on the call (e.g. 1 for the receiver, or closure capture count).
-// A function with a rest parameter exports its slot as `__wasm_rest_<index>`; the
-// arguments from that slot on become one array, as a direct call packs them. The last
-// `caps` arguments are a class's captures, the constructor's last parameters.
-function __padBigintArgs(fn, prefix, bigintArgs, caps = 0) {
-  const rest = wasmInstance?.exports['__wasm_rest_' + fn.name];
+// A function with a rest parameter exports its slot as `__wasm_rest_slot_<table_idx>`,
+// keyed by its `__indirect_function_table` slot so post-link optimizers (`wasm-opt -Oz`)
+// that renumber or merge functions do not break packing. Every function with a rest
+// parameter has a table slot, so `tableSlot < 0` means no rest packing. The arguments
+// from that slot on become one array, as a direct call packs them. The last `caps`
+// arguments are a class's captures, the constructor's last parameters.
+function __padBigintArgs(fn, prefix, bigintArgs, caps = 0, tableSlot = -1) {
+  const rest = (typeof tableSlot === 'number' && tableSlot >= 0)
+    ? wasmInstance?.exports['__wasm_rest_slot_' + (tableSlot | 0)]
+    : undefined;
   const captures = bigintArgs.splice(bigintArgs.length - caps);
   if (rest) {
     const at = __Math.max(0, rest.value - (prefix | 0));
@@ -542,34 +549,38 @@ function buildImports() {
       closure_call_0: (handle) => {
         const c = getHandle(handle);
         if (!c || !wasmInstance) return u64ToF64(TAG_UNDEFINED);
-        const fn = wasmInstance.exports.__indirect_function_table?.get(c.funcIdx | 0);
+        const slot = c.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return u64ToF64(TAG_UNDEFINED);
         // Pad for omitted TS optional params (Issue #1035).
-        const padded = __padBigintArgs(fn, c.captures.length, []);
+        const padded = __padBigintArgs(fn, c.captures.length, [], 0, slot);
         return u64ToF64(fn(...c.captures, ...padded));
       },
       closure_call_1: (handle, a0) => {
         const c = getHandle(handle);
         if (!c || !wasmInstance) return u64ToF64(TAG_UNDEFINED);
-        const fn = wasmInstance.exports.__indirect_function_table?.get(c.funcIdx | 0);
+        const slot = c.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return u64ToF64(TAG_UNDEFINED);
-        const padded = __padBigintArgs(fn, c.captures.length, [f64ToU64(a0)]);
+        const padded = __padBigintArgs(fn, c.captures.length, [f64ToU64(a0)], 0, slot);
         return u64ToF64(fn(...c.captures, ...padded));
       },
       closure_call_2: (handle, a0, a1) => {
         const c = getHandle(handle);
         if (!c || !wasmInstance) return u64ToF64(TAG_UNDEFINED);
-        const fn = wasmInstance.exports.__indirect_function_table?.get(c.funcIdx | 0);
+        const slot = c.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return u64ToF64(TAG_UNDEFINED);
-        const padded = __padBigintArgs(fn, c.captures.length, [f64ToU64(a0), f64ToU64(a1)]);
+        const padded = __padBigintArgs(fn, c.captures.length, [f64ToU64(a0), f64ToU64(a1)], 0, slot);
         return u64ToF64(fn(...c.captures, ...padded));
       },
       closure_call_3: (handle, a0, a1, a2) => {
         const c = getHandle(handle);
         if (!c || !wasmInstance) return u64ToF64(TAG_UNDEFINED);
-        const fn = wasmInstance.exports.__indirect_function_table?.get(c.funcIdx | 0);
+        const slot = c.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return u64ToF64(TAG_UNDEFINED);
-        const padded = __padBigintArgs(fn, c.captures.length, [f64ToU64(a0), f64ToU64(a1), f64ToU64(a2)]);
+        const padded = __padBigintArgs(fn, c.captures.length, [f64ToU64(a0), f64ToU64(a1), f64ToU64(a2)], 0, slot);
         return u64ToF64(fn(...c.captures, ...padded));
       },
       // closure_call_spread(handle, args_array_handle) -> result
@@ -577,9 +588,10 @@ function buildImports() {
         const c = getHandle(handle);
         const args = getHandle(argsHandle) || [];
         if (!c || !wasmInstance) return u64ToF64(TAG_UNDEFINED);
-        const fn = wasmInstance.exports.__indirect_function_table?.get(c.funcIdx | 0);
+        const slot = c.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return u64ToF64(TAG_UNDEFINED);
-        const padded = __padBigintArgs(fn, c.captures.length, args.map(v => f64ToU64(fromJsValue(v))));
+        const padded = __padBigintArgs(fn, c.captures.length, args.map(v => f64ToU64(fromJsValue(v))), 0, slot);
         return u64ToF64(fn(...c.captures, ...padded));
       },
 
@@ -591,10 +603,11 @@ function buildImports() {
         const arr = getHandle(handle);
         const cb = getHandle(cbHandle);
         if (!arr || !cb || !wasmInstance) return nanboxPointer(allocHandle([]));
-        const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
+        const slot = cb.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return nanboxPointer(allocHandle([]));
         const result = arr.map((v, i) => {
-          const r = __invokeWasmCallback(fn, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr));
+          const r = __invokeWasmCallback(fn, slot, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr));
           return __bitsToJsValue(r);
         });
         return nanboxPointer(allocHandle(result));
@@ -603,10 +616,11 @@ function buildImports() {
         const arr = getHandle(handle);
         const cb = getHandle(cbHandle);
         if (!arr || !cb || !wasmInstance) return nanboxPointer(allocHandle([]));
-        const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
+        const slot = cb.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return nanboxPointer(allocHandle([]));
         const result = arr.filter((v, i) => {
-          const r = __invokeWasmCallback(fn, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr));
+          const r = __invokeWasmCallback(fn, slot, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr));
           const rv = __bitsToJsValue(r);
           if (rv === true) return true;
           if (rv === false || rv === null || rv === undefined) return false;
@@ -618,20 +632,22 @@ function buildImports() {
         const arr = getHandle(handle);
         const cb = getHandle(cbHandle);
         if (!arr || !cb || !wasmInstance) return;
-        const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
+        const slot = cb.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return;
-        arr.forEach((v, i) => __invokeWasmCallback(fn, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr)));
+        arr.forEach((v, i) => __invokeWasmCallback(fn, slot, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr)));
       },
       array_reduce: (handle, cbHandle, initial) => {
         const arr = getHandle(handle);
         const cb = getHandle(cbHandle);
         if (!arr || !cb || !wasmInstance) return u64ToF64(TAG_UNDEFINED);
-        const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
+        const slot = cb.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return u64ToF64(TAG_UNDEFINED);
         let acc = isUndefined(initial) ? __jsValueToBits(arr[0]) : f64ToU64(initial);
         const startIdx = isUndefined(initial) ? 1 : 0;
         for (let i = startIdx; i < arr.length; i++) {
-          acc = __invokeWasmCallback(fn, ...cb.captures, acc, __jsValueToBits(arr[i]), __jsValueToBits(i), __jsValueToBits(arr));
+          acc = __invokeWasmCallback(fn, slot, ...cb.captures, acc, __jsValueToBits(arr[i]), __jsValueToBits(i), __jsValueToBits(arr));
         }
         return u64ToF64(acc);
       },
@@ -639,11 +655,12 @@ function buildImports() {
         const arr = getHandle(handle);
         const cb = getHandle(cbHandle);
         if (!arr || !cb || !wasmInstance) return u64ToF64(TAG_UNDEFINED);
-        const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
+        const slot = cb.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return u64ToF64(TAG_UNDEFINED);
         for (let i = 0; i < arr.length; i++) {
           const vBits = __jsValueToBits(arr[i]);
-          const r = __invokeWasmCallback(fn, ...cb.captures, vBits, __jsValueToBits(i), __jsValueToBits(arr));
+          const r = __invokeWasmCallback(fn, slot, ...cb.captures, vBits, __jsValueToBits(i), __jsValueToBits(arr));
           if (__bitsToJsValue(r)) return fromJsValue(arr[i]);
         }
         return u64ToF64(TAG_UNDEFINED);
@@ -652,10 +669,11 @@ function buildImports() {
         const arr = getHandle(handle);
         const cb = getHandle(cbHandle);
         if (!arr || !cb || !wasmInstance) return -1;
-        const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
+        const slot = cb.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return -1;
         for (let i = 0; i < arr.length; i++) {
-          const r = __invokeWasmCallback(fn, ...cb.captures, __jsValueToBits(arr[i]), __jsValueToBits(i), __jsValueToBits(arr));
+          const r = __invokeWasmCallback(fn, slot, ...cb.captures, __jsValueToBits(arr[i]), __jsValueToBits(i), __jsValueToBits(arr));
           if (__bitsToJsValue(r)) return i;
         }
         return -1;
@@ -669,26 +687,29 @@ function buildImports() {
         }
         const cb = getHandle(cbHandle);
         if (!cb || !wasmInstance) { arr.sort(); return handle; }
-        const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
+        const slot = cb.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) { arr.sort(); return handle; }
-        arr.sort((a, b) => { const r = __invokeWasmCallback(fn, ...cb.captures, __jsValueToBits(a), __jsValueToBits(b)); return __bitsToJsValue(r); });
+        arr.sort((a, b) => { const r = __invokeWasmCallback(fn, slot, ...cb.captures, __jsValueToBits(a), __jsValueToBits(b)); return __bitsToJsValue(r); });
         return handle;
       },
       array_some: (handle, cbHandle) => {
         const arr = getHandle(handle);
         const cb = getHandle(cbHandle);
         if (!arr || !cb || !wasmInstance) return 0;
-        const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
+        const slot = cb.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return 0;
-        return arr.some((v, i) => __bitsToJsValue(__invokeWasmCallback(fn, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr)))) ? 1 : 0;
+        return arr.some((v, i) => __bitsToJsValue(__invokeWasmCallback(fn, slot, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr)))) ? 1 : 0;
       },
       array_every: (handle, cbHandle) => {
         const arr = getHandle(handle);
         const cb = getHandle(cbHandle);
         if (!arr || !cb || !wasmInstance) return 0;
-        const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
+        const slot = cb.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
         if (!fn) return 0;
-        return arr.every((v, i) => __bitsToJsValue(__invokeWasmCallback(fn, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr)))) ? 1 : 0;
+        return arr.every((v, i) => __bitsToJsValue(__invokeWasmCallback(fn, slot, ...cb.captures, __jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr)))) ? 1 : 0;
       },
 
       // ===== Phase 3: Classes =====
@@ -703,7 +724,7 @@ function buildImports() {
         const cls = getString(classId);
         const name = getString(methodName);
         if (!classMethodTable[cls]) classMethodTable[cls] = {};
-        classMethodTable[cls][name] = new __FnInfo(name, 0, protoKind, funcIdx);
+        classMethodTable[cls][name] = new __FnInfo(__privateSourceName(name, cls), 0, protoKind, funcIdx);
       },
       // class_call_method(handle, method_name_id, args_array_handle) -> result
       // method_name_id is a plain f64 string table index (not NaN-boxed).
@@ -717,11 +738,12 @@ function buildImports() {
           while (cls) {
             const methods = classMethodTable[cls];
             if (methods && mname in methods) {
-              const fn = wasmInstance?.exports.__indirect_function_table?.get(methods[mname].funcIdx);
+              const slot = methods[mname].funcIdx | 0;
+              const fn = wasmInstance?.exports.__indirect_function_table?.get(slot);
               if (fn) {
                 const args = getHandle(argsHandle) || [];
                 // Pad for omitted TS optional params (Issue #1035).
-                const padded = __padBigintArgs(fn, 1, args.map(v => f64ToU64(fromJsValue(v))));
+                const padded = __padBigintArgs(fn, 1, args.map(v => f64ToU64(fromJsValue(v))), 0, slot);
                 return u64ToF64(fn(f64ToU64(handle), ...padded));
               }
             }
@@ -1223,8 +1245,9 @@ function buildImports() {
         const cb = getHandle(closureHandle);
         if (!cb || !wasmInstance) return 0;
         const id = setTimeout(() => {
-          const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
-          if (fn) fn(...__padBigintArgs(fn, 0, [...cb.captures])); // captures are already BigInt
+          const slot = cb.funcIdx | 0;
+          const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
+          if (fn) fn(...__padBigintArgs(fn, 0, [...cb.captures], 0, slot)); // captures are already BigInt
         }, delay);
         return id;
       },
@@ -1232,8 +1255,9 @@ function buildImports() {
         const cb = getHandle(closureHandle);
         if (!cb || !wasmInstance) return 0;
         const id = setInterval(() => {
-          const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
-          if (fn) fn(...__padBigintArgs(fn, 0, [...cb.captures])); // captures are already BigInt
+          const slot = cb.funcIdx | 0;
+          const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
+          if (fn) fn(...__padBigintArgs(fn, 0, [...cb.captures], 0, slot)); // captures are already BigInt
         }, delay);
         return id;
       },
@@ -1389,8 +1413,9 @@ function buildImports() {
         if (!p || !(p instanceof Promise)) return handle;
         const newP = p.then(val => {
           if (cb && wasmInstance) {
-            const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
-            if (fn) return u64ToF64(fn(...__padBigintArgs(fn, 0, [...cb.captures, __jsValueToBits(val)])));
+            const slot = cb.funcIdx | 0;
+            const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
+            if (fn) return u64ToF64(fn(...__padBigintArgs(fn, 0, [...cb.captures, __jsValueToBits(val)], 0, slot)));
           }
           return fromJsValue(val);
         });
@@ -1716,6 +1741,19 @@ const __moduleNamespaces = new Map();
 function __isPerryClosure(v) {
   return __PerryClosure.is(v);
 }
+// OrdinaryHasInstance with a closure on the right: the host's answers false for any
+// closure, which is not callable to it, without reading the closure's `prototype`.
+// A `prototype` that is no object (an arrow's) answers false here, where Node throws.
+function __closureHasInstance(closure, obj) {
+  if (!__holdsProperties(obj)) return false;
+  const proto = closure.prototype;
+  if (!__holdsProperties(proto)) return false;
+  // Each hop is the program's view: a closure further up the chain has its kind's prototype.
+  for (let p = __programPrototype(obj, Object.getPrototypeOf(obj)); p !== null; p = __programPrototype(p, Object.getPrototypeOf(p))) {
+    if (p === proto) return true;
+  }
+  return false;
+}
 // `receiver.m(...args)` where `m` is a Perry closure. The receiver is cleared
 // after the call either way, so no later closure entry can see it.
 function __callClosureMethod(closure, receiver, args) {
@@ -1756,6 +1794,9 @@ const classMethodTable = {};
 // { get, set } function table indices, -1 for none (`class_set_accessor`).
 const classAccessorTable = Object.create(null);
 const classStaticAccessorTable = Object.create(null);
+// A class's private accessors, by class and then source name (`#x`).
+const classPrivateAccessorTable = Object.create(null);
+const classStaticPrivateAccessorTable = Object.create(null);
 // The resolved keys of a class's computed fields (`__perry_computed_field_key_*`, see
 // `lower_class_prop`); its static fields are properties of its class value.
 const classStaticTable = {};
@@ -1765,6 +1806,8 @@ const classStaticMethodTable = Object.create(null);
 const classParentTable = {};
 // A user class's constructor slot (`class_set_parent`, `class_new`), for its class value.
 const classCtorSlotTable = Object.create(null);
+// A class's JS `.name` when it differs from its HIR registration key (`class_set_name`).
+const classDisplayNameTable = Object.create(null);
 
 // Core bridge dispatch table — maps bridge function names to their implementations.
 // Args are decoded from NaN-boxed BigInt bits to plain JS values by __bitsToJsValue before dispatch.
@@ -1802,9 +1845,32 @@ function __classProto(className) {
 }
 function __classProtoBase(className) {
   const parent = classParentTable[className];
-  return parent && __hasOwn(classCtorSlotTable, parent)
-    ? __classProto(parent)
-    : __classFunctionParentProto(className);
+  if (parent && __hasOwn(classCtorSlotTable, parent)) return __classProto(parent);
+  const error = __builtinErrorParent(parent);
+  return error ? error.prototype : __classFunctionParentProto(className);
+}
+// The built-in Error constructors a user class can extend (BUILTIN_ERROR_PARENTS in
+// emit/expr/classes.rs). A subclass's prototype inherits the constructor's prototype,
+// its class value the constructor, and its instances are Error objects.
+// The constructors are the ones the program's classes were defined with, taken before
+// it runs: a later `globalThis.Error = …` does not change what `new E()` is made from.
+const __builtinErrorParents = new Map([
+  'Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'EvalError', 'URIError',
+].map((name) => [name, globalThis[name]]));
+// The host constructor for `parent`, a class table entry, when it names one of them.
+function __builtinErrorParent(parent) {
+  return parent && !__hasOwn(classCtorSlotTable, parent) ? __builtinErrorParents.get(parent) : undefined;
+}
+// The built-in Error at the end of `className`'s chain of user classes, or null; decided
+// once per class.
+function __classErrorBase(className) {
+  const t = __classTemplate(className);
+  if (t.errorBase === undefined) {
+    let c = className;
+    while (__hasOwn(classCtorSlotTable, classParentTable[c])) c = classParentTable[c];
+    t.errorBase = __builtinErrorParent(classParentTable[c]) || null;
+  }
+  return t.errorBase;
 }
 // A compiled accessor as a class definition defines it: a pair's second half joins the
 // first. Either table index is -1 for none.
@@ -1859,6 +1925,10 @@ function __classNoteCtorSlot(className, ctorIdx) {
 }
 function __classInstance(className, proto) {
   if (className.startsWith('__AnonShape_') || className.startsWith('__PerryDeclaredKeys')) return {};
+  // An Error subclass's instance is an Error object (`[[ErrorData]]`), so
+  // `Object.prototype.toString` tags it `Error` and `Error.isError` holds.
+  const error = __classErrorBase(className);
+  if (error) return Object.setPrototypeOf(Reflect.construct(error, []), proto || __classProto(className));
   return Object.create(proto || __classProto(className));
 }
 
@@ -1904,11 +1974,42 @@ function __linkClassParent(className, ctor) {
   if (parent) Object.setPrototypeOf(ctor, parent);
 }
 
-// The class value that stands for `parent`, a class table entry; undefined for a built-in.
+// The class value that stands for `parent`, a class table entry: a user class's, a
+// built-in Error's host constructor, undefined for any other built-in.
 function __classParentRef(parent) {
   return parent && __hasOwn(classCtorSlotTable, parent)
     ? __classRef(parent, classCtorSlotTable[parent])
-    : undefined;
+    : __builtinErrorParent(parent);
+}
+function __privateAccessorCall(obj, name, className, isStatic, half, args) {
+  const table = isStatic ? classStaticPrivateAccessorTable : classPrivateAccessorTable;
+  const funcIdx = table[className]?.[name]?.[half] ?? -1;
+  if (funcIdx < 0) return undefined;
+  const evaluation = isStatic ? (__evaluationOf(obj) ? obj : undefined) : __instanceEvaluationOf(obj);
+  return __classMemberCall(funcIdx, evaluation, obj, args);
+}
+// Whether `obj` holds private element `name` of class `className`: a static one is held
+// by that class's value, an instance field by an instance that defined it, and an
+// instance method or accessor by an instance of the class.
+function __hasPrivate(obj, name, className, kind, isStatic) {
+  if (!__holdsProperties(obj)) return false;
+  if (isStatic) {
+    // A static field is installed when its initializer finishes; a static method or
+    // accessor is held from the start of the class's static initialization.
+    const isClass = obj === __classRefs.get(className) || __evaluationOf(obj)?.template === className;
+    return isClass && (kind !== 0 || __hasOwn(obj, name));
+  }
+  if (kind === 0) return __hasOwn(obj, `${name}@${className}`);
+  return __memDispatch.class_instanceof(obj, className) === 1;
+}
+// A private instance method of `className` is stored as `#x@className`
+// (`private_instance_key`); its `name` is `#x`. Any other key, a public computed one
+// such as `"#x@y"` included, is its own name.
+function __privateSourceName(key, className) {
+  const suffix = `@${className}`;
+  if (typeof key !== 'string' || !key.startsWith('#') || !key.endsWith(suffix)) return key;
+  const head = key.slice(0, key.length - suffix.length);
+  return head.includes('@') ? key : head;
 }
 function __isComputedKeySlot(key) {
   return key.startsWith('__perry_computed_field_key_');
@@ -1936,11 +2037,14 @@ function __linkHostBase(className, base) {
 // the built-in parent the instance is made from, and how the implicit constructor
 // forwards its args to it, as `new` on a declared class does (class_new_host,
 // host_super_init, error_super_init).
-function __classCtor(className, ctorIdx, caps, base, init = 0) {
+function __classCtor(className, ctorIdx, caps, base, init = 0, parent = undefined) {
   const evaluated = caps !== undefined;
+  const displayName = __hasOwn(classDisplayNameTable, className)
+    ? classDisplayNameTable[className]
+    : className;
   const ctor = function (...args) {
     if (new.target === undefined) {
-      throw new TypeError(`Class constructor ${className} cannot be invoked without 'new'`);
+      throw new TypeError(`Class constructor ${displayName} cannot be invoked without 'new'`);
     }
     const self = typeof base === 'string'
       ? Object.setPrototypeOf(Reflect.construct(globalThis[base], []), proto)
@@ -1948,40 +2052,42 @@ function __classCtor(className, ctorIdx, caps, base, init = 0) {
     if (init & 1) __memDispatch.host_super_init(self, args);
     if (init & 2) __memDispatch.error_super_init(self, init & 4 ? args[0] : undefined);
     if (ctorIdx < 0) return self;
-    const impl = wasmInstance.exports.__indirect_function_table.get(ctorIdx);
+    const slot = ctorIdx | 0;
+    const impl = wasmInstance.exports.__indirect_function_table.get(slot);
     // The constructor's trailing params are the class's captures (see
     // `synthesize_class_captures`): an evaluation passes its own.
     const envCaps = evaluated ? __evaluationOf(ctor).caps : [];
     args.push(...envCaps);
     const result = __bitsToJsValue(
-      __invokeConstructor(impl, envCaps.length, __jsValueToBits(self), ...args.map(__jsValueToBits)));
+      __invokeConstructor(impl, envCaps.length, slot, __jsValueToBits(self), ...args.map(__jsValueToBits)));
     // [[Construct]]: only an object result replaces the instance; `return;` yields undefined.
     return result !== null && (typeof result === 'object' || typeof result === 'function') ? result : self;
   };
-  Object.defineProperty(ctor, 'name', { value: className });
+  Object.defineProperty(ctor, 'name', { value: displayName, configurable: true });
   Object.defineProperty(ctor, 'length', { value: ctorIdx < 0 ? 0 : __classTemplate(className).ctor?.length ?? 0 });
   // Host `instanceof` walks the class table as class_instanceof does; an instance of
   // an evaluated template answers for its evaluation, as class_instanceof_value does.
   Object.defineProperty(ctor, Symbol.hasInstance, {
     value: (obj) => {
       if (!obj || typeof obj !== 'object') return false;
-      if (evaluated && __instanceClassOf(obj) === className) {
-        return (__instanceEvaluationOf(obj) || __classTemplate(className).first) === ctor;
-      }
+      const own = evaluated ? __evaluationHasInstance(ctor, className, obj) : null;
+      if (own !== null) return own;
       for (let c = __instanceClassOf(obj); c; c = classParentTable[c] || null) {
         if (c === className) return true;
       }
-      return false;
+      // An evaluation whose parent is this class value links its prototype to this one's.
+      return Object.prototype.isPrototypeOf.call(ctor.prototype, obj);
     },
   });
   __perryClassCtors.add(ctor);
-  if (evaluated) Object.defineProperty(ctor, __evaluationRecord, { value: { template: className, caps } });
+  if (evaluated) Object.defineProperty(ctor, __evaluationRecord, { value: { template: className, caps, parent } });
   // A declared class's value shares its instances' prototype (see __classProto). An
   // evaluation has its own, holding the class's members bound to it.
   // With a built-in parent, an evaluation's instances are the built-in's objects, whose
   // methods its prototype inherits, directly or through its declared parent classes.
   if (typeof base === 'string') __linkHostBase(classParentTable[className], base);
-  const protoBase = evaluated ? __classProtoBase(className) : undefined;
+  const protoBase = !evaluated ? undefined
+    : parent !== undefined ? parent.prototype : __classProtoBase(className);
   const proto = evaluated
     ? Object.create(typeof base === 'string' && protoBase === Object.prototype ? globalThis[base].prototype : protoBase)
     : __classProto(className);
@@ -2043,9 +2149,15 @@ function __classTemplate(className) {
   if (!t) __classTemplates.set(className, (t = { first: undefined, slots: [], proto: undefined, fields: new Set(), ctor: undefined }));
   return t;
 }
-function __classEvaluate(className, ctorIdx, caps, base, init) {
-  const ctor = __classCtor(className, ctorIdx, Array.isArray(caps) ? caps : [], base, init);
-  __linkClassParent(className, ctor);
+// `parent` is the class value this evaluation's heritage evaluated to. A user class
+// value is this evaluation's own parent (another evaluation of a class declared in the
+// same function, or a class passed in): the class value inherits from it and the
+// prototype from its `prototype`. Any other heritage keeps the class table's parent.
+function __classEvaluate(className, ctorIdx, caps, base, init, parent) {
+  const pinned = __perryClassCtors.has(parent) ? parent : undefined;
+  const ctor = __classCtor(className, ctorIdx, Array.isArray(caps) ? caps : [], base, init, pinned);
+  if (pinned) Object.setPrototypeOf(ctor, pinned);
+  else __linkClassParent(className, ctor);
   const t = __classTemplate(className);
   if (t.first === undefined) t.first = ctor;
   return ctor;
@@ -2055,28 +2167,46 @@ function __classEvaluationOf(receiver, className) {
   if (call && call.receiver === receiver && __evaluationOf(call.evaluation).template === className) {
     return call.evaluation;
   }
-  const own = __instanceEvaluationOf(receiver);
-  if (own && __evaluationOf(own).template === className) return own;
+  // The receiver's own evaluation or, for a member it inherits, the evaluation of
+  // `className` its prototype chain passes through.
+  if (receiver !== null && typeof receiver === 'object') {
+    for (let p = Object.getPrototypeOf(receiver); p !== null; p = Object.getPrototypeOf(p)) {
+      if (__hasOwn(p, __evaluationTag) && p[__classTag] === className) return p[__evaluationTag];
+    }
+  }
   return __classTemplate(className).first;
+}
+// `obj instanceof` `ctor`, an evaluation of `className`: true when `ctor.prototype` is
+// on obj's prototype chain (an evaluation extending another evaluation of the same class
+// included), false when only other evaluations of `className` are. null when neither
+// holds, for the class table to decide.
+function __evaluationHasInstance(ctor, className, obj) {
+  let other = false;
+  for (let p = Object.getPrototypeOf(obj); p !== null; p = Object.getPrototypeOf(p)) {
+    if (p === ctor.prototype) return true;
+    if (__hasOwn(p, __evaluationTag) && p[__classTag] === className) other = true;
+  }
+  if (other) return false;
+  // An instance of the template made outside any evaluation belongs to its first.
+  return __instanceClassOf(obj) === className ? __classTemplate(className).first === ctor : null;
+}
+// The global name of `ctor` when a user class extends that built-in, found by identity:
+// OrdinaryHasInstance reads only `prototype`, so no `name` getter runs.
+function __builtinParentName(ctor) {
+  for (const parent of Object.values(classParentTable)) {
+    if (parent && !__hasOwn(classCtorSlotTable, parent) && globalThis[parent] === ctor) return parent;
+  }
+  return undefined;
 }
 function __classEnvCaps(receiver, className) {
   const ev = __classEvaluationOf(receiver, className);
   return ev ? __evaluationOf(ev).caps : __classTemplate(className).slots;
 }
 
-// Class definition evaluation (emit/expr/class_eval.rs). `__classDefining` holds the
-// evaluations whose definitions are running, innermost last: a template's computed
-// members, key slots and statics go to the evaluation on top while it is the
-// template's, else to the class itself.
-const __classDefining = [];
+// Class definition evaluation (emit/expr/class_eval.rs). Every step after
+// `class_eval_begin` takes the evaluation it defines and returns it, so an evaluation
+// suspended at an `await` in a computed key defines its own class when it resumes.
 let __classStaticThis = null;
-function __classDefiningOf(className) {
-  const top = __classDefining[__classDefining.length - 1];
-  return top !== undefined && __evaluationOf(top).template === className ? top : undefined;
-}
-function __classDefiningTop() {
-  return __classDefining[__classDefining.length - 1];
-}
 function __defineHidden(target, key, value) {
   Object.defineProperty(target, key, { value, writable: true, configurable: true, enumerable: false });
 }
@@ -2086,14 +2216,15 @@ function __defineHidden(target, key, value) {
 // `evaluation`, a class expression's evaluation, supplies its captures.
 function __classStaticMethodFn(template, name, info, evaluation) {
   const fn = function (...args) {
-    const impl = wasmInstance.exports.__indirect_function_table.get(info.funcIdx);
+    const slot = info.funcIdx | 0;
+    const impl = wasmInstance.exports.__indirect_function_table.get(slot);
     const bits = args.map(__jsValueToBits);
     const outerThis = __classStaticThis;
     const outerCall = __classEnvCall;
     if (this !== undefined) __classStaticThis = { template, method: name, value: this, outer: outerThis };
     if (evaluation) __classEnvCall = { receiver: undefined, evaluation };
     try {
-      return __bitsToJsValue(__invokeWasmCallback(impl, ...bits));
+      return __bitsToJsValue(__invokeWasmCallback(impl, slot, ...bits));
     } finally {
       __classStaticThis = outerThis;
       __classEnvCall = outerCall;
@@ -2112,8 +2243,9 @@ function __arrayCallback(cb) {
     return (...bits) => __jsValueToBits(cb(...bits.map(__bitsToJsValue)));
   }
   if (!cb || typeof cb.funcIdx === 'undefined' || !wasmInstance) return undefined;
-  const fn = wasmInstance.exports.__indirect_function_table?.get(cb.funcIdx | 0);
-  return fn && ((...bits) => __invokeWasmCallback(fn, ...cb.captures, ...bits));
+  const slot = cb.funcIdx | 0;
+  const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
+  return fn && ((...bits) => __invokeWasmCallback(fn, slot, ...cb.captures, ...bits));
 }
 // An array callback as a host array method calls it; a value that is not a Perry
 // callable is passed on for the host to call or reject.
@@ -2133,12 +2265,13 @@ function __classStaticMethodValue(cls, name) {
 }
 // A compiled member called on `self`, in `evaluation`'s capture environment.
 function __classMemberCall(funcIdx, evaluation, self, args) {
-  const impl = wasmInstance.exports.__indirect_function_table.get(funcIdx);
+  const slot = funcIdx | 0;
+  const impl = wasmInstance.exports.__indirect_function_table.get(slot);
   const bits = args.map(__jsValueToBits);
   const outer = __classEnvCall;
   if (evaluation) __classEnvCall = { receiver: self, evaluation };
   try {
-    return __bitsToJsValue(__invokeWasmCallback(impl, __jsValueToBits(self), ...bits));
+    return __bitsToJsValue(__invokeWasmCallback(impl, slot, __jsValueToBits(self), ...bits));
   } finally {
     __classEnvCall = outer;
   }
@@ -2146,13 +2279,14 @@ function __classMemberCall(funcIdx, evaluation, self, args) {
 // A static block runs with `this` = the evaluation it initializes, in that
 // evaluation's capture environment (static code reads it with no receiver).
 function __classStaticRun(template, value, funcIdx) {
-  const impl = wasmInstance.exports.__indirect_function_table.get(funcIdx);
+  const slot = funcIdx | 0;
+  const impl = wasmInstance.exports.__indirect_function_table.get(slot);
   const outerThis = __classStaticThis;
   const outerCall = __classEnvCall;
   __classStaticThis = { template, value };
   __classEnvCall = { receiver: undefined, evaluation: value };
   try {
-    return __bitsToJsValue(__invokeWasmCallback(impl));
+    return __bitsToJsValue(__invokeWasmCallback(impl, slot));
   } finally {
     __classStaticThis = outerThis;
     __classEnvCall = outerCall;
@@ -2162,11 +2296,12 @@ function __classStaticRun(template, value, funcIdx) {
 function __classAccessorPair(table, className, key, computed) {
   return ((table[className] ||= Object.create(null))[key] ||= { get: -1, set: -1, computed });
 }
-// A computed member (`RegisterClassComputedMethod` / `...Accessor`). An instance
-// member goes in the template's method table, so every evaluation's instances
-// dispatch it; a static one is a property of the class value.
-function __classDefineComputed(className, ctorIdx, key, kind, isStatic, a, b, info) {
-  const evaluation = __classDefiningOf(className);
+// A computed member (`RegisterClassComputedMethod` / `...Accessor`) of `owner`, the
+// evaluation being defined, or of the class declared once. An instance member goes in
+// the template's method table, so every evaluation's instances dispatch it; a static one
+// is a property of the class value.
+function __classDefineComputed(className, owner, ctorIdx, key, kind, isStatic, a, b, info) {
+  const evaluation = __evaluationOf(owner)?.template === className ? owner : undefined;
   if (isStatic) {
     const target = evaluation || __classRef(className, ctorIdx);
     if (kind === 0) {
@@ -2220,9 +2355,10 @@ function __generatorResume(gen, op, arg, method) {
   if (op === 0) sent.value = arg;
   let value;
   try {
-    const fn = wasmInstance.exports.__indirect_function_table.get(record.funcIdx | 0);
+    const slot = record.funcIdx | 0;
+    const fn = wasmInstance.exports.__indirect_function_table.get(slot);
     const args = (nextOnly ? [arg] : [op, arg]).map(__jsValueToBits);
-    value = __bitsToJsValue(__invokeWasmCallback(fn, ...record.captures, ...args));
+    value = __bitsToJsValue(__invokeWasmCallback(fn, slot, ...record.captures, ...args));
   } catch (error) {
     done.value = true;
     throw error;
@@ -2240,6 +2376,121 @@ const __GeneratorPrototype = Object.create(
     [Symbol.toStringTag]: { value: "Generator", configurable: true },
   },
 );
+
+// A lowered async generator drives its step closure, which takes `(arg, op)` (op 0 next,
+// 1 throw, 2 return) and ends by awaiting a value, with an iterator result, or by
+// rejecting; the bridge it ends through leaves which one here. Requests are served one
+// at a time, in order, and each host `await` below is one of the generator's own.
+const __asyncGenerators = new WeakMap();
+const __STEP_AWAIT = 1, __STEP_REJECT = 2;
+let __asyncStepEnd = 0;
+let __asyncStepError;
+let __inAsyncStep = false;
+async function __asyncGeneratorServe(gen) {
+  gen.active = true;
+  while (gen.queue.length > 0) {
+    const request = gen.queue.shift();
+    let { op, arg } = request;
+    if (op === 2) {
+      try { arg = await arg; } catch (error) { op = 1; arg = error; }
+    }
+    if (gen.completed) {
+      if (op === 1) request.reject(arg);
+      else request.resolve({ value: op === 2 ? arg : undefined, done: true });
+      continue;
+    }
+    for (;;) {
+      let result;
+      const outerStep = __inAsyncStep;
+      __asyncStepEnd = 0;
+      __inAsyncStep = true;
+      try {
+        const fn = wasmInstance.exports.__indirect_function_table.get(gen.step.funcIdx | 0);
+        const args = [arg, op === 2 ? op : op === 1].map(__jsValueToBits);
+        result = __bitsToJsValue(__invokeWasmCallback(fn, -1, ...gen.step.captures, ...args));
+      } catch (error) {
+        __asyncStepEnd = __STEP_REJECT;
+        __asyncStepError = error;
+      } finally {
+        __inAsyncStep = outerStep;
+      }
+      if (__asyncStepEnd === __STEP_AWAIT) {
+        try { arg = await result; op = 0; } catch (error) { arg = error; op = 1; }
+        continue;
+      }
+      if (__asyncStepEnd === __STEP_REJECT) {
+        gen.completed = true;
+        request.reject(__asyncStepError);
+      } else {
+        gen.completed = result.done;
+        request.resolve(result);
+      }
+      break;
+    }
+  }
+  gen.active = false;
+}
+function __asyncGeneratorRequest(receiver, op, arg, method) {
+  const gen = __asyncGenerators.get(receiver);
+  return new Promise((resolve, reject) => {
+    if (!gen) throw new TypeError(`AsyncGenerator.prototype.${method} called on incompatible receiver`);
+    gen.queue.push({ op, arg, resolve, reject });
+    if (!gen.active) __asyncGeneratorServe(gen);
+  });
+}
+const __AsyncGeneratorPrototype = Object.create(
+  Object.getPrototypeOf(Object.getPrototypeOf((async function* () {}).prototype)),
+  {
+    next: { value(v) { return __asyncGeneratorRequest(this, 0, v, "next"); }, writable: true, configurable: true },
+    return: { value(v) { return __asyncGeneratorRequest(this, 2, v, "return"); }, writable: true, configurable: true },
+    throw: { value(e) { return __asyncGeneratorRequest(this, 1, e, "throw"); }, writable: true, configurable: true },
+    [Symbol.toStringTag]: { value: "AsyncGenerator", configurable: true },
+  },
+);
+// What `for await` and `yield*` in an async generator walk for a value with no
+// `Symbol.asyncIterator`: its sync iterator, each value awaited.
+class __AsyncFromSyncIterator {
+  #iter;
+  #next;
+  constructor(iter) {
+    this.#iter = iter;
+    this.#next = iter.next;
+  }
+  async #settle(method, args, closes) {
+    const result = __memDispatch.rt_iteratorResultValidate(__callIteratorMethod(method, this.#iter, args));
+    const done = Boolean(result.done);
+    const value = result.value;
+    try {
+      return { value: await value, done };
+    } catch (error) {
+      if (closes && !done) { try { __iteratorClose(this.#iter); } catch (_) {} }
+      throw error;
+    }
+  }
+  next(...args) { return this.#settle(this.#next, args, true); }
+  return(...args) {
+    let method;
+    try { method = this.#iter.return; } catch (error) { return Promise.reject(error); }
+    if (method === undefined || method === null) return Promise.resolve({ value: args[0], done: true });
+    return this.#settle(method, args, false);
+  }
+  throw(...args) {
+    try {
+      const method = this.#iter.throw;
+      if (method !== undefined && method !== null) return this.#settle(method, args, true);
+      __iteratorClose(this.#iter);
+      throw new TypeError("The iterator does not provide a 'throw' method");
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+}
+// The host methods that hand their arguments on to compiled code.
+const __programArgFns = new Set([__GeneratorPrototype, __AsyncGeneratorPrototype, __AsyncFromSyncIterator.prototype]
+  .flatMap((proto) => [proto.next, proto.return, proto.throw]));
+function __callIteratorMethod(method, receiver, args) {
+  return __jsMethodInvoke({ r: receiver, m: __typeOf(method), f: method }, args);
+}
 
 // The `__perry_runtime` iterator-record intrinsics the HIR lowers for...of and array
 // destructuring to (perry-hir/src/iterator_record.rs). `iteratorStep` returns `done`
@@ -2267,8 +2518,8 @@ function __isObject(v) {
 function __iteratorClose(iter) {
   const ret = iter.return;
   if (ret === undefined || ret === null) return;
-  if (typeof ret !== "function") throw new TypeError(`${String(ret)} is not a function`);
-  const result = __reflectApply(ret, iter, []);
+  if (__typeOf(ret) !== "function") throw new TypeError(`${String(ret)} is not a function`);
+  const result = __callIteratorMethod(ret, iter, []);
   if (!__isObject(result)) throw new TypeError(`Iterator result ${String(result)} is not an object`);
 }
 function __iteratorStep(iter, next, read) {
@@ -2340,6 +2591,25 @@ const __memDispatch = {
   },
   rt_getIterator: (v) => v !== null && v !== undefined && typeof v[Symbol.iterator] === "function"
     ? v[Symbol.iterator]() : v,
+  rt_getAsyncIterator: (v) => {
+    const own = v?.[Symbol.asyncIterator];
+    const isAsync = own !== undefined && own !== null;
+    const method = isAsync ? own : v?.[Symbol.iterator];
+    if (__typeOf(method) !== "function") throw new TypeError(`${__typeOf(v)} is not async iterable`);
+    const iter = __callIteratorMethod(method, v, []);
+    if (!__isObject(iter)) throw new TypeError(`Result of the ${isAsync ? "Symbol.asyncIterator" : "Symbol.iterator"} method is not an object`);
+    return isAsync ? iter : new __AsyncFromSyncIterator(iter);
+  },
+  rt_iteratorResultValidate: (v) => {
+    // An awaited result is never a promise or another thenable: where the body cannot
+    // suspend, or the host cannot call a compiled `then`, the loop would read `done` off
+    // the thenable itself and never end.
+    const then = __isObject(v) ? v.then : undefined;
+    if (v instanceof Promise || typeof then === "function") throw new TypeError("for await needs an async function declaration or an async generator on the web target");
+    if (__isPerryClosure(then)) throw new TypeError("for await cannot await a thenable object that is not a promise on the web target");
+    if (!__isObject(v)) throw new TypeError(`Iterator result ${String(v)} is not an object`);
+    return v;
+  },
   rt_iterableToArray: (v) => __iterableToArray(v),
   rt_arrayIterationPatched: () => __arrayIterationPatched(),
   rt_requireObjectCoercible: (v) => {
@@ -2350,6 +2620,20 @@ const __memDispatch = {
     const gen = Object.create(__GeneratorPrototype);
     __generatorRecords.set(gen, { record, nextOnly: paramCount === 1 });
     return gen;
+  },
+  async_generator_new: (step) => {
+    const gen = Object.create(__AsyncGeneratorPrototype);
+    __asyncGenerators.set(gen, { step, queue: [], active: false, completed: false });
+    return gen;
+  },
+  async_generator_await: (value) => { __asyncStepEnd = __STEP_AWAIT; return value; },
+  async_generator_done: (result) => { __asyncStepEnd = 0; return result; },
+  async_generator_reject: (error) => {
+    __asyncStepEnd = __STEP_REJECT;
+    __asyncStepError = error;
+    const rejected = Promise.reject(error);
+    rejected.catch(() => {});
+    return rejected;
   },
   // A cell holds a local that closures capture and mutate, so all of them share it.
   box_new: (value) => ({ value }),
@@ -2383,7 +2667,7 @@ const __memDispatch = {
 
   // String core — args are already decoded JS values via __bitsToJsValue
   string_concat: (a, b) => String(a) + String(b),
-  js_add: (a, b) => a + b,
+  js_add: (a, b) => __hostKey(a) + __hostKey(b),
   string_eq: (a, b) => a === b ? 1 : 0,
   string_len: (val) => {
     if (typeof val === 'string') return val.length;
@@ -2393,8 +2677,8 @@ const __memDispatch = {
     if (typeof val === 'function' || __isPerryClosure(val)) return val.length;
     return 0;
   },
-  jsvalue_to_string: (val) => String(val),
-  jsvalue_to_template_string: (val) => `${val}`,
+  jsvalue_to_string: (val) => String(__hostKey(val)),
+  jsvalue_to_template_string: (val) => `${__hostKey(val)}`,
   is_truthy: (val) => {
     if (val === false || val === null || val === undefined || val === 0 || val === '') return 0;
     if (Number.isNaN(val)) return 0;
@@ -2706,7 +2990,7 @@ const __memDispatch = {
   // separator's: an undefined one is ",", not "undefined".
   array_join: (arr, separator) => {
     if (!__arrayOrTyped(arr)) return '';
-    return arr.join(separator);
+    return __joinArray(arr, separator);
   },
   array_index_of: (arr, value, fromIndex) => { if (!__arrayOrTyped(arr)) return -1; return arr.indexOf(value, fromIndex); },
   array_includes: (arr, value, fromIndex) => { if (!__arrayOrTyped(arr)) return 0; return arr.includes(value, fromIndex) ? 1 : 0; },
@@ -2767,8 +3051,8 @@ const __memDispatch = {
   },
   string_split: (str, delim) => String(str).split(String(delim)),
   string_fromCharCode: (code) => String.fromCharCode(code),
-  string_padStart: (str, len, fill) => String(str).padStart(len, String(fill)),
-  string_padEnd: (str, len, fill) => String(str).padEnd(len, String(fill)),
+  string_padStart: (str, len, fill) => String(str).padStart(len, fill),
+  string_padEnd: (str, len, fill) => String(str).padEnd(len, fill),
   string_repeat: (str, count) => String(str).repeat(count),
   string_match: (str, regex) => {
     const s = String(str);
@@ -2791,9 +3075,12 @@ const __memDispatch = {
       : new __PerryClosure(funcIdx, captureCount, info),
   // A class constructor's `__FnInfo`, registered with the class's methods and the same
   // arguments, kept on the class's template (see __classCtor).
-  class_set_ctor: (classId, _name, funcIdx, _protoKind, length) => {
+  class_set_ctor: (classId, name, funcIdx, _protoKind, length) => {
     const cls = String(classId);
-    __classTemplate(cls).ctor = new __FnInfo(cls, length, 0, funcIdx);
+    __classTemplate(cls).ctor = new __FnInfo(String(name), length, 0, funcIdx);
+  },
+  class_set_name: (classId, displayName) => {
+    classDisplayNameTable[String(classId)] = String(displayName);
   },
   // A function declaration used as a value: one closure per function, so it keeps its
   // identity and properties across reads, with the `prototype` object an ordinary
@@ -2831,34 +3118,38 @@ const __memDispatch = {
   closure_call_0: (closure) => {
     if (typeof closure === 'function') return __callHostFunction(closure, []);
     if (!closure || typeof closure.funcIdx === 'undefined' || !wasmInstance) return undefined;
-    const fn = wasmInstance.exports.__indirect_function_table?.get(closure.funcIdx | 0);
+    const slot = closure.funcIdx | 0;
+    const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
     if (!fn) return undefined;
     // Pad for omitted TS optional params (Issue #1035).
-    const padded = __padBigintArgs(fn, closure.captures.length, []);
+    const padded = __padBigintArgs(fn, closure.captures.length, [], 0, slot);
     return __bitsToJsValue(fn(...closure.captures, ...padded));
   },
   closure_call_1: (closure, a0) => {
     if (typeof closure === 'function') return __callHostFunction(closure, [a0]);
     if (!closure || typeof closure.funcIdx === 'undefined' || !wasmInstance) return undefined;
-    const fn = wasmInstance.exports.__indirect_function_table?.get(closure.funcIdx | 0);
+    const slot = closure.funcIdx | 0;
+    const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
     if (!fn) return undefined;
-    const padded = __padBigintArgs(fn, closure.captures.length, [__jsValueToBits(a0)]);
+    const padded = __padBigintArgs(fn, closure.captures.length, [__jsValueToBits(a0)], 0, slot);
     return __bitsToJsValue(fn(...closure.captures, ...padded));
   },
   closure_call_2: (closure, a0, a1) => {
     if (typeof closure === 'function') return __callHostFunction(closure, [a0, a1]);
     if (!closure || typeof closure.funcIdx === 'undefined' || !wasmInstance) return undefined;
-    const fn = wasmInstance.exports.__indirect_function_table?.get(closure.funcIdx | 0);
+    const slot = closure.funcIdx | 0;
+    const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
     if (!fn) return undefined;
-    const padded = __padBigintArgs(fn, closure.captures.length, [__jsValueToBits(a0), __jsValueToBits(a1)]);
+    const padded = __padBigintArgs(fn, closure.captures.length, [__jsValueToBits(a0), __jsValueToBits(a1)], 0, slot);
     return __bitsToJsValue(fn(...closure.captures, ...padded));
   },
   closure_call_3: (closure, a0, a1, a2) => {
     if (typeof closure === 'function') return __callHostFunction(closure, [a0, a1, a2]);
     if (!closure || typeof closure.funcIdx === 'undefined' || !wasmInstance) return undefined;
-    const fn = wasmInstance.exports.__indirect_function_table?.get(closure.funcIdx | 0);
+    const slot = closure.funcIdx | 0;
+    const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
     if (!fn) return undefined;
-    const padded = __padBigintArgs(fn, closure.captures.length, [__jsValueToBits(a0), __jsValueToBits(a1), __jsValueToBits(a2)]);
+    const padded = __padBigintArgs(fn, closure.captures.length, [__jsValueToBits(a0), __jsValueToBits(a1), __jsValueToBits(a2)], 0, slot);
     return __bitsToJsValue(fn(...closure.captures, ...padded));
   },
   // `new callee(...args)` with a callee known only at run time (`new Map()` reaches here
@@ -2868,9 +3159,10 @@ const __memDispatch = {
   new_dynamic: (callee, ...args) => {
     if (typeof callee === 'function') return __constructHostFunction(callee, args);
     if (!callee || typeof callee.funcIdx === 'undefined' || !wasmInstance) return undefined;
-    const fn = wasmInstance.exports.__indirect_function_table?.get(callee.funcIdx | 0);
+    const slot = callee.funcIdx | 0;
+    const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
     if (!fn) return undefined;
-    const padded = __padBigintArgs(fn, callee.captures.length, args.map(__jsValueToBits));
+    const padded = __padBigintArgs(fn, callee.captures.length, args.map(__jsValueToBits), 0, slot);
     return __bitsToJsValue(fn(...callee.captures, ...padded));
   },
   reflect_apply: (fn, thisArg, args) => {
@@ -2885,13 +3177,16 @@ const __memDispatch = {
     const argArr = Array.isArray(args) ? args : [];
     if (typeof closure === 'function') return __callHostFunction(closure, argArr);
     if (!closure || typeof closure.funcIdx === 'undefined' || !wasmInstance) return undefined;
-    const fn = wasmInstance.exports.__indirect_function_table?.get(closure.funcIdx | 0);
+    const slot = closure.funcIdx | 0;
+    const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
     if (!fn) return undefined;
-    const padded = __padBigintArgs(fn, closure.captures.length, argArr.map(v => __jsValueToBits(v)));
+    const padded = __padBigintArgs(fn, closure.captures.length, argArr.map(v => __jsValueToBits(v)), 0, slot);
     // A void function's export returns `undefined`, not bits.
     const result = fn(...closure.captures, ...padded);
     return result === undefined ? undefined : __bitsToJsValue(result);
   },
+  // The invocation step of a method call whose callee was already resolved before args.
+  method_ref_call: (ref, args) => __jsMethodInvoke(ref, args),
   // `obj.name(...xs)` / `obj[key](...xs)`: the member is read and invoked as the async
   // path does, so an own property wins and a non-callable one throws.
   method_call_spread: (obj, name, args) => __jsMethodInvoke(__jsMethodGet(obj, name), args),
@@ -3011,36 +3306,39 @@ const __memDispatch = {
     return obj;
   },
   class_ref: (className, ctorIdx) => __classRef(String(className), ctorIdx | 0),
-  class_fresh: (className, ctorIdx, caps, base, init) =>
-    __classEvaluate(String(className), ctorIdx | 0, caps, base, init | 0),
-  class_eval_begin: (className, ctorIdx, base, init) => {
-    const ctor = __classEvaluate(String(className), ctorIdx | 0, [], base, init | 0);
-    __classDefining.push(ctor);
+  class_fresh: (className, ctorIdx, caps, base, init, parent) =>
+    __classEvaluate(String(className), ctorIdx | 0, caps, base, init | 0, parent),
+  class_eval_begin: (className, ctorIdx, base, init, parent) =>
+    __classEvaluate(String(className), ctorIdx | 0, [], base, init | 0, parent),
+  class_eval_slot: (className, ctor, slot, key) => {
+    __defineHidden(ctor, String(slot), key);
     return ctor;
   },
-  class_eval_slot: (className, slot, key) => { __defineHidden(__classDefiningTop(), String(slot), key); },
-  class_eval_caps: (className, caps) => {
-    if (Array.isArray(caps)) __evaluationOf(__classDefiningTop()).caps = caps;
+  class_eval_caps: (className, ctor, caps) => {
+    if (Array.isArray(caps)) __evaluationOf(ctor).caps = caps;
+    return ctor;
   },
-  class_eval_static: (className, name, value) => {
-    Object.defineProperty(__classDefiningTop(), String(name),
-      { value, writable: true, configurable: true, enumerable: true });
+  class_eval_static: (className, ctor, name, value) => {
+    Object.defineProperty(ctor, String(name), { value, writable: true, configurable: true, enumerable: true });
+    return ctor;
   },
-  class_eval_static_computed: (className, slot, value) => {
-    const ctor = __classDefiningTop();
+  class_eval_static_computed: (className, ctor, slot, value) => {
     Object.defineProperty(ctor, ctor[String(slot)], { value, writable: true, configurable: true, enumerable: true });
+    return ctor;
   },
-  class_eval_block: (className, funcIdx) => {
-    if ((funcIdx | 0) >= 0) __classStaticRun(String(className), __classDefiningTop(), funcIdx | 0);
+  class_eval_block: (className, ctor, funcIdx) => {
+    if ((funcIdx | 0) >= 0) __classStaticRun(String(className), ctor, funcIdx | 0);
+    return ctor;
   },
-  class_eval_end: (className) => __classDefining.pop(),
-  class_define_computed: (className, ctorIdx, key, kind, isStatic, a, b, protoKind, length) =>
-    __classDefineComputed(String(className), ctorIdx | 0, key, kind | 0, !!isStatic, a | 0, b | 0,
-      (kind | 0) === 0 ? new __FnInfo(__methodKeyName(key), length | 0, protoKind, a | 0) : undefined),
+  class_define_computed: (className, owner, ctorIdx, key, kind, isStatic, a, b, protoKind, length) => {
+    __classDefineComputed(String(className), owner, ctorIdx | 0, key, kind | 0, !!isStatic, a | 0, b | 0,
+      (kind | 0) === 0 ? new __FnInfo(__methodKeyName(key), length | 0, protoKind, a | 0) : undefined);
+    return owner;
+  },
   // `static [key] = value` of a class declared once.
   class_static_define: (className, ctorIdx, key, value) => {
     const cls = String(className);
-    Object.defineProperty(__classDefiningOf(cls) || __classRef(cls, ctorIdx | 0), key,
+    Object.defineProperty(__classRef(cls, ctorIdx | 0), key,
       { value, writable: true, configurable: true, enumerable: true });
   },
   class_static_this: (className, ctorIdx) => {
@@ -3108,20 +3406,45 @@ const __memDispatch = {
     if (preferFallback) return fallback !== undefined ? fallback : snapshot;
     return snapshot !== undefined ? snapshot : fallback;
   },
-  // `obj instanceof C` where C is a class-expression evaluation: an instance of the
-  // template answers for the evaluation that built it.
-  class_instanceof_value: (classId, obj, ctor) => {
-    const e = __evaluationOf(ctor);
-    if (e && obj && typeof obj === 'object' && __instanceClassOf(obj) === e.template) {
-      return (__instanceEvaluationOf(obj) || __classTemplate(e.template).first) === ctor;
+  // `obj instanceof C` with C a value. `classId` is how the program spells C: it stands
+  // in for a module export or a global (`external`) that has no value on this target.
+  // InstanceofOperator: C's `[Symbol.hasInstance]`, read once, decides. A Perry class's
+  // own one (see __classCtor) answers for its evaluation and the class table; any other
+  // non-default one's result is the answer. Only the default (OrdinaryHasInstance) is
+  // followed by the class table, where an instance of a user class has its built-in
+  // parent (an Error subclass's instance is an Error, see class_instanceof).
+  class_instanceof_value: (classId, obj, ctor, external) => {
+    if (ctor === undefined && external) return __memDispatch.class_instanceof(obj, classId) === 1;
+    if (!__isObject(ctor)) throw new TypeError("Right-hand side of 'instanceof' is not an object");
+    // Read once, so a host `obj instanceof ctor`, which reads it again, is not used. A
+    // host call cannot reach a compiled one.
+    const own = ctor[Symbol.hasInstance];
+    if (__isPerryClosure(own)) {
+      const result = __callClosureMethod(own, ctor, [obj]);
+      // Under an enclosing WASM `try` a throw is left pending: raise it here.
+      __memDispatch.propagate_exception(true);
+      return Boolean(result);
     }
-    return __memDispatch.class_instanceof(obj, classId) === 1;
+    if (own !== undefined && own !== null && own !== __ordinaryHasInstance) {
+      if (typeof own !== 'function') throw new TypeError(`${typeof own} is not a function`);
+      return Boolean(__reflectApply(own, ctor, [obj]));
+    }
+    // A function value with the default `[Symbol.hasInstance]`: its `prototype` decides
+    // (the host's OrdinaryHasInstance answers false for a closure, which it cannot call).
+    if (__isPerryClosure(ctor)) return __closureHasInstance(ctor, obj);
+    if (own == null && typeof ctor !== 'function') {
+      throw new TypeError("Right-hand side of 'instanceof' is not callable");
+    }
+    if (__reflectApply(__ordinaryHasInstance, ctor, [obj])) return true;
+    if (obj === null || typeof obj !== 'object' || typeof ctor !== 'function') return false;
+    const name = __builtinParentName(ctor);
+    return name !== undefined && __memDispatch.class_instanceof(obj, name) === 1;
   },
   class_set_method: (classId, methodName, funcIdx, protoKind, length) => {
     const cls = String(classId);
     const name = String(methodName);
     if (!classMethodTable[cls]) classMethodTable[cls] = {};
-    classMethodTable[cls][name] = new __FnInfo(name, length, protoKind, funcIdx);
+    classMethodTable[cls][name] = new __FnInfo(__privateSourceName(name, cls), length, protoKind, funcIdx);
   },
   // A class value made before registration gets the method too.
   class_set_static_method: (classId, methodName, funcIdx, protoKind, length) => {
@@ -3132,16 +3455,17 @@ const __memDispatch = {
     const ref = __classRefs.get(cls);
     if (ref) __defineHidden(ref, name, __classStaticMethodValue(cls, name));
   },
-  // A private accessor (`#x`) is not a property.
+  // A private accessor (`#x`) is not a property: `private_get` / `private_set` run it.
   class_set_accessor: (classId, name, funcIdx, code) => {
     const key = String(name);
-    if (key.startsWith('#')) return;
-    const pair = __classAccessorPair(code & 2 ? classStaticAccessorTable : classAccessorTable, String(classId), key, false);
+    const tables = key.startsWith('#')
+      ? [classPrivateAccessorTable, classStaticPrivateAccessorTable]
+      : [classAccessorTable, classStaticAccessorTable];
+    const pair = __classAccessorPair(tables[code & 2 ? 1 : 0], String(classId), key, false);
     pair[code & 1 ? 'set' : 'get'] = funcIdx | 0;
   },
-  class_call_method: (obj, methodNameId, argsArr) => {
-    // methodNameId is a plain number (string table index), not a decoded JS value
-    const mname = stringTable[methodNameId | 0];
+  class_call_method: (obj, methodName, argsArr) => {
+    const mname = String(methodName);
     // A static member of a class value.
     if (typeof obj === 'function') {
       const member = obj[mname];
@@ -3151,13 +3475,14 @@ const __memDispatch = {
       let cls = __classOf(obj);
       while (cls) {
         const methods = classMethodTable[cls];
-        if (methods && mname in methods) {
-          const fn = wasmInstance?.exports.__indirect_function_table?.get(methods[mname].funcIdx);
+        if (methods && __hasOwn(methods, mname)) {
+          const slot = methods[mname].funcIdx | 0;
+          const fn = wasmInstance?.exports.__indirect_function_table?.get(slot);
           if (fn) {
             const args = Array.isArray(argsArr) ? argsArr : [];
             // WASM functions use i64 (BigInt) params/returns.
             // Pad for omitted TS optional params (Issue #1035).
-            const padded = __padBigintArgs(fn, 1, args.map(v => __jsValueToBits(v)));
+            const padded = __padBigintArgs(fn, 1, args.map(v => __jsValueToBits(v)), 0, slot);
             return __bitsToJsValue(fn(__jsValueToBits(obj), ...padded));
           }
         }
@@ -3235,6 +3560,55 @@ const __memDispatch = {
     if (key in obj) Object.defineProperty(obj, key, { value, writable: true, configurable: true, enumerable: true });
     else obj[key] = value;
   },
+  // A private field (`#x`) is stored under its source name, where the program's own
+  // enumeration (keys, JSON, spread, for...in) does not list it.
+  class_init_private: (obj, name, value) => {
+    if (__holdsProperties(obj)) Object.defineProperty(obj, String(name), { value, writable: true, configurable: true });
+  },
+  // `obj.#name` (`expr::private_bridge`): the receiver, when it holds that private element
+  // and the access is one its kind allows; otherwise Node's TypeError.
+  private_guard: (obj, name, className, code) => {
+    const kind = code >> 2, write = (code & 1) === 1;
+    if (obj === null || obj === undefined) __throwNullReceiver(obj, name);
+    if (!__hasPrivate(obj, name, className, kind, (code & 2) === 2)) {
+      if (kind !== 0) throw new TypeError(`Receiver must be ${code & 2 ? '' : 'an instance of '}class ${className}`);
+      throw new TypeError(write
+        ? `Cannot write private member ${name} to an object whose class did not declare it`
+        : `Cannot read private member ${name} from an object whose class did not declare it`);
+    }
+    if (write && kind === 1) throw new TypeError(`Private method '${name}' is not writable`);
+    if (write && kind === 2) throw new TypeError(`'${name}' was defined without a setter`);
+    if (!write && kind === 3) throw new TypeError(`'${name}' was defined without a getter`);
+    return obj;
+  },
+  // `obj.#name` and `obj.#name = value` on a private accessor, after its guard.
+  private_get: (obj, name, className, isStatic) => __privateAccessorCall(obj, name, className, isStatic, 'get', []),
+  private_set: (obj, name, className, isStatic, value) => {
+    __privateAccessorCall(obj, name, className, isStatic, 'set', [value]);
+    return value;
+  },
+  // `obj.#name++` and the other updates on a private accessor (`step` is 1 or -1): one
+  // read, then a write of the stepped value; a prefix update yields the new value, a
+  // postfix one the old value after ToNumeric. The host's own `++` / `--` converts the
+  // read once and keeps a BigInt, including one a wrapper object converts to; an object
+  // is converted through `__hostKey`, so its own `valueOf` / `toString` closures run.
+  private_update: (obj, name, className, isStatic, step, prefix) => {
+    let value = __hostKey(__privateAccessorCall(obj, name, className, isStatic, 'get', []));
+    const old = step > 0 ? value++ : value--;
+    __privateAccessorCall(obj, name, className, isStatic, 'set', [value]);
+    return prefix ? value : old;
+  },
+  // `#name in obj`.
+  private_brand_check: (obj, name, className, code) => {
+    if (!__holdsProperties(obj)) throw new TypeError(`Cannot use 'in' operator to search for '${name}' in ${String(obj)}`);
+    return __hasPrivate(obj, name, className, code >> 2, (code & 2) === 2);
+  },
+  // `obj.#name(args)` on a private getter: run the getter once and keep `obj` as `this`.
+  private_method_ref: (obj, name, className, isStatic) => ({
+    r: obj,
+    m: name,
+    f: __privateAccessorCall(obj, name, className, isStatic, 'get', []),
+  }),
   // The first store is the initializer, which defines the field over an intrinsic
   // property or static method of that name; a later one is an assignment.
   class_set_static: (classId, name, value, ctorIdx) => {
@@ -3260,11 +3634,18 @@ const __memDispatch = {
     if (!obj || typeof obj !== 'object') return 0;
     const target = String(classId);
     // A user-class instance (see __classInstance): its chain is the class table,
-    // and as a plain object it is also an instance of Object.
+    // and as a plain object it is also an instance of Object. An Error subclass's
+    // instance is also one of every built-in Error its prototype inherits from. An
+    // evaluation whose parent is a class value (see __classEvaluate) links its prototype
+    // to that class's instead, so a declared class is also found on the prototype chain.
     if (__classOf(obj)) {
       let cls = __instanceClassOf(obj);
       while (cls) { if (cls === target) return 1; cls = classParentTable[cls] || null; }
-      return target === 'Object' ? 1 : 0;
+      if (target === 'Object') return 1;
+      const error = __builtinErrorParent(target);
+      if (error) return obj instanceof error ? 1 : 0;
+      const proto = __classTemplates.has(target) ? __classTemplates.get(target).proto : undefined;
+      return proto && Object.prototype.isPrototypeOf.call(proto, obj) ? 1 : 0;
     }
     // A host object (Error, Array, Map, ...): ask the host constructor of that name.
     const ctor = globalThis[target];
@@ -3460,17 +3841,19 @@ const __memDispatch = {
   // `super(...args)`: the parent's compiled constructor at table slot `ctorIdx` runs
   // on `self` with `args`, then the parent's captures `caps`.
   super_call_spread: (self, ctorIdx, args, caps) => {
-    const impl = wasmInstance.exports.__indirect_function_table.get(ctorIdx | 0);
-    __invokeConstructor(impl, caps.length, __jsValueToBits(self), ...[...args, ...caps].map(__jsValueToBits));
+    const slot = ctorIdx | 0;
+    const impl = wasmInstance.exports.__indirect_function_table.get(slot);
+    __invokeConstructor(impl, caps.length, slot, __jsValueToBits(self), ...[...args, ...caps].map(__jsValueToBits));
     return undefined;
   },
-  // `super(msg)` in a class extending a built-in Error: the instance is a plain
-  // object (see __classInstance), so it takes the message the Error constructor would
-  // give it, non-enumerable as on a real Error. Returns the instance.
+  // `super(msg)` in a class extending a built-in Error: the instance was made with no
+  // arguments (see __classInstance), so it takes the message the Error constructor would
+  // give it, non-enumerable as on a real Error; with no message it has no own `message`
+  // and reads `Error.prototype.message`. Returns the instance.
   error_super_init: (obj, msg) => {
-    if (!obj || typeof obj !== 'object') return obj;
+    if (!obj || typeof obj !== 'object' || msg === undefined) return obj;
     Object.defineProperty(obj, 'message', {
-      value: msg === undefined ? '' : String(msg), writable: true, configurable: true, enumerable: false,
+      value: String(msg), writable: true, configurable: true, enumerable: false,
     });
     return obj;
   },
@@ -3593,12 +3976,12 @@ const __memDispatch = {
   set_timeout: (closure, delay) => {
     if (typeof closure === 'function') return setTimeout(closure, delay);
     if (!closure || typeof closure.funcIdx === 'undefined' || !wasmInstance) return 0;
-    return setTimeout(() => { const fn = wasmInstance.exports.__indirect_function_table?.get(closure.funcIdx | 0); if (fn) fn(...__padBigintArgs(fn, 0, [...closure.captures])); }, delay);
+    return setTimeout(() => { const slot = closure.funcIdx | 0; const fn = wasmInstance.exports.__indirect_function_table?.get(slot); if (fn) fn(...__padBigintArgs(fn, 0, [...closure.captures], 0, slot)); }, delay);
   },
   set_interval: (closure, delay) => {
     if (typeof closure === 'function') return setInterval(closure, delay);
     if (!closure || typeof closure.funcIdx === 'undefined' || !wasmInstance) return 0;
-    return setInterval(() => { const fn = wasmInstance.exports.__indirect_function_table?.get(closure.funcIdx | 0); if (fn) fn(...__padBigintArgs(fn, 0, [...closure.captures])); }, delay);
+    return setInterval(() => { const slot = closure.funcIdx | 0; const fn = wasmInstance.exports.__indirect_function_table?.get(slot); if (fn) fn(...__padBigintArgs(fn, 0, [...closure.captures], 0, slot)); }, delay);
   },
   clear_timeout: (id) => { clearTimeout(id); },
   clear_interval: (id) => { clearInterval(id); },
@@ -3652,14 +4035,22 @@ const __memDispatch = {
     if (!p || !(p instanceof Promise)) return p;
     const newP = p.then(val => {
       if (closure && typeof closure.funcIdx !== 'undefined' && wasmInstance) {
-        const fn = wasmInstance.exports.__indirect_function_table?.get(closure.funcIdx | 0);
-        if (fn) return __bitsToJsValue(fn(...__padBigintArgs(fn, 0, [...closure.captures, __jsValueToBits(val)])));
+        const slot = closure.funcIdx | 0;
+        const fn = wasmInstance.exports.__indirect_function_table?.get(slot);
+        if (fn) return __bitsToJsValue(fn(...__padBigintArgs(fn, 0, [...closure.captures, __jsValueToBits(val)], 0, slot)));
       }
       return val;
     });
     return newP;
   },
-  await_promise: (val) => val,
+  await_promise: (val) => {
+    // Only a lowered `yield*` that forwards `return` or `throw` awaits inside a step, which
+    // cannot suspend there; running on would take the promise for its result.
+    if (__inAsyncStep && val instanceof Promise) {
+      throw new TypeError("yield* cannot forward return() or throw() to an async delegate on the web target");
+    }
+    return val;
+  },
 
   // === perry/thread — Web Worker parallelism ===
   thread_parallel_map: (array, closure) => {
@@ -3782,12 +4173,13 @@ self.onmessage = async function(e) {
     if (!wasmInst) { self.postMessage({ type: "error", message: "Worker not initialized" }); return; }
 
     const table = wasmInst.exports.__indirect_function_table;
-    const fn = table.get(msg.funcIdx | 0);
+    const slot = msg.funcIdx | 0;
+    const fn = table.get(slot);
     if (!fn) { self.postMessage({ type: "error", message: "Function not found at index " + msg.funcIdx }); return; }
 
     const captures = (msg.captures || []).map(c => __jsValueToBits(c));
     // A rest parameter's exported slot counts the captures; the arguments from it on become one array.
-    const rest = wasmInst.exports["__wasm_rest_" + fn.name];
+    const rest = wasmInst.exports["__wasm_rest_slot_" + slot];
     const call = (...args) => {
       if (rest) {
         while (args.length < rest.value) args.push(TAG_UNDEFINED);
@@ -3896,12 +4288,13 @@ self.onmessage = async function(e) {
   function mapSequential(array, closure) {
     const table = wasmInstance?.exports?.__indirect_function_table;
     if (!table) return array;
-    const fn = table.get(closure.funcIdx | 0);
+    const slot = closure.funcIdx | 0;
+    const fn = table.get(slot);
     if (!fn) return array;
     const captures = (closure.captures || []);
     const results = [];
     for (let i = 0; i < array.length; i++) {
-      const resultBits = fn(...captures, ...__padBigintArgs(fn, captures.length, [__jsValueToBits(array[i])]));
+      const resultBits = fn(...captures, ...__padBigintArgs(fn, captures.length, [__jsValueToBits(array[i])], 0, slot));
       results.push(__bitsToJsValue(resultBits));
     }
     return results;
@@ -3910,12 +4303,13 @@ self.onmessage = async function(e) {
   function filterSequential(array, closure) {
     const table = wasmInstance?.exports?.__indirect_function_table;
     if (!table) return array;
-    const fn = table.get(closure.funcIdx | 0);
+    const slot = closure.funcIdx | 0;
+    const fn = table.get(slot);
     if (!fn) return array;
     const captures = (closure.captures || []);
     const results = [];
     for (let i = 0; i < array.length; i++) {
-      const resultBits = fn(...captures, ...__padBigintArgs(fn, captures.length, [__jsValueToBits(array[i])]));
+      const resultBits = fn(...captures, ...__padBigintArgs(fn, captures.length, [__jsValueToBits(array[i])], 0, slot));
       const jsResult = __bitsToJsValue(resultBits);
       if (jsResult !== undefined && jsResult !== null && jsResult !== false && jsResult !== 0 && jsResult !== "") {
         results.push(array[i]);
@@ -3927,10 +4321,11 @@ self.onmessage = async function(e) {
   function spawnSequential(closure) {
     const table = wasmInstance?.exports?.__indirect_function_table;
     if (!table) return undefined;
-    const fn = table.get(closure.funcIdx | 0);
+    const slot = closure.funcIdx | 0;
+    const fn = table.get(slot);
     if (!fn) return undefined;
     const captures = (closure.captures || []);
-    return __bitsToJsValue(fn(...__padBigintArgs(fn, 0, [...captures])));
+    return __bitsToJsValue(fn(...__padBigintArgs(fn, 0, [...captures], 0, slot)));
   }
 
   return {
@@ -4028,14 +4423,18 @@ function uiAlloc(el) {
 }
 function uiGet(h) { return uiHandles.get(h); }
 
-function __invokeWasmCallback(fn, ...bigintArgs) {
-  return __invokeConstructor(fn, 0, ...bigintArgs);
+function __invokeWasmCallback(fn, tableSlot, ...bigintArgs) {
+  return __invokeConstructor(fn, 0, tableSlot, ...bigintArgs);
 }
 
 // `__invokeWasmCallback` of a constructor whose last `caps` arguments are its class's
-// captures.
-function __invokeConstructor(fn, caps, ...bigintArgs) {
-  const result = fn(...__padBigintArgs(fn, 0, bigintArgs, caps));
+// captures. `tableSlot` is a number (-1 without one): a caller that leaves it out would
+// otherwise have its first argument taken as the slot and every argument shifted.
+function __invokeConstructor(fn, caps, tableSlot, ...bigintArgs) {
+  if (typeof tableSlot !== 'number') {
+    throw new TypeError('__invokeWasmCallback/__invokeConstructor: the argument after fn (and caps) is the table slot');
+  }
+  const result = fn(...__padBigintArgs(fn, 0, bigintArgs, caps, tableSlot));
   __memDispatch.propagate_exception(true);
   return result;
 }
@@ -4056,12 +4455,13 @@ function callWasmClosure(closureVal, ...extraArgs) {
   if (!closure) return u64ToF64(TAG_UNDEFINED);
   if (typeof closure === 'function') return fromJsValue(closure(...extraArgs.map(v => typeof v === 'number' ? v : fromJsValue(v))));
   if (typeof closure.funcIdx !== 'undefined' && wasmInstance) {
-    const fn = wasmInstance.exports.__indirect_function_table.get(closure.funcIdx | 0);
+    const slot = closure.funcIdx | 0;
+    const fn = wasmInstance.exports.__indirect_function_table.get(slot);
     // Extra args need to be BigInt (i64) for WASM functions. Captures are already BigInt.
     const wasmArgs = extraArgs.map(v => __jsValueToBits(v));
     if (fn) {
       const captures = closure.captures || [];
-      const result = fn(...captures, ...__padBigintArgs(fn, captures.length, wasmArgs));
+      const result = fn(...captures, ...__padBigintArgs(fn, captures.length, wasmArgs, 0, slot));
       return (typeof result === 'bigint') ? __bitsToJsValue(result) : undefined;
     }
   }
@@ -6765,8 +7165,47 @@ function __hostDescriptors(props) {
   return descs;
 }
 
-// A property key the host converts itself. Perry closures are not callable by the host,
-// so an object key is handed over as a view whose conversion methods run them.
+// An array's join, read as Array.prototype.join reads it: the separator is converted
+// first, then each index once, in order, as it is reached, so a getter runs once and a
+// conversion sees what an earlier one changed. An element's conversion methods may be
+// Perry closures, which the host cannot call: an object element is converted through
+// its `__hostKey` view, a nested array with the default conversion is joined the same
+// way, and an array already being joined is "", the host's cycle rule.
+const __joinStack = new Set();
+const __arrayToString = Array.prototype.toString;
+const __arrayJoin = Array.prototype.join;
+function __joinArray(arr, separator) {
+  if (!Array.isArray(arr)) return arr.join(separator);
+  if (__joinStack.has(arr)) return '';
+  const len = arr.length;
+  const sep = separator === undefined ? ',' : `${__hostKey(separator)}`;
+  __joinStack.add(arr);
+  try {
+    let out = '';
+    for (let k = 0; k < len; k++) {
+      if (k > 0) out += sep;
+      const v = arr[k];
+      if (v !== undefined && v !== null) out += __joinElement(v);
+    }
+    return out;
+  } finally {
+    __joinStack.delete(arr);
+  }
+}
+// ToString of a join element. A nested array whose conversion is still the intrinsic
+// Array.prototype.toString (and so its join) is joined by __joinArray; any override, a
+// subclass's `toString` included, runs as the host would run it.
+function __joinElement(v) {
+  if (Array.isArray(v) && v[Symbol.toPrimitive] === undefined
+    && v.toString === __arrayToString && v.join === __arrayJoin) {
+    return __joinArray(v);
+  }
+  return `${__hostKey(v)}`;
+}
+
+// A value the host converts itself: a property key, or an operand of `String()`, a template
+// or `+`. Perry closures are not callable by the host, so an object is handed over as a
+// view whose conversion methods run them.
 function __hostKey(key) {
   if (!__holdsProperties(key)) return key;
   const method = (name) => {
@@ -6787,6 +7226,7 @@ const __intrinsicApply = Function.prototype.apply;
 // The arguments of a host function; a property key argument goes through `__hostKey`. Only
 // the first `callbacks` arguments are callbacks the host calls.
 function __hostArgs(fn, args, receiver, callbacks = args.length) {
+  if (__programArgFns.has(fn) || (fn === __intrinsicCall && __programArgFns.has(receiver))) return args;
   const hostArgs = args.map((a, i) => i < callbacks ? __hostCallback(a) : a);
   if (__hostKeyFns.has(fn)) hostArgs[0] = __hostKey(args[0]);
   else if (__hostKeyFns.has(receiver)) {
@@ -6832,6 +7272,10 @@ function __toLength(v) {
   const n = Math.trunc(Number(v)) || 0;
   return n <= 0 ? 0 : Math.min(n, Number.MAX_SAFE_INTEGER);
 }
+function __listFromArrayLike(list) {
+  if (!__isObject(list)) throw new TypeError('CreateListFromArrayLike called on non-object');
+  return Array.from({ length: __toLength(list.length) }, (_, i) => list[i]);
+}
 function __closureReceiverCheck(fn, method) {
   if (!__isPerryClosure(fn)) {
     throw new TypeError(`Function.prototype.${method} called on a value that is not a function`);
@@ -6853,10 +7297,7 @@ for (const [key, value] of Object.entries({
   },
   apply(thisArg, list) {
     __closureReceiverCheck(this, 'apply');
-    if (list !== null && list !== undefined && typeof list !== 'object' && typeof list !== 'function') {
-      throw new TypeError('CreateListFromArrayLike called on non-object');
-    }
-    return __callClosureMethod(this, thisArg, list == null ? [] : Array.from({ length: __toLength(list.length) }, (_, i) => list[i]));
+    return __callClosureMethod(this, thisArg, list == null ? [] : __listFromArrayLike(list));
   },
   // There is no source text to give back: a native function's form, with the name.
   toString() {
@@ -6901,7 +7342,7 @@ function __classMethodValue(cls, mname, evaluation) {
   let fn = byName.get(mname);
   if (!fn || fn.funcIdx !== funcIdx) {
     fn = function (...args) { return __classMemberCall(funcIdx, evaluation, this, args); };
-    Object.defineProperty(fn, 'name', { value: __methodKeyName(mname) });
+    Object.defineProperty(fn, 'name', { value: __methodKeyName(__privateSourceName(mname, cls)) });
     Object.defineProperty(fn, 'length', { value: info.length });
     __defineHidden(fn, 'funcIdx', funcIdx);
     __defineHidden(fn, 'captures', [TAG_UNDEFINED]);
@@ -6922,6 +7363,9 @@ function __superGet(home, key, receiver) {
     const cls = home.__classHome__;
     // The static side reads the parent's statics as a static member access does: fields,
     // named static methods and members of its class value.
+    // A member of an evaluation with its own parent reads that parent's members.
+    const ev = __superEvaluation(cls, receiver, home.isStatic);
+    if (ev) return Reflect.get(Object.getPrototypeOf(home.isStatic ? ev : ev.prototype), name, receiver);
     if (home.isStatic) {
       const ref = __classRefs.get(cls);
       const base = ref ? Object.getPrototypeOf(ref) : __classParentRef(classParentTable[cls]) || Function.prototype;
@@ -6956,6 +7400,18 @@ function __superGet(home, key, receiver) {
   const proto = Object.getPrototypeOf(home);
   if (proto === null) __throwNullReceiver(proto, name);
   return Reflect.get(proto, name, receiver);
+}
+
+// The evaluation of `cls` a `super` member access in it runs in, when that evaluation
+// has its own parent (see __classEvaluate): a static member's is the evaluation its call
+// runs for, an instance member's the receiver's.
+function __superEvaluation(cls, receiver, isStatic) {
+  const call = __classEnvCall;
+  const ev = isStatic
+    ? call && __evaluationOf(call.evaluation).template === cls ? call.evaluation : undefined
+    : __classEvaluationOf(receiver, cls);
+  const record = __evaluationOf(ev);
+  return record && record.template === cls && record.parent !== undefined ? ev : undefined;
 }
 
 // `null.x` / `undefined.x()` is a TypeError in JS. Thrown here, mem_call turns it into
@@ -7063,10 +7519,11 @@ function __classDispatch(objVal, mname, rawArgs) {
       // Own keys only (see __classHasMethod): `in` finds Object.prototype's `toString`
       // in a subclass's table and hands a host function to Table.get.
       if (methods && __hasOwn(methods, mname)) {
-        const fn = wasmInstance?.exports.__indirect_function_table?.get(methods[mname].funcIdx);
+        const slot = methods[mname].funcIdx | 0;
+        const fn = wasmInstance?.exports.__indirect_function_table?.get(slot);
         if (fn) {
           // Pad for omitted TS optional params (Issue #1035).
-          const padded = __padBigintArgs(fn, 1, rawArgs.map(v => __jsValueToBits(v)));
+          const padded = __padBigintArgs(fn, 1, rawArgs.map(v => __jsValueToBits(v)), 0, slot);
           return __bitsToJsValue(fn(__jsValueToBits(objVal), ...padded));
         }
       }

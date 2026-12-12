@@ -215,9 +215,7 @@ impl<'a> FuncEmitCtx<'a> {
                         // dispatch as perry/ui, but with explicit table
                         // lookup so the shared `play/stop/pause/setVolume`
                         // method names don't collide with perry/media.
-                        let bridge_name = perry_dispatch::perry_audio_lookup(method)
-                            .map(|r| r.runtime)
-                            .unwrap_or("perry_audio_unknown");
+                        let bridge_name = audio_bridge_name(method);
                         let mut slot = 0u32;
                         let total_slots = args.len() as u32;
                         self.emit_frame_begin(func, total_slots);
@@ -230,12 +228,6 @@ impl<'a> FuncEmitCtx<'a> {
                     "perry/ui" | "perry/system" => {
                         // Memory-based dispatch: write args to WASM memory via i64.store.
                         let bridge_name = map_ui_method(method, class_name.as_deref());
-                        let _name_id = self
-                            .emitter
-                            .string_map
-                            .get(bridge_name)
-                            .copied()
-                            .unwrap_or(0);
                         let mut slot = 0u32;
                         let total_slots =
                             (if object.is_some() { 1 } else { 0 }) + args.len() as u32;
@@ -292,7 +284,7 @@ impl<'a> FuncEmitCtx<'a> {
                                         },
                                     ));
                                     self.emit_store_arg(func, 1, &args[0]);
-                                    self.emit_memcall(func, "string_char_at", 2);
+                                    self.emit_memcall(func, "string_charAt", 2);
                                 }
                                 "substring" if args.len() >= 2 => {
                                     self.emit_frame_begin(func, 3);
@@ -311,7 +303,8 @@ impl<'a> FuncEmitCtx<'a> {
                                     self.emit_memcall(func, "string_substring", 3);
                                 }
                                 "indexOf" if !args.is_empty() => {
-                                    self.emit_frame_begin(func, 2);
+                                    let argc = 1 + args.len() as u32;
+                                    self.emit_frame_begin(func, argc);
                                     func.instruction(&Instruction::LocalSet(self.temp_local));
                                     self.emit_slot_addr(func, 0);
                                     func.instruction(&Instruction::LocalGet(self.temp_local));
@@ -322,8 +315,10 @@ impl<'a> FuncEmitCtx<'a> {
                                             memory_index: 0,
                                         },
                                     ));
-                                    self.emit_store_arg(func, 1, &args[0]);
-                                    self.emit_memcall(func, "string_index_of", 2);
+                                    for (slot, arg) in (1..).zip(args) {
+                                        self.emit_store_arg(func, slot, arg);
+                                    }
+                                    self.emit_memcall(func, "string_indexOf", argc);
                                 }
                                 "slice" if args.len() >= 2 => {
                                     self.emit_frame_begin(func, 3);
@@ -353,7 +348,7 @@ impl<'a> FuncEmitCtx<'a> {
                                             memory_index: 0,
                                         },
                                     ));
-                                    self.emit_memcall(func, "string_to_lower_case", 1);
+                                    self.emit_memcall(func, "string_toLowerCase", 1);
                                 }
                                 "toUpperCase" => {
                                     self.emit_frame_begin(func, 1);
@@ -367,7 +362,7 @@ impl<'a> FuncEmitCtx<'a> {
                                             memory_index: 0,
                                         },
                                     ));
-                                    self.emit_memcall(func, "string_to_upper_case", 1);
+                                    self.emit_memcall(func, "string_toUpperCase", 1);
                                 }
                                 "trim" => {
                                     self.emit_frame_begin(func, 1);
@@ -384,7 +379,8 @@ impl<'a> FuncEmitCtx<'a> {
                                     self.emit_memcall(func, "string_trim", 1);
                                 }
                                 "includes" if !args.is_empty() => {
-                                    self.emit_frame_begin(func, 2);
+                                    let argc = 1 + args.len() as u32;
+                                    self.emit_frame_begin(func, argc);
                                     func.instruction(&Instruction::LocalSet(self.temp_local));
                                     self.emit_slot_addr(func, 0);
                                     func.instruction(&Instruction::LocalGet(self.temp_local));
@@ -395,8 +391,10 @@ impl<'a> FuncEmitCtx<'a> {
                                             memory_index: 0,
                                         },
                                     ));
-                                    self.emit_store_arg(func, 1, &args[0]);
-                                    self.emit_memcall_i32(func, "string_includes", 2);
+                                    for (slot, arg) in (1..).zip(args) {
+                                        self.emit_store_arg(func, slot, arg);
+                                    }
+                                    self.emit_memcall_i32(func, "string_includes", argc);
                                     func.instruction(&Instruction::If(
                                         wasm_encoder::BlockType::Result(ValType::I64),
                                     ));
@@ -406,7 +404,8 @@ impl<'a> FuncEmitCtx<'a> {
                                     func.instruction(&Instruction::End);
                                 }
                                 "startsWith" if !args.is_empty() => {
-                                    self.emit_frame_begin(func, 2);
+                                    let argc = 1 + args.len() as u32;
+                                    self.emit_frame_begin(func, argc);
                                     func.instruction(&Instruction::LocalSet(self.temp_local));
                                     self.emit_slot_addr(func, 0);
                                     func.instruction(&Instruction::LocalGet(self.temp_local));
@@ -417,8 +416,10 @@ impl<'a> FuncEmitCtx<'a> {
                                             memory_index: 0,
                                         },
                                     ));
-                                    self.emit_store_arg(func, 1, &args[0]);
-                                    self.emit_memcall_i32(func, "string_starts_with", 2);
+                                    for (slot, arg) in (1..).zip(args) {
+                                        self.emit_store_arg(func, slot, arg);
+                                    }
+                                    self.emit_memcall_i32(func, "string_startsWith", argc);
                                     func.instruction(&Instruction::If(
                                         wasm_encoder::BlockType::Result(ValType::I64),
                                     ));
@@ -428,7 +429,8 @@ impl<'a> FuncEmitCtx<'a> {
                                     func.instruction(&Instruction::End);
                                 }
                                 "endsWith" if !args.is_empty() => {
-                                    self.emit_frame_begin(func, 2);
+                                    let argc = 1 + args.len() as u32;
+                                    self.emit_frame_begin(func, argc);
                                     func.instruction(&Instruction::LocalSet(self.temp_local));
                                     self.emit_slot_addr(func, 0);
                                     func.instruction(&Instruction::LocalGet(self.temp_local));
@@ -439,8 +441,10 @@ impl<'a> FuncEmitCtx<'a> {
                                             memory_index: 0,
                                         },
                                     ));
-                                    self.emit_store_arg(func, 1, &args[0]);
-                                    self.emit_memcall_i32(func, "string_ends_with", 2);
+                                    for (slot, arg) in (1..).zip(args) {
+                                        self.emit_store_arg(func, slot, arg);
+                                    }
+                                    self.emit_memcall_i32(func, "string_endsWith", argc);
                                     func.instruction(&Instruction::If(
                                         wasm_encoder::BlockType::Result(ValType::I64),
                                     ));
@@ -509,7 +513,7 @@ impl<'a> FuncEmitCtx<'a> {
                                     ));
                                     self.emit_store_arg(func, 1, &args[0]);
                                     self.emit_store_arg(func, 2, &args[1]);
-                                    self.emit_memcall(func, "string_pad_start", 3);
+                                    self.emit_memcall(func, "string_padStart", 3);
                                 }
                                 "padEnd" if args.len() >= 2 => {
                                     self.emit_frame_begin(func, 3);
@@ -525,7 +529,7 @@ impl<'a> FuncEmitCtx<'a> {
                                     ));
                                     self.emit_store_arg(func, 1, &args[0]);
                                     self.emit_store_arg(func, 2, &args[1]);
-                                    self.emit_memcall(func, "string_pad_end", 3);
+                                    self.emit_memcall(func, "string_padEnd", 3);
                                 }
                                 // Array instance methods called via NativeMethodCall
                                 "push" if !args.is_empty() => {
@@ -606,8 +610,7 @@ impl<'a> FuncEmitCtx<'a> {
                                     if !args.is_empty() {
                                         self.emit_expr(func, &args[0]);
                                     } else {
-                                        let comma_id =
-                                            self.emitter.string_map.get(",").copied().unwrap_or(0);
+                                        let comma_id = self.emitter.intern_string(",");
                                         let bits = (STRING_TAG << 48) | (comma_id as u64);
                                         func.instruction(&Instruction::I64Const(bits as i64));
                                     }
@@ -885,12 +888,7 @@ impl<'a> FuncEmitCtx<'a> {
                                 }
                                 _ => {
                                     // Fall back to class_call_method via mem_call
-                                    let method_id = self
-                                        .emitter
-                                        .string_map
-                                        .get(method.as_str())
-                                        .copied()
-                                        .unwrap_or(0);
+                                    let method_id = self.emitter.intern_string(method);
                                     // obj is already on the stack from emit_expr(obj) above
                                     // Open the frame before any slot store, then build the args array in
                                     // frames above it.

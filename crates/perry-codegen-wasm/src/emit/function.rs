@@ -46,10 +46,15 @@ pub(super) fn constructor_of(
             body: vec![Stmt::Expr(Expr::SuperCall(args, 0))],
         });
     }
+    // A private field (`#x`) is installed on every instance, `undefined` without an
+    // initializer, so it needs the implicit constructor too.
     class
         .fields
         .iter()
-        .any(|f| f.init.is_some())
+        .any(|f| {
+            f.init.is_some()
+                || (f.is_private && f.name.starts_with('#') && f.origin.is_definition())
+        })
         .then(|| Constructor {
             params: Vec::new(),
             body: Vec::new(),
@@ -289,12 +294,18 @@ impl WasmModuleEmitter {
         let temp_i32_idx = temp_local_idx + 3;
         let locals = vec![(extra_locals + 3, ValType::I64), (1, ValType::I32)];
         let mut func = Function::new(locals);
-        let _rt = self.rt.as_ref().unwrap();
 
         // Field initializers: class_init_field(this, field_name, value) via mem_call
         let emit_field_inits = |func: &mut Function| {
             for field in &class.fields {
-                let Some(init) = &field.init else { continue };
+                // A private field (`#x`) is defined at construction, `undefined` when it
+                // has no initializer, since its guard checks that the instance holds it.
+                let private = field.is_private && field.name.starts_with('#');
+                let init = match &field.init {
+                    Some(init) => init,
+                    None if private && field.origin.is_definition() => &Expr::Undefined,
+                    None => continue,
+                };
                 let mut ctx = FuncEmitCtx::new(self, &local_map, temp_local_idx, temp_i32_idx);
                 // A computed field is named by the key its class definition resolved
                 // into the hidden slot `field.name`.
@@ -324,12 +335,13 @@ impl WasmModuleEmitter {
                     align: 3,
                     memory_index: 0,
                 }));
-                // Store field name to slot 1
-                let field_id = self
-                    .string_map
-                    .get(field.name.as_str())
-                    .copied()
-                    .unwrap_or(0);
+                // Store field name to slot 1; a private field's is its class's own.
+                let stored = if private {
+                    super::expr::private_instance_key(&field.name, &class.name)
+                } else {
+                    field.name.clone()
+                };
+                let field_id = self.intern_string(&stored);
                 let field_bits = (STRING_TAG << 48) | (field_id as u64);
                 func.instruction(&Instruction::LocalGet(temp_i32_idx));
                 func.instruction(&Instruction::I32Const(8));
@@ -342,8 +354,13 @@ impl WasmModuleEmitter {
                 }));
                 // Store value to slot 2
                 ctx.emit_store_arg(func, 2, init);
-                // Call via mem_call
-                ctx.emit_memcall_void(func, "class_init_field", 3);
+                // A private field (`#x`) is no property the program can enumerate.
+                let bridge = if private {
+                    "class_init_private"
+                } else {
+                    "class_init_field"
+                };
+                ctx.emit_memcall_void(func, bridge, 3);
             }
         };
         // A derived class initializes its fields when `super()` returns, so the parent
@@ -468,12 +485,7 @@ impl<'a> FuncEmitCtx<'a> {
     pub(super) fn emit_store_arg(&mut self, func: &mut Function, slot: u32, expr: &Expr) {
         match expr {
             Expr::String(s) => {
-                let string_id = self
-                    .emitter
-                    .string_map
-                    .get(s.as_str())
-                    .copied()
-                    .unwrap_or(0);
+                let string_id = self.emitter.intern_string(s);
                 let bits = (STRING_TAG << 48) | (string_id as u64);
                 self.emit_slot_addr(func, slot);
                 func.instruction(&Instruction::I64Const(bits as i64));

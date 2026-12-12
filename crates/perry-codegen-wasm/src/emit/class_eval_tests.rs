@@ -160,3 +160,103 @@ console.log(C.name);
         "custom"
     );
 }
+
+// A class declared in a function body extends the parent its heritage evaluated to in
+// that same call: its class value inherits that evaluation's statics, its prototype that
+// evaluation's prototype, `super` reads them, and `instanceof` tells the evaluations
+// apart. Covers the `class_fresh` and `class_eval_begin` paths and a heritage that is a
+// call. Expected output is Node's.
+#[test]
+fn a_class_in_a_function_extends_the_parent_of_the_same_call() {
+    assert_eq!(
+        run_web_source(
+            r#"
+function family(): any[] {
+  class P { static m() { return "P.m"; } k() { return "P.k"; } }
+  class C extends P { static m() { return "C>" + super.m(); } k() { return "C>" + super.k(); } }
+  return [P, C];
+}
+const f1 = family(), f2 = family();
+const P1 = f1[0], C1 = f1[1], P2 = f2[0], C2 = f2[1];
+P2.m = () => "P2.m";
+P2.prototype.k = () => "P2.k";
+P2.x = 5;
+console.log([C1.m(), C2.m(), new C1().k(), new C2().k(), C2.x, String(C1.x)].join(" "));
+console.log([Object.getPrototypeOf(C2) === P2, Object.getPrototypeOf(C2.prototype) === P2.prototype, new C2() instanceof P2, new C2() instanceof P1, new C1() instanceof P1].join(" "));
+function withStatic(): any[] {
+  class P { static tag = "p"; static m() { return "P.m:" + this.tag; } }
+  class C extends P { static tag2 = "c"; static m() { return "C>" + super.m(); } }
+  return [P, C];
+}
+const s1 = withStatic(), s2 = withStatic();
+s2[0].m = function (this: any) { return "S2:" + this.tag2; };
+console.log([s1[1].m(), s2[1].m(), Object.getPrototypeOf(s2[1]) === s2[0], new s2[1]() instanceof s1[0]].join(" "));
+let picks = 0;
+class Base { hi() { return "base"; } }
+class Other extends Base { hi() { return "other"; } }
+function pick(b: any) { picks++; return b; }
+function sub(b: any): any { class D extends pick(b) { who() { return "D>" + super.hi(); } } return D; }
+const D1 = sub(Base), D2 = sub(Other);
+console.log([picks, new D1().who(), new D2().who(), Object.getPrototypeOf(D2) === Other, new D2() instanceof Other, new D1() instanceof Other].join(" "));
+"#
+        ),
+        "C>P.m C>P2.m C>P.k C>P2.k 5 undefined\ntrue true true false true\nC>P.m:p C>S2:c true false\n2 D>base D>other true true false"
+    );
+}
+
+// `instanceof` gives one answer whichever way it is asked: a compiled `instanceof` on the
+// declared class or on it as a value, and its own `[Symbol.hasInstance]`, for an instance
+// of an evaluation whose parent is that class or another evaluation of the same class.
+// An Error subclass declared in a function is an Error of its own evaluation only, and a
+// replaced `Error[Symbol.hasInstance]` is the whole answer. Expected output is Node's.
+#[test]
+fn instanceof_agrees_for_an_evaluation_with_a_class_value_parent() {
+    assert_eq!(
+        run_web_source(
+            r#"
+class Base { hi() { return "base"; } }
+function sub(b: any): any { class D extends b { who() { return "D>" + super.hi(); } } return D; }
+const D: any = sub(Base);
+const d = new D();
+const K: any = Base;
+console.log([d.who(), d instanceof Base, d instanceof K, (Base as any)[Symbol.hasInstance](d), [d].filter((x) => x instanceof K).length].join(" "));
+function mk(): any { class E extends Error { constructor(m: string) { super(m); this.name = "E"; } } return E; }
+const E1 = mk(), E2 = mk();
+const e = new E1("x");
+console.log([e instanceof E1, e instanceof E2, e instanceof Error, String(e), Object.prototype.toString.call(e)].join(" "));
+const D2: any = sub(D), D3: any = sub(Base);
+const d2 = new D2();
+console.log([d2 instanceof D, d2 instanceof D2, d2 instanceof D3, d2 instanceof Base, d2.who()].join(" "));
+const EE: any = Error;
+Object.defineProperty(Error, Symbol.hasInstance, { value: Number.isInteger, configurable: true });
+console.log([e instanceof EE, (3 as any) instanceof EE].join(" "));
+"#
+        ),
+        "D>base true true true 1\ntrue false true E: x [object Error]\ntrue true false true D>base\nfalse true"
+    );
+}
+
+// A method a subclass inherits runs in the evaluation of the class that declares it: its
+// captures and its `super` are that evaluation's, not the first one's. Expected output is
+// Node's.
+#[test]
+fn an_inherited_method_runs_in_its_home_evaluation() {
+    assert_eq!(
+        run_web_source(
+            r#"
+function factory(tag: string) {
+  class A { k() { return "A" + tag; } }
+  class P extends A { k() { return "P" + tag + super.k(); } }
+  class C extends P {}
+  return { A, C };
+}
+const f1 = factory("1"), f2 = factory("2");
+const c1: any = new f1.C(), c2: any = new f2.C();
+console.log(c1.k(), c2.k());
+(f2.A.prototype as any).k = function () { return "replaced"; };
+console.log(c1.k(), c2.k());
+"#
+        ),
+        "P1A1 P2A2\nP1A1 P2replaced"
+    );
+}

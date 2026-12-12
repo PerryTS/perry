@@ -1,18 +1,78 @@
-//! `WasmModuleEmitter` struct definition plus its small accessors
+//! `WasmModuleEmitter` struct definition, `StringPool`, and small accessors
 //! (`new`, `intern_string`, `get_type_idx`).
 //!
 //! The huge `compile()` driver lives in `compile.rs`. Other helpers
 //! (`compile_function`, `compile_class_method`, …) live in `function.rs`.
-//!
-//! Pure code-movement from `mod.rs`.
 
 use super::*;
+use std::cell::RefCell;
+
+/// Interned string table and packed UTF-8 data buffer.
+///
+/// String ID `0` is always `""`, so empty-string defaults (e.g. unnamed
+/// functions) can use `0` directly.
+///
+/// There is no lookup without interning: an id comes only from `intern`, so a
+/// string the emitter uses is always its own entry, never a fallback id. Once
+/// `compile()` lays out memory and the data section the pool is sealed, and
+/// interning a new string after that panics instead of yielding an id that is
+/// not in the module.
+pub(super) struct StringPool {
+    table: Vec<(String, u32, u32)>, // (content, offset, len)
+    map: BTreeMap<String, u32>,     // content → string_id
+    data: Vec<u8>,                  // packed string bytes
+    sealed: bool,
+}
+
+impl StringPool {
+    fn new() -> Self {
+        let mut pool = Self {
+            table: Vec::new(),
+            map: BTreeMap::new(),
+            data: Vec::new(),
+            sealed: false,
+        };
+        let empty_id = pool.intern("");
+        debug_assert_eq!(empty_id, 0);
+        pool
+    }
+
+    fn intern(&mut self, s: &str) -> u32 {
+        if let Some(&id) = self.map.get(s) {
+            return id;
+        }
+        assert!(
+            !self.sealed,
+            "string {s:?} interned after the string table was laid out; intern it while compiling function bodies"
+        );
+        let id = self.table.len() as u32;
+        let offset = self.data.len() as u32;
+        let bytes = s.as_bytes();
+        let len = bytes.len() as u32;
+        self.data.extend_from_slice(bytes);
+        self.table.push((s.to_string(), offset, len));
+        self.map.insert(s.to_string(), id);
+        id
+    }
+
+    /// Called when memory and the data section are laid out: no new string after this.
+    pub(super) fn seal(&mut self) {
+        self.sealed = true;
+    }
+
+    pub(super) fn entries(&self) -> &[(String, u32, u32)] {
+        &self.table
+    }
+
+    pub(super) fn data(&self) -> &[u8] {
+        &self.data
+    }
+}
 
 pub(super) struct WasmModuleEmitter {
-    /// String literal table: content → (string_id, offset, length)
-    pub(super) string_table: Vec<(String, u32, u32)>, // (content, offset, len)
-    pub(super) string_map: BTreeMap<String, u32>, // content → string_id
-    pub(super) string_data: Vec<u8>,              // packed string bytes
+    /// Interned strings (behind `RefCell` so function-body emission can intern
+    /// bridge names and compiler-generated strings on demand via `&self`).
+    pub(super) strings: RefCell<StringPool>,
     /// Type section entries: (params, results)
     pub(super) types: Vec<(Vec<ValType>, Vec<ValType>)>,
     pub(super) type_map: BTreeMap<(Vec<ValType>, Vec<ValType>), u32>,
@@ -110,8 +170,9 @@ pub(super) struct WasmModuleEmitter {
     pub(super) func_param_counts: BTreeMap<u32, usize>,
     /// WASM function index → the parameter slot of its rest parameter, counting
     /// `this` and captures. A direct call packs the arguments from that slot on into
-    /// one array; the module exports the slot as `__wasm_rest_<idx>` for the runtime,
-    /// which packs them for a call through the function table.
+    /// one array; the module exports the slot as `__wasm_rest_slot_<table_idx>` for
+    /// the runtime, keyed by the function's `__indirect_function_table` slot so
+    /// post-link optimizers that renumber or merge functions preserve packing.
     pub(super) rest_params: BTreeMap<u32, usize>,
     /// Issue #1071: cross-module imported VARIABLE resolution.
     /// Maps `(consumer_mod_idx, imported_local_name)` → WASM global index
@@ -155,9 +216,7 @@ impl WasmModuleEmitter {
     }
     pub(super) fn new() -> Self {
         Self {
-            string_table: Vec::new(),
-            string_map: BTreeMap::new(),
-            string_data: Vec::new(),
+            strings: RefCell::new(StringPool::new()),
             types: Vec::new(),
             type_map: BTreeMap::new(),
             func_map: BTreeMap::new(),
@@ -203,19 +262,9 @@ impl WasmModuleEmitter {
         }
     }
 
-    /// Intern a string literal, returning its string_id.
-    pub(super) fn intern_string(&mut self, s: &str) -> u32 {
-        if let Some(&id) = self.string_map.get(s) {
-            return id;
-        }
-        let id = self.string_table.len() as u32;
-        let offset = self.string_data.len() as u32;
-        let bytes = s.as_bytes();
-        let len = bytes.len() as u32;
-        self.string_data.extend_from_slice(bytes);
-        self.string_table.push((s.to_string(), offset, len));
-        self.string_map.insert(s.to_string(), id);
-        id
+    /// Intern a string literal on demand, returning its string ID.
+    pub(super) fn intern_string(&self, s: &str) -> u32 {
+        self.strings.borrow_mut().intern(s)
     }
 
     /// The table slot of `class_name`'s compiled constructor, or -1 without one.
@@ -242,4 +291,20 @@ impl WasmModuleEmitter {
 /// `class_set_accessor`'s last argument: bit 0 a setter, bit 1 static.
 pub(super) fn accessor_code(is_setter: bool, is_static: bool) -> f64 {
     f64::from(u8::from(is_setter) | u8::from(is_static) << 1)
+}
+
+#[cfg(test)]
+mod string_pool_tests {
+    use super::StringPool;
+
+    // A sealed pool still answers for a string it holds, and refuses a new one.
+    #[test]
+    #[should_panic(expected = "interned after the string table was laid out")]
+    fn a_sealed_pool_refuses_a_new_string() {
+        let mut pool = StringPool::new();
+        let id = pool.intern("js_add");
+        pool.seal();
+        assert_eq!(pool.intern("js_add"), id);
+        pool.intern("propagate_exception");
+    }
 }

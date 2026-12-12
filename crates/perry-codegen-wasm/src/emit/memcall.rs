@@ -93,12 +93,7 @@ impl<'a> FuncEmitCtx<'a> {
         arg_count: u32,
     ) {
         let sp = self.emitter.nan_temp_global;
-        let func_name_id = self
-            .emitter
-            .string_map
-            .get(bridge_fn_name)
-            .copied()
-            .unwrap_or(0);
+        let func_name_id = self.emitter.intern_string(bridge_fn_name);
         let frame_bytes = (self.current_frame_size * 8) as i32;
         // base_addr = sp - frame_size * 8
         func.instruction(&f64_const(func_name_id as f64));
@@ -145,12 +140,7 @@ impl<'a> FuncEmitCtx<'a> {
         arg_count: u32,
     ) {
         let sp = self.emitter.nan_temp_global;
-        let func_name_id = self
-            .emitter
-            .string_map
-            .get(bridge_fn_name)
-            .copied()
-            .unwrap_or(0);
+        let func_name_id = self.emitter.intern_string(bridge_fn_name);
         let frame_bytes = (self.current_frame_size * 8) as i32;
         func.instruction(&f64_const(func_name_id as f64));
         func.instruction(&f64_const(arg_count as f64));
@@ -198,12 +188,7 @@ impl<'a> FuncEmitCtx<'a> {
         arg_count: u32,
     ) {
         let sp = self.emitter.nan_temp_global;
-        let func_name_id = self
-            .emitter
-            .string_map
-            .get(bridge_fn_name)
-            .copied()
-            .unwrap_or(0);
+        let func_name_id = self.emitter.intern_string(bridge_fn_name);
         let frame_bytes = (self.current_frame_size * 8) as i32;
         func.instruction(&f64_const(func_name_id as f64));
         func.instruction(&f64_const(arg_count as f64));

@@ -156,12 +156,7 @@ impl<'a> FuncEmitCtx<'a> {
                 // Stack: [handle as i64]
                 for (key, val) in fields {
                     // object_set(handle, key, value) returns handle (chaining)
-                    let key_id = self
-                        .emitter
-                        .string_map
-                        .get(key.as_str())
-                        .copied()
-                        .unwrap_or(0);
+                    let key_id = self.emitter.intern_string(key);
                     let key_bits = (STRING_TAG << 48) | (key_id as u64);
                     // Save handle from stack to temp_local, then store via emit_slot_addr
                     func.instruction(&Instruction::LocalSet(self.temp_local));
@@ -209,12 +204,7 @@ impl<'a> FuncEmitCtx<'a> {
                         self.emit_store_arg(func, 2, value);
                         self.emit_memcall(func, "object_set", 3);
                     } else if let ObjectPart::Define(key, val) = part {
-                        let key_id = self
-                            .emitter
-                            .string_map
-                            .get(key.as_str())
-                            .copied()
-                            .unwrap_or(0);
+                        let key_id = self.emitter.intern_string(key);
                         let key_bits = (STRING_TAG << 48) | (key_id as u64);
                         self.emit_frame_begin(func, 3);
                         func.instruction(&Instruction::LocalSet(self.temp_local));
@@ -295,12 +285,7 @@ impl<'a> FuncEmitCtx<'a> {
                 // Unresolved-global members are properties of the host global.
                 if let Expr::GlobalGet(id) = object.as_ref() {
                     if !self.emitter.global_map.contains_key(id) {
-                        let key_id = self
-                            .emitter
-                            .string_map
-                            .get(property.as_str())
-                            .copied()
-                            .unwrap_or(0);
+                        let key_id = self.emitter.intern_string(property);
                         self.emit_frame_begin(func, 1);
                         self.emit_store_const(
                             func,
@@ -319,12 +304,7 @@ impl<'a> FuncEmitCtx<'a> {
                     return true;
                 }
                 self.emit_expr(func, object);
-                let key_id = self
-                    .emitter
-                    .string_map
-                    .get(property.as_str())
-                    .copied()
-                    .unwrap_or(0);
+                let key_id = self.emitter.intern_string(property);
                 let key_bits = (STRING_TAG << 48) | (key_id as u64);
                 // Use class_get_field (works for both plain objects and class instances)
                 self.emit_frame_begin(func, 2);
@@ -346,12 +326,7 @@ impl<'a> FuncEmitCtx<'a> {
                 ..
             } => {
                 self.emit_expr(func, object);
-                let key_id = self
-                    .emitter
-                    .string_map
-                    .get(property.as_str())
-                    .copied()
-                    .unwrap_or(0);
+                let key_id = self.emitter.intern_string(property);
                 let key_bits = (STRING_TAG << 48) | (key_id as u64);
                 // Use class_set_field (works for both plain objects and class instances)
                 self.emit_frame_begin(func, 3);
@@ -376,12 +351,7 @@ impl<'a> FuncEmitCtx<'a> {
                 prefix,
                 ..
             } => {
-                let key_id = self
-                    .emitter
-                    .string_map
-                    .get(property.as_str())
-                    .copied()
-                    .unwrap_or(0);
+                let key_id = self.emitter.intern_string(property);
                 let key_bits = (STRING_TAG << 48) | (key_id as u64);
                 self.emit_frame_begin(func, 3);
                 self.emit_store_arg(func, 0, object);
@@ -438,12 +408,7 @@ impl<'a> FuncEmitCtx<'a> {
                 target, key, value, ..
             } => {
                 if let Expr::String(property) = key.as_ref() {
-                    let key_id = self
-                        .emitter
-                        .string_map
-                        .get(property.as_str())
-                        .copied()
-                        .unwrap_or(0);
+                    let key_id = self.emitter.intern_string(property);
                     let key_bits = (STRING_TAG << 48) | (key_id as u64);
                     self.emit_frame_begin(func, 3);
                     self.emit_store_arg(func, 0, target);
@@ -537,12 +502,7 @@ impl<'a> FuncEmitCtx<'a> {
                     object, property, ..
                 } => {
                     self.emit_expr(func, object);
-                    let key_id = self
-                        .emitter
-                        .string_map
-                        .get(property.as_str())
-                        .copied()
-                        .unwrap_or(0);
+                    let key_id = self.emitter.intern_string(property);
                     let key_bits = (STRING_TAG << 48) | (key_id as u64);
                     self.emit_frame_begin(func, 2);
                     func.instruction(&Instruction::LocalSet(self.temp_local));

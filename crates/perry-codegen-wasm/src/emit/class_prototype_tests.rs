@@ -154,3 +154,35 @@ console.log([a.direct(), b.hi(), k.probe()].join(","));
         "hello a,hello b,"
     );
 }
+
+// A user subclass of a built-in Error, declared or in a function body, inherits that
+// Error's prototype (`name`, `toString`) and its class value the Error constructor, and
+// its instances are Error objects (`[object Error]`, `instanceof` every Error up the
+// chain). Expected output is Node's.
+#[test]
+fn error_subclasses_inherit_the_error_prototype() {
+    assert_eq!(
+        run_web_source(
+            r#"
+class E0 extends Error {}
+class ECtor extends TypeError { constructor(m: string) { super(m + "!"); } }
+class ESub extends E0 { tag() { return "sub"; } }
+class EEmpty extends RangeError {}
+const e0: any = new E0("a");
+const p1 = Object.getPrototypeOf(e0);
+console.log([p1 === E0.prototype, Object.getPrototypeOf(p1) === Error.prototype, Object.getPrototypeOf(E0) === Error, e0.name, String(e0), Object.prototype.toString.call(e0), (Error as any).isError(e0)].join(" "));
+const ec: any = new ECtor("t");
+const es: any = new ESub("s");
+const ee: any = new EEmpty();
+console.log([String(ec), ec instanceof TypeError, ec instanceof Error, Object.getPrototypeOf(ECtor) === TypeError, String(es), es.tag(), String(ee), (Object as any).hasOwn(ee, "message")].join(" "));
+function local() {
+  class LocalErr extends SyntaxError {}
+  const le: any = new LocalErr("loc");
+  return [Object.getPrototypeOf(LocalErr) === SyntaxError, `${le}`, Object.prototype.toString.call(le), le instanceof LocalErr].join(" ");
+}
+console.log(local());
+"#
+        ),
+        "true true true Error Error: a [object Error] true\nTypeError: t! true true true Error: s sub RangeError false\ntrue SyntaxError: loc [object Error] true"
+    );
+}

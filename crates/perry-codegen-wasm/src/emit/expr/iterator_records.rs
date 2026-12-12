@@ -21,27 +21,6 @@ pub(in crate::emit) const EAGER: &[&str] = &[
     "typedArrayForOfAdmits",
 ];
 
-/// Every bridge this module calls, for the string table.
-pub(in crate::emit) const BRIDGES: &[&str] = &[
-    "rt_arrayRecordNeedsIterator",
-    "rt_arrayRecordLength",
-    "rt_arrayRecordLiteral",
-    "rt_arrayRecordClose",
-    "rt_arrayRecordCloseAbsent",
-    "rt_iteratorNextMethod",
-    "rt_iteratorStepOutput",
-    "rt_iteratorCloseIfNotDone",
-    "rt_iteratorCloseOnThrow",
-    "rt_iteratorRestAppend",
-    "rt_iteratorRestToArray",
-    "rt_iteratorStep",
-    "rt_getIterator",
-    "rt_iterableToArray",
-    "rt_arrayIterationPatched",
-    "rt_typedArrayForOfAdmits",
-    "rt_requireObjectCoercible",
-];
-
 impl<'a> FuncEmitCtx<'a> {
     pub(super) fn try_emit_expr_iterator_records(
         &mut self,
@@ -58,6 +37,24 @@ impl<'a> FuncEmitCtx<'a> {
             } if module == "__perry_runtime" => self.emit_runtime_intrinsic(func, method, args),
             Expr::GetIterator(value) => {
                 self.emit_bridge(func, "rt_getIterator", std::slice::from_ref(&**value));
+                true
+            }
+            Expr::GetAsyncIterator(value) => {
+                self.emit_bridge(func, "rt_getAsyncIterator", std::slice::from_ref(&**value));
+                true
+            }
+            // How a step of a lowered async generator ends: the operand is awaited, or is
+            // the request's iterator result (`async_generator_new` in wasm_runtime.js).
+            Expr::AsyncStepChain { value, .. } => {
+                self.emit_bridge(
+                    func,
+                    "async_generator_await",
+                    std::slice::from_ref(&**value),
+                );
+                true
+            }
+            Expr::AsyncStepDone { value, .. } => {
+                self.emit_bridge(func, "async_generator_done", std::slice::from_ref(&**value));
                 true
             }
             Expr::IteratorToArray(value) | Expr::ForOfToArray(value) => {
@@ -106,7 +103,9 @@ impl<'a> FuncEmitCtx<'a> {
                 };
                 self.emit_select(func, mode, protocol, |ctx, func| ctx.emit_expr(func, len));
             }
-            ("arrayRecordIndex", [value]) => self.emit_expr(func, value),
+            // The cursor; an array pattern's pull also names its literal position, which
+            // only the analyses read.
+            ("arrayRecordIndex", [value, ..]) => self.emit_expr(func, value),
             // `(source, payload := ..., source := undefined)`: the payload write is the
             // value; `source` only names the binding the last operand clears.
             ("arrayRecordPayload", [_source, payload, clear]) => {
