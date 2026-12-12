@@ -1461,6 +1461,35 @@ function buildImports() {
           return 0;
         }
       },
+      method_get_ref: Object.assign((baseAddr) => {
+        const u64View = new BigUint64Array(wasmMemory.buffer, baseAddr | 0, 2);
+        const obj = __bitsToJsValue(u64View[0]);
+        const name = __bitsToJsValue(u64View[1]);
+        try {
+          return __jsMethodGet(obj, name);
+        } catch (error) {
+          if (tryDepth === 0) throw error;
+          currentException = error;
+          return null;
+        }
+      }, { __rawBigint: true }),
+      method_invoke_ref: Object.assign((ref, argCount, baseAddr, isSpread) => {
+        const argc = argCount | 0;
+        const args = [];
+        if (argc > 0) {
+          const u64View = new BigUint64Array(wasmMemory.buffer, baseAddr | 0, argc);
+          for (let i = 0; i < argc; i++) args.push(__bitsToJsValue(u64View[i]));
+        }
+        let result;
+        try {
+          const callArgs = isSpread ? (Array.isArray(args[0]) ? args[0] : []) : args;
+          result = __jsMethodInvoke(ref, callArgs);
+        } catch (error) {
+          if (tryDepth === 0) throw error;
+          currentException = error;
+        }
+        return __jsValueToBits(result);
+      }, { __rawBigint: true }),
 
       // Async function implementations (merged from generated code)
       ...(typeof __asyncFuncImpls !== 'undefined' ? __asyncFuncImpls : {}),
@@ -2180,7 +2209,7 @@ function __classDefineComputed(className, ctorIdx, key, kind, isStatic, a, b, in
     __defineAccessor(target, key, a, b, evaluation);
     return;
   }
-  const methods = (classMethodTable[className] ||= {});
+  const methods = (classMethodTable[className] ||= Object.create(null));
   if (kind === 0) {
     methods[key] = info;
     if (evaluation) __defineHidden(evaluation.prototype, key, __classMethodValue(className, key, evaluation));
@@ -2892,10 +2921,6 @@ const __memDispatch = {
     const result = fn(...closure.captures, ...padded);
     return result === undefined ? undefined : __bitsToJsValue(result);
   },
-  // `obj.name(...xs)` / `obj[key](...xs)`: the member is read and invoked as the async
-  // path does, so an own property wins and a non-callable one throws.
-  method_call_spread: (obj, name, args) => __jsMethodInvoke(__jsMethodGet(obj, name), args),
-
   // Array higher-order methods — WASM callbacks use i64 (BigInt) params/returns.
   array_map: (arr, cb) => {
     const call = __arrayOrTyped(arr) ? __arrayCallback(cb) : undefined;
@@ -3120,8 +3145,10 @@ const __memDispatch = {
   class_set_method: (classId, methodName, funcIdx, protoKind, length) => {
     const cls = String(classId);
     const name = String(methodName);
-    if (!classMethodTable[cls]) classMethodTable[cls] = {};
+    if (!classMethodTable[cls]) classMethodTable[cls] = Object.create(null);
     classMethodTable[cls][name] = new __FnInfo(name, length, protoKind, funcIdx);
+    const proto = __classTemplate(cls).proto;
+    if (proto) __defineHidden(proto, name, __classMethodValue(cls, name, undefined));
   },
   // A class value made before registration gets the method too.
   class_set_static_method: (classId, methodName, funcIdx, protoKind, length) => {
@@ -3138,6 +3165,8 @@ const __memDispatch = {
     if (key.startsWith('#')) return;
     const pair = __classAccessorPair(code & 2 ? classStaticAccessorTable : classAccessorTable, String(classId), key, false);
     pair[code & 1 ? 'set' : 'get'] = funcIdx | 0;
+    const proto = !(code & 2) && __classTemplate(String(classId)).proto;
+    if (proto) __defineAccessor(proto, key, pair.get, pair.set, undefined);
   },
   class_call_method: (obj, methodNameId, argsArr) => {
     // methodNameId is a plain number (string table index), not a decoded JS value
@@ -6976,28 +7005,39 @@ function __jsNativeMember(obj, name) {
   throw new TypeError(String(name) + ' is not a function');
 }
 
-// A method call emitted in an async (JS) body, in two steps so that, as in `o.m(args)`,
-// the method is looked up before the arguments are evaluated. A user-class instance (see
-// __classInstance) keeps its methods in the WASM function table: a name its class
-// chain defines wins over what the object inherits from Object.prototype (`toString`),
-// and loses only to an own property. Otherwise the property is read exactly once (an
-// inherited getter runs once), and a non-callable result throws in `__jsMethodInvoke`;
-// only names in `__uiMethodMap`, on an instance or a primitive UI handle, keep the bridge
-// route, which `__classDispatch` ends with.
+function __isUiHandle(v) {
+  return typeof v === 'number' && (uiHandles.has(v) || uiStates.has(v));
+}
+
+const __uiMethodAdapters = Object.create(null);
+const __uiMethodFns = new WeakMap();
+function __uiMethodAdapter(name) {
+  let adapter = __uiMethodAdapters[name];
+  if (adapter) return adapter;
+  const uiFn = __perryUiDispatch[__uiMethodMap[name]];
+  if (!uiFn) return undefined;
+  adapter = function () {};
+  __uiMethodAdapters[name] = adapter;
+  __uiMethodFns.set(adapter, uiFn);
+  return adapter;
+}
+
+// Two-step method lookup shared by WASM (`method_get_ref` / `method_invoke_ref`) and async JS
+// bodies so the receiver is checked and the property is read once before arguments are
+// evaluated. User-class methods live on the class prototype (`__classProto`), so one
+// lookup handles own overrides, getters, Proxy traps and inherited class/host methods
+// without probing internal symbols. Only registered UI handles fall back to cached
+// `__uiMethodMap` adapters tracked in `__uiMethodFns`.
 function __jsMethodGet(obj, mname) {
   if (__holdsProperties(mname)) {
     if (obj === null || obj === undefined) __throwNullReceiver(obj, mname);
     mname = __memDispatch.to_property_key(mname);
   }
-  const tagged = obj && typeof obj === 'object' && __classOf(obj)
-    && !__hasOwn(obj, mname);
-  if (tagged && __classHasMethod(__classOf(obj), mname)) {
-    return { r: obj, m: mname, user: true };
-  }
   const f = obj[mname];
-  if ((tagged || typeof obj !== 'object') && typeof f !== 'function'
+  if (typeof f !== 'function' && !__isPerryClosure(f) && __isUiHandle(obj)
     && __hasOwn(__uiMethodMap, mname)) {
-    return { r: obj, m: mname, user: true };
+    const uiAdapter = __uiMethodAdapter(mname);
+    if (uiAdapter) return { r: obj, m: mname, f: uiAdapter };
   }
   return { r: obj, m: mname, f };
 }
@@ -7011,32 +7051,33 @@ const __arrayMethodCallbacks = new Map(Object.getOwnPropertyNames(Array.prototyp
   .map((name) => [Array.prototype[name], __arrayCallbackMethods.includes(name) ? 1 : 0]));
 
 function __jsMethodInvoke(ref, args) {
-  if (ref.user) {
+  const receiver = ref.r;
+  const name = ref.m;
+  const callee = ref.f;
+  const uiFn = __uiMethodFns.get(callee);
+  if (uiFn) {
     // As __invokeWasmCallback: a compiled method that threw under an enclosing WASM
-    // `try` leaves the exception pending; rethrow it here so the async body rejects.
-    const result = __classDispatch(ref.r, ref.m, args);
+    // `try` leaves the exception pending; rethrow so mem_call or an async body catches it.
+    const result = uiFn(receiver, ...args);
     __memDispatch.propagate_exception(true);
     return result;
   }
-  if (__isPerryClosure(ref.f)) {
-    const result = __callClosureMethod(ref.f, ref.r, args);
+  if (__isPerryClosure(callee)) {
+    const result = __callClosureMethod(callee, receiver, args);
     __memDispatch.propagate_exception(true);
     return result;
   }
-  if (typeof ref.f !== 'function') throw new TypeError(String(ref.m) + ' is not a function');
+  if (typeof callee !== 'function') {
+    throw new TypeError(String(name) + ' is not a function');
+  }
   // A compiled class method takes Perry values, as `reflect_apply` passes them.
-  if (__classMethodFns.has(ref.f)) return __reflectApply(ref.f, ref.r, args);
-  const callbacks = __arrayMethodCallbacks.get(ref.f) ?? args.length;
-  return __reflectApply(ref.f, ref.r, __hostArgs(ref.f, args, ref.r, callbacks));
-}
-
-// Own keys only: `mname in methods` would also find Object.prototype's names.
-function __classHasMethod(cls, mname) {
-  for (let c = cls; c; c = classParentTable[c] || null) {
-    const methods = classMethodTable[c];
-    if (methods && __hasOwn(methods, mname)) return true;
+  if (__classMethodFns.has(callee)) {
+    const result = __reflectApply(callee, receiver, args);
+    __memDispatch.propagate_exception(true);
+    return result;
   }
-  return false;
+  const callbacks = __arrayMethodCallbacks.get(callee) ?? args.length;
+  return __reflectApply(callee, receiver, __hostArgs(callee, args, receiver, callbacks));
 }
 
 function __classDispatch(objVal, mname, rawArgs) {
@@ -7044,7 +7085,7 @@ function __classDispatch(objVal, mname, rawArgs) {
   // for bridge names it does not know, where an absent method still yields undefined.
   if (objVal === null || objVal === undefined) __throwNullReceiver(objVal, mname);
   if (typeof objVal !== 'object' && typeof objVal !== 'function') {
-    const fn = Reflect.get(Object.getPrototypeOf(objVal), mname, objVal);
+    const fn = objVal[mname];
     if (typeof fn === 'function') return __callHostFunction(fn, rawArgs, objVal);
   } else if (Array.isArray(objVal) && !__classOf(objVal)) {
     // Array methods whose JS-native impls need a plain-JS callback (not a Perry closure
@@ -7060,8 +7101,8 @@ function __classDispatch(objVal, mname, rawArgs) {
     let cls = __classOf(objVal);
     while (cls) {
       const methods = classMethodTable[cls];
-      // Own keys only (see __classHasMethod): `in` finds Object.prototype's `toString`
-      // in a subclass's table and hands a host function to Table.get.
+      // Own keys only: `in` finds Object.prototype's `toString` in a subclass's
+      // table and hands a host function to Table.get.
       if (methods && __hasOwn(methods, mname)) {
         const fn = wasmInstance?.exports.__indirect_function_table?.get(methods[mname].funcIdx);
         if (fn) {
