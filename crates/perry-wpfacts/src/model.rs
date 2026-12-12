@@ -2765,6 +2765,10 @@ pub struct Model {
     /// (`prune_late_escaped`, R-ESCLATE): that prune's work list, which it
     /// empties.
     pub late_esc: Vec<Tok>,
+    /// The nodes whose set holds ⊤, a bit per node (`set_top_holder`): the
+    /// late-escape prune's node list. ⊤ enters a set only in `add_tokens_s`
+    /// and `adopt_delivery`, and no set loses it.
+    pub top_holders: Vec<u64>,
     /// K3 census only (`PERRY_K3_CENSUS`): the function tokens each node
     /// lost beside ⊤ (`escaped_beside_top`), so the census still finds a
     /// method's home field after ⊤ covered it there. `None` otherwise.
