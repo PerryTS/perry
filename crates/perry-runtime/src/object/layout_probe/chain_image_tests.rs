@@ -18,7 +18,15 @@ fn image_layouts() -> Vec<(&'static str, Option<&'static str>, *const ObjectHead
         ("OBJECT_PROTOTYPE", None, op),
         ("FUNCTION_PROTOTYPE", Some("OBJECT_PROTOTYPE"), fp),
         ("ARRAY_PROTOTYPE_NAMED", Some("OBJECT_PROTOTYPE"), named),
+        ("MAP_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("Map")),
+        ("SET_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("Set")),
     ]
+}
+
+/// The realm's prototype of lazy family `name`, born now.
+fn born_prototype(name: &str) -> *const ObjectHeader {
+    let identity = crate::object::BuiltinConstructorIdentity::for_name(name).expect("a builtin family");
+    crate::array::intrinsic_prototype_addr(identity) as *const ObjectHeader
 }
 
 fn on_a_fresh_thread(body: impl FnOnce() + Send + 'static) {
