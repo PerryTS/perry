@@ -336,9 +336,25 @@ pub(crate) fn temporal_locale_string_at(
 
     // A `Date`'s component fields take the locale's CLDR patterns, as in
     // `Intl.DateTimeFormat`, whose ToDateTimeOptions defaults each field of
-    // the method's class to `numeric`.
+    // the method's class to `numeric`. A `Temporal.Instant` asked only for an
+    // era takes the same defaults (date and time), so it formats as the Date
+    // of the same instant does (test262 intl402/Temporal/Instant/prototype/
+    // toLocaleString/era.js).
     #[cfg(feature = "intl-datetime")]
-    if instant.is_some()
+    let era_only_instant = matches!(ctx, TemporalLocaleCtx::Instant)
+        && era_opt.is_some()
+        && [
+            &year_opt,
+            &month_opt,
+            &day_opt,
+            &hour_opt,
+            &minute_opt,
+            &second_opt,
+        ]
+        .iter()
+        .all(|v| v.is_none());
+    #[cfg(feature = "intl-datetime")]
+    if (instant.is_some() || era_only_instant)
         && !has_style
         && weekday_opt.is_none()
         && day_period_opt.is_none()

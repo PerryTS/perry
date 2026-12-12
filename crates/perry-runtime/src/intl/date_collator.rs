@@ -411,8 +411,9 @@ fn fallback_parts_with_dtf_obj(
                     }
                     v
                 };
+                // An Instant takes a Date's `any`/`all` defaults: date and time.
                 match temporal_kind {
-                    Some(PlainDateTime) => {
+                    Some(PlainDateTime | Instant) => {
                         let (h, ampm) = ampm_for(hour);
                         return append_era(
                             vec![
@@ -1387,6 +1388,14 @@ fn fallback_format_with_dtf_obj(
             // Also treat DTFs that only have supplementary options (era, timeZoneName)
             // — no primary date/time fields — as needing Temporal-type-driven defaults.
             let no_primary = dtf_primary_mask(obj) == 0;
+            // An Instant takes a Date's `any`/`all` defaults, date and time:
+            // the same parts `formatToParts` builds, era included.
+            if (is_default || no_primary) && temporal_kind == Some(Instant) {
+                return fallback_parts_with_dtf_obj(obj, ms, temporal_kind)
+                    .into_iter()
+                    .map(|(_, value)| value)
+                    .collect();
+            }
             let (year_opt, month_opt, day_opt, hour_opt, minute_opt, second_opt) =
                 if is_default || no_primary {
                     match temporal_kind {

@@ -186,3 +186,62 @@ fn date_to_locale_string_uses_the_locale_pattern() {
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// test262 intl402/Temporal/Instant/prototype/toLocaleString/era.js and
+/// intl402/DateTimeFormat/prototype/format/temporal-objects-format-with-era.js:
+/// an Instant formatted with only an `era` (or no option at all) takes a
+/// Date's `any`/`all` defaults, date and time, as the Date of the same instant
+/// does. (Node 26.12.1 prints the era alone for the Instant; its Date prints
+/// `1/1/1970 A, 12:00:00 AM`.)
+#[test]
+fn an_era_only_instant_formats_as_the_date_of_the_same_instant() {
+    let date = date_to_locale(
+        "toLocaleString",
+        "en",
+        r#"{"era":"narrow","timeZone":"UTC"}"#,
+        0.0,
+    );
+    assert_eq!(date, "1/1/1970 A, 12:00:00 AM");
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let locales = scope.root_nanbox_f64(string_value("en"));
+    let text = r#"{"era":"narrow","timeZone":"UTC"}"#;
+    let options = scope.root_nanbox_f64({
+        let ptr = js_string_from_bytes(text.as_ptr(), text.len() as u32);
+        f64::from_bits(unsafe { crate::json::js_json_parse(ptr) }.bits())
+    });
+    let instant = value_to_string(super::temporal::temporal_locale_string(
+        0.0,
+        locales.get_nanbox_f64(),
+        options.get_nanbox_f64(),
+        TemporalLocaleCtx::Instant,
+    ));
+    assert_eq!(instant, date, "Temporal.Instant.prototype.toLocaleString");
+    let global = crate::object::js_get_global_this();
+    let ctor = unsafe {
+        let intl = crate::value::js_get_property(global, "Intl".as_ptr() as i64, 4);
+        crate::value::js_get_property(intl, "DateTimeFormat".as_ptr() as i64, 14)
+    };
+    let ctor = JSValue::from_bits(ctor.to_bits()).as_pointer::<ClosureHeader>();
+    let dtf = scope.root_nanbox_f64(make_instance(
+        ctor,
+        KIND_DATE_TIME,
+        locales.get_nanbox_f64(),
+        options.get_nanbox_f64(),
+    ));
+    let obj = crate::intl::number_format::intl_object_from_value(
+        dtf.get_nanbox_f64(),
+        "format",
+        KIND_DATE_TIME,
+    );
+    let kind = Some(crate::temporal::TemporalKind::Instant);
+    assert_eq!(
+        format_ms_with_dtf_obj(obj, 0.0, kind),
+        date,
+        "format(Instant)"
+    );
+    let parts: String = format_parts_with_dtf_obj(obj, 0.0, kind)
+        .into_iter()
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(parts, date, "formatToParts(Instant)");
+}
