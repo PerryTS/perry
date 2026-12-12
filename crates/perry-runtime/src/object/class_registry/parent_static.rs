@@ -120,6 +120,71 @@ pub extern "C" fn js_register_class_parent_dynamic(class_id: u32, parent_value: 
     class_decl_prototype_value(class_id);
 }
 
+/// ClassDefinitionEvaluation of `class C extends N` (N a global name the
+/// realm declares as a data property holding the builtin constructor %N%),
+/// at a definition codegen evaluates once, before the program reads `N`:
+/// 1 when this thread's realm global does not exist yet, so the definition
+/// is done without reading it; 0 otherwise, and the caller evaluates `N`
+/// and calls [`js_register_class_parent_dynamic`].
+///
+/// Exact (R-HERITAGE-UNBORN): every write to the global object (`N = v`,
+/// `globalThis.N = v`, a define, a delete) takes the realm global from its
+/// full entry, which births it. With no realm global, nothing has written
+/// the binding, so GetValue(N) is %N% (ECMA-262 9.1.1.4.6 on the realm's
+/// own data property), IsConstructor(%N%) holds (15.7.14 step 8.e), and
+/// Get(%N%, "prototype") is %N.prototype%, a non-writable non-configurable
+/// property of every builtin constructor: no getter runs, nothing is
+/// observable. What the definition records is the static edge to N's
+/// reserved class id; %N% (the constructor's [[Prototype]],
+/// `class_value::reserved_parent_constructor_value`) and %N.prototype%
+/// (the prototype's [[Prototype]], `static_parent_prototype_bits`) are
+/// resolved from that edge when first used, so the realm is born only if
+/// the program uses them. A realm that exists (the program may have
+/// written `N`) answers 0: the ordinary read observes the write.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_class_heritage_unborn_global(
+    class_id: u32,
+    name_ptr: *const u8,
+    name_len: u32,
+) -> i32 {
+    #[cfg(feature = "native-host-objects")]
+    if crate::object::host_global::current().is_some() {
+        return 0;
+    }
+    if class_id == 0 || name_ptr.is_null() || crate::object::global_this_is_materialized() {
+        return 0;
+    }
+    // SAFETY: codegen passes a pooled UTF-8 name of `name_len` bytes.
+    let bytes = unsafe { std::slice::from_raw_parts(name_ptr, name_len as usize) };
+    let Ok(name) = std::str::from_utf8(bytes) else {
+        return 0;
+    };
+    // The global's initial value must be the family's constructor
+    // (`builtin_constructor_value`): `Buffer` is the native module's.
+    let Some(identity) = crate::object::BuiltinConstructorIdentity::for_name(name) else {
+        return 0;
+    };
+    let name = identity.name();
+    if name == "Buffer"
+        || stashed_dynamic_parent_value(class_id).is_some()
+        || super::super::class_value::class_value_is_minted(class_id)
+    {
+        return 0;
+    }
+    // What `register_class_parent_dynamic` records for a parent value that
+    // `identify_global_builtin_constructor` names, without the value.
+    let parent_cid = super::super::instanceof::global_builtin_constructor_class_id(name);
+    if parent_cid != 0 && parent_cid != class_id {
+        register_class(class_id, parent_cid);
+    }
+    match name {
+        "Request" => super::super::register_fetch_parent_kind(class_id, 1),
+        "Response" => super::super::register_fetch_parent_kind(class_id, 2),
+        _ => super::super::data_view_registry::register_builtin_view_parent(class_id, name),
+    }
+    1
+}
+
 pub(crate) fn register_class_parent_dynamic(
     class_id: u32,
     parent_value: f64,

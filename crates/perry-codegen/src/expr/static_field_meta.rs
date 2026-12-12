@@ -283,6 +283,38 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             class_name,
             parent_expr,
         } => {
+            // R-HERITAGE-UNBORN: `class C extends Error` names a builtin
+            // global; while the thread has no realm global the definition
+            // needs no read of it (`js_class_heritage_unborn_global`), and
+            // the read below, which births the realm's global, runs only
+            // when the runtime declines.
+            let unborn = heritage_unborn_global(ctx, class_name, parent_expr);
+            let join = if let Some((class_id, name)) = unborn {
+                let idx = ctx.strings.intern(name);
+                let entry = ctx.strings.entry(idx);
+                let bytes_ref = format!("@{}", entry.bytes_global);
+                let len_str = entry.byte_len.to_string();
+                let done = ctx.block().call(
+                    crate::types::I32,
+                    "js_class_heritage_unborn_global",
+                    &[
+                        (crate::types::I32, &class_id.to_string()),
+                        (crate::types::PTR, &bytes_ref),
+                        (crate::types::I32, &len_str),
+                    ],
+                );
+                let read_idx = ctx.new_block("heritage.read");
+                let join_idx = ctx.new_block("heritage.done");
+                let read_l = ctx.block_label(read_idx);
+                let join_l = ctx.block_label(join_idx);
+                let blk = ctx.block();
+                let declined = blk.icmp_eq(crate::types::I32, &done, "0");
+                blk.cond_br(&declined, &read_l, &join_l);
+                ctx.current_block = read_idx;
+                Some(join_idx)
+            } else {
+                None
+            };
             let val = lower_expr(ctx, parent_expr)?;
             if let Some(&class_id) = ctx.class_ids.get(class_name) {
                 if class_id != 0 {
@@ -292,6 +324,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         &[(crate::types::I32, &cid_str), (DOUBLE, &val)],
                     );
                 }
+            }
+            if let Some(join_idx) = join {
+                let join_l = ctx.block_label(join_idx);
+                ctx.block().br(&join_l);
+                ctx.current_block = join_idx;
             }
             // Yield undefined — this expression is always wrapped in
             // `Stmt::Expr` for its side effect; the return value isn't
@@ -1575,3 +1612,40 @@ pub(crate) fn lower_computed_member_registration(
         }
     }
 }
+
+/// The class id and global name of a heritage `class C extends N` that
+/// `js_class_heritage_unborn_global` may define without reading `N`: `N` a
+/// bare global reference (`PropertyGet { GlobalGet, N }`, arm_ident.rs) to a
+/// data global the realm declares (`perry_abi::realm_data_global`), and `C`
+/// a top-level class declaration, whose definition runs once (a nested
+/// class or a class expression is evaluated again, and a later evaluation's
+/// heritage is recorded against the first one's). Not under a native host,
+/// whose global is the host's.
+fn heritage_unborn_global<'e>(
+    ctx: &FnCtx<'_>,
+    class_name: &str,
+    parent_expr: &'e Expr,
+) -> Option<(u32, &'e str)> {
+    if cfg!(feature = "native-frontend-host") {
+        return None;
+    }
+    let Expr::PropertyGet {
+        object, property, ..
+    } = parent_expr
+    else {
+        return None;
+    };
+    if !matches!(object.as_ref(), Expr::GlobalGet(_))
+        || perry_abi::realm_data_global(property).is_none()
+        || !crate::expr::is_global_this_builtin_name(property)
+    {
+        return None;
+    }
+    let class = ctx.classes.get(class_name)?;
+    if class.is_nested || class.decl_stmt.is_none() {
+        return None;
+    }
+    let class_id = *ctx.class_ids.get(class_name)?;
+    (class_id != 0).then_some((class_id, property.as_str()))
+}
+

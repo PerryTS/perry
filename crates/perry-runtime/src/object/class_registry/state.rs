@@ -1471,6 +1471,31 @@ fn class_parent_prototype_bits(value: f64) -> Option<u64> {
     (unsafe { crate::symbol::js_is_symbol(value) } == 0).then_some(bits)
 }
 
+/// A global builtin family's reserved parent id (`class C extends Error`,
+/// `extends Map`) whose definition recorded no parent value
+/// (R-HERITAGE-UNBORN, `js_class_heritage_unborn_global`): the family's
+/// intrinsic prototype, the non-writable non-configurable `prototype` of its
+/// constructor, so the edge is what Get(%N%, "prototype") answered.
+fn reserved_global_builtin_parent_prototype_bits(parent_id: u32) -> Option<u64> {
+    let name = reserved_global_builtin_parent_name(parent_id)?;
+    class_parent_prototype_bits(super::super::builtin_prototype_value(name))
+}
+
+/// The global builtin constructor family whose reserved class id is
+/// `parent_id` (its prototype class or its instances' class), by name.
+pub(crate) fn reserved_global_builtin_parent_name(parent_id: u32) -> Option<&'static str> {
+    use super::super::global_this_tables::{
+        BuiltinInstanceIdentity, GLOBAL_THIS_BUILTIN_CONSTRUCTORS,
+    };
+    GLOBAL_THIS_BUILTIN_CONSTRUCTORS
+        .iter()
+        .find(|declaration| {
+            declaration.prototype_class == Some(parent_id)
+                || matches!(declaration.instance_identity, Some(BuiltinInstanceIdentity::Class(id)) if id == parent_id)
+        })
+        .map(|declaration| declaration.name)
+}
+
 /// #10599: resolve the real `.prototype` object for a RESERVED native-builtin
 /// parent class id -- one `builtin_parent_reserved_class_id` (perry-codegen)
 /// wires as a class-registry parent edge for a native base that has no
@@ -1835,6 +1860,7 @@ pub(crate) fn static_parent_prototype_bits(class_id: u32) -> Option<u64> {
             // `[[Prototype]]` on `Object.prototype` instead of
             // `EventEmitter.prototype`.
             reserved_native_parent_prototype_bits(parent_id)
+                .or_else(|| reserved_global_builtin_parent_prototype_bits(parent_id))
         });
     parent_proto.or_else(|| creation_realm_object_prototype_bits(class_realm_owner(class_id)))
 }
