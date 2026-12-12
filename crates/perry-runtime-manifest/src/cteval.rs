@@ -93,10 +93,14 @@ fn skip_attributes(s: &str) -> &str {
 /// attributes, comments and the qualifiers of an `extern "C"` fn between.
 fn entry_below(after: &str) -> Result<&str, String> {
     let mut s = skip_attributes(after);
+    let attributes = &after[..after.len() - s.len()];
     if let Some(rest) = s.strip_prefix("pub") {
         s = rest.trim_start();
         if s.starts_with('(') {
-            s = s.split_once(')').map(|(_, r)| r.trim_start()).ok_or("unclosed pub(..)")?;
+            s = s
+                .split_once(')')
+                .map(|(_, r)| r.trim_start())
+                .ok_or("unclosed pub(..)")?;
         }
     }
     if let Some(rest) = s.strip_prefix("unsafe ") {
@@ -104,8 +108,15 @@ fn entry_below(after: &str) -> Result<&str, String> {
     }
     // Runtime data compiled code reads directly (a `no_mangle` static).
     if let Some(rest) = s.strip_prefix("static ") {
+        // Only an exported symbol is one compiled code can name.
+        if !attributes.contains("no_mangle") {
+            return Err("a declared static must be #[no_mangle]".into());
+        }
         let rest = rest.trim_start();
-        let end = rest.bytes().position(|b| !is_ident(b)).unwrap_or(rest.len());
+        let end = rest
+            .bytes()
+            .position(|b| !is_ident(b))
+            .unwrap_or(rest.len());
         if end == 0 {
             return Err("static without a name".into());
         }
@@ -116,7 +127,9 @@ fn entry_below(after: &str) -> Result<&str, String> {
         .or_else(|| s.strip_prefix("extern \"C-unwind\" "))
         .ok_or("the declaration must sit directly above an extern \"C\" fn or a static")?
         .trim_start();
-    let s = s.strip_prefix("fn ").ok_or("the declaration must sit directly above an extern \"C\" fn or a static")?;
+    let s = s
+        .strip_prefix("fn ")
+        .ok_or("the declaration must sit directly above an extern \"C\" fn or a static")?;
     let end = s.bytes().position(|b| !is_ident(b)).unwrap_or(s.len());
     if end == 0 {
         return Err("extern \"C\" fn without a name".into());
@@ -150,7 +163,8 @@ pub fn parse(source: &str, path: &str) -> Result<Vec<Declaration>, String> {
             Some((c, names)) => (c.trim(), Some(names)),
             None => (body.trim(), None),
         };
-        let class = Class::parse(class).ok_or_else(|| err("class must be pure, static or dispatch"))?;
+        let class =
+            Class::parse(class).ok_or_else(|| err("class must be pure, static or dispatch"))?;
         let mut push = |symbol: &str| {
             out.push(Declaration {
                 symbol: symbol.to_owned(),
@@ -162,7 +176,11 @@ pub fn parse(source: &str, path: &str) -> Result<Vec<Declaration>, String> {
         match names {
             None => push(entry_below(&source[close + 2..]).map_err(|w| err(&w))?),
             Some(names) => {
-                let names: Vec<&str> = names.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
+                let names: Vec<&str> = names
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())
+                    .collect();
                 if names.is_empty() {
                     return Err(err("a list declaration names at least one entry"));
                 }
@@ -172,16 +190,24 @@ pub fn parse(source: &str, path: &str) -> Result<Vec<Declaration>, String> {
                     // runner's dispatch gate admits that native by value.
                     if name.contains('.') {
                         if class != Class::Pure {
-                            return Err(err(&format!("the builtin `{name}` can only be declared pure")));
+                            return Err(err(&format!(
+                                "the builtin `{name}` can only be declared pure"
+                            )));
                         }
                         if !name.bytes().all(|b| is_ident(b) || b == b'.' || b == b'%') {
                             return Err(err(&format!("`{name}` is not a realm path")));
                         }
-                        let declared = [format!("realm({name},"), format!("realm({name})"), format!("realm(\"{name}\"")]
-                            .iter()
-                            .any(|attr| source.contains(attr.as_str()));
+                        let declared = [
+                            format!("realm({name},"),
+                            format!("realm({name})"),
+                            format!("realm(\"{name}\""),
+                        ]
+                        .iter()
+                        .any(|attr| source.contains(attr.as_str()));
                         if !declared {
-                            return Err(err(&format!("no `#[realm({name})]` builtin in this file")));
+                            return Err(err(&format!(
+                                "no `#[realm({name})]` builtin in this file"
+                            )));
                         }
                         push(name);
                         continue;
@@ -236,7 +262,11 @@ pub fn read(runtime_src: &Path) -> Result<Vec<Declaration>, String> {
         if !source.contains(MARK) {
             continue;
         }
-        let rel = f.strip_prefix(runtime_src).unwrap_or(&f).to_string_lossy().replace('\\', "/");
+        let rel = f
+            .strip_prefix(runtime_src)
+            .unwrap_or(&f)
+            .to_string_lossy()
+            .replace('\\', "/");
         all.extend(parse(&source, &rel)?);
     }
     all.sort_by(|a, b| a.symbol.cmp(&b.symbol));
@@ -283,22 +313,36 @@ mod tests {
         let src = "crate::cteval!(pure);\n/// doc\n#[unsafe(no_mangle)]\n#[cfg(any(\n a,\n b\n))]\npub unsafe extern \"C-unwind\" fn js_a(x: f64) {}\n";
         let d = parse(src, "a.rs").unwrap();
         assert_eq!(d.len(), 1);
-        assert_eq!((d[0].symbol.as_str(), d[0].class, d[0].line), ("js_a", Class::Pure, 1));
+        assert_eq!(
+            (d[0].symbol.as_str(), d[0].class, d[0].line),
+            ("js_a", Class::Pure, 1)
+        );
     }
 
     #[test]
     fn a_declaration_above_anything_else_fails() {
         assert!(parse("crate::cteval!(pure);\nfn helper() {}\n", "a.rs").is_err());
         assert!(parse("crate::cteval!(pure);\nstatic X: u8 = 0;\n", "a.rs").is_err());
-        assert!(parse("crate::cteval!(sometimes);\npub extern \"C\" fn js_a() {}\n", "a.rs").is_err());
+        assert!(parse(
+            "crate::cteval!(sometimes);\npub extern \"C\" fn js_a() {}\n",
+            "a.rs"
+        )
+        .is_err());
     }
 
     #[test]
     fn a_list_names_entries_generated_in_the_file() {
         let src = "crate::cteval!(dispatch: js_b, js_c);\nentries! { js_b = 1, js_c = 2 }\n";
         let d = parse(src, "a.rs").unwrap();
-        assert_eq!(d.iter().map(|d| d.symbol.as_str()).collect::<Vec<_>>(), ["js_b", "js_c"]);
-        assert!(parse("crate::cteval!(pure: js_missing);\nentries! { js_b = 1 }\n", "a.rs").is_err());
+        assert_eq!(
+            d.iter().map(|d| d.symbol.as_str()).collect::<Vec<_>>(),
+            ["js_b", "js_c"]
+        );
+        assert!(parse(
+            "crate::cteval!(pure: js_missing);\nentries! { js_b = 1 }\n",
+            "a.rs"
+        )
+        .is_err());
     }
 
     /// A `dispatch` entry is allowed only because the runner link wraps it:
@@ -307,7 +351,11 @@ mod tests {
     fn every_dispatch_entry_has_its_gate() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../perry-runtime/src");
         let gate = std::fs::read_to_string(src.join("cteval_gate.rs")).unwrap();
-        for d in read(&src).unwrap().iter().filter(|d| d.class == Class::Dispatch) {
+        for d in read(&src)
+            .unwrap()
+            .iter()
+            .filter(|d| d.class == Class::Dispatch)
+        {
             assert!(
                 gate.contains(&format!("/ __wrap_{} /", d.symbol)),
                 "{} ({}:{}) is dispatch with no gate in cteval_gate.rs",
@@ -343,7 +391,11 @@ mod tests {
     fn the_runtime_declarations_parse() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../perry-runtime/src");
         let d = read(&src).unwrap();
-        assert!(d.iter().any(|d| d.symbol == "js_set_add" && d.class == Class::Pure), "{d:?}");
+        assert!(
+            d.iter()
+                .any(|d| d.symbol == "js_set_add" && d.class == Class::Pure),
+            "{d:?}"
+        );
         assert!(d.iter().any(|d| d.symbol == "js_closure_call1"));
         assert!(!d.iter().any(|d| d.symbol == "js_date_now"));
     }

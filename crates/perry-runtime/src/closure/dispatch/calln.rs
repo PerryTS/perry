@@ -174,7 +174,9 @@ macro_rules! closure_call_entry {
 // crate does not enable that — it makes rustc wrap the call in an
 // abort-on-unwind landing pad, which is exactly the RFC-2945 guard a JS throw
 // trips. A plain body's call leaves no entry frame at all.
-crate::cteval!(pure: js_closure_call0, js_closure_call1, js_closure_call3);
+// A call of a function VALUE: the value may be a native that a declared-pure
+// read handed back, so the runner gates the callee itself (`cteval_gate.rs`).
+crate::cteval!(dispatch: js_closure_call0, js_closure_call1, js_closure_call3);
 closure_call_dispatch!(dispatch_call0, 0;);
 closure_call_entry!(
     unwind

@@ -22,7 +22,6 @@ use std::sync::atomic::Ordering;
 
 use crate::value::{POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK};
 
-
 /// Info addresses of the builtins declared pure, sorted.
 static DECLARED: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 
@@ -65,10 +64,17 @@ fn admitted(v: f64) -> Result<(), String> {
         return Ok(());
     }
     let addr = info as *const _ as usize;
-    if DECLARED.lock().unwrap_or_else(|e| e.into_inner()).binary_search(&addr).is_ok() {
+    if DECLARED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .binary_search(&addr)
+        .is_ok()
+    {
         return Ok(());
     }
-    Err(format!("a native function (info {addr:#x}) not declared pure"))
+    Err(format!(
+        "a native function (info {addr:#x}) not declared pure"
+    ))
 }
 
 /// Ends the running init: records why (the first trip wins) and throws, so
@@ -78,7 +84,9 @@ fn admitted(v: f64) -> Result<(), String> {
 fn trip(entry: &str, why: String) -> ! {
     let msg = format!("{entry}: {why}");
     {
-        let mut t = super::cteval::TRIP.lock().unwrap_or_else(|e| e.into_inner());
+        let mut t = super::cteval::TRIP
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if t.is_none() {
             *t = Some(msg.clone());
         }
@@ -97,7 +105,10 @@ fn on() -> bool {
 /// it must be [`admitted`].
 unsafe fn check_name(entry: &str, recv: f64, name: &[u8]) {
     if unsafe { crate::object::method_call::lookup_is_observable(recv, name) } {
-        trip(entry, format!("reading `{}` can run code", String::from_utf8_lossy(name)));
+        trip(
+            entry,
+            format!("reading `{}` can run code", String::from_utf8_lossy(name)),
+        );
     }
     let v = unsafe { crate::object::method_call::spec_get_value(recv, name) };
     if let Err(why) = admitted(v) {
@@ -112,7 +123,9 @@ unsafe fn check_key(entry: &str, recv: f64, key_bits: u64) {
     }
     let key = (key_bits & POINTER_MASK) as *const crate::StringHeader;
     // SAFETY: a live interned key atom.
-    let name = unsafe { std::slice::from_raw_parts(crate::string::string_data(key), (*key).byte_len as usize) };
+    let name = unsafe {
+        std::slice::from_raw_parts(crate::string::string_data(key), (*key).byte_len as usize)
+    };
     unsafe { check_name(entry, recv, name) }
 }
 
@@ -311,3 +324,32 @@ gate!("C" fn perry_array_read_cold_shared / __wrap_perry_array_read_cold_shared 
         return v;
     }
 });
+
+/// A call of a function value: the callee itself must be [`admitted`]. A
+/// read declared pure may hand back any function value (a native included);
+/// the call is where it would run, so the call is gated, whatever produced
+/// the value.
+fn check_callee(entry: &str, closure: *const crate::closure::ClosureHeader) {
+    if closure.is_null() {
+        trip(entry, "a call of no function value".to_owned());
+    }
+    let v = f64::from_bits(POINTER_TAG | (closure as u64 & POINTER_MASK));
+    if let Err(why) = admitted(v) {
+        trip(entry, format!("call of {why}"));
+    }
+}
+
+macro_rules! value_call {
+    ($entry:ident / $wrap:ident / $real:ident ($($x:ident),*)) => {
+        gate!("C" fn $entry / $wrap / $real (closure: *const crate::closure::ClosureHeader, this: crate::closure::JsThis $(, $x: f64)*) -> f64, call {
+            if on() {
+                // Reads the callee's info only: nothing allocates before the call.
+                check_callee(stringify!($entry), closure);
+            }
+        });
+    };
+}
+
+value_call!(js_closure_call0 / __wrap_js_closure_call0 / __real_js_closure_call0());
+value_call!(js_closure_call1 / __wrap_js_closure_call1 / __real_js_closure_call1(a0));
+value_call!(js_closure_call3 / __wrap_js_closure_call3 / __real_js_closure_call3(a0, a1, a2));

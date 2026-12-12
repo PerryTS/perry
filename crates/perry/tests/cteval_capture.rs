@@ -28,8 +28,15 @@ fn compile(dir: &Path, files: &[(&str, &str)]) -> (String, String, String) {
     let tsv = std::fs::read_to_string(dir.join("main_bin.cteval.tsv")).expect("verdicts");
     let txt = std::fs::read_to_string(dir.join("main_bin.cteval.txt")).unwrap_or_default();
     // Without PERRY_CTEVAL_OUT the runner stays out of the way.
-    let run = Command::new(&exe).current_dir(dir).output().expect("run binary");
-    assert!(run.status.success(), "binary failed: {}", String::from_utf8_lossy(&run.stderr));
+    let run = Command::new(&exe)
+        .current_dir(dir)
+        .output()
+        .expect("run binary");
+    assert!(
+        run.status.success(),
+        "binary failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
     (tsv, txt, String::from_utf8_lossy(&run.stdout).into_owned())
 }
 
@@ -73,13 +80,25 @@ console.log(WIDTHS[3], NAMES.has("beta"), (GRID[1][1] as number[])[1], TOTAL);
     let roots: Vec<&str> = txt.lines().filter(|l| l.starts_with("root\t")).collect();
     assert_eq!(roots.len(), 4, "{txt}");
     assert!(roots.iter().any(|r| r.ends_with("\tnumber 7")), "{txt}");
-    assert_eq!(roots.iter().filter(|r| r.contains("\tcell ")).count(), 3, "{txt}");
+    assert_eq!(
+        roots.iter().filter(|r| r.contains("\tcell ")).count(),
+        3,
+        "{txt}"
+    );
     let module = txt
         .lines()
         .find(|l| l.starts_with("module\t") && l.contains("table_ts"))
         .unwrap_or_else(|| panic!("{txt}"));
     // Typed array + its buffer, a Set + its storage, four arrays at least.
-    let cells: usize = module.split("\tcells ").nth(1).unwrap().split('\t').next().unwrap().parse().unwrap();
+    let cells: usize = module
+        .split("\tcells ")
+        .nth(1)
+        .unwrap()
+        .split('\t')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
     assert!(cells >= 7, "{module}");
     eprintln!("{txt}");
 }
@@ -94,8 +113,14 @@ fn an_impure_init_or_import_is_not_a_candidate() {
             ("seed.ts", "export const SEED = Math.random();\n"),
             ("clock.ts", "export const T0 = Date.now();\n"),
             ("env.ts", "export const HOME = process.env.HOME;\n"),
-            ("user.ts", "import { SEED } from \"./seed\";\nexport const S2 = [SEED, 2];\n"),
-            ("shape.ts", "export class Point { x = 1; }\nexport const ORIGIN = 3;\n"),
+            (
+                "user.ts",
+                "import { SEED } from \"./seed\";\nexport const S2 = [SEED, 2];\n",
+            ),
+            (
+                "shape.ts",
+                "export class Point { x = 1; }\nexport const ORIGIN = 3;\n",
+            ),
             (
                 "main.ts",
                 r#"import { WIDTHS } from "./table";
@@ -113,7 +138,11 @@ console.log(WIDTHS[3], typeof T0, typeof HOME, S2.length, new Point().x + ORIGIN
         let v = verdict(&tsv, m);
         assert!(v[1] == "no" && v[2].starts_with("trip:"), "{m}: {tsv}");
     }
-    assert_eq!(verdict(&tsv, "user_ts")[2], "dep:".to_owned() + verdict(&tsv, "seed_ts")[0], "{tsv}");
+    assert_eq!(
+        verdict(&tsv, "user_ts")[2],
+        "dep:".to_owned() + verdict(&tsv, "seed_ts")[0],
+        "{tsv}"
+    );
     assert_eq!(verdict(&tsv, "shape_ts")[2], "class", "{tsv}");
 }
 
@@ -146,8 +175,39 @@ fn a_by_value_call_of_an_undeclared_native_trips_its_module() {
     assert_eq!(verdict(&tsv, "sorts_ts")[1], "yes", "{tsv}");
     assert_eq!(verdict(&tsv, "pushes_ts")[1], "yes", "{tsv}");
     let sorts = image_status(dir.path(), "sorts_ts");
-    assert!(sorts.starts_with("not-imaged") && sorts.contains("trip:") && sorts.contains("sort"), "{sorts}");
+    assert!(
+        sorts.starts_with("not-imaged") && sorts.contains("trip:") && sorts.contains("sort"),
+        "{sorts}"
+    );
     assert_eq!(image_status(dir.path(), "pushes_ts"), "imaged");
+}
+
+/// A function value from a read that is not a dispatch: `o.toString` hands
+/// back `Object.prototype.toString` with no gate on the way, and the init
+/// calls it through a typed parameter (`js_closure_call1`). The
+/// call of the value is gated (`js_closure_call*` are dispatch entries), so
+/// an undeclared native trips its module whatever produced the value.
+/// Sabotage twin: `PERRY_CTEVAL_NO_GATE=1` links the runner without the gate,
+/// the `calls` module is imaged, and this test fails.
+#[test]
+fn a_call_of_an_undeclared_native_value_trips_its_module() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (tsv, _txt, stdout) = compile(
+        dir.path(),
+        &[
+            ("calls.ts", "function apply(g: (x: number) => string, v: number): string { return g(v); }\nconst o: any = { a: 1 };\nexport const S: string = apply(o.toString, 1);\n"),
+            ("main.ts", "import { S } from \"./calls\";\nconsole.log(S);\n"),
+        ],
+    );
+    assert_eq!(stdout, "[object Undefined]\n");
+    assert_eq!(verdict(&tsv, "calls_ts")[1], "yes", "{tsv}");
+    let calls = image_status(dir.path(), "calls_ts");
+    assert!(
+        calls.starts_with("not-imaged")
+            && calls.contains("trip:")
+            && calls.contains("js_closure_call"),
+        "{calls}"
+    );
 }
 
 /// A candidate init that throws marks only its own module: the capture goes
@@ -168,7 +228,10 @@ fn a_throwing_init_trips_only_its_module() {
     );
     assert_eq!(stdout, "7\ncaught 7\n");
     let bad = image_status(dir.path(), "bad_ts");
-    assert!(bad.starts_with("not-imaged") && bad.contains("trip:throw"), "{bad}");
+    assert!(
+        bad.starts_with("not-imaged") && bad.contains("trip:throw"),
+        "{bad}"
+    );
     assert_eq!(image_status(dir.path(), "table_ts"), "imaged");
 }
 
@@ -200,7 +263,10 @@ fn assert_off(main: &str, why: &str) {
         stderr.contains(&format!("[cteval] off: {why}")),
         "expected CTEVAL off ({why})\n{stderr}"
     );
-    assert!(!dir.path().join("main_bin.cteval.tsv").exists(), "no verdicts when off");
+    assert!(
+        !dir.path().join("main_bin.cteval.tsv").exists(),
+        "no verdicts when off"
+    );
 }
 
 /// The builtin's name built at run time. String concatenation is not enough:
@@ -307,7 +373,9 @@ fn the_function_constructor_by_value_turns_cteval_off() {
 #[test]
 fn import_meta_held_as_a_value_turns_cteval_off() {
     assert_off(
-        &format!("{HEAD}{NAME}const m: any = import.meta;\nconsole.log(WIDTHS[3], typeof m.url);\n"),
+        &format!(
+            "{HEAD}{NAME}const m: any = import.meta;\nconsole.log(WIDTHS[3], typeof m.url);\n"
+        ),
         BY_NAME,
     );
 }
