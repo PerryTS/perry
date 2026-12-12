@@ -30,19 +30,58 @@ pub(super) struct Session {
     _scope: cteval::Scope,
 }
 
+/// What the program may do that starts another agent. The image's program
+/// cells are the primary agent's module values (perry-runtime
+/// `value::addr_class::program_image`): another agent must evaluate its
+/// modules itself and never reach them, so CTEVAL images only a program that
+/// starts no agent. The answer is conservative: a path no literal names
+/// counts as "may".
+pub(super) struct AgentReach {
+    /// `new Worker`, a worker URL entry or any literal naming worker_threads.
+    pub(super) worker: bool,
+    /// `perry/thread` spawn / parallelMap / parallelFilter.
+    pub(super) thread_agents: bool,
+    /// The program may resolve a builtin module by a run-time name, so it may
+    /// reach worker_threads without naming it: a computed `import()` or
+    /// `require()`, `process.getBuiltinModule`, the process or global object
+    /// or the `node:module` loader held as a value (a ⊤ callee can be any of
+    /// them), dynamic code, an addon that reaches the world
+    /// (`dynamic_imports::may_register_loader_hooks`).
+    pub(super) builtins_by_runtime_name: bool,
+}
+
+impl AgentReach {
+    /// Why CTEVAL must stay off, if it must.
+    pub(super) fn off_reason(&self) -> Option<&'static str> {
+        [
+            (self.worker, "the program has a Worker"),
+            (self.thread_agents, "the program starts perry/thread agents"),
+            (
+                self.builtins_by_runtime_name,
+                "the program may resolve a builtin module by a run-time name (it may reach a Worker)",
+            ),
+        ]
+        .into_iter()
+        .find_map(|(on, why)| on.then_some(why))
+    }
+}
+
 pub(super) fn start(
     ctx: &CompilationContext,
     target: Option<&str>,
-    program_has_worker: bool,
+    agents: AgentReach,
     output_is_executable: bool,
 ) -> Result<Option<Session>> {
     if !cteval::enabled() {
         return Ok(None);
     }
+    if let Some(why) = agents.off_reason() {
+        eprintln!("[cteval] off: {why}");
+        return Ok(None);
+    }
     let tla = ctx.native_modules.values().any(|m| m.has_top_level_await);
     let host = cfg!(all(target_os = "linux", target_arch = "x86_64"));
     let off = [
-        (program_has_worker, "the program has a Worker"),
         (tla, "the program has top-level await"),
         (target.is_some(), "a --target build"),
         (!host, "the host is not Linux x86_64"),

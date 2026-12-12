@@ -760,7 +760,11 @@ pub fn run_with_parse_cache(
     let cteval = super::cteval::start(
         &ctx,
         target.as_deref(),
-        program_has_worker,
+        super::cteval::AgentReach {
+            worker: program_has_worker,
+            thread_agents: program_has_thread_agents,
+            builtins_by_runtime_name: program_may_register_loader_hooks,
+        },
         args.output_type == "executable",
     )?;
     let source_need = super::source_need::start(need, &dropped_source, source_need_seconds)?;
