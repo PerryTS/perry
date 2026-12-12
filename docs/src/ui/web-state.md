@@ -1,0 +1,48 @@
+# WASIP1 web state and listener lifetime
+
+The web runtime keeps state values and closures in the guest. The DOM adapter
+holds integer listener IDs, not Perry values, closure addresses or JavaScript
+copies of NaN-boxed payloads. Scope IDs to the WebAssembly instance that
+issued them. They are positive, never recycled within that instance, and
+creation returns zero on exhaustion.
+
+## Guest calls
+
+The compiler uses the UI dispatch table's existing State operations:
+
+| Symbol | Wasm parameters | Result |
+| --- | --- | --- |
+| `perry_ui_state_create` | initial: f64 | i64 |
+| `perry_ui_state_get` | state: i64 | f64 |
+| `perry_ui_state_set` | state: i64, value: f64 | void |
+| `perry_ui_state_on_change` | state: i64, closure: f64 | void |
+| `perry_ui_state_bind_text_numeric` | state: i64, text: i64, prefix: i64, suffix: i64 | void |
+
+A stale read returns Perry `undefined`. Stale writes and registrations are
+ignored. Bind copies the two guest StringHeader affixes (zero means empty)
+and renders immediately. Each write updates bound labels before calling
+listeners with the assigned value in registration order. Numeric labels
+support numbers and strings, not arbitrary object coercion. The adapter's
+`env.perry_ui_text_set_string(text: i64, text_ptr: i64)` must copy the guest
+string synchronously, before reentering the guest or returning.
+
+The guest button wrapper calls `perry_web_callback_retain(closure: f64) -> i32`
+once per registration. Zero means rejection. Multiple registrations of the
+same closure share a mutable GC slot but own distinct IDs.
+
+## Host dispatch and disposal
+
+- `perry_web_callback_invoke(id: i32) -> i32` calls a live button closure
+  with no arguments. Remove the DOM listener and call
+  `perry_web_callback_release(id: i32) -> i32` when detaching it.
+- `perry_web_state_release(state: i64) -> i32` drops the value, label bindings
+  and change subscriptions. It does not release independently retained buttons.
+- The calls above return one on success, zero for an unknown or released ID.
+  At teardown detach DOM listeners and call `perry_web_dispose() -> void`
+  to release all remaining registrations. Disposal does not rewind IDs.
+
+A notification snapshots registration counts, not heap addresses. New
+registrations wait until the next write. Nested writes run synchronously;
+the outer notification keeps its own argument rooted. Releasing the state
+during a callback cancels its remaining notifications. Moving collection
+rewrites the registry slots and temporary runtime handles independently.

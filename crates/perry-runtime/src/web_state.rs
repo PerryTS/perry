@@ -1,0 +1,281 @@
+//! WASIP1 UI state. Only integer capabilities cross the listener boundary.
+use crate::{closure, gc, string, value};
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+#[cfg(test)]
+mod tests;
+
+type Callback = Rc<Cell<f64>>;
+
+#[derive(Default)]
+struct State {
+    value: f64,
+    listeners: Vec<Callback>,
+    labels: Vec<Rc<Label>>,
+}
+
+#[derive(Default)]
+struct Registry {
+    last_id: i32,
+    states: BTreeMap<i64, State>,
+    buttons: BTreeMap<i32, Callback>,
+    callbacks: Vec<Callback>,
+}
+
+crate::perry_thread_local! {
+    static UI: RefCell<Registry> = RefCell::default();
+}
+
+fn with_registry<T>(f: impl FnOnce(&Registry) -> T) -> T {
+    UI.with(|ui| f(&ui.borrow()))
+}
+
+fn with_registry_mut<T>(f: impl FnOnce(&mut Registry) -> T) -> T {
+    UI.with(|ui| f(&mut ui.borrow_mut()))
+}
+
+impl Registry {
+    fn issue(&mut self) -> Option<i32> {
+        self.last_id = self.last_id.checked_add(1)?;
+        Some(self.last_id)
+    }
+
+    // Distinct subscriptions can share a closure, but its slot is rewritten once.
+    fn retain(&mut self, value: f64) -> Callback {
+        if let Some(slot) = self
+            .callbacks
+            .iter()
+            .find(|c| c.get().to_bits() == value.to_bits())
+        {
+            return slot.clone();
+        }
+        let slot = Rc::new(Cell::new(value));
+        self.callbacks.push(slot.clone());
+        slot
+    }
+
+    fn prune(&mut self) {
+        self.callbacks.retain(|slot| Rc::strong_count(slot) > 1);
+    }
+}
+
+fn scan(visitor: &mut gc::RuntimeRootVisitor<'_>) {
+    with_registry_mut(|ui| {
+        for state in ui.states.values_mut() {
+            visitor.visit_nanbox_f64_slot(&mut state.value);
+        }
+        for callback in &ui.callbacks {
+            visitor.visit_cell_f64_slot(callback);
+        }
+    });
+}
+
+fn register() {
+    gc::gc_register_mutable_root_scanner_named_once("crate::web_state::scan", scan);
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_state_create(initial: f64) -> i64 {
+    register();
+    with_registry_mut(|ui| {
+        let Some(id) = ui.issue() else { return 0 };
+        let handle = i64::from(id);
+        ui.states.insert(
+            handle,
+            State {
+                value: initial,
+                ..State::default()
+            },
+        );
+        handle
+    })
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_state_get(handle: i64) -> f64 {
+    with_registry(|ui| {
+        ui.states
+            .get(&handle)
+            .map_or(f64::from_bits(value::TAG_UNDEFINED), |s| s.value)
+    })
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_state_set(handle: i64, value: f64) {
+    let Some((labels, listeners)) = with_registry_mut(|ui| {
+        let state = ui.states.get_mut(&handle)?;
+        state.value = value;
+        Some((state.labels.len(), state.listeners.len()))
+    }) else {
+        return;
+    };
+
+    // Snapshot lengths, not movable words. A nested set can replace the argument,
+    // a collection can move the next listener, and disposal cancels the rest.
+    let scope = gc::RuntimeHandleScope::new();
+    let argument = scope.root_nanbox_f64(value);
+    for index in 0..labels {
+        render(handle, index);
+    }
+    for index in 0..listeners {
+        let Some(callback) =
+            with_registry(|ui| Some(ui.states.get(&handle)?.listeners.get(index)?.get()))
+        else {
+            return;
+        };
+        invoke(callback, Some(argument.get_nanbox_f64()));
+    }
+}
+
+fn is_callback(callback: f64) -> bool {
+    value::js_nanbox_is_pointer(callback) != 0 && closure::is_closure_bits(callback.to_bits())
+}
+
+fn invoke(callback: f64, arg: Option<f64>) {
+    let scope = gc::RuntimeHandleScope::new();
+    let active = scope.root_nanbox_f64(callback);
+    let ptr =
+        value::js_nanbox_get_pointer(active.get_nanbox_f64()) as *const closure::ClosureHeader;
+    let this = closure::plain_call_receiver();
+    if let Some(value) = arg {
+        closure::js_closure_call1(ptr, this, value);
+    } else {
+        closure::js_closure_call0(ptr, this);
+    }
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_state_on_change(handle: i64, callback: f64) {
+    with_registry_mut(|ui| {
+        if ui.states.contains_key(&handle) && is_callback(callback) {
+            let slot = ui.retain(callback);
+            ui.states.get_mut(&handle).unwrap().listeners.push(slot);
+        }
+    });
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_web_state_release(handle: i64) -> i32 {
+    with_registry_mut(|ui| {
+        let removed = ui.states.remove(&handle).is_some();
+        ui.prune();
+        i32::from(removed)
+    })
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_web_callback_retain(callback: f64) -> i32 {
+    if !is_callback(callback) {
+        return 0;
+    }
+    register();
+    with_registry_mut(|ui| {
+        let Some(id) = ui.issue() else { return 0 };
+        let slot = ui.retain(callback);
+        ui.buttons.insert(id, slot);
+        id
+    })
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_web_callback_invoke(id: i32) -> i32 {
+    let Some(callback) = with_registry(|ui| ui.buttons.get(&id).map(|c| c.get())) else {
+        return 0;
+    };
+    invoke(callback, None);
+    1
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_web_callback_release(id: i32) -> i32 {
+    with_registry_mut(|ui| {
+        let removed = ui.buttons.remove(&id).is_some();
+        ui.prune();
+        i32::from(removed)
+    })
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_web_dispose() {
+    with_registry_mut(|ui| {
+        *ui = Registry {
+            last_id: ui.last_id,
+            ..Registry::default()
+        };
+    });
+}
+
+struct Label {
+    widget: i64,
+    prefix: string::OwnedStringBytes,
+    suffix: string::OwnedStringBytes,
+    // Taking the import's address only at bind time lets non-UI links drop it.
+    emit: fn(i64, i64),
+}
+
+#[cfg(not(test))]
+fn set_text(widget: i64, text: i64) {
+    #[link(wasm_import_module = "env")]
+    unsafe extern "C" {
+        fn perry_ui_text_set_string(handle: i64, text_ptr: i64);
+    }
+    unsafe { perry_ui_text_set_string(widget, text) }
+}
+
+#[cfg(test)]
+use tests::set_text;
+
+fn affix(ptr: i64) -> string::OwnedStringBytes {
+    if ptr == 0 {
+        string::OwnedStringBytes::copy_from_slice(&[])
+    } else {
+        // The UI Str ABI supplies a live StringHeader for the duration of bind.
+        unsafe { string::OwnedStringBytes::copy_from_header(ptr as *const crate::StringHeader) }
+    }
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_state_bind_text_numeric(
+    handle: i64,
+    text: i64,
+    prefix: i64,
+    suffix: i64,
+) {
+    let index = with_registry_mut(|ui| {
+        let state = ui.states.get_mut(&handle)?;
+        let index = state.labels.len();
+        state.labels.push(Rc::new(Label {
+            widget: text,
+            prefix: affix(prefix),
+            suffix: affix(suffix),
+            emit: set_text,
+        }));
+        Some(index)
+    });
+    if let Some(index) = index {
+        render(handle, index);
+    }
+}
+
+fn render(handle: i64, index: usize) {
+    let Some((label, value)) = with_registry(|ui| {
+        let state = ui.states.get(&handle)?;
+        Some((state.labels.get(index)?.clone(), state.value))
+    }) else {
+        return;
+    };
+
+    let mut bytes = label.prefix.as_bytes().to_vec();
+    let text = if value::JSValue::from_bits(value.to_bits()).is_number() {
+        string::js_number_to_string_box(value)
+    } else {
+        value
+    };
+    string::with_string_value_bytes(text, |part| bytes.extend_from_slice(part));
+    bytes.extend_from_slice(label.suffix.as_bytes());
+    let scope = gc::RuntimeHandleScope::new();
+    let text = scope.root_string_ptr(string::js_string_from_builder_bytes(&bytes));
+    text.with_const_ptr::<crate::StringHeader, _>(|ptr| (label.emit)(label.widget, ptr as i64));
+}

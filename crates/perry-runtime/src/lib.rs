@@ -408,6 +408,10 @@ pub mod wasi;
 #[cfg(wasm_discard)]
 pub(crate) mod wasm_discard;
 mod wasm_instance_state;
+#[cfg(all(target_os = "wasi", target_env = "p1"))]
+mod web_button;
+#[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+pub mod web_state;
 pub mod web_storage;
 /// WebAssembly host shims (issue #76). The wasmi-backed engine lives in the
 /// separate `perry-wasm-host` crate, which perry links only for a program
