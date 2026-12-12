@@ -147,10 +147,10 @@ pub(crate) extern "C" fn thunk_fs_promises_open(
     _this: crate::closure::JsThis,
     path: f64,
     flags: f64,
-    _mode: f64,
+    mode: f64,
 ) -> f64 {
     match catch_fs_promises_throw(|| {
-        match unsafe { crate::fs::js_fs_filehandle_open_result(path, flags) } {
+        match unsafe { crate::fs::js_fs_filehandle_open_result(path, flags, mode) } {
             Ok(handle) => {
                 let scope = crate::gc::RuntimeHandleScope::new();
                 let handle = scope.root_nanbox_f64(handle);

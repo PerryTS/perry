@@ -571,7 +571,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_fs_readlink_sync", I64, &[DOUBLE]);
     module.declare_function("js_fs_readlink_sync_options", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_fs_readlink_dispatch", DOUBLE, &[DOUBLE, DOUBLE]);
-    module.declare_function("js_fs_open_sync", DOUBLE, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_fs_open_sync", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
     module.declare_function("js_fs_close_sync", I32, &[DOUBLE]);
     module.declare_function(
         "js_fs_read_sync",

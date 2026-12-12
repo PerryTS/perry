@@ -345,7 +345,7 @@ pub(crate) unsafe fn nm_dispatch_fs(ctx: &NmCtx, module_name: &str, method_name:
         ("fs", "linkSync") => void_result(crate::fs::js_fs_link_sync(arg(0), arg(1))),
         ("fs", "symlinkSync") => void_result(crate::fs::js_fs_symlink_sync(arg(0), arg(1))),
         ("fs", "readlinkSync") => crate::fs::js_fs_readlink_dispatch(arg(0), arg(1)),
-        ("fs", "openSync") => crate::fs::js_fs_open_sync(arg(0), arg(1)),
+        ("fs", "openSync") => crate::fs::js_fs_open_sync(arg(0), arg(1), arg(2)),
         ("fs", "openAsBlob") => crate::fs::js_fs_open_as_blob(arg(0), arg(1)),
         ("fs", "openAsBlobSync") => crate::fs::js_fs_open_as_blob_sync(arg(0), arg(1)),
         ("fs", "closeSync") => void_result(crate::fs::js_fs_close_sync(arg(0))),

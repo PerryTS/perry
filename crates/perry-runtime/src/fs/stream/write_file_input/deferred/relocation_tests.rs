@@ -130,6 +130,7 @@ fn pending_operation_rewrites_live_root_slots() {
             Some(crate::fs::js_fs_open_sync(
                 output_path.get_nanbox_f64(),
                 string_value(b"w"),
+                f64::from_bits(crate::value::TAG_UNDEFINED),
             ))
         } else {
             None

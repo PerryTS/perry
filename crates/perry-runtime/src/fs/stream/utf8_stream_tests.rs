@@ -67,7 +67,11 @@ fn new_stream<'a>(
     let path = directory.join("output.txt");
     let path_value = scope.root_nanbox_f64(string_value_str(path.to_str().unwrap()));
     let flags = scope.root_nanbox_f64(string_value_str("w"));
-    let fd = crate::fs::js_fs_open_sync(path_value.get_nanbox_f64(), flags.get_nanbox_f64());
+    let fd = crate::fs::js_fs_open_sync(
+        path_value.get_nanbox_f64(),
+        flags.get_nanbox_f64(),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
     assert!(fd.is_finite() && fd >= 0.0);
     let options = scope.root_nanbox_f64(object_value(crate::object::js_object_alloc(0, 0)));
     set_object_field_rooted(scope, &options, b"fd", fd);
