@@ -28,11 +28,11 @@ function now(id) {
 async function drainHostTurns(guest) {
     if (!guest.js_event_loop_host_driven?.()) return;
     const turn = WebAssembly.promising(guest.perry_web_loop_turn);
-    for (;;) {
+    do {
         const delay = await turn();
         if (delay < 0 || !guest.js_event_loop_host_driven()) return;
         await new Promise(resolve => setTimeout(resolve, Math.min(Math.ceil(delay), 2147483647)));
-    }
+    } while (guest.js_event_loop_host_driven());
 }
 
 async function run() {

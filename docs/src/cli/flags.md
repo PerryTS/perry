@@ -183,8 +183,10 @@ Programs that can queue work keep the normal WASI startup and exit sequence
 unless an embedding adapter requests control with `js_set_event_loop_host_driven(1)`
 before the entry point returns. After that handoff, the host waits for each
 `perry_web_loop_turn` to finish and schedules the next turn using the delay
-returned by the Rust runtime. A negative delay means idle. Programs proven
-synchronous omit these exports. Use a matching Preview 1 runtime archive.
+returned by the Rust runtime. A negative delay means idle. If the adapter
+releases control during a wait, the pending wake does not run another turn.
+Programs proven synchronous omit these exports. Use a matching Preview 1
+runtime archive.
 
 ## Output Types
 
