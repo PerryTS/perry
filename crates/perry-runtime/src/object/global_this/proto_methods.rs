@@ -1261,12 +1261,18 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             // only; the NativeError prototypes inherit it (and every
             // `Object.prototype` member) through their [[Prototype]] chain.
             if builtin_name == "Error" {
-                install_proto_method(
-                    proto_obj,
-                    "toString",
-                    crate::fn_info!(#[realm(Error.prototype.toString, effects = { reads(field(this, name), field(this, message)); coerce(field(this, name), ToPrimitive); coerce(field(this, message), ToPrimitive); returns(prim(str)) })] export crate::object::global_this::array_error::error_prototype_to_string_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                    0,
-                );
+                let to_string = crate::fn_info!(#[realm(Error.prototype.toString, effects = { reads(field(this, name), field(this, message)); coerce(field(this, name), ToPrimitive); coerce(field(this, message), ToPrimitive); returns(prim(str)) })] export crate::object::global_this::array_error::error_prototype_to_string_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR));
+                // R-DECL-FILL: on its declared layout `name` and `message`
+                // fill here too, before its chain node is established.
+                // SAFETY: a live prototype.
+                if let Some(f) = unsafe { crate::object::runtime_layouts::decl_fill_of(proto_obj) } {
+                    use crate::object::runtime_layouts::error_proto_pos as xp;
+                    crate::object::decl_fill_members::method(f, xp::TO_STRING, "toString", to_string, 0);
+                    crate::object::decl_fill_members::string(f, xp::NAME, "Error");
+                    crate::object::decl_fill_members::string(f, xp::MESSAGE, "");
+                } else {
+                    install_proto_method(proto_obj, "toString", to_string, 0);
+                }
             }
         }
         // Typed-array constructors: keep the reified per-kind prototype
@@ -1392,7 +1398,8 @@ pub(crate) fn install_error_prototype_data_properties(
         | "AggregateError" | "EvalError" | "URIError" | "SuppressedError" => builtin_name,
         _ => return,
     };
-    if proto_obj.is_null() {
+    // A declared layout (Error's) filled `name` and `message` at population.
+    if proto_obj.is_null() || unsafe { crate::object::runtime_layouts::on_declared_prototype_layout(proto_obj) } {
         return;
     }
 

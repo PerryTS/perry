@@ -23,6 +23,7 @@ fn image_layouts() -> Vec<(&'static str, Option<&'static str>, *const ObjectHead
         ("REGEXP_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("RegExp")),
         ("TEXT_DECODER_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("TextDecoder")),
         ("EVENT_TARGET_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("EventTarget")),
+        ("ERROR_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("Error")),
     ]
 }
 
@@ -445,6 +446,10 @@ fn family_fill_rows() -> Vec<(&'static str, &'static [FillRow])> {
             ("constructor", false, b'm', "EventTarget"), ("addEventListener", false, b'w', "addEventListener"),
             ("removeEventListener", false, b'w', "removeEventListener"),
             ("dispatchEvent", false, b'w', "dispatchEvent"), ("toStringTag", true, b't', "EventTarget"),
+        ]),
+        ("Error", &[
+            ("constructor", false, b'm', "Error"), ("toString", false, b'm', "toString"),
+            ("name", false, b'd', "Error"), ("message", false, b'd', ""),
         ]),
         // FAMILY_ROWS
     ]

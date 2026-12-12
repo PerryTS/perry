@@ -148,7 +148,7 @@ fn the_generator_and_iterator_prototypes_keep_their_born_lineage() {
 /// The constructor loop births the prototypes the realm seals at startup
 /// (`builtin_proto::realm_seals_constructor_prototype`) on the born-prototype
 /// lineage, so their seal takes no private-lineage transition (Map, Set, RegExp,
-/// TextDecoder and EventTarget are born on their declared layouts instead,
+/// TextDecoder, EventTarget and Error are born on their declared layouts instead,
 /// marked at birth). Red without the
 /// loop's stamp: `seal_realm` moves each one to a fresh generation. Controls: a
 /// constructor prototype the realm does not seal stays on the ordinary lineage
@@ -163,7 +163,7 @@ fn the_realm_sealed_constructor_prototypes_keep_their_born_lineage() {
         let bits = crate::object::builtin_prototype_value(name).to_bits();
         (bits & crate::value::POINTER_MASK) as *mut crate::object::ObjectHeader
     };
-    for name in ["String", "Number", "Promise", "WeakSet", "Error"] {
+    for name in ["String", "Number", "Promise", "WeakSet"] {
         let holder = proto_of(name);
         assert!(!holder.is_null(), "{name}.prototype");
         unsafe {
@@ -180,7 +180,7 @@ fn the_realm_sealed_constructor_prototypes_keep_their_born_lineage() {
     // A prototype born on its declared layout (`layout_desc::alloc_layout_prototype`)
     // is marked at birth (`proto_validity::mark_born_prototype`) and keeps that
     // layout's id for life: the mark mints no shape, so it needs no born lineage.
-    for name in ["Map", "Set", "RegExp", "TextDecoder", "EventTarget"] {
+    for name in ["Map", "Set", "RegExp", "TextDecoder", "EventTarget", "Error"] {
         let holder = proto_of(name);
         assert!(!holder.is_null(), "{name}.prototype");
         unsafe {

@@ -372,6 +372,7 @@ pub(crate) unsafe fn on_declared_prototype_layout(obj: *const crate::object::Obj
         REGEXP_PROTOTYPE::WORD,
         TEXT_DECODER_PROTOTYPE::WORD,
         EVENT_TARGET_PROTOTYPE::WORD,
+        ERROR_PROTOTYPE::WORD,
     ]
     .contains(&id)
 }
@@ -384,6 +385,7 @@ pub(crate) fn declared_fill_layout(id: u32) -> bool {
     id == MAP_PROTOTYPE::WORD || id == SET_PROTOTYPE::WORD || id == REGEXP_PROTOTYPE::WORD
         || id == TEXT_DECODER_PROTOTYPE::WORD
         || id == EVENT_TARGET_PROTOTYPE::WORD
+        || id == ERROR_PROTOTYPE::WORD
 }
 
 /// The fill of `obj` when it is a prototype newborn on a layout the runtime
@@ -404,6 +406,7 @@ pub(crate) unsafe fn decl_fill_of(
         w if w == REGEXP_PROTOTYPE::WORD => REGEXP_PROTOTYPE::desc(),
         w if w == TEXT_DECODER_PROTOTYPE::WORD => TEXT_DECODER_PROTOTYPE::desc(),
         w if w == EVENT_TARGET_PROTOTYPE::WORD => EVENT_TARGET_PROTOTYPE::desc(),
+        w if w == ERROR_PROTOTYPE::WORD => ERROR_PROTOTYPE::desc(),
         _ => return None,
     };
     Some(crate::object::layout_desc::DeclFill::of(obj, desc, word))
