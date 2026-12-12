@@ -12,6 +12,7 @@ lowering and the same runtime layout, and emits
 a **core module** (not a component) for hosts that provide
 `wasi_snapshot_preview1`. It links with `wasm-ld` alone: the runtime archive
 bundles wasi-libc's `crt1-command.o` and `libc.a`, so wasi-sdk is optional.
+Release bundles install `wasi-libc-NOTICES.txt` alongside the P1 runtime archive.
 The linker is wasi-sdk's `wasm-ld` when `WASI_SDK_PATH` (or `/opt/wasi-sdk`)
 holds one, else `wasm-ld` on `PATH` (LLVM's lld).
 `PERRY_EXTRA_LINK_ARGS` reaches `wasm-ld` directly; a clang-style `-Wl,a,b`

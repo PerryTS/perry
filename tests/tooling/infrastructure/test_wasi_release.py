@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Artifact-boundary regressions; execution qualification uses wasi_run.py."""
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -44,7 +45,10 @@ class BundleTests:
     def test_runtime_is_installed_without_native_archives_or_repository_files(self):
         target = self.root / f"installed/{self.TARGET}/release"
         release.install(self.bundle, target, REVISION, VERSION, self.TARGET)
-        self.assertEqual({p.name for p in target.iterdir()}, {release.LIBRARY, "manifest.json"})
+        expected = {release.LIBRARY, "manifest.json"}
+        if self.TARGET == "wasm32-wasip1":
+            expected.add("wasi-libc-NOTICES.txt")
+        self.assertEqual({p.name for p in target.iterdir()}, expected)
         self.assertEqual((target / release.LIBRARY).read_bytes(), self.runtime.read_bytes())
         manifest = json.loads((target / "manifest.json").read_text())
         self.assertEqual(manifest["source_revision"], REVISION)
@@ -141,6 +145,44 @@ class Wasip2BundleTests(BundleTests, unittest.TestCase):
 
 class Wasip1BundleTests(BundleTests, unittest.TestCase):
     TARGET = "wasm32-wasip1"
+
+    def test_notices_are_installed_and_listed_in_the_manifest(self):
+        target = self.root / "installed"
+        release.install(self.bundle, target, REVISION, VERSION, self.TARGET)
+        notice = target / "wasi-libc-NOTICES.txt"
+        data = notice.read_bytes()
+        for marker in (b"musl", b"Nuxi", b"Regents of the University of California", b"Doug Lea"):
+            self.assertIn(marker, data)
+        self.assertIn({"path": notice.name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()},
+                      json.loads(self.manifest())["files"])
+
+    def test_missing_or_substituted_notices_cannot_replace_the_runtime(self):
+        name = "wasi-libc-NOTICES.txt"
+        target = self.root / "installed"
+        target.mkdir()
+        (target / release.LIBRARY).write_bytes(b"previous")
+        original = self.bundle.read_bytes()
+        for replacement in (None, b"wrong notice"):
+            def change(entries):
+                result = []
+                for item, data in entries:
+                    if item.name == name:
+                        if replacement is None:
+                            continue
+                        data = replacement
+                    elif item.name == "manifest.json" and replacement:
+                        manifest = json.loads(data)
+                        for entry in manifest["files"]:
+                            if entry["path"] == name:
+                                entry.update(size=len(replacement), sha256=hashlib.sha256(replacement).hexdigest())
+                        data = json.dumps(manifest).encode()
+                    result.append((item, data))
+                return result
+            self.bundle.write_bytes(original)
+            self.rewrite(change)
+            with self.subTest(replacement=replacement), self.assertRaises(ValueError):
+                release.install(self.bundle, target, REVISION, VERSION, self.TARGET)
+            self.assertEqual((target / release.LIBRARY).read_bytes(), b"previous")
 
 
 if __name__ == "__main__":

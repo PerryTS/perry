@@ -3,7 +3,7 @@
 
 Each bundle contains only the runtime of one WASI target, wasm32-wasip2 (the
 default) or wasm32-wasip1. Native stdlib/UI archives are not part of these
-targets. The release's host compiler must enable perry/target-wasi.
+targets. P1 also includes the notices for bundled wasi-libc. The release's host compiler must enable perry/target-wasi.
 """
 import argparse
 import gzip
@@ -24,6 +24,19 @@ ROOT = Path(__file__).resolve().parent.parent
 TARGETS = {"wasm32-wasip2": "p2", "wasm32-wasip1": "p1"}
 TARGET = "wasm32-wasip2"
 LIBRARY = "libperry_runtime.a"
+NOTICE = "wasi-libc-NOTICES.txt"
+
+
+def notices(target):
+    if target != "wasm32-wasip1":
+        return {}
+    # Normalize checkout line endings so Windows verifies bundles built on Linux.
+    path = ROOT / "third_party" / "wasi-libc" / NOTICE
+    return {NOTICE: path.read_text(encoding="utf-8").encode("utf-8")}
+
+
+def file_record(name, data):
+    return {"path": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
 def bundle_name(target=TARGET):
@@ -43,9 +56,11 @@ def verify(bundle, revision, version, target=TARGET):
         raise ValueError("Expected a full source revision")
     with tarfile.open(bundle, "r:gz") as archive:
         entries = archive.getmembers()
-        if (len(entries) != 2 or {item.name for item in entries} != {LIBRARY, "manifest.json"}
+        extra = notices(target)
+        expected = {LIBRARY, "manifest.json", *extra}
+        if (len(entries) != len(expected) or {item.name for item in entries} != expected
                 or any(not item.isfile() for item in entries)):
-            raise ValueError("WASI bundle must contain exactly the runtime and its manifest")
+            raise ValueError("Unexpected WASI bundle contents for target")
         if archive.getmember("manifest.json").size > 65536:
             raise ValueError("Oversized WASI manifest")
         manifest = json.load(archive.extractfile("manifest.json"))
@@ -54,8 +69,13 @@ def verify(bundle, revision, version, target=TARGET):
                 or manifest.get("perry_version") != version):
             raise ValueError("WASI bundle does not match the requested source, version, or target")
         files = manifest.get("files")
-        if not isinstance(files, list) or len(files) != 1 or files[0].get("path") != LIBRARY:
+        if (not isinstance(files, list) or len(files) != 1 + len(extra)
+                or not isinstance(files[0], dict) or files[0].get("path") != LIBRARY):
             raise ValueError("Invalid WASI runtime file manifest")
+        for record, (name, data) in zip(files[1:], extra.items()):
+            if (record != file_record(name, data) or archive.getmember(name).size != len(data)
+                    or archive.extractfile(name).read() != data):
+                raise ValueError("Invalid WASI license notices")
         entry = archive.getmember(LIBRARY)
         if entry.size != files[0].get("size") or not 8 < entry.size <= 512 * 1024 * 1024:
             raise ValueError("WASI runtime size mismatch")
@@ -73,11 +93,13 @@ def package(runtime, output, revision, version, target=TARGET):
         raise ValueError("Expected a full source revision")
     with runtime.open("rb") as stream:
         checksum = digest(stream)
+    extra = notices(target)
     manifest = {
         "schema_version": 1, "perry_version": version, "target_triple": target,
         "source_revision": revision,
         "files": [{"path": LIBRARY, "sha256": checksum, "size": runtime.stat().st_size}],
     }
+    manifest["files"].extend(file_record(name, data) for name, data in extra.items())
     encoded = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
     output.mkdir(parents=True, exist_ok=True)
     bundle = bundle_name(target)
@@ -89,6 +111,7 @@ def package(runtime, output, revision, version, target=TARGET):
                 for name, size, stream in [
                     ("manifest.json", len(encoded), io.BytesIO(encoded)),
                     (LIBRARY, runtime.stat().st_size, runtime.open("rb")),
+                    *((name, len(data), io.BytesIO(data)) for name, data in extra.items()),
                 ]:
                     with stream:
                         info = tarfile.TarInfo(name)
@@ -104,14 +127,15 @@ def package(runtime, output, revision, version, target=TARGET):
 
 def install(bundle, destination, revision, version, target=TARGET):
     # No extractall: names and regular-file types must have passed verification.
-    verify(bundle, revision, version, target)
+    manifest = verify(bundle, revision, version, target)
+    names = [entry["path"] for entry in manifest["files"]] + ["manifest.json"]
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination) as temporary:
         with tarfile.open(bundle, "r:gz") as archive:
-            for name in [LIBRARY, "manifest.json"]:
-                with archive.extractfile(name) as source, (Path(temporary) / name).open("wb") as target:
-                    shutil.copyfileobj(source, target)
-        for name in [LIBRARY, "manifest.json"]:
+            for name in names:
+                with archive.extractfile(name) as source, (Path(temporary) / name).open("wb") as output:
+                    shutil.copyfileobj(source, output)
+        for name in names:
             os.replace(Path(temporary) / name, destination / name)
 
 
