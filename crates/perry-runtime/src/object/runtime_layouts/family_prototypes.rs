@@ -259,6 +259,22 @@ pub(crate) mod event_target_proto_pos {
 }
 
 
+// `%Error.prototype%` (ECMA-262 §20.5.3), in the realm's own-key order.
+runtime_layout!(ERROR_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0018, 0,
+    crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
+    BP_ATOM_CONSTRUCTOR => BUILTIN_METHOD,
+    BP_ATOM_TO_STRING => BUILTIN_METHOD,
+    BP_ATOM_NAME => BUILTIN_DATA,
+    ER_ATOM_MESSAGE => BUILTIN_DATA,
+], realm = ["Error.prototype"]);
+
+/// R-DECL-FILL: the key positions of [`ERROR_PROTOTYPE`].
+pub(crate) mod error_proto_pos {
+    pub(crate) const TO_STRING: u32 = 1;
+    pub(crate) const NAME: u32 = 2;
+    pub(crate) const MESSAGE: u32 = 3;
+}
+
 #[cfg(test)]
 mod family_fill_positions {
     use super::*;
@@ -319,6 +335,13 @@ mod family_fill_positions {
             (ep::ADD_EVENT_LISTENER + 1, &ET_ATOM_REMOVE_EVENT_LISTENER),
             (ep::ADD_EVENT_LISTENER + 2, &ET_ATOM_DISPATCH_EVENT),
             (ep::TO_STRING_TAG, &ATOM_SYMBOL_TO_STRING_TAG),
+        ]);
+        use error_proto_pos as xp;
+        check("Error.prototype", ERROR_PROTOTYPE::desc(), &[
+            (DECL_FILL_CONSTRUCTOR, &BP_ATOM_CONSTRUCTOR),
+            (xp::TO_STRING, &BP_ATOM_TO_STRING),
+            (xp::NAME, &BP_ATOM_NAME),
+            (xp::MESSAGE, &ER_ATOM_MESSAGE),
         ]);
     }
 }

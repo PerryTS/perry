@@ -297,3 +297,29 @@ pub(crate) static EVENT_TARGET_PROTOTYPE: ChainImage = ChainImage {
         ImageEntry { bucket: 61, from: 29, loc: 0, load: 0, hash32: 0, act: 0, enumerable: false, store: 0 },
     ],
 };
+
+pub(crate) static ERROR_PROTOTYPE: ChainImage = ChainImage {
+    word: crate::object::runtime_layouts::ERROR_PROTOTYPE::WORD,
+    parent: Some(&OBJECT_PROTOTYPE),
+    own: 4,
+    mask: 31,
+    count: 14,
+    enum_count: 0,
+    store_clear: true,
+    entries: &[
+        ImageEntry { bucket: 2, from: 2, loc: 0, load: 0, hash32: 0, act: 0, enumerable: false, store: 0 },
+        ImageEntry { bucket: 4, from: IMAGE_OWN, loc: 3, load: 0x3, hash32: 0xd2a8d2a4, act: 1, enumerable: false, store: 1 },
+        ImageEntry { bucket: 5, from: IMAGE_OWN, loc: 1, load: 0x1, hash32: 0x8370e485, act: 1, enumerable: false, store: 1 },
+        ImageEntry { bucket: 6, from: IMAGE_OWN, loc: 2, load: 0x2, hash32: 0x8e631b86, act: 1, enumerable: false, store: 1 },
+        ImageEntry { bucket: 7, from: 4, loc: 0, load: 0, hash32: 0, act: 0, enumerable: false, store: 0 },
+        ImageEntry { bucket: 8, from: 5, loc: 0, load: 0, hash32: 0, act: 0, enumerable: false, store: 0 },
+        ImageEntry { bucket: 9, from: 8, loc: 0, load: 0, hash32: 0, act: 0, enumerable: false, store: 0 },
+        ImageEntry { bucket: 15, from: IMAGE_OWN, loc: 0, load: 0x0, hash32: 0x045ac38f, act: 1, enumerable: false, store: 1 },
+        ImageEntry { bucket: 16, from: 16, loc: 0, load: 0, hash32: 0, act: 0, enumerable: false, store: 0 },
+        ImageEntry { bucket: 17, from: 17, loc: 0, load: 0, hash32: 0, act: 0, enumerable: false, store: 0 },
+        ImageEntry { bucket: 18, from: 18, loc: 0, load: 0, hash32: 0, act: 0, enumerable: false, store: 0 },
+        ImageEntry { bucket: 27, from: 27, loc: 0, load: 0, hash32: 0, act: 0, enumerable: false, store: 0 },
+        ImageEntry { bucket: 28, from: 28, loc: 0, load: 0, hash32: 0, act: 0, enumerable: false, store: 0 },
+        ImageEntry { bucket: 29, from: 29, loc: 0, load: 0, hash32: 0, act: 0, enumerable: false, store: 0 },
+    ],
+};

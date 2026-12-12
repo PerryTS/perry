@@ -65,6 +65,15 @@ pub(super) fn declared_layout_prototype(name: &str) -> Option<*mut ObjectHeader>
                 0,
             ); realm { EventTarget.prototype, members = { constructor; addEventListener, attrs = writable | enumerable | configurable; removeEventListener, attrs = writable | enumerable | configurable; dispatchEvent, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "EventTarget"; }; } }
         }
+    } else if name == "Error" {
+        // CHAINIMG: born on `runtime_layouts::ERROR_PROTOTYPE`; `toString`, `name` and `message` fill its slots (R-DECL-FILL).
+        // SAFETY: a registered runtime descriptor with the default prototype.
+        unsafe {
+            crate::realm_decl! { birth crate::object::layout_desc::alloc_layout_prototype(
+                crate::object::runtime_layouts::ERROR_PROTOTYPE::desc(),
+                0,
+            ); realm { Error.prototype, members = { constructor; toString; name = "Error", attrs = writable | configurable; message = "", attrs = writable | configurable; }; } }
+        }
     } else {
         return None;
     };
