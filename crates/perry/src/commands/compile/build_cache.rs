@@ -653,7 +653,9 @@ fn eligibility(args: &CompileArgs, project_root: &Path) -> Result<(), String> {
         return Err("explain-lowering".to_string());
     }
     // So must a CTEVAL build: the candidate set comes from codegen.
-    if perry_codegen::codegen::cteval::enabled() {
+    // An explicit CTEVAL build writes its reports, so it must run; a default
+    // one is cached like any other (its image is a function of the inputs).
+    if perry_codegen::codegen::cteval::mode() == perry_codegen::codegen::cteval::Mode::Explicit {
         return Err("cteval".to_string());
     }
     // A reach census must run even when an identical finished build exists.

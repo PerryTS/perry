@@ -629,6 +629,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         Some(c) => c.runner_libs(&runtime_lib, stdlib_lib.as_ref())?,
         None => (runtime_lib.clone(), stdlib_lib.clone()),
     };
+    let first_link = std::time::Instant::now();
     let link_cache_status = build_and_run_link(
         &args.input,
         &ctx,
@@ -651,10 +652,14 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     drop(image_args);
     snap_image::verify(&exe_path, &mut image_prep)?;
     if let Some(c) = &cteval {
+        if c.explicit() {
+            eprintln!("[cteval] runner link {} ms", first_link.elapsed().as_millis());
+        }
         // The program's link: no gate wrappers, and the image unit (when a
         // module is imaged) replaces the imaged modules' globals and attach
         // flags (the first link was the runner's).
         let image = c.run(&exe_path, &object_output_dir)?;
+        let program_link = std::time::Instant::now();
         {
             let mut objs = image_objs.clone();
             let mut fps = image_fps.clone();
@@ -681,6 +686,9 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
                 args.debug_symbols,
                 verbose,
             )?;
+        }
+        if c.explicit() {
+            eprintln!("[cteval] program link {} ms", program_link.elapsed().as_millis());
         }
     }
 
