@@ -1,0 +1,1 @@
+- wasm: accept optional position argument in `arrayRecordIndex` in both WASM codegen and async JS fallback, restoring array destructuring.

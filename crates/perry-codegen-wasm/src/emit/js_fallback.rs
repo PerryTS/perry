@@ -1610,7 +1610,8 @@ impl WasmModuleEmitter {
                     js(len)
                 )
             ),
-            ("arrayRecordIndex", [value]) => js(value),
+            // An optional second operand names the literal element position for analyses only.
+            ("arrayRecordIndex", [value, ..]) => js(value),
             // `(source, payload := ..., source := undefined)`: the payload write is the
             // value, and the clear runs after it.
             ("arrayRecordPayload", [_source, payload, clear]) => {
