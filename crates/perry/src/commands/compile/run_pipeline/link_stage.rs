@@ -20,6 +20,8 @@ mod wasi;
 /// The orchestrator state the tail consumes, moved in once codegen is done.
 pub(super) struct LinkInputs {
     pub(super) args: CompileArgs,
+    #[cfg(feature = "target-wasi")]
+    pub(super) web_loop: bool,
     pub(super) native_class_receipt: Option<serde_json::Value>,
     pub(super) build_cache_probe: BuildCacheProbe,
     pub(super) build_cache_stats: BuildCacheStats,
@@ -64,6 +66,8 @@ pub(super) struct LinkInputs {
 pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     let LinkInputs {
         args,
+        #[cfg(feature = "target-wasi")]
+        web_loop,
         native_class_receipt,
         build_cache_probe,
         mut build_cache_stats,
@@ -165,6 +169,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
             &compiled_features,
             &ctx,
             flavour,
+            web_loop,
             format,
             obj_cleanup_paths,
             obj_paths,
