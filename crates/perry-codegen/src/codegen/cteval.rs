@@ -36,6 +36,8 @@ pub struct Unit {
     pub refs: Vec<(String, Vec<String>)>,
     /// The entry's module init order (non-entry prefixes); empty elsewhere.
     pub init_order: Vec<String>,
+    /// The data symbols the module declares `external` (defined elsewhere).
+    pub data: Vec<String>,
 }
 
 impl Unit {
@@ -101,9 +103,38 @@ pub fn declared(symbol: &str) -> Option<Class> {
     perry_realm_table::cteval_class(symbol)
 }
 
+/// A data symbol the compiler itself emits (`perry_` names: class key lists,
+/// static seeds, literal pools, image strings; the bounds of its sections),
+/// defined in a unit of its own rather than a module unit. Its contents are fixed at link or written by a
+/// module prologue, which an attached module runs as well.
+pub fn compiler_data(symbol: &str) -> bool {
+    (symbol.starts_with("perry_") && !symbol.starts_with("perry_global_"))
+        || symbol.starts_with("__start_perry_")
+        || symbol.starts_with("__stop_perry_")
+}
+
 /// An LLVM intrinsic or the libc memory primitive an intrinsic lowers to.
 pub fn is_intrinsic(symbol: &str) -> bool {
     symbol.starts_with("llvm.") || matches!(symbol, "memcpy" | "memmove" | "memset")
+}
+
+/// A class HIR synthesises for a literal's shape (an object literal's
+/// `__AnonShape_*`, a declared-keys record): no members, no heritage, so no
+/// class registration of its own. Only a written class disqualifies.
+pub fn shape_only(c: &perry_hir::Class) -> bool {
+    c.is_declared_keys_record()
+        || (c.name.starts_with("__AnonShape_")
+            && c.extends.is_none()
+            && c.extends_name.is_none()
+            && c.extends_expr.is_none()
+            && c.native_extends.is_none()
+            && c.methods.is_empty()
+            && c.getters.is_empty()
+            && c.setters.is_empty()
+            && c.static_fields.is_empty()
+            && c.static_methods.is_empty()
+            && c.computed_members.is_empty()
+            && c.decorators.is_empty())
 }
 
 /// `@`-references of one IR line, skipping string literals.
@@ -122,6 +153,7 @@ pub(crate) fn capture(
     llmod: &crate::module::LlModule,
 ) {
     let mut refs = Vec::new();
+    let mut data = Vec::new();
     for f in llmod.diagnostic_functions() {
         let mut lines = Vec::new();
         f.for_each_final_line::<std::convert::Infallible>(&mut |l| {
@@ -131,11 +163,25 @@ pub(crate) fn capture(
         .unwrap();
         refs.push((f.name.clone(), super::reach_report::executable_references(&lines)));
     }
-    for block in llmod.diagnostic_globals() {
-        for line in block.lines() {
+    // Globals from the module's IR: named constants and rodata live outside
+    // its `globals` list.
+    let ir = llmod.to_ir();
+    {
+        for line in ir.lines() {
+            if !line.starts_with('@') {
+                continue;
+            }
             let line = line.trim();
             if let Some((lhs, rhs)) = line.strip_prefix('@').and_then(|l| l.split_once(" = ")) {
                 let name = lhs.trim().trim_matches('"').to_owned();
+                // A declaration defines nothing: the symbol is another
+                // unit's (a module's, the compiler's static data, the
+                // runtime's), and reaching it is classified in `solve`.
+                let rhs_t = rhs.trim_start();
+                if rhs_t.starts_with("external ") || rhs_t.starts_with("extern_weak ") {
+                    data.push(name);
+                    continue;
+                }
                 let mut r = Vec::new();
                 at_refs(rhs, &mut r);
                 refs.push((name, r));
@@ -149,6 +195,7 @@ pub(crate) fn capture(
         has_classes,
         refs,
         init_order: init_order.to_vec(),
+        data,
     });
 }
 
@@ -169,7 +216,8 @@ pub struct Verdict {
 /// The candidate set. Reach runs from `<p>__init_body` over every defined
 /// symbol of the program (not into another module's `__init`: that is the
 /// dependency edge, read from `<p>__init_evaluate`). A reached symbol no
-/// unit defines is a runtime entry and must be declared.
+/// unit defines is a runtime entry and must be declared, or static data the
+/// compiler emits outside the module units ([`compiler_data`]).
 pub fn solve(units: &[Unit], class_of: &dyn Fn(&str) -> Option<Class>) -> Vec<Verdict> {
     let mut defs: HashMap<&str, &[String]> = HashMap::new();
     for u in units {
@@ -177,6 +225,15 @@ pub fn solve(units: &[Unit], class_of: &dyn Fn(&str) -> Option<Class>) -> Vec<Ve
             defs.entry(s.as_str()).or_insert(r.as_slice());
         }
     }
+    let data: std::collections::HashSet<&str> =
+        units.iter().flat_map(|u| u.data.iter().map(String::as_str)).collect();
+    let class_of = |e: &str| {
+        if data.contains(e) && compiler_data(e) {
+            Some(Class::Static)
+        } else {
+            class_of(e)
+        }
+    };
     let inits: BTreeSet<String> = units.iter().map(Unit::init).collect();
     let mut out: Vec<Verdict> = Vec::new();
     for u in units {

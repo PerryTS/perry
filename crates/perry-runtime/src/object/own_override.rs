@@ -55,6 +55,7 @@
 
 use std::sync::atomic::Ordering;
 
+crate::cteval!(pure);
 /// Has any non-`ObjectHeader` cell ever taken a named property that could
 /// shadow a builtin on a guarded receiver?
 ///
