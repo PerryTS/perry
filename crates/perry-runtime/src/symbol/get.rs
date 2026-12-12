@@ -784,6 +784,30 @@ pub(crate) unsafe fn js_object_get_symbol_property_with_receiver(
             receiver_h.get_nanbox_f64(),
         );
     }
+    // A Map or Set holds no symbol member of its own beyond the ones read
+    // above: the read continues on its [[Prototype]] (%Map.prototype% /
+    // %Set.prototype%, or the prototype it was constructed with), so a member
+    // the program added there (`Map.prototype[sym] = v`; DEC 250 admits adds
+    // on the collection prototypes) is found, with the original receiver.
+    // Their own `@@iterator` / `@@toStringTag` are found there too; a miss
+    // goes on to the default-iterator arms below.
+    if raw_view >= 0x10000
+        && (crate::map::is_registered_map(raw_view) || crate::set::is_registered_set(raw_view))
+    {
+        // Materializing the intrinsic prototype can allocate; `obj_h`,
+        // `sym_h` and `receiver_h` keep the operands rooted across it.
+        let proto = crate::object::js_object_get_prototype_of(obj_h.get_nanbox_f64());
+        if !crate::value::JSValue::from_bits(proto.to_bits()).is_null() {
+            let value = js_object_get_symbol_property_with_receiver(
+                proto,
+                sym_h.get_nanbox_f64(),
+                receiver_h.get_nanbox_f64(),
+            );
+            if value.to_bits() != TAG_UNDEFINED {
+                return value;
+            }
+        }
+    }
     // `class X extends Map | Set` instance — its default `[Symbol.iterator]`
     // is inherited from Map/Set.prototype, so it is NOT an own symbol prop.
     // Reading the property (e.g. `typeof obj[Symbol.iterator] === 'function'`,
