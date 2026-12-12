@@ -160,3 +160,10 @@ fn llvm_intrinsics_are_pure_and_dispatch_trips_until_its_gate() {
     let b = unit("b", &[("b__init_body", &["js_native_call_method_by_id"])]);
     assert_eq!(verdict(&solve(&[b], &declared), "b").reason, "trip:js_native_call_method_by_id");
 }
+
+#[test]
+fn compiler_data_is_static_and_runtime_data_trips() {
+    let mut a = unit("a", &[("a__init_body", &["perry_class_keys_packed_a__0", "js_runtime_table"])]);
+    a.data = vec!["perry_class_keys_packed_a__0".into(), "js_runtime_table".into()];
+    assert_eq!(verdict(&solve(&[a], &declared), "a").reason, "trip:js_runtime_table");
+}

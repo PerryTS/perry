@@ -2188,7 +2188,7 @@ fn lower_module(
             &module_prefix,
             opts.is_entry_module,
             opts.deferred_module_prefixes.contains(&module_prefix),
-            !hir.classes.is_empty(),
+            hir.classes.iter().any(|c| !cteval::shape_only(c)),
             &opts.non_entry_module_prefixes,
             &llmod,
         );

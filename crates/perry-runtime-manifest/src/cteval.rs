@@ -100,12 +100,21 @@ fn entry_below(after: &str) -> Result<&str, String> {
     if let Some(rest) = s.strip_prefix("unsafe ") {
         s = rest.trim_start();
     }
+    // Runtime data compiled code reads directly (a `no_mangle` static).
+    if let Some(rest) = s.strip_prefix("static ") {
+        let rest = rest.trim_start();
+        let end = rest.bytes().position(|b| !is_ident(b)).unwrap_or(rest.len());
+        if end == 0 {
+            return Err("static without a name".into());
+        }
+        return Ok(&rest[..end]);
+    }
     let s = s
         .strip_prefix("extern \"C\" ")
         .or_else(|| s.strip_prefix("extern \"C-unwind\" "))
-        .ok_or("the declaration must sit directly above an extern \"C\" fn")?
+        .ok_or("the declaration must sit directly above an extern \"C\" fn or a static")?
         .trim_start();
-    let s = s.strip_prefix("fn ").ok_or("the declaration must sit directly above an extern \"C\" fn")?;
+    let s = s.strip_prefix("fn ").ok_or("the declaration must sit directly above an extern \"C\" fn or a static")?;
     let end = s.bytes().position(|b| !is_ident(b)).unwrap_or(s.len());
     if end == 0 {
         return Err("extern \"C\" fn without a name".into());
@@ -284,5 +293,14 @@ mod tests {
         assert!(d.iter().any(|d| d.symbol == "js_set_add" && d.class == Class::Pure), "{d:?}");
         assert!(d.iter().any(|d| d.symbol == "js_closure_call1"));
         assert!(!d.iter().any(|d| d.symbol == "js_date_now"));
+    }
+
+    #[test]
+    fn a_declaration_above_a_no_mangle_static_names_the_static() {
+        let src = "crate::cteval!(pure);\n/// Doc.\n#[unsafe(no_mangle)]\n#[thread_local]\npub(crate) static PERRY_STATE: Cell = Cell::new();\n";
+        let d = parse(src, "s.rs").unwrap();
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].symbol, "PERRY_STATE");
+        assert_eq!(d[0].class, Class::Pure);
     }
 }
