@@ -19,7 +19,7 @@ The legacy HTML backend and web-runtime use the same DOM functions for
 App, VStack, HStack, Spacer, Text and Button. For a horizontal counter,
 import `HStack` and `Spacer` from `perry/ui` and replace the example's body:
 
-```ts
+```typescript,no-test
 body: HStack(12, [
     Text(`Count: ${count.value}`),
     Spacer(),
