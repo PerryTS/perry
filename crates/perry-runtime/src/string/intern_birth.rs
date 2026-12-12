@@ -163,7 +163,12 @@ impl AtomTable {
             eprintln!("Perry internal error: the atom image differs from the sections: {difference}");
             std::process::abort();
         }
-        eprintln!("perry-seed-image: atoms verified ({} atoms)", self.len);
+        eprintln!(
+            "perry-seed-image: atoms verified ({} atoms, {} slots, {} storage)",
+            self.len,
+            self.slots.len(),
+            if self.slots.is_image() { "image" } else { "heap" }
+        );
     }
 }
 
