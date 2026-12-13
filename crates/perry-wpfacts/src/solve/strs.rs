@@ -4,6 +4,7 @@
 //! string join sets; every other string birth is any string (`STRS_TOP`),
 //! the default of `add_prim`. A set past `STRS_K` atoms is any string.
 use crate::model::*;
+use crate::pts::{mix, FxHashMap};
 
 /// The spelling of a rule-M3 prefix entry: `\u{1}...` is never a program
 /// constant (`str_const_atom`).
@@ -246,8 +247,10 @@ fn common_prefix(a: &[Atom], b: &[Atom]) -> usize {
 /// to `out`: each member of `small` is placed by a galloping search in what
 /// is left of `x` (probes i, i+1, i+3, i+7, ..., then a binary search of the
 /// last gap, as `sorted_subset`), and the run of `x` before it is copied
-/// whole. The probes cost at most what a merge step by step costs.
-fn sorted_union_into(x: &[Atom], small: &[Atom], out: &mut Vec<Atom>) {
+/// whole. The probes cost at most what a merge step by step costs. Returns
+/// the content hash (`StrSetIndex`) of the members of `small` not in `x`.
+fn sorted_union_into(x: &[Atom], small: &[Atom], out: &mut Vec<Atom>) -> u64 {
+    let mut added = 0u64;
     let mut i = 0;
     for &t in small {
         let mut lo = i;
@@ -262,9 +265,57 @@ fn sorted_union_into(x: &[Atom], small: &[Atom], out: &mut Vec<Atom>) {
         let k = lo + x[lo..end].partition_point(|&a| a < t);
         out.extend_from_slice(&x[i..k]);
         out.push(t);
-        i = if x.get(k) == Some(&t) { k + 1 } else { k };
+        if x.get(k) == Some(&t) {
+            i = k + 1;
+        } else {
+            added = added.wrapping_add(mix(t));
+            i = k;
+        }
     }
     out.extend_from_slice(&x[i..]);
+    added
+}
+
+/// The index of the interned string-constant sets (`Model::str_sets`): a
+/// set's content hash, the sum of its atoms' `pts::mix` (so a union's hash
+/// is one set's plus its added atoms'), maps to the one set of that content
+/// (`more` holds the rare further sets of a hash). Its entries are the sets'
+/// positions in `str_sets`, which holds the atoms once.
+#[derive(Default, Debug)]
+pub struct StrSetIndex {
+    first: FxHashMap<u64, StrSet>,
+    more: FxHashMap<u64, Vec<StrSet>>,
+    /// The content hash of each set, by position.
+    hashes: Vec<u64>,
+}
+
+impl StrSetIndex {
+    /// The set of content hash `hash` that `eq` accepts.
+    fn find(&self, hash: u64, eq: impl Fn(StrSet) -> bool) -> Option<StrSet> {
+        if let Some(&s) = self.first.get(&hash).filter(|&&s| eq(s)) {
+            return Some(s);
+        }
+        self.more.get(&hash)?.iter().copied().find(|&s| eq(s))
+    }
+
+    /// Set `s`, the next position, has content hash `hash`.
+    fn insert(&mut self, hash: u64, s: StrSet) {
+        debug_assert_eq!(s as usize, self.hashes.len());
+        self.hashes.push(hash);
+        match self.first.entry(hash) {
+            std::collections::hash_map::Entry::Vacant(e) => {
+                e.insert(s);
+            }
+            std::collections::hash_map::Entry::Occupied(_) => {
+                self.more.entry(hash).or_default().push(s);
+            }
+        }
+    }
+
+    /// The content hash of the finite set `s` (`STRS_RUN` clear).
+    fn hash_of(&self, s: StrSet) -> u64 {
+        self.hashes[(s - STRS_SET0) as usize]
+    }
 }
 
 /// The Number-to-String names that are no digit string (ECMA-262
@@ -281,20 +332,27 @@ impl Model {
     // comparison is always false, which clippy flags.
     #[allow(clippy::absurd_extreme_comparisons)]
     pub(crate) fn str_set(&mut self, atoms: &[Atom]) -> StrSet {
+        let hash = atoms.iter().fold(0u64, |h, &a| h.wrapping_add(mix(a)));
+        self.str_set_hashed(atoms, hash)
+    }
+
+    /// `str_set` of `atoms` whose content hash (`StrSetIndex`) is `hash`.
+    #[allow(clippy::absurd_extreme_comparisons)]
+    fn str_set_hashed(&mut self, atoms: &[Atom], hash: u64) -> StrSet {
         if atoms.is_empty() {
             return STRS_NONE;
         }
         if atoms.len() > STRS_K {
             return STRS_TOP;
         }
-        if let Some(&s) = self.str_set_index.get(atoms) {
-            return s;
+        let sets = &self.str_sets;
+        if let Some(s) = self.str_set_index.find(hash, |s| *sets[s as usize] == *atoms) {
+            return STRS_SET0 + s;
         }
-        let s = STRS_SET0 + self.str_sets.len() as StrSet;
-        let b: Box<[Atom]> = atoms.into();
-        self.str_sets.push(b.clone());
-        self.str_set_index.insert(b, s);
-        s
+        let s = self.str_sets.len() as StrSet;
+        self.str_sets.push(atoms.into());
+        self.str_set_index.insert(hash, s);
+        STRS_SET0 + s
     }
 
     /// The atoms of a finite set (empty for none and ⊤).
@@ -412,6 +470,8 @@ impl Model {
             }
         }
         let mut v: Vec<Atom> = Vec::with_capacity(x.len() + y.len());
+        // The union's content hash: `a`'s plus that of `b`'s atoms `a` lacks.
+        let mut hash = self.str_set_index.hash_of(a & !STRS_RUN);
         let (mut i, mut j) = (0, 0);
         while i < x.len() || j < y.len() {
             let next = match (x.get(i), y.get(j)) {
@@ -426,6 +486,7 @@ impl Model {
                 }
                 (Some(_), Some(&q)) => {
                     j += 1;
+                    hash = hash.wrapping_add(mix(q));
                     q
                 }
                 (Some(&p), None) => {
@@ -434,6 +495,7 @@ impl Model {
                 }
                 (None, Some(&q)) => {
                     j += 1;
+                    hash = hash.wrapping_add(mix(q));
                     q
                 }
                 (None, None) => unreachable!(),
@@ -451,7 +513,7 @@ impl Model {
                 };
             }
         }
-        let s = self.str_set(&v);
+        let s = self.str_set_hashed(&v, hash);
         if s >= STRS_SET0 {
             s | run
         } else {
@@ -535,8 +597,9 @@ impl Model {
             old | run
         } else {
             let mut v: Vec<Atom> = Vec::with_capacity(x.len() + delta.len());
-            sorted_union_into(x, delta, &mut v);
-            self.str_set(&v) | run
+            let added = sorted_union_into(x, delta, &mut v);
+            let hash = self.str_set_index.hash_of(old & !STRS_RUN).wrapping_add(added);
+            self.str_set_hashed(&v, hash) | run
         };
         if new == old {
             return false;

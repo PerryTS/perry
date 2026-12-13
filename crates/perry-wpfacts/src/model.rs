@@ -3788,7 +3788,7 @@ pub struct Model {
     pub idx_call_atom_done: crate::pts::FxHashSet<(NodeId, Tok, CallId, Atom)>,
     /// The interned string-constant sets (`StrSet`) and their index.
     pub str_sets: Vec<Box<[Atom]>>,
-    pub str_set_index: crate::pts::FxHashMap<Box<[Atom]>, StrSet>,
+    pub str_set_index: crate::solve::strs::StrSetIndex,
     /// One source node per string literal atom (`Gen::str_literal`).
     pub str_literals: crate::pts::FxHashMap<Atom, NodeId>,
     /// For-in bodies that define a property under their key.
