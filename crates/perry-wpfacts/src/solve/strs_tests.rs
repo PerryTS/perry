@@ -345,3 +345,35 @@ fn named_primitive_parts_are_their_texts() {
         .iter()
         .all(|t| m.atom_is_mark(m.atoms.iter().position(|x| x == t).unwrap() as Atom)));
 }
+
+/// The galloping union and the chunked shared-run walk give what a merge
+/// step by step gives, on lists that share long runs and on disjoint ones.
+#[test]
+fn union_and_shared_run_match_the_step_merge() {
+    let mut x = 0x2545_f491_4f6c_dd1du64;
+    let mut next = |m: u64| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x % m
+    };
+    for round in 0..2000 {
+        let span = 1 + next(if round % 2 == 0 { 40 } else { 400 });
+        let mut a: Vec<Atom> = (0..span).filter(|_| next(3) != 0).map(|v| v as Atom).collect();
+        let b: Vec<Atom> = (0..span).filter(|_| next(5) == 0).map(|v| v as Atom).collect();
+        let mut want: Vec<Atom> = a.iter().chain(&b).copied().collect();
+        want.sort_unstable();
+        want.dedup();
+        let mut got = Vec::new();
+        sorted_union_into(&a, &b, &mut got);
+        assert_eq!(got, want);
+        let n = common_prefix(&a, &want);
+        let step = a.iter().zip(&want).take_while(|(p, q)| p == q).count();
+        assert_eq!(n, step);
+        a.truncate(next(a.len() as u64 + 1) as usize);
+        assert_eq!(
+            common_prefix(&a, &want),
+            a.iter().zip(&want).take_while(|(p, q)| p == q).count()
+        );
+    }
+}
