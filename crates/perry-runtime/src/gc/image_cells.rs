@@ -126,15 +126,39 @@ pub(crate) unsafe fn install_image_forwarding(header: *mut GcHeader, new_user_ad
 /// Is `child_addr` a cell some collector owns, so that an image slot holding
 /// it must be a root: an arena cell of any generation, or a tracked malloc
 /// cell? Image cells, image strings and other immortal cells are not.
+///
+/// The image extents are tested first: an image→image store (a module value
+/// naming another) is common and needs neither the page map nor the malloc
+/// registry, whose probe may build the registry and hashes every time.
 #[inline]
 pub(super) fn image_child_is_collectable(child_addr: usize) -> bool {
-    !matches!(
+    if is_image_cell(child_addr) {
+        return false;
+    }
+    if !matches!(
         crate::arena::classify_heap_generation(child_addr),
         crate::arena::HeapGeneration::Unknown
-    ) || (child_addr > GC_HEADER_SIZE
+    ) {
+        return true;
+    }
+    #[cfg(test)]
+    MALLOC_PROBES.with(|probes| probes.set(probes.get() + 1));
+    child_addr > GC_HEADER_SIZE
         && super::malloc::gc_malloc_header_is_tracked(
             (child_addr - GC_HEADER_SIZE) as *const GcHeader,
-        ))
+        )
+}
+
+#[cfg(test)]
+thread_local! {
+    static MALLOC_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Test-only: malloc-registry probes made by [`image_child_is_collectable`]
+/// on this thread since the last call.
+#[cfg(test)]
+pub(crate) fn take_malloc_probes_for_tests() -> usize {
+    MALLOC_PROBES.with(|probes| probes.replace(0))
 }
 
 /// Does a bulk slot rewrite of `parent_addr` (fill, reverse, a layout
