@@ -813,9 +813,10 @@ fn gc_verify_array_holes_enabled() -> bool {
         return true;
     }
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *crate::once_init::get_or_init(&ENABLED, || {
-        super::env_flag_enabled("PERRY_GC_VERIFY_ARRAY_HOLES")
-    })
+    cfg!(perry_diagnostics)
+        && *crate::once_init::get_or_init(&ENABLED, || {
+            super::env_flag_enabled("PERRY_GC_VERIFY_ARRAY_HOLES")
+        })
 }
 
 /// [`verify_array_hole_tails`] at a collection entry (every entry that builds

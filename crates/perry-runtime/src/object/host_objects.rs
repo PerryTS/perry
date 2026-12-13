@@ -179,7 +179,7 @@ pub unsafe fn root_native_callback_value<'scope>(
     let bytes = std::slice::from_raw_parts(crate::string::string_data(header), len).to_vec();
     let owned = crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
     let owned = scope.root_nanbox_f64(crate::value::js_nanbox_string(owned as i64));
-    if std::env::var_os("PERRY_DISPATCH_DIAG").is_some() {
+    if cfg!(perry_diagnostics) && std::env::var_os("PERRY_DISPATCH_DIAG").is_some() {
         eprintln!(
             "[native callback string] copied image string in=0x{bits:016x} out=0x{:016x}",
             owned.get_nanbox_u64()

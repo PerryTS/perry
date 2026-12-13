@@ -23,6 +23,9 @@ crate::perry_thread_local! {
 
 #[inline]
 fn trace_async_enabled() -> bool {
+    if !cfg!(perry_diagnostics) {
+        return false;
+    }
     TRACE_ASYNC_ON.with(|c| {
         let v = c.get();
         if v >= 0 {

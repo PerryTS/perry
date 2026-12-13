@@ -60,7 +60,7 @@ unsafe fn describe_mix_operand(v: f64) -> String {
 /// non-BigInt operand in an arithmetic / bitwise operation (#2908).
 #[cold]
 unsafe fn throw_mix_bigint(a: f64, b: f64) -> ! {
-    if std::env::var_os("PERRY_BIGINT_MIX_DIAG").is_some() {
+    if cfg!(perry_diagnostics) && std::env::var_os("PERRY_BIGINT_MIX_DIAG").is_some() {
         // describe_mix_operand can allocate (BigInt → decimal string); root
         // both operands and reload `b` through its handle so the first
         // describe's allocations cannot leave the second reading a stale
