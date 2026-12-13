@@ -1,0 +1,1 @@
+- Realm setup births only the family a program first touches (class values, regex literals, accessor globals, builtin globals) instead of the whole realm; Freehand TUI first frame -5.1% instructions (#16606).
