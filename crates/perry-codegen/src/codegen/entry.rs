@@ -729,6 +729,11 @@ pub(super) fn compile_module_entry(
             if crate::expr::store_census::enabled() {
                 blk.call_void("perry_store_census_arm", &[]);
             }
+            // DECISIONS 217: the runtime's [[Set]] funnels check a copied or
+            // converted `"__proto__"` key unless the flag is on.
+            if !crate::expr::proto_key_guard::allowed() {
+                blk.call_void("js_proto_key_guard_arm", &[]);
+            }
             if write_barriers_enabled() {
                 blk.call_void("js_gc_write_barriers_emitted", &[(I32, "1")]);
             }

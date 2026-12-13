@@ -48,6 +48,7 @@ pub fn is_typescript_source(path: &std::path::Path) -> bool {
 pub mod namespace_pairs;
 pub mod patched_builtins;
 pub mod private_names;
+pub mod proto_key;
 pub mod solid_jsx;
 pub mod source_remap;
 pub mod stable_hash;
