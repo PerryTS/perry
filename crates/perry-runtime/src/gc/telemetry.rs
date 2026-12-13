@@ -29,11 +29,8 @@ pub(crate) fn gc_log_enabled() -> bool {
     *crate::once_init::get_or_init(&ENABLED, || env_flag_enabled("PERRY_GC_LOG"))
 }
 
-// Keep diagnostic HotKey descriptors out of LLVM's merged collector globals.
-// Otherwise Mach-O retains their resolver functions without the installer.
 crate::perry_thread_local! {
     /// Which pacing arm made the pending old-reclaim full due, for the log line.
-    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_gcdiag"))]
     static OLD_RECLAIM_WHY: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
 }
 
@@ -44,7 +41,6 @@ pub(super) fn note_old_reclaim_why(why: &'static str) {
 crate::perry_thread_local! {
     /// The assists (R-ASSIST-QUANTUM) the budgeted full now finishing took, for
     /// its done line; `usize::MAX` when none is finishing.
-    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_gcdiag"))]
     static FULL_ASSISTS: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
 }
 

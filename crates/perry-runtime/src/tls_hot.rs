@@ -1325,7 +1325,8 @@ macro_rules! perry_thread_local {
 /// of the same name (type namespace only) that names its resolver in the
 /// static's type, and an anonymous `const` holding the storage and the
 /// resolver impl. The enum and the const carry only the declaration's `cfg`
-/// attributes; docs and link sections stay on the static.
+/// attributes; the other attributes (docs) stay on the static, whose section
+/// is the slot section's (see [`__perry_linked_slot`]).
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __perry_thread_local_one {
@@ -1356,10 +1357,39 @@ macro_rules! __perry_thread_local_one {
 /// A [`HotKey`] static placed in the link section whose ordinals are the slot
 /// indices (see `tls_hot::linked`). Every declaration of a key goes through
 /// this, the hand-written ones included.
+///
+/// That section is the key's only one, on every target. A declaration that
+/// names its own would give the static two `link_section`s; rustc keeps the
+/// first, so the key would leave this image's slot section and be claimed by
+/// name. The key holds a [`SlotId`](crate::tls_hot::SlotId) and no code
+/// pointer, so where it lives keeps nothing else linked: no declaration needs
+/// a section of its own, and naming one is a compile error.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __perry_linked_slot {
+    (@no_section) => {};
+    (@no_section #[link_section $($a:tt)*] $($rest:tt)*) => {
+        $crate::__perry_linked_slot! { @named_section }
+    };
+    (@no_section #[unsafe(link_section $($a:tt)*)] $($rest:tt)*) => {
+        $crate::__perry_linked_slot! { @named_section }
+    };
+    (@no_section #[cfg_attr($c:meta, link_section $($a:tt)*)] $($rest:tt)*) => {
+        $crate::__perry_linked_slot! { @named_section }
+    };
+    (@no_section #[cfg_attr($c:meta, unsafe(link_section $($a:tt)*))] $($rest:tt)*) => {
+        $crate::__perry_linked_slot! { @named_section }
+    };
+    (@no_section #[$($other:tt)*] $($rest:tt)*) => {
+        $crate::__perry_linked_slot! { @no_section $($rest)* }
+    };
+    (@named_section) => {
+        ::core::compile_error!(
+            "a thread-local key's section is the slot section: drop the declaration's link_section"
+        );
+    };
     ($(#[$($attr:tt)*])* $vis:vis static $name:ident: $t:ty = $init:expr;) => {
+        $crate::__perry_linked_slot! { @no_section $(#[$($attr)*])* }
         $(#[$($attr)*])*
         #[cfg_attr(
             any(
@@ -1859,6 +1889,11 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(PROBE_CONST.slot_index() as usize, a);
         assert_eq!(PROBE_SECOND.slot_index() as usize, b);
+        // A subsystem's declaration is in the section on every target too (on
+        // Apple this one used to name its own section, which won over this one).
+        crate::json::TO_JSON_RESOLVED_FOR.with(|c| c.get());
+        let json = ordinal(&crate::json::TO_JSON_RESOLVED_FOR.slot);
+        assert_eq!(crate::json::TO_JSON_RESOLVED_FOR.slot_index() as usize, json);
         assert!(
             entries.len() < super::HOT_SLOT_CAPACITY,
             "{} declarations",
