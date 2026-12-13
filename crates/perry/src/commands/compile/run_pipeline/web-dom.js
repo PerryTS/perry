@@ -22,6 +22,11 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
     return decoder.decode(new Uint8Array(buffer, address + 20, length));
   }
 
+  // A Rust (ptr, len) UTF-8 slice, valid only during the import.
+  function readSlice(pointer, length) {
+    return decoder.decode(new Uint8Array(getMemory().buffer, pointer >>> 0, length >>> 0));
+  }
+
   // perry-dispatch's Text, textSetString and widgetAddChild take raw Str
   // pointers and Widget handles. Native lowering expands App and stacks
   // into positional calls, not the legacy options/children forms.
@@ -107,12 +112,24 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
     perry_ui_divider_create() {
       return BigInt(perry_ui_divider_create());
     },
+    // Widgets built in Rust live in the same handle table as the `ui_dom.js` ones.
+    perry_dom_create(node, tag, length) {
+      uiHandles.set(node, document.createElement(readSlice(tag, length)));
+    },
+    perry_dom_set_text(node, text, length) {
+      const element = uiGet(node);
+      if (element) element.textContent = readSlice(text, length);
+    },
     // The guest retains the closure and forwards only an opaque i32 ID.
-    perry_web_button_create(label, callbackId) {
-      const text = readString(label);
-      const invoke = resolveCallback(callbackId);
-      if (typeof invoke !== "function") throw new TypeError("Expected a callable Button handler");
-      return BigInt(perry_ui_button_create(text, invoke));
+    perry_dom_listen(node, kind, listener) {
+      if (kind !== 0) throw new Error(`Unknown DOM listener kind ${kind}`);
+      const invoke = resolveCallback(listener);
+      if (typeof invoke !== "function") throw new TypeError("Expected a callable handler");
+      const element = uiGet(node);
+      element._perryCallback = invoke;
+      element.addEventListener("click", () => {
+        if (element._perryCallback !== undefined) callWasmClosure(element._perryCallback);
+      });
     },
     perry_web_toggle_create(label, callbackId) {
       return BigInt(perry_ui_toggle_create(readString(label), resolveCallback(callbackId, "Toggle")));

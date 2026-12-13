@@ -1,3 +1,6 @@
+perry_dom_create
+perry_dom_listen
+perry_dom_set_text
 perry_ui_app_create
 perry_ui_app_run
 perry_ui_app_set_body
@@ -23,7 +26,6 @@ perry_ui_widget_set_max_width
 perry_ui_widget_set_opacity
 perry_ui_widget_set_shadow
 perry_ui_widget_set_tooltip
-perry_web_button_create
 perry_web_slider_create
 perry_web_textfield_create
 perry_web_textfield_set_string
