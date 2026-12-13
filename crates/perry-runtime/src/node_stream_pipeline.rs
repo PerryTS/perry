@@ -98,7 +98,9 @@ pub(super) fn is_pipeline_stream(value: f64) -> bool {
 /// A non-source pipeline stage node's `Duplex.from` rejects with
 /// `ERR_INVALID_ARG_TYPE`: a non-string primitive, or an object with none of
 /// the stream, iterator, promise, web-stream or `{ readable, writable }`
-/// surface (a crypto `Hash` used where a stream belongs, say).
+/// surface (a crypto `Hash` used where a stream belongs, say). Like node's
+/// `typeof` checks, a method counts only when callable, and `readable` /
+/// `writable` only when an object or `null`.
 pub(super) fn is_invalid_pipeline_stage(value: f64) -> bool {
     let jsval = JSValue::from_bits(value.to_bits());
     if jsval.is_any_string() || is_callable_value(value) || is_array_like_value(value) {
@@ -109,12 +111,13 @@ pub(super) fn is_invalid_pipeline_stage(value: f64) -> bool {
             || jsval.is_null()
             || jsval.is_bool()
             || jsval.is_number()
-            || jsval.is_bigint();
+            || jsval.is_bigint()
+            || unsafe { crate::symbol::js_is_symbol(value) != 0 };
     }
     if is_pipeline_stream(value) {
         return false;
     }
-    const SURFACE: [&[u8]; 9] = [
+    const METHODS: [&[u8]; 7] = [
         b"pipe",
         b"on",
         b"write",
@@ -122,19 +125,36 @@ pub(super) fn is_invalid_pipeline_stage(value: f64) -> bool {
         b"then",
         b"getReader",
         b"getWriter",
-        b"readable",
-        b"writable",
     ];
-    // Each key string allocates and can move the stage: read it from a root.
+    // Each key string allocates and a getter can run: read the stage from a root.
     let scope = crate::gc::RuntimeHandleScope::new();
     let stage = scope.root_nanbox_f64(value);
-    !SURFACE.iter().any(|name| {
+    let field = |name: &[u8]| {
         let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        object_ptr_from_value(stage.get_nanbox_f64()).is_some_and(|obj| {
-            let found = crate::object::js_object_get_field_by_name_f64(obj, key);
-            !JSValue::from_bits(found.to_bits()).is_undefined()
+        object_ptr_from_value(stage.get_nanbox_f64())
+            .map(|obj| crate::object::js_object_get_field_by_name_f64(obj, key))
+    };
+    let symbol_method = |name: &str| {
+        let sym = crate::symbol::well_known_symbol(name);
+        !sym.is_null() && {
+            let sym = f64::from_bits(JSValue::pointer(sym as *const u8).bits());
+            let method = unsafe {
+                crate::symbol::js_object_get_symbol_property(stage.get_nanbox_f64(), sym)
+            };
+            is_callable_value(method)
+        }
+    };
+    let has_surface = METHODS
+        .iter()
+        .any(|name| field(name).is_some_and(is_callable_value))
+        || [b"readable".as_slice(), b"writable"].iter().any(|name| {
+            field(name).is_some_and(|v| {
+                JSValue::from_bits(v.to_bits()).is_null() || object_ptr_from_value(v).is_some()
+            })
         })
-    })
+        || symbol_method("iterator")
+        || symbol_method("asyncIterator");
+    !has_surface
 }
 
 /// `fs.createWriteStream` objects are their own object type (own `write`, `end`

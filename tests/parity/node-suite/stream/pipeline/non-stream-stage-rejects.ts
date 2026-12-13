@@ -4,7 +4,13 @@
 import { Readable, PassThrough, pipeline as pipelineCb } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-for (const [label, stage] of [["object", { update() {} }], ["number", 42]] as const) {
+const stages: [string, unknown][] = [
+  ["object", { update() {} }],
+  ["number", 42],
+  ["symbol", Symbol("s")],
+  ["non-callable on", { on: 1 }],
+];
+for (const [label, stage] of stages) {
   try {
     await pipeline(Readable.from(["x"]), stage as any, new PassThrough());
     console.log(label, "resolved");
@@ -21,3 +27,12 @@ for (const [label, stage] of [["object", { update() {} }], ["number", 42]] as co
     console.log(label, "callback form threw", e.code);
   }
 }
+
+// An object whose only surface is Symbol.iterator is still a valid stage.
+const out: string[] = [];
+await pipeline(
+  Readable.from(["a"]),
+  { *[Symbol.iterator]() { yield "x"; } } as any,
+  async (src: any) => { for await (const c of src) out.push(String(c)); },
+);
+console.log("iterable stage", out.join(","));
