@@ -83,7 +83,9 @@ program runs, because Node has no `openat`.
 
 Preview 1 has no file modes or ownership, so `chmod`, `chown` and mode bits in
 `stat` do not behave as they do natively. `PERRY_WEB_PREOPEN` is not supported on
-Windows. `fs.watch` delivers no events on this target.
+Windows. There are no threads, so `fs.watch` and `fs/promises` `watch` poll the
+tree from a timer, at most every 25 ms and less often for a large tree; `--target
+wasi` and `wasip1` do the same.
 
 ## UI Mapping
 
