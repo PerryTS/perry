@@ -5,10 +5,17 @@
 //! while a sliced full marks. A null-prototype keyed birth
 //! (`object_alloc_null_proto_with_key_attrs`) finds its list in the trie
 //! (`probe_born_layout`) and points a black newborn at it. The newborn is never
-//! traced and the remark has run, so only the trie's read barrier (`weak_hit`)
-//! keeps the list, its keys and its attributes alive through the sweep. After
-//! the full the object reads back every key with its attributes. The twin
-//! skips the barrier (`SKIP_WEAK_HIT_SHADE`) and shows the list lost.
+//! traced and the remark has run. Two things keep the list, its keys and its
+//! attributes alive through the sweep: the trie's read barrier (`weak_hit`),
+//! and the SATB log of the new keys slot in the birth's shape stamp
+//! (`stamp_object_shape_id_with_carrier_note`). Either alone is enough: with
+//! the read barrier off (main before this barrier) the stamp log keeps the
+//! list, so that case is green. The twin is the double sabotage, read barrier
+//! off (`SKIP_WEAK_HIT_SHADE`) AND stamp log dropped, and only it loses the
+//! list. The read barrier is defense in depth: a list handed out by the trie
+//! stays alive whatever its consumer does with it. The verdict is the mark
+//! at sweep entry (marks are cleared when the cycle ends). After the full the
+//! object reads back every key with its attributes.
 
 use super::super::*;
 use super::support::*;

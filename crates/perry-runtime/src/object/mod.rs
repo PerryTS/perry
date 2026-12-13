@@ -1434,6 +1434,15 @@ fn transition_edge_places_key(
 /// insert so repeated row-object builders get valid cache targets;
 /// larger shapes stay lazy to avoid O(N²) prefix cloning for one-off
 /// dictionaries and are validated on lookup.
+///
+/// The cache holds `next_keys` weakly and a hit hands that list out with no
+/// read barrier (unlike the canonical-keys trie's `weak_hit`). That is sound
+/// only because every consumer installs the hit's target by stamping a shape
+/// through `stamp_object_shape_id_with_carrier_note` (or its birth, same-keys
+/// and key-add forms), whose SATB log of the new shape's keys slot keeps the
+/// list for the cycle that is marking. A consumer that publishes the target
+/// any other way must keep the list itself (`closure_shape_key_added` takes
+/// only a target naming the list its bag already carries).
 #[inline(always)]
 fn transition_cache_lookup(
     prev_shape_id: LayoutWord,
