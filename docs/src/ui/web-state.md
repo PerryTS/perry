@@ -18,6 +18,7 @@ The compiler uses the UI dispatch table's existing State operations:
 | `perry_ui_state_on_change` | state: i64, closure: f64 | void |
 | `perry_ui_state_bind_text_numeric` | state: i64, text: i64, prefix: i64, suffix: i64 | void |
 | `perry_ui_state_bind_visibility` | state: i64, show: i64, hide: i64 | void |
+| `perry_ui_state_bind_textfield` | state: i64, field: i64 | void |
 
 A stale read returns Perry `undefined`. Stale writes and registrations are
 ignored. Bind copies the two guest StringHeader affixes (zero means empty)
@@ -74,3 +75,19 @@ Detach and disposal revoke these registrations just like button callbacks.
 
 With a web-runtime compiler, WASIP1 archive and local Playwright browsers,
 run `node scripts/web_runtime_controls.cjs` to check both documented examples.
+
+## TextField
+
+A text edit crosses the boundary as UTF-8 bytes in guest memory, never as a
+pointer or a JavaScript copy of a Perry value. On the event queue, the adapter
+calls `perry_web_input_reserve(len: i32) -> i32` (zero means failure), writes
+the bytes, and calls `perry_web_text_invoke(id: i32) -> i32` with no guest call
+in between. The guest builds its own string, writes it to every state bound to
+that field, then calls the `onChange` closure, so a closure that stores a
+transformed value wins.
+
+`stateBindTextfield` renders the state into the field immediately and on each
+write through `env.perry_web_textfield_set_string(field: i64, text_ptr: i64)`.
+The adapter skips that write while a newer edit of the field is still queued,
+which keeps typing from being overwritten by an older value. `SecureField` and
+`TextArea` are not supported on this target.

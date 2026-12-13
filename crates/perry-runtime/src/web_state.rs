@@ -14,6 +14,7 @@ pub(crate) enum Control {
     Button,
     Toggle,
     Slider { min: f64, max: f64 },
+    Text { widget: i64 },
 }
 
 #[derive(Default)]
@@ -30,6 +31,8 @@ struct Registry {
     states: BTreeMap<i64, State>,
     controls: BTreeMap<i32, (Control, Callback)>,
     callbacks: Vec<Callback>,
+    // Filled by the host, which invokes the text event before any other guest call.
+    input: Vec<u8>,
 }
 
 crate::perry_thread_local! {
@@ -198,6 +201,15 @@ pub(crate) fn retain(callback: f64, control: Control) -> i32 {
     })
 }
 
+/// Records the DOM widget of a text control, which bound states are matched by.
+pub(crate) fn attach(id: i32, handle: i64) {
+    with_registry_mut(|ui| {
+        if let Some((Control::Text { widget }, _)) = ui.controls.get_mut(&id) {
+            *widget = handle;
+        }
+    });
+}
+
 fn lookup(id: i32) -> Option<(Control, f64)> {
     with_registry(|ui| ui.controls.get(&id).map(|(kind, slot)| (*kind, slot.get())))
 }
@@ -224,6 +236,49 @@ pub extern "C" fn perry_web_control_invoke(id: i32, input: f64) -> i32 {
         _ => return 0,
     };
     invoke(callback, Some(argument));
+    1
+}
+
+/// Returns `len` writable guest bytes for the next text event, or null.
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_web_input_reserve(len: usize) -> *mut u8 {
+    with_registry_mut(|ui| {
+        ui.input.clear();
+        if ui.input.try_reserve_exact(len).is_err() {
+            return std::ptr::null_mut();
+        }
+        ui.input.resize(len, 0);
+        ui.input.as_mut_ptr()
+    })
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_web_text_invoke(id: i32) -> i32 {
+    let input = with_registry_mut(|ui| std::mem::take(&mut ui.input));
+    let Some((Control::Text { widget }, _)) = lookup(id) else {
+        return 0;
+    };
+    if std::str::from_utf8(&input).is_err() {
+        return 0;
+    }
+    let scope = gc::RuntimeHandleScope::new();
+    let text = string::js_string_from_builder_bytes(&input);
+    let text = scope.root_nanbox_f64(value::js_nanbox_string(text as i64));
+    let bound: Vec<i64> = with_registry(|ui| {
+        ui.states
+            .iter()
+            .filter(|(_, s)| s.labels.iter().any(|l| l.input && l.widget == widget))
+            .map(|(handle, _)| *handle)
+            .collect()
+    });
+    // Bound states first, so a callback that writes a transformed value wins.
+    for handle in bound {
+        perry_ui_state_set(handle, text.get_nanbox_f64());
+    }
+    // A state listener may have released the control, and a collection moved it.
+    if let Some((_, callback)) = lookup(id) {
+        invoke(callback, Some(text.get_nanbox_f64()));
+    }
     1
 }
 
@@ -306,7 +361,21 @@ struct Label {
     suffix: string::OwnedStringBytes,
     // Taking the import's address only at bind time lets non-UI links drop it.
     emit: fn(i64, i64),
+    // A text field writes its edits back into this state.
+    input: bool,
 }
+
+#[cfg(not(test))]
+fn set_value(widget: i64, text: i64) {
+    #[link(wasm_import_module = "env")]
+    unsafe extern "C" {
+        fn perry_web_textfield_set_string(handle: i64, text_ptr: i64);
+    }
+    unsafe { perry_web_textfield_set_string(widget, text) }
+}
+
+#[cfg(test)]
+use tests::set_value;
 
 #[cfg(not(test))]
 fn set_text(widget: i64, text: i64) {
@@ -336,15 +405,37 @@ pub extern "C" fn perry_ui_state_bind_text_numeric(
     prefix: i64,
     suffix: i64,
 ) {
-    let index = with_registry_mut(|ui| {
-        let state = ui.states.get_mut(&handle)?;
-        let index = state.labels.len();
-        state.labels.push(Rc::new(Label {
+    bind(
+        handle,
+        Label {
             widget: text,
             prefix: affix(prefix),
             suffix: affix(suffix),
             emit: set_text,
-        }));
+            input: false,
+        },
+    );
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_state_bind_textfield(handle: i64, widget: i64) {
+    bind(
+        handle,
+        Label {
+            widget,
+            prefix: affix(0),
+            suffix: affix(0),
+            emit: set_value,
+            input: true,
+        },
+    );
+}
+
+fn bind(handle: i64, label: Label) {
+    let index = with_registry_mut(|ui| {
+        let state = ui.states.get_mut(&handle)?;
+        let index = state.labels.len();
+        state.labels.push(Rc::new(label));
         Some(index)
     });
     if let Some(index) = index {

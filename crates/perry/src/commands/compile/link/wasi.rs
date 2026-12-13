@@ -394,6 +394,8 @@ pub(crate) fn link_wasi(
         for symbol in [
             "perry_web_callback_invoke",
             "perry_web_control_invoke",
+            "perry_web_input_reserve",
+            "perry_web_text_invoke",
             "perry_web_callback_release",
             "perry_web_dispose",
         ] {

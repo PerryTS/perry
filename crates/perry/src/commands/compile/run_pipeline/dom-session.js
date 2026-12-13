@@ -4,7 +4,8 @@ const events = [];
 const detached = [];
 let timer, busy = false, disposed = false, ready = false;
 let finish, fail;
-let invoke, invokeControl, turn;
+let invoke, invokeControl, invokeText, turn;
+const encoder = new TextEncoder();
 const env = createWebDomImports({
     getMemory: () => getGuest().memory,
     resolveCallback(id, kind = "Button") {
@@ -15,6 +16,7 @@ const env = createWebDomImports({
             schedule(0);
         };
         callback.id = id;
+        callback.pending = () => events.some(event => event.id === id);
         return callback;
     },
     onRun() { getGuest().js_set_event_loop_host_driven(1); },
@@ -67,7 +69,14 @@ async function pump() {
         if (events.length) {
             const { id, value } = events.shift();
             if (value === undefined) await invoke(id);
-            else await invokeControl(id, value);
+            else if (typeof value !== "string") await invokeControl(id, value);
+            else {
+                const bytes = encoder.encode(value);
+                const at = guest.perry_web_input_reserve(bytes.length) >>> 0;
+                if (!at) throw new Error("Cannot reserve UI text input");
+                new Uint8Array(guest.memory.buffer, at, bytes.length).set(bytes);
+                await invokeText(id);
+            }
         }
         if (!disposed && guest.js_event_loop_host_driven()) delay = await turn();
     } catch (error) {
@@ -86,6 +95,7 @@ function start() {
     if (!guest.js_event_loop_host_driven()) return;
     invoke = WebAssembly.promising(guest.perry_web_callback_invoke);
     invokeControl = WebAssembly.promising(guest.perry_web_control_invoke);
+    invokeText = WebAssembly.promising(guest.perry_web_text_invoke);
     turn = WebAssembly.promising(guest.perry_web_loop_turn);
     return new Promise((resolve, reject) => {
         finish = resolve;

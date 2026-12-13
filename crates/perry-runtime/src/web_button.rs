@@ -6,6 +6,7 @@ unsafe extern "C" {
     fn perry_web_button_create(label: i64, callback: i32) -> i64;
     fn perry_web_toggle_create(label: i64, callback: i32) -> i64;
     fn perry_web_slider_create(min: f64, max: f64, callback: i32) -> i64;
+    fn perry_web_textfield_create(placeholder: i64, callback: i32) -> i64;
 }
 
 #[unsafe(no_mangle)]
@@ -28,6 +29,16 @@ pub extern "C" fn perry_ui_toggle_create(label: i64, callback: f64) -> i64 {
     )
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_textfield_create(placeholder: i64, callback: f64) -> i64 {
+    labeled(
+        placeholder,
+        callback,
+        web_state::Control::Text { widget: 0 },
+        perry_web_textfield_create,
+    )
+}
+
 fn labeled(
     label: i64,
     callback: f64,
@@ -37,10 +48,12 @@ fn labeled(
     let roots = gc::RuntimeHandleScope::new();
     let text = roots.root_string_ptr(label as *const StringHeader);
     let id = web_state::retain(callback, kind);
-    text.with_const_ptr::<StringHeader, _>(|ptr| {
+    let widget = text.with_const_ptr::<StringHeader, _>(|ptr| {
         // SAFETY: the DOM import copies the label synchronously and keeps only the ID.
         unsafe { create(ptr as i64, id) }
-    })
+    });
+    web_state::attach(id, widget);
+    widget
 }
 
 #[unsafe(no_mangle)]
