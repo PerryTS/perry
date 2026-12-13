@@ -227,6 +227,46 @@ fn sorted_subset(small: &[Atom], big: &[Atom]) -> bool {
     true
 }
 
+/// The length of the run `a` and `b` start with, compared a chunk of
+/// eight atoms at a time.
+fn common_prefix(a: &[Atom], b: &[Atom]) -> usize {
+    const CHUNK: usize = 8;
+    let max = a.len().min(b.len());
+    let mut n = 0;
+    while n + CHUNK <= max && a[n..n + CHUNK] == b[n..n + CHUNK] {
+        n += CHUNK;
+    }
+    while n < max && a[n] == b[n] {
+        n += 1;
+    }
+    n
+}
+
+/// The sorted union of the sorted, distinct lists `x` and `small`, appended
+/// to `out`: each member of `small` is placed by a galloping search in what
+/// is left of `x` (probes i, i+1, i+3, i+7, ..., then a binary search of the
+/// last gap, as `sorted_subset`), and the run of `x` before it is copied
+/// whole. The probes cost at most what a merge step by step costs.
+fn sorted_union_into(x: &[Atom], small: &[Atom], out: &mut Vec<Atom>) {
+    let mut i = 0;
+    for &t in small {
+        let mut lo = i;
+        let mut j = i;
+        let mut step = 1;
+        while j < x.len() && x[j] < t {
+            lo = j + 1;
+            j += step;
+            step *= 2;
+        }
+        let end = j.min(x.len());
+        let k = lo + x[lo..end].partition_point(|&a| a < t);
+        out.extend_from_slice(&x[i..k]);
+        out.push(t);
+        i = if x.get(k) == Some(&t) { k + 1 } else { k };
+    }
+    out.extend_from_slice(&x[i..]);
+}
+
 /// The Number-to-String names that are no digit string (ECMA-262
 /// 6.1.6.1.20 Number::toString steps 1-4): keys a program writes via
 /// `obj[NaN]`, `obj[1 / 0]`, `obj[-1 / 0]`. Interned before the solve
@@ -450,15 +490,24 @@ impl Model {
             return false;
         }
         let (p, c) = (self.str_atoms(prev), self.str_atoms(cur));
-        let mut i = 0;
-        for &a in c {
-            match p.get(i) {
-                Some(&q) if q == a => i += 1,
-                Some(&q) if q < a => return false,
-                _ => out.push(a),
+        // Walk both lists: a run they share is skipped a chunk at a time
+        // (`common_prefix`); an atom of `cur` before `prev`'s next one is
+        // gained, one of `prev` before `cur`'s next one is gone.
+        let (mut i, mut k) = (0, 0);
+        loop {
+            let n = common_prefix(&p[i..], &c[k..]);
+            i += n;
+            k += n;
+            if i == p.len() {
+                out.extend_from_slice(&c[k..]);
+                return !out.is_empty();
             }
+            if k == c.len() || p[i] < c[k] {
+                return false;
+            }
+            out.push(c[k]);
+            k += 1;
         }
-        i == p.len() && !out.is_empty()
     }
 
     /// `join_strs(n, cur)` for a delivery from a node whose strings were
@@ -486,20 +535,7 @@ impl Model {
             old | run
         } else {
             let mut v: Vec<Atom> = Vec::with_capacity(x.len() + delta.len());
-            let (mut i, mut j) = (0, 0);
-            while i < x.len() && j < delta.len() {
-                let (p, q) = (x[i], delta[j]);
-                if p <= q {
-                    i += 1;
-                    j += (p == q) as usize;
-                    v.push(p);
-                } else {
-                    j += 1;
-                    v.push(q);
-                }
-            }
-            v.extend_from_slice(&x[i..]);
-            v.extend_from_slice(&delta[j..]);
+            sorted_union_into(x, delta, &mut v);
             self.str_set(&v) | run
         };
         if new == old {
