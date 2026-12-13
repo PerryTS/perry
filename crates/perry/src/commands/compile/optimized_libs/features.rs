@@ -575,9 +575,11 @@ pub(crate) fn auto_optimized_cross_features(
     // Native return adapters, worker messages and data imports can parse JSON
     // without a JsonParse HIR node. Without a producer proof across those
     // boundaries, retain parsing even when the JS only serializes the result.
+    // A closed DOM program is such a proof for UI: an unlisted producer would
+    // find the parser hooks empty and silently get `undefined`.
     let json_engine = ctx.uses_json_engine
         || !ctx.native_module_imports.is_empty()
-        || ctx.needs_ui
+        || (ctx.needs_ui && !ctx.web_dom_is_closed)
         || ctx.needs_plugins
         || ctx.uses_worker_threads
         || ctx.uses_dynamic_import_options
