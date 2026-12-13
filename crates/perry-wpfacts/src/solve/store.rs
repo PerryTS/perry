@@ -696,6 +696,21 @@ impl Model {
             }
             return;
         }
+        // DECISIONS 217 (owner 2026-12-13, OPT2): without
+        // `--allow-computed-proto-writes` a [[Set]] site the program checks
+        // (`StoreSite::proto_checked`: a computed key that is not the literal
+        // `"__proto__"` by `perry_hir::proto_key`, an `Object.assign` copy,
+        // `Reflect.set`) never has the key `"__proto__"`: the program stops
+        // before such a write (`js_proto_key_guard`, the runtime funnels). It
+        // runs no setter and writes no own property. A definition is no
+        // [[Set]]; an unchecked site keeps the Node treatment.
+        if !self.computed_proto_writes
+            && self.is_proto_key(key)
+            && self.stores.get(site as usize).is_some_and(|s| s.proto_checked)
+            && !self.own_define_site(site)
+        {
+            return;
+        }
         // SKINROOT12: a same-key copy's named `__proto__` store runs into
         // `t` only once the copy's own store into `t` may name `__proto__`
         // (its key is the copy's key: B.2.2.1.2 applies under that key only).
@@ -1108,8 +1123,13 @@ impl Model {
         // An element store's key is a number: it never names `__proto__`.
         // OPTIMISTIC (owner 2026-11-16): an unknown string key of a store is
         // never "__proto__" (DECISIONS 217, as for computed reads). Only a
-        // key whose KNOWN strings include it runs the setter.
-        if (key.is_any() && !num_only && !json_key && self.key_names_known_str(key, "__proto__")
+        // key whose KNOWN strings include it runs the setter, and only with
+        // `--allow-computed-proto-writes` or at a site the program does not
+        // check: at a checked site no computed key does (`proto_checked`).
+        if (key.is_any()
+            && (self.computed_proto_writes
+                || !self.stores.get(site as usize).is_some_and(|s| s.proto_checked))
+            && !num_only && !json_key && self.key_names_known_str(key, "__proto__")
             || matches!(key, Key::Named(a) if self.is_proto_key(Key::Named(a))))
             && !self.own_define_site(site)
         {

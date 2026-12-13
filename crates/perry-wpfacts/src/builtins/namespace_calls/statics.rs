@@ -763,6 +763,8 @@ pub(in crate::builtins) fn ns_method_inner(
                 let t = to_object(m, target, call);
                 let site = m.anon_post_site("Object.assign (value call)");
                 m.stores[site as usize].assign = true;
+                // DECISIONS 217: the runtime's Set funnel checks every key.
+                m.stores[site as usize].proto_checked = true;
                 for &s in c.args_from(1).iter() {
                     m.cons(s, Cons::Spread { into: t, site });
                 }
