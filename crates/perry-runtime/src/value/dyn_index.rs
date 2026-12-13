@@ -169,11 +169,20 @@ fn cached_u8_index_set(addr: usize, index: f64, value: f64) -> bool {
     )
 }
 
+crate::cteval!(pure);
 /// Tag-aware dynamic index dispatch for `obj[key]` where `obj` has unknown
 /// static type. Issue #514. Strings → js_string_char_at; objects stringify
 /// numeric keys (`obj[0]` is `obj["0"]`), while arrays/buffers keep numeric
 /// element reads. LAZY_ARRAY / FORWARDED arrays route through
 /// `js_array_get_f64` to chase the materialized chain.
+///
+/// CTEVAL `pure`: the complete keyed `[[Get]]`, the exit of every guarded
+/// element read. It reads cells; the code it can run (a getter, a Proxy
+/// trap, ToPropertyKey/ToPrimitive of the key) enters through the runtime
+/// call funnels, which the runner's runtime checks (`cteval_callee!`). The
+/// declared-pure `js_packed_arraylike_index_get` already ends here for every
+/// receiver and key it does not answer itself, and its `[[Set]]` twin
+/// `js_dyn_index_set_strict` is declared pure the same way.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
     let bits = value.to_bits();
