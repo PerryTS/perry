@@ -529,6 +529,7 @@ fn solid_layout_has_no_hole_bit() {
 #[test]
 fn deleting_absent_class_family_keys_preserves_birth_word() {
     let _global = crate::gc::global_side_table_test_lock();
+    crate::gc::initialize_runtime_fixture();
     unsafe {
         let obj = crate::object::layout_desc::perry_alloc_layout(std::ptr::addr_of!(CLASS_HOLEY));
         let word = (*obj).parent_class_id;
@@ -560,6 +561,7 @@ fn deleting_absent_class_family_keys_preserves_birth_word() {
 /// only through a delete, which must change the object's word.
 #[test]
 fn a_class_family_primes_a_loop_region_word_with_the_presence_test() {
+    crate::gc::initialize_runtime_fixture();
     use crate::object::shapes::{
         js_region_loop_prime, object_shape_stamp, REGION_GUARD_WORD_EMPTY,
         REGION_LOOP_WORD_PRESENCE_TEST, REGION_LOOP_WORD_VALUE_TEST,
@@ -612,6 +614,7 @@ fn a_class_family_primes_a_loop_region_word_with_the_presence_test() {
 #[test]
 fn ordinary_hole_delete_keeps_the_existing_order_representation() {
     let _global = crate::gc::global_side_table_test_lock();
+    crate::gc::initialize_runtime_fixture();
     unsafe {
         let obj = crate::object::layout_desc::perry_alloc_layout(HOLEY::desc());
         assert!(!crate::object::layout_desc::is_family_layout_word(
@@ -1177,6 +1180,7 @@ runtime_layout!(
 #[test]
 fn an_array_layout_late_key_is_absent_and_its_store_asks_the_chain() {
     let _lock = crate::gc::global_side_table_test_lock();
+    crate::gc::initialize_runtime_fixture();
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _ = js_get_global_this();
     unsafe {

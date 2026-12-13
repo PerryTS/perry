@@ -790,6 +790,7 @@ fn an_image_object_on_a_seeded_shape_needs_no_visit_to_survive_full_collections(
     // seed's image cell as its canonical list instead of publishing a heap
     // list the seed would have to share.
     crate::test_support::bootstrap_test_thread();
+    crate::gc::initialize_runtime_fixture();
     let word = super::image_seeds::install_value_done_seed(0x305);
     let _image = ImageFixture::take();
     let _quiet = quiet();
