@@ -483,6 +483,7 @@ pub(crate) fn build_from(
             i,
             h,
             t,
+            roots.is_some(),
             &mut bytes,
             &mut slots,
             &mut img.stops,
@@ -1167,8 +1168,12 @@ fn completeness(
 }
 
 /// The forms of one cell: the Map entries alias and a store's native key indexes are
-/// derived (zeroed, named by a `Derived` slot); any other untraced word that holds an
-/// address outside the binary's own sections stops the image.
+/// derived (zeroed, named by a `Derived` slot); a function object's info word is an
+/// address in the binary (zeroed, named by an `Ext` slot); any other untraced word that
+/// holds an address outside the binary's own sections stops the image. Under CTEVAL
+/// (`cteval`: the image is linked into another binary than the one that ran) an
+/// untraced word that holds an address in the binary stops it too: only a slot is
+/// relocated, a raw word keeps the runner's address.
 #[allow(clippy::too_many_arguments)]
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 fn cell_forms(
@@ -1177,11 +1182,12 @@ fn cell_forms(
     i: usize,
     h: usize,
     t: u8,
+    cteval: bool,
     bytes: &mut [u8],
     slots: &mut Vec<(u32, Val)>,
     stops: &mut Vec<Stop>,
 ) {
-    use crate::gc::{GC_HEADER_SIZE, GC_TYPE_MAP, GC_TYPE_MAP_STORE};
+    use crate::gc::{GC_HEADER_SIZE, GC_TYPE_CLOSURE, GC_TYPE_MAP, GC_TYPE_MAP_STORE};
     let le = |b: &[u8], o: usize| {
         b.get(o..o + 8)
             .map_or(0, |s| u64::from_le_bytes(s.try_into().unwrap_or([0; 8])))
@@ -1240,6 +1246,23 @@ fn cell_forms(
         }
         slots.push((o as u32, Val::Derived(k)));
     }
+    // A function object's info word: the address of its body's static
+    // `JsFunctionInfo` in the binary, untraced. Its form is that address, so
+    // the image names the same info wherever it is linked.
+    if t == GC_TYPE_CLOSURE {
+        let io = GC_HEADER_SIZE + std::mem::offset_of!(crate::closure::ClosureHeader, info);
+        let bits = le(bytes, io);
+        match w.val(bits) {
+            Ok(v @ Val::Scalar(_)) => slots.push((io as u32, v)),
+            Ok(v @ Val::Ext { region, .. }) if region != format::REGION_TLS => {
+                if let Some(word) = bytes.get_mut(io..io + 8) {
+                    word.fill(0);
+                }
+                slots.push((io as u32, v));
+            }
+            _ => stop(stops, format::STOP_RAW_HEAP_WORD, io, bits),
+        }
+    }
     // Strings, big integers and buffers hold character or byte data, not words.
     use crate::gc::*;
     let data = matches!(
@@ -1258,13 +1281,14 @@ fn cell_forms(
     while o + 8 <= bytes.len() {
         if !slots.iter().any(|s| s.0 as usize == o) {
             let bits = le(bytes, o);
-            let ok = match w.val(bits) {
-                Ok(Val::Scalar(_)) => true,
-                Ok(Val::Ext { region, .. }) => region != format::REGION_TLS,
-                _ => false,
-            };
-            if !ok {
-                stop(stops, format::STOP_RAW_HEAP_WORD, o, bits);
+            match w.val(bits) {
+                Ok(Val::Scalar(_)) => {}
+                Ok(Val::Ext { region, .. }) if region != format::REGION_TLS => {
+                    if cteval {
+                        stop(stops, format::STOP_EXE_WORD, o, bits);
+                    }
+                }
+                _ => stop(stops, format::STOP_RAW_HEAP_WORD, o, bits),
             }
         }
         o += 8;
