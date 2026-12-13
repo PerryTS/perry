@@ -734,7 +734,7 @@ impl Model {
             let ret = self.funcs[f as usize].ret;
             if ret != NO_NODE {
                 self.nodes[ret as usize].frame = run;
-                self.nodes[ret as usize].result = true;
+                self.nodes[ret as usize].set_result(true);
             }
             for i in 0..self.funcs[f as usize].params.len() {
                 let p = self.funcs[f as usize].params[i];
@@ -744,7 +744,7 @@ impl Model {
                 let b = self.node_l("param-bind");
                 self.set_owner(b, f);
                 self.nodes[b as usize].frame = run;
-                self.nodes[b as usize].rel = true;
+                self.nodes[b as usize].set_rel(true);
                 self.nodes[p as usize].frame = run;
                 // The binding stands at the parameter's declaration (the
                 // position generation recorded for the parameter's node).

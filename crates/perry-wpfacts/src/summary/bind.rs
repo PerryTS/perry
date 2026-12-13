@@ -75,15 +75,15 @@ impl Model {
         // (MRK, `Model::crosses`).
         let ret = tr(s.ret);
         if ret != NO_NODE && self.nodes[ret as usize].frame == inst + 1 {
-            self.nodes[ret as usize].result = true;
+            self.nodes[ret as usize].set_result(true);
         }
         // Its parameters hold argument markers (DECISIONS 44), relative
         // ones while only the calls write them (44 (b)).
         for (j, &p) in s.params.iter().enumerate() {
             if is_slot(p) {
                 let n = &mut self.nodes[tr(p) as usize];
-                n.param = true;
-                n.rel = s.rel.get(j).is_some_and(|&r| r) && n.frame == inst + 1;
+                n.set_param(true);
+                n.set_rel(s.rel.get(j).is_some_and(|&r| r) && n.frame == inst + 1);
                 self.param_at.insert(tr(p), (f, j as u32));
             }
         }

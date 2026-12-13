@@ -323,7 +323,7 @@ impl Model {
                         let nd = &self.nodes[n as usize];
                         eprintln!(
                             "WHY_ANYKEY {f} site={site} key={n} prim={:#x} strs_top={} dropped={} toks={:?}",
-                            prim, strs_unrestricted(strs), nd.dropped,
+                            prim, strs_unrestricted(strs), nd.dropped(),
                             toks.iter().take(4).map(|&t| self.tok_name(t)).collect::<Vec<_>>()
                         );
                     }

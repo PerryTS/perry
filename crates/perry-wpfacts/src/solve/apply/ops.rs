@@ -103,8 +103,8 @@ impl Model {
                 } else {
                     crate::solve::grow_range(d, iv)
                 };
-                if frac && !d.frac {
-                    d.frac = true;
+                if frac && !d.frac() {
+                    d.set_frac(true);
                     d.set_drange(true);
                     grew = true;
                 }
