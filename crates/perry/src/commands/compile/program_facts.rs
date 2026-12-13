@@ -332,6 +332,7 @@ pub(crate) fn run(
             Ok("0") | Ok("off") | Ok("false")
         ),
         optimistic_json_key: std::env::var("PERRY_FACTS_OPTIMISTIC_JSON_KEY").as_deref() == Ok("1"),
+        computed_proto_writes: perry_codegen::proto_guard_flag::allowed(),
         json_positions: std::env::var("PERRY_FACTS_JSON_POSITIONS").as_deref() == Ok("1"),
         node_addons,
         host,
@@ -1833,6 +1834,7 @@ pub(crate) fn activation(
             Ok("0") | Ok("off") | Ok("false")
         ),
         optimistic_json_key: std::env::var("PERRY_FACTS_OPTIMISTIC_JSON_KEY").as_deref() == Ok("1"),
+        computed_proto_writes: perry_codegen::proto_guard_flag::allowed(),
         json_positions: std::env::var("PERRY_FACTS_JSON_POSITIONS").as_deref() == Ok("1"),
         node_addons,
         sabotage: std::env::var("PERRY_FACTS_SABOTAGE")

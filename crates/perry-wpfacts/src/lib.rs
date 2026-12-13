@@ -193,6 +193,12 @@ pub struct FactsConfig {
     /// OPTIMISTIC rule, default off, measurement only (owner 2026-11-12;
     /// `PERRY_FACTS_OPTIMISTIC_JSON_KEY=1`): `Model::json_key_optimistic`.
     pub optimistic_json_key: bool,
+    /// DECISIONS 217: `--allow-computed-proto-writes`
+    /// (`PERRY_ALLOW_COMPUTED_PROTO_WRITES=1`). On: a [[Set]] whose key is
+    /// computed or copied may name `"__proto__"` where the key's values say so
+    /// (the Node treatment, no runtime guard). Off (default): only the source
+    /// literal `__proto__` stores under it; codegen guards the rest.
+    pub computed_proto_writes: bool,
     /// ASSUMED (owner 2026-11-16, "Assume it for now", interim until an
     /// exact link-time check of the library's imports): a native-library
     /// extern whose manifest signature (`perry.nativeLibrary.functions`) has
@@ -732,6 +738,7 @@ fn generate<'a>(
     g.guard_ranges = g.int_ranges && !cfg.no_guard_ranges;
     g.guard_presence = !cfg.no_guard_presence;
     g.m.optimistic_json_key = cfg.optimistic_json_key;
+    g.m.computed_proto_writes = cfg.computed_proto_writes;
     g.m.native_externs = cfg.native_externs.clone();
     g.m.json_positions = cfg.json_positions;
     g.m.node_addons = cfg.node_addons;

@@ -1886,6 +1886,15 @@ pub struct StoreSite {
     /// [[DefineOwnProperty]] that calls no setter, the `__proto__` accessor
     /// included (10.1.6.3): `Model::own_define_site`.
     pub copy_define: bool,
+    /// DECISIONS 217 (OPT2): the compiled program checks this [[Set]]
+    /// site's key before the write: every site a [[Set]] node with a
+    /// non-literal key makes (`perry_hir::proto_key::checked_set_key`, set in
+    /// `Gen::expr` through `Gen::set_checked`), an `Object.assign` copy, a
+    /// dynamic `Reflect.set`. Without
+    /// `--allow-computed-proto-writes` such a site never stores under
+    /// `"__proto__"` (`Model::store_into`): the program stops first. Every
+    /// other site keeps the Node treatment.
+    pub proto_checked: bool,
     /// SKINROOT12: on the named store `D["__proto__"] = S["__proto__"]` of
     /// a same-key copy, the copy's site. That store runs into a receiver
     /// only when the copy's key may be `"__proto__"` there: when the copy's
@@ -2021,6 +2030,11 @@ pub struct Model {
     /// `json_key_optimistic`. NOT Node semantics: an assumption on the
     /// program's input data.
     pub optimistic_json_key: bool,
+    /// `FactsConfig::computed_proto_writes` (`--allow-computed-proto-writes`):
+    /// a computed or copied key may be `"__proto__"` as in Node. Off (the
+    /// default, DECISIONS 217): a `proto_checked` site never stores under
+    /// `"__proto__"`; the program checks it.
+    pub computed_proto_writes: bool,
     /// `FactsConfig::json_positions`: `JSON.parse` results are position
     /// classes (`solve::json_pos`); off, one token per parse.
     pub json_positions: bool,

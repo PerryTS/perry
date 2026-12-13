@@ -253,6 +253,8 @@ impl<'a> Gen<'a> {
                     let sv = self.expr(fx, s);
                     let site = self.store_site(mi, fx.f, "Object.assign".into(), None, false);
                     self.m.stores[site as usize].assign = true;
+                    // DECISIONS 217: the runtime's Set funnel checks every key.
+                    self.m.stores[site as usize].proto_checked = true;
                     self.m.cons(sv, Cons::Spread { into: t, site });
                 }
                 t

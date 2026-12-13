@@ -527,6 +527,10 @@ pub struct Gen<'a> {
     /// 13.4 `++`/`--`): its value meets ToPrimitive / ToNumeric only and
     /// is held by nothing after the operator. Taken by `expr`.
     pub conv_operand: bool,
+    /// DECISIONS 217: the expression being generated is a [[Set]] whose key
+    /// the program checks (`Gen::expr`); its store sites get
+    /// `StoreSite::proto_checked`.
+    pub(crate) set_checked: bool,
     /// R-B1-CONV: the expression being walked is such an operand and an
     /// element read (`IndexGet` & co.): set by `expr` from `conv_operand`,
     /// taken by the element read's own arm (`Cons::IdxLoad::conv`).
@@ -1028,6 +1032,7 @@ impl<'a> Gen<'a> {
             leaving_writes: true,
             zs_ok: false,
             conv_operand: false,
+            set_checked: false,
             conv_here: false,
             conv_wrap: false,
             typeof_operand: None,
