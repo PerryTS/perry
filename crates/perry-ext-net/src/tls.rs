@@ -563,7 +563,8 @@ pub(crate) struct HandshakeFacts {
     pub(crate) authorized: bool,
     pub(crate) servername: String,
     /// A client session's `checkServerIdentity` step; a server has none.
-    pub(crate) check_identity: Option<fn(f64) -> f64>,
+    /// `Err` is what the callback threw.
+    pub(crate) check_identity: Option<fn(f64) -> Result<f64, f64>>,
 }
 
 impl HandshakeFacts {
