@@ -2730,3 +2730,147 @@ fn sabotaged_sweep_counted_once_built_steps_up_and_leaves_the_full_to_the_limit_
     assert!(!r.completed, "the mark was paced on too little work: {r:?}");
     assert!(r.drains >= 1, "R* reaches the goal and the safepoint drains it: {r:?}");
 }
+
+/// R-PROBE-BOUNDED inside an open budgeted full (R-MINOR-IN-CYCLE).
+#[derive(Debug)]
+struct ProbeInFull {
+    /// The full had finished marking and was sweeping when the minor ran.
+    in_sweep: bool,
+    /// The untraced path's instrument veto at the minor (none past the mark).
+    veto: Option<&'static str>,
+    ran_in_cycle: bool,
+    not_drained: bool,
+    finished: u64,
+    capped: u64,
+    marked_bytes: usize,
+    y_bytes: usize,
+    /// The old `q` the full marked reads the same mark after the minor.
+    q_mark_unchanged: bool,
+    /// The live young `y` was evacuated (moved) and is intact.
+    y_moved_intact: bool,
+    /// After the full ends: `p`, `q` and the evacuated `y` are kept.
+    kept_after_full: bool,
+}
+
+/// A rooted old `p` names an old `q` (traced by the full) and, through its
+/// remembered slot, a young `y`; beside `y` the nursery is churn. With the full
+/// sweeping, a minor on a 1000 permille reading runs the bounded probe inside
+/// it: the probe judges the young space by the minor's own marks (the young
+/// space is lifted into the minor), finishes under its cap having marked `y`,
+/// and the cycle evacuates. The full's marks are untouched: the probe's
+/// rollback clears only the minor's marks.
+fn bounded_probe_inside_open_full(lift_sabotaged: bool) -> ProbeInFull {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+
+        let (q, _) = alloc_old_test_object(0);
+        let (p, p_fields) = alloc_old_test_object(2);
+        js_write_barrier_slot(ptr_bits(p as usize), p_fields as u64, ptr_bits(q as usize));
+        p_fields.write(ptr_bits(q as usize));
+        p_fields.add(1).write(crate::value::TAG_UNDEFINED);
+        // Old garbage, so the full's sweep takes more than one step.
+        for _ in 0..CHAIN {
+            let _ = alloc_old_test_object(0);
+        }
+        let p_root = Box::into_raw(Box::new(ptr_bits(p as usize)));
+        js_gc_register_global_root(p_root as i64);
+
+        open_budgeted_full_past_snapshot();
+        for _ in 0..1_000_000 {
+            if !satb_marking() {
+                break;
+            }
+            budgeted_step();
+        }
+        let in_sweep = gc_budgeted_cycle_active() && !satb_marking();
+
+        let (y, y_fields) = alloc_nursery_test_object(1);
+        y_fields.write(NUMBER);
+        let y_bytes = (*header_from_user_ptr(y as *const u8)).size as usize;
+        js_write_barrier_slot(ptr_bits(p as usize), p_fields.add(1) as u64, ptr_bits(y as usize));
+        p_fields.add(1).write(ptr_bits(y as usize));
+        for _ in 0..4000 {
+            let _ = young_leaf();
+        }
+        let q_marked = is_marked(q as usize);
+
+        let _promote = super::super::InPlacePromotionTestGuard::untraced();
+        let veto = crate::gc::copying::test_untraced_promotion_instrument_veto();
+        let probes = crate::gc::promote_in_place::bounded_probes();
+        let capped = crate::gc::promote_in_place::bounded_probes_capped();
+        let before = minors_in_cycle();
+        super::super::minor_in_cycle::YOUNG_LIFT_SABOTAGED.with(|s| s.set(lift_sabotaged));
+        let _ = gc_collect_minor();
+        super::super::minor_in_cycle::YOUNG_LIFT_SABOTAGED.with(|s| s.set(false));
+        let ran_in_cycle = minors_in_cycle() == before + 1;
+        let not_drained = gc_budgeted_cycle_active();
+        let capped = crate::gc::promote_in_place::bounded_probes_capped() - capped;
+        let finished = crate::gc::promote_in_place::bounded_probes() - probes - capped;
+        let marked_bytes = crate::gc::promote_in_place::last_bounded_probe_marked_bytes();
+        let q_mark_unchanged = is_marked(q as usize) == q_marked;
+        let y2 = (p_fields.add(1).read() & crate::value::POINTER_MASK) as usize;
+        let y_moved_intact = y2 != y as usize && object_holds_number(y2);
+        if !y_moved_intact {
+            p_fields.add(1).write(NUMBER);
+        }
+
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(!gc_budgeted_cycle_active(), "the full completes");
+        let live = heap_objects();
+        let kept_after_full = live.contains(&(p as usize))
+            && live.contains(&(q as usize))
+            && y_moved_intact
+            && object_holds_number(y2);
+        ProbeInFull {
+            in_sweep,
+            veto,
+            ran_in_cycle,
+            not_drained,
+            finished,
+            capped,
+            marked_bytes,
+            y_bytes,
+            q_mark_unchanged,
+            y_moved_intact,
+            kept_after_full,
+        }
+    })
+    .join()
+    .expect("R-PROBE-BOUNDED open-full fixture thread must not panic")
+}
+
+#[test]
+fn a_bounded_probe_inside_an_open_full_uses_the_minors_marks_and_keeps_the_fulls() {
+    let r = bounded_probe_inside_open_full(false);
+    assert!(r.in_sweep && r.veto.is_none(), "premise: the full sweeps, nothing vetoes: {r:?}");
+    assert!(r.ran_in_cycle && r.not_drained, "the minor runs inside the open full: {r:?}");
+    assert_eq!((r.finished, r.capped), (1, 0), "the probe ran and finished under its cap: {r:?}");
+    assert!(
+        r.marked_bytes >= r.y_bytes,
+        "the probe measured the live young object by the minor's own marks: {r:?}"
+    );
+    assert!(r.q_mark_unchanged, "the full's mark on `q` is untouched: {r:?}");
+    assert!(r.y_moved_intact, "the measured cohort was evacuated with `y` in it: {r:?}");
+    assert!(r.kept_after_full, "the full keeps `p`, `q` and the evacuated `y`: {r:?}");
+}
+
+#[test]
+fn sabotaged_probe_judging_young_by_the_fulls_marks_measures_nothing() {
+    let r = bounded_probe_inside_open_full(true);
+    assert!(r.in_sweep && r.ran_in_cycle, "premise: {r:?}");
+    assert!(
+        r.marked_bytes < r.y_bytes,
+        "judged through the full's young TAMS, the live young object reads marked and \
+         the probe does not count it: the fixture must bite: {r:?}"
+    );
+}

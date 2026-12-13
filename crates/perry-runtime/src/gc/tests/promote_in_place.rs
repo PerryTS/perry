@@ -1133,6 +1133,34 @@ fn young_churn(count: usize, bytes: usize) {
     }
 }
 
+/// R-PROBE-BOUNDED: root, in shadow slot `slot`, a young chain of twice the
+/// bounded probe's cap over the young generation it joins (~5%), so the next
+/// promoting minor's probe reaches its cap and the cycle promotes untraced,
+/// churn included. The GCFIX4/GCPROMO1 fixtures below promote churn blind as
+/// their subject; this keeps that subject on a cohort the rule still promotes
+/// on faith (survival above ~27 permille) instead of one it now measures.
+fn root_live_share_above_the_probe_cap(slot: u32) {
+    let mut head = 0usize;
+    let mut bytes = 0usize;
+    loop {
+        let young = crate::arena::moving_from_space_in_use_bytes();
+        if bytes >= 2 * super::super::promote_in_place::bounded_probe_cap_bytes(young) + 4096 {
+            break;
+        }
+        let (obj, fields) = unsafe { alloc_nursery_test_object(1) };
+        unsafe {
+            fields.write(if head == 0 {
+                crate::value::TAG_UNDEFINED
+            } else {
+                ptr_bits(head)
+            });
+            bytes += (*header_from_user_ptr(obj as *const u8)).size as usize;
+        }
+        head = obj as usize;
+        js_shadow_slot_set(slot, ptr_bits(head));
+    }
+}
+
 /// GCFIX4 (gcstress `fragment`): after a fully-live refill the program turns to
 /// pure churn. The untraced run may promote blind on the refill's 1000 permille
 /// until its budget is spent; the cycle that ends it must trace, find the churn
@@ -1148,6 +1176,7 @@ fn churn_after_a_fully_live_refill_promotes_at_most_one_nursery_blind() {
     let untraced_before = untraced_promotion_cycles();
 
     young_churn(256, 1024);
+    root_live_share_above_the_probe_cap(1);
     let old_before = crate::arena::old_gen_in_use_bytes();
     let first = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&first, true, CopiedMinorFallbackReason::None, false);
@@ -1206,6 +1235,7 @@ fn the_nursery_cap_does_not_rise_on_old_bytes_promoted_blind() {
     // Old bytes well past twice the cap, so a cap that follows occupancy moves.
     let garbage = 3 * cap_before;
     young_churn(garbage / 8192 + 1, 8192);
+    root_live_share_above_the_probe_cap(1);
     let old_before = crate::arena::old_gen_in_use_bytes();
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
@@ -1244,6 +1274,7 @@ fn the_cycle_ending_an_untraced_run_evacuates_when_it_cannot_roll_back() {
     let untraced_before = untraced_promotion_cycles();
 
     young_churn(256, 1024);
+    root_live_share_above_the_probe_cap(1);
     let first = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&first, true, CopiedMinorFallbackReason::None, false);
     assert_eq!(
@@ -1302,6 +1333,7 @@ fn old_holes_that_take_a_whole_nursery_are_filled_by_evacuating_it() {
     let previous = test_set_old_holes_bytes(Some(nursery - 1));
     let untraced_before = untraced_promotion_cycles();
     young_churn(64, 1024);
+    root_live_share_above_the_probe_cap(1);
     let first = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&first, true, CopiedMinorFallbackReason::None, false);
     assert_eq!(
@@ -1325,4 +1357,323 @@ fn old_holes_that_take_a_whole_nursery_are_filled_by_evacuating_it() {
     );
     assert_eq!(untraced_promotion_cycles(), untraced_before + 1);
     test_set_old_holes_bytes(previous);
+}
+
+// ---------------------------------------------------------------------------
+// R-PROBE-BOUNDED: an untraced promotion first marks up to a cap
+// ---------------------------------------------------------------------------
+
+use super::super::copying::bounded_probe_sabotage;
+use super::super::promote_in_place::{
+    bounded_probe_cap_bytes, bounded_probes, bounded_probes_capped,
+    last_bounded_probe_marked_bytes,
+};
+
+/// A chain of `count` young one-field objects, each naming the one before,
+/// rooted at its head in shadow slot 0. Returns `(head, bytes)`.
+fn rooted_young_chain(count: usize) -> (usize, usize) {
+    let mut head = 0usize;
+    let mut bytes = 0usize;
+    for _ in 0..count {
+        let (obj, fields) = unsafe { alloc_nursery_test_object(1) };
+        unsafe {
+            fields.write(if head == 0 {
+                crate::value::TAG_UNDEFINED
+            } else {
+                ptr_bits(head)
+            });
+            bytes += (*header_from_user_ptr(obj as *const u8)).size as usize;
+        }
+        head = obj as usize;
+        js_shadow_slot_set(0, ptr_bits(head));
+    }
+    (head, bytes)
+}
+
+#[derive(Debug)]
+struct LiveCohort {
+    capped: u64,
+    finished: u64,
+    untraced: u64,
+    head_kept_in_place_old: bool,
+    marked_bytes: usize,
+    cap_bytes: usize,
+    young_bytes: usize,
+}
+
+/// A fully-live nursery on a 1000 permille reading: the probe reaches its cap,
+/// rolls back, and the cycle promotes untraced, at the object's address.
+fn live_cohort_meets_the_cap(sabotage: u8) -> LiveCohort {
+    let _guard = CopyingNurseryTestGuard::new(4);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _promote = InPlacePromotionTestGuard::untraced();
+    let _sabotage = bounded_probe_sabotage::Guard::arm(sabotage);
+    let (head, chain_bytes) = rooted_young_chain(20_000);
+    assert!(crate::arena::pointer_in_nursery(head), "premise: a young cohort");
+    let young_bytes = crate::arena::moving_from_space_in_use_bytes();
+    assert!(
+        chain_bytes * 10 >= young_bytes * 9,
+        "premise: the cohort is the young generation ({chain_bytes} of {young_bytes})"
+    );
+    let (capped, probes, untraced) =
+        (bounded_probes_capped(), bounded_probes(), untraced_promotion_cycles());
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let capped = bounded_probes_capped() - capped;
+    let result = LiveCohort {
+        capped,
+        finished: bounded_probes() - probes - capped,
+        untraced: untraced_promotion_cycles() - untraced,
+        head_kept_in_place_old: (js_shadow_slot_get(0) & POINTER_MASK) as usize == head
+            && crate::arena::classify_heap_generation(head) == crate::arena::HeapGeneration::Old,
+        marked_bytes: last_bounded_probe_marked_bytes(),
+        cap_bytes: bounded_probe_cap_bytes(young_bytes),
+        young_bytes,
+    };
+    js_shadow_slot_set(0, 0);
+    result
+}
+
+/// R-PROBE-BOUNDED (b): a live cohort reaches the cap after marking ~2.7% of
+/// itself, and the cycle promotes it untraced, in place.
+#[test]
+fn a_live_cohort_reaches_the_probe_cap_and_promotes_untraced() {
+    let r = live_cohort_meets_the_cap(0);
+    assert_eq!((r.capped, r.finished), (1, 0), "the probe ran and met its cap: {r:?}");
+    assert_eq!(r.untraced, 1, "the retry promoted untraced: {r:?}");
+    assert!(r.head_kept_in_place_old, "promoted in place, not copied: {r:?}");
+    assert!(
+        r.cap_bytes > 0 && r.cap_bytes * 30 <= r.young_bytes,
+        "the cap is ~2.7% of the young generation: {r:?}"
+    );
+    assert!(
+        r.marked_bytes >= r.cap_bytes && r.marked_bytes <= r.cap_bytes + 4096,
+        "the probe stopped at its cap, not after a full trace: {r:?}"
+    );
+}
+
+#[test]
+fn sabotaged_uncapped_probe_traces_the_whole_live_cohort() {
+    let r = live_cohort_meets_the_cap(bounded_probe_sabotage::UNCAPPED);
+    assert_eq!(r.untraced, 1, "premise: the cohort still promotes untraced: {r:?}");
+    assert!(
+        r.marked_bytes > r.cap_bytes + 4096,
+        "without the cap the probe pays a full trace of the live cohort: the fixture must bite: {r:?}"
+    );
+}
+
+#[derive(Debug)]
+struct DyingAfterLive {
+    live_untraced: u64,
+    dying_finished: u64,
+    dying_untraced: u64,
+    dying_in_place: bool,
+    reading_after: Option<u64>,
+    old_growth: usize,
+    churn_bytes: usize,
+}
+
+/// R-PROBE-BOUNDED (a): a phase that turns from fully live (1000 permille, the
+/// `world` phase of gchostile) to churn. The live nursery promotes untraced
+/// after a capped probe; the churn nursery's probe finishes under its cap, so
+/// the cohort is measured, the predictor is fed, and the cycle evacuates.
+fn dying_cohort_after_a_live_phase(sabotage: u8) -> DyingAfterLive {
+    let _guard = CopyingNurseryTestGuard::new(4);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _promote = InPlacePromotionTestGuard::untraced();
+    let _sabotage = bounded_probe_sabotage::Guard::arm(sabotage);
+    rooted_young_chain(20_000);
+    let untraced = untraced_promotion_cycles();
+    let live = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&live, true, CopiedMinorFallbackReason::None, false);
+    let live_untraced = untraced_promotion_cycles() - untraced;
+    assert_eq!(
+        super::super::promote_in_place::last_young_survival_permille(),
+        Some(1000),
+        "premise: the live phase leaves the 1000 permille reading"
+    );
+
+    const CHURN: usize = 1024;
+    young_churn(CHURN, 1024);
+    let old_before = crate::arena::old_gen_in_use_bytes();
+    let (probes, capped, untraced) =
+        (bounded_probes(), bounded_probes_capped(), untraced_promotion_cycles());
+    let dying = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&dying, true, CopiedMinorFallbackReason::None, false);
+    let result = DyingAfterLive {
+        live_untraced,
+        dying_finished: (bounded_probes() - probes) - (bounded_probes_capped() - capped),
+        dying_untraced: untraced_promotion_cycles() - untraced,
+        dying_in_place: dying.copying_nursery.in_place_promotion,
+        reading_after: super::super::promote_in_place::last_young_survival_permille(),
+        old_growth: crate::arena::old_gen_in_use_bytes().saturating_sub(old_before),
+        churn_bytes: CHURN * 1024,
+    };
+    js_shadow_slot_set(0, 0);
+    result
+}
+
+#[test]
+fn a_dying_cohort_after_a_live_phase_is_measured_and_evacuated() {
+    let r = dying_cohort_after_a_live_phase(0);
+    assert_eq!(r.live_untraced, 1, "premise: the live phase promoted untraced: {r:?}");
+    assert_eq!(r.dying_finished, 1, "the probe finished under its cap: {r:?}");
+    assert_eq!(r.dying_untraced, 0, "no untraced promotion of the churn: {r:?}");
+    assert!(!r.dying_in_place, "the measured churn is evacuated: {r:?}");
+    assert!(
+        r.reading_after.is_some_and(|p| p < PROMOTE_SURVIVAL_THRESHOLD_PERMILLE),
+        "the probe fed the predictor: {r:?}"
+    );
+    assert!(
+        r.old_growth < r.churn_bytes / 10,
+        "the churn does not reach old-gen: {r:?}"
+    );
+}
+
+#[test]
+fn sabotaged_no_probe_promotes_the_dying_cohort_on_faith() {
+    let r = dying_cohort_after_a_live_phase(bounded_probe_sabotage::NO_PROBE);
+    assert_eq!(r.live_untraced, 1, "premise: {r:?}");
+    assert_eq!(r.dying_untraced, 1, "without the probe the churn promotes untraced: {r:?}");
+    assert!(
+        r.old_growth >= r.churn_bytes && r.reading_after == Some(1000),
+        "the churn is parked in old-gen and the reading stays stale: the fixture must bite: {r:?}"
+    );
+}
+
+/// The members of a chain built by [`rooted_young_chain`], head first.
+fn chain_members(head: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut at = head;
+    while at != 0 {
+        out.push(at);
+        let next = unsafe { (at as *const u8).add(std::mem::size_of::<crate::object::ObjectHeader>()) as *const u64 };
+        let bits = unsafe { next.read() };
+        at = if bits == crate::value::TAG_UNDEFINED {
+            0
+        } else {
+            (bits & POINTER_MASK) as usize
+        };
+    }
+    out
+}
+
+fn user_marked(user: usize) -> bool {
+    unsafe { crate::gc::mark_state::is_marked(header_from_user_ptr(user as *const u8)) }
+}
+
+#[derive(Debug)]
+struct ProbeMarks {
+    capped: u64,
+    finished: u64,
+    /// Members of the promoted (capped) chain that carry a mark bit after the minor.
+    promoted_marked: usize,
+    chain_len: usize,
+    /// The evacuated parent/child of the finished probe that carry a mark bit.
+    evacuated_marked: usize,
+    /// Fresh young objects, born over the rolled-back nursery, that carry one.
+    fresh_young_marked: usize,
+    /// After a full: every member of the promoted chain is still a heap object.
+    chain_kept_by_full: bool,
+    /// After the full: the evacuated child of the finished probe is kept.
+    evacuated_child_kept: bool,
+}
+
+/// R-PROBE-BOUNDED: neither probe outcome leaves a mark bit behind. A stale bit
+/// on a promoted object would make the next full read it as already traced and
+/// never scan its children; one on a nursery address would make a later in-place
+/// promotion (`mark_promoted_young`) skip the object born there.
+///
+/// Where the bits go: a capped probe's rollback (`collector.clear_marks()` before
+/// `ProbeCapped`) is the only clear its blocks get, because the retry promotes
+/// them untraced and they stay old; this is what `KEEP_MARKS` removes. A finished
+/// probe's rollback clears them the same way, and the evacuating retry then resets
+/// every from-space block (`Block::clear_object_starts` -> `MarkBits::clear_block`),
+/// so on that path the rollback's clear is not the last line.
+fn probe_marks(sabotage: u8) -> ProbeMarks {
+    let _guard = CopyingNurseryTestGuard::new(4);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _promote = InPlacePromotionTestGuard::untraced();
+    let _sabotage = bounded_probe_sabotage::Guard::arm(sabotage);
+
+    // Capped: a live chain on the 1000 permille reading promotes untraced in place.
+    let (head, _) = rooted_young_chain(20_000);
+    let (probes, capped) = (bounded_probes(), bounded_probes_capped());
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert!(trace.copying_nursery.in_place_promotion, "premise: the chain is promoted in place");
+    let chain = chain_members(head);
+    assert!(
+        chain.len() == 20_000 && crate::arena::pointer_in_old_gen(head),
+        "premise: the whole chain is old at its address"
+    );
+    let promoted_marked = chain.iter().filter(|&&a| user_marked(a)).count();
+    let capped_now = bounded_probes_capped() - capped;
+    assert_eq!(bounded_probes() - probes, 1, "premise: one probe ran");
+
+    // Finished: a small live parent/child beside churn; the probe measures it and
+    // the cycle evacuates.
+    let (parent, parent_fields) = unsafe { alloc_nursery_test_object(1) };
+    let (child, child_fields) = unsafe { alloc_nursery_test_object(1) };
+    unsafe {
+        child_fields.write(crate::value::TAG_UNDEFINED);
+        parent_fields.write(ptr_bits(child as usize));
+    }
+    js_shadow_slot_set(1, ptr_bits(parent as usize));
+    young_churn(1024, 1024);
+    let finished_before = bounded_probes() - bounded_probes_capped();
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert!(!trace.copying_nursery.in_place_promotion, "premise: the measured cohort is evacuated");
+    let finished = (bounded_probes() - bounded_probes_capped()) - finished_before;
+    let parent2 = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
+    assert_ne!(parent2, parent as usize, "premise: the parent moved");
+    let child2 = chain_members(parent2)[1];
+    let evacuated_marked = [parent2, child2].iter().filter(|&&a| user_marked(a)).count();
+    let fresh: Vec<usize> = (0..4000).map(|_| young_leaf()).collect();
+    let fresh_young_marked = fresh.iter().filter(|&&a| user_marked(a)).count();
+
+    // A full: it must trace through every promoted object to its child.
+    let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    let live = crate::gc::mark::heap_objects();
+    let chain_kept_by_full = chain.iter().all(|a| live.contains(a));
+    let child3 = chain_members((js_shadow_slot_get(1) & POINTER_MASK) as usize)
+        .get(1)
+        .copied()
+        .unwrap_or(0);
+    let evacuated_child_kept = child3 != 0 && live.contains(&child3);
+    js_shadow_slot_set(0, 0);
+    js_shadow_slot_set(1, 0);
+    ProbeMarks {
+        capped: capped_now,
+        finished,
+        promoted_marked,
+        chain_len: chain.len(),
+        evacuated_marked,
+        fresh_young_marked,
+        chain_kept_by_full,
+        evacuated_child_kept,
+    }
+}
+
+#[test]
+fn a_bounded_probe_leaves_no_mark_bit_and_the_next_full_traces_the_promoted_objects() {
+    let r = probe_marks(0);
+    assert_eq!((r.capped, r.finished), (1, 1), "premise: one capped and one finished probe: {r:?}");
+    assert_eq!(r.promoted_marked, 0, "no promoted object carries a probe mark: {r:?}");
+    assert_eq!(r.evacuated_marked, 0, "no evacuated survivor carries one: {r:?}");
+    assert_eq!(r.fresh_young_marked, 0, "no young object born after the probes carries one: {r:?}");
+    assert!(r.chain_kept_by_full, "the full traced every promoted object's child: {r:?}");
+    assert!(r.evacuated_child_kept, "the full kept the evacuated child: {r:?}");
+}
+
+#[test]
+fn sabotaged_probe_rollback_keeping_its_marks_leaves_stale_mark_bits() {
+    let r = probe_marks(bounded_probe_sabotage::KEEP_MARKS);
+    assert_eq!(r.capped, 1, "premise: {r:?}");
+    assert!(
+        r.promoted_marked > 0 && !r.chain_kept_by_full,
+        "a capped probe whose rollback keeps its marks leaves stale bits on the promoted \
+         chain, and the full skips their children: the fixture must bite: {r:?}"
+    );
 }
