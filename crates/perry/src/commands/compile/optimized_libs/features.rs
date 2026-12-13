@@ -28,6 +28,17 @@ fn ipc_channel_possible(ctx: &CompilationContext) -> bool {
         || (ctx.global_object_escapes && !ctx.dynamic_code_exclude.contains(&DynamicGroup::Ipc))
 }
 
+/// The perf_hooks family (the `performance` object, marks, measures,
+/// observers, histograms, timerify) is installed. When it is not, the only
+/// `performance` use in the program is `performance.now()`, which codegen
+/// lowers to the clock (`CompileOptions::performance_now_is_clock`).
+pub(crate) fn links_perf_hooks(ctx: &CompilationContext) -> bool {
+    ctx.uses_perf_hooks
+        || super::resolves_builtins_at_run_time(ctx)
+        || ctx.native_addons_reach(NodeApiReach::World)
+        || ctx.native_module_imports.contains("perf_hooks")
+}
+
 fn needs_http2_constants(ctx: &CompilationContext) -> bool {
     ctx.native_module_imports.contains("http2") || reaches_at_run_time(ctx, DynamicGroup::Http2)
 }
@@ -435,11 +446,7 @@ pub(crate) fn auto_optimized_cross_features(
     {
         cross_features.push("perry-runtime/date".to_string());
     }
-    if ctx.uses_perf_hooks
-        || super::resolves_builtins_at_run_time(ctx)
-        || addon_world
-        || ctx.native_module_imports.contains("perf_hooks")
-    {
+    if links_perf_hooks(ctx) {
         cross_features.push("perry-runtime/perf-hooks".to_string());
     }
     if ctx.uses_os

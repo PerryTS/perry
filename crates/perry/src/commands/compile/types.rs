@@ -785,6 +785,10 @@ pub struct CompilationContext {
     pub(crate) uses_thread_codec: bool,
     pub(crate) uses_date: bool,
     pub(crate) uses_perf_hooks: bool,
+    /// Some module calls `performance.now()` on the global with no arguments
+    /// (`perry_hir::folded_call::global_performance_now`). Alone it needs only
+    /// the clock; `uses_perf_hooks` records every other `performance` use.
+    pub(crate) uses_performance_now: bool,
     pub(crate) uses_os: bool,
     pub(crate) uses_messaging: bool,
     pub(crate) uses_event_target: bool,
@@ -1600,6 +1604,7 @@ impl CompilationContext {
             uses_thread_codec: false,
             uses_date: false,
             uses_perf_hooks: false,
+            uses_performance_now: false,
             uses_os: false,
             uses_messaging: false,
             uses_event_target: false,

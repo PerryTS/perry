@@ -221,6 +221,9 @@ pub(super) fn build(
         module_deferred_readiness: deferred_readiness.get(path).cloned().unwrap_or_default(),
         program_has_tla,
         program_may_register_loader_hooks,
+        performance_now_is_clock: !crate::commands::compile::optimized_libs::links_perf_hooks(
+            ctx,
+        ),
         module_graph_has_tla,
         // Issue #842: signal side-effect-only dynamic-import
         // targets to codegen so it still emits
