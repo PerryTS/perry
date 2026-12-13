@@ -365,8 +365,10 @@ fn union_and_shared_run_match_the_step_merge() {
         want.sort_unstable();
         want.dedup();
         let mut got = Vec::new();
-        sorted_union_into(&a, &b, &mut got);
+        let added = sorted_union_into(&a, &b, &mut got);
         assert_eq!(got, want);
+        let hash = |v: &[Atom]| v.iter().fold(0u64, |h, &t| h.wrapping_add(crate::pts::mix(t)));
+        assert_eq!(hash(&a).wrapping_add(added), hash(&got));
         let n = common_prefix(&a, &want);
         let step = a.iter().zip(&want).take_while(|(p, q)| p == q).count();
         assert_eq!(n, step);
