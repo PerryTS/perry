@@ -3137,6 +3137,9 @@ unsafe fn stamp_object_shape_id_with_carrier_note_impl(
         if let Some(record) = record {
             note_shape_carrier_candidate(record.keys());
         }
+        // A program image cell is a root of a full trace only while
+        // remembered: one on a record that needs a carrier is remembered.
+        crate::gc::image_cells::note_program_cell_restamped(obj as usize);
     }
     // Charter step 3 (R6): every publication is checked in debug builds and
     // under `shape-fact-audit`; compiled out otherwise.
@@ -4022,6 +4025,9 @@ unsafe fn install_cached_object_shape_version_impl(
         if marked {
             crate::object::proto_validity::note_marked_object_shape_stamped(obj as usize);
         }
+        // The cache roots the record, but a program image cell still owes
+        // the full trace its visit (`gc::image_cells::root_cells`).
+        crate::gc::image_cells::note_program_cell_restamped(obj as usize);
     } else if let Some(key) = added_key {
         stamp_key_add_shape_id_with_carrier_note(obj, target_shape_id, key);
     } else {
