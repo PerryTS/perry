@@ -15,7 +15,7 @@ const env = createWebDomImports({
         if (!id) throw new Error(`Cannot retain ${kind} callback`);
         const callback = value => {
             if (disposed) return;
-            events.push({ id, value });
+            events.push({ id, value, callback });
             schedule(0);
         };
         callback.id = id;
@@ -73,17 +73,24 @@ async function pump() {
         do {
             while (detached.length) guest.perry_web_callback_release(detached.pop());
             if (events.length) {
-                const { id, value } = events.shift();
+                const { id, value, callback } = events.shift();
                 if (value === undefined) await invoke(id);
                 else if (typeof value !== "string") await invokeControl(id, value);
                 else {
                     const bytes = encoder.encode(value);
                     const at = guest.perry_web_input_reserve(bytes.length) >>> 0;
-                    // An edit too large for guest memory is dropped alone; the app keeps running.
+                    // An edit too large for guest memory is undone; the app keeps running.
                     if (at) {
                         new Uint8Array(guest.memory.buffer, at, bytes.length).set(bytes);
+                        // Before the invoke: a guest write during it is newer.
+                        callback.accepted = value;
                         await invokeText(id);
-                    } else console.error(`Dropped a ${bytes.length}-byte UI text input`);
+                    } else {
+                        console.error(`Dropped a ${bytes.length}-byte UI text input`);
+                        if (!callback.pending()) for (const element of uiHandles.values()) {
+                            if (element._perryCallback === callback) element.value = callback.accepted ?? "";
+                        }
+                    }
                 }
             }
             if (!disposed && guest.js_event_loop_host_driven()) delay = await turn();
