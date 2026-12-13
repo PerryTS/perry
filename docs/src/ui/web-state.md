@@ -44,10 +44,10 @@ same closure share a mutable GC slot but own distinct IDs.
 ## Host dispatch and disposal
 
 - `perry_web_callback_invoke(id: i32) -> i32` calls a live button closure
-  with no arguments. Remove the DOM listener and call
-  `perry_web_callback_release(id: i32) -> i32` when detaching it.
+  with no arguments. Detaching its element keeps the registration
+  ([widget release](semantics.md)).
 - `perry_web_state_release(state: i64) -> i32` drops the value, label and visibility bindings
-  and change subscriptions. It does not release independently retained buttons.
+  and change subscriptions. It does not release retained buttons.
 - The calls above return one on success, zero for an unknown or released ID.
   At teardown detach DOM listeners and call `perry_web_dispose() -> void`
   to release all remaining registrations. Disposal does not rewind IDs.

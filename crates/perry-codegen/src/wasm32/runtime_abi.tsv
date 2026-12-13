@@ -5647,7 +5647,6 @@ perry_verify_facts_tick	void
 perry_vfs_read_file_v1	i32s	ptr,usize,ptr,ptr
 perry_watchos_classes_registered	void	
 perry_web_callback_invoke	i32s	i32s
-perry_web_callback_release	i32s	i32s
 perry_web_callback_retain	i32s	f64
 perry_web_control_invoke	i32s	i32s,f64
 perry_web_dispose	void	
