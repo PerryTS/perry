@@ -150,14 +150,14 @@ fn base64_parts_avoid_quadratic_coverage() {
 fn coverage_preserves_top_empty_and_primitive_duplicate() {
     let mut m = Model::default();
     let empty = m.node_l("empty");
-    assert_eq!(m.excl_parts(empty), Some((vec![], false)));
+    assert_eq!(m.excl_parts_text(empty), Some((vec![], false)));
     m.nodes[empty as usize].prim = prim::STR;
     m.nodes[empty as usize].strs = STRS_TOP;
-    assert_eq!(m.excl_parts(empty), None);
+    assert_eq!(m.excl_parts_text(empty), None);
     let atom = m.atom("undefined");
     let duplicate = model_node(&mut m, vec![atom], prim::STR | prim::UNDEF);
     assert_eq!(
-        m.excl_parts(duplicate),
+        m.excl_parts_text(duplicate),
         Some((vec![Ok("undefined".into())], false))
     );
 }
