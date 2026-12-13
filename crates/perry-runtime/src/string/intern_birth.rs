@@ -81,7 +81,7 @@ impl AtomTable {
     /// probed. Every other agent places them into a table of its own.
     pub(super) unsafe fn seed_from_image(
         &mut self,
-        image: &crate::codegen_abi::PerryAtomImageV2,
+        image: &crate::codegen_abi::PerryAtomImageV3,
         claimed: &std::sync::atomic::AtomicBool,
     ) {
         use crate::object::layout_desc::{atom_bytes, image_atoms};
@@ -186,46 +186,35 @@ impl AtomTable {
     }
 }
 
-/// The driver's slot rows are this agent's table entries: true except in the
-/// external-gc build, whose entry also carries its program-root tag (a row
-/// of its own layout). There no agent claims the slot array: every agent
-/// places the image's entries into a table of its own and the array stays
-/// zero.
-const SLOT_ROWS_ARE_ENTRIES: bool = !cfg!(feature = "external-gc");
-const _: () = {
-    assert!(
-        !SLOT_ROWS_ARE_ENTRIES
-            || (std::mem::size_of::<AtomEntry>()
-                == std::mem::size_of::<crate::codegen_abi::PerryAtomSlotV2>()
-                && std::mem::align_of::<AtomEntry>()
-                    == std::mem::align_of::<crate::codegen_abi::PerryAtomSlotV2>())
-    );
-};
-
 /// Set by the agent that took the image's slot array: one owner, ever. A
 /// worker (or any later agent) places the image's entries into its own table.
 static IMAGE_SLOTS_CLAIMED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// The image's slot array, if it has one, its rows are table entries
-/// ([`SLOT_ROWS_ARE_ENTRIES`]) and `claimed` was clear (it is set now). Only
-/// the claiming agent ever reads or writes the array afterwards.
+/// The image's slot array, if it has one, its rows have this runtime's entry
+/// layout and `claimed` was clear (it is set now). The driver lays the rows
+/// out as the runtime archive it read says (`slot_bytes`, `slot_align`; the
+/// external-gc entry also carries its program-root tag): an image laid out
+/// for another archive's entry is placed into a table of its own. Only the
+/// claiming agent ever reads or writes the array afterwards.
 fn claim_image_slots(
-    image: &crate::codegen_abi::PerryAtomImageV2,
+    image: &crate::codegen_abi::PerryAtomImageV3,
     claimed: &std::sync::atomic::AtomicBool,
 ) -> Option<&'static mut [AtomEntry]> {
-    if !SLOT_ROWS_ARE_ENTRIES
-        || image.slots.is_null()
+    if image.slots.is_null()
         || image.slot_of.is_null()
         || !(image.slot_count as usize).is_power_of_two()
+        || [image.slot_bytes, image.slot_align] != ATOM_ENTRY_LAYOUT
+        || !image.slots.cast::<AtomEntry>().is_aligned()
     {
         return None;
     }
     if claimed.swap(true, std::sync::atomic::Ordering::AcqRel) {
         return None;
     }
-    // SAFETY: the driver's writable `perry_atom_slots` array of `slot_count`
-    // rows, each an `AtomEntry` (asserted above); claimed exactly once.
+    // SAFETY: the driver's writable, zeroed `perry_atom_slots` array of
+    // `slot_count` rows in `AtomEntry`'s layout (checked above; a zeroed
+    // entry is an empty slot); claimed exactly once.
     Some(unsafe {
         std::slice::from_raw_parts_mut(image.slots.cast::<AtomEntry>(), image.slot_count as usize)
     })
@@ -237,18 +226,13 @@ fn claim_image_slots(
 #[used(linker)]
 #[linkage = "weak"]
 #[unsafe(export_name = "perry_program_atom_image")]
-static PROGRAM_ATOM_IMAGE: crate::codegen_abi::PerryAtomImageV2 =
-    crate::codegen_abi::PerryAtomImageV2::EMPTY;
+static PROGRAM_ATOM_IMAGE: crate::codegen_abi::PerryAtomImageV3 =
+    crate::codegen_abi::PerryAtomImageV3::EMPTY;
 
 /// The image birth takes, if the program has one. Read through the address
 /// (the definition is weak: the program's replaces it at link time).
 #[cfg(not(target_family = "wasm"))]
-fn program_atom_image() -> Option<&'static crate::codegen_abi::PerryAtomImageV2> {
-    // The external-gc build tags program atoms as roots per entry; it keeps
-    // the computed birth.
-    if cfg!(feature = "external-gc") {
-        return None;
-    }
+fn program_atom_image() -> Option<&'static crate::codegen_abi::PerryAtomImageV3> {
     let image = std::hint::black_box(std::ptr::addr_of!(PROGRAM_ATOM_IMAGE));
     // SAFETY: the linker's definition of the symbol: an immutable image.
     let image = unsafe { &*image };
@@ -430,11 +414,31 @@ mod tests {
     /// byte, its image string and stored hash; `key_records` = `covered`.
     /// `runtime_bound` Some(n): with the driver's slot array for n runtime
     /// atoms (`codegen_abi::atom_slot_capacity`, `atom_slot_indices`): zeroed
-    /// storage and the slot of each row.
+    /// storage in this runtime's entry layout and the slot of each row.
     fn image_of_key_records(
         covered: usize,
         runtime_bound: Option<usize>,
-    ) -> &'static crate::codegen_abi::PerryAtomImageV2 {
+    ) -> &'static crate::codegen_abi::PerryAtomImageV3 {
+        image_laid_out(covered, runtime_bound, ATOM_ENTRY_LAYOUT)
+    }
+
+    /// The row layout of the other build's entry: the plain `{hash, string}`
+    /// pair, or that pair with external-gc's program-root tag. An image laid
+    /// out against the other build's archive.
+    fn other_build_layout() -> [u32; 2] {
+        let pair = std::mem::size_of::<crate::codegen_abi::PerryAtomImageEntryV1>() as u32;
+        let size = if ATOM_ENTRY_LAYOUT[0] == pair { pair + ATOM_ENTRY_LAYOUT[1] } else { pair };
+        assert_ne!(size, ATOM_ENTRY_LAYOUT[0]);
+        [size, ATOM_ENTRY_LAYOUT[1]]
+    }
+
+    /// [`image_of_key_records`] with its slot rows laid out in `layout`
+    /// (size, alignment), as the driver lays them for the archive it read.
+    fn image_laid_out(
+        covered: usize,
+        runtime_bound: Option<usize>,
+        layout: [u32; 2],
+    ) -> &'static crate::codegen_abi::PerryAtomImageV3 {
         let mut seen = std::collections::BTreeSet::new();
         let mut entries = Vec::new();
         let mut records = 0usize;
@@ -449,7 +453,7 @@ mod tests {
             }
         }
         assert!(records >= 1, "the test binary holds key records");
-        let mut words = vec![0u64; 4 + 2 * entries.len()];
+        let mut words = vec![0u64; 5 + 2 * entries.len()];
         words[0] = entries.len() as u64 | ((covered.min(records) as u64) << 32);
         if let Some(bound) = runtime_bound {
             use crate::object::runtime_layouts::{atom_hash, PERRY_ASCII_CHARS};
@@ -460,19 +464,21 @@ mod tests {
                 PERRY_ASCII_CHARS.0.len() + entries.len() + bound,
             );
             let slot_of = crate::codegen_abi::atom_slot_indices(hashes, capacity);
-            let slots = vec![0u64; 2 * capacity];
+            assert_eq!(layout[0] % 8, 0, "rows of whole words");
+            let slots = vec![0u64; capacity * layout[0] as usize / 8];
             words[1] = (capacity as u64) << 32;
-            words[2] = Box::leak(slots.into_boxed_slice()).as_mut_ptr() as u64;
-            words[3] = Box::leak(slot_of.into_boxed_slice()).as_ptr() as u64;
+            words[2] = u64::from(layout[0]) | (u64::from(layout[1]) << 32);
+            words[3] = Box::leak(slots.into_boxed_slice()).as_mut_ptr() as u64;
+            words[4] = Box::leak(slot_of.into_boxed_slice()).as_ptr() as u64;
         }
         for (i, (hash, string)) in entries.into_iter().enumerate() {
-            words[4 + 2 * i] = hash;
-            words[5 + 2 * i] = string;
+            words[5 + 2 * i] = hash;
+            words[6 + 2 * i] = string;
         }
         let words: &'static [u64] = Box::leak(words.into_boxed_slice());
-        // SAFETY: a header of four u32, the slot and slot-index pointers, then
+        // SAFETY: a header of six u32, the slot and slot-index pointers, then
         // `count` {u64, ptr} entries.
-        unsafe { &*(words.as_ptr() as *const crate::codegen_abi::PerryAtomImageV2) }
+        unsafe { &*(words.as_ptr() as *const crate::codegen_abi::PerryAtomImageV3) }
     }
 
     /// Identity: a table born from the image holds exactly the atoms the
@@ -504,11 +510,13 @@ mod tests {
     /// SEEDLINK S1: the first agent's table IS the driver's slot array (no
     /// placement, no growth) and holds exactly the computed atoms; a later
     /// agent finds the array claimed and births a table of its own with the
-    /// same atoms. Where the slot rows are not entries (external-gc) the first
-    /// agent places a table of its own like every other and the claim flag
-    /// stays clear. With a bound below the runtime atoms the binary links
-    /// (program run-time atoms past the archive bound alike), the claimed
-    /// table grows to the heap and still holds every atom.
+    /// same atoms. SEEDEXT1: so in every build (external-gc's entry carries
+    /// its root tag: the rows are laid out in it). Twin: rows laid out for the
+    /// other build's entry are never claimed; the first agent places a table
+    /// of its own with the same atoms and the flag stays clear. With a bound
+    /// below the runtime atoms the binary links (program run-time atoms past
+    /// the archive bound alike), the claimed table grows to the heap and still
+    /// holds every atom.
     #[test]
     fn claimed_image_slots_are_the_first_agents_table() {
         unsafe {
@@ -521,24 +529,25 @@ mod tests {
             let slots = image.slots as usize;
             let mut first = AtomTable::new();
             first.seed_from_image(image, &claimed);
-            assert_eq!(
-                first.slots.is_image(),
-                SLOT_ROWS_ARE_ENTRIES,
-                "the first agent claims the slot array exactly when its rows are entries"
-            );
-            assert_eq!(claimed.load(std::sync::atomic::Ordering::Relaxed), SLOT_ROWS_ARE_ENTRIES);
-            if SLOT_ROWS_ARE_ENTRIES {
-                assert_eq!(first.slots.as_ptr() as usize, slots);
-                assert_eq!(first.slots.len(), image.slot_count as usize);
-            } else {
-                assert_ne!(first.slots.as_ptr() as usize, slots);
-            }
+            assert!(first.slots.is_image(), "the first agent claims the slot array");
+            assert!(claimed.load(std::sync::atomic::Ordering::Relaxed));
+            assert_eq!(first.slots.as_ptr() as usize, slots);
+            assert_eq!(first.slots.len(), image.slot_count as usize);
             first.same_atoms_as(&computed).unwrap();
             computed.same_atoms_as(&first).unwrap();
             let mut worker = AtomTable::new();
             worker.seed_from_image(image, &claimed);
             assert!(!worker.slots.is_image(), "a later agent never touches the array");
             worker.same_atoms_as(&computed).unwrap();
+
+            let other = image_laid_out(records, Some(runtime), other_build_layout());
+            let other_flag = std::sync::atomic::AtomicBool::new(false);
+            let mut placed = AtomTable::new();
+            placed.seed_from_image(other, &other_flag);
+            assert!(!placed.slots.is_image(), "rows of another entry layout are never claimed");
+            assert!(!other_flag.load(std::sync::atomic::Ordering::Relaxed));
+            placed.same_atoms_as(&computed).unwrap();
+            computed.same_atoms_as(&placed).unwrap();
 
             let small = image_of_key_records(records, Some(0));
             let mut grown = AtomTable::new();
@@ -586,21 +595,12 @@ mod tests {
     /// it and outgrows it (the claimed array keeps its heap atoms: growth
     /// abandons it without zeroing). A worker born afterwards places only
     /// from the image's read-only rows: every entry is an image string or
-    /// one the worker minted itself, never a primary heap atom. Where the
-    /// slot rows are not entries (external-gc) the primary never claims the
-    /// array: its run-time atoms go to a table of its own and the array stays
-    /// zero.
-    /// Returns (primary's atoms, worker table, its own atoms, computed, image
-    /// slots as left by the primary, the rows the primary wrote its run-time
-    /// atoms to: the claimed array it abandoned, or its own table).
-    unsafe fn primary_outgrows_then_worker_is_born() -> (
-        Vec<usize>,
-        AtomTable,
-        Vec<usize>,
-        AtomTable,
-        &'static [AtomEntry],
-        &'static [AtomEntry],
-    ) {
+    /// one the worker minted itself, never a primary heap atom. In every
+    /// build (SEEDEXT1).
+    /// Returns (primary's atoms, worker table, its own atoms, computed, the
+    /// claimed slot array as the primary abandoned it).
+    unsafe fn primary_outgrows_then_worker_is_born()
+    -> (Vec<usize>, AtomTable, Vec<usize>, AtomTable, &'static [AtomEntry]) {
         let mut computed = AtomTable::new();
         computed.seed_program_names();
         let records = key_records().iter().filter(|s| !s.is_null()).count();
@@ -609,18 +609,14 @@ mod tests {
         let image = image_of_key_records(records, Some(runtime + 8));
         let mut primary = AtomTable::new();
         primary.seed_from_image(image, &claimed);
-        assert_eq!(primary.slots.is_image(), SLOT_ROWS_ARE_ENTRIES);
+        assert!(primary.slots.is_image());
         let mut primary_atoms = Vec::new();
         for i in 0..4u64 {
             let atom = leaked_atom();
             primary.insert(0x9e37_79b9_0000 + i * 977, atom as *const StringHeader);
             primary_atoms.push(atom);
         }
-        assert_eq!(
-            primary.slots.is_image(),
-            SLOT_ROWS_ARE_ENTRIES,
-            "the first run-time atoms fit the claimed array"
-        );
+        assert!(primary.slots.is_image(), "the first run-time atoms fit the claimed array");
         for i in 0..(image.slot_count as u64 * 2) {
             let atom = leaked_atom();
             primary.insert(0x1234_5678_0000 + i * 7919, atom as *const StringHeader);
@@ -638,28 +634,20 @@ mod tests {
             own.push(atom);
         }
         // Keep the primary alive (its Drop retracts nothing the test reads).
-        let primary: &'static AtomTable = Box::leak(Box::new(primary));
-        let primary_rows = if SLOT_ROWS_ARE_ENTRIES { abandoned } else { &primary.slots[..] };
-        (primary_atoms, worker, own, computed, abandoned, primary_rows)
+        Box::leak(Box::new(primary));
+        (primary_atoms, worker, own, computed, abandoned)
     }
 
     /// SEEDLINK S1: a worker never reads the claimed slots.
     #[test]
     fn worker_table_holds_no_primary_heap_atom() {
         unsafe {
-            let (primary_atoms, worker, own, computed, abandoned, _) =
+            let (primary_atoms, worker, own, computed, abandoned) =
                 primary_outgrows_then_worker_is_born();
-            if SLOT_ROWS_ARE_ENTRIES {
-                assert!(
-                    abandoned.iter().any(|e| primary_atoms.contains(&e.string_ptr)),
-                    "the abandoned array still holds the primary's heap atoms (not zeroed)"
-                );
-            } else {
-                assert!(
-                    abandoned.iter().all(|e| e.string_ptr == 0),
-                    "an array no agent claims is never written"
-                );
-            }
+            assert!(
+                abandoned.iter().any(|e| primary_atoms.contains(&e.string_ptr)),
+                "the abandoned array still holds the primary's heap atoms (not zeroed)"
+            );
             let foreign = foreign_entries(&worker.slots, &computed, &own);
             assert!(foreign.is_empty(), "worker holds {} foreign atoms", foreign.len());
             assert!(!worker.slots.iter().any(|e| primary_atoms.contains(&e.string_ptr)));
@@ -667,32 +655,45 @@ mod tests {
     }
 
     /// Twin: a table placed from the claimed slots (what a worker must never
-    /// do) holds the primary's heap atoms, so the same check goes red. Where
-    /// nothing claims the slots, the primary's own table is those rows.
+    /// do) holds the primary's heap atoms, so the same check goes red.
     #[test]
     #[should_panic(expected = "foreign atoms")]
     fn twin_table_placed_from_claimed_slots_holds_primary_heap_atoms() {
         unsafe {
-            let (_primary_atoms, _worker, own, computed, _abandoned, primary_rows) =
+            let (_primary_atoms, _worker, own, computed, abandoned) =
                 primary_outgrows_then_worker_is_born();
-            let foreign = foreign_entries(primary_rows, &computed, &own);
+            let foreign = foreign_entries(abandoned, &computed, &own);
             assert!(foreign.is_empty(), "twin holds {} foreign atoms", foreign.len());
         }
     }
 
-    /// An image without a slot array, or one already claimed, is never
-    /// claimed (again); one whose rows are not entries (external-gc) never
-    /// at all, and its flag stays clear.
+    /// An image without a slot array, one whose rows are laid out for
+    /// another entry (the other build's archive), or one already claimed is
+    /// never claimed (again), and the first two leave the flag clear. One in
+    /// this runtime's entry layout is claimed, in every build.
     #[test]
     fn image_slots_are_claimed_once() {
         let records = key_records().iter().filter(|s| !s.is_null()).count();
         let flag = std::sync::atomic::AtomicBool::new(false);
         assert!(claim_image_slots(image_of_key_records(records, None), &flag).is_none());
         assert!(!flag.load(std::sync::atomic::Ordering::Relaxed));
+        let other = image_laid_out(records, Some(8), other_build_layout());
+        assert!(claim_image_slots(other, &flag).is_none());
+        assert!(!flag.load(std::sync::atomic::Ordering::Relaxed));
         let image = image_of_key_records(records, Some(8));
-        assert_eq!(claim_image_slots(image, &flag).is_some(), SLOT_ROWS_ARE_ENTRIES);
-        assert_eq!(flag.load(std::sync::atomic::Ordering::Relaxed), SLOT_ROWS_ARE_ENTRIES);
+        assert!(claim_image_slots(image, &flag).is_some());
+        assert!(flag.load(std::sync::atomic::Ordering::Relaxed));
         assert!(claim_image_slots(image, &flag).is_none());
+    }
+
+    /// The runtime exports its entry layout under the name the driver reads.
+    #[test]
+    fn the_entry_layout_is_exported_under_the_abi_name() {
+        assert_eq!(crate::codegen_abi::ATOM_ENTRY_LAYOUT_SYMBOL, "perry_atom_entry_layout");
+        assert_eq!(
+            ATOM_ENTRY_LAYOUT,
+            [std::mem::size_of::<AtomEntry>() as u32, std::mem::align_of::<AtomEntry>() as u32]
+        );
     }
 
     /// The runtime's own image is the empty weak one: no program image.

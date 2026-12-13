@@ -45,7 +45,7 @@ crate::perry_thread_local! {
 
 #[path = "atom_entry.rs"]
 mod atom_entry;
-use atom_entry::AtomEntry;
+use atom_entry::{AtomEntry, ATOM_ENTRY_LAYOUT};
 
 /// Residual canonical index for runtime-created static keys and unloadable
 /// output. Executable literals are linker-coalesced image objects and do not
@@ -81,7 +81,7 @@ struct ProbeView {
 }
 
 /// Where an [`AtomTable`]'s slots live. `Image`: the program's driver-laid
-/// slot array (`perry_atom_slots`, writable data, `PerryAtomImageV2::slots`),
+/// slot array (`perry_atom_slots`, writable data, `PerryAtomImageV3::slots`),
 /// claimed by the first agent at birth (`intern_birth.rs`); `Heap`: a
 /// Rust-heap buffer. Both are the same weak table: inserts write a slot in
 /// place, the full's metadata rewrite and prune visit every slot of either,

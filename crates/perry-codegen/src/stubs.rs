@@ -787,25 +787,37 @@ pub fn key_record_spelling(symbol: &str) -> Option<(bool, Vec<u8>)> {
     Some((wtf8, bytes))
 }
 
+/// SEEDLINK S1: what the runtime archive a program links says about its atom
+/// table (`link_stage/static_seeds.rs`): `bound`, the distinct atom spellings
+/// the link's objects and the archive define beyond the image's entries, and
+/// the size and alignment of the runtime's table entry (the archive's
+/// `perry_abi::ATOM_ENTRY_LAYOUT_SYMBOL`), the rows of the slot array.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RuntimeAtoms {
+    pub bound: usize,
+    pub entry_bytes: u32,
+    pub entry_align: u32,
+}
+
 /// R-SEED-IMAGE P2: `@perry_program_atom_image`, the program's key atoms as
-/// the agent's atom table takes them at birth (`perry_abi::PerryAtomImageV2`;
+/// the agent's atom table takes them at birth (`perry_abi::PerryAtomImageV3`;
 /// perry-runtime `string/intern_birth.rs` `seed_from_image`). `keys` is every
 /// key record the program's objects define. A one-byte spelling has no entry
 /// (the runtime's one-character string is its atom) but counts as covered.
 /// Entries name the image strings the records name, under the hash the
 /// image stores after the bytes (FNV-1a).
 ///
-/// SEEDLINK S1: with `runtime_atom_bound` (the distinct atom spellings the
-/// link's objects and runtime archive define beyond the entries,
-/// `link_stage/static_seeds.rs`), also `@perry_atom_slots`, the first agent's
-/// slot array: `perry_abi::atom_slot_capacity` of all of them, zero-initialised
-/// (no file bytes), and `@perry_atom_slot_of`, the slot of each row birth
-/// writes there (the 128 one-character strings, then the entries), placed by
+/// SEEDLINK S1: with `runtime_atoms` (what the runtime archive the program
+/// links says, `link_stage/static_seeds.rs`), also `@perry_atom_slots`, the
+/// first agent's slot array: `perry_abi::atom_slot_capacity` of all the atoms
+/// birth tables, rows in the runtime's entry layout, zero-initialised (no
+/// file bytes), and `@perry_atom_slot_of`, the slot of each row birth writes
+/// there (the 128 one-character strings, then the entries), placed by
 /// `perry_abi::atom_slot_indices`.
 pub fn atom_image_ll(
     keys: &std::collections::BTreeSet<(bool, Vec<u8>)>,
     verify: bool,
-    runtime_atom_bound: Option<usize>,
+    runtime_atoms: Option<RuntimeAtoms>,
     triple: Option<&str>,
 ) -> String {
     let triple = triple
@@ -829,29 +841,36 @@ pub fn atom_image_ll(
         hashes.push(hash);
     }
     let n = entries.len();
-    let (slot_count, slots) = match runtime_atom_bound {
-        Some(bound) => {
+    let (slot_count, slot_layout, slots) = match runtime_atoms {
+        Some(RuntimeAtoms { bound, entry_bytes, entry_align }) => {
             // The runtime's one-character strings first, as birth places them.
             let ascii = (0u8..128).map(|b| crate::strings::fnv1a(&[b]));
             let capacity = perry_abi::atom_slot_capacity(128 + hashes.len() + bound);
             let slot_of = perry_abi::atom_slot_indices(ascii.chain(hashes), capacity);
             let cells: Vec<String> = slot_of.iter().map(|i| format!("i32 {i}")).collect();
             // Zero-initialised: the array takes no file bytes (.bss / zerofill);
-            // birth writes the rows at `slot_of`.
+            // birth writes the rows, its own entries, at `slot_of`.
+            let bytes = capacity as u64 * u64::from(entry_bytes);
             llmod.add_raw_global(format!(
-                "@perry_atom_slots = internal global [{capacity} x {{ i64, ptr }}] zeroinitializer, align 16"
+                "@perry_atom_slots = internal global [{bytes} x i8] zeroinitializer, align {}",
+                entry_align.max(16)
             ));
             llmod.add_raw_global(format!(
                 "@perry_atom_slot_of = internal constant [{} x i32] [{}], align 4",
                 cells.len(),
                 cells.join(", ")
             ));
-            (capacity, "ptr @perry_atom_slots, ptr @perry_atom_slot_of".to_string())
+            (
+                capacity,
+                (entry_bytes, entry_align),
+                "ptr @perry_atom_slots, ptr @perry_atom_slot_of".to_string(),
+            )
         }
-        None => (0, "ptr null, ptr null".to_string()),
+        None => (0, (0, 0), "ptr null, ptr null".to_string()),
     };
+    let (slot_bytes, slot_align) = slot_layout;
     llmod.add_raw_global(format!(
-        "@{} = constant {{ i32, i32, i32, i32, ptr, ptr, [{n} x {{ i64, ptr }}] }} {{ i32 {n}, i32 {}, i32 {}, i32 {slot_count}, {slots}, [{n} x {{ i64, ptr }}] [{}] }}, align 8",
+        "@{} = constant {{ i32, i32, i32, i32, i32, i32, ptr, ptr, [{n} x {{ i64, ptr }}] }} {{ i32 {n}, i32 {}, i32 {}, i32 {slot_count}, i32 {slot_bytes}, i32 {slot_align}, {slots}, [{n} x {{ i64, ptr }}] [{}] }}, align 8",
         perry_abi::PROGRAM_ATOM_IMAGE_SYMBOL,
         keys.len(),
         u32::from(verify),
@@ -866,12 +885,12 @@ pub fn atom_image_ll(
 pub fn generate_atom_image_object(
     keys: &std::collections::BTreeSet<(bool, Vec<u8>)>,
     verify: bool,
-    runtime_atom_bound: Option<usize>,
+    runtime_atoms: Option<RuntimeAtoms>,
     target: Option<&str>,
 ) -> Result<Vec<u8>> {
     let triple = target.and_then(crate::resolve_target_triple);
     compile_ll_to_object(
-        &atom_image_ll(keys, verify, runtime_atom_bound, triple.as_deref()),
+        &atom_image_ll(keys, verify, runtime_atoms, triple.as_deref()),
         triple.as_deref(),
     )
 }
@@ -919,30 +938,46 @@ mod tests {
             crate::strings::fnv1a(b"name") as i64
         )));
         assert!(ll.contains(
-            "@perry_program_atom_image = constant { i32, i32, i32, i32, ptr, ptr, [2 x { i64, ptr }] } { i32 2, i32 3, i32 0, i32 0, ptr null, ptr null,"
+            "@perry_program_atom_image = constant { i32, i32, i32, i32, i32, i32, ptr, ptr, [2 x { i64, ptr }] } { i32 2, i32 3, i32 0, i32 0, i32 0, i32 0, ptr null, ptr null,"
         ));
         assert!(!ll.contains("perry_atom_slots"));
         let verify = atom_image_ll(&keys, true, None, Some("x86_64-unknown-linux-gnu"));
-        assert!(verify.contains("{ i32 2, i32 3, i32 1, i32 0, ptr null, ptr null,"));
+        assert!(verify.contains("{ i32 2, i32 3, i32 1, i32 0, i32 0, i32 0, ptr null, ptr null,"));
     }
 
     /// SEEDLINK S1: the slot array is zero-initialised storage (no file
     /// bytes: no section, no row) in a capacity that takes the bound without
     /// growing; `slot_of` names, for the one-character strings then the
-    /// entries, the slot the runtime's placement gives each.
+    /// entries, the slot the runtime's placement gives each. SEEDEXT1: the
+    /// rows have the runtime archive's entry layout, recorded in the image.
     #[test]
     fn atom_slots_are_zero_storage_and_slot_of_follows_the_runtime_rule() {
         let keys: std::collections::BTreeSet<(bool, Vec<u8>)> =
             [(false, b"length".to_vec()), (false, b"name".to_vec())].into_iter().collect();
-        let ll = atom_image_ll(&keys, false, Some(1000), Some("x86_64-unknown-linux-gnu"));
+        let runtime = |bound| Some(RuntimeAtoms { bound, entry_bytes: 16, entry_align: 8 });
+        let ll = atom_image_ll(&keys, false, runtime(1000), Some("x86_64-unknown-linux-gnu"));
         let capacity = perry_abi::atom_slot_capacity(128 + 2 + 1000);
         assert_eq!(capacity, 4096);
         assert!(ll.contains(&format!(
-            "@perry_atom_slots = internal global [{capacity} x {{ i64, ptr }}] zeroinitializer, align 16\n"
+            "@perry_atom_slots = internal global [{} x i8] zeroinitializer, align 16\n",
+            capacity * 16
         )));
         assert!(ll.contains(&format!(
-            "i32 2, i32 2, i32 0, i32 {capacity}, ptr @perry_atom_slots, ptr @perry_atom_slot_of,"
+            "i32 2, i32 2, i32 0, i32 {capacity}, i32 16, i32 8, ptr @perry_atom_slots, ptr @perry_atom_slot_of,"
         )));
+        // An entry of another layout (external-gc's carries its root tag):
+        // the same slots, rows of its size.
+        let wide = atom_image_ll(
+            &keys,
+            false,
+            Some(RuntimeAtoms { bound: 1000, entry_bytes: 24, entry_align: 8 }),
+            Some("x86_64-unknown-linux-gnu"),
+        );
+        assert!(wide.contains(&format!(
+            "@perry_atom_slots = internal global [{} x i8] zeroinitializer, align 16\n",
+            capacity * 24
+        )));
+        assert!(wide.contains(&format!("i32 {capacity}, i32 24, i32 8, ptr @perry_atom_slots")));
         let hashes = (0u8..128)
             .map(|b| crate::strings::fnv1a(&[b]))
             .chain([crate::strings::fnv1a(b"length"), crate::strings::fnv1a(b"name")]);
@@ -959,9 +994,9 @@ mod tests {
         for s in &slot_of {
             assert!(seen.insert(s.clone()));
         }
-        let macho = atom_image_ll(&keys, false, Some(0), Some("arm64-apple-macosx15.0"));
+        let macho = atom_image_ll(&keys, false, runtime(0), Some("arm64-apple-macosx15.0"));
         assert!(!macho.contains("section"));
-        assert!(macho.contains("[512 x { i64, ptr }] zeroinitializer"), "130 atoms: 2 x 130 rounds up to 512");
+        assert!(macho.contains("[8192 x i8] zeroinitializer"), "130 atoms: 2 x 130 rounds up to 512 rows");
     }
 
     #[test]

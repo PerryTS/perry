@@ -232,13 +232,17 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // the link holds so far (the program's modules, the seed unit, installs).
     // SEEDLINK S1: its slot array is sized by the runtime archives' atom
     // records (a Geisterhand runtime is built later: no slot array).
+    // SEEDEXT1: and laid out in their entry layout, so only the archives the
+    // link takes count: the stdlib only when it is linked (the predicate of
+    // `symbol_stubs::generate`).
     let atom_archives: Vec<PathBuf> = if ctx.needs_geisterhand {
         Vec::new()
     } else {
+        let links_stdlib = ctx.needs_stdlib || is_windows_target(target.as_deref());
         find_runtime_library(target.as_deref())
             .ok()
             .into_iter()
-            .chain(stdlib_lib_resolved.clone())
+            .chain(stdlib_lib_resolved.clone().filter(|_| links_stdlib))
             .collect()
     };
     if let Some(atom_image) = static_seeds::write_atom_image(
