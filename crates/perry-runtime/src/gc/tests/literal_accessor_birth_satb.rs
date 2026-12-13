@@ -9,14 +9,17 @@
 //! `js_object_literal_store_accessor`. After the full, both accessors run,
 //! the data key reads back and the descriptors keep their attributes and their
 //! get/set identity. The birth's shape stamp SATB-logs the new keys slot
-//! (object/shapes.rs, `stamp_object_shape_id_with_carrier_note`); the twin
-//! drops that log (`SATB_LOG_SABOTAGED`, set around the birth only) and shows
-//! the list lost at sweep entry.
+//! (object/shapes.rs, `stamp_object_shape_id_with_carrier_note`), and the
+//! trie's read barrier shades the list it hands to the birth
+//! (object/canonical_keys.rs, `weak_hit`). Either keeps the list; the twin
+//! drops both (`SATB_LOG_SABOTAGED` and `SKIP_WEAK_HIT_SHADE`, set around the
+//! birth only) and shows the list lost at sweep entry.
 
 use super::super::*;
 use super::support::*;
 use crate::object::alloc::{js_object_alloc_literal_key_attrs, js_object_literal_store_accessor};
 use super::super::barrier::satb::SATB_LOG_SABOTAGED;
+use crate::object::canonical_keys::SKIP_WEAK_HIT_SHADE;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const PACKED: &[u8] = b"x\0y\0d\0";
@@ -77,7 +80,8 @@ fn closure(f: *const crate::closure::JsFunctionInfo, capture: f64) -> f64 {
 
 /// Birth the literal after the final remark of a sliced full on a key list an
 /// earlier birth published, finish the full; report whether the list survived
-/// (and then check the object end to end). `sabotaged`: the birth's stamp drops its SATB log word.
+/// (and then check the object end to end). `sabotaged`: the birth's stamp drops its SATB log word
+/// and the trie's read barrier does not shade the list it hands out.
 fn literal_birth_after_remark(sabotaged: bool) -> bool {
     std::thread::Builder::new()
         .stack_size(16 << 20)
@@ -143,9 +147,11 @@ fn literal_birth_after_remark(sabotaged: bool) -> bool {
             // THE SUBJECT: the post-remark birth with fresh accessor closures.
             if sabotaged {
                 SATB_LOG_SABOTAGED.with(|s| s.set(true));
+                SKIP_WEAK_HIT_SHADE.with(|s| s.set(true));
             }
             let obj = birth();
             SATB_LOG_SABOTAGED.with(|s| s.set(false));
+            SKIP_WEAK_HIT_SHADE.with(|s| s.set(false));
             assert_eq!(keys_addr(obj), list, "premise: the birth reuses the published list");
             *root = ptr_bits(obj as usize);
             let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
@@ -236,6 +242,6 @@ fn a_post_remark_accessor_literal_keeps_its_published_key_list() {
 fn the_unshaded_twin_loses_the_key_list() {
     assert!(
         !literal_birth_after_remark(true),
-        "without the stamp's SATB log the post-remark birth must lose its weakly held list"
+        "without the stamp's SATB log and the read barrier the post-remark birth must lose its weakly held list"
     );
 }
