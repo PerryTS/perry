@@ -19,12 +19,66 @@ const parsing = { unicode: true, json: true, label: "Count: 0", stdout: "", clic
 const parse = read => `
     import { App, Button, State, Text, VStack } from "perry/ui";
     const count = State(0);
-    const inputs = ['{"a":7}', "[\${"1000,".repeat(250)}7]"];
+    const inputs = ['{"a":7}', "[${"1000,".repeat(250)}7]"];
     App({ title: "Test", body: VStack(16, [
         Text(\`Count: \${count.value}\`),
         Button("Test property", () => count.set(${read})),
     ]) });
 `;
+// Every audited widget and setter family in one closed program.
+const controls = `
+    import { App, VStack, HStack, Text, Button, State, Spacer, Divider, Toggle, Slider, TextField,
+        stateBindVisibility, stateBindTextfield, textSetString, textSetFontSize, textSetColor,
+        setPadding, widgetSetMaxWidth, widgetSetBackgroundColor, widgetAddChild } from "perry/ui";
+    const level = State(3);
+    const on = State(false);
+    const note = State("");
+    const label = Text(\`Level: \${level.value}\`);
+    textSetFontSize(label, 20);
+    textSetColor(label, 0.1, 0.1, 0.1, 1);
+    const toggled = Text("Toggle: unset");
+    const echo = Text("Note: unset");
+    const shown = Text("Shown");
+    const hidden = Text("Hidden");
+    stateBindVisibility(on, shown, hidden);
+    const field = TextField("Note", (v: string) => textSetString(echo, \`Note: \${v}\`));
+    stateBindTextfield(note, field);
+    const body = VStack(8, [label,
+        Slider(0, 10, (v: number) => level.set(v - 1)),
+        Toggle("Visible", (v: boolean) => { on.set(v); textSetString(toggled, \`Toggle: \${v}\`); }),
+        field, echo, toggled, shown, hidden,
+        HStack(8, [Spacer(), Button("Fill", () => note.set("bound"), { color: "#ff0000", borderRadius: 4 })]),
+    ], { padding: 8, backgroundColor: { r: 1, g: 1, b: 1, a: 1 } });
+    widgetAddChild(body, Divider());
+    setPadding(body, 16);
+    widgetSetMaxWidth(body, 640);
+    widgetSetBackgroundColor(body, 1, 1, 1, 1);
+    App({ title: "Test", body });
+`;
+async function useControls(page) {
+    const text = value => page.getByText(value, { exact: true }).waitFor({ timeout: 5000 });
+    assert.equal(await page.getByText("Shown", { exact: true }).isVisible(), false);
+    await page.getByRole("slider").fill("7");
+    await text("Level: 6");
+    await page.getByRole("checkbox").check();
+    await text("Toggle: true");
+    assert.equal(await page.getByText("Shown", { exact: true }).isVisible(), true);
+    await page.getByPlaceholder("Note").fill("\\p{L} {\"a\":1}");
+    await text("Note: \\p{L} {\"a\":1}");
+    await page.getByRole("button", { name: "Fill" }).click();
+    await page.waitForFunction(() => document.querySelector('input[placeholder="Note"]').value === "bound");
+}
+// The same widgets must not discharge a producer inside their callbacks.
+const toggleOpen = body => `
+    import { App, Text, Toggle, VStack, textSetString } from "perry/ui";
+    const result = Text("Result: none");
+    App({ title: "Test", body: VStack(8, [result, Toggle("Run", (on: boolean) => { ${body} })]) });
+`;
+const runToggle = value => async page => {
+    await page.getByRole("checkbox").check();
+    await page.getByText(value, { exact: true }).waitFor({ timeout: 5000 });
+};
+
 const cases = [
     ["literal", ui + String.raw`const re = /\p{Letter}/u;` + test + mount, letter],
     ["dynamic", ui + String.raw`
@@ -56,6 +110,13 @@ const cases = [
     ["json-computed", parse('(globalThis as any)["JS" + "ON"]["pa" + "rse"](inputs[0]).a'), parsing],
     // Over 1 kB an array parses lazily; indexing it reads through the tape hooks.
     ["json-lazy", parse("JSON.parse(inputs[1])[250]"), parsing],
+    ["controls", controls, { unicode: false, json: false, label: "Level: 3", stdout: "", act: useControls }],
+    ["toggle-regexp", toggleOpen(String.raw`
+        const re = new RegExp("\\p{Letter}", "u");
+        textSetString(result, "Result: " + re.test("Ω") + " " + re.test("9"));
+    `), { unicode: true, json: true, label: "Result: none", stdout: "", act: runToggle("Result: true false") }],
+    ["toggle-json", toggleOpen(`textSetString(result, "Result: " + JSON.stringify(JSON.parse("[1]")) + on);`),
+        { unicode: true, json: true, label: "Result: none", stdout: "", act: runToggle("Result: [1]true") }],
 ];
 
 async function check(browser, output, expected) {
@@ -73,7 +134,8 @@ async function check(browser, output, expected) {
         });
         await page.goto(origin + "index.html");
         const label = page.locator("#perry-root span");
-        assert.equal(await label.innerText({ timeout: 10000 }), expected.label);
+        assert.equal(await label.first().innerText({ timeout: 10000 }), expected.label);
+        await expected.act?.(page);
         for (const text of expected.clicks ?? []) {
             await page.getByRole("button", { name: "Test property" }).click();
             await page.getByText(text, { exact: true }).waitFor({ timeout: 5000 });
