@@ -1,5 +1,7 @@
 // Inline after ui_dom.js in the loader's scope. Unlike the legacy bridge, the
-// host only receives callable functions from the guest callback resolver.
+// host only receives callable functions from the guest callback resolver:
+// resolveCallback(id, kind) throws for ID 0, and `kind` only names the widget
+// in that error. A text callback also has pending(): an edit is still queued.
 function callWasmClosure(callback, ...args) {
   return callback(...args);
 }
@@ -126,6 +128,7 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
       const invoke = resolveCallback(listener);
       if (typeof invoke !== "function") throw new TypeError("Expected a callable handler");
       const element = uiGet(node);
+      if (!element) throw new Error(`Unknown DOM node ${node}`);
       element._perryCallback = invoke;
       element.addEventListener("click", () => {
         if (element._perryCallback !== undefined) callWasmClosure(element._perryCallback);
@@ -139,7 +142,7 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
       return BigInt(perry_ui_slider_create(min, String(max), resolveCallback(callbackId, "Slider")));
     },
     perry_web_textfield_create(placeholder, callbackId) {
-      return BigInt(perry_ui_textfield_create(readString(placeholder), resolveCallback(callbackId)));
+      return BigInt(perry_ui_textfield_create(readString(placeholder), resolveCallback(callbackId, "TextField")));
     },
     perry_web_textfield_set_string(widget, text) {
       const element = uiGet(Number(widget));

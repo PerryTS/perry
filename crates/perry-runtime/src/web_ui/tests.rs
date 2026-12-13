@@ -78,7 +78,7 @@ fn button_emits_primitives_and_roots_its_callback_once() {
     let callback = value::js_nanbox_pointer(js_closure_alloc(&CLICK_INFO, 0) as i64);
     let label = string::js_string_from_str("Añadir 🐟");
     let first = perry_ui_button_create(label as i64, callback);
-    assert!(first >= 1 << 30);
+    assert!(first >= i64::from(super::dom::FIRST_NODE));
     let first_id = listener(&OPS.take(), first, "Añadir 🐟");
     assert_eq!(roots(callback), 1);
 

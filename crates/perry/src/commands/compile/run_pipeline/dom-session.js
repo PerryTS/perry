@@ -79,9 +79,11 @@ async function pump() {
                 else {
                     const bytes = encoder.encode(value);
                     const at = guest.perry_web_input_reserve(bytes.length) >>> 0;
-                    if (!at) throw new Error("Cannot reserve UI text input");
-                    new Uint8Array(guest.memory.buffer, at, bytes.length).set(bytes);
-                    await invokeText(id);
+                    // An edit too large for guest memory is dropped alone; the app keeps running.
+                    if (at) {
+                        new Uint8Array(guest.memory.buffer, at, bytes.length).set(bytes);
+                        await invokeText(id);
+                    } else console.error(`Dropped a ${bytes.length}-byte UI text input`);
                 }
             }
             if (!disposed && guest.js_event_loop_host_driven()) delay = await turn();
