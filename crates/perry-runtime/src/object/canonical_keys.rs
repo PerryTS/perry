@@ -1038,6 +1038,52 @@ fn edge_hash_with_entry(hash: u64, entry: u64) -> u64 {
     }
 }
 
+/// The one exit of a list from the weak trie (WEAKBAR1). Every lookup that
+/// hands a caller a list the table holds (`probe`, `probe_born_layout`,
+/// `find_canonical`, `canonical_prefix`, `publish_canonical`'s hit,
+/// `empty_backing`, the static seed links) builds its handle here.
+///
+/// The trie holds its lists weakly, so a list no object still carries is
+/// white while a cycle marks. Handing it out makes a strong reference that
+/// neither the store barrier nor allocate-black observes: the birth that
+/// takes it is black and never traced, and after the final remark no root
+/// scan finds it either. So, while a cycle is open (the incremental barrier
+/// is active from its first slice to sweep entry), the list is marked and
+/// pushed as a mark seed, the same read barrier the atom table's
+/// `lookup_hidden` and `WeakRef.deref` use. The pre-sweep drains trace its
+/// keys and attributes; the sweep-entry prune then sees it marked and keeps
+/// its node. Outside a cycle this is one predictable branch.
+#[inline(always)]
+fn weak_hit(addr: usize, len: u32, node: u32) -> CanonicalKeys {
+    if !crate::gc::incremental_mark_barrier_globally_idle() {
+        shade_weak_hit(addr);
+    }
+    CanonicalKeys::new(addr as *mut ArrayHeader, len, node)
+}
+
+/// [`weak_hit`]'s barrier once a cycle may be marking. An image list is not
+/// a heap object and is never swept.
+#[cold]
+#[inline(never)]
+fn shade_weak_hit(addr: usize) {
+    #[cfg(test)]
+    if SKIP_WEAK_HIT_SHADE.with(std::cell::Cell::get) {
+        return;
+    }
+    if addr == 0 || crate::value::addr_class::realm::is_image_object(addr) {
+        return;
+    }
+    crate::gc::gc_weak_read_shade(crate::value::js_nanbox_pointer(addr as i64).to_bits());
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only sabotage: [`weak_hit`] hands its list out without the read
+    /// barrier (`gc/tests/weak_canonical_keys_read_barrier.rs` twin).
+    pub(crate) static SKIP_WEAK_HIT_SHADE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 /// The node a holder carries, validated: `Some` exactly when that node still
 /// publishes this `(backing, count)`. One read of the node and three
 /// compares, the same condition under which the address index this replaced
@@ -1133,11 +1179,7 @@ unsafe fn probe(
     with_table_or(None, |t| {
         let id = probe_node(t, node_of(t, parent)?, parent_len, appended, entry, h)?;
         let node = &t.nodes[id as usize];
-        let hit = node.published.then_some(CanonicalKeys::new(
-            node.addr as *mut ArrayHeader,
-            node.len,
-            id,
-        ));
+        let hit = node.published.then(|| weak_hit(node.addr, node.len, id));
         if hit.is_some() {
             t.note_reached(id);
         }
@@ -1173,11 +1215,7 @@ pub(crate) unsafe fn probe_born_layout(
             })?;
         }
         let node = &t.nodes[parent as usize];
-        let hit = node.published.then_some(CanonicalKeys::new(
-            node.addr as *mut ArrayHeader,
-            node.len,
-            parent,
-        ));
+        let hit = node.published.then(|| weak_hit(node.addr, node.len, parent));
         if hit.is_some() {
             t.note_reached(parent);
         }
@@ -1640,7 +1678,7 @@ pub(crate) unsafe fn canonical_prefix(
             if addr != keys.arr() as usize {
                 t.note_reached(id);
             }
-            Some(CanonicalKeys::new(addr as *mut ArrayHeader, len, id))
+            Some(weak_hit(addr, len, id))
         });
         if let Some(hit) = hit {
             return hit;
@@ -1735,11 +1773,7 @@ unsafe fn find_canonical(
             parent = probe_node(t, parent, i, slot, entry, slot.edge_hash(entry))?;
         }
         let node = &t.nodes[parent as usize];
-        let hit = node.published.then_some(CanonicalKeys::new(
-            node.addr as *mut ArrayHeader,
-            node.len,
-            parent,
-        ));
+        let hit = node.published.then(|| weak_hit(node.addr, node.len, parent));
         // A declared whole list is not one receiver's growth. The list this
         // very array already spells at this count is the holder's own: it
         // arrives nowhere new.
@@ -1799,7 +1833,7 @@ unsafe fn publish_canonical(fresh: *mut ArrayHeader, len: u32, all_ptr: bool) ->
         }
         if t.nodes[parent as usize].published {
             let node = &t.nodes[parent as usize];
-            CanonicalKeys::new(node.addr as *mut ArrayHeader, node.len, parent)
+            weak_hit(node.addr, node.len, parent)
         } else {
             t.publish(parent, fresh as usize, all_ptr);
             t.own_backing(parent, len);
@@ -1817,7 +1851,7 @@ pub(crate) unsafe fn empty_backing(_proof: &SharedLayout) -> CanonicalKeys {
         let root = &t.nodes[ROOT_NODE as usize];
         root.published.then_some(root.addr)
     }) {
-        return CanonicalKeys::new(addr as *mut ArrayHeader, 0, ROOT_NODE);
+        return weak_hit(addr, 0, ROOT_NODE);
     }
     let fresh = crate::array::js_array_alloc_canonical_keys(0, true, false);
     stamp_shared(fresh);
@@ -1827,11 +1861,7 @@ pub(crate) unsafe fn empty_backing(_proof: &SharedLayout) -> CanonicalKeys {
             t.publish(ROOT_NODE, fresh as usize, true);
             t.own_backing(ROOT_NODE, 0);
         }
-        CanonicalKeys::new(
-            t.nodes[ROOT_NODE as usize].addr as *mut ArrayHeader,
-            0,
-            ROOT_NODE,
-        )
+        weak_hit(t.nodes[ROOT_NODE as usize].addr, 0, ROOT_NODE)
     })
 }
 
