@@ -448,6 +448,16 @@ pub struct CompileArgs {
     #[arg(long)]
     pub fast_math: bool,
 
+    /// Turn off the prototype-pollution assumption (DECISIONS 217): by
+    /// default perry assumes that a property write whose key is not the
+    /// literal `__proto__` (`o[k] = v`, a for-in or `Object.assign` copy,
+    /// `Reflect.set`) never has the key `"__proto__"`, and the program stops
+    /// with an error when one does. With this flag such a write sets the
+    /// prototype as in Node. Also settable via
+    /// `PERRY_ALLOW_COMPUTED_PROTO_WRITES=1`.
+    #[arg(long)]
+    pub allow_computed_proto_writes: bool,
+
     /// Control floating-point contraction separately from broad fast-math.
     /// `off` preserves independent multiply/add rounding. `on` and `fast`
     /// emit LLVM `contract` on f64 ops so FMA-shaped code may fuse without
