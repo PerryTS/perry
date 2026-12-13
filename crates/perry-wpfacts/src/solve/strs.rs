@@ -56,7 +56,43 @@ pub(crate) fn ascii_mask(s: &str) -> u128 {
         .fold(0, |m, c| m | 1u128 << c as u32)
 }
 
+#[cfg(test)]
 type StringPart = Result<String, (u128, String)>;
+
+/// A text the `+` rules read in place: bytes `start..end` of an atom's
+/// spelling (a constant, or the prefix or suffix inside an entry), or a
+/// fixed text. `Model::txt` reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Txt {
+    Atom(Atom, u32, u32),
+    Lit(&'static str),
+}
+
+/// A concatenation part (`excl_parts`): a constant (`Ok`) or an exclusion
+/// entry `(E, s)` (`Err`), its texts read in place.
+type Part = Result<Txt, (u128, Txt)>;
+
+/// The spelling of the prefix entry of `p` (`Model::prefix_atom`).
+fn prefix_key(p: &str) -> String {
+    format!("{PREFIX_MARK}{p}")
+}
+
+/// The spelling of the exclusion entry of `e` and `s`, a suffix entry with
+/// nothing excluded (`Model::excl_atom`; `None`: any string).
+fn excl_key(e: u128, s: &str) -> Option<String> {
+    if e == 0 {
+        return (!s.is_empty()).then(|| format!("{SUFFIX_MARK}{s}"));
+    }
+    Some(format!("{EXCL_MARK}{e:032x}\u{1}{s}"))
+}
+
+/// The spelling of the entry `p X s` (`Model::pfx_excl_atom`).
+fn pfx_excl_key(p: &str, e: u128, s: &str) -> String {
+    if e == 0 && s.is_empty() {
+        return prefix_key(p);
+    }
+    format!("{PFXEXCL_MARK}{e:032x}{:08x}{p}{s}", p.len())
+}
 
 #[derive(Default)]
 struct SuffixMasks {
@@ -101,49 +137,60 @@ impl SuffixMasks {
     }
 }
 
-fn canonical_parts(out: Vec<StringPart>) -> Vec<StringPart> {
-    let keep: Vec<bool> = {
-        let mut suffixes: std::collections::HashMap<&str, SuffixMasks> = Default::default();
-        let mut lengths = std::collections::BTreeSet::new();
-        for (index, part) in out.iter().enumerate() {
-            if let Err((mask, suffix)) = part {
-                suffixes.entry(suffix).or_default().insert(*mask, index);
-                lengths.insert(suffix.len());
-            }
+/// Which parts `canonical_parts` keeps, of the parts' texts.
+fn canonical_keep(out: &[Result<&str, (u128, &str)>]) -> Vec<bool> {
+    let mut suffixes: std::collections::HashMap<&str, SuffixMasks> = Default::default();
+    let mut lengths = std::collections::BTreeSet::new();
+    for (index, part) in out.iter().enumerate() {
+        if let Err((mask, suffix)) = *part {
+            suffixes.entry(suffix).or_default().insert(mask, index);
+            lengths.insert(suffix.len());
         }
-        for masks in suffixes.values_mut() {
-            masks.prepare();
-        }
-        let mut constants = std::collections::HashSet::new();
-        out.iter()
-            .enumerate()
-            .map(|(index, part)| {
-                let (text, mask) = match part {
-                    Ok(text) => {
-                        if !constants.insert(text.as_str()) {
-                            return false;
-                        }
-                        (text, !0u128)
-                    }
-                    Err((mask, suffix)) => (suffix, *mask),
-                };
-                // Only suffixes actually present can cover this part. Requiring a
-                // UTF-8 boundary is equivalent to matching a valid String suffix.
-                !lengths.range(..=text.len()).any(|length| {
-                    let offset = text.len() - length;
-                    if !text.is_char_boundary(offset) {
+    }
+    for masks in suffixes.values_mut() {
+        masks.prepare();
+    }
+    let mut constants = std::collections::HashSet::new();
+    out.iter()
+        .enumerate()
+        .map(|(index, part)| {
+            let (text, mask) = match *part {
+                Ok(text) => {
+                    if !constants.insert(text) {
                         return false;
                     }
-                    suffixes.get(&text[offset..]).is_some_and(|masks| {
-                        // A covering mask is a subset of the target mask and may
-                        // exclude no character in the intervening prefix. Equal
-                        // cardinality implies equality, handled by the hash index.
-                        masks.covers(mask & !ascii_mask(&text[..offset]), index)
-                    })
+                    (text, !0u128)
+                }
+                Err((mask, suffix)) => (suffix, mask),
+            };
+            // Only suffixes actually present can cover this part. Requiring a
+            // UTF-8 boundary is equivalent to matching a valid String suffix.
+            !lengths.range(..=text.len()).any(|length| {
+                let offset = text.len() - length;
+                if !text.is_char_boundary(offset) {
+                    return false;
+                }
+                suffixes.get(&text[offset..]).is_some_and(|masks| {
+                    // A covering mask is a subset of the target mask and may
+                    // exclude no character in the intervening prefix. Equal
+                    // cardinality implies equality, handled by the hash index.
+                    masks.covers(mask & !ascii_mask(&text[..offset]), index)
                 })
             })
-            .collect()
-    };
+        })
+        .collect()
+}
+
+#[cfg(test)]
+fn canonical_parts(out: Vec<StringPart>) -> Vec<StringPart> {
+    let keep = canonical_keep(
+        &out.iter()
+            .map(|p| match p {
+                Ok(t) => Ok(t.as_str()),
+                Err((e, s)) => Err((*e, s.as_str())),
+            })
+            .collect::<Vec<_>>(),
+    );
     out.into_iter()
         .zip(keep)
         .filter_map(|(part, keep)| keep.then_some(part))
@@ -522,7 +569,28 @@ impl Model {
     /// Rule M3: the entry for "a string that starts with `p`" (a solver
     /// spelling: no program constant is spelled so, `str_const_atom`).
     pub(crate) fn prefix_atom(&mut self, p: &str) -> Atom {
-        self.atom(&format!("{PREFIX_MARK}{p}"))
+        self.atom(&prefix_key(p))
+    }
+
+    /// The text `t` stands for.
+    pub(crate) fn txt(&self, t: Txt) -> &str {
+        match t {
+            Txt::Atom(a, i, j) => &self.atoms[a as usize][i as usize..j as usize],
+            Txt::Lit(s) => s,
+        }
+    }
+
+    /// `part`, a slice of atom `a`'s spelling, as a `Txt`.
+    fn txt_in(&self, a: Atom, part: &str) -> Txt {
+        let whole = self.atoms[a as usize].as_str();
+        let i = part.as_ptr() as usize - whole.as_ptr() as usize;
+        debug_assert!(i + part.len() <= whole.len() && &whole[i..i + part.len()] == part);
+        Txt::Atom(a, i as u32, (i + part.len()) as u32)
+    }
+
+    /// Atom `a`'s whole spelling as a `Txt`.
+    fn txt_of(&self, a: Atom) -> Txt {
+        Txt::Atom(a, 0, self.atoms[a as usize].len() as u32)
     }
 
     /// The known prefix an entry stands for (`None`: a constant).
@@ -535,10 +603,7 @@ impl Model {
     /// Rule PREFIX-AND-FREE: the entry `p X s`, X free of `e`; with nothing
     /// excluded and no suffix the prefix entry of `p`.
     pub(crate) fn pfx_excl_atom(&mut self, p: &str, e: u128, s: &str) -> Atom {
-        if e == 0 && s.is_empty() {
-            return self.prefix_atom(p);
-        }
-        self.atom(&format!("{PFXEXCL_MARK}{e:032x}{:08x}{p}{s}", p.len()))
+        self.atom(&pfx_excl_key(p, e, s))
     }
 
     /// The prefix, the excluded set and the suffix of a PREFIX-AND-FREE
@@ -569,10 +634,7 @@ impl Model {
     /// The exclusion entry of `e` and `s`; with no excluded character a
     /// suffix entry (`None` for `s` empty: any string).
     pub(crate) fn excl_atom(&mut self, e: u128, s: &str) -> Option<Atom> {
-        if e == 0 {
-            return (!s.is_empty()).then(|| self.suffix_atom(s));
-        }
-        Some(self.atom(&format!("{EXCL_MARK}{e:032x}\u{1}{s}")))
+        excl_key(e, s).map(|k| self.atom(&k))
     }
 
     /// The excluded set and the known suffix of an exclusion entry.
@@ -1090,7 +1152,7 @@ impl Model {
     /// one is neither a program literal's text (`str_literals`) nor one of
     /// the four names (rule M5b's bound, widened by a finite set: the
     /// texts `"" + x` of a template part gives).
-    fn named_texts(&self, n: NodeId, bounded: bool) -> Option<Vec<(String, bool)>> {
+    fn named_texts(&self, n: NodeId, bounded: bool) -> Option<Vec<(&str, bool)>> {
         let x = &self.nodes[n as usize];
         let texts = prim::STR | prim::UNDEF | prim::NULL | prim::BOOL | prim::SYMBOL;
         if !x.pts.is_empty() || x.prim & !texts != 0 {
@@ -1116,7 +1178,7 @@ impl Model {
                 if self.atom_is_mark(a) {
                     return None;
                 }
-                out.push((self.atoms[a as usize].clone(), true));
+                out.push((self.atoms[a as usize].as_str(), true));
             }
         }
         for (bit, text) in [prim::UNDEF, prim::NULL, prim::TRUE, prim::FALSE]
@@ -1124,7 +1186,7 @@ impl Model {
             .zip(NAMED_TEXTS)
         {
             if x.prim & bit != 0 {
-                out.push((text.to_string(), false));
+                out.push((text, false));
             }
         }
         Some(out)
@@ -1420,7 +1482,7 @@ impl Model {
         }
     }
 
-    fn excl_parts(&mut self, n: NodeId) -> Option<(Vec<Result<String, (u128, String)>>, bool)> {
+    fn excl_parts(&mut self, n: NodeId) -> Option<(Vec<Part>, bool)> {
         let (p, toks, strs, rg) = {
             let x = &self.nodes[n as usize];
             (x.prim, x.pts.to_sorted(), x.strs, x.range)
@@ -1441,10 +1503,10 @@ impl Model {
             } else {
                 NUM_TEXT_CHARS
             };
-            out.push(Err((!ascii_mask(chars), String::new())));
+            out.push(Err((!ascii_mask(chars), Txt::Lit(""))));
         }
         if p & prim::BIGINT != 0 {
-            out.push(Err((!ascii_mask(INT_TEXT_CHARS), String::new())));
+            out.push(Err((!ascii_mask(INT_TEXT_CHARS), Txt::Lit(""))));
         }
         let mut gated = false;
         if p & prim::STR != 0 {
@@ -1456,9 +1518,9 @@ impl Model {
                     .atom_excl(a)
                     .or_else(|| self.atom_suffix(a).map(|s| (0, s)))
                 {
-                    Some((e, s)) => out.push(Err((e, s.to_string()))),
+                    Some((e, s)) => out.push(Err((e, self.txt_in(a, s)))),
                     None if self.atom_is_mark(a) => return None,
-                    None => out.push(Ok(self.atoms[a as usize].clone())),
+                    None => out.push(Ok(self.txt_of(a))),
                 }
             }
         }
@@ -1469,7 +1531,7 @@ impl Model {
             (prim::FALSE, "false"),
         ] {
             if p & bit != 0 {
-                out.push(Ok(text.to_string()));
+                out.push(Ok(Txt::Lit(text)));
             }
         }
         // Rule OBJECT-TO-STRING: an ordinary object whose ToPrimitive
@@ -1497,11 +1559,11 @@ impl Model {
             }
         }
         if native {
-            out.push(Err((0, NATIVE_CODE_TAIL.to_string())));
+            out.push(Err((0, Txt::Lit(NATIVE_CODE_TAIL))));
             gated = true;
         }
         if plain {
-            out.push(Ok("[object Object]".to_string()));
+            out.push(Ok(Txt::Lit("[object Object]")));
         }
         // A part whose strings another part all holds adds no string: `c`
         // is in `X·s` when `c` ends with `s` and its head holds no character
@@ -1509,8 +1571,34 @@ impl Model {
         // holds no character of E2. Dropping it keeps the
         // same set of strings (equal parts: the first stays), so rule M8
         // sees one part where the strings are one entry's.
-        let out = canonical_parts(out);
+        let keep = canonical_keep(
+            &out.iter()
+                .map(|&p| match p {
+                    Ok(t) => Ok(self.txt(t)),
+                    Err((e, t)) => Err((e, self.txt(t))),
+                })
+                .collect::<Vec<_>>(),
+        );
+        let out = out
+            .into_iter()
+            .zip(keep)
+            .filter_map(|(part, keep)| keep.then_some(part))
+            .collect();
         Some((out, gated))
+    }
+
+    /// `excl_parts` with its texts spelled out.
+    #[cfg(test)]
+    fn excl_parts_text(&mut self, n: NodeId) -> Option<(Vec<StringPart>, bool)> {
+        let (parts, gated) = self.excl_parts(n)?;
+        let parts = parts
+            .into_iter()
+            .map(|p| match p {
+                Ok(t) => Ok(self.txt(t).to_string()),
+                Err((e, t)) => Err((e, self.txt(t).to_string())),
+            })
+            .collect();
+        Some((parts, gated))
     }
 
     /// Rule M8, ECMA-262 13.15.3 (two Strings give their concatenation):
@@ -1535,15 +1623,16 @@ impl Model {
             if !lp
                 .iter()
                 .chain(&rp)
-                .any(|p| p.as_ref().is_ok_and(|c| c == "[object Object]"))
+                .any(|&p| p.is_ok_and(|c| self.txt(c) == "[object Object]"))
             {
                 return None;
             }
             let mut out = Vec::new();
             for a in &lp {
                 for b in &rp {
-                    if let (Ok(c), Ok(t)) = (a, b) {
-                        out.push(self.atom(&format!("{c}{t}")));
+                    if let (&Ok(c), &Ok(t)) = (a, b) {
+                        let k = format!("{}{}", self.txt(c), self.txt(t));
+                        out.push(self.atom(&k));
                     }
                 }
             }
@@ -1568,21 +1657,23 @@ impl Model {
         let join = many_run(self, l) || many_run(self, r);
         let alone = lp.len() == 1;
         let mut out = Vec::new();
-        for a in &lp {
-            for b in &rp {
-                let at = match (a, b) {
-                    (Err((e, s)), Ok(t)) if s.is_empty() || alone => {
-                        self.excl_atom(*e, &format!("{s}{t}"))
+        for &a in &lp {
+            for &b in &rp {
+                let k = match (a, b) {
+                    (Err((e, s)), Ok(t)) if self.txt(s).is_empty() || alone => {
+                        excl_key(e, &format!("{}{}", self.txt(s), self.txt(t)))
                     }
-                    (Err((e, s)), Ok(t)) => self.excl_atom(e & !ascii_mask(s), t),
-                    (Ok(c), Err((e, s))) => self.excl_atom(e & !ascii_mask(c), s),
-                    (Err((e1, s1)), Err((e2, s2))) => self.excl_atom(e1 & e2 & !ascii_mask(s1), s2),
+                    (Err((e, s)), Ok(t)) => excl_key(e & !ascii_mask(self.txt(s)), self.txt(t)),
+                    (Ok(c), Err((e, s))) => excl_key(e & !ascii_mask(self.txt(c)), self.txt(s)),
+                    (Err((e1, s1)), Err((e2, s2))) => {
+                        excl_key(e1 & e2 & !ascii_mask(self.txt(s1)), self.txt(s2))
+                    }
                     // Two constants beside exclusion entries: `c t` is
                     // `c·t`, whose head `c` holds no character it lacks (a
                     // suffix only from a right constant, so loops end).
-                    (Ok(c), Ok(t)) => self.excl_atom(!ascii_mask(c), t),
+                    (Ok(c), Ok(t)) => excl_key(!ascii_mask(self.txt(c)), self.txt(t)),
                 };
-                out.push(at?);
+                out.push(self.atom(&k?));
             }
         }
         if join {
@@ -2119,20 +2210,20 @@ impl Model {
         }
         // The right operand's known heads: its constants and prefixes, and
         // "" when it may be anything else.
-        let mut tails: Vec<String> = Vec::new();
+        let mut tails: Vec<Txt> = Vec::new();
         if rp & !prim::STR != 0 || rt || rs == STRS_TOP || rs < STRS_SET0 {
-            tails.push(String::new());
+            tails.push(Txt::Lit(""));
         }
         for &a in self.str_atoms(rs) {
             let t = match self.atom_prefix(a) {
-                Some(p) => p.to_string(),
+                Some(p) => self.txt_in(a, p),
                 None if self.atom_infix(a).is_some()
                     || self.atom_suffix(a).is_some()
                     || self.atom_excl(a).is_some() =>
                 {
-                    String::new()
+                    Txt::Lit("")
                 }
-                None => self.atoms[a as usize].clone(),
+                None => self.txt_of(a),
             };
             tails.push(t);
         }
@@ -2148,14 +2239,14 @@ impl Model {
         };
         let mut gated = false;
         let e_r = rparts.as_ref().map_or(0, |ps| {
-            ps.iter().fold(!0u128, |m, p| match p {
-                Ok(c) => m & !ascii_mask(c),
-                Err((e, s)) => m & e & !ascii_mask(s),
+            ps.iter().fold(!0u128, |m, &p| match p {
+                Ok(c) => m & !ascii_mask(self.txt(c)),
+                Err((e, s)) => m & e & !ascii_mask(self.txt(s)),
             })
         });
         let trunc = left.len().saturating_mul(tails.len()) > PLUS_PREFIXES_K;
         if trunc {
-            tails = vec![String::new()];
+            tails = vec![Txt::Lit("")];
         }
         // Left PREFIX-AND-FREE entries of one (E, s) only: as in rule M8
         // (`excl_plus`) a suffix grows only then, or from an empty one; the
@@ -2177,10 +2268,11 @@ impl Model {
             // below); with r unknown the prefix `p`.
             if let Some((p, e, s)) = self
                 .atom_pfx_excl(a)
-                .map(|(p, e, s)| (p.to_string(), e, s.to_string()))
+                .map(|(p, e, s)| (self.txt_in(a, p), e, self.txt_in(a, s)))
             {
                 let Some(ps) = rparts.as_ref() else {
-                    out.push(self.prefix_atom(&p));
+                    let k = prefix_key(self.txt(p));
+                    out.push(self.atom(&k));
                     continue;
                 };
                 gated |= rgated;
@@ -2188,23 +2280,29 @@ impl Model {
                 // `p (X R)`, R free of `e_r`; with a suffix the prefix is
                 // dropped, the exclusion entries of rule M8 alone.
                 let keep = left.len().saturating_mul(ps.len()) <= PLUS_PREFIXES_K;
-                if !keep && s.is_empty() {
-                    out.push(self.pfx_excl_atom(&p, e & e_r, ""));
+                if !keep && self.txt(s).is_empty() {
+                    let k = pfx_excl_key(self.txt(p), e & e_r, "");
+                    out.push(self.atom(&k));
                     continue;
                 }
-                for b in ps {
+                for &b in ps {
+                    let (ptext, stext) = (self.txt(p), self.txt(s));
+                    let joined;
                     let (e2, s2) = match b {
-                        Ok(t) if s.is_empty() || alone => (e, format!("{s}{t}")),
-                        Ok(t) => (e & !ascii_mask(&s), t.clone()),
-                        Err((e2, s2)) => (e & e2 & !ascii_mask(&s), s2.clone()),
+                        Ok(t) if stext.is_empty() || alone => {
+                            joined = format!("{stext}{}", self.txt(t));
+                            (e, joined.as_str())
+                        }
+                        Ok(t) => (e & !ascii_mask(stext), self.txt(t)),
+                        Err((e2, s2)) => (e & e2 & !ascii_mask(stext), self.txt(s2)),
                     };
-                    let at = if keep {
-                        Some(self.pfx_excl_atom(&p, e2, &s2))
+                    let k = if keep {
+                        Some(pfx_excl_key(ptext, e2, s2))
                     } else {
-                        self.excl_atom(e2 & !ascii_mask(&p), &s2)
+                        excl_key(e2 & !ascii_mask(ptext), s2)
                     };
-                    match at {
-                        Some(at) => out.push(at),
+                    match k {
+                        Some(k) => out.push(self.atom(&k)),
                         None => return (STRS_TOP, false),
                     }
                 }
@@ -2218,7 +2316,7 @@ impl Model {
                 out.push(a);
                 continue;
             }
-            let c = self.atoms[a as usize].clone();
+            let c = self.txt_of(a);
             // Rule CONST-AND-PARTS, ECMA-262 13.15.3: `c + r` with every
             // part of ToString(r) known is `c X t` per constant part (X
             // free of every ASCII character: a superset of `c t` alone) and
@@ -2234,21 +2332,24 @@ impl Model {
             // end.
             if let (false, Some(ps)) = (trunc, rparts.as_ref()) {
                 gated |= rgated;
-                for b in ps {
-                    let at = match b {
-                        Ok(t) if !c.is_empty() => self.pfx_excl_atom(&c, !0, t),
-                        Ok(t) => match self.excl_atom(!0, t).filter(|_| !t.is_empty()) {
-                            Some(at) => at,
-                            None => return (STRS_TOP, false),
-                        },
-                        Err((e, s2)) => self.pfx_excl_atom(&c, *e, s2),
+                for &b in ps {
+                    let ctext = self.txt(c);
+                    let (k, empty) = match b {
+                        Ok(t) if !ctext.is_empty() => (pfx_excl_key(ctext, !0, self.txt(t)), false),
+                        // `excl_key` of a nonzero set is never `None`.
+                        Ok(t) => (excl_key(!0, self.txt(t)).unwrap(), self.txt(t).is_empty()),
+                        Err((e, s2)) => (pfx_excl_key(ctext, e, self.txt(s2)), false),
                     };
+                    let at = self.atom(&k);
+                    if empty {
+                        return (STRS_TOP, false);
+                    }
                     out.push(at);
                 }
                 continue;
             }
-            for t in &tails {
-                let p = format!("{c}{t}");
+            for &t in &tails {
+                let p = format!("{}{}", self.txt(c), self.txt(t));
                 if p.is_empty() {
                     return (STRS_TOP, false);
                 }
