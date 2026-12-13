@@ -5439,6 +5439,16 @@ jobs:
         # own members; a linked module has them only when built with
         # PERRY_WASM_NET=1 or PERRY_WASM_DISCARD=1.
         python scripts/wasi_imports_check.py "$archive" --allow-perry-net --allow-perry-host
+        # web-runtime-browser runs this compiler and archive; a later step rebuilds the path.
+        mkdir -p target/web-runtime-kit
+        cp target/perry-dev/perry "$archive" target/web-runtime-kit/
+    - name: Hand the compiler and wasip1 archive to web-runtime-browser
+      uses: ./.github/actions/perry/actions/upload-artifact
+      with:
+        name: web-runtime-kit-${{ github.sha }}
+        retention-days: '1'
+        path: target/web-runtime-kit/
+        if-no-files-found: error
     - name: Image classifier checks as a wasip1 program
       run: python tests/integration/harnesses/wasi_image_selftest.py target/perry-dev/perry --flavour p1
     - name: wasip1 smoke, acceptance and gap probes (core module, preview 1 imports only)
@@ -5474,6 +5484,71 @@ jobs:
         retention-days: '7'
         path: target/wasi-validation/
       if: always()
+
+  # tests/web-runtime/ in Chromium and WebKit, against what wasi-execution-p1
+  # built. Deliberately absent from the gate's needs: it reports without blocking.
+  web-runtime-browser:
+    name: web-runtime-browser
+    permissions:
+      contents: read
+    needs: [plan, wasi-execution-p1]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.web_runtime_browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+    - name: Checkout repository (inline git)
+      shell: bash
+      env:
+        CHECKOUT_REF: ${{ github.sha }}
+        CHECKOUT_DEPTH: '1'
+        CHECKOUT_TOKEN: ${{ github.token }}
+        CHECKOUT_PERSIST_CREDENTIALS: 'false'
+      run: |
+        set -euo pipefail
+        git init
+        git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+        auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
+        if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
+          git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
+          git checkout --force --detach "$CHECKOUT_REF"
+        else
+          git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
+          git checkout --force --detach FETCH_HEAD
+        fi
+        if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
+          git config http.https://github.com/.extraheader "$auth_header"
+        fi
+    - uses: ./.github/actions/setup-llvm22
+    - name: Install pinned Node
+      uses: ./.github/actions/perry/actions/setup-node
+      with:
+        node-version-file: .node-version
+    - name: Install the locked npm dependencies
+      run: npm ci --ignore-scripts
+    - name: Restore the Playwright browsers
+      uses: ./.github/actions/perry/actions/cache
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+    - name: Install Chromium and WebKit
+      run: npx --no-install playwright-core install --with-deps chromium webkit
+    - name: Install Wasmtime
+      shell: bash
+      run: |
+        toolchain_env="$(./scripts/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
+        eval "$toolchain_env"
+        printf 'WASMTIME=%s\n' "$WASMTIME" >> "$GITHUB_ENV"
+    - name: Fetch the compiler and wasip1 archive
+      uses: ./.github/actions/perry/actions/download-artifact
+      with:
+        name: web-runtime-kit-${{ github.sha }}
+        path: target/web-runtime-kit
+    - name: Run the web-runtime browser suite
+      shell: bash
+      run: |
+        chmod +x target/web-runtime-kit/perry
+        PERRY_BIN="$PWD/target/web-runtime-kit/perry" PERRY_RUNTIME_DIR="$PWD/target/web-runtime-kit" npm run test:web-runtime
+
 
   wasi-components:
     name: wasi-components
