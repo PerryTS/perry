@@ -346,7 +346,10 @@ impl Model {
             return STRS_TOP;
         }
         let sets = &self.str_sets;
-        if let Some(s) = self.str_set_index.find(hash, |s| *sets[s as usize] == *atoms) {
+        if let Some(s) = self
+            .str_set_index
+            .find(hash, |s| *sets[s as usize] == *atoms)
+        {
             return STRS_SET0 + s;
         }
         let s = self.str_sets.len() as StrSet;
@@ -392,6 +395,9 @@ impl Model {
             || self.str_atoms(set).iter().any(|&a| {
                 if !self.atom_is_mark(a) {
                     return self.atoms[a as usize] == name;
+                }
+                if let Some(sp) = self.atom_span(a) {
+                    return self.span_admits(&sp, name);
                 }
                 if let Some((p, e, s)) = self.atom_pfx_excl(a) {
                     return name
@@ -598,7 +604,10 @@ impl Model {
         } else {
             let mut v: Vec<Atom> = Vec::with_capacity(x.len() + delta.len());
             let added = sorted_union_into(x, delta, &mut v);
-            let hash = self.str_set_index.hash_of(old & !STRS_RUN).wrapping_add(added);
+            let hash = self
+                .str_set_index
+                .hash_of(old & !STRS_RUN)
+                .wrapping_add(added);
             self.str_set_hashed(&v, hash) | run
         };
         if new == old {
@@ -765,7 +774,7 @@ impl Model {
             && self
                 .str_atoms(node.strs)
                 .iter()
-                .all(|&a| !self.atom_is_mark(a))
+                .all(|&a| !self.atom_is_mark(a) || self.atom_span(a).is_some())
     }
 
     /// P-PROTOKEY: the Strings a reflective own-key enumeration gives
@@ -909,7 +918,10 @@ impl Model {
         }
         let mut cs: Vec<char> = Vec::new();
         for &a in self.str_atoms(node.strs) {
-            cs.push(self.atom_sure_char(a)?);
+            match self.atom_span(a) {
+                Some(sp) => cs.extend(self.span_sure_chars(&sp)?),
+                None => cs.push(self.atom_sure_char(a)?),
+            }
         }
         cs.sort_unstable();
         cs.dedup();
@@ -947,6 +959,23 @@ impl Model {
                 if self.atom_infix(a).is_some() {
                     out.push(a);
                     continue;
+                }
+                // R-SUBSTR-SPAN: the ASCII case map works per character,
+                // so each member maps to the same window of the mapped
+                // receiver: the span over it.
+                if let Some(sp) = self.atom_span(a) {
+                    let t = map(&self.atoms[sp.r as usize]);
+                    let r = self.atom(&t);
+                    match self.substring_entry(r, sp.a, sp.b) {
+                        Some(m) => {
+                            out.push(m);
+                            continue;
+                        }
+                        None => {
+                            exact = false;
+                            break;
+                        }
+                    }
                 }
                 // Rule PREFIX-AND-FREE: `p X s` maps to `map(p) X' map(s)`,
                 // X' free of X's excluded non-letters (below).
@@ -1025,6 +1054,9 @@ impl Model {
             return true;
         }
         self.str_atoms(node.strs).iter().any(|&a| {
+            if let Some(sp) = self.atom_span(a) {
+                return self.span_holds(&sp, "%o");
+            }
             if self.atom_is_mark(a) {
                 return true;
             }
@@ -1052,6 +1084,9 @@ impl Model {
         self.str_atoms(node.strs).iter().any(|&a| {
             if !self.atom_is_mark(a) {
                 return self.atoms[a as usize].contains('%');
+            }
+            if let Some(sp) = self.atom_span(a) {
+                return self.span_holds(&sp, "%");
             }
             if let Some((p, e, s)) = self.atom_pfx_excl(a) {
                 return p.contains('%') || e & pct == 0 || s.contains('%');
@@ -1086,7 +1121,9 @@ impl Model {
             self.str_atoms(node.strs)
                 .iter()
                 .map(|&a| {
-                    if !self.atom_is_mark(a) {
+                    if let Some(sp) = self.atom_span(a) {
+                        self.span_dec(&sp)
+                    } else if !self.atom_is_mark(a) {
                         format!("{:?}", self.atoms[a as usize].as_str())
                     } else {
                         let raw = &self.atoms[a as usize];
@@ -1107,7 +1144,11 @@ impl Model {
     }
 
     pub(crate) fn strs_any(&self, s: StrSet) -> bool {
-        strs_unrestricted(s) || self.str_atoms(s).iter().any(|&a| self.atom_is_mark(a))
+        strs_unrestricted(s)
+            || self
+                .str_atoms(s)
+                .iter()
+                .any(|&a| self.atom_is_mark(a) && self.atom_span(a).is_none())
     }
 
     /// The key shape of one entry: its exact name, or the glob `p*` of a
@@ -1178,7 +1219,8 @@ impl Model {
         {
             return None;
         }
-        let atoms = self.str_atoms(node.strs).to_vec();
+        // R-SUBSTR-SPAN: a key names each member itself (listed).
+        let atoms = self.flat_atoms(node.strs);
         let mut out = Vec::with_capacity(atoms.len());
         for a in atoms {
             // Rule NUM-CONST-KEY: a program constant names itself (7.1.19),
@@ -1263,21 +1305,54 @@ impl Model {
                 return None;
             }
             let atoms = self.str_atoms(x.strs);
+            let literal_atom = |a: &Atom| {
+                self.str_literals.contains_key(a)
+                    || NAMED_TEXTS.contains(&self.atoms[*a as usize].as_str())
+            };
+            let literal = |t: &str| {
+                self.atom_index
+                    .get(t)
+                    .is_some_and(|a| self.str_literals.contains_key(a))
+                    || NAMED_TEXTS.contains(&t)
+            };
+            // R-SUBSTR-SPAN: a span holds two members or more; each member
+            // is tested as its atom was (the first that is no literal
+            // ends the test), and listed once.
+            let spans: Vec<_> = atoms.iter().filter_map(|&a| self.atom_span(a)).collect();
             if bounded
                 && x.strs & STRS_RUN != 0
-                && atoms.len() > 1
-                && !atoms.iter().all(|a| {
-                    self.str_literals.contains_key(a)
-                        || NAMED_TEXTS.contains(&self.atoms[*a as usize].as_str())
-                })
+                && (atoms.len() > 1 || !spans.is_empty())
+                && !(atoms
+                    .iter()
+                    .all(|a| self.atom_span(*a).is_some() || literal_atom(a))
+                    && spans
+                        .iter()
+                        .all(|sp| sp.windows().all(|(f, t)| literal(self.span_text(sp, f, t)))))
             {
                 return None;
             }
-            for &a in atoms {
-                if self.atom_is_mark(a) {
-                    return None;
+            if spans.is_empty() {
+                for &a in atoms {
+                    if self.atom_is_mark(a) {
+                        return None;
+                    }
+                    out.push((self.atoms[a as usize].as_str(), true));
                 }
-                out.push((self.atoms[a as usize].as_str(), true));
+            } else {
+                let mut members = std::collections::BTreeSet::new();
+                for &a in atoms {
+                    if let Some(sp) = self.atom_span(a) {
+                        for (f, t) in sp.windows() {
+                            members.insert(self.span_text(&sp, f, t));
+                        }
+                        continue;
+                    }
+                    if self.atom_is_mark(a) {
+                        return None;
+                    }
+                    members.insert(self.atoms[a as usize].as_str());
+                }
+                out.extend(members.into_iter().map(|t| (t, true)));
             }
         }
         for (bit, text) in [prim::UNDEF, prim::NULL, prim::TRUE, prim::FALSE]
@@ -1612,7 +1687,7 @@ impl Model {
             if strs < STRS_SET0 {
                 return None;
             }
-            for &a in self.str_atoms(strs) {
+            for a in self.flat_atoms(strs) {
                 match self
                     .atom_excl(a)
                     .or_else(|| self.atom_suffix(a).map(|s| (0, s)))
@@ -1751,7 +1826,7 @@ impl Model {
         // loops end.
         let many_run = |m: &Self, n: NodeId| {
             let x = &m.nodes[n as usize];
-            x.strs & STRS_RUN != 0 && m.str_atoms(x.strs).len() > 1
+            x.strs & STRS_RUN != 0 && (m.str_atoms(x.strs).len() > 1 || m.strs_has_span(x.strs))
         };
         let join = many_run(self, l) || many_run(self, r);
         let alone = lp.len() == 1;
@@ -1887,6 +1962,20 @@ impl Model {
         }
         let mut out = Vec::new();
         for a in self.str_atoms(node.strs).to_vec() {
+            if let Some(sp) = self.atom_span(a) {
+                // R-SUBSTR-SPAN: "ends with m" for every member m is the
+                // union, per end t, of "ends with" the shortest member
+                // ending at t (a longer one ending there ends with it);
+                // an empty member is no suffix (as a "" constant).
+                if sp.may_empty() {
+                    return None;
+                }
+                for (f, t) in self.span_shortest_by_end(&sp) {
+                    let c = self.span_text(&sp, f, t).to_string();
+                    out.push(self.suffix_atom(&c));
+                }
+                continue;
+            }
             if self.atom_suffix(a).is_some() {
                 out.push(a);
             } else if let Some((_, s)) = self.atom_excl(a).filter(|x| !x.1.is_empty()) {
@@ -1952,7 +2041,7 @@ impl Model {
 
     /// The String constants of `n` (no marks) when every other value is a
     /// primitive that is not a BigInt or a Symbol (no object).
-    fn str_consts_prims(&self, n: NodeId) -> Option<Vec<Atom>> {
+    fn str_consts_prims(&mut self, n: NodeId) -> Option<Vec<Atom>> {
         let x = &self.nodes[n as usize];
         if !x.pts.is_empty()
             || x.prim & prim::STR == 0
@@ -1961,14 +2050,15 @@ impl Model {
         {
             return None;
         }
-        let v = self.str_atoms(x.strs).to_vec();
+        let strs = x.strs;
+        let v = self.flat_atoms(strs);
         // Rule M5b's bound: a set a rule made (`STRS_RUN`) folds only as one
         // constant (rule M5's argument: sets only grow, so a node holds one
         // constant alone during one stretch); a set of several constants
         // folds only when each is a copy of a program literal (finitely
         // many). A value that depends on itself through `+` (`s = s + 1`)
         // holds its own earlier result, a set a rule made, so it ends.
-        if x.strs & STRS_RUN != 0 && v.len() > 1 {
+        if strs & STRS_RUN != 0 && v.len() > 1 {
             return None;
         }
         (!v.iter().any(|&a| self.atom_is_mark(a))).then_some(v)
@@ -2112,6 +2202,14 @@ impl Model {
         }
         let mut out = Vec::new();
         for &a in self.str_atoms(x.strs) {
+            if let Some(sp) = self.atom_span(a) {
+                // R-SUBSTR-SPAN: each member (of an ASCII receiver).
+                out.extend(
+                    sp.windows()
+                        .map(|(f, t)| self.span_text(&sp, f, t).to_string()),
+                );
+                continue;
+            }
             let s = &self.atoms[a as usize];
             if self.atom_is_mark(a) || !s.is_ascii() {
                 return Some(None);
@@ -2153,6 +2251,18 @@ impl Model {
                 return Some(None);
             }
             for &a in self.str_atoms(x.strs) {
+                if let Some(sp) = self.atom_span(a) {
+                    // R-SUBSTR-SPAN: each member.
+                    for (f, t) in sp.windows() {
+                        let k = str_to_integer(self.span_text(&sp, f, t));
+                        iv = iv.join(Iv {
+                            lo: k,
+                            hi: k,
+                            nz: false,
+                        });
+                    }
+                    continue;
+                }
                 if self.atom_is_mark(a) {
                     return Some(None);
                 }
@@ -2220,9 +2330,9 @@ impl Model {
     /// end)`: ToIntegerOrInfinity of each operand (`undefined` start is 0,
     /// `undefined` end is the length), clamped to `[0, len]`, the smaller
     /// one first; the result for every receiver constant and every pair of
-    /// clamped operands (each operand's interval enumerated after the
-    /// clamp, so at most len + 1 values: finite with no bound of its own;
-    /// the interned bytes are charged as work).
+    /// clamped operands, as one entry per receiver constant and operand
+    /// piece (rule R-SUBSTR-SPAN, `strs_span`: the one substring, or the
+    /// span standing for every pair's substring).
     /// RequireObjectCoercible: a nullish receiver gives no result. Any
     /// String when an operand is not constants / a bounded integer.
     pub(crate) fn str_substring(&mut self, dst: NodeId, recv: NodeId, start: NodeId, end: NodeId) {
@@ -2237,37 +2347,34 @@ impl Model {
             self.add_s(dst, &[], prim::STR, STRS_ALL);
             return;
         }
-        let cands = |(iv, undef): (crate::model::Iv, bool), dflt: i64, len: i64| {
+        // Each operand as its pieces: the `undefined` default (0 for the
+        // start, the length for the end) and the clamped interval.
+        let pieces = |(iv, undef): (crate::model::Iv, bool), dflt: u32, len: u32| {
             let mut v = Vec::new();
             if undef {
-                v.push(dflt);
+                v.push((dflt, dflt));
             }
             if !iv.is_empty() {
-                v.extend(iv.lo.clamp(0, len)..=iv.hi.clamp(0, len));
+                let c = |k: i64| k.clamp(0, len as i64) as u32;
+                v.push((c(iv.lo), c(iv.hi)));
             }
-            v.sort_unstable();
-            v.dedup();
             v
         };
         let set = match (r, a, b) {
-            (Some(r), Some(a), Some(b)) => {
+            (Some(_), Some(a), Some(b)) => {
+                // Rule R-SUBSTR-SPAN: one entry per receiver constant and
+                // piece pair, the one substring or the span that stands
+                // for every pair's substring (`strs_span`): built in O(1),
+                // the same set as one interned string per pair.
+                let rs = self.nodes[recv as usize].strs;
+                let recv = self.flat_atoms(rs);
                 let mut out = Vec::new();
                 let mut top = false;
-                for s in &r {
-                    let len = s.len() as i64;
-                    let ys = cands(b, len, len);
-                    for &x in &cands(a, 0, len) {
-                        // The enumeration interns one string per pair: its
-                        // bytes are solve work, so a receiver too long for
-                        // the precise solve meets the work bound here (the
-                        // switch to the finite fallback, DESIGN WIDEN24 §2).
-                        self.charge_work(ys.iter().map(|&y| (x - y).unsigned_abs() + 1).sum());
-                        if self.past_work_bound() {
-                            return;
-                        }
-                        for &y in &ys {
-                            let (f, t) = (x.min(y) as usize, x.max(y) as usize);
-                            match self.str_const_atom(&s[f..t]) {
+                for r in recv {
+                    let len = self.atoms[r as usize].len() as u32;
+                    for &x in &pieces(a, 0, len) {
+                        for &y in &pieces(b, len, len) {
+                            match self.substring_entry(r, x, y) {
                                 Some(c) => out.push(c),
                                 None => top = true,
                             }
@@ -2313,7 +2420,7 @@ impl Model {
         if rp & !prim::STR != 0 || rt || rs == STRS_TOP || rs < STRS_SET0 {
             tails.push(Txt::Lit(""));
         }
-        for &a in self.str_atoms(rs) {
+        for a in self.flat_atoms(rs) {
             let t = match self.atom_prefix(a) {
                 Some(p) => self.txt_in(a, p),
                 None if self.atom_infix(a).is_some()
@@ -2326,7 +2433,7 @@ impl Model {
             };
             tails.push(t);
         }
-        let left = self.str_atoms(ls).to_vec();
+        let left = self.flat_atoms(ls);
         // Rule PREFIX-AND-FREE, ECMA-262 13.15.3: ToString(r) as
         // concatenation parts (`excl_parts`; `None` when one may be any
         // string or holds only while no unknown code exists), and the

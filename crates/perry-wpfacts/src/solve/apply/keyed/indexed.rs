@@ -36,6 +36,8 @@ impl Model {
                 let mut prefixed: Vec<(Atom, KeyShapeId)> = Vec::new();
                 let mut any_prefix = false;
                 if prim & prim::STR != 0 {
+                    // R-SUBSTR-SPAN: each member (listed).
+                    let strs = self.flat_strs(strs);
                     for i in 0..self.str_atoms(strs).len() {
                         let a = self.str_atoms(strs)[i];
                         if self.atom_is_mark(a) {
