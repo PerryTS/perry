@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, test } from "node:test";
+import { before, describe, test } from "node:test";
 import { gzipSync } from "node:zlib";
 import { compile, dispose, eachEngine, example, program, workspace } from "./harness.mjs";
 
@@ -92,7 +92,7 @@ const cases = [
 
 // Compiles without a cache, then cold and warm, recording what each link installed.
 function build(root, source) {
-    mkdirSync(root);
+    mkdirSync(root, { recursive: true });
     writeFileSync(join(root, "app.ts"), source);
     let dir;
     const links = ["uncached", "cold", "warm"].map(mode => {
@@ -116,32 +116,44 @@ function build(root, source) {
 }
 
 describe("Unicode and JSON engine selection", () => {
-    // Built during collection, so --test-name-pattern can select either engine alone.
-    const root = workspace();
-    const built = Object.fromEntries(cases.map(([name, source]) => [name, build(join(root, name), source)]));
-    for (const [name, , { unicode, json }] of cases) {
-        test(`links ${name} with the engines it needs`, t => {
-            for (const { gzip, ...link } of built[name].links) {
-                assert.deepEqual(link, { mode: link.mode, callbacks: true, globalText: true, unicode, json });
-                t.diagnostic(`${name} ${link.mode} gzip-9: ${gzip}`);
-            }
+    const root = workspace(), built = new Map();
+    // Built in each case's own before(), once: a compile failure stays with its case.
+    const bundle = (name, source) => {
+        if (!built.has(name)) built.set(name, build(join(root, name), source));
+        return built.get(name);
+    };
+
+    for (const [name, source, { unicode, json }] of cases) {
+        describe(`link of ${name}`, () => {
+            let links;
+            before(() => ({ links } = bundle(name, source)));
+            test(`links ${name} with the engines it needs`, t => {
+                for (const { gzip, ...link } of links) {
+                    assert.deepEqual(link, { mode: link.mode, callbacks: true, globalText: true, unicode, json });
+                    t.diagnostic(`${name} ${link.mode} gzip-9: ${gzip}`);
+                }
+            });
         });
     }
 
     eachEngine(({ open }) => {
-        for (const [name, , expected] of cases) {
-            test(name, async t => {
-                const { page } = await open(t, built[name].dir);
-                const label = page.locator("#perry-root span");
-                assert.equal(await label.first().innerText(), expected.label);
-                await expected.act?.(page);
-                for (const text of expected.clicks ?? []) {
-                    await page.getByRole("button", { name: "Test property" }).click();
-                    await page.getByText(text, { exact: true }).waitFor();
-                    assert.equal(await label.innerText(), text);
-                }
-                await dispose(page);
-                assert.equal(await page.locator("#output").textContent(), expected.stdout);
+        for (const [name, source, expected] of cases) {
+            describe(`${name} page`, () => {
+                let dir;
+                before(() => ({ dir } = bundle(name, source)));
+                test(name, async t => {
+                    const { page } = await open(t, dir);
+                    const label = page.locator("#perry-root span");
+                    assert.equal(await label.first().innerText(), expected.label);
+                    await expected.act?.(page);
+                    for (const text of expected.clicks ?? []) {
+                        await page.getByRole("button", { name: "Test property" }).click();
+                        await page.getByText(text, { exact: true }).waitFor();
+                        assert.equal(await label.innerText(), text);
+                    }
+                    await dispose(page);
+                    assert.equal(await page.locator("#output").textContent(), expected.stdout);
+                });
             });
         }
     });
