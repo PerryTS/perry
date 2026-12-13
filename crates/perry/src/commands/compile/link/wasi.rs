@@ -81,6 +81,8 @@ fn wasi_sdk(flavour: Flavour) -> Result<PathBuf> {
 /// Optional host imports and exports for Preview 1. P2 ignores them.
 #[derive(Clone, Copy, Default)]
 pub(super) struct HostBindings {
+    /// `--target web-runtime`: `perry-host.js` sets the initial directory.
+    web: bool,
     web_loop: bool,
     /// `PERRY_WASM_NET=1`: the `perry_net` functions.
     pub(super) net: bool,
@@ -89,9 +91,10 @@ pub(super) struct HostBindings {
 }
 
 impl HostBindings {
-    fn for_link(web_loop: bool) -> Self {
+    fn for_link(web: bool, web_loop: bool) -> Self {
         let on = |name: &str| std::env::var(name).as_deref() == Ok("1");
         Self {
+            web,
             web_loop,
             net: on("PERRY_WASM_NET"),
             discard: on("PERRY_WASM_DISCARD"),
@@ -122,6 +125,10 @@ pub(super) fn link_args(
     if flavour == Flavour::P2 {
         // The component adapter allocates through the module's allocator.
         flag(&["--export=cabi_realloc"]);
+    }
+    if host.web && flavour == Flavour::P1 {
+        flag(&["--export=chdir"]);
+        flag(&["--export=malloc"]);
     }
     if host.web_loop && flavour == Flavour::P1 {
         flag(&["--export=js_set_event_loop_host_driven"]);
@@ -322,6 +329,7 @@ pub(crate) fn archive_library(
 /// `output`.
 pub(crate) fn link_wasi(
     flavour: Flavour,
+    web_runtime: bool,
     web_loop: bool,
     web_ui: bool,
     objects: &[PathBuf],
@@ -382,7 +390,7 @@ pub(crate) fn link_wasi(
         runtime,
         core.as_deref().unwrap_or(output),
         keep_symbols,
-        HostBindings::for_link(web_loop),
+        HostBindings::for_link(web_runtime, web_loop),
     );
     // Keep the import list alive until the linker has read it. Other unresolved
     // symbols, including unsupported UI calls, remain hard link errors.
@@ -675,6 +683,23 @@ mod tests {
             .filter(|arg| arg != "b.o" && !arg.contains("wasi-sysroot"))
             .collect();
         assert_eq!(args, with_sdk);
+    }
+
+    #[test]
+    fn initial_directory_exports_are_web_runtime_preview_one_only() {
+        let host = HostBindings {
+            web: true,
+            ..HostBindings::default()
+        };
+        let mut args = link_host(Flavour::P1, false, host);
+        for flag in ["--export=chdir", "--export=malloc"] {
+            args.remove(args.iter().position(|arg| arg == flag).unwrap());
+        }
+        assert_eq!(args, link(Flavour::P1, false));
+        assert_eq!(
+            link_host(Flavour::P2, false, host),
+            link(Flavour::P2, false)
+        );
     }
 
     #[test]

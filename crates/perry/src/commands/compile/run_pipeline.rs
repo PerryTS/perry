@@ -955,6 +955,8 @@ fn compile_target(
     link_stage::finish(link_stage::LinkInputs {
         args,
         #[cfg(feature = "target-wasi")]
+        web_runtime,
+        #[cfg(feature = "target-wasi")]
         web_loop: web_runtime && (ctx.needs_ui || !program_is_synchronous),
         native_class_receipt,
         build_cache_probe,

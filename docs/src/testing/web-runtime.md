@@ -20,6 +20,15 @@ Each case compiles into its own temporary directory. Node runs the generated
 stdout and stderr and the exit status against the usual Node oracle or
 explicit expectations. Legacy `--mode web` still uses the HTML host.
 
+The runner grants each program the repository and `/tmp` through
+`PERRY_WEB_PREOPEN` (see [the filesystem rules](../platforms/wasm.md#filesystem-on---target-web-runtime)),
+so fixtures and temporary files are real. The host's confinement rules have their
+own tests, which also run as a `perry` unit test:
+
+```sh
+node --test crates/perry/src/commands/compile/run_pipeline/wasi-fs.test.mjs
+```
+
 The runner reads `tests/parity/snapshots/<platform>-web-runtime/<subject>.json`.
 A missing snapshot means no known failures, not a skipped check. Exit 0 means
 the selection matches its snapshots, 1 means divergence, and 2 means a harness
