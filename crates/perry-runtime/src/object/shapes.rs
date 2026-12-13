@@ -5817,6 +5817,8 @@ pub(crate) unsafe fn object_shape_descriptor(
 pub(crate) unsafe fn object_shape_record(
     obj: *const crate::object::ObjectHeader,
 ) -> Option<ShapeRecordRef> {
+    #[cfg(debug_assertions)]
+    super::static_shapes::debug_assert_static_row_born((object_shape_stamp(obj)).0);
     shape_record_of_receiver((object_shape_stamp(obj)).0)
 }
 

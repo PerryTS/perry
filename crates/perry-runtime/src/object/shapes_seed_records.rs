@@ -106,6 +106,8 @@ pub(crate) unsafe fn birth_seed_records(
         if keys.view().arr() as usize != seed.list as usize {
             continue;
         }
+        #[cfg(debug_assertions)]
+        debug_assert_row_keys_are_image_strings(seed.list, n);
         let node = keys.node();
         let unmasked = sabotaged(SeedRecordSabotage::UnmaskedColours);
         let mask = |m: [u64; 2]| {
@@ -154,6 +156,32 @@ pub(crate) unsafe fn birth_seed_records(
         count += 1;
     }
     count
+}
+
+/// GC review (S3): a born row holds no GC heap pointer. Its keys word is the
+/// seed's list, an immortal image cell, and every key that list holds is an
+/// image string, never a run-time atom (a heap string an agent interned and
+/// stored in a claimed atom slot), which a moving collection could relocate
+/// under the row.
+///
+/// # Safety
+/// `list` is the seed's image list cell of `count` keys.
+#[cfg(debug_assertions)]
+unsafe fn debug_assert_row_keys_are_image_strings(list: *const u8, count: u32) {
+    use crate::value::{POINTER_MASK, STRING_TAG, TAG_MASK};
+    assert!(
+        crate::value::addr_class::realm::is_image_object(list as usize),
+        "a born seed row's keys are not an image cell"
+    );
+    let words = crate::array::array_elements_ptr(list as *mut ArrayHeader) as *const u64;
+    for i in 0..count as usize {
+        let bits = *words.add(i);
+        assert!(
+            bits & TAG_MASK == STRING_TAG
+                && crate::value::addr_class::is_static_string_address((bits & POINTER_MASK) as usize),
+            "a born seed row's key {i} is not an image string ({bits:#x})"
+        );
+    }
 }
 
 /// `PERRY_SEED_IMAGE_VERIFY`: the born record of `seed` under `word` against

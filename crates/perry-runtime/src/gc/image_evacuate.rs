@@ -103,6 +103,13 @@ pub(crate) fn evacuate_realm_image() -> RealmEvacuation {
             "a realm cell is never a forwarding stub"
         );
         let source = header;
+        #[cfg(debug_assertions)]
+        if crate::gc_type_is_object!((*source).obj_type) {
+            crate::object::static_shapes::debug_assert_static_row_born(
+                (*((source as *const u8).add(GC_HEADER_SIZE) as *const crate::object::ObjectHeader))
+                    .parent_class_id,
+            );
+        }
         let size = (*header).size as usize;
         let payload = size - GC_HEADER_SIZE;
         let user = crate::arena::arena_alloc_gc(payload, 8, (*header).obj_type);
