@@ -42,6 +42,14 @@ const WEB_DOM_CONSTRUCTORS: &[&str] = &[
     "Toggle",
     "Slider",
     "TextField",
+    "Picker",
+    "ProgressView",
+    "Section",
+    "ZStack",
+    "ScrollView",
+    "SecureField",
+    "TextArea",
+    "ImageSymbol",
 ];
 #[cfg(feature = "target-wasi")]
 const WEB_DOM_FUNCTIONS: &[&str] = &[
@@ -67,6 +75,14 @@ const WEB_DOM_FUNCTIONS: &[&str] = &[
     "widgetSetOpacity",
     "widgetSetShadow",
     "widgetSetTooltip",
+    "pickerAddItem",
+    "scrollviewSetChild",
+    "scrollViewSetChild",
+    "widgetSetWidth",
+    "widgetSetHeight",
+    "widgetSetBackgroundGradient",
+    "buttonSetBordered",
+    "textSetDecoration",
 ];
 
 /// A closed DOM program can only render values and invoke its own callbacks.

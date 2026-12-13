@@ -1214,7 +1214,10 @@ import { App, VStack, HStack, Text, Button, State, Spacer, Divider, Toggle, Slid
     textSetColor, textSetFontFamily, textSetFontSize, textSetFontWeight, widgetAddChild,
     widgetSetBackgroundColor, widgetSetBorderColor, widgetSetBorderWidth, setCornerRadius,
     setPadding, widgetSetEdgeInsets, widgetSetEnabled, widgetSetHidden, widgetSetMaxWidth,
-    widgetSetOpacity, widgetSetShadow, widgetSetTooltip } from "perry/ui";
+    widgetSetOpacity, widgetSetShadow, widgetSetTooltip, Picker, ProgressView, Section, ZStack,
+    ScrollView, SecureField, TextArea, ImageSymbol, pickerAddItem, scrollviewSetChild,
+    scrollViewSetChild, widgetSetWidth, widgetSetHeight, widgetSetBackgroundGradient,
+    buttonSetBordered, textSetDecoration } from "perry/ui";
 const count = State(0);
 const title = Text("Title");
 // A State that no binding consumes is desugared out of the closed shapes.
@@ -1251,6 +1254,15 @@ fn web_dom_proof_admits_the_audited_widgets_and_setters() {
          borderRadius: 12, padding: { top: 8, right: 16, bottom: 8, left: 16 }, \
          shadow: { color: { r: 0, g: 0, b: 0, a: 0.1 }, blur: 8, offsetY: -2 } });",
         "const b = Button(\"b\", () => {}, { color: \"#fff\", opacity: 0.5, enabled: true, hidden: false });",
+        "const p = Picker((i: number) => count.set(i)); pickerAddItem(p, \"a\");",
+        "const box = Section(\"s\"); widgetAddChild(box, ProgressView()); \
+         const z = ZStack(); widgetAddChild(z, ImageSymbol(\"star.fill\"));",
+        "const s = ScrollView(); scrollviewSetChild(s, Text(\"a\")); scrollViewSetChild(s, Text(\"b\"));",
+        "const f = SecureField(\"p\", (v: string) => textSetString(title, v)); \
+         const a = TextArea(\"n\", (v: string) => textSetString(title, v));",
+        "widgetSetWidth(title, 10); widgetSetHeight(title, 10); textSetDecoration(title, 1); \
+         widgetSetBackgroundGradient(title, 0, 0, 0, 1, 1, 1, 1, 1, 90); \
+         const b = Button(\"b\", () => {}); buttonSetBordered(b, 1);",
     ] {
         assert!(web_dom_proof(&web_dom_fixture(statement)), "{statement}");
     }
@@ -1261,6 +1273,10 @@ fn web_dom_proof_admits_the_audited_widgets_and_setters() {
         include_str!("../../../../../../docs/examples/ui/widgets/toggle.ts"),
         include_str!("../../../../../../docs/examples/ui/widgets/textfield.ts"),
         include_str!("../../../../../../docs/examples/ui/layout/max-width.ts"),
+        include_str!("../../../../../../docs/examples/ui/widgets/picker.ts"),
+        include_str!("../../../../../../docs/examples/ui/widgets/progressview.ts"),
+        include_str!("../../../../../../docs/examples/ui/widgets/image_symbol.ts"),
+        include_str!("../../../../../../docs/examples/ui/styling/hex_gradient.ts"),
     ] {
         assert!(web_dom_proof(example), "{example}");
     }
@@ -1286,7 +1302,7 @@ fn web_dom_proof_stays_open_outside_the_audited_set() {
         "const f = TextField(\"n\", (v: string) => count.set(v.length));",
         "const b = Button(\"b\", () => count.set(-count.value));",
         "textSetString(title, -title);",
-        "import { widgetSetWidth } from \"perry/ui\"; widgetSetWidth(title, 10);",
+        "import { widgetSetControlSize } from \"perry/ui\"; widgetSetControlSize(title, 1);",
         "const b = Button(\"b\", () => { eval(\"1\"); });",
     ] {
         assert!(!web_dom_proof(&web_dom_fixture(statement)), "{statement}");
@@ -1310,6 +1326,7 @@ fn web_dom_names_lower_to_web_symbols() {
     let runtime = concat!(
         include_str!("../../../../../perry-runtime/src/web_button.rs"),
         include_str!("../../../../../perry-runtime/src/web_state.rs"),
+        include_str!("../../../../../perry-runtime/src/web_ui/mod.rs"),
     );
     // Lowered by dedicated codegen arms rather than a dispatch row.
     let special = ["App", "VStack", "HStack", "Button", "State"];
