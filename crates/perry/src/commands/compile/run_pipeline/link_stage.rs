@@ -21,6 +21,8 @@ mod wasi;
 pub(super) struct LinkInputs {
     pub(super) args: CompileArgs,
     #[cfg(feature = "target-wasi")]
+    pub(super) web_runtime: bool,
+    #[cfg(feature = "target-wasi")]
     pub(super) web_loop: bool,
     pub(super) native_class_receipt: Option<serde_json::Value>,
     pub(super) build_cache_probe: BuildCacheProbe,
@@ -67,6 +69,8 @@ pub(super) struct LinkInputs {
 pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     let LinkInputs {
         args,
+        #[cfg(feature = "target-wasi")]
+        web_runtime,
         #[cfg(feature = "target-wasi")]
         web_loop,
         native_class_receipt,
@@ -171,6 +175,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
             &compiled_features,
             &ctx,
             flavour,
+            web_runtime,
             web_loop,
             format,
             obj_cleanup_paths,

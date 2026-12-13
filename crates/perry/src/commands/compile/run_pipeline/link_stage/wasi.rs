@@ -8,6 +8,7 @@ pub(super) fn link(
     compiled_features: &Vec<String>,
     ctx: &CompilationContext,
     flavour: super::super::super::wasi_flavour::Flavour,
+    web_runtime: bool,
     web_loop: bool,
     format: OutputFormat,
     mut obj_cleanup_paths: Vec<PathBuf>,
@@ -76,6 +77,7 @@ pub(super) fn link(
         } else {
             super::super::super::link::wasi::link_wasi(
                 flavour,
+                web_runtime,
                 web_loop,
                 web_loop && ctx.needs_ui,
                 &obj_paths,
