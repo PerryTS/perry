@@ -351,6 +351,28 @@ fn module_uses_process_object(module: &perry_hir::Module) -> bool {
     module_any_expr(module, &mut uses)
 }
 
+/// `process` itself: the module, its namespace or default, or the global's
+/// `process` read by a literal key.
+fn process_ref(expr: &perry_hir::Expr) -> bool {
+    match expr {
+        perry_hir::Expr::NativeModuleRef(module) => matches!(
+            module.as_str(),
+            "process" | "process.default" | "process.namespace"
+        ),
+        perry_hir::Expr::PropertyGet {
+            object, property, ..
+        } => {
+            property == "process"
+                && matches!(object.as_ref(), perry_hir::Expr::GlobalGet(0) | perry_hir::Expr::GlobalThisExpr)
+        }
+        perry_hir::Expr::IndexGet { object, index, .. } | perry_hir::Expr::RegionOut { object, index, .. } => {
+            matches!(index.as_ref(), perry_hir::Expr::String(key) if key == "process")
+                && matches!(object.as_ref(), perry_hir::Expr::GlobalGet(0) | perry_hir::Expr::GlobalThisExpr)
+        }
+        _ => false,
+    }
+}
+
 /// Whether the module can read a member of `process` under a run-time key:
 /// `process[k]` with a key that is not a literal (or the literal
 /// `getBuiltinModule`), or `process` used as a value (stored, passed,
@@ -362,25 +384,6 @@ fn module_reads_process_by_value(module: &perry_hir::Module) -> bool {
     use perry_hir::walker::walk_expr_children;
     use perry_hir::Expr;
 
-    fn process_ref(expr: &Expr) -> bool {
-        match expr {
-            Expr::NativeModuleRef(module) => matches!(
-                module.as_str(),
-                "process" | "process.default" | "process.namespace"
-            ),
-            Expr::PropertyGet {
-                object, property, ..
-            } => {
-                property == "process"
-                    && matches!(object.as_ref(), Expr::GlobalGet(0) | Expr::GlobalThisExpr)
-            }
-            Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
-                matches!(index.as_ref(), Expr::String(key) if key == "process")
-                    && matches!(object.as_ref(), Expr::GlobalGet(0) | Expr::GlobalThisExpr)
-            }
-            _ => false,
-        }
-    }
     fn reads(expr: &Expr) -> bool {
         match expr {
             Expr::PropertyGet { object, .. } if process_ref(object) => return false,
@@ -412,6 +415,89 @@ fn module_reads_process_by_value(module: &perry_hir::Module) -> bool {
     }
 
     module_any_expr(module, &mut reads)
+}
+
+/// The `performance.now()` sites of the module
+/// (`perry_hir::folded_call::global_performance_now`), counted once per
+/// source position. Each spells `"performance"` once in the HIR debug text,
+/// so a text count above this number is another use of `performance`. A site
+/// the walk misses, or two sites at one position, only make that count larger.
+fn performance_now_calls(module: &perry_hir::Module) -> usize {
+    use perry_hir::walker::walk_expr_children;
+    use perry_hir::Expr;
+
+    fn visit(expr: &Expr, sites: &mut std::collections::BTreeSet<u32>) {
+        if let Expr::Call { callee, args, .. } = expr {
+            if perry_hir::folded_call::global_performance_now(callee, args) {
+                if let Expr::PropertyGet { object, .. } = callee.as_ref() {
+                    if let Expr::PropertyGet { byte_offset, .. } = object.as_ref() {
+                        sites.insert(*byte_offset);
+                    }
+                }
+                return;
+            }
+        }
+        if let Expr::Closure { body, .. } = expr {
+            stmts_any_expr(body, &mut |e| {
+                visit(e, sites);
+                false
+            });
+        }
+        walk_expr_children(expr, &mut |child| visit(child, sites));
+    }
+
+    let mut sites = std::collections::BTreeSet::new();
+    module_any_expr(module, &mut |e| {
+        visit(e, &mut sites);
+        false
+    });
+    sites.len()
+}
+
+/// The module names `process.report`: a member read of `process` by the
+/// literal key `report`, or `report` imported or re-exported from
+/// `node:process`. A local or parameter that happens to be named `report` is
+/// not a use. `process` used as a value is `module_reads_process_by_value`.
+fn module_names_process_report(module: &perry_hir::Module) -> bool {
+    use perry_hir::walker::walk_expr_children;
+    use perry_hir::Expr;
+
+    fn names(expr: &Expr) -> bool {
+        match expr {
+            Expr::PropertyGet {
+                object, property, ..
+            } if property == "report" && process_ref(object) => return true,
+            Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }
+                if process_ref(object)
+                    && matches!(index.as_ref(), Expr::String(key) if key == "report") =>
+            {
+                return true;
+            }
+            Expr::Closure { body, .. } if stmts_any_expr(body, &mut names) => return true,
+            _ => {}
+        }
+        let mut found = false;
+        walk_expr_children(expr, &mut |child| found = found || names(child));
+        found
+    }
+
+    let is_process = |source: &str| {
+        matches!(source.strip_prefix("node:").unwrap_or(source), "process")
+    };
+    module.imports.iter().any(|import| {
+        !import.type_only
+            && is_process(&import.source)
+            && import.specifiers.iter().any(|specifier| {
+                matches!(specifier, perry_hir::ImportSpecifier::Named { imported, .. } if imported == "report")
+            })
+    }) || module.exports.iter().any(|export| match export {
+        perry_hir::Export::ReExport { source, imported, .. } => {
+            is_process(source) && imported == "report"
+        }
+        perry_hir::Export::ExportAll { source }
+        | perry_hir::Export::NamespaceReExport { source, .. } => is_process(source),
+        _ => false,
+    }) || module_any_expr(module, &mut names)
 }
 
 fn module_uses_webassembly_namespace(module: &perry_hir::Module) -> bool {
@@ -909,8 +995,16 @@ fn detect_optional_feature_usage_with_capabilities(
         .iter()
         .any(|name| hir_debug.contains(name))
         || module_uses_process_object(hir_module);
+    // `performance.now()` alone names only the clock; any other mention of
+    // `performance` (a value read, another member, a write, a string key) or
+    // of `Performance` can observe or replace the object's members.
+    let performance_now_sites = performance_now_calls(hir_module);
+    let performance_beyond_now = hir_debug.matches(r#""performance""#).count()
+        > performance_now_sites
+        || hir_debug.contains(r#""Performance""#);
+    ctx.uses_performance_now |= performance_now_sites > 0;
     ctx.uses_perf_hooks |= global_object::may_escape(hir_module)
-        || hir_debug.contains(r#""performance""#)
+        || performance_beyond_now
         || hir_debug.contains(r#""perf_hooks""#);
     // The legacy locale-string node also represents ordinary numbers.
     let date_debug = hir_debug.replace("DateToLocaleString(", "ToLocaleString(");
@@ -923,8 +1017,8 @@ fn detect_optional_feature_usage_with_capabilities(
     ctx.uses_date |= global_object::may_escape(hir_module) || date_named;
     ctx.uses_turnloop |= hir_debug.contains(r#""perry/thread""#);
     ctx.uses_thread_codec |= global_object::may_escape(hir_module)
+        || performance_beyond_now
         || [
-            r#""performance""#,
             "AtomicsWaitAsync",
             "StructuredClone",
             "structuredClone",
@@ -1533,14 +1627,18 @@ fn detect_optional_feature_usage_with_capabilities(
     // behind the `diagnostics` feature (~95 KB of cold-path JSON serializers +
     // the `serde_json` pulled only by them). `v8.getHeapSnapshot` /
     // `v8.writeHeapSnapshot` lower to `NativeMethodCall { method: "…" }`;
-    // `process.report.*` surfaces as `property: "report"`. The env-driven dev
+    // `process.report` is a member read of `process` (`module_names_process_report`),
+    // or a `report` member read anywhere in a module that holds `process` as a
+    // value. A binding merely named `report` is not a use. The env-driven dev
     // diagnostics (GC-diag / typed-feedback JSON) ride the same feature and
     // degrade gracefully when off, so they need no detection.
     {
         if hir_debug.contains("method: \"getHeapSnapshot\"")
             || hir_debug.contains("method: \"writeHeapSnapshot\"")
             || hir_debug.contains("method: \"generateHeapSnapshot\"")
-            || hir_debug.contains(r#""report""#)
+            || module_names_process_report(hir_module)
+            || (module_reads_process_by_value(hir_module)
+                && hir_debug.contains(r#"property: "report""#))
         {
             ctx.uses_diagnostics = true;
         }
@@ -1895,6 +1993,58 @@ mod tests {
             "import * as proc from \"node:process\"; const k = proc.argv[2] ?? \"report\"; console.log(typeof (proc as any)[k]);",
         ] {
             assert!(reached(source), "{source}");
+        }
+    }
+
+    /// `performance.now()` alone names only the clock. Any other use of
+    /// `performance` or `Performance` can observe or replace the object's
+    /// members, so it selects the perf_hooks family.
+    #[test]
+    fn performance_now_alone_needs_only_the_clock() {
+        for source in [
+            "console.log(performance.now() >= 0);",
+            "const t0 = performance.now(); const f = () => performance.now() - t0; console.log(f() >= 0);",
+            "function clock() { return performance.now(); } console.log(clock() >= 0);",
+        ] {
+            let ctx = detect_for_source(source);
+            assert!(ctx.uses_performance_now, "{source}");
+            assert!(!ctx.uses_perf_hooks, "{source}");
+            assert!(!ctx.uses_thread_codec, "{source}");
+        }
+        for source in [
+            "performance.now = () => 1; console.log(performance.now());",
+            "Object.defineProperty(performance, \"now\", { value: () => 1 }); console.log(performance.now());",
+            "const p = performance; console.log(p.now());",
+            "console.log(performance.timeOrigin > 0, performance.now());",
+            "performance.mark(\"a\"); console.log(performance.now());",
+            "const clock = performance.now.bind(performance); console.log(clock());",
+            "(Performance as any).prototype.now = () => 1; console.log(performance.now());",
+            "console.log(performance.now(1));",
+            "console.log((globalThis as any)[\"performance\"].now());",
+        ] {
+            assert!(detect_for_source(source).uses_perf_hooks, "{source}");
+        }
+    }
+
+    /// `process.report` named statically selects the diagnostics; a binding
+    /// that is only called `report` does not.
+    #[test]
+    fn diagnostics_follow_process_report_not_a_binding_named_report() {
+        for source in [
+            "function readPixels(report: string) { return report.slice(1); } console.log(readPixels(\"x1\"), process.argv.length);",
+            "const report = { rows: 1 }; console.log(report.rows, process.platform);",
+        ] {
+            assert!(!detect_for_source(source).uses_diagnostics, "{source}");
+        }
+        for source in [
+            "console.log(typeof process.report.getReport);",
+            "console.log(typeof process[\"report\"]);",
+            "console.log(typeof (globalThis as any).process.report);",
+            "import { report } from \"node:process\"; console.log(typeof report);",
+            "import * as proc from \"process\"; console.log(typeof proc.report);",
+            "const p: any = process; console.log(typeof p.report);",
+        ] {
+            assert!(detect_for_source(source).uses_diagnostics, "{source}");
         }
     }
 

@@ -456,6 +456,13 @@ fn compile_target(
     // A program that can register a loader hook, or resolve a builtin by a
     // run-time name, can reach `node:crypto` by name.
     ctx.crypto_names_open |= program_may_register_loader_hooks;
+    // A registered loader hook can import `node:perf_hooks` and replace
+    // `performance.now`, so a `performance.now()` site stays a property read
+    // and the family it reads is installed.
+    if program_may_register_loader_hooks && ctx.uses_performance_now {
+        ctx.uses_perf_hooks = true;
+        ctx.uses_thread_codec = true;
+    }
 
     let codegen_schedule::Schedule {
         total_codegen_modules,
