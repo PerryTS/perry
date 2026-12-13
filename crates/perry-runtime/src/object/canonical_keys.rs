@@ -1343,6 +1343,7 @@ unsafe fn extend_token(
         // after the last write is the precondition it documents.
         crate::object::gc_slots::rebuild_array_layout_from_slots(fresh);
     }
+    debug_assert!(!crate::gc::image_cells::is_image_cell(fresh as usize), "canonical_keys: image cell parent");
     if all_ptr && crate::arena::pointer_in_old_gen(fresh as usize) {
         for i in 0..(*fresh).length as usize {
             let slot = dst.add(i) as *const u64;
@@ -1773,6 +1774,7 @@ unsafe fn publish_canonical(fresh: *mut ArrayHeader, len: u32, all_ptr: bool) ->
     if !all_ptr {
         crate::object::gc_slots::rebuild_array_layout_from_slots(fresh);
     }
+    debug_assert!(!crate::gc::image_cells::is_image_cell(fresh as usize), "canonical_keys: image cell parent");
     if all_ptr && crate::arena::pointer_in_old_gen(fresh as usize) {
         for i in 0..(*fresh).length as usize {
             let slot = dst.add(i) as *const u64;
