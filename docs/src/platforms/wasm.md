@@ -67,7 +67,8 @@ separated by `:`. Nothing else on the host is reachable.
 PERRY_WEB_PREOPEN="$PWD:/tmp" node dist/perry-host.js
 ```
 
-Each directory appears to the program at the same absolute path. The working
+Each entry must be an existing directory, or the host exits naming it. Each
+directory appears to the program at the same absolute path. The working
 directory is the shell's when a listed directory contains it, and `/` otherwise.
 The directories above a listed one exist for `stat` and `realpath`, but cannot be
 listed or changed.
