@@ -174,6 +174,7 @@ mod fill_births;
 mod finreg1;
 mod first_store_order;
 mod fn_birth;
+mod forin_recursion_fold;
 mod fn_inst_default_proto;
 mod fn_intrinsic_proto;
 mod fn_ohop;
