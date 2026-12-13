@@ -867,7 +867,9 @@ impl<'a> Gen<'a> {
         let host = m.node_l("HOSTREPORT");
         crate::builtins::host_report_readers(&mut m, host);
         m.host_report = host;
-        m.process_event = m.node_l("PROCEVENT");
+        let process = m.tok(TokKind::Builtin(BuiltinNs::Process));
+        let event = crate::builtins::internal_atom(&mut m, "ProcessEvent");
+        m.process_event = m.field_r(process, event);
         m.host_promises = m.node_l("HOSTPROMISES");
         let acc = m.node_l("ESCACCESSORS");
         let r = m.reason("accessor function of a value unknown code holds");

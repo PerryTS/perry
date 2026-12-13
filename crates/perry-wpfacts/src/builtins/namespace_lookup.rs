@@ -88,6 +88,9 @@ pub(crate) fn ns_by_name(name: &str) -> Option<BuiltinNs> {
 /// names. An object a declared object holds (`process.stdin`) is not a
 /// global name: only a node module or an undotted global host object is.
 pub(super) fn node_module(name: &str) -> Option<BuiltinNs> {
+    if name == "process" {
+        return Some(BuiltinNs::Process);
+    }
     if !name.starts_with("node:") && name.contains('.') {
         return None;
     }
@@ -98,22 +101,22 @@ pub(super) fn node_module(name: &str) -> Option<BuiltinNs> {
 }
 
 /// The node module object `require(m)` or a namespace import of `m` names,
-/// when the realm declares it (`fs` and `node:fs` alike).
+/// when the realm declares it (`fs` and `node:fs` alike). `process` is the
+/// global process object (node: `require("process") === globalThis.process`,
+/// and the export cell `k` of `node:process` holds `process[k]`): every form
+/// that names the module (`require`, a namespace, default or named import)
+/// reads the members that one object declares.
 pub(crate) fn node_module_ns(m: &str) -> Option<BuiltinNs> {
     let bare = m.strip_prefix("node:").unwrap_or(m);
+    if bare == "process" {
+        return Some(BuiltinNs::Process);
+    }
     node_module(&format!("node:{bare}"))
 }
 
-/// The builtin module object `require(name)` returns: the global `process`
-/// for `process` (node: `require("process") === globalThis.process`), else
-/// the namespace the realm declares (`fs` and `node:fs` alike).
+/// The builtin module object `require(name)` returns (`node_module_ns`).
 pub(crate) fn builtin_module_tok(m: &mut Model, name: &str) -> Option<Tok> {
-    let bare = name.strip_prefix("node:").unwrap_or(name);
-    let ns = if bare == "process" {
-        BuiltinNs::Process
-    } else {
-        node_module_ns(bare)?
-    };
+    let ns = node_module_ns(name)?;
     Some(m.tok(TokKind::Builtin(ns)))
 }
 

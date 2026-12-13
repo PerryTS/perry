@@ -1112,28 +1112,55 @@ pub extern "C" fn js_aggregateerror_new_full(
     err_h.with_mut_ptr(|err| err)
 }
 
-/// #2904: `Error.isError(value)` — V8/Node duck-check that returns `true`
-/// only for genuine Error instances (any kind: base Error, TypeError, …,
-/// AggregateError, and AssertionError-style objects registered as extending
-/// Error). Plain objects, primitives, and null/undefined return `false`.
+/// `Error.isError(value)` (ECMA-262 20.5.2.1) and node's
+/// `util.types.isNativeError`: the value has [[ErrorData]]. That is an
+/// `ErrorHeader` cell, a DOMException, or an instance of a program class that
+/// extends a builtin Error: the latter is an ordinary object cell, so a caller
+/// that reads `ErrorHeader` fields asks [`ptr_is_native_error`] instead.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_error_is_error(value: f64) -> f64 {
+    f64::from_bits(if has_error_data(value) {
+        crate::value::TAG_TRUE
+    } else {
+        crate::value::TAG_FALSE
+    })
+}
+
+fn has_error_data(value: f64) -> bool {
     let jsval = crate::value::JSValue::from_bits(value.to_bits());
     if !jsval.is_pointer() {
-        return f64::from_bits(crate::value::TAG_FALSE);
+        return false;
+    }
+    let ptr = jsval.as_pointer::<u8>();
+    if ptr.is_null() || !crate::object::is_valid_obj_ptr(ptr) {
+        return false;
     }
     unsafe {
-        let ptr = crate::value::js_nanbox_get_pointer(value) as *const u8;
-        if ptr.is_null() || !crate::object::is_valid_obj_ptr(ptr) {
-            return f64::from_bits(crate::value::TAG_FALSE);
-        }
         if ptr_is_native_error(ptr as usize)
             || crate::event_target_hook_slots::is_dom_exception_object(ptr.cast())
         {
-            return f64::from_bits(crate::value::TAG_TRUE);
+            return true;
         }
+        let header = ptr.sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
+        if crate::gc_type_is_not_object!((*header).obj_type) {
+            return false;
+        }
+        let class_id = (*ptr.cast::<crate::object::ObjectHeader>()).class_id;
+        class_id != 0 && crate::object::extends_builtin_error(class_id)
     }
-    f64::from_bits(crate::value::TAG_FALSE)
+}
+
+/// `value instanceof Error`, the test node's own sources make on an error
+/// argument (`process.emitWarning`, the unhandled `error` event): the realm's
+/// %Error.prototype% is on the value's chain, whatever made the value.
+pub(crate) fn is_error_instance(value: f64) -> bool {
+    crate::object::js_instanceof(value, CLASS_ID_ERROR).to_bits() == crate::value::TAG_TRUE
+}
+
+/// node's `isError` (lib/internal/util.js): [[ErrorData]] of any realm, or
+/// %Error.prototype% on the chain.
+pub(crate) fn is_error_like(value: f64) -> bool {
+    has_error_data(value) || is_error_instance(value)
 }
 
 /// Get the message property of an Error

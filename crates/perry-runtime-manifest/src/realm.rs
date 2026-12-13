@@ -315,6 +315,9 @@ pub enum RealmOwnValue {
         get: Option<&'static str>,
         set: Option<&'static str>,
     },
+    /// A value the runtime computes, declared to have no one type
+    /// (`runtime(process.permission, any)`).
+    Any,
     /// A value the runtime computes or a raw word.
     Other,
 }
@@ -347,6 +350,11 @@ impl RealmProperty {
     /// `p` is the path prefix of the schema module.
     pub fn emit_own(&self, p: &str) -> String {
         let value = match (&self.get, &self.set, &self.value) {
+            (None, None, Some(RealmValue::Dynamic(_)))
+                if self.value_type.as_deref() == Some("any") =>
+            {
+                "Any".into()
+            }
             (None, None, Some(v)) => v.emit_own_value(),
             (None, None, None) => "Undefined".into(),
             (get, set, _) => format!("Accessor {{ get: {get:?}, set: {set:?} }}"),

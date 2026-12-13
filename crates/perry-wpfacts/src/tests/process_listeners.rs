@@ -199,3 +199,59 @@ fn a_message_listener_is_handed_a_structured_clone() {
         }
     }
 }
+
+/// `process.emitWarning(w)` hands `w` itself to the `warning` listeners
+/// (env_misc.rs `js_process_emit_warning`), in the direct form and through
+/// the member's value: the listener's parameter holds the program's object,
+/// what it writes there is a value of the object's field, and nothing
+/// unknown runs.
+#[test]
+fn a_warning_listener_is_handed_the_programs_warning() {
+    for emit in [
+        "process.emitWarning(w);",
+        "const { emitWarning } = process; emitWarning(w);",
+    ] {
+        let src = format!(
+            r#"
+            class Notice extends Error {{ n: any = 1; }}
+            const w = new Notice("x");
+            process.on("warning", (e: any) => {{ e.n = "two"; }});
+            {emit}
+            setTimeout(() => console.log(w.n), 1);
+        "#
+        );
+        let stops = stop_blocks(&src);
+        assert!(stops.is_empty(), "{emit}: {stops:#?}");
+        let pf = facts(&src);
+        let n = field(tmpl(&pf, "Notice"), "n");
+        assert!(
+            !n.kind.top
+                && n.kind.prims & crate::model::prim::STR != 0
+                && n.kind.prims & crate::model::prim::NUM != 0,
+            "{emit}: {:?}\n{}",
+            n.kind,
+            pf.dump_text()
+        );
+    }
+}
+
+/// Only a `warning` listener (or one of a computed event) gets the warning:
+/// a signal listener's parameter does not hold it.
+#[test]
+fn a_signal_listener_is_handed_no_warning() {
+    let src = r#"
+        class Notice extends Error { n: any = 1; }
+        const w = new Notice("x");
+        process.on("SIGTERM", (e: any) => { e.n = "two"; });
+        process.emitWarning(w);
+        console.log(w.n);
+    "#;
+    let pf = facts(src);
+    let n = field(tmpl(&pf, "Notice"), "n");
+    assert!(
+        !n.kind.top && n.kind.prims & crate::model::prim::STR == 0,
+        "{:?}\n{}",
+        n.kind,
+        pf.dump_text()
+    );
+}
