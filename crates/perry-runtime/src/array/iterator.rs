@@ -246,7 +246,7 @@ fn boxed_promise_value(promise: *mut crate::promise::Promise) -> f64 {
 /// zero cost in normal builds. Used to localize the bundle's
 /// "Iterator result is not an object" wall.
 pub(crate) fn iter_bt_dump(tag: &str, value: f64) {
-    if std::env::var("PERRY_ITER_BT").is_err() {
+    if !cfg!(perry_diagnostics) || std::env::var("PERRY_ITER_BT").is_err() {
         return;
     }
     let bits = value.to_bits();

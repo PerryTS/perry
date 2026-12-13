@@ -277,11 +277,12 @@ pub fn class_length_for_id(class_id: u32) -> Option<u32> {
 pub(crate) fn dispatch_diag_enabled() -> bool {
     use std::sync::OnceLock;
     static EN: OnceLock<bool> = OnceLock::new();
-    *crate::once_init::get_or_init(&EN, || {
-        std::env::var("PERRY_DISPATCH_DIAG")
-            .map(|v| !v.is_empty() && v != "0" && v != "off" && v != "false")
-            .unwrap_or(false)
-    })
+    cfg!(perry_diagnostics)
+        && *crate::once_init::get_or_init(&EN, || {
+            std::env::var("PERRY_DISPATCH_DIAG")
+                .map(|v| !v.is_empty() && v != "0" && v != "off" && v != "false")
+                .unwrap_or(false)
+        })
 }
 
 /// Best-effort one-line description of a dispatch receiver for diagnostics:
