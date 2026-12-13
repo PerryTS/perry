@@ -515,6 +515,18 @@ fn facts(src: &str) -> ProgramFacts {
     facts_with(src, FactsConfig::default())
 }
 
+/// `facts` with `--allow-computed-proto-writes` (DECISIONS 217): a computed or
+/// copied key may run the `__proto__` setter, as in Node.
+fn facts_allow_proto(src: &str) -> ProgramFacts {
+    facts_with(
+        src,
+        FactsConfig {
+            computed_proto_writes: true,
+            ..FactsConfig::default()
+        },
+    )
+}
+
 fn facts_with(src: &str, mut cfg: FactsConfig) -> ProgramFacts {
     // Every test solve is bounded: a broken rule ends OVER (no facts, the
     // test fails) instead of running away.
@@ -2021,6 +2033,7 @@ mod prim_recv;
 mod proto_recv;
 mod proto_set_own;
 mod spread_proto_define;
+mod computed_proto_writes;
 mod r6next;
 mod r9birth1;
 mod r9birth2;

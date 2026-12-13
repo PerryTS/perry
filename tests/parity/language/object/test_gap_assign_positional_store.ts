@@ -1,3 +1,6 @@
+// parity-env: PERRY_ALLOW_COMPUTED_PROTO_WRITES=1
+// DECISIONS 217: this case writes "__proto__" through a computed or copied key,
+// which stops a default build (exit 70); the flag gives the Node treatment tested here.
 // Object.assign from a plain source whose shape answers CopyDataProperties
 // (positional copy) stores through strict [[Set]]: own overwrites, adds on
 // targets with custom prototypes, and every case the preflight must refuse.
