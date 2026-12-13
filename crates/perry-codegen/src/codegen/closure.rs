@@ -1458,7 +1458,7 @@ pub(super) fn compile_closure(
         fusible_uppercase_locals: native_facts.fusible_uppercase_locals().clone(),
         suffix_cursor_locals: native_facts.suffix_cursor_locals().clone(),
         suffix_cursors: std::collections::HashMap::new(),
-        utf16_cursors: crate::collectors::unrebound_params(params, body)
+        utf16_cursors: crate::collectors::utf16_cursor_bindings(params, body)
             .into_iter()
             .map(|id| (id, None))
             .collect(),
