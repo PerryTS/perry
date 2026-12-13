@@ -47,6 +47,11 @@ use crate::closure::{js_closure_alloc, ClosureHeader, JsFunctionInfo, JsThis};
 use crate::codegen_abi::{JsBody0, JsBody1};
 use std::cell::{Cell, RefCell};
 
+pub(super) fn set_value(handle: i64, ptr: i64) {
+    let text = string::string_as_str(ptr as *const _);
+    EVENTS.with_borrow_mut(|events| events.push(format!("{handle}= {text}")));
+}
+
 thread_local! {
     static STATE: Cell<i64> = const { Cell::new(0) };
     static EVENTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -264,4 +269,56 @@ fn typed_events_survive_collection_and_reentrant_release() {
     assert_eq!(perry_web_state_release(state), 0);
     perry_web_dispose();
     assert_eq!(perry_web_control_invoke(slider, 0.0), 0);
+}
+
+fn type_into(id: i32, input: &[u8]) -> i32 {
+    let at = perry_web_input_reserve(input.len());
+    assert!(!at.is_null());
+    // SAFETY: reserve returned `input.len()` initialized bytes.
+    unsafe { std::ptr::copy_nonoverlapping(input.as_ptr(), at, input.len()) };
+    perry_web_text_invoke(id)
+}
+
+fn current(state: i64) -> String {
+    let mut text = Vec::new();
+    string::with_string_value_bytes(perry_ui_state_get(state), |b| text.extend_from_slice(b));
+    String::from_utf8(text).unwrap()
+}
+
+#[test]
+fn text_events_are_guest_owned_and_drive_bound_fields() {
+    static WRITE: JsFunctionInfo =
+        JsFunctionInfo::of(write_control as JsBody1<ClosureHeader>).with_declared(1);
+    let _nursery = gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    gc::register_runtime_handle_root_scanner_for_tests();
+
+    let echoed = perry_ui_state_create(0.0);
+    STATE.set(echoed);
+    let bound = perry_ui_state_create(boxed("start"));
+    let field = retain(callback(&WRITE), Control::Text { widget: 0 });
+    attach(field, 7);
+    EVENTS.take();
+    perry_ui_state_bind_textfield(bound, 7);
+    assert_eq!(EVENTS.take(), ["7= start"]);
+
+    gc::gc_collect_minor();
+    let typed = "h\u{e9}llo \u{1f980} and long enough for the heap";
+    assert_eq!(type_into(field, typed.as_bytes()), 1);
+    gc::gc_collect_minor();
+    assert_eq!(current(echoed), typed);
+    assert_eq!(current(bound), typed);
+    assert_eq!(EVENTS.take(), [format!("7= {typed}")]);
+    assert_eq!(type_into(field, b""), 1);
+    assert_eq!(current(bound), "");
+
+    perry_ui_state_set(bound, 5.0);
+    assert_eq!(EVENTS.take(), ["7= ", "7= 5"]);
+    assert_eq!(type_into(field, &[0xff]), 0);
+    assert_eq!(perry_web_control_invoke(field, 1.0), 0);
+    assert_eq!(perry_web_callback_release(field), 1);
+    assert_eq!(type_into(field, b"late"), 0);
+    assert_eq!(perry_ui_state_get(bound), 5.0);
+    perry_web_dispose();
 }

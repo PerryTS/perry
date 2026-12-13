@@ -98,6 +98,15 @@ function perry_ui_button_create(label, callback) {
   el.addEventListener("click", () => { if (el._perryCallback !== undefined) callWasmClosure(el._perryCallback); });
   return uiAlloc(el);
 }
+function perry_ui_textfield_create(placeholder, callback) {
+  const el = document.createElement("input"); el.type = "text";
+  el.placeholder = placeholder || "";
+  el._perryCallback = callback;
+  el.addEventListener("input", () => {
+    if (el._perryCallback !== undefined) callWasmClosure(el._perryCallback, el.value);
+  });
+  return uiAlloc(el);
+}
 // @dom typed-controls
 function perry_ui_toggle_create(label, callback) {
   const wrap = document.createElement("label");

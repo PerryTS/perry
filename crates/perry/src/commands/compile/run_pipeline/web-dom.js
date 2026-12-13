@@ -105,6 +105,14 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
       // The shared helper defaults a falsy maximum to 100. Preserve an explicit zero.
       return BigInt(perry_ui_slider_create(min, String(max), resolveCallback(callbackId, "Slider")));
     },
+    perry_web_textfield_create(placeholder, callbackId) {
+      return BigInt(perry_ui_textfield_create(readString(placeholder), resolveCallback(callbackId)));
+    },
+    perry_web_textfield_set_string(widget, text) {
+      const element = uiGet(Number(widget));
+      // A queued edit is newer than this write and reaches the state when it drains.
+      if (element && !element._perryCallback?.pending()) element.value = readString(text);
+    },
     perry_ui_app_create(title, width, height) {
       return BigInt(perry_ui_app_create(readString(title), width, height));
     },
